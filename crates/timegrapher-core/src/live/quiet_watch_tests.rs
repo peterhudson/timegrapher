@@ -716,3 +716,107 @@ fn a_restart_forgets_the_beats_kept_by_the_timing() {
     );
     assert!(!live.timing_kept_across_break(10.0, 34.0));
 }
+
+/// Passes refused after the timing judged them stay a hole (Trevor 158
+/// on #2696): [`LiveAnalyzer::refused_to_fill`] fills only passes refused
+/// before the timing could judge a whole [`measure::SHORT_SPAN_S`].
+#[test]
+fn passes_refused_after_the_timing_judged_them_stay_a_hole() {
+    let a = watch_drawn(14.0, 30.0, 1);
+    let fs = a.sample_rate;
+    let mut live = LiveAnalyzer::new(fs, cfg_at(None));
+    fed(&mut live, &a.samples, fs);
+    assert!(
+        live.by_timing.is_empty(),
+        "30 dB locks by its signal figure"
+    );
+    let beat = 3600.0 / 28_800.0;
+    let to = live.settled_to + 0.5;
+    live.quiet_passes = 2;
+    assert!(
+        live.settled_to > measure::SHORT_SPAN_S,
+        "settled past the 10 s the timing judges"
+    );
+    assert_eq!(live.refused_to_fill(to - 0.5, to, beat), None);
+    live.settled_to = measure::SHORT_SPAN_S - 1.0;
+    assert!(live.refused_to_fill(to - 0.5, to, beat).is_some());
+}
+
+/// A pass heard by the timing drops the candidates within half a beat
+/// before its first kept beat, which are that beat found again (Trevor
+/// 158 on #2696), and keeps those from before the 10 s it judged.
+#[test]
+fn a_timing_pass_drops_the_candidates_on_its_first_beat() {
+    let a = watch_drawn(24.0, 15.0, 1);
+    let fs = a.sample_rate;
+    let mut live = LiveAnalyzer::new(fs, cfg_at(None));
+    fed(&mut live, &a.samples[..20 * fs as usize], fs);
+    live.quiet_passes = 0;
+    let last = *live.beats.last().unwrap();
+    let beat = 3600.0 / 28_800.0;
+    let off = 18.0;
+    let x = &a.samples[18 * fs as usize..22 * fs as usize];
+    let env = envelope(x, fs as f64, &live.cfg.analysis.envelope);
+    let local: Vec<Beat> = (1..=4)
+        .map(|k| Beat {
+            time: last.time + k as f64 * beat - off,
+            ..last
+        })
+        .collect();
+    live.candidates.clear();
+    let early = last.time - measure::SHORT_SPAN_S;
+    live.candidates.push_back(Beat {
+        time: early,
+        ..last
+    });
+    for k in 1..=3 {
+        let at = last.time + (k as f64 - 0.3) * beat;
+        live.candidates.push_back(Beat { time: at, ..last });
+    }
+    let (n, from) = (live.beats.len(), live.settled_to);
+    assert!(live.take_heard(x, &env, &local, off, (from, from + 0.6), (28_800, true)));
+    let first = live.beats[n].time;
+    let kept: Vec<f64> = live.candidates.iter().map(|c| c.time).collect();
+    assert!(kept.contains(&early), "{kept:?}");
+    assert!(
+        kept.iter().all(|&c| c < first - 0.5 * beat),
+        "first kept beat at {first}: {kept:?}"
+    );
+}
+
+/// A timing lock whose timing does not hear its beats leaves no lock
+/// (Trevor 158 on #2696): a loud watch's sound cut each second and joined
+/// 40 ms on, so its beats are found but run off the count at every join.
+#[test]
+fn a_failed_timing_lock_leaves_no_lock() {
+    let a = watch_drawn(16.0, 30.0, 1);
+    let fs = a.sample_rate as usize;
+    let shift = fs / 25;
+    let x: Vec<f32> = (0..12)
+        .flat_map(|k| a.samples[k * (fs + shift)..][..fs].iter().copied())
+        .collect();
+    let mut live = LiveAnalyzer::new(a.sample_rate, cfg_at(None));
+    live.lock_by_timing(&x, 28_800, 12.0);
+    assert_eq!(live.bph(), None, "the timing hears no watch there");
+    assert_eq!(live.locks.len(), 0);
+}
+
+/// A timing lock where settled beats run on into it makes no jump
+/// (Trevor 158 on #2696): at 10 dB, Auto, noise seed 9, the timing takes
+/// 26.75 s on late, its last beat before at 26.67 s, a beat earlier.
+#[test]
+fn a_timing_lock_run_on_into_makes_no_jump() {
+    let a = watch_drawn(40.0, 10.0, 9);
+    let live = listen_with(&a.samples, a.sample_rate, None, &mut |_, _| {});
+    let at = 26.75;
+    assert!(
+        live.taken_late.iter().any(|t| (t.0 - at).abs() < 0.01),
+        "{:?}",
+        live.taken_late
+    );
+    assert!(
+        !live.breaks.iter().any(|b| (b - at).abs() < 0.1),
+        "{:?}",
+        live.breaks
+    );
+}
