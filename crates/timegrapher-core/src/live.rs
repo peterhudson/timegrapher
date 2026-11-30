@@ -1251,7 +1251,14 @@ impl LiveAnalyzer {
             self.settled_to = to;
             return;
         }
-        if !self.take_heard(x, &env, &local, off, (from, to), (bph, !quick)) {
+        let taken = match self.refused_to_fill(quick, from, to, beat) {
+            Some(fill) if fill < off + 0.25 => self.take_found_again(buf, bph, (fill, to)),
+            fill => {
+                let span = (fill.unwrap_or(from), to);
+                self.take_heard(x, &env, &local, off, span, (bph, !quick))
+            }
+        };
+        if !taken {
             self.quiet_pass(&local, off, from, to, beat);
         }
     }
@@ -1305,7 +1312,9 @@ impl LiveAnalyzer {
             anchor_t = numbered[anchor].time + off;
             count_off = beats::count_on(anchor_t, self.beats.last(), beat).1;
         }
-        let resumed = self.quiet_passes > 0;
+        // A hole the beats taken now fill is no stretch too quiet to follow.
+        let gap = self.beats.last().map_or(0.0, |l| anchor_t - l.time);
+        let resumed = self.quiet_passes > 0 && (!by_timing || gap > 1.5 * beat);
         self.quiet_passes = 0;
         // Off the count by more than a quarter of a beat, or after a
         // stretch too quiet to follow: the watch's phase moved across a
@@ -1323,7 +1332,8 @@ impl LiveAnalyzer {
         }
         self.take_beats(x, env, &numbered[anchor..], off, to, beat);
         if by_timing {
-            self.kept_by_timing(anchor_t, to);
+            self.kept_by_timing(anchor_t, to, beat);
+            self.candidates.retain(|c| c.time < anchor_t - 0.5 * beat);
         }
         self.find_jumps_and_trim();
         // Amplitude and the profiles read their degrees at the balance's
@@ -1338,10 +1348,10 @@ impl LiveAnalyzer {
     }
 
     /// Beats from `from` to `to` seconds kept by the timing alone, joined
-    /// to the last such stretch where they run on from it.
-    fn kept_by_timing(&mut self, from: f64, to: f64) {
+    /// to the last such stretch where they run on from it, within a `beat`.
+    fn kept_by_timing(&mut self, from: f64, to: f64, beat: f64) {
         match self.by_timing.last_mut() {
-            Some(last) if last.1 >= from => last.1 = last.1.max(to),
+            Some(last) if last.1 + beat >= from => last.1 = last.1.max(to),
             _ => self.by_timing.push((from, to)),
         }
         let first = self.beats.first().map_or(to, |b| b.time);
@@ -1388,7 +1398,14 @@ impl LiveAnalyzer {
         let holes = self.heard_cuts();
         let since = (to - measure::SHORT_SPAN_S).max(holes.look_back_from(to));
         let mut peaks = self.heard_peaks(since, to, bph);
-        let settled = peaks.partition_point(|p| p.time < self.settled_to);
+        // The peaks before the new beats, settled or not: those a quiet
+        // pass kept where the new beats now are are not counted twice, and
+        // beats settled past where a lock by the timing starts are kept.
+        let beat = 3600.0 / bph as f64;
+        let cut = chain
+            .get(first)
+            .map_or(self.settled_to, |b| b.time - 0.5 * beat);
+        let settled = peaks.partition_point(|p| p.time < cut);
         peaks.truncate(settled);
         let new_from = peaks.len();
         peaks.extend(chain[first..].iter().filter(|b| b.time < to));
@@ -1517,21 +1534,32 @@ impl LiveAnalyzer {
         self.found_bph = a.bph.is_none();
         self.logged_bph = Some(bph);
         let from = judged_from.max(off + 0.25);
+        let locks = self.locks.len();
         self.note_lock(from, &env);
         self.gather_rebuild_from(first);
-        // Heard after sound in which no watch was heard, the beats start
-        // here: no reading reaches back across where they start, as none
-        // reaches across a break (Norm 88 on #2696).
-        if from > since + 0.25 {
-            self.jump_at(from, false);
-        }
         self.settled_to = from;
         // The peaks it judged are the watch's beats now, not candidates
         // besides them: a verdict counts each once.
         self.candidates.retain(|c| c.time < from);
+        let beat = 3600.0 / bph as f64;
+        let ran_on = self
+            .beats
+            .last()
+            .is_some_and(|b| b.time >= from - 1.5 * beat);
         if !self.take_heard(x, &env, &d.beats, off, (from, to), (bph, true)) {
+            // No beats were taken at it: no lock.
+            self.locks.truncate(locks);
             self.let_go_of_guess();
             self.settled_to = to;
+            return;
+        }
+        // Heard after sound in which no watch was heard, the beats start
+        // here: no reading reaches back across where they start, as none
+        // reaches across a break (Norm 88 on #2696). Not where beats
+        // already settled run on into them; one the count made within a
+        // second of it is that break.
+        if from > since + 0.25 && !ran_on {
+            self.jump_at(from, true);
         }
     }
 
@@ -2918,6 +2946,7 @@ pub use kept_trend::keep_trend_point;
 mod numbering;
 pub use numbering::NumberingSeen;
 mod rebuild;
+mod refused;
 mod unheard;
 pub use unheard::{heard_seconds, heard_spans, in_spans, unheard_spans};
 

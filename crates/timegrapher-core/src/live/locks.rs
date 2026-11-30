@@ -41,6 +41,19 @@ struct Sided {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Locks(Vec<Lock>);
 
+impl Locks {
+    /// How many locks there have been.
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Forget the locks after the first `n`: a lock whose beats were not
+    /// taken after all.
+    pub(super) fn truncate(&mut self, n: usize) {
+        self.0.truncate(n);
+    }
+}
+
 impl LiveAnalyzer {
     /// Auto has just locked on: its beats from `from_s` on are read at
     /// this rate, with this template. With a rate set, the rate the
