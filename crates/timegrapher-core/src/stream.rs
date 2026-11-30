@@ -1554,6 +1554,45 @@ pub fn first_beats_in(
 mod tests {
     use super::*;
 
+    /// The synth watch at 15 dB, 28,800 bph, `duration_s` long.
+    fn quiet_watch(duration_s: f64) -> crate::audio::Audio {
+        let c = crate::synth::SynthConfig {
+            duration_s,
+            snr_db: 15.0,
+            ..Default::default()
+        };
+        crate::synth::generate(&c, |_| 280.0, |_| 0.0)
+    }
+
+    /// A file's read on Auto hears live's lock by the timing where the
+    /// 10 s it judges spans the chunks the file is read in: the tail held
+    /// across them is [`crate::live::FINDING_S`], not a window (Trevor
+    /// 158 on #2696). A chunk that does not run on from the last drops
+    /// the peaks kept before it.
+    #[test]
+    fn a_files_read_hears_a_lock_by_the_timing_across_its_chunks() {
+        let a = quiet_watch(30.0);
+        let fs = a.sample_rate as f64;
+        let cfg = AnalysisConfig::default();
+        let n = (2.0 * fs) as usize;
+        let mut w = LockWatch::default();
+        for (k, x) in a.samples.chunks(n).enumerate() {
+            w.listen(x, k * n, f64::INFINITY, fs, 28_800, &cfg);
+        }
+        assert!(w.heard(28_800));
+        let mut w = LockWatch::default();
+        w.listen(&a.samples[..3 * n], 0, f64::INFINITY, fs, 28_800, &cfg);
+        assert!(!w.peaks.is_empty());
+        let x0 = 10 * n;
+        w.listen(&a.samples[x0..x0 + n], x0, f64::INFINITY, fs, 28_800, &cfg);
+        let start = x0 as f64 / fs;
+        assert!(
+            w.peaks.iter().all(|p| p.time >= start),
+            "{:?}",
+            w.peaks.first()
+        );
+    }
+
     /// Rule 2 of #2448 asks the sound only for a test's position with
     /// no watch heard at the take's rate, from its sound, and names a
     /// rate only where it is not the take's.

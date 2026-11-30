@@ -158,6 +158,13 @@ impl LiveAnalyzer {
     /// on: a lock by the timing reads its beats from the start of the
     /// sound it judged ([`Self::lock_by_timing`]), so the first chunk
     /// starts there too, not at the window it locked in.
+    /// The sample the template rebuild's gathering starts at, once it has
+    /// started, for the tests.
+    #[cfg(test)]
+    pub(super) fn rebuild_gathered_from(&self) -> Option<u64> {
+        self.rebuild.gather.as_ref().map(|g| g.0)
+    }
+
     pub(super) fn gather_rebuild_from(&mut self, g0: u64) {
         if self.rebuild.gather.is_none() && !self.rebuild.done {
             self.rebuild.from = Some(g0);

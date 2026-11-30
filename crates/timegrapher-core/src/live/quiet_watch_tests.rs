@@ -337,3 +337,113 @@ fn a_reading_across_a_break_reads_no_beats_kept_by_the_timing() {
     assert!(before.is_some());
     assert!(across.rate_s_per_day.is_some(), "{across:?}");
 }
+
+/// `count` peaks at 28,800 bph, numbered on, each off its beat by a
+/// uniform draw whose scatter is `fraction` of a beat (a fixed draw).
+fn peaks_scattered(count: i64, fraction: f64) -> Vec<Beat> {
+    let beat = 3600.0 / 28_800.0;
+    let mut seed: u64 = 2584;
+    (0..count)
+        .map(|i| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let u = (seed >> 11) as f64 / (1u64 << 53) as f64;
+            let off = (2.0 * u - 1.0) * 3f64.sqrt() * fraction * beat;
+            Beat {
+                index: i,
+                time: 0.05 + i as f64 * beat + off,
+                quality: 1.0,
+            }
+        })
+        .collect()
+}
+
+/// The timing hears a watch only where its scatter is under
+/// [`beats::NOISE_DOUBT_FRACTION`] (Norm 72 on #2584): the doubt band,
+/// where the reading would ask the beats' sound, never locks by the
+/// timing, and a scatter past it hears no watch (Trevor 158 on #2696).
+#[test]
+fn the_timing_hears_only_a_scatter_under_the_doubt_band() {
+    let to = 0.05 + 80.0 * 3600.0 / 28_800.0;
+    let none = Cuts::none();
+    let hears = |f: f64| timing_hears_peaks(&peaks_scattered(80, f), 28_800, to, &none);
+    assert!(hears(0.002));
+    assert!(!hears(0.01));
+    assert!(!hears(0.05));
+}
+
+/// On Auto a quiet pass reads its peaks at the rate guessed over the
+/// held 10 s (Norm 72 on #2584): at 10 dB the 4 s window's own guess
+/// wanders, and with it the timing never hears the watch. Live locks on
+/// at 28,800 by 12 s.
+#[test]
+fn a_watch_at_10_db_locks_on_auto_by_the_held_guess() {
+    let a = watch_at(12.0, 10.0);
+    let live = listen_with(&a.samples, a.sample_rate, None, &mut |_, _| {});
+    assert_eq!(live.bph(), Some(28_800));
+}
+
+/// The timing judges no peak from before a break (Trevor 158 on #2696):
+/// a 15 dB watch broken at 5 s locks by the timing only once it has a
+/// whole 10 s after the break, and keeps no beat from before it.
+#[test]
+fn the_timing_judges_nothing_across_a_break() {
+    let a = watch_at(25.0, 15.0);
+    let fs = a.sample_rate as usize;
+    let mut live = LiveAnalyzer::new(a.sample_rate, cfg_at(None));
+    let mut held = Vec::new();
+    for (i, b) in a.samples.chunks(fs / 10).enumerate() {
+        live.push(b);
+        if i + 1 == 50 {
+            live.set_breaks(vec![5.0]);
+        }
+        if (i + 1) % 10 == 0 {
+            held.push(((i + 1) / 10, live.bph()));
+        }
+    }
+    for (t, bph) in &held {
+        if *t <= 14 {
+            assert_eq!(*bph, None, "{t} s: {held:?}");
+        }
+    }
+    assert!(held.contains(&(17, Some(28_800))), "{held:?}");
+    assert!(live.beats().iter().all(|b| b.time >= 5.0));
+}
+
+/// A lock by the timing at a rate set is not a rate found (Trevor 158 on
+/// #2696): on Auto it is.
+#[test]
+fn a_lock_by_the_timing_finds_a_rate_only_on_auto() {
+    let a = watch_at(12.0, 15.0);
+    for (bph, found) in [(None, true), (Some(28_800), false)] {
+        let live = listen_with(&a.samples, a.sample_rate, bph, &mut |_, _| {});
+        assert!(live.template.is_some(), "{bph:?}");
+        assert_eq!(live.found_bph, found, "{bph:?}");
+    }
+}
+
+/// After a lock by the timing, the template is built again from the
+/// sound where the judged beats start, not from the window it locked in
+/// (Trevor 158 on #2696).
+#[test]
+fn a_lock_by_the_timing_rebuilds_from_the_judged_sound() {
+    let a = watch_at(12.0, 15.0);
+    let live = listen_with(&a.samples, a.sample_rate, None, &mut |_, _| {});
+    let first = live.beats().first().map(|b| b.time).unwrap();
+    let from = live.rebuild_gathered_from().expect("gathering");
+    let from_s = from as f64 / a.sample_rate as f64;
+    assert!(from_s <= first && first - from_s < 0.5, "{from_s} {first}");
+}
+
+/// A new position forgets the held guess, so a watch heard there in the
+/// same 5 s step is not read at the rate guessed before (Trevor 158 on
+/// #2696).
+#[test]
+fn a_restart_forgets_the_held_guess() {
+    let a = watch_at(12.0, 15.0);
+    let mut live = listen_with(&a.samples, a.sample_rate, None, &mut |_, _| {});
+    assert!(live.held_guess.0.is_some());
+    live.restart();
+    assert!(live.held_guess.0.is_none());
+}
