@@ -333,6 +333,59 @@ fn the_folder_is_held_to_its_size_by_the_least_recently_used() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A `.part` left by a write that never finished is removed once it has
+/// been untouched for an hour; a newer one, maybe still being written,
+/// one changed after the sweep began, and any other file are left alone
+/// (#2571).
+#[test]
+fn a_stale_part_is_removed_when_the_folder_is_held() {
+    let dir = folder("stale-part");
+    let now = SystemTime::now();
+    for (name, changed) in [
+        ("old.1-0.part", now - STALE_PART - Duration::from_secs(1)),
+        ("new.1-1.part", now - STALE_PART + Duration::from_secs(60)),
+        ("later.1-2.part", now + Duration::from_secs(60)),
+        ("other.txt", now - STALE_PART * 2),
+        ("copy", now - STALE_PART * 2),
+    ] {
+        let p = dir.join(name);
+        fs::write(&p, vec![0u8; 10]).unwrap();
+        set_changed(&p, changed);
+    }
+    hold_to(&dir, KEEP_BYTES);
+    let mut left: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        ["copy", "later.1-2.part", "new.1-1.part", "other.txt"]
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A `.part` whose write fails partway (a full disk) is removed, not
+/// left behind; one already there is never written over (#2571).
+#[test]
+fn a_failed_write_leaves_no_part() {
+    let dir = folder("failed-part");
+    let part = dir.join("k.1-0.part");
+    let got = write_part(&part, |f| {
+        f.write_all(&[0u8; 100])?;
+        Err(io::Error::other("disk full"))
+    });
+    assert!(got.is_err());
+    assert!(!part.exists());
+    fs::write(&part, b"someone else's").unwrap();
+    assert!(write_part(&part, |f| f.write_all(b"mine")).is_err());
+    assert_eq!(fs::read(&part).unwrap(), b"someone else's");
+    write_part(&dir.join("k.1-1.part"), |f| f.write_all(b"mine")).unwrap();
+    assert_eq!(fs::read(dir.join("k.1-1.part")).unwrap(), b"mine");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A window's culled sides' edges are kept in the copy and read back
 /// (#1333).
 #[test]

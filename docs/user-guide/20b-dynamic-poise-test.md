@@ -33,7 +33,7 @@ once round, 7 ± 1° each way, so part of the wave may be isochronism."
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | **View** | **Plot** and **Dial**, each on or off: the rate along a line, the hour at the top across it, and round a watch face with 12H at the top, further out when faster. With both on they sit side by side, the Dial square, where the pane is wide enough, else one over the other. With both off, the table and the words stand alone. The same points, wave and words. Kept between runs. | Plot to read the numbers; Dial to see at a glance which side of the watch is fast; both to do each at once. |
+| 1 | **View** | **Plot**, **Dial** and **Balance**, each on or off: the rate along a line, the hour at the top across it; round a watch face with 12H at the top, further out when faster; and the balance seen from the back (below). Those on sit side by side, the Dial and the Balance square, where the pane is wide enough, else one over the other. With all off, the table and the words stand alone. Kept between runs. | Plot to read the numbers; Dial to see at a glance which side of the watch is fast; Balance to see where to correct, as the balance lies on the bench. |
 | | **New Test** | Sets the test up on a clear Bench at 9H at the top, and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** takes its place until then. | To begin. |
 | | **Settle** and **Each Position** | The seconds the watch settles after each turn, and the seconds each position is measured. Every guided test shares these two (chapter 20): changing them here changes them in the Positions Test and the Complication Test too. | Longer gives a smaller ± (M7), which the fit needs. |
 | | **Copy** | The watch, its calibre, the table, and the fit in words, with tabs between the columns. | To paste into a spreadsheet or a message. |
@@ -111,6 +111,53 @@ For these, Info says which.
 round, clear of its ±, Info adds that part of the wave may be the
 watch's isochronism (chapter 19): a lower amplitude at some hours moves
 the rate there too, in the same once-round pattern.
+
+## The Balance, Seen From the Back
+
+![The Balance view: twelve screws, the heavy spot near screws 5 and 6](images/dynamic-poise-balance.png)
+
+The **Balance** view draws the balance as you see it with the case back
+open: inside the case outline, crown at 9H, **12H** marked at the top.
+Where the heavy spot is named, a filled **Heavy** sits on the rim where
+it is, and a hollow **Light** opposite. Seen from the back, left and
+right swap: a heavy spot named "9H at the top" is drawn on the crown's
+side. Where no heavy spot is named, the view says so.
+
+Under the drawing, for the watch picked in Watches (chapter 22):
+
+- **Plain Rim**, **Screws** or **Screws with Washers**: the kind of
+  balance. It is kept with the watch.
+- **Screw Count**, for a balance with screws, from 2 to 24. Setting it
+  spaces the screws evenly; drag each screw round the rim to where it
+  really is. They are numbered 1 onwards, clockwise from the one nearest
+  12H, and the one or two nearest the heavy spot are filled.
+- **Record Trial…**: after a test that names a heavy spot, and once it
+  is kept, records the trial correction you then make. Its dialog shows
+  the balance again: click it for **Where** (it starts at the heavy spot,
+  on the nearest screw), and pick **What** was done there (**Removed** on
+  a plain rim; **Turned In** or **Turned Out** on screws; and **Washer
+  Added** or **Washer Removed** with washers). **Record** keeps it with
+  the test's take.
+
+The next Dynamic Poise Test of the watch is set against that trial: the
+test before it, the trial, and this test give how much the trial moved
+the heavy spot, and so how much more is needed and where. On a plain rim
+the drawing marks the place and the amount still to come off; on screws,
+the one or two screws to work and which way, each with a level from
+**Very Small** to **Very Large**. The heavy spot's box ends with the short
+answer ("Still needed: …"), and Info gives it in full with its range.
+Where no amount can be given, the box says why in a few words: "none clear
+of the noise" (the trial took the heavy spot off, as far as the test can
+tell), "trial not seen" (make a larger trial at the same place) or "can't
+say"; hold the pointer over the balance, or open Info, for the whole
+sentence.
+
+Record Trial… needs the test kept in the watch's own takes, not in
+Unsorted: move it there first. One trial is kept with each test; recording
+another replaces it.
+
+The trial is kept as it was, with the balance's screws then: dragging a
+screw later doesn't change it.
 
 ## Why This Way
 

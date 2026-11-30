@@ -111,9 +111,10 @@ pub struct Settings {
     /// The Current Position card's 6 | 10: ten offers the four 45° stops
     /// too. One setting with the Dynamic Poise pane's.
     pub ten_positions: bool,
-    /// The Dynamic Poise pane's Plot and Dial, each on or off (#1729),
-    /// and its Info panel.
-    pub poise_views: [bool; 2],
+    /// The Dynamic Poise pane's Plot, Dial and Balance, each on or off
+    /// (#1729, #2672), and its Info panel.
+    #[serde(flatten)]
+    pub poise_views: PoiseViews,
     pub poise_info: bool,
     /// The Complication pane's Info panel.
     pub complication_info: bool,
@@ -226,7 +227,7 @@ impl Default for Settings {
             positions_settle_s: crate::guided::SETTLE_S,
             positions_measure_s: crate::guided::MEASURE_S,
             ten_positions: false,
-            poise_views: crate::app::POISE_VIEWS,
+            poise_views: PoiseViews::default(),
             poise_info: false,
             complication_info: false,
             scope: scope::View::default(),
@@ -249,6 +250,45 @@ impl Default for Settings {
             agc_on: Vec::new(),
             watch_list_shows: None,
             after_save_command: String::new(),
+        }
+    }
+}
+
+/// The Dynamic Poise pane's Plot, Dial and Balance on or off, kept as
+/// `poise_views` (Plot and Dial, as builds before Balance keep them) and
+/// `poise_balance_view`, so a build before Balance still reads the
+/// settings, and its own keep Balance as it was (Felix 121 on #2690).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(from = "KeptPoiseViews", into = "KeptPoiseViews")]
+pub struct PoiseViews(pub [bool; 3]);
+
+impl Default for PoiseViews {
+    fn default() -> PoiseViews {
+        PoiseViews(crate::app::POISE_VIEWS)
+    }
+}
+
+/// [`PoiseViews`] as the settings file keeps it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct KeptPoiseViews {
+    poise_views: Option<[bool; 2]>,
+    poise_balance_view: Option<bool>,
+}
+
+impl From<KeptPoiseViews> for PoiseViews {
+    fn from(k: KeptPoiseViews) -> PoiseViews {
+        let [plot, dial, balance] = crate::app::POISE_VIEWS;
+        let [plot, dial] = k.poise_views.unwrap_or([plot, dial]);
+        PoiseViews([plot, dial, k.poise_balance_view.unwrap_or(balance)])
+    }
+}
+
+impl From<PoiseViews> for KeptPoiseViews {
+    fn from(v: PoiseViews) -> KeptPoiseViews {
+        let [plot, dial, balance] = v.0;
+        KeptPoiseViews {
+            poise_views: Some([plot, dial]),
+            poise_balance_view: Some(balance),
         }
     }
 }
@@ -293,5 +333,36 @@ mod tests {
         o.insert("maps_log".into(), true.into());
         let s: Settings = serde_json::from_value(v).unwrap();
         assert!(s.periods_db && s.maps_db);
+    }
+
+    /// Settings kept before the Balance view keep their Plot and Dial,
+    /// and Balance starts on; Balance is kept beside them, and
+    /// `poise_views` stays two, so a build before Balance reads these
+    /// settings whole (Felix 121 on #2690).
+    #[test]
+    fn older_poise_views_keep_plot_and_dial_and_balance_starts_on() {
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(v["poise_views"], serde_json::json!([true, false]));
+        assert_eq!(v["poise_balance_view"], serde_json::json!(true));
+        v["poise_views"] = serde_json::json!([false, true]);
+        v.as_object_mut().unwrap().remove("poise_balance_view");
+        v["poise_info"] = true.into();
+        let s: Settings = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(s.poise_views, PoiseViews([false, true, true]));
+        assert!(s.poise_info);
+        let mut s = s;
+        s.poise_views = PoiseViews([true, false, false]);
+        let kept = serde_json::to_value(&s).unwrap();
+        assert_eq!(kept["poise_views"], serde_json::json!([true, false]));
+        let back: Settings = serde_json::from_value(kept.clone()).unwrap();
+        assert_eq!(back.poise_views, PoiseViews([true, false, false]));
+        // A build before Balance: `[bool; 2]`, unknown keys passed over.
+        #[derive(Deserialize)]
+        struct Older {
+            poise_views: [bool; 2],
+            poise_info: bool,
+        }
+        let older: Older = serde_json::from_value(kept).unwrap();
+        assert_eq!((older.poise_views, older.poise_info), ([true, false], true));
     }
 }

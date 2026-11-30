@@ -2738,8 +2738,13 @@ fn beat_error_after_a_splice_is_a_figure_or_worded() {
     // Half a beat (62.5 ms at 28800) slipped: the same watch, later.
     let first = relock_watch(28_800, 25.0);
     let slipped: Vec<f32> = relock_watch(28_800, 8.0)[3_000..].to_vec();
-    let slip = beat_error_after(&first, &slipped);
-    let relock = beat_error_after(&first, &relock_watch(21_600, 8.0));
+    let relocked = relock_watch(21_600, 8.0);
+    // The two splices at once: each listens in an app and a folder of
+    // its own.
+    let (slip, relock) = timegrapher_core::cores::both(
+        || beat_error_after(&first, &slipped),
+        || beat_error_after(&first, &relocked),
+    );
     eprintln!("slip {slip:?}, relock {relock:?} (read's sides with live's lost, worded)");
 }
 

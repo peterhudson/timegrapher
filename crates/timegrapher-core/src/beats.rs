@@ -10,8 +10,9 @@
 //! rebuilt from its own beats.
 
 use crate::dsp::{argmax, correlate, median_f32, moving_average, parabolic, upper_median_f32};
-use realfft::RealFftPlanner;
+use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use serde::Serialize;
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// Standard beat rates in vibrations (beats) per hour.
 pub const STANDARD_BPH: [u32; 11] = [
@@ -83,9 +84,7 @@ pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
     let seg = &smooth[..];
     let mean = seg.iter().map(|&v| v as f64).sum::<f64>() / n as f64;
     let l = (2 * n).next_power_of_two();
-    let mut planner = RealFftPlanner::<f64>::new();
-    let fwd = planner.plan_fft_forward(l);
-    let inv = planner.plan_fft_inverse(l);
+    let (fwd, inv) = guess_plans(l);
     let mut buf = vec![0.0f64; l];
     for (b, &v) in buf.iter_mut().zip(seg) {
         *b = v as f64 - mean;
@@ -132,6 +131,17 @@ pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
         Some(b) if supported.iter().all(|s| b % s == 0) => b,
         _ => previous,
     }
+}
+
+/// The forward and inverse plans of an `l`-point real FFT, made once per
+/// length for the whole process: making a plan the size [`guess_bph`]
+/// takes costs more than running it, and a plan is the same whichever
+/// call made it.
+fn guess_plans(l: usize) -> (Arc<dyn RealToComplex<f64>>, Arc<dyn ComplexToReal<f64>>) {
+    static PLANNER: LazyLock<Mutex<RealFftPlanner<f64>>> =
+        LazyLock::new(|| Mutex::new(RealFftPlanner::new()));
+    let mut planner = PLANNER.lock().unwrap_or_else(|e| e.into_inner());
+    (planner.plan_fft_forward(l), planner.plan_fft_inverse(l))
 }
 
 /// Length of the stretches [`sound_onset`] judges, seconds: longer than

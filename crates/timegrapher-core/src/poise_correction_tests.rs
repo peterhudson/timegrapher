@@ -396,6 +396,7 @@ fn a11_four_positions_in_a_test_give_no_share() {
             }
         );
         assert!(r.text.contains("has 4 upright positions"), "{}", r.text);
+        assert_eq!(r.short_text, "Still needed: can't say");
     }
 }
 
@@ -418,6 +419,7 @@ fn a12_a_heavy_spot_within_the_noise_is_done() {
         "{}",
         r.text
     );
+    assert_eq!(r.short_text, "Still needed: none clear of the noise");
     let near = Case { h: 18.0, ..BASE };
     let mut done = 0;
     for _ in 0..200 {
@@ -1232,7 +1234,7 @@ fn the_level_follows_the_step_or_each_screw_not_the_point() {
     let after = none.state(&mut rng, 1, none.u1(), -5.0);
     let r = correct(&before, &after, None, &none.trial(), None, None);
     assert_eq!(r.outcome, Outcome::NotSeen);
-    assert_eq!(r.short_text, r.text);
+    assert_eq!(r.short_text, "Still needed: trial not seen");
 }
 
 /// The range is the union over the k window, not the best k's alone
@@ -1302,10 +1304,8 @@ fn a_range_that_holds_zero_offers_no_removal() {
         "{}",
         r.text
     );
-    assert_eq!(
-        r.short_text,
-        "The range reaches 0, so no removal is offered. Re-test with more positions."
-    );
+    // The short form (Hugh 79 on #2690); the sentence stays in `text`.
+    assert_eq!(r.short_text, "Still needed: can't say");
 }
 
 /// Check 5 over the whole window (Trevor 149's mutant on #2676): a trial

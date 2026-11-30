@@ -75,6 +75,9 @@ pub(super) struct GuidedTest {
     /// answered, and for the Positions Test whether just after winding
     /// (`None`) or the 24 hour half.
     pub(super) guided_after_ask: Option<(guided::Kind, Option<guided::FullWind>)>,
+    /// The Dynamic Poise pane's trial correction for the test on show
+    /// (#2672).
+    pub(super) poise_trial: poise_pane::TrialState,
 }
 
 /// The Current Position card before a test was set up on it: its
@@ -112,6 +115,7 @@ impl Default for GuidedTest {
             ten_positions: false,
             guided_measure_s: guided::MEASURE_S,
             guided_after_ask: None,
+            poise_trial: Default::default(),
         }
     }
 }

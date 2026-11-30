@@ -2070,6 +2070,24 @@ fn read_time(samples: &[f32], fs: u32) -> f64 {
     t0.elapsed().as_secs_f64()
 }
 
+/// Heard as it comes nothing waits: the figures trail by two reads at
+/// most, which must stay within this (Norm's ruling on #1987). A runner
+/// other jobs share counts their queue for cores in the wall clock, so CI
+/// sets `OTG_SHARED_RUNNER` there and the check is skipped (#2609).
+/// Everywhere else, the check runs.
+fn lag_within_cap(read: f64) {
+    const LIVE_LAG_MAX_S: f64 = 2.0;
+    if std::env::var_os("OTG_SHARED_RUNNER").is_some_and(|v| !v.is_empty()) {
+        eprintln!("the lag check is skipped on a shared runner");
+        return;
+    }
+    assert!(
+        2.0 * read <= LIVE_LAG_MAX_S,
+        "the figures trail by {} s",
+        2.0 * read
+    );
+}
+
 /// A reading's figures, their ±s and the caveats on them, as text: what
 /// a read as a file gives (#1987), not the listening state.
 fn figures(r: &LiveReading) -> String {
@@ -2218,14 +2236,7 @@ fn live_figures_before_the_template_is_built_again_are_the_saved_takes() {
         2.0 * read
     );
     eprintln!("fed fast, the figures were {most_behind:.3} s behind at most");
-    // Heard as it comes nothing waits: the figures trail by two reads at
-    // most, which must stay within this (Norm's ruling on #1987).
-    const LIVE_LAG_MAX_S: f64 = 2.0;
-    assert!(
-        2.0 * read <= LIVE_LAG_MAX_S,
-        "the figures trail by {} s",
-        2.0 * read
-    );
+    lag_within_cap(read);
     std::fs::remove_dir(&dir).unwrap();
 }
 

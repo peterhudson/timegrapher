@@ -54,6 +54,23 @@ pub struct State {
     pub points: Vec<Point>,
 }
 
+impl State {
+    /// A test's upright positions among `readings`, at `wind_h`: each
+    /// reading [`poise::point`] takes.
+    pub fn of<'a>(
+        readings: impl IntoIterator<Item = &'a crate::session::Reading>,
+        wind_h: Option<f64>,
+    ) -> State {
+        State {
+            wind_h,
+            points: readings
+                .into_iter()
+                .filter_map(|r| poise::point(r.position, &r.measurement))
+                .collect(),
+        }
+    }
+}
+
 /// One side of the comparison, as its words name it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Side {

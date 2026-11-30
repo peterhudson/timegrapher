@@ -864,6 +864,10 @@ jobs:
         # 5.3 minutes at 7b311d7 (run 45669855332). The test binaries run one
         # after another, so the multi-position take's test adds about 400 s.
         timeout-minutes: 20
+        # A runner other jobs share skips the live-lag check, which times a
+        # read by the wall clock (#2609); a GitHub-hosted one runs it.
+        env:
+          OTG_SHARED_RUNNER: ${{ runner.environment != 'github-hosted' && '1' || '' }}
         run: |
           set -o pipefail
           cargo test --locked --release -p timegrapher-core --test equivalence --test wheel_lines --test take_context -- --nocapture 2>&1 | tee equivalence.txt

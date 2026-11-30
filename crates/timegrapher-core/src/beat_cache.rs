@@ -53,6 +53,10 @@ pub const SPANS: u64 = 16;
 /// A take whose newest file changed this recently may still be recording:
 /// no copy is kept of it.
 const STILL_WRITING: Duration = Duration::from_secs(120);
+/// A `.part` untouched this long is from a write that never finished
+/// (the app closed or the disk filled between writing and renaming it):
+/// [`hold_to`] removes it, as the library clears its stale adds (#1970).
+const STALE_PART: Duration = Duration::from_secs(3600);
 /// The copies' total size the folder is held to; the least recently used
 /// go first.
 pub const KEEP_BYTES: u64 = 2 << 30;
@@ -378,12 +382,26 @@ fn put(dir: &Path, key: &str, log: &BeatLog, peak: f32) -> io::Result<()> {
     static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let part = dir.join(format!("{key}.{}-{n}.part", std::process::id()));
-    fs::write(&part, &bytes)?;
+    write_part(&part, |f| f.write_all(&bytes))?;
     crate::recorder::rename_settled(&part, &dir.join(key)).inspect_err(|_| {
         let _ = fs::remove_file(&part);
     })?;
     hold_to(dir, KEEP_BYTES);
     Ok(())
+}
+
+/// Create `part`, a file of this write's own name (never one already
+/// there), and `fill` it; on any error, what was written of it is
+/// removed, so a full disk leaves no half copy behind (#2571).
+fn write_part(part: &Path, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<()> {
+    let mut f = fs::File::create_new(part)?;
+    let filled = fill(&mut f);
+    // Closed first: an open file can't be removed on Windows.
+    drop(f);
+    if filled.is_err() {
+        let _ = fs::remove_file(part);
+    }
+    filled
 }
 
 fn recently_changed(f: &Path) -> bool {
@@ -395,17 +413,33 @@ fn recently_changed(f: &Path) -> bool {
 }
 
 /// Remove the least recently used copies in `dir` until they come to no
-/// more than `keep` bytes.
+/// more than `keep` bytes, and every `.part` left there untouched for
+/// [`STALE_PART`] by a write that never finished (#2571).
 fn hold_to(dir: &Path, keep: u64) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
+    let now = SystemTime::now();
     let mut kept: Vec<(SystemTime, u64, PathBuf)> = entries
         .flatten()
         .filter_map(|e| {
             let m = e.metadata().ok()?;
-            (m.is_file() && e.path().extension().is_none())
-                .then(|| Some((m.modified().ok()?, m.len(), e.path())))?
+            let path = e.path();
+            if !m.is_file() {
+                return None;
+            }
+            let changed = m.modified().ok()?;
+            match path.extension() {
+                None => Some((changed, m.len(), path)),
+                Some(x) if x == "part" => {
+                    let age = now.duration_since(changed).ok()?;
+                    if age >= STALE_PART {
+                        let _ = fs::remove_file(&path);
+                    }
+                    None
+                }
+                Some(_) => None,
+            }
         })
         .collect();
     kept.sort();

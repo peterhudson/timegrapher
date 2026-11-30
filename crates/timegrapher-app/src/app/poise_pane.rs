@@ -11,17 +11,24 @@ use timegrapher_core::poise::{self, PoiseFit};
 use timegrapher_core::poise_case;
 use timegrapher_core::poise_picture;
 
+#[path = "poise_balance.rs"]
+mod poise_balance;
+pub(super) use poise_balance::TrialState;
+use poise_balance::{BalanceAction, BalanceIn};
+
 /// How the pane draws the rate by the hour at the top: along a line, or
 /// round a watch face.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PoiseView {
     Plot,
     Dial,
+    /// The balance seen from the back, with Heavy and Light (#2672).
+    Balance,
 }
 
-/// The views on at first: the Plot alone, as the pane showed before the
-/// two became toggles (#1729).
-pub const POISE_VIEWS: [bool; 2] = [true, false];
+/// The views on at first: the Plot, as the pane showed before the views
+/// became toggles (#1729), and the Balance (Hugh's spec on #2672).
+pub const POISE_VIEWS: [bool; 3] = [true, false, true];
 
 /// The picture's height, points, and the width below which it goes over
 /// the table rather than beside it (Hugh, #1499).
@@ -93,16 +100,14 @@ impl TimegrapherApp {
             .filter(|t| t.kind == guided::Kind::Poise)
     }
 
-    /// The pane's toolbar: View first (Hugh's spec), New Test or Cancel
-    /// Test while none runs, the Settle and Each Position the Positions
-    /// Test shares, Save as Text… and Copy.
-    pub(super) fn poise_settings(&mut self, ui: &mut egui::Ui) {
+    /// View's toggles: Plot, Dial and Balance, each on or off.
+    fn poise_view_toggles(&mut self, ui: &mut egui::Ui) {
         theme::keep_next(ui);
         theme::tool_field(
             ui,
             "View",
-            "The rate by the hour at the top, along a line, round a watch face, or both side \
-             by side: the same points, wave and words",
+            "The rate by the hour at the top, along a line or round a watch face, and the \
+             balance seen from the back: side by side where there is room",
             |ui| {
                 for (i, (name, hint)) in [
                     ("Plot", "Rate along a line, the hour at the top across it"),
@@ -110,21 +115,33 @@ impl TimegrapherApp {
                         "Dial",
                         "Rate round a watch face, 12H at the top, further out when faster",
                     ),
+                    (
+                        "Balance",
+                        "The balance at rest seen from the back, with Heavy and Light where \
+                         the heavy spot is named, and the watch's balance and screws",
+                    ),
                 ]
                 .into_iter()
                 .enumerate()
                 {
-                    let mut on = self.bench.panes_view.poise_views[i];
+                    let mut on = self.bench.panes_view.poise_views.0[i];
                     if theme::toggle(ui, name, &mut on)
                         .on_hover_text(hint)
                         .clicked()
                     {
-                        self.bench.panes_view.poise_views[i] =
-                            !self.bench.panes_view.poise_views[i];
+                        self.bench.panes_view.poise_views.0[i] =
+                            !self.bench.panes_view.poise_views.0[i];
                     }
                 }
             },
         );
+    }
+
+    /// The pane's toolbar: View first (Hugh's spec), New Test or Cancel
+    /// Test while none runs, the Settle and Each Position the Positions
+    /// Test shares, Save as Text… and Copy.
+    pub(super) fn poise_settings(&mut self, ui: &mut egui::Ui) {
+        self.poise_view_toggles(ui);
         theme::bar_gap(ui);
         let running = self.guided_running();
         if !running {
@@ -272,9 +289,18 @@ impl TimegrapherApp {
         let kept = self.poise_kept(ui.ctx());
         let short = self.poise_short(ui.ctx());
         let info = self.bench.panes_view.poise_info;
-        let view = self.bench.panes_view.poise_views;
+        let view = self.bench.panes_view.poise_views.0;
         let settle = (self.session.settle_len(), self.bench.test.guided_measure_s);
-        let action = poise_body(
+        // The Balance view, worked out only while it shows (#1830).
+        let balance = view[2].then(|| {
+            let readings = match self.poise_test() {
+                Some(t) => t.readings_so_far().to_vec(),
+                None => kept.clone().unwrap_or_default(),
+            };
+            let heavy = heavy_deg(guided::poise_fit(&readings).as_ref());
+            (self.poise_balance_in(ui.ctx(), &readings, heavy), heavy)
+        });
+        let (action, pressed) = poise_body(
             ui,
             (self.poise_test(), phase, live.as_ref()),
             (
@@ -283,12 +309,16 @@ impl TimegrapherApp {
                 self.bench.test.guided.is_none() && !self.running(),
             ),
             amp_now.as_deref(),
-            (view, info),
+            (view, info, balance.as_ref().map(|b| &b.0)),
             settle,
         );
         if let (Some(action), Some(now)) = (action, now) {
             self.apply_guided_action(action, now);
         }
+        if let (Some(p), Some((_, heavy))) = (pressed, &balance) {
+            self.apply_balance_action(p, *heavy);
+        }
+        self.trial_dialog(ui.ctx());
     }
 }
 
@@ -310,9 +340,9 @@ fn poise_body(
     ),
     (kept, short, done): Kept<'_>,
     amp_now: Option<&str>,
-    (view, info): ([bool; 2], bool),
+    (view, info, balance): ([bool; 3], bool, Option<&BalanceIn>),
     (settle_s, measure_s): (f64, f64),
-) -> Option<guided::Action> {
+) -> (Option<guided::Action>, Option<BalanceAction>) {
     let readings = match test {
         Some(t) => t.readings_so_far(),
         None => kept.unwrap_or_default(),
@@ -334,18 +364,24 @@ fn poise_body(
         .filter(|r| poise::point(r.position, &r.measurement).is_some())
         .count();
     let unfitted = poise::unfitted_text(measured, done);
+    let pressed = std::cell::Cell::new(None);
     let picture = |ui: &mut egui::Ui| {
-        picture_block(
+        let p = picture_block(
             ui,
             (readings, fit.as_ref(), &mean),
-            (view, &unfitted),
+            (view, &unfitted, balance),
             bottom,
         );
+        pressed.set(p.or(pressed.get()));
     };
-    let notes = guided::poise_table_notes(readings);
+    let mut notes = guided::poise_table_notes(readings);
+    // Core's whole answer on the trial, first under the fit (Hugh's spec).
+    if let Some(c) = balance.and_then(|b| b.correction.as_ref()) {
+        notes.insert(0, c.text.clone());
+    }
     let info_part = |ui: &mut egui::Ui| info_panel(ui, (fit.as_ref(), &unfitted), &notes);
     let kept_table = |ui: &mut egui::Ui| guided::poise_table(ui, readings, short);
-    test_body::test_body(
+    let action = test_body::test_body(
         ui,
         ("poise pane", &layout),
         (test, phase, live, amp_now),
@@ -358,15 +394,33 @@ fn poise_body(
             result: &picture,
             info: &info_part,
         },
-    )
+    );
+    (action, pressed.get())
 }
 
-/// Each of the two views, Plot then Dial (#1729).
-const VIEWS: [PoiseView; 2] = [PoiseView::Plot, PoiseView::Dial];
+/// The facts box's rows: core's heavy spot, then, where a trial is set
+/// against this test, core's one line on it in a row of its own, so a
+/// long answer never runs the box past the picture (Hugh 79, Walter 96 on
+/// #2690).
+fn facts_rows(heavy: (String, String), still: Option<&str>) -> Vec<(String, String)> {
+    std::iter::once(heavy)
+        .chain(still.map(|s| ("Trial".to_string(), s.to_string())))
+        .collect()
+}
+
+/// The heavy spot's name, the hour at the top when it hangs lowest,
+/// degrees, where the fit names one.
+fn heavy_deg(fit: Option<&PoiseFit>) -> Option<f64> {
+    fit?.heavy_spot.as_ref().map(|h| h.peak_deg.value)
+}
+
+/// Each of the three views, Plot, Dial then Balance (#1729, #2672).
+const VIEWS: [PoiseView; 3] = [PoiseView::Plot, PoiseView::Dial, PoiseView::Balance];
 
 /// The picture with core's words over it, in the room left above
-/// `bottom`: the views `shown`, side by side with the Dial square where
-/// both are on and there is room, else one over the other.
+/// `bottom`: the views `shown`, side by side with the Dial and the
+/// Balance square where more than one is on and there is room, else one
+/// over the other; what a press on the Balance asked for.
 fn picture_block(
     ui: &mut egui::Ui,
     (readings, fit, mean): (
@@ -374,26 +428,27 @@ fn picture_block(
         Option<&PoiseFit>,
         &Option<(f64, String)>,
     ),
-    (shown, unfitted): ([bool; 2], &str),
+    (shown, unfitted, balance): ([bool; 3], &str, Option<&BalanceIn>),
     bottom: f32,
-) {
+) -> Option<BalanceAction> {
     words(ui, fit, unfitted);
-    let both = shown == [true, true];
+    let both = shown[0] && shown[1];
+    // Core's one line on the trial in the heavy spot's row, whatever
+    // the answer (Hugh 79 on #2690); the sentence is in Info and the
+    // Balance's hover.
+    let still = balance
+        .and_then(|b| b.correction.as_ref())
+        .map(|c| c.short_text.clone());
     let pic = |ui: &egui::Ui, view: PoiseView| {
         let name = match view {
-            PoiseView::Plot => "plot",
             PoiseView::Dial => "dial",
+            _ => "plot",
         };
         // With both on, the heavy spot's plate once, on the plot (Hugh
         // on #1794).
         let facts = fit.filter(|_| !(both && view == PoiseView::Dial)).map(|f| {
-            FactBox::plain(
-                ui,
-                "poise facts",
-                name,
-                vec![f.heavy_spot_row()],
-                Vec::new(),
-            )
+            let rows = facts_rows(f.heavy_spot_row(), still.as_deref());
+            FactBox::plain(ui, "poise facts", name, rows, Vec::new())
         });
         Picture {
             points: poise_picture::points(readings),
@@ -401,6 +456,16 @@ fn picture_block(
             mean: mean.clone(),
             facts,
         }
+    };
+    let heavy = heavy_deg(fit);
+    let mut pressed = None;
+    let mut draw = |ui: &mut egui::Ui, view: PoiseView, rect: egui::Rect| match (view, balance) {
+        (PoiseView::Plot, _) => draw_plot(ui, rect, &pic(ui, view)),
+        (PoiseView::Dial, _) => draw_dial(ui, rect, &pic(ui, view)),
+        (PoiseView::Balance, Some(b)) => {
+            pressed = poise_balance::balance_view(ui, rect, b, heavy).or(pressed);
+        }
+        (PoiseView::Balance, None) => {}
     };
     let views: Vec<PoiseView> = VIEWS
         .into_iter()
@@ -410,35 +475,41 @@ fn picture_block(
     let w = ui.available_width().max(PICTURE_MIN_W);
     let room = picture_room(ui, bottom);
     let gap = test_body::GAP;
-    if views.len() == 2 && w >= 2.0 * PICTURE_MIN_W + gap {
-        // The Dial square, the Plot the rest of the width and the Dial's
-        // height (Hugh on #1794).
-        let d = ((w - gap) / 2.0).min(room).max(PICTURE_H);
-        let (plot_w, plot_h) = (w - gap - d, d);
+    let n = views.len() as f32;
+    if views.len() > 1 && w >= n * PICTURE_MIN_W + (n - 1.0) * gap {
+        // The Dial and the Balance square, the Plot the rest of the width
+        // and their height (Hugh on #1794).
+        let d = ((w - (n - 1.0) * gap) / n).min(room).max(PICTURE_H);
+        let squares = views.iter().filter(|v| **v != PoiseView::Plot).count() as f32;
+        let plot_w = w - (n - 1.0) * gap - squares * d;
         ui.horizontal_top(|ui| {
-            let (plot, _) = ui.allocate_exact_size(Vec2::new(plot_w, plot_h), egui::Sense::hover());
-            draw_plot(ui, plot, &pic(ui, PoiseView::Plot));
-            ui.add_space(gap - ui.spacing().item_spacing.x);
-            let (dial, _) = ui.allocate_exact_size(Vec2::splat(d), egui::Sense::hover());
-            draw_dial(ui, dial, &pic(ui, PoiseView::Dial));
+            for (i, &view) in views.iter().enumerate() {
+                if i > 0 {
+                    ui.add_space(gap - ui.spacing().item_spacing.x);
+                }
+                let size = match view {
+                    PoiseView::Plot => Vec2::new(plot_w, d),
+                    _ => Vec2::splat(d),
+                };
+                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                draw(ui, view, rect);
+            }
         });
-        return;
+        return pressed;
     }
-    let share = room / views.len() as f32;
+    let share = room / n.max(1.0);
     for view in views {
-        // The room left in the pane, never under PICTURE_H; the dial
-        // never taller than wide, the plot half as tall.
+        // The room left in the pane, never under PICTURE_H; the dial and
+        // the balance never taller than wide, the plot half as tall.
         let tallest = match view {
             PoiseView::Plot => w * PLOT_ASPECT,
-            PoiseView::Dial => w,
+            _ => w,
         };
         let h = share.min(tallest).max(PICTURE_H);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
-        match view {
-            PoiseView::Plot => draw_plot(ui, rect, &pic(ui, view)),
-            PoiseView::Dial => draw_dial(ui, rect, &pic(ui, view)),
-        }
+        draw(ui, view, rect);
     }
+    pressed
 }
 
 /// The room above `bottom` from where the picture starts, never under
@@ -1035,10 +1106,20 @@ fn case_reach() -> (f32, f32) {
 /// filled with the window, the colour behind the dial, and outlined
 /// (Hugh on #1772).
 fn dial_case(ui: &egui::Ui, painter: &egui::Painter, dial: &Dial) {
+    case_drawn(
+        ui,
+        painter,
+        dial.centre,
+        &poise_case::case(f64::from(dial.outer)),
+    );
+}
+
+/// The watch case `case` drawn round `centre`, as [`dial_case`] draws it:
+/// for the dial, and seen from the back round the Balance (#2672).
+fn case_drawn(ui: &egui::Ui, painter: &egui::Painter, centre: egui::Pos2, case: &poise_case::Case) {
     let pal = theme::pal(ui);
     let (face, line) = theme::case_colours(ui);
-    let case = poise_case::case(f64::from(dial.outer));
-    let at = |p: &[f64; 2]| dial.centre + Vec2::new(p[0] as f32, p[1] as f32);
+    let at = |p: &[f64; 2]| centre + Vec2::new(p[0] as f32, p[1] as f32);
     let outline = |s: &Vec<[f64; 2]>| s.iter().map(at).collect::<Vec<_>>();
     let width = |px: f64| px as f32;
     for s in &case.shapes {
@@ -1063,7 +1144,7 @@ fn dial_case(ui: &egui::Ui, painter: &egui::Painter, dial: &Dial) {
         );
     }
     painter.circle(
-        dial.centre,
+        centre,
         case.bezel_r as f32,
         pal.window,
         egui::Stroke::new(width(poise_case::BEZEL_LINE_PX), line),

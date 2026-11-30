@@ -266,6 +266,29 @@ pub fn back_view_deg(bearing_deg: f64) -> f64 {
     (180.0 - bearing_deg).rem_euclid(360.0)
 }
 
+/// A place on the balance seen from the back, `back_deg` clockwise from
+/// 12H seen from there, named as a heavy spot is named: [`back_view_deg`]
+/// turned back. The mirror and the half turn are each their own inverse,
+/// so it is the same sum.
+pub fn from_back_view_deg(back_deg: f64) -> f64 {
+    back_view_deg(back_deg)
+}
+
+/// The hour at the top when the crown hangs lowest: the crown is at the
+/// dial's 3H, so 9H.
+#[cfg(test)]
+pub(crate) const CROWN_DOWN_BEARING_DEG: f64 = 270.0;
+
+/// Where the crown is drawn round a case seen from the back, degrees
+/// clockwise from 12H seen from there: 9H, where the dial's 3H is (Hugh's
+/// amendment on #2672). From [`back_view_deg`], so the crown and every
+/// heavy spot are mirrored by the one sum. The tests hold the case's
+/// crown and the app's drawing to it.
+#[cfg(test)]
+pub(crate) fn crown_back_deg() -> f64 {
+    back_view_deg(CROWN_DOWN_BEARING_DEG)
+}
+
 /// `share` trials at `place_deg`, put onto the two screws of `screws_deg`
 /// either side of it, by the sine rule: w₁ = share·sin(φ₂ − γ)/sin(φ₂ − φ₁)
 /// and w₂ = share·sin(γ − φ₁)/sin(φ₂ − φ₁). Assumes identical screws at
@@ -804,6 +827,9 @@ fn test_name(t: Test) -> &'static str {
     }
 }
 
+/// The short form where no amount can be given (Hugh 79 on #2690).
+const CANT_SAY: &str = "Still needed: can't say";
+
 impl Correction {
     /// The answer in words: for a share, any note on where the trial moved
     /// the reading, the share and its place, the step, then the caveats.
@@ -828,11 +854,20 @@ impl Correction {
 
     /// The answer in one line: for a share, "Still needed: Small", or on
     /// screws each screw's level, "Still needed: Medium at 90° and Very
-    /// Small at 135°"; else the whole sentence ([`Correction::sentence`]).
+    /// Small at 135°"; else its short form (Hugh 79 on #2690): "none
+    /// clear of the noise" when done, "trial not seen", or "can't say"
+    /// for no share and a rim's range reaching 0. The whole sentence is
+    /// [`Correction::sentence`].
     pub fn still_needed(&self) -> String {
-        let Outcome::Share(s) = &self.outcome else {
-            return self.sentence();
+        let s = match &self.outcome {
+            Outcome::Share(s) => s,
+            Outcome::Done => return "Still needed: none clear of the noise".into(),
+            Outcome::NotSeen => return "Still needed: trial not seen".into(),
+            Outcome::NoShare { .. } => return CANT_SAY.into(),
         };
+        if matches!(self.trial.balance, Balance::Rim) && s.step <= 0.0 {
+            return CANT_SAY.into();
+        }
         let at = |l: Option<Level>, deg: f64| {
             l.map(|l| format!("{} at {}°", l.words(), fixed_text(deg, 0)))
         };

@@ -143,6 +143,20 @@ pub fn case(ring_r: f64) -> Case {
     }
 }
 
+/// The case seen from the back, as the Dynamic Poise pane's Balance view
+/// draws it round the balance (#2672): [`case`] mirrored left to right,
+/// so its crown is at 9H, the place
+/// [`crate::poise_correction::crown_back_deg`] gives.
+pub fn case_from_back(ring_r: f64) -> Case {
+    let c = case(ring_r);
+    let flip = |p: &[f64; 2]| [-p[0], p[1]];
+    Case {
+        shapes: c.shapes.iter().map(|s| mirrored(s, -1.0, 1.0)).collect(),
+        knurl: c.knurl.iter().map(|[a, b]| [flip(a), flip(b)]).collect(),
+        bezel_r: c.bezel_r,
+    }
+}
+
 /// How far from the middle the case reaches at `ring_r`: the crown's end.
 pub fn reach(ring_r: f64) -> f64 {
     CROWN_END * scale(ring_r)
@@ -279,6 +293,26 @@ pub fn convex_parts(p: &[[f64; 2]]) -> Vec<Vec<[f64; 2]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Seen from the back the crown is at 9H, where `crown_back_deg` puts
+    /// it: the crown's end, the case's widest point, lies that way round.
+    #[test]
+    fn the_case_from_the_back_has_its_crown_where_core_puts_it() {
+        let c = case_from_back(100.0);
+        let pts: Vec<[f64; 2]> = c.shapes.iter().flatten().copied().collect();
+        let widest = |sign: f64| pts.iter().map(|p| sign * p[0]).fold(0.0, f64::max);
+        assert!((widest(-1.0) - reach(100.0)).abs() < 1e-6);
+        assert!(widest(1.0) < widest(-1.0), "the crown on one side only");
+        // The crown's end, degrees clockwise from 12H, y down.
+        let end: Vec<&[f64; 2]> = pts.iter().filter(|p| -p[0] > reach(100.0) - 1e-6).collect();
+        let mid = end.iter().map(|p| p[1]).sum::<f64>() / end.len() as f64;
+        let deg = (-reach(100.0)).atan2(-mid).to_degrees().rem_euclid(360.0);
+        let want = crate::poise_correction::crown_back_deg();
+        assert!((deg - want).abs() < 1e-6, "{deg} {want}");
+        assert!(c.knurl.iter().flatten().all(|p| p[0] < 0.0));
+        assert_eq!(c.bezel_r, case(100.0).bezel_r);
+        assert_eq!(c.convex_parts().len(), case(100.0).convex_parts().len());
+    }
 
     /// The bezel sits just outside the ring, the crown at 3H past it, and
     /// each lug's tip above and below it.

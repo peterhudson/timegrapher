@@ -917,8 +917,8 @@ eight upright stops, 45° apart, from 9H at the top: 9H, 7H30, 6H, 4H30,
 the Watches view, sets it up at 9H and turns the Current Position card to
 10, where it stays until switched back; Start Test on the Listen card
 starts it. Cancel Test, or the test's take thrown away, puts the card
-back to the position and the 6 or 10 it had before New Test. The toolbar has **View** first (**Plot**, **Dial**, or
-both lit to show them side by side, kept between runs), then Settle and Each Position, the Positions Test's own,
+back to the position and the 6 or 10 it had before New Test. The toolbar has **View** first (**Plot**, **Dial** and **Balance**, each
+lit or not, those lit side by side where there is room, kept between runs), then Settle and Each Position, the Positions Test's own,
 then **Copy** and Export…, with **Info** at the right. The banner works as
 the Positions Test's, naming each stop by the hour at the top ("Done:
 Crown Down (1 of 8)", "Turn the watch 45°, to 7:30 Up (7H30) at the top",
@@ -963,6 +963,52 @@ the notes. For a take opened again it is the report of the upright
 stops the pane shows, with no Settle or Each Position, as for the
 Positions Test. A Dynamic Poise test is not set against a full-wind
 test and keeps no results for 24 hours after.
+
+**The balance seen from the back** (#2672). The Balance view draws the
+balance at rest in core's case outline mirrored (`poise_case::case_from_back`),
+crown at 9H as core's `poise_correction::crown_back_deg` puts it, "12H" at
+the top, titled "Seen from the back". Every place on it is core's
+`back_view_deg` of a bearing: the heavy spot's **Heavy** (filled) and
+**Light** (hollow, opposite), or "No heavy spot named". Under it, for the
+watch of the take on show, else the watch picked in Watches: the kind
+(**Plain Rim**, **Screws**, **Screws with Washers**), **Screw Count** (2 to
+24, evenly spaced when set) for a kind with screws, and **Record Trial…**.
+Screws are drawn on the rim, numbered by core's `Balance::numbers`
+(clockwise from 12H seen from the back), and dragged to their places; those
+core's `heavy_screws` names are filled. Kind and screws are kept in the
+watch's `watch.toml` as `[balance]`: `kind` (`plain_rim`, `screws`,
+`screws_with_washers`) and `screws_back_deg` (each screw's place, degrees
+clockwise from 12H seen from the back; left out on a plain rim). A watch
+without it reads as before. One this build can't read (a kind added later,
+a wrong type, a count or place out of range) is read as no balance, hides
+nothing else, and is written back as it was until a balance is set. Builds
+before this one drop `[balance]` when they save the watch. **Record Trial…** is greyed, its
+hover saying why, until a kept Dynamic Poise take of a picked watch with a
+heavy spot named is on show and nothing is listening. Its dialog shows the
+drawing again: a click sets **Where** (snapped to the nearest screw within
+reach; it opens at the heavy spot), **What** offers the kind's acts
+(Removed; Turned In, Turned Out; Washer Added, Washer Removed), and
+**Record** writes `poise-trial.json` into the take (below). The next
+Dynamic Poise test of that watch, kept or on the Bench, is set against the
+newest trial kept with an older Dynamic Poise take (core
+`poise_balance::trial_tests`): core's `poise_correction::correct` on the
+test the trial followed, the first test after it, and the test on show
+where it is later still. A share is drawn on the balance as recorded then:
+on a rim a wedge at the place with its level, on screws an arrow (in or
+out) or +/− on each screw core's split names, with its level (core's
+`Level::words`, from the share's low end); the facts row adds core's
+`short_text`, and Info opens with core's `text`. Every other answer is in the
+facts row too, as core's short form ("Still needed: none clear of the noise",
+"Still needed: trial not seen", "Still needed: can't say"), its sentence in
+the drawing's hover and Info. Where the newest trial kept can't be read, there
+is no answer and the app says "The trial kept with … can't be read", never
+setting the test against an older trial. A kept test's watch is its take's:
+a take in Unsorted, or outside the Watches folder, has none, and Record Trial…
+is greyed; nor can it be pressed while the Watches folder is read-only (another
+copy of the app, Move Watches). The Balance view's on or off is kept in the
+settings as `poise_balance_view`, beside `poise_views` (Plot and Dial), so an
+older build reads them. The Wind field and Compare With come in a later
+change.
 
 **Complication.** The Complication pane (#1576), a hidden tab beside the
 Positions Test to begin with, runs the same guided test in one position,
@@ -2405,6 +2451,7 @@ when. It holds:
 | `session.json` | Watch, calibre (left out when none), `escapement` (only when the take's own session file set one, as `session.toml`'s), position, lift angle, beat rate, device, start and end, position changes, the readings at the end, `bph_from_watch` (true once the take, with its sound, was moved into a watch that sets its beat rate, so that rate stands though the take was recorded on Auto), and (only once the take has a break, such as the computer sleeping while it listened) `breaks`: one entry per break with `frame` (frames in the take before it), `audio_s`, `segment` (the file the sound after it starts in), `utc` (host time of its first frame), `gap_s` (host time missing, from the clock log either side; at a glitch, from when the sound arrived in the second either side) and `device` (the input after it) |
 | `session.toml` | The session file `timegrapher session` reads: watch, calibre (with the wheels of a custom one), lift angle, beat rate, and one `[[recording]]` per stretch in one position with its `start_s` and `end_s` (for a take saved during a Positions Test, the test's own measured stretches, after each settling and for its measuring time, so `timegrapher session` reads the seconds its table did, with `wind_h` in the 24 hour half) |
 | `poise-test.json` | Only for a Dynamic Poise Test's take: marks it as one, so the Watches list names the test (format `timegrapher.poise-test/1`, and the test's name; no figures, which are the take's own stops) |
+| `poise-trial.json` | Only for a Dynamic Poise Test's take after which a trial correction was recorded (#2672): format `timegrapher.poise-trial/1`, `place_deg` (where, as a heavy spot is named: degrees clockwise from 12H seen from the dial, the hour at the top when it hangs lowest), `act` (`removed`, `turned_in`, `turned_out`, `washer_added`, `washer_removed`) and `balance` (the watch's `[balance]` as it was then). Recording again replaces it. Optional: a take without it opens as before, builds without it ignore it, and one that can't be read is passed over |
 | `positions-test.json` | Only for a finished Positions Test: run just after winding, its results, to load for the test 24 hours later; run 24 hours after, its results with the full-wind ones it was set against (the format is under Full wind against 24 hours) |
 | `test-marks.json` | Only for a guided test's take (Positions, Dynamic Poise or Complication): what the test marked each stretch, so the strip shows it again when the take is opened (format below, under A test's saved take). Optional: a take without it opens as before, and builds without it ignore it |
 

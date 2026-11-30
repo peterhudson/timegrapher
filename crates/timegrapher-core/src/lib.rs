@@ -69,6 +69,7 @@ pub mod palette;
 pub mod period_ticks;
 pub mod periodicity;
 pub mod poise;
+pub mod poise_balance;
 pub mod poise_case;
 pub mod poise_compare;
 pub mod poise_correction;
