@@ -28,6 +28,36 @@ impl LiveAnalyzer {
         fill.then(|| from.min((last.time + SAME_BEAT_BEATS * beat).max(held_from)))
     }
 
+    /// Where a pass takes its window's beats from, `fill` (from
+    /// [`Self::refused_to_fill`]) or its own span's start `from`: the fill
+    /// only where the window's first beat in it runs on from the last beat
+    /// settled, within [`FILLED_GAP_BEATS`] and on the count. A window
+    /// reaching back over silence finds no watch there, so its first beat
+    /// in the fill is a peak of nothing, and the pass takes its own span as
+    /// before (a watch heard again after a dropout).
+    pub(super) fn window_fill(
+        &self,
+        fill: Option<f64>,
+        local: &[Beat],
+        (off, from, to): (f64, f64, f64),
+        beat: f64,
+    ) -> f64 {
+        let Some(fill) = fill.map(|f| f.max(off + 0.25)).filter(|&f| f < from) else {
+            return from;
+        };
+        let last = self.beats.last();
+        let runs_on = beats::anchor_of(local, off, fill, to, last, beat).is_none_or(|i| {
+            let t = local[i].time + off;
+            let (_, count_off) = beats::count_on(t, last, beat);
+            last.is_none_or(|l| t - l.time <= FILLED_GAP_BEATS * beat) && count_off.abs() <= 0.25
+        });
+        if runs_on {
+            fill
+        } else {
+            from
+        }
+    }
+
     /// The beats from `from` to `to` found again with the template in the
     /// sound held `buf` (from [`Self::refused_to_fill`]), taken as the
     /// timing's ([`Self::take_heard`]).

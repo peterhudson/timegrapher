@@ -820,3 +820,81 @@ fn a_timing_lock_run_on_into_makes_no_jump() {
         live.breaks
     );
 }
+
+/// Refused passes filled from the sound held are taken late (Trevor 158
+/// on #2696): a reading ending inside the filled stretch, before the fill
+/// was taken, gives no figures, as live as it came gave none, and one
+/// ending after it reads.
+#[test]
+fn refused_passes_found_again_are_taken_late() {
+    let a = watch_drawn(24.0, 15.0, 1);
+    let fs = a.sample_rate;
+    let mut live = LiveAnalyzer::new(fs, cfg_at(None));
+    fed(&mut live, &a.samples[..20 * fs as usize], fs);
+    assert!(live.template.is_some(), "15 dB is locked by the timing");
+    let late = live.taken_late.len();
+    let from = live.settled_to;
+    let to = from + 0.5;
+    let buf = live.buf.clone();
+    assert!(live.take_found_again(&buf, 28_800, (from, to)));
+    assert_eq!(live.taken_late.len(), late + 1);
+    let r = |end: f64| heard_of(&live.reading_at(end, 10.0));
+    assert!(!r(from + 0.25).0, "{:?}", r(from + 0.25));
+    assert!(r(to + 0.1).0, "{:?}", r(to + 0.1));
+}
+
+/// A restart forgets the late takes (Trevor 158 on #2696), as it forgets
+/// the stretches kept by the timing. A reading of the new run ends after
+/// the restart, past every earlier take, so no old mark can blank it;
+/// this keeps the marks from growing across runs.
+#[test]
+fn a_restart_forgets_the_late_takes() {
+    let quiet = watch_drawn(20.0, 15.0, 1);
+    let fs = quiet.sample_rate;
+    let mut live = LiveAnalyzer::new(fs, cfg_at(None));
+    fed(&mut live, &quiet.samples, fs);
+    assert!(
+        !live.taken_late.is_empty(),
+        "15 dB is taken late by the timing"
+    );
+    live.restart();
+    assert!(live.taken_late.is_empty());
+}
+
+/// A loud watch heard again after a dropout reads as before (#2696): 30
+/// and 20 dB on Auto, the sound cut to digital silence from 3 s for 3.5
+/// or 4 s. The quick window reaching back over the silence takes no
+/// beats there, and every 10 s reading from 11 s is within the
+/// equivalence margin of the watch's own rate, as on main.
+#[test]
+fn a_loud_watch_heard_again_after_a_dropout_reads_as_before() {
+    for gap in [3.5, 4.0] {
+        for snr_db in [30.0, 20.0] {
+            let a = watch_drawn(16.0, snr_db, 1);
+            let fs = a.sample_rate as f64;
+            let mut x = a.samples.clone();
+            let (s0, s1) = ((3.0 * fs) as usize, ((3.0 + gap) * fs) as usize);
+            x[s0..s1].fill(0.0);
+            let mut rates = Vec::new();
+            let live = listen_with(&x, a.sample_rate, None, &mut |l, t| {
+                if t >= 11.0 {
+                    rates.push((t, heard_of(&l.reading_at(t, 10.0))));
+                }
+            });
+            assert!(
+                !live
+                    .beats
+                    .iter()
+                    .any(|b| b.time > 3.0 + 0.1 && b.time < 3.0 + gap),
+                "{gap} s at {snr_db} dB: a beat in the silence"
+            );
+            for (t, r) in rates {
+                assert!(
+                    r.0 && r.1 == Some(28_800)
+                        && r.2.is_some_and(|v| (v - SYNTH_RATE).abs() <= RATE_MARGIN),
+                    "{gap} s at {snr_db} dB, {t} s: {r:?}"
+                );
+            }
+        }
+    }
+}

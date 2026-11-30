@@ -1274,7 +1274,7 @@ impl LiveAnalyzer {
                 self.take_found_again(buf, bph, (fill, to))
             }
             fill => {
-                let span = (fill.map_or(from, |f| f.max(off + 0.25)), to);
+                let span = (self.window_fill(fill, &local, (off, from, to), beat), to);
                 self.take_heard(x, &env, &local, off, span, (bph, !quick))
             }
         };
