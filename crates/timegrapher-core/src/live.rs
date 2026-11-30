@@ -1236,6 +1236,9 @@ impl LiveAnalyzer {
         // settled so far: a lock lets go only where neither hears it (Norm
         // 72 on #2584, ruling 3).
         let quick = heard_over(s, self.cfg.min_snr) || clipped_out(x, fs, &local);
+        // Judged at `from`, over the beats already settled: this pass's
+        // own beats are judged with them in before they are taken
+        // ([`Self::counted_by_timing`]).
         if !quick && !self.timing_hears_at(bph, from) {
             self.quiet_pass(&local, off, from, to, beat);
             return;
@@ -1510,7 +1513,7 @@ impl LiveAnalyzer {
         self.found_bph = a.bph.is_none();
         self.logged_bph = Some(bph);
         let from = judged_from.max(off + 0.25);
-        self.note_lock(from);
+        self.note_lock(from, &env);
         self.gather_rebuild_from(first);
         self.settled_to = from;
         // The peaks it judged are the watch's beats now, not candidates
