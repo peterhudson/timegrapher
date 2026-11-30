@@ -1519,6 +1519,12 @@ impl LiveAnalyzer {
         let from = judged_from.max(off + 0.25);
         self.note_lock(from, &env);
         self.gather_rebuild_from(first);
+        // Heard after sound in which no watch was heard, the beats start
+        // here: no reading reaches back across where they start, as none
+        // reaches across a break (Norm 88 on #2696).
+        if from > since + 0.25 {
+            self.jump_at(from, false);
+        }
         self.settled_to = from;
         // The peaks it judged are the watch's beats now, not candidates
         // besides them: a verdict counts each once.
