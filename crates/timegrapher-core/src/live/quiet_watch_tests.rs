@@ -7,10 +7,16 @@ use crate::synth::{generate, SynthConfig};
 
 /// The synth watch, 28,800 bph at 280°, `duration_s` long at `snr_db`.
 fn watch_at(duration_s: f64, snr_db: f64) -> crate::audio::Audio {
+    watch_drawn(duration_s, snr_db, 1)
+}
+
+/// [`watch_at`] with the noise drawn from `seed`.
+fn watch_drawn(duration_s: f64, snr_db: f64, seed: u64) -> crate::audio::Audio {
     generate(
         &SynthConfig {
             duration_s,
             snr_db,
+            seed,
             ..Default::default()
         },
         |_| 280.0,
@@ -83,6 +89,14 @@ fn heard_of(r: &LiveReading) -> (bool, Option<u32>, Option<f64>) {
     )
 }
 
+/// Auto and set to 28,800, each with the noise drawn from seeds 1 to 4
+/// (Norm 88 on #2696).
+fn seeds() -> impl Iterator<Item = (Option<u32>, u64)> {
+    [None, Some(28_800)]
+        .into_iter()
+        .flat_map(|bph| (1..=4).map(move |seed| (bph, seed)))
+}
+
 /// What [`partings`] asks of live as it comes and stopped against the
 /// reading opened.
 #[derive(Clone, Copy, PartialEq)]
@@ -98,8 +112,13 @@ enum Ask {
 /// Where live as it comes or stopped part from the reading opened, at
 /// every Average Over each second from 1 s, for `snr_db` at `bph`, as
 /// `ask` asks.
-fn partings(snr_db: f64, bph: Option<u32>, duration_s: f64, ask: Ask) -> Vec<String> {
-    let a = watch_at(duration_s, snr_db);
+fn partings(
+    snr_db: f64,
+    bph: Option<u32>,
+    (duration_s, seed): (f64, u64),
+    ask: Ask,
+) -> Vec<String> {
+    let a = watch_drawn(duration_s, snr_db, seed);
     let mut as_comes = Vec::new();
     let stopped = listen_with(&a.samples, a.sample_rate, bph, &mut |l, t| {
         for avg in AVERAGES {
@@ -152,14 +171,14 @@ fn partings(snr_db: f64, bph: Option<u32>, duration_s: f64, ask: Ask) -> Vec<Str
         };
         if !settling && parted {
             out.push(format!(
-                "{snr_db} dB {bph:?} {t} s/{avg} s: live {live:?} stopped {s:?} opened {o:?}"
+                "{snr_db} dB {bph:?} seed {seed} {t} s/{avg} s: live {live:?} stopped {s:?} opened {o:?}"
             ));
         }
         if matches!(ask, Ask::Alike { heard_from } if t >= heard_from) {
             for (how, r) in [("live", live), ("stopped", s), ("opened", o)] {
                 if !(r.0 && r.1 == Some(28_800)) {
                     out.push(format!(
-                        "{snr_db} dB {bph:?} {t} s/{avg} s: {how} not heard {r:?}"
+                        "{snr_db} dB {bph:?} seed {seed} {t} s/{avg} s: {how} not heard {r:?}"
                     ));
                 }
             }
@@ -178,9 +197,14 @@ fn partings(snr_db: f64, bph: Option<u32>, duration_s: f64, ask: Ask) -> Vec<Str
 #[test]
 fn a_quiet_watch_is_heard_live_stopped_and_opened_alike() {
     let mut p = Vec::new();
-    for bph in [None, Some(28_800)] {
+    for (bph, seed) in seeds() {
         for snr_db in [30.0, 20.0, 18.0, 16.0, 15.0, 13.0, 12.0] {
-            p.extend(partings(snr_db, bph, 60.0, Ask::Alike { heard_from: 12.0 }));
+            p.extend(partings(
+                snr_db,
+                bph,
+                (60.0, seed),
+                Ask::Alike { heard_from: 12.0 },
+            ));
         }
     }
     assert!(p.is_empty(), "{}", p.join("\n"));
@@ -196,9 +220,9 @@ fn a_quiet_watch_is_heard_live_stopped_and_opened_alike() {
 #[test]
 fn a_watch_near_the_floor_is_read_as_opened_or_not_at_all() {
     let mut p = Vec::new();
-    for bph in [None, Some(28_800)] {
+    for (bph, seed) in seeds() {
         for snr_db in [12.0, 11.5, 11.0, 10.5, 10.0, 9.5, 9.0, 8.5] {
-            p.extend(partings(snr_db, bph, 60.0, Ask::Floor));
+            p.extend(partings(snr_db, bph, (60.0, seed), Ask::Floor));
         }
     }
     assert!(p.is_empty(), "{}", p.join("\n"));
