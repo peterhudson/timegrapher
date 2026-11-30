@@ -1300,12 +1300,10 @@ impl LiveAnalyzer {
             if numbered.len() <= anchor {
                 return false;
             }
+
             // Counted from the first beat kept.
             anchor_t = numbered[anchor].time + off;
-            count_off = self.beats.last().map_or(0.0, |l| {
-                let count = (anchor_t - l.time) / beat;
-                count - count.round().max(1.0)
-            });
+            count_off = beats::count_on(anchor_t, self.beats.last(), beat).1;
         }
         let resumed = self.quiet_passes > 0;
         self.quiet_passes = 0;
@@ -1316,7 +1314,13 @@ impl LiveAnalyzer {
         if self.beats.last().is_some() && (resumed || count_off.abs() > 0.25) {
             self.jump_at(anchor_t, false);
         }
-        self.redrop_heard_blocks(&numbered[..anchor], off);
+        // A pass heard by the timing alone does not time again the beats
+        // settled before it: at a signal figure near 2 its window's
+        // template can slide on to the noise, 10 to 20 ms off the beat,
+        // and the rate fit judges only its new beats (Norm 88 on #2696).
+        if !by_timing {
+            self.redrop_heard_blocks(&numbered[..anchor], off);
+        }
         self.take_beats(x, env, &numbered[anchor..], off, to, beat);
         if by_timing {
             self.kept_by_timing(anchor_t, to);

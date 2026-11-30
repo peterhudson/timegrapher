@@ -60,6 +60,15 @@ const RATE_MARGIN: f64 = 0.3;
 /// by far more.
 const FLOOR_RATE_MARGIN: f64 = 1.0;
 
+/// The synth watch's own rate, s/d ([`SynthConfig`]'s default).
+const SYNTH_RATE: f64 = 5.0;
+
+/// Near the floor, where the reading opened gives no figures, the margin
+/// of a 2 s or 4 s reading about the watch's own rate, s/d (Norm 88 on
+/// #2696): a short reading scatters by tens of s/d even on clean beats; a
+/// count gone wrong parts by hundreds.
+const FLOOR_SHORT_MARGIN: f64 = 50.0;
+
 /// The one second where a quiet watch's readings part: see [`partings`].
 const SETTLING_S: f64 = 10.0;
 
@@ -124,7 +133,22 @@ fn partings(snr_db: f64, bph: Option<u32>, duration_s: f64, ask: Ask) -> Vec<Str
         let settling = (t - SETTLING_S).abs() < 1e-9;
         let parted = match ask {
             Ask::Alike { .. } => !same(&live, &s) || !same(&live, &o),
-            Ask::Floor => (live.0 && !same(&live, &o)) || (s.0 && !same(&s, &o)),
+            // Where the reading opened gives figures, the same; where it
+            // gives none (its beat finder loses the watch, 9 dB), figures
+            // only of the watch itself (Norm 88 on #2696).
+            Ask::Floor if o.0 => (live.0 && !same(&live, &o)) || (s.0 && !same(&s, &o)),
+            Ask::Floor => {
+                let margin = if avg < 10.0 {
+                    FLOOR_SHORT_MARGIN
+                } else {
+                    FLOOR_RATE_MARGIN
+                };
+                let off = |r: &(bool, Option<u32>, Option<f64>)| {
+                    r.0 && (r.1 != Some(28_800)
+                        || r.2.is_none_or(|v| (v - SYNTH_RATE).abs() > margin))
+                };
+                off(&live) || off(&s)
+            }
         };
         if !settling && parted {
             out.push(format!(
@@ -162,16 +186,18 @@ fn a_quiet_watch_is_heard_live_stopped_and_opened_alike() {
     assert!(p.is_empty(), "{}", p.join("\n"));
 }
 
-/// Norm 88's floor (#2696): at 10 and 11 dB, where live's beat finding on
-/// a 4 s window miscounts now and then, on Auto and set to 28,800, over
-/// 60 s, live as it comes and stopped either give the reading opened's
-/// answer or hear no watch, at every Average Over each second from 1 s:
-/// never a rate the opened reading does not give.
+/// Norm 88's floor (#2696): from 8.5 to 12 dB in half steps, where
+/// live's beat finding on a 4 s window goes wrong now and then, on Auto
+/// and set to 28,800, over 60 s, at every Average Over each second from
+/// 1 s, live as it comes and stopped either give the reading opened's
+/// answer or no figures. Where the reading opened gives none (9 dB, its
+/// own beat finder loses the watch, #2711), they give figures only of the
+/// watch itself: never a rate the watch does not run at.
 #[test]
 fn a_watch_near_the_floor_is_read_as_opened_or_not_at_all() {
     let mut p = Vec::new();
     for bph in [None, Some(28_800)] {
-        for snr_db in [11.0, 10.0] {
+        for snr_db in [12.0, 11.5, 11.0, 10.5, 10.0, 9.5, 9.0, 8.5] {
             p.extend(partings(snr_db, bph, 60.0, Ask::Floor));
         }
     }
