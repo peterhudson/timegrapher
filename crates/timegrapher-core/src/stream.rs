@@ -1220,6 +1220,36 @@ impl Passes {
         let x = &sound[self.start(from, t) - from..t - from];
         crate::live::lock_rate_in(x, fs, a, self.min_snr)
     }
+
+    /// The peaks live's quiet pass ending at `t` keeps, in `sound` held
+    /// from sample `from`: its window's beats at `rate`, from `after`
+    /// (the last pass's end) or a quarter second into the window, to `to`,
+    /// seconds ([`crate::live::LiveAnalyzer`]'s pass).
+    #[allow(clippy::too_many_arguments)]
+    fn quiet_peaks(
+        &self,
+        sound: &[f32],
+        from: usize,
+        t: usize,
+        fs: f64,
+        a: &AnalysisConfig,
+        rate: u32,
+        (after, to): (f64, f64),
+    ) -> Vec<Beat> {
+        let start = self.start(from, t);
+        let x = &sound[start - from..t - from];
+        let off = start as f64 / fs;
+        let env = envelope(x, fs, &a.envelope);
+        let d = crate::templates::detect_for(&env, fs, rate, a.amplitude.escapement);
+        let lo = after.max(off + 0.25);
+        (d.beats.into_iter())
+            .map(|b| Beat {
+                time: b.time + off,
+                ..b
+            })
+            .filter(|b| b.time >= lo && b.time < to)
+            .collect()
+    }
 }
 
 /// Listening's lock, followed through a file's sound on Auto as live
@@ -1235,6 +1265,15 @@ struct LockWatch {
     /// chunk listened to ended at, for the windows that reach back into it.
     tail: Vec<f32>,
     tail_end: usize,
+    /// The peaks live's quiet passes would keep, seconds, the newest
+    /// [`crate::live::FINDING_S`] of them, for the timing to judge
+    /// ([`crate::live::timing_hears_peaks`], Norm 72 on #2584).
+    peaks: Vec<Beat>,
+    /// Where the last pass settled to, seconds, and the step
+    /// ([`crate::live::timing_step`]) the rate was last guessed over the
+    /// held sound in, with that rate ([`crate::live::held_guess`]).
+    last_to: Option<f64>,
+    guess: Option<(i64, u32)>,
 }
 
 /// Whether listening on Auto locks on at `bph` anywhere in `samples`, as
@@ -1351,6 +1390,8 @@ impl LockWatch {
         let (from, mut sound) = if runs_on {
             (done - self.tail.len(), std::mem::take(&mut self.tail))
         } else {
+            self.peaks.clear();
+            (self.last_to, self.guess) = (None, None);
             (x0, Vec::new())
         };
         let have = from + sound.len();
@@ -1365,17 +1406,92 @@ impl LockWatch {
         // cores' pace.
         let batch = 2 * std::thread::available_parallelism().map_or(1, |n| n.get());
         'passes: for ends in ends.chunks(batch) {
-            let found = crate::cores::on_every_core(ends, |&t| passes.lock(&sound, from, t, fs, a));
-            for r in found.into_iter().flatten() {
-                self.rates.push(r);
-                if r == bph {
-                    break 'passes;
+            let rates = self.guesses(ends, &sound, from, fs, a);
+            let mut jobs = Vec::with_capacity(ends.len());
+            for (&t, &rate) in ends.iter().zip(&rates) {
+                let to = t as f64 / fs - QUIET_GUARD_S;
+                jobs.push((t, rate, self.last_to.unwrap_or(f64::NEG_INFINITY), to));
+                self.last_to = Some(to);
+            }
+            let found = crate::cores::on_every_core(&jobs, |&(t, rate, after, to)| {
+                let quick = passes.lock(&sound, from, t, fs, a);
+                (
+                    quick,
+                    passes.quiet_peaks(&sound, from, t, fs, a, rate, (after, to)),
+                )
+            });
+            for ((quick, peaks), &(_, rate, _, to)) in found.into_iter().zip(&jobs) {
+                if let Some(r) = quick {
+                    self.rates.push(r);
+                    if r == bph {
+                        break 'passes;
+                    }
+                }
+                if self.timing_heard(peaks, rate, to) {
+                    self.rates.push(rate);
+                    if rate == bph {
+                        break 'passes;
+                    }
                 }
             }
         }
-        let keep = sound.len().min(passes.win);
+        let held = ((crate::live::FINDING_S * fs).ceil() as usize).max(passes.win);
+        let keep = sound.len().min(held);
         self.tail = sound[sound.len() - keep..].to_vec();
         self.tail_end = to;
+    }
+}
+
+/// How far before a pass's end live's pass settles to, seconds, on Auto:
+/// `(0.6 * beat).max(0.25)`, which is 0.25 at every standard rate
+/// ([`beats::STANDARD_BPH`], 12,000 bph and up), so a file's read on
+/// live's pass grid keeps the peaks live's quiet passes keep.
+const QUIET_GUARD_S: f64 = 0.25;
+
+impl LockWatch {
+    /// The rate each pass ending at `ends` reads its quiet peaks at on
+    /// Auto: the one guessed over the held sound ([`crate::live::held_guess`])
+    /// at the first pass in each step, as live's quiet passes guess it.
+    fn guesses(
+        &mut self,
+        ends: &[usize],
+        sound: &[f32],
+        from: usize,
+        fs: f64,
+        a: &AnalysisConfig,
+    ) -> Vec<u32> {
+        let mut out = Vec::with_capacity(ends.len());
+        for &t in ends {
+            let step = crate::live::timing_step(t as f64 / fs - QUIET_GUARD_S);
+            let g = match self.guess.filter(|g| g.0 == step) {
+                Some((_, g)) => g,
+                None => {
+                    let held = &sound[..t - from];
+                    let g = crate::live::held_guess(held, from as u64, 0.0, fs, a);
+                    self.guess = Some((step, g));
+                    g
+                }
+            };
+            out.push(g);
+        }
+        out
+    }
+
+    /// Whether the timing hears a watch at `rate` once a pass's `peaks`
+    /// join those kept, judged to `to` seconds over the verdict's look
+    /// back, as live judges its quiet passes
+    /// ([`crate::live::timing_hears_peaks`]).
+    fn timing_heard(&mut self, peaks: Vec<Beat>, rate: u32, to: f64) -> bool {
+        self.peaks.extend(peaks);
+        let keep_from = to - crate::live::FINDING_S;
+        let drop = self.peaks.partition_point(|b| b.time < keep_from);
+        self.peaks.drain(..drop);
+        let judged_from = crate::session::scatter_look_back(to, to, 0.0);
+        let lo = self.peaks.partition_point(|b| b.time < judged_from);
+        let mut judged = self.peaks[lo..].to_vec();
+        crate::live::number_peaks(&mut judged, rate);
+        let holes = crate::clean::Cuts::none();
+        crate::live::timing_hears_peaks(&judged, rate, (judged_from, to), &holes)
     }
 }
 

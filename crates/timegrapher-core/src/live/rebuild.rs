@@ -19,6 +19,9 @@ pub(super) struct Rebuild {
     /// both reads found (the new template's reference point against the
     /// old one's), and how their count moved.
     shift: Option<(f64, i64)>,
+    /// Where the gathering starts, when not at the window the watch was
+    /// first heard in ([`LiveAnalyzer::gather_rebuild_from`]).
+    from: Option<u64>,
     /// Why the template was not built again, when it was not.
     given_up: Option<&'static str>,
     /// The gathered sound being read again with the template built from
@@ -151,6 +154,16 @@ impl LiveAnalyzer {
         false
     }
 
+    /// Gathers the sound for the template built again from sample `g0`
+    /// on: a lock by the timing reads its beats from the start of the
+    /// sound it judged ([`Self::lock_by_timing`]), so the first chunk
+    /// starts there too, not at the window it locked in.
+    pub(super) fn gather_rebuild_from(&mut self, g0: u64) {
+        if self.rebuild.gather.is_none() && !self.rebuild.done {
+            self.rebuild.from = Some(g0);
+        }
+    }
+
     /// Gathers the sound from the window the watch was first heard in
     /// until it holds a file's first chunk, then builds the template again
     /// from it as a file's reading does ([`crate::stream::first_beats_in`])
@@ -168,7 +181,10 @@ impl LiveAnalyzer {
         };
         if self.rebuild.gather.is_none() {
             let win = ((self.cfg.window_s * self.fs).ceil() as usize).min(self.buf.len());
-            let from = self.buf.len() - win;
+            let from = match self.rebuild.from.take() {
+                Some(g0) if g0 >= self.buf0 => ((g0 - self.buf0) as usize).min(self.buf.len()),
+                _ => self.buf.len() - win,
+            };
             let g0 = self.buf0 + from as u64;
             if self
                 .beats
