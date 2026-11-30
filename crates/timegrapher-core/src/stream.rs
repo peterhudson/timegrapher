@@ -1241,7 +1241,7 @@ impl Passes {
         let off = start as f64 / fs;
         let env = envelope(x, fs, &a.envelope);
         let d = crate::templates::detect_for(&env, fs, rate, a.amplitude.escapement);
-        let lo = after.max(off + 0.25);
+        let (lo, _) = crate::live::pass_span(after, off, to, rate);
         (d.beats.into_iter())
             .map(|b| Beat {
                 time: b.time + off,
@@ -1273,7 +1273,7 @@ struct LockWatch {
     /// ([`crate::live::timing_step`]) the rate was last guessed over the
     /// held sound in, with that rate ([`crate::live::held_guess`]).
     last_to: Option<f64>,
-    guess: Option<(i64, u32)>,
+    guess: crate::live::HeldGuess,
 }
 
 /// Whether listening on Auto locks on at `bph` anywhere in `samples`, as
@@ -1391,7 +1391,7 @@ impl LockWatch {
             (done - self.tail.len(), std::mem::take(&mut self.tail))
         } else {
             self.peaks.clear();
-            (self.last_to, self.guess) = (None, None);
+            (self.last_to, self.guess) = (None, Default::default());
             (x0, Vec::new())
         };
         let have = from + sound.len();
@@ -1409,7 +1409,7 @@ impl LockWatch {
             let rates = self.guesses(ends, &sound, from, fs, a);
             let mut jobs = Vec::with_capacity(ends.len());
             for (&t, &rate) in ends.iter().zip(&rates) {
-                let to = t as f64 / fs - QUIET_GUARD_S;
+                let (_, to) = crate::live::pass_span(0.0, 0.0, t as f64 / fs, rate);
                 jobs.push((t, rate, self.last_to.unwrap_or(f64::NEG_INFINITY), to));
                 self.last_to = Some(to);
             }
@@ -1442,12 +1442,6 @@ impl LockWatch {
     }
 }
 
-/// How far before a pass's end live's pass settles to, seconds, on Auto:
-/// `(0.6 * beat).max(0.25)`, which is 0.25 at every standard rate
-/// ([`beats::STANDARD_BPH`], 12,000 bph and up), so a file's read on
-/// live's pass grid keeps the peaks live's quiet passes keep.
-const QUIET_GUARD_S: f64 = 0.25;
-
 impl LockWatch {
     /// The rate each pass ending at `ends` reads its quiet peaks at on
     /// Auto: the one guessed over the held sound ([`crate::live::held_guess`])
@@ -1461,18 +1455,15 @@ impl LockWatch {
         a: &AnalysisConfig,
     ) -> Vec<u32> {
         let mut out = Vec::with_capacity(ends.len());
+        // Live asks at its pass's end, which is the same quarter second
+        // before the window's end at every standard rate.
+        let slowest = beats::STANDARD_BPH[0];
         for &t in ends {
-            let step = crate::live::timing_step(t as f64 / fs - QUIET_GUARD_S);
-            let g = match self.guess.filter(|g| g.0 == step) {
-                Some((_, g)) => g,
-                None => {
-                    let held = &sound[..t - from];
-                    let g = crate::live::held_guess(held, from as u64, 0.0, fs, a);
-                    self.guess = Some((step, g));
-                    g
-                }
-            };
-            out.push(g);
+            let (_, to) = crate::live::pass_span(0.0, 0.0, t as f64 / fs, slowest);
+            let held = &sound[..t - from];
+            out.push(self.guess.at(to, || {
+                crate::live::held_guess(held, from as u64, 0.0, fs, a)
+            }));
         }
         out
     }

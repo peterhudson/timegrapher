@@ -54,6 +54,12 @@ fn opened_at(samples: &[f32], fs: u32, bph: Option<u32>) -> LiveAnalyzer {
 /// The equivalence tests' rate margin, s/d (`tests/equivalence.rs`).
 const RATE_MARGIN: f64 = 0.3;
 
+/// The rate margin near the floor, 10 and 11 dB, s/d (Norm 88 on #2696):
+/// live's beat timing on its 4 s windows parts from the opened read's by
+/// up to about this at a signal figure near 2; a count gone wrong parts
+/// by far more.
+const FLOOR_RATE_MARGIN: f64 = 1.0;
+
 /// The one second where a quiet watch's readings part: see [`partings`].
 const SETTLING_S: f64 = 10.0;
 
@@ -68,10 +74,22 @@ fn heard_of(r: &LiveReading) -> (bool, Option<u32>, Option<f64>) {
     )
 }
 
-/// Where live as it comes, stopped and opened part, at every Average
-/// Over each second from 1 s, for `snr_db` at `bph`; and where any of
-/// them from `heard_from` s on does not hear the watch at 28,800 bph.
-fn partings(snr_db: f64, bph: Option<u32>, duration_s: f64, heard_from: f64) -> Vec<String> {
+/// What [`partings`] asks of live as it comes and stopped against the
+/// reading opened.
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    /// The same answer, and from `heard_from` s on all three hear the
+    /// watch at 28,800 bph.
+    Alike { heard_from: f64 },
+    /// The same answer where live hears the watch, or no watch: never a
+    /// rate the reading opened does not give (Norm 88 on #2696).
+    Floor,
+}
+
+/// Where live as it comes or stopped part from the reading opened, at
+/// every Average Over each second from 1 s, for `snr_db` at `bph`, as
+/// `ask` asks.
+fn partings(snr_db: f64, bph: Option<u32>, duration_s: f64, ask: Ask) -> Vec<String> {
     let a = watch_at(duration_s, snr_db);
     let mut as_comes = Vec::new();
     let stopped = listen_with(&a.samples, a.sample_rate, bph, &mut |l, t| {
@@ -87,12 +105,16 @@ fn partings(snr_db: f64, bph: Option<u32>, duration_s: f64, heard_from: f64) -> 
         // The rate within the equivalence tests' margin over 10 s and
         // more; a 2 s or 4 s average parts by more than that even at
         // 30 dB, where nothing here moves.
+        let margin = match ask {
+            Ask::Alike { .. } => RATE_MARGIN,
+            Ask::Floor => FLOOR_RATE_MARGIN,
+        };
         let same = |x: &(bool, Option<u32>, Option<f64>), y: &(bool, Option<u32>, Option<f64>)| {
             x.0 == y.0
                 && x.1 == y.1
                 && (avg < 10.0
                     || match (x.2, y.2) {
-                        (Some(p), Some(q)) => (p - q).abs() <= RATE_MARGIN,
+                        (Some(p), Some(q)) => (p - q).abs() <= margin,
                         (p, q) => p.is_none() && q.is_none(),
                     })
         };
@@ -100,12 +122,16 @@ fn partings(snr_db: f64, bph: Option<u32>, duration_s: f64, heard_from: f64) -> 
         // its sound a quarter second behind what it has heard, so it
         // judges the timing from the pass after, by 11 s.
         let settling = (t - SETTLING_S).abs() < 1e-9;
-        if !settling && (!same(&live, &s) || !same(&live, &o)) {
+        let parted = match ask {
+            Ask::Alike { .. } => !same(&live, &s) || !same(&live, &o),
+            Ask::Floor => (live.0 && !same(&live, &o)) || (s.0 && !same(&s, &o)),
+        };
+        if !settling && parted {
             out.push(format!(
                 "{snr_db} dB {bph:?} {t} s/{avg} s: live {live:?} stopped {s:?} opened {o:?}"
             ));
         }
-        if t >= heard_from {
+        if matches!(ask, Ask::Alike { heard_from } if t >= heard_from) {
             for (how, r) in [("live", live), ("stopped", s), ("opened", o)] {
                 if !(r.0 && r.1 == Some(28_800)) {
                     out.push(format!(
@@ -119,20 +145,37 @@ fn partings(snr_db: f64, bph: Option<u32>, duration_s: f64, heard_from: f64) -> 
 }
 
 /// Norm 72's acceptance 1 (#2584): between 12 and 16 dB, on Auto and set
-/// to 28,800, live as it comes, stopped and opened give one answer at
-/// every Average Over each second from 1 s (heard or not, beat rate, and
-/// the rate within the equivalence margin over 10 s and more), and every
-/// reading from 12 s hears the watch at 28,800 bph. At 20 dB, which
-/// locks by its signal figure as before, the same holds. On main, live
-/// heard none of 16 dB and under (Norm 72's table).
+/// to 28,800, over 60 s, live as it comes, stopped and opened give one
+/// answer at every Average Over each second from 1 s (heard or not, beat
+/// rate, and the rate within the equivalence margin over 10 s and more),
+/// and every reading from 12 s hears the watch at 28,800 bph. At 30, 20
+/// and 18 dB, which lock by their signal figure as before, the same
+/// holds. On main, live heard none of 16 dB and under (Norm 72's table).
 #[test]
 fn a_quiet_watch_is_heard_live_stopped_and_opened_alike() {
+    let mut p = Vec::new();
     for bph in [None, Some(28_800)] {
-        for snr_db in [20.0, 16.0, 15.0, 13.0, 12.0] {
-            let p = partings(snr_db, bph, 20.0, 12.0);
-            assert!(p.is_empty(), "{}", p.join("\n"));
+        for snr_db in [30.0, 20.0, 18.0, 16.0, 15.0, 13.0, 12.0] {
+            p.extend(partings(snr_db, bph, 60.0, Ask::Alike { heard_from: 12.0 }));
         }
     }
+    assert!(p.is_empty(), "{}", p.join("\n"));
+}
+
+/// Norm 88's floor (#2696): at 10 and 11 dB, where live's beat finding on
+/// a 4 s window miscounts now and then, on Auto and set to 28,800, over
+/// 60 s, live as it comes and stopped either give the reading opened's
+/// answer or hear no watch, at every Average Over each second from 1 s:
+/// never a rate the opened reading does not give.
+#[test]
+fn a_watch_near_the_floor_is_read_as_opened_or_not_at_all() {
+    let mut p = Vec::new();
+    for bph in [None, Some(28_800)] {
+        for snr_db in [11.0, 10.0] {
+            p.extend(partings(snr_db, bph, 60.0, Ask::Floor));
+        }
+    }
+    assert!(p.is_empty(), "{}", p.join("\n"));
 }
 
 /// Norm 72's acceptance 2: at 8 and 6 dB, where the reading opened hears
@@ -237,4 +280,60 @@ fn a_files_read_follows_the_lock_by_the_timing() {
         28_800,
         &cfg
     ));
+}
+
+/// A pass heard by the timing alone takes only the beats the rate's fit
+/// keeps (Norm 88 on #2696): at 10 dB on Auto, where the window's
+/// template now and then slides on to the noise, no run of beats off the
+/// watch's own beat is kept. Before, such runs, 25 to 46 ms off, were
+/// kept and read (+66.8 s/d against the opened reading's +4.6).
+#[test]
+fn a_quiet_watchs_beats_stay_on_its_beat() {
+    let a = watch_at(60.0, 10.0);
+    let live = listen_with(&a.samples, a.sample_rate, None, &mut |_, _| {});
+    // The synth's beat, +5 s/d, and its phase: the median of the beats'
+    // offsets from it.
+    let beat = 3600.0 / 28_800.0 * (1.0 - 5.0 / 86_400.0);
+    let at = |t: f64| t - (t / beat).round() * beat;
+    let mut offs: Vec<f64> = live.beats().iter().map(|b| at(b.time)).collect();
+    offs.sort_by(f64::total_cmp);
+    let phase = offs[offs.len() / 2];
+    // A fifth of a beat (25 ms): far over the watch's scatter at 10 dB
+    // (under 2 ms), and over where a beat's drop is placed again on its
+    // side (13 ms here, the drop's own reading).
+    let off: Vec<_> = (live.beats().iter())
+        .map(|b| (b.time, at(b.time - phase) * 1e3))
+        .filter(|(_, ms)| ms.abs() > 0.2 * beat * 1e3)
+        .collect();
+    assert!(off.is_empty(), "{off:?}");
+}
+
+/// Norm 88's guard (#2696): the timing hears a watch only over one whole
+/// 10 s window, so a reading whose span holds a break and beats kept by
+/// the timing alone gives no figures. One whose beats were all kept by
+/// their signal figure reads across a break as before.
+#[test]
+fn a_reading_across_a_break_reads_no_beats_kept_by_the_timing() {
+    let read = |snr_db: f64| {
+        let a = watch_at(30.0, snr_db);
+        let mut live = listen_with(&a.samples, a.sample_rate, None, &mut |_, _| {});
+        let before = live.reading_at(30.0, 30.0).rate_s_per_day;
+        live.set_breaks(vec![20.0]);
+        (
+            before,
+            live.reading_at(30.0, 30.0),
+            live.reading_at(30.0, 9.0),
+        )
+    };
+    // 15 dB, heard by the timing: no figures across the break; after it,
+    // within the last run, figures as before.
+    let (before, across, after) = read(15.0);
+    assert!(before.is_some());
+    assert_eq!(across.rate_s_per_day, None, "{across:?}");
+    assert!(!across.watch_heard);
+    assert!(after.rate_s_per_day.is_some(), "{after:?}");
+    // 30 dB, heard by its signal figure: read across the break.
+    let (before, across, _) = read(30.0);
+    assert!(before.is_some());
+    assert!(across.rate_s_per_day.is_some(), "{across:?}");
 }
