@@ -819,6 +819,38 @@ fn a_session_names_the_test_that_lacks_a_fit() {
     }
 }
 
+/// Two states of wind with four upright positions each, a Positions
+/// Test's, are not a Dynamic Poise session: no comparison, where one state
+/// of five or more is compared and the short one named (#2672).
+#[test]
+fn a_positions_test_at_two_winds_gets_no_comparison() {
+    use crate::session::Position as P;
+    let order = [P::H12, P::H3, P::H6, P::H9, P::H1h30];
+    let mut rng = Rng::new(23);
+    let (full, low) = states(&mut rng, &BASE);
+    let at = |n: usize| {
+        let mut readings = Vec::new();
+        for (s, wind) in [(&full, Some(0.0)), (&low, Some(24.0))] {
+            for (pos, p) in order.iter().zip(&s.points).take(n) {
+                readings.push(reading(*pos, wind, p));
+            }
+        }
+        readings
+    };
+    assert!(compare_states(&at(4), None).is_none());
+    let mut five = at(4);
+    five.push(reading(P::H1h30, Some(0.0), &full.points[4]));
+    assert!(matches!(
+        compare_states(&five, None).map(|c| c.outcome),
+        Some(Outcome::CantTell {
+            why: CantTell::NoFit {
+                wind_h: Some(24.0),
+                lacks: Lacks::Positions
+            }
+        })
+    ));
+}
+
 /// A rate ± of zero, or a rate that is not a number, is no fit.
 #[test]
 fn a_zero_pm_or_a_nan_rate_is_no_fit() {

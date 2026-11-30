@@ -717,91 +717,95 @@ fn no_verdict(caveats: &[Caveat]) -> bool {
 #[test]
 fn under_ten_seconds_heard_reads_no_figures_and_no_verdict_anywhere() {
     use timegrapher_core::live::AVERAGES;
-    for seconds in SHORT_STOPS {
+    // Each sound is made once and cut to every stop; the 32 cases then
+    // run on every core.
+    let (watch, stand) = (watch(17), empty_stand());
+    let cases: Vec<(f64, &str, Audio)> = SHORT_STOPS
+        .iter()
+        .flat_map(|&seconds| {
+            [
+                (seconds, "watch", cut(watch.clone(), seconds)),
+                (seconds, "stand", cut(stand.clone(), seconds)),
+            ]
+        })
+        .collect();
+    timegrapher_core::cores::on_every_core(&cases, |(seconds, what, a)| {
+        let (seconds, what) = (*seconds, *what);
         let waits = seconds < 10.0;
-        for (what, a) in [
-            ("watch", cut(watch(17), seconds)),
-            ("stand", cut(empty_stand(), seconds)),
-        ] {
-            let at = format!("{what} {seconds} s");
-            let is_watch = what == "watch";
-            let path = on_disk(&a, &format!("t5w{what}{seconds}"));
-            let log = stream(&path, 47.0);
-            std::fs::remove_file(&path).ok();
-            let s = analyze(&a, &AnalysisConfig::default()).summary;
-            let m = whole(&log);
-            let opened = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
-            let o = opened.reading(log.duration_s);
+        let at = format!("{what} {seconds} s");
+        let is_watch = what == "watch";
+        let path = on_disk(a, &format!("t5w{what}{seconds}"));
+        let log = stream(&path, 47.0);
+        std::fs::remove_file(&path).ok();
+        let s = analyze(a, &AnalysisConfig::default()).summary;
+        let m = whole(&log);
+        let opened = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
+        let o = opened.reading(log.duration_s);
+        if waits {
+            assert!(
+                s.overall.is_none() && no_verdict(&s.caveats),
+                "{at} analyze: {:?}",
+                s.caveats
+            );
+            assert!(
+                m.rate_s_per_day.is_none() && m.amplitude_deg.is_none() && no_verdict(&m.caveats),
+                "{at} session: {:?}",
+                m.caveats
+            );
+            assert!(
+                o.rate_s_per_day.is_none() && o.amplitude_deg.is_none() && no_verdict(&o.caveats),
+                "{at} opened: {:?}",
+                o.caveats
+            );
+            // Where the watch's beats are read, the reading says it
+            // waits: "Under 10 s Heard" on a stopped or opened take.
+            assert!(
+                o.beats_used == 0 || o.listening.is_some(),
+                "{at} opened: {o:?}"
+            );
+        } else if is_watch {
+            assert!(
+                s.watch_heard && s.overall.is_some(),
+                "{at} analyze: {:?}",
+                s.caveats
+            );
+            assert!(m.watch_heard && m.rate_s_per_day.is_some(), "{at} session");
+            assert!(
+                o.watch_heard && o.rate_s_per_day.is_some() && o.listening.is_none(),
+                "{at} opened: {:?}",
+                o.caveats
+            );
+        } else {
+            assert!(
+                !s.watch_heard && s.overall.is_none() && !no_verdict(&s.caveats),
+                "{at} analyze: {:?}",
+                s.caveats
+            );
+            assert!(!m.watch_heard && m.rate_s_per_day.is_none(), "{at} session");
+            assert!(!o.watch_heard && o.rate_s_per_day.is_none(), "{at} opened");
+        }
+        // Live listening, at every Average Over: no figures and no
+        // verdict while under 10 s is heard; the stand never reads.
+        let live = pushed(a, 4800);
+        for average in AVERAGES {
+            let r = live.reading_at(a.duration(), average);
+            let at = format!("{at} live at {average} s");
+            assert!(
+                r.watch_heard || r.rate_s_per_day.is_none(),
+                "{at}: {:?}",
+                r.caveats
+            );
             if waits {
                 assert!(
-                    s.overall.is_none() && no_verdict(&s.caveats),
-                    "{at} analyze: {:?}",
-                    s.caveats
+                    r.rate_s_per_day.is_none()
+                        && r.amplitude_deg.is_none()
+                        && r.beat_error_ms.is_none()
+                        && no_verdict(&r.caveats),
+                    "{at}: {r:?}"
                 );
-                assert!(
-                    m.rate_s_per_day.is_none()
-                        && m.amplitude_deg.is_none()
-                        && no_verdict(&m.caveats),
-                    "{at} session: {:?}",
-                    m.caveats
-                );
-                assert!(
-                    o.rate_s_per_day.is_none()
-                        && o.amplitude_deg.is_none()
-                        && no_verdict(&o.caveats),
-                    "{at} opened: {:?}",
-                    o.caveats
-                );
-                // Where the watch's beats are read, the reading says it
-                // waits: "Under 10 s Heard" on a stopped or opened take.
-                assert!(
-                    o.beats_used == 0 || o.listening.is_some(),
-                    "{at} opened: {o:?}"
-                );
-            } else if is_watch {
-                assert!(
-                    s.watch_heard && s.overall.is_some(),
-                    "{at} analyze: {:?}",
-                    s.caveats
-                );
-                assert!(m.watch_heard && m.rate_s_per_day.is_some(), "{at} session");
-                assert!(
-                    o.watch_heard && o.rate_s_per_day.is_some() && o.listening.is_none(),
-                    "{at} opened: {:?}",
-                    o.caveats
-                );
-            } else {
-                assert!(
-                    !s.watch_heard && s.overall.is_none() && !no_verdict(&s.caveats),
-                    "{at} analyze: {:?}",
-                    s.caveats
-                );
-                assert!(!m.watch_heard && m.rate_s_per_day.is_none(), "{at} session");
-                assert!(!o.watch_heard && o.rate_s_per_day.is_none(), "{at} opened");
-            }
-            // Live listening, at every Average Over: no figures and no
-            // verdict while under 10 s is heard; the stand never reads.
-            let live = pushed(&a, 4800);
-            for average in AVERAGES {
-                let r = live.reading_at(a.duration(), average);
-                let at = format!("{at} live at {average} s");
-                assert!(
-                    r.watch_heard || r.rate_s_per_day.is_none(),
-                    "{at}: {:?}",
-                    r.caveats
-                );
-                if waits {
-                    assert!(
-                        r.rate_s_per_day.is_none()
-                            && r.amplitude_deg.is_none()
-                            && r.beat_error_ms.is_none()
-                            && no_verdict(&r.caveats),
-                        "{at}: {r:?}"
-                    );
-                }
             }
         }
-    }
+    });
 }
 
 /// The synthetic watch with its peaks driven `over` times past full scale.

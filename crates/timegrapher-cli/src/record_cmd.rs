@@ -154,6 +154,25 @@ pub(crate) struct Settings {
     /// checked: the session file's, else its calibre's
     /// ([`Escapement::setting`], as `session` reads it; #2345).
     pub(crate) escapement: Escapement,
+    /// The calibre's row the take is read with, as resolved for it: the
+    /// saved take is opened with it, as `session` opens it (#2614).
+    pub(crate) calibre_row: Option<take::Calibre>,
+}
+
+impl Settings {
+    /// How the take saved with session file `m` is opened, as `session`
+    /// opens it: with the calibre's row too ([`take::stream_settings`],
+    /// #2614), and for the take's escapement, which the folder's session
+    /// file can name when the take's own file does not (#2345).
+    fn take_stream(
+        &self,
+        m: &Manifest,
+        given: take::Given,
+    ) -> timegrapher_core::stream::StreamConfig {
+        let mut stream = take::stream_settings(m, self.calibre_row.as_ref(), given);
+        stream.analysis.amplitude.escapement = self.escapement;
+        stream
+    }
 }
 
 impl Options {
@@ -396,8 +415,13 @@ fn record_in(
     write_take_manifest(&dir, pos, &set, Some("clock.csv"))?;
     let reserve = if o.power_reserve {
         let (ending, test_bph) = ending.unwrap_or((power_reserve::Ending::ByHand, set.bph));
-        let rates = (set.bph, test_bph, set.escapement);
-        Some(reserve_results(&dir, &started, pos, rates, ending)?)
+        Some(reserve_results(
+            &dir,
+            &started,
+            pos,
+            (&set, test_bph),
+            ending,
+        )?)
     } else {
         None
     };
@@ -542,6 +566,7 @@ fn resolved(
             lift_from: lift.from,
             settle_s: None,
             escapement,
+            calibre_row: selected.calibre,
         };
         return Ok((set, note));
     };
@@ -591,6 +616,7 @@ fn resolved(
         lift_from: lift.from,
         settle_s: m.settle_s,
         escapement,
+        calibre_row: selected.calibre,
     };
     Ok((set, note))
 }
@@ -772,14 +798,14 @@ impl StopWatch {
 /// ([`power_reserve::TestRate`]): the run and its hours are read at it,
 /// as the live check and the app read them (#2543). It ended as `ending`
 /// says, as decided while it listened, unless the take read at its own
-/// rate contradicts a stop ([`power_reserve::of_test`], #2502). Its hours
-/// are read for `escapement`, the take's ([`Settings::escapement`],
-/// #2345).
+/// rate contradicts a stop ([`power_reserve::of_test`], #2502). The take
+/// is opened as `session` opens it, with the calibre's row and for the
+/// take's escapement ([`Settings::take_stream`], #2345, #2614).
 fn reserve_results(
     dir: &Path,
     started: &str,
     pos: Position,
-    (bph, test_bph, escapement): (Option<u32>, Option<u32>, Escapement),
+    (set, test_bph): (&Settings, Option<u32>),
     ending: power_reserve::Ending,
 ) -> Result<power_reserve::Results, String> {
     // Opened as every command opens a take (core's `TakeContext::open` on
@@ -795,10 +821,8 @@ fn reserve_results(
             bph,
             lift_deg: None,
         };
-        let mut stream = take::stream_settings(&m, None, given);
-        stream.analysis.amplitude.escapement = escapement;
         let settings = take::EntrySettings {
-            stream,
+            stream: set.take_stream(&m, given),
             card_clock: false,
             settle_s: None,
         };
@@ -813,7 +837,7 @@ fn reserve_results(
         )
         .map_err(|e| format!("{}: {e}", dir.display()))
     };
-    let (ctx, own) = open(bph)?;
+    let (ctx, own) = open(set.bph)?;
     // Read again at the test's rate only where the take picks another.
     let again = match test_bph {
         Some(r) if r != own.bph => Some(open(Some(r))?),
@@ -1125,12 +1149,8 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
         .recordings
         .first()
         .ok_or_else(|| format!("{}: no recording listed", path.display()))?;
-    let mut stream = take::stream_settings(&m, None, take::Given::default());
-    // Read for the take's escapement, its calibre's too, as `session`
-    // reads it (#2345).
-    stream.analysis.amplitude.escapement = set.escapement;
     let settings = take::EntrySettings {
-        stream,
+        stream: set.take_stream(&m, take::Given::default()),
         card_clock: false,
         settle_s: set.settle_s,
     };
@@ -1593,6 +1613,7 @@ mod tests {
             lift_from: take::SettingFrom::Given,
             settle_s: None,
             escapement: Escapement::SwissLever,
+            calibre_row: None,
         };
         let why = "Grandpa's beat rate of 10800 bph is set aside, outside 12000 to 72000 bph";
         assert_eq!(watch_set_aside_note(&set(None, None), None), None);
@@ -1634,6 +1655,7 @@ mod tests {
             lift_from: take::SettingFrom::Given,
             settle_s: None,
             escapement: Escapement::SwissLever,
+            calibre_row: None,
         };
         let mut feed = Feed::new(&path, Position::CH, 20.0, 48000, &set);
         let sound = generate(
@@ -1707,6 +1729,7 @@ mod tests {
             lift_from: take::SettingFrom::Given,
             settle_s: None,
             escapement: Escapement::SwissLever,
+            calibre_row: None,
         };
         let mut feed = Feed::new(&path, Position::CH, 20.0, 48000, &set);
         let sound = generate(
@@ -1796,6 +1819,7 @@ mod tests {
             lift_from: take::SettingFrom::Given,
             settle_s: None,
             escapement: Escapement::SwissLever,
+            calibre_row: None,
         };
         let mut feed = Feed::new(&path, Position::CH, 20.0, 48000, &set);
         let sound = generate(
@@ -1864,6 +1888,7 @@ mod tests {
             lift_from: take::SettingFrom::Given,
             settle_s: None,
             escapement: Escapement::SwissLever,
+            calibre_row: None,
         };
         let mut feed = Feed::new(&path, Position::CH, 20.0, 48000, &set);
         let sound = generate(
@@ -1934,6 +1959,7 @@ mod tests {
             lift_from: take::SettingFrom::Given,
             settle_s: None,
             escapement: Escapement::SwissLever,
+            calibre_row: None,
         };
         let text = format!(
             "{}\n[[recording]]\nfile = \".\"\nposition = \"DU\"\nsettle_s = 60\n",
@@ -1980,6 +2006,7 @@ mod tests {
                 lift_from: take::SettingFrom::Given,
                 settle_s: Some(0.0),
                 escapement: Escapement::SwissLever,
+                calibre_row: None,
             };
             let c = check_saved(&dir, &set).unwrap();
             assert!(!c.watch_heard);
@@ -2036,7 +2063,7 @@ mod tests {
             &dir,
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
-            (Some(28800), Some(28800), Escapement::SwissLever),
+            (&reserve_set(Some(28800)), Some(28800)),
             power_reserve::Ending::ByHand,
         )
         .unwrap();
@@ -2059,7 +2086,7 @@ mod tests {
             &dir,
             "2026-10-27T18:00:00Z",
             Position::parse("DU").unwrap(),
-            (Some(28800), Some(28800), Escapement::SwissLever),
+            (&reserve_set(Some(28800)), Some(28800)),
             power_reserve::Ending::ByHand,
         )
         .unwrap();
@@ -2106,6 +2133,7 @@ mod tests {
             lift_from: take::SettingFrom::Given,
             settle_s: Some(0.0),
             escapement: Escapement::SwissLever,
+            calibre_row: None,
         };
         let c = check_saved(&dir, &set).unwrap();
         // The loud hour as read back from its file, alone.
@@ -2156,6 +2184,7 @@ mod tests {
             lift_from: take::SettingFrom::Given,
             settle_s: None,
             escapement: Escapement::SwissLever,
+            calibre_row: None,
         };
         let c = check_saved(&dir, &set).unwrap();
         let mut scfg = StreamConfig::default();
@@ -2201,6 +2230,7 @@ mod tests {
             lift_from: take::SettingFrom::Given,
             settle_s: None,
             escapement: Escapement::SwissLever,
+            calibre_row: None,
         };
         let check = || Check {
             bph_set_from: None,
@@ -2252,6 +2282,73 @@ mod tests {
         // And nothing else is left in the folder.
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// The settings a Power Reserve Test is read with here: rate `bph`,
+    /// no calibre.
+    fn reserve_set(bph: Option<u32>) -> Settings {
+        Settings {
+            watch: None,
+            calibre: None,
+            bph,
+            bph_from: None,
+            lift: 52.0,
+            lift_known: true,
+            lift_from: take::SettingFrom::Given,
+            settle_s: None,
+            escapement: Escapement::SwissLever,
+            calibre_row: None,
+        }
+    }
+
+    /// #2614: the take `record` saved is opened with the calibre's row it
+    /// resolved, as `session` opens it, so the row's escape wheel teeth
+    /// are read and not the default's.
+    #[test]
+    fn a_saved_take_is_opened_with_its_calibre_row() {
+        let dir = std::env::temp_dir().join(format!("tg-record-row-{}", std::process::id()));
+        let mut o = options(dir);
+        o.calibre = Some("Rolex 3135".into());
+        let (set, _) = resolved(&o, None, &UserCalibres::default()).unwrap();
+        let row = set.calibre_row.as_ref().expect("the calibre's row is kept");
+        assert_eq!(row.escape_teeth, Some(20));
+        assert_ne!(take::ESCAPE_TEETH, 20);
+        // The take's own session file, as `record` writes it.
+        let text = format!(
+            "{}\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n",
+            header(&set)
+        );
+        let m: Manifest = toml::from_str(&text).unwrap();
+        let stream = set.take_stream(&m, take::Given::default());
+        assert_eq!(stream.analysis.escape_teeth, 20);
+        assert_eq!(stream.analysis.bph, Some(28800));
+        assert_eq!(stream.analysis.amplitude.lift_deg, 52.0);
+    }
+
+    /// #2614: joining a folder whose session file names the calibre, the
+    /// take is still opened with that calibre's row, and for the
+    /// escapement the folder's file names, which the take's own file
+    /// does not carry (#2345).
+    #[test]
+    fn a_take_joining_a_session_file_keeps_its_row_and_escapement() {
+        let dir = std::env::temp_dir().join(format!("tg-record-row-file-{}", std::process::id()));
+        let o = options(dir);
+        let folder: Manifest =
+            toml::from_str("calibre = \"Rolex 3135\"\nescapement = \"co-axial\"\n").unwrap();
+        let (set, _) = resolved(&o, Some(folder), &UserCalibres::default()).unwrap();
+        let row = set.calibre_row.as_ref().expect("the calibre's row is kept");
+        assert_eq!(row.escape_teeth, Some(20));
+        assert_eq!(row.escapement, None);
+        assert_eq!(set.escapement, Escapement::CoAxial);
+        let text = format!(
+            "{}\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n",
+            header(&set)
+        );
+        let m: Manifest = toml::from_str(&text).unwrap();
+        assert_eq!(m.escapement, None);
+        let stream = set.take_stream(&m, take::Given::default());
+        assert_eq!(stream.analysis.escape_teeth, 20);
+        assert_eq!(stream.analysis.amplitude.escapement, Escapement::CoAxial);
     }
 
     fn options(folder: PathBuf) -> Options {
@@ -2639,7 +2736,7 @@ mod tests {
             dir,
             "2026-11-28T09:00:00Z",
             du,
-            (None, None, Escapement::SwissLever),
+            (&reserve_set(None), None),
             ending,
         )
         .unwrap()

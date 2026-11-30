@@ -10,7 +10,6 @@ use timegrapher_core::calibre_store::{self, Catalog, Entry, Origin, UserCalibres
 use timegrapher_core::calibres::{self, Calibre};
 use timegrapher_core::library::fixed_text;
 use timegrapher_core::periodicity::{Component, Wheel};
-use timegrapher_core::steadiness;
 
 /// Lift angle when neither `--lift` nor the calibre gives one, degrees.
 pub use timegrapher_core::take::DEFAULT_LIFT_DEG;
@@ -124,11 +123,13 @@ fn wheels(train: &Train, bph: u32) -> Result<Vec<Wheel>, String> {
     Ok(train.resolve()?.analysis_wheels(bph))
 }
 
-/// Name each component after the first wheel whose turn is within 6% of
-/// its period, as the period search does, or after none.
+/// Name each component after the first wheel its period is, by the one
+/// match rule the period search names wheels by
+/// (`longterm::wheel_named`, at the component's own resolution), or
+/// after none.
 pub fn rename(components: &mut [Component], wheels: &[Wheel]) {
     for c in components {
-        c.wheel = steadiness::wheel_for(c.period_s, wheels);
+        c.wheel = timegrapher_core::longterm::wheel_named(wheels, c.period_s, c.resolution_s);
     }
 }
 
@@ -485,12 +486,14 @@ mod tests {
                 period_s: 5.1,
                 power: 0.1,
                 prominence: 10.0,
+                resolution_s: 0.2,
                 wheel: Some("old".into()),
             },
             Component {
                 period_s: 33.0,
                 power: 0.1,
                 prominence: 10.0,
+                resolution_s: 9.0,
                 wheel: Some("old".into()),
             },
         ];
@@ -501,6 +504,11 @@ mod tests {
         rename(&mut c, &w);
         assert_eq!(c[0].wheel.as_deref(), Some("escape wheel"));
         assert_eq!(c[1].wheel, None);
+        // The match is the component's own resolution or 1%: 5.1 s read
+        // at 0.02 s (a long file) is 2% off, past both, so it names none.
+        c[0].resolution_s = 0.02;
+        rename(&mut c, &w);
+        assert_eq!(c[0].wheel, None);
     }
 
     #[test]

@@ -909,6 +909,8 @@ impl TimegrapherApp {
     }
 
     /// The take's own clock and where it came from, in core's words.
+    /// USB lines said not used belong to the clock before, so they go
+    /// with it; an opened take puts its own back after (#2298).
     pub(super) fn put_take_clock(
         &mut self,
         clock: Option<timegrapher_core::clock::ClockFit>,
@@ -916,6 +918,7 @@ impl TimegrapherApp {
     ) {
         self.bench.take.take_clock = clock;
         self.bench.take.take_clock_source = source;
+        self.bench.take.take_usb_not_used = None;
         if let Some(l) = self.bench.recording.live.as_mut() {
             l.set_rate_clock(Self::rate_clock(&self.bench.take.take_clock));
         }

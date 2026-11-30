@@ -57,6 +57,10 @@ pub(super) struct TakeSettings {
     /// Where [`Self::take_clock`] came from, in core's words
     /// (`OpenedEntry::clock_source`), so the Rate's hover names it.
     pub(super) take_clock_source: Option<String>,
+    /// The take on show's USB lines, when core keeps them out of its
+    /// clock (`TakeContext::usb_not_used`, #2298), so the Rate's hover
+    /// says why. Cleared with every new clock ([`Self::take_clock`]).
+    pub(super) take_usb_not_used: Option<timegrapher_core::usbclock::UsbClock>,
     /// The take on show's breaks, as core reads them with its beats: the
     /// pauses it lists, its clock's steps and the jumps in its beats.
     /// `None` for a session heard here, whose readings go by the clock
@@ -104,6 +108,7 @@ impl Default for TakeSettings {
             pending_recorded: None,
             take_clock: None,
             take_clock_source: None,
+            take_usb_not_used: None,
             take_breaks: None,
             take_unlisted: None,
             brush: None,

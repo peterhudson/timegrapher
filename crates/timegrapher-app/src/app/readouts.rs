@@ -665,9 +665,16 @@ impl TimegrapherApp {
     }
 
     /// What the recording's own clock, once read live, did to the Rate
-    /// figure `rate` (#2283): only with a figure it is about.
+    /// figure `rate` (#2283), or for a take opened, why its USB lines are
+    /// not used, in the words the live Rate says it with (core's
+    /// `UsbClock::not_used_text`, #2298): only with a figure it is about.
     pub(super) fn clock_read_note(&self, rate: Option<f64>) -> Option<String> {
-        rate.and_then(|_| self.live_usb_read_note())
+        rate.and_then(|_| {
+            self.live_usb_read_note().or_else(|| {
+                let lines = self.bench.take.take_usb_not_used.as_ref()?;
+                lines.not_used_text()
+            })
+        })
     }
 
     /// The settle's wait, with the Settle note after its sentence.

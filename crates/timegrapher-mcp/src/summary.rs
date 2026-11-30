@@ -152,6 +152,12 @@ pub fn lead(doc: &Value) -> Option<String> {
             lines.push(characteristic_values(s));
         }
         lines.extend(poise_lines(&doc["poise"]));
+        // The two-amplitude comparison, whole, in core's words (#2672).
+        if let Some(text) = doc["poise_compare"]["text"].as_str() {
+            lines.push(format!(
+                "Dynamic Poise at two amplitudes (`poise_compare`): {text}"
+            ));
+        }
     } else {
         return None;
     }
@@ -740,6 +746,26 @@ mod tests {
             "{s}"
         );
         assert!(!s.contains("No state given"), "{s}");
+    }
+
+    /// The two-amplitude comparison is said whole, in core's words, after
+    /// the fits it compares (#2672); without one, nothing.
+    #[test]
+    fn the_two_amplitude_comparison_is_said_in_core_s_words() {
+        let words = "Full wind at 290° against 24 h after winding at 170°. One heavy spot.";
+        let doc = json!({
+            "schema": "timegrapher.session/4",
+            "readings": [],
+            "poise": [{ "wind_h": 0.0, "fit": { "text": "Fastest at 3H." } }],
+            "poise_compare": { "outcome": { "outcome": "agree" }, "text": words },
+        });
+        let s = lead(&doc).unwrap();
+        let line = format!("Dynamic Poise at two amplitudes (`poise_compare`): {words}");
+        assert!(s.contains(&line), "{s}");
+        assert!(s.find("Fastest at 3H.") < s.find(&line), "{s}");
+        let mut none = doc.clone();
+        none.as_object_mut().unwrap().remove("poise_compare");
+        assert!(!lead(&none).unwrap().contains("poise_compare"));
     }
 
     /// A state whose wind was not given is said so, never as full wind

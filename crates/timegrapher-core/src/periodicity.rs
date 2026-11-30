@@ -264,27 +264,39 @@ pub struct Component {
     pub power: f64,
     /// Peak power over the median power of the whole search.
     pub prominence: f64,
-    /// A wheel whose turn is within 6% of this period, if any.
+    /// The search's resolution at this period, seconds: period² over
+    /// the span the series covers (`longterm::period_resolution_s`).
+    pub resolution_s: f64,
+    /// A wheel this period is, by the one match rule
+    /// (`longterm::wheel_named`): within the resolution or 1% of the
+    /// wheel's turn, whichever is wider. None when no wheel is.
     pub wheel: Option<String>,
 }
 
-/// The strongest local maxima of a periodogram, strongest first.
-pub fn peaks(periods: &[f64], power: &[f64], wheels: &[Wheel], count: usize) -> Vec<Component> {
+/// The strongest local maxima of a periodogram, strongest first, each
+/// named for a wheel by `longterm::wheel_named` at the resolution
+/// `span_s` (the span the series covers) gives.
+pub fn peaks(
+    periods: &[f64],
+    power: &[f64],
+    wheels: &[Wheel],
+    count: usize,
+    span_s: f64,
+) -> Vec<Component> {
+    use crate::longterm::{period_resolution_s, wheel_named};
     let mut sorted = power.to_vec();
     let med = median(&mut sorted).max(1e-12);
     let mut found: Vec<Component> = (1..power.len().saturating_sub(1))
         .filter(|&i| power[i] >= power[i - 1] && power[i] > power[i + 1])
         .map(|i| {
             let p = periods[i];
-            let wheel = wheels
-                .iter()
-                .find(|w| (p / w.period_s - 1.0).abs() < 0.06)
-                .map(|w| w.name.clone());
+            let resolution_s = period_resolution_s(p, span_s);
             Component {
                 period_s: p,
                 power: power[i],
                 prominence: power[i] / med,
-                wheel,
+                resolution_s,
+                wheel: wheel_named(wheels, p, resolution_s),
             }
         })
         .collect();
@@ -334,7 +346,7 @@ mod tests {
         let s = Series { t, y };
         let periods = log_periods(5.0, 200.0, 400);
         let pw = lomb_scargle(&s, &periods);
-        let top = peaks(&periods, &pw, &standard_wheels(28800, 15), 1);
+        let top = peaks(&periods, &pw, &standard_wheels(28800, 15), 1, 599.0);
         assert!((top[0].period_s - 60.0).abs() < 2.0, "{:?}", top[0]);
         assert_eq!(top[0].wheel.as_deref(), Some("fourth wheel"));
     }
@@ -440,26 +452,36 @@ mod tests {
     #[test]
     fn a_flat_topped_peak_is_found_with_its_prominence() {
         let periods = [10.0, 20.0, 30.0, 40.0, 50.0];
-        let found = peaks(&periods, &[0.1, 0.6, 0.6, 0.2, 0.1], &[], 4);
+        let found = peaks(&periods, &[0.1, 0.6, 0.6, 0.2, 0.1], &[], 4, 3600.0);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].period_s, 30.0);
         assert!((found[0].prominence - 3.0).abs() < 1e-12, "{found:?}");
     }
 
-    /// A peak within 6% of a wheel's turn is named for it; 8% off is not.
+    /// A peak is named for a wheel within the search's resolution
+    /// (period²/span) or 1% of its turn, whichever is wider: the one rule
+    /// (`longterm::wheel_named`, Norm on #2394). On 3600 s the resolution
+    /// near 60 s is about 1 s (1.7%); on 600 s about 6 s (10%); on
+    /// 36,000 s 0.1 s, under 1%, so 1% (0.6 s) holds.
     #[test]
-    fn a_peak_within_six_percent_of_a_wheel_is_named() {
+    fn a_peak_within_its_resolution_or_one_percent_of_a_wheel_is_named() {
         let wheels = [Wheel {
             name: "fourth wheel".into(),
             period_s: 60.0,
         }];
-        let named = |p: f64| {
-            peaks(&[50.0, p, 70.0], &[0.1, 0.5, 0.1], &wheels, 1)[0]
+        let named = |p: f64, span_s: f64| {
+            peaks(&[50.0, p, 70.0], &[0.1, 0.5, 0.1], &wheels, 1, span_s)[0]
                 .wheel
                 .clone()
         };
-        assert_eq!(named(62.4).as_deref(), Some("fourth wheel"));
-        assert_eq!(named(57.6).as_deref(), Some("fourth wheel"));
-        assert_eq!(named(64.8), None);
+        let fourth = Some("fourth wheel");
+        assert_eq!(named(61.0, 3600.0).as_deref(), fourth);
+        assert_eq!(named(59.1, 3600.0).as_deref(), fourth);
+        assert_eq!(named(62.4, 3600.0), None);
+        assert_eq!(named(57.6, 3600.0), None);
+        assert_eq!(named(62.4, 600.0).as_deref(), fourth);
+        assert_eq!(named(57.6, 600.0).as_deref(), fourth);
+        assert_eq!(named(60.5, 36_000.0).as_deref(), fourth);
+        assert_eq!(named(60.7, 36_000.0), None);
     }
 }

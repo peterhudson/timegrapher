@@ -664,18 +664,7 @@ fn pane_differences(id: &str, root: &Path, cli: &Path) -> (Vec<(String, String)>
 /// cut is too short for one. Likewise an entry is held only where the take
 /// read reaches the seconds it gives, where its difference is: a pull
 /// request's cut of three files may stop short of it.
-const PANES_KNOWN: &[(&str, &str, f64)] = &[
-    ("ym42_CR_long amplitude 2 s", BREAK_EDGE, 5400.0),
-    ("ym42_CR_long beat_error 2 s", BREAK_EDGE, 5400.0),
-];
-
-/// #636, in [`PANES_KNOWN`]: at ym42_CR_long's 5,400 s break (3.883 s
-/// gap) the app keeps the 2 s window ending at the break and leaves out
-/// the next, cut by a jump its engine finds 0.05 s after the break;
-/// `series` reads the break on true time with its gap and keeps the
-/// other. One window of about 3,700.
-const BREAK_EDGE: &str = "#636: the app and series pick a different 2 s window at a break \
-                          with a gap";
+const PANES_KNOWN: &[(&str, &str, f64)] = &[];
 
 /// Whether the difference `what` is the known gap `known`.
 fn is_known(known: &str, what: &str) -> bool {

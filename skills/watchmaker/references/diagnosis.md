@@ -52,6 +52,19 @@ Then use the positions to split one cause from another.
   low 200s, is the signature of poise.** That's an adjustment for a
   watchmaker with poising tools.
 
+**Poise, or the hairspring or regulator pins? Compare two amplitudes.** A
+Dynamic Poise Test at full wind and another let down, in one session,
+give `poise_compare` beside `poise[]` in `session --json` (and in the MCP
+session summary). Its `outcome` says whether one heavy spot on the
+balance explains both tests (`agree`, with the heavy spot), not
+(`disagree`: part of the position error doesn't follow the amplitude,
+so the hairspring, the regulator pins or an amplitude that changes round
+the dial is the usual place to look), or that the tests can't tell
+(`cant_tell`, with `why`). Quote its `text`; don't restate the figures in
+your own words, and don't pick one cause where it lists several. An
+`agree` is consistent with poise, not proof: it assumes nothing was
+adjusted between the two tests, so ask.
+
 ## Magnetism
 
 **Looks like:** a large gain, typically tens to thousands of s/d, often

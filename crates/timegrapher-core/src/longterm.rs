@@ -1314,7 +1314,7 @@ fn analyse_as(
             }
             // The shape seen in the raster is from the series before subtraction.
             let f = fold(&detrended, period, bins);
-            let resolution = period * period / span;
+            let resolution = period_resolution_s(period, span);
             let (wheel, nearest) = wheel_of(&cfg.wheels, period, resolution);
             components.push(Component {
                 period_s: period,
@@ -1680,11 +1680,25 @@ fn wheel_of(
         })
         .map(|w| (w.name.clone(), (period / w.period_s - 1.0) * 100.0))
         .filter(|(_, off)| off.abs() <= 100.0 * NEAREST_WHEEL_REACH);
-    let wheel = wheels
+    (wheel_named(wheels, period, resolution), nearest)
+}
+
+/// The first of `wheels` whose turn `period_s` is within
+/// [`match_reach_s`] of, or None: the one rule every surface names a
+/// wheel by (the long-run search, `analyze`'s periods, the steadiness
+/// cycles and `calibres`' renaming; Norm on #2394).
+pub fn wheel_named(wheels: &[Wheel], period_s: f64, resolution_s: f64) -> Option<String> {
+    wheels
         .iter()
-        .find(|w| (period - w.period_s).abs() <= match_reach_s(w.period_s, resolution))
-        .map(|w| w.name.clone());
-    (wheel, nearest)
+        .find(|w| (period_s - w.period_s).abs() <= match_reach_s(w.period_s, resolution_s))
+        .map(|w| w.name.clone())
+}
+
+/// A period search's resolution at `period_s` over `span_s` of
+/// readings, in seconds: period²/span, one step in frequency (1/span)
+/// as a period difference.
+pub fn period_resolution_s(period_s: f64, span_s: f64) -> f64 {
+    period_s * period_s / span_s
 }
 
 /// How far, in seconds, a period may be from a wheel's turn and still be

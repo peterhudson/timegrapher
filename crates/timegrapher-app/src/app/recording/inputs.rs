@@ -1,0 +1,64 @@
+//! The computer's sound inputs, listed and opened through core's capture.
+//!
+//! The app's own tests never reach the computer's sound system. Listing
+//! or opening an input asks ALSA on Linux, which loads its plugins, talks
+//! to PipeWire, PulseAudio or JACK where they are installed, and opens the
+//! cards themselves; a test can't say how any of them answers. On a CI
+//! runner that is also a desktop, #2683's test, 7 s as a rule, ran for 35
+//! minutes there until the job was cancelled. In tests the inputs are a
+//! computer's with none: the list is empty, and opening one fails with
+//! core's own error for that.
+
+#[cfg(not(test))]
+pub(in crate::app) use timegrapher_core::capture::{list, open_input};
+
+#[cfg(test)]
+use timegrapher_core::capture::{self, Capture, InputDevice};
+
+/// No inputs listed.
+#[cfg(test)]
+pub(in crate::app) fn list() -> Result<Vec<InputDevice>, String> {
+    Ok(Vec::new())
+}
+
+/// Nothing to open: core's error for `query` where there is no input.
+#[cfg(test)]
+pub(in crate::app) fn open_input(
+    query: Option<&str>,
+    _rate: Option<u32>,
+) -> Result<Capture, String> {
+    Err(capture::no_input_error(query))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::TimegrapherApp;
+
+    /// Listen tried with an input named, and with none named, and the
+    /// inputs listed: each as on a computer with no input, and on Linux
+    /// without ALSA loading a plugin, which opening an input through the
+    /// computer's sound system does wherever one is installed (#2683).
+    #[test]
+    fn a_test_never_reaches_the_sound_system() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        for device in [Some("no such input"), None] {
+            app.bench.recording.devices_listed = true;
+            app.bench.recording.device = device.map(str::to_string);
+            app.message = None;
+            app.start_microphone();
+            assert!(!app.running(), "{device:?}");
+            assert!(
+                app.message.as_ref().is_some_and(|m| m.1),
+                "{device:?}: {:?}",
+                app.message
+            );
+        }
+        app.rescan();
+        assert!(app.bench.recording.devices.is_empty());
+        #[cfg(target_os = "linux")]
+        {
+            let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+            assert!(!maps.contains("libasound_module_"), "an ALSA plugin loaded");
+        }
+    }
+}

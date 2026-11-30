@@ -645,3 +645,79 @@ fn the_scope_never_draws_a_trace_kept_from_the_take_before() {
     assert!(!marked(&next), "the first take's trace drawn for the next");
     assert_eq!(next, fresh);
 }
+
+/// A take of a minute in its own folder under `base`, no clock log, its
+/// sound carrying the bus's 3 to 10 kHz lines from a card `ppm` fast, as
+/// core's `usb_lines_not_used` tests make it.
+fn take_with_lines(base: &Path, name: &str, ppm: f64) -> PathBuf {
+    let mut audio = generate(
+        &SynthConfig {
+            duration_s: 60.0,
+            ..Default::default()
+        },
+        |_| 270.0,
+        |_| 0.0,
+    );
+    let fs = f64::from(audio.sample_rate);
+    for k in 3..=10 {
+        let f = 1000.0 * f64::from(k) * (1.0 - ppm * 1e-6);
+        for (i, v) in audio.samples.iter_mut().enumerate() {
+            *v += (0.001 * (std::f64::consts::TAU * f * i as f64 / fs).sin()) as f32;
+        }
+    }
+    let dir = base.join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    timegrapher_core::audio::write_wav(&dir.join("audio-001.wav"), &audio).unwrap();
+    std::fs::write(
+        dir.join(MANIFEST),
+        "bph = 28800\nlift = 52.0\n\n[[recording]]\nfile = '.'\nposition = 'DU'\n",
+    )
+    .unwrap();
+    dir
+}
+
+/// A reopened take whose USB lines read the card past a card's error
+/// (#2291's hub, 151 ppm fast) leaves its Rate on the card's clock, and
+/// the Rate's hover says why in the words the live Rate says it with
+/// (core's `UsbClock::not_used_text`, #2298). The next take opened, its
+/// lines within a card's error, says nothing of the lines before.
+#[test]
+fn a_reopened_takes_rate_says_why_its_usb_lines_are_not_used() {
+    let base = std::env::temp_dir().join(format!("tg-app-usb-not-used-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let hub = take_with_lines(&base, "hub", 151.0);
+    let direct = take_with_lines(&base, "direct", 9.3);
+    let mut app = reopened(&hub);
+    assert_eq!(app.take_rate_ppm(), None, "the lines correct nothing");
+    let lines = app
+        .bench
+        .take
+        .take_usb_not_used
+        .expect("core's reading kept");
+    assert!((lines.ppm - 151.0).abs() < 0.1, "{lines:?}");
+    let note = app.clock_read_note(Some(4.3)).expect("said with a rate");
+    assert_eq!(Some(note.clone()), lines.not_used_text());
+    assert!(
+        note.starts_with("The USB lines read the card 151 ppm off"),
+        "{note}"
+    );
+    assert_eq!(app.clock_read_note(None), None, "only with a figure");
+    // A new clock (listening, or a take that fails to open) takes the
+    // lines said with the one before.
+    let mut cleared = reopened(&hub);
+    cleared.put_take_clock(None, None);
+    assert_eq!(cleared.clock_read_note(Some(4.3)), None);
+    // Opened next in the same window: its lines correct the rate, and
+    // the hub's are not said of it.
+    app.start_batch(&direct);
+    let t = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let ppm = app.take_rate_ppm().expect("set by its lines");
+    assert!((ppm - 9.3).abs() < 0.1, "{ppm}");
+    assert_eq!(app.bench.take.take_usb_not_used, None);
+    assert_eq!(app.clock_read_note(Some(4.3)), None);
+    let _ = std::fs::remove_dir_all(&base);
+}

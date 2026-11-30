@@ -529,7 +529,6 @@ fn analyze_read(
         cfg,
     );
     let rates = fits.rates();
-    let duration = audio.duration();
     let (timing_periods, amplitude_periods) =
         periods(&beats, &fits.residuals, &fits.clear, bph, cfg);
 
@@ -540,6 +539,7 @@ fn analyze_read(
     };
     let heard = hear(audio, &beats, bph, &fits, from_s, beat_sound);
     let watch_heard = heard.no_watch.is_none();
+    let bph_heard = set_rate_heard(cfg, (bph, guessed), &fits, &heard, lock_rate);
     // A withheld figure has no ± (#1429).
     let f = &fits.figures;
     let amplitude_se_deg = f.amplitude_deg.and(se(&|w| w.mean()));
@@ -547,7 +547,7 @@ fn analyze_read(
         cfg,
         &beats,
         (&log.jumps, log.by_count.len()),
-        (bph, guessed),
+        (bph, bph_heard),
         &fits,
         &heard,
         lead_s,
@@ -564,10 +564,10 @@ fn analyze_read(
     let mut summary = Summary {
         bph_set: cfg.bph,
         bph_set_from: cfg.bph.and(cfg.bph_from),
-        duration_s: duration,
+        duration_s: audio.duration(),
         sample_rate: audio.sample_rate,
         bph,
-        bph_heard: (bph != guessed).then_some(guessed),
+        bph_heard,
         rate_guessed: false,
         beats_found: beats.len(),
         beats_found_fraction: if heard.expected > 0.0 {
@@ -716,15 +716,41 @@ fn hear(
     }
 }
 
+/// The beat rate heard that the rate set disagrees with
+/// ([`crate::set_rate::disagrees`], Norm on #2326): judged at the rate
+/// set, `bph`, against the rate `guessed` from the sound and the lock's
+/// rate `lock_rate` ([`crate::timing::lock_rate`]), only where a watch is
+/// heard; naming the beat rate heard over the whole take on the clock its
+/// rate is read on (its USB lines' where they apply).
+fn set_rate_heard(
+    cfg: &AnalysisConfig,
+    (bph, guessed): (u32, u32),
+    fits: &Fits,
+    heard: &Heard,
+    lock_rate: Option<f64>,
+) -> Option<u32> {
+    let rate = fits.overall.map(|f| {
+        heard
+            .usb_clock
+            .and_then(UsbClock::applied)
+            .map_or(f.rate_s_per_day, |c| {
+                crate::clockstore::correct_rate(f.rate_s_per_day, c.ppm)
+            })
+    });
+    let measured = crate::timing::MeasuredRate::of(bph, rate, None).map(|m| m.bph);
+    let verdict = (heard.no_watch.is_none(), heard.awaiting);
+    crate::set_rate::disagrees(cfg.bph, verdict, guessed, lock_rate, measured)
+}
+
 /// A whole take's assessment, from its `jumps` and the jumps that name
-/// Tick and Tock by count (`by_count`), the rate set and the rate guessed,
-/// its fits, and whether a watch is heard; with a caveat for a lead of
-/// noise left out up to `lead_s`.
+/// Tick and Tock by count (`by_count`), the rate read at and the beat rate
+/// heard that a rate set disagrees with, its fits, and whether a watch is
+/// heard; with a caveat for a lead of noise left out up to `lead_s`.
 fn assess_take(
     cfg: &AnalysisConfig,
     beats: &[Beat],
     (jumps, by_count): (&[f64], usize),
-    (bph, guessed): (u32, u32),
+    (bph, bph_heard): (u32, Option<u32>),
     fits: &Fits,
     heard: &Heard,
     lead_s: Option<f64>,
@@ -732,7 +758,7 @@ fn assess_take(
     let context = crate::measure::Context {
         watch_heard: heard.no_watch.is_none(),
         no_watch_reason: heard.no_watch.unwrap_or_default(),
-        bph_heard: (bph != guessed).then_some(guessed),
+        bph_heard,
         lift_known: cfg.lift_known,
         clock_known: heard.usb_clock.and_then(UsbClock::applied).is_some(),
         beats: beats.len(),
@@ -945,7 +971,7 @@ fn periods(
         let span = s.t[s.t.len() - 1] - s.t[0];
         let periods = periodicity::log_periods(4.0, (span / 3.0).max(8.0), 800);
         let power = periodicity::lomb_scargle(&s, &periods);
-        periodicity::peaks(&periods, &power, &wheels, 5)
+        periodicity::peaks(&periods, &power, &wheels, 5, span)
     };
     let timing_series = periodicity::bin_median(
         &good.iter().map(|g| g.0).collect::<Vec<_>>(),
@@ -1021,6 +1047,36 @@ fn lead_of(log: &crate::stream::BeatLog, duration: f64) -> Option<f64> {
 mod tests {
     use super::*;
     use crate::synth::{generate, SynthConfig};
+
+    /// `analyze`'s periods are named at the resolution the timing's own
+    /// span gives (#2394): on 10 min at 21,600 bph (escape wheel 5 s with
+    /// 15 teeth), a 64 s line is the fourth wheel (resolution 6.8 s, 7%
+    /// off) and a 5.08 s line is not the escape wheel (1.6% off, past 1%
+    /// and the 0.04 s resolution).
+    #[test]
+    fn analyze_periods_are_named_at_the_takes_own_resolution() {
+        let beats: Vec<Beat> = (0..3600)
+            .map(|i| Beat {
+                index: i,
+                time: i as f64 / 6.0,
+                quality: 1.0,
+            })
+            .collect();
+        let tau = std::f64::consts::TAU;
+        let residuals: Vec<f64> = beats
+            .iter()
+            .map(|b| 1e-3 * (tau * b.time / 64.0).sin() + 1e-3 * (tau * b.time / 5.08).sin())
+            .collect();
+        let (timing, _) = periods(&beats, &residuals, &[], 21600, &AnalysisConfig::default());
+        let near = |p: f64| {
+            timing
+                .iter()
+                .find(|c| (c.period_s / p - 1.0).abs() < 0.01)
+                .unwrap_or_else(|| panic!("no line near {p} s: {timing:?}"))
+        };
+        assert_eq!(near(64.0).wheel.as_deref(), Some("fourth wheel"));
+        assert_eq!(near(5.08).wheel, None, "{:?}", near(5.08));
+    }
 
     /// One rule names the `clipped` caveat: strictly more than
     /// `NOTED_FRACTION`.

@@ -4,6 +4,8 @@
 
 use super::*;
 
+pub(super) mod inputs;
+
 /// Where the sound comes from and what is listening to it.
 pub(super) struct Recording {
     pub(super) input: Input,
@@ -121,7 +123,7 @@ impl TimegrapherApp {
 
     /// List the inputs again, after one is plugged in.
     pub(super) fn rescan(&mut self) {
-        self.bench.recording.devices = capture::list().unwrap_or_default();
+        self.bench.recording.devices = inputs::list().unwrap_or_default();
         self.bench.recording.devices_listed = true;
         let there = self
             .bench

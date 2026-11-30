@@ -295,7 +295,7 @@ JSON body:
 | `amplitude_deg` | Median amplitude, degrees |
 | `amplitude_even_deg`, `amplitude_odd_deg` | Per side (the two pallet stones) |
 | `lift_deg` | Lift angle used |
-| `timing_periods`, `amplitude_periods` | Up to five periodic components: `{ period_s, power, prominence, wheel }`. `power` is the fraction of variance explained; `wheel` is a wheel within 6% of the period. A hint only on a short file: confirm with `long` |
+| `timing_periods`, `amplitude_periods` | Up to five periodic components: `{ period_s, power, prominence, resolution_s, wheel }`. `power` is the fraction of variance explained; `resolution_s` is the search's resolution at that period (period² over the span searched); `wheel` is a wheel whose turn is within `resolution_s` or 1% of the turn, whichever is wider, the rule `long` names wheels by. A hint only on a short file: confirm with `long` |
 
 `overall` is null when there weren't enough clean beats to fit.
 Amplitudes outside 100–380° are discarded as implausible and come back

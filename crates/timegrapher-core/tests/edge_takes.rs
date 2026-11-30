@@ -46,10 +46,10 @@ fn differences(t: &edge_takes::EdgeTake, n: usize, m: &Measurement) -> Vec<Strin
 fn every_edge_take_reads_as_it_was_made() {
     let root = std::env::temp_dir().join(format!("tg-edge-takes-{}", std::process::id()));
     let takes = edge_takes::write_all(&root).unwrap();
-    let mut wrong = Vec::new();
-    for t in &takes {
+    // Each take is read on its own core; its lines print in take order.
+    let checked = timegrapher_core::cores::on_every_core(&takes, |t| {
         let reads = edge_takes::read(&root, t).unwrap_or_else(|e| panic!("{e}"));
-        let mut here = Vec::new();
+        let (mut lines, mut here) = (Vec::new(), Vec::new());
         if reads.len() != t.caveats.len() {
             here.push(format!(
                 "{}: {} readings, made with {}",
@@ -60,7 +60,7 @@ fn every_edge_take_reads_as_it_was_made() {
         }
         for (n, read) in reads.iter().enumerate() {
             let m = &read.measurement;
-            eprintln!(
+            lines.push(format!(
                 "{} #{}: rate {:?} amplitude {:?} beat error {:?} {:?} breaks {:?}",
                 t.id,
                 n + 1,
@@ -69,12 +69,19 @@ fn every_edge_take_reads_as_it_was_made() {
                 m.beat_error_unlock_ms,
                 edge_takes::caveat_codes(m),
                 read.breaks
-            );
+            ));
             here.extend(
                 differences(t, n, m)
                     .into_iter()
                     .map(|d| format!("{} #{}: {d}", t.id, n + 1)),
             );
+        }
+        (lines, here)
+    });
+    let mut wrong = Vec::new();
+    for (t, (lines, here)) in takes.iter().zip(checked) {
+        for line in lines {
+            eprintln!("{line}");
         }
         match t.known {
             None => wrong.extend(here),

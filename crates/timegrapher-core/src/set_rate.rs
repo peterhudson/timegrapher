@@ -243,6 +243,48 @@ pub fn set(a: &mut AnalysisConfig, given: Option<u32>, kept: Option<u32>, cal: O
     a.bph_from = BphFrom::of(given, kept, table);
 }
 
+/// The standard rates either side of a set rate `bph` (Norm on #2326):
+/// the largest of [`crate::beats::STANDARD_BPH`] at or below it and the
+/// smallest at or above it. A standard rate is its own neighbours.
+pub fn neighbours(bph: u32) -> (Option<u32>, Option<u32>) {
+    let standard = crate::beats::STANDARD_BPH;
+    (
+        standard.iter().rev().find(|&&b| b <= bph).copied(),
+        standard.iter().find(|&&b| b >= bph).copied(),
+    )
+}
+
+/// The beat rate heard that a set rate disagrees with, bph, the one rule
+/// for `bph_heard` and the caveat `set_rate_disagrees` on every surface
+/// (Norm 73 and Norm 84 on #2326): none on Auto (`set` none), and none
+/// unless a watch is heard: `(watch_heard, awaiting)` is the reading's
+/// verdict, no watch heard or none yet under 10 s of sound
+/// ([`crate::measure::awaiting_verdict`]). The set rate disagrees
+/// (a) where the rate `guessed` from the sound, read without the set
+/// rate, is neither of its [`neighbours`], and then the guess is named,
+/// since a fit at the set rate can echo it; or (b) where the rate read at
+/// the set rate over the lock, `lock_rate` s/d, is out of
+/// [`crate::timing::in_standard_reach`], and then the beat rate heard,
+/// `measured_bph`, is named to a whole bph. The s/d read at the set rate
+/// stays: only the caveat is added.
+pub fn disagrees(
+    set: Option<u32>,
+    (watch_heard, awaiting): (bool, bool),
+    guessed: u32,
+    lock_rate: Option<f64>,
+    measured_bph: Option<f64>,
+) -> Option<u32> {
+    let set = set.filter(|_| watch_heard && !awaiting)?;
+    let (below, above) = neighbours(set);
+    if Some(guessed) != below && Some(guessed) != above {
+        return Some(guessed);
+    }
+    let off = lock_rate.is_some_and(|r| r.is_finite() && !crate::timing::in_standard_reach(r));
+    measured_bph
+        .filter(|b| off && b.is_finite() && *b > 0.0)
+        .map(|b| b.round_ties_even() as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

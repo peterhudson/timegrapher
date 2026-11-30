@@ -365,7 +365,9 @@ pub struct Cycle {
     /// Where the period was found; for a cycle moved to half the period
     /// found (an odd number of readings a turn), where that period was.
     pub source: CycleSource,
-    /// A wheel whose turn is within 6% of the period.
+    /// A wheel this period is, by the one match rule
+    /// (`longterm::wheel_named`): within the search's resolution over the
+    /// readings' span or 1% of the wheel's turn, whichever is wider.
     pub wheel: Option<String>,
     /// A shorter cycle inside this one, when the period is a whole number
     /// of its turns (`turns`) and it explains at least half as much on its
@@ -1485,13 +1487,15 @@ fn fold(d: &Grid, period: f64) -> (f64, f64) {
     (share - (bins - 1) as f64 / total as f64, hi - lo)
 }
 
-/// The name of the first of `wheels` whose turn is within 6% of `period`
-/// (seconds), or None.
-pub fn wheel_for(period: f64, wheels: &[Wheel]) -> Option<String> {
-    wheels
-        .iter()
-        .find(|w| (period / w.period_s - 1.0).abs() < 0.06)
-        .map(|w| w.name.clone())
+/// The wheel a cycle of `period` (seconds) found in `d` is, by the one
+/// match rule (`longterm::wheel_named`) at the resolution `d`'s span
+/// gives, or None.
+fn wheel_for(period: f64, d: &Grid, wheels: &[Wheel]) -> Option<String> {
+    longterm::wheel_named(
+        wheels,
+        period,
+        longterm::period_resolution_s(period, d.span()),
+    )
 }
 
 /// Whether a cycle of `period` stands apart from a fast line's alias.
@@ -1587,7 +1591,7 @@ fn half_cycle(
         peak_to_peak: ptp,
         explained,
         source: c.source,
-        wheel: wheel_for(t, wheels),
+        wheel: wheel_for(t, d, wheels),
         inner_period_s: None,
         inner_explained: None,
         turns: None,
@@ -1649,7 +1653,7 @@ fn cycle_at(d: &Grid, period: f64, source: CycleSource, wheels: &[Wheel]) -> Cyc
         peak_to_peak,
         explained,
         source,
-        wheel: wheel_for(period, wheels),
+        wheel: wheel_for(period, d, wheels),
         inner_period_s: None,
         inner_explained: None,
         turns: None,

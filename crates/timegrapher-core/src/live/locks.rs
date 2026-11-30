@@ -19,6 +19,10 @@ struct Lock {
     from_s: f64,
     bph: u32,
     template: crate::templates::Template,
+    /// With a rate set, the rate guessed from the sound it locked on in,
+    /// read without the set rate ([`beats::guess_bph`]): what
+    /// [`crate::set_rate::disagrees`] judges the set rate against.
+    guessed: Option<u32>,
     /// The Tick and Tock check, profiles and the snippets they are cut
     /// from, as they stood when the lock was found: put back when the
     /// lock is let go with every lock after it.
@@ -39,16 +43,57 @@ pub(super) struct Locks(Vec<Lock>);
 
 impl LiveAnalyzer {
     /// Auto has just locked on: its beats from `from_s` on are read at
-    /// this rate, with this template.
-    pub(super) fn note_lock(&mut self, from_s: f64) {
+    /// this rate, with this template. With a rate set, the rate the
+    /// pass's envelope `env` sounds like is guessed too, once per lock.
+    pub(super) fn note_lock(&mut self, from_s: f64, env: &[f32]) {
         if let (Some(bph), Some(template)) = (self.bph, &self.template) {
+            let guessed = self
+                .cfg
+                .analysis
+                .bph
+                .map(|_| beats::guess_bph(env, self.fs));
             self.locks.0.push(Lock {
                 from_s,
                 bph,
                 template: template.clone(),
+                guessed,
                 before: self.sided_now(),
             });
         }
+    }
+
+    /// The lock that holds at `t` (the latest found by then) and its rate
+    /// ([`crate::timing::lock_rate`]): on its first
+    /// [`beats::GUESS_SPAN_S`] of beats, or on all of them up to `t` while
+    /// it has fewer. None for beats in no lock of this engine's.
+    fn lock_and_rate_at(&self, t: f64) -> Option<(&Lock, Option<f64>)> {
+        let locks = &self.locks.0;
+        let i = locks.iter().rposition(|l| l.from_s <= t)?;
+        let lock = &locks[i];
+        let to = locks.get(i + 1).map_or(t, |n| n.from_s.min(t));
+        let a = self.beats.partition_point(|b| b.time < lock.from_s);
+        let z = self.beats.partition_point(|b| b.time <= to);
+        let rate = crate::timing::lock_rate(&self.beats[a..z.max(a)], lock.bph, &self.breaks);
+        Some((lock, rate))
+    }
+
+    /// The beat rate heard that the rate set disagrees with at `t`
+    /// ([`crate::set_rate::disagrees`], Norm on #2326), as a take's
+    /// reading judges it: judged once per lock, on its rate
+    /// ([`Self::lock_and_rate_at`]) and the rate guessed when it locked
+    /// on, so a watch running down keeps one verdict; only where the
+    /// reading hears a watch (`watch_heard`) and the take's verdict no
+    /// longer waits at `t` ([`measure::awaiting_verdict`] on the sound
+    /// heard, as [`Self::verdict_at`] reads it). Under (b) the lock's beat
+    /// rate heard is named. None on Auto and for an imported beat log's
+    /// beats, which no lock of this engine's holds.
+    pub(super) fn set_rate_heard(&self, t: f64, watch_heard: bool) -> Option<u32> {
+        let set = self.cfg.analysis.bph?;
+        let (lock, rate) = self.lock_and_rate_at(t)?;
+        let measured = crate::timing::MeasuredRate::of(lock.bph, rate, None).map(|m| m.bph);
+        let awaiting = measure::awaiting_verdict(self.heard_cuts().heard_s(t));
+        let verdict = (watch_heard, awaiting);
+        crate::set_rate::disagrees(Some(set), verdict, lock.guessed?, rate, measured)
     }
 
     /// Whether the lock that holds at `t` (the latest found by then) is
@@ -59,19 +104,13 @@ impl LiveAnalyzer {
     /// the lock takes one verdict however its own rate moves. A lock
     /// found again after a silence or a doubted lock is judged afresh.
     pub(super) fn lock_off_standard(&self, t: f64) -> bool {
-        let locks = &self.locks.0;
-        let Some(i) = locks.iter().rposition(|l| l.from_s <= t) else {
+        let Some((lock, rate)) = self.lock_and_rate_at(t) else {
             // An imported beat log's beats, in no lock of this engine's:
             // the log's own verdict, on Auto (#2327). Its rate needs no
             // check: only a start again reads at another, and that clears
             // the beats, so nothing is read in the log's lock after it.
             return self.cfg.analysis.bph.is_none() && self.log_off_standard;
         };
-        let lock = &locks[i];
-        let to = locks.get(i + 1).map_or(t, |n| n.from_s.min(t));
-        let a = self.beats.partition_point(|b| b.time < lock.from_s);
-        let z = self.beats.partition_point(|b| b.time <= to);
-        let rate = crate::timing::lock_rate(&self.beats[a..z.max(a)], lock.bph, &self.breaks);
         crate::timing::OffStandard::of(self.cfg.analysis.bph, lock.bph, rate).is_some()
     }
 
@@ -261,6 +300,7 @@ mod tests {
                 from_s: from,
                 bph,
                 template: vec![bph as f32].into(),
+                guessed: None,
                 before: l.sided_now(),
             });
             (l.bph, l.template) = (Some(bph), Some(vec![bph as f32].into()));

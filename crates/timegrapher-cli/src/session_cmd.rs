@@ -900,6 +900,11 @@ pub struct Session<'a> {
     /// upright readings ([`timegrapher_core::poise::by_state`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub poise: Vec<timegrapher_core::poise::StateFit>,
+    /// The two-amplitude comparison of the fullest and least wound states
+    /// of a Dynamic Poise session: whether one heavy spot explains both
+    /// ([`timegrapher_core::poise_compare::compare_states`], #2672).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poise_compare: Option<timegrapher_core::poise_compare::Comparison>,
     /// The plain-text reports ([`text_reports`]), each written to its
     /// `file` beside `report.html`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1007,6 +1012,7 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         lift_deg: o.lift(&m, cal),
         lift_known: lift_known(&ctx, cal),
         poise: timegrapher_core::poise::by_state(&readings),
+        poise_compare: timegrapher_core::poise_compare::compare_states(&readings, None),
         readings,
         left_out,
         report,
@@ -1369,11 +1375,16 @@ fn print_summary(s: &Session) {
     print_findings(&s.report, &s.readings);
 }
 
-/// The Dynamic Poise fit of each state of wind that gives one.
+/// The Dynamic Poise fit of each state of wind that gives one, and the
+/// two-amplitude comparison.
 fn print_poise(s: &Session) {
     for p in &s.poise {
         println!();
         println!("Poise {}: {}", wind_state(p.wind_h), p.fit.text);
+    }
+    if let Some(c) = &s.poise_compare {
+        println!();
+        println!("Poise at two amplitudes: {}", c.text);
     }
 }
 
@@ -2395,6 +2406,7 @@ mod tests {
             report: session::evaluate(&[]),
             power_reserve: Some(r),
             poise: Vec::new(),
+            poise_compare: None,
             text_reports: Vec::new(),
         };
         let v = serde_json::to_value(&s).unwrap();
@@ -2542,6 +2554,7 @@ mod tests {
             report: session::evaluate(&[]),
             power_reserve: None,
             poise: Vec::new(),
+            poise_compare: None,
             text_reports: Vec::new(),
         };
         let html = crate::session_report::html(&s);

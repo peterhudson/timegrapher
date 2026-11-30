@@ -171,6 +171,48 @@ fn a_poise_session_writes_its_poise_report() {
     assert!(text
         .lines()
         .all(|l| l.chars().count() <= 72 || l.starts_with('-')));
+    // One Dynamic Poise test alone: no two-amplitude comparison (#2672).
+    assert!(doc.get("poise_compare").is_none(), "{doc}");
+}
+
+/// Dynamic Poise tests at full wind and 24 h later, in one session, give
+/// core's two-amplitude comparison in the JSON and the plain output, in
+/// core's words (#2672).
+#[test]
+fn two_poise_tests_give_the_comparison_end_to_end() {
+    let dir = scratch("poise-two");
+    let mut toml = String::from("bph = 28800\nlift = 52\n\n");
+    let stops = ["9H", "7H30", "6H", "4H30", "3H", "1H30", "12H", "10H30"];
+    for (wind, amplitude, seed) in [(0.0, 290.0, 41), (24.0, 180.0, 61)] {
+        for (i, pos) in stops.iter().enumerate() {
+            let angle = 270.0 - 45.0 * i as f64;
+            let rate = 5.0 * f64::to_radians(angle).cos();
+            let f = format!("{}-{wind}.wav", pos.replace('H', "h"));
+            watch_wav(&dir.join(&f), rate, amplitude, seed + i as u64);
+            toml += &entry(&f, pos, wind);
+        }
+    }
+    let doc = session(&dir, &toml);
+    assert_eq!(doc["poise"].as_array().map(Vec::len), Some(2), "{doc}");
+    let c = &doc["poise_compare"];
+    assert_eq!(
+        (c["full"]["wind_h"].as_f64(), c["low"]["wind_h"].as_f64()),
+        (Some(0.0), Some(24.0))
+    );
+    assert!(c["outcome"]["outcome"].is_string(), "{c}");
+    let words = c["text"].as_str().expect("core's words");
+    assert!(words.starts_with("Full wind at "), "{words}");
+    let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .args(["session", dir.to_str().unwrap()])
+        .env("TIMEGRAPHER_CONFIG_DIR", dir.join("config"))
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let plain = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        plain.contains(&format!("Poise at two amplitudes: {words}")),
+        "{plain}"
+    );
 }
 
 /// A session with the six positions at full wind and again 24 h later

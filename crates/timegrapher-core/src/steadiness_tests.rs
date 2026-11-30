@@ -2932,3 +2932,29 @@ fn an_autocorrelation_without_spread_reads_nan_and_a_still_side_zero() {
     assert_eq!(r[0], 1.0);
     assert_eq!(r[2], 0.0, "{r:?}");
 }
+
+/// A cycle's wheel is named at the resolution its grid's span gives, or
+/// 1% of the turn, whichever is wider (`longterm::wheel_named`, #2394): on
+/// 600 s of readings 64 s is the fourth wheel (resolution 6.8 s), and on
+/// 36,000 s 60.9 s (1.5% off, resolution 0.1 s) is not.
+#[test]
+fn a_cycles_wheel_is_named_at_its_grids_resolution() {
+    let wheels = [Wheel {
+        name: "fourth wheel".into(),
+        period_s: 60.0,
+    }];
+    let grid = |span_s: f64| Grid {
+        t0: 0.0,
+        step: 10.0,
+        y: vec![0.0; (span_s / 10.0) as usize],
+    };
+    assert_eq!(
+        wheel_for(64.0, &grid(600.0), &wheels).as_deref(),
+        Some("fourth wheel")
+    );
+    assert_eq!(wheel_for(60.9, &grid(36_000.0), &wheels), None);
+    assert_eq!(
+        wheel_for(60.5, &grid(36_000.0), &wheels).as_deref(),
+        Some("fourth wheel")
+    );
+}

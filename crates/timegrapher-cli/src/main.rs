@@ -1911,11 +1911,12 @@ fn print_summary(
             fixed_text(s.beats_found_fraction * 100.0, 1)
         );
     }
-    if let Some(heard) = s.bph_heard {
-        println!(
-            "Set rate     set {} bph; the beats are {heard} bph apart",
-            s.bph
-        );
+    // The caveat's own sentence, one text (Norm on #2326, #2338).
+    if let Some(said) = s
+        .bph_heard
+        .and_then(|heard| measure::Caveat::SetRateDisagrees { heard }.long(None))
+    {
+        println!("Set rate     {said}");
     }
     if let Some(why) =
         timegrapher_core::set_rate::set_aside_why(calibre).filter(|_| s.bph_set.is_none())

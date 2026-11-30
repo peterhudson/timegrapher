@@ -7,6 +7,7 @@ amplitude_periods array
 amplitude_periods[].period_s number
 amplitude_periods[].power number
 amplitude_periods[].prominence number
+amplitude_periods[].resolution_s number
 amplitude_periods[].wheel null
 amplitude_se_deg number
 beat_error_source string
@@ -94,6 +95,7 @@ timing_periods array
 timing_periods[].period_s number
 timing_periods[].power number
 timing_periods[].prominence number
+timing_periods[].resolution_s number
 timing_periods[].wheel null
 timing_scatter_fraction number
 usb_clock null

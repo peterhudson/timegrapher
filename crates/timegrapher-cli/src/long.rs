@@ -1630,7 +1630,8 @@ mod catalogue_tests {
     #[test]
     fn catalogue_empty_store_preserves_every_shipped_train_and_defaults() {
         let empty = UserCalibres::default();
-        for c in calibres::all() {
+        // Every shipped calibre, each on whichever core is free.
+        timegrapher_core::cores::on_every_core(calibres::all(), |c| {
             let bph = c.bph.unwrap_or(28800);
             for teeth in [None, Some(15), Some(20)] {
                 let train = Train {
@@ -1648,7 +1649,7 @@ mod catalogue_tests {
                     c.calibre
                 );
             }
-        }
+        });
         for teeth in [None, Some(15), Some(20)] {
             let train = Train {
                 calibre: None,

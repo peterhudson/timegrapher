@@ -796,7 +796,9 @@ fn isochronism_section(sn: &Session) -> String {
 }
 
 /// The Dynamic Poise fit of each state of wind that gives one, in core's
-/// words ([`timegrapher_core::poise::PoiseFit::text`]).
+/// words ([`timegrapher_core::poise::PoiseFit::text`]), then the
+/// two-amplitude comparison in its own
+/// ([`timegrapher_core::poise_compare::Comparison::text`]).
 fn poise_section(sn: &Session) -> String {
     let mut body = String::new();
     for p in &sn.poise {
@@ -805,6 +807,13 @@ fn poise_section(sn: &Session) -> String {
             "<h3>Dynamic Poise, {}</h3><p>{}</p>",
             esc(&wind_words(p.wind_h)),
             esc(&p.fit.text)
+        );
+    }
+    if let Some(c) = &sn.poise_compare {
+        let _ = write!(
+            body,
+            "<h3>Dynamic Poise at two amplitudes</h3><p>{}</p>",
+            esc(&c.text)
         );
     }
     body
@@ -980,6 +989,7 @@ mod tests {
             lift_known: true,
             left_out: Vec::new(),
             poise: timegrapher_core::poise::by_state(&readings),
+            poise_compare: timegrapher_core::poise_compare::compare_states(&readings, None),
             text_reports: Vec::new(),
             report,
             power_reserve: None,
@@ -1031,6 +1041,79 @@ mod tests {
         let six = session_of(Position::ALL.iter().map(|&p| reading(None, p)).collect());
         assert!(six.poise.is_empty() && !html(&six).contains("Dynamic Poise"));
         assert!(serde_json::to_value(&six).unwrap().get("poise").is_none());
+    }
+
+    /// A Dynamic Poise test at full wind and another let down give core's
+    /// two-amplitude comparison beside `poise[]`, in core's words, in the
+    /// JSON and the HTML report (#2672); one state, or a Positions Test's
+    /// four upright positions at two states, give none.
+    #[test]
+    fn two_poise_tests_give_the_two_amplitude_comparison() {
+        use timegrapher_core::poise::amplitude_factor;
+        let test = |wind: f64, amp: f64| -> Vec<Reading> {
+            Position::TEN
+                .iter()
+                .filter_map(|&p| {
+                    let deg = p.top_deg()?;
+                    let mut r = reading(None, p);
+                    r.wind_h = Some(wind);
+                    // One heavy spot of 6 s/d, its wave peaking at 3H.
+                    r.measurement.rate_s_per_day =
+                        Some(4.0 + 6.0 * amplitude_factor(amp) * (deg - 90.0).to_radians().cos());
+                    r.measurement.amplitude_deg = Some(amp);
+                    if let Some(c) = r.measurement.confidence.as_mut() {
+                        c.rate.se = Some(0.3);
+                        c.amplitude.se = None;
+                    }
+                    Some(r)
+                })
+                .collect()
+        };
+        let mut both = test(0.0, 290.0);
+        both.extend(test(24.0, 170.0));
+        let s = session_of(both.clone());
+        assert_eq!(s.poise.len(), 2);
+        let c = s.poise_compare.as_ref().expect("two poise tests compare");
+        assert_eq!(
+            Some(c),
+            timegrapher_core::poise_compare::compare_states(&both, None).as_ref()
+        );
+        assert_eq!((c.full.wind_h, c.low.wind_h), (Some(0.0), Some(24.0)));
+        assert!(
+            matches!(
+                c.outcome,
+                timegrapher_core::poise_compare::Outcome::Agree { .. }
+            ),
+            "{c:?}"
+        );
+        let page = html(&s);
+        assert!(
+            page.contains("<h3>Dynamic Poise at two amplitudes</h3>"),
+            "{page}"
+        );
+        assert!(page.contains(&esc(&c.text)));
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["poise_compare"]["outcome"]["outcome"], "agree");
+        assert_eq!(v["poise_compare"]["text"], c.text.as_str());
+        // One state alone: no comparison, and no field.
+        let one = session_of(test(0.0, 290.0));
+        assert!(one.poise_compare.is_none() && !html(&one).contains("at two amplitudes"));
+        assert!(serde_json::to_value(&one)
+            .unwrap()
+            .get("poise_compare")
+            .is_none());
+        // A Positions Test at two states: four upright positions each.
+        let witschi: Vec<Reading> = [0.0, 24.0]
+            .iter()
+            .flat_map(|&w| {
+                Position::ALL.iter().map(move |&p| {
+                    let mut r = reading(None, p);
+                    r.wind_h = Some(w);
+                    r
+                })
+            })
+            .collect();
+        assert!(session_of(witschi).poise_compare.is_none());
     }
 
     /// A search turned off is said to be off, never "none found" (#1880).

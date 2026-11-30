@@ -46,3 +46,13 @@ not (
         | test(=poise_correction::tests::a1_to_a9_the_range_and_place_hold_the_truth)))
 )
 """
+
+# A hung app test fails with its name instead of holding its runner until
+# the job's timeout (#2683: one ran 35 minutes on a self-hosted runner).
+# Terminated after ten periods of 60 s: 600 s. The slowest app tests run
+# about 73 s (app::readouts_tests::beat_error_after_a_splice_is_a_figure_or_worded
+# on Linux, main's push runs of 30 Nov), so about eight times as long.
+# Kept in the default profile, so pr-off-linux has it too.
+[[profile.default.overrides]]
+filter = "package(timegrapher-app)"
+slow-timeout = { period = "60s", terminate-after = 10 }

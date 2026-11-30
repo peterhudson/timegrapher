@@ -5,7 +5,7 @@
 # and main, never a fork's pull request, and only while a runner is online;
 # otherwise GitHub's runners take them (.github/ci/linux_runner.sh).
 #
-#   sudo bash otg-runner.sh install TOKEN [COUNT]
+#   sudo bash otg-runner.sh install TOKEN [COUNT [REMOVE_TOKEN]]
 #       Once. TOKEN is the registration token from GitHub, Settings >
 #       Actions > Runners > New self-hosted runner (it lasts an hour and
 #       registers any number). COUNT runners (default 4), each its own
@@ -16,9 +16,15 @@
 #       `otg-runner pause`, then `sudo bash otg-runner.sh install - COUNT`
 #       (no token needed once every runner is registered), then
 #       `otg-runner resume`.
+#       A smaller COUNT than the runners present stops, deregisters and
+#       deletes the runners above it, with their build folders and caches
+#       (#2601). That needs a removal token: REMOVE_TOKEN, or else it is
+#       fetched with your own `gh` login (`gh api -X POST
+#       repos/peterhudson/timegrapher/actions/runners/remove-token`).
 #   otg-runner pause         Stop now (before recording a take). Jobs on the
 #                            runners are cut off and their runs started again
-#                            on GitHub's runners.
+#                            on GitHub's runners. Every runner service on the
+#                            machine stops, beyond the saved count too.
 #   otg-runner pause --drain Send no more jobs here, let running ones
 #                            finish (up to 45 min), then stop.
 #   otg-runner resume        Start again.
@@ -66,11 +72,38 @@ count() {
   echo "${COUNT:-4}"
 }
 
+# Where the runner services' unit files and drop-ins live.
+UNITS=/etc/systemd/system
+
 unit() { echo "actions.runner.${REPO/\//-}.$LABEL-$1.service"; }
 
 units() {
   local n
   for n in $(seq 1 "$(count)"); do unit "$n"; done
+}
+
+# Numbers of the runner services systemd knows, whatever the saved count
+# (#2601: an install with a smaller COUNT once left runners above it).
+present() {
+  systemctl list-unit-files --no-legend "$(unit '*')" 2>/dev/null | awk '{print $1}' \
+    | sed -n "s/^actions\.runner\.${REPO/\//-}\.$LABEL-\([0-9][0-9]*\)\.service$/\1/p"
+}
+
+# Numbers of every runner on the machine: services and runner folders
+# (the folders only for root, the runner home is closed to others).
+known() {
+  local d
+  present
+  for d in "$HOME_DIR"/runner-*; do
+    [ -d "$d" ] || continue
+    case "${d##*/runner-}" in ''|*[!0-9]*) ;; *) echo "${d##*/runner-}" ;; esac
+  done
+}
+
+# 1 to the saved count, and any runner service present above it.
+all_units() {
+  local n
+  for n in $( { seq 1 "$(count)"; present; } | sort -nu); do unit "$n"; done
 }
 
 have_gh() { command -v gh >/dev/null && gh auth status >/dev/null 2>&1; }
@@ -124,9 +157,10 @@ cmd_pause() {
       sleep 10; waited=$((waited + 10))
     done
   fi
-  # Disabled as well as stopped, so a reboot keeps them paused.
+  # Disabled as well as stopped, so a reboot keeps them paused. Every
+  # runner service present, not only 1 to the saved count.
   # shellcheck disable=SC2046
-  sudo systemctl disable --now $(units)
+  sudo systemctl disable --now $(all_units)
   say "runners stopped"
   rerun_cut_off
   say "paused. Resume with: $CMD resume"
@@ -141,9 +175,38 @@ cmd_resume() {
 
 cmd_status() {
   local u
-  for u in $(units); do printf '%-60s %s\n' "$u" "$(systemctl is-active "$u" || true)"; done
+  for u in $(all_units); do printf '%-60s %s\n' "$u" "$(systemctl is-active "$u" || true)"; done
   if busy; then say "jobs running: $(pgrep -u "$USER_NAME" -fc Runner.Worker)"; else say "jobs running: 0"; fi
   if have_gh; then say "switch SELF_HOSTED_LINUX: $(gh variable get SELF_HOSTED_LINUX -R "$REPO" 2>/dev/null || echo 'not set (on)')"; fi
+}
+
+# A removal token for deregistering runners: the one given, else one from
+# the gh login of the account that ran sudo (root's own login otherwise).
+remove_token() {
+  local t="${1:-}"
+  if [ -z "$t" ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+    t="$(sudo -u "$SUDO_USER" -H gh api -X POST "repos/$REPO/actions/runners/remove-token" --jq .token 2>/dev/null)" || t=""
+  fi
+  if [ -z "$t" ] && command -v gh >/dev/null; then
+    t="$(gh api -X POST "repos/$REPO/actions/runners/remove-token" --jq .token 2>/dev/null)" || t=""
+  fi
+  echo "$t"
+}
+
+# Stop, deregister and delete runner K: its service, settings, runner folder
+# and build cache (the disk floor counts only the runners kept).
+remove_runner() {
+  local k="$1" token="$2" u dir="$HOME_DIR/runner-$1"
+  u="$(unit "$k")"
+  systemctl disable --now "$u" 2>/dev/null || true
+  rm -f "$UNITS/$u"
+  rm -rf "$UNITS/$u.d"
+  if [ -f "$dir/.runner" ]; then
+    (cd "$dir" && sudo -u "$USER_NAME" ./config.sh remove --token "$token") \
+      || say "warning: GitHub still lists $LABEL-$k; remove it at https://github.com/$REPO/settings/actions/runners"
+  fi
+  rm -rf "$dir" "$HOME_DIR/cache/$k"
+  say "removed runner $k"
 }
 
 runner_tarball() {
@@ -161,8 +224,16 @@ runner_tarball() {
 cmd_install() {
   [ "$(id -u)" = 0 ] || die "install runs as root: sudo bash $0 install TOKEN [COUNT]"
   # COUNT defaults to the count saved at the last install (4 on a first).
-  local token="${1:-}" n="${2:-$(count)}" tarball dir
+  local token="${1:-}" n="${2:-$(count)}" tarball dir k rtoken="" extra=()
   case "$n" in ''|*[!0-9]*) die "COUNT must be a number";; esac
+  [ "$n" -ge 1 ] || die "COUNT must be 1 or more (uninstall removes them all)"
+  # Runners above COUNT go (#2601). Their removal token is found before any
+  # change, so a missing one changes nothing.
+  for k in $(known | sort -nu); do [ "$k" -le "$n" ] || extra+=("$k"); done
+  if [ "${#extra[@]}" -gt 0 ]; then
+    rtoken="$(remove_token "${3:-}")"
+    [ -n "$rtoken" ] || die "runners ${extra[*]} are above COUNT $n and need a removal token: give it as the third argument, from: gh api -X POST repos/$REPO/actions/runners/remove-token --jq .token"
+  fi
   if [ -z "$token" ] || [ "$token" = - ]; then
     for i in $(seq 1 "$n"); do
       [ -f "$HOME_DIR/runner-$i/.runner" ] || die "give the registration token from Settings > Actions > Runners > New self-hosted runner"
@@ -277,6 +348,10 @@ NoNewPrivileges=yes
 EOF
   done
   [ -z "$tarball" ] || rm -f "$tarball"
+  if [ "${#extra[@]}" -gt 0 ]; then
+    say "== runners above $n: stopping, deregistering and deleting ${extra[*]}"
+    for k in "${extra[@]}"; do remove_runner "$k" "$rtoken"; done
+  fi
   printf 'COUNT=%s\n' "$n" > "$CONF"
   install -m 755 "$0" "/usr/local/bin/$CMD"
   systemctl daemon-reload
@@ -291,11 +366,11 @@ cmd_uninstall() {
   [ "$(id -u)" = 0 ] || die "uninstall runs as root"
   local token="${1:-}" i dir
   [ -n "$token" ] || die "give the removal token from Settings > Actions > Runners"
-  for i in $(seq 1 "$(count)"); do
+  for i in $( { seq 1 "$(count)"; known; } | sort -nu); do
     dir="$HOME_DIR/runner-$i"
     [ -d "$dir" ] || continue
     (cd "$dir" && ./svc.sh stop || true; ./svc.sh uninstall || true)
-    rm -rf "/etc/systemd/system/$(unit "$i").d"
+    rm -rf "$UNITS/$(unit "$i").d"
     (cd "$dir" && sudo -u "$USER_NAME" ./config.sh remove --token "$token" || true)
   done
   systemctl daemon-reload
@@ -315,11 +390,16 @@ cmd_uninstall() {
   say "removed"
 }
 
-case "${1:-}" in
-  install) shift; cmd_install "$@" ;;
-  pause) shift; cmd_pause "$@" ;;
-  resume) cmd_resume ;;
-  status) cmd_status ;;
-  uninstall) shift; cmd_uninstall "$@" ;;
-  *) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2 ;;
-esac
+main() {
+  case "${1:-}" in
+    install) shift; cmd_install "$@" ;;
+    pause) shift; cmd_pause "$@" ;;
+    resume) cmd_resume ;;
+    status) cmd_status ;;
+    uninstall) shift; cmd_uninstall "$@" ;;
+    *) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2 ;;
+  esac
+}
+
+# Run, unless sourced by the offline tests (.github/ci/test_otg_runner.py).
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

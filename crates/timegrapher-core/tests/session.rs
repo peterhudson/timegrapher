@@ -2067,8 +2067,22 @@ fn poise_stops_too_short_for_a_rate_pm_say_why() {
 #[test]
 fn poise_stops_off_the_grid_say_why_too() {
     use timegrapher_core::confidence::{rate_value_count, NoPm};
-    for off in [0.0, 1.3, 2.5, 4.9] {
-        let (short, windows) = poise_of_stops(30.0, off);
+    // The twelve reads (30, 50 and 60 s stops at each offset) run on
+    // every core, then are checked in order. 50 s is the stop length the
+    // short stops' reason names: the test checks `pool.stop_s` is 50.
+    let offsets = [0.0, 1.3, 2.5, 4.9];
+    let reads: Vec<(f64, f64)> = offsets
+        .iter()
+        .flat_map(|&off| [(30.0, off), (50.0, off), (60.0, off)])
+        .collect();
+    let mut fits = timegrapher_core::cores::on_every_core(&reads, |&(stop_s, off)| {
+        poise_of_stops(stop_s, off)
+    })
+    .into_iter();
+    for off in offsets {
+        let (short, windows) = fits.next().expect("the 30 s read");
+        let (enough, enough_windows) = fits.next().expect("the 50 s read");
+        let (long, _) = fits.next().expect("the 60 s read");
         assert_eq!(short.wave.size.se, None, "{off}: {}", short.text);
         let pool = short.rate_pool.expect("the reason");
         assert_eq!(pool.values, rate_value_count(windows), "{off}");
@@ -2093,10 +2107,8 @@ fn poise_stops_off_the_grid_say_why_too() {
                 short.text
             );
         }
-        let (enough, windows) = poise_of_stops(pool.stop_s, off);
         assert!(enough.wave.size.se.is_some(), "{off}: {}", enough.text);
-        assert!(rate_value_count(windows) >= 30, "{off}");
-        let (long, _) = poise_of_stops(60.0, off);
+        assert!(rate_value_count(enough_windows) >= 30, "{off}");
         assert!(long.wave.size.se.is_some(), "{off}: {}", long.text);
         assert!(
             long.wave_clear && long.text.contains("fastest at"),

@@ -74,6 +74,9 @@ jobs:
       # Whether the code is ours (TRUSTED below), for the test halves'
       # summary-runner step.
       trusted: ${{ steps.runner.outputs.trusted }}
+      # On a push to main: the merged pull request's head, when its full
+      # run passed at this same tree, so macOS's test jobs skip (below).
+      macos_tested_at: ${{ steps.tested.outputs.macos_tested_at }}
     steps:
       # Only the scripts: release.yml's mode job runs pr_mode.sh too.
       - uses: actions/checkout@v7
@@ -82,6 +85,8 @@ jobs:
           sparse-checkout: |
             .github/ci/pr_mode.sh
             .github/ci/linux_runner.sh
+            .github/ci/tested_at.py
+            .github/scripts/release_ci_gate.py
           sparse-checkout-cone-mode: false
       - name: Draft or ready
         id: mode
@@ -112,6 +117,22 @@ jobs:
         run: |
           bash .github/ci/linux_runner.sh
           echo "trusted=$TRUSTED" >> "$GITHUB_OUTPUT"
+      # A push to main whose tree a pull request's full run already tested
+      # (.github/ci/tested_at.py): in 16 of 69 merges on 28-29 Nov, main's
+      # tree was the merged head's. macOS's test halves then skip, as the
+      # Macs were main's longest wait. Linux, Windows and regress still run
+      # in full, so main still runs the pure-maths tests that pull requests
+      # leave out on macOS, on Windows and Linux. A later push to main that
+      # is not skipped runs them on macOS. Never on a pull request or a run
+      # started by hand, which test everything. Any doubt runs everything.
+      - name: Already tested
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: python3 .github/ci/tested_at.py
 
   test:
     name: test (${{ matrix.os }}${{ matrix.part && format(' {0}', matrix.part) || '' }})
@@ -119,8 +140,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest]
-        # Linux's and macOS's tests run in test-linux and test-macos
-        # below, with these same steps.
+        # Linux's tests run in test-linux below, with these same steps, and
+        # macOS's in build-macos and test-macos, with steps of their own.
         # Windows runs its tests as two halves on two runners (nextest's
         # --partition), as `test (windows-latest 1/2)` and `2/2`: its job
         # finished last in 17 of 33 green PR runs on 2-3 Nov, about 13
@@ -158,7 +179,7 @@ jobs:
     env: &test-env
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: ${{ matrix.os == 'ubuntu-24.04' && 'true' || 'false' }}
-    # test-linux and test-macos run these same steps (a YAML alias of this list).
+    # test-linux runs these same steps (a YAML alias of this list).
     steps: &test-steps
       # Two commits: on a pull request, GitHub's merge commit and its base.
       - uses: actions/checkout@v7
@@ -282,8 +303,9 @@ jobs:
       - name: Licences and bans
         if: runner.os == 'Linux' && matrix.part != '2/2' && steps.changes.outputs.full != 'false'
         run: cargo deny --all-features check licenses bans
-      # Where this half's summary check (test-linux-result,
-      # test-macos-result) runs, read live as the half ends: the
+      # Where this half's summary check (test-linux-result, and
+      # test-macos-result from test-macos's copy of this step) runs, read
+      # live as the half ends: the
       # workstation if one of its runners is idle now, else ubuntu-24.04
       # (linux_runner.sh's quick rule: idle >= 1, our own code, switch not
       # off). The summary only reads its halves' results, in seconds, but
@@ -373,8 +395,84 @@ jobs:
   # 1/2)` and `2/2`. Once Linux's were split it was the slowest job: on
   # 25 Nov a pull request's test run took 25 to 27 minutes after a 7-minute
   # build (35 minutes of 45), and main, which runs every test on macOS,
-  # took 39 at 0c63103. Only 1/2 runs fmt, clippy and the doc tests, and
-  # saves the rust cache.
+  # took 39 at 0c63103.
+  # The tests are built once, by build-macos, not once in each half: on
+  # 30 Nov each half spent 2.6 to 6.5 minutes building the same tests
+  # (runs 46343176954 and 46347981528), and macOS's five runners are the
+  # account's shortest supply. build-macos runs the offline tests, fmt,
+  # clippy and the doc tests, and builds the tests into a nextest archive
+  # (`cargo nextest archive`); each half runs its half from that archive
+  # with no toolchain, cache or build of its own.
+  build-macos:
+    name: test (${{ matrix.os }} build)
+    strategy:
+      matrix:
+        os: [macos-latest]
+    needs: mode
+    # Not when this push's tree already passed in full (the mode job's
+    # Already tested step); test-macos-result then says where.
+    if: ${{ needs.mode.outputs.full == 'true' && needs.mode.outputs.macos_tested_at == '' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env: *test-env
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Full or light run
+        id: changes
+        shell: bash
+        run: python3 .github/ci/changes.py "${{ github.event_name }}" HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+      - name: Release CI gate tests (offline)
+        run: python3 -m unittest discover -s .github/scripts -p 'test_release_ci_gate.py' -v
+      - name: CI watchdog tests (offline)
+        run: python3 -m unittest discover -s .github/watchdog -p 'test_ci_watchdog.py' -v
+      - name: Packaging script tests (offline)
+        run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
+      - name: Light-run rule tests (offline)
+        run: python3 -m unittest discover -s .github/ci -p 'test_*.py' -v
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.changes.outputs.full != 'false'
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      # The one cache key macOS had before (shared-key test), saved here.
+      - uses: Swatinem/rust-cache@v2
+        if: steps.changes.outputs.full != 'false' && runner.environment == 'github-hosted'
+        with:
+          shared-key: test
+      - run: cargo fmt --check
+        if: steps.changes.outputs.full != 'false'
+      - run: cargo clippy --locked --all-targets ${{ steps.changes.outputs.packages }} -- -D warnings
+        if: steps.changes.outputs.full != 'false'
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+        if: steps.changes.outputs.full != 'false'
+        with:
+          tool: cargo-nextest@0.9.148
+      # Every test program, with the programs they run (target/release/
+      # timegrapher, which the MCP server's end-to-end tests take from
+      # TIMEGRAPHER_MCP_TEST_CLI in the halves, #804). A narrow run names
+      # its packages here; the halves run whatever the archive holds.
+      - name: Build the tests
+        if: steps.changes.outputs.full != 'false'
+        run: cargo nextest archive --locked --release ${{ steps.changes.outputs.packages }} --archive-file "$RUNNER_TEMP/macos-tests.tar.zst"
+      - name: Keep the tests for the halves
+        if: steps.changes.outputs.full != 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-tests
+          path: ${{ runner.temp }}/macos-tests.tar.zst
+          retention-days: 1
+          # nextest's archive is already compressed (zstd).
+          compression-level: 0
+          if-no-files-found: error
+          # A re-run of this job replaces what the run's first attempt kept.
+          overwrite: true
+      # Only core's library has doc tests, and a narrow run never tests core.
+      - name: Doc tests
+        if: steps.changes.outputs.full != 'false' && steps.changes.outputs.packages == ''
+        run: cargo test --locked --release --doc
+
   test-macos:
     name: test (${{ matrix.os }} ${{ matrix.part }})
     strategy:
@@ -382,38 +480,99 @@ jobs:
       matrix:
         os: [macos-latest]
         part: [1/2, 2/2]
-    needs: mode
-    if: *full-suite
+    needs: [mode, build-macos]
+    # As build-macos's.
+    if: ${{ needs.mode.outputs.full == 'true' && needs.mode.outputs.macos_tested_at == '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     # Where test-macos-result runs (the Summary runner step).
     outputs:
       summary_runner: ${{ steps.summary.outputs.quick }}
-    env: *test-env
-    steps: *test-steps
+    steps:
+      # The tests read files from the checkout by the paths they were built
+      # with; the build job's checkout is at the same path on every runner.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Full or light run
+        id: changes
+        shell: bash
+        run: python3 .github/ci/changes.py "${{ github.event_name }}" HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+      - name: Fetch the tests
+        if: steps.changes.outputs.full != 'false'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-tests
+          path: ${{ runner.temp }}
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+        if: steps.changes.outputs.full != 'false'
+        with:
+          tool: cargo-nextest@0.9.148
+      # The archive unpacked into the checkout, so target/ is where the
+      # build job's was and every path built into the tests holds.
+      # The rest as in the shared test steps' Tests (#804, #1755, #2441).
+      - name: Tests
+        if: steps.changes.outputs.full != 'false'
+        env:
+          TIMEGRAPHER_MCP_TEST_CLI: ${{ github.workspace }}/target/release/timegrapher
+        run: >-
+          cargo nextest run --archive-file "$RUNNER_TEMP/macos-tests.tar.zst" --extract-to . --extract-overwrite --workspace-remap . --no-fail-fast --partition slice:${{ matrix.part }} ${{ github.event_name == 'pull_request' && '--profile pr-off-linux' || '' }}
+      - name: Test times
+        if: ${{ !cancelled() && steps.changes.outputs.full != 'false' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-times-${{ matrix.os }}-${{ matrix.part == '2/2' && '2' || '1' }}
+          path: target/nextest/*/junit.xml
+          retention-days: 7
+          if-no-files-found: warn
+          overwrite: true
+      # As the shared test steps' Summary runner.
+      - name: Summary runner
+        id: summary
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ needs.mode.outputs.trusted == 'true' && secrets.RUNNER_STATUS_TOKEN || '' }}
+          TRUSTED: ${{ needs.mode.outputs.trusted }}
+          SWITCH: ${{ vars.SELF_HOSTED_LINUX }}
+          REPO: ${{ github.repository }}
+        run: bash .github/ci/linux_runner.sh
 
   # The required check `test (macos-latest)`, as test-linux-result is
-  # Linux's, and runs when that does: it passes only when both halves did.
+  # Linux's: it passes only when the build and both halves did. It runs
+  # when the build ran, so a failed build (its halves skipped) fails it,
+  # and when the build and halves skipped because this push's tree already
+  # passed in full (tested_at.py), to say so.
   # A one-entry matrix for the same reason as test-linux-result.
   test-macos-result:
     name: test (${{ matrix.os }})
-    needs: test-macos
-    if: ${{ !cancelled() && needs.test-macos.result != 'skipped' }}
+    needs: [mode, build-macos, test-macos]
+    if: ${{ !cancelled() && (needs.build-macos.result != 'skipped' || needs.mode.outputs.macos_tested_at != '') }}
     strategy:
       matrix:
         os: [macos-latest]
     # The workstation when its halves found a runner idle there as they
     # ended, else ubuntu-24.04 (the Summary runner step). No output (a half
-    # timed out before that step, or an old run) means ubuntu-24.04. Its
-    # one step needs no checkout. The check's name is the same on either.
+    # timed out before that step, the build failed, or an old run) means
+    # ubuntu-24.04. Its one step needs no checkout. The check's name is
+    # the same on either. Halves skipped as already tested leave no
+    # output: ubuntu-24.04.
     runs-on: ${{ fromJSON(needs.test-macos.outputs.summary_runner || '"ubuntu-24.04"') }}
     timeout-minutes: 5
     steps:
-      - name: Both halves passed
+      - name: The build and both halves passed
         env:
+          BUILD: ${{ needs.build-macos.result }}
           RESULT: ${{ needs.test-macos.result }}
+          TESTED_AT: ${{ needs.mode.outputs.macos_tested_at }}
         run: |
-          echo "macOS tests, both halves: $RESULT"
+          if [ -n "$TESTED_AT" ] && [ "$BUILD" = skipped ] && [ "$RESULT" = skipped ]; then
+            echo "skipped: tested at $TESTED_AT"
+            echo "macOS tests skipped: tested at $TESTED_AT, whose tree this is" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "macOS tests, build: $BUILD, both halves: $RESULT"
+          test "$BUILD" = success
           test "$RESULT" = success
 
   # A one-entry matrix, as the test summaries are: made after `mode`, it

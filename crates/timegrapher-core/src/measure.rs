@@ -796,16 +796,6 @@ pub fn say_out_of_range(caveats: &mut Vec<Caveat>, c: Option<Caveat>) {
     }
 }
 
-/// The beat rate heard of [`Caveat::OffStandardRate`] at its place, as
-/// the figure gives it: "17571 bph".
-fn heard_bph(o: &crate::timing::OffStandard) -> String {
-    let digits = crate::figure_text::base_digits::BEAT_RATE_HEARD;
-    format!(
-        "{} bph",
-        crate::figure_text::fixed_text(o.bph_measured, digits)
-    )
-}
-
 /// [`Caveat::OffStandardRate`] as a sentence: that no rate in s/d is
 /// given because the lock was judged off every standard rate, then this
 /// reading's beat rate heard and how far it is from the standard rate on
@@ -825,7 +815,7 @@ fn off_standard_text(o: &crate::timing::OffStandard) -> String {
          was more than {:.0} s/d from every standard rate. This reading: {} heard, {}.",
         crate::beats::GUESS_SPAN_S,
         crate::beats::STANDARD_REACH_S_PER_DAY,
-        heard_bph(o),
+        crate::figure_text::beat_rate_heard_text(o.bph_measured),
         sides.join(", "),
     )
 }

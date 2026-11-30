@@ -156,9 +156,12 @@ pub struct Comparison {
 /// upright readings give a fit, the one with the highest mean amplitude
 /// against the one with the lowest, grouped as [`poise::by_state`] groups
 /// them. With fewer than two such states, the first that lacks one says
-/// why. None where fewer than two states have an upright reading.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn compare_states(
+/// why. None where fewer than two states have an upright reading, or
+/// where no state has the [`MIN_SHOWN`] upright readings a Dynamic Poise
+/// fit needs: a Positions Test's four upright positions at two states of
+/// wind is not a poise test, and gets no comparison. What the session
+/// report, the CLI and the MCP give beside `poise[]`.
+pub fn compare_states(
     readings: &[crate::session::Reading],
     slope: Option<Slope>,
 ) -> Option<Comparison> {
@@ -175,7 +178,7 @@ pub(crate) fn compare_states(
         })
         .filter(|s| !s.points.is_empty())
         .collect();
-    if states.len() < 2 {
+    if states.len() < 2 || states.iter().all(|s| s.points.len() < MIN_SHOWN) {
         return None;
     }
     let usable: Vec<&State> = states.iter().filter(|s| lacks(s).is_none()).collect();

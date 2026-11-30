@@ -1417,7 +1417,7 @@ impl LiveAnalyzer {
                     self.bph = Some(bph);
                     self.found_bph = bph_set.is_none();
                     self.logged_bph = Some(bph);
-                    self.note_lock(self.settled_to.max(off));
+                    self.note_lock(self.settled_to.max(off), env);
                 }
                 (bph, b)
             }
@@ -2464,7 +2464,7 @@ impl LiveAnalyzer {
             &measure::Context {
                 watch_heard: no_watch.is_none(),
                 no_watch_reason: no_watch.unwrap_or_default(),
-                bph_heard: None,
+                bph_heard: self.set_rate_heard(end_s, no_watch.is_none()),
                 lift_known: self.cfg.analysis.lift_known,
                 clock_known: self.clock_known || self.rate_clock.is_some(),
                 beats: st.hi - st.lo,
