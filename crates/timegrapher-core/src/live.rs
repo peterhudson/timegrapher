@@ -1381,15 +1381,13 @@ impl LiveAnalyzer {
     }
 
     /// Whether the timing of the peaks heard by `end_s`, at `bph`, hears
-    /// a watch ([`timing_hears_peaks`]): the peaks over the verdict's look
-    /// back ([`crate::session::scatter_look_back`]) since the latest break
-    /// or mask, as a reading's verdict takes them ([`Self::heard_peaks`]).
+    /// a watch ([`timing_hears_peaks`]): the peaks a reading's verdict
+    /// takes ([`Self::heard_peaks`]), since the latest break or mask.
     fn timing_hears_at(&self, bph: u32, end_s: f64) -> bool {
         let holes = self.heard_cuts();
-        let since = holes.look_back_from(end_s).max(0.0);
-        let judged_from = crate::session::scatter_look_back(end_s, end_s, since);
-        let peaks = self.heard_peaks(judged_from, end_s, bph);
-        timing_hears_peaks(&peaks, bph, (judged_from, end_s), &holes)
+        let from = (end_s - measure::SHORT_SPAN_S).max(holes.look_back_from(end_s));
+        let peaks = self.heard_peaks(from, end_s, bph);
+        timing_hears_peaks(&peaks, bph, end_s, &holes)
     }
 
     /// Lock on at `bph` where the timing heard a watch by the pass ending
@@ -1400,7 +1398,7 @@ impl LiveAnalyzer {
     fn lock_by_timing(&mut self, buf: &[f32], bph: u32, to: f64) {
         let fs = self.fs;
         let since = self.heard_cuts().look_back_from(to).max(0.0);
-        let judged_from = crate::session::scatter_look_back(to, to, since);
+        let judged_from = (to - measure::SHORT_SPAN_S).max(since);
         // From a little before it, while the filters settle, as a pass
         // skips its window's start.
         let first = (((judged_from - 0.25) * fs).floor().max(0.0) as u64).max(self.buf0);
@@ -2540,27 +2538,28 @@ pub(crate) fn number_peaks(peaks: &mut [Beat], bph: u32) {
 }
 
 /// Path (b) of the one test of a watch heard (Norm 72 on #2584): whether
-/// `peaks` (numbered at `bph`) from `from` to `to` seconds, judged as a
-/// reading judges a stretch's beats, hear a watch by their timing: the
-/// median scatter of their 10 s windows ([`crate::session::scatter_windows`],
-/// skipping `holes`), regularity assessed ([`measure::regularity_assessed`]),
-/// and [`timing_hears`] with the beats' sound unasked, so only a
-/// scatter under [`crate::beats::NOISE_DOUBT_FRACTION`] hears it. Live's
-/// passes under the signal figure ask it, and a file's read on live's
-/// pass grid asks it of the same peaks.
-pub(crate) fn timing_hears_peaks(
-    peaks: &[Beat],
-    bph: u32,
-    (from, to): (f64, f64),
-    holes: &Cuts,
-) -> bool {
+/// `peaks` (numbered at `bph`) over the last [`measure::SHORT_SPAN_S`]
+/// before `to` seconds hear a watch by their timing, judged as a reading
+/// judges a window's beats: the window clear of `holes` and whole (a
+/// good peak in each of its parts, [`crate::clean::Cuts::whole`]), so
+/// regularity is assessed ([`measure::regularity_assessed`]), its timing
+/// scatter that of [`crate::timing::window_fit`], and [`timing_hears`]
+/// with the beats' sound unasked, so only a scatter under
+/// [`crate::beats::NOISE_DOUBT_FRACTION`] hears it. One window ending at
+/// the pass, so a watch that stops or is lost in noise is not heard
+/// by the sound before it. Live's passes under the signal figure ask it,
+/// and a file's read on live's pass grid asks it of the same peaks.
+pub(crate) fn timing_hears_peaks(peaks: &[Beat], bph: u32, to: f64, holes: &Cuts) -> bool {
+    let from = to - measure::SHORT_SPAN_S;
+    let lo = peaks.partition_point(|b| b.time < from);
+    let hi = peaks.partition_point(|b| b.time < to);
+    let peaks = &peaks[lo..hi];
+    let good: Vec<Beat> = peaks.iter().filter(|b| b.is_good()).copied().collect();
     let part = crate::session::window_part_s(&[]);
-    let windows = crate::session::scatter_windows(holes, peaks, bph, from, to, part);
-    let jitter_us = crate::session::scatter_jitter_us(&windows);
-    let (len, step) = (measure::RATE_WINDOW_S, measure::RATE_WINDOW_STEP_S);
-    let holds = crate::session::holds_scatter_window(holes, from, to, len, step);
-    let assessed = measure::regularity_assessed(to - from, holds);
-    timing_hears(jitter_us, bph, assessed, None)
+    let whole = holes.whole(&good, from, to, part);
+    let fit = crate::timing::window_fit(peaks, bph, (from + to) / 2.0).filter(|_| whole);
+    let assessed = measure::regularity_assessed(to - from, whole);
+    timing_hears(fit.map(|f| f.jitter_us), bph, assessed, None)
 }
 
 /// Whether a stretch's timing hears a watch whatever its signal figure

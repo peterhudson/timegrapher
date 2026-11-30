@@ -1478,20 +1478,21 @@ impl LockWatch {
     }
 
     /// Whether the timing hears a watch at `rate` once a pass's `peaks`
-    /// join those kept, judged to `to` seconds over the verdict's look
-    /// back, as live judges its quiet passes
+    /// join those kept, judged over the last
+    /// [`crate::measure::SHORT_SPAN_S`] to `to` seconds, as live judges
+    /// its quiet passes
     /// ([`crate::live::timing_hears_peaks`]).
     fn timing_heard(&mut self, peaks: Vec<Beat>, rate: u32, to: f64) -> bool {
         self.peaks.extend(peaks);
         let keep_from = to - crate::live::FINDING_S;
         let drop = self.peaks.partition_point(|b| b.time < keep_from);
         self.peaks.drain(..drop);
-        let judged_from = crate::session::scatter_look_back(to, to, 0.0);
+        let judged_from = to - crate::measure::SHORT_SPAN_S;
         let lo = self.peaks.partition_point(|b| b.time < judged_from);
         let mut judged = self.peaks[lo..].to_vec();
         crate::live::number_peaks(&mut judged, rate);
         let holes = crate::clean::Cuts::none();
-        crate::live::timing_hears_peaks(&judged, rate, (judged_from, to), &holes)
+        crate::live::timing_hears_peaks(&judged, rate, to, &holes)
     }
 }
 
