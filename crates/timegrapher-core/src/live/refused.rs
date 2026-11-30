@@ -5,31 +5,27 @@
 use super::*;
 
 impl LiveAnalyzer {
-    /// Where a pass heard by the timing alone (not `quick`) takes its
-    /// beats from, before its own span `from` to `to`, to fill the passes
-    /// refused since the last beat settled: only for beats a lock by the
-    /// signal figure settled, and only where those passes were refused
+    /// Where a pass takes its beats from, before its own span `from` to
+    /// `to`, to fill the passes refused since the last beat settled: only
+    /// for beats a lock by the signal figure settled, and only where those
+    /// passes were refused
     /// before the timing could judge a whole [`measure::SHORT_SPAN_S`]
     /// (a quick lock at a signal figure about [`MIN_SNR`], whose passes
-    /// cross it to and fro). The timing now judged their peaks with the
-    /// watch's, so the beats run on with no hole and no break (Norm 88 on
-    /// #2696, 16 dB). Refused later, after the timing judged them, they
-    /// stay a hole as ever. None where nothing is filled.
-    pub(super) fn refused_to_fill(
-        &self,
-        quick: bool,
-        from: f64,
-        to: f64,
-        beat: f64,
-    ) -> Option<f64> {
+    /// cross it to and fro). Heard by the timing alone, it
+    /// judged their peaks with the watch's, and they are found again in
+    /// the sound held; heard by the signal figure, its window heard them,
+    /// and they are taken from it. So the beats run on with no hole and no
+    /// break (Norm 88 on #2696, 16 dB). Refused later, after the timing
+    /// judged them, they stay a hole as ever. None where nothing is
+    /// filled.
+    pub(super) fn refused_to_fill(&self, from: f64, to: f64, beat: f64) -> Option<f64> {
         let last = self.beats.last()?;
         let judged_from = self.heard_cuts().look_back_from(to).max(0.0) + measure::SHORT_SPAN_S;
-        let fill = !quick
-            && self.quiet_passes > 0
+        let fill = self.quiet_passes > 0
             && !self.by_timing.last().is_some_and(|s| s.1 >= last.time)
             && self.settled_to < judged_from;
         let held_from = self.buf0 as f64 / self.fs + 0.25;
-        fill.then(|| from.min((last.time + 0.5 * beat).max(held_from)))
+        fill.then(|| from.min((last.time + SAME_BEAT_BEATS * beat).max(held_from)))
     }
 
     /// The beats from `from` to `to` found again with the template in the
@@ -50,6 +46,20 @@ impl LiveAnalyzer {
         let off = first as f64 / fs;
         let env = envelope(x, fs, &self.cfg.analysis.envelope);
         let found = t.detect_after_at(&env, fs, bph, None, off).0;
-        self.take_heard(x, &env, &found, off, (from, to), (bph, true))
+        let taken = self.take_heard(x, &env, &found, off, (from, to), (bph, true));
+        if taken {
+            self.taken_late.push((from, to));
+        }
+        taken
+    }
+
+    /// Whether a reading ending at `end_s` reaches into beats taken only
+    /// after it, a lock by the timing's or refused passes filled: live as
+    /// it came had none of them then, so stopped gives no figures there
+    /// either (Norm 88 on #2696).
+    pub(super) fn taken_after(&self, end_s: f64) -> bool {
+        self.taken_late
+            .iter()
+            .any(|&(from, at)| from < end_s && at > end_s)
     }
 }

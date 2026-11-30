@@ -1406,27 +1406,35 @@ impl LockWatch {
         // cores' pace.
         let batch = 2 * std::thread::available_parallelism().map_or(1, |n| n.get());
         'passes: for ends in ends.chunks(batch) {
-            let rates = self.guesses(ends, &sound, from, fs, a);
-            let mut jobs = Vec::with_capacity(ends.len());
+            let quick = crate::cores::on_every_core(ends, |&t| passes.lock(&sound, from, t, fs, a));
+            // The quiet peaks only of the passes before one that locks at
+            // `bph`: listening stops there, so a loud watch costs no more
+            // than its quick lock.
+            let upto = quick
+                .iter()
+                .position(|&q| q == Some(bph))
+                .unwrap_or(ends.len());
+            let rates = self.guesses(&ends[..upto], &sound, from, fs, a);
+            let mut jobs = Vec::with_capacity(upto);
             for (&t, &rate) in ends.iter().zip(&rates) {
                 let (_, to) = crate::live::pass_span(0.0, 0.0, t as f64 / fs, rate);
                 jobs.push((t, rate, self.last_to.unwrap_or(f64::NEG_INFINITY), to));
                 self.last_to = Some(to);
             }
-            let found = crate::cores::on_every_core(&jobs, |&(t, rate, after, to)| {
-                let quick = passes.lock(&sound, from, t, fs, a);
-                (
-                    quick,
-                    passes.quiet_peaks(&sound, from, t, fs, a, rate, (after, to)),
-                )
-            });
-            for ((quick, peaks), &(_, rate, _, to)) in found.into_iter().zip(&jobs) {
+            let mut peaks = crate::cores::on_every_core(&jobs, |&(t, rate, after, to)| {
+                passes.quiet_peaks(&sound, from, t, fs, a, rate, (after, to))
+            })
+            .into_iter();
+            for (i, quick) in quick.into_iter().enumerate() {
                 if let Some(r) = quick {
                     self.rates.push(r);
                     if r == bph {
                         break 'passes;
                     }
                 }
+                let (Some(peaks), Some(&(_, rate, _, to))) = (peaks.next(), jobs.get(i)) else {
+                    continue;
+                };
                 if self.timing_heard(peaks, rate, to) {
                     self.rates.push(rate);
                     if rate == bph {
