@@ -338,6 +338,13 @@ fn take_name(session: &str) -> String {
 }
 
 /// How `regress` reads a session: as its file says, without shape or cycles.
+/// The note for entry `e` of the session file `s`, which has nothing to
+/// read: the line `session` prints for it (Hugh 102 on #2159).
+fn left_out_note(s: &str, e: &timegrapher_core::session::RecordingEntry) -> String {
+    let left = session_cmd::LeftOut::new(e, &take::NoReading::Nothing);
+    format!("{s}: note: {}", left.text())
+}
+
 fn session_opts() -> session_cmd::Options {
     session_cmd::Options {
         bph: None,
@@ -382,9 +389,7 @@ fn measure_all(
         m.recordings.retain(|e| {
             let nothing = take::reads_nothing(e);
             if nothing && !quiet {
-                // The line `session` prints for it (Hugh 102 on #2159).
-                let left = session_cmd::LeftOut::new(e, &take::NoReading::Nothing);
-                eprintln!("{s}: note: {}", left.text());
+                eprintln!("{}", left_out_note(s, e));
             }
             !nothing
         });
@@ -1383,6 +1388,11 @@ mod tests {
             format!("{empty}[[recording]]\nfile=\"missing.wav\"\nposition=\"CU\"\nstart_s=10.0\n"),
         )
         .unwrap();
+        let saved: Manifest = toml::from_str(empty).unwrap();
+        assert_eq!(
+            left_out_note("take/session.toml", &saved.recordings[0]),
+            "take/session.toml: note: empty.wav, Dial Up (DU), to 10 s, left out: ended in Settle"
+        );
         let measured = measure_all(&root, &["take/session.toml".into()], 1, true, None).unwrap();
         let (m, rs) = &measured[0];
         assert_eq!(m.recordings.len(), 1);

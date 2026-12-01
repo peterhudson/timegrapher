@@ -927,8 +927,9 @@ impl Session {
     /// moved again before it settled, or, once the take has `stopped` at
     /// that time, the take stopped there; the opening stretch the watch
     /// was being handled in is one ([`Self::opening_handled`]). While
-    /// listening (`stopped` none), the stretch under way is not one yet
-    /// (Hugh 102 on #2159).
+    /// listening (`stopped` none), the stretch under way is not one yet:
+    /// it runs on with no end, so its settled part is never empty (Hugh
+    /// 102 on #2159).
     pub fn ended_in_settle(
         &self,
         now: Position,
@@ -940,7 +941,6 @@ impl Session {
         let settled = self.settled_position_spans(now);
         self.position_spans(now)
             .into_iter()
-            .filter(|s| s.1.is_finite() || stopped.is_some())
             .filter_map(|(a, b, p)| {
                 let end = stopped.map_or(b, |t| b.min(t));
                 let a = a.max(0.0);
