@@ -1252,7 +1252,7 @@ mod tests {
             rows[0]
         );
         assert!(
-            rows[1].contains(r#"<td class="num">0.1 deg</td><td class="num">30%</td>"#),
+            rows[1].contains(r#"<td class="num">0.1°</td><td class="num">30%</td>"#),
             "{}",
             rows[1]
         );
