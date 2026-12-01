@@ -8,6 +8,8 @@
 //! the paused take, drops it. Once the take is saved, the beats it read
 //! are kept in core's beat cache as the saved copy's, so opening the copy
 //! straight after finds them rather than reading its sound again (#2167).
+//! While it reads, the session keeps its own copy of every hour it reads,
+//! none let go to the take kept in a watch until it is done (#2779).
 
 use super::*;
 use crate::app::take_io::{
@@ -30,6 +32,9 @@ pub(in crate::app) struct StopRead {
     pub(in crate::app) label: String,
     /// The take read, once it is.
     read: Option<Box<StoppedTake>>,
+    /// Holds the session's hours in its folder while they are read
+    /// ([`Recorder::hold_hours_for`]); let go once they are.
+    hold: Option<Arc<()>>,
 }
 
 impl Drop for StopRead {
@@ -63,9 +68,13 @@ impl TimegrapherApp {
         if !self.session.paused() {
             return;
         }
-        let Some(r) = self.session.recorder.as_ref().filter(|r| r.keeps_sound()) else {
+        let Some(r) = self.session.recorder.as_mut().filter(|r| r.keeps_sound()) else {
             return;
         };
+        // Read from the session's folder, so none of its hours goes from
+        // there until this read is done (#2779).
+        let hold = Arc::new(());
+        r.hold_hours_for(&hold);
         let (dir, duration_s) = (r.dir().to_path_buf(), r.duration_s());
         let m = self.take_manifest();
         let entries = m.recordings.clone();
@@ -99,6 +108,7 @@ impl TimegrapherApp {
             started: Instant::now(),
             label,
             read: None,
+            hold: Some(hold),
         });
     }
 
@@ -148,7 +158,10 @@ impl TimegrapherApp {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("it stopped part way".into()),
         };
         match done {
-            Ok(Some(o)) => s.read = Some(Box::new(StoppedTake::of(o))),
+            Ok(Some(o)) => {
+                s.read = Some(Box::new(StoppedTake::of(o)));
+                s.hold = None;
+            }
             Ok(None) => self.bench.results.bg.stop_read = None,
             Err(e) => {
                 self.bench.results.bg.stop_read = None;

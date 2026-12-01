@@ -286,6 +286,9 @@ pub struct Recorder {
     /// Closed hours a save checked in its copy, kept here until no thread
     /// is keeping them as FLAC here.
     releasing: Vec<HeldWhole>,
+    /// Readers of the hours here ([`Recorder::hold_hours_for`]): none is
+    /// let go while one is still reading.
+    readers: Vec<std::sync::Weak<()>>,
     /// Held locked while recording ([`in_use`]), beside the folder rather
     /// than in it, so a save never copies it.
     lock: Option<File>,
@@ -388,6 +391,7 @@ impl Recorder {
             released: Vec::new(),
             saved_hours: Default::default(),
             releasing: Vec::new(),
+            readers: Vec::new(),
             lock,
         };
         r.write_session(None, None)?;
