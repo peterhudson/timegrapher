@@ -391,8 +391,5 @@
     "defaults": 1
    }
   }
- },
- "long_files": {
-  "crates/timegrapher-app/src/app.rs": 3482
  }
 }

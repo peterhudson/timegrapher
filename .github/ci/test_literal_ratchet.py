@@ -2,6 +2,8 @@
 itself on this tree. Reads the tree; no network, git or cargo."""
 
 import copy
+import pathlib
+import tempfile
 import unittest
 
 import literal_ratchet as r
@@ -101,28 +103,19 @@ class Ratchet(unittest.TestCase):
 
 
 class FileLength(unittest.TestCase):
-    def test_a_long_file_may_shrink_but_not_grow(self):
-        base = {"long_files": {"crates/a/src/app.rs": 27946}}
-        lists = {c: [] for c in r.CRATES}
-        self.assertEqual(r.problems({}, base, lists, {"crates/a/src/app.rs": 27946}), [])
-        bad = r.problems({}, base, lists, {"crates/a/src/app.rs": 27950})
-        self.assertEqual(len(bad), 1)
-        self.assertIn("27950 lines, over its baseline 27946", bad[0])
+    """File length is the code reviewer's call, not a failure (#2804)."""
 
-    def test_a_shrunk_long_file_lowers_its_baseline_in_the_same_pr(self):
-        base = {"long_files": {"crates/a/src/app.rs": 27946}}
+    def test_a_long_file_never_fails_the_check(self):
         lists = {c: [] for c in r.CRATES}
-        bad = r.problems({}, base, lists, {"crates/a/src/app.rs": 27900})
-        self.assertEqual(len(bad), 1)
-        self.assertIn("27900 lines, under its baseline 27946", bad[0])
-        bad = r.problems({}, base, lists, {})
-        self.assertEqual(len(bad), 1)
-        self.assertIn("no longer over 3000 lines", bad[0])
+        self.assertEqual(r.problems({}, {}, lists), [])
 
-    def test_no_other_file_may_pass_the_limit(self):
-        bad = r.problems({}, {"long_files": {}}, {c: [] for c in r.CRATES}, {"crates/a/src/new.rs": 3001})
-        self.assertEqual(len(bad), 1)
-        self.assertIn("3001 lines, over 3000", bad[0])
+    def test_a_long_file_is_listed_for_the_reviewer(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "crates" / "a" / "src").mkdir(parents=True)
+            (root / "crates" / "a" / "src" / "long.rs").write_text("\n" * (r.MAX_FILE_LINES + 1))
+            (root / "crates" / "a" / "src" / "short.rs").write_text("\n" * r.MAX_FILE_LINES)
+            self.assertEqual(r.long_files(root), {"crates/a/src/long.rs": r.MAX_FILE_LINES + 1})
 
 
 class LimitMarks(unittest.TestCase):
@@ -158,7 +151,7 @@ class Tree(unittest.TestCase):
     def test_every_count_equals_its_baseline(self):
         import json
         baseline = json.loads(r.BASELINE.read_text(encoding="utf-8"))
-        self.assertEqual(r.problems(r.scan(), baseline, r.clippy_lists(), r.long_files()), [])
+        self.assertEqual(r.problems(r.scan(), baseline, r.clippy_lists()), [])
 
     def test_every_surface_crate_has_a_clippy_list(self):
         for crate, entries in r.clippy_lists().items():
