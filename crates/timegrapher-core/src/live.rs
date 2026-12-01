@@ -1273,14 +1273,18 @@ impl LiveAnalyzer {
     }
 
     /// The watch heard again at `back_s` after a digital silence: where
-    /// nothing was heard for [`QUIET_LET_GO_S`] since the last beat, a
-    /// guessed rate is let go, as after as long a stretch of quiet passes,
-    /// so the watch back is guessed afresh (it may beat at another rate).
+    /// the quiet from the last beat to the pass that reads it, a held
+    /// lock's wait for sound ([`sound_needed_s`]) after `back_s`, reaches
+    /// [`QUIET_LET_GO_S`], a guessed rate is let go, so the watch back is
+    /// guessed afresh (it may beat at another rate). Those are the passes
+    /// that counted as quiet when a pass read the silence in its window
+    /// (Norm 114 on #2786).
     fn let_go_after_silence(&mut self, back_s: f64) {
+        let read_s = back_s + sound_needed_s(self.cfg.window_s, true);
         let long = self
             .beats
             .last()
-            .is_some_and(|b| back_s - b.time >= QUIET_LET_GO_S);
+            .is_some_and(|b| read_s - b.time >= QUIET_LET_GO_S);
         if long && self.cfg.analysis.bph.is_none() && self.template.is_some() {
             self.let_go_of_guess();
         }

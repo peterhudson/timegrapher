@@ -208,10 +208,11 @@ fn a_pass_reads_the_sound_after_a_digital_silence() {
     assert_eq!(wait(1001), None);
 }
 
-/// One watch, then a digital silence of 5.5 s or 6 s, then another at
+/// One watch, then a digital silence of 4 to 6 s, then another at
 /// another rate, on Auto: the lock is let go over the silence, as after
 /// as long a stretch of quiet passes, and the second watch is read at its
-/// own rate (Norm 114 on #2786).
+/// own rate (Norm 114 on #2786). 17,570 is off every standard rate, so it
+/// is read at 18,000 with no rate.
 #[test]
 fn a_new_watch_after_a_long_silence_is_guessed_afresh() {
     let watch = |bph: u32, duration_s: f64| {
@@ -226,8 +227,9 @@ fn a_new_watch_after_a_long_silence_is_guessed_afresh() {
         )
         .samples
     };
-    for silence_s in [5.5, 6.0] {
-        for (first, then) in [(18_000, 28_800), (28_800, 18_000)] {
+    let swaps = [(18_000, 28_800), (28_800, 18_000), (17_570, 28_800)];
+    for silence_s in [4.0, 4.9, 5.5, 6.0] {
+        for (first, then) in swaps {
             let mut s = watch(first, 15.0);
             s.extend(std::iter::repeat_n(0.0, (silence_s * FS as f64) as usize));
             s.extend(watch(then, 30.0));
