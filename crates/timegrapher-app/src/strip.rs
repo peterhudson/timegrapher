@@ -327,6 +327,9 @@ pub struct Extras<'a> {
     /// end, the position's name and its code. One over the whole take
     /// while the watch stayed put.
     pub track: &'a [(f64, f64, &'a str, &'a str)],
+    /// The stretches of the track that ended within their Settle: start
+    /// and end. Their settle band says so on hover (Hugh 102 on #2159).
+    pub ended: &'a [(f64, f64)],
     /// The Position Brush is on, with this position's code: dragging along
     /// the strip sets that stretch to the position in place of looking
     /// back.
@@ -765,6 +768,17 @@ use crate::guided::SETTLING;
 pub fn settle_band(a: f64, b: f64, settles: &[(f64, f64, &str)]) -> Option<(f64, f64)> {
     let settled = settled_from(a, b, settles);
     (settled > a).then_some((a, settled))
+}
+
+/// What the settle band `band` beginning the track's stretch `a` to `b`,
+/// in position `name`, says on hover: core's words for a stretch `ended`
+/// holds, else for a settling, with its length (Hugh 102 on #2159).
+pub fn band_hover(a: f64, b: f64, band: (f64, f64), name: &str, ended: &[(f64, f64)]) -> String {
+    use timegrapher_core::take;
+    match ended.iter().find(|e| e.0 < b && e.1 > a) {
+        Some(&(x, y)) => take::ended_in_settle_band_hover(name, y - x),
+        None => take::settling_band_hover(band.1 - band.0),
+    }
 }
 
 /// The word for a settle band `w` points long: "Settling" from 64 pt,
@@ -1222,15 +1236,15 @@ impl Frame<'_> {
             .map(|c| c.0)
     }
 
-    /// Over a settle band on the track: how long it is.
-    fn band_at(&self, p: Pos2) -> Option<f64> {
+    /// Over a settle band on the track: what it says on hover.
+    fn band_at(&self, p: Pos2) -> Option<String> {
         if !self.lane.contains(p) {
             return None;
         }
         let t = self.g.time_at(p);
-        self.extras.track.iter().find_map(|&(a, b, _, _)| {
+        self.extras.track.iter().find_map(|&(a, b, name, _)| {
             let (s0, s1) = settle_band(a, b, self.extras.settles)?;
-            (t >= s0 && t < s1).then_some(s1 - s0)
+            (t >= s0 && t < s1).then(|| band_hover(a, b, (s0, s1), name, self.extras.ended))
         })
     }
 
@@ -1360,11 +1374,8 @@ impl Frame<'_> {
     /// painting off; anywhere else, on a masked stretch, it brings that
     /// back, Mask on or off.
     fn hover(&self, resp: &egui::Response, input: &mut StripInput) {
-        if let Some(len) = resp.hover_pos().and_then(|p| self.band_at(p)) {
-            resp.clone().on_hover_text_at_pointer(format!(
-                "Settling, {}: not read",
-                crate::fields::duration(len)
-            ));
+        if let Some(said) = resp.hover_pos().and_then(|p| self.band_at(p)) {
+            resp.clone().on_hover_text_at_pointer(said);
         } else if resp.hover_pos().and_then(|p| self.painted_at(p)).is_some() {
             resp.clone().on_hover_text_at_pointer(
                 "Painted with the Position Brush. Right-click to remove the painting and bring \

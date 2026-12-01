@@ -18,7 +18,9 @@ use crate::app::Position;
 use crate::theme;
 use eframe::egui::{self, RichText, Vec2};
 use free_grid::free_grid;
-pub use free_grid::free_table;
+#[cfg(test)]
+pub(crate) use free_grid::row_hover;
+pub use free_grid::{free_table, mark_ended_in_settle};
 use timegrapher_core::clock::ClockFit;
 use timegrapher_core::figure_text::base_digits::{AMPLITUDE, BEAT_ERROR, RATE};
 use timegrapher_core::figure_text::{fixed_text, signed_text, true_minus};
@@ -2386,6 +2388,10 @@ fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> T
 pub enum FreeCell {
     /// No time marked in the position.
     NotMarked,
+    /// Marked, but each stretch in it ended within its Settle, so nothing
+    /// was read (Hugh 102 on #2159): where the first was marked and ended,
+    /// seconds into the take, and the Settle, seconds.
+    EndedInSettle(f64, f64, f64),
     /// Marked, but under the 10 s one reading needs.
     Short,
     /// 10 s or more marked, but no stretch of it clear enough to read
