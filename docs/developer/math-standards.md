@@ -110,6 +110,7 @@ One idea, one word (decided 29 Oct, R7): every entry below is a **cut** of some 
 | **Mask** | A stretch the user marks by hand to leave out. Its beats and windows are left out, and its time is not counted as read. True time runs on through it. | `session::mask_log` |
 | **Dropout** | Missing beats that no break explains. A 2 s part with no beat leaves its 10 s rate window out. | `clean::covered` |
 | **Pause between beats** | More than 2 s with no beat (`GAP_S`). Live readings start again after one. See #638. | `clean.rs:38` |
+| **Count gap** | More than 1 s with no good beat (`COUNT_GAP_S`); no fit or live run counts across it (#2739). | `clean::COUNT_GAP_S` |
 
 ### Windows, readings and series
 
