@@ -11,7 +11,7 @@ use crate::theme::{self, Icon};
 use eframe::egui::{self, RichText, Vec2};
 use std::path::Path;
 use timegrapher_core::clock::ppm_words;
-use timegrapher_core::clockstore::{ClockStore, DeviceClock};
+use timegrapher_core::clockstore::{ambiguous_text, ClockStore, DeviceClock, InputId};
 use timegrapher_core::figure_text::{base_digits, pm_text, true_minus};
 use timegrapher_core::library::Library;
 use timegrapher_core::library::{length_text, size_text};
@@ -410,22 +410,36 @@ pub struct Timing {
 }
 
 /// What a press in the Quartz Correction section asks for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum QuartzAct {
     /// Keep the clock as timed for the input listening.
     Keep,
-    /// Forget the input's kept clock.
-    Forget(String),
+    /// Forget this kept clock.
+    Forget(DeviceClock),
+}
+
+/// The input listening, as Quartz Correction marks it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listening {
+    pub input: InputId,
+    /// The clock kept for it, when one is known to be its own.
+    pub kept: Option<DeviceClock>,
+    /// Kept by its name alone while another input has that name, so not
+    /// used ([`timegrapher_core::clockstore::Kept::Ambiguous`]).
+    pub ambiguous: bool,
 }
 
 /// The Quartz Correction section: the input listening timed against the
 /// computer's clock, with Keep once it is, then each input's kept clock
-/// error, with Forget beside it; `current` is the input listening,
-/// marked. `store` is the list as last read, or why it couldn't be.
+/// error, with Forget beside it, each named by `names` (in the store's
+/// order; [`ClockStore::label`] past its end); `current` is the input
+/// listening, marked. `store` is the list as last read, or why it
+/// couldn't be.
 pub fn quartz_section(
     ui: &mut egui::Ui,
     store: &Result<ClockStore, String>,
-    current: Option<&str>,
+    names: &[String],
+    current: Option<&Listening>,
     timing: Option<&Timing>,
 ) -> Option<QuartzAct> {
     let pal = theme::pal(ui);
@@ -450,11 +464,17 @@ pub fn quartz_section(
                 return;
             }
         };
-        let none_now = current.filter(|d| store.get(d).is_none());
+        let none_now = current.filter(|c| c.kept.is_none());
+        let kept_now = current.and_then(|c| c.kept.as_ref());
         let none_words = match (none_now, store.devices.is_empty()) {
+            (Some(now), _) if now.ambiguous => Some(format!(
+                "{} Once this input is timed above, Keep stores its own.",
+                ambiguous_text(&now.input)
+            )),
             (Some(now), _) => Some(format!(
-                "None kept for \"{now}\", the input listening. Once it is timed above, Keep \
-                 stores it here."
+                "None kept for \"{}\", the input listening. Once it is timed above, Keep \
+                 stores it here.",
+                now.input.name
             )),
             (None, true) => Some(
                 "None kept for any input. Listen for 20 minutes or more and the input is \
@@ -468,9 +488,11 @@ pub fn quartz_section(
                 ui.add(egui::Label::new(RichText::new(w).color(pal.text_secondary)).wrap());
             });
         }
-        for c in &store.devices {
-            if kept_row(g, c, current) {
-                act = Some(QuartzAct::Forget(c.device.clone()));
+        for (i, c) in store.devices.iter().enumerate() {
+            let listening = kept_now.is_some_and(|k| k.input() == c.input());
+            let name = names.get(i).cloned().unwrap_or_else(|| store.label(c));
+            if kept_row(g, c, &name, listening) {
+                act = Some(QuartzAct::Forget(c.clone()));
             }
         }
     });
@@ -526,14 +548,14 @@ fn timing_row(g: &mut theme::Group<'_>, t: &Timing) -> bool {
     keep
 }
 
-/// One input's kept clock `c`, marked where it is the one listening
-/// (`current`): true when Forget is pressed.
-fn kept_row(g: &mut theme::Group<'_>, c: &DeviceClock, current: Option<&str>) -> bool {
+/// One input's kept clock `c`, its input named as `label`, marked where
+/// it is the one `listening`: true when Forget is pressed.
+fn kept_row(g: &mut theme::Group<'_>, c: &DeviceClock, label: &str, listening: bool) -> bool {
     let mut forget = false;
-    let name = if Some(c.device.as_str()) == current {
-        format!("{}  (listening)", c.device)
+    let name = if listening {
+        format!("{label}  (listening)")
     } else {
-        c.device.clone()
+        label.to_string()
     };
     let over = if c.span_s > 0.0 {
         format!(" over {}", length_text(c.span_s))
@@ -560,10 +582,9 @@ fn kept_row(g: &mut theme::Group<'_>, c: &DeviceClock, current: Option<&str>) ->
         if ui
             .button("Forget")
             .on_hover_text(format!(
-                "Stop correcting rates from \"{}\": they are read on its own clock \
+                "Stop correcting rates from \"{label}\": they are read on its own clock \
                  again until it is timed and kept afresh. The command line and the \
-                 MCP server forget it too.",
-                c.device
+                 MCP server forget it too."
             ))
             .clicked()
         {
@@ -605,6 +626,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Listening on one of two inputs of one name, with a clock kept by
+    /// that name alone: Settings says why it isn't used, not that none is
+    /// kept above the row that holds it (#2406).
+    #[test]
+    fn quartz_correction_says_why_a_clock_kept_by_a_shared_name_isnt_used() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut store = ClockStore::default();
+        store.set(DeviceClock {
+            device: "USB Audio".into(),
+            id: None,
+            ppm: 20.0,
+            ppm_sd: None,
+            span_s: 0.0,
+            measured_utc: "2026-11-30T00:00:00Z".into(),
+            source: "set".into(),
+        });
+        let now = Listening {
+            input: InputId {
+                id: Some("wasapi:2".into()),
+                name: "USB Audio".into(),
+            },
+            kept: None,
+            ambiguous: true,
+        };
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                quartz_section(ui, &Ok(store.clone()), &[], Some(&now), None);
+            });
+        });
+        let text: Vec<String> = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        let said = "The clock kept for \"USB Audio\" isn't used: more than one input has that \
+                    name, and it doesn't say which one it was measured on. Once this input is \
+                    timed above, Keep stores its own.";
+        assert!(text.iter().any(|t| t == said), "{text:?}");
+        assert!(!text.iter().any(|t| t.starts_with("None kept")), "{text:?}");
+    }
+
     /// Quartz Correction times the input listening: how much sound it has
     /// heard until it is timed, then the error with Keep, which it returns
     /// when pressed; nothing offered when the kept one agrees.
@@ -615,7 +681,21 @@ mod tests {
         let draw = |timing: &Timing| {
             let out = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    quartz_section(ui, &Ok(ClockStore::default()), Some("mic"), Some(timing));
+                    let mic = Listening {
+                        input: InputId {
+                            id: None,
+                            name: "mic".into(),
+                        },
+                        kept: None,
+                        ambiguous: false,
+                    };
+                    quartz_section(
+                        ui,
+                        &Ok(ClockStore::default()),
+                        &[],
+                        Some(&mic),
+                        Some(timing),
+                    );
                 });
             });
             out.shapes

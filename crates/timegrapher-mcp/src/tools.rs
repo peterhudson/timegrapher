@@ -590,9 +590,10 @@ pub const TOOLS: &[ToolSpec] = &[
                 Kind::Position,
                 Arg::Flag("--position"),
                 true,
-                "The position the watch is in: DU dial up, DD dial down, or standing \
-                 named by the hour at the top, with the crown at 3 o'clock (CU 3H, CL 6H, \
-                 CD 9H, CR 12H) and the 45° stops between them (1H30, 4H30, 7H30, 10H30).",
+                "The position the watch is in: DU dial up, DD dial down (Witschi's CH and \
+                 CB: CH is dial up, not crown up), or standing named by the hour at the \
+                 top, with the crown at 3 o'clock (CU 3H, CL 6H, CD 9H, CR 12H) and the \
+                 45° stops between them (1H30, 4H30, 7H30, 10H30).",
             ),
             p(
                 "seconds",
@@ -1269,6 +1270,13 @@ mod tests {
         let d = definition(t);
         let choices = d["inputSchema"]["properties"]["position"]["enum"].clone();
         assert_eq!(choices, json!(Position::names()));
+        // The enum offers CH and CB: the text says they are dial up and
+        // dial down, so CH is not taken for crown up (#2096).
+        let said = d["inputSchema"]["properties"]["position"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(said.contains("Witschi's CH and CB"), "{said}");
+        assert!(said.contains("CH is dial up, not crown up"), "{said}");
     }
 
     /// run_session names the accepted positions from core (#1492).

@@ -3,7 +3,7 @@
 //! for the whole process.
 
 use std::fs;
-use timegrapher_core::clockstore::{sidecar_path, ClockStore, DeviceClock};
+use timegrapher_core::clockstore::{sidecar_path, ClockStore, DeviceClock, InputId};
 use timegrapher_core::take;
 
 #[test]
@@ -18,6 +18,7 @@ fn a_recording_takes_the_correction_stored_for_its_input() {
     let mut store = ClockStore::default();
     store.set(DeviceClock {
         device: "USB Mic".into(),
+        id: None,
         ppm: 12.5,
         ppm_sd: Some(0.1),
         span_s: 600.0,
@@ -56,5 +57,39 @@ fn a_recording_takes_the_correction_stored_for_its_input() {
     )
     .unwrap();
     assert_eq!(take::stored_correction(&file).unwrap(), None);
+
+    // A take recorded on one of two inputs named "USB Mic" (#2406): the
+    // correction kept by that name alone was not used live, since which
+    // one it was measured on isn't known, and the take says so, so it is
+    // not used opened either. Recorded with no twin, it is used both
+    // ways; and an entry kept for its endpoint is used both ways.
+    fs::remove_file(sidecar_path(&file)).unwrap();
+    let live = |twin| {
+        let input = InputId {
+            id: Some("hw:A".into()),
+            name: "USB Mic".into(),
+        };
+        let s = ClockStore::load().unwrap();
+        s.for_input(&input, twin).clock().map(|d| d.ppm)
+    };
+    let opened = |twin: bool| {
+        let session = serde_json::json!({
+            "device": "USB Mic", "device_id": "hw:A", "device_twin": twin,
+        });
+        fs::write(takes.join("session.json"), session.to_string()).unwrap();
+        take::stored_correction(&file).unwrap().map(|d| d.ppm)
+    };
+    assert_eq!((live(true), opened(true)), (None, None));
+    assert_eq!((live(false), opened(false)), (Some(12.5), Some(12.5)));
+    let mut own = store.clone();
+    own.set(
+        store
+            .get("USB Mic")
+            .unwrap()
+            .clone()
+            .with_id(Some("hw:A".into())),
+    );
+    own.save_to(&config.join("clocks.json")).unwrap();
+    assert_eq!((live(true), opened(true)), (Some(12.5), Some(12.5)));
     let _ = fs::remove_dir_all(&root);
 }

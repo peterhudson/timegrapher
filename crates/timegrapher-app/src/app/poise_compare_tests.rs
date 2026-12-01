@@ -314,7 +314,7 @@ fn body(
                     None,
                     // At 1920 all three views, as Walter 99 saw them.
                     ([true, true, w == 1920.0], info, None),
-                    ((20.0, 60.0), Some(compared)),
+                    ((20.0, 60.0), Some(compared), false),
                 );
             });
         });

@@ -511,6 +511,29 @@ impl NoWatchReason {
     pub fn beats_were_regular(self) -> bool {
         self == NoWatchReason::TooShort
     }
+
+    /// Why this reason means no watch, said under [`no_watch_text`]'s
+    /// sentence: its own rule only, never another reason's (#2119). None
+    /// for [`NoWatchReason::TooShort`], whose sentence says it all.
+    pub fn why_text(self) -> Option<String> {
+        let why = match self {
+            NoWatchReason::Scatter => format!(
+                "The beats found don't come at regular intervals: their timing scatter (the \
+                 median jitter about a straight-line fit) is {:.0}% of a beat or more, as on an \
+                 empty stand, where it is about 5%.",
+                crate::beats::NO_WATCH_JITTER_FRACTION * 100.0
+            ),
+            NoWatchReason::NoBeatSound => "A watch's beat sounds an unlock and a drop, and \
+                 averaging the beats found brings at least one of them out on the Tick's side \
+                 or the Tock's. Here, as on an empty stand, neither shows."
+                .into(),
+            NoWatchReason::TooShort => return None,
+        };
+        Some(format!(
+            "{why} No rate, amplitude or beat error is shown then, since those figures would \
+             describe noise."
+        ))
+    }
 }
 
 /// Whether a run of beats, fitted as `fit`, is a watch's by its timing:
@@ -2829,17 +2852,6 @@ mod tests {
         }
         // A sliver too small to say has no sentence either.
         assert_eq!(Caveat::Masked { seconds: 0.02 }.long(None), None);
-        assert_eq!(
-            no_watch_text(NoWatchReason::NoBeatSound, Some(900.0), Some(28800)),
-            "No regular beat found (neither the Tick's nor the Tock's sound shows an unlock \
-             or a drop)"
-        );
-        // Hugh on #2257: the whole sentence, its length from the window.
-        assert_eq!(
-            no_watch_text(NoWatchReason::TooShort, None, Some(28800)),
-            "No regular beat found (the beats were regular, but no run of them lasted the \
-             10 s a reading needs)"
-        );
     }
 
     #[test]

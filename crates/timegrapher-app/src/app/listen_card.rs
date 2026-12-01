@@ -9,6 +9,8 @@ pub(super) const POSITION_TEN_GAP: f32 = 3.0;
 /// Added to Listen's hover over a recording opened (#2108).
 pub(super) const CLOSES_OPENED_HINT: &str =
     " Over a recording opened, it asks first, since listening closes the recording.";
+/// Stop's hover while the input opens (#2735).
+pub(super) const OPENING_STOP_HINT: &str = "Stop opening the microphone. Nothing is listened to.";
 /// The size of the 10 card's position name, points.
 pub(super) const POSITION_NAME_TEN_PT: f32 = 15.0;
 
@@ -586,8 +588,9 @@ impl TimegrapherApp {
         }
     }
 
-    /// Listen's one button: Start Test for a test ready to start, Stop
-    /// Test… during one, Stop while listening, else Listen, a take of the
+    /// Listen's one button: Stop while the input opens, Start Test for a
+    /// test ready to start, Stop Test… during one, Stop while listening,
+    /// else Listen, a take of the
     /// watch picked or a Quick Listen. The Listen card and the readings
     /// strip both draw it; `length_hint` adds the take's length to its
     /// hover where it isn't shown beside it.
@@ -597,7 +600,20 @@ impl TimegrapherApp {
             ui.add(b.min_size(Vec2::new(0.0, LISTEN_BUTTON)))
         };
         let was_listen = self.bench.recording.listen_tap.take();
-        if let Some(kind) = self.ready_test() {
+        if self.opening_input() {
+            // However long the sound system takes to open the input, Stop
+            // lets the opening go (#2735).
+            let mut hint = OPENING_STOP_HINT.to_string();
+            if let Some(h) = length_hint {
+                hint += h;
+            }
+            if theme::icon_button(ui_b, Icon::Stop, LISTEN_BUTTON, 8, pal.accent, true, false)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                self.stop_opening();
+            }
+        } else if let Some(kind) = self.ready_test() {
             self.listen_start_test(ui_b, kind, length_hint);
         } else if self.test_listening() {
             let mut hint = "End the test now, keeping what it measured: asks first".to_string();
@@ -638,9 +654,7 @@ impl TimegrapherApp {
             let armed = tap.1;
             if ui_b
                 .add_enabled_ui(
-                    !self.running()
-                        && self.bench.recording.batch.is_none()
-                        && !self.opening_input(),
+                    !self.running() && self.bench.recording.batch.is_none(),
                     |ui| {
                         theme::icon_button(
                             ui,
@@ -1632,6 +1646,10 @@ impl TimegrapherApp {
             NewTake::Poise => self.start_poise(),
             NewTake::Complication => self.start_complication(),
             _ => self.start_reserve_asked(true),
+        }
+        if self.opening_input() {
+            // Stop while it opens sets the test up again (#2735).
+            self.bench.test.ready_while_opening = Some(kind);
         }
     }
 

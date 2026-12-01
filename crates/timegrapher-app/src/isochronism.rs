@@ -12,11 +12,11 @@ use eframe::egui::{self, Align2, Color32, Pos2, RichText, Stroke};
 use egui_plot::{Line, Plot, PlotPoint, PlotTransform, Points};
 use timegrapher_core::chart_scale::{axis_number, round_step};
 use timegrapher_core::figure_text::{fixed_text, true_minus};
-use timegrapher_core::steadiness::IsochronismCurve;
+use timegrapher_core::steadiness::{IsoShort, IsochronismCurve};
 use timegrapher_core::steady_views::{
-    curve_amp, iso_bin_hover, iso_facts, iso_info, iso_key, iso_title, rate_padded, walk_amp,
-    walk_axis, walk_off_scale, walk_spans, WalkDot, WalkView, ISO_ABOUT, ISO_TITLE, WALK_AMP_NAME,
-    WALK_HINT, WALK_KEY_START, WALK_SINCE, WALK_START,
+    curve_amp, iso_bin_hover, iso_facts, iso_info, iso_key, iso_missing, iso_title, rate_padded,
+    walk_amp, walk_axis, walk_off_scale, walk_spans, WalkDot, WalkView, ISO_ABOUT, ISO_TITLE,
+    WALK_AMP_NAME, WALK_HINT, WALK_KEY_START, WALK_SINCE, WALK_START,
 };
 
 /// Room for the vertical axis labels, as on the Steadiness pane.
@@ -64,16 +64,15 @@ const NO_WALK: &str = "No walk yet: it needs the rate and amplitude over a longe
 
 /// Draw the pane in `view`: the rate by amplitude, or the walk through
 /// rate and amplitude over time when core has one. Both span the same
-/// amplitudes, so a degree stays put when the view changes.
+/// amplitudes, so a degree stays put when the view changes. Without a
+/// curve, core says which of its gates stopped it ([`iso_missing`]).
 pub fn ui(
     ui: &mut egui::Ui,
-    curve: Option<&IsochronismCurve>,
+    read: Result<&IsochronismCurve, IsoShort>,
     walk: Option<&WalkView>,
     view: View,
 ) {
-    let missing = "No isochronism curve yet: the amplitude has not moved enough. It needs at \
-                   least three 2° steps of amplitude with 10 readings in each, which a run-down \
-                   over some hours gives.";
+    let curve = read.ok();
     let frame = Frame {
         amp: curve.zip(walk).and_then(|(c, w)| shared_amp(c, w)),
         gutter: gutter(ui, curve, walk),
@@ -90,9 +89,9 @@ pub fn ui(
         info_open(ui.ctx()),
         egui::Id::new("isochronism info"),
         |ui, h| info_panel(ui, &info_paras(curve, walk, walking), curve.is_some(), h),
-        |ui| match (view, curve, walk) {
-            (View::Curve, None, _) => note(ui, missing),
-            (View::Curve, Some(c), _) => {
+        |ui| match (view, read, walk) {
+            (View::Curve, Err(s), _) => note(ui, &iso_missing(s)),
+            (View::Curve, Ok(c), _) => {
                 let h = room(ui);
                 chart(ui, c, h, frame);
             }
@@ -890,6 +889,12 @@ mod tests {
     use timegrapher_core::steadiness::AmplitudeBin;
     use timegrapher_core::steady_views::ISO_NO_AMP_AFTER;
 
+    /// A take with no curve: too short to read one.
+    const SHORT: IsoShort = IsoShort::Short {
+        readings: 9,
+        full_steps: 0,
+    };
+
     /// A run-down drawn by hand: flat above 250°, falling below.
     fn run_down() -> IsochronismCurve {
         let bins: Vec<AmplitudeBin> = (0..8)
@@ -947,7 +952,7 @@ mod tests {
 
         let ctx = egui::Context::default();
         theme::install(&ctx);
-        for c in [Some(&curve), None] {
+        for c in [Ok(&curve), Err(SHORT)] {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -978,7 +983,7 @@ mod tests {
         };
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default()
-                .show(ctx, |u| super::ui(u, Some(&curve), None, View::Curve));
+                .show(ctx, |u| super::ui(u, Ok(&curve), None, View::Curve));
         });
         let texts: Vec<String> = out
             .shapes
@@ -1200,7 +1205,7 @@ mod tests {
         let colour = |when: f64| crate::tfmap::time_colour(dark, when as f32);
         let out = ctx.run(Default::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |u| {
-                super::ui(u, Some(&run_down()), Some(&w), View::Walk);
+                super::ui(u, Ok(&run_down()), Some(&w), View::Walk);
             });
         });
         let fills: Vec<egui::Color32> = out
@@ -1222,7 +1227,7 @@ mod tests {
             theme::install(&ctx);
             ctx.run(Default::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |u| {
-                    super::ui(u, Some(&run_down()), Some(w), View::Walk);
+                    super::ui(u, Ok(&run_down()), Some(w), View::Walk);
                 });
             })
             .shapes
@@ -1244,7 +1249,7 @@ mod tests {
         let dark = ctx.style().visuals.dark_mode;
         let out = ctx.run(Default::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |u| {
-                super::ui(u, Some(&run_down()), Some(&w), View::Walk);
+                super::ui(u, Ok(&run_down()), Some(&w), View::Walk);
             });
         });
         let key: Vec<egui::Color32> = out
@@ -1300,7 +1305,7 @@ mod tests {
             };
             let o = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |u| {
-                    super::ui(u, Some(&curve), Some(&w), View::Walk);
+                    super::ui(u, Ok(&curve), Some(&w), View::Walk);
                 });
             });
             at = o.shapes.iter().find_map(|c| match &c.shape {
@@ -1367,7 +1372,7 @@ mod tests {
                 };
                 let out = ctx.run(input, |ctx| {
                     egui::CentralPanel::default()
-                        .show(ctx, |u| super::ui(u, Some(&curve), Some(&w), view));
+                        .show(ctx, |u| super::ui(u, Ok(&curve), Some(&w), view));
                 });
                 texts = out
                     .shapes
@@ -1460,7 +1465,7 @@ mod tests {
             ..Default::default()
         };
         ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |u| super::ui(u, Some(&run_down()), w, view));
+            egui::CentralPanel::default().show(ctx, |u| super::ui(u, Ok(&run_down()), w, view));
         })
         .shapes
     }
@@ -1633,7 +1638,7 @@ mod tests {
         };
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default()
-                .show(ctx, |u| super::ui(u, Some(&curve), None, View::Curve));
+                .show(ctx, |u| super::ui(u, Ok(&curve), None, View::Curve));
         });
         let text: Vec<String> = out
             .shapes
@@ -1689,7 +1694,7 @@ mod tests {
                 ..Default::default()
             };
             let out = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |u| super::ui(u, None, None, view));
+                egui::CentralPanel::default().show(ctx, |u| super::ui(u, Err(SHORT), None, view));
             });
             let text: Vec<String> = texts_of(&out.shapes).into_iter().map(|t| t.0).collect();
             let about = if view == View::Walk {
@@ -1716,7 +1721,8 @@ mod tests {
             ..Default::default()
         };
         let out = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |u| super::ui(u, None, Some(&w), View::Walk));
+            egui::CentralPanel::default()
+                .show(ctx, |u| super::ui(u, Err(SHORT), Some(&w), View::Walk));
         });
         let pal = theme::palette(ctx.style().visuals.dark_mode);
         let colour = out.shapes.iter().find_map(|c| match &c.shape {
@@ -1728,6 +1734,35 @@ mod tests {
         assert_eq!(colour, Some(pal.text_secondary));
     }
 
+    /// With no curve, the Curve view's note is core's for the gate that
+    /// stopped it (#2769): a short take is not said to have a still
+    /// amplitude.
+    #[test]
+    fn the_no_curve_note_is_cores_for_its_gate() {
+        let still = IsoShort::Still {
+            from_deg: 235.6,
+            to_deg: 238.2,
+        };
+        for short in [SHORT, still] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(700.0, 500.0),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default()
+                    .show(ctx, |u| super::ui(u, Err(short), None, View::Curve));
+            });
+            let text: Vec<String> = texts_of(&out.shapes).into_iter().map(|t| t.0).collect();
+            let note = iso_missing(short);
+            assert!(text.contains(&note), "{short:?}: {text:?}");
+        }
+    }
+
     /// One view at a time: the Curve view has no walk, the Walk view no
     /// curve; and each says what it lacks (Peter).
     #[test]
@@ -1735,7 +1770,7 @@ mod tests {
         let (curve, w) = (run_down(), walk());
         let ctx = egui::Context::default();
         theme::install(&ctx);
-        let texts = |c: Option<&IsochronismCurve>, wv: Option<&WalkView>, view: View| {
+        let texts = |c: Result<&IsochronismCurve, IsoShort>, wv: Option<&WalkView>, view: View| {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -1754,10 +1789,10 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let both = texts(Some(&curve), Some(&w), View::Curve);
+        let both = texts(Ok(&curve), Some(&w), View::Curve);
         assert!(both.iter().any(|t| t == &iso_key(&curve)), "{both:?}");
         assert!(!both.iter().any(|t| t == WALK_KEY_START), "{both:?}");
-        let walk_only = texts(Some(&curve), Some(&w), View::Walk);
+        let walk_only = texts(Ok(&curve), Some(&w), View::Walk);
         assert!(
             walk_only.iter().any(|t| t == WALK_KEY_START),
             "{walk_only:?}"
@@ -1770,7 +1805,7 @@ mod tests {
             !walk_only.iter().any(|t| t == &iso_key(&curve)),
             "{walk_only:?}"
         );
-        let none = texts(Some(&curve), None, View::Walk);
+        let none = texts(Ok(&curve), None, View::Walk);
         assert!(
             none.iter().any(|t| t.starts_with("No walk yet")),
             "{none:?}"
@@ -1803,7 +1838,7 @@ mod tests {
             };
             ctx.run(input, |ctx| {
                 egui::CentralPanel::default()
-                    .show(ctx, |u| super::ui(u, Some(&curve), Some(&w), view));
+                    .show(ctx, |u| super::ui(u, Ok(&curve), Some(&w), view));
             })
             .shapes
             .iter()

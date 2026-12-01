@@ -2,7 +2,6 @@
 //! window, so they read alike and live in one place.
 
 use std::sync::LazyLock;
-use timegrapher_core::beats::NO_WATCH_JITTER_FRACTION;
 use timegrapher_core::distribution::{self, STRETCH_S};
 use timegrapher_core::live::MIN_SNR;
 use timegrapher_core::measure::{RATE_SE_MIN_S, RATE_WINDOW_S};
@@ -855,17 +854,6 @@ pub static SIGNAL: LazyLock<&'static str> = LazyLock::new(|| {
     .leak()
 });
 
-pub static NO_REGULAR_BEAT: LazyLock<&'static str> = LazyLock::new(|| {
-    format!(
-        "The beats found don't come at regular intervals: \
-     their timing scatter (the median jitter about a straight-line fit) is {:.0}% of a beat \
-     or more, as on an empty stand, where it is about 5%. No rate, amplitude or beat \
-     error is shown then, since those figures would describe noise.",
-        percent(NO_WATCH_JITTER_FRACTION)
-    )
-    .leak()
-});
-
 /// The Power Reserve pane's "?", its limits from core's and the position
 /// card named by its title at this width.
 pub fn power_reserve(card: &str) -> Vec<String> {
@@ -967,8 +955,6 @@ mod tests {
             "{}",
             *SIGNAL
         );
-        let scatter = format!("is {:.0}% of a beat", percent(NO_WATCH_JITTER_FRACTION));
-        assert!(NO_REGULAR_BEAT.contains(&scatter), "{}", *NO_REGULAR_BEAT);
     }
 
     /// The Power Reserve "?" names the position card as it is captioned
@@ -1189,7 +1175,7 @@ mod tests {
             covered.contains(&last) || covered.contains(&path)
         };
         // Hovers of one string, not "?" texts.
-        let hovers = ["CLIPPING", "SIGNAL", "NO_REGULAR_BEAT", "TOOLBAR"];
+        let hovers = ["CLIPPING", "SIGNAL", "TOOLBAR"];
         // Locals that hold one of the texts above: the reading cards'
         // (RATE, AMPLITUDE, BEAT_ERROR, LISTEN), the sound panes'
         // (PROFILE, SCOPE) and Power Reserve's (`power_reserve`).

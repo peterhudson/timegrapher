@@ -3,6 +3,7 @@
 
 use super::tests::{reopened, synthetic};
 use super::*;
+use timegrapher_core::steadiness::IsoShort;
 use timegrapher_core::synth::{generate, SynthConfig};
 use timegrapher_core::walk::IsochronismWalk;
 
@@ -364,13 +365,16 @@ fn the_steadiness_job_reads_only_what_the_panes_shown_want() {
     wait(&mut app, &|a| a.bench.results.bg.isochronism.is_some());
     assert!(app.bench.results.steady.is_none() && app.bench.results.steady_job.is_none());
     let alone = &app.bench.results.bg.isochronism.as_ref().unwrap().1;
-    let alone = (j(&alone.isochronism), j(&alone.walk));
+    let read = |r: &timegrapher_core::steadiness::IsoRead| {
+        (j(&r.as_ref().ok()), r.as_ref().err().copied())
+    };
+    let alone = (read(&alone.isochronism), j(&alone.walk));
     // A Steadiness pane: the tests, without the maps; their isochronism
     // is the one read alone.
     steadiness_now(&mut app, &ctx);
     let s = &app.bench.results.steady.as_ref().expect("the tests ran").1;
     assert!(s.maps.is_none());
-    assert_eq!(alone, (j(&s.report.isochronism), j(&s.report.walk)));
+    assert_eq!(alone, (read(&s.report.isochronism), j(&s.report.walk)));
     // An STFT or Wavelet pane: the maps too.
     app.bench.results.bg.shown_pass[1] = Some(ctx.cumulative_pass_nr());
     wait(&mut app, &|a| {
@@ -423,7 +427,10 @@ fn the_isochronism_pane_shows_the_newer_answer() {
         app.bench.results.bg.isochronism = Some((
             app.bench.take.rev,
             steady::IsochronismAlone {
-                isochronism: None,
+                isochronism: Err(IsoShort::Short {
+                    readings: 0,
+                    full_steps: 0,
+                }),
                 walk: Some(IsochronismWalk::default()),
                 upto_s: alone_upto,
                 heard_s: alone_upto,

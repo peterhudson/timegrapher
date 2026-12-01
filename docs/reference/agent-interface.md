@@ -253,13 +253,31 @@ Keeps each input's clock error in `clocks.json` (schema
 `timegrapher.clocks/2`) in the settings folder: `$TIMEGRAPHER_CONFIG_DIR`,
 else `~/.config/timegrapher` on Linux, `~/Library/Application
 Support/timegrapher` on macOS, `%APPDATA%\timegrapher` on Windows. Each
-entry is `device`, `ppm` (positive: the card runs fast, so uncorrected
+entry is `device`, `id` (the input's endpoint id as `devices` lists it,
+when it was measured on one; left out for an entry kept by name alone),
+`ppm` (positive: the card runs fast, so uncorrected
 rates read slow by `ppm` × 0.0864 s/d), `ppm_sd`, `span_s`, `measured_utc` and
 `source` (`measure`, `log` or `set`). `measure` listens (nothing need be on
 the microphone) and fits the audio that arrives against the system clock,
 which must be kept by NTP; 20 minutes gives about ±0.3 ppm. `from-log`
 takes the error from a recording's clock log. Neither stores anything
 without `--save`.
+
+An input is told apart by its endpoint id (#2406): two inputs of one name
+(two of the same USB adapter) each keep their own entry, and an entry kept
+for one endpoint is never used for another. An entry kept by name alone
+(`set`, `from-log`, or measured before #2406) is used for an input of
+that name, except by the app while another listed input shares the name. A recording whose
+`session.json` names no `device_id` (made before #2406) takes the one entry
+of its name, and none when entries are kept for several inputs of that
+name. A take whose `session.json` has `"device_twin": true` (another input
+offered then had its name) is read as the app read it live: an entry kept
+by name alone is not used for it. `forget` takes the name, or the id where two entries share a name.
+`set` and `from-log --save` take the input's name or id too: they replace
+the entry already kept for that input (keeping its id), refuse a name
+several stored inputs share, and keep a new name by name alone.
+On Linux, two cards of one name get their ids in the order they were
+plugged in.
 
 A store written before #657 (`timegrapher.clocks/1`, `ppm` positive when
 the card was slow) is read with each `ppm`'s sign changed, and saved back
@@ -291,7 +309,9 @@ no matching input. Fix an invalid store explicitly; these operations do
 not repair it.
 
 `analyze` adds the corrected rate beside the card's: with `--card-ppm N` (ppm fast),
-`--device NAME`, or a stored entry for the input the recording names, its
+`--device NAME` (the stored input's name or its id from `clock list`; a
+name several stored inputs share is refused, naming each), or a
+stored entry for the input the recording names, its
 document gains `clock` (`ppm`, `from`, `rate_error_s_per_day`,
 `rate_s_per_day`), and its headline `rate_s_per_day` and
 `overall.rate_s_per_day` are that corrected rate (`analyze/3`, #2105).

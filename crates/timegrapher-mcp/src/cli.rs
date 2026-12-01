@@ -43,6 +43,16 @@ const PROCESSING: &str = "TIMEGRAPHER_MCP_PROCESSING_TIMEOUT_SECONDS";
 const GRACE: &str = "TIMEGRAPHER_MCP_ACQUISITION_GRACE_SECONDS";
 const PROFILE: &str = "TIMEGRAPHER_MCP_PROFILE_TIMEOUT_SECONDS";
 
+/// Each time limit's setting, its default in seconds and what it limits,
+/// as `--help` lists them.
+pub fn limits() -> [(&'static str, f64, &'static str); 3] {
+    [
+        (PROCESSING, 21600.0, "offline tool limit"),
+        (GRACE, 120.0, "extra time for a recording"),
+        (PROFILE, 60.0, "Tick/Tock profile limit"),
+    ]
+}
+
 impl Policy {
     pub fn load() -> Result<Self, String> {
         Self::parse(|name| match std::env::var(name) {
@@ -66,10 +76,11 @@ impl Policy {
             deadline(duration).map_err(|e| format!("{name}: {e}"))?;
             Ok(duration)
         };
+        let [processing, grace, profile] = limits();
         Ok(Self {
-            processing: duration(PROCESSING, 21600.0)?,
-            grace: duration(GRACE, 120.0)?,
-            profile: duration(PROFILE, 60.0)?,
+            processing: duration(processing.0, processing.1)?,
+            grace: duration(grace.0, grace.1)?,
+            profile: duration(profile.0, profile.1)?,
         })
     }
 

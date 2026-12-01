@@ -439,9 +439,20 @@ impl InputGain {
         }
     }
 
+    /// The card's automatic gain switch, when it has one: read from the
+    /// card's own mixer, never through the sound server, so it answers
+    /// while the server is stuck (#2736).
+    pub fn agc(&self) -> Option<bool> {
+        agc_of(self.card().and_then(|c| read_alsa(&c)).as_ref())
+    }
+
+    /// The level as it stands, and the card's automatic gain switch. The
+    /// sound server's level is read through `wpctl` or `pactl`, which wait
+    /// for as long as the server is stuck: never read it on a window's
+    /// frame (#2736).
     pub fn read(&self) -> Option<GainState> {
         let mixer = self.card().and_then(|c| read_alsa(&c));
-        let agc = mixer.as_ref().and_then(|m| m.agc()).and_then(|c| c.switch);
+        let agc = agc_of(mixer.as_ref());
         match self {
             InputGain::SoundServer { .. } => {
                 let level = output(&["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"])
@@ -504,6 +515,11 @@ impl InputGain {
         let cmd = amixer(&card, c, if on { "on" } else { "off" });
         run(&cmd.iter().map(String::as_str).collect::<Vec<_>>())
     }
+}
+
+/// The automatic gain switch of `mixer`, when it has one.
+fn agc_of(mixer: Option<&Mixer>) -> Option<bool> {
+    mixer.and_then(|m| m.agc()).and_then(|c| c.switch)
 }
 
 /// `wpctl get-volume` prints `Volume: 0.62`, with ` [MUTED]` when muted.

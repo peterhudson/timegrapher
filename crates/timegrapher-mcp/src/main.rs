@@ -465,9 +465,50 @@ impl ServerHandler for Server {
     }
 }
 
+/// What `--help` prints: this program is started by a chat app, not run
+/// by hand, so it says so and where the set-up is, rather than waiting on
+/// stdin for an `initialize` that never comes (#2186). The settings are
+/// the ones `cli::program` and `cli::Policy` read.
+fn help() -> String {
+    let mut text = String::from(
+        "\
+timegrapher-mcp: the timegrapher as an MCP server over stdio.
+
+A chat app (Claude Desktop, an editor) starts this program and talks to it
+on stdin and stdout; it is not run by hand. See docs/reference/mcp.md for
+the set-up.
+
+Usage:
+  timegrapher-mcp             serve MCP on stdin and stdout
+  timegrapher-mcp --help      print this help
+  timegrapher-mcp --version   print the version
+
+Environment:
+  TIMEGRAPHER_CLI
+      the timegrapher program's full path (default: beside this program,
+      else on PATH)
+",
+    );
+    for (name, default, what) in cli::limits() {
+        text.push_str(&format!(
+            "  {name}\n      {what}, seconds (default {default})\n"
+        ));
+    }
+    text
+}
+
+/// What a first argument asks to be printed instead of serving, if any.
+fn printed_for(arg: Option<&str>) -> Option<String> {
+    match arg? {
+        "--version" | "-V" => Some(format!("timegrapher-mcp {}\n", env!("CARGO_PKG_VERSION"))),
+        "--help" | "-h" => Some(help()),
+        _ => None,
+    }
+}
+
 fn main() -> std::process::ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("timegrapher-mcp {}", env!("CARGO_PKG_VERSION"));
+    if let Some(text) = printed_for(std::env::args().nth(1).as_deref()) {
+        print!("{text}");
         return std::process::ExitCode::SUCCESS;
     }
     let policy = match cli::Policy::load() {
@@ -504,5 +545,37 @@ fn main() -> std::process::ExitCode {
             eprintln!("timegrapher-mcp: {e}");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod help_tests {
+    use super::*;
+
+    /// `--help` prints help rather than serving, and names every setting
+    /// `cli::Policy` and `cli::program` read (#2186).
+    #[test]
+    fn help_and_version_print_instead_of_serving() {
+        for arg in ["--help", "-h"] {
+            let text = printed_for(Some(arg)).expect(arg);
+            assert!(text.starts_with("timegrapher-mcp: "), "{text}");
+            for name in [
+                "TIMEGRAPHER_CLI",
+                "TIMEGRAPHER_MCP_PROCESSING_TIMEOUT_SECONDS",
+                "TIMEGRAPHER_MCP_ACQUISITION_GRACE_SECONDS",
+                "TIMEGRAPHER_MCP_PROFILE_TIMEOUT_SECONDS",
+            ] {
+                assert!(text.contains(name), "{name}");
+            }
+        }
+        for arg in ["--version", "-V"] {
+            let text = printed_for(Some(arg)).expect(arg);
+            assert_eq!(
+                text,
+                format!("timegrapher-mcp {}\n", env!("CARGO_PKG_VERSION"))
+            );
+        }
+        assert_eq!(printed_for(None), None);
+        assert_eq!(printed_for(Some("--stdio")), None);
     }
 }

@@ -260,6 +260,9 @@ pub struct Capture {
     pub bits: u16,
     /// Device name or file name.
     pub label: String,
+    /// A device's endpoint id ([`InputDevice::id`]), which tells two
+    /// inputs of one name apart (#2406); None for a file.
+    pub device_id: Option<String>,
     pub is_file: bool,
     stop: Arc<AtomicBool>,
     /// A replayed file's speed, times its own, as f32 bits.
@@ -359,6 +362,7 @@ pub fn replay_files(paths: &[PathBuf], label: String) -> Result<Capture, String>
         sample_rate: fs,
         bits: (info.bytes_per_frame.max(2) * 8).min(24) as u16,
         label,
+        device_id: None,
         is_file: true,
         stop,
         speed,
@@ -608,6 +612,17 @@ pub fn choices(devices: &[InputDevice]) -> Vec<InputChoice> {
         });
     }
     out
+}
+
+/// Whether an input offered ([`choices`]) other than the one with
+/// endpoint `id` is named `name`: then a clock kept by that name alone
+/// can't be told to be that input's (#2406). ALSA lists one card under
+/// several ids of one name; those not offered are not twins.
+pub fn has_twin(devices: &[InputDevice], id: Option<&str>, name: &str) -> bool {
+    choices(devices)
+        .iter()
+        .filter_map(|c| devices.iter().find(|d| d.id == c.id))
+        .any(|d| d.name == name && id != Some(d.id.as_str()))
 }
 
 /// The (card, device) of a `hw:CARD=..,DEV=..` id.
@@ -990,6 +1005,7 @@ mod device {
                 sample_rate: config.sample_rate,
                 bits: if format.sample_size() <= 2 { 16 } else { 24 },
                 label: info.name.clone(),
+                device_id: Some(info.id.clone()).filter(|i| !i.is_empty()),
                 is_file: false,
                 stop: Arc::new(AtomicBool::new(false)),
                 speed: Arc::new(AtomicU32::new(1.0f32.to_bits())),

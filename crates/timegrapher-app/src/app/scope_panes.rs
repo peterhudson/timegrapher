@@ -28,6 +28,11 @@ pub(super) struct ShownSound {
     /// there ([`timegrapher_core::profile::sound_at`]): the Scope draws no
     /// beats there either.
     pub(super) masked: bool,
+    /// What each side's facts box says in its facts' place while the
+    /// reading cards withhold: the cards' own wait, in their words
+    /// ([`TimegrapherApp::cards_unheard`]; #2123). `None` while the cards
+    /// have figures.
+    pub(super) wait: Option<String>,
 }
 
 /// One line in a sound pane's plot's place.
@@ -38,6 +43,7 @@ fn not_shown(line: String, masked: bool) -> ShownSound {
         hover: None,
         band: profiles::BAND_BEATS,
         masked,
+        wait: None,
     }
 }
 
@@ -169,8 +175,24 @@ impl TimegrapherApp {
             self.bench.panes_view.sound_opts,
             drop_be,
             note.as_deref(),
-            shown.band,
+            (shown.band, &self.no_facts_words(shown.wait)),
         );
+    }
+
+    /// What a Profile side with no facts says in their place: the cards'
+    /// `wait` while they withhold (#2123); else "yet" only while listening
+    /// at the newest beats, where more are to come, and otherwise that
+    /// there are too few, as no more will come there (Hugh 99 on #2782).
+    pub(super) fn no_facts_words(&self, wait: Option<String>) -> String {
+        wait.unwrap_or_else(|| {
+            let more_to_come = self.running() && self.bench.panes_view.strip_end.is_none();
+            let words = if more_to_come {
+                profiles::NO_FACTS_YET
+            } else {
+                profiles::NO_FACTS
+            };
+            words.to_string()
+        })
     }
 
     /// The Tick Tock Profile's or the Scope's toolbar. The moment they
@@ -213,11 +235,12 @@ impl TimegrapherApp {
     /// readings, so their shapes and facts are withheld whenever the
     /// cards' figures are, by the cards' one verdict
     /// ([`Self::cards_unheard`]; #1965, #2123). The empty plots are left,
-    /// as before any beat; a masked moment still says so.
+    /// as before any beat, their facts boxes saying the cards' wait in the
+    /// cards' words; a masked moment still says so.
     pub(super) fn profiles_at(&mut self, end: f64) -> ShownSound {
-        if self.cards_unheard().is_none() {
+        let Some((wait, _)) = self.cards_unheard() else {
             return self.sound_shown_at(end);
-        }
+        };
         // Core's mask rule alone: no sound kept is asked for.
         let masked = matches!(
             sound_at::<()>(
@@ -238,6 +261,7 @@ impl TimegrapherApp {
             hover: None,
             band: profiles::BAND_BEATS,
             masked: false,
+            wait: Some(wait),
         }
     }
 
@@ -254,6 +278,7 @@ impl TimegrapherApp {
             hover,
             band: profiles::BAND_BEATS,
             masked: false,
+            wait: None,
         };
         let line = |l: String| not_shown(l, false);
         if self.running() && self.bench.panes_view.strip_end.is_none() {
@@ -376,6 +401,7 @@ impl TimegrapherApp {
             hover: Some(hover.join("\n")),
             band: profiles::BAND_AVERAGED,
             masked: false,
+            wait: None,
         }
     }
 

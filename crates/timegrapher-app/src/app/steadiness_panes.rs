@@ -1,7 +1,7 @@
 //! The Steadiness and Isochronism panes: their settings, jobs and drawing.
 
 use super::*;
-use timegrapher_core::steadiness::IsochronismCurve;
+use timegrapher_core::steadiness::{IsoShort, IsochronismCurve};
 use timegrapher_core::walk::IsochronismWalk;
 
 impl TimegrapherApp {
@@ -157,7 +157,10 @@ impl TimegrapherApp {
     /// read alone.
     pub(super) fn isochronism_shown(
         &self,
-    ) -> Option<(Option<&IsochronismCurve>, Option<&IsochronismWalk>)> {
+    ) -> Option<(
+        Result<&IsochronismCurve, IsoShort>,
+        Option<&IsochronismWalk>,
+    )> {
         let tests = self
             .bench
             .results
@@ -166,10 +169,10 @@ impl TimegrapherApp {
             .map(|s| (&s.1.report, s.1.upto_s));
         let alone = self.bench.results.bg.isochronism.as_ref().map(|i| &i.1);
         if let Some(a) = alone.filter(|a| tests.is_none_or(|(_, u)| a.upto_s > u)) {
-            return Some((a.isochronism.as_ref(), a.walk.as_ref()));
+            return Some((a.isochronism.as_ref().map_err(|s| *s), a.walk.as_ref()));
         }
         let (r, _) = tests?;
-        Some((r.isochronism.as_ref(), r.walk.as_ref()))
+        Some((r.isochronism.as_ref().map_err(|s| *s), r.walk.as_ref()))
     }
 
     /// Drop the steadiness answers and the run under way read before the

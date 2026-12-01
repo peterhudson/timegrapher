@@ -36,6 +36,16 @@ pub(in crate::app) struct Opening {
     then: Vec<AfterOpen>,
 }
 
+impl ClockTrack {
+    /// The input timed, as the clock file and Resume tell inputs apart.
+    pub(in crate::app) fn input(&self) -> clockstore::InputId {
+        clockstore::InputId {
+            id: self.id.clone(),
+            name: self.device.clone(),
+        }
+    }
+}
+
 impl TimegrapherApp {
     /// Whether the input is being opened.
     pub(in crate::app) fn opening_input(&self) -> bool {
@@ -128,6 +138,7 @@ impl TimegrapherApp {
         let Some(o) = self.bench.recording.opening_input.take() else {
             return;
         };
+        self.bench.test.ready_while_opening = None;
         if self.message.as_ref().is_some_and(|m| m.0 == OPENING_TEXT) {
             self.message = None;
         }
@@ -141,14 +152,33 @@ impl TimegrapherApp {
         }
     }
 
+    /// Stop pressed while the input opens: let the opening go, and set up
+    /// again the test whose Start Test waited on it, as before the press
+    /// (#2735).
+    pub(in crate::app) fn stop_opening(&mut self) {
+        let ready = self.bench.test.ready_while_opening.take();
+        self.drop_opening();
+        if ready.is_some() {
+            self.bench.test.test_ready = ready;
+        }
+    }
+
     /// Let go of the input being opened, and of what waits on it.
     pub(in crate::app) fn drop_opening(&mut self) {
+        self.bench.test.ready_while_opening = None;
         if self.bench.recording.opening_input.take().is_some() {
             if self.message.as_ref().is_some_and(|m| m.0 == OPENING_TEXT) {
                 self.message = None;
             }
             applog::info("the input opening was let go");
         }
+    }
+
+    /// Whether an input listed, other than `input`, has its name: then a
+    /// clock kept by that name alone can't be told to be its (#2406).
+    pub(in crate::app) fn has_twin(&self, input: &clockstore::InputId) -> bool {
+        let devices = &self.bench.recording.devices;
+        capture::has_twin(devices, input.id.as_deref(), &input.name)
     }
 
     /// How the microphone menu names `c`, opened as its choice `device`;
@@ -184,9 +214,19 @@ impl TimegrapherApp {
         self.bench.recording.audio_at = None;
         self.bench.recording.gaps = None;
         self.session.listen();
-        self.put_input_clock(clocks.get(&c.label).cloned());
+        let input = clockstore::InputId {
+            id: c.device_id.clone(),
+            name: c.label.clone(),
+        };
+        let twin = self.has_twin(&input);
+        let kept = clocks.for_input(&input, twin);
+        if kept == clockstore::Kept::Ambiguous {
+            applog::warn(&clockstore::ambiguous_text(&input));
+        }
+        self.put_input_clock(kept.clock().cloned());
         self.bench.recording.clock_track = Some(ClockTrack {
             device: c.label.clone(),
+            id: c.device_id.clone(),
             shown: label.clone(),
             tracker: timegrapher_core::clock::ClockTracker::new(c.sample_rate),
             next_s: CLOCK_MEASURE_S,
@@ -198,6 +238,9 @@ impl TimegrapherApp {
         match Recorder::start(&scratch_dir(), info) {
             Ok(mut r) => {
                 r.keep_saved_hours_in_copy(); // #2040
+                if let Err(e) = r.on_endpoint(c.device_id.clone(), twin) {
+                    self.session_write_failed(&e);
+                }
                 self.session.recorder = Some(r);
             }
             Err(e) => self.error(format!(
@@ -212,7 +255,11 @@ impl TimegrapherApp {
     /// The paused session carried on with `c`, just opened as `device`.
     fn resumed(&mut self, c: Capture, device: Option<&str>) {
         let shown = self.device_label(&c, device);
-        if let Some(why) = self.resume_refusal(&c.label, &shown, c.sample_rate) {
+        let input = clockstore::InputId {
+            id: c.device_id.clone(),
+            name: c.label.clone(),
+        };
+        if let Some(why) = self.resume_refusal(&input, &shown, c.sample_rate) {
             return self.error(why);
         }
         let paused = match self.session.resume(&c.label) {
@@ -351,6 +398,120 @@ mod tests {
         assert!(!app.running());
         assert!(!ran.load(Ordering::SeqCst));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Listen's one button, as drawn, clicked.
+    fn click_listen(app: &mut TimegrapherApp) {
+        let ctx = crate::app::tests::themed();
+        let at = egui::pos2(8.0 + LISTEN_BUTTON / 2.0, 8.0 + LISTEN_BUTTON / 2.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let frames = [
+            Vec::new(),
+            Vec::new(),
+            vec![egui::Event::PointerMoved(at), button(true), button(false)],
+        ];
+        for events in frames {
+            let input = egui::RawInput {
+                events,
+                ..crate::app::tests::screen()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.listen_buttons(ui, false));
+            });
+        }
+    }
+
+    /// However long the input takes to open, Listen's button is Stop, and
+    /// pressing it lets the opening go: what waited on it never goes
+    /// ahead, and Listen is offered again (#2735).
+    #[test]
+    fn stop_lets_an_opening_go_however_long_it_takes() {
+        let (mut app, tx) = opening_app();
+        let ran = Arc::new(AtomicBool::new(false));
+        let seen = ran.clone();
+        app.when_opened(move |_| seen.store(true, Ordering::SeqCst));
+        let ctx = crate::app::tests::themed();
+        let at = egui::pos2(8.0 + LISTEN_BUTTON / 2.0, 8.0 + LISTEN_BUTTON / 2.0);
+        let pass = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..crate::app::tests::screen()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.listen_buttons(ui, false));
+            });
+            crate::app::tests::painted_text(&out)
+        };
+        for _ in 0..2 {
+            pass(&mut app, Vec::new());
+        }
+        assert!(app.opening_input());
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        pass(
+            &mut app,
+            vec![egui::Event::PointerMoved(at), button(true), button(false)],
+        );
+        assert!(!app.opening_input(), "Stop let the opening go");
+        assert_eq!(app.message, None, "the opening line goes with it");
+        let dir = base("stop-button");
+        let (c, _audio) = quiet_input(&dir);
+        assert!(tx.send(Ok(c)).is_err(), "nothing waits for it");
+        app.poll();
+        assert!(!app.running());
+        assert!(!ran.load(Ordering::SeqCst));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Stop while a test's Start Test waits on the input opening sets the
+    /// test up again: Start Test is offered once more, as before the
+    /// press (#2735, Hugh 95).
+    #[test]
+    fn stop_while_a_tests_opening_sets_the_test_up_again() {
+        for kind in [NewTake::Positions, NewTake::Poise] {
+            let (mut app, tx) = opening_app();
+            app.bench.test.test_ready = Some(kind);
+            app.start_ready_test();
+            assert_eq!(app.bench.test.test_ready, None, "{kind:?} started");
+            assert!(app.opening_input());
+            // Stop, as drawn while the input opens (Trevor 187).
+            click_listen(&mut app);
+            assert!(!app.opening_input());
+            assert!(tx.send(Err("late".into())).is_err(), "let go");
+            assert_eq!(app.ready_test(), Some(kind));
+        }
+        // Once the opening has answered, a later Stop sets nothing up.
+        let (mut app, tx) = opening_app();
+        app.bench.test.test_ready = Some(NewTake::Positions);
+        app.start_ready_test();
+        tx.send(Err("no".into())).unwrap();
+        app.poll();
+        assert_eq!(app.bench.test.ready_while_opening, None);
+        // Nor once the opening was let go another way (File > Open): a
+        // later Listen's Stop brings no test back (Trevor 187).
+        let (mut app, _tx) = opening_app();
+        app.bench.test.test_ready = Some(NewTake::Positions);
+        app.start_ready_test();
+        app.drop_opening();
+        let (_tx2, rx) = channel::<Answer>();
+        app.put_opening(Opening {
+            device: None,
+            away: Away::on(rx),
+            open_for: OpenFor::Start(clockstore::ClockStore::default()),
+            then: Vec::new(),
+        });
+        click_listen(&mut app);
+        assert!(!app.opening_input());
+        assert_eq!(app.bench.test.test_ready, None, "no test comes back");
     }
 
     /// The session on show can't be kept as its analysis while the next
@@ -608,5 +769,467 @@ mod tests {
         let seen = ran.clone();
         app.when_opened(move |_| seen.store(true, Ordering::SeqCst));
         assert!(ran.load(Ordering::SeqCst));
+    }
+
+    fn track_input(id: &str) -> clockstore::InputId {
+        clockstore::InputId {
+            id: Some(id.into()),
+            name: "USB Audio".into(),
+        }
+    }
+
+    /// The input with endpoint `id` opened for a new session with `store`
+    /// the clocks kept, the only input of its name listed.
+    fn twin_opened_alone(
+        store: clockstore::ClockStore,
+        id: &str,
+        dir: &std::path::Path,
+    ) -> TimegrapherApp {
+        opened_among(store, id, dir, &[id])
+    }
+
+    /// Two inputs of one name listed, `store` the clocks kept, and the
+    /// input with endpoint `id` opened for a new session.
+    fn twin_opened(
+        store: clockstore::ClockStore,
+        id: &str,
+        dir: &std::path::Path,
+    ) -> TimegrapherApp {
+        opened_among(store, id, dir, &["alsa:hw:A", "alsa:hw:B"])
+    }
+
+    /// Inputs named "USB Audio" with endpoints `ids` listed, `store` the
+    /// clocks kept, and the one with endpoint `id` opened.
+    fn opened_among(
+        store: clockstore::ClockStore,
+        id: &str,
+        dir: &std::path::Path,
+        ids: &[&str],
+    ) -> TimegrapherApp {
+        let twin = |id: &str| capture::InputDevice {
+            id: id.into(),
+            name: "USB Audio".into(),
+            manufacturer: None,
+            is_default: false,
+            default_config: None,
+            supported: Vec::new(),
+        };
+        let mut app = TimegrapherApp::with_devices(ids.iter().map(|i| twin(i)).collect(), None);
+        let (tx, rx) = channel();
+        app.put_opening(Opening {
+            device: Some(id.into()),
+            away: Away::on(rx),
+            open_for: OpenFor::Start(store),
+            then: Vec::new(),
+        });
+        let (mut c, _audio) = quiet_input(dir);
+        c.label = "USB Audio".into();
+        c.device_id = Some(id.into());
+        tx.send(Ok(c)).unwrap();
+        app.poll();
+        assert!(app.running(), "{:?}", app.message);
+        app
+    }
+
+    /// Of two inputs of one name, each listened to is corrected by its own
+    /// kept clock, timed as itself, and its take names its endpoint; a
+    /// clock kept by the name alone corrects neither, since which one it
+    /// was measured on isn't known (#2406).
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a timed clock for Keep, with no take to read it from"
+    )]
+    fn twins_of_one_name_each_take_their_own_clock() {
+        let dir = base("twins");
+        let kept = |ppm: f64, id: Option<&str>| clockstore::DeviceClock {
+            device: "USB Audio".into(),
+            id: id.map(String::from),
+            ppm,
+            ppm_sd: Some(0.2),
+            span_s: 1200.0,
+            measured_utc: "2026-11-30T00:00:00Z".into(),
+            source: "measure".into(),
+        };
+        let mut store = clockstore::ClockStore::default();
+        store.set(kept(20.0, Some("alsa:hw:A")));
+        store.set(kept(-30.0, Some("alsa:hw:B")));
+        for (id, ppm) in [("alsa:hw:A", 20.0), ("alsa:hw:B", -30.0)] {
+            let mut app = twin_opened(store.clone(), id, &dir);
+            assert_eq!(app.bench.recording.clock.as_ref().map(|c| c.ppm), Some(ppm));
+            let track = app.bench.recording.clock_track.as_ref().unwrap();
+            assert_eq!(track.id.as_deref(), Some(id));
+            let rec = app
+                .session
+                .recorder
+                .as_ref()
+                .unwrap()
+                .dir()
+                .join(timegrapher_core::take::RECORD);
+            let json: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(rec).unwrap()).unwrap();
+            assert_eq!(json["device_id"], serde_json::json!(id));
+            assert_eq!(json["device"], serde_json::json!("USB Audio"));
+            assert_eq!(
+                json["device_twin"],
+                serde_json::json!(true),
+                "a twin listed"
+            );
+            // Keep stores the clock timed for this endpoint, not the name.
+            let t = app.bench.recording.clock_track.as_mut().unwrap();
+            t.fit = Some(timegrapher_core::clock::ClockFit::fixed(5.0, 1200.0));
+            let keep = app.clock_to_keep().unwrap();
+            assert_eq!(keep.input(), track_input(id));
+            app.stop();
+        }
+        // One input of the name listed: the take names no twin.
+        let mut store_one = store.clone();
+        store_one.set(kept(1.0, Some("alsa:hw:A")));
+        let app = twin_opened_alone(store_one, "alsa:hw:A", &dir);
+        let rec = app
+            .session
+            .recorder
+            .as_ref()
+            .unwrap()
+            .dir()
+            .join(timegrapher_core::take::RECORD);
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(rec).unwrap()).unwrap();
+        assert!(json.get("device_twin").is_none(), "{json}");
+        let mut app = app;
+        app.stop();
+        let mut by_name = clockstore::ClockStore::default();
+        by_name.set(kept(20.0, None));
+        let mut app = twin_opened(by_name.clone(), "alsa:hw:B", &dir);
+        assert!(app.bench.recording.clock.is_none(), "not the twin's clock");
+        app.kept_clocks = Ok(by_name);
+        let listening = app.listening_kept().unwrap();
+        assert!(listening.kept.is_none() && listening.ambiguous);
+        app.stop();
+        // With no twin listed, the clock kept by name is the input's own.
+        app.bench.recording.devices.retain(|d| d.id == "alsa:hw:B");
+        let listening = app.listening_kept().unwrap();
+        assert_eq!(listening.kept.map(|c| c.ppm), Some(20.0));
+        assert!(!listening.ambiguous);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A paused session carries on only with the input it was listening to:
+    /// another input's clock correction and clock measurement aren't its.
+    #[test]
+    fn resuming_on_another_input_is_refused() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.recording.live = Some(LiveAnalyzer::new(48_000, LiveConfig::default()));
+        app.bench.recording.clock_track = Some(ClockTrack {
+            device: "Mic A".into(),
+            id: None,
+            shown: "Mic A (default)".into(),
+            tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+            next_s: CLOCK_MEASURE_S,
+            fit: None,
+        });
+        let input = |id: Option<&str>, name: &str| clockstore::InputId {
+            id: id.map(String::from),
+            name: name.into(),
+        };
+        // Compared by the input's name, named as the microphone menu shows it.
+        let a = input(None, "Mic A");
+        assert_eq!(app.resume_refusal(&a, "Mic A (direct)", 48_000), None);
+        let why = app
+            .resume_refusal(&input(None, "Mic B"), "Mic B (direct)", 48_000)
+            .expect("another input refused");
+        assert!(
+            why.contains("Mic A (default)") && why.contains("Mic B (direct)"),
+            "{why}"
+        );
+        assert!(app.resume_refusal(&a, "Mic A", 44_100).is_some());
+    }
+
+    /// Two inputs of one name are told apart by their endpoint ids: a
+    /// session paused on one carries on with it, and not with its twin,
+    /// whose clock is another (#2406).
+    #[test]
+    fn resuming_on_a_twin_of_the_same_name_is_refused() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.recording.live = Some(LiveAnalyzer::new(48_000, LiveConfig::default()));
+        app.bench.recording.clock_track = Some(ClockTrack {
+            device: "USB Audio".into(),
+            id: Some("alsa:hw:CARD=Device,DEV=0".into()),
+            shown: "USB Audio (Device, direct)".into(),
+            tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+            next_s: CLOCK_MEASURE_S,
+            fit: None,
+        });
+        let input = |id: &str| clockstore::InputId {
+            id: Some(id.into()),
+            name: "USB Audio".into(),
+        };
+        let same = input("alsa:hw:CARD=Device,DEV=0");
+        assert_eq!(
+            app.resume_refusal(&same, "USB Audio (Device, direct)", 48_000),
+            None
+        );
+        let why = app
+            .resume_refusal(
+                &input("alsa:hw:CARD=Device_1,DEV=0"),
+                "USB Audio (Device_1, direct)",
+                48_000,
+            )
+            .expect("the twin refused");
+        assert!(why.contains("USB Audio (Device_1, direct)"), "{why}");
+        // Where the menu names both alike (macOS, Windows), the refusal
+        // says which by "another" and "this one".
+        app.bench.recording.clock_track.as_mut().unwrap().shown = "USB Audio".into();
+        assert_eq!(
+            app.resume_refusal(&input("wasapi:2"), "USB Audio", 48_000)
+                .as_deref(),
+            Some(
+                "This session was listening to another input named USB Audio, and its sound is \
+                 timed by that input's clock, so it can't carry on with this one. Choose the \
+                 other USB Audio to carry on, or press New Session to start again with this one."
+            )
+        );
+    }
+
+    /// Where kept clocks share an input's name, Settings names each row
+    /// as the microphone menu names its input; one not listed by its id,
+    /// one kept by name alone as such. ALSA's other ids for one card
+    /// aren't twins (#2406).
+    #[test]
+    fn kept_clocks_of_twins_are_named_as_the_menu_names_them() {
+        let usb = "USB Audio Device, USB Audio";
+        let dev = |id: &str| capture::InputDevice {
+            id: id.into(),
+            name: usb.into(),
+            manufacturer: None,
+            is_default: false,
+            default_config: None,
+            supported: Vec::new(),
+        };
+        let mut app = TimegrapherApp::with_devices(
+            vec![
+                dev("alsa:hw:CARD=Device,DEV=0"),
+                dev("alsa:hw:CARD=1,DEV=0"),
+                dev("alsa:plughw:CARD=Device,DEV=0"),
+            ],
+            None,
+        );
+        let one = clockstore::InputId {
+            id: Some("alsa:hw:CARD=Device,DEV=0".into()),
+            name: usb.into(),
+        };
+        assert!(!app.has_twin(&one), "one card under several ids");
+        app.bench
+            .recording
+            .devices
+            .push(dev("alsa:hw:CARD=Device_1,DEV=0"));
+        assert!(app.has_twin(&one));
+        let kept = |id: Option<&str>| clockstore::DeviceClock {
+            device: usb.into(),
+            id: id.map(String::from),
+            ppm: 1.0,
+            ppm_sd: None,
+            span_s: 0.0,
+            measured_utc: "2026-11-30T00:00:00Z".into(),
+            source: "measure".into(),
+        };
+        let mut store = clockstore::ClockStore::default();
+        store.set(kept(Some("alsa:hw:CARD=Device,DEV=0")));
+        store.set(kept(Some("alsa:hw:CARD=Device_1,DEV=0")));
+        store.set(kept(Some("alsa:hw:CARD=Device_2,DEV=0")));
+        store.set(kept(None));
+        app.kept_clocks = Ok(store);
+        assert_eq!(
+            app.kept_row_names(),
+            [
+                "USB Audio Device, USB Audio (Device, direct)",
+                "USB Audio Device, USB Audio (Device_1, direct)",
+                "USB Audio Device, USB Audio (alsa:hw:CARD=Device_2,DEV=0)",
+                "USB Audio Device, USB Audio (by name)",
+            ]
+        );
+        // Forget asks about the row by the name it shows (Walter 108).
+        let twin = app.kept_clocks.as_ref().unwrap().devices[1].clone();
+        assert_eq!(
+            app.kept_row_name(&twin),
+            "USB Audio Device, USB Audio (Device_1, direct)"
+        );
+        app.forget_ask = Some(twin);
+        // Open as Settings is, without reading the store from disk again.
+        app.settings_tab = Some(crate::settings_window::Tab::Microphone);
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
+        let asked = out.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Text(t) => t.galley.text().starts_with(
+                "Forget the clock kept for \"USB Audio Device, USB Audio (Device_1, direct)\", ",
+            ),
+            _ => false,
+        });
+        assert!(asked, "the question names the row as shown");
+    }
+
+    /// With twins A and B each kept and A listening, only A's row is
+    /// marked listening, and Forget on B's row leaves A's correction in
+    /// use; Forget on A's drops it (#2406). Run in a child process for
+    /// its own settings folder.
+    #[test]
+    fn settings_tell_the_listening_twin_from_the_other() {
+        const MARKER: &str = "TIMEGRAPHER_TWIN_FORGET_TEST_CHILD";
+        let kept = |id: &str, ppm: f64| clockstore::DeviceClock {
+            device: "USB Audio".into(),
+            id: Some(id.into()),
+            ppm,
+            ppm_sd: Some(0.2),
+            span_s: 1200.0,
+            measured_utc: "2026-11-30T00:00:00Z".into(),
+            source: "measure".into(),
+        };
+        let (a, b) = (kept("alsa:hw:A", 20.0), kept("alsa:hw:B", -30.0));
+        if std::env::var_os(MARKER).is_none() {
+            let root = base("twin-forget");
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            let mut store = clockstore::ClockStore::default();
+            store.set(a.clone());
+            store.set(b.clone());
+            store.save_to(&root.join("clocks.json")).unwrap();
+            let test = module_path!().split_once("::").unwrap().1;
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    &format!("{test}::settings_tell_the_listening_twin_from_the_other"),
+                    "--nocapture",
+                ])
+                .env(MARKER, "1")
+                .env("TIMEGRAPHER_CONFIG_DIR", &root)
+                .output()
+                .unwrap();
+            let out = String::from_utf8_lossy(&output.stdout);
+            let err = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success() && out.contains("1 passed"),
+                "{out}\n{err}"
+            );
+            let left = clockstore::ClockStore::load_from(&root.join("clocks.json")).unwrap();
+            assert!(left.devices.is_empty());
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        }
+        let twin = |id: &str| capture::InputDevice {
+            id: id.into(),
+            name: "USB Audio".into(),
+            manufacturer: None,
+            is_default: false,
+            default_config: None,
+            supported: Vec::new(),
+        };
+        let mut app =
+            TimegrapherApp::with_devices(vec![twin("alsa:hw:A"), twin("alsa:hw:B")], None);
+        app.bench.recording.clock_track = Some(ClockTrack {
+            device: "USB Audio".into(),
+            id: Some("alsa:hw:A".into()),
+            shown: "USB Audio".into(),
+            tracker: timegrapher_core::clock::ClockTracker::new(48_000),
+            next_s: CLOCK_MEASURE_S,
+            fit: None,
+        });
+        app.bench.recording.clock = Some(a.clone());
+        app.open_settings(crate::settings_window::Tab::Microphone);
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
+        let listening: Vec<String> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .filter(|t| t.ends_with("(listening)"))
+            .collect();
+        // Named as the menu names A; B's row is not marked.
+        assert_eq!(listening, ["USB Audio #alsa:hw:A (direct)  (listening)"]);
+        app.forget_clock(&b);
+        assert_eq!(
+            app.bench.recording.clock.as_ref().map(|c| c.ppm),
+            Some(20.0)
+        );
+        app.forget_clock(&a);
+        assert!(app.bench.recording.clock.is_none());
+    }
+
+    /// Twins the menu labels alike keep their ids in Settings, a kept
+    /// clock whose name isn't shared keeps its plain name, and Forget on
+    /// one twin's row asks with that twin's own figures (#2406).
+    #[test]
+    fn rows_and_forget_of_twins_labelled_alike() {
+        let input = |id: &str, name: &str| capture::InputDevice {
+            id: id.into(),
+            name: name.into(),
+            manufacturer: None,
+            is_default: false,
+            default_config: None,
+            supported: Vec::new(),
+        };
+        let mut app = TimegrapherApp::with_devices(
+            vec![
+                input("wasapi:1", "USB Audio"),
+                input("wasapi:2", "USB Audio"),
+            ],
+            None,
+        );
+        let kept = |id: &str, name: &str, ppm: f64, day: &str| clockstore::DeviceClock {
+            device: name.into(),
+            id: Some(id.into()),
+            ppm,
+            ppm_sd: Some(0.2),
+            span_s: 1200.0,
+            measured_utc: format!("2026-11-{day}T00:00:00Z"),
+            source: "measure".into(),
+        };
+        let (a, b) = (
+            kept("wasapi:1", "USB Audio", 20.0, "28"),
+            kept("wasapi:2", "USB Audio", -30.0, "29"),
+        );
+        let mut store = clockstore::ClockStore::default();
+        store.set(a.clone());
+        store.set(b.clone());
+        store.set(kept("alsa:hw:CARD=Solo,DEV=0", "Solo Mic", 5.0, "27"));
+        app.kept_clocks = Ok(store);
+        assert_eq!(
+            app.kept_row_names(),
+            ["USB Audio (wasapi:1)", "USB Audio (wasapi:2)", "Solo Mic"]
+        );
+        // A name no other kept clock has stays plain where the menu
+        // labels its input otherwise.
+        app.bench.recording.devices = vec![input("alsa:hw:CARD=Solo,DEV=0", "Solo Mic")];
+        assert_eq!(
+            app.kept_row_names(),
+            ["USB Audio (wasapi:1)", "USB Audio (wasapi:2)", "Solo Mic"]
+        );
+        app.forget_ask = Some(b.clone());
+        app.settings_tab = Some(crate::settings_window::Tab::Microphone);
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
+        let question = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with("Forget the clock") => {
+                Some(t.galley.text().to_string())
+            }
+            _ => None,
+        });
+        let words =
+            |c: &clockstore::DeviceClock| timegrapher_core::clock::ppm_words(c.ppm, c.ppm_sd);
+        let question = question.expect("Forget asks");
+        assert!(
+            question.starts_with("Forget the clock kept for \"USB Audio (wasapi:2)\", ")
+                && question.contains(&words(&b))
+                && !question.contains(&words(&a)),
+            "{question}"
+        );
     }
 }

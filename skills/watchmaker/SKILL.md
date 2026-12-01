@@ -131,7 +131,8 @@ from the microphone check to six positions fully wound and the same six
   if you know it). Then `shape` if the tick needs looking at.
 
 For several positions, name each file after its position (`watch_DU.flac`,
-`watch_CL.flac`, ... or CH, CB, 3H, 6H, 9H, 12H) and run
+`watch_CL.flac`, ... or Witschi's CH = DU, CB = DD, 3H = CU, 6H = CL,
+9H = CD, 12H = CR; CH is dial up, not crown up) and run
 `timegrapher session FOLDER --lift L --json`, or `timegrapher session
 --init FOLDER` to write a `session.toml` to fill in (calibre, wind
 state). It gives per-position readings and the characteristic values

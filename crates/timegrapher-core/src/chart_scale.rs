@@ -162,10 +162,25 @@ pub fn steady_ends(
 ) -> (f64, f64, f64) {
     let ((lo, hi), (w0, w1)) = (values, wanted);
     match shown {
-        Some((a, b, step)) if lo >= a && hi <= b && (w1 - w0) * 2.0 >= b - a => (a, b, step),
+        Some((a, b, step)) if holds((a, b), values, wanted) => (a, b, step),
         _ => round_ends(w0.min(lo), w1.max(hi)),
     }
 }
+
+/// Whether a scale shown from `shown.0` to `shown.1` still holds, the one
+/// keep test of every scale that holds still ([`steady_ends`], the
+/// Positions charts' `position_line::kept_axis`): it holds every value
+/// from `values.0` to `values.1`, and the room `wanted` for them is at
+/// least 1 / [`HOLD_SPAN_RATIO`] of it.
+pub fn holds(shown: (f64, f64), values: (f64, f64), wanted: (f64, f64)) -> bool {
+    let ((a, b), (lo, hi), (w0, w1)) = (shown, values, wanted);
+    lo >= a && hi <= b && (w1 - w0) * HOLD_SPAN_RATIO >= b - a
+}
+
+/// How many times as wide as the room its values want a held scale may
+/// be ([`holds`]): wider, and the values have drawn in so far that it is
+/// drawn afresh.
+pub const HOLD_SPAN_RATIO: f64 = 2.0;
 
 /// One row of names in a lane above a plot, px.
 pub const NAME_ROW_H: f64 = 15.0;
