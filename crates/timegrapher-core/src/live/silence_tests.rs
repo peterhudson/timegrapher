@@ -249,3 +249,123 @@ fn a_new_watch_after_a_long_silence_is_guessed_afresh() {
         }
     }
 }
+
+/// One watch, a 6 s silence, then `tail_s` of a watch at another rate,
+/// fed to live in 0.1 s blocks, with what live locked on to at its end.
+pub(crate) fn swapped(first: u32, then: u32, tail_s: f64) -> (Vec<f32>, Option<u32>) {
+    let watch = |bph: u32, duration_s: f64| {
+        generate(
+            &SynthConfig {
+                duration_s,
+                bph,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        )
+        .samples
+    };
+    let mut s = watch(first, 15.0);
+    s.extend(std::iter::repeat_n(0.0, 6 * FS as usize));
+    s.extend(watch(then, tail_s));
+    let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+    for c in s.chunks(FS as usize / 10) {
+        live.push(c);
+    }
+    (s, live.bph)
+}
+
+/// A file's reading follows live's lock through a silence (#2548): a
+/// watch back after 6 s of silence, cut off 3 to 4 s after it is back,
+/// is heard at its own rate by the file's lock (`stream::lock_heard_in`)
+/// exactly where live locked on to it. Live waits for 3 s of sound to
+/// lock; a lock reading the half-silent window, or waiting 1 s, parts.
+#[test]
+fn a_files_lock_follows_lives_through_a_silence() {
+    let a = crate::analysis::AnalysisConfig::default();
+    for tail in 30..=40 {
+        let tail_s = tail as f64 / 10.0;
+        for (first, then) in [(18_000, 28_800), (28_800, 18_000), (28_800, 21_600)] {
+            let (s, live) = swapped(first, then, tail_s);
+            let file = crate::stream::lock_heard_in(&s, FS as f64, then, &a);
+            assert_eq!(
+                file,
+                live == Some(then),
+                "{first} then {then}, {tail_s} s back: live {live:?}"
+            );
+        }
+    }
+}
+
+/// The 30 dB watch through 1.5 s of silence at 15 s, fed in 0.1 s
+/// blocks, with the seconds at which live had found a jump at the
+/// watch's return.
+fn through_a_short_silence(bph: Option<u32>, silence_s: f64) -> (LiveAnalyzer, Option<f64>) {
+    let s = silenced(30.0, (15.0, 15.0 + silence_s), 1);
+    let mut live = LiveAnalyzer::new(FS, cfg_at(bph));
+    let mut found = None;
+    for c in s.chunks(FS as usize / 10) {
+        live.push(c);
+        let back = 15.0 + silence_s;
+        if found.is_none()
+            && live
+                .jumps()
+                .iter()
+                .any(|&j| (back..back + 1.0).contains(&j))
+        {
+            found = Some(live.duration_s() - back);
+        }
+    }
+    (live, found)
+}
+
+/// The count across a silence is a guess, so it is a jump, even one too
+/// short for a pass to be quiet (half a window of silence): no reading
+/// fits beats from both sides of it (#2780).
+#[test]
+fn a_silence_is_a_jump_in_the_count() {
+    for bph in [None, Some(28_800)] {
+        let (live, found) = through_a_short_silence(bph, 1.5);
+        assert!(found.is_some(), "{bph:?}: jumps {:?}", live.jumps());
+        let jump = live.jumps().iter().copied().find(|&j| j > 16.5).unwrap();
+        let r = live.reading_at(jump + 3.0, 10.0);
+        assert!(
+            r.span_s <= 3.0 + 1e-9,
+            "{bph:?}: {} s across the jump",
+            r.span_s
+        );
+    }
+}
+
+/// The watch back after a silence under [`QUIET_LET_GO_S`] (3 s, with a
+/// held lock's 1 s wait, 4 s of quiet) keeps its lock on Auto, and is
+/// found again within about a second and a half of its return: a lock
+/// let go would wait 3 s for sound to lock again.
+#[test]
+fn the_watch_back_after_a_short_silence_keeps_its_lock() {
+    let (live, found) = through_a_short_silence(None, 3.0);
+    let found = found.expect("found again");
+    assert!(found <= 1.5, "found {found} s after its return");
+    assert_eq!(live.bph(), Some(28_800));
+}
+
+/// Live holds a pass's window and the second before it, which tells a
+/// silence's tail ([`pass_sound`]), after every block once it has heard
+/// that much.
+#[test]
+fn live_holds_the_sound_before_a_passs_window() {
+    let s = silenced(30.0, (6.0, 8.0), 1);
+    let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+    let fs = FS as f64;
+    let need = (live.config().window_s * fs).ceil() as usize + silence_run(fs);
+    for c in s.chunks(FS as usize / 10) {
+        live.push(c);
+        let heard = (live.duration_s() * fs).round() as usize;
+        assert!(
+            live.buf.len() >= need.min(heard),
+            "{} at {}",
+            live.buf.len(),
+            heard
+        );
+    }
+}

@@ -1201,7 +1201,6 @@ impl LiveAnalyzer {
         }
         let need_s = sound_needed_s(self.cfg.window_s, self.template.is_some());
         if ((win - heard) as f64) < need_s * fs {
-            self.wait_after_silence(buf.len() - lead.len(), lead);
             return;
         }
         let x = &x[heard..];
@@ -1288,21 +1287,6 @@ impl LiveAnalyzer {
         if long && self.cfg.analysis.bph.is_none() && self.template.is_some() {
             self.let_go_of_guess();
         }
-    }
-
-    /// A pass with too little sound since a digital silence in `x`, its
-    /// window and the sound before it, at `at` in the buffer: nothing in
-    /// the silence is settled again, and the amplitude's grid starts
-    /// afresh after it. Before the first pass of a take nothing is done,
-    /// as before.
-    fn wait_after_silence(&mut self, at: usize, x: &[f32]) {
-        let heard = sound_after_silence(x, self.fs);
-        if heard == 0 {
-            return;
-        }
-        let silence_to = (self.buf0 + (at + heard) as u64) as f64 / self.fs;
-        self.settled_to = self.settled_to.max(silence_to);
-        self.next_amp_s = None;
     }
 
     /// The beats in this pass's envelope `env` of samples `x`, at the rate
