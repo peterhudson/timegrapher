@@ -12,11 +12,13 @@ use timegrapher_core::{
 #[test]
 fn live_and_saved_share_the_strict_gap_boundary() {
     let cuts = Cuts::none();
+    // Poor beats: the pause rule alone. Between good beats the count is
+    // cut sooner, at `clean::COUNT_GAP_S` (#2739; tests/short_dropout.rs).
     for gap in [1.999, 2.0, 2.001] {
         let beats = [0.0, gap].map(|time| Beat {
             index: 0,
             time,
-            quality: 1.0,
+            quality: 0.1,
         });
         let saved = cuts.fit_cuts(&beats);
         let live = cuts.run_cut(&beats, 0.0, 3.0);
@@ -29,6 +31,22 @@ fn live_and_saved_share_the_strict_gap_boundary() {
         }
     }
     assert!(cuts.fit_cuts(&[]).is_empty());
+    for gap in [0.999, 1.0, 1.001] {
+        let beats = [0.0, gap].map(|time| Beat {
+            index: 0,
+            time,
+            quality: 1.0,
+        });
+        let saved = cuts.fit_cuts(&beats);
+        let live = cuts.run_cut(&beats, 0.0, 3.0);
+        if gap > 1.0 {
+            assert_eq!(saved, [live]);
+            assert!(live > 0.0 && live < gap);
+        } else {
+            assert!(saved.is_empty());
+            assert_eq!(live, f64::NEG_INFINITY);
+        }
+    }
 }
 
 fn run(start: f64, first: i64, seconds: usize, rate: f64, error_ms: f64) -> Vec<Beat> {

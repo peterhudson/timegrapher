@@ -1,7 +1,9 @@
 //! The labels on the strip's ms axis, across the time.
 
-use eframe::egui::{self, Color32, FontId};
+use eframe::egui::{self, Align2, Color32, FontId, Galley, Pos2, Rect, Vec2};
+use std::sync::Arc;
 use timegrapher_core::chart_scale::{axis_tick, round_step};
+use timegrapher_core::library::length_text;
 use timegrapher_core::time_of_day::{time_lines, WallClock};
 
 /// Which grid lines across the strip, `step` ms and `step_px` points
@@ -96,6 +98,121 @@ pub(super) fn clock_column(
         })
         .fold(0.0_f32, f32::max)
         + CLOCK_PAD
+}
+
+/// How far labels covering `span` slide along the time axis to sit whole
+/// inside `room`: none when they fit already. A line near the strip's end
+/// keeps its label whole, not cut at the edge (#2186: "66:24:0" over
+/// "00:09:" on a strip dragged back).
+pub(super) fn slide_inside(span: Rect, room: Rect, horizontal: bool) -> Vec2 {
+    let (lo, hi, a, b) = if horizontal {
+        (room.left(), room.right(), span.left(), span.right())
+    } else {
+        (room.top(), room.bottom(), span.top(), span.bottom())
+    };
+    let d = if a < lo {
+        lo - a
+    } else if b > hi {
+        hi - b
+    } else {
+        0.0
+    };
+    if horizontal {
+        Vec2::new(d, 0.0)
+    } else {
+        Vec2::new(0.0, d)
+    }
+}
+
+/// Which lines' labels are drawn, given each line's label rects and
+/// whether they were slid in from the edge: every line's but a slid one's
+/// that would come within 2 pt of a line's left on its line, so a slid
+/// label never lands on its neighbour, and the neighbour is kept.
+fn kept(lines: &[(Vec<Rect>, bool)]) -> Vec<bool> {
+    let on_line: Vec<Rect> = lines
+        .iter()
+        .filter(|l| !l.1)
+        .flat_map(|l| l.0.iter().map(|r| r.expand(2.0)))
+        .collect();
+    lines
+        .iter()
+        .map(|(rects, slid)| {
+            !slid
+                || !rects
+                    .iter()
+                    .any(|r| on_line.iter().any(|o| o.intersects(*r)))
+        })
+        .collect()
+}
+
+/// One time line's labels, laid out: each text, where it goes, and
+/// whether it was slid in from the edge.
+type Placed = (Vec<(Arc<Galley>, Rect)>, bool);
+
+impl super::Frame<'_> {
+    /// The labels of the time lines across the strip, at whole seconds,
+    /// minutes or hours, on the time axis; and where the lines fall along
+    /// the strip, in points. Lines are far enough apart for their labels:
+    /// lying across, a label's width; down, a label's height, so a
+    /// short strip down still names each minute (#1268). A line's labels
+    /// that would run past the strip's edge slide in to sit whole, unless
+    /// that puts them on a neighbour's.
+    pub(super) fn paint_time_grid(&self) -> Vec<f32> {
+        let (g, r) = (&self.g, self.g.r);
+        let text = self.vis.weak_text_color();
+        let along_px = if g.horizontal { r.width() } else { r.height() } as f64;
+        let tstep = time_step(g.span, time_gap(g.horizontal), along_px);
+        let wall = self.extras.wall;
+        let room = self.outer.shrink(2.0);
+        let mut lines = Vec::new();
+        let mut placed: Vec<Placed> = Vec::new();
+        for t in time_lines(g.end, self.oldest, tstep) {
+            let a = g.pos(-g.half, t);
+            lines.push(if g.horizontal { a.x } else { a.y });
+            // With Time of Day, the time of day under the take's time:
+            // across, a row lower; down, the take's above the line and the
+            // time of day under it.
+            let (at, align, under, under_align) = if g.horizontal {
+                let at = Pos2::new(a.x, r.bottom() + 2.0);
+                let under = at + Vec2::new(0.0, self.row_h);
+                (at, Align2::CENTER_TOP, under, Align2::CENTER_TOP)
+            } else if wall.is_some() {
+                let at = Pos2::new(r.left() - 4.0, a.y);
+                (at, Align2::RIGHT_BOTTOM, at, Align2::RIGHT_TOP)
+            } else {
+                let at = Pos2::new(r.left() - 4.0, a.y);
+                (at, Align2::RIGHT_CENTER, at, Align2::RIGHT_TOP)
+            };
+            let lay = |words: String, at: Pos2, align: Align2| {
+                let galley = self.painter.layout_no_wrap(words, self.font.clone(), text);
+                let rect = align.anchor_size(at, galley.size());
+                (galley, rect)
+            };
+            let mut texts = vec![lay(length_text(t), at, align)];
+            if let Some(w) = wall {
+                let words = w.label(t, tstep, (self.oldest, self.take_end));
+                texts.push(lay(words, under, under_align));
+            }
+            let span = texts.iter().fold(Rect::NOTHING, |s, x| s.union(x.1));
+            let by = slide_inside(span, room, g.horizontal);
+            for x in &mut texts {
+                x.1 = x.1.translate(by);
+            }
+            placed.push((texts, by != Vec2::ZERO));
+        }
+        let spans: Vec<(Vec<Rect>, bool)> = placed
+            .iter()
+            .map(|p| (p.0.iter().map(|x| x.1).collect(), p.1))
+            .collect();
+        for ((texts, _), keep) in placed.into_iter().zip(kept(&spans)) {
+            if keep {
+                for (galley, rect) in texts {
+                    self.painter.galley(rect.min, galley, text);
+                }
+            }
+        }
+        lines
+    }
 }
 
 /// A time to the hundredth of a second, such as "1:23.45", for the
@@ -696,6 +813,83 @@ mod drawn {
             let named: Vec<_> = texts.iter().filter(|t| names_day(&t.0)).collect();
             assert_eq!(named.len(), 1, "{horizontal}: {texts:?}");
         }
+    }
+
+    /// Lying across with Time of Day on, a line close to either end of
+    /// the strip keeps its take time and time of day whole inside the
+    /// strip, slid in from the edge, not cut (#2186: "66:24:0" over
+    /// "00:09:" on a strip dragged back); the line at the newest end is
+    /// still labelled. Down, the same at the top and bottom.
+    #[test]
+    fn a_time_label_by_the_edge_is_drawn_whole() {
+        let is_time = |t: &str| t.matches(':').count() >= 1 && !t.contains('.');
+        for horizontal in [true, false] {
+            for end in (0..40).map(|i| 3600.0 + 1.0 + i as f64 * 7.0) {
+                let size = Vec2::new(800.0, 400.0);
+                let (texts, outer) = clock_texts(horizontal, size, (1200.0, end), end, None);
+                let times: Vec<_> = texts.iter().filter(|t| is_time(&t.0)).collect();
+                assert!(times.len() >= 4, "{horizontal} {end}: {texts:?}");
+                for (words, at) in &times {
+                    assert!(
+                        outer.shrink(2.0).contains_rect(*at),
+                        "{horizontal} {end}: {words} {at:?} not 2 pt inside {outer:?}"
+                    );
+                }
+            }
+            // A second past the hour: the hour's line sits at the newest
+            // end, and its take time is drawn.
+            let (texts, _) = clock_texts(
+                horizontal,
+                Vec2::new(800.0, 400.0),
+                (1200.0, 3601.0),
+                3601.0,
+                None,
+            );
+            assert!(
+                texts.iter().any(|t| t.0 == "1:00:00"),
+                "{horizontal}: {texts:?}"
+            );
+        }
+    }
+
+    /// A slid line's labels that would land on, or within 2 pt of, a
+    /// neighbour left on its line are dropped and the neighbour kept; a
+    /// slid line's clear of every neighbour is kept; a line left on its
+    /// line is always kept.
+    #[test]
+    fn a_slid_label_on_its_neighbour_is_dropped_not_the_neighbour() {
+        use super::super::axis::kept;
+        let r = |x0: f32, x1: f32| Rect::from_min_max(Pos2::new(x0, 0.0), Pos2::new(x1, 12.0));
+        let neighbour = (vec![r(700.0, 760.0), r(705.0, 755.0)], false);
+        // Slid to end at 798: its left edge at 761 is within 2 pt.
+        let near = (vec![r(761.0, 798.0)], true);
+        assert_eq!(kept(&[near, neighbour.clone()]), [false, true]);
+        let clear = (vec![r(765.0, 798.0)], true);
+        assert_eq!(kept(&[clear, neighbour.clone()]), [true, true]);
+        // Two lines on their lines that touch are both kept: only a slide drops.
+        let touching = (vec![r(758.0, 790.0)], false);
+        assert_eq!(kept(&[touching, neighbour]), [true, true]);
+    }
+
+    /// Labels inside the room stay put; past either end they slide in
+    /// just far enough, along the time axis only.
+    #[test]
+    fn labels_slide_inside_only_as_far_as_needed() {
+        use super::super::axis::slide_inside;
+        let room = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(100.0, 50.0));
+        let r = |x0: f32, x1: f32| Rect::from_min_max(Pos2::new(x0, 10.0), Pos2::new(x1, 20.0));
+        assert_eq!(slide_inside(r(10.0, 40.0), room, true), Vec2::ZERO);
+        assert_eq!(
+            slide_inside(r(90.0, 110.0), room, true),
+            Vec2::new(-10.0, 0.0)
+        );
+        assert_eq!(slide_inside(r(-6.0, 20.0), room, true), Vec2::new(6.0, 0.0));
+        let d = |y0: f32, y1: f32| Rect::from_min_max(Pos2::new(10.0, y0), Pos2::new(20.0, y1));
+        assert_eq!(
+            slide_inside(d(45.0, 55.0), room, false),
+            Vec2::new(0.0, -5.0)
+        );
+        assert_eq!(slide_inside(d(5.0, 15.0), room, false), Vec2::ZERO);
     }
 
     /// Standing down at a 6 h step on a take inside one day, the label

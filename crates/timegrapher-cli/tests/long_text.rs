@@ -52,7 +52,50 @@ fn the_slice_range_reads_as_signed_rates() {
         "one fact, one place"
     );
     assert!(!html.contains("chance of being noise"));
+    // Each figure at its place, the degree written "°" (math standards
+    // section 11, #2094): the run's rate to 0.1 s/d, the slice range to
+    // 1 s/d, the amplitudes to 1°, in the text and the report alike.
+    for (rate, amp) in [
+        (
+            line,
+            text.lines().find(|l| l.starts_with("Amplitude ")).unwrap(),
+        ),
+        (
+            row,
+            html.lines()
+                .find(|l| l.starts_with("<tr><th>Amplitude</th>"))
+                .unwrap(),
+        ),
+    ] {
+        // The figures, after the report's table cell opens.
+        let (rate, amp) = (
+            rate.rsplit("<td>").next().unwrap(),
+            amp.rsplit("<td>").next().unwrap(),
+        );
+        let words: Vec<&str> = rate.split(' ').collect();
+        let over = words.iter().position(|w| *w == "s/d").unwrap();
+        assert_eq!(decimals(words[over - 1]), 1, "{rate}");
+        let from = words.iter().position(|w| *w == "from").unwrap();
+        assert_eq!(decimals(words[from + 1]), 0, "{rate}");
+        assert_eq!(decimals(words[from + 3]), 0, "{rate}");
+        assert!(!amp.contains("deg"), "{amp}");
+        assert!(amp.contains("° median; slices from "), "{amp}");
+        for w in amp.split(' ').filter(|w| w.ends_with('°')) {
+            assert_eq!(decimals(w.trim_end_matches('°')), 0, "{amp}");
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The decimals a figure's text is written to.
+fn decimals(figure: &str) -> usize {
+    assert!(
+        figure
+            .trim_start_matches(['+', '-'])
+            .starts_with(|c: char| c.is_ascii_digit()),
+        "{figure}"
+    );
+    figure.split_once('.').map_or(0, |(_, d)| d.len())
 }
 
 /// A rate line in `long` gives no share of the variation, its size names
@@ -134,7 +177,7 @@ fn rate_lines_give_no_share_and_name_their_swing() {
         amplitude_rows[0]
     );
     assert!(
-        amplitude_rows[0].contains(" deg peak to peak"),
+        amplitude_rows[0].contains("° peak to peak"),
         "{}",
         amplitude_rows[0]
     );

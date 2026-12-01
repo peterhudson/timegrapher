@@ -649,7 +649,10 @@ said in the Rate card's **?** rather than on the card, with how to
 measure it. When the beats found don't come at regular intervals (their
 timing scatter is 2% of a beat or more, `beats::watch_heard`, as
 `analyze` uses), the cards show no figures, only **No regular beat found
-(timing scatter 8.6 ms, 5.2% of a beat)**. When nothing in the take has
+(timing scatter 8.6 ms, 5.2% of a beat)**, or, where the scatter is half a beat
+or more (no line through beats numbered at one period leaves that much, so
+the beats were miscounted), **No regular beat found (the beats found are too
+scattered to time)**. When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Nothing
