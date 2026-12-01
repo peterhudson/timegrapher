@@ -831,6 +831,38 @@ fn a_failed_timing_lock_leaves_no_lock() {
     assert_eq!(live.locks.len(), 0);
 }
 
+/// A timing lock after sound in which no watch was heard starts with a
+/// jump (Norm 88 on #2696): no reading reaches back across where its
+/// beats start. 8 s of noise as loud as the watch's sound, then the
+/// 15 dB watch, on Auto: no beat before, so the lock's own jump is the
+/// only break where its beats start.
+#[test]
+fn a_timing_lock_after_no_watch_starts_with_a_jump() {
+    let a = watch_drawn(22.0, 15.0, 1);
+    let mut rng = crate::synth::Rng::new(2);
+    let level = (a.samples.iter().map(|v| v * v).sum::<f32>() / a.samples.len() as f32).sqrt();
+    let mut x: Vec<f32> = (0..8 * a.sample_rate as usize)
+        .map(|_| (level as f64 * rng.normal()) as f32)
+        .collect();
+    x.extend_from_slice(&a.samples);
+    let live = listen_with(&x, a.sample_rate, None, &mut |_, _| {});
+    eprintln!(
+        "first beat {:?} taken_late {:?} breaks {:?}",
+        live.beats.first().map(|b| b.time),
+        live.taken_late,
+        live.breaks
+    );
+    let from = live.taken_late.first().map(|t| t.0);
+    assert!(from.is_some_and(|f| f > 8.0), "{:?}", live.taken_late);
+    assert!(
+        live.breaks
+            .iter()
+            .any(|&b| from.is_some_and(|f| (b - f).abs() < 1e-9)),
+        "{from:?}: {:?}",
+        live.breaks
+    );
+}
+
 /// A timing lock where settled beats run on into it makes no jump
 /// (Trevor 158 on #2696): at 10 dB, Auto, noise seed 9, the timing takes
 /// 26.75 s on late, its last beat before at 26.67 s, a beat earlier.
