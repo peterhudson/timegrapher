@@ -2264,3 +2264,121 @@ fn an_opened_recording_with_no_regular_beat_is_not_read_so_far() {
     );
     assert!(no_watch_below(true).contains("so far"));
 }
+
+/// Listening, with `secs` of a watch heard: the last beat a little before
+/// the end of the sound.
+fn listening_to_a_watch(
+    base: &std::path::Path,
+    secs: f64,
+) -> (
+    TimegrapherApp,
+    std::sync::mpsc::Sender<timegrapher_core::capture::Event>,
+) {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "settle-count".into());
+    let tx = super::tests::queued_capture(&mut app, base);
+    let cfg = SynthConfig {
+        duration_s: secs,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let live = app.bench.recording.live.as_mut().expect("live");
+    audio.samples.chunks(960).for_each(|b| {
+        live.push(b);
+    });
+    let sound = live.duration_s();
+    assert!(app.latest_s() < sound, "the last beat lags the sound");
+    app.session.set_settle_s(10.0);
+    (app, tx)
+}
+
+/// A Positions Test's opening 10 s settle, started at the sound's end,
+/// counts from "10 s" on the cards and in its pane alike, though the
+/// last beat lags the sound: counted from the last beat it said "11 s"
+/// (#2152; Walter on #2051).
+#[test]
+fn a_ten_second_settle_counts_from_ten() {
+    use timegrapher_core::measure::Wait;
+    let base = std::env::temp_dir().join(format!("tg-settle-ten-{}", std::process::id()));
+    let (mut app, tx) = listening_to_a_watch(&base, 8.1);
+    let sound = app
+        .bench
+        .recording
+        .live
+        .as_ref()
+        .expect("live")
+        .duration_s();
+    let mut test = guided::Test::new().timed(10.0, 60.0);
+    let ticked = test.tick(sound);
+    app.bench.test.guided = Some(test);
+    let (title, _) = app.waiting(None).expect("a wait");
+    assert_eq!(title, "Settling, 10 s");
+    let Some(guided::Phase::Settling(pane)) = app.shown_phase(Some(ticked)) else {
+        panic!("settling");
+    };
+    assert_eq!(Wait::Settling { left_s: pane }.title(), title);
+    assert!((pane - 10.0).abs() < 1e-9, "{pane}");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// After a move, the cards count the settle by the sound, the clock the
+/// move settles on, not to the last beat; over by the sound, they say no
+/// more than its last second while the last beat catches up (#2152).
+#[test]
+fn a_moves_settle_counts_by_the_sound() {
+    let base = std::env::temp_dir().join(format!("tg-settle-move-{}", std::process::id()));
+    let (mut app, tx) = listening_to_a_watch(&base, 8.1);
+    let live = app.bench.recording.live.as_mut().expect("live");
+    live.new_stretch();
+    let at = live.duration_s();
+    app.session.start_settle(at);
+    let cfg = SynthConfig {
+        duration_s: 12.0,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let (first, rest) = audio.samples.split_at(3 * 48_000);
+    let push = |app: &mut TimegrapherApp, x: &[f32]| {
+        let live = app.bench.recording.live.as_mut().expect("live");
+        x.chunks(960).for_each(|b| {
+            live.push(b);
+        });
+    };
+    push(&mut app, first);
+    let sound = app
+        .bench
+        .recording
+        .live
+        .as_ref()
+        .expect("live")
+        .duration_s();
+    let by_sound = app.settle_left_at(sound).expect("settling by the sound");
+    let by_beat = app.settling_left().expect("settling by the last beat");
+    assert!(by_beat > by_sound, "{by_beat} after {by_sound}");
+    assert_eq!(app.settle_count(), Some(by_sound));
+    // Not listening, the count is the last beat's, as the readings are.
+    let capture = app.bench.recording.capture.take();
+    assert_eq!(app.settle_count(), Some(by_beat));
+    app.bench.recording.capture = capture;
+    let (_, over) = rest.split_at(rest.len() - 48_000 * 2);
+    push(&mut app, &rest[..rest.len() - over.len()]);
+    let sound = app
+        .bench
+        .recording
+        .live
+        .as_ref()
+        .expect("live")
+        .duration_s();
+    assert!(sound >= at + 10.0, "{sound}");
+    // Over by the sound, not yet by the last beat: the last second.
+    assert!(app.settling_left().is_some(), "{}", app.latest_s());
+    let last = app.settle_count().expect("still counted");
+    let words = timegrapher_core::measure::Wait::Settling { left_s: last }.title();
+    assert_eq!(words, "Settling, 1 s");
+
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
