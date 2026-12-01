@@ -56,3 +56,14 @@ not (
 [[profile.default.overrides]]
 filter = "package(timegrapher-app)"
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+
+# The quick check (ci.yml, quick) leaves out the quiet-watch sweeps on
+# noise seeds 2 to 12: each group takes about three minutes of a core, and
+# together they ran quick's core tests past its 30 minutes (#2696). Seed 1
+# and every named case still run there, and the full test job, a required
+# check, runs every seed group on every pull request.
+[profile.quick]
+default-filter = """
+not (binary_id(timegrapher-core) & test(/^live::quiet_watch_tests::.*_seeds_/))
+"""

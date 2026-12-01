@@ -682,7 +682,9 @@ jobs:
       # Core's tests, or a narrow run's packages (the comment at the top).
       - name: Core tests
         if: steps.changes.outputs.full != 'false'
-        run: cargo nextest run --locked --release --no-fail-fast ${{ steps.changes.outputs.packages || '-p timegrapher-core' }}
+        # Profile quick leaves out the quiet-watch seed sweeps, which the
+        # full test job runs (.config/nextest.toml, #2696).
+        run: cargo nextest run --locked --release --no-fail-fast --profile quick ${{ steps.changes.outputs.packages || '-p timegrapher-core' }}
 
   # The public corpus's takes (docs/developer/regress.md), read three ways side by
   # side, each in its own job so none waits for another:

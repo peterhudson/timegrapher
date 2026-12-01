@@ -172,14 +172,20 @@ fn heard_of(r: &LiveReading) -> (bool, Option<u32>, Option<f64>) {
     )
 }
 
-/// Auto and set to 28,800, each with the noise drawn from seeds 1 to 8
-/// and 9, 10 and 12, which turned up partings once (Norm 88 on #2696; a
-/// run over seeds 1 to 32 is in the PR).
-fn seeds() -> impl Iterator<Item = (Option<u32>, u64)> {
+/// Auto and set to 28,800, each with the noise drawn from the seeds `of`:
+/// over [`SEED_GROUPS`], seeds 1 to 8 and 9, 10 and 12, which turned up
+/// partings once (Norm 88 on #2696; a run over seeds 1 to 32 is in the
+/// PR).
+fn seeds(of: &'static [u64]) -> impl Iterator<Item = (Option<u32>, u64)> {
     [None, Some(28_800)]
         .into_iter()
-        .flat_map(|bph| (1..=10).chain([12]).map(move |seed| (bph, seed)))
+        .flat_map(move |bph| of.iter().map(move |&seed| (bph, seed)))
 }
+
+/// The noise seeds the sweeps run on, in groups that run side by side
+/// (one test each). The quick check runs the first; the full test job
+/// runs them all (`.config/nextest.toml`, profile `quick`).
+const SEED_GROUPS: [&[u64]; 5] = [&[1], &[2, 3, 4], &[5, 6, 7], &[8, 9, 10], &[12]];
 
 /// What [`partings`] asks of live as it comes and stopped against the
 /// reading opened.
@@ -310,13 +316,43 @@ fn partings(
 /// answer at every Average Over each second from 1 s (heard or not, beat
 /// rate, and the rate within the equivalence margin over 10 s and more),
 /// and every reading from 12 s hears the watch at 28,800 bph, on noise
-/// seeds 1 to 10 and 12 (12 dB on seed 1 only). At 30, 20 and 18 dB, which lock
+/// seed 1 here and seeds 2 to 10 and 12 in the tests named for them (12 dB
+/// on seed 1 only). At 30, 20 and 18 dB, which lock
 /// by their signal figure as before, the same holds. On main, live heard
 /// none of 16 dB and under (Norm 72's table).
 #[test]
 fn a_quiet_watch_is_heard_live_stopped_and_opened_alike() {
+    heard_alike(SEED_GROUPS[0]);
+}
+
+/// [`a_quiet_watch_is_heard_live_stopped_and_opened_alike`] on seeds 2 to 4.
+#[test]
+fn a_quiet_watch_is_heard_alike_seeds_2_to_4() {
+    heard_alike(SEED_GROUPS[1]);
+}
+
+/// [`a_quiet_watch_is_heard_live_stopped_and_opened_alike`] on seeds 5 to 7.
+#[test]
+fn a_quiet_watch_is_heard_alike_seeds_5_to_7() {
+    heard_alike(SEED_GROUPS[2]);
+}
+
+/// [`a_quiet_watch_is_heard_live_stopped_and_opened_alike`] on seeds 8 to 10.
+#[test]
+fn a_quiet_watch_is_heard_alike_seeds_8_to_10() {
+    heard_alike(SEED_GROUPS[3]);
+}
+
+/// [`a_quiet_watch_is_heard_live_stopped_and_opened_alike`] on seed 12.
+#[test]
+fn a_quiet_watch_is_heard_alike_seeds_12() {
+    heard_alike(SEED_GROUPS[4]);
+}
+
+/// Acceptance 1 on the noise seeds `of`.
+fn heard_alike(of: &'static [u64]) {
     let mut p = Vec::new();
-    for (bph, seed) in seeds() {
+    for (bph, seed) in seeds(of) {
         for snr_db in [30.0, 20.0, 18.0, 16.0, 15.0, 13.0, 12.0] {
             // 12 dB on the other seeds is held to the floor (Norm 88 on
             // #2696, #2711): live as it comes reads there on a tenth of
@@ -338,7 +374,8 @@ fn a_quiet_watch_is_heard_live_stopped_and_opened_alike() {
 /// Norm 88's floor (#2696): from 8 to 12 dB in half steps, where
 /// live's beat finding on a 4 s window goes wrong now and then, on Auto
 /// and set to 28,800, over 60 s, at every Average Over each second from
-/// 1 s, on noise seeds 1 to 10 and 12, live as it comes and stopped give no
+/// 1 s, on noise seed 1 here and seeds 2 to 10 and 12 in the tests named
+/// for them, live as it comes and stopped give no
 /// figures or figures only of the watch itself (28,800, and its rate
 /// within the floor's margins): never a rate the watch does not run at.
 /// The reading opened is no yardstick here: two timings of the same
@@ -346,8 +383,37 @@ fn a_quiet_watch_is_heard_live_stopped_and_opened_alike() {
 /// and then (#2711, #2720).
 #[test]
 fn a_watch_near_the_floor_is_read_as_opened_or_not_at_all() {
+    near_the_floor(SEED_GROUPS[0]);
+}
+
+/// [`a_watch_near_the_floor_is_read_as_opened_or_not_at_all`] on seeds 2 to 4.
+#[test]
+fn a_watch_near_the_floor_seeds_2_to_4() {
+    near_the_floor(SEED_GROUPS[1]);
+}
+
+/// [`a_watch_near_the_floor_is_read_as_opened_or_not_at_all`] on seeds 5 to 7.
+#[test]
+fn a_watch_near_the_floor_seeds_5_to_7() {
+    near_the_floor(SEED_GROUPS[2]);
+}
+
+/// [`a_watch_near_the_floor_is_read_as_opened_or_not_at_all`] on seeds 8 to 10.
+#[test]
+fn a_watch_near_the_floor_seeds_8_to_10() {
+    near_the_floor(SEED_GROUPS[3]);
+}
+
+/// [`a_watch_near_the_floor_is_read_as_opened_or_not_at_all`] on seed 12.
+#[test]
+fn a_watch_near_the_floor_seeds_12() {
+    near_the_floor(SEED_GROUPS[4]);
+}
+
+/// Norm 88's floor on the noise seeds `of`.
+fn near_the_floor(of: &'static [u64]) {
     let mut p = Vec::new();
-    for (bph, seed) in seeds() {
+    for (bph, seed) in seeds(of) {
         for snr_db in [12.0, 11.5, 11.0, 10.5, 10.0, 9.5, 9.0, 8.5, 8.0] {
             p.extend(partings(snr_db, bph, (60.0, seed), Ask::Floor));
         }
