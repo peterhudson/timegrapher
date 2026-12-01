@@ -3,9 +3,14 @@
 //! stopped for part of a beat one fit straight across reads the phase step
 //! as rate.
 use timegrapher_core::{
+    analysis::{analyze, AnalysisConfig},
+    audio::Audio,
     beats::Beat,
+    breaks::with_jumps,
     clean::{Cuts, COUNT_GAP_S, GAP_S},
     live::{LiveAnalyzer, LiveConfig},
+    longrun,
+    longterm::LongConfig,
     session,
     stream::{analyze_samples, StreamConfig},
     synth::{generate, SynthConfig},
@@ -29,13 +34,25 @@ fn with_dropout(gap_s: f64) -> (Vec<f32>, u32) {
     (samples, audio.sample_rate)
 }
 
-/// [`with_dropout`] read whole by `session`.
-fn session_rate(gap_s: f64) -> f64 {
+/// [`with_dropout`] read whole by `session`, `analyze` and `long` (through
+/// the CLI's take path, `longrun::read_take` with the log's jumps), each
+/// on Auto: their rates, in that order.
+fn rates(gap_s: f64) -> [f64; 3] {
     let (samples, sample_rate) = with_dropout(gap_s);
     let log = analyze_samples(&samples, sample_rate, &StreamConfig::default());
-    session::measure(&log, None, 0.0, log.duration_s)
-        .rate_s_per_day
-        .expect("a rate")
+    let session = session::measure(&log, None, 0.0, log.duration_s).rate_s_per_day;
+    let audio = Audio {
+        samples,
+        sample_rate,
+    };
+    let analyzed = analyze(&audio, &AnalysisConfig::default())
+        .summary
+        .rate_s_per_day;
+    let breaks = with_jumps(vec![], &log.jumps);
+    let long = longrun::read_take(&log, None, &breaks, false, None, &LongConfig::default())
+        .overall
+        .map(|f| f.rate_s_per_day);
+    [session, analyzed, long].map(|r| r.expect("a rate"))
 }
 
 /// Live listening restarts its run after the dropout: pushed in 0.1 s
@@ -68,18 +85,25 @@ fn live_reads_the_watch_rate_after_a_short_dropout() {
     }
 }
 
+/// Every reader of a saved take (#2429): `session`, `analyze` and `long`
+/// each read the watch's +10.0 s/d within 0.1 across the dropout, as with
+/// none (#2405 brought `analyze` and `long` onto `Cuts::fit_cuts`).
 #[test]
 fn a_dropout_shorter_than_a_pause_reads_the_no_gap_rate() {
-    let clean = session_rate(0.0);
-    assert!((clean - 10.0).abs() < 0.1, "no gap: {clean}");
+    let readers = ["session", "analyze", "long"];
+    let [clean, ..] = rates(0.0);
+    for (reader, rate) in readers.iter().zip(rates(0.0)) {
+        assert!((rate - 10.0).abs() < 0.1, "no gap, {reader}: {rate}");
+    }
     // 1.003 s and 1.503 s leave a step of about 3 ms, under the jump
     // search's 4 ms; 2.503 s is a pause.
     for gap in [1.003, 1.503, 2.503] {
-        let rate = session_rate(gap);
-        assert!(
-            (rate - clean).abs() < 0.1,
-            "{gap} s dropout read {rate:+.3} s/d against {clean:+.3}"
-        );
+        for (reader, rate) in readers.iter().zip(rates(gap)) {
+            assert!(
+                (rate - clean).abs() < 0.1 && (rate - 10.0).abs() < 0.1,
+                "{gap} s dropout, {reader}: {rate:+.3} s/d against {clean:+.3}"
+            );
+        }
     }
 }
 
