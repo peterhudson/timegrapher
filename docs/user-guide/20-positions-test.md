@@ -121,9 +121,9 @@ in which you mark each position as you turn the watch, becomes a partial
 or full positions test. **Duration** is the time marked in each position,
 less the Settle at the start of each stretch and any masked time. A
 position needs 10 s before it shows figures ("Under 10 s"), and one never
-marked reads "Not marked". One you marked but moved on from, or stopped
-in, before its Settle ended reads "Ended in Settle": nothing of it was
-read. The Average and Largest Difference rows follow
+marked reads "Not marked". A position you marked but never read,
+because you moved on or stopped before its Settle ended, reads "Ended in
+Settle". The Average and Largest Difference rows follow
 once two positions have figures. A 45° stop marked in the take, such as
 1:30 Up, gets a row of its own under the Average and Largest Difference,
 past a thin line: those two rows are the six positions' figures alone.
