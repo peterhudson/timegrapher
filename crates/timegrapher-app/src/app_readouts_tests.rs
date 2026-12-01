@@ -1829,7 +1829,7 @@ fn every_reading_card_counts_the_settle_down_and_the_signal_stays() {
         .new_stretch();
     app.session.start_settle(30.0);
     push(&mut app, during);
-    let left = app.settling_left().expect("settling");
+    let left = app.settle_count().expect("settling");
     assert!(app.reading().is_none(), "nothing is read while settling");
     let text = cards_text(&app, &ctx);
     // "Settling," over "15 s", on each of the three cards.
@@ -2177,7 +2177,9 @@ fn a_tests_opening_settle_counts_down_on_every_card() {
     assert!(app.session.settling_left(now).is_none(), "no move");
     let left = app.test_settle_left(now).expect("settling");
     assert!((left - (22.0 - now)).abs() < 1e-9, "{left} at {now}");
-    let title = timegrapher_core::measure::Wait::Settling { left_s: left }.title();
+    // Counted by the sound, as the test settles (#2152).
+    let shown = app.settle_count().expect("counted");
+    let title = timegrapher_core::measure::Wait::Settling { left_s: shown }.title();
     let (head, secs) = title.split_once(' ').expect("two words");
     let text = cards_text(&app, &ctx);
     assert_eq!(painted(&text, head), 3, "{text}");
@@ -2246,7 +2248,7 @@ fn pausing_in_a_tests_opening_settle_stops_its_count() {
 }
 
 /// A guided test's pane counts its settle in the cards' seconds, from the
-/// one `settling_left`, though the test moves on with the sound's length
+/// one `settle_count`, though the test moves on with the sound's length
 /// and the cards read to the last beat (Walter on #2051).
 #[test]
 fn a_tests_pane_counts_the_settle_as_the_cards_do() {
@@ -2277,7 +2279,7 @@ fn a_tests_pane_counts_the_settle_as_the_cards_do() {
         .duration_s();
     assert!(sound > app.latest_s(), "{sound} after the last beat");
     let ticked = app.bench.test.guided.as_mut().expect("test").tick(sound);
-    let cards = app.settling_left().expect("settling");
+    let cards = app.settle_count().expect("settling");
     assert_eq!(ticked, guided::Phase::Settling(22.0 - sound));
     assert_eq!(
         app.shown_phase(Some(ticked)),
