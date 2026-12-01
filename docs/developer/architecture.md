@@ -167,7 +167,8 @@ Still to build in core: the take context and its revision (#294), one writer per
 - [ ] No core number is typed into words.
 - [ ] A surface that switches to a core call bans the building blocks in its `clippy.toml`.
 - [ ] The KNOWN list has not grown.
-- [ ] No function over 100 lines or complexity 25, and no file over 3,000 lines, is added or grown, except a fix's mark that names an issue (section 12).
+- [ ] No function over 100 lines or complexity 25 is added or grown, except a fix's mark that names an issue (section 12).
+- [ ] Each file the PR changes is one concern; an obvious split by responsibility is made (section 12).
 - [ ] A split PR only moves code and adds no copy of data.
 - [ ] The figure review is CLEAR.
 
@@ -180,7 +181,7 @@ A long function is where a second rule hides: of the 23 longest app functions on
 ### Limits
 
 - **A function:** at most 100 lines and a cognitive complexity of at most 25, as Clippy counts them (`too_many_lines`, `cognitive_complexity`).
-- **A file:** at most 3,000 lines. A file over that today may only shrink, and its baseline shrinks with it in the same PR.
+- **A file:** its length is the code reviewer's call (#2804). About 3,000 lines is a guide, not a gate. The reviewer asks for a split by responsibility whenever one is obvious in a file the PR changes, even at 2,500 lines, and may let a file that really is one concern go past 3,000, saying so in the verdict. A split moves a whole concern into its own module; moving one function only to cut the line count is not a split.
 - **One file, one concern:** a pane, a sheet, a command or a core module.
 - **Today's long functions** each carry `#[expect(clippy::too_many_lines)]` or `#[expect(clippy::cognitive_complexity)]`. Once a split makes the mark untrue, Clippy fails until it is removed, so the list only shrinks.
 - **A fix may add a mark** when it tips a function over a limit, with a reason that names an issue. The fix lands first, and the split follows in the next PR. The hygiene audit counts open marks.
@@ -212,7 +213,7 @@ A long function is where a second rule hides: of the 23 longest app functions on
 | Rule | Check | Where |
 |---|---|---|
 | Function length and complexity | Clippy, with today's long functions marked | CI |
-| File length | The G11 count script lists files over 3,000 lines, which may not grow | CI |
+| File length | The G11 count script lists files over 3,000 lines for the reviewer, who judges the split | Review |
 | Copy-paste | jscpd's product block count against a checked-in number | CI |
 | Unused dependencies, licences | `cargo machete`; `cargo deny` licence and bans checks | CI |
 | Dead code | The compiler on each platform; for core's public items, `.github/ci/dead_pub.py`, whose list of today's dead items may only shrink | CI |
