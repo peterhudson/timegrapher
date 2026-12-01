@@ -5,6 +5,7 @@
 use timegrapher_core::{
     beats::Beat,
     clean::{Cuts, COUNT_GAP_S, GAP_S},
+    live::{LiveAnalyzer, LiveConfig},
     session,
     stream::{analyze_samples, StreamConfig},
     synth::{generate, SynthConfig},
@@ -12,8 +13,8 @@ use timegrapher_core::{
 };
 
 /// 45 s of a watch at +10.0 s/d, 28,800 bph, 30 dB, with `gap_s` of
-/// digital silence put in at 30 s, read whole by `session`.
-fn session_rate(gap_s: f64) -> f64 {
+/// digital silence put in at 30 s: its samples and sample rate.
+fn with_dropout(gap_s: f64) -> (Vec<f32>, u32) {
     let cfg = SynthConfig {
         duration_s: 45.0,
         rate_s_per_day: 10.0,
@@ -25,10 +26,46 @@ fn session_rate(gap_s: f64) -> f64 {
     let mut samples = audio.samples[..at].to_vec();
     samples.extend(std::iter::repeat_n(0.0f32, silence));
     samples.extend_from_slice(&audio.samples[at..]);
-    let log = analyze_samples(&samples, audio.sample_rate, &StreamConfig::default());
+    (samples, audio.sample_rate)
+}
+
+/// [`with_dropout`] read whole by `session`.
+fn session_rate(gap_s: f64) -> f64 {
+    let (samples, sample_rate) = with_dropout(gap_s);
+    let log = analyze_samples(&samples, sample_rate, &StreamConfig::default());
     session::measure(&log, None, 0.0, log.duration_s)
         .rate_s_per_day
         .expect("a rate")
+}
+
+/// Live listening restarts its run after the dropout: pushed in 0.1 s
+/// blocks, every 10 s reading given from 33 s on is within 3 s/d of the
+/// watch's rate, and from 38 s on (8 s after the restart) within 0.1,
+/// where one run across the 3 ms step read −10.7 to −33.5 from 33 to 39 s.
+/// Just after the restart the run holds a few beats and reads loosely.
+#[test]
+fn live_reads_the_watch_rate_after_a_short_dropout() {
+    let (samples, sample_rate) = with_dropout(1.503);
+    let mut live = LiveAnalyzer::new(sample_rate, LiveConfig::default());
+    let second = sample_rate as usize;
+    for (s, chunk) in samples.chunks(second).enumerate() {
+        for block in chunk.chunks(second / 10) {
+            live.push(block);
+        }
+        let t = s + 1;
+        if !(33..=45).contains(&t) {
+            continue;
+        }
+        let rate = live.reading(10.0).rate_s_per_day;
+        let within = if t >= 38 { 0.1 } else { 3.0 };
+        assert!(
+            rate.is_none_or(|r| (r - 10.0).abs() < within),
+            "at {t} s the 10 s reading is {rate:?}"
+        );
+        if t >= 38 {
+            assert!(rate.is_some(), "at {t} s no 10 s reading");
+        }
+    }
 }
 
 #[test]
