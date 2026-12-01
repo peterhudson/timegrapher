@@ -290,7 +290,10 @@ mod lift;
 pub use lift::{file_lift_known, kept_at_lift, lift_setting, LiftSetting};
 #[path = "take_settle.rs"]
 mod settle;
-pub use settle::{cut_from_one, handled, listed_unread, settles_through};
+pub use settle::{
+    cut_from_one, ended_in_settle_band_hover, ended_in_settle_cell, ended_in_settle_hover, handled,
+    listed_unread, settles_through, settling_band_hover, ENDED_IN_SETTLE,
+};
 
 /// The settling and measuring times a session `entry` asks for: its own,
 /// else its session file's.
@@ -333,7 +336,8 @@ pub struct Window {
 /// Why a session entry gives no reading.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NoReading {
-    /// It settles right to its end ([`reads_nothing`]).
+    /// It settles right to its end ([`reads_nothing`]): it ended within
+    /// its Settle ([`ENDED_IN_SETTLE`]).
     Nothing,
     /// Its `start_s` and `end_s` leave nothing of the recording
     /// ([`span_of`]'s text).
@@ -349,7 +353,7 @@ pub enum NoReading {
 impl std::fmt::Display for NoReading {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            NoReading::Nothing => write!(f, "nothing to read: it settles right to its end"),
+            NoReading::Nothing => write!(f, "{ENDED_IN_SETTLE}"),
             NoReading::Outside(why) => write!(f, "{why}"),
             NoReading::Unsettled {
                 file,
@@ -2541,10 +2545,7 @@ mod tests {
             "a.flac: a settle_s of 50 s leaves nothing of its 30 s stretch to read; \
              give it a shorter settle_s"
         );
-        assert_eq!(
-            NoReading::Nothing.to_string(),
-            "nothing to read: it settles right to its end"
-        );
+        assert_eq!(NoReading::Nothing.to_string(), "ended in Settle");
         assert_eq!(NoReading::Outside("out".into()).to_string(), "out");
         assert_eq!(
             EntryError::NoReading(NoReading::Nothing).to_string(),

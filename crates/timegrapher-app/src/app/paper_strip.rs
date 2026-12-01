@@ -292,6 +292,13 @@ impl TimegrapherApp {
                 .flat_map(|&(a, b)| crate::strip::showing(a, b, marked.iter().copied()))
                 .collect();
         }
+        // A stretch that ended within its Settle is one settle band, live
+        // as opened (Hugh 102 on #2159): an opened take's session file
+        // gives it as settling; live, the opening stretch the watch was
+        // handled in has no move to settle it. Drawn only: what the
+        // engine reads is unchanged.
+        let all: Vec<(f64, f64)> = settling.iter().copied().chain(self.strip_ended()).collect();
+        settling = timegrapher_core::session::with_holes(&[], &all);
         let rest = self
             .bench
             .test
@@ -310,6 +317,19 @@ impl TimegrapherApp {
             .collect();
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         out
+    }
+
+    /// The stretches of the track that ended within their Settle
+    /// ([`Self::ended_in_settle`]): start and end. None in a guided test,
+    /// which marks its own settling.
+    pub(super) fn strip_ended(&self) -> Vec<(f64, f64)> {
+        if self.in_test() {
+            return Vec::new();
+        }
+        self.ended_in_settle()
+            .into_iter()
+            .map(|(a, b, _)| (a, b))
+            .collect()
     }
 
     /// The stretches the strip draws faintly, each with what it is: with
@@ -804,6 +824,7 @@ impl TimegrapherApp {
         let bands = self.position_bands();
         let (track, painted) = self.strip_tracks();
         let settles = self.strip_faint(guessing.then_some((from, end + 1.0)));
+        let ended = self.strip_ended();
         if guessing {
             overlays.clear();
         }
@@ -823,6 +844,7 @@ impl TimegrapherApp {
             masked: &self.bench.take.masked,
             masking: self.bench.take.masking,
             track: &track,
+            ended: &ended,
             brush: self.bench.take.brush.map(Position::code),
             painted: &painted,
             breaks: if guessing {

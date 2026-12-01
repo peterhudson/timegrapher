@@ -382,12 +382,9 @@ fn measure_all(
         m.recordings.retain(|e| {
             let nothing = take::reads_nothing(e);
             if nothing && !quiet {
-                eprintln!(
-                    "{s}: note: {} ({}) at {:.0} s has nothing to read, so it is left out",
-                    e.file,
-                    e.position.as_deref().unwrap_or("-"),
-                    e.start_s.unwrap_or(0.0)
-                );
+                // The line `session` prints for it (Hugh 102 on #2159).
+                let left = session_cmd::LeftOut::new(e, &take::NoReading::Nothing);
+                eprintln!("{s}: note: {}", left.text());
             }
             !nothing
         });

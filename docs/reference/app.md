@@ -780,11 +780,17 @@ positions test:
   the start of each stretch and less masked time.
 - **The opening stretch,** before the first move, has no Settle. If the
   take then moves on and that stretch lasted no longer than the Settle,
-  it is the watch being handled, not a position: it has no row, the take's
-  Watches row doesn't list it, and the take saves it reading nothing, as
-  `timegrapher session` reads it (core `take::handled`, #1980).
+  it is the watch being handled, not a position: it has no readings, the
+  take's Watches row doesn't list it, and the take saves it reading
+  nothing, as `timegrapher session` reads it (core `take::handled`, #1980).
 - **Readings** show once a position has 10 s. Under that it reads
-  "Under 10 s"; a position never marked reads "Not marked".
+  "Under 10 s"; a position never marked reads "Not marked". A position
+  whose every stretch ended within its Settle (moved on, or the take
+  stopped, before it settled; the handled opening stretch too) reads
+  "Ended in Settle", its name's hover saying where it was marked and
+  ended; on the strip that whole stretch is a settle band, live as
+  reopened, whose hover says "Dial Up (DU) ended in Settle, 13 s: not
+  read" (core `take::ENDED_IN_SETTLE`, #2159).
 - **Info**, pinned at the toolbar's right, opens a panel with those two
   rules, what Duration leaves out and when a position shows readings
   (#1528). It stays open or shut across launches.

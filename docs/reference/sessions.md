@@ -273,7 +273,10 @@ end). Each stretch settles for `settle_s` from its own start, and its
 reading is labelled with the stretch, e.g. `take (600–1200 s)`. An
 entry whose `start_s` equals its `end_s` is a position that settled
 right to its end (the app saves one so when the watch was moved again,
-or painted over, before it settled): it has nothing to read.
+or painted over, before it settled): it has nothing to read; it ended
+in its Settle. Such an entry keeps only where it ended, so its left-out
+line reads `audio-001.flac, Dial Up (DU), to 13 s, left out: ended in
+Settle`; a left-out entry with both ends gives them, `0–13 s`.
 `timegrapher session` and `regress` leave it out with a note (`session`
 also lists it, and any entry whose given `settle_s` leaves it nothing, under
 "Left out" in its summary and report and in `left_out` in its JSON), the Watches list reads

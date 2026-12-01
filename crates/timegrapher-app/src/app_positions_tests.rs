@@ -2318,3 +2318,149 @@ fn a_kept_position_heard_at_another_rate_gives_no_figures() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Dial Up marked at the take's start and left at 13 s, within the 20 s
+/// Settle: This Take says it ended in its Settle, with core's hover, not
+/// "Not marked"; the strip draws the whole stretch as one settle band,
+/// live as reopened, and its hover says it ended in its Settle (Hugh 102
+/// on #2159, Walter's walk of #2148).
+#[test]
+fn a_position_left_within_its_settle_ended_in_settle_live_and_reopened() {
+    let base = std::env::temp_dir().join(format!("tg-app-ended-settle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = moved_on_at_13_s(&base);
+    let ctx = egui::Context::default();
+    let du_cell = |app: &TimegrapherApp| {
+        let t = app.free_table(&ctx).expect("a table");
+        t.rows
+            .iter()
+            .find(|r| r.0 == "Dial Up (DU)")
+            .unwrap()
+            .2
+            .clone()
+    };
+    let live_cell = du_cell(&app);
+    let guided::FreeCell::EndedInSettle(marked_s, ended_s, settle_s) = live_cell else {
+        panic!("{live_cell:?}");
+    };
+    assert_eq!(marked_s, 0.0);
+    assert!((ended_s - 13.0).abs() < 0.05, "{ended_s}");
+    assert_eq!(settle_s, 20.0);
+    assert_eq!(
+        guided::row_hover(&live_cell).as_deref(),
+        Some("Marked at 0 s; it ended at 13 s, within the 20 s Settle, so nothing was read.")
+    );
+    // A position never marked keeps its own words.
+    let t = app.free_table(&ctx).unwrap();
+    let cu = t.rows.iter().find(|r| r.0 == "Crown Up (CU, 3H)").unwrap();
+    assert_eq!(cu.2, guided::FreeCell::NotMarked);
+    assert_eq!(guided::row_hover(&cu.2), None);
+    // The strip's band over it, and what it says on hover.
+    let band = |app: &TimegrapherApp| {
+        let settles = app.strip_settles();
+        let ended: Vec<(f64, f64)> = app
+            .ended_in_settle()
+            .into_iter()
+            .map(|(a, b, _)| (a, b))
+            .collect();
+        let (a, b, _) = app.session.position_spans(app.bench.take.position)[0];
+        let (a, b) = (a.max(0.0), b);
+        let s = crate::strip::settle_band(a, b, &settles).expect("a settle band");
+        let said = crate::strip::band_hover(a, b, s, "Dial Up (DU)", &ended);
+        (settles, s, said)
+    };
+    let (live_settles, live_band, live_said) = band(&app);
+    assert!(
+        live_band.0 == 0.0 && (live_band.1 - 13.0).abs() < 0.05,
+        "{live_band:?}"
+    );
+    assert_eq!(live_said, "Dial Up (DU) ended in Settle, 13 s: not read");
+    // Reopened, the same.
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let saved = app
+        .session
+        .saved_to()
+        .map(Path::to_path_buf)
+        .expect("saved");
+    let again = opened_at_settle_20(&saved);
+    let (opened_settles, opened_band, opened_said) = band(&again);
+    assert_eq!(opened_said, live_said);
+    let near = |x: (f64, f64), y: (f64, f64)| (x.0 - y.0).abs() < 0.05 && (x.1 - y.1).abs() < 0.05;
+    assert!(
+        near(opened_band, live_band),
+        "{opened_band:?} {live_band:?}"
+    );
+    assert_eq!(
+        opened_settles.len(),
+        live_settles.len(),
+        "{opened_settles:?} {live_settles:?}"
+    );
+    for (o, l) in opened_settles.iter().zip(&live_settles) {
+        assert!(near((o.0, o.1), (l.0, l.1)) && o.2 == l.2, "{o:?} {l:?}");
+    }
+    assert!(
+        matches!(du_cell(&again), guided::FreeCell::EndedInSettle(..)),
+        "{:?}",
+        du_cell(&again)
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take on the microphone, saved as it records under `base/kept`: Dial
+/// Up from its start, moved to Dial Down at 13 s, 53 s in all, Settle 20 s.
+fn moved_on_at_13_s(base: &Path) -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.bph = Some(28800);
+    app.reset_session(48000, "test".into());
+    app.session.set_settle_s(20.0);
+    app.session.listen();
+    let audio = generate(
+        &SynthConfig {
+            duration_s: 53.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let moved = 13 * 48000;
+    let began = std::time::SystemTime::now();
+    let info = app.info("test", 48000, 16);
+    app.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
+    // Three blocks, so the clock log has the three entries it needs.
+    let half = moved + 20 * 48000;
+    let parts = [
+        (&audio.samples[..moved], 13),
+        (&audio.samples[moved..half], 33),
+        (&audio.samples[half..], 53),
+    ];
+    for (i, (part, at)) in parts.into_iter().enumerate() {
+        let block = timegrapher_core::capture::Block {
+            samples: part.to_vec(),
+            at: began + std::time::Duration::from_secs(at),
+        };
+        let r = app.session.recorder.as_mut().unwrap();
+        r.write(&block).unwrap();
+        for samples in block.samples.chunks(960) {
+            app.bench.recording.live.as_mut().unwrap().push(samples);
+        }
+        if i == 0 {
+            app.change_position(Position::DialDown);
+        }
+    }
+    app.session.recorder.as_mut().unwrap().flush().unwrap();
+    app
+}
+
+/// The take at `saved` opened again, Settle 20 s.
+fn opened_at_settle_20(saved: &Path) -> TimegrapherApp {
+    let mut again = TimegrapherApp::with_devices(Vec::new(), None);
+    again.session.set_settle_s(20.0);
+    again.start_batch(saved);
+    let t0 = Instant::now();
+    while again.bench.recording.batch.is_some() && t0.elapsed().as_secs() < 120 {
+        again.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    again
+}

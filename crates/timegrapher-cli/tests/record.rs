@@ -221,7 +221,8 @@ fn takes_build_up_a_session() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     assert!(
-        err.contains("Dial Down (DD), at 0 s is left out: a settle_s"),
+        err.lines().any(|l| l.contains("Dial Down (DD), 0\u{2013}")
+            && l.contains(" s, left out: a settle_s of 1000 s leaves nothing")),
         "{err}"
     );
     let j = doc(&out);
@@ -249,7 +250,8 @@ fn takes_build_up_a_session() {
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.contains("Left out     ") && text.contains("Dial Down (DD), at 0 s"),
+        text.contains("Left out     ")
+            && text.contains("Dial Down (DD), 0\u{2013}35 s, left out: a settle_s"),
         "{text}"
     );
     let html = fs::read_to_string(sess.join("session_report").join("report.html")).unwrap();

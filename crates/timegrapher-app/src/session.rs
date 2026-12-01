@@ -921,6 +921,36 @@ impl Session {
             .collect()
     }
 
+    /// Each stretch marked that ended within its Settle, so nothing of it
+    /// is read ([`Self::settled_position_spans`] keeps nothing of it):
+    /// start, end and position, the watch being in `now`. The watch was
+    /// moved again before it settled, or, once the take has `stopped` at
+    /// that time, the take stopped there; the opening stretch the watch
+    /// was being handled in is one ([`Self::opening_handled`]). While
+    /// listening (`stopped` none), the stretch under way is not one yet
+    /// (Hugh 102 on #2159).
+    pub fn ended_in_settle(
+        &self,
+        now: Position,
+        stopped: Option<f64>,
+    ) -> Vec<(f64, f64, Position)> {
+        if self.stretches().is_empty() {
+            return Vec::new();
+        }
+        let settled = self.settled_position_spans(now);
+        self.position_spans(now)
+            .into_iter()
+            .filter(|s| s.1.is_finite() || stopped.is_some())
+            .filter_map(|(a, b, p)| {
+                let end = stopped.map_or(b, |t| b.min(t));
+                let a = a.max(0.0);
+                // Nothing settled of it before its end, or before the stop.
+                let read = settled.iter().any(|s| s.1 == b && s.0 < end);
+                (a < end && !read).then_some((a, end, p))
+            })
+            .collect()
+    }
+
     /// The positions read in the take, the watch being in `now`: those
     /// with a settled stretch ([`Self::settled_position_spans`]), each
     /// once, so a stretch that is the watch being handled is not one.
