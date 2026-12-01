@@ -1899,7 +1899,7 @@ mod tests {
     /// need; a settle counts whole seconds up, never "0 s" (#2007, #2152).
     #[test]
     fn every_wait_says_what_the_figures_need() {
-        use super::Wait;
+        use super::{settle_seconds as secs, Wait};
         let says = |w: Wait| (w.title(), w.text());
         let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
         assert_eq!(
@@ -1910,7 +1910,7 @@ mod tests {
             )
         );
         assert_eq!(Wait::Settling { left_s: 0.3 }.title(), "Settling, 1 s");
-        assert_eq!(super::settle_seconds((8.1 + 10.0) - 8.1), 10.0, "#2152");
+        assert_eq!((secs((8.1 + 10.0) - 8.1), secs(1e-7)), (10.0, 1.0), "#2152");
         assert_eq!(
             says(Wait::NoBeats),
             pair(

@@ -2359,6 +2359,10 @@ fn a_moves_settle_counts_by_the_sound() {
     let by_beat = app.settling_left().expect("settling by the last beat");
     assert!(by_beat > by_sound, "{by_beat} after {by_sound}");
     assert_eq!(app.settle_count(), Some(by_sound));
+    // Not listening, the count is the last beat's, as the readings are.
+    let capture = app.bench.recording.capture.take();
+    assert_eq!(app.settle_count(), Some(by_beat));
+    app.bench.recording.capture = capture;
     let (_, over) = rest.split_at(rest.len() - 48_000 * 2);
     push(&mut app, &rest[..rest.len() - over.len()]);
     let sound = app
@@ -2369,11 +2373,12 @@ fn a_moves_settle_counts_by_the_sound() {
         .expect("live")
         .duration_s();
     assert!(sound >= at + 10.0, "{sound}");
-    assert!(
-        app.settle_count().is_none_or(|l| l <= 1.0),
-        "{:?}",
-        app.settle_count()
-    );
+    // Over by the sound, not yet by the last beat: the last second.
+    assert!(app.settling_left().is_some(), "{}", app.latest_s());
+    let last = app.settle_count().expect("still counted");
+    let words = timegrapher_core::measure::Wait::Settling { left_s: last }.title();
+    assert_eq!(words, "Settling, 1 s");
+
     drop(tx);
     let _ = std::fs::remove_dir_all(base);
 }
