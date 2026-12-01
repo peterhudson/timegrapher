@@ -38,7 +38,9 @@ fn take(gap_s: f64) -> Audio {
     let fs = audio.sample_rate as f64;
     let at = (30.0 * fs) as usize;
     let zeros = (gap_s * fs).round() as usize;
-    audio.samples.splice(at..at, std::iter::repeat(0.0).take(zeros));
+    audio
+        .samples
+        .splice(at..at, std::iter::repeat(0.0).take(zeros));
     audio
 }
 
@@ -58,9 +60,16 @@ fn rates(audio: &Audio) -> [Option<f64>; 3] {
         },
     );
     let breaks = with_jumps(vec![], &log.jumps);
-    let long = longrun::read_take(&log, None, &breaks, false, Some(BPH), &LongConfig::default())
-        .overall
-        .map(|f| f.rate_s_per_day);
+    let long = longrun::read_take(
+        &log,
+        None,
+        &breaks,
+        false,
+        Some(BPH),
+        &LongConfig::default(),
+    )
+    .overall
+    .map(|f| f.rate_s_per_day);
     let session = session::measure(&log, None, 0.0, log.duration_s).rate_s_per_day;
     [analyzed, long, session]
 }
