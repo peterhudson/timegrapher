@@ -422,6 +422,18 @@ fn a_kept_test_reopens_with_its_comparison_drawn() {
         facts_over_the_plot(&shapes, w, [&place, &answer]);
         means_cover_no_point(&shapes, w);
         assert!(words.contains(&"169–171°".to_string()), "{w}: {words:?}");
+        // Each stop's row holds its figures, found by the name the
+        // one-test table gives it (#2128): Crown Down's rate in each test.
+        for r in [&low, &full] {
+            let t = guided::table(r, guided::Kind::Poise);
+            let row = t
+                .rows
+                .iter()
+                .find(|r| r.0 == "Crown Down (9H)")
+                .expect("9H");
+            let rate = guided::signed(row.1, RATE);
+            assert!(words.contains(&rate), "{w}: {rate} in {words:?}");
+        }
         assert!(
             !words.iter().any(|t| t.starts_with("Fastest")),
             "{w}: {words:?}"
@@ -613,7 +625,7 @@ fn means_cover_no_point(shapes: &[egui::epaint::ClippedShape], w: f32) {
     let names: Vec<egui::Rect> = shapes
         .iter()
         .filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text().starts_with("Mean ") => {
+            egui::Shape::Text(t) if t.galley.text().starts_with("Average ") => {
                 Some(t.galley.rect.translate(t.pos.to_vec2()))
             }
             _ => None,

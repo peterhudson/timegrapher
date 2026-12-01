@@ -340,9 +340,11 @@ fn about_text(settle_s: f64, measure_s: f64, ready: bool) -> String {
         "{lead} measures the watch in the position the card shows, with its \
          complication off, on, then off again:\n\
          1. It says when to turn the complication on or off.\n\
-         2. It lets the watch settle {settle_s:.0} s.\n\
-         3. It measures it for {measure_s:.0} s and fills in its row.\n\
-         After the third, the test ends by itself, gives On less Off and keeps the take."
+         2. It lets the watch settle {settle}.\n\
+         3. It measures it for {measure} and fills in its row.\n\
+         After the third, the test ends by itself, gives On less Off and keeps the take.",
+        settle = timegrapher_core::figure_text::duration_text(settle_s),
+        measure = timegrapher_core::figure_text::duration_text(measure_s),
     )
 }
 
@@ -916,5 +918,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The about text writes Settle and Each Stretch as their fields do
+    /// (#1960, Hugh 102 on #2128): "1 min", never "60 s".
+    #[test]
+    fn the_about_text_writes_each_length_as_its_field_does() {
+        let at_60 = about_text(20.0, 60.0, false);
+        assert!(
+            at_60.contains("\n2. It lets the watch settle 20 s.\n"),
+            "{at_60}"
+        );
+        assert!(
+            at_60.contains("\n3. It measures it for 1 min and fills in its row.\n"),
+            "{at_60}"
+        );
+        let settle_60 = about_text(60.0, 45.0, false);
+        assert!(
+            settle_60.contains("\n2. It lets the watch settle 1 min.\n"),
+            "{settle_60}"
+        );
+        let at_45 = about_text(20.0, 45.0, false);
+        assert!(
+            at_45.contains("\n3. It measures it for 45 s and fills in its row.\n"),
+            "{at_45}"
+        );
     }
 }
