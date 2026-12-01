@@ -453,8 +453,8 @@ const STEADY_AUTOCORRELATION: &[&str] = &[
     "How much each reading resembles the one a given time later.",
     "## What It Shows",
     "- Across: the lag. Up: the correlation, from −1 to +1.",
-    "- Independent readings stay inside the dashed band. A rise back to a peak outside it \
-     can mean the readings repeat at that lag.",
+    "- Independent readings stay inside the dashed band at about 95 lags in 100. A rise back \
+     to a peak outside it can mean the readings repeat at that lag.",
     "- The first clear repeat is marked with its lag: a peak well outside the band, after the \
      curve fell well below it, that comes back near twice its lag.",
     "- A lone peak isn't marked, since a cycle repeats and a chance bump doesn't.",
@@ -479,7 +479,7 @@ const STEADY_CUSUM: &[&str] = &[
     "The running sum of each reading's distance from the mean: a change of level bends it.",
     "## What It Shows",
     "- Scaled by the readings' long-run spread, so readings with no change of level stay \
-     inside the dashed lines about 95 times in 100, correlated or not.",
+     inside the dashed lines in about 95 takes in 100, correlated or not.",
     "- A step in the level bends the line into a V or a tent. Its corner is marked only where \
      the headline names a level change.",
 ];

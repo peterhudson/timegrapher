@@ -141,7 +141,6 @@ fn a_once_a_minute_swing_in_every_pane() {
     a_short_panes_info_scrolls_and_the_cycle_note_stays_in_its_column(&s);
     the_info_panel_opens_at_its_top(&s);
     the_readout_stays_clear_of_info_over_the_rows(&s);
-    every_dashed_threshold_is_named_on_its_plot(&s);
     let named = compute(
         &log,
         Some(vec![Wheel {
@@ -150,67 +149,199 @@ fn a_once_a_minute_swing_in_every_pane() {
         }]),
     );
     every_wheel_line_says_what_it_is(&named);
+    // Readings Over Time names its two levels only where the tests found
+    // two: the levels the finder fitted, taken as found.
+    let mut flips = named;
+    for c in &mut flips.report.series {
+        if let Some(t) = c.two_state.as_mut().filter(|t| t.fitted) {
+            t.two_levels = true;
+        }
+    }
+    // And a busy spectrum, as a long take's (Walter 124 on #2793): noise
+    // up to just under the dashed line all along it, and a spike past it
+    // every few periods.
+    for search in flips.searches.iter_mut().flatten() {
+        let top = search.threshold;
+        let n = search.score.len();
+        for (k, v) in search.score.iter_mut().enumerate() {
+            // Thick with spikes at the long periods, where the name goes.
+            let spike = if k < n * 2 / 5 {
+                k % 2 == 0
+            } else {
+                k % 9 == 0
+            };
+            *v = if spike {
+                3.0 * top
+            } else {
+                top * (0.5 + 0.45 * ((k * 37 % 11) as f64 / 10.0))
+            };
+        }
+    }
+    // The CUSUM and the autocorrelation running through where the names
+    // would go, just over their upper lines by their right ends: each
+    // name keeps off its trace.
+    for c in &mut flips.report.series {
+        if let Some(cu) = c.cusum.as_mut() {
+            let (n, band) = (cu.s.len(), cu.band);
+            cu.s.iter_mut()
+                .skip(n * 3 / 4)
+                .for_each(|v| *v = band + 0.25);
+        }
+        if let Some(a) = c.autocorrelation.as_mut() {
+            let (n, band) = (a.r.len(), a.band);
+            a.r.iter_mut().skip(n * 3 / 4).for_each(|v| *v = band + 0.1);
+        }
+    }
+    // The longest period, the plot's right end, scored on the line itself.
+    for search in flips.searches.iter_mut().flatten() {
+        if let Some(v) = search.score.first_mut() {
+            *v = search.threshold;
+        }
+    }
+    // A found period and a repeat where the names go, by their lines'
+    // right ends: each note keeps off the name drawn before it.
+    for (k, c) in flips.report.series.iter_mut().enumerate() {
+        let last = flips.searches[k]
+            .as_ref()
+            .and_then(|x| x.period_s.first().copied());
+        if let (Some(p), Some(at)) = (c.period.as_mut(), last) {
+            p.period_s = at;
+        }
+        if let (Some(a), Some(m)) = (&c.autocorrelation, c.repeat_mark.as_mut()) {
+            *m = [a.lag_s.last().copied().unwrap_or(m[0]) * 0.97, a.band];
+        }
+    }
+    every_dashed_threshold_is_named_on_its_plot(&s, &flips);
     a_once_a_minute_swing_reads_periodic_and_every_view_draws(&log, s);
 }
 
 /// Each dashed threshold says on its plot what it is, as the Allan plot's
-/// dashed line does, its name clear of every other word on the plot
-/// (#2789: Peter, 1 Dec 2026, CUSUM's, Autocorrelation's and Periods'
-/// dashed lines were drawn unnamed).
-fn every_dashed_threshold_is_named_on_its_plot(s: &Steadiness) {
-    fn texts(shape: &egui::Shape, into: &mut Vec<(String, egui::Rect)>) {
-        match shape {
-            egui::Shape::Text(t) => {
-                into.push((t.galley.text().trim().to_string(), t.visual_bounding_rect()))
-            }
-            egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, into)),
-            _ => {}
-        }
-    }
+/// dashed line does (#2789: Peter, 1 Dec 2026, the dashed lines were
+/// drawn unnamed): by the line's right end where it has room, its plate
+/// on no trace, on none of the dashed lines and on no other word, and
+/// the notes drawn after it keeping off it (Trevor 197 on #2793).
+fn every_dashed_threshold_is_named_on_its_plot(s: &Steadiness, flips: &Steadiness) {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let pal = theme::palette(ctx.style().visuals.dark_mode);
+    let traces: Vec<Color32> = SERIES.iter().map(|&k| series_colour(k, pal)).collect();
+    let dashes = strength::stroke(Strength::CallOut, pal).color;
     let cases = [
+        (View::Readings, STATE_LEVELS),
         (View::Cusum, CUSUM_BAND),
         (View::Autocorrelation, AUTOCORRELATION_BAND),
         (View::Periods, PERIODS_THRESHOLD),
     ];
-    for (view, name) in cases {
+    // Each on the clean session, where its line has room by its right
+    // end, and on the busy one, where the traces and notes crowd it.
+    let runs = cases
+        .iter()
+        .flat_map(|&(view, name)| [(view, name, s, true), (view, name, flips, false)])
+        .filter(|&(view, _, _, clean)| !(clean && view == View::Readings));
+    for (view, name, s, clean) in runs {
+        let want = s
+            .report
+            .series
+            .iter()
+            .filter(|c| view != View::Readings || state_levels(c.two_state.as_ref()).is_some())
+            .count();
+        assert!(want > 0, "{view:?}: no plot to name it on");
         for w in [900.0, 1900.0] {
-            let ctx = egui::Context::default();
-            theme::install(&ctx);
-            let mut all = Vec::new();
-            // Twice, as a note keeps the place it took last frame.
-            for _ in 0..2 {
-                let input = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        Vec2::new(w, 900.0),
-                    )),
-                    ..Default::default()
-                };
-                let out = ctx.run(input, |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        draw(ui, Some(s), "named", view, &[true; 3], Opts::default());
-                    });
-                });
-                all.clear();
-                out.shapes.iter().for_each(|c| texts(&c.shape, &mut all));
-            }
-            let named: Vec<egui::Rect> = all
+            let drawn = drawn_plot(s, view, w);
+            let named: Vec<egui::Rect> = drawn
+                .texts
                 .iter()
                 .filter(|(t, _)| t == name)
-                .map(|(_, r)| *r)
+                .map(|(_, r)| r.expand(crate::marks::NOTE_PAD))
                 .collect();
+            let at = format!("{view:?} {w}{}", if clean { "" } else { " busy" });
             assert_eq!(
                 named.len(),
-                3,
-                "{view:?} {w}: \"{name}\" on each plot, {all:?}"
+                want,
+                "{at}: \"{name}\" on each plot, {:?}",
+                drawn.texts
             );
             for r in &named {
-                for (t, o) in all.iter().filter(|(t, _)| t != name && !t.is_empty()) {
-                    assert!(!r.intersects(*o), "{view:?} {w}: \"{name}\" is on \"{t}\"");
+                for (t, o) in drawn
+                    .texts
+                    .iter()
+                    .filter(|(t, _)| t != name && !t.is_empty())
+                {
+                    assert!(!r.intersects(*o), "{at}: \"{name}\" is on \"{t}\"");
+                }
+                for (c, pts) in &drawn.lines {
+                    let what = if traces.contains(c) {
+                        "a trace"
+                    } else {
+                        "a dashed line"
+                    };
+                    let on = (traces.contains(c) || *c == dashes) && crate::marks::crosses(*r, pts);
+                    assert!(!on, "{at}: \"{name}\" is on {what}");
+                }
+                // By its line's right end, where the clean plots leave room.
+                if clean && w > 1000.0 {
+                    assert!(
+                        r.right() > 0.8 * w,
+                        "{at}: \"{name}\" at {r:?}, not the right end"
+                    );
                 }
             }
         }
     }
+}
+
+/// What a plot of `view` drew at `w` wide: its words and where, and its
+/// lines and dashes, each with its colour (screen).
+struct Drawn {
+    texts: Vec<(String, egui::Rect)>,
+    lines: Vec<(Color32, Vec<egui::Pos2>)>,
+}
+
+fn drawn_plot(s: &Steadiness, view: View, w: f32) -> Drawn {
+    fn flat(shape: &egui::Shape, into: &mut Drawn) {
+        match shape {
+            egui::Shape::Text(t) => into
+                .texts
+                .push((t.galley.text().trim().to_string(), t.visual_bounding_rect())),
+            egui::Shape::Path(p) => {
+                if let egui::epaint::ColorMode::Solid(c) = p.stroke.color {
+                    into.lines.push((c, p.points.clone()));
+                }
+            }
+            egui::Shape::LineSegment { points, stroke } => {
+                into.lines.push((stroke.color, points.to_vec()));
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| flat(s, into)),
+            _ => {}
+        }
+    }
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut drawn = Drawn {
+        texts: Vec::new(),
+        lines: Vec::new(),
+    };
+    // Twice, as a note keeps the place it took last frame.
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(w, 900.0),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                draw(ui, Some(s), "named", view, &[true; 3], Opts::default());
+            });
+        });
+        drawn = Drawn {
+            texts: Vec::new(),
+            lines: Vec::new(),
+        };
+        out.shapes.iter().for_each(|c| flat(&c.shape, &mut drawn));
+    }
+    drawn
 }
 
 /// Pointing at a wheel's name shows that line's hover and no other, in
