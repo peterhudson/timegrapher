@@ -45,6 +45,31 @@ pub(crate) fn beat_pauses(beats: &[Beat]) -> impl DoubleEndedIterator<Item = f64
         .filter_map(|w| paused(&w[0], &w[1]).then_some(w[1].time - EDGE_S))
 }
 
+/// Seconds with no good beat ([`Beat::is_good`]) past which a fit does not
+/// count beats across: from the last good beat before to the first after.
+/// Beats are numbered on across such a stretch by the nearest whole count
+/// ([`crate::beats::beats_on`]), so where listening stopped for part of a
+/// beat the count carries a phase step, and a step under
+/// [`crate::beats::JUMP_S`] is found by no jump search: one fit straight
+/// across reads it as rate (#2739, a 1.5 s dropout read +2.0 s/d for
+/// +10.0). One second is eight beats at 28,800 bph and five at 18,000. On
+/// the corpus's referenced and smoke takes under 600 MB no fit moves with
+/// it; a half-second rule moved two referenced files (one by 0.7 s/d)
+/// across a few missed beats with no step. A stop of under about 0.9 s at
+/// 28,800 is still read across (a 0.5 s stop read +9.85 s/d for +10.0).
+pub const COUNT_GAP_S: f64 = 1.0;
+
+/// Cuts just before the good beats that follow more than [`COUNT_GAP_S`]
+/// with no good beat, on the beats' time axis: the fit's own beats, so
+/// poor beats the tracker found in the noise of a dropout do not bridge it.
+fn count_gaps(beats: &[Beat]) -> Vec<f64> {
+    let good: Vec<&Beat> = beats.iter().filter(|b| b.is_good()).collect();
+    good.windows(2)
+        .filter(|w| w[1].time - w[0].time > COUNT_GAP_S)
+        .map(|w| w[1].time - EDGE_S)
+        .collect()
+}
+
 /// Whether beat `b` follows beat `a` after a pause: more than [`GAP_S`]
 /// between them. The one gap rule for [`beat_pauses`] and the watch's
 /// last beat (`beats::last_watch_beat_s`).
@@ -327,14 +352,16 @@ impl<'a> Cuts<'a> {
     /// `from` to `end` may not reach back across: the start of the whole
     /// stretch holding `end` ([`stretch_from`](Self::stretch_from)), or
     /// just before the first beat after the latest pause of more than
-    /// [`GAP_S`] between two of its beats, whichever is later. Minus
-    /// infinity with neither.
+    /// [`GAP_S`] between two of its beats or of more than [`COUNT_GAP_S`]
+    /// between two of its good beats (the cuts [`Self::fit_cuts`] makes),
+    /// whichever is later. Minus infinity with neither.
     pub fn run_cut(&self, beats: &[Beat], from: f64, end: f64) -> f64 {
         let lo = beats.partition_point(|b| b.time < from);
         let hi = beats.partition_point(|b| b.time <= end);
-        let pause = beat_pauses(beats.get(lo..hi).unwrap_or(&[]))
-            .next_back()
-            .unwrap_or(f64::NEG_INFINITY);
+        let run = beats.get(lo..hi).unwrap_or(&[]);
+        let pause = beat_pauses(run)
+            .chain(count_gaps(run))
+            .fold(f64::NEG_INFINITY, f64::max);
         pause.max(self.stretch_from(end))
     }
 
@@ -377,12 +404,15 @@ impl<'a> Cuts<'a> {
         cuts
     }
 
-    /// Cuts for a reading of `beats` on true time: the listed holes and
-    /// every pause of more than [`GAP_S`] between beats. As in [`Self::run_cut`],
-    /// the first beat after a pause belongs to the new stretch (#638).
+    /// Cuts for a reading of `beats` on true time: the listed holes,
+    /// every pause of more than [`GAP_S`] between beats, and every stretch
+    /// of more than [`COUNT_GAP_S`] with no good beat, which the count
+    /// does not cross (#2739). As in [`Self::run_cut`], the first beat
+    /// after a pause belongs to the new stretch (#638).
     pub fn fit_cuts(&self, beats: &[Beat]) -> Vec<f64> {
         let mut cuts = self.piece_cuts();
         cuts.extend(beat_pauses(beats));
+        cuts.extend(count_gaps(beats));
         cuts.sort_by(f64::total_cmp);
         cuts.dedup();
         cuts
