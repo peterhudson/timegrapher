@@ -157,6 +157,14 @@ impl Recorder {
         self.copy_alone = true;
     }
 
+    /// Keep every hour here, none let go to its copy, while `reader`
+    /// lives (#2779): a read that listed the files here (the app's Stop
+    /// read) reads them whole. Once the last clone of `reader` is dropped,
+    /// the next [`Recorder::tidy`] or write lets them go as before.
+    pub fn hold_hours_for(&mut self, reader: &std::sync::Arc<()>) {
+        self.readers.push(std::sync::Arc::downgrade(reader));
+    }
+
     /// The hours a save checked in its copy (`held`): each goes from here
     /// once it is kept as FLAC here ([`Recorder::release_due`]).
     pub(super) fn take_released(&mut self, held: &[HeldWhole]) {
@@ -175,7 +183,12 @@ impl Recorder {
     /// can't be deleted, stays here, read from here as before. The copy's
     /// folder must name this take ([`Folders::saving`]), each folder read
     /// once.
+    /// None goes while a reader holds them ([`Recorder::hold_hours_for`]).
     pub(super) fn release_due(&mut self) {
+        self.readers.retain(|r| r.strong_count() > 0);
+        if !self.readers.is_empty() {
+            return;
+        }
         let mut folders = Folders::saving(&self.started_utc);
         let mut i = 0;
         while i < self.releasing.len() {

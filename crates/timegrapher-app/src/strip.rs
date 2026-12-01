@@ -13,7 +13,7 @@
 
 use crate::strength::{self, Zero};
 pub use axis::fmt_time_fine;
-use axis::{axis_ms, clock_column, label_every, time_gap, time_step, CLOCK_COLUMN};
+use axis::{axis_ms, clock_column, label_every, CLOCK_COLUMN};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use sweep::{Geom, Sweep};
 use timegrapher_core::beats::Beat;
@@ -21,7 +21,6 @@ use timegrapher_core::breaks::Break;
 use timegrapher_core::chart_scale::{axis_number, round_step, steady_ends};
 use timegrapher_core::clock::ClockFit;
 use timegrapher_core::library::length_text;
-use timegrapher_core::time_of_day::time_lines;
 pub use timegrapher_core::timing::Anchor;
 
 mod axis;
@@ -1566,49 +1565,6 @@ impl Frame<'_> {
             painter.text(late_at, late_align, "Late", font.clone(), text);
         }
         (step, lines)
-    }
-
-    /// The labels of the time lines across the strip, at whole seconds,
-    /// minutes or hours, on the time axis; and where the lines fall along
-    /// the strip, in points. Lines are far enough apart for their labels:
-    /// lying across, a label's width; down, a label's height, so a
-    /// short strip down still names each minute (#1268).
-    fn paint_time_grid(&self) -> Vec<f32> {
-        let (painter, g, r) = (&self.painter, &self.g, self.g.r);
-        let mut lines = Vec::new();
-        let text = self.vis.weak_text_color();
-        let along_px = if g.horizontal { r.width() } else { r.height() } as f64;
-        let tstep = time_step(g.span, time_gap(g.horizontal), along_px);
-        let wall = self.extras.wall;
-        for t in time_lines(g.end, self.oldest, tstep) {
-            let a = g.pos(-g.half, t);
-            lines.push(if g.horizontal { a.x } else { a.y });
-            // With Time of Day, the time of day under the take's time:
-            // across, a row lower; down, the take's above the line and the
-            // time of day under it.
-            let (at, align, under, under_align) = if g.horizontal {
-                let at = Pos2::new(a.x, r.bottom() + 2.0);
-                let under = at + Vec2::new(0.0, self.row_h);
-                (at, Align2::CENTER_TOP, under, Align2::CENTER_TOP)
-            } else if wall.is_some() {
-                let at = Pos2::new(r.left() - 4.0, a.y);
-                (at, Align2::RIGHT_BOTTOM, at, Align2::RIGHT_TOP)
-            } else {
-                let at = Pos2::new(r.left() - 4.0, a.y);
-                (at, Align2::RIGHT_CENTER, at, Align2::RIGHT_TOP)
-            };
-            painter.text(at, align, length_text(t), self.font.clone(), text);
-            if let Some(w) = wall {
-                painter.text(
-                    under,
-                    under_align,
-                    w.label(t, tstep, (self.oldest, self.take_end)),
-                    self.font.clone(),
-                    text,
-                );
-            }
-        }
-        lines
     }
 
     /// The grid at `ms` and `time` (from [`Frame::paint_ms_grid`] and

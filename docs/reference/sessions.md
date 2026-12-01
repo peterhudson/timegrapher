@@ -664,7 +664,7 @@ A cycle's evidence names its size by quantity, one place finer than its
 figure: "timing swing 0.103 ms peak to peak" for a rate cycle shorter
 than 30 s, which a 10 s rate reading is too coarse to follow (said once
 under the findings), "rate swing 3.04 s/d peak to peak" for a longer one,
-and "7.8 deg peak to peak" for amplitude. An amplitude cycle also gives
+and "7.8° peak to peak" for amplitude. An amplitude cycle also gives
 its share of the variation. A rate cycle gives none: it is found in the
 beat timing, which wanders as a walk, so a share of it says nothing about
 the line (a real escape wheel line reads 0%). The report's table shows
