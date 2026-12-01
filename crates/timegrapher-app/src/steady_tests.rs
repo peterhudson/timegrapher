@@ -90,6 +90,33 @@ fn the_periods_db_scale_reads_down_from_0_db() {
 
 /// A period axis is marked at times a watchmaker reads, in their own
 /// units, not at 100 s and "17 min".
+/// A spike that rises past the Periods line is kept whole, with the
+/// point before it climbs and the point after it falls, so the line's
+/// name keeps off both its edges; the noise under the line is left out
+/// (#2789).
+#[test]
+fn a_spike_past_the_line_keeps_both_its_edges() {
+    let pts = [
+        [0.0, 0.5],
+        [1.0, 0.2],
+        [2.0, 3.0],
+        [3.0, 4.0],
+        [4.0, 0.1],
+        [5.0, 0.4],
+    ];
+    assert_eq!(
+        above(&pts, 1.0),
+        vec![vec![[1.0, 0.2], [2.0, 3.0], [3.0, 4.0], [4.0, 0.1]]]
+    );
+    // A run still above at the end, and none from noise alone.
+    assert_eq!(above(&pts[3..], 1.0), vec![vec![[3.0, 4.0], [4.0, 0.1]]]);
+    assert_eq!(
+        above(&[[0.0, 2.0], [1.0, 3.0]], 1.0),
+        vec![vec![[0.0, 2.0], [1.0, 3.0]]]
+    );
+    assert!(above(&[[0.0, 0.5], [1.0, 0.9]], 1.0).is_empty());
+}
+
 #[test]
 fn a_period_axis_is_marked_in_watchmakers_times() {
     let marks = period_grid(900.0)(GridInput {
