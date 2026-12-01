@@ -90,6 +90,33 @@ fn the_periods_db_scale_reads_down_from_0_db() {
 
 /// A period axis is marked at times a watchmaker reads, in their own
 /// units, not at 100 s and "17 min".
+/// A spike that rises past the Periods line is kept whole, with the
+/// point before it climbs and the point after it falls, so the line's
+/// name keeps off both its edges; the noise under the line is left out
+/// (#2789).
+#[test]
+fn a_spike_past_the_line_keeps_both_its_edges() {
+    let pts = [
+        [0.0, 0.5],
+        [1.0, 0.2],
+        [2.0, 3.0],
+        [3.0, 4.0],
+        [4.0, 0.1],
+        [5.0, 0.4],
+    ];
+    assert_eq!(
+        above(&pts, 1.0),
+        vec![vec![[1.0, 0.2], [2.0, 3.0], [3.0, 4.0], [4.0, 0.1]]]
+    );
+    // A run still above at the end, and none from noise alone.
+    assert_eq!(above(&pts[3..], 1.0), vec![vec![[3.0, 4.0], [4.0, 0.1]]]);
+    assert_eq!(
+        above(&[[0.0, 2.0], [1.0, 3.0]], 1.0),
+        vec![vec![[0.0, 2.0], [1.0, 3.0]]]
+    );
+    assert!(above(&[[0.0, 0.5], [1.0, 0.9]], 1.0).is_empty());
+}
+
 #[test]
 fn a_period_axis_is_marked_in_watchmakers_times() {
     let marks = period_grid(900.0)(GridInput {
@@ -149,7 +176,295 @@ fn a_once_a_minute_swing_in_every_pane() {
         }]),
     );
     every_wheel_line_says_what_it_is(&named);
+    // Readings Over Time names its two levels only where the tests found
+    // two: the levels the finder fitted, taken as found.
+    let mut flips = named;
+    for c in &mut flips.report.series {
+        if let Some(t) = c.two_state.as_mut().filter(|t| t.fitted) {
+            t.two_levels = true;
+        }
+    }
+    // And a busy spectrum, as a long take's (Walter 124 on #2793): noise
+    // up to just under the dashed line all along it, and a spike past it
+    // every few periods.
+    for search in flips.searches.iter_mut().flatten() {
+        let top = search.threshold;
+        let n = search.score.len();
+        for (k, v) in search.score.iter_mut().enumerate() {
+            // Thick with spikes at the long periods, where the name goes.
+            let spike = if k < n * 2 / 5 {
+                k % 2 == 0
+            } else {
+                k % 9 == 0
+            };
+            *v = if spike {
+                3.0 * top
+            } else {
+                top * (0.5 + 0.45 * ((k * 37 % 11) as f64 / 10.0))
+            };
+        }
+    }
+    // The CUSUM and the autocorrelation running through where the names
+    // would go, just over their upper lines by their right ends: each
+    // name keeps off its trace.
+    for c in &mut flips.report.series {
+        if let Some(cu) = c.cusum.as_mut() {
+            let (n, band) = (cu.s.len(), cu.band);
+            cu.s.iter_mut()
+                .skip(n * 3 / 4)
+                .for_each(|v| *v = band + 0.25);
+        }
+        if let Some(a) = c.autocorrelation.as_mut() {
+            let (n, band) = (a.r.len(), a.band);
+            a.r.iter_mut().skip(n * 3 / 4).for_each(|v| *v = band + 0.1);
+        }
+    }
+    // The longest period, the plot's right end, scored on the line itself.
+    for search in flips.searches.iter_mut().flatten() {
+        if let Some(v) = search.score.first_mut() {
+            *v = search.threshold;
+        }
+    }
+    // A found period and a repeat where the names go, by their lines'
+    // right ends: each note keeps off the name drawn before it.
+    for (k, c) in flips.report.series.iter_mut().enumerate() {
+        let last = flips.searches[k]
+            .as_ref()
+            .and_then(|x| x.period_s.first().copied());
+        if let (Some(p), Some(at)) = (c.period.as_mut(), last) {
+            p.period_s = at;
+        }
+        if let (Some(a), Some(m)) = (&c.autocorrelation, c.repeat_mark.as_mut()) {
+            *m = [a.lag_s.last().copied().unwrap_or(m[0]) * 0.97, a.band];
+        }
+    }
+    let mut quiet = compute(&log, None);
+    for c in &mut quiet.report.series {
+        if let Some(a) = c.autocorrelation.as_mut() {
+            a.r.iter_mut().skip(1).for_each(|r| *r *= 0.25);
+        }
+        c.repeat_mark = None;
+    }
+    every_dashed_threshold_is_named_on_its_plot(&s, &quiet, &flips);
+    the_levels_name_sits_on_the_upper_level_and_keeps_off_the_rest(&flips);
     a_once_a_minute_swing_reads_periodic_and_every_view_draws(&log, s);
+}
+
+/// Each dashed threshold says on its plot what it is, as the Allan plot's
+/// dashed line does (#2789: Peter, 1 Dec 2026, the dashed lines were
+/// drawn unnamed): by the line's right end where it has room, its plate
+/// on no trace, on none of the dashed lines and on no other word, and
+/// the notes drawn after it keeping off it (Trevor 197 on #2793).
+fn every_dashed_threshold_is_named_on_its_plot(
+    s: &Steadiness,
+    quiet: &Steadiness,
+    flips: &Steadiness,
+) {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let pal = theme::palette(ctx.style().visuals.dark_mode);
+    let traces: Vec<Color32> = SERIES.iter().map(|&k| series_colour(k, pal)).collect();
+    let dashes = strength::stroke(Strength::CallOut, pal).color;
+    let cases = [
+        (View::Readings, STATE_LEVELS),
+        (View::Cusum, CUSUM_BAND),
+        (View::Autocorrelation, AUTOCORRELATION_BAND),
+        (View::Periods, PERIODS_THRESHOLD),
+    ];
+    // Each on the clean session, where its line has room by its right
+    // end, and on the busy one, where the traces and notes crowd it.
+    // Side by side in a wide short pane, each plot about 250 pt wide, the
+    // longer names break onto two lines and may reach up from their
+    // lines, on a take that correlates as a real one does (the swing's
+    // autocorrelation fills its whole plot).
+    let wide: &[(f32, f32)] = &[(900.0, 900.0), (1900.0, 900.0)];
+    let narrow: &[(f32, f32)] = &[(900.0, 380.0)];
+    let runs = cases
+        .iter()
+        .flat_map(|&(view, name)| {
+            [
+                (view, name, s, true, wide),
+                (view, name, quiet, true, narrow),
+                (view, name, flips, false, wide),
+                (
+                    view,
+                    name,
+                    flips,
+                    false,
+                    if view == View::Periods { narrow } else { &[] },
+                ),
+            ]
+        })
+        .filter(|&(view, _, _, clean, _)| !(clean && view == View::Readings));
+    for (view, name, s, clean, sizes) in runs {
+        let want = s
+            .report
+            .series
+            .iter()
+            .filter(|c| view != View::Readings || state_levels(c.two_state.as_ref()).is_some())
+            .count();
+        assert!(want > 0, "{view:?}: no plot to name it on");
+        for &(w, h) in sizes {
+            let drawn = drawn_plot(s, view, (w, h));
+            let named: Vec<egui::Rect> = drawn
+                .texts
+                .iter()
+                .filter(|(t, _)| one_line(t) == name)
+                .map(|(_, r)| r.expand(crate::marks::NOTE_PAD))
+                .collect();
+            let at = format!("{view:?} {w}x{h}{}", if clean { "" } else { " busy" });
+            assert_eq!(
+                named.len(),
+                want,
+                "{at}: \"{name}\" on each plot, {:?}",
+                drawn.texts
+            );
+            for r in &named {
+                for (t, o) in drawn
+                    .texts
+                    .iter()
+                    .filter(|(t, _)| one_line(t) != name && !t.is_empty())
+                {
+                    assert!(!r.intersects(*o), "{at}: \"{name}\" is on \"{t}\"");
+                }
+                for (c, pts) in &drawn.lines {
+                    let what = if traces.contains(c) {
+                        "a trace"
+                    } else {
+                        "a dashed line"
+                    };
+                    let on = (traces.contains(c) || *c == dashes) && crate::marks::crosses(*r, pts);
+                    assert!(!on, "{at}: \"{name}\" is on {what}");
+                }
+                // Beside its line, its leader short, where a wide plot
+                // leaves room along the line, crowded or not.
+                if (w > 1000.0 && h > 500.0) || (!clean && view == View::Periods) {
+                    for (c, pts) in &drawn.lines {
+                        let leader = *c == pal.text_secondary
+                            && pts.len() == 2
+                            && pts.iter().any(|p| r.expand(1.0).contains(*p));
+                        assert!(
+                            !leader || pts[0].distance(pts[1]) <= crate::marks::LEADER_MAX + 1.0,
+                            "{at}: \"{name}\" reaches far, {pts:?}"
+                        );
+                    }
+                }
+                // Crowded at its right end, it moves along the line only
+                // as far as it must, still in the right half.
+                if !clean && h > 500.0 {
+                    assert!(
+                        r.right() > 0.6 * w,
+                        "{at}: \"{name}\" at {r:?}, far from the line's right end"
+                    );
+                }
+                // By its line's right end, where the clean plots leave room.
+                if clean && w > 1000.0 && h > 500.0 {
+                    assert!(
+                        r.right() > 0.8 * w,
+                        "{at}: \"{name}\" at {r:?}, not the right end"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Readings Over Time's two levels are named on the upper one, and the
+/// name keeps off both levels and each stretch's level (#2789, Trevor
+/// 197 on #2793); with no two levels, nothing is named.
+fn the_levels_name_sits_on_the_upper_level_and_keeps_off_the_rest(s: &Steadiness) {
+    let mut c = s
+        .report
+        .series
+        .iter()
+        .find(|c| c.two_state.is_some())
+        .expect("a two-state fit")
+        .clone();
+    let t = c.two_state.as_mut().expect("fit");
+    (t.low, t.high, t.two_levels) = (1.0, 3.0, true);
+    let stretch = |start_s, end_s, mean| timegrapher_core::steadiness::Segment {
+        start_s,
+        end_s,
+        mean,
+    };
+    c.changes = Some(timegrapher_core::steadiness::Changes {
+        block_s: 60.0,
+        block_sigma: 0.1,
+        long_run_sigma: 0.1,
+        segments: vec![stretch(0.0, 300.0, 1.5), stretch(300.0, 600.0, 2.5)],
+        explained: 0.9,
+        p_value: 0.001,
+        named: true,
+        note: None,
+    });
+    let (upper, lines) = state_level_lines(&c, (0.0, 600.0)).expect("two levels");
+    assert_eq!(upper, [[0.0, 3.0], [600.0, 3.0]], "on the upper level");
+    for want in [
+        vec![[0.0, 3.0], [600.0, 3.0]],
+        vec![[0.0, 1.0], [600.0, 1.0]],
+        vec![[0.0, 1.5], [300.0, 1.5]],
+        vec![[300.0, 2.5], [600.0, 2.5]],
+    ] {
+        assert!(lines.contains(&want), "{want:?} not kept off: {lines:?}");
+    }
+    c.two_state.as_mut().expect("fit").two_levels = false;
+    assert!(state_level_lines(&c, (0.0, 600.0)).is_none());
+}
+
+/// What a plot of `view` drew at `w` wide: its words and where, and its
+/// lines and dashes, each with its colour (screen).
+struct Drawn {
+    texts: Vec<(String, egui::Rect)>,
+    lines: Vec<(Color32, Vec<egui::Pos2>)>,
+}
+
+/// `t` with any break between its words taken out.
+fn one_line(t: &str) -> String {
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn drawn_plot(s: &Steadiness, view: View, (w, h): (f32, f32)) -> Drawn {
+    fn flat(shape: &egui::Shape, into: &mut Drawn) {
+        match shape {
+            egui::Shape::Text(t) => into
+                .texts
+                .push((t.galley.text().trim().to_string(), t.visual_bounding_rect())),
+            egui::Shape::Path(p) => {
+                if let egui::epaint::ColorMode::Solid(c) = p.stroke.color {
+                    into.lines.push((c, p.points.clone()));
+                }
+            }
+            egui::Shape::LineSegment { points, stroke } => {
+                into.lines.push((stroke.color, points.to_vec()));
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| flat(s, into)),
+            _ => {}
+        }
+    }
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut drawn = Drawn {
+        texts: Vec::new(),
+        lines: Vec::new(),
+    };
+    // Twice, as a note keeps the place it took last frame.
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h))),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                draw(ui, Some(s), "named", view, &[true; 3], Opts::default());
+            });
+        });
+        drawn = Drawn {
+            texts: Vec::new(),
+            lines: Vec::new(),
+        };
+        out.shapes.iter().for_each(|c| flat(&c.shape, &mut drawn));
+    }
+    drawn
 }
 
 /// Pointing at a wheel's name shows that line's hover and no other, in
