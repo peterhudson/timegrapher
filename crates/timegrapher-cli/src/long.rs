@@ -1135,11 +1135,8 @@ pub(crate) fn range_text(rate_s_per_day: Option<f64>) -> String {
 /// degree sign (#2094), said the same in the text and the HTML report:
 /// "269° median; slices from 255° to 270°".
 pub(crate) fn amplitude_text(r: &LongReport) -> String {
-    let deg = |v: Option<f64>| {
-        v.map_or("-".into(), |x| {
-            format!("{}°", fixed_text(x, base_digits::AMPLITUDE))
-        })
-    };
+    use timegrapher_core::steadiness::SeriesKind;
+    let deg = |v: Option<f64>| v.map_or("-".into(), |x| SeriesKind::Amplitude.fmt(x));
     format!(
         "{} median; slices from {} to {}",
         deg(r.amplitude_deg),

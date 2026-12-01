@@ -79,8 +79,9 @@ pub fn timing_swing_text() -> String {
 /// A cycle's size with its unit, written one place finer than its figure
 /// as a difference within one take (math standards, section 11):
 /// "10.93 s/d", "0.052 ms" or "7.8°". `unit` is "s/d", "ms" or "deg",
-/// as [`crate::longrun::RateComponent::size`] gives it; text writes a
-/// degree as "°", as every other amplitude is written (#2094).
+/// as [`crate::longrun::RateComponent::size`] gives it; the unit is
+/// spelled by [`crate::steadiness::unit_after`], so a degree reads "°"
+/// (#2094).
 pub fn size_text(size: f64, unit: &str) -> String {
     use crate::figure_text::{base_digits, difference_digits, fixed_text};
     let digits = difference_digits(match unit {
@@ -88,11 +89,8 @@ pub fn size_text(size: f64, unit: &str) -> String {
         "s/d" => base_digits::RATE,
         _ => base_digits::AMPLITUDE,
     });
-    let figure = fixed_text(size, digits);
-    match unit {
-        "deg" => format!("{figure}°"),
-        _ => format!("{figure} {unit}"),
-    }
+    let (gap, unit) = crate::steadiness::unit_after(unit);
+    format!("{}{gap}{unit}", fixed_text(size, digits))
 }
 
 /// A cycle's size named by its quantity, peak to peak: "timing swing
