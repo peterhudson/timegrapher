@@ -1026,6 +1026,44 @@ pub const ISO_ABOUT: &str =
     "The rate in each step of amplitude as the mainspring lets down: a watch whose rate holds as \
      the amplitude falls is isochronous.";
 
+/// The Curve view's note where core has no curve, saying why
+/// ([`crate::steadiness::IsoShort`], #2769; Hugh's words): no reading
+/// with both a rate and an amplitude; too few readings for how far the
+/// amplitude spread, whatever it did; or an amplitude that stayed within
+/// too few steps, which has not moved enough.
+pub fn iso_missing(s: crate::steadiness::IsoShort) -> String {
+    use crate::steadiness::{IsoShort, ISO_BIN_DEG, ISO_MIN_BINS, ISO_MIN_READINGS};
+    let needs = format!(
+        "The curve needs at least {ISO_MIN_BINS} steps of {}° of amplitude with \
+         {ISO_MIN_READINGS} readings in each",
+        deg(ISO_BIN_DEG)
+    );
+    match s {
+        IsoShort::Short { readings: 0, .. } => {
+            "No isochronism curve yet: no reading has both a rate and an amplitude.".to_string()
+        }
+        IsoShort::Short {
+            readings,
+            full_steps,
+        } => format!(
+            "No isochronism curve yet: too few readings. {needs}; this take's {readings} \
+             readings fill {full_steps} of them. A longer take gives more."
+        ),
+        IsoShort::Still { from_deg, to_deg } => {
+            let (from, to) = (deg(from_deg), deg(to_deg));
+            let stayed = if from == to {
+                format!("It stayed at {from}°.")
+            } else {
+                format!("It stayed between {from}° and {to}°.")
+            };
+            format!(
+                "No isochronism curve yet: the amplitude has not moved enough. {stayed} \
+                 {needs}, which a run-down over some hours gives."
+            )
+        }
+    }
+}
+
 /// The facts box's row name for where a run-down's amplitude stops being
 /// read while its rate goes on ([`WalkView::rate_only_row`]).
 pub const ISO_NO_AMP_AFTER: &str = "No amplitude after";
@@ -2221,6 +2259,51 @@ mod tests {
         let m = walk::merged(&w, walk::default_merge(&w));
         assert_eq!(v.dots.len(), m.points.len());
         assert_eq!(v.dots[1].amplitude_deg, m.points[1].amplitude_deg);
+    }
+
+    /// The no-curve note names the gate core's curve stopped at (#2769):
+    /// a short take is said to be short, not to have a still amplitude.
+    #[test]
+    fn the_no_curve_note_names_its_gate() {
+        use crate::steadiness::IsoShort;
+        let none = iso_missing(IsoShort::Short {
+            readings: 0,
+            full_steps: 0,
+        });
+        assert_eq!(
+            none,
+            "No isochronism curve yet: no reading has both a rate and an amplitude."
+        );
+        let short = iso_missing(IsoShort::Short {
+            readings: 59,
+            full_steps: 0,
+        });
+        assert_eq!(
+            short,
+            "No isochronism curve yet: too few readings. The curve needs at least 3 steps of 2° \
+             of amplitude with 10 readings in each; this take's 59 readings fill 0 of them. A \
+             longer take gives more."
+        );
+        let still = iso_missing(IsoShort::Still {
+            from_deg: 235.6,
+            to_deg: 238.2,
+        });
+        assert_eq!(
+            still,
+            "No isochronism curve yet: the amplitude has not moved enough. It stayed between \
+             236° and 238°. The curve needs at least 3 steps of 2° of amplitude with 10 readings \
+             in each, which a run-down over some hours gives."
+        );
+        let at = iso_missing(IsoShort::Still {
+            from_deg: 236.6,
+            to_deg: 237.4,
+        });
+        assert_eq!(
+            at,
+            "No isochronism curve yet: the amplitude has not moved enough. It stayed at 237°. \
+             The curve needs at least 3 steps of 2° of amplitude with 10 readings in each, which \
+             a run-down over some hours gives."
+        );
     }
 
     /// The Isochronism pane's words off the plot (Hugh's Text Off the

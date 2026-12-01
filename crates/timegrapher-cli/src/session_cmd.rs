@@ -301,6 +301,12 @@ fn check_times(m: &Manifest) -> Result<(), String> {
     Ok(())
 }
 
+/// The progress line for one recording, naming its position as every other
+/// human line in the session does: "analysing du.flac: Dial Up (DU)" (#2096).
+fn analysing_line(file: &str, position: Position) -> String {
+    format!("analysing {file}: {}", position.display_label())
+}
+
 pub(crate) fn position_of(e: &RecordingEntry) -> Result<Position, String> {
     match &e.position {
         Some(p) => Position::parse(p).ok_or_else(|| {
@@ -768,9 +774,9 @@ fn read_one_inner(
     let (cfg, cal) = stream_config(c)?;
     if c.quiet {
     } else if c.tty {
-        eprint!("\r{:<70}", format!("analysing {} ({})", e.file, position));
+        eprint!("\r{:<70}", analysing_line(&e.file, position));
     } else {
-        eprintln!("analysing {} ({})", e.file, position);
+        eprintln!("{}", analysing_line(&e.file, position));
     }
     // The take opened as every surface opens it.
     let settings = take::EntrySettings {
@@ -1638,6 +1644,23 @@ fn print_findings(r: &SessionReport, readings: &[Reading]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The progress line names the position in words with its common
+    /// code, as the report's table does, never a Witschi code alone (#2096).
+    #[test]
+    fn the_progress_line_names_the_position_as_the_table_does() {
+        assert_eq!(
+            analysing_line("du.flac", Position::CH),
+            "analysing du.flac: Dial Up (DU)"
+        );
+        assert_eq!(
+            analysing_line("cu.flac", Position::H3),
+            "analysing cu.flac: Crown Up (CU, 3H)"
+        );
+        for p in Position::TEN {
+            assert!(analysing_line("x", p).ends_with(&p.display_label()));
+        }
+    }
 
     /// `analyze FILE` reads a file's entry over the stretch `session`
     /// reads it over: one carrying on the position of the file before it

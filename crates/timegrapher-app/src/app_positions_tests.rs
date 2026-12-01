@@ -1803,6 +1803,12 @@ fn a_positions_test_stopped_before_the_beat_is_found_stays_ended() {
             "{case}: {drawn}"
         );
         assert!(!drawn.contains("24 hours after winding"), "{case}: {drawn}");
+        // What the empty table is, plainly, and no fault (#2147).
+        assert!(
+            drawn.contains("The test was stopped before any position was measured."),
+            "{case}: {drawn}"
+        );
+        assert!(!drawn.contains("analysed again"), "{case}: {drawn}");
     }
     let _ = std::fs::remove_dir_all(&base);
 }

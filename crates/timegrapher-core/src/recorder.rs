@@ -126,6 +126,12 @@ pub struct Note {
 struct SessionFile<'a> {
     #[serde(flatten)]
     info: &'a SessionInfo,
+    /// The input's endpoint id, beside its name `device` (#2406).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_id: Option<&'a str>,
+    /// Another input offered had its name (#2406).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    device_twin: bool,
     /// The position it started in; `position` is the latest (#2397).
     first_position: &'a str,
     started_utc: &'a str,
@@ -261,6 +267,10 @@ pub struct Recorder {
     glitch: glitch_gap::GlitchGap,
     /// The input listened to after the pause, when it was named.
     resumed_on: Option<String>,
+    /// The input's endpoint id, and whether another input offered had
+    /// its name ([`Recorder::on_endpoint`]).
+    device_id: Option<String>,
+    device_twin: bool,
     breaks: Vec<Break>,
     notes: Vec<Note>,
     /// The folder name the first copy was saved under, so Save Again lands
@@ -378,6 +388,8 @@ impl Recorder {
             lost_s: None,
             glitch: Default::default(),
             resumed_on: None,
+            device_id: None,
+            device_twin: false,
             breaks: Vec::new(),
             notes: Vec::new(),
             saved_name: None,
@@ -396,6 +408,18 @@ impl Recorder {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Name the endpoint id of the input listened to, as `session.json`'s
+    /// `device_id`, so the take's input is told from another of the same
+    /// name (#2406), and with `twin` (`device_twin`) that another input
+    /// offered had its name, so the take opened is corrected as it was
+    /// live ([`crate::clockstore::ClockStore::for_input`]). None (a file)
+    /// leaves the id out; no twin leaves `device_twin` out.
+    pub fn on_endpoint(&mut self, id: Option<String>, twin: bool) -> io::Result<()> {
+        self.device_id = id;
+        self.device_twin = twin;
+        self.write_session(None, None)
     }
 
     /// Write none of the sound from the start: the recording keeps its
@@ -689,6 +713,8 @@ impl Recorder {
             .collect();
         let f = SessionFile {
             info: &self.info,
+            device_id: self.device_id.as_deref(),
+            device_twin: self.device_twin,
             first_position: &self.first_position,
             started_utc: &self.started_utc,
             ended_utc: ended,

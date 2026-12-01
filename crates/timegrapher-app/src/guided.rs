@@ -776,7 +776,12 @@ impl Test {
 
     /// Where the finished test's figures come from, in a line for under
     /// its table, while they are not the take's sound as saved (#1958).
+    /// Stopped with no position measured, it says so, never that its
+    /// saved take couldn't be read again: there was nothing to read (#2147).
     pub fn saved_read_note(&self) -> Option<String> {
+        if let Some(n) = self.stopped_unmeasured() {
+            return Some(n.to_string());
+        }
         match &self.saved_read {
             SavedRead::Reading => {
                 Some("Analysing the saved take: these figures may change slightly.".to_string())
@@ -793,6 +798,19 @@ impl Test {
             ),
             SavedRead::NotRead | SavedRead::Pending | SavedRead::Read => None,
         }
+    }
+
+    /// What a finished test stopped before any position was measured says
+    /// over its empty table; None for one with a position measured, or not
+    /// finished (#2147).
+    fn stopped_unmeasured(&self) -> Option<&'static str> {
+        let finished_empty = self.readings.as_ref().is_some_and(Vec::is_empty);
+        (finished_empty && self.spans.is_empty()).then_some(match self.kind {
+            Kind::Positions | Kind::Poise => {
+                "The test was stopped before any position was measured."
+            }
+            Kind::Complication => "The test was stopped before anything was measured.",
+        })
     }
 
     /// End the test with no beat to read its stretches by: the positions

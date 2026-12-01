@@ -1424,3 +1424,102 @@ fn an_edit_that_keeps_a_takes_size_shows_its_new_reading() {
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The Calibre card and its rate and lift, as drawn, in words.
+fn card_words(app: &mut TimegrapherApp) -> String {
+    let ctx = themed();
+    let mut words = String::new();
+    for _ in 0..2 {
+        words = painted_text(&ctx.run(screen(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.horizontal(|ui| app.calibre_control(ui));
+                ui.horizontal(|ui| app.rate_and_lift(ui));
+            });
+        }));
+    }
+    words
+}
+
+/// A watch picked or added while a recording opened from outside the
+/// Watches folder is on show stays there as it was measured (#1966): the
+/// Calibre card shows the take's own settings, never "No Calibre" for a
+/// watch just given one, and a lift set on it is the take's, not saved to
+/// the watch (#2122).
+#[test]
+fn a_watch_picked_over_a_recording_from_outside_leaves_the_card_the_takes() {
+    let base = std::env::temp_dir().join(format!("tg-app-card-outside-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let c = timegrapher_core::calibres::find("2824-2").expect("ETA 2824-2 in the table");
+    let mut daydate = library::Watch::new("DayDate 36");
+    daydate.calibre = Some(c.calibre.clone());
+    lib.add(&daydate).unwrap();
+    let mut pepsi = library::Watch::new("Pepsi");
+    pepsi.lift = Some(57.0);
+    lib.add(&pepsi).unwrap();
+    let daydate = lib.find("DayDate 36").unwrap().watch.id.clone();
+    let pepsi = lib.find("Pepsi").unwrap().watch.id.clone();
+    drop(lib);
+    let dir = base.join("outside");
+    let mut app = super::tests::opened_recording(&dir, "old take.wav", 20.0);
+    app.use_library(Some(root.clone()));
+    assert!(app.shown_outside_watches() && app.bench.take.calibre.is_empty());
+    let alone = card_words(&mut app);
+    assert!(alone.contains("Not Set"), "{alone}");
+    for id in [&daydate, &pepsi] {
+        app.pick_watch(id);
+        assert_eq!(app.watches_view.watch_open.as_ref(), Some(id));
+        assert!(app.shown_outside_watches(), "the take stays on show");
+        assert!(app.card_watch().is_none() && !app.watch_sets_here());
+        let card = card_words(&mut app);
+        assert!(!card.contains("No Calibre"), "{card}");
+        assert!(card.contains("Not Set"), "the take's own calibre: {card}");
+    }
+    // A lift set on the card is the take's: Pepsi, with no calibre, keeps
+    // its own.
+    app.set_lift(55.0);
+    app.save_card_to_watch();
+    assert_eq!(app.open_watch().unwrap().watch.lift, Some(57.0));
+    // A calibre picked on the card is the take's: its beat rate is the
+    // take's, and the card keeps the take's Calibre pop-up and fields,
+    // never the watch's calibre line.
+    app.set_calibre(c.calibre.clone());
+    assert_eq!(app.bench.take.bph, c.bph);
+    assert!(app.take_shows_rate_and_lift());
+    // Cleared, the lift goes back to the one assumed, not Pepsi's own.
+    app.set_calibre(String::new());
+    assert_eq!(app.bench.take.lift_deg, DEFAULT_LIFT_DEG);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Keep in a Watch > New Watch… starts its form with the take on show's
+/// calibre, beat rate and lift angle, as Open Recording's New Watch…
+/// does: a figure the calibre gives stays the calibre's, and a lift only
+/// assumed is left unset (#2122).
+#[test]
+fn keep_in_a_new_watch_starts_with_the_takes_settings() {
+    let dir = std::env::temp_dir().join(format!("tg-app-keep-fill-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = super::tests::opened_recording(&dir, "dial up.wav", 20.0);
+    let form = |app: &mut TimegrapherApp| {
+        app.keep_in_new_watch();
+        let w = app.watches_view.watch_form.take().expect("the form").watch;
+        app.bench.keeping.keep_after_form = false;
+        (w.calibre.unwrap_or_default(), w.bph, w.lift)
+    };
+    // Nothing set: the form starts empty, the lift assumed left unset.
+    assert_eq!(form(&mut app), (String::new(), None, None));
+    // A calibre the table gives both figures for: the calibre alone.
+    let c = timegrapher_core::calibres::find("2824-2").expect("ETA 2824-2 in the table");
+    app.set_calibre(c.calibre.clone());
+    assert_eq!(form(&mut app), (c.calibre.clone(), None, None));
+    // No calibre, a beat rate and a lift set: both.
+    app.set_calibre(String::new());
+    app.set_lift(55.0);
+    app.change_bph(Some(28800));
+    assert_eq!(form(&mut app), (String::new(), Some(28800), Some(55.0)));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&dir);
+}

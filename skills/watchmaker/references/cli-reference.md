@@ -264,7 +264,7 @@ way.
 | `--highpass` | 1500 | High-pass corner, Hz |
 | `--escape-teeth` | the calibre's, or 15 | Escape wheel teeth. With no calibre, the escape wheel is named only when this is given |
 | `--beats` | | CSV, one row per beat: `index,time_s,quality,residual_us` |
-| `--windows` | | CSV of rate (10 s windows) and amplitude (2 s windows): `kind,start_s,end_s,rate_s_per_day,beat_error_ms,beat_error_unlock_ms,amplitude_even_deg,amplitude_odd_deg,unlock_even_ms,unlock_odd_ms,drop_even_ms,drop_odd_ms` (the last four: where the unlock and the drop fall on each side). A figure the headline withholds is empty: the rate off every standard rate on Auto (`off_standard_rate`); where no regular beat is found, no rows |
+| `--windows` | | CSV of rate (10 s windows) and amplitude (2 s windows): `kind,start_s,end_s,rate_s_per_day,beat_error_ms,beat_error_unlock_ms,amplitude_even_deg,amplitude_odd_deg,unlock_even_ms,unlock_odd_ms,drop_even_ms,drop_odd_ms,clock_ppm` (`unlock_*` and `drop_*`: where the unlock and the drop fall on each side). Rates are on the headline's clock: `clock_ppm` is the correction's ppm, blank on the sound card's clock, as in `--trend`. A figure the headline withholds is empty: the rate off every standard rate on Auto (`off_standard_rate`); where no regular beat is found, no rows |
 
 `--beats`, `--windows` and `--trend` exit 1, before anything is read or
 written, when they name the recording read, a file of its take (its
@@ -399,7 +399,9 @@ timegrapher long FILES... [--clock LOG] [--device NAME] [--card-ppm PPM]
 stands for its WAV and FLAC files in name order. `--clock` is the
 sound-card calibration log. Without one, `--card-ppm` corrects for a
 card that many ppm fast (negative if slow); else `--device` uses the
-clock error stored for that input, and is an error when none is stored;
+clock error stored for that input, named by its name or its id from
+`clock list`, and is an error when none is stored or when several stored
+inputs share that name;
 else the error stored for the input the recording names, else the
 recording's USB lines; with none of these the rates are on the sound
 card's clock, uncorrected. `--wheel` names another wheel by its period

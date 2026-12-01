@@ -6,6 +6,43 @@ use super::tests::{queued_capture, synthetic_swinging, themed};
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
+/// The pane's words before a test lead with the button to press next:
+/// New Test, then, once the test is set up, Start Test on the Listen card,
+/// as the Positions Test's (#2184).
+#[test]
+fn the_intro_names_new_test_then_start_test() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let text = |app: &mut TimegrapherApp| {
+        draw_at(app, Vec2::new(1280.0, 900.0))
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let before = text(&mut app);
+    assert!(
+        before.contains("New Test measures the watch in the position the card shows"),
+        "{before}"
+    );
+    assert!(
+        !before.contains("Start Test, on the Listen card"),
+        "{before}"
+    );
+    // Another test set up is not this one: still New Test (Vernon 164).
+    app.new_take(NewTake::Poise, false);
+    let other = text(&mut app);
+    assert!(
+        other.contains("New Test measures the watch in the position the card shows"),
+        "{other}"
+    );
+    app.new_take(NewTake::Complication, false);
+    let set_up = text(&mut app);
+    assert!(
+        set_up.contains("Start Test, on the Listen card, measures the watch"),
+        "{set_up}"
+    );
+}
+
 /// The Watches view's Complication Test sets the take up on the Bench in
 /// the card's position: its pane shows, and nothing starts until Start
 /// Test.

@@ -58,6 +58,9 @@ pub(super) struct GuidedTest {
     /// A test set up on a clear Bench, waiting for Start Test on the
     /// Listen card: the Positions Test or the Power Reserve Test.
     pub(super) test_ready: Option<NewTake>,
+    /// The test set up whose Start Test waits on the input opening: Stop
+    /// while it opens sets it up again (#2735).
+    pub(super) ready_while_opening: Option<NewTake>,
     /// The Current Position card as it was before New Test set a test up
     /// on the Bench: Cancel Test, or the test's take thrown away, puts it
     /// back, so the Bench is left as it was (#2340).
@@ -113,6 +116,7 @@ impl Default for GuidedTest {
             guided_earlier_for: None,
             guided_after: false,
             test_ready: None,
+            ready_while_opening: None,
             bench_before: None,
             stop_test_ask: false,
             ten_positions: false,

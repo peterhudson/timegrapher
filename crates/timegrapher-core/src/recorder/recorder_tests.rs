@@ -1380,3 +1380,46 @@ fn a_take_being_recorded_is_never_converted_from_under_its_recorder() {
     assert_eq!(keep_saved_as_flac(&done).unwrap(), 2);
     fs::remove_dir_all(&base).unwrap();
 }
+
+/// A take names its input's endpoint id beside its name, so it is told
+/// from another input of the same name when its clock correction is
+/// looked up; a take with none (a file) leaves the key out (#2406).
+#[test]
+fn a_take_names_its_inputs_endpoint_beside_its_name() {
+    let parent = std::env::temp_dir().join(format!("tg-rec-endpoint-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&parent);
+    let info = || SessionInfo {
+        watch: "Endpoint".into(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: None,
+        device: "USB Audio".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let session = |dir: &Path| -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(dir.join(take::RECORD)).unwrap()).unwrap()
+    };
+    let mut r = Recorder::start(&parent, info()).unwrap();
+    assert!(session(r.dir()).get("device_id").is_none());
+    r.on_endpoint(Some("alsa:hw:CARD=Device_1,DEV=0".into()), true)
+        .unwrap();
+    let done = r.finish(None).unwrap();
+    assert_eq!(
+        session(&done)["device_id"],
+        serde_json::json!("alsa:hw:CARD=Device_1,DEV=0")
+    );
+    assert_eq!(session(&done)["device_twin"], serde_json::json!(true));
+    let (read, twin) = crate::clockstore::recorded_device(&done.join("audio-001.wav")).unwrap();
+    assert_eq!(read.id.as_deref(), Some("alsa:hw:CARD=Device_1,DEV=0"));
+    assert_eq!(read.name, "USB Audio");
+    assert!(twin);
+    let mut r = Recorder::start(&parent.join("file"), info()).unwrap();
+    r.on_endpoint(None, false).unwrap();
+    assert!(session(r.dir()).get("device_id").is_none());
+    assert!(session(r.dir()).get("device_twin").is_none());
+    let _ = fs::remove_dir_all(&parent);
+}

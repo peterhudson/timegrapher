@@ -36,6 +36,37 @@ fn a_dynamic_poise_test_is_set_up_at_9h_with_the_card_at_10() {
     assert_eq!(NewTake::Poise.name(), "Dynamic Poise Test");
 }
 
+/// The pane's words before a test lead with the button to press next:
+/// New Test, then, once the test is set up, Start Test on the Listen card,
+/// as the Positions Test's (#2184: a newcomer pressed the Listen card's
+/// button first and got a Quick Listen).
+#[test]
+fn the_intro_names_new_test_then_start_test() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let before = draw(&mut app, Pane::DynamicPoise);
+    assert!(
+        before.contains("New Test leads you through the eight upright positions"),
+        "{before}"
+    );
+    assert!(
+        !before.contains("Start Test, on the Listen card"),
+        "{before}"
+    );
+    // Another test set up is not this one: still New Test (Vernon 164).
+    app.new_take(NewTake::Complication, false);
+    let other = draw(&mut app, Pane::DynamicPoise);
+    assert!(
+        other.contains("New Test leads you through the eight upright positions"),
+        "{other}"
+    );
+    app.new_take(NewTake::Poise, false);
+    let set_up = draw(&mut app, Pane::DynamicPoise);
+    assert!(
+        set_up.contains("Start Test, on the Listen card, leads you through the eight"),
+        "{set_up}"
+    );
+}
+
 /// Cancel Test, or a test's take thrown away, leaves the Bench as it was
 /// before New Test: the card back on its position, with its 6 or 10
 /// (Shane, #2340). A test whose take is kept leaves the card as the test

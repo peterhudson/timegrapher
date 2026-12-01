@@ -1434,13 +1434,15 @@ fn add_into(
 fn watch_of_take(a: &OpenAsk, fill: &Fill, cal: &crate::calibre_ui::Calibres) -> library::Watch {
     let mut w = library::Watch::new(&a.new_name);
     w.calibre = a.has.calibre.clone();
-    let named = w.calibre.as_deref().unwrap_or_default();
-    w.bph = a.has.bph.or(fill.bph).filter(|_| cal.bph(named).is_none());
-    w.lift = a
+    let lift = a
         .has
         .lift
-        .or(fill.lift.filter(|&(_, set)| set).map(|(l, _)| l))
-        .filter(|_| cal.lift(named).is_none());
+        .or(fill.lift.filter(|&(_, set)| set).map(|(l, _)| l));
+    (w.bph, w.lift) = cal.own_settings(
+        w.calibre.as_deref().unwrap_or_default(),
+        a.has.bph.or(fill.bph),
+        lift,
+    );
     w
 }
 

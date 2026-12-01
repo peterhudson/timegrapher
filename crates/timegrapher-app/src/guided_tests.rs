@@ -1635,6 +1635,69 @@ fn every_tests_table_says_its_saved_take_is_analysed_again() {
     }
 }
 
+/// A test stopped before any position was measured says so over its
+/// empty table, whatever came of reading its saved take again, never that
+/// the take couldn't be analysed again: nothing went wrong (#2147). One
+/// with a position measured still says where its figures come from.
+#[test]
+fn a_test_stopped_with_nothing_measured_says_so_not_a_fault() {
+    let failed = SavedRead::Failed(
+        "its session file lists other stretches than the test measured".to_string(),
+    );
+    let states = [
+        SavedRead::NotRead,
+        SavedRead::Pending,
+        SavedRead::Reading,
+        failed.clone(),
+        SavedRead::NoSound,
+    ];
+    for (mut t, line) in [
+        (
+            Test::new(),
+            "The test was stopped before any position was measured.",
+        ),
+        (
+            Test::poise(),
+            "The test was stopped before any position was measured.",
+        ),
+        (
+            Test::complication(Position::DialUp),
+            "The test was stopped before anything was measured.",
+        ),
+    ] {
+        t.tick(0.0);
+        t.stop(3.0);
+        t.end_unread();
+        for state in &states {
+            t.saved_read = state.clone();
+            assert_eq!(t.saved_read_note().as_deref(), Some(line), "{state:?}");
+            let texts = drawn_with(Some(&t), None, None, None);
+            assert!(texts.iter().any(|(s, _)| s == line), "{state:?}: {texts:?}");
+            assert!(
+                !texts.iter().any(|(s, _)| s.contains("analysed again")),
+                "{state:?}: {texts:?}"
+            );
+        }
+    }
+    // A position measured: a failed read again is still said, and the
+    // stopped line isn't.
+    let mut t = Test::new().timed(1.0, 2.0);
+    t.tick(0.0);
+    assert_eq!(t.tick(3.0), Phase::Turn);
+    t.stop(4.0);
+    t.end_unread();
+    t.saved_read = failed;
+    let note = t.saved_read_note().expect("a note");
+    assert!(note.contains("couldn't be analysed again"), "{note}");
+    // Not finished: no line.
+    let mut t = Test::new();
+    t.tick(0.0);
+    t.saved_read = SavedRead::Reading;
+    assert!(t
+        .saved_read_note()
+        .is_some_and(|n| n.starts_with("Analysing")));
+}
+
 /// The pointer jumps to a banner button and clicks it, as a mouse moved
 /// quickly does: the pane doesn't take the click for a flick of the
 /// table and coast on by itself, so the banner's title and its next

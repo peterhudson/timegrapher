@@ -391,7 +391,11 @@ impl TimegrapherApp {
             ),
             amp_now.as_deref(),
             (view, info, balance.as_ref().map(|b| &b.0)),
-            (settle, compared.as_ref()),
+            (
+                settle,
+                compared.as_ref(),
+                self.ready_test() == Some(NewTake::Poise),
+            ),
         );
         if let (Some(action), Some(now)) = (action, now) {
             self.apply_guided_action(action, now);
@@ -422,7 +426,7 @@ fn poise_body(
     (kept, short, done): Kept<'_>,
     amp_now: Option<&str>,
     (view, info, balance): ([bool; 3], bool, Option<&BalanceIn>),
-    ((settle_s, measure_s), compared): ((f64, f64), Option<&Compared>),
+    ((settle_s, measure_s), compared, ready): ((f64, f64), Option<&Compared>, bool),
 ) -> (Option<guided::Action>, Option<BalanceAction>) {
     let readings = match test {
         Some(t) => t.readings_so_far(),
@@ -484,7 +488,7 @@ fn poise_body(
         (test, phase, live, amp_now),
         info,
         &test_body::Parts {
-            about: about_text(settle_s, measure_s),
+            about: about_text(settle_s, measure_s, ready),
             table: compared.map(|_| &two_table as &dyn Fn(&mut egui::Ui)),
             kept: kept
                 .is_some()
@@ -647,11 +651,18 @@ fn picture_room(ui: &egui::Ui, bottom: f32) -> f32 {
     (bottom - ui.cursor().top() - scrolled).max(PICTURE_H)
 }
 
-/// What the pane says before a test: how the test runs.
-fn about_text(settle_s: f64, measure_s: f64) -> String {
+/// What the pane says before a test: how the test runs, led by the
+/// button to press next: New Test, or Start Test on the Listen card once
+/// a test is set up (#2184), as the Positions Test's.
+fn about_text(settle_s: f64, measure_s: f64, ready: bool) -> String {
+    let lead = if ready {
+        "Start Test, on the Listen card,"
+    } else {
+        "New Test"
+    };
     format!(
-        "Start Test, on the Listen card, leads you through the eight upright positions, \
-         45° apart, from 9H at the top, turning the watch the same way round each time:\n\
+        "{lead} leads you through the eight upright positions, 45° apart, from 9H at the \
+         top, turning the watch the same way round each time:\n\
          1. It says which hour to turn to the top.\n\
          2. It lets the watch settle {settle_s:.0} s.\n\
          3. It measures it for {measure_s:.0} s and fills in its row.\n\

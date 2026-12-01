@@ -64,6 +64,10 @@ pub(super) const REPORT_INSIDE: &str = "The Watches folder can't move while a re
 pub(super) const MOVING_NOW: &str =
     "Not saved while your watches are being moved. Try again once the move ends.";
 
+/// Report a Problem's preview of a take in the Watches folder while it is
+/// moved: its files are being copied, then removed (#2763).
+pub(super) const MOVING_PREVIEW: &str = "The sound shows once your watches have finished moving.";
+
 /// Move Watches… while a take's sound is open to be read for the Watches
 /// list: on Windows its folder can't be renamed, so a move on the same
 /// disk would turn into a full copy (#2576).
@@ -472,6 +476,17 @@ impl TimegrapherApp {
             return false;
         };
         path.starts_with(to) || self.library_root().is_some_and(|r| path.starts_with(r))
+    }
+
+    /// Report a Problem, drawn: it reads none of a take's sound for its
+    /// preview while the move holds it, and says why there (#2763); what
+    /// a save that ended says goes to the status bar.
+    pub(super) fn report_ui(&mut self, ctx: &egui::Context) {
+        let held = self.report.reads().iter().any(|p| self.moving_holds(p));
+        self.report.hold_reads(held.then_some(MOVING_PREVIEW));
+        if let Some(m) = self.report.ui(ctx) {
+            self.info_msg(m);
+        }
     }
 
     /// [`Self::moving_holds`], said: what was asked for is not done, and
@@ -1099,6 +1114,77 @@ mod tests {
         let a = app.lock().unwrap();
         assert!(a.report.saving_under(&away) && a.report.saving_under(&other));
         drop(a);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Report a Problem open on a take in the Watches folder while the
+    /// folder moves: the preview reads none of its sound until the move
+    /// ends, and then reads it, and Save Report… saves it, where the take
+    /// went, not from the emptied old folder (#2763, #2764).
+    #[test]
+    fn report_a_problem_follows_its_take_when_the_watches_folder_moves() {
+        use crate::report::{Kind, Shown, Source};
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let base = std::env::temp_dir().join(format!("tg-app-move-follow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let take = (root.join(library::UNSORTED).join(library::TAKES)).join("2026-10-20 14.32");
+        std::fs::create_dir_all(&take).unwrap();
+        let wav = take.join("audio-001.wav");
+        let cfg = SynthConfig {
+            duration_s: 4.0,
+            ..Default::default()
+        };
+        timegrapher_core::audio::write_wav(&wav, &generate(&cfg, |_| 280.0, |_| 0.0)).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let source = Source {
+            files: vec![wav.clone()],
+            total_s: 4.0,
+            name: "t".into(),
+            live: false,
+            end_s: 4.0,
+            about: serde_json::Value::Null,
+            cfg: None,
+            kept: None,
+        };
+        app.report.show(Kind::Bug, Some(source), Shown::default());
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let frame = |app: &mut TimegrapherApp| {
+            app.message = None;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.report_ui(ctx));
+            app.poll_library_move(&ctx);
+            app.message.take().map(|(m, _)| m)
+        };
+        let to = base.join("Other Disk").join("Timegrapher Data");
+        app.move_library(root.clone(), to.clone());
+        assert!(app.bench.keeping.library_moving.is_some());
+        frame(&mut app);
+        assert!(!app.report.previewed(), "nothing read while it moves");
+        let t = std::time::Instant::now();
+        while app.bench.keeping.library_moving.is_some() && t.elapsed().as_secs() < 30 {
+            frame(&mut app);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!root.exists() && library::Library::is_library(&to));
+        let now = to.join(wav.strip_prefix(&root).unwrap());
+        assert_eq!(app.report.reads(), vec![now.clone()]);
+        frame(&mut app);
+        assert!(app.report.previewed(), "read where it went");
+        let zip = base.join("Downloads").join("r.zip");
+        std::fs::create_dir_all(zip.parent().unwrap()).unwrap();
+        app.report.save_to(zip.clone());
+        let mut said = None;
+        let t = std::time::Instant::now();
+        while said.is_none() && t.elapsed().as_secs() < 60 {
+            said = frame(&mut app);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(said.is_some_and(|m| m.starts_with("Saved the report")));
+        assert!(zip.is_file());
+        drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }
 

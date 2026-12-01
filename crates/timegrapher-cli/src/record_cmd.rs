@@ -1036,6 +1036,10 @@ fn live(
     let (dev, device_info) = capture::find(o.device.as_deref())?;
     let (cap, _, want) = capture::open_for_duration(&dev, &device_info, None, o.seconds)?;
     let mut rec = start(info(cap.label.clone(), cap.sample_rate, cap.bits))?;
+    let listed = capture::list().unwrap_or_default();
+    let twin = capture::has_twin(&listed, cap.device_id.as_deref(), &cap.label);
+    rec.on_endpoint(cap.device_id.clone(), twin)
+        .map_err(|e| format!("{}: {e}", rec.dir().display()))?;
     let fs_hz = cap.sample_rate;
     say_recording(o, pos, &cap.label, rec.dir());
     let mut feed = o

@@ -121,7 +121,9 @@ or a Power Reserve Test, the buttons only show the position, the take's
 latest or the one the test set: a take's positions can't be changed
 afterwards. **Listen** has a **Listen** icon, which starts Quick Listen
 (below), or with a watch picked that watch's Listen take, and becomes a
-**Stop** icon while listening; beside it a **Save** icon (a floppy disk),
+**Stop** icon while the microphone opens and while listening (Stop while
+it opens lets the opening go, however long the sound system takes);
+beside it a **Save** icon (a floppy disk),
 whose menu offers **Keep in a Watch** (your watches, then **New
 Watch…**; shown for a Quick Listen take, and for a recording opened from
 outside the Watches folder) and **Save in a Folder…**, which asks where,
@@ -653,7 +655,12 @@ sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Nothing
 is measured from them; the readings and charts appear once a regular
 beat is found. With nothing heard at all, one card says so in the
-strip's place.
+strip's place. With beats heard but no faint dots to draw, that card
+gives the no-regular-beat sentence, with its reason's hover as on the
+cards: while listening it
+says the readings and charts appear once a regular beat is found; once
+stopped or opened, that no regular beat was found anywhere in the
+take (#2119).
 
 **Long takes.** Listening carries on while the window is hidden behind
 other windows, minimised, or with the screen locked or switched off: the
@@ -898,6 +905,10 @@ listening's, the line at the top of the pane says "These are the figures heard w
 listening: the take was saved without its sound, so it couldn't be
 analysed again. Opened again, the take may read slightly differently.",
 and its file says `listened: true` too.
+A test stopped before any position was measured has nothing to read
+again: whatever comes of the read, that line says "The test was stopped
+before any position was measured." ("The test was stopped before
+anything was measured." for a Complication Test; #2147).
 
 The take also keeps the test's marks in `test-marks.json` (format
 `timegrapher.test-marks/1`; #1957): `format`, `test` (`positions`,
@@ -1283,8 +1294,7 @@ readings, the big figure included, are put on the clock the take would be
 read on if it were saved and opened again (#1721): the kept error, which
 the USB microphone's lines take over from once they are read; the Rate
 figure's hover says which. With neither, the big figure stays on the
-card's clock, as tg reads it. The kept error is looked up by the input's name when a microphone
-session starts. A take opened from disk whose session file names a clock
+card's clock, as tg reads it. The kept error is looked up when a microphone session starts: the one kept for the input's endpoint, else one kept by its name alone, unless another input listed has that name (then none, and Settings says why; see clock in the agent interface). A take opened from disk whose session file names a clock
 log (every take the app keeps has `clock.csv`) is read on that log
 instead, fitted as `timegrapher session` fits it: the Positions Test
 tables, the readings worked out over the whole take, the Rate figure and
@@ -1312,8 +1322,7 @@ recorded on, as `timegrapher session` reads it, and the Rate's hover
 names which; with neither, it shows no True Clock. **Settings**,
 under Microphone's **Quartz Correction**, lists each input's kept clock, its own (its error in ppm
 and in s/d, the day it was measured, how, and over how long), with
-**Forget** beside it; the input listening is marked "(listening)", or
-named with "None kept" when it has none. Forget first asks, naming the input, its error and
+**Forget** beside it. The input listening is marked "(listening)", or named with "None kept" when it has none; when the only clock kept for its name can't be told to be its own, Settings says why it isn't used instead. Where kept clocks share an input's name, each row names its input as the microphone menu does, or by its id when it isn't listed, and one kept by name alone is marked "(by name)". Forget first asks, naming the input, its error and
 the day it was measured, since getting it back takes 20 minutes or more of
 listening; then it removes it from the same `clocks.json` that
 `timegrapher clock list` and `clock forget` read, so the command line and
@@ -1955,7 +1964,10 @@ public test corpus. The zip holds the excerpt and `analyze --json` of it
 `results/app.json`, the log and crash records from the last week and the
 stored clock corrections, with the home folder, user name and host name
 removed. Saving opens the zip's folder and the matching GitHub form; the app
-sends nothing itself.
+sends nothing itself. While **Move Watches…** moves the folder a take is in,
+the window reads none of its sound and says so where the waveform goes (a
+waveform already shown stays); once the move ends, the window reads and saves
+the take where it went (#2763, #2764).
 
 **Appearance.** In Settings, under General: Auto follows the desktop's
 light or dark setting; Light and Dark override it.
@@ -2495,7 +2507,10 @@ alike; with no beat at all, the strip's place says the cards' wait in
 the same words, not "No regular beat found" (#2044).
 Stopped during a settle, the Rate card says "Before the Move".
 With no regular beat, the reading cards say "No Regular Beat" there, with
-the full sentence and the timing scatter in the hover. A regular beat
+the full sentence in the hover and why its own reason means no watch
+(core's `NoWatchReason::why_text`): the timing scatter for a scatter, the
+beats' averaged sound for no unlock or drop, nothing more for a run too
+short (#2119). A regular beat
 heard after noise or silence, at launch or a New Session, says "Finding
 the Beat" instead, never that verdict, until the stretch it is judged
 over is mostly the watch's: the last 20 s (`live::FINDING_S`), or the
@@ -2520,7 +2535,7 @@ when. It holds:
 | --- | --- |
 | `audio-001.flac`, ... | The audio as captured, mono, 16-bit whatever the microphone gives, in files of at most an hour; listening again after Pause starts a new file, and a break where listening ran on (the computer sleeping, a glitch) goes on in the same one. The hour being recorded is a WAV, kept as FLAC once it closes (checked sample for sample, then the WAV deleted) |
 | `clock.csv` | System time against frames captured, every 10 s, and on both sides of each break; frames run on across a break, with no line made up for the gap |
-| `session.json` | Watch, calibre (left out when none), `escapement` (only when the take's own session file set one, as `session.toml`'s), position, lift angle, beat rate, device, start and end, position changes, the readings at the end, `bph_from_watch` (true once the take, with its sound, was moved into a watch that sets its beat rate, so that rate stands though the take was recorded on Auto), and (only once the take has a break, such as the computer sleeping while it listened) `breaks`: one entry per break with `frame` (frames in the take before it), `audio_s`, `segment` (the file the sound after it starts in), `utc` (host time of its first frame), `gap_s` (host time missing, from the clock log either side; at a glitch, from when the sound arrived in the second either side) and `device` (the input after it) |
+| `session.json` | Watch, calibre (left out when none), `escapement` (only when the take's own session file set one, as `session.toml`'s), position, lift angle, beat rate, device, `device_id` (the input's endpoint id, telling it from another input of the same name; left out for a file), `device_twin` (true when another input offered then had the same name, so a clock kept by that name alone isn't used for it, opened as live; left out otherwise), start and end, position changes, the readings at the end, `bph_from_watch` (true once the take, with its sound, was moved into a watch that sets its beat rate, so that rate stands though the take was recorded on Auto), and (only once the take has a break, such as the computer sleeping while it listened) `breaks`: one entry per break with `frame` (frames in the take before it), `audio_s`, `segment` (the file the sound after it starts in), `utc` (host time of its first frame), `gap_s` (host time missing, from the clock log either side; at a glitch, from when the sound arrived in the second either side) and `device` (the input after it) |
 | `session.toml` | The session file `timegrapher session` reads: watch, calibre (with the wheels of a custom one), lift angle, beat rate, and one `[[recording]]` per stretch in one position with its `start_s` and `end_s` (for a take saved during a Positions Test, the test's own measured stretches, after each settling and for its measuring time, so `timegrapher session` reads the seconds its table did, with `wind_h` in the 24 hour half) |
 | `poise-test.json` | Only for a Dynamic Poise Test's take: marks it as one, so the Watches list names the test (format `timegrapher.poise-test/1`, and the test's name; no figures, which are the take's own stops). Optional, for a test run with a watch picked (#2672): `wind` (`full_wind` or `let_down`) and `compare_with` (the take folder of the test it was set against: its name where it is beside this take, else its whole path). A mark without them reads as before, and builds before this one ignore them |
 | `poise-trial.json` | Only for a Dynamic Poise Test's take after which a trial correction was recorded (#2672): format `timegrapher.poise-trial/1`, `place_deg` (where, as a heavy spot is named: degrees clockwise from 12H seen from the dial, the hour at the top when it hangs lowest), `act` (`removed`, `turned_in`, `turned_out`, `washer_added`, `washer_removed`, `moved_in`, `moved_out`, `slot_turned_out`, `slot_turned_in`; never a timing screw's place) and `balance` (the watch's `[balance]` as it was then). Recording again replaces it. Optional: a take without it opens as before, builds without it ignore it, and one that can't be read is passed over |

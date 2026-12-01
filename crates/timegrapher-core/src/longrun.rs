@@ -677,7 +677,16 @@ mod tests {
         assert_eq!(st.series[0].readings, 0);
         assert_eq!(st.series[0].median, None);
         assert!(st.series[1].readings > 0);
-        assert!(st.isochronism.is_none() && st.walk.is_none());
+        assert!(st.walk.is_none());
+        let none = crate::steadiness::IsoShort::Short {
+            readings: 0,
+            full_steps: 0,
+        };
+        assert_eq!(
+            st.isochronism.unwrap_err(),
+            none,
+            "no readings, so too short"
+        );
         assert!(st.distributions.overall.iter().all(|d| d.series != "rate"));
 
         // Set at 17,570: the rate reads, and no caveat says otherwise.

@@ -258,26 +258,32 @@ impl Position {
 
     fn name_groups() -> (Vec<&'static str>, Vec<&'static str>) {
         let common = Position::TEN.iter().map(|p| p.common()).collect();
-        let witschi = Position::TEN
-            .iter()
-            .filter(|p| p.code() != p.common())
-            .map(|p| p.code())
-            .collect();
+        let witschi = Position::witschi_only().map(|p| p.code()).collect();
         (common, witschi)
     }
 
+    /// The positions whose Witschi code differs from the common one.
+    fn witschi_only() -> impl Iterator<Item = Position> {
+        Position::TEN.into_iter().filter(|p| p.code() != p.common())
+    }
+
     /// The names every surface lists as accepted, from [`Position::TEN`]:
-    /// the common ones first, then Witschi's where they differ, "DU, DD,
-    /// CD, CL, CU, CR, 1H30, 4H30, 7H30 or 10H30 (or CH, CB, 9H, 6H, 3H or
-    /// 12H)". [`Position::parse`] takes these and more (#1492).
+    /// the common ones first, then Witschi's where they differ, each with
+    /// the common one it means, so CH is not read as "crown high" (#2096):
+    /// "DU, DD, CD, CL, CU, CR, 1H30, 4H30, 7H30 or 10H30 (or Witschi's
+    /// CH = DU, CB = DD, 9H = CD, 6H = CL, 3H = CU, 12H = CR)".
+    /// [`Position::parse`] takes these and more (#1492).
     pub fn accepted_names() -> String {
-        let (common, witschi) = Position::name_groups();
-        let or_list = |names: &[&str]| match names.split_last() {
+        let (common, _) = Position::name_groups();
+        let common = match common.split_last() {
             Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
             Some((last, _)) => (*last).to_string(),
             None => String::new(),
         };
-        format!("{} (or {})", or_list(&common), or_list(&witschi))
+        let witschi: Vec<String> = Position::witschi_only()
+            .map(|p| format!("{} = {}", p.code(), p.common()))
+            .collect();
+        format!("{common} (or Witschi's {})", witschi.join(", "))
     }
 
     /// The position named in a file name such as `ym42_DU_48000-01.flac`.

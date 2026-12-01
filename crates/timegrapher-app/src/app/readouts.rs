@@ -723,7 +723,7 @@ impl TimegrapherApp {
     /// it, and what every card says in its figure's place when it has
     /// none: no regular beat, Finding the Beat, Listening, or a wait such
     /// as a settle (#2007).
-    fn cards_state(
+    pub(super) fn cards_state(
         &self,
         r: Option<LiveReading>,
     ) -> (Option<LiveReading>, bool, Option<(String, String)>) {
@@ -742,9 +742,11 @@ impl TimegrapherApp {
                 timegrapher_core::measure::finding_text(self.bench.take.average_s),
             )
         } else {
+            // With no reading, `heard` is true, so this hover is never
+            // shown.
             (
                 timegrapher_core::measure::NO_WATCH_TITLE.to_string(),
-                no_watch_hover(r.as_ref()),
+                r.as_ref().map_or_else(String::new, no_watch_hover),
             )
         };
         let unheard = (!heard)
@@ -1546,21 +1548,24 @@ impl TimegrapherApp {
         })
     }
 
+    /// The microphone's clock as timed, as Keep stores it: for the input's
+    /// endpoint id and name (#2406).
+    pub(super) fn clock_to_keep(&self) -> Option<clockstore::DeviceClock> {
+        let (fit, t) = (
+            self.clock_measured()?,
+            self.bench.recording.clock_track.as_ref()?,
+        );
+        let now = timegrapher_core::recorder::utc(std::time::SystemTime::now());
+        let d = clockstore::DeviceClock::from_fit(&t.device, fit, now, "measure");
+        Some(d.with_id(t.id.clone()))
+    }
+
     /// Keep the microphone's clock as timed: corrected rates from now on,
     /// for the command line and the MCP server too.
     pub(super) fn keep_clock(&mut self) {
-        let (Some(fit), Some(t)) = (
-            self.clock_measured(),
-            self.bench.recording.clock_track.as_ref(),
-        ) else {
+        let Some(d) = self.clock_to_keep() else {
             return;
         };
-        let d = clockstore::DeviceClock::from_fit(
-            &t.device,
-            fit,
-            timegrapher_core::recorder::utc(std::time::SystemTime::now()),
-            "measure",
-        );
         let saved = clockstore::ClockStore::update(|s| {
             s.set(d.clone());
             Ok(())
@@ -2079,20 +2084,7 @@ impl TimegrapherApp {
         // A stretch with no beat at all: the cards' own words, so the strip
         // and the cards give one verdict (#2044). Beats that aren't
         // regular, or noise in a settle (#1944): why there is no watch.
-        let reading = self.reading();
-        let (line, below, hover) = match reading.as_ref().and_then(|r| self.waiting(Some(r))) {
-            Some((title, text)) => (title, text, None),
-            None => (
-                reading.as_ref().map_or_else(
-                    || timegrapher_core::beats::no_regular_beat_text(None, None),
-                    no_regular_beat,
-                ),
-                "The sound so far has no beats at regular intervals. The readings and \
-                 charts appear once a regular beat is found."
-                    .to_string(),
-                Some(*help::NO_REGULAR_BEAT),
-            ),
-        };
+        let (line, below, hover) = self.no_watch_words(self.reading().as_ref());
         ui.add_space((ui.available_height() * 0.16).clamp(16.0, 110.0));
         ui.vertical_centered(|ui| {
             let w = 520.0_f32.min(ui.available_width());
@@ -2115,6 +2107,29 @@ impl TimegrapherApp {
                 });
             });
         });
+    }
+
+    /// The strip's no-watch card for `reading`: its line, the line under
+    /// it and the line's hover. A stretch with no beat at all says the
+    /// cards' wait. Otherwise the hover explains the line's own reason
+    /// (#2119), and the line under it speaks of the whole take once it is
+    /// over, never "so far". A microphone take stopped is left paused
+    /// (`stop` pauses it, and the Listen card says "Stopped"), so only
+    /// listening keeps the listening line; a guided test's Pause keeps
+    /// listening (Walter 117 on #2776).
+    pub(super) fn no_watch_words(
+        &self,
+        reading: Option<&LiveReading>,
+    ) -> (String, String, Option<String>) {
+        if let Some((title, text)) = reading.and_then(|r| self.waiting(Some(r))) {
+            return (title, text, None);
+        }
+        let line = reading.map_or_else(
+            || timegrapher_core::beats::no_regular_beat_text(None, None),
+            no_regular_beat,
+        );
+        let hover = reading.and_then(no_watch_why);
+        (line, no_watch_below(self.running()).to_string(), hover)
     }
 
     /// Recording chosen while a stopped microphone session is in hand: the
@@ -2797,6 +2812,18 @@ struct SparkKept {
     seconds: Vec<(i64, TrendPoint)>,
 }
 
+/// The line under the strip's no-watch sentence: while listening, what
+/// comes once a regular beat is found; once stopped or opened, that none
+/// was found in the whole sound, as nothing more will come (#2119).
+pub(super) fn no_watch_below(listening: bool) -> &'static str {
+    if listening {
+        "The sound so far has no beats at regular intervals. The readings and charts \
+         appear once a regular beat is found."
+    } else {
+        "No regular beat was found anywhere in this take, so it has no readings or charts."
+    }
+}
+
 /// Whether `r` reads no watch only because no regular run of its beats
 /// lasted long enough (core's `NoWatchReason::beats_were_regular`): its
 /// beats are a watch's, so the strip shows them (Walter 46 on #2311).
@@ -2806,13 +2833,22 @@ pub(super) fn beats_were_regular(r: &LiveReading) -> bool {
 }
 
 /// The hover under a no-watch reading's title: core's reason, then why
-/// beats that scatter are no watch. Beats regular but too short to read
+/// that reason, and no other, means no watch (core's
+/// `NoWatchReason::why_text`, #2119). Beats regular but too short to read
 /// are not scattered, so that reason stands alone (Hugh on #2311).
-pub(super) fn no_watch_hover(r: Option<&LiveReading>) -> String {
-    let why = r.map(no_regular_beat).unwrap_or_default();
-    if r.is_some_and(beats_were_regular) {
-        format!("{why}.")
-    } else {
-        format!("{why}.\n\n{}", *help::NO_REGULAR_BEAT)
+pub(super) fn no_watch_hover(r: &LiveReading) -> String {
+    let said = no_regular_beat(r);
+    match no_watch_why(r) {
+        Some(why) => format!("{said}.\n\n{why}"),
+        None => format!("{said}."),
     }
+}
+
+/// Why `r`'s own no-watch reason means no watch (core's
+/// `NoWatchReason::why_text`, #2119): the cards' hover after the sentence
+/// and the strip's no-watch card's hover.
+fn no_watch_why(r: &LiveReading) -> Option<String> {
+    measure::no_watch_reason_in(&r.caveats)
+        .unwrap_or_default()
+        .why_text()
 }

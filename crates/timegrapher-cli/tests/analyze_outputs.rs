@@ -1,5 +1,6 @@
-//! `analyze` never writes over the recording it reads (#1876), and reads
-//! a take folder as the recording in it (#2092).
+//! `analyze` never writes over the recording it reads (#1876), reads
+//! a take folder as the recording in it (#2092), and labels the clock
+//! its windows CSV is on (#2186).
 use std::{path::PathBuf, process::Command};
 
 struct Dir(PathBuf);
@@ -102,4 +103,68 @@ fn a_take_folder_is_read_as_its_recording() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("a take folder of 2 recordings"), "{err}");
     assert!(!err.contains("extension"), "{err}");
+}
+
+/// The `--windows` CSV says which clock its rates are on, as `--trend`
+/// does: `clock_ppm` blank on the sound card's clock, and with a known
+/// correction the ppm, each rate corrected as the headline is (#2186).
+#[test]
+fn the_windows_csv_names_the_clock_its_rates_are_on() {
+    let dir = Dir(std::env::temp_dir().join(format!("tg-outputs-clock-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let wav = dir.0.join("x.wav");
+    let made = tg(&[
+        "synth".as_ref(),
+        wav.as_os_str(),
+        "--duration=40".as_ref(),
+        "--rate=5".as_ref(),
+    ]);
+    assert!(made.status.success(), "{made:?}");
+    let csv = dir.0.join("w.csv");
+    let windows = |extra: Option<&str>| -> Vec<(f64, String)> {
+        let mut args = vec![
+            "analyze".as_ref(),
+            wav.as_os_str(),
+            "--bph=28800".as_ref(),
+            "--windows".as_ref(),
+            csv.as_os_str(),
+        ];
+        args.extend(extra.map(std::ffi::OsStr::new));
+        let out = tg(&args);
+        assert!(out.status.success(), "{out:?}");
+        let text = std::fs::read_to_string(&csv).unwrap();
+        let mut lines = text.lines();
+        let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+        let at = |name: &str| header.iter().position(|h| *h == name).expect(name);
+        let (rate, clock) = (at("rate_s_per_day"), at("clock_ppm"));
+        let rows: Vec<(f64, String)> = lines
+            .filter(|l| l.starts_with("rate,"))
+            .map(|l| {
+                let c: Vec<&str> = l.split(',').collect();
+                assert_eq!(c.len(), header.len(), "{l}");
+                (c[rate].parse().expect(l), c[clock].to_string())
+            })
+            .collect();
+        assert!(!rows.is_empty(), "{text}");
+        let amplitude_clocks: Vec<&str> = text
+            .lines()
+            .filter(|l| l.starts_with("amplitude,"))
+            .map(|l| l.rsplit(',').next().unwrap())
+            .collect();
+        assert!(!amplitude_clocks.is_empty(), "{text}");
+        assert!(amplitude_clocks.iter().all(|c| *c == rows[0].1), "{text}");
+        rows
+    };
+    let card = windows(None);
+    assert!(card.iter().all(|(_, c)| c.is_empty()), "{card:?}");
+    let corrected = windows(Some("--card-ppm=20"));
+    assert!(
+        corrected.iter().all(|(_, c)| c == "20.000"),
+        "{corrected:?}"
+    );
+    assert_eq!(card.len(), corrected.len());
+    // A card 20 ppm fast reads every rate 1.728 s/d slow.
+    for ((raw, _), (fixed, _)) in card.iter().zip(&corrected) {
+        assert!((fixed - raw - 1.728).abs() < 0.02, "{raw} {fixed}");
+    }
 }

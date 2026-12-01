@@ -762,7 +762,10 @@ fn a_new_average_over_waits_for_its_own_readings() {
     app.bench.results.bg.isochronism = Some((
         app.bench.take.rev,
         steady::IsochronismAlone {
-            isochronism: None,
+            isochronism: Err(timegrapher_core::steadiness::IsoShort::Short {
+                readings: 0,
+                full_steps: 0,
+            }),
             walk: None,
             upto_s: 1.0,
             heard_s: 1.0,

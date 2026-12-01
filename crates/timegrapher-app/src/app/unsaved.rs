@@ -155,14 +155,19 @@ impl TimegrapherApp {
         self.bench.keeping.stream_wait = self.bench.keeping.saving.is_none().then(Instant::now);
     }
 
-    /// Keep in a Watch > New Watch…: the form, and the keep once it is
-    /// done, unless the keep would be refused, which is said before the
-    /// form is filled in for nothing (Walter 11 on #2057, #2058).
+    /// Keep in a Watch > New Watch…: the form, started with the take's
+    /// calibre, beat rate and lift (#2122), and the keep once it is done,
+    /// unless the keep would be refused, which is said before the form is
+    /// filled in for nothing (Walter 11 on #2057, #2058).
     pub(super) fn keep_in_new_watch(&mut self) {
         if self.refuse_hours_gone() {
             return;
         }
         self.open_new_watch_form();
+        if let Some(mut f) = self.watches_view.watch_form.take() {
+            self.fill_from_take(&mut f.watch);
+            self.watches_view.watch_form = Some(f);
+        }
         self.bench.keeping.keep_after_form = true;
     }
 

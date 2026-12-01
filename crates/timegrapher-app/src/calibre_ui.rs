@@ -406,6 +406,22 @@ impl Calibres {
             .filter(|b| timegrapher_core::set_rate::in_range(*b))
     }
 
+    /// A new watch of calibre `name` keeps `bph` and `lift` as its own
+    /// only where the table gives none: a figure the calibre gives stays
+    /// the calibre's (#2122). One rule for every New Watch… started from
+    /// a take.
+    pub fn own_settings(
+        &self,
+        name: &str,
+        bph: Option<u32>,
+        lift: Option<f64>,
+    ) -> (Option<u32>, Option<f64>) {
+        (
+            bph.filter(|_| self.bph(name).is_none()),
+            lift.filter(|_| self.lift(name).is_none()),
+        )
+    }
+
     /// The lift angle a take of `w` starts with: its calibre's where the
     /// table gives one, else the watch's own.
     pub fn watch_lift(&self, w: &timegrapher_core::library::Watch) -> Option<f64> {

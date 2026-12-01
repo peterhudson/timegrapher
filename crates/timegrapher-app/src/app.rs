@@ -152,14 +152,16 @@ enum Slot {
 const CLOCK_MEASURE_S: f64 = timegrapher_core::clock::MEASURE_S;
 
 /// How far the clock timed while listening may be from the one kept for
-/// the input's name before the Rate card says so and offers the new one.
-/// It decides only when that fact is shown.
+/// the input before the Rate card says so and offers the new one. It
+/// decides only when that fact is shown.
 const CLOCK_DIFFERS_PPM: f64 = 2.0;
 
 /// The microphone's clock, timed against the computer's while listening.
 struct ClockTrack {
     /// The input's name, as the clock file keeps it.
     device: String,
+    /// Its endpoint id, telling it from a twin of its name (#2406).
+    id: Option<String>,
     /// Its name as the microphone menu shows it.
     shown: String,
     tracker: timegrapher_core::clock::ClockTracker,
@@ -1578,8 +1580,7 @@ pub struct TimegrapherApp {
     /// Why the listening thread didn't start, if it didn't: then sound is
     /// only taken while the window draws.
     pub(crate) pump_fault: Option<String>,
-    /// Listening, paused, the positions and settling, the kept sound and
-    /// what of it is saved.
+    /// Listening, paused, the positions and settling, the kept sound and what of it is saved.
     session: Session,
     /// The user's calibres, the short list and the recent picks.
     cal: calibre_ui::Calibres,
@@ -1589,10 +1590,9 @@ pub struct TimegrapherApp {
     /// The section Settings opened at last, to open at again.
     settings_last: Tab,
     kept_clocks: Result<clockstore::ClockStore, String>,
-    /// The input whose kept clock Forget is asking about.
-    forget_ask: Option<String>,
-    /// The library's folder when the user chose one; `None` is the
-    /// default, `~/Timegrapher Data`.
+    /// The kept clock Forget is asking about.
+    forget_ask: Option<clockstore::DeviceClock>,
+    /// The library's folder when the user chose one; `None` is the default, `~/Timegrapher Data`.
     library_dir: Option<PathBuf>,
     /// The library as read when Settings opened or it last changed:
     /// `Ok(None)` while there is none at its folder.
@@ -3193,9 +3193,7 @@ impl eframe::App for TimegrapherApp {
         self.poll_take_keep();
         self.poll_take_add();
         self.reread_library_on_focus(ctx);
-        if let Some(m) = self.report.ui(ctx) {
-            self.info_msg(m);
-        }
+        self.report_ui(ctx);
         self.report_save_asked();
         theme::popups_above_dialogs(ctx);
         self.draw_again(ctx, was_working);

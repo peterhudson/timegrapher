@@ -280,8 +280,11 @@ fn print_text(r: &Report, length_s: f64, clock: Option<&ClockFit>, no_rate: Opti
     for s in &r.series {
         print_series(s, &r.config);
     }
-    if let Some(c) = &r.isochronism {
-        println!();
+    println!();
+    if let Err(s) = r.isochronism {
+        println!("{}", timegrapher_core::steady_views::iso_missing(s));
+    }
+    if let Ok(c) = &r.isochronism {
         println!("{}", c.headline);
         for b in &c.bins {
             println!(
@@ -711,7 +714,10 @@ mod tests {
             config: Config::default(),
             series: vec![],
             rate_amplitude: None,
-            isochronism: None,
+            isochronism: Err(timegrapher_core::steadiness::IsoShort::Short {
+                readings: 0,
+                full_steps: 0,
+            }),
             walk: None,
             wind_down: None,
             distributions: timegrapher_core::distribution::Distributions {

@@ -187,6 +187,9 @@ pub struct ReportDialog {
     save_dir: Option<PathBuf>,
     /// Save Report… was pressed: the app asks where ([`Self::save_asked`]).
     save_ask: bool,
+    /// Why the take's sound isn't read for the preview now: the Watches
+    /// folder it is in is being moved (#2763). Set by the app each frame.
+    held: Option<&'static str>,
 }
 
 impl ReportDialog {
@@ -226,7 +229,7 @@ impl ReportDialog {
         if !self.open {
             return message;
         }
-        if self.include && self.clip.is_none() && self.source.is_some() {
+        if self.include && self.clip.is_none() && self.source.is_some() && self.held.is_none() {
             self.load();
         }
         self.take_player();
@@ -253,6 +256,29 @@ impl ReportDialog {
         (self.saving.as_ref()).is_some_and(|s| s.places.iter().any(|p| p.starts_with(root)))
     }
 
+    /// While `why` is given, the preview reads none of the take's sound,
+    /// and says `why` where it would show; it is read once `why` is gone
+    /// (#2763). A preview read before stays: it is in memory.
+    pub fn hold_reads(&mut self, why: Option<&'static str>) {
+        self.held = why;
+    }
+
+    /// A folder moved, from `from` to `to` (a take, or the whole Watches
+    /// folder): the sound, kept take and last save folder inside it
+    /// follow, so a report shown across the move reads and saves where
+    /// they are now (#2764).
+    pub fn paths_moved(&mut self, from: &Path, to: &Path) {
+        let follow = |p: &mut PathBuf| {
+            if let Ok(rest) = p.strip_prefix(from) {
+                *p = to.join(rest);
+            }
+        };
+        if let Some(src) = &mut self.source {
+            src.files.iter_mut().chain(&mut src.kept).for_each(follow);
+        }
+        self.save_dir.iter_mut().for_each(follow);
+    }
+
     /// What a save reads, on its own thread: the take's sound files, or
     /// the folder of a take kept as its analysis alone (#2754).
     pub fn reads(&self) -> Vec<PathBuf> {
@@ -260,6 +286,12 @@ impl ReportDialog {
             return Vec::new();
         };
         src.files.iter().chain(&src.kept).cloned().collect()
+    }
+
+    /// Whether the preview's sound has been read, for a test.
+    #[cfg(test)]
+    pub(crate) fn previewed(&self) -> bool {
+        matches!(self.clip, Some(Ok(_)))
     }
 
     /// Save Report… pressed, for a test.
@@ -528,7 +560,12 @@ impl ReportDialog {
                 );
                 return;
             }
-            None => return,
+            None => {
+                if let Some(why) = self.held {
+                    theme::alert_label(ui, theme::Alert::Warning, why, false);
+                }
+                return;
+            }
         };
         let len = clip.len_s();
         let (rect, resp) = ui.allocate_exact_size(
@@ -577,10 +614,21 @@ impl ReportDialog {
                      handles below then trim them.",
                 );
             if r.drag_stopped() || (r.changed() && !r.dragged()) {
-                self.listened = false;
-                self.load();
+                self.end_moved();
             }
         });
+    }
+
+    /// Ends At set to `end_s`: those five minutes are read now, or, while
+    /// the sound is held, once the hold ends; the old ones go (#2763).
+    fn end_moved(&mut self) {
+        self.listened = false;
+        if self.held.is_some() {
+            self.player = None;
+            self.clip = None;
+        } else {
+            self.load();
+        }
     }
 
     /// Dragging the handles that trim the sound.

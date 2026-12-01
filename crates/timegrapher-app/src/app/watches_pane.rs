@@ -683,8 +683,9 @@ impl TimegrapherApp {
     /// A folder moved, from `from` to `to`: a take, or the whole Watches
     /// folder (#1646). Every path inside it follows: the take saved into
     /// it and its next Save Again, every save noted, the recording opened
-    /// and the path typed.
+    /// and the path typed, and the sound Report a Problem reads (#2764).
     pub(super) fn paths_moved(&mut self, from: &Path, to: &Path) {
+        self.report.paths_moved(from, to);
         let saved = self.session.saved_to().map(Path::to_path_buf);
         if let Some((take, rest)) = saved
             .as_ref()

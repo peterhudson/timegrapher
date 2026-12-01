@@ -412,6 +412,111 @@ fn a_save_holds_its_zip_and_its_take_until_it_ends_even_shut() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// While its sound is held (the Watches folder it is in is moving), the
+/// preview reads none of it and says why where it would show; once the
+/// hold ends it is read. A preview read before the hold stays (#2763).
+#[test]
+fn a_held_take_is_not_read_for_the_preview_until_the_hold_ends() {
+    let dir = scratch("held-preview");
+    let ctx = themed();
+    let mut d = ReportDialog::default();
+    d.show(Kind::Reading, Some(take(&dir, 4.0)), Shown::default());
+    const WHY: &str = "Held for the test.";
+    d.hold_reads(Some(WHY));
+    let mut drawn = String::new();
+    for _ in 0..2 {
+        drawn = painted(&frame(&mut d, &ctx, Vec::new()).1);
+    }
+    assert!(d.clip.is_none(), "nothing read while held");
+    assert!(drawn.contains(WHY), "{drawn}");
+    d.hold_reads(None);
+    frame(&mut d, &ctx, Vec::new());
+    assert!(matches!(d.clip, Some(Ok(_))), "read once the hold ends");
+    // Held again with the preview in memory: it stays, nothing said.
+    d.hold_reads(Some(WHY));
+    let drawn = painted(&frame(&mut d, &ctx, Vec::new()).1);
+    assert!(matches!(d.clip, Some(Ok(_))));
+    assert!(!drawn.contains(WHY), "{drawn}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Ends At moved while the sound is held: nothing is read and the old
+/// five minutes go; once the hold ends, the five minutes read are the new
+/// ones (#2763, Vernon 161 on #2768).
+#[test]
+fn ends_at_moved_while_held_reads_the_new_minutes_once_the_hold_ends() {
+    let dir = scratch("held-ends-at");
+    let ctx = themed();
+    let mut d = ReportDialog::default();
+    let secs = SPAN_S + 20.0;
+    d.show(Kind::Reading, Some(take(&dir, secs)), Shown::default());
+    frame(&mut d, &ctx, Vec::new());
+    let first = d.clip.as_ref().unwrap().as_ref().unwrap().from_s;
+    assert!((first - 20.0).abs() < 1e-9, "{first}");
+    // Its file gone: a read now would fail, so a read can be seen.
+    let wav = d.reads()[0].clone();
+    let kept = dir.join("kept.wav");
+    std::fs::rename(&wav, &kept).unwrap();
+    d.hold_reads(Some("Held for the test."));
+    d.end_s = SPAN_S + 5.0;
+    d.end_moved();
+    assert!(d.clip.is_none(), "the old minutes go, nothing is read");
+    frame(&mut d, &ctx, Vec::new());
+    assert!(d.clip.is_none(), "nothing read while held");
+    std::fs::rename(&kept, &wav).unwrap();
+    d.hold_reads(None);
+    frame(&mut d, &ctx, Vec::new());
+    let now = d.clip.as_ref().unwrap().as_ref().unwrap().from_s;
+    assert!((now - 5.0).abs() < 1e-9, "the new Ends At: {now}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A folder holding the report's sound moved while the window is open:
+/// the sound, a kept take and the last save folder follow it; paths
+/// outside it stay (#2764).
+#[test]
+fn the_report_follows_a_folder_that_moved() {
+    let (from, to) = (
+        Path::new("/w/Timegrapher Data"),
+        Path::new("/v/Timegrapher Data"),
+    );
+    let mut d = ReportDialog::default();
+    let src = |files: Vec<PathBuf>, kept: Option<PathBuf>| Source {
+        files,
+        total_s: 60.0,
+        name: "t".into(),
+        live: false,
+        end_s: 60.0,
+        about: Value::Null,
+        cfg: None,
+        kept,
+    };
+    let take = from.join("takes").join("2026-10-20 14.32");
+    let away = Path::new("/w/Downloads/a.wav");
+    d.show(
+        Kind::Bug,
+        Some(src(
+            vec![take.join("audio-001.flac"), away.into()],
+            Some(take.clone()),
+        )),
+        Shown::default(),
+    );
+    d.save_dir = Some(from.join("reports"));
+    d.paths_moved(from, to);
+    let now = to.join("takes").join("2026-10-20 14.32");
+    assert_eq!(
+        d.reads(),
+        vec![now.join("audio-001.flac"), away.into(), now.clone()]
+    );
+    assert_eq!(d.save_dir.as_deref(), Some(to.join("reports").as_path()));
+    // A folder moved that holds none of it changes nothing.
+    d.paths_moved(Path::new("/elsewhere"), Path::new("/x"));
+    assert_eq!(
+        d.reads(),
+        vec![now.join("audio-001.flac"), away.into(), now]
+    );
+}
+
 /// What saving came to: the size, a warning over GitHub's limit, or why
 /// it failed.
 #[test]
