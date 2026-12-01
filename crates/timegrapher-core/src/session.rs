@@ -1899,7 +1899,7 @@ const SHORT_MEASURE_S: f64 = 40.0;
 /// without it, only ms are shown, never a percent of a guessed beat. A
 /// scatter of half a beat or more is no figure
 /// ([`crate::beats::scatter_stated`], Norm on #2117): "No regular beat
-/// found (the peaks found keep no beat)".
+/// found (the beats found are too scattered to time)".
 pub fn no_regular_beat(jitter_us: Option<f64>, bph_set: Option<u32>) -> String {
     let j = jitter_us.filter(|j| j.is_finite());
     if j.is_some_and(|j| !crate::beats::scatter_stated(j, bph_set)) {

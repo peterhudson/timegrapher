@@ -56,8 +56,8 @@ neither, though at 9 s hiss had read as a watch with readings.
 
 `session` states it for the position as a note, `no_regular_beat`:
 "No regular beat found (timing scatter X ms, Y% of a beat)"; where that
-scatter would be half a beat or more, "No regular beat found (the peaks
-found keep no beat)", with no figure; or, for
+scatter would be half a beat or more, "No regular beat found (the beats found are too
+scattered to time)", with no figure; or, for
 `too_short`, the sentence that says so, with no readings beside it.
 
 When no regular beat is found, the program withholds every reading; don't

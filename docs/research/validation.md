@@ -776,7 +776,7 @@ as a share of the beat period) of 2% of the beat period or more nulls the
 readings, stated as "No regular beat found (timing scatter X ms, Y% of a
 beat)". A scatter of half a beat or more (at the rate set, or on Auto at
 12,000 bph, the slowest standard rate) gives no figure: "No regular
-beat found (the peaks found keep no beat)": beats numbered at the period
+beat found (the beats found are too scattered to time)": beats numbered at the period
 tried leave no residual that large, so it measures a miscount
 (`beats::SCATTER_STATED_MAX_FRACTION`, #2117). 2% is the engine's regularity criterion (see
 `beats::NO_WATCH_JITTER_FRACTION`), not a quality grade.

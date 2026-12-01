@@ -554,8 +554,9 @@ pub fn scatter_stated(jitter_us: f64, bph_set: Option<u32>) -> bool {
 }
 
 /// No regular beat found, where the timing scatter is not stated
-/// ([`scatter_stated`]): the peaks found keep no beat to time against.
-pub const NO_BEAT_KEPT_TEXT: &str = "No regular beat found (the peaks found keep no beat)";
+/// ([`scatter_stated`]): the beats found are too scattered to time.
+pub const NO_BEAT_KEPT_TEXT: &str =
+    "No regular beat found (the beats found are too scattered to time)";
 
 /// Median of the windows around the given beat times (sample by sample),
 /// or None when no beat's window fits in the sound ([`median_window`]).

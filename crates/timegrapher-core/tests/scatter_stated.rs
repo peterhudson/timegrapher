@@ -36,6 +36,10 @@ fn the_bound_is_half_a_beat_at_the_rate_set_or_at_every_rate() {
         at(62_400.0, Some(28_800)),
         "No regular beat found (timing scatter 62.4 ms, 49.9% of a beat)"
     );
+    assert_eq!(
+        NO_BEAT_KEPT_TEXT,
+        "No regular beat found (the beats found are too scattered to time)"
+    );
     assert_eq!(at(62_500.0, Some(28_800)), NO_BEAT_KEPT_TEXT);
     assert_eq!(at(461_900.0, Some(28_800)), NO_BEAT_KEPT_TEXT);
     // Auto: half a beat at 12,000 bph, the slowest, is 150 ms.
