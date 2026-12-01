@@ -2061,6 +2061,12 @@ fn the_start_hover_and_footer_write_each_length_as_its_field_does() {
         "{}",
         t.footer_text()
     );
+    // The button on turning from the first names the next position, its
+    // hover too.
+    assert_eq!(
+        t.start_button(),
+        ("Start 7H30 Measurement".to_string(), t.start_hint(1))
+    );
     let t = Test::poise().timed(20.0, 45.0);
     assert_eq!(
         t.start_hint(1),

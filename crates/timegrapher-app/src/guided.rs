@@ -1149,14 +1149,7 @@ fn step_buttons(
             ui.allocate_space(Vec2::new(0.0, 26.0));
         }
         Phase::Turn => {
-            let n = test.step + 1;
-            let (next, next_hint) = match test.next_position() {
-                Some(_) => (
-                    format!("Start {} Measurement", test.step_code(n)),
-                    test.start_hint(n),
-                ),
-                None => (String::new(), String::new()),
-            };
+            let (next, next_hint) = test.start_button();
             if slot(ui, first_w, theme::primary(ui, &next))
                 .on_hover_text(next_hint)
                 .clicked()

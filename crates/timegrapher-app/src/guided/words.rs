@@ -26,6 +26,20 @@ impl Kind {
 }
 
 impl Test {
+    /// The Start button on turning to the next position, and its hover
+    /// ([`Self::start_hint`]): "Start 7H30 Measurement". Empty after the
+    /// last.
+    pub(super) fn start_button(&self) -> (String, String) {
+        let n = self.step + 1;
+        match self.next_position() {
+            Some(_) => (
+                format!("Start {} Measurement", self.step_code(n)),
+                self.start_hint(n),
+            ),
+            None => (String::new(), String::new()),
+        }
+    }
+
     /// The hover on Start Measurement for step `n`: "Press once the watch
     /// is crown up: it settles for 20 s, then Crown Up is measured for 1
     /// min".
