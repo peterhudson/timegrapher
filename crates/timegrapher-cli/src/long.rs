@@ -9,7 +9,7 @@ use timegrapher_core::calibre_store::{self, UserCalibres};
 use timegrapher_core::calibres::{self, Calibre};
 use timegrapher_core::clock::{self, ClockFit};
 use timegrapher_core::escapement::Escapement;
-use timegrapher_core::library::fixed_text;
+use timegrapher_core::library::{base_digits, fixed_text};
 use timegrapher_core::longrun::{self, LongReport};
 use timegrapher_core::longterm::{self, false_alarm_text, Component, LongConfig};
 use timegrapher_core::periodicity::{common_escape_wheels, standard_wheels, Wheel};
@@ -1119,6 +1119,32 @@ fn opt(v: Option<f64>, digits: usize) -> String {
     v.map_or("-".into(), |x| fixed_text(x, digits))
 }
 
+/// The run's rate over the whole take, to 0.1 s/d (math standards
+/// section 11, #2094): "+16.5". The text and the HTML report both write it.
+pub(crate) fn rate_text(rate_s_per_day: f64) -> String {
+    signed(Some(rate_s_per_day), base_digits::RATE)
+}
+
+/// One end of the slices' 5th to 95th percentile rate range, to 1 s/d
+/// (math standards section 11, #2094): "-19", "+8".
+pub(crate) fn range_text(rate_s_per_day: Option<f64>) -> String {
+    signed(rate_s_per_day, base_digits::RATE_RANGE)
+}
+
+/// The run's amplitude, its median and its slices' range, to 1° with the
+/// degree sign (#2094), said the same in the text and the HTML report:
+/// "269° median; slices from 255° to 270°".
+pub(crate) fn amplitude_text(r: &LongReport) -> String {
+    use timegrapher_core::steadiness::SeriesKind;
+    let deg = |v: Option<f64>| v.map_or("-".into(), |x| SeriesKind::Amplitude.fmt(x));
+    format!(
+        "{} median; slices from {} to {}",
+        deg(r.amplitude_deg),
+        deg(r.amplitude_p05),
+        deg(r.amplitude_p95)
+    )
+}
+
 /// The lift the run's amplitudes were worked out from, said the same in
 /// the text and the HTML (#1881).
 pub(crate) fn lift_of(r: &LongReport) -> String {
@@ -1177,10 +1203,10 @@ fn print_summary(
         (_, Some(line)) => println!("Rate         {line}"),
         (Some(f), None) => println!(
             "Rate         {} s/d over the run; {} slices from {} to {} s/d (5th-95th pct)",
-            signed(Some(f.rate_s_per_day), 2),
+            rate_text(f.rate_s_per_day),
             crate::report::slice_name(r.slice_s),
-            signed(r.rate_p05, 1),
-            signed(r.rate_p95, 1)
+            range_text(r.rate_p05),
+            range_text(r.rate_p95)
         ),
         (None, None) => println!("Rate         not enough clean beats to fit"),
     }
@@ -1197,13 +1223,7 @@ fn print_summary(
     for (label, line) in caveat_lines(&r.caveats) {
         println!("{label:<13}{line}");
     }
-    println!(
-        "Amplitude    {} deg median; slices from {} to {} deg ({})",
-        opt(r.amplitude_deg, 0),
-        opt(r.amplitude_p05, 0),
-        opt(r.amplitude_p95, 0),
-        lift_of(r)
-    );
+    println!("Amplitude    {} ({})", amplitude_text(r), lift_of(r));
     print_cycles(r, wheels);
 }
 
