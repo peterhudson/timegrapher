@@ -141,6 +141,7 @@ fn a_once_a_minute_swing_in_every_pane() {
     a_short_panes_info_scrolls_and_the_cycle_note_stays_in_its_column(&s);
     the_info_panel_opens_at_its_top(&s);
     the_readout_stays_clear_of_info_over_the_rows(&s);
+    every_dashed_threshold_is_named_on_its_plot(&s);
     let named = compute(
         &log,
         Some(vec![Wheel {
@@ -150,6 +151,66 @@ fn a_once_a_minute_swing_in_every_pane() {
     );
     every_wheel_line_says_what_it_is(&named);
     a_once_a_minute_swing_reads_periodic_and_every_view_draws(&log, s);
+}
+
+/// Each dashed threshold says on its plot what it is, as the Allan plot's
+/// dashed line does, its name clear of every other word on the plot
+/// (#2789: Peter, 1 Dec 2026, CUSUM's, Autocorrelation's and Periods'
+/// dashed lines were drawn unnamed).
+fn every_dashed_threshold_is_named_on_its_plot(s: &Steadiness) {
+    fn texts(shape: &egui::Shape, into: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                into.push((t.galley.text().trim().to_string(), t.visual_bounding_rect()))
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, into)),
+            _ => {}
+        }
+    }
+    let cases = [
+        (View::Cusum, CUSUM_BAND),
+        (View::Autocorrelation, AUTOCORRELATION_BAND),
+        (View::Periods, PERIODS_THRESHOLD),
+    ];
+    for (view, name) in cases {
+        for w in [900.0, 1900.0] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut all = Vec::new();
+            // Twice, as a note keeps the place it took last frame.
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(w, 900.0),
+                    )),
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        draw(ui, Some(s), "named", view, &[true; 3], Opts::default());
+                    });
+                });
+                all.clear();
+                out.shapes.iter().for_each(|c| texts(&c.shape, &mut all));
+            }
+            let named: Vec<egui::Rect> = all
+                .iter()
+                .filter(|(t, _)| t == name)
+                .map(|(_, r)| *r)
+                .collect();
+            assert_eq!(
+                named.len(),
+                3,
+                "{view:?} {w}: \"{name}\" on each plot, {all:?}"
+            );
+            for r in &named {
+                for (t, o) in all.iter().filter(|(t, _)| t != name && !t.is_empty()) {
+                    assert!(!r.intersects(*o), "{view:?} {w}: \"{name}\" is on \"{t}\"");
+                }
+            }
+        }
+    }
 }
 
 /// Pointing at a wheel's name shows that line's hover and no other, in
