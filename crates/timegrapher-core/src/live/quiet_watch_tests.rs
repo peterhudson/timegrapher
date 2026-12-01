@@ -725,6 +725,53 @@ fn passes_refused_after_the_timing_judged_them_stay_a_hole() {
     assert!(live.refused_to_fill(to - 0.5, to, beat).is_some());
 }
 
+/// Passes refused after a beat the timing kept are not filled (Trevor 158
+/// on #2696): the timing judged their peaks with the watch's and kept
+/// what it heard, so a window may not fill back over them; after beats a
+/// signal figure settled, it may. 15 dB, locked by the timing, with the
+/// fill's other conditions met.
+#[test]
+fn passes_refused_after_a_timing_stretch_are_not_filled() {
+    let a = watch_drawn(20.0, 15.0, 1);
+    let fs = a.sample_rate;
+    let mut live = LiveAnalyzer::new(fs, cfg_at(None));
+    fed(&mut live, &a.samples, fs);
+    let last = live.beats.last().unwrap().time;
+    assert!(
+        live.by_timing.last().is_some_and(|s| s.1 >= last),
+        "15 dB's last beat is kept by the timing: {:?}",
+        live.by_timing
+    );
+    let beat = 3600.0 / 28_800.0;
+    let to = live.settled_to + 0.5;
+    live.quiet_passes = 2;
+    live.settled_to = measure::SHORT_SPAN_S - 1.0;
+    assert_eq!(live.refused_to_fill(to - 0.5, to, beat), None);
+    live.by_timing.clear();
+    assert!(live.refused_to_fill(to - 0.5, to, beat).is_some());
+}
+
+/// A reading that ends while beats in it were still to be taken late
+/// gives no figures (Trevor 158 on #2696): live as it came had none of
+/// them then. A 30 dB watch's reading has figures until a late take is
+/// marked across its end.
+#[test]
+fn a_reading_before_a_late_take_gives_no_figures() {
+    let a = watch_drawn(20.0, 30.0, 1);
+    let fs = a.sample_rate;
+    let mut live = LiveAnalyzer::new(fs, cfg_at(None));
+    fed(&mut live, &a.samples, fs);
+    assert!(live.taken_late.is_empty(), "30 dB takes nothing late");
+    let end = 15.0;
+    assert!(heard_of(&live.reading_at(end, 10.0)).0);
+    live.taken_late.push((end - 2.0, end + 2.0));
+    assert!(!heard_of(&live.reading_at(end, 10.0)).0);
+    assert!(
+        heard_of(&live.reading_at(end + 3.0, 10.0)).0,
+        "past the take"
+    );
+}
+
 /// A pass heard by the timing drops the candidates within half a beat
 /// before its first kept beat, which are that beat found again (Trevor
 /// 158 on #2696), and keeps those from before the 10 s it judged.
