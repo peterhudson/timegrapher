@@ -77,75 +77,13 @@ const SHORT_FIT_BEATS: usize = 32;
 /// The synth watch's own rate, s/d ([`SynthConfig`]'s default).
 const SYNTH_RATE: f64 = 5.0;
 
-/// Near the floor, the margin
-/// of a 2 s or 4 s reading about the watch's own rate, s/d (Norm 88 on
-/// #2696): a short reading scatters by tens of s/d even on clean beats; a
-/// count gone wrong parts by hundreds.
-const FLOOR_SHORT_MARGIN: f64 = 50.0;
-
-/// How far a known parting is held off the watch's own rate.
-#[derive(Clone, Copy)]
-enum Held {
-    /// Within this many s/d.
-    Within(f64),
-    /// No further off than the reading opened at that second.
-    NoFurtherThanOpened,
-}
-
-/// A reading near the floor known to part (Norm 88 on #2696): `bph` of
-/// `None` is Auto and set alike.
-struct KnownParting {
-    snr_db: f64,
-    bph: Option<Option<u32>>,
-    seed: u64,
-    t: f64,
-    avg: f64,
-    held: Held,
-}
-
-/// The known partings near the floor, each matched exactly (Norm 88 on
-/// #2696).
-const KNOWN_PARTINGS: [KnownParting; 4] = [
-    // Live +56 at 2 s where opened reads +111 (#2720). Seed 18 is outside
-    // the seeds run here; it parts on the run over seeds 1 to 32.
-    KnownParting {
-        snr_db: 8.5,
-        bph: None,
-        seed: 18,
-        t: 44.0,
-        avg: 2.0,
-        held: Held::NoFurtherThanOpened,
-    },
-    // Stopped +55.7 at 2 s on 15 good beats where opened gives none: the
-    // scatter of 1.9 s of beats at 9 dB.
-    KnownParting {
-        snr_db: 9.0,
-        bph: Some(None),
-        seed: 9,
-        t: 37.0,
-        avg: 2.0,
-        held: Held::Within(60.0),
-    },
-    // Stopped −81.6 and −140.7 at 4 s where opened reads −353 and −576
-    // (#2720): live kept beats 4 ms late in one-beat stretches by the
-    // timing (#2711).
-    KnownParting {
-        snr_db: 9.5,
-        bph: Some(Some(28_800)),
-        seed: 10,
-        t: 37.0,
-        avg: 4.0,
-        held: Held::NoFurtherThanOpened,
-    },
-    KnownParting {
-        snr_db: 9.5,
-        bph: Some(Some(28_800)),
-        seed: 10,
-        t: 38.0,
-        avg: 4.0,
-        held: Held::NoFurtherThanOpened,
-    },
-];
+/// Near the floor, the margin of a 2 s or 4 s reading, or of a longer
+/// one on fewer than [`SHORT_FIT_BEATS`], about the watch's own rate, s/d
+/// (Norm 88 on #2696): just above the reading opened's own 99.9th
+/// percentile on the same noise (185 s/d over 2 s, 169 over 4 s, seeds 1
+/// to 32 at 8 to 12 dB), and over ten times under a count gone wrong
+/// (about 2,700 s/d over 4 s, 5,400 over 2 s).
+const FLOOR_SHORT_MARGIN: f64 = 200.0;
 
 /// The one second where a quiet watch's readings part: see [`partings`].
 const SETTLING_S: f64 = 10.0;
@@ -265,32 +203,11 @@ fn partings(
                         && matches!((r.2, o.2), (Some(p), Some(q)) if (p - q).abs() <= truth(beats))
                 };
                 let parts = |r| off(r) && !near_opened(r);
-                // The known partings (Norm 88 on #2696), matched exactly.
-                let known = KNOWN_PARTINGS.iter().find(|k| {
-                    k.snr_db == snr_db
-                        && k.bph.is_none_or(|b| bph == b)
-                        && k.seed == seed
-                        && k.t == t
-                        && k.avg == avg
-                });
-                let within = |r: &(bool, Option<u32>, Option<f64>), k: &KnownParting| {
-                    let by = |p: f64| match k.held {
-                        Held::Within(m) => (p - SYNTH_RATE).abs() <= m,
-                        Held::NoFurtherThanOpened => {
-                            o.2.is_some_and(|q| (p - SYNTH_RATE).abs() <= (q - SYNTH_RATE).abs())
-                        }
-                    };
-                    !r.0 || (r.1 == Some(28_800) && r.2.is_some_and(by))
-                };
                 // Stopped may give figures where live at that second gave
                 // none: live settles a quarter to 0.6 s behind what it has
                 // heard, on main too. Its figures meet the same floor
                 // (Norm 88 on #2696, #2729).
-                if let Some(k) = known {
-                    !(within(&live, k) && within(&s, k))
-                } else {
-                    parts((&live, live_beats)) || parts((&s, s_beats))
-                }
+                parts((&live, live_beats)) || parts((&s, s_beats))
             }
         };
         if !settling && parted {
