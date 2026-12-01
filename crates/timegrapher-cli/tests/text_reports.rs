@@ -130,7 +130,8 @@ fn a_positions_session_writes_its_positions_report() {
 }
 
 /// A session with the four 45° stops gives the Dynamic Poise report: the
-/// eight stops in the pane's order, the Mean row and core's sentence,
+/// eight stops in the pane's order, named as the pane names them (core
+/// `Position::label`, Hugh on #2128), the Average row and core's sentence,
 /// the same words `poise[0].fit.text` gives, wrapped.
 #[test]
 fn a_poise_session_writes_its_poise_report() {
@@ -153,18 +154,26 @@ fn a_poise_session_writes_its_poise_report() {
         "no date for a folder not named by its start: {text}"
     );
     let order = [
-        "Crown Down (CD, 9H)",
+        "Crown Down (9H)",
         "7:30 Up (7H30)",
-        "Crown Left (CL, 6H)",
+        "Crown Left (6H)",
         "4:30 Up (4H30)",
-        "Crown Up (CU, 3H)",
+        "Crown Up (3H)",
         "1:30 Up (1H30)",
-        "Crown Right (CR, 12H)",
+        "Crown Right (12H)",
         "10:30 Up (10H30)",
     ];
     let at: Vec<usize> = order.iter().map(|p| text.find(p).expect(p)).collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "{text}");
-    assert!(text.lines().any(|l| l.starts_with("Mean")), "{text}");
+    // No common code (CD, CU) in the Dynamic Poise report (#2128).
+    for code in ["(CD", "(CL", "(CU", "(CR"] {
+        assert!(!text.contains(code), "{code}: {text}");
+    }
+    assert!(text.lines().any(|l| l.starts_with("Average ")), "{text}");
+    assert!(
+        text.contains("From Average") && !text.contains("Mean"),
+        "{text}"
+    );
     let words = doc["poise"][0]["fit"]["text"].as_str().unwrap();
     let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat(text).contains(&flat(words)), "{words}\n{text}");

@@ -31,13 +31,14 @@ pub fn fastest_name(deg: f64) -> String {
     format!("Fastest {}", poise::hour_code(deg))
 }
 
-/// The table's Mean row's name, its rate in the cell beside it.
-pub const MEAN: &str = "Mean";
+/// The table's Average row's name, its rate in the cell beside it, and
+/// the picture's: "Average" in every test (Hugh on #2128).
+pub const AVERAGE: &str = "Average";
 
-/// The mean's name on the picture, with its rate: "Mean +1.2".
+/// The average's name on the picture, with its rate: "Average +1.2".
 pub fn mean_name(mean: f64) -> String {
     format!(
-        "{MEAN} {}",
+        "{AVERAGE} {}",
         true_minus(&signed_text(mean, base_digits::RATE))
     )
 }
@@ -52,7 +53,7 @@ pub fn points(readings: &[Reading]) -> Vec<(f64, f64, Option<f64>)> {
         .collect()
 }
 
-/// The table's Mean over the upright positions of `readings`, s/d (core
+/// The table's Average over the upright positions of `readings`, s/d (core
 /// `sourced_indices_over`, repeat readings of a position averaged first).
 pub fn mean(readings: &[Reading]) -> Option<f64> {
     let figures = crate::text_report::figures(readings);
@@ -196,7 +197,7 @@ pub struct Picture {
     pub fastest: Option<Named>,
     /// Where the labels sit clear of the wave: the slowest hour, degrees.
     pub slowest_deg: Option<f64>,
-    /// The table's Mean over the upright positions, drawn with the wave.
+    /// The table's Average over the upright positions, drawn with the wave.
     pub mean: Option<Named>,
     /// The rate scale: [lo, hi, step], in `unit`.
     pub axis: [f64; 3],
@@ -209,7 +210,7 @@ pub struct Picture {
     /// from 12H.
     pub hours: Vec<(f64, &'static str)>,
     /// The pane's title ([`TITLE`]), the across axis's name, the dial's
-    /// key and the table's Mean row's name ([`MEAN`]).
+    /// key and the table's Average row's name ([`AVERAGE`]).
     pub title: &'static str,
     pub hour_axis: &'static str,
     pub dial_key: &'static str,
@@ -277,7 +278,7 @@ pub fn picture(readings: &[Reading], fit: Option<&PoiseFit>) -> Picture {
         title: TITLE,
         hour_axis: HOUR_AXIS,
         dial_key: DIAL_KEY,
-        mean_title: MEAN,
+        mean_title: AVERAGE,
         rate_title: crate::steadiness::SeriesKind::Rate.title(),
     }
 }
@@ -347,7 +348,7 @@ mod tests {
     fn the_words_are_the_apps() {
         assert_eq!(points_key(8), "Upright positions (8)");
         assert_eq!(fastest_name(90.0), "Fastest 3H");
-        assert_eq!(mean_name(-1.24), "Mean \u{2212}1.2");
+        assert_eq!(mean_name(-1.24), "Average \u{2212}1.2");
         assert_eq!(dot_text(2.0, Some(0.3)), "+2.0 ± 0.3 s/d");
         let codes: Vec<&str> = hours().into_iter().map(|h| h.1).collect();
         assert_eq!(
