@@ -813,12 +813,32 @@ mod tests {
         assert_eq!(cuts.run_cut(&beats, 75.0, 81.0), 70.0);
         let at = cuts.run_cut(&beats, 75.0, 90.0);
         assert!((at - (85.0 - EDGE_S)).abs() < 1e-9, "{at}");
-        // A pause of 1.8 s is no cut.
+        // A pause of 1.8 s is no pause, but 1.8 s with no good beat is a
+        // cut in the count (#2739): before the first good beat after it.
         let even: Vec<Beat> = beats_to(100.0)
             .into_iter()
             .filter(|b| !(82.1..83.7).contains(&b.time))
             .collect();
-        assert_eq!(cuts.run_cut(&even, 75.0, 90.0), 70.0);
+        let at = cuts.run_cut(&even, 75.0, 90.0);
+        assert!((at - (83.8 - EDGE_S)).abs() < 1e-9, "{at}");
+        let poor: Vec<Beat> = beats_to(100.0)
+            .into_iter()
+            .map(|b| Beat {
+                quality: if (82.1..83.7).contains(&b.time) {
+                    0.1
+                } else {
+                    1.0
+                },
+                ..b
+            })
+            .collect();
+        assert!((cuts.run_cut(&poor, 75.0, 90.0) - at).abs() < 1e-9);
+        // 0.6 s with no good beat (two beats missed) is no cut.
+        let short: Vec<Beat> = beats_to(100.0)
+            .into_iter()
+            .filter(|b| !(82.1..82.5).contains(&b.time))
+            .collect();
+        assert_eq!(cuts.run_cut(&short, 75.0, 90.0), 70.0);
         // A masked stretch cuts at both ends, as a break of no width.
         let m = mask_breaks(&[(60.0, 70.0), (20.0, 25.0), (25.0, 26.0)]);
         let at: Vec<f64> = m.iter().map(|b| b.audio_s).collect();
