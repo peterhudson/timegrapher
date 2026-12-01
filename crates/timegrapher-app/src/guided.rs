@@ -14,6 +14,7 @@ pub(crate) use complication_grid::complication_hover_ids;
 use complication_grid::{complication_grid, complication_text};
 mod free_grid;
 mod heard;
+mod words;
 use crate::app::Position;
 use crate::theme;
 use eframe::egui::{self, RichText, Vec2};
@@ -23,13 +24,15 @@ pub(crate) use free_grid::row_hover;
 pub use free_grid::{free_table, mark_ended_in_settle};
 use timegrapher_core::clock::ClockFit;
 use timegrapher_core::figure_text::base_digits::{AMPLITUDE, BEAT_ERROR, RATE};
-use timegrapher_core::figure_text::{fixed_text, signed_text, true_minus};
+use timegrapher_core::figure_text::{duration_text, fixed_text, signed_text, true_minus};
 use timegrapher_core::library::TakeTest;
+use timegrapher_core::poise_picture::AVERAGE;
 use timegrapher_core::reading_text::WindHours;
 use timegrapher_core::session::{self, Measurement, Reading, SourcedFigures};
 use timegrapher_core::steadiness::SeriesKind;
 use timegrapher_core::stream::BeatLog;
 use timegrapher_core::{complication, csv, poise, text_report};
+pub use words::position_label;
 
 /// The file a finished test just after winding is saved to, from the
 /// pane or beside a saved take, for the same six positions 24
@@ -896,8 +899,9 @@ impl Test {
     }
 }
 
-/// The title for the position under way: "Dial Up (1 of 6)", and in the
-/// 24 hour half "Dial Up (1 of 6, 24.1 h After Full Wind)".
+/// The title for the position under way, with its buttons' code: "Crown
+/// Down (9H, 1 of 8)", "Dial Up (DU, 1 of 6, 24.1 h After Full Wind)",
+/// "Complication On (2 of 3)" (its name is its code, Hugh on #2128).
 fn step_title(test: &Test) -> String {
     step_title_at(test, test.step)
 }
@@ -906,9 +910,13 @@ fn step_title(test: &Test) -> String {
 fn step_title_at(test: &Test, step: usize) -> String {
     let i = step.min(test.order().len() - 1);
     let (name, n, of) = (test.step_name(i), step + 1, test.order().len());
+    let code = match test.kind {
+        Kind::Complication => String::new(),
+        _ => format!("{}, ", test.step_code(i)),
+    };
     match test.wind_h() {
-        Some(h) => format!("{name} ({n} of {of}, {h:.1} h After Full Wind)"),
-        None => format!("{name} ({n} of {of})"),
+        Some(h) => format!("{name} ({code}{n} of {of}, {h:.1} h After Full Wind)"),
+        None => format!("{name} ({code}{n} of {of})"),
     }
 }
 
@@ -1021,7 +1029,7 @@ fn phase_words(test: &Test, phase: Phase) -> (String, String, f32) {
         ),
         Phase::Measuring(done) => (
             step_title(test),
-            format!("Measuring, {done:.0} of {measure:.0} s"),
+            format!("Measuring, {done:.0} s of {}", duration_text(measure)),
             ((settle + done) / (settle + measure)) as f32,
         ),
         Phase::Paused => (
@@ -1131,7 +1139,6 @@ fn step_buttons(
     first_w: f32,
     restart_w: f32,
 ) -> Option<Action> {
-    let (settle, measure) = (test.settle_s, test.measure_s);
     let code = test.step_code(test.step);
     let name = test.step_name(test.step);
     let state = test.step_state(test.step);
@@ -1142,19 +1149,7 @@ fn step_buttons(
             ui.allocate_space(Vec2::new(0.0, 26.0));
         }
         Phase::Turn => {
-            let n = test.step + 1;
-            let (next, next_hint) = match test.next_position() {
-                Some(_) => (
-                    format!("Start {} Measurement", test.step_code(n)),
-                    format!(
-                        "Press once the watch is {}: it settles for {settle:.0} s, \
-                         then {} is measured for {measure:.0} s",
-                        test.step_state(n),
-                        test.step_name(n)
-                    ),
-                ),
-                None => (String::new(), String::new()),
-            };
+            let (next, next_hint) = test.start_button();
             if slot(ui, first_w, theme::primary(ui, &next))
                 .on_hover_text(next_hint)
                 .clicked()
@@ -1445,9 +1440,9 @@ const LABEL_W: f32 = 150.0;
 /// first `t.rows.len()` hold figures; `status` names what the next row is
 /// doing (settling, measuring) while the test runs. Then the means, and
 /// for the Positions Test the largest difference, vertical less
-/// horizontal and any conditions. The Dynamic Poise table calls its means
-/// Mean, as its words do, and has no largest difference, an NIHS figure
-/// for the six (Hugh's spec).
+/// horizontal and any conditions. Both call their means Average (Hugh on
+/// #2128); the Dynamic Poise table has no largest difference, an NIHS
+/// figure for the six (Hugh's spec).
 fn table_grid(
     ui: &mut egui::Ui,
     (id, kind): (&str, Kind),
@@ -1457,11 +1452,7 @@ fn table_grid(
 ) {
     let pal = theme::pal(ui);
     let poise = kind == Kind::Poise;
-    let (mean_word, from_word) = if poise {
-        ("Mean", "From Mean")
-    } else {
-        ("Average", "From Average")
-    };
+    let (mean_word, from_word) = (AVERAGE, "From Average");
     let (fw, from_w, gap) = widths(ui, poise, from_word);
     // The dimming's key over the table, as the Power Reserve table's;
     // the Dynamic Poise pane's is in its Info panel (#1537).
@@ -1469,7 +1460,7 @@ fn table_grid(
     let be_hint = crate::reserve::beat_error_hint(
         "As a size, from the unlock, or from the drop where the unlock isn't found.",
     );
-    let slots = table_slots(&t.rows, kind.order(), poise);
+    let slots = table_slots(&t.rows, kind);
     // The Dynamic Poise table says how long each stop was read, as This
     // Take's does (Peter, 2026-11-18).
     let dur = poise && !t.durations.is_empty();
@@ -1509,7 +1500,7 @@ fn table_grid(
                         );
                     }
                     None => {
-                        let label = p.map_or_else(String::new, |p| position_label(p.core()));
+                        let label = p.map_or_else(String::new, |p| kind.row_label(p.core()));
                         let short = t.short.iter().find(|s| s.0 == label).map(|s| s.1);
                         pending_row(ui, (label, fw, dur, short), status.take(), live);
                     }
@@ -1548,22 +1539,19 @@ fn table_grid(
 /// A table's rows top to bottom, each with the position it is of, placed
 /// by its position, never by its count, so each position is listed once
 /// (#1855: the Dynamic Poise table listed Crown Up twice and lost 7H30).
-/// `fixed` (Dynamic Poise): each position of `order` in its stand slot,
-/// read or not, never reordering (Hugh and Trevor on #1964); then any row
-/// of a position not in `order`. Otherwise (the Positions Test's tables,
-/// which keep the order their rows come in, #1853): every row read, then
-/// each position of `order` with no row.
-pub(crate) fn table_slots(
-    rows: &[Row],
-    order: &[Position],
-    fixed: bool,
-) -> Vec<(Option<usize>, Option<Position>)> {
-    let row_of = |p: Position| rows.iter().position(|r| position_label(p.core()) == r.0);
+/// Matched by [`Kind::row_label`]. Dynamic Poise: each of its order in its
+/// stand slot, read or not, never reordering (Hugh and Trevor on #1964);
+/// then any row of a position not in it. Otherwise (the Positions Test's
+/// tables, which keep their rows' order, #1853): every row read, then
+/// each position of the order with no row.
+pub(crate) fn table_slots(rows: &[Row], kind: Kind) -> Vec<(Option<usize>, Option<Position>)> {
+    let (order, fixed) = (kind.order(), kind == Kind::Poise);
+    let row_of = |p: Position| rows.iter().position(|r| kind.row_label(p.core()) == r.0);
     let of = |label: &str| {
         order
             .iter()
             .copied()
-            .find(|p| position_label(p.core()) == label)
+            .find(|p| kind.row_label(p.core()) == label)
     };
     if !fixed {
         let read = rows.iter().enumerate().map(|(i, r)| (Some(i), of(&r.0)));
@@ -2227,15 +2215,9 @@ fn test_footer(ui: &mut egui::Ui, t: &Test) {
     let pal = theme::pal(ui);
     ui.add(
         egui::Label::new(
-            RichText::new(format!(
-                "Each position settles {:.0} s and is measured for {:.0} s. Beat \
-                     error is a size: which beat is longer depends on the beat the \
-                     analysis locked on first. Save the session to keep the positions \
-                     with the sound; the command line reads it the same way.",
-                t.settle_s, t.measure_s
-            ))
-            .small()
-            .color(pal.text_tertiary),
+            RichText::new(t.footer_text())
+                .small()
+                .color(pal.text_tertiary),
         )
         .wrap(),
     );
@@ -2285,7 +2267,7 @@ pub fn table(readings: &[Reading], kind: Kind) -> Table {
     let notes = readings
         .iter()
         .flat_map(|r| {
-            text_report::conditions(&position_label(r.position), r.bph_set, &r.measurement)
+            text_report::conditions(&kind.row_label(r.position), r.bph_set, &r.measurement)
         })
         .collect();
     let mut t = table_of(&figures, notes, kind);
@@ -2361,7 +2343,7 @@ fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> T
             .iter()
             .map(|&(p, rate, amp, be, _)| {
                 (
-                    position_label(p),
+                    kind.row_label(p),
                     rate,
                     rate.zip(ix.x).filter(|_| averaged).map(|(x, x0)| x - x0),
                     amp,
@@ -2559,26 +2541,16 @@ pub fn saved_comparison(later: &FullWind) -> Option<Comparison> {
     )
 }
 
-/// A position as the app names it: "Crown Up (CU, 3H)", the hobby
-/// code with the Swiss laboratory name beside it, or "Dial Up (DU)".
-pub fn position_label(p: session::Position) -> String {
-    p.display_label()
-}
-
 /// The table as text a spreadsheet takes: a header, a row for each
 /// position, the means, then the largest difference, the vertical less
 /// horizontal figures and any conditions, one a line. Fields are split by
 /// `sep` (a comma for a CSV file, a tab for the clipboard) and quoted by
 /// core [`csv::field`]; numbers use a plain minus sign.
-/// The Dynamic Poise table's means are Mean, as on its pane, with no
-/// largest difference and no vertical less horizontal.
+/// The Dynamic Poise table has no largest difference and no vertical
+/// less horizontal.
 pub fn table_text(t: &Table, sep: char, kind: Kind) -> String {
     let poise = kind == Kind::Poise;
-    let (mean_word, from_word) = if poise {
-        ("Mean", "From Mean (s/d)")
-    } else {
-        ("Average", "From Average (s/d)")
-    };
+    let (mean_word, from_word) = (AVERAGE, "From Average (s/d)");
     let num = |v: Option<f64>, d: usize| v.map_or_else(String::new, |x| fixed_text(x, d));
     let line = |cells: &[String]| {
         let mut l = cells
@@ -2819,8 +2791,8 @@ fn rows_text(readings: &[Reading], kind: Kind, sep: char) -> String {
     out
 }
 
-/// The Dynamic Poise table's Mean rate, and its name on the picture's
-/// mean line and ring, "Mean +4.0", as the table's Mean row shows it.
+/// The Dynamic Poise table's Average rate, and its name on the picture's
+/// average line and ring, "Average +4.0", as its Average row shows it.
 pub fn poise_mean(readings: &[Reading]) -> Option<(f64, String)> {
     let m = timegrapher_core::poise_picture::mean(readings)?;
     Some((m, timegrapher_core::poise_picture::mean_name(m)))

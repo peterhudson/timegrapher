@@ -83,7 +83,7 @@ With a test in **Compare With**, the pane shows both:
 
 - **The table** has a column group for each test, headed by its amplitude
   range, the lower on the left, each with **Rate** and **Amplitude**, and
-  one **Mean** row. From Mean and Beat Error are in Info and Copy.
+  one **Average** row. From Average and Beat Error are in Info and Copy.
 - **Over the picture**, one line per wave, the lower amplitude first,
   each with its key: a filled point and solid line, or a hollow point and
   dashed line. "At 156–176°: 6.9 ± 0.4 s/d each way, fastest near 12H30
@@ -112,11 +112,11 @@ from its saved positions.
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 2 | The table | The eight positions in the stand's order, each in its own row whether read or not (a stop marked under 10 s says "Under 10 s"), each with its **Duration** (the time read, less settling and masked time), **Rate** (s/d), **From Mean** (its rate less the mean), **Amplitude** (°) and **Beat Error** (ms), then a **Mean** row. There is no Largest Difference: that is the six positions' figure (M8). |
+| 2 | The table | The eight positions in the stand's order, each in its own row whether read or not (a stop marked under 10 s says "Under 10 s"), each with its **Duration** (the time read, less settling and masked time), **Rate** (s/d), **From Average** (its rate less the average), **Amplitude** (°) and **Beat Error** (ms), then an **Average** row. Each stop is named by the hour, as on its buttons: "Crown Down (9H)", "7:30 Up (7H30)". There is no Largest Difference: that is the six positions' figure (M8). |
 | | The picture | Each rate at the hour that was at the top, with its ± (one standard error), in magenta. In Plot, along a line from 12H to 12H with a mark every 45° ("Hour at the top"). In Dial, round a watch face with 12H at the top, further out when faster. |
-| 6 | The mean | A dotted line in Plot, a dotted ring in Dial, named with its rate. |
+| 6 | The average | A dotted line in Plot, a dotted ring in Dial, named with its rate. |
 | 5 | The fitted wave | Once five positions are in, the wave the rate makes once round, in grey, with a line to its fastest hour. Until then, while a test runs, the space reads "Fitted once 5 positions are measured". A take opened again with fewer upright positions, such as a Positions Test's four, reads "Needs 5 upright positions to fit; this take has 4". |
-| 3 | The line over the picture | The wave in one line: its size each way from the mean with its ±, and its fastest hour, then the amplitudes it was measured at. Where the wave isn't clear of its ± (by 2 standard errors), no fastest hour is named. Where it has no ± at all, because each position was measured too briefly, Info says how long each needs. |
+| 3 | The line over the picture | The wave in one line: its size each way from the average with its ±, and its fastest hour, then the amplitudes it was measured at. Where the wave isn't clear of its ± (by 2 standard errors), no fastest hour is named. Where it has no ± at all, because each position was measured too briefly, Info says how long each needs. |
 | 4 | The heavy spot | A box on the picture: the hour at the top when it hangs lowest, with its ± in degrees, or **Not stated**. In Plot it sits in the emptiest corner, clear of the wave and the points where a corner is clear, and over them where none is. Info gives it too. |
 
 **Measured and inferred.** The wave and its fastest hour are what the
