@@ -337,7 +337,6 @@ fn take_name(session: &str) -> String {
         .to_string()
 }
 
-/// How `regress` reads a session: as its file says, without shape or cycles.
 /// The note for entry `e` of the session file `s`, which has nothing to
 /// read: the line `session` prints for it (Hugh 102 on #2159).
 fn left_out_note(s: &str, e: &timegrapher_core::session::RecordingEntry) -> String {
@@ -345,6 +344,7 @@ fn left_out_note(s: &str, e: &timegrapher_core::session::RecordingEntry) -> Stri
     format!("{s}: note: {}", left.text())
 }
 
+/// How `regress` reads a session: as its file says, without shape or cycles.
 fn session_opts() -> session_cmd::Options {
     session_cmd::Options {
         bph: None,
