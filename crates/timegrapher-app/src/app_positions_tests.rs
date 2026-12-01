@@ -1245,7 +1245,7 @@ fn a_settle_changed_after_a_test_leaves_the_test_alone() {
 /// loaded again give it back to the session.
 #[test]
 fn the_strip_and_the_test_read_one_settle() {
-    let base = std::env::temp_dir().join(format!("tg-app-one-settle-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("otg-app-settle-record-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let mut app = synthetic(20.0, 0.0);
