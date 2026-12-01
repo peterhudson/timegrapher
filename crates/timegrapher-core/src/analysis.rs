@@ -539,7 +539,7 @@ fn analyze_read(
 ) -> Analysis {
     let fs = audio.sample_rate as f64;
     let from_s = lead_s.unwrap_or(0.0);
-    let lock_rate = crate::timing::lock_rate(&log.beats, bph, &log.jumps);
+    let lock_rate = crate::timing::lock_rate(&log.beats, bph, &lock_cuts(&log.beats, &log.jumps));
     // Under 10 s the beats' averaged sound says whether a watch is heard.
     let beat_sound = log.beat_sound(&log.beats, &cfg.amplitude);
     let beats = log.beats;
@@ -877,7 +877,10 @@ fn fit_take(
     // stretch with no beats.
     let jumps = jump_breaks(jumps);
     let holes = crate::clean::Cuts::new(None, &jumps, &[]);
-    let cuts = holes.piece_cuts();
+    // Across a pause of more than `clean::GAP_S` between beats no beat
+    // count is known either, so it is a cut too, as in `session` (Norm on
+    // #2405): the one cut list for every fit over a stretch of beats.
+    let cuts = holes.fit_cuts(beats);
     // The readings take only the amplitude windows clear of the jumps, as
     // `session` does: the windows themselves are kept whole.
     let clear: Vec<AmplitudeWindow> = holes
@@ -1045,7 +1048,23 @@ fn settle_beat_error(summary: &mut Summary, why: crate::measure::DropWhy) {
 pub fn lock_rate_of(log: &crate::stream::BeatLog) -> Option<f64> {
     let from = lead_of(log, log.duration_s).unwrap_or(f64::NEG_INFINITY);
     let i = log.beats.partition_point(|b| b.time < from);
-    crate::timing::lock_rate(&log.beats[i..], log.bph, &log.jumps)
+    crate::timing::lock_rate(&log.beats[i..], log.bph, &lock_cuts(&log.beats, &log.jumps))
+}
+
+/// Where the lock's rate ([`crate::timing::lock_rate`]) is cut: at each of
+/// the log's `jumps` and before each beat after a pause of more than
+/// [`crate::clean::GAP_S`] (`clean::beat_pauses`, the pause rule of
+/// [`crate::clean::Cuts::fit_cuts`]), so the lock is judged on no fit the
+/// headline cuts (Norm on #2405).
+fn lock_cuts(beats: &[Beat], jumps: &[f64]) -> Vec<f64> {
+    let mut cuts: Vec<f64> = jumps
+        .iter()
+        .copied()
+        .chain(crate::clean::beat_pauses(beats))
+        .collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup();
+    cuts
 }
 
 /// Whether the lock a beat log `log` was read at is judged off every
