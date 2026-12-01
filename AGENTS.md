@@ -106,7 +106,7 @@ move.
 ## Code shape
 
 Functions at most 100 lines and cyclomatic complexity at most 25, enforced in CI; a
-function already over a cap may only shrink. File length is the code reviewer's
+function already over a cap carries a Clippy mark, and the list of marks only shrinks. File length is the code reviewer's
 call (#2804): one file, one concern. The reviewer asks for a split by responsibility
 whenever one is obvious, at any length, and may let a file that really is one concern
 go past about 3,000 lines. Moving one function only to cut the line count is not a split.
