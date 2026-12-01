@@ -66,6 +66,36 @@ fn stream(r: &mut Recorder, parent: &Path) -> PathBuf {
     copy.dir
 }
 
+/// A reader holding the hours here (the app's Stop read, #2779) keeps
+/// every one here, checked in the copy or not, until it lets go; then the
+/// next tidy lets them go as before.
+#[test]
+fn a_reader_holds_the_hours_here_until_it_lets_go() {
+    let (mut r, base) = fixture("released-held");
+    append_second(&mut r, 2);
+    let take = stream(&mut r, &base.join("unsorted"));
+    r.pause().unwrap();
+    let reader = std::sync::Arc::new(());
+    r.hold_hours_for(&reader);
+    let read_by = reader.clone();
+    stream(&mut r, &base.join("unsorted"));
+    // Long enough for the hour to be kept as FLAC and let go.
+    for _ in 0..50 {
+        r.tidy().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(r.releasing(), "let go while read");
+    assert_eq!(sound_in(r.dir()), ["audio-001.flac"]);
+    drop(reader);
+    r.tidy().unwrap();
+    assert!(r.releasing(), "let go while a clone reads");
+    drop(read_by);
+    tidy_all(&mut r);
+    assert_eq!(sound_in(r.dir()), Vec::<String>::new());
+    assert_eq!(sound_in(&take), ["audio-001.flac"]);
+    clean_up(r, &base);
+}
+
 /// A kept take stopped: its saved copy holds the closed hour, so the
 /// recording folder lets its own go, and reads it from the copy from then
 /// on. Carried on and saved again, the copy keeps the hour as it was and

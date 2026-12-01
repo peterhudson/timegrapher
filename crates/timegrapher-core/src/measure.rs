@@ -379,10 +379,10 @@ pub fn wait_short_title(title: &str) -> Option<String> {
 
 /// The whole seconds of a settle still to come, as every countdown says
 /// them: rounded up, so it reads 1 s until the settle is over, never 0 s
-/// (#2044: the cards and the Positions pane said the same settle 1 s
-/// apart).
+/// (#2044), but a rounding error over a whole second is that second: a
+/// 10 s settle's end less its start can be 10.000000000000002 (#2152).
 pub fn settle_seconds(left_s: f64) -> f64 {
-    left_s.ceil()
+    (left_s - 1e-6).ceil().max(1.0)
 }
 
 impl Wait {
@@ -1895,12 +1895,11 @@ mod tests {
         assert_eq!(super::wait_short_title(&w.title()), None, "short enough");
     }
 
-    /// Each wait has its short words and a sentence saying what the
-    /// figures need; a settle counts whole seconds up, so "0 s" never
-    /// shows while something is still left (#2007).
+    /// Each wait has its short words and a sentence saying what the figures
+    /// need; a settle counts whole seconds up, never "0 s" (#2007, #2152).
     #[test]
     fn every_wait_says_what_the_figures_need() {
-        use super::Wait;
+        use super::{settle_seconds as secs, Wait};
         let says = |w: Wait| (w.title(), w.text());
         let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
         assert_eq!(
@@ -1911,6 +1910,7 @@ mod tests {
             )
         );
         assert_eq!(Wait::Settling { left_s: 0.3 }.title(), "Settling, 1 s");
+        assert_eq!((secs((8.1 + 10.0) - 8.1), secs(1e-7)), (10.0, 1.0), "#2152");
         assert_eq!(
             says(Wait::NoBeats),
             pair(

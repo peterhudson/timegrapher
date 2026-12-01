@@ -1015,6 +1015,96 @@ fn a_save_before_the_stop_is_not_kept_but_save_again_is() {
     assert_eq!(kept, (true, 1), "Save Again's beats");
 }
 
+/// A take kept as it records (a watch's own take, as a guided test's
+/// is) keeps each closed hour in its take alone once a save has checked
+/// it there (#2040). Stopped, it is read from the session's own folder:
+/// none of its hours goes from there while that read is under way, so it
+/// reads whole with no fault, and they go once it is done (#2779: a
+/// Positions Test stopped said a missing audio-001.wav couldn't be read).
+#[test]
+fn a_stop_read_keeps_the_hours_it_reads_until_it_is_done() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-stop-read-held-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 40.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "held".into());
+    app.session.listen();
+    let info = app.info("held", 48000, 16);
+    let mut r = Recorder::start(&base.join("live"), info).unwrap();
+    r.keep_saved_hours_in_copy();
+    let scratch = r.dir().to_path_buf();
+    app.session.recorder = Some(r);
+    let tx = super::tests::queued_capture(&mut app, &base);
+    for (k, samples) in audio.samples.chunks(960).enumerate() {
+        let us = 3e6 + (k * 960) as f64 / 48_000.0 * 1e6;
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+        let samples = samples.to_vec();
+        tx.send(Event::Audio(Block { samples, at })).unwrap();
+    }
+    while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    app.stop();
+    // The save at the Stop checks the hour just closed in its copy, and
+    // the window lets go of the session's own each frame it can.
+    app.save_again();
+    app.wait_for_save();
+    let sounds = || {
+        std::fs::read_dir(&scratch)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("audio-"))
+            .count()
+    };
+    // The window tidies frame after frame, long enough for the hour to
+    // be kept as FLAC and let go, without taking the read in: the hour
+    // goes only once the read is done, so what it read is there to take.
+    let t = std::time::Instant::now();
+    while t.elapsed().as_secs() < 3 {
+        app.tidy_recording();
+        if sounds() == 0 {
+            app.poll_stop_read();
+            assert!(app.stop_read_waits().is_none(), "let go while it is read");
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    while app.stop_read_waits().is_some() {
+        app.poll_stop_read();
+        assert!(
+            t.elapsed().as_secs() < 120,
+            "the Stop read is still under way"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.poll_stop_read();
+    let (said, read) = (app.message.clone(), app.stopped_take().is_some());
+    // Once read, the hour goes to the take alone, as before.
+    while app.session.recorder.as_ref().unwrap().releasing() {
+        assert!(t.elapsed().as_secs() < 120, "let go in time");
+        app.tidy_recording();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let left = sounds();
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
+    // The save's own note may show; no fault does.
+    assert!(
+        !said.as_ref().is_some_and(|m| m.1),
+        "a fault at the Stop: {said:?}"
+    );
+    assert!(read, "the take stopped is read whole");
+    assert_eq!(left, 0, "the session's own copy is let go once read");
+}
+
 /// What each reading card's figure says on hover, Rate, Amplitude and
 /// Beat Error, in `app` drawn whole: the tooltip that names the whole
 /// take, or "" where none does.
