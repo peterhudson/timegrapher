@@ -839,3 +839,92 @@ fn a_position_joins_only_its_heard_stretches() {
         "no cut at the join {join}: {breaks:?}"
     );
 }
+
+/// What the steadiness tests are doing shows in the pane's toolbar, in the
+/// room its controls leave, so neither the plots nor the controls move
+/// while they run, in a Steadiness pane and in Isochronism, wide or so
+/// narrow its controls fold (Hugh 101 on #2790; Peter, 1 Dec 2026: the
+/// line at the pane's top pushed everything in it down).
+#[test]
+fn the_tests_running_moves_no_plot_and_no_control() {
+    let ctx = super::tests::themed();
+    let mut app = synthetic(400.0, 6.0);
+    let log = steady::log_of(app.bench.recording.live.as_ref().unwrap()).unwrap();
+    let mut answer = steady::compute(&log, None);
+    // Read over every beat heard, so none starts again on its own.
+    answer.heard_s = f64::INFINITY;
+    app.bench.results.steady = Some((app.bench.take.rev, answer));
+    // A run that never answers: its sender kept, so it stays under way.
+    let (held, rx) = std::sync::mpsc::channel();
+    let mut rx = Some(rx);
+    let working = format!("{}…", steady::stage_text(0));
+    for pane in [Pane::SteadyCusum, Pane::Isochronism] {
+        for w in [1400.0, 420.0, 300.0] {
+            let mut draw = |app: &mut TimegrapherApp, running: bool| {
+                if running {
+                    let rx = rx.take().unwrap_or_else(|| {
+                        let job = app.bench.results.steady_job.take().expect("the run kept");
+                        job.rx
+                    });
+                    let rev = app.bench.take.rev;
+                    app.bench.results.steady_job = Some(results::SteadyJob { rev, rx });
+                } else if let Some(job) = app.bench.results.steady_job.take() {
+                    rx = Some(job.rx);
+                }
+                let mut out = None;
+                // Thrice, as a toolbar folds on last frame's widths.
+                for _ in 0..3 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            Vec2::new(w, 700.0),
+                        )),
+                        ..Default::default()
+                    };
+                    out = Some(ctx.run(input, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            app.pane_tools(ui, pane);
+                            ui.add_space(4.0);
+                            match pane.steady_view() {
+                                Some(view) => app.steady_pane(ui, view),
+                                None => app.isochronism_pane(ui),
+                            }
+                        });
+                    }));
+                }
+                assert_eq!(
+                    app.bench.results.steady_job.is_some(),
+                    running,
+                    "{} at {w}: the run as set",
+                    pane.title()
+                );
+                let mut texts = Vec::new();
+                fn flat(s: &egui::Shape, into: &mut Vec<(String, egui::Pos2)>) {
+                    match s {
+                        egui::Shape::Text(t) => into.push((t.galley.text().into(), t.pos)),
+                        egui::Shape::Vec(v) => v.iter().for_each(|s| flat(s, into)),
+                        _ => {}
+                    }
+                }
+                for c in &out.unwrap().shapes {
+                    flat(&c.shape, &mut texts);
+                }
+                (texts, theme::tools_drawn_at(&ctx))
+            };
+            let (idle, idle_tools) = draw(&mut app, false);
+            let (busy, busy_tools) = draw(&mut app, true);
+            let at = format!("{} at {w}", pane.title());
+            assert_eq!(idle_tools, busy_tools, "{at}: a control moved or folded");
+            for t in &idle {
+                assert!(busy.contains(t), "{at}: {t:?} moved while the tests ran");
+            }
+            if w > 1000.0 {
+                assert!(
+                    busy.iter().any(|(t, _)| t.starts_with(&working)),
+                    "{at}: no \"{working}\" in {busy:?}"
+                );
+            }
+        }
+    }
+    drop(held);
+}
