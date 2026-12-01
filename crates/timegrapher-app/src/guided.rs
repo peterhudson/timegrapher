@@ -2575,7 +2575,7 @@ pub fn position_label(p: session::Position) -> String {
 /// horizontal figures and any conditions, one a line. Fields are split by
 /// `sep` (a comma for a CSV file, a tab for the clipboard) and quoted by
 /// core [`csv::field`]; numbers use a plain minus sign.
-/// The Dynamic Poise table's has no largest difference and no vertical
+/// The Dynamic Poise table has no largest difference and no vertical
 /// less horizontal.
 pub fn table_text(t: &Table, sep: char, kind: Kind) -> String {
     let poise = kind == Kind::Poise;

@@ -230,8 +230,9 @@ pub static POSITION: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      readings, profile, distributions and Steadiness then use only this position's beats."
             .into(),
         format!(
-            "- The settling after a move, the guided tests' Settle ({SETTLE_S:.0} s unless \
-     set), is left out of the readings. A saved take notes each position."
+            "- The settling after a move, the guided tests' Settle ({} unless set), is left \
+     out of the readings. A saved take notes each position.",
+            duration_text(SETTLE_S)
         ),
     ])
 });
@@ -913,14 +914,14 @@ mod tests {
     /// under the control that sets it (#684).
     #[test]
     fn the_help_states_the_defaults_in_use() {
-        let settle = format!("Settle ({SETTLE_S:.0} s unless");
+        let settle = format!("Settle ({} unless", duration_text(SETTLE_S));
         assert!(super::POSITION.concat().contains(&settle));
         let lift = format!("Lift is the default {DEFAULT_LIFT_DEG:.0}°");
         assert!(super::CALIBRE.concat().contains(&lift));
         let test = super::POSITIONS_TEST.concat();
         let measure = format!(
-            "time under Each Position ({:.0} s unless",
-            crate::guided::MEASURE_S
+            "time under Each Position ({} unless",
+            duration_text(crate::guided::MEASURE_S)
         );
         assert!(test.contains(&settle) && test.contains(&measure), "{test}");
         assert!(!test.contains("under Measure"), "{test}");
