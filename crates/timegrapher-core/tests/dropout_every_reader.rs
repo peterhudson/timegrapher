@@ -40,7 +40,7 @@ fn take(gap_s: f64) -> Audio {
     let zeros = (gap_s * fs).round() as usize;
     audio
         .samples
-        .splice(at..at, std::iter::repeat(0.0).take(zeros));
+        .splice(at..at, std::iter::repeat_n(0.0, zeros));
     audio
 }
 
