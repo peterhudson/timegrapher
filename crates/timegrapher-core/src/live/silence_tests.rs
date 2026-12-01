@@ -158,9 +158,9 @@ fn a_watch_at_16_db_back_from_a_silence_early_in_a_take_reads_its_own_rate() {
     assert!(p.is_empty(), "{p:#?}");
 }
 
-/// A pass reads from the end of a silence a second or more long, or from
-/// where the window's opening zeros end; silence at its end, or a short
-/// one inside it, is read as it is.
+/// A pass reads from the end of a silence a second or more long, told
+/// from its tail by the sound before the window; silence at its end, or a
+/// short one, is read as it is.
 #[test]
 fn a_pass_reads_the_sound_after_a_digital_silence() {
     let fs = 1000.0;
@@ -169,10 +169,6 @@ fn a_pass_reads_the_sound_after_a_digital_silence() {
     let cat = |parts: &[Vec<f32>]| parts.concat();
     assert_eq!(sound_after_silence(&sound(4000), fs), 0);
     assert_eq!(sound_after_silence(&zeros(4000), fs), 0);
-    assert_eq!(
-        sound_after_silence(&cat(&[zeros(300), sound(3700)]), fs),
-        300
-    );
     assert_eq!(
         sound_after_silence(&cat(&[sound(1000), zeros(1500), sound(1500)]), fs),
         2500
@@ -187,10 +183,17 @@ fn a_pass_reads_the_sound_after_a_digital_silence() {
         0,
         "a watch going quiet is read as it is"
     );
-    // A pass waits for 3 s of a 4 s window after it.
-    assert_eq!(
-        pass_sound(&cat(&[zeros(1000), sound(3000)]), fs, 4.0),
-        Some(1000)
-    );
-    assert_eq!(pass_sound(&cat(&[zeros(1001), sound(2999)]), fs, 4.0), None);
+    // A window opening on the last 0.3 s of a silence, told by the sound
+    // before it; a 0.3 s dropout is read as it is.
+    let tail = cat(&[zeros(1000), zeros(300), sound(3700)]);
+    assert_eq!(pass_sound(&tail, 4000, fs, 3.0), Some(300));
+    let dropout = cat(&[sound(1000), zeros(300), sound(3700)]);
+    assert_eq!(pass_sound(&dropout, 4000, fs, 3.0), Some(0));
+    // A lock waits for 3 s of a 4 s window after a silence; a lock held,
+    // for a second.
+    assert_eq!(sound_needed_s(4.0, false), 3.0);
+    assert_eq!(sound_needed_s(4.0, true), 1.0);
+    let wait = |z: usize| pass_sound(&cat(&[zeros(1000 + z), sound(4000 - z)]), 4000, fs, 3.0);
+    assert_eq!(wait(1000), Some(1000));
+    assert_eq!(wait(1001), None);
 }

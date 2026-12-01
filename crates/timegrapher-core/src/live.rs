@@ -1145,6 +1145,9 @@ impl LiveAnalyzer {
             ran = true;
         }
         ran |= self.rebuild_after_push(samples, ran);
+        // A pass reads its window and the sound just before it, which
+        // tells a silence's tail (`pass_sound`).
+        let keep = keep + silence_run(self.fs);
         if self.buf.len() > 2 * keep {
             let cut = self.buf.len() - keep;
             self.buf.drain(..cut);
@@ -1189,9 +1192,11 @@ impl LiveAnalyzer {
         let x = &buf[buf.len() - win..];
         // Only the sound since the latest digital silence is read, and a
         // pass waits for most of a window of it, as before the first pass
-        // (#2780).
-        let Some(heard) = pass_sound(x, fs, self.cfg.window_s) else {
-            self.wait_after_silence(buf.len() - win, x);
+        // (#2780). The sound before the window tells a silence's tail.
+        let lead = &buf[(buf.len() - win).saturating_sub(silence_run(fs))..];
+        let need_s = sound_needed_s(self.cfg.window_s, self.template.is_some());
+        let Some(heard) = pass_sound(lead, win, fs, need_s) else {
+            self.wait_after_silence(buf.len() - lead.len(), lead);
             return;
         };
         let x = &x[heard..];
@@ -1262,10 +1267,11 @@ impl LiveAnalyzer {
         self.take_nearest_standard();
     }
 
-    /// A pass with too little sound since a digital silence in its window
-    /// `x`, at `at` in the buffer: nothing in the silence is settled again,
-    /// and the amplitude's grid starts afresh after it. Before the first
-    /// pass of a take nothing is done, as before.
+    /// A pass with too little sound since a digital silence in `x`, its
+    /// window and the sound before it, at `at` in the buffer: nothing in
+    /// the silence is settled again, and the amplitude's grid starts
+    /// afresh after it. Before the first pass of a take nothing is done,
+    /// as before.
     fn wait_after_silence(&mut self, at: usize, x: &[f32]) {
         let heard = sound_after_silence(x, self.fs);
         if heard == 0 {
@@ -2394,9 +2400,16 @@ pub(crate) fn locks_on(x: &[f32], env: &[f32], fs: f64, beats: &[Beat], min_snr:
 /// `x`, as [`LiveAnalyzer`]'s pass reads it: its envelope, the rate it
 /// guesses there, the beats at that rate, and [`locks_on`]. None where it
 /// doesn't lock.
-pub(crate) fn lock_rate_in(x: &[f32], fs: f64, a: &AnalysisConfig, min_snr: f32) -> Option<u32> {
+pub(crate) fn lock_rate_in(
+    x: &[f32],
+    win: usize,
+    fs: f64,
+    a: &AnalysisConfig,
+    min_snr: f32,
+) -> Option<u32> {
     let window_s = LiveConfig::default().window_s;
-    let x = &x[pass_sound(x, fs, window_s)?..];
+    let need_s = sound_needed_s(window_s, false);
+    let x = &x[x.len() - win..][pass_sound(x, win, fs, need_s)?..];
     let env = envelope(x, fs, &a.envelope);
     // No beat in it can stand `min_snr` over the floor where no sample
     // does, and none clips where no sample clips: then it cannot lock,
@@ -2418,28 +2431,48 @@ pub(crate) fn lock_rate_in(x: &[f32], fs: f64, a: &AnalysisConfig, min_snr: f32)
 /// listening's lock on the same passes (#2548).
 pub(crate) const PASS_SOUND_SHARE: f64 = 0.75;
 
-/// Where the sound a pass reads starts in its window `x` of up to
-/// `window_s` seconds ([`sound_after_silence`]), or `None` while it holds
-/// less than [`PASS_SOUND_SHARE`] of a window: a pass waits for most of a
-/// window of sound, at a take's start and after a digital silence alike.
+/// Where the sound a pass reads starts in its window, the last `win`
+/// samples of `x` (whatever is before them is the sound before the
+/// window, up to [`silence_run`] of it), or `None` while the window holds
+/// less than `need_s` of sound after a silence ([`sound_after_silence`]).
 /// A window half silent has no signal figure (its envelope's median is
 /// zero), and one that opens on silence tracks the beats from a start
 /// with no beat in it: back from a dropout, live read a loud watch at
 /// thousands of s/d off its first beats (#2780).
-pub(crate) fn pass_sound(x: &[f32], fs: f64, window_s: f64) -> Option<usize> {
-    let from = sound_after_silence(x, fs);
-    ((x.len() - from) as f64 >= PASS_SOUND_SHARE * window_s * fs).then_some(from)
+pub(crate) fn pass_sound(x: &[f32], win: usize, fs: f64, need_s: f64) -> Option<usize> {
+    let lead = x.len() - win;
+    let from = sound_after_silence(x, fs).saturating_sub(lead);
+    ((win - from) as f64 >= need_s * fs).then_some(from)
+}
+
+/// The sound a pass waits for, seconds, in a window of `window_s`: for a
+/// lock, [`PASS_SOUND_SHARE`] of a window, at a take's start and after a
+/// digital silence alike; on a lock held, [`beats::ONSET_BLOCK_S`] after
+/// a silence, a stretch that holds a beat at every standard rate, so the
+/// watch is found again within about a second of its return (Norm on
+/// #2247).
+pub(crate) fn sound_needed_s(window_s: f64, locked: bool) -> f64 {
+    if locked {
+        beats::ONSET_BLOCK_S
+    } else {
+        PASS_SOUND_SHARE * window_s
+    }
+}
+
+/// The shortest digital silence a pass reads past, samples:
+/// [`beats::ONSET_BLOCK_S`], longer than the slowest standard rate's
+/// beat, so never the quiet between a watch's beats, nor a dropout of a
+/// fraction of a second.
+pub(crate) fn silence_run(fs: f64) -> usize {
+    (beats::ONSET_BLOCK_S * fs) as usize
 }
 
 /// Where the sound after the latest digital silence in `x` starts,
 /// samples: the end of the latest run of exact zeros at least
-/// [`beats::ONSET_BLOCK_S`] long (longer than the slowest standard
-/// rate's beat, so never the quiet between a watch's beats) that sound
-/// follows, or of the zeros `x` opens on, however few: the tail of a
-/// silence the window slides off. Silence at the end, a watch going
-/// quiet, is read as it is. 0 with no such silence.
+/// [`silence_run`] long that sound follows. Silence at the end, a watch
+/// going quiet, is read as it is. 0 with no such silence.
 pub(crate) fn sound_after_silence(x: &[f32], fs: f64) -> usize {
-    let run = (beats::ONSET_BLOCK_S * fs) as usize;
+    let run = silence_run(fs);
     let Some(last) = x.iter().rposition(|&v| v != 0.0) else {
         return 0;
     };
@@ -2455,8 +2488,7 @@ pub(crate) fn sound_after_silence(x: &[f32], fs: f64) -> usize {
             zeros = 0;
         }
     }
-    // Silence the window opens on, the tail of one sliding out of it.
-    zeros
+    0
 }
 
 /// Averaging times offered for the readings, seconds: the app's Average

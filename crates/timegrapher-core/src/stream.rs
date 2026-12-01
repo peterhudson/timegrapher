@@ -1217,8 +1217,12 @@ impl Passes {
         fs: f64,
         a: &AnalysisConfig,
     ) -> Option<u32> {
-        let x = &sound[self.start(from, t) - from..t - from];
-        crate::live::lock_rate_in(x, fs, a, self.min_snr)
+        let start = self.start(from, t);
+        // With the sound before the window that tells a silence's tail,
+        // as live's pass reads it.
+        let lead = (start - from).min(crate::live::silence_run(fs));
+        let x = &sound[start - lead - from..t - from];
+        crate::live::lock_rate_in(x, t - start, fs, a, self.min_snr)
     }
 }
 
@@ -1231,7 +1235,8 @@ impl Passes {
 struct LockWatch {
     /// The rates windows locked on to, in the order found.
     rates: Vec<u32>,
-    /// The window's worth of sound before `tail_end`, the sample the last
+    /// The window's worth of sound before `tail_end`, and the sound before it
+    /// that tells a silence's tail (`Passes::lock`), the sample the last
     /// chunk listened to ended at, for the windows that reach back into it.
     tail: Vec<f32>,
     tail_end: usize,
@@ -1373,7 +1378,9 @@ impl LockWatch {
                 }
             }
         }
-        let keep = sound.len().min(passes.win);
+        // A window and the sound before it that tells a silence's tail
+        // (`Passes::lock`).
+        let keep = sound.len().min(passes.win + crate::live::silence_run(fs));
         self.tail = sound[sound.len() - keep..].to_vec();
         self.tail_end = to;
     }
