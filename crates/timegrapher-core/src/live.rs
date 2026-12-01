@@ -1341,7 +1341,7 @@ impl LiveAnalyzer {
         // stretch too quiet to follow: the watch's phase moved across a
         // hole (a dropout, a knock that cost a beat), so the count is a
         // guess. It is a jump.
-        if self.beats.last().is_some() && (resumed || count_off.abs() > 0.25) {
+        if self.beats.last().is_some() && (resumed || count_off.abs() > refused::ON_COUNT_BEATS) {
             self.jump_at(anchor_t, false);
         }
         // A pass heard by the timing alone does not time again the beats

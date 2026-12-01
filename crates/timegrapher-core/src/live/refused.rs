@@ -4,6 +4,12 @@
 
 use super::*;
 
+/// How far off a whole number of beats a beat may lie and still run on
+/// the count: a quarter of a beat. Further off, the watch's phase moved
+/// across a hole, so [`LiveAnalyzer::take_heard`] makes a jump there and
+/// [`LiveAnalyzer::window_fill`] does not fill.
+pub(super) const ON_COUNT_BEATS: f64 = 0.25;
+
 impl LiveAnalyzer {
     /// Where a pass takes its beats from, before its own span `from` to
     /// `to`, to fill the passes refused since the last beat settled: only
@@ -49,7 +55,8 @@ impl LiveAnalyzer {
         let runs_on = beats::anchor_of(local, off, fill, to, last, beat).is_none_or(|i| {
             let t = local[i].time + off;
             let (_, count_off) = beats::count_on(t, last, beat);
-            last.is_none_or(|l| t - l.time <= FILLED_GAP_BEATS * beat) && count_off.abs() <= 0.25
+            last.is_none_or(|l| t - l.time <= FILLED_GAP_BEATS * beat)
+                && count_off.abs() <= ON_COUNT_BEATS
         });
         if runs_on {
             fill

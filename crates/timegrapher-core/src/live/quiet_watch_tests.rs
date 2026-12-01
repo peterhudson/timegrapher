@@ -898,3 +898,33 @@ fn a_loud_watch_heard_again_after_a_dropout_reads_as_before() {
         }
     }
 }
+
+/// A quick window fills the refused passes before it only where its first
+/// beat there is on the count (Trevor 158 on #2696): hand-made beats, the
+/// first a beat and a third after the last settled one, within
+/// [`FILLED_GAP_BEATS`] but off the count, take the pass's own span; on
+/// the count, the fill.
+#[test]
+fn a_quick_window_fills_only_on_the_count() {
+    let a = watch_drawn(12.0, 30.0, 1);
+    let fs = a.sample_rate;
+    let mut live = LiveAnalyzer::new(fs, cfg_at(None));
+    fed(&mut live, &a.samples, fs);
+    let last = *live.beats.last().unwrap();
+    let beat = 3600.0 / 28_800.0;
+    let fill = Some(last.time + 0.5 * beat);
+    let (off, from) = (last.time - 1.0, last.time + 4.0 * beat);
+    let span = (off, from, from + 0.5);
+    let from_first = |first: f64| -> Vec<Beat> {
+        (0..6)
+            .map(|k| Beat {
+                time: first + k as f64 * beat - off,
+                ..last
+            })
+            .collect()
+    };
+    let on = from_first(last.time + beat);
+    assert_eq!(live.window_fill(fill, &on, span, beat), fill.unwrap());
+    let off_count = from_first(last.time + (1.0 + 1.0 / 3.0) * beat);
+    assert_eq!(live.window_fill(fill, &off_count, span, beat), from);
+}
