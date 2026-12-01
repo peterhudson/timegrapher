@@ -2177,9 +2177,8 @@ fn a_tests_opening_settle_counts_down_on_every_card() {
     assert!(app.session.settling_left(now).is_none(), "no move");
     let left = app.test_settle_left(now).expect("settling");
     assert!((left - (22.0 - now)).abs() < 1e-9, "{left} at {now}");
-    // Counted by the sound, as the test settles (#2152).
-    let shown = app.settle_count().expect("counted");
-    let title = timegrapher_core::measure::Wait::Settling { left_s: shown }.title();
+    let left = app.settle_count().expect("counted by the sound, #2152");
+    let title = timegrapher_core::measure::Wait::Settling { left_s: left }.title();
     let (head, secs) = title.split_once(' ').expect("two words");
     let text = cards_text(&app, &ctx);
     assert_eq!(painted(&text, head), 3, "{text}");
