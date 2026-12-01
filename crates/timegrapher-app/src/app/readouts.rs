@@ -1138,7 +1138,10 @@ impl TimegrapherApp {
                 fields::duration(self.bench.take.average_s)
             )
         };
-        if let Some(j) = r.jitter_us {
+        // No figure for a scatter of half a beat or more (core's
+        // `beats::scatter_stated`, Norm on #2117), as the no-watch line says.
+        let stated = |j: &f64| timegrapher_core::beats::scatter_stated(*j, r.bph_set);
+        if let Some(j) = r.jitter_us.filter(stated) {
             t += &format!(
                 "\n\nJitter {j:.0} µs: how far single beats land from the \
                  rate's straight line, the spread of the dots across the strip."

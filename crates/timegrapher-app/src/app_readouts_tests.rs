@@ -2457,6 +2457,33 @@ fn a_whole_readings_rate_hover_says_its_beats_are_the_whole_takes() {
     );
 }
 
+/// The Rate hover gives no jitter figure where core withholds the
+/// scatter (half a beat or more, `beats::scatter_stated`, #2117): a no-watch
+/// reading at 461.9 ms said "Jitter 461900 µs" under the sentence that
+/// withholds it. Under the bound the line is as before.
+#[test]
+fn the_rate_hover_gives_no_jitter_where_the_scatter_is_withheld() {
+    let app = synthetic(30.0, 5.0);
+    let mut r = app.reading().expect("a reading");
+    let line = |j: f64| format!("Jitter {j:.0} µs: how far single beats land");
+    for (bph_set, under, at) in [
+        (Some(28_800), 62_400.0, 62_500.0),
+        (None, 149_900.0, 150_000.0),
+    ] {
+        r.bph_set = bph_set;
+        r.jitter_us = Some(under);
+        assert!(
+            app.rate_beats_behind(Some(&r)).contains(&line(under)),
+            "{bph_set:?}"
+        );
+        for j in [at, 461_900.0] {
+            r.jitter_us = Some(j);
+            let said = app.rate_beats_behind(Some(&r));
+            assert!(!said.contains("Jitter"), "{bph_set:?} {j}: {said}");
+        }
+    }
+}
+
 /// A short stretch's Rate hover, whole, as Hugh ruled it on #2044: the
 /// beats the readings are fitted to, and every cause that cuts the
 /// stretch, the gap's seconds from core's `clean::GAP_S`.
