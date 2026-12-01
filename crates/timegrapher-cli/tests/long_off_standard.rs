@@ -1,7 +1,8 @@
-//! `long` and `series` on Auto off every standard rate (#2404, the audit's
+//! Every CLI reader on Auto off every standard rate (#2404, the audit's
 //! probe): 17,570 bph at +5 s/d gives no rate in s/d in any published
-//! field, and the same sentence and caveat `analyze` gives; set at 17,570
-//! it reads.
+//! field of `long`, `series`, `session` or `analyze`'s windows and trend
+//! CSVs, and the same sentence and caveat `analyze` gives; set at 17,570
+//! each reads near +5 s/d.
 use std::{path::PathBuf, process::Command};
 
 struct Dir(PathBuf);
@@ -116,6 +117,107 @@ fn long_and_series_give_no_rate_off_every_standard_rate() {
     assert!((median - 5.0).abs() < 0.5, "{median}");
 }
 
+/// The same probe through `analyze`'s windows and trend CSVs and
+/// `session` (#2404): on Auto, no rate in s/d in any of them but in the
+/// caveat that gives both readings, the windows keeping their amplitude
+/// and beat error; set at 17,570, each reads near +5 s/d, as `analyze`.
+#[test]
+fn analyze_csvs_and_session_give_no_rate_off_every_standard_rate() {
+    let dir = Dir(std::env::temp_dir().join(format!("tg-csv-off-{}", std::process::id())));
+    std::fs::create_dir_all(dir.0.join("session")).unwrap();
+    let wav = dir.0.join("session/watch_DU.wav");
+    tg(&[
+        "synth".as_ref(),
+        wav.as_os_str(),
+        "--duration=80".as_ref(),
+        "--bph=17570".as_ref(),
+        "--rate=5".as_ref(),
+    ]);
+    let (windows, trend) = (dir.0.join("w.csv"), dir.0.join("t.csv"));
+    let csvs = |set: Option<&str>| {
+        let mut args = vec![
+            "analyze".as_ref(),
+            wav.as_os_str(),
+            "--windows".as_ref(),
+            windows.as_os_str(),
+            "--trend".as_ref(),
+            trend.as_os_str(),
+        ];
+        args.extend(set.map(std::ffi::OsStr::new));
+        tg(&args);
+        let read = |p: &PathBuf| std::fs::read_to_string(p).unwrap();
+        (read(&windows), read(&trend))
+    };
+    let report = dir.0.join("session_report");
+    let session = |set: Option<&str>| {
+        let mut args = vec![
+            "session".as_ref(),
+            wav.as_os_str(),
+            "--settle=0".as_ref(),
+            "--out".as_ref(),
+            report.as_os_str(),
+            "--json".as_ref(),
+        ];
+        args.extend(set.map(std::ffi::OsStr::new));
+        json(&args)
+    };
+
+    // On Auto.
+    let (win, tre) = csvs(None);
+    let rate_rows = rows(&win, "rate,");
+    assert!(!rate_rows.is_empty(), "{win}");
+    assert!(rate_rows.iter().all(|r| col(r, 3).is_empty()), "{win}");
+    assert!(rate_rows.iter().all(|r| !col(r, 4).is_empty()), "{win}");
+    let amp_rows = rows(&win, "amplitude,");
+    assert!(amp_rows.iter().any(|r| !col(r, 6).is_empty()), "{win}");
+    let trend_rows: Vec<&str> = tre.lines().skip(1).collect();
+    assert!(numbers(&trend_rows, 3).len() > 1, "{tre}");
+    assert!(trend_rows.iter().all(|r| col(r, 2).is_empty()), "{tre}");
+    let mut doc = session(None);
+    let reading = &mut doc["readings"][0]["measurement"];
+    assert!(off_standard(reading).is_some(), "{reading}");
+    reading["caveats"] = serde_json::Value::Null;
+    let near = |v: f64| (v.abs() - 1455.1).abs() < 5.0 || (v.abs() - 2059.1).abs() < 5.0;
+    let mut found = Vec::new();
+    rates_near(&doc, "", &near, &mut found);
+    assert!(found.is_empty(), "{found:?}");
+
+    // Set at 17,570.
+    let bph = "--bph=17570";
+    let set = Some(bph);
+    let (win, tre) = csvs(set);
+    let near_5 = |v: &[f64]| !v.is_empty() && v.iter().all(|r| (r - 5.0).abs() < 1.0);
+    assert!(near_5(&numbers(&rows(&win, "rate,"), 3)), "{win}");
+    let trend_rows: Vec<&str> = tre.lines().skip(1).collect();
+    assert!(near_5(&numbers(&trend_rows, 2)), "{tre}");
+    let doc = session(set);
+    let reading = &doc["readings"][0]["measurement"];
+    assert!(off_standard(reading).is_none(), "{reading}");
+    let analyze = json(&[
+        "analyze".as_ref(),
+        wav.as_os_str(),
+        bph.as_ref(),
+        "--json".as_ref(),
+    ]);
+    let headline = analyze["rate_s_per_day"].as_f64().expect("a rate");
+    assert!((headline - 5.0).abs() < 0.5, "{headline}");
+}
+
+/// The rows of `csv` that start with `kind`.
+fn rows<'a>(csv: &'a str, kind: &str) -> Vec<&'a str> {
+    csv.lines().filter(|r| r.starts_with(kind)).collect()
+}
+
+/// Field `i` of a CSV row, empty where there is none.
+fn col(row: &str, i: usize) -> &str {
+    row.split(',').nth(i).unwrap_or("")
+}
+
+/// Field `i` of each row where it is a number.
+fn numbers(rows: &[&str], i: usize) -> Vec<f64> {
+    rows.iter().filter_map(|r| col(r, i).parse().ok()).collect()
+}
+
 /// The paths in `v` of each number `near` says is near, leaving out times
 /// (`t_s`, the views' and maps' seconds from the take's start).
 fn rates_near(
@@ -191,6 +293,21 @@ fn long_and_series_on_noise_give_no_figures() {
     }
     let amplitude = std::fs::read_to_string(out.join("amplitude.csv")).unwrap();
     assert_eq!(amplitude.lines().count(), 1, "{amplitude}");
+    // Nor do analyze's windows, as long's amplitude CSV, set or not
+    // (#2404 on the windows CSV).
+    let windows = dir.0.join("w.csv");
+    for set in [None, Some("--bph=28800")] {
+        let mut args = vec![
+            "analyze".as_ref(),
+            w,
+            "--windows".as_ref(),
+            windows.as_os_str(),
+        ];
+        args.extend(set.map(std::ffi::OsStr::new));
+        tg(&args);
+        let csv = std::fs::read_to_string(&windows).unwrap();
+        assert_eq!(csv.lines().count(), 1, "{set:?}: {csv}");
+    }
     let long = json(&["long".as_ref(), w, "--out".as_ref(), to, "--json".as_ref()]);
     assert!(long["overall"].is_null() && long["amplitude_deg"].is_null());
     assert!((long["caveats"].as_array().unwrap().iter()).any(|c| c["code"] == "no_watch"));

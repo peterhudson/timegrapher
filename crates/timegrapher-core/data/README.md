@@ -61,6 +61,7 @@ A JSON array, one object per calibre:
 | `power_reserve_h` | Optional. Figures are strings as written ("38.5", at most one decimal): `value` (with `approx: true` only where the source says "about") or `from` and `to` for a range, and `source` |
 | `functions` | Optional. `value` and `source`: functions the source states, from the fixed list in `calibre_specs.rs` ("hand winding", "automatic winding", "hacking", "date", "quickset date", "day", "GMT hand", "chronograph", "power reserve indicator", "moon phase"). One not listed is unknown. The seconds hand's place stays in `seconds` |
 | `escapement` | Optional, and absent for a Swiss lever. `kind` ("co-axial", "pin lever" or "detent") and `source`. A flagged calibre can still be picked; the app says Timegrapher doesn't measure that escapement yet |
+| `balance` | Optional (#2704). `kind` ("screws", "nuts" for nuts that move along a radius such as Rolex Microstella, or "turning_weights" for off-centre weights that turn on their posts such as Patek Philippe Gyromax), `count` (how many screws, nuts or weights) and `sources`: a maker's statement or two sources that agree, each starting with its address. Never where the screws sit: that is a fact about one watch, kept in its `watch.toml` |
 
 ## Makers' other names
 

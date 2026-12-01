@@ -135,12 +135,6 @@
      "constants": 0,
      "defaults": 0
     },
-    "crates/timegrapher-app/src/fields.rs": {
-     "bounds": 0,
-     "comparisons": 3,
-     "constants": 0,
-     "defaults": 0
-    },
     "crates/timegrapher-app/src/guided.rs": {
      "bounds": 13,
      "comparisons": 1,
@@ -303,7 +297,7 @@
     },
     "crates/timegrapher-cli/src/long.rs": {
      "bounds": 0,
-     "comparisons": 2,
+     "comparisons": 1,
      "constants": 0,
      "defaults": 0
     },
@@ -351,7 +345,7 @@
     },
     "crates/timegrapher-cli/src/session_report.rs": {
      "bounds": 1,
-     "comparisons": 2,
+     "comparisons": 1,
      "constants": 6,
      "defaults": 0
     },
@@ -364,7 +358,7 @@
    },
    "total": {
     "bounds": 9,
-    "comparisons": 16,
+    "comparisons": 14,
     "constants": 20,
     "defaults": 18
    }
@@ -399,6 +393,6 @@
   }
  },
  "long_files": {
-  "crates/timegrapher-app/src/app.rs": 3488
+  "crates/timegrapher-app/src/app.rs": 3482
  }
 }

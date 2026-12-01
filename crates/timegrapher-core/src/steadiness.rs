@@ -603,8 +603,10 @@ pub struct Report {
     pub series: Vec<SeriesCheck>,
     /// The rate against the amplitude, at the rate's reading length.
     pub rate_amplitude: Option<CrossCorrelation>,
-    /// The rate by amplitude over the take: the isochronism curve.
-    pub isochronism: Option<IsochronismCurve>,
+    /// The rate by amplitude over the take: the isochronism curve, or
+    /// which of its gates stopped it (#2769), written as null.
+    #[serde(serialize_with = "readings::curve_or_null")]
+    pub isochronism: IsoRead,
     /// The rate against the amplitude by 5 min of time (#741), the rate
     /// from its readings and the amplitude from its 2 s windows.
     pub walk: Option<crate::walk::IsochronismWalk>,
@@ -2398,7 +2400,7 @@ pub fn check(
     if let Some(p) = positions {
         let heads = [
             rate_amplitude.as_mut().map(|c| &mut c.headline),
-            isochronism.as_mut().map(|c| &mut c.headline),
+            isochronism.as_mut().ok().map(|c| &mut c.headline),
         ];
         for h in heads.into_iter().flatten() {
             *h = format!("{h} {p}");
@@ -2689,6 +2691,13 @@ pub const ISO_BIN_DEG: f64 = 2.0;
 pub const ISO_MIN_READINGS: usize = 10;
 pub const ISO_MIN_BINS: usize = 3;
 
+/// The indices of the [`ISO_BIN_DEG`] steps of amplitude from `lo` to
+/// `hi`: step `b` spans `b` to `b + 1` times [`ISO_BIN_DEG`]. One grid
+/// for the curve's bins and for why there is none (#2769).
+pub(super) fn amplitude_steps(lo: f64, hi: f64) -> std::ops::RangeInclusive<i64> {
+    (lo / ISO_BIN_DEG).floor() as i64..=(hi / ISO_BIN_DEG).floor() as i64
+}
+
 /// The 2° bins of `(amplitude, rate, hours from the take's start)` from
 /// `lo` to `hi` that hold at least [`ISO_MIN_READINGS`] readings, each
 /// with its hours since full wind when `wind_h` was given.
@@ -2699,9 +2708,7 @@ fn amplitude_bins(
     wind_h: Option<f64>,
 ) -> Vec<AmplitudeBin> {
     let mut bins: Vec<AmplitudeBin> = Vec::new();
-    let first = (lo / ISO_BIN_DEG).floor() as i64;
-    let last = (hi / ISO_BIN_DEG).floor() as i64;
-    for b in first..=last {
+    for b in amplitude_steps(lo, hi) {
         let (a0, a1) = (b as f64 * ISO_BIN_DEG, (b + 1) as f64 * ISO_BIN_DEG);
         let inbin: Vec<&(f64, f64, f64)> = pairs.iter().filter(|p| p.0 >= a0 && p.0 < a1).collect();
         if inbin.len() < ISO_MIN_READINGS {
@@ -2730,13 +2737,9 @@ fn amplitude_bins(
 }
 
 /// The rate binned by amplitude, reading against the same reading. Needs
-/// at least [`ISO_MIN_BINS`] bins with enough readings.
-fn isochronism_curve(
-    rate: &Grid,
-    amp: &Grid,
-    noise: &[f64],
-    cfg: &Config,
-) -> Option<IsochronismCurve> {
+/// at least [`ISO_MIN_BINS`] bins with enough readings; without a curve,
+/// which of its two gates stopped it ([`IsoShort`]).
+fn isochronism_curve(rate: &Grid, amp: &Grid, noise: &[f64], cfg: &Config) -> IsoRead {
     let (mut x, mut y) = (amp.clone(), rate.clone());
     drop_outliers(&mut x, cfg.outlier_sigma);
     drop_outliers(&mut y, cfg.outlier_sigma);
@@ -2755,15 +2758,18 @@ fn isochronism_curve(
             .collect::<Vec<_>>(),
     );
     let shown = eiv.filter(|e| e.reliability >= MIN_RELIABILITY);
-    if pairs.len() < ISO_MIN_BINS * ISO_MIN_READINGS {
-        return None;
-    }
     let mut amps: Vec<f64> = pairs.iter().map(|p| p.0).collect();
     amps.sort_by(f64::total_cmp);
+    if amps.is_empty() {
+        return Err(IsoShort::Short {
+            readings: 0,
+            full_steps: 0,
+        });
+    }
     let (lo, hi) = (quantile(&amps, 0.02), quantile(&amps, 0.98));
     let bins = amplitude_bins(&pairs, lo, hi, cfg.wind_h);
-    if bins.len() < ISO_MIN_BINS {
-        return None;
+    if pairs.len() < ISO_MIN_BINS * ISO_MIN_READINGS || bins.len() < ISO_MIN_BINS {
+        return Err(readings::short_of(pairs.len(), bins.len(), lo, hi));
     }
     // No curve is fitted through the bins: a quadratic has no source as
     // an isochronism method and its turn came from the fit's form, not
@@ -2788,7 +2794,7 @@ fn isochronism_curve(
         crate::library::signed_text(by[by.len() - 1], 1),
         b1,
     );
-    Some(IsochronismCurve {
+    Ok(IsochronismCurve {
         step_s: rate.step,
         bin_deg: ISO_BIN_DEG,
         bins,
@@ -2846,7 +2852,7 @@ pub use family::{family_long, hold_to_family, RUNNER_UP_SHARE, STEP_SLIDE_RHO};
 /// How far either side of a period search's line, as a share of its
 /// period, the cycle finder refines the cycle it folds there (#1984).
 pub const SEARCH_REFINE_SHARE: f64 = 0.01;
-pub use readings::isochronism_alone;
+pub use readings::{isochronism_alone, IsoRead, IsoShort};
 
 #[cfg(test)]
 mod window_grid_tests {

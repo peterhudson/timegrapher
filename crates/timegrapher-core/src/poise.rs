@@ -1052,9 +1052,31 @@ impl PoiseFit {
     /// The fit in one line: the wave's size, the hour nearest its peak,
     /// and the amplitude it was read at.
     pub fn short(&self) -> String {
+        let mut s = format!("Once-round wave: {}", self.wave_words());
+        if let Some(range) = self.amplitude_range() {
+            s.push_str(&format!(" · at {range}°"));
+        }
+        s
+    }
+
+    /// The wave's line where two tests are drawn together (#2672, Hugh
+    /// 79's spec): its amplitude range first, as the two waves are told
+    /// apart by it, "At 156–176°: 6.9 ± 0.4 s/d each way, fastest near
+    /// 12H30 at the top"; [`PoiseFit::short`]'s lead where no amplitude
+    /// is known.
+    pub fn wave_line(&self) -> String {
+        match self.amplitude_range() {
+            Some(range) => format!("At {range}°: {}", self.wave_words()),
+            None => format!("Once-round wave: {}", self.wave_words()),
+        }
+    }
+
+    /// The wave's size each way and its fastest hour, or why that is not
+    /// given: what [`PoiseFit::short`] and [`PoiseFit::wave_line`] share.
+    fn wave_words(&self) -> String {
         let size = &self.wave.size;
         let mut s = format!(
-            "Once-round wave: {} s/d each way",
+            "{} s/d each way",
             figure_with_pm(size.value, size.se, base_digits::RATE, false),
         );
         s.push_str(&match (clear(size), size.se.is_some()) {
@@ -1065,19 +1087,13 @@ impl PoiseFit {
             (false, true) => ", not clear of the noise".into(),
             (false, false) => ", no ±".into(),
         });
-        if let Some(range) = self.amplitude_range() {
-            s.push_str(&format!(" · at {range}°"));
-        }
         s
     }
 
     /// The amplitude range as text, "159–186", or one figure when both
     /// ends round alike.
     fn amplitude_range(&self) -> Option<String> {
-        let d = base_digits::AMPLITUDE;
-        let lo = fixed_text(self.amplitude_min_deg?, d);
-        let hi = fixed_text(self.amplitude_max_deg?, d);
-        Some(if lo == hi { lo } else { format!("{lo}–{hi}") })
+        Some(range_text(self.amplitude_min_deg?, self.amplitude_max_deg?))
     }
 
     /// The measured wave's fastest point, (angle 0–360°, rate s/d): where
@@ -1114,6 +1130,19 @@ impl PoiseFit {
                 (deg, r)
             })
             .collect()
+    }
+}
+
+/// An amplitude range as text, "159–186", or one figure when both ends
+/// round alike: the fit's words, and a two-test table's headings
+/// ([`crate::poise_picture::amplitude_heading`]).
+pub fn range_text(lo_deg: f64, hi_deg: f64) -> String {
+    let d = base_digits::AMPLITUDE;
+    let (lo, hi) = (fixed_text(lo_deg, d), fixed_text(hi_deg, d));
+    if lo == hi {
+        lo
+    } else {
+        format!("{lo}–{hi}")
     }
 }
 

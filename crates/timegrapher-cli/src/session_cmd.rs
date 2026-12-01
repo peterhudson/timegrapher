@@ -19,6 +19,10 @@ use timegrapher_core::{analysis_take, audio, csv, power_reserve, take, twostate}
 
 pub use timegrapher_core::take::MANIFEST;
 
+#[path = "session_trial.rs"]
+mod trial;
+pub use trial::PoiseTrial;
+
 pub struct Options {
     pub bph: Option<u32>,
     pub lift: Option<f64>,
@@ -297,6 +301,12 @@ fn check_times(m: &Manifest) -> Result<(), String> {
     Ok(())
 }
 
+/// The progress line for one recording, naming its position as every other
+/// human line in the session does: "analysing du.flac: Dial Up (DU)" (#2096).
+fn analysing_line(file: &str, position: Position) -> String {
+    format!("analysing {file}: {}", position.display_label())
+}
+
 pub(crate) fn position_of(e: &RecordingEntry) -> Result<Position, String> {
     match &e.position {
         Some(p) => Position::parse(p).ok_or_else(|| {
@@ -445,6 +455,28 @@ pub(crate) struct Ctx<'a> {
     /// beside references read from the same recordings on that clock
     /// ([`session::Reference::same_clock_as`]), as `regress` does.
     pub card_clock: bool,
+}
+
+impl<'a> Ctx<'a> {
+    /// The context `session` reads the take in `base` in: progress lines
+    /// on a terminal unless `quiet`, rates on the take's own clock.
+    pub(crate) fn of(
+        m: &'a Manifest,
+        calibre: &'a SessionCalibre,
+        base: &'a Path,
+        o: &'a Options,
+        quiet: bool,
+    ) -> Ctx<'a> {
+        Ctx {
+            m,
+            calibre,
+            base,
+            o,
+            tty: !quiet && std::io::stderr().is_terminal(),
+            quiet,
+            card_clock: false,
+        }
+    }
 }
 
 /// The analysis settings for a session's recordings, and its calibre.
@@ -742,9 +774,9 @@ fn read_one_inner(
     let (cfg, cal) = stream_config(c)?;
     if c.quiet {
     } else if c.tty {
-        eprint!("\r{:<70}", format!("analysing {} ({})", e.file, position));
+        eprint!("\r{:<70}", analysing_line(&e.file, position));
     } else {
-        eprintln!("analysing {} ({})", e.file, position);
+        eprintln!("{}", analysing_line(&e.file, position));
     }
     // The take opened as every surface opens it.
     let settings = take::EntrySettings {
@@ -905,6 +937,12 @@ pub struct Session<'a> {
     /// ([`timegrapher_core::poise_compare::compare_states`], #2672).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub poise_compare: Option<timegrapher_core::poise_compare::Comparison>,
+    /// The trial correction of a Dynamic Poise take kept in a Watches
+    /// folder after a kept trial: how much more to correct the heavy spot
+    /// ([`timegrapher_core::poise_correction::correct`], #2672), or why it
+    /// can't be given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poise_trial: Option<PoiseTrial>,
     /// The plain-text reports ([`text_reports`]), each written to its
     /// `file` beside `report.html`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -946,30 +984,18 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     if o.init {
         return init(paths, o);
     }
-    let (m, base) = load_manifest(paths)?;
+    let (m, base, selection) = open_take(paths, o)?;
     // The take's files in the order a folder of them is joined in, as the
     // app opens it.
     if let Ok(files) = take::sound_files(std::slice::from_ref(&base)) {
         crate::long::note_join_order(&files);
     }
-    let selection = o.calibre(&m)?;
     let cal = selection.train.calibre.as_ref();
     let calibre_notes = o.calibre_notes(&m, &selection);
     for n in &calibre_notes {
         eprintln!("note: {n}");
     }
-    for e in &m.recordings {
-        position_of(e)?;
-    }
-    let ctx = Ctx {
-        m: &m,
-        calibre: &selection,
-        base: &base,
-        o,
-        tty: std::io::stderr().is_terminal(),
-        quiet: false,
-        card_clock: false,
-    };
+    let ctx = Ctx::of(&m, &selection, &base, o, false);
     let (readings, left_out, long_run) = read_all(&m, &ctx)?;
     if readings.is_empty() {
         return Err(format!(
@@ -1013,6 +1039,7 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         lift_known: lift_known(&ctx, cal),
         poise: timegrapher_core::poise::by_state(&readings),
         poise_compare: timegrapher_core::poise_compare::compare_states(&readings, None),
+        poise_trial: None,
         readings,
         left_out,
         report,
@@ -1024,8 +1051,10 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         .or(long_run),
         text_reports: Vec::new(),
     };
+    let poise_trial = take_folder(paths).and_then(|folder| trial::of_take(&folder, &s.readings, o));
     let s = Session {
         text_reports: text_reports(&s, &base),
+        poise_trial,
         ..s
     };
     write_out(&s, o, &base)
@@ -1037,6 +1066,29 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
 /// from that entry's read ([`long_run_of`]), one of several read whole
 /// once ([`whole_take_run`]), as the app opens it (#1150).
 fn read_all(m: &Manifest, ctx: &Ctx<'_>) -> Result<ReadAll, String> {
+    let (readings, left_out, mut long_run, heard_s) = read_entries(m, ctx, |l| {
+        if ctx.tty {
+            eprintln!();
+        }
+        eprintln!("note: {}", l.text());
+    })?;
+    // No run is that long in less sound: the take is read again only when
+    // it could hold one.
+    if m.recordings.len() > 1 && heard_s >= power_reserve::LONG_TAKE_S {
+        long_run = whole_take_run(ctx)?;
+    }
+    Ok((readings, left_out, long_run))
+}
+
+/// Every entry of the session file read, in its order, as `session`
+/// reads its take and the kept tests a trial correction rests on: an
+/// entry with nothing to read is left out and passed to `on_left`. With
+/// them, the run of an entry read as a long take, and the seconds heard.
+pub(crate) fn read_entries(
+    m: &Manifest,
+    ctx: &Ctx<'_>,
+    mut on_left: impl FnMut(&LeftOut),
+) -> Result<Entries, String> {
     let mut readings = Vec::new();
     let mut left_out = Vec::new();
     let mut long_run = None;
@@ -1049,20 +1101,35 @@ fn read_all(m: &Manifest, ctx: &Ctx<'_>) -> Result<ReadAll, String> {
                 heard_s += s;
             }
             Err(l) => {
-                if ctx.tty {
-                    eprintln!();
-                }
-                eprintln!("note: {}", l.text());
+                on_left(&l);
                 left_out.push(l);
             }
         }
     }
-    // No run is that long in less sound: the take is read again only when
-    // it could hold one.
-    if m.recordings.len() > 1 && heard_s >= power_reserve::LONG_TAKE_S {
-        long_run = whole_take_run(ctx)?;
+    Ok((readings, left_out, long_run, heard_s))
+}
+
+/// [`read_entries`]' readings, entries left out, an entry's long run and
+/// the seconds heard.
+pub(crate) type Entries = (
+    Vec<Reading>,
+    Vec<LeftOut>,
+    Option<power_reserve::Results>,
+    f64,
+);
+
+/// The take `paths` name opened as `session` opens it: its session file,
+/// its folder and its calibre, every entry's position checked.
+pub(crate) fn open_take(
+    paths: &[PathBuf],
+    o: &Options,
+) -> Result<(Manifest, PathBuf, SessionCalibre), String> {
+    let (m, base) = load_manifest(paths)?;
+    let selection = o.calibre(&m)?;
+    for e in &m.recordings {
+        position_of(e)?;
     }
-    Ok((readings, left_out, long_run))
+    Ok((m, base, selection))
 }
 
 /// The run of the take `c` names read whole, once, as its take context
@@ -1137,8 +1204,9 @@ type ReadAll = (Vec<Reading>, Vec<LeftOut>, Option<power_reserve::Results>);
 /// summary printed (or its JSON with `--json`).
 fn write_out(s: &Session, o: &Options, base: &Path) -> Result<(), String> {
     let out = o.out.clone().unwrap_or_else(|| base.join(take::REPORT_DIR));
-    fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+    // Held to the last file, so two runs into one folder never mix (#2744).
+    let held = timegrapher_core::temp_lock::out_folder(&out)?;
     let w = |name: &str, text: &str| {
         let p = out.join(name);
         fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))
@@ -1150,6 +1218,7 @@ fn write_out(s: &Session, o: &Options, base: &Path) -> Result<(), String> {
         w(r.file, &r.text)?;
     }
     remove_stale_text_reports(&out, &s.text_reports)?;
+    drop(held);
     if o.json {
         println!("{json}");
     } else {
@@ -1386,6 +1455,10 @@ fn print_poise(s: &Session) {
         println!();
         println!("Poise at two amplitudes: {}", c.text);
     }
+    if let Some(t) = &s.poise_trial {
+        println!();
+        println!("Poise trial correction: {}", t.text());
+    }
 }
 
 /// The watch, its beat rate and lift, and the power reserve run.
@@ -1571,6 +1644,23 @@ fn print_findings(r: &SessionReport, readings: &[Reading]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The progress line names the position in words with its common
+    /// code, as the report's table does, never a Witschi code alone (#2096).
+    #[test]
+    fn the_progress_line_names_the_position_as_the_table_does() {
+        assert_eq!(
+            analysing_line("du.flac", Position::CH),
+            "analysing du.flac: Dial Up (DU)"
+        );
+        assert_eq!(
+            analysing_line("cu.flac", Position::H3),
+            "analysing cu.flac: Crown Up (CU, 3H)"
+        );
+        for p in Position::TEN {
+            assert!(analysing_line("x", p).ends_with(&p.display_label()));
+        }
+    }
 
     /// `analyze FILE` reads a file's entry over the stretch `session`
     /// reads it over: one carrying on the position of the file before it
@@ -2407,6 +2497,7 @@ mod tests {
             power_reserve: Some(r),
             poise: Vec::new(),
             poise_compare: None,
+            poise_trial: None,
             text_reports: Vec::new(),
         };
         let v = serde_json::to_value(&s).unwrap();
@@ -2555,6 +2646,7 @@ mod tests {
             power_reserve: None,
             poise: Vec::new(),
             poise_compare: None,
+            poise_trial: None,
             text_reports: Vec::new(),
         };
         let html = crate::session_report::html(&s);

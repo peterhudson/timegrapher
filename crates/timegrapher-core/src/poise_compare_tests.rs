@@ -41,6 +41,7 @@ const TRIALS: usize = 100;
 fn states(rng: &mut Rng, c: &Case) -> (State, State) {
     let make = |rng: &mut Rng, amp: f64, mean: f64, wind_h: f64| State {
         wind_h: Some(wind_h),
+        marked: None,
         points: (0..c.n)
             .map(|i| {
                 let deg = i as f64 * 360.0 / c.n as f64;
@@ -255,6 +256,7 @@ fn t7_four_positions_in_a_test_give_no_comparison() {
             Outcome::CantTell {
                 why: CantTell::NoFit {
                     wind_h: Some(24.0),
+                    marked: None,
                     lacks: Lacks::Positions
                 }
             }
@@ -810,6 +812,7 @@ fn a_session_names_the_test_that_lacks_a_fit() {
             Outcome::CantTell {
                 why: CantTell::NoFit {
                     wind_h: short_wind,
+                    marked: None,
                     lacks: Lacks::Positions
                 }
             }
@@ -845,6 +848,7 @@ fn a_positions_test_at_two_winds_gets_no_comparison() {
         Some(Outcome::CantTell {
             why: CantTell::NoFit {
                 wind_h: Some(24.0),
+                marked: None,
                 lacks: Lacks::Positions
             }
         })
@@ -1004,4 +1008,283 @@ fn the_bound_is_over_the_two_se_set_of_k_only() {
         narrower += usize::from(x < every - 1e-6);
     }
     assert!(narrower > 0);
+}
+
+/// The facts box's two rows, whole, for each answer (#2672, Hugh 79 on
+/// #2721): the place, or "Not stated", then the comparison's answer.
+#[test]
+fn the_heavy_rows_are_whole_for_each_answer() {
+    let rows = |c: &Comparison| {
+        let [(a, b), (x, y)] = c.heavy_rows();
+        assert_eq!((a.as_str(), x.as_str()), ("Heavy spot", "Two Amplitudes"));
+        (b, y)
+    };
+    let mut rng = Rng::new(23);
+    let (full, low) = states(&mut rng, &BASE);
+    let c = compare(&full, &low, None);
+    assert_eq!(
+        rows(&c),
+        (
+            "4H30 at the top, 137 ± 6°".to_string(),
+            "one heavy spot fits both waves".to_string()
+        )
+    );
+    let unnamed = Comparison {
+        outcome: Outcome::Agree {
+            size: Term {
+                value: 0.1,
+                se: Some(1.0),
+                no_pm: None,
+            },
+            peak_deg: Term {
+                value: 0.0,
+                se: Some(90.0),
+                no_pm: None,
+            },
+            named: false,
+            other_under_s_per_day: 1.0,
+        },
+        ..c.clone()
+    };
+    assert_eq!(
+        rows(&unnamed),
+        (
+            "Not stated".to_string(),
+            "one heavy spot fits both waves".to_string()
+        )
+    );
+    let v = Case {
+        v: 4.0,
+        chi_deg: 45.0,
+        ..BASE
+    };
+    let (full, low) = states(&mut rng, &v);
+    let d = compare(&full, &low, None);
+    assert_eq!(
+        rows(&d),
+        (
+            "Not stated".to_string(),
+            "one heavy spot does not fit both waves".to_string()
+        )
+    );
+}
+
+/// The rows where the two tests can't be compared: no place, and why in a
+/// few words (#2672, Hugh 79 on #2721).
+#[test]
+fn the_heavy_rows_say_why_two_tests_cant_be_compared() {
+    let (full, low) = states(&mut Rng::new(23), &BASE);
+    let c = compare(&full, &low, None);
+    let answer = |why| {
+        let [(a, b), (x, y)] = Comparison {
+            outcome: Outcome::CantTell { why },
+            ..c.clone()
+        }
+        .heavy_rows();
+        assert_eq!((a.as_str(), x.as_str()), ("Heavy spot", "Two Amplitudes"));
+        (b, y)
+    };
+    let lacks = |lacks| CantTell::NoFit {
+        wind_h: None,
+        marked: None,
+        lacks,
+    };
+    assert_eq!(
+        answer(lacks(Lacks::Positions)),
+        (
+            "Not stated".to_string(),
+            "can't compare: a test has under 5 upright positions".to_string()
+        )
+    );
+    let short = |why| answer(why).1;
+    assert_eq!(
+        short(lacks(Lacks::Amplitude)),
+        "can't compare: a position has no amplitude"
+    );
+    assert_eq!(
+        short(lacks(Lacks::RateSe)),
+        "can't compare: a position's rate has no ±"
+    );
+    assert_eq!(
+        short(lacks(Lacks::Fit)),
+        "can't compare: a test's positions can't fix a wave"
+    );
+    let band = CantTell::NullBand {
+        wind_h: None,
+        marked: None,
+        angle_deg: 0.0,
+        amplitude_deg: 221.0,
+        reached_by_se: None,
+    };
+    assert_eq!(short(band), "can't compare: a position is near 219.5°");
+    let alike = CantTell::Alike {
+        sigma_v: 1.0,
+        wave_s_per_day: 1.0,
+    };
+    assert_eq!(
+        short(alike),
+        "can't compare: the amplitudes are too alike to compare"
+    );
+    let scatter = CantTell::Scatter {
+        chi2: 30.0,
+        dof: 10,
+    };
+    assert_eq!(
+        short(scatter),
+        "can't compare: the positions scatter more than their ± allow"
+    );
+}
+
+/// Compare With sets the test on show against another in either order:
+/// the fuller is `full` either way, and the flag says which was `a`.
+#[test]
+fn a_pair_in_either_order_is_one_comparison() {
+    let mut rng = Rng::new(23);
+    let (full, low) = states(&mut rng, &BASE);
+    let (c, a_full) = compare_pair(&full, &low, None);
+    let (d, b_full) = compare_pair(&low, &full, None);
+    assert!(a_full && !b_full);
+    assert_eq!(c, d);
+    assert_eq!(c, compare(&full, &low, None));
+    let bare = State {
+        wind_h: None,
+        marked: None,
+        points: Vec::new(),
+    };
+    assert!(is_fuller(&full, &bare) && !is_fuller(&bare, &full));
+    assert!(is_fuller(&bare, &bare));
+}
+
+/// A test is named by the best fact it has (Hugh 79 on #2721): its hours
+/// since full wind, else the Wind its take is marked with, "full wind"
+/// or "let down", else "wind not given".
+#[test]
+fn a_test_is_named_by_its_marked_wind_without_hours() {
+    use crate::poise_test::Wind;
+    let (mut full, mut low) = states(&mut Rng::new(23), &BASE);
+    (full.wind_h, full.marked) = (None, Some(Wind::FullWind));
+    (low.wind_h, low.marked) = (None, Some(Wind::LetDown));
+    let c = compare(&full, &low, None);
+    assert_eq!(
+        c.text,
+        "Full wind at 280° against let down at 171°. One heavy spot on the balance explains \
+         both tests. Heavy spot hangs lowest with 4H30 at the top (137 ± 6°). Any part that \
+         does not follow the balance's amplitude is under 2.3 s/d. This is consistent with \
+         the balance; it is not proof. Compares two tests of the same watch, with nothing \
+         adjusted between them."
+    );
+    let mut short = low.clone();
+    short.points.truncate(3);
+    assert_eq!(
+        compare(&full, &short, None).text,
+        "Full wind at 280° against let down at 171°. Can't compare the tests: the test let \
+         down has 3 upright positions, and a comparison needs 5."
+    );
+    let mut few = full.clone();
+    few.points.truncate(3);
+    assert!(
+        compare(&few, &low, None)
+            .text
+            .contains("Can't compare the tests: the test at full wind has 3 upright"),
+        "{}",
+        compare(&few, &low, None).text
+    );
+    // Hours given win over the mark.
+    let mut later = low.clone();
+    later.wind_h = Some(24.0);
+    assert!(compare(&full, &later, None)
+        .text
+        .starts_with("Full wind at 280° against 24 h after winding at 171°."));
+    // Neither: as before.
+    low.marked = None;
+    assert!(compare(&full, &low, None)
+        .text
+        .starts_with("Full wind at 280° against wind not given at 171°."));
+}
+
+/// Two tests at equal mean amplitude: the session's comparison and the
+/// app's pair, in either order, take the fuller-wound as the fuller
+/// (Trevor 165, Max 93 on #2721).
+#[test]
+fn equal_amplitudes_make_the_fuller_wound_test_the_fuller_everywhere() {
+    use crate::session::Position as P;
+    let order = [
+        P::H12,
+        P::H1h30,
+        P::H3,
+        P::H4h30,
+        P::H6,
+        P::H7h30,
+        P::H9,
+        P::H10h30,
+    ];
+    let (full, _) = states(&mut Rng::new(20), &BASE);
+    let mut later = full.clone();
+    later.wind_h = Some(24.0);
+    for p in &mut later.points {
+        p.rate_s_per_day -= 8.0;
+    }
+    assert_eq!(side(&full).amplitude_deg, side(&later).amplitude_deg);
+    let mut readings = Vec::new();
+    for s in [&full, &later] {
+        for (pos, p) in order.iter().zip(&s.points) {
+            readings.push(reading(*pos, s.wind_h, p));
+        }
+    }
+    let c = compare_states(&readings, None).unwrap();
+    assert_eq!((c.full.wind_h, c.low.wind_h), (Some(0.0), Some(24.0)));
+    let (pair, a_full) = compare_pair(&full, &later, None);
+    assert!(a_full && is_fuller(&full, &later) && !is_fuller(&later, &full));
+    assert_eq!(pair, c);
+    // In either order, as the app gives them: the fuller-wound is full.
+    let (swapped, a_full) = compare_pair(&later, &full, None);
+    assert!(!a_full);
+    assert_eq!(swapped, c);
+    // By the marks alone: Full Wind before none before Let Down; of two
+    // alike, the first.
+    let marked = |wind_h, marked| State {
+        wind_h,
+        marked,
+        ..full.clone()
+    };
+    use crate::poise_test::Wind;
+    let order = [
+        marked(None, Some(Wind::FullWind)),
+        marked(Some(3.0), Some(Wind::LetDown)),
+        marked(None, None),
+        marked(None, Some(Wind::LetDown)),
+    ];
+    for (i, a) in order.iter().enumerate() {
+        for (j, b) in order.iter().enumerate() {
+            assert_eq!(is_fuller(a, b), i <= j, "{i} against {j}");
+        }
+    }
+}
+
+/// A test whose mean amplitude is not finite counts as having none, so
+/// Compare With gives one comparison in either order (Norm 102, #2747).
+#[test]
+fn a_non_finite_amplitude_is_no_amplitude_in_either_order() {
+    let (full, mut low) = states(&mut Rng::new(23), &BASE);
+    low.points[0].amplitude_deg = Some(f64::NAN);
+    assert!(side(&low).amplitude_deg.is_some_and(f64::is_nan));
+    assert!(is_fuller(&full, &low) && !is_fuller(&low, &full));
+    let (c, a_full) = compare_pair(&full, &low, None);
+    let (d, b_full) = compare_pair(&low, &full, None);
+    assert!(a_full && !b_full);
+    assert_eq!((c.full.wind_h, c.low.wind_h), (d.full.wind_h, d.low.wind_h));
+    assert_eq!((c.full.wind_h, c.low.wind_h), (full.wind_h, low.wind_h));
+    assert_eq!(c.text, d.text);
+    // Both not finite: a tie, broken by wind as with neither.
+    let mut other = full.clone();
+    other.points[0].amplitude_deg = Some(f64::INFINITY);
+    assert!(is_fuller(&other, &low) && !is_fuller(&low, &other));
+    // Infinity on the less-wound test: it is no amplitude, not the highest.
+    let mut inf_low = low.clone();
+    inf_low.points[0].amplitude_deg = Some(f64::INFINITY);
+    assert!(is_fuller(&full, &inf_low) && !is_fuller(&inf_low, &full));
+    // NaN on the fuller-wound test, infinity on the other: a tie on wind.
+    let mut nan_full = full.clone();
+    nan_full.points[0].amplitude_deg = Some(f64::NAN);
+    assert!(is_fuller(&nan_full, &inf_low) && !is_fuller(&inf_low, &nan_full));
 }

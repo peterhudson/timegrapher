@@ -5,6 +5,7 @@
 use super::*;
 
 pub(super) mod inputs;
+pub(super) mod opening;
 
 /// Where the sound comes from and what is listening to it.
 pub(super) struct Recording {
@@ -33,6 +34,8 @@ pub(super) struct Recording {
     /// The USB lines of the sound heard here, read as it comes (#1721).
     pub(super) live_usb: Option<live_usb::LiveUsb>,
     pub(super) capture: Option<Capture>,
+    /// The input being opened for Listen, off the frame (#2698).
+    pub(super) opening_input: Option<opening::Opening>,
     pub(super) live: Option<LiveAnalyzer>,
     pub(super) source_label: String,
     pub(super) batch: Option<Batch>,
@@ -90,6 +93,7 @@ impl Default for Recording {
             check_pending: false,
             live_usb: None,
             capture: None,
+            opening_input: None,
             live: None,
             source_label: String::new(),
             batch: None,

@@ -62,6 +62,10 @@ Periodic changes in amplitude:
 Report       syn_long/report.html
 ```
 
+`Recording` gives the take's length: its sound, frames ÷ sample rate on
+the sound card's clock, the figure the app's Listen card and Watches row
+give (#2351). `series` gives the same.
+
 (That one is synthetic: a watch made to lose 30 s/d and 15° for 8 s of
 every minute, `timegrapher synth syn.wav --duration 1800 --rate 8 --snr
 24 --fault-period 60`, read with `timegrapher long syn.wav --wheel

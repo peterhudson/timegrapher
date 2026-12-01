@@ -1,10 +1,39 @@
 //! Envelope extraction, FFT correlation and small numeric helpers.
 
 use crate::filter::{highpass4, Biquad, Highpass4Reuse};
-use realfft::RealFftPlanner;
+use realfft::{ComplexToReal, FftNum, RealFftPlanner, RealToComplex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// The high-pass corner the envelope uses unless told otherwise, Hz.
 pub const DEFAULT_HIGHPASS_HZ: f64 = 1500.0;
+
+/// A forward and an inverse plan of one length of real FFT.
+pub(crate) type RealFftPlans<T> = (Arc<dyn RealToComplex<T>>, Arc<dyn ComplexToReal<T>>);
+
+/// The forward and inverse plans of an `l`-point real FFT on `f64`, made
+/// once per length and kept for the whole process: making a plan can cost
+/// more than running it, and a plan is the same whichever call made it, so
+/// every transform is unchanged. One plan pair is kept per length used.
+pub(crate) fn real_fft_plans(l: usize) -> RealFftPlans<f64> {
+    static PLANNER: LazyLock<Mutex<RealFftPlanner<f64>>> =
+        LazyLock::new(|| Mutex::new(RealFftPlanner::new()));
+    plans_from(&PLANNER, l)
+}
+
+/// [`real_fft_plans`] on `f32`.
+pub(crate) fn real_fft_plans_f32(l: usize) -> RealFftPlans<f32> {
+    static PLANNER: LazyLock<Mutex<RealFftPlanner<f32>>> =
+        LazyLock::new(|| Mutex::new(RealFftPlanner::new()));
+    plans_from(&PLANNER, l)
+}
+
+/// The plans of length `l` from one kept `planner`. The lock is held only
+/// while planning; a poisoned lock is taken as it is, since a planner holds
+/// only finished plans.
+fn plans_from<T: FftNum>(planner: &Mutex<RealFftPlanner<T>>, l: usize) -> RealFftPlans<T> {
+    let mut planner = planner.lock().unwrap_or_else(|e| e.into_inner());
+    (planner.plan_fft_forward(l), planner.plan_fft_inverse(l))
+}
 
 /// How the raw signal is turned into a tick envelope.
 #[derive(Debug, Clone)]
@@ -190,9 +219,7 @@ pub fn correlate(x: &[f32], template: &[f32]) -> Vec<f32> {
     }
     let l = (4 * m).next_power_of_two().max(4096);
     let step = l - m + 1;
-    let mut planner = RealFftPlanner::<f32>::new();
-    let fwd = planner.plan_fft_forward(l);
-    let inv = planner.plan_fft_inverse(l);
+    let (fwd, inv) = real_fft_plans_f32(l);
 
     // Spectrum of the reversed template.
     let mut h = vec![0.0f32; l];

@@ -123,11 +123,18 @@ fn a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts() {
         (19_800, 60.0, 808),
         (21_600, 60.0, 909),
     ];
-    // The cases run over the machine's cores.
+    // The watch alone, and its reading, are the same for every case at
+    // one rate: made once per rate. The cases run over the machine's
+    // cores.
+    let alone: Vec<(u32, Audio, f64)> = on_every_core(&[18_000, 19_800, 21_600], |&bph| {
+        let alone = watch_at(bph, 60.0);
+        let want = analyze(&alone, &AnalysisConfig::default()).summary;
+        (bph, alone, want.rate_s_per_day.unwrap())
+    });
     on_every_core(&cases, |&(bph, noise_s, seed)| {
         let what = format!("{bph} bph after {noise_s} s of noise ({seed})");
-        let (alone, led) = noise_then(noise_s, 60.0, bph, seed);
-        let want = analyze(&alone, &AnalysisConfig::default()).summary;
+        let (_, alone, w) = alone.iter().find(|a| a.0 == bph).unwrap();
+        let led = noise_before(noise_s, alone, seed);
         for set in [None, Some(bph)] {
             let cfg = AnalysisConfig {
                 bph: set,
@@ -143,7 +150,7 @@ fn a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts() {
                 (noise_s - 5.0..noise_s + 10.0).contains(&lead),
                 "{what}, set {set:?}: lead {lead}"
             );
-            let (r, w) = (got.rate_s_per_day.unwrap(), want.rate_s_per_day.unwrap());
+            let r = got.rate_s_per_day.unwrap();
             assert!((r - w).abs() <= 0.3, "{what}: rate {r} against {w}");
         }
     });
@@ -390,18 +397,20 @@ fn stand_noise_alone_is_no_watch_when_guessed_again() {
 #[test]
 fn a_read_at_a_harmonic_loses_to_the_watchs_own_rate() {
     // Each watch, and its read at its own rate, serve both of its
-    // harmonics: made once per rate and noise. Those run over the
-    // machine's cores.
+    // harmonics: made once per rate and noise. The watch alone is the
+    // same under every noise, so it is made once per rate. The jobs run
+    // over the machine's cores.
     let noises = (3101..=3105).chain(3111..=3115).chain(3121..=3140);
     let seeds: Vec<Option<u64>> = std::iter::once(None).chain(noises.map(Some)).collect();
-    let jobs: Vec<(u32, [u32; 2], Option<u64>)> =
-        [(18_000, [12_000, 36_000]), (28_800, [14_400, 21_600])]
-            .into_iter()
-            .flat_map(|(bph, wrongs)| seeds.iter().map(move |&seed| (bph, wrongs, seed)))
-            .collect();
-    on_every_core(&jobs, |&(bph, wrongs, seed)| {
-        let watch = watch_at(bph, 60.0);
-        let watch = seed.map_or(watch.clone(), |seed| noise_over(&watch, seed));
+    let watches = [(18_000, [12_000, 36_000]), (28_800, [14_400, 21_600])]
+        .map(|(bph, wrongs)| (bph, wrongs, watch_at(bph, 60.0)));
+    let jobs: Vec<(u32, [u32; 2], &Audio, Option<u64>)> = (watches.iter())
+        .flat_map(|(bph, wrongs, alone)| {
+            seeds.iter().map(move |&seed| (*bph, *wrongs, alone, seed))
+        })
+        .collect();
+    on_every_core(&jobs, |&(bph, wrongs, alone, seed)| {
+        let watch = seed.map_or(alone.clone(), |seed| noise_over(alone, seed));
         let read = |r: u32| {
             let cfg = AnalysisConfig {
                 bph: Some(r),
@@ -455,11 +464,18 @@ fn a_watch_fading_in_or_after_noise_reads_as_the_watch() {
         (19_800, 60.0, 0.0, 3148),
         (28_800, 60.0, 0.0, 3149),
     ];
-    // The cases run over the machine's cores.
+    // The watch alone, and its reading, are the same for every case at
+    // one rate: made once per rate. The cases run over the machine's
+    // cores.
+    let alone: Vec<(u32, Audio, f64)> =
+        on_every_core(&[14_400, 18_000, 19_800, 21_600, 28_800], |&bph| {
+            let alone = watch_at(bph, 90.0);
+            let want = analyze(&alone, &AnalysisConfig::default()).summary;
+            (bph, alone, want.rate_s_per_day.unwrap())
+        });
     on_every_core(&cases, |&(bph, noise_s, fade_s, seed)| {
         let what = format!("{bph} bph fading in over {fade_s} s after {noise_s} s ({seed})");
-        let alone = watch_at(bph, 90.0);
-        let want = analyze(&alone, &AnalysisConfig::default()).summary;
+        let (_, alone, w) = alone.iter().find(|a| a.0 == bph).unwrap();
         let mut faded = alone.clone();
         let fs = f64::from(faded.sample_rate);
         for (i, v) in faded.samples.iter_mut().enumerate() {
@@ -482,7 +498,7 @@ fn a_watch_fading_in_or_after_noise_reads_as_the_watch() {
         let got = analyze(&audio, &AnalysisConfig::default()).summary;
         assert_eq!(got.bph, bph, "{what}");
         assert!(got.watch_heard, "{what}: {:?}", got.caveats);
-        let (r, w) = (got.rate_s_per_day.unwrap(), want.rate_s_per_day.unwrap());
+        let r = got.rate_s_per_day.unwrap();
         assert!((r - w).abs() <= 0.3, "{what}: rate {r} against {w}");
         if let Some(lead) = lead_left_out(&got.caveats) {
             assert!(

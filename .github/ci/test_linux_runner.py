@@ -158,7 +158,29 @@ class Prep(unittest.TestCase):
             with self.subTest(env=env):
                 written, target = self.run_prep(**env)
                 self.assertEqual(target, f"{cache}/target")
-                self.assertEqual(written, f"OTG_CACHE={cache}")
+                self.assertEqual(written, f"OTG_CACHE={cache}\nHOME={cache}/home")
+
+    def test_each_runner_gets_a_home_of_its_own(self):
+        # #2730: five runners shared one ~, and install-action's
+        # ~/.install-action/tmp was deleted under another runner's install.
+        homes = set()
+        for runner in ("1", "2"):
+            written, _ = self.run_prep(OTG_CACHE=f"{{tmp}}/cache/{runner}")
+            lines = dict(line.split("=", 1) for line in written.splitlines())
+            self.assertEqual(lines["HOME"], f"{{tmp}}/cache/{runner}/home")
+            homes.add(lines["HOME"])
+        self.assertEqual(len(homes), 2)
+
+    def test_the_home_folder_is_made(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            (tmp / "work").mkdir()
+            env = {"PATH": os.environ["PATH"], "HOME": str(tmp / "shared"),
+                   "OTG_CACHE": str(tmp / "cache"), "GITHUB_ENV": str(tmp / "env"),
+                   "OTG_MIN_FREE_GB": "0"}
+            subprocess.run(["bash", str(PREP)], env=env, cwd=tmp / "work", check=True,
+                           capture_output=True)
+            self.assertTrue((tmp / "cache" / "home").is_dir())
 
     def test_the_settings_fall_back_to_their_tg_names(self):
         script = PREP.read_text(encoding="utf-8")
@@ -171,6 +193,20 @@ class Prep(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
+    def test_prep_runs_before_any_tool_install_on_the_workstation(self):
+        # A workstation job gets its own home from the prep step (#2730),
+        # so every install-action step must come after it.
+        found = jobs()
+        for name in list(PICKS) + ["regress"]:
+            text = found[name]
+            if "*test-steps" in text:
+                text = found["test"]
+            with self.subTest(job=name):
+                prep = text.index("bash .github/ci/self_hosted_prep.sh")
+                self.assertLess(text.index("- uses: actions/checkout@v7"), prep)
+                for install in re.finditer(r"uses: taiki-e/install-action", text):
+                    self.assertLess(prep, install.start())
+
     def test_only_the_heavy_linux_jobs_can_run_on_the_workstation(self):
         found = jobs()
         for name, text in found.items():

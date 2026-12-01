@@ -127,8 +127,6 @@ class Wiring(unittest.TestCase):
         jobs = self.jobs()
         key = "needs.mode.outputs.macos_tested_at"
         self.assertIn(f"{key} == ''", jobs["test-macos"])
-        # macOS's build job too (#2691): a skipped run builds nothing.
-        self.assertIn(f"{key} == ''", jobs["build-macos"])
         self.assertIn(f"{key} != ''", jobs["test-macos-result"])
         for name in ("test", "test-linux", "test-linux-result", "mcp-renderer",
                      "quick", "regress"):

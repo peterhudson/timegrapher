@@ -7,7 +7,9 @@
 //! early on. One template shared by both sides is a blend, on which some
 //! even beats are timed on the impulse.
 
-use timegrapher_core::beats::Beat;
+use timegrapher_core::amplitude::{edges, side_deg, Edges, UnlockWindow};
+use timegrapher_core::beats::{trimmed_template_from, Beat};
+use timegrapher_core::dsp::envelope;
 use timegrapher_core::escapement::Escapement;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
 use timegrapher_core::stream::{analyze_samples, analyze_samples_resumed, BeatLog, StreamConfig};
@@ -316,4 +318,92 @@ fn live_locks_on_to_a_co_axial_with_its_own_sides() {
         })
         .count();
     assert!(far * 100 <= early.len(), "{far} of {}", early.len());
+}
+
+/// The sound 1.2 ms before the drop, seconds (#2641).
+const BEFORE_DROP_S: f64 = 0.0012;
+
+/// A co-axial with a loud sound [`BEFORE_DROP_S`] before its drop, whose
+/// gain over the sound's is `drop_gain`, that sound ringing on for
+/// `decay_s` (#2641, Norm 71's acceptance 1): long, and the envelope never
+/// dips below half the drop's height between the two; short, and it dips
+/// clear. `impulse_gain` 0 leaves the drop alone. The sound, and its
+/// beats as read as a co-axial.
+fn loud_before_the_drop(
+    decay_s: f64,
+    drop_gain: f64,
+    impulse_gain: f64,
+) -> (f64, Vec<f32>, BeatLog) {
+    // At 300° and a 36° lift the unlock comes 6.37 ms before the drop at
+    // 21,600 bph, so a sound 1.2 ms before the drop sits 0.81 of the way.
+    let to_drop_s = 1.0 / 3.0 / std::f64::consts::PI * (LIFT_DEG / 600.0).asin();
+    let mut synth = SynthConfig {
+        duration_s: 60.0,
+        bph: BPH,
+        lift_deg: LIFT_DEG,
+        seed: 5,
+        impulse_at: 1.0 - BEFORE_DROP_S / to_drop_s,
+        gain_jitter: 0.05,
+        ..Default::default()
+    };
+    synth.sounds[1].gain = impulse_gain;
+    synth.sounds[1].decay_s = decay_s;
+    synth.sounds[2].gain = drop_gain;
+    let audio = generate(&synth, |_| 300.0, |_| 0.0);
+    let log = analyze_samples(&audio.samples, synth.sample_rate, &cfg(Escapement::CoAxial));
+    (synth.sample_rate as f64, audio.samples, log)
+}
+
+/// The edges amplitude reads on the template of `samples` cut at `times`,
+/// the drop's peaks, on a [`UnlockWindow::SHORT`] template.
+fn edges_at(samples: &[f32], fs: f64, times: &[f64]) -> Edges {
+    let c = cfg(Escapement::CoAxial);
+    let env = envelope(samples, fs, &c.analysis.envelope);
+    let w = UnlockWindow::SHORT;
+    let t = trimmed_template_from(&env, fs, times, w.pre_s).expect("a template");
+    edges(&t, fs, w.origin(fs), c.analysis.amplitude.onset_fraction).expect("edges")
+}
+
+/// Norm 71's acceptance 1 on #2641. Where beat timing puts a side's beats
+/// on a drop that stands at 0.6 of a louder sound 1.2 ms before it, with
+/// no dip below half between, the drop edge lies on the drop's own rise,
+/// within 0.3 ms of where the drop alone puts it, and the side is not
+/// apart, so it gives no amplitude ([`Edges::not_apart`]). With a clear
+/// dip between, the same drop reads the synth's 300° within 1°. The
+/// beats are cut on the drops' peaks, BEFORE_DROP_S after where a co-axial
+/// read times the louder sound, as beat timing has the Omega 9906's Tick.
+#[test]
+fn a_drop_not_apart_from_a_louder_sound_gives_no_amplitude() {
+    let (fs, loud, log) = loud_before_the_drop(0.0011, 0.2, 1.0);
+    let drops: Vec<f64> = (log.beats.iter())
+        .filter(|b| b.is_good())
+        .map(|b| b.time + BEFORE_DROP_S)
+        .filter(|t| t + 0.03 < loud.len() as f64 / fs)
+        .collect();
+    assert!(drops.len() > 300, "{} beats", drops.len());
+    let (_, alone, _) = loud_before_the_drop(0.0011, 0.2, 0.0);
+    let (_, dip, _) = loud_before_the_drop(0.0002, 0.2, 1.0);
+    let ms = |i: f64| (i - UnlockWindow::SHORT.origin(fs) as f64) / fs * 1000.0;
+    let [lumpy, alone, dip] = [&loud, &alone, &dip].map(|x| edges_at(x, fs, &drops));
+    assert!(lumpy.not_apart, "{lumpy:?}");
+    assert!(
+        (ms(lumpy.drop) - ms(alone.drop)).abs() <= 0.3,
+        "drop edge {:.3} ms, the drop alone's {:.3} ms",
+        ms(lumpy.drop),
+        ms(alone.drop)
+    );
+    assert!(!alone.not_apart && !dip.not_apart, "{alone:?} {dip:?}");
+    let osc = 2.0 * 3600.0 / BPH as f64;
+    let deg = |e: &Edges| side_deg((e.drop - e.unlock) / fs, osc, LIFT_DEG);
+    let a = deg(&dip).expect("an amplitude with a clear dip");
+    assert!((a - 300.0).abs() <= 1.0, "{a:.2}°");
+    if std::env::var_os("SHOW_2641").is_some() {
+        println!(
+            "drop {:.3} ms, alone {:.3} ms, with a dip {:.3} ms, {a:.2}°; lumpy {:?}",
+            ms(lumpy.drop),
+            ms(alone.drop),
+            ms(dip.drop),
+            deg(&lumpy)
+        );
+    }
 }

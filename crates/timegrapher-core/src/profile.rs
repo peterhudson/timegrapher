@@ -90,15 +90,24 @@ pub struct TickProfile {
     pub sound1_ms: Option<f64>,
     pub sound2_ms: Option<f64>,
     pub sound3_ms: Option<f64>,
+    /// The drop was not apart from the sound before it
+    /// ([`crate::amplitude::Edges::not_apart`], #2641): `drop_ms` is on the
+    /// drop's own rise, and the profile gives no amplitude at any lift.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drop_not_apart: bool,
 }
 
 impl TickProfile {
     /// The profile's amplitude at `lift_deg` from its own unlock and drop
     /// edges, by [`side_deg`], the gate at that lift: None without both
-    /// edges or outside the gate. The one rule at its first read and at a
+    /// edges, outside the gate, or where the drop was not apart from the
+    /// sound before it ([`Self::drop_not_apart`]). The one rule at its first read and at a
     /// later lift (#1539), so a lift change can bring a side back or drop
     /// it, as it does the amplitude windows ([`crate::amplitude::relift`]).
     pub fn amplitude_at(&self, osc_period_s: f64, lift_deg: f64) -> Option<f64> {
+        if self.drop_not_apart {
+            return None;
+        }
         let ms = self.drop_ms? - self.unlock_ms?;
         side_deg(ms / 1000.0, osc_period_s, lift_deg)
     }
@@ -282,6 +291,7 @@ pub fn from_snippets(
         sound1_ms: None,
         sound2_ms: None,
         sound3_ms: None,
+        drop_not_apart: false,
     };
     mark(&mut p, (&tmpl, fs, origin), osc_period_s, cfg, guide);
     Some(p)
@@ -309,6 +319,7 @@ fn mark(
     p.unlock_ms = e.map(|e| to_ms(e.unlock));
     p.drop_ms = e.map(|e| to_ms(e.drop));
     p.peak_ms = e.map(|e| to_ms(e.peak as f64));
+    p.drop_not_apart = e.is_some_and(|e| e.not_apart);
     p.amplitude_deg = p.amplitude_at(osc_period_s, cfg.lift_deg);
     p.sound1_ms = from_unlock(sh.as_ref().and_then(|s| s.t1_ms));
     p.sound2_ms = from_unlock(sh.as_ref().and_then(|s| s.t2_ms));
@@ -591,6 +602,7 @@ fn averaged(
         sound1_ms: None,
         sound2_ms: None,
         sound3_ms: None,
+        drop_not_apart: false,
         median: Vec::new(),
         p10,
         p90,
@@ -613,6 +625,67 @@ mod tests {
     use crate::amplitude::{MAX_AMPLITUDE_DEG, MIN_AMPLITUDE_DEG};
     use crate::analysis::{analyze, AnalysisConfig};
     use crate::synth::{generate, SynthConfig};
+
+    /// A side whose drop was not apart from a louder sound before it
+    /// (#2641): `mark` keeps its edges and sets the flag, and it gives no
+    /// amplitude at its lift or any other, while the same drop alone does.
+    #[test]
+    fn a_profile_whose_drop_is_not_apart_gives_no_amplitude_at_any_lift() {
+        let fs = 48_000.0;
+        let origin = (0.016 * fs) as usize;
+        let curve = |louder: f64| -> Vec<f32> {
+            (0..(0.02 * fs) as usize)
+                .map(|i| {
+                    let ms = (i as f64 - origin as f64) / fs * 1000.0;
+                    let unlock = 0.3 * (-((ms + 6.0) / 0.15).powi(2)).exp();
+                    let rise = if (-0.6..=0.0).contains(&ms) {
+                        1.0 + ms / 0.6
+                    } else if ms > 0.0 {
+                        (-ms / 0.4).exp()
+                    } else {
+                        0.0
+                    };
+                    let before = louder * (-((ms + 0.65) / 0.25).powi(2)).exp();
+                    (0.01 + unlock + rise + before) as f32
+                })
+                .collect()
+        };
+        let cfg = AmplitudeConfig::default();
+        let osc = 0.25;
+        let marked = |louder: f64| {
+            let mut p = TickProfile {
+                side: Side::A,
+                beats: 10,
+                t0_ms: -16.0,
+                step_ms: 0.1,
+                median: Vec::new(),
+                p10: Vec::new(),
+                p90: Vec::new(),
+                floor: 0.0,
+                unlock_ms: None,
+                drop_ms: None,
+                peak_ms: None,
+                amplitude_deg: None,
+                sound1_ms: None,
+                sound2_ms: None,
+                sound3_ms: None,
+                drop_not_apart: false,
+            };
+            mark(&mut p, (&curve(louder), fs, origin), osc, &cfg, None);
+            p
+        };
+        let alone = marked(0.0);
+        assert!(!alone.drop_not_apart);
+        assert!(alone.amplitude_deg.is_some(), "{alone:?}");
+        let p = marked(1.6);
+        assert!(p.drop_not_apart, "{p:?}");
+        assert!(p.unlock_ms.is_some() && p.drop_ms.is_some());
+        assert_eq!(p.amplitude_deg, None);
+        for lift in [40.0, 52.0, 70.0] {
+            assert_eq!(p.amplitude_at(osc, lift), None, "{lift}");
+            assert_eq!(p.at_lift(osc, cfg.lift_deg, lift), None, "{lift}");
+        }
+    }
 
     /// A profile's amplitude at another lift is read again from its own
     /// edges through the gate, not scaled: a lift that takes it under
@@ -639,6 +712,7 @@ mod tests {
             sound1_ms: None,
             sound2_ms: None,
             sound3_ms: None,
+            drop_not_apart: false,
         };
         let at = |lift| p.amplitude_at(osc, lift);
         assert!((at(52.0).unwrap() - 105.0).abs() < 1e-9);

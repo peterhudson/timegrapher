@@ -36,6 +36,37 @@ fn a_dynamic_poise_test_is_set_up_at_9h_with_the_card_at_10() {
     assert_eq!(NewTake::Poise.name(), "Dynamic Poise Test");
 }
 
+/// The pane's words before a test lead with the button to press next:
+/// New Test, then, once the test is set up, Start Test on the Listen card,
+/// as the Positions Test's (#2184: a newcomer pressed the Listen card's
+/// button first and got a Quick Listen).
+#[test]
+fn the_intro_names_new_test_then_start_test() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let before = draw(&mut app, Pane::DynamicPoise);
+    assert!(
+        before.contains("New Test leads you through the eight upright positions"),
+        "{before}"
+    );
+    assert!(
+        !before.contains("Start Test, on the Listen card"),
+        "{before}"
+    );
+    // Another test set up is not this one: still New Test (Vernon 164).
+    app.new_take(NewTake::Complication, false);
+    let other = draw(&mut app, Pane::DynamicPoise);
+    assert!(
+        other.contains("New Test leads you through the eight upright positions"),
+        "{other}"
+    );
+    app.new_take(NewTake::Poise, false);
+    let set_up = draw(&mut app, Pane::DynamicPoise);
+    assert!(
+        set_up.contains("Start Test, on the Listen card, leads you through the eight"),
+        "{set_up}"
+    );
+}
+
 /// Cancel Test, or a test's take thrown away, leaves the Bench as it was
 /// before New Test: the card back on its position, with its 6 or 10
 /// (Shane, #2340). A test whose take is kept leaves the card as the test
@@ -218,13 +249,18 @@ fn a_measured_poise_test_passes_each_check() {
 /// alone (both write [`TimegrapherApp::results_files`]), is marked as one,
 /// so its Watches row names the test (#2002); no Positions Test results.
 fn a_measured_poise_tests_take_is_marked_as_one(app: &TimegrapherApp) {
-    use timegrapher_core::library::{POISE_TEST_FILE, POISE_TEST_TEXT};
+    use timegrapher_core::library::POISE_TEST_FILE;
     let files = app.results_files().unwrap();
     let mark = files
         .iter()
         .find(|f| f.0 == POISE_TEST_FILE)
         .expect("marked");
-    assert_eq!(mark.1, POISE_TEST_TEXT.as_bytes());
+    assert_eq!(
+        mark.1,
+        timegrapher_core::poise_test::Mark::new(None, None, std::path::Path::new(""))
+            .text()
+            .as_bytes()
+    );
     assert!(!files.iter().any(|f| f.0 == guided::RESULTS_FILE));
 }
 

@@ -17,7 +17,7 @@ use timegrapher_core::session;
 use timegrapher_core::set_rate;
 use timegrapher_core::stream::{BeatLog, StreamConfig};
 use timegrapher_core::take_context::{Masks, TakeContext};
-use timegrapher_core::{audio, joined, take, take_path};
+use timegrapher_core::{audio, joined, take, take_length, take_path};
 
 /// Which wheels to name: a calibre's train, the escape wheel at a given
 /// number of teeth, or both common escape wheels when neither is given.
@@ -365,6 +365,10 @@ pub(crate) struct Read {
     /// The wheels the session file names, to name components after.
     pub wheels: Vec<Wheel>,
     pub log: BeatLog,
+    /// The take's length: its sound read whole, before any stretch is cut
+    /// from it, frames ÷ rate on the sound card's clock
+    /// ([`timegrapher_core::take_length`], #2351).
+    pub length_s: f64,
     pub clock: Option<crate::clock_cmd::AppliedClock>,
     pub breaks: Vec<timegrapher_core::breaks::Break>,
     /// Why the breaks are not all the take's own list's, when they are not.
@@ -502,6 +506,7 @@ fn read_with(
     let clock =
         crate::clock_cmd::AppliedClock::of(opened.clock, opened.clock_ppm, opened.clock_source);
     let (log, breaks, unlisted) = (opened.log, opened.breaks, opened.unlisted);
+    let length_s = log.duration_s;
     // Read heard only, the heard flags come from the recording's readings
     // as the app reads a recording it opens: cut at its breaks.
     let fit = clock.as_ref().map(|c| &c.fit);
@@ -540,6 +545,7 @@ fn read_with(
         clock_log: clock_args.log.map(Path::to_path_buf),
         wheels: Vec::new(),
         log,
+        length_s,
         clock,
         breaks,
         unlisted,
@@ -679,6 +685,7 @@ fn read_take(
     // (#1185): no reading spans one. Read in stretches, they are then
     // joined end to end on the clock.
     let heard = heard_of(trend.as_ref(), log.duration_s);
+    let length_s = log.duration_s;
     let read = timegrapher_core::heard_read::heard_read(
         log,
         ctx.breaks,
@@ -705,6 +712,7 @@ fn read_take(
         clock_log: log_path,
         wheels,
         log,
+        length_s,
         clock,
         breaks,
         unlisted: ctx.unlisted,
@@ -784,6 +792,7 @@ pub fn run(
         clock_log,
         wheels: take_wheels,
         log,
+        length_s,
         clock: applied,
         breaks,
         unlisted,
@@ -826,7 +835,8 @@ pub fn run(
     // The cycles listed are the ones the Steadiness pane names (#659).
     timegrapher_core::steadiness::family_long(&log, clock.as_ref(), &mut rep, &lc);
 
-    fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    // Held to the last file, so two runs into one folder never mix (#2744).
+    let _held = timegrapher_core::temp_lock::out_folder(&out)?;
     write_tables(&out, &log, clock.as_ref(), &breaks, &rep)?;
     let io = |p: PathBuf, r: std::io::Result<()>| r.map_err(|e| format!("{}: {e}", p.display()));
     let settings = serde_json::json!({
@@ -863,15 +873,14 @@ pub fn run(
         &out,
         &file,
         &files,
-        &rep,
+        (&rep, length_s),
         &lc.wheels,
-        clock_note,
-        no_rate.as_deref(),
+        (clock_note, no_rate.as_deref()),
     )?;
     if json {
         println!("{summary}");
     } else {
-        print_summary(&rep, &lc.wheels, clock_note, no_rate.as_deref());
+        print_summary(&rep, length_s, &lc.wheels, clock_note, no_rate.as_deref());
         println!("Report       {}", out.join("report.html").display());
     }
     Ok(())
@@ -930,15 +939,15 @@ fn write_tables(
     Ok(())
 }
 
-/// The one-page HTML report written to `out`, titled by the first file.
+/// The one-page HTML report written to `out`, titled by the first file:
+/// `rep` with the take's length beside it ([`Read::length_s`]).
 fn write_html(
     out: &Path,
     file: &Path,
     files: &[PathBuf],
-    rep: &LongReport,
+    (rep, length_s): (&LongReport, f64),
     wheels: &[Wheel],
-    clock_note: Option<&str>,
-    no_rate: Option<&str>,
+    (clock_note, no_rate): (Option<&str>, Option<&str>),
 ) -> Result<(), String> {
     let io = |p: PathBuf, r: std::io::Result<()>| r.map_err(|e| format!("{}: {e}", p.display()));
     let name = file
@@ -954,7 +963,7 @@ fn write_html(
         out.join("report.html"),
         fs::write(
             out.join("report.html"),
-            crate::report::html(&title, rep, wheels, (clock_note, no_rate)),
+            crate::report::html(&title, (rep, length_s), wheels, (clock_note, no_rate)),
         ),
     )?;
     Ok(())
@@ -1098,15 +1107,6 @@ impl<'a> From<&'a LongReport> for Summary<'a> {
     }
 }
 
-pub fn duration(s: f64) -> String {
-    let s = s.round() as u64;
-    if s >= 3600 {
-        format!("{}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
-    } else {
-        format!("{}:{:02}", s / 60, s % 60)
-    }
-}
-
 pub fn false_alarm(sig: f64) -> String {
     if sig > 300.0 {
         "<1e-300".into()
@@ -1128,17 +1128,20 @@ pub(crate) fn lift_of(r: &LongReport) -> String {
     timegrapher_core::measure::lift_words(r.lift_deg, known)
 }
 
-/// `no_rate`: what the report says in its rate's place where it gives no
-/// rate in s/d ([`LongReport::no_rate_text`]).
+/// `length_s`: the take's length ([`Read::length_s`]), its sound, not
+/// the report's span on true time (#2351). `no_rate`: what the report
+/// says in its rate's place where it gives no rate in s/d
+/// ([`LongReport::no_rate_text`]).
 fn print_summary(
     r: &LongReport,
+    length_s: f64,
     wheels: &[Wheel],
     clock_note: Option<&str>,
     no_rate: Option<&str>,
 ) {
     println!(
         "Recording    {} at {} Hz, {} bph, {} beats ({}% clean)",
-        duration(r.duration_s),
+        take_length::length_text(length_s),
         r.sample_rate,
         r.bph,
         r.beats_found,

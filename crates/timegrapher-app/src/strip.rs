@@ -1199,9 +1199,11 @@ impl Frame<'_> {
             .collect()
     }
 
-    /// The time at `p`, kept on the strip.
+    /// The time at `p`, kept on the strip and at or after the take's
+    /// start: nothing is before second 0 (Hugh on #2559).
     fn at(&self, p: Option<Pos2>) -> Option<f64> {
-        p.map(|p| self.g.time_at(p).clamp(self.oldest, self.g.end))
+        let first = self.oldest.max(0.0).min(self.g.end);
+        p.map(|p| self.g.time_at(p).clamp(first, self.g.end))
     }
 
     /// A change of position on the track within reach of `p`: its time.
@@ -1370,10 +1372,7 @@ impl Frame<'_> {
                  back the positions recorded.",
             );
         }
-        input.hover_t = resp
-            .hover_pos()
-            .filter(|p| self.g.r.contains(*p))
-            .map(|p| self.g.time_at(p));
+        input.hover_t = self.at(resp.hover_pos().filter(|p| self.g.r.contains(*p)));
         if resp.secondary_clicked() {
             match resp.interact_pointer_pos().and_then(|p| self.painted_at(p)) {
                 Some(t) => input.unpaint_at = Some(t),

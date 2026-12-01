@@ -93,14 +93,57 @@ impl SeriesReadings {
     }
 }
 
+/// Why a take has no isochronism curve (#2769). The curve needs
+/// [`ISO_MIN_BINS`] steps of [`ISO_BIN_DEG`] of amplitude holding
+/// [`ISO_MIN_READINGS`] readings each; a take misses that either because
+/// its readings are too few for the steps its amplitude spread over, or
+/// because its amplitude stayed within fewer steps than the curve needs.
+/// Core's words for each are [`crate::steady_views::iso_missing`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum IsoShort {
+    /// Too few readings: `readings` with both a rate and an amplitude
+    /// (under [`ISO_MIN_BINS`] times [`ISO_MIN_READINGS`], or spread so
+    /// thin that only `full_steps` steps hold enough).
+    Short { readings: usize, full_steps: usize },
+    /// Readings enough, but the amplitude (2% to 98% of its readings)
+    /// stayed within fewer than [`ISO_MIN_BINS`] steps.
+    Still { from_deg: f64, to_deg: f64 },
+}
+
+/// Which [`IsoShort`] stopped a curve with `readings` paired readings,
+/// `full_steps` steps holding enough, the amplitude spanning `lo` to `hi`:
+/// with readings enough and an amplitude across fewer than
+/// [`ISO_MIN_BINS`] steps, more readings would fill no more steps.
+pub(super) fn short_of(readings: usize, full_steps: usize, lo: f64, hi: f64) -> IsoShort {
+    let spanned = amplitude_steps(lo, hi).count();
+    let enough = readings >= ISO_MIN_BINS * ISO_MIN_READINGS;
+    if enough && spanned < ISO_MIN_BINS {
+        IsoShort::Still {
+            from_deg: lo,
+            to_deg: hi,
+        }
+    } else {
+        IsoShort::Short {
+            readings,
+            full_steps,
+        }
+    }
+}
+
+/// The isochronism curve, or which gate stopped it.
+pub type IsoRead = Result<IsochronismCurve, IsoShort>;
+
+/// An [`IsoRead`] in JSON as the curve, or null: the reason is core's
+/// words ([`crate::steady_views::iso_missing`]), not a schema field.
+pub(super) fn curve_or_null<S: serde::Serializer>(r: &IsoRead, s: S) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&r.as_ref().ok(), s)
+}
+
 /// The isochronism curve and its walk over time, from the readings `s`.
 pub(super) fn isochronism_of(
     s: &SeriesReadings,
     cfg: &Config,
-) -> (
-    Option<IsochronismCurve>,
-    Option<crate::walk::IsochronismWalk>,
-) {
+) -> (IsoRead, Option<crate::walk::IsochronismWalk>) {
     (
         isochronism_curve(&s.rate_grid, &s.amp_paired, &s.amp_noise, cfg),
         crate::walk::walk(&s.rate_grid, &s.amp_grid, cfg.wind_h),
@@ -115,13 +158,96 @@ pub fn isochronism_alone(
     clock: Option<&ClockFit>,
     breaks: &[crate::breaks::Break],
     cfg: &Config,
-) -> (
-    Option<IsochronismCurve>,
-    Option<crate::walk::IsochronismWalk>,
-) {
+) -> (IsoRead, Option<crate::walk::IsochronismWalk>) {
     let cfg = &pane_config(cfg);
     isochronism_of(
         &series_readings(log, clock, breaks, cfg.rate_reading_s),
         cfg,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 10 s readings of `y`.
+    fn grid(y: Vec<f64>) -> Grid {
+        Grid {
+            t0: 0.0,
+            step: 10.0,
+            y,
+        }
+    }
+
+    /// No curve says why (#2769): a take whose readings are too few for the
+    /// steps its amplitude spread over is too short, however far its
+    /// amplitude moved; one with readings enough in fewer steps than needed
+    /// has an amplitude that has not moved enough. Each at its edge.
+    #[test]
+    fn no_isochronism_curve_says_why() {
+        let need = ISO_MIN_BINS * ISO_MIN_READINGS;
+        let read = |amp: Vec<f64>| {
+            let n = amp.len();
+            let rate: Vec<f64> = (0..n).map(|i| 5.0 + 0.1 * (i % 3) as f64).collect();
+            isochronism_curve(&grid(rate), &grid(amp), &vec![1.0; n], &Config::default())
+        };
+        // `each` readings in each of `k` steps of 2° side by side.
+        let steps = |k: usize, each: usize| -> Vec<f64> {
+            (0..k * each)
+                .map(|i| 220.5 + ISO_BIN_DEG * (i % k) as f64)
+                .collect()
+        };
+        assert!(read(steps(ISO_MIN_BINS, ISO_MIN_READINGS)).is_ok());
+        // One reading fewer: too short, though the amplitude moved.
+        let mut short = steps(ISO_MIN_BINS, ISO_MIN_READINGS);
+        short.pop();
+        let readings = need - 1;
+        let full_steps = ISO_MIN_BINS - 1;
+        let want = IsoShort::Short {
+            readings,
+            full_steps,
+        };
+        assert_eq!(read(short).unwrap_err(), want);
+        // The corpus take on #2769: twice the readings needed, spread over
+        // 15 steps, none holding 10: too short, not too still.
+        let wide = steps(15, 4);
+        assert!(wide.len() >= need);
+        let want = IsoShort::Short {
+            readings: wide.len(),
+            full_steps: 0,
+        };
+        assert_eq!(read(wide).unwrap_err(), want);
+        // Readings enough across exactly the steps needed, too few in
+        // one of them: too short, not too still (Vernon 165).
+        let mut three: Vec<f64> = steps(ISO_MIN_BINS - 1, 2 * ISO_MIN_READINGS);
+        three.extend([220.5 + ISO_BIN_DEG * (ISO_MIN_BINS - 1) as f64; 5]);
+        let want = IsoShort::Short {
+            readings: three.len(),
+            full_steps: ISO_MIN_BINS - 1,
+        };
+        assert_eq!(read(three).unwrap_err(), want);
+        // Exactly the readings needed, in one step fewer than needed: too
+        // still, with the amplitude's 2% to 98% span as the bins read it.
+        let narrow = steps(ISO_MIN_BINS - 1, need / (ISO_MIN_BINS - 1));
+        assert_eq!(narrow.len(), need);
+        let mut sorted = narrow.clone();
+        sorted.sort_by(f64::total_cmp);
+        let span = (quantile(&sorted, 0.02), quantile(&sorted, 0.98));
+        let IsoShort::Still { from_deg, to_deg } = read(narrow).unwrap_err() else {
+            panic!("not still");
+        };
+        assert_eq!((from_deg, to_deg), span);
+        assert!(from_deg < to_deg, "{from_deg} to {to_deg}");
+        // Too few readings in too few steps reads as too short: the gate on
+        // the readings comes first.
+        let few = steps(ISO_MIN_BINS - 1, ISO_MIN_READINGS);
+        assert!(matches!(read(few).unwrap_err(), IsoShort::Short { .. }));
+        // No readings with an amplitude at all.
+        let none = read(vec![f64::NAN; need]).unwrap_err();
+        let want = IsoShort::Short {
+            readings: 0,
+            full_steps: 0,
+        };
+        assert_eq!(none, want);
+    }
 }

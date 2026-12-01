@@ -64,6 +64,19 @@ impl TimegrapherApp {
                 }
             }
         }
+        // The test begins once the input has opened, off the frame (#2698).
+        self.when_opened(move |a| a.begin_guided_test(kind, half, fresh));
+    }
+
+    /// The guided test of `kind` (with `half`, as [`Self::start_guided_test`])
+    /// begins on the input listening; `fresh` when this Start began the
+    /// take. Nothing when the input didn't open.
+    fn begin_guided_test(
+        &mut self,
+        kind: guided::Kind,
+        half: Option<guided::FullWind>,
+        fresh: bool,
+    ) {
         if !self.running() {
             return;
         }
@@ -76,6 +89,11 @@ impl TimegrapherApp {
         // The Positions Test's full-wind step begins at full wind.
         if kind == guided::Kind::Positions && half.is_none() {
             self.started_from_full_wind(fresh);
+        }
+        // A Dynamic Poise Test keeps its Wind and Compare With, and at
+        // Full Wind begins at full wind too (#2672).
+        if kind == guided::Kind::Poise {
+            self.poise_started(fresh);
         }
         let test = match (kind, half) {
             (guided::Kind::Poise, _) => guided::Test::poise(),
@@ -793,10 +811,18 @@ impl TimegrapherApp {
                 self.ready_test() == Some(NewTake::Positions),
             ),
         );
-        let Some(action) = action else { return };
+        if let Some(action) = action {
+            self.positions_pane_action(action, now);
+        }
+    }
+
+    /// A button in the Positions Test pane, the take's latest second
+    /// `now` where one listens: Clear lets the full-wind test go, a take
+    /// still being read for it included, and 24 Hours After with it; the
+    /// rest are the test's own ([`Self::apply_guided_action`]).
+    pub(super) fn positions_pane_action(&mut self, action: guided::Action, now: Option<f64>) {
         if action == guided::Action::ClearEarlier {
-            self.bench.test.guided_earlier = None;
-            self.bench.test.guided_earlier_file = false;
+            self.set_compare_with(None, false);
             self.bench.test.guided_after = false;
             return;
         }

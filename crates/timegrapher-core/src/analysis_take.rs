@@ -36,6 +36,12 @@ pub const PROFILES: &str = "profiles.bin.gz";
 /// lift, so a later lift can read them again (#1333). Optional: a take
 /// kept before it has none, and an older version ignores it.
 pub const CULLED: &str = "culled.csv.gz";
+/// The window sides and Tick Tock profiles whose drop was not apart from
+/// the sound before it (#2641), with each window side's edges, so the
+/// side gives no amplitude at any later lift and the unlock beat error is
+/// screened on the same edges. Optional: a take kept before it has none,
+/// and an older version ignores it.
+pub const NOT_APART: &str = "not_apart.csv.gz";
 /// The beats' sound the watch verdict reads under
 /// [`crate::measure::SHORT_SPAN_S`] (the beat log's `snippets`, a
 /// [`crate::sound_sample`] of at most
@@ -84,6 +90,9 @@ const BEATS_COLUMNS: &str = "index_step,residual_us,quality,clipped";
 const WINDOWS_COLUMNS: &str = "start_s,end_s,even_deg,odd_deg,beat_error_ms,\
      beat_error_unlock_ms,even_unlock_ms,odd_unlock_ms,even_drop_ms,odd_drop_ms";
 const CULLED_COLUMNS: &str = "window,even_unlock_ms,even_drop_ms,odd_unlock_ms,odd_drop_ms";
+/// The columns of [`NOT_APART`]: a row per side, a window's (`window`,
+/// with its edges) or a stretch's profile (`profile`, none); side 0 even.
+const NOT_APART_COLUMNS: &str = "kind,index,side,unlock_ms,drop_ms";
 
 /// What `analysis/analysis.json` holds.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -521,6 +530,10 @@ pub fn files(s: &Stored) -> io::Result<Vec<(&'static str, Vec<u8>)>> {
             CULLED,
             gzip(culled_csv(&s.log.amplitude_windows).as_bytes())?,
         ),
+        (
+            NOT_APART,
+            gzip(not_apart_csv(&s.log.amplitude_windows, &s.profiles).as_bytes())?,
+        ),
         (SOUND, gzip(&sound_bin(&s.log))?),
     ])
 }
@@ -820,8 +833,15 @@ fn read_with_limit(take: &Path, limit: u64) -> io::Result<Stored> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(invalid(format!("{DIR}/{CULLED}: {e}"))),
     }
-    let profiles = parse_profiles(&gunzip(PROFILES)?)
+    let mut profiles = parse_profiles(&gunzip(PROFILES)?)
         .map_err(|e| invalid(format!("{DIR}/{PROFILES}: {e}")))?;
+    // Optional too, the same way.
+    match std::fs::metadata(dir.join(NOT_APART)) {
+        Ok(_) => parse_not_apart(&text(NOT_APART)?, &mut windows, &mut profiles)
+            .map_err(|e| invalid(format!("{DIR}/{NOT_APART}: {e}")))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(invalid(format!("{DIR}/{NOT_APART}: {e}"))),
+    }
     // Optional, and never a guessed verdict: a file that is missing or
     // can't be read is no beat sound at all.
     let snippets = gunzip(SOUND)
@@ -1161,6 +1181,81 @@ pub(crate) fn culled_csv(windows: &[AmplitudeWindow]) -> String {
     out
 }
 
+/// One row per window side and per profile whose drop was not apart from
+/// the sound before it ([`NOT_APART`]).
+pub(crate) fn not_apart_csv(windows: &[AmplitudeWindow], profiles: &[StretchProfiles]) -> String {
+    let mut out = String::from(NOT_APART_COLUMNS);
+    out.push('\n');
+    for (i, w) in windows.iter().enumerate() {
+        for (k, e) in w.not_apart().into_iter().enumerate() {
+            if let Some([u, d]) = e {
+                out.push_str(&format!("window,{i},{k},{u},{d}\n"));
+            }
+        }
+    }
+    for (i, p) in profiles.iter().enumerate() {
+        for (k, s) in p.sides.iter().enumerate() {
+            if s.as_ref().is_some_and(|s| s.drop_not_apart) {
+                out.push_str(&format!("profile,{i},{k},,\n"));
+            }
+        }
+    }
+    out
+}
+
+/// Reads [`not_apart_csv`] onto `windows` and `profiles`.
+pub(crate) fn parse_not_apart(
+    text: &str,
+    windows: &mut [AmplitudeWindow],
+    profiles: &mut [StretchProfiles],
+) -> Result<(), String> {
+    let mut lines = text.lines();
+    if lines.next() != Some(NOT_APART_COLUMNS) {
+        return Err(format!("the first line isn't {NOT_APART_COLUMNS}"));
+    }
+    for (n, line) in lines.enumerate() {
+        let bad = || {
+            format!(
+                "row {} isn't a side whose drop was not apart: {line}",
+                n + 1
+            )
+        };
+        let f: Vec<&str> = line.split(',').collect();
+        if f.len() != 5 {
+            return Err(bad());
+        }
+        let i: usize = f[1].parse().map_err(|_| bad())?;
+        let k: usize = f[2].parse().map_err(|_| bad())?;
+        if k > 1 {
+            return Err(bad());
+        }
+        let num = |s: &str| match s.parse::<f64>() {
+            Ok(v) if v.is_finite() => Ok(v),
+            _ => Err(bad()),
+        };
+        match f[0] {
+            "window" => {
+                let w = windows.get_mut(i).ok_or_else(bad)?;
+                let mut a = w.not_apart();
+                if a[k].is_some() {
+                    return Err(format!("window {i} side {k} is listed twice"));
+                }
+                a[k] = Some([num(f[3])?, num(f[4])?]);
+                w.set_not_apart(a);
+            }
+            "profile" if f[3].is_empty() && f[4].is_empty() => {
+                let p = profiles.get_mut(i).ok_or_else(bad)?;
+                let side = p.sides[k].as_mut().ok_or_else(bad)?;
+                // Written with no amplitude: `TickProfile::mark` gives a
+                // side not apart none, and every later read follows the flag.
+                side.drop_not_apart = true;
+            }
+            _ => return Err(bad()),
+        }
+    }
+    Ok(())
+}
+
 /// Reads [`culled_csv`] onto `windows`.
 pub(crate) fn parse_culled(text: &str, windows: &mut [AmplitudeWindow]) -> Result<(), String> {
     let mut lines = text.lines();
@@ -1435,6 +1530,7 @@ pub(crate) fn parse_profiles(raw: &[u8]) -> Result<Vec<StretchProfiles>, String>
                 sound1_ms: marks[4],
                 sound2_ms: marks[5],
                 sound3_ms: marks[6],
+                drop_not_apart: false,
             });
         }
         out.push(StretchProfiles {
@@ -2222,6 +2318,7 @@ mod tests {
             sound1_ms: None,
             sound2_ms: None,
             sound3_ms: Some(1.0),
+            drop_not_apart: false,
         };
         let stretch = |end_s: f64, t0_ms: f64, n: usize, unlock: f64| StretchProfiles {
             end_s,
@@ -2285,6 +2382,7 @@ mod tests {
                         sound1_ms: None,
                         sound2_ms: None,
                         sound3_ms: None,
+                        drop_not_apart: false,
                     })
                 }),
             };
@@ -2370,6 +2468,94 @@ mod tests {
             fs::write(dir.join(DIR).join(CULLED), gzip(text.as_bytes()).unwrap()).unwrap();
             let e = read(&dir).map(|_| ()).unwrap_err().to_string();
             assert!(e.contains(CULLED), "{row}: {e}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Sides whose drop was not apart (#2641) are kept and read back, a
+    /// window's with its edges and a profile's with its flag and no
+    /// amplitude; a take kept before has none; a bad or doubled row is
+    /// refused by the file's name.
+    #[test]
+    fn sides_not_apart_are_kept_and_read_back() {
+        let dir = scratch("not_apart");
+        let wav = take(&dir, 20.0);
+        let mut s = measure(
+            &[wav.as_path()],
+            &StreamConfig::default(),
+            &[],
+            software(),
+            |_| {},
+        )
+        .unwrap();
+        s.log.amplitude_windows[1].set_not_apart([Some([-6.25, -0.5]), None]);
+        s.log.amplitude_windows[2].set_not_apart([None, Some([-5.75, -0.25])]);
+        let (i, k) = s
+            .profiles
+            .iter()
+            .enumerate()
+            .find_map(|(i, p)| p.sides.iter().position(Option::is_some).map(|k| (i, k)))
+            .expect("a profile");
+        let side = s.profiles[i].sides[k].as_mut().unwrap();
+        side.drop_not_apart = true;
+        side.amplitude_deg = None;
+        write(&dir, &s).unwrap();
+        let back = read(&dir).unwrap();
+        let apart = |s: &Stored| -> Vec<_> {
+            s.log
+                .amplitude_windows
+                .iter()
+                .map(AmplitudeWindow::not_apart)
+                .collect()
+        };
+        assert_eq!(apart(&back), apart(&s));
+        let flags = |s: &Stored| -> Vec<_> {
+            s.profiles
+                .iter()
+                .map(|p| {
+                    p.sides
+                        .each_ref()
+                        .map(|x| x.as_ref().map(|x| x.drop_not_apart))
+                })
+                .collect()
+        };
+        assert_eq!(flags(&back), flags(&s));
+        let read_side = back.profiles[i].sides[k].as_ref().unwrap();
+        assert!(read_side.drop_not_apart);
+        assert_eq!(read_side.amplitude_deg, None);
+        // A take kept before #2641 has no such file: none not apart.
+        fs::remove_file(dir.join(DIR).join(NOT_APART)).unwrap();
+        let old = read(&dir).unwrap();
+        assert!(old
+            .log
+            .amplitude_windows
+            .iter()
+            .all(|w| w.not_apart() == [None, None]));
+        assert!(old
+            .profiles
+            .iter()
+            .flat_map(|p| p.sides.iter().flatten())
+            .all(|x| !x.drop_not_apart));
+        // A window row without its edges, a side past 1, a window past the
+        // last, a profile row with edges, an unknown kind, or a window
+        // side listed twice, is refused.
+        for row in [
+            "window,1,0,,".to_string(),
+            "window,1,2,-6.25,-0.5".to_string(),
+            "window,999,0,-6.25,-0.5".to_string(),
+            "window,1,0,x,-0.5".to_string(),
+            format!("profile,{i},{k},-6.25,-0.5"),
+            "beat,1,0,-6.25,-0.5".to_string(),
+            "window,1,0,-6.25,-0.5\nwindow,1,0,-6.25,-0.5".to_string(),
+        ] {
+            let text = format!("{NOT_APART_COLUMNS}\n{row}\n");
+            fs::write(
+                dir.join(DIR).join(NOT_APART),
+                gzip(text.as_bytes()).unwrap(),
+            )
+            .unwrap();
+            let e = read(&dir).map(|_| ()).unwrap_err().to_string();
+            assert!(e.contains(NOT_APART), "{row}: {e}");
         }
         let _ = fs::remove_dir_all(&dir);
     }

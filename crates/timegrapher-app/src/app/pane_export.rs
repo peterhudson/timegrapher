@@ -74,6 +74,9 @@ impl TimegrapherApp {
         if export::is_svg(&e.path) {
             let (pane, path) = (e.pane, e.path.clone());
             self.bench.panes_view.export = None;
+            if self.moving_refuses(&path) {
+                return;
+            }
             let doc = export::svg(&shapes, rect, background);
             self.export_done(pane, &path, std::fs::write(&path, doc));
         } else {
@@ -98,6 +101,10 @@ impl TimegrapherApp {
         else {
             return;
         };
+        // Picked before a move began, written a few frames on (#2728).
+        if self.moving_refuses(&path) {
+            return;
+        }
         let part = export::crop(image, rect, pixels_per_point);
         self.export_done(pane, &path, export::write_png(&path, &part));
     }

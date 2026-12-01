@@ -637,6 +637,13 @@ impl TimegrapherApp {
                     .into(),
             );
         }
+        if self.poise_reading_under(take) {
+            return Some(
+                "This take is being read for the Dynamic Poise test. Wait for it to finish, then \
+                 try again."
+                    .into(),
+            );
+        }
         if !keep
             && self.bench.recording.batch.is_some()
             && inside(Path::new(&self.bench.keeping.opened_path))
@@ -676,8 +683,9 @@ impl TimegrapherApp {
     /// A folder moved, from `from` to `to`: a take, or the whole Watches
     /// folder (#1646). Every path inside it follows: the take saved into
     /// it and its next Save Again, every save noted, the recording opened
-    /// and the path typed.
+    /// and the path typed, and the sound Report a Problem reads (#2764).
     pub(super) fn paths_moved(&mut self, from: &Path, to: &Path) {
+        self.report.paths_moved(from, to);
         let saved = self.session.saved_to().map(Path::to_path_buf);
         if let Some((take, rest)) = saved
             .as_ref()
@@ -812,7 +820,7 @@ impl TimegrapherApp {
     /// then puts it in the take's place. Only a take whose session file
     /// names the whole folder in each entry, as the app's own takes do.
     pub(super) fn start_take_keep(&mut self, take: PathBuf) {
-        if self.bench.keeping.take_keep.is_some() {
+        if self.bench.keeping.take_keep.is_some() || self.moving_refuses(&take) {
             return;
         }
         let plan = match timegrapher_core::analysis_take::plan_keep(&take, &self.cal.user) {

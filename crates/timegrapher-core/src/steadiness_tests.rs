@@ -2810,9 +2810,12 @@ fn the_isochronism_alone_is_the_whole_checks() {
     let long = crate::longrun::analyse_with_breaks(&log, None, &breaks, &lc);
     let whole = check(&log, None, &long, &lc, &cfg);
     let (curve, walk) = isochronism_alone(&log, None, &breaks, &cfg);
-    assert!(curve.is_some() && walk.is_some(), "nothing read");
+    assert!(curve.is_ok() && walk.is_some(), "nothing read");
     let json = serde_json::to_string;
-    assert_eq!(json(&curve).unwrap(), json(&whole.isochronism).unwrap());
+    assert_eq!(
+        json(&curve.as_ref().ok()).unwrap(),
+        json(&whole.isochronism.as_ref().ok()).unwrap()
+    );
     let json = serde_json::to_string;
     assert_eq!(json(&walk).unwrap(), json(&whole.walk).unwrap());
 }

@@ -673,9 +673,10 @@ impl LiveAnalyzer {
         &self.cfg
     }
 
-    /// Seconds of audio received.
+    /// Seconds of audio received: the take's length so far
+    /// ([`crate::take_length`]).
     pub fn duration_s(&self) -> f64 {
-        self.total as f64 / self.fs
+        crate::take_length::length_s(self.total, self.fs as u32)
     }
 
     /// The time before which the beats are final, s: a pass leaves the

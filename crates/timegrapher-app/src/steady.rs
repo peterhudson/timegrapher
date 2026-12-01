@@ -358,7 +358,7 @@ pub enum Need {
 
 /// The isochronism read alone (core `steadiness::isochronism_alone`).
 pub struct IsochronismAlone {
-    pub isochronism: Option<timegrapher_core::steadiness::IsochronismCurve>,
+    pub isochronism: timegrapher_core::steadiness::IsoRead,
     pub walk: Option<timegrapher_core::walk::IsochronismWalk>,
     /// Seconds of the session it covered.
     pub upto_s: f64,

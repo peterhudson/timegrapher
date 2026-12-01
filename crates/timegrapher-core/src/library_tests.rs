@@ -1554,7 +1554,11 @@ fn only_a_kept_take_beside_it_replaces_a_take() {
     assert!(outside.join("take_part01-001.flac").is_file() && beside.exists());
     assert!(!is_positions_test(&t));
     assert_eq!(take_test(&t), None);
-    fs::write(t.join(POISE_TEST_FILE), POISE_TEST_TEXT).unwrap();
+    fs::write(
+        t.join(POISE_TEST_FILE),
+        crate::poise_test::Mark::new(None, None, std::path::Path::new("")).text(),
+    )
+    .unwrap();
     assert!(is_poise_test(&t) && !is_positions_test(&t));
     assert_eq!(take_test(&t), Some(TakeTest::Poise));
     fs::remove_file(t.join(POISE_TEST_FILE)).unwrap();

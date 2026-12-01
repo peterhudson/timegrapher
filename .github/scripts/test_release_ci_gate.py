@@ -97,7 +97,7 @@ class GateTests(unittest.TestCase):
         self.assertIn("\n  test-linux-result:\n    name: test (${{ matrix.os }})\n    needs: test-linux\n", text)
         # So do macOS's.
         self.assertIn("os: [macos-latest]", text)
-        self.assertIn("\n  test-macos-result:\n    name: test (${{ matrix.os }})\n    needs: [mode, build-macos, test-macos]\n", text)
+        self.assertIn("\n  test-macos-result:\n    name: test (${{ matrix.os }})\n    needs: [mode, test-macos]\n", text)
         # Windows runs its tests as two halves, named as REQUIRED_JOBS has them.
         self.assertIn("name: test (${{ matrix.os }}${{ matrix.part && format(' {0}', matrix.part) || '' }})", text)
         self.assertIn("part: 1/2", text)

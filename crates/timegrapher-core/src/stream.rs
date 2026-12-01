@@ -1080,7 +1080,7 @@ impl State {
         let rate_guessed = self.rate_guessed();
         BeatLog {
             sample_rate,
-            duration_s: total as f64 / self.fs,
+            duration_s: crate::take_length::length_s(total as u64, sample_rate),
             bph: self.bph,
             lift_deg: self.cfg.analysis.amplitude.lift_deg,
             escapement: self.cfg.analysis.amplitude.escapement,

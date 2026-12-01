@@ -36,10 +36,10 @@
 //! time, from 0 to 1, with the phase between them, beside the level that
 //! pairs of unrelated red-noise series stay under 95% of the time.
 
-use crate::dsp::detrend_line;
+use crate::dsp::{detrend_line, real_fft_plans};
 use crate::longterm::Grid;
 use realfft::num_complex::Complex;
-use realfft::{ComplexToReal, RealFftPlanner};
+use realfft::ComplexToReal;
 use serde::Serialize;
 
 /// One map, thinned for drawing.
@@ -203,7 +203,7 @@ pub fn stft(
         .map(|i| 0.5 - 0.5 * (std::f64::consts::TAU * (i as f64 + 0.5) / nw as f64).cos())
         .collect();
     let wsum: f64 = w.iter().sum();
-    let fwd = RealFftPlanner::<f64>::new().plan_fft_forward(nw);
+    let (fwd, _) = real_fft_plans(nw);
     let mut spec = fwd.make_output_vec();
     let mut wx = fwd.make_input_vec();
     // The window's frequencies (bin k turns k times a window) in each
@@ -360,7 +360,6 @@ pub fn sst(
     let ncols = MAX_COLUMNS.min(g.y.len() / k).max(1);
     let col_w = span / ncols as f64;
     let mut sums = vec![vec![(0.0, 0usize); ROWS]; ncols];
-    let mut planner = RealFftPlanner::<f64>::new();
     for &(a, b) in &runs {
         let x: Vec<f64> = g.y[a..b]
             .chunks_exact(k)
@@ -373,7 +372,7 @@ pub fn sst(
         let t0 = g.time(a) + (k as f64 - 1.0) / 2.0 * g.step;
         let mut x = x;
         detrend_line(&mut x);
-        let (tre, tim) = squeezed(&mut planner, &x, step, &period_s, (du, ln_hi))?;
+        let (tre, tim) = squeezed(&x, step, &period_s, (du, ln_hi))?;
         for r in 0..ROWS {
             // A row sums the scales up to half again its period (longer
             // ones see a line at this period at under 1% of their gain),
@@ -425,7 +424,6 @@ type Rows = Vec<Vec<f32>>;
 /// real and imaginary parts accumulated per row of `period_s` (log-spaced
 /// `du` apart from `ln_hi`) at each reading; none where the FFT fails.
 fn squeezed(
-    planner: &mut RealFftPlanner<f64>,
     x: &[f64],
     step: f64,
     period_s: &[f64],
@@ -433,8 +431,7 @@ fn squeezed(
 ) -> Option<(Rows, Rows)> {
     let m = x.len();
     let l = (2 * m).next_power_of_two();
-    let fwd = planner.plan_fft_forward(l);
-    let inv = planner.plan_fft_inverse(l);
+    let (fwd, inv) = real_fft_plans(l);
     let mut buf = vec![0.0; l];
     buf[..m].copy_from_slice(x);
     let mut spec = fwd.make_output_vec();
@@ -567,17 +564,10 @@ type Cell = (f64, Complex<f64>);
 /// `y` (each with its line taken off), per period: for each reading in
 /// the period's cone of influence, `(coherence, normalised cross
 /// spectrum)`, NaN outside it.
-fn coherence_stretch(
-    planner: &mut RealFftPlanner<f64>,
-    x: &[f64],
-    y: &[f64],
-    period_s: &[f64],
-    step: f64,
-) -> Option<Vec<Vec<Cell>>> {
+fn coherence_stretch(x: &[f64], y: &[f64], period_s: &[f64], step: f64) -> Option<Vec<Vec<Cell>>> {
     let m = x.len();
     let l = (2 * m).next_power_of_two();
-    let fwd = planner.plan_fft_forward(l);
-    let inv = planner.plan_fft_inverse(l);
+    let (fwd, inv) = real_fft_plans(l);
     let spectrum = |v: &[f64]| -> Option<Vec<Complex<f64>>> {
         let mut buf = vec![0.0; l];
         buf[..m].copy_from_slice(v);
@@ -700,7 +690,6 @@ pub fn coherence(
     let ncols = MAX_COLUMNS.min(n / k).max(1);
     let col_w = span / ncols as f64;
     let mut sums = vec![vec![(0.0, Complex::new(0.0, 0.0), 0usize); ROWS]; ncols];
-    let mut planner = RealFftPlanner::<f64>::new();
     // Each stretch, for the red noise's lag-one correlations.
     let mut stretches: [Vec<Vec<f64>>; 2] = [Vec::new(), Vec::new()];
     let mut longest_down = 0;
@@ -711,7 +700,7 @@ pub fn coherence(
             continue;
         }
         longest_down = longest_down.max(m);
-        let Some(rows) = coherence_stretch(&mut planner, &xs, &ys, &period_s, step) else {
+        let Some(rows) = coherence_stretch(&xs, &ys, &period_s, step) else {
             continue;
         };
         stretches[0].push(xs);
@@ -734,7 +723,7 @@ pub fn coherence(
     if longest_down == 0 {
         return None;
     }
-    let noise_95 = noise_level(&mut planner, stretches, longest_down, &period_s, step);
+    let noise_95 = noise_level(stretches, longest_down, &period_s, step);
     let (coherence, phase_deg) = column_means(sums);
     let t_s = (0..ncols)
         .map(|c| t_first - 0.5 * x.step + (c as f64 + 0.5) * col_w)
@@ -757,7 +746,6 @@ pub fn coherence(
 /// for the longest period to be read on [`NOISE_INSIDE`] readings and no
 /// longer than `longest` readings.
 fn noise_level(
-    planner: &mut RealFftPlanner<f64>,
     stretches: [Vec<Vec<f64>>; 2],
     longest: usize,
     period_s: &[f64],
@@ -768,7 +756,7 @@ fn noise_level(
     let noise_len = (2 * coi_hi.ceil() as usize + NOISE_INSIDE)
         .min(NOISE_MAX)
         .min(longest);
-    red_noise_level(planner, ar, noise_len, period_s, step)
+    red_noise_level(ar, noise_len, period_s, step)
 }
 
 /// The lag-one correlation of one series' `stretches` that its red noise
@@ -815,13 +803,7 @@ type Table = Vec<Vec<f64>>;
 /// pairs of unrelated red-noise series of `len` readings, with lag-one
 /// correlations `ar` (Grinsted, Moore and Jevrejeva 2004). The seed is
 /// fixed, so a take always gives the same levels.
-fn red_noise_level(
-    planner: &mut RealFftPlanner<f64>,
-    ar: [f64; 2],
-    len: usize,
-    period_s: &[f64],
-    step: f64,
-) -> Vec<f64> {
+fn red_noise_level(ar: [f64; 2], len: usize, period_s: &[f64], step: f64) -> Vec<f64> {
     let mut rng = crate::synth::Rng::new(1);
     let mut red = |a: f64| -> Vec<f64> {
         let s = (1.0 - a * a).sqrt();
@@ -836,7 +818,7 @@ fn red_noise_level(
     let mut kept = vec![Vec::<f64>::new(); period_s.len()];
     for _ in 0..NOISE_PAIRS {
         let (nx, ny) = (red(ar[0]), red(ar[1]));
-        let Some(rows) = coherence_stretch(planner, &nx, &ny, period_s, step) else {
+        let Some(rows) = coherence_stretch(&nx, &ny, period_s, step) else {
             continue;
         };
         for (r, row) in rows.iter().enumerate() {
@@ -896,11 +878,10 @@ const KURT_MIN_WINDOWS: usize = 8;
 /// over the windows. A row needs at least 8 windows. `None` when no row
 /// has them.
 pub fn kurtogram(g: &Grid, series: &'static str) -> Option<Kurtogram> {
-    let mut planner = RealFftPlanner::<f64>::new();
     let mut rows: Vec<(usize, usize, Vec<f64>, Vec<f64>)> = Vec::new();
     let mut nw = KURT_MIN_WINDOW;
     while nw <= KURT_MAX_WINDOW && nw <= g.y.len() {
-        let fwd = planner.plan_fft_forward(nw);
+        let (fwd, _) = real_fft_plans(nw);
         let w: Vec<f64> = (0..nw)
             .map(|i| 0.5 - 0.5 * (std::f64::consts::TAU * (i as f64 + 0.5) / nw as f64).cos())
             .collect();

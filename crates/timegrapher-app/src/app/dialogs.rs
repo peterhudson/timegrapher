@@ -312,7 +312,7 @@ impl TimegrapherApp {
             ui.add_space(4.0);
             sheet_step(ui, 1, "Choose the microphone the watch sits on");
             sheet_indent(ui, |ui| {
-                self.device_menu(ui, ui.available_width(), false);
+                self.input_menu(ui, ui.available_width(), false);
                 let hint =
                     "List every device the system offers in the microphone menu, with its id";
                 theme::switch_row(
@@ -379,8 +379,8 @@ impl TimegrapherApp {
     }
 
     /// The sheet's status line, two lines tall whatever it says: a
-    /// failure, a warning such as clipping, the Live dot while listening,
-    /// or "Not listening.".
+    /// failure, the input opening, a warning such as clipping, the Live
+    /// dot while listening, or "Not listening.".
     fn sheet_status(&self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
         let failure = match &self.message {
@@ -413,6 +413,11 @@ impl TimegrapherApp {
                         let galley = ui.fonts_mut(|f| f.layout_job(job));
                         ui.add(egui::Label::new(galley)).on_hover_text(m);
                     });
+                } else if self.opening_input() {
+                    // The main window's words, not "Not listening." (#2734).
+                    ui.label(
+                        RichText::new(recording::opening::OPENING_TEXT).color(pal.text_secondary),
+                    );
                 } else if listening && self.clipping() {
                     theme::alert_label(ui, theme::Alert::Warning, CLIPPING_WORDS, false);
                 } else if let Some(m) = self.agc_message() {
@@ -792,6 +797,21 @@ impl TimegrapherApp {
         ui.add_space(theme::GAP - ui.spacing().item_spacing.y);
     }
 
+    /// Move To… on the unsaved `what` in `dir`, into the folder `parent`
+    /// picked; not into the Watches folder while it moves (#2718).
+    pub(super) fn move_kept_into(&mut self, dir: &Path, parent: &Path, what: &str) {
+        if self.moving_refuses(parent) {
+            return;
+        }
+        match move_kept(dir, parent) {
+            Ok(to) => {
+                self.bench.keeping.kept.retain(|k| k.dir != dir);
+                self.info_msg(format!("Moved the unsaved {what} to {}.", to.display()));
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
     /// Sound kept from an earlier session that was never saved: Open,
     /// Move To… or Delete…, one kept recording at a time.
     pub(super) fn kept_notice(&mut self, ui: &mut egui::Ui) {
@@ -837,17 +857,9 @@ impl TimegrapherApp {
             let d = rfd::FileDialog::new().set_title(title);
             let what = k.what();
             let dir = k.dir.clone();
-            self.pick(Picker::one(
-                d,
-                Pick::Folder,
-                move |a, parent| match move_kept(&dir, &parent) {
-                    Ok(to) => {
-                        a.bench.keeping.kept.retain(|k| k.dir != dir);
-                        a.info_msg(format!("Moved the unsaved {what} to {}.", to.display()));
-                    }
-                    Err(e) => a.error(e),
-                },
-            ));
+            self.pick(Picker::one(d, Pick::Folder, move |a, parent| {
+                a.move_kept_into(&dir, &parent, what)
+            }));
         } else if delete {
             self.bench.keeping.kept_delete_ask = Some(k.dir.clone());
         } else if later {
@@ -1422,13 +1434,15 @@ fn add_into(
 fn watch_of_take(a: &OpenAsk, fill: &Fill, cal: &crate::calibre_ui::Calibres) -> library::Watch {
     let mut w = library::Watch::new(&a.new_name);
     w.calibre = a.has.calibre.clone();
-    let named = w.calibre.as_deref().unwrap_or_default();
-    w.bph = a.has.bph.or(fill.bph).filter(|_| cal.bph(named).is_none());
-    w.lift = a
+    let lift = a
         .has
         .lift
-        .or(fill.lift.filter(|&(_, set)| set).map(|(l, _)| l))
-        .filter(|_| cal.lift(named).is_none());
+        .or(fill.lift.filter(|&(_, set)| set).map(|(l, _)| l));
+    (w.bph, w.lift) = cal.own_settings(
+        w.calibre.as_deref().unwrap_or_default(),
+        a.has.bph.or(fill.bph),
+        lift,
+    );
     w
 }
 

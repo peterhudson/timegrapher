@@ -173,6 +173,16 @@ pub(super) fn queued_capture(
     app: &mut TimegrapherApp,
     base: &Path,
 ) -> std::sync::mpsc::Sender<Event> {
+    let (capture, tx) = quiet_input(base);
+    app.bench.recording.capture = Some(capture);
+    app.bench.recording.opened_at = Instant::now();
+    tx
+}
+
+/// An input as a microphone's, from an empty file under `base`: what it
+/// hears is what the test sends.
+pub(super) fn quiet_input(base: &Path) -> (Capture, std::sync::mpsc::Sender<Event>) {
+    std::fs::create_dir_all(base).unwrap();
     let path = base.join("empty-input.wav");
     hound::WavWriter::create(
         &path,
@@ -199,9 +209,7 @@ pub(super) fn queued_capture(
     let (tx, rx) = std::sync::mpsc::channel();
     capture.rx = rx;
     capture.is_file = false;
-    app.bench.recording.capture = Some(capture);
-    app.bench.recording.opened_at = Instant::now();
-    tx
+    (capture, tx)
 }
 
 /// A recording of `seconds` written to `dir/name`, opened and analysed

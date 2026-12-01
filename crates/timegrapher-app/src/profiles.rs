@@ -58,8 +58,13 @@ const SHORT_PLOT: f32 = marks::SHORT_PLOT;
 /// The least height a side takes stacked: its name and a plot of 40 pt.
 const STACKED_MIN: f32 = 64.0;
 
-/// A side's facts before it has beats.
-const NO_FACTS: &str = "Not enough beats yet";
+/// A side's facts with too few beats while listening at the newest
+/// beats: more are to come. While the reading cards withhold, the cards'
+/// own wait instead (#2123).
+pub const NO_FACTS_YET: &str = "Not enough beats yet";
+/// Its words once no more beats will come there: the sound over, or a
+/// past moment on the strip (Hugh 99 on #2782).
+pub const NO_FACTS: &str = "Not enough beats";
 
 /// Which of a side's four facts its box shows, top to bottom: on a plot
 /// `plot_h` tall with room for `fit_frame` rows inside it, all four, else
@@ -118,13 +123,16 @@ pub fn offsets(opt: Options, drop_beat_error_ms: Option<f64>) -> [f64; 2] {
 
 /// Draw both sides, tick above or beside tock, on one scale so their
 /// loudness compares. `drop_beat_error_ms` places them on the shared clock.
+/// A side with no profile says `none` in its facts' place: the reading
+/// cards' wait while they withhold (#2123), else [`NO_FACTS_YET`] or
+/// [`NO_FACTS`].
 pub fn draw(
     ui: &mut egui::Ui,
     profiles: &[Option<TickProfile>; 2],
     opt: Options,
     drop_beat_error_ms: Option<f64>,
     note: Option<&str>,
-    band: &str,
+    (band, none): (&str, &str),
 ) {
     let shift = offsets(opt, drop_beat_error_ms);
     let pal = theme::pal(ui);
@@ -140,7 +148,7 @@ pub fn draw(
         Scale::Decibels => (FLOOR_DB, 3.0),
     };
     let facts: Vec<Option<[String; 4]>> = profiles.iter().map(|p| p.as_ref().map(facts)).collect();
-    let boxes = fact_boxes(ui, &facts);
+    let boxes = fact_boxes(ui, &facts, none);
     // `axis`: the time axis under this side; stacked, Tock's serves both,
     // as their time runs together.
     let side = |ui: &mut egui::Ui, k: usize, axis: bool| {
@@ -268,8 +276,9 @@ fn arrange(ui: &mut egui::Ui, opt: Options, side: impl Fn(&mut egui::Ui, usize, 
 }
 
 /// Each side's facts box, its height set where it is drawn: the columns'
-/// widths are taken over both sides, so the two boxes match.
-fn fact_boxes(ui: &egui::Ui, facts: &[Option<[String; 4]>]) -> [FactBox; 2] {
+/// widths are taken over both sides, so the two boxes match. A side
+/// with no facts says `none` in their place.
+fn fact_boxes(ui: &egui::Ui, facts: &[Option<[String; 4]>], none: &str) -> [FactBox; 2] {
     let pal = theme::pal(ui);
     let name_w = widest(ui, FACT_NAMES.iter().copied());
     let value_w = widest(
@@ -288,7 +297,7 @@ fn fact_boxes(ui: &egui::Ui, facts: &[Option<[String; 4]>]) -> [FactBox; 2] {
             .flatten()
             .flat_map(|f| f[3..].iter().map(String::as_str)),
     );
-    let none_w = widest(ui, [NO_FACTS].into_iter());
+    let none_w = widest(ui, [none].into_iter());
     let box_fill = ui.visuals().extreme_bg_color.gamma_multiply(0.8);
     let (here, ctx) = (ui.id(), ui.ctx().clone());
     let fact_box = |k: usize| {
@@ -299,7 +308,7 @@ fn fact_boxes(ui: &egui::Ui, facts: &[Option<[String; 4]>]) -> [FactBox; 2] {
                 .zip(f)
                 .map(|(n, v)| (n.to_string(), v.clone()))
                 .collect(),
-            None => vec![(NO_FACTS.to_string(), String::new())],
+            None => vec![(none.to_string(), String::new())],
         };
         FactBox {
             base: egui_plot::PlotItemBase::new(format!("{} facts", ["Tick", "Tock"][k])),
@@ -1052,6 +1061,7 @@ mod tests {
             sound1_ms: None,
             sound2_ms: None,
             sound3_ms: None,
+            drop_not_apart: false,
         };
         // The box leaves the amplitude to the Amplitude card, which reads
         // the same moment with its ± (Norm, #1068 item 6).
@@ -1315,6 +1325,7 @@ mod tests {
             sound1_ms: None,
             sound2_ms: None,
             sound3_ms: None,
+            drop_not_apart: false,
         };
         let both = |p: TickProfile| [Some(p.clone()), Some(p)];
         let (short, long) = (both(curve(-20.0, 280)), both(curve(-50.0, 580)));
@@ -1329,7 +1340,14 @@ mod tests {
                 };
                 let _ = ctx.run(input, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        draw(ui, ps, Options::default(), None, None, "band")
+                        draw(
+                            ui,
+                            ps,
+                            Options::default(),
+                            None,
+                            None,
+                            ("band", NO_FACTS_YET),
+                        )
                     });
                 });
             }

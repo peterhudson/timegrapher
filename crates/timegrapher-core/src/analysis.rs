@@ -191,6 +191,15 @@ impl Summary {
         .then_some(self.bph)
     }
 
+    /// Whether the reading gives a rate in s/d: a watch heard
+    /// ([`Self::heard_as_watch`], which gives [`Self::rate`] a rate), not
+    /// off every standard rate on Auto (`off_standard_rate`,
+    /// [`Self::read_off_standard`]), as the headline's `rate_s_per_day`
+    /// (#2404).
+    pub fn gives_rate(&self) -> bool {
+        self.heard_as_watch() && crate::measure::off_standard(&self.caveats).is_none()
+    }
+
     /// Whether a watch is heard: its verdict says so and is not still
     /// waiting ([`Self::awaiting`]). A reading still waiting, under 10 s,
     /// has heard none yet (#2333), however `watch_heard` reads.
@@ -372,6 +381,22 @@ pub struct Analysis {
     /// [`analyze`] judges the lock on (Norm on #2316).
     #[serde(skip)]
     pub(crate) lock_rate: Option<f64>,
+}
+
+impl Analysis {
+    /// Whether the reading gives none of `kind`'s window readings
+    /// (`rate_windows`, `amplitude_windows`): the rate's where the
+    /// summary gives no rate in s/d ([`Summary::gives_rate`]), and
+    /// every kind's where no watch is heard, by the one rule
+    /// [`crate::measure::withholds`] (#2404, #2355). The windows are the
+    /// fits behind the summary; a reader publishing them asks this first.
+    pub fn withholds(&self, kind: crate::steadiness::SeriesKind) -> bool {
+        crate::measure::withholds(
+            kind,
+            self.summary.heard_as_watch(),
+            self.summary.gives_rate(),
+        )
+    }
 }
 
 pub fn analyze(audio: &Audio, cfg: &AnalysisConfig) -> Analysis {
@@ -1246,6 +1271,87 @@ mod tests {
         let still = periods(0);
         assert!((still[0] - 10.0).abs() < 0.1, "{still:?}");
         assert_eq!(periods((0.01 * fs) as usize), still);
+    }
+
+    /// [`crate::measure::withholds`]' whole table (#2404): no watch
+    /// withholds every kind; a watch with no rate in s/d withholds the
+    /// rate alone; a watch with a rate withholds none.
+    #[test]
+    fn withholds_every_kind_with_no_watch_and_the_rate_with_no_rate() {
+        use crate::steadiness::SeriesKind::{Amplitude, BeatError, Rate};
+        for (heard, rate_given, want) in [
+            (false, false, [true, true, true]),
+            (false, true, [true, true, true]),
+            (true, false, [true, false, false]),
+            (true, true, [false, false, false]),
+        ] {
+            let got = [Rate, Amplitude, BeatError]
+                .map(|k| crate::measure::withholds(k, heard, rate_given));
+            assert_eq!(got, want, "heard {heard}, rate given {rate_given}");
+        }
+    }
+
+    /// The audit's probe (#2404) as `analyze`'s windows read it: 17,570
+    /// bph at +5 s/d on Auto is off every standard rate, so its windows
+    /// give no rate, as its headline gives none, while their amplitude and
+    /// beat error stay; set at 17,570 every kind reads. Noise alone
+    /// (#2355) gives no window figure of any kind, set or not.
+    #[test]
+    fn the_windows_follow_the_headlines_verdict() {
+        use crate::steadiness::SeriesKind::{Amplitude, BeatError, Rate};
+        let off = generate(
+            &SynthConfig {
+                duration_s: 60.0,
+                bph: 17570,
+                rate_s_per_day: 5.0,
+                ..Default::default()
+            },
+            |_| 270.0,
+            |_| 0.0,
+        );
+        let auto = analyze(&off, &AnalysisConfig::default());
+        assert!(auto.summary.rate_s_per_day.is_none());
+        assert!(crate::measure::off_standard(&auto.summary.caveats).is_some());
+        assert!(!auto.summary.gives_rate());
+        assert!(!auto.rate_windows.is_empty());
+        assert!(auto.withholds(Rate));
+        assert!(!auto.withholds(Amplitude) && !auto.withholds(BeatError));
+        let set = analyze(
+            &off,
+            &AnalysisConfig {
+                bph: Some(17570),
+                ..Default::default()
+            },
+        );
+        assert!(set.summary.gives_rate(), "{:?}", set.summary.caveats);
+        assert!(set.summary.rate_s_per_day.is_some());
+        assert!([Rate, Amplitude, BeatError]
+            .iter()
+            .all(|&k| !set.withholds(k)));
+
+        let noise = generate(
+            &SynthConfig {
+                duration_s: 30.0,
+                snr_db: -40.0,
+                ..Default::default()
+            },
+            |_| 270.0,
+            |_| 0.0,
+        );
+        for bph in [None, Some(28800)] {
+            let cfg = AnalysisConfig {
+                bph,
+                ..Default::default()
+            };
+            let a = analyze(&noise, &cfg);
+            assert!(!a.summary.heard_as_watch(), "{bph:?}");
+            assert!(!a.summary.gives_rate(), "{bph:?}");
+            assert!(!a.rate_windows.is_empty(), "{bph:?}");
+            assert!(
+                [Rate, Amplitude, BeatError].iter().all(|&k| a.withholds(k)),
+                "{bph:?}"
+            );
+        }
     }
 
     /// The headline beat error reads back the source chosen: from the

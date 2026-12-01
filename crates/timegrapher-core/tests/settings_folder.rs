@@ -20,6 +20,7 @@ fn the_settings_folder_holds_the_store_of_corrections() {
     let mut store = ClockStore::default();
     store.set(DeviceClock {
         device: "USB Mic".into(),
+        id: None,
         ppm: 12.5,
         ppm_sd: None,
         span_s: 600.0,

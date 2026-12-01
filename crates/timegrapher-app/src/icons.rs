@@ -8,7 +8,7 @@ use eframe::egui::{self, epaint, Color32, Pos2, Rect, Shape, Stroke};
 use std::sync::OnceLock;
 
 /// Every icon, in the order of [`drawing`]'s arms.
-const ALL: [Icon; 87] = [
+const ALL: [Icon; 88] = [
     Icon::Readings,
     Icon::Watch,
     Icon::Strip,
@@ -78,6 +78,7 @@ const ALL: [Icon; 87] = [
     Icon::TwoSeconds,
     Icon::BarrelIn,
     Icon::Barrel24,
+    Icon::BarrelOut,
     Icon::Hourglass,
     Icon::Wave,
     Icon::Sheet,
@@ -366,6 +367,10 @@ fn drawing(icon: Icon) -> &'static str {
         // A mainspring barrel marked 24: Kept for the test 24 hours later.
         Icon::Barrel24 => {
             r#"<circle cx="12" cy="12" r="9"/><path d="M6.8 10a2 2 0 0 1 4 0c0 1.5-4 2.8-4 5h4"/><path d="M16.2 8.5l-3.4 4.6h5M16.2 8.5V15"/>"#
+        }
+        // A mainspring barrel with an arrow out: Let down (#2672).
+        Icon::BarrelOut => {
+            r#"<circle cx="10" cy="12" r="7.5"/><path d="M10 12a1.5 1.5 0 1 1 1.5 1.5 3 3 0 1 1-3-3 4.5 4.5 0 1 1 4.5 4.5" stroke-width="1.2"/><path d="M17.5 12h5M19.5 9l3 3-3 3"/>"#
         }
         // An hourglass: Time left to settle.
         Icon::Hourglass => {

@@ -94,6 +94,23 @@ impl TimegrapherApp {
         });
     }
 
+    /// Whether a finished test's take in `root` is being read again: its
+    /// results are written into it once it is in, so Move Watches… waits
+    /// (Felix 135 on #2725).
+    pub(super) fn test_read_under(&self, root: &Path) -> bool {
+        (self.bench.results.bg.test_read.as_ref()).is_some_and(|r| r.dir.starts_with(root))
+    }
+
+    /// A read again of the take in `dir` under way, for a test.
+    #[cfg(test)]
+    pub(super) fn test_read_of(&mut self, dir: &Path) {
+        self.bench.results.bg.test_read = Some(TestRead {
+            began_unix: 0.0,
+            dir: dir.to_path_buf(),
+            rx: std::sync::mpsc::channel().1,
+        });
+    }
+
     /// The test read again, once it is in: its figures replace the
     /// listening's, and its results are written into its take again.
     /// Where it failed, the table and the results say the figures are

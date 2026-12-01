@@ -18,11 +18,7 @@ pub fn sound_on_disk_s(dir: &Path) -> Option<f64> {
         return None;
     }
     let files = crate::recording_order::recordings_in(dir, &listed).ok()?;
-    let seconds = |f: &PathBuf| {
-        let i = crate::audio::info(f).ok()?;
-        Some(i.frames? as f64 / f64::from(i.sample_rate.max(1)))
-    };
-    files.iter().map(seconds).sum()
+    crate::take_length::of_files(&files)
 }
 
 /// Bring the `session.json` of the recording folder `dir`, left by a

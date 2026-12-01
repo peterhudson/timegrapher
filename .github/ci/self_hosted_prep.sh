@@ -7,7 +7,8 @@
 # install). A build folder past OTG_TARGET_MAX_GB (default 60) starts again
 # empty, and the job stops if free disk stays under OTG_MIN_FREE_GB (default
 # 100). Each OTG_ setting falls back to its TG_ name, which runners
-# installed before #2606 set.
+# installed before #2606 set. It also gives the rest of the job a home
+# folder of this runner's own (the end of this file).
 set -eu
 cache="${OTG_CACHE:-${TG_CACHE:-$HOME/otg-cache/${RUNNER_NAME:-runner}}}"
 max="${OTG_TARGET_MAX_GB:-${TG_TARGET_MAX_GB:-60}}"
@@ -37,3 +38,12 @@ fi
 rm -rf target
 ln -s "$cache/target" target
 echo "OTG_CACHE=$cache" >> "$GITHUB_ENV"
+# The runners share one account, so one home folder. Tools that keep
+# scratch files under ~ then race each other: taiki-e/install-action
+# downloads into ~/.install-action/tmp and deletes that folder when it is
+# done, so one runner's finished install deleted another's download before
+# its checksum ran (#2730, 30 Nov: "sha256sum: tmp: No such file or
+# directory"). RUSTUP_HOME and CARGO_HOME are already per runner
+# (otg-runner.sh), so this changes no toolchain or installed tool.
+mkdir -p "$cache/home"
+echo "HOME=$cache/home" >> "$GITHUB_ENV"

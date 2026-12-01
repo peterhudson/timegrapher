@@ -63,6 +63,12 @@ struct Unwritten {
     metadata: crate::session::MetadataSnapshot,
 }
 
+/// [`TimegrapherApp::kept_saving_under`]: a write under way (wherever it
+/// goes), or one waiting to be tried again into `again`, under `root`.
+pub(super) fn kept_under(writing: bool, again: Option<&Path>, root: &Path) -> bool {
+    writing || again.is_some_and(|d| d.starts_with(root))
+}
+
 /// How a write went, with what it was written from.
 type Written = (Result<PathBuf, String>, Option<Unwritten>);
 
@@ -291,9 +297,7 @@ impl TimegrapherApp {
                     size_text(folder_size(&dir))
                 ));
                 self.kept_in_place(u, dir);
-                if let Ok(Some(l)) = &mut self.library {
-                    l.scan();
-                }
+                self.scan_library();
             }
             (Err(e), Some(u)) => {
                 self.error(format!(
@@ -358,6 +362,56 @@ impl TimegrapherApp {
         if let Some((_, at)) = self.bench.recording.kept_live.unwritten.as_mut() {
             *at -= STREAM_RETRY;
         }
+    }
+
+    /// Whether a take kept as its analysis alone is being written, or
+    /// waits to be written again into `root`: Move Watches… waits for it
+    /// (#2718).
+    pub(super) fn kept_saving_under(&self, root: &Path) -> bool {
+        let k = &self.bench.recording.kept_live;
+        let again = k.unwritten.as_ref().map(|(u, _)| u.dest.as_path());
+        kept_under(k.writing.is_some(), again, root)
+    }
+
+    /// A take kept as its analysis alone whose write failed, to be
+    /// written again into `dest`, for a test: an empty analysis.
+    #[cfg(test)]
+    pub(super) fn kept_unwritten_to(&mut self, dest: &Path) {
+        let log = timegrapher_core::stream::BeatLog {
+            lock_template_kept: false,
+            rate_guessed: false,
+            sample_rate: 48_000,
+            duration_s: 0.0,
+            bph: 28_800,
+            lift_deg: 52.0,
+            escapement: Default::default(),
+            beats: vec![],
+            amplitude_windows: vec![],
+            clipped_beats: vec![],
+            clipped_samples: 0,
+            jumps: vec![],
+            sided: vec![],
+            by_count: vec![],
+            snippets: vec![],
+        };
+        let cfg = timegrapher_core::stream::StreamConfig::default();
+        let stored = analysis_take::from_log(log, &cfg, 2, serde_json::Value::Null);
+        let u = Unwritten {
+            recording: dest.join("recording"),
+            stored: Box::new(stored),
+            companions: Vec::new(),
+            dest: dest.to_path_buf(),
+            total_s: 0.0,
+            metadata: self.session.metadata_snapshot(self.save_metadata()),
+        };
+        self.bench.recording.kept_live.unwritten = Some((u, Instant::now()));
+    }
+
+    /// A take kept as its analysis alone being written, for a test.
+    #[cfg(test)]
+    pub(super) fn kept_writing_of(&mut self, recording: &Path) {
+        let rx = std::sync::mpsc::channel().1;
+        self.bench.recording.kept_live.writing = Some((rx, recording.to_path_buf()));
     }
 
     /// Whether a take kept as its analysis alone is being written, for
@@ -511,6 +565,9 @@ impl TimegrapherApp {
     pub(super) fn can_save_analysis(&self) -> bool {
         self.session.allows(Action::Save)
             && !self.running()
+            // The session on show goes once the next one's input opens
+            // (#2726, Felix 136).
+            && !self.opening_input()
             && self.bench.keeping.analysis_save.is_none()
             && self.session.recorder.is_some()
     }
@@ -538,6 +595,9 @@ impl TimegrapherApp {
     /// Read the session's sound again for its analysis, in the background,
     /// then write it as a take with no sound inside `parent`.
     pub(super) fn start_analysis_save(&mut self, parent: &Path) {
+        if self.moving_refuses(parent) {
+            return;
+        }
         let mut manifest = self.take_manifest();
         manifest.audio = Some(false);
         let prepared = (|| -> Result<_, String> {

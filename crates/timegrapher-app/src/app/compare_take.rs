@@ -14,6 +14,27 @@ pub(super) struct Reading {
     rx: Receiver<Result<guided::FullWind, String>>,
 }
 
+#[cfg(test)]
+impl Reading {
+    /// A read of the take `name` still under way, and what lands it, for
+    /// a test to say when.
+    pub(super) fn pending(
+        name: &str,
+    ) -> (
+        std::sync::mpsc::Sender<Result<guided::FullWind, String>>,
+        Self,
+    ) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        (
+            tx,
+            Self {
+                name: name.into(),
+                rx,
+            },
+        )
+    }
+}
+
 /// The take folder `path` names: the folder it is the session file or
 /// another file of, when that holds a session file. None for a file
 /// outside a take, such as a saved Positions Test's results on their own.
@@ -175,6 +196,30 @@ pub(super) fn kept_rows(table: &guided::FreeTable) -> Vec<guided::KeptRow> {
 }
 
 impl TimegrapherApp {
+    /// Set the next test against `earlier` (`file`: loaded from a file or
+    /// a take), or against none. A take still being read to compare with
+    /// is let go, so it can't land over this newer choice (#2411).
+    pub(super) fn set_compare_with(&mut self, earlier: Option<guided::FullWind>, file: bool) {
+        self.bench.test.compare_take = None;
+        self.bench.test.guided_earlier = earlier;
+        self.bench.test.guided_earlier_file = file;
+    }
+
+    /// Compare With's work on every frame, whichever panes show: a take
+    /// read to compare with lands, so Start Test never waits on a read
+    /// already done (#2411), and a test set up against another watch
+    /// than the one picked now is searched for again.
+    pub(super) fn compare_with_each_frame(&mut self, ctx: &egui::Context) {
+        self.poll_compare_take();
+        if self.bench.test.compare_take.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        self.find_full_wind();
+        if let Some(wait) = self.full_wind_recheck(guided::unix_now()) {
+            ctx.request_repaint_after(wait);
+        }
+    }
+
     /// Read the take in `dir` to compare with, in the background, as the
     /// take on show is read: its beat rate and lift.
     pub(super) fn read_compare_take(&mut self, dir: PathBuf) {
@@ -194,6 +239,9 @@ impl TimegrapherApp {
         std::thread::spawn(move || {
             let _ = tx.send(full_wind_of_take(&dir, &m, settings));
         });
+        // Nothing is set against while it is read: Start waits for it,
+        // never taking the choice it replaces (#2411).
+        self.set_compare_with(None, false);
         self.bench.test.compare_take = Some(Reading { name, rx });
     }
 
@@ -211,10 +259,7 @@ impl TimegrapherApp {
         let name = r.name.clone();
         self.bench.test.compare_take = None;
         match read {
-            Ok(full) => {
-                self.bench.test.guided_earlier = Some(full);
-                self.bench.test.guided_earlier_file = true;
-            }
+            Ok(full) => self.set_compare_with(Some(full), true),
             Err(e) => self.error(format!(
                 "Couldn't read the take {name} to compare with: {e}"
             )),

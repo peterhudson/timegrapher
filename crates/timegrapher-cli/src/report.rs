@@ -1,7 +1,7 @@
 //! A self-contained HTML report for a long run: inline SVG charts, no
 //! scripts or external files, light and dark themes.
 
-use crate::long::{duration, false_alarm};
+use crate::long::false_alarm;
 use std::fmt::Write;
 use timegrapher_core::clock;
 use timegrapher_core::library::fixed_text;
@@ -589,16 +589,18 @@ fn rate_text(rate_s_per_day: f64) -> String {
     )
 }
 
-/// `no_rate`: what the report says in its rate's place where it gives
-/// no rate in s/d ([`LongReport::no_rate_text`]).
+/// `length_s`: the take's length beside `r`, its sound, not the report's
+/// span on true time (#2351). `no_rate`: what the report says in its
+/// rate's place where it gives no rate in s/d
+/// ([`LongReport::no_rate_text`]).
 pub fn html(
     title: &str,
-    r: &LongReport,
+    (r, length_s): (&LongReport, f64),
     wheels: &[Wheel],
     (clock_note, no_rate): (Option<&str>, Option<&str>),
 ) -> String {
     let mut body = String::new();
-    facts(&mut body, r, clock_note, no_rate);
+    facts(&mut body, (r, length_s), clock_note, no_rate);
     body.push_str("<h2>Over the run</h2>");
     body.push_str(&over_time(r));
 
@@ -609,7 +611,12 @@ pub fn html(
 
 /// The table of the run's facts: the recording, clock, rate, beat error,
 /// amplitude and their caveats.
-fn facts(body: &mut String, r: &LongReport, clock_note: Option<&str>, no_rate: Option<&str>) {
+fn facts(
+    body: &mut String,
+    (r, length_s): (&LongReport, f64),
+    clock_note: Option<&str>,
+    no_rate: Option<&str>,
+) {
     let rate = match (r.overall, no_rate) {
         (_, Some(line)) => esc(line),
         (o, None) => format!(
@@ -649,7 +656,7 @@ fn facts(body: &mut String, r: &LongReport, clock_note: Option<&str>, no_rate: O
 <tr><th>Beat error</th><td>{}</td></tr>
 <tr><th>Amplitude</th><td>{} deg median; slices from {} to {} deg ({})</td></tr>
 {}</table>"#,
-        duration(r.duration_s),
+        timegrapher_core::take_length::length_text(length_s),
         r.sample_rate,
         r.bph,
         r.beats_found,
@@ -900,11 +907,43 @@ mod tests {
         let lc = timegrapher_core::longterm::LongConfig::default();
         let r = timegrapher_core::longrun::analyse(&log, None, &lc);
         let (label, line) = crate::long::caveat_lines(&r.caveats)[0].clone();
-        let page = html("take", &r, &[], (None, None));
+        let page = html("take", (&r, r.duration_s), &[], (None, None));
         assert!(
             page.contains(&format!("<tr><th>{label}</th><td>{}</td></tr>", esc(&line))),
             "{label}: {line}"
         );
+    }
+
+    /// The report's Recording row gives the take's length it is handed,
+    /// its sound, not the report's span on true time (#2351).
+    #[test]
+    fn the_reports_recording_row_gives_the_takes_length() {
+        use timegrapher_core::stream::BeatLog;
+        let log = BeatLog {
+            lock_template_kept: false,
+            rate_guessed: false,
+            sample_rate: 48_000,
+            duration_s: 600.0,
+            bph: 18_000,
+            lift_deg: 52.0,
+            escapement: Default::default(),
+            beats: Vec::new(),
+            amplitude_windows: Vec::new(),
+            clipped_beats: Vec::new(),
+            clipped_samples: 0,
+            jumps: Vec::new(),
+            sided: Vec::new(),
+            by_count: Vec::new(),
+            snippets: Vec::new(),
+        };
+        let lc = timegrapher_core::longterm::LongConfig::default();
+        let r = timegrapher_core::longrun::analyse(&log, None, &lc);
+        let page = html("take", (&r, 3_723.4), &[], (None, None));
+        assert!(
+            page.contains("<tr><th>Recording</th><td>1:02:03 at 48000 Hz"),
+            "{page}"
+        );
+        assert!(!page.contains("<td>10:00 at"), "not the report's span");
     }
 
     /// The HTML says a card that runs fast is fast, as the text summary
@@ -946,7 +985,7 @@ mod tests {
         assert!(clock.ppm > 0.0, "{}", clock.ppm);
         let lc = timegrapher_core::longterm::LongConfig::default();
         let mut r = timegrapher_core::longrun::analyse(&log, Some(&clock), &lc);
-        let page = html("take", &r, &[], (None, None));
+        let page = html("take", (&r, r.duration_s), &[], (None, None));
         assert!(
             page.contains("ppm fast against NTP time, so uncorrected rates read"),
             "clock row"
@@ -959,7 +998,7 @@ mod tests {
         assert!(page.contains("(lift angle 52°)"), "lift");
         r.caveats
             .push(timegrapher_core::measure::Caveat::LiftUnknown);
-        let page = html("take", &r, &[], (None, None));
+        let page = html("take", (&r, r.duration_s), &[], (None, None));
         assert!(
             page.contains("(lift angle 52°, the default)"),
             "assumed lift"

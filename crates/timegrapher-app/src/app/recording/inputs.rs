@@ -12,8 +12,10 @@
 #[cfg(not(test))]
 pub(in crate::app) use timegrapher_core::capture::{list, open_input};
 
+use crate::away::Away;
+use timegrapher_core::capture::Capture;
 #[cfg(test)]
-use timegrapher_core::capture::{self, Capture, InputDevice};
+use timegrapher_core::capture::{self, InputDevice};
 
 /// No inputs listed.
 #[cfg(test)]
@@ -29,6 +31,19 @@ pub(in crate::app) fn open_input(
 ) -> Result<Capture, String> {
     Err(capture::no_input_error(query))
 }
+
+/// Open the input `query` at `rate` (as [`open_input`]) on a thread of
+/// its own, so the window draws on while the sound system answers
+/// (#2698). In tests it has answered already, as there.
+pub(in crate::app) fn open_away(query: Option<String>, rate: Option<u32>) -> OpenAway {
+    #[cfg(not(test))]
+    return Away::run("open input", move || open_input(query.as_deref(), rate));
+    #[cfg(test)]
+    Away::answered(open_input(query.as_deref(), rate))
+}
+
+/// An input being opened: the input, or why it didn't open.
+pub(in crate::app) type OpenAway = Away<Result<Capture, String>>;
 
 #[cfg(test)]
 mod tests {

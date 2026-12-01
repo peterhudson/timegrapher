@@ -13,6 +13,10 @@ pub(super) const LENGTH_FIELD_W: f32 = 112.0;
 /// What the strip says over beats heard where no watch is (#2177).
 const POSSIBLE_BEATS: &str = "Possible Beats";
 
+/// The Length field's hover's last line, fitted on a run-down (Hugh, #2740).
+pub(super) const FITTED_SHORT: &str = "Fitted, the strip ends at the watch's last beat heard. \
+     The take's length, on the Listen card, runs on to the end of its sound.";
+
 impl TimegrapherApp {
     /// Show the whole session so far along the strip, ending at its latest
     /// beat, and keep it so as beats arrive: Fit on.
@@ -201,15 +205,19 @@ impl TimegrapherApp {
     /// strip's, the charts' and Readings Over Time's: from its start to its
     /// end or now, the paper's newest moment ([`Self::paper_latest_s`]) or
     /// its newest reading, whichever is later (a reading's time is its
-    /// window's end). None before there is any (Hugh, #1252).
+    /// window's end). None before there is any (Hugh, #1252). Stopped or
+    /// opened, only a reading with the watch heard counts: one read in the
+    /// silence after a run-down's last beat describes nothing, so the span
+    /// ends at the watch's last beat, as the cards do (#2373, Norm on #2351).
     pub(super) fn take_span(&self) -> Option<(f64, f64)> {
-        let end = self
-            .bench
-            .results
-            .trend
-            .last()
-            .map_or(0.0, |p| p.t)
-            .max(self.paper_latest_s());
+        let last_reading = if self.running() {
+            self.bench.results.trend.last().map_or(0.0, |p| p.t)
+        } else {
+            Some(self.last_heard_s())
+                .filter(|t| t.is_finite())
+                .unwrap_or(0.0)
+        };
+        let end = last_reading.max(self.paper_latest_s());
         (end > 0.0).then_some((0.0, end))
     }
 
@@ -385,6 +393,33 @@ impl TimegrapherApp {
         });
     }
 
+    /// The Length field's hover. Fitted on a stopped or opened take whose
+    /// sound ran on after Fit's end, the watch's last beat (a run-down:
+    /// readings after it heard no watch), it says where the strip ends
+    /// (Norm on #2351; Hugh's words). Told by those readings, not by
+    /// comparing rounded lengths, so a watch heard to the end whose last
+    /// beat rounds a second short never reads as one.
+    pub(super) fn strip_length_hint(&self) -> String {
+        let hint = format!(
+            "Time shown along the strip, such as 30 s, 5 min or 2 h, and no less than \
+             {}: type it, or pick one with ⏷. Cmd (Mac) or Ctrl and the mouse wheel on \
+             the strip change it too, out to the whole take.",
+            fields::duration(StripView::MIN_SPAN_S)
+        );
+        let fit_end = self.take_span().map_or(0.0, |(_, end)| end);
+        let short = self
+            .bench
+            .results
+            .trend
+            .iter()
+            .any(|p| !p.heard && p.t > fit_end);
+        if self.strip_fitted() && !self.running() && short {
+            format!("{hint}\n\n{FITTED_SHORT}")
+        } else {
+            hint
+        }
+    }
+
     /// The strip settings' Width and Length fields and the Fit switch.
     pub(super) fn strip_span_fields(&mut self, ui: &mut egui::Ui, pal: &theme::Palette) {
         theme::tool_field(
@@ -411,34 +446,24 @@ impl TimegrapherApp {
                 }
             },
         );
-        theme::tool_field(
-            ui,
-            "Length",
-            &format!(
-                "Time shown along the strip, such as 30 s, 5 min or 2 h, and no less than \
-                 {}: type it, or pick one with ⏷. Cmd (Mac) or Ctrl and the mouse wheel on \
-                 the strip change it too, out to the whole take.",
-                fields::duration(StripView::MIN_SPAN_S)
-            ),
-            |ui| {
-                let mut s = self.bench.panes_view.strip.span_s;
-                let (_, changed) = fields::combo(
-                    ui,
-                    "span",
-                    &mut s,
-                    StripView::MIN_SPAN_S..=StripView::MAX_SPAN_S,
-                    &DURATION,
-                    &SPANS,
-                    fields::duration,
-                    "",
-                    LENGTH_FIELD_W,
-                );
-                if changed {
-                    self.bench.panes_view.strip_fit = false;
-                    self.bench.panes_view.strip.set_span(s);
-                }
-            },
-        );
+        theme::tool_field(ui, "Length", &self.strip_length_hint(), |ui| {
+            let mut s = self.bench.panes_view.strip.span_s;
+            let (_, changed) = fields::combo(
+                ui,
+                "span",
+                &mut s,
+                StripView::MIN_SPAN_S..=StripView::MAX_SPAN_S,
+                &DURATION,
+                &SPANS,
+                fields::duration,
+                "",
+                LENGTH_FIELD_W,
+            );
+            if changed {
+                self.bench.panes_view.strip_fit = false;
+                self.bench.panes_view.strip.set_span(s);
+            }
+        });
         let mut fit = self.strip_fitted();
         if theme::tool_switch_unless(
             ui,

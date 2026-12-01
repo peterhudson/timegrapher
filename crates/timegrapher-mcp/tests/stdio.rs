@@ -336,6 +336,97 @@ fn a_chat_app_reads_a_watch() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The audit's probe (#2404) through the tools: 17,570 bph at +5 s/d on
+/// Auto is off every standard rate, so `analyze_recording` (and its
+/// charts), `run_session`, `check_steadiness` and `long_run` give no
+/// figure near the rate read against either standard rate (+1455.1 s/d
+/// at 17,280, -2059.1 at 18,000) but in the caveat that gives both; set
+/// at 17,570, `analyze_recording` reads near +5 s/d.
+#[test]
+fn an_off_standard_watch_gives_no_rate_in_any_tool() {
+    let cli = cli();
+    let dir = std::env::temp_dir().join(format!("timegrapher-mcp-off-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("session")).unwrap();
+    let take = dir.join("session/watch_DU.wav");
+    let done = Command::new(&cli)
+        .arg("synth")
+        .arg(&take)
+        .args(["--duration=80", "--bph=17570", "--rate=5"])
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{done:?}");
+    let mut c = Client::start(&cli, &take);
+    let near = |v: f64| (v.abs() - 1455.1).abs() < 5.0 || (v.abs() - 2059.1).abs() < 5.0;
+    let recording = json!({ "recording": path(&take) });
+    let recordings = json!({ "recordings": [path(&take)] });
+    let session = json!({ "paths": [path(&dir.join("session"))], "settle_s": 0 });
+    for (tool, args) in [
+        ("analyze_recording", &recording),
+        ("run_session", &session),
+        ("check_steadiness", &recordings),
+        ("long_run", &recordings),
+    ] {
+        let mut r = c.call(tool, args.clone());
+        assert!(r.get("isError").is_none(), "{tool}: {r}");
+        let doc = &r["structuredContent"];
+        assert!(
+            off_standard_said(doc),
+            "{tool}: no off_standard_rate caveat"
+        );
+        // The caveat gives both readings, and so the text that carries
+        // the document; every other field gives neither.
+        r["content"] = Value::Null;
+        let mut found = Vec::new();
+        numbers_near(&r, "", &near, &mut found);
+        assert!(found.is_empty(), "{tool}: {found:?}");
+    }
+    let r = c.call(
+        "analyze_recording",
+        json!({ "recording": path(&take), "bph": 17570 }),
+    );
+    let rate = r["structuredContent"]["rate_s_per_day"]
+        .as_f64()
+        .expect("a rate");
+    assert!((rate - 5.0).abs() < 0.5, "{rate}");
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Whether `doc`, or a reading in it, carries the `off_standard_rate`
+/// caveat.
+fn off_standard_said(doc: &Value) -> bool {
+    match doc {
+        Value::Object(m) => {
+            m.get("code").is_some_and(|c| c == "off_standard_rate")
+                || m.values().any(off_standard_said)
+        }
+        Value::Array(a) => a.iter().any(off_standard_said),
+        _ => false,
+    }
+}
+
+/// The paths in `v` of each number `near` says is near, leaving out the
+/// `off_standard_rate` caveat, which gives both readings, and times
+/// (`t_s`).
+fn numbers_near(v: &Value, path: &str, near: &dyn Fn(f64) -> bool, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) if m.get("code").is_some_and(|c| c == "off_standard_rate") => {}
+        Value::Object(m) => {
+            for (k, x) in m.iter().filter(|(k, _)| k.as_str() != "t_s") {
+                numbers_near(x, &format!("{path}.{k}"), near, out);
+            }
+        }
+        Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                numbers_near(x, &format!("{path}[{i}]"), near, out);
+            }
+        }
+        Value::Number(n) if n.as_f64().is_some_and(near) => out.push(path.into()),
+        _ => {}
+    }
+}
+
 /// `beat_shape`, `tick_tock_profile` and a list of calibres give what a
 /// model can read, not hundreds of kB: each window's figures on request,
 /// the profile's curves to the view, each listed calibre's row (#2097).

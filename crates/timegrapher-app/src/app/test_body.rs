@@ -30,6 +30,9 @@ pub(super) struct Parts<'a> {
     /// With no test on the Bench, the take's own table read again, drawn
     /// in `about`'s place (#1619).
     pub kept: Option<&'a dyn Fn(&mut egui::Ui)>,
+    /// A table drawn in the test's table's place, a test running or not:
+    /// two Dynamic Poise tests compared (#2672).
+    pub table: Option<&'a dyn Fn(&mut egui::Ui)>,
     pub result: &'a dyn Fn(&mut egui::Ui),
     pub info: &'a dyn Fn(&mut egui::Ui),
 }
@@ -55,9 +58,10 @@ pub(super) fn test_body(
 ) -> Option<guided::Action> {
     let pal = theme::pal(ui);
     let mut action = None;
-    let table = |ui: &mut egui::Ui| match test {
-        Some(t) => guided::test_table(ui, t, phase, live),
-        None => match parts.kept {
+    let table = |ui: &mut egui::Ui| match (parts.table, test) {
+        (Some(own), _) => own(ui),
+        (None, Some(t)) => guided::test_table(ui, t, phase, live),
+        (None, None) => match parts.kept {
             Some(kept) => kept(ui),
             None => {
                 ui.label(RichText::new(&parts.about).color(pal.text_secondary));

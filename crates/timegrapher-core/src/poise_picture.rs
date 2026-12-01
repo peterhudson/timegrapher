@@ -61,6 +61,11 @@ pub fn mean(readings: &[Reading]) -> Option<f64> {
 
 /// The rates a picture must hold: each point with its ±, and the wave.
 pub fn range(points: &[(f64, f64, Option<f64>)], fit: Option<&PoiseFit>) -> Option<(f64, f64)> {
+    crate::chart_scale::data_range(&held(points, fit))
+}
+
+/// The rates [`range`] holds: each point's ± ends, and the wave.
+fn held(points: &[(f64, f64, Option<f64>)], fit: Option<&PoiseFit>) -> Vec<f64> {
     let mut v: Vec<f64> = Vec::new();
     for &(_, r, se) in points {
         let e = se.unwrap_or(0.0);
@@ -69,7 +74,7 @@ pub fn range(points: &[(f64, f64, Option<f64>)], fit: Option<&PoiseFit>) -> Opti
     if let Some(f) = fit {
         v.extend(f.curve(WAVE_STEPS).into_iter().map(|(_, r)| r));
     }
-    crate::chart_scale::data_range(&v)
+    v
 }
 
 /// The least span of the rate scale, s/d: one stop, or a few that agree
@@ -84,7 +89,21 @@ pub const LEAST_SPAN_S_PER_DAY: f64 = crate::position_line::LEAST_SPAN_S_PER_DAY
 /// at least [`LEAST_SPAN_S_PER_DAY`] and rounded to whole steps; ±1 s/d
 /// before any rate.
 pub fn scale(points: &[(f64, f64, Option<f64>)], fit: Option<&PoiseFit>) -> (f64, f64, f64) {
-    let Some((lo, hi)) = range(points, fit) else {
+    scale_of(&[(points, fit)])
+}
+
+/// One test as a picture draws it: its points (hour at the top in
+/// degrees, rate s/d, its ±) and its fit.
+pub type Drawn<'a> = (&'a [(f64, f64, Option<f64>)], Option<&'a PoiseFit>);
+
+/// [`scale`] over several tests drawn at one scale, each its points and
+/// fit: two waves set against each other (#2672).
+pub fn scale_of(tests: &[Drawn<'_>]) -> (f64, f64, f64) {
+    let all: Vec<f64> = tests
+        .iter()
+        .flat_map(|(points, fit)| held(points, *fit))
+        .collect();
+    let Some((lo, hi)) = crate::chart_scale::data_range(&all) else {
         return crate::chart_scale::round_ends(-1.0, 1.0);
     };
     let (lo, hi) = if hi - lo < LEAST_SPAN_S_PER_DAY {
@@ -95,6 +114,48 @@ pub fn scale(points: &[(f64, f64, Option<f64>)], fit: Option<&PoiseFit>) -> (f64
         (lo, hi)
     };
     crate::chart_scale::round_ends(lo, hi)
+}
+
+/// A two-test table's column group heading: the test's amplitude range
+/// over its upright positions, "156–176°" ([`poise::range_text`]), or
+/// [`NO_AMPLITUDE`] before any has one (#2672, Hugh 79's spec).
+pub fn amplitude_heading(readings: &[Reading]) -> String {
+    let amps: Vec<f64> = readings
+        .iter()
+        .filter_map(|r| poise::point(r.position, &r.measurement))
+        .filter_map(|p| p.amplitude_deg)
+        .collect();
+    let lo = amps.iter().copied().reduce(f64::min);
+    let hi = amps.iter().copied().reduce(f64::max);
+    match lo.zip(hi) {
+        Some((lo, hi)) => format!("{}°", poise::range_text(lo, hi)),
+        None => NO_AMPLITUDE.to_string(),
+    }
+}
+
+/// A two-test table's heading for a test with no amplitude yet.
+pub const NO_AMPLITUDE: &str = "No amplitude yet";
+
+/// A kept test as Compare With lists it, longest first, each shorter
+/// for a narrow toolbar (#2672, Hugh 79's spec): "2026-11-29 10.02 · 8
+/// positions · 258–268°", then the take's name alone, then its time
+/// alone ("10.02"). Before the take is read, `readings` is None and the
+/// name stands for the first.
+pub fn test_labels(name: &str, readings: Option<&[Reading]>) -> [String; 3] {
+    let full = match readings {
+        Some(r) => {
+            let n = points(r).len();
+            let mut s = format!("{name} · {n} position{}", if n == 1 { "" } else { "s" });
+            let range = amplitude_heading(r);
+            if range != NO_AMPLITUDE {
+                s.push_str(&format!(" · {range}"));
+            }
+            s
+        }
+        None => name.to_string(),
+    };
+    let time = name.rsplit(' ').next().unwrap_or(name).to_string();
+    [full, name.to_string(), time]
 }
 
 /// One measured upright position.
@@ -300,6 +361,71 @@ mod tests {
         let (lo, hi, _) = scale(&[(0.0, 5.0, Some(2.0)), (45.0, -4.0, None)], None);
         assert!(lo <= -4.0 && hi >= 7.0, "{lo} {hi}");
         assert_eq!(scale(&[], None), crate::chart_scale::round_ends(-1.0, 1.0));
+    }
+
+    /// An upright reading at `position` with `amp`.
+    fn upright(position: Position, rate: f64, amp: Option<f64>) -> Reading {
+        let s = crate::scenarios::steady_red(330.0, 0.0, 7);
+        let log = crate::scenarios::beat_log(&s, 7);
+        let mut m = crate::session::measure(&log, None, 0.0, log.duration_s);
+        m.rate_s_per_day = Some(rate);
+        m.amplitude_deg = amp;
+        Reading {
+            label: String::new(),
+            position,
+            wind_h: None,
+            date: None,
+            notes: None,
+            duration_s: log.duration_s,
+            bph: 28_800,
+            bph_set: None,
+            bph_set_from: None,
+            measurement: m,
+            cycles: Vec::new(),
+            shape: None,
+            reference: None,
+        }
+    }
+
+    /// Compare With's label and each shorter one; a test with no
+    /// amplitude is named without a range, and one not read yet by its
+    /// name.
+    #[test]
+    fn a_kept_test_is_labelled_by_its_name_positions_and_range() {
+        let up = Position::UPRIGHT;
+        let read = [
+            upright(up[0], 1.0, Some(258.4)),
+            upright(up[1], 2.0, Some(267.6)),
+            upright(Position::CH, 2.0, Some(300.0)),
+        ];
+        let name = "2026-11-29 10.02";
+        assert_eq!(
+            test_labels(name, Some(&read)),
+            [
+                "2026-11-29 10.02 · 2 positions · 258–268°".to_string(),
+                name.to_string(),
+                "10.02".to_string()
+            ]
+        );
+        assert_eq!(amplitude_heading(&read), "258–268°");
+        let bare = [upright(up[0], 1.0, None)];
+        assert_eq!(
+            test_labels(name, Some(&bare))[0],
+            "2026-11-29 10.02 · 1 position"
+        );
+        assert_eq!(amplitude_heading(&bare), NO_AMPLITUDE);
+        assert_eq!(test_labels(name, None)[0], name);
+    }
+
+    /// Two tests drawn together share one scale that holds both.
+    #[test]
+    fn two_tests_share_a_scale_that_holds_both() {
+        let a = [(0.0, 5.0, Some(2.0))];
+        let b = [(90.0, -9.0, None)];
+        let (lo, hi, _) = scale_of(&[(&a, None), (&b, None)]);
+        assert!(lo <= -9.0 && hi >= 7.0, "{lo} {hi}");
+        assert_eq!(scale_of(&[(&a, None)]), scale(&a, None));
+        assert_eq!(scale_of(&[]), crate::chart_scale::round_ends(-1.0, 1.0));
     }
 
     #[test]

@@ -407,7 +407,7 @@ mod drawn {
         cursor_t: Option<f64>,
     ) -> (Vec<(String, Rect)>, Rect) {
         clock_texts_from(
-            1_795_185_137.5,
+            Some(1_795_185_137.5),
             horizontal,
             size,
             span_end,
@@ -415,17 +415,18 @@ mod drawn {
         )
     }
 
-    /// [`clock_texts`] for a take begun at Unix second `start`.
+    /// [`clock_texts`] for a take begun at Unix second `start`; with
+    /// none, Time of Day is off.
     fn clock_texts_from(
-        start: f64,
+        start: Option<f64>,
         horizontal: bool,
         size: Vec2,
         (span_s, end): (f64, f64),
         (take_end, cursor_t): (f64, Option<f64>),
     ) -> (Vec<(String, Rect)>, Rect) {
-        let wall = timegrapher_core::time_of_day::WallClock::new(start, &[]);
+        let wall = start.map(|s| timegrapher_core::time_of_day::WallClock::new(s, &[]));
         let extras = Extras {
-            wall: Some(&wall),
+            wall: wall.as_ref(),
             cursor_t,
             ..Default::default()
         };
@@ -434,7 +435,7 @@ mod drawn {
             span_s,
             horizontal,
             still: false,
-            clock: true,
+            clock: start.is_some(),
         };
         let beats = [Beat {
             index: 0,
@@ -545,6 +546,93 @@ mod drawn {
         );
     }
 
+    /// The time under the pointer on a strip lying across, 800 pt long,
+    /// showing 1200 s to second 600: its first half is before the take's
+    /// start. One point each, left to right.
+    fn hover_times() -> Vec<f64> {
+        let ctx = egui::Context::default();
+        let view = StripView {
+            half_width_ms: 20.0,
+            span_s: 1200.0,
+            horizontal: true,
+            still: false,
+            clock: false,
+        };
+        (0..880)
+            .filter_map(|x| {
+                let mut got = StripInput::default();
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(880.0, 440.0))),
+                        events: vec![egui::Event::PointerMoved(Pos2::new(x as f32, 200.0))],
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            got = draw_strip(
+                                ui,
+                                &[],
+                                0.125,
+                                None,
+                                600.0,
+                                &view,
+                                &Extras::default(),
+                                Vec2::new(800.0, 400.0),
+                            );
+                        });
+                    },
+                );
+                got.hover_t
+            })
+            .collect()
+    }
+
+    /// Before the take's start the cursor sits at its second 0, and after
+    /// it the time under the pointer is unchanged: nothing on the blank
+    /// paper before the take (Hugh on #2559).
+    #[test]
+    fn the_cursor_before_the_start_sits_at_its_start() {
+        let times = hover_times();
+        let at_start = times.iter().filter(|t| **t == 0.0).count();
+        assert!(times.iter().all(|t| *t >= 0.0), "{times:?}");
+        // About half the strip is before second 0.
+        assert!(at_start > times.len() / 3, "{at_start} of {}", times.len());
+        let after: Vec<f64> = times.iter().copied().filter(|t| *t > 0.0).collect();
+        assert!(after.len() > times.len() / 3, "{times:?}");
+        // After the start, one point further right is about 1.5 s later.
+        for w in after.windows(2) {
+            assert!(w[1] > w[0] && w[1] - w[0] < 3.0, "{w:?}");
+        }
+        assert!(after.last().is_some_and(|t| *t > 590.0), "{after:?}");
+    }
+
+    /// The cursor's label where a pointer before the take's start puts it
+    /// is the label at second 0, whole, with Time of Day on and off.
+    #[test]
+    fn the_cursor_before_the_start_reads_the_start() {
+        let before = hover_times()[0];
+        let size = Vec2::new(800.0, 400.0);
+        let label = |t: f64, clock: bool| {
+            let start = clock.then_some(1_795_185_137.5);
+            let (texts, _) = clock_texts_from(start, true, size, (1200.0, 600.0), (600.0, Some(t)));
+            let fine: Vec<String> = texts
+                .into_iter()
+                .map(|x| x.0)
+                .filter(|x| x.starts_with("0:00.00"))
+                .collect();
+            assert_eq!(fine.len(), 1, "{t} {clock}: {fine:?}");
+            fine[0].clone()
+        };
+        for clock in [true, false] {
+            assert_eq!(label(before, clock), label(0.0, clock), "{clock}");
+        }
+        let wall = timegrapher_core::time_of_day::WallClock::new(1_795_185_137.5, &[]);
+        assert_eq!(
+            label(before, true),
+            format!("0:00.00  {}", wall.label_fine(0.0, 600.0))
+        );
+    }
+
     /// "Fri 14:42:17.50": the cursor's time of day naming its day.
     fn names_day_fine(t: &str) -> bool {
         t.len() == 15 && names_day(&t[..12])
@@ -621,8 +709,13 @@ mod drawn {
     fn the_down_column_fits_a_six_hour_label_on_a_one_day_take() {
         let size = Vec2::new(800.0, 400.0);
         let wed = 1_795_185_137.5 - 2.0 * 86_400.0;
-        let (texts, outer) =
-            clock_texts_from(wed, false, size, (2.0 * 86_400.0, 600.0), (600.0, None));
+        let (texts, outer) = clock_texts_from(
+            Some(wed),
+            false,
+            size,
+            (2.0 * 86_400.0, 600.0),
+            (600.0, None),
+        );
         let named: Vec<_> = texts
             .iter()
             .filter(|t| t.0.len() == 9 && t.0.as_bytes()[3] == b' ')

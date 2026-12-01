@@ -979,7 +979,7 @@ pub fn take_cells(
         // One format down the column, a Power Reserve Test's run included.
         // Whole seconds, as the run's own words count them.
         (Some(r), _) => length_text(timegrapher_core::power_reserve::whole_s(r.run_s)),
-        (None, Some(d)) => length_text(d),
+        (None, Some(d)) => timegrapher_core::take_length::length_text(d),
         _ => String::new(),
     };
     let [rate, amp, be] = if dash {
@@ -2618,7 +2618,7 @@ mod tests {
         assert!(TakeReadings::read_for(&t, &dir));
         std::fs::write(
             dir.join(timegrapher_core::library::POISE_TEST_FILE),
-            timegrapher_core::library::POISE_TEST_TEXT,
+            timegrapher_core::poise_test::Mark::new(None, None, std::path::Path::new("")).text(),
         )
         .unwrap();
         let test = row_test(&dir);

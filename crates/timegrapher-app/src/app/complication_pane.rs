@@ -238,7 +238,11 @@ impl TimegrapherApp {
         let action = complication_body(
             ui,
             (test, phase, live.as_ref()),
-            (now, lengths),
+            (
+                now,
+                lengths,
+                self.ready_test() == Some(NewTake::Complication),
+            ),
             (
                 self.bench.panes_view.complication_info,
                 self.bench.panes_view.complication_series,
@@ -259,7 +263,7 @@ fn complication_body(
         Option<guided::Phase>,
         Option<&guided::FreeCell>,
     ),
-    (now, (settle_s, measure_s)): (Option<f64>, (f64, f64)),
+    (now, (settle_s, measure_s), ready): (Option<f64>, (f64, f64), bool),
     (info, shown): (bool, [bool; 3]),
     opens: u64,
 ) -> Option<guided::Action> {
@@ -296,7 +300,8 @@ fn complication_body(
         (test, phase, live, None),
         info,
         &test_body::Parts {
-            about: about_text(settle_s, measure_s),
+            about: about_text(settle_s, measure_s, ready),
+            table: None,
             kept: None,
             result: &plots,
             info: &info_panel,
@@ -322,11 +327,18 @@ fn plots_hover_id() -> egui::Id {
     egui::Id::new("complication plots hover")
 }
 
-/// What the pane says before a test: how the test runs.
-fn about_text(settle_s: f64, measure_s: f64) -> String {
+/// What the pane says before a test: how the test runs, led by the
+/// button to press next: New Test, or Start Test on the Listen card once
+/// a test is set up (#2184), as the Positions Test's.
+fn about_text(settle_s: f64, measure_s: f64, ready: bool) -> String {
+    let lead = if ready {
+        "Start Test, on the Listen card,"
+    } else {
+        "New Test"
+    };
     format!(
-        "Start Test, on the Listen card, measures the watch in the position the card shows, \
-         with its complication off, on, then off again:\n\
+        "{lead} measures the watch in the position the card shows, with its \
+         complication off, on, then off again:\n\
          1. It says when to turn the complication on or off.\n\
          2. It lets the watch settle {settle_s:.0} s.\n\
          3. It measures it for {measure_s:.0} s and fills in its row.\n\

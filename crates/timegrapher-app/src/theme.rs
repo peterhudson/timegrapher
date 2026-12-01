@@ -2455,6 +2455,7 @@ pub enum Icon {
     TwoSeconds,
     BarrelIn,
     Barrel24,
+    BarrelOut,
     Hourglass,
     Wave,
     Sheet,

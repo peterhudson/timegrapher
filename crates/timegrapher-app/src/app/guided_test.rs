@@ -58,6 +58,9 @@ pub(super) struct GuidedTest {
     /// A test set up on a clear Bench, waiting for Start Test on the
     /// Listen card: the Positions Test or the Power Reserve Test.
     pub(super) test_ready: Option<NewTake>,
+    /// The test set up whose Start Test waits on the input opening: Stop
+    /// while it opens sets it up again (#2735).
+    pub(super) ready_while_opening: Option<NewTake>,
     /// The Current Position card as it was before New Test set a test up
     /// on the Bench: Cancel Test, or the test's take thrown away, puts it
     /// back, so the Bench is left as it was (#2340).
@@ -78,6 +81,9 @@ pub(super) struct GuidedTest {
     /// The Dynamic Poise pane's trial correction for the test on show
     /// (#2672).
     pub(super) poise_trial: poise_pane::TrialState,
+    /// The Dynamic Poise pane's Wind and Compare With, and the tests
+    /// read for them (#2672).
+    pub(super) poise_compare: poise_pane::CompareState,
 }
 
 /// The Current Position card before a test was set up on it: its
@@ -110,12 +116,14 @@ impl Default for GuidedTest {
             guided_earlier_for: None,
             guided_after: false,
             test_ready: None,
+            ready_while_opening: None,
             bench_before: None,
             stop_test_ask: false,
             ten_positions: false,
             guided_measure_s: guided::MEASURE_S,
             guided_after_ask: None,
             poise_trial: Default::default(),
+            poise_compare: Default::default(),
         }
     }
 }

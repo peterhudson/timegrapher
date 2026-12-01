@@ -4,6 +4,7 @@
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use timegrapher_core::cores::on_every_core;
 
 struct Fixture(PathBuf);
 impl Fixture {
@@ -122,16 +123,31 @@ fn a_missing_recording_gets_no_lift_note() {
 #[test]
 fn long_and_series_take_the_lift_from_the_flag_then_the_calibre_then_52() {
     let f = Fixture::new();
+    // Each command's six runs, run over the machine's cores first; the
+    // checks then read their answers in the same order.
+    let extras: [&[&str]; 6] = [
+        &["--calibre", "Bench 44"],
+        &["--calibre", "Bench 44", "--lift", "50"],
+        &["--calibre", "Bench Unknown"],
+        &["--calibre", "Bench Wide"],
+        &["--calibre", "Bench Unknown", "--lift", "48"],
+        &[],
+    ];
+    let runs: Vec<(&str, &[&str])> = ["long", "series"]
+        .into_iter()
+        .flat_map(|command| extras.map(|extra| (command, extra)))
+        .collect();
+    let mut answers = on_every_core(&runs, |&(command, extra)| f.lift(command, extra)).into_iter();
     for command in ["long", "series"] {
-        let (lift, err) = f.lift(command, &["--calibre", "Bench 44"]);
+        let (lift, err) = answers.next().unwrap();
         assert_eq!(lift, 44.0, "{command}");
         assert!(!has_note(&err), "{command}: {err}");
 
-        let (lift, err) = f.lift(command, &["--calibre", "Bench 44", "--lift", "50"]);
+        let (lift, err) = answers.next().unwrap();
         assert_eq!(lift, 50.0, "{command}");
         assert!(!has_note(&err), "{command}: {err}");
 
-        let (lift, err) = f.lift(command, &["--calibre", "Bench Unknown"]);
+        let (lift, err) = answers.next().unwrap();
         assert_eq!(lift, 52.0, "{command}");
         assert!(
             err.contains(
@@ -140,7 +156,7 @@ fn long_and_series_take_the_lift_from_the_flag_then_the_calibre_then_52() {
             "{command}: {err}"
         );
 
-        let (lift, err) = f.lift(command, &["--calibre", "Bench Wide"]);
+        let (lift, err) = answers.next().unwrap();
         assert_eq!(lift, 52.0, "{command}");
         assert!(
             err.contains(
@@ -149,11 +165,11 @@ fn long_and_series_take_the_lift_from_the_flag_then_the_calibre_then_52() {
             "{command}: {err}"
         );
 
-        let (lift, err) = f.lift(command, &["--calibre", "Bench Unknown", "--lift", "48"]);
+        let (lift, err) = answers.next().unwrap();
         assert_eq!(lift, 48.0, "{command}");
         assert!(!has_note(&err), "{command}: {err}");
 
-        let (lift, err) = f.lift(command, &[]);
+        let (lift, err) = answers.next().unwrap();
         assert_eq!(lift, 52.0, "{command}");
         assert!(
             err.contains("note: lift 52°, the default; calibre not set"),
@@ -170,8 +186,9 @@ fn long_and_series_json_say_when_the_lift_is_the_default() {
     let f = Fixture::new();
     let with = f.take("with-lift", Some(49.0));
     let without = f.take("without-lift", None);
+    let mut cases: Vec<(&str, PathBuf, &[&str], f64, bool)> = Vec::new();
     for command in ["long", "series"] {
-        let cases: [(PathBuf, &[&str], f64, bool); 6] = [
+        let each: [(PathBuf, &[&str], f64, bool); 6] = [
             (f.wav(), &[], 52.0, true),
             (f.wav(), &["--calibre", "Bench Unknown"], 52.0, true),
             (f.wav(), &["--lift", "50"], 50.0, false),
@@ -179,13 +196,20 @@ fn long_and_series_json_say_when_the_lift_is_the_default() {
             (with.clone(), &[], 49.0, false),
             (without.clone(), &[], 52.0, true),
         ];
-        for (input, extra, want_lift, want_unknown) in cases {
+        cases.extend(
+            each.map(|(input, extra, lift, unknown)| (command, input, extra, lift, unknown)),
+        );
+    }
+    // The twelve runs, over the machine's cores.
+    on_every_core(
+        &cases,
+        |(command, input, extra, want_lift, want_unknown)| {
             let (lift, err, unknown) = f.lift_read(command, input.clone(), extra);
             let case = format!("{command} {} {extra:?}", input.display());
-            assert_eq!(lift, want_lift, "{case}: {err}");
-            assert_eq!(unknown, want_unknown, "{case}: {err}");
-        }
-    }
+            assert_eq!(lift, *want_lift, "{case}: {err}");
+            assert_eq!(unknown, *want_unknown, "{case}: {err}");
+        },
+    );
 }
 
 /// `analyze` says why its lift is the default in the words `long` and

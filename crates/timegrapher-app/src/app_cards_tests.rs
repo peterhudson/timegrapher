@@ -2112,3 +2112,155 @@ fn trace_colours_painted(app: &TimegrapherApp, ctx: &egui::Context) -> (String, 
     });
     (painted_text(&out), traced)
 }
+
+/// A reading heard as no watch for `reason`: beats found (a beat rate,
+/// beats used), none a watch's.
+fn no_watch_reading(
+    reason: timegrapher_core::measure::NoWatchReason,
+) -> timegrapher_core::live::LiveReading {
+    use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+    let mut r = LiveAnalyzer::new(48_000, LiveConfig::default()).reading(2.0);
+    r.bph = Some(28_800);
+    r.beats_used = 80;
+    r.watch_heard = false;
+    r.finding_beat = false;
+    r.jitter_us = Some(900.0);
+    r.caveats = vec![timegrapher_core::measure::Caveat::NoWatch { reason }];
+    r
+}
+
+/// No regular beat because the beats' sound shows no unlock or drop
+/// (#2119): the cards' hover, as the cards take it, explains that reason,
+/// not the timing scatter, which is another verdict.
+#[test]
+fn the_cards_no_watch_hover_explains_its_own_reason() {
+    use timegrapher_core::measure::{NoWatchReason, NO_WATCH_TITLE};
+    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    let r = no_watch_reading(NoWatchReason::NoBeatSound);
+    let why = NoWatchReason::NoBeatSound.why_text().expect("a reason");
+    let (_, heard, unheard) = app.cards_state(Some(r));
+    assert!(!heard);
+    assert_eq!(
+        unheard,
+        Some((
+            NO_WATCH_TITLE.to_string(),
+            format!(
+                "No regular beat found (neither the Tick's nor the Tock's sound shows an \
+                 unlock or a drop).\n\n{why}"
+            )
+        ))
+    );
+}
+
+/// The strip's no-watch card (#2119): its hover explains its own line's
+/// reason, none for a run too short, whose line says it all (Hugh on
+/// #2311); under it, a stopped take speaks of the whole take, a
+/// microphone take too, which Stop leaves paused (Walter 117 on #2776).
+#[test]
+fn the_strip_no_watch_card_explains_its_own_reason() {
+    use super::readouts::no_watch_below;
+    use timegrapher_core::measure::NoWatchReason;
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let card = |app: &TimegrapherApp, reason| app.no_watch_words(Some(&no_watch_reading(reason)));
+    let (line, below, hover) = card(&app, NoWatchReason::NoBeatSound);
+    assert_eq!(
+        line,
+        "No regular beat found (neither the Tick's nor the Tock's sound shows an unlock or \
+         a drop)"
+    );
+    assert_eq!(below, no_watch_below(false));
+    assert_eq!(hover, NoWatchReason::NoBeatSound.why_text());
+    assert!(hover.is_some());
+    let (_, _, hover) = card(&app, NoWatchReason::Scatter);
+    assert_eq!(hover, NoWatchReason::Scatter.why_text());
+    let (line, _, hover) = card(&app, NoWatchReason::TooShort);
+    assert!(line.contains("no run of them lasted"), "{line}");
+    assert_eq!(hover, None);
+    app.session.listen();
+    app.session
+        .pause(0.0)
+        .expect("a listening take stops as a pause")
+        .expect("no recorder to close");
+    assert!(app.session.paused() && !app.running());
+    let (_, below, _) = card(&app, NoWatchReason::NoBeatSound);
+    assert_eq!(below, no_watch_below(false));
+    // Listening: the sound so far, as more can come.
+    let base = std::env::temp_dir().join(format!("tg-no-watch-card-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "listening".into());
+    let _tx = super::tests::queued_capture(&mut app, &base);
+    assert!(app.running());
+    let (_, below, _) = card(&app, NoWatchReason::NoBeatSound);
+    assert_eq!(below, no_watch_below(true));
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// An opened recording whose beats scatter like noise (#2119): the
+/// strip's no-watch card speaks of the whole recording, as nothing more
+/// will come, never of "the sound so far"; listening, it still says what
+/// comes once a regular beat is found.
+#[test]
+fn an_opened_recording_with_no_regular_beat_is_not_read_so_far() {
+    use super::readouts::no_watch_below;
+    use timegrapher_core::beats::Beat;
+    use timegrapher_core::measure::{self, NoWatchReason};
+    let ctx = themed();
+    let mut app = synthetic(30.0, 5.0);
+    let mut seed = 2_119_u32;
+    let beats = (0..480_i64)
+        .map(|i| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let jitter = ((seed >> 8) as f64 / (1 << 24) as f64 - 0.5) * 0.03;
+            Beat {
+                index: i,
+                time: 0.5 + i as f64 * 0.125 + jitter,
+                quality: 1.0,
+            }
+        })
+        .collect();
+    let log = timegrapher_core::stream::BeatLog {
+        lock_template_kept: false,
+        rate_guessed: false,
+        sample_rate: 48_000,
+        duration_s: 61.0,
+        bph: 28_800,
+        lift_deg: 52.0,
+        escapement: Default::default(),
+        beats,
+        amplitude_windows: Vec::new(),
+        clipped_beats: Vec::new(),
+        clipped_samples: 0,
+        jumps: Vec::new(),
+        sided: Vec::new(),
+        by_count: Vec::new(),
+        snippets: Vec::new(),
+    };
+    app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::from_log(
+        log,
+        timegrapher_core::live::LiveConfig::default(),
+    ));
+    app.bench.results.trend.clear();
+    assert!(!app.running());
+    assert!(app.no_watch_yet());
+    let r = app.reading().expect("a reading");
+    assert_eq!(
+        measure::no_watch_reason_in(&r.caveats),
+        Some(NoWatchReason::Scatter)
+    );
+    let out = ctx.run(screen(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.no_watch(ui));
+    });
+    let said = painted_text(&out).replace('\n', " ");
+    assert!(
+        said.contains("No regular beat found (timing scatter"),
+        "{said}"
+    );
+    assert!(said.contains(no_watch_below(false)), "{said}");
+    assert!(!said.contains("so far"), "{said}");
+    assert_eq!(
+        no_watch_below(false),
+        "No regular beat was found anywhere in this take, so it has no readings or charts."
+    );
+    assert!(no_watch_below(true).contains("so far"));
+}

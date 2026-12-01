@@ -35,6 +35,8 @@ once round, 7 ± 1° each way, so part of the wave may be isochronism."
 | --- | --- | --- | --- |
 | 1 | **View** | **Plot**, **Dial** and **Balance**, each on or off: the rate along a line, the hour at the top across it; round a watch face with 12H at the top, further out when faster; and the balance seen from the back (below). Those on sit side by side, the Dial and the Balance square, where the pane is wide enough, else one over the other. With all off, the table and the words stand alone. Kept between runs. | Plot to read the numbers; Dial to see at a glance which side of the watch is fast; Balance to see where to correct, as the balance lies on the bench. |
 | | **New Test** | Sets the test up on a clear Bench at 9H at the top, and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** takes its place until then. | To begin. |
+| | **Wind** | With a watch picked in Watches: **Full Wind** (Start Test sets the watch's wind to now) or **Let Down** (its wind is left as it is). Kept with the take. | To test the same balance at two amplitudes. |
+| | **Compare With** | With a watch picked: **None**, or one of the watch's Dynamic Poise tests at the other wind, newest first, such as "2026-11-29 10.02 · 8 positions · 258–268°"; or **From a File…**. Kept with the take, so it opens again with the comparison. | To see whether one heavy spot explains both (below). |
 | | **Settle** and **Each Position** | The seconds the watch settles after each turn, and the seconds each position is measured. Every guided test shares these two (chapter 20): changing them here changes them in the Positions Test and the Complication Test too. | Longer gives a smaller ± (M7), which the fit needs. |
 | | **Copy** | The watch, its calibre, the table, and the fit in words, with tabs between the columns. | To paste into a spreadsheet or a message. |
 | | **Export…** | Saves the pane as a picture, PNG or SVG. | For a service record or a report. |
@@ -69,8 +71,39 @@ it was measured in, with **Settling** over the time after each turn.
 (chapter 20). On the Paper Strip, the time the test doesn't use is
 marked **Not Used for Dynamic Poise Test**.
 
-A Dynamic Poise Test isn't set against a full-wind test, and keeps no
-results for 24 hours later: it is one state of wind.
+A Dynamic Poise Test keeps no results for 24 hours later. To test the
+balance at two amplitudes, run it twice, at each **Wind**, and pick the
+first in **Compare With** before the second. Either order works; the
+quick way is to let the watch down first, then wind it fully, about 25
+minutes for the two.
+
+## Two Amplitudes
+
+With a test in **Compare With**, the pane shows both:
+
+- **The table** has a column group for each test, headed by its amplitude
+  range, the lower on the left, each with **Rate** and **Amplitude**, and
+  one **Mean** row. From Mean and Beat Error are in Info and Copy.
+- **Over the picture**, one line per wave, the lower amplitude first,
+  each with its key: a filled point and solid line, or a hollow point and
+  dashed line. "At 156–176°: 6.9 ± 0.4 s/d each way, fastest near 12H30
+  at the top".
+- **The heavy spot's box**, over the pictures, gives the answer once,
+  in two rows:
+  **Heavy spot**, its place where one heavy spot explains both waves and
+  is clear of the noise, else **Not stated**; and **Two Amplitudes**,
+  whether one heavy spot fits both waves, or why they can't be compared.
+- **Plot and Dial** draw both tests at one scale, each wave with its own
+  dotted mean, and without the Fastest names, which the lines give.
+- **Info** names each test by its wind ("Full wind at 280° against let
+  down at 171°") and gives the whole answer: the bound on any part that doesn't
+  follow the amplitude, and, where one heavy spot doesn't explain both,
+  the possible causes (the hairspring, the regulator pins, or the
+  amplitude changing round the dial). It can't say which.
+
+A heavy spot's effect follows the amplitude, and turns over at 219.5°
+(M13); the hairspring's and the pins' don't. So two tests of the same
+watch, with nothing adjusted between them, tell poise from the rest.
 
 ## The Results
 
@@ -125,11 +158,17 @@ side. Where no heavy spot is named, the view says so.
 
 Under the drawing, for the watch picked in Watches (chapter 22):
 
-- **Plain Rim**, **Screws** or **Screws with Washers**: the kind of
-  balance. It is kept with the watch.
+- **Plain Rim**, **Screws**, **Screws with Washers**, **Nuts** or
+  **Turning Weights**: the kind of
+  balance. It is kept with the watch. Where the watch's calibre has a
+  balance its sources describe (a Rolex 3135, for example, has four
+  nuts), a watch you haven't set one for starts from that kind and
+  count; drag them to where they really are, and from then on the
+  watch keeps its own.
 - **Screw Count**, for a balance with screws, from 2 to 24. Setting it
   spaces the screws evenly; drag each screw round the rim to where it
-  really is. They are numbered 1 onwards, clockwise from the one nearest
+  really is, with the balance at rest and in beat, as it sits in the
+  watch. They are numbered 1 onwards, clockwise from the one nearest
   12H, and the one or two nearest the heavy spot are filled.
 - **Record Trial…**: after a test that names a heavy spot, and once it
   is kept, records the trial correction you then make. Its dialog shows
@@ -203,7 +242,8 @@ greatest at low amplitudes" ([Witschi 2025](https://www.witschi.com/wp-content/u
   heavy spot's hour and the wave's size in s/d, not a mass.
 - **Poise at another amplitude.** The poise effect changes size, and
   sign, with the amplitude: a test at full wind and one let down give
-  different waves for the same balance.
+  different waves for the same balance. **Compare With** sets the two
+  side by side (above).
 - **A heavy spot near 219.5°.** There the rate barely depends on poise.
 - **Lying positions.** The test is upright only; Dial Up and Dial Down
   are the Positions Test's.

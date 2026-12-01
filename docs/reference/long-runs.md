@@ -30,6 +30,10 @@ Periodic changes in amplitude:
 Report       syn_long/report.html
 ```
 
+`Recording` gives the take's length: its sound, frames ÷ sample rate on
+the sound card's clock, the figure the app's Listen card and Watches row
+give (#2351). `series` gives the same.
+
 The rate swing reads high (37 against 30 s/d) because the average cycle
 is kept to its first eight harmonics, which overshoot on a sharp step.
 The amplitude is read in 2 s windows, so its search stops at 16 s (eight

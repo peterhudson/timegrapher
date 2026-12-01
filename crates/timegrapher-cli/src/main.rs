@@ -176,9 +176,10 @@ enum Command {
         /// Average Over).
         #[arg(long, default_value_t = timegrapher_core::live::DEFAULT_AVERAGE_S, value_parser = parse_trend_average)]
         trend_average: f64,
-        /// Correct the rate with the clock error stored for this input
-        /// (see `clock`). Without it, the input named in the recording's
-        /// sidecar is used when one is stored.
+        /// Correct the rate with the clock error stored for this input,
+        /// by its name or its id (see `clock list`); a name several stored
+        /// inputs share is refused. Without it, the input named in the
+        /// recording's sidecar is used when one is stored.
         #[arg(long)]
         device: Option<String>,
         /// Correct the rate for a sound card this many ppm fast (negative
@@ -274,7 +275,8 @@ enum Command {
         #[arg(long)]
         clock: Option<PathBuf>,
         /// Without a clock log: correct with the clock error stored for
-        /// this input (see `clock`).
+        /// this input, by its name or its id (see `clock list`); a name
+        /// several stored inputs share is refused.
         #[arg(long)]
         device: Option<String>,
         /// Without a clock log: correct for a sound card this many ppm fast
@@ -900,7 +902,8 @@ enum ClockAction {
     },
     /// Remove an input's stored correction.
     Forget {
-        /// The input, as `devices` names it.
+        /// The input, as `devices` names it, or its id where two inputs
+        /// share a name.
         device: String,
     },
 }
@@ -1571,7 +1574,8 @@ fn run_analyze(
         write_beats(&p, &a).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     if let Some(p) = windows {
-        write_windows(&p, &a).map_err(|e| format!("{}: {e}", p.display()))?;
+        let ppm = clock.as_ref().map(|(ppm, _)| *ppm);
+        write_windows(&p, &a, ppm).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     if let Some(t) = trend {
         write_trend(file, cfg, &t)?;
@@ -2245,47 +2249,70 @@ fn write_trend(file: &Path, cfg: &AnalysisConfig, t: &TrendOut) -> Result<(), St
     write().map_err(|e| format!("{}: {e}", p.display()))
 }
 
-fn write_windows(p: &Path, a: &Analysis) -> std::io::Result<()> {
-    // Where each side's unlock and drop sat, ms from the beat time; the
-    // sign matters here, so these are not run through `opt`.
-    let edge = |v: Option<f64>| v.map_or(String::new(), |v| format!("{v:.4}"));
+/// The windows CSV. Each rate is on the clock the headline rate is on:
+/// corrected at `ppm` where the take's clock is known, as `--trend` and
+/// the text's rate spread are, and `clock_ppm` says which (blank on the
+/// sound card's clock, #2186).
+fn write_windows(p: &Path, a: &Analysis, ppm: Option<f64>) -> std::io::Result<()> {
+    // Where each side's unlock and drop sat, ms from the beat time, are
+    // written by `be_ms`: the sign matters here, so not run through `opt`.
     let mut w = BufWriter::new(File::create(p)?);
     writeln!(
         w,
-        "kind,start_s,end_s,rate_s_per_day,beat_error_ms,beat_error_unlock_ms,amplitude_even_deg,amplitude_odd_deg,unlock_even_ms,unlock_odd_ms,drop_even_ms,drop_odd_ms"
+        "kind,start_s,end_s,rate_s_per_day,beat_error_ms,beat_error_unlock_ms,amplitude_even_deg,amplitude_odd_deg,unlock_even_ms,unlock_odd_ms,drop_even_ms,drop_odd_ms,clock_ppm"
     )?;
+    let clock_ppm = ppm.map_or(String::new(), |ppm| format!("{ppm:.3}"));
+    let on_clock = |rate: f64| {
+        ppm.map_or(rate, |ppm| {
+            timegrapher_core::clockstore::correct_rate(rate, ppm)
+        })
+    };
+    // Each kind's figures only where the reading gives them, as its
+    // headline does (core's verdict, #2404, #2355): no rate off every
+    // standard rate on Auto, and no row at all
+    // where no watch is heard.
+    use timegrapher_core::steadiness::SeriesKind;
+    let given = |kind: SeriesKind| !a.withholds(kind);
+    let (rate, amp, be) = (
+        given(SeriesKind::Rate),
+        given(SeriesKind::Amplitude),
+        given(SeriesKind::BeatError),
+    );
     // The drop's beat error, none on a co-axial (#2313).
     let drop = |v: Option<f64>| {
         a.summary
             .escapement
-            .drop_beat_error(v)
+            .drop_beat_error(v.filter(|_| be))
             .map_or(String::new(), |v| format!("{v:.3}"))
     };
-    for r in &a.rate_windows {
+    let be_ms =
+        |v: Option<f64>, f: &dyn Fn(f64) -> String| v.filter(|_| be).map_or(String::new(), f);
+    for r in a.rate_windows.iter().filter(|_| rate || be) {
+        let rate_s_per_day = rate.then(|| on_clock(r.fit.rate_s_per_day));
         writeln!(
             w,
-            "rate,{:.2},{:.2},{:.2},{},,,,,,,",
+            "rate,{:.2},{:.2},{},{},,,,,,,,{clock_ppm}",
             r.start_s,
             r.end_s,
-            r.fit.rate_s_per_day,
+            rate_s_per_day.map_or(String::new(), |v| format!("{v:.2}")),
             drop(Some(r.fit.beat_error_ms))
         )?;
     }
-    for m in &a.amplitude_windows {
+    let deg = |v: Option<f64>| opt(v.filter(|_| amp), 1).replace('-', "");
+    for m in a.amplitude_windows.iter().filter(|_| amp || be) {
         writeln!(
             w,
-            "amplitude,{:.2},{:.2},,{},{},{},{},{},{},{},{}",
+            "amplitude,{:.2},{:.2},,{},{},{},{},{},{},{},{},{clock_ppm}",
             m.start_s,
             m.end_s,
             drop(m.beat_error_ms),
-            m.beat_error_unlock_ms
-                .map_or(String::new(), |v| format!("{v:.3}")),
-            opt(m.even_deg, 1).replace('-', ""),
-            opt(m.odd_deg, 1).replace('-', ""),
-            edge(m.even_unlock_ms),
-            edge(m.odd_unlock_ms),
-            edge(m.even_drop_ms),
-            edge(m.odd_drop_ms)
+            be_ms(m.beat_error_unlock_ms, &|v| format!("{v:.3}")),
+            deg(m.even_deg),
+            deg(m.odd_deg),
+            be_ms(m.even_unlock_ms, &|v| format!("{v:.4}")),
+            be_ms(m.odd_unlock_ms, &|v| format!("{v:.4}")),
+            be_ms(m.even_drop_ms, &|v| format!("{v:.4}")),
+            be_ms(m.odd_drop_ms, &|v| format!("{v:.4}"))
         )?;
     }
     w.flush()

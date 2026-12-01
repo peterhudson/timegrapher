@@ -42,6 +42,17 @@ pub(super) struct TrendKey {
     pub(super) average: u64,
 }
 
+impl TrendKey {
+    /// A key no Average Over gives (0 s): the run on show is to be read
+    /// again by the next frame, whatever the take rests on.
+    pub(super) fn unread() -> Self {
+        Self {
+            rev: Revision::default(),
+            average: 0,
+        }
+    }
+}
+
 impl Default for TrendKey {
     /// Nothing read yet: the first revision, at the 10 s Average Over.
     fn default() -> Self {

@@ -75,9 +75,6 @@ pub const POSITIONS_TEST_FILE: &str = "positions-test.json";
 /// sound ([`is_poise_test`]). It names the test and holds no figures: the
 /// stops are the take's own positions (#2002).
 pub const POISE_TEST_FILE: &str = "poise-test.json";
-/// What [`POISE_TEST_FILE`] holds: its format, and the test it marks.
-pub const POISE_TEST_TEXT: &str =
-    "{\n  \"format\": \"timegrapher.poise-test/1\",\n  \"kind\": \"Dynamic Poise Test\"\n}\n";
 /// The library's folder name in the user's home folder, by default.
 pub const DEFAULT_NAME: &str = "Timegrapher Data";
 
@@ -744,7 +741,7 @@ impl Take {
             parts.push(names.join(", "));
         }
         if let Some(d) = self.duration_s.filter(|_| self.power_reserve.is_none()) {
-            parts.push(length_text(d));
+            parts.push(crate::take_length::length_text(d));
         }
         let test = test.is_some() || self.power_reserve.is_some();
         if let Some((rate, amplitude, beat_error)) = figures.filter(|_| !test) {
@@ -2700,10 +2697,6 @@ pub fn named_start(name: &str) -> Option<String> {
 /// take, or one from another computer. None when a header doesn't give
 /// its length.
 fn sound_length(dir: &Path, m: &Manifest) -> Option<f64> {
-    let seconds = |f: &PathBuf| {
-        let i = crate::audio::info(f).ok()?;
-        Some(i.frames? as f64 / f64::from(i.sample_rate.max(1)))
-    };
     // Each entry is a sound file, or a folder of them read in order; a
     // file two entries name (one recording split in stretches, #1197) is
     // one sound, counted once.
@@ -2721,11 +2714,7 @@ fn sound_length(dir: &Path, m: &Manifest) -> Option<f64> {
             }
         }
     }
-    files
-        .iter()
-        .map(seconds)
-        .sum::<Option<f64>>()
-        .filter(|s| *s > 0.0)
+    crate::take_length::of_files(&files).filter(|s| *s > 0.0)
 }
 
 /// How long a take kept as its analysis ran, from the analysis's own

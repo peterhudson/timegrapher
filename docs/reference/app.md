@@ -121,7 +121,9 @@ or a Power Reserve Test, the buttons only show the position, the take's
 latest or the one the test set: a take's positions can't be changed
 afterwards. **Listen** has a **Listen** icon, which starts Quick Listen
 (below), or with a watch picked that watch's Listen take, and becomes a
-**Stop** icon while listening; beside it a **Save** icon (a floppy disk),
+**Stop** icon while the microphone opens and while listening (Stop while
+it opens lets the opening go, however long the sound system takes);
+beside it a **Save** icon (a floppy disk),
 whose menu offers **Keep in a Watch** (your watches, then **New
 Watch…**; shown for a Quick Listen take, and for a recording opened from
 outside the Watches folder) and **Save in a Folder…**, which asks where,
@@ -653,7 +655,12 @@ sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Nothing
 is measured from them; the readings and charts appear once a regular
 beat is found. With nothing heard at all, one card says so in the
-strip's place.
+strip's place. With beats heard but no faint dots to draw, that card
+gives the no-regular-beat sentence, with its reason's hover as on the
+cards: while listening it
+says the readings and charts appear once a regular beat is found; once
+stopped or opened, that no regular beat was found anywhere in the
+take (#2119).
 
 **Long takes.** Listening carries on while the window is hidden behind
 other windows, minimised, or with the screen locked or switched off: the
@@ -898,6 +905,10 @@ listening's, the line at the top of the pane says "These are the figures heard w
 listening: the take was saved without its sound, so it couldn't be
 analysed again. Opened again, the take may read slightly differently.",
 and its file says `listened: true` too.
+A test stopped before any position was measured has nothing to read
+again: whatever comes of the read, that line says "The test was stopped
+before any position was measured." ("The test was stopped before
+anything was measured." for a Complication Test; #2147).
 
 The take also keeps the test's marks in `test-marks.json` (format
 `timegrapher.test-marks/1`; #1957): `format`, `test` (`positions`,
@@ -918,7 +929,7 @@ the Watches view, sets it up at 9H and turns the Current Position card to
 10, where it stays until switched back; Start Test on the Listen card
 starts it. Cancel Test, or the test's take thrown away, puts the card
 back to the position and the 6 or 10 it had before New Test. The toolbar has **View** first (**Plot**, **Dial** and **Balance**, each
-lit or not, those lit side by side where there is room, kept between runs), then Settle and Each Position, the Positions Test's own,
+lit or not, those lit side by side where there is room, kept between runs), then New Test, then, with a watch picked in Watches, **Wind** and **Compare With** (below), then Settle and Each Position, the Positions Test's own,
 then **Copy** and Export…, with **Info** at the right. The banner works as
 the Positions Test's, naming each stop by the hour at the top ("Done:
 Crown Down (1 of 8)", "Turn the watch 45°, to 7:30 Up (7H30) at the top",
@@ -961,8 +972,42 @@ the one `timegrapher session` writes for a Dynamic Poise take: the watch
 and how it was read, the table in the pane's order, the fit in full and
 the notes. For a take opened again it is the report of the upright
 stops the pane shows, with no Settle or Each Position, as for the
-Positions Test. A Dynamic Poise test is not set against a full-wind
-test and keeps no results for 24 hours after.
+Positions Test. A Dynamic Poise test keeps no results for 24 hours after.
+
+**Wind and Compare With** (#2672). With a watch picked in Watches, the
+toolbar has **Wind** (**Full Wind** or **Let Down**) and **Compare With**,
+both fixed while a test runs. At Full Wind, Start Test sets the watch's
+wind to now, as the Positions Test's full-wind step does; at Let Down the
+Listen card's wind is left as it is. Compare With lists **None**, then the
+watch's Dynamic Poise takes at the other wind, newest first, any age, each
+read in the background as its own table reads it and labelled by core's
+`poise_picture::test_labels` ("2026-11-29 10.02 · 8 positions · 258–268°",
+stepping down to the name, then the time, where the toolbar is narrow);
+a take kept before Wind was kept is listed at either. Under a separator,
+**From a File…** picks any Dynamic Poise take's folder. The take keeps its
+Wind and the test it was set against in `poise-test.json` (below), so it
+opens again with the comparison. With a test set against, core's
+`poise_compare::compare_pair` sets the two side by side, the fuller as the
+full wind side whichever was picked, and the pane draws both: the table
+has a column group for each, headed by its amplitude range, low on the
+left, with Rate and Amplitude and one Mean row (From Mean and Beat Error
+stay in Info and Copy); over the picture one line per wave, its key (a
+filled point and solid line for the lower amplitude, a hollow point and
+dashed line for the higher) and core's `PoiseFit::wave_line`; over the
+pictures, not on them (two waves leave no corner clear), a facts box
+with core's two rows, `Comparison::heavy_rows`: **Heavy spot**
+("12H at the top, 6 ± 2°", or "Not stated") and **Two Amplitudes** ("one
+heavy spot fits both waves", "one heavy spot does not fit both waves", or
+"can't compare: " and why); the plot and
+the dial draw both at one scale (`poise_picture::scale_of`), each wave
+with its own dotted mean, and without the Fastest names, which the lines
+give; with two tests, each mean's name keeps off both waves' lines and
+fastest lines too. Info's third paragraph is core's whole
+`Comparison::text`, after this test's fit and the 219.5° note. Core
+names each test by its hours since full wind where given, else the
+Wind its mark gives, "full wind" or "let down", else "wind not given"
+(`State::marked`).
+Compare With leaves out a test read with no position measured.
 
 **The balance seen from the back** (#2672). The Balance view draws the
 balance at rest in core's case outline mirrored (`poise_case::case_from_back`),
@@ -971,31 +1016,60 @@ the top, titled "Seen from the back". Every place on it is core's
 `back_view_deg` of a bearing: the heavy spot's **Heavy** (filled) and
 **Light** (hollow, opposite), or "No heavy spot named". Under it, for the
 watch of the take on show, else the watch picked in Watches: the kind
-(**Plain Rim**, **Screws**, **Screws with Washers**), **Screw Count** (2 to
-24, evenly spaced when set) for a kind with screws, and **Record Trial…**.
-Screws are drawn on the rim, numbered by core's `Balance::numbers`
+(**Plain Rim**, **Screws**, **Screws with Washers**, **Nuts**, **Turning
+Weights**; each with core's `Kind::hint` as its hover), the count (core's
+`Kind::count_words`: **Screw Count**, **Nut Count** or **Weight Count**, 2
+to 24, evenly spaced when set; a kind with other parts starts at core's
+`Kind::first_count`: 16 screws, 4 nuts, 8 weights) for a kind with parts on
+the rim, and **Record Trial…**. Nuts (Rolex Microstella) and Turning Weights
+(Patek Philippe Gyromax) are Norm 92's ruling on #2704. Screws, nuts and
+weights are drawn on the rim, numbered by core's `Balance::numbers`
 (clockwise from 12H seen from the back), and dragged to their places; those
-core's `heavy_screws` names are filled. Kind and screws are kept in the
-watch's `watch.toml` as `[balance]`: `kind` (`plain_rim`, `screws`,
-`screws_with_washers`) and `screws_back_deg` (each screw's place, degrees
-clockwise from 12H seen from the back; left out on a plain rim). A watch
+core's `heavy_screws` names are filled. On Screws and Screws with Washers a
+right-click on a screw opens its menu, headed with the screw's number
+("Screw 6"), whose **Timing Screw** marks it a timing (meantime) screw
+(#2704 item 3): it is drawn as a square, never filled, its hover "Timing
+Screw: a correction never uses it.", and core never uses it for a
+correction (`Balance::poising`); at least two poising screws are kept. No
+trial is made at a place nearer a timing screw than every poising screw
+(core `Balance::timing_at`, when recorded and when read), and in Record
+Trial… a click there does nothing. Kind and screws are kept in the watch's
+`watch.toml` as `[balance]`: `kind` (`plain_rim`, `screws`,
+`screws_with_washers`, `nuts`, `turning_weights`), `screws_back_deg` (each
+screw's, nut's or weight's place, degrees clockwise from 12H seen from the
+back; left out on a plain rim) and `timing_screws` (the timing screws'
+indices in `screws_back_deg`, from 0; left out when none). A build before
+this one reads a `nuts` or `turning_weights` balance as none, and reads a
+screwed balance with its timing screws as poising screws. A watch
 without it reads as before. One this build can't read (a kind added later,
 a wrong type, a count or place out of range) is read as no balance, hides
 nothing else, and is written back as it was until a balance is set. Builds
-before this one drop `[balance]` when they save the watch. **Record Trial…** is greyed, its
+before this one drop `[balance]` when they save the watch. A watch with no
+`[balance]` it can read, whose calibre's row gives a sourced balance
+(`balance` in the calibre table, #2704), starts from that kind and count, evenly spaced from 12H (core
+`poise_balance::of_watch`); the kind's hover then names the calibre. Nothing
+is written until the user changes the kind, the count or a place: then the
+whole balance is kept as the watch's `[balance]`, which wins from then on.
+Where a balance's screws sit is a fact about one watch, never the
+calibre's. **Record Trial…** is greyed, its
 hover saying why, until a kept Dynamic Poise take of a picked watch with a
 heavy spot named is on show and nothing is listening. Its dialog shows the
-drawing again: a click sets **Where** (snapped to the nearest screw within
-reach; it opens at the heavy spot), **What** offers the kind's acts
-(Removed; Turned In, Turned Out; Washer Added, Washer Removed), and
+drawing again: a click sets **Where** (snapped to the nearest poising screw
+within reach; it opens at the heavy spot), **What** offers the kind's acts
+(Removed; Turned In, Turned Out; Washer Added, Washer Removed; Moved In,
+Moved Out on nuts; Slot Turned Out, Slot Turned In on turning weights, each
+a half turn of one weight, with core's `Act::hint` as its hover; a part
+turn is never a trial), and
 **Record** writes `poise-trial.json` into the take (below). The next
 Dynamic Poise test of that watch, kept or on the Bench, is set against the
 newest trial kept with an older Dynamic Poise take (core
 `poise_balance::trial_tests`): core's `poise_correction::correct` on the
 test the trial followed, the first test after it, and the test on show
 where it is later still. A share is drawn on the balance as recorded then:
-on a rim a wedge at the place with its level, on screws an arrow (in or
-out) or +/− on each screw core's split names, with its level (core's
+on a rim a wedge at the place with its level, on screws, nuts and weights
+an arrow (out where the trial added at its place: a screw or nut out, a
+weight's slot turned in; else in) or +/− (washers) on each one core's split
+names, with its level (core's
 `Level::words`, from the share's low end); the facts row adds core's
 `short_text`, and Info opens with core's `text`. Every other answer is in the
 facts row too, as core's short form ("Still needed: none clear of the noise",
@@ -1007,8 +1081,7 @@ a take in Unsorted, or outside the Watches folder, has none, and Record Trial…
 is greyed; nor can it be pressed while the Watches folder is read-only (another
 copy of the app, Move Watches). The Balance view's on or off is kept in the
 settings as `poise_balance_view`, beside `poise_views` (Plot and Dial), so an
-older build reads them. The Wind field and Compare With come in a later
-change.
+older build reads them.
 
 **Complication.** The Complication pane (#1576), a hidden tab beside the
 Positions Test to begin with, runs the same guided test in one position,
@@ -1221,8 +1294,7 @@ readings, the big figure included, are put on the clock the take would be
 read on if it were saved and opened again (#1721): the kept error, which
 the USB microphone's lines take over from once they are read; the Rate
 figure's hover says which. With neither, the big figure stays on the
-card's clock, as tg reads it. The kept error is looked up by the input's name when a microphone
-session starts. A take opened from disk whose session file names a clock
+card's clock, as tg reads it. The kept error is looked up when a microphone session starts: the one kept for the input's endpoint, else one kept by its name alone, unless another input listed has that name (then none, and Settings says why; see clock in the agent interface). A take opened from disk whose session file names a clock
 log (every take the app keeps has `clock.csv`) is read on that log
 instead, fitted as `timegrapher session` fits it: the Positions Test
 tables, the readings worked out over the whole take, the Rate figure and
@@ -1250,8 +1322,7 @@ recorded on, as `timegrapher session` reads it, and the Rate's hover
 names which; with neither, it shows no True Clock. **Settings**,
 under Microphone's **Quartz Correction**, lists each input's kept clock, its own (its error in ppm
 and in s/d, the day it was measured, how, and over how long), with
-**Forget** beside it; the input listening is marked "(listening)", or
-named with "None kept" when it has none. Forget first asks, naming the input, its error and
+**Forget** beside it. The input listening is marked "(listening)", or named with "None kept" when it has none; when the only clock kept for its name can't be told to be its own, Settings says why it isn't used instead. Where kept clocks share an input's name, each row names its input as the microphone menu does, or by its id when it isn't listed, and one kept by name alone is marked "(by name)". Forget first asks, naming the input, its error and
 the day it was measured, since getting it back takes 20 minutes or more of
 listening; then it removes it from the same `clocks.json` that
 `timegrapher clock list` and `clock forget` read, so the command line and
@@ -1893,7 +1964,10 @@ public test corpus. The zip holds the excerpt and `analyze --json` of it
 `results/app.json`, the log and crash records from the last week and the
 stored clock corrections, with the home folder, user name and host name
 removed. Saving opens the zip's folder and the matching GitHub form; the app
-sends nothing itself.
+sends nothing itself. While **Move Watches…** moves the folder a take is in,
+the window reads none of its sound and says so where the waveform goes (a
+waveform already shown stays); once the move ends, the window reads and saves
+the take where it went (#2763, #2764).
 
 **Appearance.** In Settings, under General: Auto follows the desktop's
 light or dark setting; Light and Dark override it.
@@ -2006,7 +2080,8 @@ takes it holds and their size (a "—" while a take is recorded into it,
 its hover saying why, #2039), with **Show in Finder** (Explorer on
 Windows, File Manager on Linux), **Move Watches…** (into a folder picked,
 asking first; refused while a take in it is recorded, saved, copied in,
-played, or read or waiting to be read for the Watches list, or while
+played, or read or waiting to be read for the Watches list, while a
+report is saved into it or from a take in it (#2754), or while
 saved takes are kept as FLAC, with why shown under the button until the
 cause has passed, #2640, #2644, #2645; while it moves, the Watches list
 reads no more takes; onto another disk it is copied, each file with its
@@ -2212,6 +2287,15 @@ folder can't be moved while another copy has it open. The Watches view adds watc
     wheels. If the watch beats at another rate than the calibre, a line
     under the menu says so. With none picked and the lift angle left at
     52°, a line says the amplitude is worked out from that default.
+  - **Escapements.** A co-axial calibre is measured in beta (#2313).
+    Its menu line ends "Co-axial (beta)" ("Omega 8500 · 38° · Co-axial
+    (beta)"), and its lift angle shows on the card and is set just as a
+    lever's is. Its hovers and `timegrapher calibres` say how its takes
+    are read (the beat error is the unlock's alone; the amplitude is an
+    estimate). A pin lever or detent calibre is not measured yet: "Not
+    supported yet" stands in its menu line, in the table's Lift Angle
+    column and on the card in place of Lift, and its hover says
+    Timegrapher measures Swiss lever escapements only (#1872, #2331).
   - **Your additions.** Wheel periods, tooth and leaf counts and custom calibres are kept in
     `calibres.json` in the settings folder (core `calibre_store`), which
     the command line and the MCP server read too. Calibres typed in under
@@ -2295,7 +2379,7 @@ it off (only for an input whose automatic gain the app can reach), and
 the **Peak** meter with its dBFS, over a shaded band from −10 to −6
 dBFS. Under them a status line two lines tall says one thing: the green
 dot and "Listening to …", a failure (the red icon, then its words, cut at
-two lines with the whole of it on hover), a warning such as "Clipping:
+two lines with the whole of it on hover), "Opening the microphone…" while the microphone opens, a warning such as "Clipping:
 lower the Input Level.", or "Not listening.". It changes nothing around
 it. At the bottom are two notes and **Not Now** and **Done**; Return
 presses Done and Escape presses Not Now. Choosing another microphone
@@ -2423,7 +2507,10 @@ alike; with no beat at all, the strip's place says the cards' wait in
 the same words, not "No regular beat found" (#2044).
 Stopped during a settle, the Rate card says "Before the Move".
 With no regular beat, the reading cards say "No Regular Beat" there, with
-the full sentence and the timing scatter in the hover. A regular beat
+the full sentence in the hover and why its own reason means no watch
+(core's `NoWatchReason::why_text`): the timing scatter for a scatter, the
+beats' averaged sound for no unlock or drop, nothing more for a run too
+short (#2119). A regular beat
 heard after noise or silence, at launch or a New Session, says "Finding
 the Beat" instead, never that verdict, until the stretch it is judged
 over is mostly the watch's: the last 20 s (`live::FINDING_S`), or the
@@ -2448,10 +2535,10 @@ when. It holds:
 | --- | --- |
 | `audio-001.flac`, ... | The audio as captured, mono, 16-bit whatever the microphone gives, in files of at most an hour; listening again after Pause starts a new file, and a break where listening ran on (the computer sleeping, a glitch) goes on in the same one. The hour being recorded is a WAV, kept as FLAC once it closes (checked sample for sample, then the WAV deleted) |
 | `clock.csv` | System time against frames captured, every 10 s, and on both sides of each break; frames run on across a break, with no line made up for the gap |
-| `session.json` | Watch, calibre (left out when none), `escapement` (only when the take's own session file set one, as `session.toml`'s), position, lift angle, beat rate, device, start and end, position changes, the readings at the end, `bph_from_watch` (true once the take, with its sound, was moved into a watch that sets its beat rate, so that rate stands though the take was recorded on Auto), and (only once the take has a break, such as the computer sleeping while it listened) `breaks`: one entry per break with `frame` (frames in the take before it), `audio_s`, `segment` (the file the sound after it starts in), `utc` (host time of its first frame), `gap_s` (host time missing, from the clock log either side; at a glitch, from when the sound arrived in the second either side) and `device` (the input after it) |
+| `session.json` | Watch, calibre (left out when none), `escapement` (only when the take's own session file set one, as `session.toml`'s), position, lift angle, beat rate, device, `device_id` (the input's endpoint id, telling it from another input of the same name; left out for a file), `device_twin` (true when another input offered then had the same name, so a clock kept by that name alone isn't used for it, opened as live; left out otherwise), start and end, position changes, the readings at the end, `bph_from_watch` (true once the take, with its sound, was moved into a watch that sets its beat rate, so that rate stands though the take was recorded on Auto), and (only once the take has a break, such as the computer sleeping while it listened) `breaks`: one entry per break with `frame` (frames in the take before it), `audio_s`, `segment` (the file the sound after it starts in), `utc` (host time of its first frame), `gap_s` (host time missing, from the clock log either side; at a glitch, from when the sound arrived in the second either side) and `device` (the input after it) |
 | `session.toml` | The session file `timegrapher session` reads: watch, calibre (with the wheels of a custom one), lift angle, beat rate, and one `[[recording]]` per stretch in one position with its `start_s` and `end_s` (for a take saved during a Positions Test, the test's own measured stretches, after each settling and for its measuring time, so `timegrapher session` reads the seconds its table did, with `wind_h` in the 24 hour half) |
-| `poise-test.json` | Only for a Dynamic Poise Test's take: marks it as one, so the Watches list names the test (format `timegrapher.poise-test/1`, and the test's name; no figures, which are the take's own stops) |
-| `poise-trial.json` | Only for a Dynamic Poise Test's take after which a trial correction was recorded (#2672): format `timegrapher.poise-trial/1`, `place_deg` (where, as a heavy spot is named: degrees clockwise from 12H seen from the dial, the hour at the top when it hangs lowest), `act` (`removed`, `turned_in`, `turned_out`, `washer_added`, `washer_removed`) and `balance` (the watch's `[balance]` as it was then). Recording again replaces it. Optional: a take without it opens as before, builds without it ignore it, and one that can't be read is passed over |
+| `poise-test.json` | Only for a Dynamic Poise Test's take: marks it as one, so the Watches list names the test (format `timegrapher.poise-test/1`, and the test's name; no figures, which are the take's own stops). Optional, for a test run with a watch picked (#2672): `wind` (`full_wind` or `let_down`) and `compare_with` (the take folder of the test it was set against: its name where it is beside this take, else its whole path). A mark without them reads as before, and builds before this one ignore them |
+| `poise-trial.json` | Only for a Dynamic Poise Test's take after which a trial correction was recorded (#2672): format `timegrapher.poise-trial/1`, `place_deg` (where, as a heavy spot is named: degrees clockwise from 12H seen from the dial, the hour at the top when it hangs lowest), `act` (`removed`, `turned_in`, `turned_out`, `washer_added`, `washer_removed`, `moved_in`, `moved_out`, `slot_turned_out`, `slot_turned_in`; never a timing screw's place) and `balance` (the watch's `[balance]` as it was then). Recording again replaces it. Optional: a take without it opens as before, builds without it ignore it, and one that can't be read is passed over |
 | `positions-test.json` | Only for a finished Positions Test: run just after winding, its results, to load for the test 24 hours later; run 24 hours after, its results with the full-wind ones it was set against (the format is under Full wind against 24 hours) |
 | `test-marks.json` | Only for a guided test's take (Positions, Dynamic Poise or Complication): what the test marked each stretch, so the strip shows it again when the take is opened (format below, under A test's saved take). Optional: a take without it opens as before, and builds without it ignore it |
 

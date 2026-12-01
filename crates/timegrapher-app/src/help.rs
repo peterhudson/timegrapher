@@ -2,7 +2,6 @@
 //! window, so they read alike and live in one place.
 
 use std::sync::LazyLock;
-use timegrapher_core::beats::NO_WATCH_JITTER_FRACTION;
 use timegrapher_core::distribution::{self, STRETCH_S};
 use timegrapher_core::live::MIN_SNR;
 use timegrapher_core::measure::{RATE_SE_MIN_S, RATE_WINDOW_S};
@@ -686,10 +685,28 @@ pub static DYNAMIC_POISE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
             timegrapher_core::figure_text::fixed_text(poise::NULL_AMPLITUDE_DEG, 1)
         ),
         "## Controls".into(),
-        "- View: draws the same as a plot or round a watch face.".into(),
+        "- View: draws the same as a plot or round a watch face, and the balance seen from \
+     the back."
+            .into(),
+        "- Wind, with a watch picked: Full Wind sets the watch's wind to now; Let Down leaves \
+     it."
+        .into(),
+        "- Compare With: one of the watch's tests at the other wind, drawn with this one.".into(),
         "- Info: gives the fit in full, with the wave's twice-round terms, why the heavy spot \
      isn't stated and its caveats, the amplitudes that show it, and the table's notes."
             .into(),
+        "## Two Amplitudes".into(),
+        "- The quick way: let the watch down and test it, then wind it fully and test again, \
+     about 25 minutes."
+            .into(),
+        "- Each wave has a line over the picture: filled points and a solid wave for the \
+     lower amplitude, hollow and dashed for the higher."
+            .into(),
+        "- The heavy spot's box, over the pictures, says whether one heavy spot fits both \
+     waves; Info says why, and the possible causes where it doesn't."
+            .into(),
+        "## The Balance".into(),
+        "- Place each screw with the balance at rest and in beat, as it sits in the watch.".into(),
         "## Saving".into(),
         "- Copy writes the watch, its calibre, the table and the fit in words, with tabs \
      between the columns for a spreadsheet."
@@ -837,17 +854,6 @@ pub static SIGNAL: LazyLock<&'static str> = LazyLock::new(|| {
     .leak()
 });
 
-pub static NO_REGULAR_BEAT: LazyLock<&'static str> = LazyLock::new(|| {
-    format!(
-        "The beats found don't come at regular intervals: \
-     their timing scatter (the median jitter about a straight-line fit) is {:.0}% of a beat \
-     or more, as on an empty stand, where it is about 5%. No rate, amplitude or beat \
-     error is shown then, since those figures would describe noise.",
-        percent(NO_WATCH_JITTER_FRACTION)
-    )
-    .leak()
-});
-
 /// The Power Reserve pane's "?", its limits from core's and the position
 /// card named by its title at this width.
 pub fn power_reserve(card: &str) -> Vec<String> {
@@ -949,8 +955,6 @@ mod tests {
             "{}",
             *SIGNAL
         );
-        let scatter = format!("is {:.0}% of a beat", percent(NO_WATCH_JITTER_FRACTION));
-        assert!(NO_REGULAR_BEAT.contains(&scatter), "{}", *NO_REGULAR_BEAT);
     }
 
     /// The Power Reserve "?" names the position card as it is captioned
@@ -1171,7 +1175,7 @@ mod tests {
             covered.contains(&last) || covered.contains(&path)
         };
         // Hovers of one string, not "?" texts.
-        let hovers = ["CLIPPING", "SIGNAL", "NO_REGULAR_BEAT", "TOOLBAR"];
+        let hovers = ["CLIPPING", "SIGNAL", "TOOLBAR"];
         // Locals that hold one of the texts above: the reading cards'
         // (RATE, AMPLITUDE, BEAT_ERROR, LISTEN), the sound panes'
         // (PROFILE, SCOPE) and Power Reserve's (`power_reserve`).

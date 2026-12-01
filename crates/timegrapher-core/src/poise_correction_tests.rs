@@ -112,6 +112,7 @@ impl Case {
             } else {
                 self.winds.1
             }),
+            marked: None,
             points,
         }
     }
@@ -1376,4 +1377,230 @@ fn the_share_and_done_follow_the_latest_test() {
     };
     let r = back.run(&mut rng);
     assert!(!matches!(r.outcome, Outcome::Done), "{:?}", r.outcome);
+}
+
+/// Norm 92 on #2704: a nut trial gives the same answer as the matching
+/// screw trial (R2), its words adding the nuts' caveat and the rate line
+/// (R3, R4); on turning weights the share is split the same way, but
+/// each weight has its level and no amount in trials (R6).
+#[test]
+fn nuts_answer_as_screws_and_turning_weights_by_levels_only() {
+    let mut rng = Rng::new(9701);
+    let c = Case {
+        place_deg: 175.0,
+        se: 0.3,
+        ..BASE
+    };
+    let before = c.state(&mut rng, 0, polar(c.u0, c.psi_deg), 3.0);
+    let after = c.state(&mut rng, 1, c.u1(), -5.0);
+    let places = vec![0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0];
+    let on = |balance: Balance| {
+        let t = Trial {
+            place_deg: 175.0,
+            balance,
+        };
+        correct(&before, &after, None, &t, None, None)
+    };
+    let screws = on(Balance::Screws {
+        places_deg: places.clone(),
+        adds: false,
+    });
+    let nuts = on(Balance::Nuts {
+        places_deg: places.clone(),
+        adds: false,
+    });
+    let weights = on(Balance::TurningWeights {
+        places_deg: places.clone(),
+        adds: false,
+    });
+    assert_eq!(nuts.outcome, screws.outcome);
+    assert_eq!(weights.outcome, screws.outcome);
+    assert_eq!(nuts.short_text, screws.short_text);
+    assert_eq!(weights.short_text, screws.short_text);
+    let Outcome::Share(s) = &screws.outcome else {
+        panic!("{:?}", screws.outcome);
+    };
+    let w = s.screws.unwrap();
+    assert_eq!(
+        nuts.text,
+        screws
+            .text
+            .replace("On the screws at", "On the nuts at")
+            .replace(
+                "the same way as the trial.",
+                &format!("the same way as the trial.{NUTS_TEXT}")
+            )
+    );
+    assert!(nuts.text.contains(
+        "Assumes the nuts are alike. This also changes the rate. To restore it, move an \
+         opposite pair equally the same way, which leaves the poise."
+    ));
+    assert!(
+        !weights.text.contains("times the trial"),
+        "{}",
+        weights.text
+    );
+    let (l1, l2) = (w.first_level.unwrap(), w.second_level.unwrap());
+    // This seed's share puts a trial or more on the weight at 90°.
+    assert!(w.first >= 1.0 && w.second < 1.0, "{w:?}");
+    let want = format!(
+        "On the weights at 90° and 135°: {} and {}, the same way as the trial. Turn the one at \
+         90° a full half turn and the one at 135° part way, then re-test. A half turn is as much \
+         as one weight can give, and a part turn also moves the weight sideways.",
+        l1.words(),
+        l2.words()
+    );
+    assert!(weights.text.contains(&want), "{}", weights.text);
+    assert!(
+        weights.text.starts_with(&format!(
+            "Still needed: {} ± ",
+            fixed_text(s.offset_deg.abs(), 0)
+        )),
+        "{}",
+        weights.text
+    );
+}
+
+/// Turning weights: one weight with a level, or none, is said as such; a
+/// weight given a trial or more is turned a full half turn, the most it
+/// gives (Norm 95 on #2722; words Hugh 79's); with no two either side,
+/// the weights are named; a trial unseen is not sent to a larger trial.
+#[test]
+fn turning_weights_say_each_case_in_their_own_words() {
+    let split = |first: Option<Level>, second: Option<Level>| ScrewSplit {
+        first_deg: 90.0,
+        first: 0.0,
+        second_deg: 135.0,
+        second: 0.0,
+        first_level: first,
+        second_level: second,
+    };
+    let shared = |first: f64, second: f64| ScrewSplit {
+        first,
+        second,
+        first_level: Level::shown(first),
+        second_level: Level::shown(second),
+        ..split(None, None)
+    };
+    for (w, want) in [
+        (
+            shared(0.0, 0.3),
+            "On the weight at 135°: Small, the same way as the trial. Turn it part way, then \
+             re-test. A part turn also moves the weight sideways.",
+        ),
+        (
+            shared(0.0, 1.2),
+            "On the weight at 135°: Large, the same way as the trial. Turn it a full half turn, \
+             then re-test. A half turn is as much as one weight can give.",
+        ),
+        (
+            shared(2.5, 1.1),
+            "On the weights at 90° and 135°: Very Large and Large, the same way as the trial. \
+             Turn each a full half turn, then re-test. A half turn is as much as one weight can \
+             give.",
+        ),
+        (
+            shared(0.99, 0.4),
+            "On the weights at 90° and 135°: Medium and Small, the same way as the trial. Turn \
+             each part way, then re-test. A part turn also moves the weight sideways.",
+        ),
+        (
+            shared(1.3, 0.3),
+            "On the weights at 90° and 135°: Large and Small, the same way as the trial. Turn the \
+             one at 90° a full half turn and the one at 135° part way, then re-test. A half turn \
+             is as much as one weight can give, and a part turn also moves the weight sideways.",
+        ),
+        // The 1.0 edge itself is a full half turn.
+        (
+            shared(0.3, 1.0),
+            "On the weights at 90° and 135°: Small and Large, the same way as the trial. Turn the \
+             one at 135° a full half turn and the one at 90° part way, then re-test. A half turn \
+             is as much as one weight can give, and a part turn also moves the weight sideways.",
+        ),
+        (
+            split(None, None),
+            "Still needed: less than Very Small on each weight either side of that place.",
+        ),
+    ] {
+        assert_eq!(turning_text(&w), want, "{w:?}");
+    }
+    let mut rng = Rng::new(9702);
+    let before = BASE.state(&mut rng, 0, polar(BASE.u0, BASE.psi_deg), 3.0);
+    let after = BASE.state(&mut rng, 1, polar(BASE.u0, BASE.psi_deg), -5.0);
+    let t = Trial {
+        place_deg: BASE.place_deg,
+        balance: Balance::TurningWeights {
+            places_deg: vec![0.0],
+            adds: true,
+        },
+    };
+    let mut r = correct(&before, &after, None, &t, None, None);
+    r.outcome = Outcome::NotSeen;
+    assert_eq!(
+        r.sentence(),
+        "The trial did not move the reading clearly. A half turn is as much as one weight can \
+         give, so re-test with more positions."
+    );
+    let share = Share {
+        point: 0.5,
+        low: 0.3,
+        high: 0.7,
+        offset_deg: 10.0,
+        place_deg: 145.0,
+        within_deg: 20.0,
+        back_view_deg: back_view_deg(145.0),
+        went_past: false,
+        step: 0.5,
+        screws: None,
+        level: Some(Level::Medium),
+        moved_off_deg: None,
+    };
+    assert_eq!(
+        r.step_text(&share),
+        "No two weights less than 180° apart lie either side of that place, so it can't be \
+         split between weights."
+    );
+}
+
+/// A nut moved out and a weight's slot turned in add weight at their
+/// place, so u moves towards it; the others take it off.
+#[test]
+fn moved_out_and_slot_turned_in_count_as_adds() {
+    let trial = |balance| Trial {
+        place_deg: 0.0,
+        balance,
+    };
+    let places = || vec![0.0, 180.0];
+    for (b, removes) in [
+        (
+            Balance::Nuts {
+                places_deg: places(),
+                adds: true,
+            },
+            false,
+        ),
+        (
+            Balance::Nuts {
+                places_deg: places(),
+                adds: false,
+            },
+            true,
+        ),
+        (
+            Balance::TurningWeights {
+                places_deg: places(),
+                adds: true,
+            },
+            false,
+        ),
+        (
+            Balance::TurningWeights {
+                places_deg: places(),
+                adds: false,
+            },
+            true,
+        ),
+    ] {
+        assert_eq!(trial(b.clone()).removes(), removes, "{b:?}");
+    }
 }

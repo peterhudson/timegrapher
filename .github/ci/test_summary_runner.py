@@ -51,14 +51,12 @@ class Workflow(unittest.TestCase):
                 self.assertIn("    name: test (${{ matrix.os }})\n", text)
                 # Not run when cancelled; not run (so never "passing") when
                 # its halves were skipped; run after a failed half, to fail.
-                # macOS's goes by its build job (a failed build skips the
-                # halves, and the summary must fail then). It also runs, to
-                # say so, when its jobs skipped on a push to main whose tree
-                # already passed (tested_at.py), and so needs the mode job.
+                # macOS's also runs, to say so, when its halves skipped on a
+                # push to main whose tree already passed (tested_at.py), and
+                # so needs the mode job.
                 if name == "test-macos-result":
-                    self.assertIn("    needs: [mode, build-macos, test-macos]\n", text)
-                    self.assertIn('          test "$BUILD" = success\n', text)
-                    self.assertIn("    if: ${{ !cancelled() && (needs.build-macos.result != 'skipped'"
+                    self.assertIn("    needs: [mode, test-macos]\n", text)
+                    self.assertIn("    if: ${{ !cancelled() && (needs.test-macos.result != 'skipped'"
                                   " || needs.mode.outputs.macos_tested_at != '') }}\n", text)
                 else:
                     self.assertIn(f"    needs: {halves}\n", text)
@@ -77,13 +75,7 @@ class Workflow(unittest.TestCase):
                     found[name])
                 self.assertIn("    outputs:\n      summary_runner: ${{ steps.summary.outputs.quick }}\n",
                               found[halves])
-                if halves == "test-linux":
-                    self.assertIn("    steps: *test-steps\n", found[halves])
-                else:
-                    # macOS's halves have steps of their own (they run the
-                    # build job's archive), with the same Summary runner.
-                    self.assertIn("      - name: Summary runner\n        id: summary\n", found[halves])
-                    self.assertIn("        run: bash .github/ci/linux_runner.sh\n", found[halves])
+                self.assertIn("    steps: *test-steps\n", found[halves])
 
     def test_the_step_asks_after_a_failure_never_fails_a_half_and_skips_windows(self):
         step = summary_step()

@@ -2,6 +2,10 @@ calibres array
 calibres[].assets array
 calibres[].assets[].kind string
 calibres[].assets[].path string
+calibres[].balance object
+calibres[].balance.count number
+calibres[].balance.kind string
+calibres[].balance.sources array
 calibres[].bph number
 calibres[].calibre string
 calibres[].common bool

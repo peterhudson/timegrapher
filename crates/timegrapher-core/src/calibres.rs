@@ -87,6 +87,11 @@ pub struct Calibre {
     /// source; absent for a Swiss lever (#1872).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escapement: Option<Escapement>,
+    /// The balance's kind and how many screws, nuts or weights it has, as
+    /// cited sources state them (#2704); never where they sit, which is a
+    /// fact about one watch. Absent where no source meets the bar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance: Option<CalibreBalance>,
     /// Jewels, as a cited source states them (#1861). The spec fields are
     /// shown by [`crate::calibre_specs`] and never feed a measurement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,6 +117,23 @@ pub struct Escapement {
     /// One of [`ESCAPEMENTS`].
     pub kind: String,
     pub source: String,
+}
+
+/// A calibre's balance as its sources describe it (#2704): the design, not
+/// one watch's balance. A watch's own `[balance]` is the record once kept.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CalibreBalance {
+    /// "screws" (a screwed rim), "nuts" (nuts that move along a radius:
+    /// Rolex Microstella) or "turning_weights" (off-centre weights that
+    /// turn on their own posts: Patek Philippe Gyromax), Norm's ruling on
+    /// #2704; the test `calibre_balances_are_named_counted_and_sourced`
+    /// holds the rows to these.
+    pub kind: String,
+    /// How many screws, nuts or weights the balance carries.
+    pub count: u8,
+    /// A maker's statement, or two sources that agree (Norm's bar on
+    /// #2704), each starting with its address.
+    pub sources: Vec<String>,
 }
 
 /// The escapements [`Escapement::kind`] may name.
@@ -1580,6 +1602,46 @@ mod tests {
                 assert!((30.0..=70.0).contains(&l), "{}: {l}°", c.calibre);
             }
         }
+    }
+
+    /// A calibre's balance (#2704) names a kind from the fixed list and a
+    /// count a screwed balance can be given in the app (2 to 24), and meets
+    /// Norm's bar: at least two sources, each starting with its address.
+    /// Only the rows sourced on #2704 carry one.
+    #[test]
+    fn calibre_balances_are_named_counted_and_sourced() {
+        const BALANCE_KINDS: [&str; 3] = ["screws", "nuts", "turning_weights"];
+        let mut with: Vec<(&str, &str, u8)> = Vec::new();
+        for c in all() {
+            let Some(b) = &c.balance else { continue };
+            assert!(BALANCE_KINDS.contains(&b.kind.as_str()), "{}", c.calibre);
+            assert!((2..=24).contains(&b.count), "{}: {}", c.calibre, b.count);
+            assert!(b.sources.len() >= 2, "{}", c.calibre);
+            for s in &b.sources {
+                assert!(s.starts_with("https://"), "{}: {s}", c.calibre);
+                assert_eq!(s.matches("://").count(), 1, "{}: {s}", c.calibre);
+            }
+            // Every row's balance is one the app can start a watch from.
+            assert!(
+                crate::poise_balance::Balance::of_calibre(b).is_some(),
+                "{}",
+                c.calibre
+            );
+            with.push((c.calibre.as_str(), b.kind.as_str(), b.count));
+        }
+        assert_eq!(
+            with,
+            [
+                ("Rolex 3135", "nuts", 4),
+                ("Rolex 3235", "nuts", 4),
+                ("Patek Philippe 324 S C", "turning_weights", 4),
+            ]
+        );
+        // A row with no sourced balance has none: a Swiss lever's train
+        // alone says nothing about its balance.
+        assert!(find("ETA 2824-2").unwrap().balance.is_none());
+        // Found by a family name, the row's balance comes with it.
+        assert_eq!(find("324").unwrap().balance.as_ref().unwrap().count, 4);
     }
 
     /// A calibre with an escapement Timegrapher does not measure yet says

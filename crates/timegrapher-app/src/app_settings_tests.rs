@@ -871,6 +871,7 @@ fn settings_forgets_a_kept_clock() {
     assert!(text.iter().any(|t| t == "Quartz Correction"), "{text:?}");
     app.bench.recording.clock_track = Some(ClockTrack {
         device: "USB Mic".into(),
+        id: None,
         shown: "USB Mic".into(),
         tracker: timegrapher_core::clock::ClockTracker::new(48_000),
         next_s: CLOCK_MEASURE_S,
@@ -904,7 +905,8 @@ fn settings_forgets_a_kept_clock() {
     app.bench.recording.clock_track = None;
     // Forget asks first, saying what is lost; nothing goes until it is
     // confirmed.
-    app.forget_ask = Some("USB Mic".into());
+    let usb = app.kept_clocks.as_ref().unwrap().get("USB Mic").cloned();
+    app.forget_ask = usb.clone();
     let _ = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
     let out = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
     let asked = out.shapes.iter().any(|s| match &s.shape {
@@ -918,7 +920,7 @@ fn settings_forgets_a_kept_clock() {
     assert!(app.bench.recording.clock.is_some() && app.forget_ask.is_some());
     assert_eq!(app.kept_clocks.as_ref().unwrap().devices.len(), 2);
     app.forget_ask = None;
-    app.forget_clock("USB Mic");
+    app.forget_clock(&usb.unwrap());
     assert!(
         app.bench.recording.clock.is_none(),
         "the input listening loses its True Clock"
@@ -1010,6 +1012,7 @@ fn invalid_clock_store_blocks_fresh_listening_and_keep_without_hardware() {
     );
     app.bench.recording.clock_track = Some(ClockTrack {
         device: "USB".into(),
+        id: None,
         shown: "USB".into(),
         tracker: timegrapher_core::clock::ClockTracker::new(48_000),
         next_s: CLOCK_MEASURE_S,
@@ -1054,6 +1057,7 @@ fn the_input_clock_is_offered_after_twenty_minutes() {
     // the computer's time, in blocks of a tenth of a second.
     let mut t = ClockTrack {
         device: "Test Mic".into(),
+        id: None,
         shown: "Test Mic".into(),
         tracker: timegrapher_core::clock::ClockTracker::new(48_000),
         next_s: CLOCK_MEASURE_S,
@@ -1081,6 +1085,7 @@ fn the_input_clock_is_offered_after_twenty_minutes() {
     // than a couple of ppm away, as when another card answers to it.
     let kept = |ppm: f64| clockstore::DeviceClock {
         device: "Test Mic".into(),
+        id: None,
         ppm,
         ppm_sd: Some(0.1),
         span_s: 1200.0,
@@ -1497,6 +1502,7 @@ fn a_kept_clocks_decimals_follow_its_plus_minus() {
     let app = TimegrapherApp::with_devices(Vec::new(), None);
     let kept = clockstore::DeviceClock {
         device: "Test Mic".into(),
+        id: None,
         ppm: 0.84,
         ppm_sd: Some(0.06),
         span_s: 1200.0,

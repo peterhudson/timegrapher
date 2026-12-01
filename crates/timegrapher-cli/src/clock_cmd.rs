@@ -42,6 +42,7 @@ pub fn run(a: Action, json: bool) -> Result<(), String> {
         Action::Set { device, ppm } => {
             let d = DeviceClock {
                 device,
+                id: None,
                 ppm,
                 ppm_sd: None,
                 span_s: 0.0,
@@ -52,7 +53,7 @@ pub fn run(a: Action, json: bool) -> Result<(), String> {
         }
         Action::Forget { device } => {
             let ((), _, p) = ClockStore::update(|s| {
-                if s.remove(&device) {
+                if s.remove(&device)? {
                     Ok(())
                 } else {
                     Err(format!("no clock correction stored for '{device}'"))
@@ -123,21 +124,20 @@ fn list(json: bool) -> Result<(), String> {
         println!("No clock corrections stored. Measure one with `timegrapher clock measure`.");
     }
     for d in &s.devices {
-        println!("{}", describe(d));
+        println!("{}", describe(d, &s.label(d)));
     }
     Ok(())
 }
 
-/// One line about a stored correction.
-pub fn describe(d: &DeviceClock) -> String {
+/// One line about a stored correction, its input named as `name`.
+pub fn describe(d: &DeviceClock, name: &str) -> String {
     let span = if d.span_s > 0.0 {
         format!(" over {} min", fixed_text(d.span_s / 60.0, 0))
     } else {
         String::new()
     };
     format!(
-        "{}: {}; {}, {}{span}",
-        d.device,
+        "{name}: {}; {}, {}{span}",
         d.error_text(),
         d.how_text(),
         d.measured_utc
@@ -145,14 +145,11 @@ pub fn describe(d: &DeviceClock) -> String {
 }
 
 fn store(d: DeviceClock, json: bool) -> Result<(), String> {
-    let ((), _, p) = ClockStore::update(|s| {
-        s.set(d.clone());
-        Ok(())
-    })?;
+    let (d, _, p) = ClockStore::update(|s| s.set_named(d))?;
     if json {
         output::print("clock", json!({}), &json!({ "stored": d, "store": p }))
     } else {
-        println!("Stored       {}", describe(&d));
+        println!("Stored       {}", describe(&d, &d.device));
         println!("             in {}", p.display());
         Ok(())
     }
@@ -183,10 +180,7 @@ fn report(
         if let Some(w) = fit.unsure() {
             return Err(refusal(d, &w));
         }
-        let ((), _, p) = ClockStore::update(|s| {
-            s.set(d.clone());
-            Ok(())
-        })?;
+        let ((), _, p) = ClockStore::update(|s| s.set_named(d.clone()).map(drop))?;
         Some(p)
     } else {
         None
@@ -198,7 +192,7 @@ fn report(
             &json!({ "measured": d, "fit": fit, "stored_in": path }),
         );
     }
-    println!("Clock        {}", describe(d));
+    println!("Clock        {}", describe(d, &d.device));
     println!(
         "             {} entries ({} dropped as late), {} ms rms about the fit",
         fit.points,
@@ -265,7 +259,8 @@ fn measure(device: Option<&str>, minutes: f64, save: bool, json: bool) -> Result
     let fit = tr
         .fit()
         .ok_or("too little audio to measure the clock; listen for longer")?;
-    let d = DeviceClock::from_fit(&info.name, &fit, utc(SystemTime::now()), "measure");
+    let d = DeviceClock::from_fit(&info.name, &fit, utc(SystemTime::now()), "measure")
+        .with_id(Some(info.id.clone()).filter(|i| !i.is_empty()));
     let input =
         json!({ "source": serde_json::to_value(&rec).unwrap_or(Value::Null), "minutes": minutes });
     report(&d, &fit, save, json, input)

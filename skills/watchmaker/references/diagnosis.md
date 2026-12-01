@@ -65,6 +65,16 @@ your own words, and don't pick one cause where it lists several. An
 `agree` is consistent with poise, not proof: it assumes nothing was
 adjusted between the two tests, so ask.
 
+**How much more to correct after a trial.** Where a Dynamic Poise take
+kept in a Watches folder follows an older take of the same watch that
+keeps a trial correction, `session --json` gives `poise_trial` (and the
+MCP session summary its words): the takes it rests on and core's
+`correction`, whose `outcome` is `share` (how much of the trial is still
+needed, and where), `done`, `not_seen` or `no_share` (with `why`), or
+`error` where the trial or a test can't be read, or a test spans more
+than one state of wind. Quote its `text`; it
+assumes only the trial changed between the tests, so ask.
+
 ## Magnetism
 
 **Looks like:** a large gain, typically tens to thousands of s/d, often

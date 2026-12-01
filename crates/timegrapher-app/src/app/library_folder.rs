@@ -53,11 +53,32 @@ const COPYING_INSIDE: &str = "The Watches folder can't move while a take is stil
      copied in or having its sound removed. Wait for that to finish, then choose Move Watches… \
      again.";
 
+/// Move Watches… while Save Report… writes its zip into the folder, or
+/// reads a take in it, on a thread of its own: the zip could land after
+/// the copy was checked, or be copied half written (#2754).
+pub(super) const REPORT_INSIDE: &str = "The Watches folder can't move while a report is being \
+     saved into it or from a take in it. Wait for the report to finish, then choose Move \
+     Watches… again.";
+
+/// Saving into the Watches folder while it is moved (#2718).
+pub(super) const MOVING_NOW: &str =
+    "Not saved while your watches are being moved. Try again once the move ends.";
+
+/// Report a Problem's preview of a take in the Watches folder while it is
+/// moved: its files are being copied, then removed (#2763).
+pub(super) const MOVING_PREVIEW: &str = "The sound shows once your watches have finished moving.";
+
 /// Move Watches… while a take's sound is open to be read for the Watches
 /// list: on Windows its folder can't be renamed, so a move on the same
 /// disk would turn into a full copy (#2576).
 pub(super) const READING_INSIDE: &str = "The Watches folder can't move while takes in it are \
      being read for the Watches list. Wait for that to finish, then choose Move Watches… again.";
+
+/// Move Watches… while a take in the folder is being read for the
+/// Dynamic Poise test, for Compare With or a trial (Felix 132 on #2721).
+pub(super) const POISE_READING_INSIDE: &str = "The Watches folder can't move while takes in it \
+     are being read for the Dynamic Poise test. Wait for that to finish, then choose Move \
+     Watches… again.";
 
 /// Move Watches… while a take in the folder is being played: its sound
 /// is open, as when it is read (#2644).
@@ -254,14 +275,19 @@ impl TimegrapherApp {
     /// restart. Its cache keeps this quick: only a take whose files
     /// changed is read again. The take the session was saved in is looked
     /// at again too. Then the clocks of takes its scans left for later.
+    /// Not while the folder is moved: a scan would open the old folder's
+    /// files while they are copied and then removed (Windows can't remove
+    /// a file held open), and list a folder half removed. Unlocked for the
+    /// move, it writes no cache there (#2664). The move's end reads the
+    /// folder again either way.
     pub(super) fn reread_library_on_focus(&mut self, ctx: &egui::Context) {
         let back = ctx.input(|i| {
             i.events
                 .iter()
                 .any(|e| matches!(e, egui::Event::WindowFocused(true)))
-        });
-        if let (true, Ok(Some(l))) = (back, &mut self.library) {
-            l.scan();
+        }) && self.bench.keeping.library_moving.is_none();
+        if back {
+            self.scan_library();
         }
         // Nor "Saved" for a take deleted meanwhile (#2052).
         if let (true, Some(r)) = (back, self.session.recorder.as_mut()) {
@@ -280,13 +306,15 @@ impl TimegrapherApp {
     }
 
     /// [`Self::read_clocks_later`], leaving out the take in `writing`.
+    /// No scan while the folder is moved, as on focus (#2664).
     fn read_clocks_but(&mut self, writing: Option<PathBuf>, ctx: &egui::Context) {
+        let moving = self.bench.keeping.library_moving.is_some();
         let x = &mut self.watches_view.take_readings;
         x.poll();
         let Ok(Some(l)) = &mut self.library else {
             return;
         };
-        if x.clocks_read() {
+        if x.clocks_read() && !moving {
             l.scan();
         }
         let unread: Vec<PathBuf> = l
@@ -400,25 +428,88 @@ impl TimegrapherApp {
     /// half written, and the save would note the old place after the
     /// move (Vernon on #1667); nor while a take in it is played, or read
     /// or waiting to be read for the Watches list, its sound open
-    /// (#2576, #2644, #2645).
+    /// (#2576, #2644, #2645), or for the Dynamic Poise test (#2721), or
+    /// while a report is saved into it or from a take in it (#2754).
     fn move_refused(&self, root: &Path) -> Option<&'static str> {
         let recording =
             self.running() && self.session.saved_to().is_some_and(|p| p.starts_with(root));
-        let saving =
-            self.bench.keeping.saving.is_some() || self.bench.keeping.analysis_save.is_some();
+        // A test's take written as its analysis alone, results waiting to
+        // be written again a minute on, or a finished test's take read
+        // again to write its results, is a save too (#2718).
+        let retry = (self.bench.test.reserve.as_ref())
+            .and_then(|t| t.unwritten.as_ref())
+            .is_some_and(|(p, _)| p.starts_with(root));
+        let saving = self.bench.keeping.saving.is_some()
+            || self.bench.keeping.analysis_save.is_some()
+            || self.kept_saving_under(root)
+            || self.test_read_under(root)
+            || retry;
         if self.bench.keeping.take_add.is_some() || self.bench.keeping.take_keep.is_some() {
             return Some(COPYING_INSIDE);
         }
         if recording || saving {
             return Some(RECORDING_INSIDE);
         }
+        if self.report.saving_under(root) {
+            return Some(REPORT_INSIDE);
+        }
         if self.playing_in(root) {
             return Some(PLAYING_INSIDE);
+        }
+        if self.poise_reading_under(root) {
+            return Some(POISE_READING_INSIDE);
         }
         self.watches_view
             .take_readings
             .asked_under(root)
             .then_some(READING_INSIDE)
+    }
+
+    /// Whether `path` is in the Watches folder while it is being moved,
+    /// old place or new. Nothing is written there then: a write landing
+    /// in the old folder after the copy was checked would be removed with
+    /// it, and one that keeps its byte count would pass the check and be
+    /// lost (#2718); one landing in the new folder mid-copy would be
+    /// counted against the copy, or left among its files (#2728).
+    pub(super) fn moving_holds(&self, path: &Path) -> bool {
+        let Some((to, _)) = &self.bench.keeping.library_moving else {
+            return false;
+        };
+        path.starts_with(to) || self.library_root().is_some_and(|r| path.starts_with(r))
+    }
+
+    /// Report a Problem, drawn: it reads none of a take's sound for its
+    /// preview while the move holds it, and says why there (#2763); what
+    /// a save that ended says goes to the status bar.
+    pub(super) fn report_ui(&mut self, ctx: &egui::Context) {
+        let held = self.report.reads().iter().any(|p| self.moving_holds(p));
+        self.report.hold_reads(held.then_some(MOVING_PREVIEW));
+        if let Some(m) = self.report.ui(ctx) {
+            self.info_msg(m);
+        }
+    }
+
+    /// [`Self::moving_holds`], said: what was asked for is not done, and
+    /// can be asked for again once the move ends. A place picked to save
+    /// to asks this too (#2728).
+    pub(crate) fn moving_refuses(&mut self, path: &Path) -> bool {
+        let held = self.moving_holds(path);
+        if held {
+            self.info_msg(MOVING_NOW.into());
+        }
+        held
+    }
+
+    /// Read the Watches folder again, its rows showing what was just
+    /// written; not while it is moved, as on focus (#2664, #2718). The
+    /// move's end reads it again either way.
+    pub(super) fn scan_library(&mut self) {
+        if self.bench.keeping.library_moving.is_some() {
+            return;
+        }
+        if let Ok(Some(l)) = &mut self.library {
+            l.scan();
+        }
     }
 
     /// The move's outcome, once it is done.
@@ -453,9 +544,13 @@ impl TimegrapherApp {
                 self.error("Moving your watches stopped without finishing.".into());
             }
         }
-        // Ended either way: the Watches list's readings go on (#2645).
+        // Ended either way: the Watches list's readings go on (#2645), and
+        // the end is drawn at once. This runs after the panes drew this
+        // frame, so without asking, the frame showing it waits for input
+        // (#2668).
         if self.bench.keeping.library_moving.is_none() {
             self.watches_view.take_readings.hold(false);
+            ctx.request_repaint();
         }
     }
 }
@@ -672,6 +767,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Move Watches… waits while Save Report… writes its zip into the
+    /// folder, or reads a take in it, on its own thread; a report saved
+    /// elsewhere from a take elsewhere doesn't hold it, and once the save
+    /// ends, with the report window shut, the move goes ahead (#2754).
+    #[test]
+    fn the_watches_folder_waits_while_a_report_is_saved_into_it_or_from_it() {
+        let base = std::env::temp_dir().join(format!("tg-app-move-report-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let take = (root.join(library::UNSORTED).join(library::TAKES)).join("2026-10-20 14.32");
+        let away = base.join("Downloads");
+        let waits = Some(library_folder::REPORT_INSIDE);
+        let to = base.join("Elsewhere");
+        for places in [
+            vec![root.join("report.zip"), away.join("a.wav")],
+            vec![away.join("report.zip"), take.join("audio-001.flac")],
+        ] {
+            let held = app.report.saving_held(places);
+            app.library_action(settings_window::LibraryAction::Move);
+            assert!(!app.picking(), "no folder asked for");
+            assert_eq!(app.move_refusal(), waits);
+            app.move_library(root.clone(), to.clone());
+            assert!(app.bench.keeping.library_moving.is_none());
+            assert_eq!(app.move_refusal(), waits);
+            assert!(root.is_dir() && !to.exists());
+            drop(held);
+            let ctx = egui::Context::default();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                app.report.ui(ctx);
+            });
+            assert_eq!(app.move_refusal(), None, "the save has ended");
+        }
+        let held = app
+            .report
+            .saving_held(vec![away.join("r.zip"), away.join("a.wav")]);
+        assert_eq!(app.move_wait(&root), None, "saved and read elsewhere");
+        app.library_action(settings_window::LibraryAction::Move);
+        assert!(app.picking());
+        drop(held);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// Move Watches… waits for every take in the folder still asked for on
     /// the Watches reading thread, not only the one being read at that
     /// moment; once the move starts nothing more is asked of the thread
@@ -730,6 +871,416 @@ mod tests {
             "let go"
         );
         app.watches_view.take_readings.wait();
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// While the Watches folder is moved, neither the window coming back
+    /// to the front nor a clock landing scans it, so none opens its files
+    /// as they are copied and removed; nothing is written there either.
+    /// The move's end reads the folder again, and is drawn without input
+    /// (#2664, #2668).
+    #[test]
+    fn nothing_scans_the_watches_folder_while_it_is_moved() {
+        let base = std::env::temp_dir().join(format!("tg-app-move-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let takes = root.join(library::UNSORTED).join(library::TAKES);
+        let dir = takes.join("t");
+        crate::take_readings::clock_take(&dir, 8000);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let ctx = egui::Context::default();
+        // Its clock asked for and read, not yet taken in.
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            app.read_clocks_but(None, ctx)
+        });
+        let x = &mut app.watches_view.take_readings;
+        for _ in 0..1200 {
+            if x.clocks_waiting() == 0 {
+                break;
+            }
+            x.poll();
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(x.clocks_waiting(), 0, "clock read");
+        // Another take added from outside, then the move starts.
+        crate::take_readings::clock_take(&takes.join("u"), 8000);
+        let cache = root.join(library::CACHE_FILE);
+        let before = std::fs::read(&cache).unwrap();
+        let (tx, rx) = mpsc::channel();
+        // Held where it is, unlocked as `move_library` does: its end
+        // reads the same folder.
+        if let Ok(Some(l)) = &mut app.library {
+            l.unlock();
+        }
+        app.bench.keeping.library_moving = Some((root.clone(), rx));
+        let listed = |app: &TimegrapherApp| match &app.library {
+            Ok(Some(l)) => (l.unsorted.takes.len(), l.clocks_unread().len()),
+            _ => unreachable!(),
+        };
+        let back = egui::RawInput {
+            events: vec![egui::Event::WindowFocused(true)],
+            ..Default::default()
+        };
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            app.read_clocks_but(None, ctx)
+        });
+        assert_eq!(listed(&app), (1, 1), "not scanned as the clock lands");
+        let _ = ctx.run(back.clone(), |ctx| app.reread_library_on_focus(ctx));
+        assert_eq!(listed(&app), (1, 1), "nor on focus");
+        assert_eq!(std::fs::read(&cache).unwrap(), before, "nothing written");
+        // Still moving, the next look is asked for later; once it ends,
+        // its end is drawn at once (a frame drawn before this frame's
+        // panes knew), and the folder is read again.
+        let wake =
+            |out: egui::FullOutput| out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        // A frame with no input first: the focus asks for one at once.
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.poll_library_move(ctx));
+        assert!(wake(out) > Duration::from_millis(100), "a look later");
+        tx.send(Ok(None)).unwrap();
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.poll_library_move(ctx));
+        assert!(app.bench.keeping.library_moving.is_none());
+        assert_eq!(wake(out), Duration::ZERO, "drawn again at once");
+        assert_eq!(listed(&app).0, 2, "read again");
+        let _ = ctx.run(back, |ctx| app.reread_library_on_focus(ctx));
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// While the Watches folder is moved, nothing is written into it:
+    /// a take's masks, its wind, its sound removed, a save into a watch,
+    /// a test's take. Each is refused and said, and can be done once the
+    /// move ends; nor does a write elsewhere scan it. Results or a test's
+    /// take waiting to be written again into it hold the move back
+    /// (#2718).
+    #[test]
+    fn nothing_is_written_into_the_watches_folder_while_it_is_moved() {
+        use timegrapher_core::take::MANIFEST;
+        let base = std::env::temp_dir().join(format!("tg-app-move-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let takes = root.join(library::UNSORTED).join(library::TAKES);
+        let dir = takes.join("t");
+        crate::take_readings::clock_take(&dir, 8000);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        // Results waiting to be written again into a take in it.
+        let mut t = crate::reserve::Test::new(Position::DialUp, true, String::new(), 0.0);
+        t.unwritten = Some((dir.clone(), Instant::now()));
+        app.bench.test.reserve = Some(t);
+        assert_eq!(app.move_wait(&root), Some(RECORDING_INSIDE));
+        app.bench.test.reserve = None;
+        assert_eq!(app.move_wait(&root), None);
+        // A finished test's take read again, its results then written
+        // into it (Felix 135).
+        app.test_read_of(&dir);
+        assert_eq!(app.move_wait(&root), Some(RECORDING_INSIDE));
+        app.test_read_of(&base.join("Elsewhere"));
+        assert_eq!(app.move_wait(&root), None);
+        app.bench.results.bg.test_read = None;
+        // A test's take kept as its analysis alone being written, wherever
+        // it goes; or one waiting to be written again into the folder.
+        app.kept_writing_of(&base.join("Recording"));
+        assert_eq!(app.move_wait(&root), Some(RECORDING_INSIDE));
+        app.bench.recording.kept_live = Default::default();
+        assert_eq!(app.move_wait(&root), None);
+        app.kept_unwritten_to(&takes.join("kept"));
+        assert_eq!(app.move_wait(&root), Some(RECORDING_INSIDE));
+        app.kept_unwritten_to(&base.join("Elsewhere"));
+        assert_eq!(app.move_wait(&root), None);
+        app.bench.recording.kept_live = Default::default();
+        let kept_under = super::super::kept_analysis::kept_under;
+        assert!(kept_under(false, Some(&dir), &root));
+        assert!(!kept_under(false, Some(&base.join("Elsewhere")), &root));
+        assert!(!kept_under(false, None, &root));
+        // The take opened, a stretch masked, then the move starts.
+        app.bench.keeping.opened_path = dir.display().to_string();
+        app.bench.take.opened_masks = Some(Vec::new());
+        app.bench.take.masked = vec![(1.0, 2.0)];
+        let file = dir.join(MANIFEST);
+        let before = std::fs::read(&file).unwrap();
+        let cache = root.join(library::CACHE_FILE);
+        let listed = std::fs::read(&cache).unwrap();
+        let (tx, rx) = mpsc::channel();
+        if let Ok(Some(l)) = &mut app.library {
+            l.unlock();
+        }
+        app.bench.keeping.library_moving = Some((root.clone(), rx));
+        let said = |app: &mut TimegrapherApp| {
+            let m = app.message.take().map(|(m, _)| m);
+            assert_eq!(m.as_deref(), Some(MOVING_NOW));
+        };
+        app.save_marks();
+        said(&mut app);
+        assert!(app.marks_unsaved(), "kept to save later");
+        app.set_take_wind(&dir, Some(2.0));
+        said(&mut app);
+        app.start_take_keep(dir.clone());
+        said(&mut app);
+        assert!(app.bench.keeping.take_keep.is_none());
+        app.save_into(&takes);
+        said(&mut app);
+        app.start_analysis_save(&takes);
+        said(&mut app);
+        // Unsaved sound moved into it: refused, left where it is.
+        let unsaved = base.join("Unsaved").join("s");
+        std::fs::create_dir_all(&unsaved).unwrap();
+        app.move_kept_into(&unsaved, &takes, "recording");
+        said(&mut app);
+        assert!(unsaved.is_dir());
+        app.scan_library();
+        assert_eq!(std::fs::read(&file).unwrap(), before, "nothing written");
+        assert_eq!(std::fs::read(&cache).unwrap(), listed, "nor scanned");
+        assert_eq!(std::fs::read_dir(&takes).unwrap().count(), 1, "no take");
+        // Elsewhere, a save goes ahead.
+        assert!(!app.moving_holds(&base.join("Elsewhere")));
+        // Once the move ends, the masks are saved.
+        tx.send(Ok(None)).unwrap();
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.poll_library_move(ctx));
+        assert!(app.bench.keeping.library_moving.is_none());
+        app.save_marks();
+        assert!(!app.marks_unsaved());
+        assert_ne!(std::fs::read(&file).unwrap(), before, "saved now");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A report saved anywhere while the Watches folder moves is refused
+    /// and said if it would read a take in the folder, old place or new:
+    /// its files are being copied and removed. From a take elsewhere it
+    /// is saved (Felix 141 on #2758, #2754).
+    #[test]
+    fn a_report_from_a_take_in_the_watches_folder_waits_for_its_move() {
+        use crate::pick::{answer, Pick};
+        use crate::report::{Kind, Shown, Source};
+        let base = std::env::temp_dir().join(format!("tg-app-move-rpt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let to = base.join("Other Disk").join("Timegrapher Data");
+        let away = base.join("Downloads");
+        std::fs::create_dir_all(&away).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let (_tx, rx) = mpsc::channel();
+        if let Ok(Some(l)) = &mut app.library {
+            l.unlock();
+        }
+        app.bench.keeping.library_moving = Some((to.clone(), rx));
+        let source = |files: Vec<PathBuf>, kept: Option<PathBuf>| Source {
+            files,
+            total_s: 60.0,
+            name: "t".into(),
+            live: false,
+            end_s: 60.0,
+            about: serde_json::Value::Null,
+            cfg: None,
+            kept,
+        };
+        let app = Mutex::new(app);
+        let save = |src: Source, zip: &Path| {
+            let mut a = app.lock().unwrap();
+            a.report.show(Kind::Bug, Some(src), Shown::default());
+            a.report.press_save();
+            a.report_save_asked();
+            drop(a);
+            assert!(answer(&app, |_, pick| {
+                assert_eq!(pick, Pick::Save);
+                vec![zip.to_path_buf()]
+            }));
+            app.lock().unwrap().message.take().map(|(m, _)| m)
+        };
+        let take = (root.join(library::UNSORTED).join(library::TAKES)).join("2026-10-20 14.32");
+        let zip = away.join("report.zip");
+        for src in [
+            source(vec![take.join("audio-001.flac")], None),
+            source(Vec::new(), Some(take.clone())),
+            source(vec![to.join("t").join("audio-001.flac")], None),
+        ] {
+            assert_eq!(save(src, &zip).as_deref(), Some(MOVING_NOW));
+            assert!(
+                !app.lock().unwrap().report.saving_under(&base),
+                "no save begun"
+            );
+        }
+        // From a take elsewhere, the save goes ahead.
+        let other = base.join("Opened").join("a.wav");
+        assert_eq!(save(source(vec![other.clone()], None), &zip), None);
+        let a = app.lock().unwrap();
+        assert!(a.report.saving_under(&away) && a.report.saving_under(&other));
+        drop(a);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Report a Problem open on a take in the Watches folder while the
+    /// folder moves: the preview reads none of its sound until the move
+    /// ends, and then reads it, and Save Report… saves it, where the take
+    /// went, not from the emptied old folder (#2763, #2764).
+    #[test]
+    fn report_a_problem_follows_its_take_when_the_watches_folder_moves() {
+        use crate::report::{Kind, Shown, Source};
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let base = std::env::temp_dir().join(format!("tg-app-move-follow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let take = (root.join(library::UNSORTED).join(library::TAKES)).join("2026-10-20 14.32");
+        std::fs::create_dir_all(&take).unwrap();
+        let wav = take.join("audio-001.wav");
+        let cfg = SynthConfig {
+            duration_s: 4.0,
+            ..Default::default()
+        };
+        timegrapher_core::audio::write_wav(&wav, &generate(&cfg, |_| 280.0, |_| 0.0)).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let source = Source {
+            files: vec![wav.clone()],
+            total_s: 4.0,
+            name: "t".into(),
+            live: false,
+            end_s: 4.0,
+            about: serde_json::Value::Null,
+            cfg: None,
+            kept: None,
+        };
+        app.report.show(Kind::Bug, Some(source), Shown::default());
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let frame = |app: &mut TimegrapherApp| {
+            app.message = None;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.report_ui(ctx));
+            app.poll_library_move(&ctx);
+            app.message.take().map(|(m, _)| m)
+        };
+        let to = base.join("Other Disk").join("Timegrapher Data");
+        app.move_library(root.clone(), to.clone());
+        assert!(app.bench.keeping.library_moving.is_some());
+        frame(&mut app);
+        assert!(!app.report.previewed(), "nothing read while it moves");
+        let t = std::time::Instant::now();
+        while app.bench.keeping.library_moving.is_some() && t.elapsed().as_secs() < 30 {
+            frame(&mut app);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!root.exists() && library::Library::is_library(&to));
+        let now = to.join(wav.strip_prefix(&root).unwrap());
+        assert_eq!(app.report.reads(), vec![now.clone()]);
+        frame(&mut app);
+        assert!(app.report.previewed(), "read where it went");
+        let zip = base.join("Downloads").join("r.zip");
+        std::fs::create_dir_all(zip.parent().unwrap()).unwrap();
+        app.report.save_to(zip.clone());
+        let mut said = None;
+        let t = std::time::Instant::now();
+        while said.is_none() && t.elapsed().as_secs() < 60 {
+            said = frame(&mut app);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(said.is_some_and(|m| m.starts_with("Saved the report")));
+        assert!(zip.is_file());
+        drop(app);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// While the Watches folder is moved, a place the user picks to save
+    /// to (a table, a test's results, a report, a pane's picture) inside
+    /// it, old place or new, is refused and said, and nothing is written;
+    /// elsewhere the save goes ahead. A pane's picture picked before the
+    /// move began is refused when it comes to be written (#2728). A file
+    /// or folder picked there for anything else is handed on.
+    #[test]
+    fn a_save_picked_inside_the_watches_folder_waits_for_its_move() {
+        use crate::pick::{answer, Pick};
+        let base = std::env::temp_dir().join(format!("tg-app-move-pick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Timegrapher Data");
+        drop(library::Library::create(&root).unwrap());
+        let to = base.join("Other Disk").join("Timegrapher Data");
+        let elsewhere = base.join("Elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.use_library(Some(root.clone()));
+        let (tx, rx) = mpsc::channel();
+        if let Ok(Some(l)) = &mut app.library {
+            l.unlock();
+        }
+        app.bench.keeping.library_moving = Some((to.clone(), rx));
+        let app = Mutex::new(app);
+        let save_at = |path: &Path| {
+            app.lock()
+                .unwrap()
+                .save_text_as(rfd::FileDialog::new(), "the table", "a,b\n".into());
+            assert!(answer(&app, |_, pick| {
+                assert_eq!(pick, Pick::Save);
+                vec![path.to_path_buf()]
+            }));
+            app.lock().unwrap().message.take().map(|(m, _)| m)
+        };
+        for picked in [root.join("table.csv"), to.join("table.csv")] {
+            assert_eq!(save_at(&picked).as_deref(), Some(MOVING_NOW));
+            assert!(!picked.exists(), "nothing written at {}", picked.display());
+        }
+        let table = elsewhere.join("table.csv");
+        assert!(save_at(&table).is_some_and(|m| m.starts_with("Saved the table to")));
+        assert_eq!(std::fs::read_to_string(&table).unwrap(), "a,b\n");
+        // Only a place to save is refused: a file or folder picked inside
+        // it (to open, say) is handed on as before.
+        for pick in [Pick::File, Pick::Folder] {
+            app.lock().unwrap().pick(crate::pick::Picker::one(
+                rfd::FileDialog::new(),
+                pick,
+                |a, p| a.info_msg(format!("picked {}", p.display())),
+            ));
+            assert!(answer(&app, |_, _| vec![root.join("t")]));
+            let m = app.lock().unwrap().message.take().map(|(m, _)| m);
+            assert!(
+                m.is_some_and(|m| m.starts_with("picked ")),
+                "{pick:?} refused"
+            );
+        }
+        // A pane's picture picked before the move, drawn once it began: an
+        // SVG is written as it is drawn, a PNG once its screenshot is in.
+        let mut app = app.into_inner().unwrap();
+        let svg = root.join("pane.svg");
+        app.start_export(Pane::Charts, svg.clone());
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(10.0, 10.0));
+        app.pane_drawn_for_export(&ctx, rect, Vec::new(), Color32::WHITE);
+        assert_eq!(
+            app.message.take().map(|(m, _)| m).as_deref(),
+            Some(MOVING_NOW)
+        );
+        assert!(!svg.exists() && app.bench.panes_view.export.is_none());
+        let png = to.join("pane.png");
+        app.start_export(Pane::Charts, png.clone());
+        app.pane_drawn_for_export(&ctx, rect, Vec::new(), Color32::WHITE);
+        let shot = egui::RawInput {
+            events: vec![egui::Event::Screenshot {
+                viewport_id: egui::ViewportId::ROOT,
+                user_data: Default::default(),
+                image: Arc::new(egui::ColorImage::filled([20, 20], Color32::WHITE)),
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(shot, |ctx| app.export_tick(ctx));
+        assert_eq!(
+            app.message.take().map(|(m, _)| m).as_deref(),
+            Some(MOVING_NOW)
+        );
+        assert!(!png.exists() && app.bench.panes_view.export.is_none());
+        // Once the move ends, the same save goes ahead.
+        tx.send(Err("stopped".into())).unwrap();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.poll_library_move(ctx));
+        assert!(app.bench.keeping.library_moving.is_none());
+        app.start_export(Pane::Charts, svg.clone());
+        app.pane_drawn_for_export(&ctx, rect, Vec::new(), Color32::WHITE);
+        assert!(svg.is_file(), "saved once the move ended");
         drop(app);
         let _ = std::fs::remove_dir_all(&base);
     }

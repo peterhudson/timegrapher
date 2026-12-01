@@ -111,7 +111,11 @@ fn a_live_take_keeps_its_readings_in_the_file() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// Without --live a file is read at once, as before.
+/// Without --live a file is read at once, as before. The recording itself
+/// is timed, from the take's own `started_utc` and `ended_utc`: played
+/// back in real time it would take the full 30 s. The check of the take
+/// after it, never paced, is left out: unoptimised on a busy machine it
+/// alone took over 20 s (#2746).
 #[test]
 fn without_live_a_file_is_read_at_once() {
     let dir = scratch("plain");
@@ -121,7 +125,6 @@ fn without_live_a_file_is_read_at_once() {
         .status()
         .unwrap()
         .success());
-    let start = Instant::now();
     let out = bin()
         .args([
             "record",
@@ -129,15 +132,19 @@ fn without_live_a_file_is_read_at_once() {
             "--position",
             "DU",
         ])
-        .args(["--seconds", "30"])
+        .args(["--seconds", "30", "--json"])
         .arg(format!("--file={}", wav.display()))
         .output()
         .unwrap();
     assert!(out.status.success());
-    assert!(
-        start.elapsed() < Duration::from_secs(20),
-        "{:?}",
-        start.elapsed()
-    );
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let take = PathBuf::from(doc["take"].as_str().unwrap());
+    let about: Value =
+        serde_json::from_str(&fs::read_to_string(take.join("session.json")).unwrap()).unwrap();
+    assert_eq!(about["duration_s"], 30.0);
+    let at =
+        |k: &str| timegrapher_core::full_wind::unix_of_utc(about[k].as_str().unwrap()).unwrap();
+    let took = at("ended_utc") - at("started_utc");
+    assert!((0.0..20.0).contains(&took), "recorded in {took:.3} s");
     let _ = fs::remove_dir_all(&dir);
 }

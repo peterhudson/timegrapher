@@ -240,10 +240,12 @@ impl TimegrapherApp {
         self.message = None;
         self.reserve_session();
         self.start_microphone();
-        if !self.running() || self.session.recorder.is_none() {
-            return;
-        }
-        self.begin_reserve();
+        // Once the input has opened, off the frame (#2698).
+        self.when_opened(|a| {
+            if a.running() && a.session.recorder.is_some() {
+                a.begin_reserve();
+            }
+        });
     }
 
     /// A fresh microphone session for a Power Reserve Test, in the
@@ -714,9 +716,7 @@ impl TimegrapherApp {
         match power_reserve::write(&take, r) {
             Ok(()) => {
                 t.saved = Some(take);
-                if let Ok(Some(l)) = &mut self.library {
-                    l.scan();
-                }
+                self.scan_library();
             }
             Err(e) => {
                 applog::error(&format!(
@@ -813,9 +813,7 @@ impl TimegrapherApp {
         if let Some(t) = self.bench.test.reserve.as_mut() {
             t.saved = Some(saved.clone());
         }
-        if let Ok(Some(l)) = &mut self.library {
-            l.scan();
-        }
+        self.scan_library();
         if !keep_sound {
             self.start_take_keep(saved);
         }

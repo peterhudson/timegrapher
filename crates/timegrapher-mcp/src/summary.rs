@@ -158,6 +158,16 @@ pub fn lead(doc: &Value) -> Option<String> {
                 "Dynamic Poise at two amplitudes (`poise_compare`): {text}"
             ));
         }
+        // The trial correction, whole, in core's words, or why none (#2672).
+        let trial = &doc["poise_trial"];
+        if let Some(text) = trial["correction"]["text"]
+            .as_str()
+            .or(trial["error"].as_str())
+        {
+            lines.push(format!(
+                "Dynamic Poise trial correction (`poise_trial`): {text}"
+            ));
+        }
     } else {
         return None;
     }
@@ -766,6 +776,31 @@ mod tests {
         let mut none = doc.clone();
         none.as_object_mut().unwrap().remove("poise_compare");
         assert!(!lead(&none).unwrap().contains("poise_compare"));
+    }
+
+    /// The trial correction is said whole, in core's words, or why it
+    /// can't be given (#2672); without one, nothing.
+    #[test]
+    fn the_trial_correction_is_said_in_core_s_words() {
+        let words = "Still needed: 0.4 to 0.9 times the trial.";
+        let doc = json!({
+            "schema": "timegrapher.session/4",
+            "readings": [],
+            "poise_trial": { "before": "a", "after": null, "correction": { "text": words } },
+        });
+        let line = format!("Dynamic Poise trial correction (`poise_trial`): {words}");
+        assert!(lead(&doc).unwrap().contains(&line));
+        let why = "The trial kept with a can't be read: bad";
+        let unread = json!({
+            "schema": "timegrapher.session/4",
+            "readings": [],
+            "poise_trial": { "error": why },
+        });
+        let line = format!("Dynamic Poise trial correction (`poise_trial`): {why}");
+        assert!(lead(&unread).unwrap().contains(&line));
+        let mut none = doc.clone();
+        none.as_object_mut().unwrap().remove("poise_trial");
+        assert!(!lead(&none).unwrap().contains("poise_trial"));
     }
 
     /// A state whose wind was not given is said so, never as full wind

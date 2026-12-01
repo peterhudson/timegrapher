@@ -597,6 +597,19 @@ impl TimegrapherApp {
         }
     }
 
+    /// The charts' run, read again from the engine just settled (#2210,
+    /// Norm's ruling): each point pushed while listening carries the end of
+    /// the newest finished read as a file, which a feed that caught up, or
+    /// the queued sound fed at a pause, leaves far behind the sound heard.
+    /// A run being read on the engine before it settled goes too: it would
+    /// keep those points.
+    pub(super) fn read_run_again(&mut self) {
+        if self.bench.recording.live.is_some() {
+            self.bench.results.bg.trend = None;
+            self.bench.results.trend_key = TrendKey::unread();
+        }
+    }
+
     /// The readings a frame of the window reads in the background: the
     /// charts' run, then a long take's run for the Power reserve pane.
     pub(super) fn take_reads_shown(&mut self, ctx: &egui::Context) {

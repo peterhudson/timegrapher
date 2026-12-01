@@ -202,7 +202,7 @@ pub fn clock_of_files(
             .frames
             .unwrap_or(0);
     }
-    let duration_s = frames as f64 / info.sample_rate as f64;
+    let duration_s = crate::take_length::length_s(frames, info.sample_rate);
     let mut fit = clock(
         text.as_deref(),
         info.sample_rate,
@@ -831,10 +831,11 @@ impl SettingFrom {
 
 /// The correction stored for the input `file` was recorded on
 /// ([`crate::clockstore::recorded_device`]), from the user's store; `None`
-/// when the recording names no input or none is stored for it.
+/// when the recording names no input or none is known to be its own.
 pub fn stored_correction(file: &Path) -> Result<Option<crate::clockstore::DeviceClock>, String> {
-    let store = crate::clockstore::ClockStore::load()?;
-    Ok(crate::clockstore::recorded_device(file).and_then(|d| store.get(&d).cloned()))
+    let s = crate::clockstore::ClockStore::load()?;
+    Ok(crate::clockstore::recorded_device(file)
+        .and_then(|(d, t)| s.for_input(&d, t).clock().cloned()))
 }
 
 /// The correction to apply to a recording: `card_ppm` when given, else
@@ -850,12 +851,9 @@ pub fn correction(
         return Ok(Some((p, "given with --card-ppm".into())));
     }
     match device {
-        Some(d) => match crate::clockstore::ClockStore::load()?.get(d) {
-            Some(e) => Ok(Some((e.ppm, e.source_text()))),
-            None => Err(format!(
-                "no clock correction stored for '{d}'; see `timegrapher clock list`"
-            )),
-        },
+        Some(d) => crate::clockstore::ClockStore::load()?
+            .named(d)
+            .map(|e| Some((e.ppm, e.source_text()))),
         None => Ok(stored_correction(file)?.map(|e| (e.ppm, e.source_text()))),
     }
 }

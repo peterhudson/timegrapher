@@ -19,6 +19,7 @@ mod after_save;
 mod app;
 mod applog;
 mod awake;
+mod away;
 mod calibre_ui;
 mod desktop;
 mod export;

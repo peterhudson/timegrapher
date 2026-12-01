@@ -98,3 +98,16 @@ impl Default for Keeping {
         }
     }
 }
+
+impl TimegrapherApp {
+    /// Fill a new watch `w` with the take on show's calibre, beat rate and
+    /// lift angle, as Open Recording's New Watch… does (#2122): a figure
+    /// the calibre gives stays the calibre's, and a lift only assumed is
+    /// left unset, as there.
+    pub(super) fn fill_from_take(&self, w: &mut library::Watch) {
+        let take = &self.bench.take;
+        let lift = self.lift_known().then_some(take.lift_deg);
+        (w.bph, w.lift) = self.cal.own_settings(&take.calibre, take.bph, lift);
+        w.calibre = Some(take.calibre.clone());
+    }
+}

@@ -9,6 +9,7 @@
 //! offered. Nothing is sent anywhere: the app opens the GitHub form and the
 //! person attaches the zip.
 
+use crate::away::Away;
 use crate::theme::{DialogButton, Role};
 use crate::{applog, theme};
 use eframe::egui::{self, RichText, Sense, Vec2};
@@ -155,6 +156,14 @@ fn saved_answer(rx: &Receiver<Saved>) -> Option<Saved> {
     }
 }
 
+/// A save under way on its own thread: its answer to come, and every
+/// place it writes or reads (the zip, the take's sound or kept folder),
+/// so Move Watches… waits for it (#2754).
+struct Saving {
+    rx: Receiver<Saved>,
+    places: Vec<PathBuf>,
+}
+
 #[derive(Default)]
 pub struct ReportDialog {
     pub open: bool,
@@ -171,13 +180,16 @@ pub struct ReportDialog {
     /// The handles, seconds into the clip.
     trim: (f64, f64),
     dragging: Option<usize>,
-    player: Option<capture::Playback>,
+    player: Option<Player>,
     player_error: Option<String>,
-    saving: Option<Receiver<Saved>>,
+    saving: Option<Saving>,
     result: Option<Saved>,
     save_dir: Option<PathBuf>,
     /// Save Report… was pressed: the app asks where ([`Self::save_asked`]).
     save_ask: bool,
+    /// Why the take's sound isn't read for the preview now: the Watches
+    /// folder it is in is being moved (#2763). Set by the app each frame.
+    held: Option<&'static str>,
 }
 
 impl ReportDialog {
@@ -211,12 +223,98 @@ impl ReportDialog {
     }
 
     pub fn ui(&mut self, ctx: &egui::Context) -> Option<String> {
+        // Looked at with the window shut too: Cancel doesn't stop a save
+        // already begun, and Move Watches… waits until it ends (#2754).
+        let message = self.poll_save(ctx);
         if !self.open {
-            return None;
+            return message;
         }
+        if self.include && self.clip.is_none() && self.source.is_some() && self.held.is_none() {
+            self.load();
+        }
+        self.take_player();
+        if self.player.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(30));
+        }
+        let mut open = self.open;
+        egui::Window::new("Report a Problem")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(620.0)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| self.contents(ui));
+        if !open {
+            self.close();
+        }
+        message
+    }
+
+    /// Whether a save under way writes or reads anything under `root`:
+    /// its zip, or the take its sound or analysis comes from (#2754).
+    pub fn saving_under(&self, root: &Path) -> bool {
+        (self.saving.as_ref()).is_some_and(|s| s.places.iter().any(|p| p.starts_with(root)))
+    }
+
+    /// While `why` is given, the preview reads none of the take's sound,
+    /// and says `why` where it would show; it is read once `why` is gone
+    /// (#2763). A preview read before stays: it is in memory.
+    pub fn hold_reads(&mut self, why: Option<&'static str>) {
+        self.held = why;
+    }
+
+    /// A folder moved, from `from` to `to` (a take, or the whole Watches
+    /// folder): the sound, kept take and last save folder inside it
+    /// follow, so a report shown across the move reads and saves where
+    /// they are now (#2764).
+    pub fn paths_moved(&mut self, from: &Path, to: &Path) {
+        let follow = |p: &mut PathBuf| {
+            if let Ok(rest) = p.strip_prefix(from) {
+                *p = to.join(rest);
+            }
+        };
+        if let Some(src) = &mut self.source {
+            src.files.iter_mut().chain(&mut src.kept).for_each(follow);
+        }
+        self.save_dir.iter_mut().for_each(follow);
+    }
+
+    /// What a save reads, on its own thread: the take's sound files, or
+    /// the folder of a take kept as its analysis alone (#2754).
+    pub fn reads(&self) -> Vec<PathBuf> {
+        let Some(src) = &self.source else {
+            return Vec::new();
+        };
+        src.files.iter().chain(&src.kept).cloned().collect()
+    }
+
+    /// Whether the preview's sound has been read, for a test.
+    #[cfg(test)]
+    pub(crate) fn previewed(&self) -> bool {
+        matches!(self.clip, Some(Ok(_)))
+    }
+
+    /// Save Report… pressed, for a test.
+    #[cfg(test)]
+    pub(crate) fn press_save(&mut self) {
+        self.save_ask = true;
+    }
+
+    /// A save under way that touches `places`, for a test: it ends, as
+    /// one that stopped part way, once what is returned is dropped.
+    #[cfg(test)]
+    pub(crate) fn saving_held(&mut self, places: Vec<PathBuf>) -> Box<dyn std::any::Any> {
+        let (tx, rx) = channel::<Saved>();
+        self.saving = Some(Saving { rx, places });
+        Box::new(tx)
+    }
+
+    /// The save's answer, once it is in: its folder and the GitHub form
+    /// opened, and what to say.
+    fn poll_save(&mut self, ctx: &egui::Context) -> Option<String> {
         let mut message = None;
-        if let Some(rx) = &self.saving {
-            if let Some(r) = saved_answer(rx) {
+        if let Some(s) = &self.saving {
+            if let Some(r) = saved_answer(&s.rx) {
                 self.saving = None;
                 if let Saved::Done { zip, .. } = &r {
                     let kind = self.kind.unwrap_or(Kind::Bug);
@@ -237,26 +335,6 @@ impl ReportDialog {
             } else {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
-        }
-        if self.include && self.clip.is_none() && self.source.is_some() {
-            self.load();
-        }
-        if self.player.as_ref().is_some_and(|p| p.finished()) {
-            self.player = None;
-        }
-        if self.player.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(30));
-        }
-        let mut open = self.open;
-        egui::Window::new("Report a Problem")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(620.0)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| self.contents(ui));
-        if !open {
-            self.close();
         }
         message
     }
@@ -482,7 +560,12 @@ impl ReportDialog {
                 );
                 return;
             }
-            None => return,
+            None => {
+                if let Some(why) = self.held {
+                    theme::alert_label(ui, theme::Alert::Warning, why, false);
+                }
+                return;
+            }
         };
         let len = clip.len_s();
         let (rect, resp) = ui.allocate_exact_size(
@@ -531,10 +614,21 @@ impl ReportDialog {
                      handles below then trim them.",
                 );
             if r.drag_stopped() || (r.changed() && !r.dragged()) {
-                self.listened = false;
-                self.load();
+                self.end_moved();
             }
         });
+    }
+
+    /// Ends At set to `end_s`: those five minutes are read now, or, while
+    /// the sound is held, once the hold ends; the old ones go (#2763).
+    fn end_moved(&mut self) {
+        self.listened = false;
+        if self.held.is_some() {
+            self.player = None;
+            self.clip = None;
+        } else {
+            self.load();
+        }
     }
 
     /// Dragging the handles that trim the sound.
@@ -610,7 +704,7 @@ impl ReportDialog {
             let grip = egui::Rect::from_center_size(egui::pos2(x, mid), Vec2::new(8.0, 22.0));
             painter.rect_filled(grip, 3.0, pal.accent);
         }
-        if let Some(p) = &self.player {
+        if let Some(Player::Playing(p)) = &self.player {
             let x = x_of(self.trim.0 + p.position_s());
             painter.line_segment(
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
@@ -671,6 +765,8 @@ impl ReportDialog {
             }),
             _ => None,
         };
+        let mut places = vec![zip.clone()];
+        places.extend(self.reads());
         let job = Job {
             zip,
             created,
@@ -694,7 +790,33 @@ impl ReportDialog {
             let _ = tx.send(r);
         });
         self.result = None;
-        self.saving = Some(rx);
+        self.saving = Some(Saving { rx, places });
+    }
+}
+
+/// The part between the handles played: its output still opening, off
+/// the frame (#2698), or playing. Letting go of either stops it.
+enum Player {
+    Opening(Away<Result<capture::Playback, String>>),
+    Playing(capture::Playback),
+}
+
+impl ReportDialog {
+    /// The output opened, or why it didn't, once the sound system has
+    /// answered; nothing once the sound has played to its end.
+    fn take_player(&mut self) {
+        match &self.player {
+            Some(Player::Opening(away)) => match away.answer().map(|r| r.and_then(|r| r)) {
+                Some(Ok(p)) => self.player = Some(Player::Playing(p)),
+                Some(Err(e)) => {
+                    self.player = None;
+                    self.player_error = Some(e);
+                }
+                None => {}
+            },
+            Some(Player::Playing(p)) if p.finished() => self.player = None,
+            _ => {}
+        }
     }
 }
 
@@ -703,7 +825,7 @@ fn play_row(
     ui: &mut egui::Ui,
     clip: &Clip,
     trim: (f64, f64),
-    player: &mut Option<capture::Playback>,
+    player: &mut Option<Player>,
     player_error: &mut Option<String>,
 ) {
     let pal = theme::pal(ui);
@@ -720,13 +842,13 @@ fn play_row(
                 let rate = clip.rate as f64;
                 let a = (trim.0 * rate) as usize;
                 let b = ((trim.1 * rate) as usize).min(clip.mono.len());
-                match capture::play(Arc::new(clip.mono[a..b].to_vec()), clip.rate) {
-                    Ok(p) => {
-                        *player = Some(p);
-                        *player_error = None;
-                    }
-                    Err(e) => *player_error = Some(e),
-                }
+                let (sound, rate) = (Arc::new(clip.mono[a..b].to_vec()), clip.rate);
+                // Off the frame: the sound system can take seconds to
+                // answer, or never answer (#2698).
+                *player = Some(Player::Opening(Away::run("open output", move || {
+                    capture::play(sound, rate)
+                })));
+                *player_error = None;
             }
         }
         let kept = trim.1 - trim.0;

@@ -362,6 +362,15 @@ impl<'a> Entry<'a> {
         }
     }
 
+    /// Its balance's kind and count as cited sources state them (#2704):
+    /// a table row's where it has one; a custom calibre gives none.
+    pub fn balance(&self) -> Option<&'a calibres::CalibreBalance> {
+        match self {
+            Entry::Table(c) => c.balance.as_ref(),
+            Entry::Custom(_) => None,
+        }
+    }
+
     pub fn is_custom(&self) -> bool {
         matches!(self, Entry::Custom(_))
     }

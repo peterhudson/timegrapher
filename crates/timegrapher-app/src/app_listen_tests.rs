@@ -457,12 +457,30 @@ fn a_kept_quick_listen_records_into_its_take() {
         events: vec![egui::Event::WindowFocused(true)],
         ..Default::default()
     };
+    focus_mid_move_looks_at_nothing(&mut app, &base, &ctx, &back);
     let _ = ctx.run(back, |ctx| app.reread_library_on_focus(ctx));
     let (text, hover) = state(&app);
     assert_eq!(text, "Not saved");
     let again = "The take this sound was saved in no longer holds it. Save keeps it again.";
     assert_eq!(hover, again);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// While the Watches folder moves, its files going is the move's own
+/// removal: a focus looks at nothing there (#2664, Trevor 167 on #2725).
+fn focus_mid_move_looks_at_nothing(
+    app: &mut TimegrapherApp,
+    root: &std::path::Path,
+    ctx: &egui::Context,
+    back: &egui::RawInput,
+) {
+    let (_tx, rx) = std::sync::mpsc::channel();
+    app.bench.keeping.library_moving = Some((root.to_path_buf(), rx));
+    let _ = ctx.run(back.clone(), |ctx| app.reread_library_on_focus(ctx));
+    app.bench.keeping.library_moving = None;
+    let r = app.session.recorder.as_ref().unwrap();
+    let (text, _, _) = app.recording_state(r, &theme::LIGHT);
+    assert_eq!(text, "Saved", "not looked at mid-move");
 }
 
 /// A kept Quick Listen stopped keeps its sound in its take alone: the

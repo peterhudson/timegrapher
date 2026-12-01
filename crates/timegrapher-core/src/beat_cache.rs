@@ -42,8 +42,10 @@ use std::time::{Duration, SystemTime};
 /// the lock-on template was kept (`lock_template_kept`, #1503); 4, each
 /// window's sides withheld as too faint to read (#1738); 5, whether its
 /// sides disagree and which sides' amplitudes that left out (#1788); 6,
-/// whether the rate was only guessed (`rate_guessed`, #2548).
-pub const FORMAT: &[u8; 16] = b"timegrapher.bc/6";
+/// whether the rate was only guessed (`rate_guessed`, #2548); 7, each
+/// window's sides whose drop was not apart from the sound before it, with
+/// their edges (#2641).
+pub const FORMAT: &[u8; 16] = b"timegrapher.bc/7";
 /// Bytes in each span of a sound file read into the key.
 const HEAD_BYTES: usize = 1 << 16;
 /// Spans of each sound file read into the key: the first at its start,
@@ -496,7 +498,11 @@ pub fn encode(log: &BeatLog, peak: f32) -> Vec<u8> {
         for h in w.sound_1 {
             o.extend_from_slice(&h.to_le_bytes());
         }
-        for d in w.outliers() {
+        let apart = w.not_apart();
+        let apart = apart
+            .iter()
+            .flat_map(|e| e.map_or([None; 2], |e| e.map(Some)));
+        for d in w.outliers().into_iter().chain(apart) {
             match d {
                 Some(d) => {
                     o.push(1);
@@ -676,14 +682,19 @@ fn read_window(r: &mut Bytes) -> Option<AmplitudeWindow> {
         return None;
     }
     let sound_1 = [r.f32()?, r.f32()?];
-    let mut outliers = [None; 2];
-    for d in &mut outliers {
+    // Each side's outlier amplitude, then each side's not-apart unlock
+    // and drop.
+    let mut more = [None; 6];
+    for d in &mut more {
         *d = match r.u8()? {
             0 => None,
             1 => Some(r.f64()?),
             _ => return None,
         };
     }
+    let [o0, o1, au0, ad0, au1, ad1] = more;
+    let outliers = [o0, o1];
+    let not_apart = [au0.zip(ad0), au1.zip(ad1)].map(|e| e.map(|(u, d)| [u, d]));
     let mut w = AmplitudeWindow {
         start_s,
         end_s,
@@ -707,6 +718,7 @@ fn read_window(r: &mut Bytes) -> Option<AmplitudeWindow> {
         x.faint_withheld = [faint & 1 != 0, faint & 2 != 0];
         x.sides_moved = [faint & 4 != 0, faint & 8 != 0];
         x.sides_disagree = faint & 16 != 0;
+        x.not_apart_ms = not_apart;
     });
     Some(w)
 }

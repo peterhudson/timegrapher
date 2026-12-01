@@ -442,8 +442,9 @@ pub(crate) fn with_usb_lines(mut samples: Vec<f32>, ppm: f64) -> Vec<f32> {
     samples
 }
 
-/// The stand's noise and no watch, at the level `generate` adds it.
-pub(crate) fn silence(duration_s: f64, seed: u64) -> Vec<f32> {
+/// The stand's noise and no watch, at the level `generate` adds it, at
+/// 48 kHz: the no-watch input every reader is checked on (#2429).
+pub fn silence(duration_s: f64, seed: u64) -> Vec<f32> {
     let rms = synth::noise_rms(SynthConfig::default().snr_db) * synth::SCALE;
     let mut rng = Rng::new(seed);
     (0..(duration_s * FS as f64) as usize)

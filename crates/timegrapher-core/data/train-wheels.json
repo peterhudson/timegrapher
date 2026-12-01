@@ -1113,6 +1113,16 @@
         "quickset date"
       ],
       "source": "https://giacatwatch.com/wp-content/uploads/2024/03/Rolex_Movement_Calibre_3130_3185_5.pdf (Rolex technical manual, Technical Info. No. 25-1/26-1, Cal. 3135) (\"Automatic device winds in both directions … seconds stop … Rapid correction, unidirectional … date\")"
+    },
+    "balance": {
+      "kind": "nuts",
+      "count": 4,
+      "sources": [
+        "https://www.rolex.com/watchmaking/features/movements/microstella (Rolex: Microstella, read 2026-11-30) (\"These are our Microstella nuts. These patented elements can be screwed or unscrewed to adjust the movement’s precision.\")",
+        "https://calibercorner.com/rolex-caliber-3135 (Caliber Corner: Rolex Caliber 3135, read 2026-11-30) (\"there are two pairs of nuts/four in total, located on the inside of the balance wheel\")",
+        "https://www.bobswatches.com/rolex-blog/rolex-info/rolex-caliber-3135-a-time-tested-movement.html (Bob's Watches: Rolex Caliber 3135, read 2026-11-30) (\"The balance features two pairs of adjusting nuts known as the “Microstella system.”\")",
+        "https://beckertime.com/blog/rolex-caliber-3135/ (BeckerTime: The Rolex Caliber 3135, read 2026-11-30) (\"This did away with balance screws and replaced them with just four timing screws on the inside of the balance rim.\")"
+      ]
     }
   },
   {
@@ -2453,6 +2463,15 @@
         "automatic winding"
       ],
       "source": "https://newsroom.rolex.com/watches/oyster-collection/datejust (Rolex newsroom, Datejust) (\"self-winding mechanical movements\")"
+    },
+    "balance": {
+      "kind": "nuts",
+      "count": 4,
+      "sources": [
+        "https://www.rolex.com/watchmaking/features/movements/microstella (Rolex: Microstella, read 2026-11-30) (\"These are our Microstella nuts. These patented elements can be screwed or unscrewed to adjust the movement’s precision.\")",
+        "https://thewatchology.com/articles/rolex/rolex-calibre-3235/ (The Watchology: Rolex Calibre 3235, specifications table, read 2026-11-30) (\"Four gold Microstella nuts on variable-inertia balance wheel\")",
+        "https://relojes-especiales.com/threads/el-nuevo-calibre-de-rolex-3235.403442/ (Relojes Especiales forum: El nuevo calibre de Rolex 3235, 2016, read 2026-11-30) (\"El gran volante de inercia variable tiene cuatro tuercas Microstella de oro\")"
+      ]
     }
   },
   {
@@ -4667,6 +4686,15 @@
         "date"
       ],
       "source": "https://static.patek.com/pdf/instructionsforuse/PatekPhilippe_P2402_Calibers_324_26-330.pdf (Patek Philippe instructions for use, Caliber 324 S C) (\"Self-winding … Aperture: Date\")"
+    },
+    "balance": {
+      "kind": "turning_weights",
+      "count": 4,
+      "sources": [
+        "https://static.patek.com/pdf/instructionsforuse/PatekPhilippe_P2402_Calibers_324_26-330.pdf (Patek Philippe instructions for use, Caliber 324 S C, read 2026-11-30) (\"Balance: Gyromax®\")",
+        "https://www.watch-wiki.net/doku.php?id=PP_324 (Watch-Wiki: PP 324, the calibre family, read 2026-11-30) (\"new-generation Gyromax balance wheel with four spokes (up from 2) and four tunable weights (down from 8)\")",
+        "https://www.watchprosite.com/digest/patek-philippe-automatic-movement-history/ (WatchProSite: Patek Philippe central rotor automatic movement history, 2024, the 324 generation, read 2026-11-30) (\"the new 2-spoke-4-weights gyromax balance\")"
+      ]
     }
   },
   {

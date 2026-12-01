@@ -5,7 +5,7 @@
 use crate::clock_cmd::AppliedClock;
 use std::path::{Path, PathBuf};
 use timegrapher_core::clock::ClockFit;
-use timegrapher_core::library::{base_digits, fixed_text, signed_text};
+use timegrapher_core::library::{base_digits, fixed_text, length_text, signed_text};
 use timegrapher_core::longrun;
 use timegrapher_core::longterm::LongConfig;
 use timegrapher_core::periodicity::Wheel;
@@ -46,6 +46,7 @@ pub fn run(o: Options) -> Result<(), String> {
         clock_log,
         wheels: take_wheels,
         log,
+        length_s,
         clock: applied_clock,
         breaks,
         unlisted,
@@ -136,7 +137,7 @@ pub fn run(o: Options) -> Result<(), String> {
         }
         crate::output::print("series", crate::output::input(&files, settings), &doc)
     } else {
-        print_text(&rep, clock, long.no_rate_text(bph_set));
+        print_text(&rep, length_s, clock, long.no_rate_text(bph_set));
         Ok(())
     }
 }
@@ -223,7 +224,7 @@ fn walk_line(w: &timegrapher_core::walk::IsochronismWalk) -> String {
             "{} and {} at {}",
             deg(p.amplitude_deg),
             sd(p.rate_s_per_day),
-            crate::long::duration(p.t_s)
+            length_text(p.t_s)
         )
     };
     let span = |f: fn(&WalkPoint) -> f64| {
@@ -236,17 +237,14 @@ fn walk_line(w: &timegrapher_core::walk::IsochronismWalk) -> String {
     let (r0, r1) = span(|p| p.rate_s_per_day);
     let (a0, a1) = span(|p| p.amplitude_deg);
     let finer = if m.points.len() < w.points.len() {
-        format!(
-            "; one per {} in the JSON's walk",
-            crate::long::duration(w.bin_s)
-        )
+        format!("; one per {} in the JSON's walk", length_text(w.bin_s))
     } else {
         String::new()
     };
     format!(
         "Walk         The rate against the amplitude in time order, one point per {} ({} points{finer}). \
          It starts at {} and ends at {}; between, the rate runs {} to {} and the amplitude {} to {}.",
-        crate::long::duration(m.bin_s),
+        length_text(m.bin_s),
         m.points.len(),
         at(a),
         at(b),
@@ -257,14 +255,15 @@ fn walk_line(w: &timegrapher_core::walk::IsochronismWalk) -> String {
     )
 }
 
-/// `no_rate`: what the take's long-run report says in its rate's place
-/// where it gives no rate in s/d (`LongReport::no_rate_text`), said under
-/// the recording, as `long` says it.
-fn print_text(r: &Report, clock: Option<&ClockFit>, no_rate: Option<String>) {
+/// `length_s`: the take's length (`long::Read::length_s`, #2351). `no_rate`:
+/// what the take's long-run report says in its rate's place where it gives
+/// no rate in s/d (`LongReport::no_rate_text`), said under the recording,
+/// as `long` says it.
+fn print_text(r: &Report, length_s: f64, clock: Option<&ClockFit>, no_rate: Option<String>) {
     let calibrated = clock.is_some_and(ClockFit::corrects);
     println!(
         "Recording    {} at {} bph{}",
-        crate::long::duration(r.duration_s),
+        timegrapher_core::take_length::length_text(length_s),
         r.bph,
         if calibrated {
             ", clock corrected (tg, and a session's reference rates, read on the sound card's clock)"
@@ -281,8 +280,11 @@ fn print_text(r: &Report, clock: Option<&ClockFit>, no_rate: Option<String>) {
     for s in &r.series {
         print_series(s, &r.config);
     }
-    if let Some(c) = &r.isochronism {
-        println!();
+    println!();
+    if let Err(s) = r.isochronism {
+        println!("{}", timegrapher_core::steady_views::iso_missing(s));
+    }
+    if let Ok(c) = &r.isochronism {
         println!("{}", c.headline);
         for b in &c.bins {
             println!(
@@ -317,10 +319,7 @@ fn print_text(r: &Report, clock: Option<&ClockFit>, no_rate: Option<String>) {
             println!("  {:<12} {}", x.series.replace('_', " "), x.summary);
         }
         if !d.stretches.is_empty() {
-            println!(
-                "  and over each {} (in the JSON)",
-                crate::long::duration(d.stretch_s)
-            );
+            println!("  and over each {} (in the JSON)", length_text(d.stretch_s));
         }
     }
     if let Some(line) = closing_line(r) {
@@ -467,8 +466,8 @@ fn print_steadiness(s: &SeriesCheck, cfg: &Config) {
             println!(
                 "  {:<14}   {:>9} to {:>9}  {:>8} {}",
                 "",
-                crate::long::duration(g.start_s),
-                crate::long::duration(g.end_s),
+                length_text(g.start_s),
+                length_text(g.end_s),
                 fixed_text(g.mean, 2),
                 s.unit
             );
@@ -715,7 +714,10 @@ mod tests {
             config: Config::default(),
             series: vec![],
             rate_amplitude: None,
-            isochronism: None,
+            isochronism: Err(timegrapher_core::steadiness::IsoShort::Short {
+                readings: 0,
+                full_steps: 0,
+            }),
             walk: None,
             wind_down: None,
             distributions: timegrapher_core::distribution::Distributions {

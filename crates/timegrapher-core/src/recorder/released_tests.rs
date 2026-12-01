@@ -679,10 +679,22 @@ fn waiting_to_go(name: &str) -> (Recorder, PathBuf, PathBuf) {
     let (mut r, base) = fixture(name);
     append_second(&mut r, 2);
     let take = stream(&mut r, &base.join("unsorted"));
+    let held = hold_flac(&mut r);
     r.pause().unwrap();
     assert_eq!(stream(&mut r, &base.join("unsorted")), take);
     assert!(r.releasing(), "checked in the copy, not let go yet");
+    drop(held);
     (r, base, take)
+}
+
+/// Hold the next closed hour's FLAC back until the sender is dropped, so a
+/// save made meanwhile finds it still being kept as FLAC whatever the
+/// load (#2716): otherwise, on a busy machine, the FLAC can be done before
+/// the save looks, and the save lets the hour go at once.
+fn hold_flac(r: &mut Recorder) -> std::sync::mpsc::Sender<()> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    r.hold_flac = Some(rx);
+    tx
 }
 
 /// Trevor 146 on #2671: an hour here is deleted only once its copy's

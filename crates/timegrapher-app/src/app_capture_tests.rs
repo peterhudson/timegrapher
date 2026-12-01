@@ -725,3 +725,90 @@ fn a_fast_input_refusal_stays_on_show_after_the_stop_read() {
         "{m}"
     );
 }
+
+/// At Stop the charts' run is read again from the engine just settled
+/// (#2210, Norm's ruling A1-A5): sound queued faster than it is read as a
+/// file, as an app catching up or the blocks a pause takes in, leaves the
+/// points pushed while listening far short of the sound heard. After Stop
+/// the run is core's own run of the settled engine, point for point, and
+/// reaches the end of the sound with every figure the cards have.
+#[test]
+fn stop_reads_the_charts_run_again_to_the_end_of_the_sound() {
+    let (mut app, base) = save_failure_fixture("stop-run-again");
+    let tx = queued_capture(&mut app, &base);
+    let ctx = super::tests::themed();
+    let watch = generate(
+        &SynthConfig {
+            duration_s: 40.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let send = |from: usize, to: usize| {
+        for (k, c) in watch.samples.chunks(960).enumerate().take(to).skip(from) {
+            tx.send(Event::Audio(timegrapher_core::capture::Block {
+                samples: c.to_vec(),
+                at: std::time::UNIX_EPOCH + Duration::from_millis(2000 + 20 * k as u64),
+            }))
+            .unwrap();
+        }
+    };
+    // Each frame reads the run while listening, as the window does, so it
+    // is on what the take rests on (#1825)...
+    let read_run = |app: &mut TimegrapherApp| {
+        let start = Instant::now();
+        app.refresh_trend_shown(&ctx);
+        while app.bench.results.bg.trend.is_some() || !app.trend_current() {
+            assert!(start.elapsed() < Duration::from_secs(120), "never read");
+            std::thread::sleep(Duration::from_millis(10));
+            app.refresh_trend_shown(&ctx);
+        }
+    };
+    // ...over 10 s heard in its own time...
+    send(0, 500);
+    while app.poll_for(Duration::from_secs(60)) > 0 {}
+    read_run(&mut app);
+    // ...then 30 s more queued and taken in at the pause, far faster than
+    // it is read as a file.
+    send(500, usize::MAX);
+    // A run being read on the engine before it settles, as a frame just
+    // before the Stop may have started: it must not be the run kept.
+    let old_run = app.bench.results.trend.clone();
+    let key = app.trend_now();
+    app.bench.results.bg.trend = Some(take_reads::Job::start(key, &ctx, move || (old_run, 0.0)));
+    app.pause();
+    let pushed = app.bench.results.trend.last().map_or(0.0, |p| p.t);
+    read_run(&mut app);
+    let live = app.bench.recording.live.as_ref().unwrap();
+    let (heard, average_s) = (live.duration_s(), app.bench.take.average_s);
+    // The case: the points pushed while listening fell far short.
+    assert!(
+        heard - pushed > 10.0,
+        "pushed to {pushed:.1} s of {heard:.1} s"
+    );
+    let mut settled = live.trend(average_s);
+    settled.retain(|p| app.session.replay_reading_allowed(p.t));
+    let run = &app.bench.results.trend;
+    assert_eq!(run, &settled, "the settled engine's run, point for point");
+    let last = run.last().expect("a run");
+    let end = *timegrapher_core::live::trend_times(heard).last().unwrap();
+    assert_eq!(
+        last.t, end,
+        "the run ends at {:.1} s, the last step of {heard:.1} s heard is {end:.1} s",
+        last.t
+    );
+    for (figure, v) in [
+        ("rate", last.rate_s_per_day),
+        ("amplitude", last.amplitude_deg),
+        ("Tick's amplitude", last.amplitude_even_deg),
+        ("Tock's amplitude", last.amplitude_odd_deg),
+        ("beat error", last.beat_error_unlock_ms),
+        ("drop beat error", last.beat_error_ms),
+    ] {
+        assert!(v.is_some(), "{figure} at the end");
+    }
+    drop(app);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}

@@ -576,6 +576,12 @@ fn the_sentence_states_the_wave_then_the_heavy_spot() {
         f.short_text,
         "Once-round wave: 384.1 ± 1.5 s/d each way, fastest near 6H at the top · at 180°"
     );
+    // Two tests drawn together lead each wave's line with its range
+    // (#2672), the same words after it.
+    assert_eq!(
+        f.wave_line(),
+        "At 180°: 384.1 ± 1.5 s/d each way, fastest near 6H at the top"
+    );
     for p in &mut pts {
         p.amplitude_deg = Some(260.0);
     }

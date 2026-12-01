@@ -8,11 +8,19 @@
 //! folder (`clocks.json` under `timegrapher/`, or under the folder named by
 //! `TIMEGRAPHER_CONFIG_DIR`), shared by the command line and the app.
 //!
-//! Inputs are keyed by the name they are opened by. Under PipeWire or
-//! PulseAudio the system's default input is one name whatever card is
-//! behind it, so a correction stored for it holds only while the same
-//! card stays the default: a new card made the default is read with the
-//! old card's correction until that entry is forgotten or replaced.
+//! An input is told apart by its endpoint id where it was measured on one
+//! (#2406): two inputs of one name (two of the same USB adapter) each
+//! keep their own correction. An entry kept by name alone (typed in, from
+//! a clock log, or kept before #2406) is used for an input of that name,
+//! except where another input listed now shares the name (the app knows
+//! the inputs listed): then which one it was measured on isn't known, and
+//! none is used ([`Kept::Ambiguous`]).
+//! Under PipeWire or PulseAudio the system's default input is one id
+//! whatever card is behind it, so a correction stored for it holds only
+//! while the same card stays the default: a new card made the default is
+//! read with the old card's correction until that entry is forgotten or
+//! replaced. On Linux, two cards of one name get their ids in the order
+//! they were plugged in, so plugged in the other way round they swap.
 
 use crate::clock::ClockFit;
 use serde::{Deserialize, Serialize};
@@ -29,6 +37,10 @@ pub const SCHEMA_1: &str = "timegrapher.clocks/1";
 pub struct DeviceClock {
     /// The input's name, as `timegrapher devices` lists it.
     pub device: String,
+    /// The input's endpoint id, as `timegrapher devices` lists it, when it
+    /// was measured on one; None for an entry kept by name alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// How fast the card's clock runs, ppm. Positive means it gains on
     /// true time, so uncorrected rates read slow by `ppm` × 0.0864 s/d.
     pub ppm: f64,
@@ -48,11 +60,25 @@ impl DeviceClock {
     pub fn from_fit(device: &str, fit: &ClockFit, measured_utc: String, source: &str) -> Self {
         DeviceClock {
             device: device.to_string(),
+            id: None,
             ppm: fit.ppm,
             ppm_sd: fit.ppm_sd.is_finite().then_some(fit.ppm_sd),
             span_s: fit.span_s,
             measured_utc,
             source: source.to_string(),
+        }
+    }
+
+    /// The same, kept for the input with endpoint id `id`.
+    pub fn with_id(self, id: Option<String>) -> Self {
+        DeviceClock { id, ..self }
+    }
+
+    /// The input it is kept for.
+    pub fn input(&self) -> InputId {
+        InputId {
+            id: self.id.clone(),
+            name: self.device.clone(),
         }
     }
 
@@ -66,6 +92,59 @@ impl DeviceClock {
     pub fn correct_rate(&self, card_rate_s_per_day: f64) -> f64 {
         correct_rate(card_rate_s_per_day, self.ppm)
     }
+}
+
+/// An input as the store, a take and Resume tell inputs apart (#2406):
+/// its endpoint id when known, and its name.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InputId {
+    /// The endpoint id ([`crate::capture::InputDevice::id`]); None for a
+    /// file, or a recording made before #2406.
+    pub id: Option<String>,
+    pub name: String,
+}
+
+impl InputId {
+    /// Whether `other` is the same input: by endpoint id when both have
+    /// one, else by name.
+    pub fn same(&self, other: &InputId) -> bool {
+        match (&self.id, &other.id) {
+            (Some(a), Some(b)) => a == b,
+            _ => self.name == other.name,
+        }
+    }
+}
+
+/// What the store keeps for an input ([`ClockStore::for_input`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kept<'a> {
+    /// The input's correction.
+    One(&'a DeviceClock),
+    /// None kept for it.
+    None,
+    /// Only corrections it can't be told from: kept by its name while
+    /// another input shares that name, or kept for several inputs of
+    /// that name when its own id isn't known. None of them is used.
+    Ambiguous,
+}
+
+impl<'a> Kept<'a> {
+    /// The correction to use, if one is known to be the input's.
+    pub fn clock(self) -> Option<&'a DeviceClock> {
+        match self {
+            Kept::One(d) => Some(d),
+            Kept::None | Kept::Ambiguous => None,
+        }
+    }
+}
+
+/// Why no correction is used for `input`, when [`Kept::Ambiguous`].
+pub fn ambiguous_text(input: &InputId) -> String {
+    format!(
+        "The clock kept for \"{}\" isn't used: more than one input has that name, and it \
+         doesn't say which one it was measured on.",
+        input.name
+    )
 }
 
 /// A rate read on a clock `ppm` fast, corrected onto true time, s/d.
@@ -118,38 +197,21 @@ fn user_path() -> Result<PathBuf, String> {
 }
 
 /// The lock held while the store file `p` is read, changed and written,
-/// creating its folder. As the lock `record` takes to add to a session
-/// file, it is a file in the system's temporary folder named for the
-/// store's full path, so the settings folder holds only its own files. It
-/// is left in place, empty, and the system lets go of the lock when the
-/// holder ends, however it ends. A reader takes no lock: the store is
-/// replaced whole, so it reads the store before a change or after it.
-/// Two writers share the lock only when they see the same temporary
-/// folder (`TMPDIR` on Unix), as the session lock does.
+/// creating its folder: core's [`crate::temp_lock`], keyed by the store's
+/// full path, so the settings folder holds only its own files. A reader
+/// takes no lock: the store is replaced whole, so it reads the store
+/// before a change or after it.
 fn lock(p: &Path) -> Result<fs::File, String> {
-    use sha2::{Digest, Sha256};
     let dir = match p.parent().filter(|d| !d.as_os_str().is_empty()) {
         Some(d) => d,
         None => Path::new("."),
     };
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let dir = fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut h = Sha256::new();
-    h.update(dir.as_os_str().as_encoded_bytes());
-    h.update([0]);
-    h.update(p.file_name().unwrap_or_default().as_encoded_bytes());
-    let hex: String = h.finalize()[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let l = std::env::temp_dir().join(format!("timegrapher-clocks-{hex}.lock"));
-    fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&l)
-        .and_then(|f| f.lock().map(|()| f))
-        .map_err(|e| format!("{}: {e}", l.display()))
+    let mut key = dir.as_os_str().as_encoded_bytes().to_vec();
+    key.push(0);
+    key.extend_from_slice(p.file_name().unwrap_or_default().as_encoded_bytes());
+    crate::temp_lock::hold("clocks", &key)
 }
 
 /// A recording's provenance sidecar: its own name with `.json` added.
@@ -161,17 +223,31 @@ pub fn sidecar_path(file: &Path) -> PathBuf {
 
 /// The input a recording was made on, from its provenance sidecar
 /// (`take.wav.json`, written by `doctor --save`) or the `session.json` of
-/// an app recording folder.
-pub fn recorded_device(file: &Path) -> Option<String> {
+/// a recording folder (`device`, and `device_id` since #2406), and
+/// whether another input offered then had its name (`device_twin`).
+pub fn recorded_device(file: &Path) -> Option<(InputId, bool)> {
     let read = |p: PathBuf| -> Option<serde_json::Value> {
         serde_json::from_str(&fs::read_to_string(p).ok()?).ok()
     };
+    let text = |v: Option<&serde_json::Value>| v?.as_str().map(String::from);
     if let Some(v) = read(sidecar_path(file)) {
-        let name = v.pointer("/recording/source/device/name")?;
-        return name.as_str().map(String::from);
+        let d = v.pointer("/recording/source/device")?;
+        let id = text(d.get("id")).filter(|i| !i.is_empty());
+        return Some((
+            InputId {
+                id,
+                name: text(d.get("name"))?,
+            },
+            false,
+        ));
     }
     let v = read(file.parent()?.join(crate::take::RECORD))?;
-    v.get("device")?.as_str().map(String::from)
+    let input = InputId {
+        id: text(v.get("device_id")).filter(|i| !i.is_empty()),
+        name: text(v.get("device"))?,
+    };
+    let twin = v.get("device_twin").and_then(|t| t.as_bool());
+    Some((input, twin == Some(true)))
 }
 
 impl DeviceClock {
@@ -325,32 +401,187 @@ impl ClockStore {
         crate::library::write_atomic(p, (text + "\n").as_bytes())
     }
 
-    /// The entry for `device`: an exact match, else one that matches
-    /// ignoring case.
-    pub fn get(&self, device: &str) -> Option<&DeviceClock> {
+    /// The entry a person names as `which` (`--device`, a test): the one
+    /// kept for that endpoint id (with or without its `host:` prefix, as
+    /// `capture::find` takes it), else the input of that name
+    /// ([`ClockStore::for_input`]).
+    pub fn get(&self, which: &str) -> Option<&DeviceClock> {
+        let bare = |id: &str| id.split_once(':').map_or(id, |(_, rest)| rest) == which;
         self.devices
             .iter()
-            .find(|d| d.device == device)
+            .find(|d| d.id.as_deref() == Some(which))
             .or_else(|| {
                 self.devices
                     .iter()
-                    .find(|d| d.device.eq_ignore_ascii_case(device))
+                    .find(|d| d.id.as_deref().is_some_and(bare))
+            })
+            .or_else(|| {
+                let named = InputId {
+                    id: None,
+                    name: which.to_string(),
+                };
+                self.for_input(&named, false).clock()
             })
     }
 
-    /// Add or replace the entry for `d.device`.
+    /// [`ClockStore::get`], or why there is none to use: none kept, or
+    /// several inputs of that name each with their own (#2406).
+    pub fn named(&self, which: &str) -> Result<&DeviceClock, String> {
+        if let Some(d) = self.get(which) {
+            return Ok(d);
+        }
+        // Every entry of the name, as `for_input` finds them: exact, else
+        // ignoring case; named as a list names them.
+        let of = |same: &dyn Fn(&str) -> bool| -> Vec<&DeviceClock> {
+            self.devices.iter().filter(|d| same(&d.device)).collect()
+        };
+        let mut found = of(&|n| n == which);
+        if found.is_empty() {
+            found = of(&|n| n.eq_ignore_ascii_case(which));
+        }
+        if found.len() < 2 {
+            return Err(format!(
+                "no clock correction stored for '{which}'; see `timegrapher clock list`"
+            ));
+        }
+        let names: Vec<String> = found.iter().map(|d| self.label(d)).collect();
+        let by_name = match found.iter().any(|d| d.id.is_none()) {
+            true => {
+                " The one kept by name alone is used once the others of its name are forgotten."
+            }
+            false => "",
+        };
+        Err(format!(
+            "{} clock corrections are stored for inputs named '{which}': {}. Give the id of the \
+             one to use.{by_name}",
+            found.len(),
+            names.join(", ")
+        ))
+    }
+
+    /// The correction kept for `input`, `twin` when another input listed
+    /// now has its name. The entry kept for its endpoint id is its own.
+    /// Else it is told by name (an exact match, else one ignoring case),
+    /// leaving out entries kept for other endpoints: one entry kept by
+    /// name alone is its own unless a twin shares the name; an input
+    /// whose id isn't known (an older recording, a typed name) takes the
+    /// one entry of its name, and none when several are kept (#2406).
+    pub fn for_input(&self, input: &InputId, twin: bool) -> Kept<'_> {
+        let id = input.id.as_deref();
+        if let Some(d) = id.and_then(|i| self.devices.iter().find(|d| d.id.as_deref() == Some(i))) {
+            return Kept::One(d);
+        }
+        let usable = |d: &&DeviceClock| id.is_none() || d.id.is_none();
+        let named = |same: &dyn Fn(&str) -> bool| -> Vec<&DeviceClock> {
+            self.devices
+                .iter()
+                .filter(usable)
+                .filter(|d| same(&d.device))
+                .collect()
+        };
+        let mut found = named(&|n| n == input.name);
+        if found.is_empty() {
+            found = named(&|n| n.eq_ignore_ascii_case(&input.name));
+        }
+        match found.as_slice() {
+            [] => Kept::None,
+            [d] if !(twin && d.id.is_none()) => Kept::One(d),
+            _ => Kept::Ambiguous,
+        }
+    }
+
+    /// Add `d`, or replace the entry for its input: the one kept for its
+    /// endpoint id, else one kept by its name alone (which `d`, measured
+    /// on an endpoint, then takes over). An entry kept for another
+    /// endpoint of the same name stays.
     pub fn set(&mut self, d: DeviceClock) {
-        match self.devices.iter_mut().find(|e| e.device == d.device) {
-            Some(e) => *e = d,
+        let at = self
+            .devices
+            .iter()
+            .position(|e| d.id.is_some() && e.id == d.id)
+            .or_else(|| {
+                self.devices
+                    .iter()
+                    .position(|e| e.id.is_none() && e.device == d.device)
+            });
+        match at {
+            Some(i) => self.devices[i] = d,
             None => self.devices.push(d),
         }
     }
 
-    /// Remove `device`'s entry; whether there was one.
-    pub fn remove(&mut self, device: &str) -> bool {
+    /// Add or replace the entry a person names as `d.device` (`clock set`,
+    /// `clock from-log`): one measured on an endpoint is [`ClockStore::set`]
+    /// as it is; else the entry kept for that id (with or without its
+    /// `host:`), else the one entry of that name, is replaced, keeping its
+    /// input's id and name. A name several stored entries share is refused,
+    /// as `--device` refuses it ([`ClockStore::named`]); with no entry of
+    /// that name it is kept by name alone. Returns the entry as kept.
+    pub fn set_named(&mut self, mut d: DeviceClock) -> Result<DeviceClock, String> {
+        if d.id.is_none() {
+            match self.named(&d.device) {
+                Ok(e) => (d.id, d.device) = (e.id.clone(), e.device.clone()),
+                Err(e)
+                    if self
+                        .devices
+                        .iter()
+                        .any(|o| o.device.eq_ignore_ascii_case(&d.device)) =>
+                {
+                    return Err(e);
+                }
+                Err(_) => {}
+            }
+        }
+        self.set(d.clone());
+        Ok(d)
+    }
+
+    /// Remove the entry a person names as `which`: the one kept for that
+    /// endpoint id, else the one kept by that name alone, else the one
+    /// kept for an input of that name. Whether there was one; an error
+    /// when several inputs of that name each have one.
+    pub fn remove(&mut self, which: &str) -> Result<bool, String> {
+        let find = |f: &dyn Fn(&DeviceClock) -> bool| self.devices.iter().position(f);
+        let mut at = find(&|d| d.id.as_deref() == Some(which))
+            .or_else(|| find(&|d| d.id.is_none() && d.device == which));
+        if at.is_none() {
+            let ids: Vec<&str> = self
+                .devices
+                .iter()
+                .filter(|d| d.device == which)
+                .filter_map(|d| d.id.as_deref())
+                .collect();
+            if ids.len() > 1 {
+                return Err(format!(
+                    "{} clock corrections are stored for inputs named '{which}'; forget one \
+                     by its id ({})",
+                    ids.len(),
+                    ids.join(", ")
+                ));
+            }
+            at = find(&|d| d.device == which);
+        }
+        Ok(at.map(|i| self.devices.remove(i)).is_some())
+    }
+
+    /// Remove the entry kept for `d`'s input (its id and name); whether
+    /// there was one.
+    pub fn remove_input(&mut self, d: &DeviceClock) -> bool {
         let n = self.devices.len();
-        self.devices.retain(|d| d.device != device);
+        self.devices
+            .retain(|e| !(e.id == d.id && e.device == d.device));
         self.devices.len() != n
+    }
+
+    /// How a list names `d`: its input's name, and its endpoint id when
+    /// another entry is kept for an input of that name.
+    pub fn label(&self, d: &DeviceClock) -> String {
+        let shared = self.devices.iter().filter(|e| e.device == d.device).count() > 1;
+        match (&d.id, shared) {
+            (Some(id), true) => format!("{} ({id})", d.device),
+            (None, true) => format!("{} (by name)", d.device),
+            (_, false) => d.device.clone(),
+        }
     }
 }
 
@@ -361,6 +592,7 @@ mod tests {
     fn entry(device: &str, ppm: f64) -> DeviceClock {
         DeviceClock {
             device: device.into(),
+            id: None,
             ppm,
             ppm_sd: Some(0.2),
             span_s: 1200.0,
@@ -511,8 +743,8 @@ mod tests {
         assert_eq!(t.schema, SCHEMA);
         assert_eq!(t.get("usb pnp sound device").map(|d| d.ppm), Some(19.5));
         let mut t = t;
-        assert!(t.remove("Built-in Microphone"));
-        assert!(!t.remove("Built-in Microphone"));
+        assert_eq!(t.remove("Built-in Microphone"), Ok(true));
+        assert_eq!(t.remove("Built-in Microphone"), Ok(false));
         assert!(t.get("Built-in Microphone").is_none());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -545,8 +777,7 @@ mod tests {
                     }
                     if t < 8 {
                         let (gone, _) =
-                            ClockStore::update_at(p, |s| Ok(s.remove(&format!("gone {t}"))))
-                                .unwrap();
+                            ClockStore::update_at(p, |s| s.remove(&format!("gone {t}"))).unwrap();
                         assert!(gone);
                     }
                 });
@@ -586,14 +817,230 @@ mod tests {
         let file = dir.join("take.wav");
         assert_eq!(recorded_device(&file), None);
         fs::write(dir.join(crate::take::RECORD), r#"{"device": "Card"}"#).unwrap();
-        assert_eq!(recorded_device(&file).as_deref(), Some("Card"));
+        assert_eq!(recorded_device(&file), Some((input(None, "Card"), false)));
+        fs::write(
+            dir.join(crate::take::RECORD),
+            r#"{"device": "Card", "device_id": "alsa:hw:CARD=Device_1,DEV=0"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            recorded_device(&file),
+            Some((input(Some("alsa:hw:CARD=Device_1,DEV=0"), "Card"), false))
+        );
         fs::write(
             sidecar_path(&file),
             r#"{"recording": {"source": {"device": {"name": "USB Mic"}}}}"#,
         )
         .unwrap();
-        assert_eq!(recorded_device(&file).as_deref(), Some("USB Mic"));
+        assert_eq!(
+            recorded_device(&file),
+            Some((input(None, "USB Mic"), false))
+        );
+        fs::write(
+            sidecar_path(&file),
+            r#"{"recording": {"source": {"device": {"id": "coreaudio:usb-2", "name": "USB Mic"}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            recorded_device(&file),
+            Some((input(Some("coreaudio:usb-2"), "USB Mic"), false))
+        );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn input(id: Option<&str>, name: &str) -> InputId {
+        InputId {
+            id: id.map(String::from),
+            name: name.into(),
+        }
+    }
+
+    /// Two inputs of one name, each measured on its endpoint, keep their
+    /// own corrections: neither is read with the other's, a third of that
+    /// name with neither, and an older take naming only the name with
+    /// neither, since which one it was made on isn't known (#2406).
+    #[test]
+    fn two_inputs_of_one_name_keep_their_own_corrections() {
+        let ppm = |s: &ClockStore, i: &InputId, twin| s.for_input(i, twin).clock().map(|d| d.ppm);
+        let mut s = ClockStore::default();
+        s.set(entry("USB Audio", 20.0).with_id(Some("hw:A".into())));
+        s.set(entry("USB Audio", -30.0).with_id(Some("hw:B".into())));
+        assert_eq!(s.devices.len(), 2, "one entry each");
+        assert_eq!(ppm(&s, &input(Some("hw:A"), "USB Audio"), true), Some(20.0));
+        assert_eq!(
+            ppm(&s, &input(Some("hw:B"), "USB Audio"), true),
+            Some(-30.0)
+        );
+        assert_eq!(
+            s.for_input(&input(Some("hw:C"), "USB Audio"), true),
+            Kept::None
+        );
+        assert_eq!(
+            s.for_input(&input(None, "USB Audio"), false),
+            Kept::Ambiguous
+        );
+        assert_eq!(s.get("USB Audio"), None);
+        assert_eq!(
+            s.named("USB Audio"),
+            Err(
+                "2 clock corrections are stored for inputs named 'USB Audio': USB Audio (hw:A), \
+                 USB Audio (hw:B). Give the id of the one to use."
+                    .into()
+            )
+        );
+        assert_eq!(
+            s.named("Other"),
+            Err("no clock correction stored for 'Other'; see `timegrapher clock list`".into())
+        );
+        assert_eq!(s.get("hw:B").map(|d| d.ppm), Some(-30.0));
+        assert_eq!(s.named("hw:B").map(|d| d.ppm), Ok(-30.0));
+        // Kept again on one endpoint: only its own entry changes.
+        s.set(entry("USB Audio", 21.0).with_id(Some("hw:A".into())));
+        assert_eq!(ppm(&s, &input(Some("hw:A"), "USB Audio"), true), Some(21.0));
+        assert_eq!(
+            ppm(&s, &input(Some("hw:B"), "USB Audio"), true),
+            Some(-30.0)
+        );
+        // Typed in by name: kept by name, beside the endpoints' own.
+        s.set(entry("USB Audio", 5.0));
+        assert_eq!(s.devices.len(), 3);
+        assert_eq!(ppm(&s, &input(Some("hw:A"), "USB Audio"), true), Some(21.0));
+    }
+
+    /// A correction kept by name alone (before #2406, typed in or from a
+    /// log) is used for the input of that name while it is the only one;
+    /// with a twin listed, which one it was measured on isn't known, so
+    /// neither is corrected by it. Measured afresh on an endpoint, it is
+    /// replaced.
+    #[test]
+    fn a_correction_kept_by_name_alone_is_not_used_for_twins() {
+        let mut s = ClockStore::default();
+        s.set(entry("USB Audio", 20.0));
+        let a = input(Some("hw:A"), "USB Audio");
+        assert_eq!(s.for_input(&a, false).clock().map(|d| d.ppm), Some(20.0));
+        assert_eq!(s.for_input(&a, true), Kept::Ambiguous);
+        assert_eq!(
+            s.for_input(&input(None, "usb audio"), false)
+                .clock()
+                .map(|d| d.ppm),
+            Some(20.0)
+        );
+        s.set(entry("USB Audio", 22.0).with_id(Some("hw:A".into())));
+        assert_eq!(s.devices.len(), 1, "the name's entry taken over");
+        assert_eq!(s.for_input(&a, true).clock().map(|d| d.ppm), Some(22.0));
+        let b = input(Some("hw:B"), "USB Audio");
+        assert_eq!(s.for_input(&b, true), Kept::None);
+        assert_eq!(
+            ambiguous_text(&b),
+            "The clock kept for \"USB Audio\" isn't used: more than one input has that name, \
+             and it doesn't say which one it was measured on."
+        );
+    }
+
+    /// Forgetting by a name several inputs' entries share says which ids
+    /// to forget by; by id, or the entry kept by name alone, it forgets
+    /// that one only. A list names each with its id where names clash.
+    #[test]
+    fn forgetting_one_of_two_inputs_of_one_name() {
+        let mut s = ClockStore::default();
+        s.set(entry("USB Audio", 20.0).with_id(Some("hw:A".into())));
+        s.set(entry("USB Audio", -30.0).with_id(Some("hw:B".into())));
+        s.set(entry("Built-in", 1.0));
+        assert_eq!(s.label(&s.devices[0]), "USB Audio (hw:A)");
+        assert_eq!(s.label(&s.devices[2]), "Built-in");
+        // One measured entry of a name: forgotten by that name.
+        let mut one = ClockStore::default();
+        one.set(entry("Solo", 3.0).with_id(Some("hw:S".into())));
+        assert_eq!(one.remove("Solo"), Ok(true));
+        assert!(one.devices.is_empty());
+        let e = s.remove("USB Audio").unwrap_err();
+        assert!(e.contains("hw:A, hw:B"), "{e}");
+        assert_eq!(s.devices.len(), 3);
+        s.set(entry("USB Audio", 5.0));
+        assert_eq!(s.label(&s.devices[3]), "USB Audio (by name)");
+        // --device by a name an endpoint's entry and one kept by name
+        // alone share: both named, not "none stored".
+        let mut pair = ClockStore::default();
+        pair.set(entry("Mic", 1.0).with_id(Some("hw:M".into())));
+        pair.set(entry("Mic", 2.0));
+        assert_eq!(
+            pair.named("Mic"),
+            Err(
+                "2 clock corrections are stored for inputs named 'Mic': Mic (hw:M), Mic (by \
+                 name). Give the id of the one to use. The one kept by name alone is used once \
+                 the others of its name are forgotten."
+                    .into()
+            )
+        );
+        assert_eq!(s.remove("USB Audio"), Ok(true));
+        assert_eq!(s.devices.len(), 3, "only the entry kept by name");
+        assert_eq!(s.remove("hw:B"), Ok(true));
+        assert_eq!(s.devices.len(), 2);
+        let a = s.devices[0].clone();
+        assert!(!s.remove_input(&entry("USB Audio", 20.0)), "not hw:A's");
+        assert!(s.remove_input(&a));
+        assert_eq!(s.label(&s.devices[0]), "Built-in");
+    }
+
+    /// A correction typed in (or from a log) for an input already
+    /// measured on its endpoint replaces that entry, by its name or its
+    /// id, keeping the id, so it is the one used; a name two endpoints'
+    /// entries share is refused; a new name is kept by name alone.
+    #[test]
+    fn a_correction_typed_in_replaces_the_measured_one() {
+        let mut s = ClockStore::default();
+        s.set(entry("USB Audio", 20.0).with_id(Some("alsa:hw:A".into())));
+        let a = input(Some("alsa:hw:A"), "USB Audio");
+        for (which, ppm) in [("USB Audio", 3.0), ("alsa:hw:A", 4.0), ("hw:A", 5.0)] {
+            s.set_named(entry(which, ppm)).unwrap();
+            assert_eq!(s.devices.len(), 1, "{which}");
+            assert_eq!(s.devices[0].input(), a, "{which}");
+            assert_eq!(s.for_input(&a, true).clock().map(|d| d.ppm), Some(ppm));
+        }
+        s.set(entry("USB Audio", -30.0).with_id(Some("alsa:hw:B".into())));
+        let e = s.set_named(entry("USB Audio", 1.0)).unwrap_err();
+        assert!(e.starts_with("2 clock corrections are stored"), "{e}");
+        assert_eq!(s.devices.len(), 2);
+        s.set_named(entry("Built-in", 2.0)).unwrap();
+        assert_eq!(
+            s.get("Built-in").map(|d| (d.id.clone(), d.ppm)),
+            Some((None, 2.0))
+        );
+        // Measured on an endpoint: its own entry, as `set`.
+        s.set_named(entry("USB Audio", 7.0).with_id(Some("alsa:hw:B".into())))
+            .unwrap();
+        assert_eq!(s.named("alsa:hw:B").map(|d| d.ppm), Ok(7.0));
+    }
+
+    /// The endpoint id is kept in the file, and left out for an entry
+    /// kept by name, so a store written before #2406 reads as it did.
+    #[test]
+    fn the_endpoint_id_round_trips_and_is_optional() {
+        let old = r#"{"device":"Mic","ppm":2.0,"span_s":0,"measured_utc":"t","source":"set"}"#;
+        let d: DeviceClock = serde_json::from_str(old).unwrap();
+        assert_eq!(d.id, None);
+        assert!(!serde_json::to_string(&d).unwrap().contains("\"id\""));
+        let d = d.with_id(Some("wasapi:{0.0.1}".into()));
+        let back: DeviceClock = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        assert_eq!(back, d);
+        assert_eq!(back.input(), input(Some("wasapi:{0.0.1}"), "Mic"));
+        // Named by its id with or without the host, as `devices` takes it.
+        let mut s = ClockStore::default();
+        s.set(entry("USB Audio", 4.0).with_id(Some("alsa:hw:CARD=Device_1,DEV=0".into())));
+        for which in ["alsa:hw:CARD=Device_1,DEV=0", "hw:CARD=Device_1,DEV=0"] {
+            assert_eq!(s.named(which).map(|d| d.ppm), Ok(4.0), "{which}");
+        }
+    }
+
+    /// One input is another when both endpoint ids match, and by name
+    /// only when one isn't known.
+    #[test]
+    fn inputs_are_the_same_by_id_else_by_name() {
+        let a = input(Some("hw:A"), "USB Audio");
+        assert!(a.same(&input(Some("hw:A"), "Renamed")));
+        assert!(!a.same(&input(Some("hw:B"), "USB Audio")));
+        assert!(a.same(&input(None, "USB Audio")));
+        assert!(!a.same(&input(None, "Other")));
     }
 
     /// A stored correction says which input it is for and when it was

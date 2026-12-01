@@ -69,6 +69,12 @@ pub struct Edges {
     pub unlock_level: f32,
     /// Median of the template's first 3 ms.
     pub floor: f32,
+    /// The walk back from the drop's peak met a valley still above half
+    /// its height, past which the sound stands higher than the drop's peak
+    /// (#2641): the drop is not apart from the louder sound before it, and
+    /// `drop` is read on the drop's own rise from that valley. Such a side
+    /// gives no amplitude.
+    pub not_apart: bool,
 }
 
 /// Unlock and drop edges on a template whose drop sits near `origin`.
@@ -94,8 +100,12 @@ fn edges_after(
     from: usize,
 ) -> Option<Edges> {
     let t = moving_average(template, ((0.0002 * fs) as usize).max(1));
-    let w = (0.0015 * fs) as usize;
-    let (peak, peak_v) = crate::dsp::argmax(&t, origin.saturating_sub(w), origin + w)?;
+    // The drop's peak, near the beat time: beat timing puts each beat on
+    // it. `drop_peak` climbs from the highest point within DROP_SNAP_S,
+    // and never onto a louder sound before the drop (#2641, Norm 89).
+    let snap = (crate::beats::DROP_SNAP_S * fs).round() as usize;
+    let peak = drop_peak(&t, origin.saturating_sub(snap), origin + snap + 1)?;
+    let peak_v = t[peak];
     let quiet = (FLOOR_S * fs) as usize;
     let mut floor_v = t[..quiet.min(t.len())].to_vec();
     let floor = median_f32(&mut floor_v);
@@ -108,22 +118,7 @@ fn edges_after(
         let (y0, y1) = (t[i - 1], t[i]);
         Some((i - 1) as f64 + ((level - y0) / (y1 - y0)) as f64)
     };
-    // Drop edge: where the rise into the peak crosses half height, within
-    // 2 ms before the peak. Walking back from the peak (rather than taking
-    // the first crossing in those 2 ms) keeps the edge on that rise when an
-    // earlier sound sits near half the drop's height.
-    let half = floor + 0.5 * height;
-    let start = peak.saturating_sub((0.002 * fs) as usize).max(1);
-    let mut i = peak;
-    while i > start && t[i - 1] > half {
-        i -= 1;
-    }
-    let drop = if i > start {
-        let (y0, y1) = (t[i - 1], t[i]);
-        (i - 1) as f64 + ((half - y0) / (y1 - y0)) as f64
-    } else {
-        crossing(start, peak + 1, half)?
-    };
+    let (drop, not_apart) = drop_edge(&t, peak, floor, (0.002 * fs) as usize, crossing)?;
     // Unlock edge: sound 1 is found as the first sustained rise above the
     // floor by `onset_fraction` of the drop or 4 noise SDs, whichever is
     // larger, and its edge is where it crosses half its own height. A
@@ -149,7 +144,86 @@ fn edges_after(
         peak_level: peak_v,
         unlock_level: top,
         floor,
+        not_apart,
     })
+}
+
+/// The drop's peak in `t[lo..hi]`: climb from the window's highest point
+/// to the local maximum it stands on. Where that climb leaves the window
+/// backwards, past its start, a louder sound may stand there beside a drop
+/// that peaks inside: take the highest local maximum inside the window,
+/// and climb out only where it holds none. A climb forwards is the drop's
+/// own rise and is never guarded (#2641, Norm 89).
+fn drop_peak(t: &[f32], lo: usize, hi: usize) -> Option<usize> {
+    let hi = hi.min(t.len());
+    let climbed = climb(t, crate::dsp::argmax(t, lo, hi)?.0);
+    if climbed >= lo {
+        return Some(climbed);
+    }
+    let inside = (lo.max(1)..hi.min(t.len().saturating_sub(1)))
+        .filter(|&i| t[i] > t[i - 1] && t[i] >= t[i + 1])
+        .max_by(|&a, &b| t[a].total_cmp(&t[b]).then(b.cmp(&a)));
+    Some(inside.unwrap_or(climbed))
+}
+
+/// The local maximum of `t` reached by climbing from `i`, either way.
+fn climb(t: &[f32], mut i: usize) -> usize {
+    while i > 0 && t[i - 1] > t[i] {
+        i -= 1;
+    }
+    while i + 1 < t.len() && t[i + 1] > t[i] {
+        i += 1;
+    }
+    i
+}
+
+/// The drop's edge on the smoothed template `t` whose drop peaks at
+/// `peak`, samples, and whether the drop is not apart from the sound
+/// before it ([`Edges::not_apart`]). Walking back from the peak while the
+/// rise stays above half its height over `floor`, within `reach` samples:
+/// the edge is where it crosses half height, as on every lever drop. A
+/// valley met on the way, still above half, is a lump in one sound (two
+/// sounds need a dip to half the lower, `beats::DROP_DIP`). The walk
+/// crosses it when the lump past it is no higher than the drop's peak,
+/// ripples on a flat top included. Where that lump stands higher, the
+/// sound beat timing calls the drop is not the top of its own sound: the
+/// walk stops at the valley, never crossing into the louder lump, and the
+/// edge is where the drop's own rise crosses halfway from the valley to
+/// the peak (#2641, Norm 71's ruling as amended by Norm 89).
+fn drop_edge(
+    t: &[f32],
+    peak: usize,
+    floor: f32,
+    reach: usize,
+    crossing: impl Fn(usize, usize, f32) -> Option<f64>,
+) -> Option<(f64, bool)> {
+    let half = floor + 0.5 * (t[peak] - floor);
+    let start = peak.saturating_sub(reach).max(1);
+    let mut i = peak;
+    while i > start && t[i - 1] > half {
+        if t[i - 1] > t[i] {
+            // A valley above half: one sound with a lump in it, by
+            // beat timing's own test. The walk stops only where the lump
+            // past it stands strictly higher than the drop's peak.
+            let mut j = i - 1;
+            while j > 0 && t[j - 1] > t[j] {
+                j -= 1;
+            }
+            if t[j] > t[peak] {
+                // On the drop's own rise. The valley is never the peak:
+                // `drop_peak` gives a local maximum.
+                let level = t[i] + 0.5 * (t[peak] - t[i]);
+                return Some((crossing(i, peak + 1, level)?, true));
+            }
+        }
+        i -= 1;
+    }
+    if i > start {
+        let (y0, y1) = (t[i - 1], t[i]);
+        Some(((i - 1) as f64 + ((half - y0) / (y1 - y0)) as f64, false))
+    } else {
+        Some((crossing(start, peak + 1, half)?, false))
+    }
 }
 
 /// [`edges`] on a template of a few beats, with sound 1 looked for from
@@ -293,6 +367,9 @@ pub fn at_lift(
     ];
     let mut new: [SideAt; 2] = [(None, None, None); 2];
     let mut changed = false;
+    // A side whose drop was not apart gives no amplitude at any lift, and
+    // keeps its edges as they are (#2641).
+    let apart = w.not_apart();
     for (k, (kept, culled, deg)) in sides.into_iter().enumerate() {
         let Some([u, d]) = kept.map(|(u, d)| [u, d]).or(culled) else {
             new[k].0 = deg.and_then(|a| in_gate(a * to_lift / from_lift));
@@ -328,13 +405,15 @@ pub fn at_lift(
     // screens it after, and that screen decides: this clause only saves
     // the work.
     if changed {
-        let unheard = ek.is_none() && ok.is_none() && escapement.both_culled_unheard();
+        let unheard = ek.or(apart[0]).is_none()
+            && ok.or(apart[1]).is_none()
+            && escapement.both_culled_unheard();
         w.beat_error_unlock_ms = (!unheard)
             .then(|| {
                 unlock_beat_error_ms(
                     w.beat_error_ms,
-                    ek.or(ec).map(|e| e[0]),
-                    ok.or(oc).map(|e| e[0]),
+                    ek.or(ec).or(apart[0]).map(|e| e[0]),
+                    ok.or(oc).or(apart[1]).map(|e| e[0]),
                 )
             })
             .flatten();
@@ -446,7 +525,7 @@ pub(crate) fn reads_fewer_sides(old: &[AmplitudeWindow], new: &[AmplitudeWindow]
     };
     let count = |ws: &[AmplitudeWindow]| {
         let ws: Vec<_> = ws.iter().filter(|w| w.start_s >= from - 1e-6).collect();
-        let both = ws.iter().filter(|w| w.mean().is_some()).count();
+        let both = ws.iter().filter(|w| w.reads_both()).count();
         (both as f64, ws.len() as f64)
     };
     let ((k1, n1), (k2, n2)) = (count(old), count(new));
@@ -514,6 +593,13 @@ pub struct Extra {
     /// [`Extra::outlier_deg`], so a screen run again with a new reference
     /// can put it back.
     pub sides_moved: [bool; 2],
+    /// A side whose drop was not apart from the sound before it
+    /// ([`Edges::not_apart`], #2641): its unlock and its drop on the
+    /// drop's own rise, ms from the beat time, kept so the unlock beat
+    /// error, the far fences and the ratio screen still see the side on
+    /// the right sound. It gives no amplitude at any lift, and is not
+    /// culled over range. None for every other side.
+    pub not_apart_ms: Culled,
 }
 
 impl Extra {
@@ -522,6 +608,7 @@ impl Extra {
         self.outlier_deg.swap(0, 1);
         self.faint_withheld.swap(0, 1);
         self.sides_moved.swap(0, 1);
+        self.not_apart_ms.swap(0, 1);
     }
 }
 
@@ -562,6 +649,7 @@ impl AmplitudeWindow {
         self.beat_error_unlock_ms = None;
         self.edit_extra(|x| {
             x.culled_ms[k] = None;
+            x.not_apart_ms[k] = None;
             x.outlier_deg[k] = None;
             x.sides_moved[k] = false;
             x.faint_withheld[k] = true;
@@ -626,6 +714,34 @@ impl AmplitudeWindow {
         self.extra().culled_ms
     }
 
+    /// Each side's edges where its drop was not apart from the sound
+    /// before it ([`Extra::not_apart_ms`]).
+    pub fn not_apart(&self) -> Culled {
+        self.extra().not_apart_ms
+    }
+
+    /// Sets each side's not-apart edges ([`Extra::not_apart_ms`]).
+    pub fn set_not_apart(&mut self, c: Culled) {
+        self.edit_extra(|x| x.not_apart_ms = c);
+    }
+
+    /// Whether both sides were read on their drops: each with an
+    /// amplitude, or with its edges kept where its drop was not apart from
+    /// the sound before it (#2641). That a drop is not apart is a fact of
+    /// the watch's sound, not a template reading it worse, so a template is
+    /// judged alike with or without it ([`reads_fewer_sides`]).
+    fn reads_both(&self) -> bool {
+        let a = self.not_apart();
+        (self.even_deg.is_some() || a[0].is_some()) && (self.odd_deg.is_some() || a[1].is_some())
+    }
+
+    /// Whether side `k`'s unlock was heard: its edges kept, or kept with
+    /// no amplitude as not apart. A side culled over range only is not.
+    fn heard(&self, k: usize) -> bool {
+        let kept = [self.even_unlock_ms, self.odd_unlock_ms][k].is_some();
+        kept || self.not_apart()[k].is_some()
+    }
+
     /// Whether either side has culled edges.
     pub fn has_culled(&self) -> bool {
         self.culled() != [None, None]
@@ -677,16 +793,18 @@ pub fn reject_side_outliers(
 /// Each side's edges as found, kept or culled: its unlock and drop, ms
 /// from the beat time.
 fn edges_found(w: &AmplitudeWindow) -> [Option<[f64; 2]>; 2] {
-    let c = w.culled();
+    let (c, a) = (w.culled(), w.not_apart());
     [
         w.even_unlock_ms
             .zip(w.even_drop_ms)
             .map(|(u, d)| [u, d])
-            .or(c[0]),
+            .or(c[0])
+            .or(a[0]),
         w.odd_unlock_ms
             .zip(w.odd_drop_ms)
             .map(|(u, d)| [u, d])
-            .or(c[1]),
+            .or(c[1])
+            .or(a[1]),
     ]
 }
 
@@ -743,10 +861,7 @@ pub fn screen_unlock_beat_error(
         let [Some(e), Some(o)] = f else { continue };
         // Both sides culled on a lever: no unlock heard at all, so none
         // (#1977).
-        if w.even_unlock_ms.is_none()
-            && w.odd_unlock_ms.is_none()
-            && escapement.both_culled_unheard()
-        {
+        if !w.heard(0) && !w.heard(1) && escapement.both_culled_unheard() {
             w.beat_error_unlock_ms = None;
             continue;
         }
@@ -1029,32 +1144,36 @@ fn window_of(
 ) -> AmplitudeWindow {
     // The unlock's and drop's offsets from the beat times, seconds,
     // and the amplitude when it passes the gate.
+    // A side whose drop was not apart gives no amplitude (#2641).
     let side = |k: usize| -> Option<(Option<f64>, f64, f64)> {
-        let (unlock, drop) = sides[k].as_ref()?.edges?;
-        let a = side_deg(drop - unlock, osc_period_s, cfg.lift_deg);
+        let s = sides[k].as_ref()?;
+        let (unlock, drop, not_apart) = s.edges?;
+        let a = side_deg(drop - unlock, osc_period_s, cfg.lift_deg).filter(|_| !not_apart);
         Some((a, unlock, drop))
     };
-    // A side outside the gate keeps only its edges, as culled.
-    let culled = |s: Option<(Option<f64>, f64, f64)>| {
-        s.filter(|s| s.0.is_none())
-            .map(|s| [s.1 * 1000.0, s.2 * 1000.0])
-    };
+    let not_apart = |k: usize| sides[k].as_ref().and_then(|s| s.edges).is_some_and(|e| e.2);
+    let ms = |s: (Option<f64>, f64, f64)| [s.1 * 1000.0, s.2 * 1000.0];
     let (even_all, odd_all) = (side(0), side(1));
-    let culled_ms = [culled(even_all), culled(odd_all)];
-    let extra = (culled_ms != [None, None]).then(|| {
-        Box::new(Extra {
-            culled_ms,
-            ..Extra::default()
-        })
-    });
+    let all = [even_all, odd_all];
+    // A side outside the gate keeps only its edges, as culled; one not
+    // apart keeps them as that, not culled.
+    let culled_ms = [0, 1].map(|k| all[k].filter(|s| s.0.is_none() && !not_apart(k)).map(ms));
+    let not_apart_ms = [0, 1].map(|k| all[k].filter(|_| not_apart(k)).map(ms));
+    let extra = Extra {
+        culled_ms,
+        not_apart_ms,
+        ..Extra::default()
+    };
+    let extra = (extra != Extra::default()).then(|| Box::new(extra));
     let kept = |s: Option<(Option<f64>, f64, f64)>| s.and_then(|s| Some((s.0?, s.1, s.2)));
     let (even, odd) = (kept(even_all), kept(odd_all));
     let beat_error_ms = timing::beat_error_ms(win);
-    // Each side found counts, kept or culled, unless both are culled on
-    // a Swiss lever ([`screen_unlock_beat_error`], #1977, #2313). The
-    // stream screens every window after, and that screen decides: this
-    // clause only saves the work.
-    let unheard = even.is_none() && odd.is_none() && cfg.escapement.both_culled_unheard();
+    // Each side found counts, kept, culled or not apart, unless both are
+    // culled on a Swiss lever ([`screen_unlock_beat_error`], #1977,
+    // #2313). The stream screens every window after, and that screen
+    // decides: this clause only saves the work.
+    let heard = |k: usize, s: Option<(f64, f64, f64)>| s.is_some() || not_apart_ms[k].is_some();
+    let unheard = !heard(0, even) && !heard(1, odd) && cfg.escapement.both_culled_unheard();
     let beat_error_unlock_ms = (!unheard)
         .then(|| {
             unlock_beat_error_ms(
@@ -1200,23 +1319,32 @@ fn side_edges(
             at(e.unlock, long_origin) < at(guided.unlock, origin) - 0.0003
                 && height(e) >= EARLIER_SOUND_MIN * height(&guided)
         });
-    let (unlock, drop) = match earlier {
-        Some(e) => (at(e.unlock, long_origin), at(e.drop, long_origin)),
-        None => (at(guided.unlock, origin), at(guided.drop, origin)),
+    let (unlock, drop, not_apart) = match earlier {
+        Some(e) => (
+            at(e.unlock, long_origin),
+            at(e.drop, long_origin),
+            e.not_apart,
+        ),
+        None => (
+            at(guided.unlock, origin),
+            at(guided.drop, origin),
+            guided.not_apart,
+        ),
     };
     let late = matches!(guide, Some(Guide::Long(g)) if unlock > at(g, long_origin) + UNLOCK_LATE_S);
     Some(SideEdges {
         sound_1,
-        edges: (!late).then_some((unlock, drop)),
+        edges: (!late).then_some((unlock, drop, not_apart)),
     })
 }
 
 /// A side's read in one window ([`side_edges`]): the height over the floor
 /// of the sound 1 its guide found, and its unlock and drop, seconds from
-/// its beat times, unless it was withheld as late.
+/// its beat times, with whether its drop was not apart from the sound
+/// before it ([`Edges::not_apart`]), unless it was withheld as late.
 struct SideEdges {
     sound_1: f32,
-    edges: Option<(f64, f64)>,
+    edges: Option<(f64, f64, bool)>,
 }
 
 /// Which of `heights`, one side's sound 1 in each window of a chunk (None

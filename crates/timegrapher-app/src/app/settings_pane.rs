@@ -75,7 +75,9 @@ impl TimegrapherApp {
         resp
     }
 
-    /// Find the selected input's level control and read it.
+    /// Find the selected input's level control, and read its level off
+    /// the frame (#2736). The automatic gain switch is read from the
+    /// card's own mixer, which answers while a sound server is stuck.
     fn read_gain(&mut self) {
         self.bench.recording.meter.gain_device = self.bench.recording.device.clone();
         // Before the inputs are listed, the system default's level control:
@@ -88,16 +90,64 @@ impl TimegrapherApp {
             (None, false) => Some("default"),
             (None, true) => None,
         };
-        self.bench.recording.meter.gain = id.and_then(InputGain::for_device);
-        self.bench.recording.meter.gain_state = self
-            .bench
-            .recording
-            .meter
-            .gain
-            .as_ref()
-            .and_then(|g| g.read());
-        self.bench.recording.meter.gain_read_at = Instant::now();
+        let gain = id.and_then(InputGain::for_device);
+        let meter = &mut self.bench.recording.meter;
+        if meter.gain != gain {
+            // Another control: the last one's level isn't this one's.
+            meter.gain_state = None;
+        }
+        meter.gain = gain;
+        self.read_level(None);
         self.bench.recording.meter.agc_read = self.input_agc(None).and_then(Result::ok);
+    }
+
+    /// Read the level of the input's level control off the frame, setting
+    /// it to `set` (from 0 to 1) first when asked; a read still under way
+    /// is let go. With no level control, there is no level.
+    pub(super) fn read_level(&mut self, set: Option<f64>) {
+        let meter = &mut self.bench.recording.meter;
+        if set.is_some() && meter.gain_reading.is_some() {
+            // One set at a time: this one goes once the one under way
+            // answers.
+            meter.gain_set_next = set;
+            return;
+        }
+        meter.gain_set_next = None;
+        meter.gain_read_at = Instant::now();
+        meter.gain_reading = meter.gain.clone().map(|g| input_meter::gain_away(g, set));
+        if meter.gain_reading.is_none() {
+            meter.gain_state = None;
+        }
+        self.take_level();
+    }
+
+    /// The level read off the frame, once it has answered.
+    pub(super) fn take_level(&mut self) {
+        let meter = &mut self.bench.recording.meter;
+        let Some(answer) = meter.gain_reading.as_ref().and_then(|a| a.answer()) else {
+            return;
+        };
+        meter.gain_reading = None;
+        meter.gain_read_at = Instant::now();
+        match answer {
+            Ok(done) => {
+                if let Some(set) = done.set {
+                    meter.gain_error = set.err();
+                }
+                // With a set waiting, this answer is older than the level
+                // asked for: the slider keeps that (Trevor 187).
+                if meter.gain_set_next.is_none() {
+                    meter.gain_state = done.state;
+                }
+            }
+            Err(e) => {
+                applog::error(&format!("the input level wasn't read: {e}"));
+                meter.gain_state = None;
+            }
+        }
+        if let Some(level) = meter.gain_set_next.take() {
+            self.read_level(Some(level));
+        }
     }
 
     /// The key Settings keeps the selected input's automatic gain under.
@@ -175,13 +225,13 @@ impl TimegrapherApp {
             });
         }
         let g = self.bench.recording.meter.gain.as_ref()?;
-        self.bench.recording.meter.gain_state.as_ref()?.agc?;
+        g.agc()?;
         if let Some(want) = set {
             if let Err(e) = g.set_agc(want) {
                 return Some(Err(e));
             }
         }
-        g.read()?.agc.map(Ok)
+        g.agc().map(Ok)
     }
 
     /// Turn the selected input's automatic gain off, or leave it on where
@@ -212,21 +262,22 @@ impl TimegrapherApp {
     }
 
     /// Read the picked input's level afresh when it changed or has not
-    /// been read for a while.
+    /// been read for a while, off the frame; a read under way is waited
+    /// on, not asked again (#2736).
     pub(super) fn refresh_gain(&mut self) {
+        self.take_level();
         let every = if self.running() { 2.0 } else { 10.0 };
-        if self.bench.recording.meter.gain_device != self.bench.recording.device
-            || self
-                .bench
-                .recording
-                .meter
-                .gain_read_at
-                .elapsed()
-                .as_secs_f64()
-                > every
+        let meter = &self.bench.recording.meter;
+        if meter.gain_device != self.bench.recording.device
+            || (meter.gain_reading.is_none() && meter.gain_read_at.elapsed().as_secs_f64() > every)
         {
             self.read_gain();
         }
+    }
+
+    /// Whether the input's level is being read off the frame.
+    pub(super) fn reading_level(&self) -> bool {
+        self.bench.recording.meter.gain_reading.is_some()
     }
 
     /// The Input Level slider and its value, `w` wide; where the system
@@ -244,8 +295,11 @@ impl TimegrapherApp {
                     self.bench.recording.meter.gain.clone(),
                     self.bench.recording.meter.gain_state.clone(),
                 ) {
-                    (Some(g), Some(st)) => {
-                        let mut pct = st.level * 100.0;
+                    (Some(_), Some(st)) => {
+                        // On the slider's whole steps: 0.55 * 100 isn't one,
+                        // and the slider would snap it and say it changed
+                        // with no touch (Walter 115).
+                        let mut pct = (st.level * 100.0).round();
                         ui.spacing_mut().slider_width = (w - 64.0).max(60.0);
                         let r = ui
                             .add(
@@ -255,13 +309,14 @@ impl TimegrapherApp {
                             )
                             .on_hover_text(LEVEL_HINT);
                         ui.label(RichText::new(&st.text).color(pal.text_secondary));
-                        // Set it once the drag ends (or on a click or key),
-                        // not on every pixel.
+                        // Set once the drag ends, or on a click or key, not on
+                        // every pixel; on its whole steps, it changes only on
+                        // a touch. Off the frame, as it is read (#2736).
                         if (r.changed() && !r.dragged()) || r.drag_stopped() {
-                            self.bench.recording.meter.gain_error = g.set_level(pct / 100.0).err();
                             applog::info(&format!("input level set to {pct:.0}%"));
-                            self.read_gain();
-                        } else if r.changed() {
+                            self.read_level(Some(pct / 100.0));
+                        }
+                        if r.changed() {
                             if let Some(s) = self.bench.recording.meter.gain_state.as_mut() {
                                 s.level = pct / 100.0;
                             }
@@ -439,21 +494,18 @@ impl TimegrapherApp {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         self.microphone_page(ui);
-                        let listening = self
-                            .bench
-                            .recording
-                            .clock_track
-                            .as_ref()
-                            .map(|t| t.device.clone());
+                        let listening = self.listening_kept();
+                        let names = self.kept_row_names();
                         let timing = self.clock_timing();
                         match settings_window::quartz_section(
                             ui,
                             &self.kept_clocks,
-                            listening.as_deref(),
+                            &names,
+                            listening.as_ref(),
                             timing.as_ref(),
                         ) {
-                            Some(settings_window::QuartzAct::Forget(device)) => {
-                                self.forget_ask = Some(device);
+                            Some(settings_window::QuartzAct::Forget(kept)) => {
+                                self.forget_ask = Some(kept);
                             }
                             Some(settings_window::QuartzAct::Keep) => {
                                 self.keep_clock();
@@ -502,17 +554,20 @@ impl TimegrapherApp {
     pub(super) fn microphone_page(&mut self, ui: &mut egui::Ui) {
         self.refresh_gain();
         let input_fault = self.bench.recording.input_fault.clone();
+        let opening = self.opening_input();
         theme::group(ui, "Microphone", None, |g| {
             let hint = "The microphone to listen to. Show Every Input lists every device the \
                         system offers.";
             // The menu on its own line, the group's width, whatever the
             // device: a long name moves nothing.
+            // An earlier failure isn't this opening's (#2733).
             let caption = match &input_fault {
+                _ if opening => theme::Caption::Text(recording::opening::OPENING_TEXT),
                 Some(f) => theme::Caption::Alert(theme::Alert::Warning, f),
                 None => theme::Caption::Text("The input the watch sits on."),
             };
             g.row_under("Microphone", caption, hint, |ui| {
-                self.device_menu(ui, ui.available_width(), true);
+                self.input_menu(ui, ui.available_width(), true);
             });
             let hint = "List every device the system offers in the microphone menu, with its id";
             g.row(
@@ -568,14 +623,13 @@ impl TimegrapherApp {
     /// Forget asks first, saying what is lost: the kept clock took 20
     /// minutes or more of listening to measure.
     fn forget_dialog(&mut self, ctx: &egui::Context) {
-        let Some(device) = self.forget_ask.clone() else {
+        let Some(asked) = self.forget_ask.clone() else {
             return;
         };
-        let kept = self
-            .kept_clocks
-            .as_ref()
-            .ok()
-            .and_then(|s| s.get(&device))
+        let store = self.kept_clocks.as_ref().ok();
+        let device = self.kept_row_name(&asked);
+        let kept = store
+            .and_then(|s| s.devices.iter().find(|d| d.input() == asked.input()))
             .cloned();
         let mut choice = None;
         let modal = theme::sheet(egui::Id::new("forget clock")).show(ctx, |ui| {
@@ -613,7 +667,7 @@ impl TimegrapherApp {
         if let Some(go) = dialogs::yes_no(choice, &modal) {
             self.forget_ask = None;
             if go {
-                self.forget_clock(&device);
+                self.forget_clock(&asked);
             }
         }
     }
@@ -719,11 +773,61 @@ impl TimegrapherApp {
         });
     }
 
-    /// Forget the kept clock of `device`: its rates are read on its own
+    /// The input listening, with the clock kept for it in the list as
+    /// last read ([`clockstore::ClockStore::for_input`]).
+    pub(super) fn listening_kept(&self) -> Option<settings_window::Listening> {
+        let input = self.bench.recording.clock_track.as_ref()?.input();
+        let kept = match &self.kept_clocks {
+            Ok(s) => s.for_input(&input, self.has_twin(&input)),
+            Err(_) => clockstore::Kept::None,
+        };
+        Some(settings_window::Listening {
+            kept: kept.clock().cloned(),
+            ambiguous: kept == clockstore::Kept::Ambiguous,
+            input,
+        })
+    }
+
+    /// How Quartz Correction names each kept clock, in the list's order:
+    /// where kept clocks share a name, as the microphone menu names its
+    /// input when that is listed and its label is the menu's only one,
+    /// else by its id or "(by name)" ([`clockstore::ClockStore::label`]).
+    pub(super) fn kept_row_names(&self) -> Vec<String> {
+        let Ok(store) = &self.kept_clocks else {
+            return Vec::new();
+        };
+        let menu = capture::choices(&self.bench.recording.devices);
+        let named = |label: &str| menu.iter().filter(|m| m.label == label).count() == 1;
+        let row = |c: &clockstore::DeviceClock| {
+            let label = store.label(c);
+            let listed =
+                c.id.as_ref()
+                    .and_then(|id| menu.iter().find(|m| &m.id == id));
+            match listed {
+                Some(m) if label != c.device && named(&m.label) => m.label.clone(),
+                _ => label,
+            }
+        };
+        store.devices.iter().map(row).collect()
+    }
+
+    /// How Quartz Correction names the kept clock `kept` (its row's name,
+    /// [`Self::kept_row_names`]), for Forget's question and status line.
+    pub(super) fn kept_row_name(&self, kept: &clockstore::DeviceClock) -> String {
+        let Ok(store) = &self.kept_clocks else {
+            return kept.device.clone();
+        };
+        let at = store.devices.iter().position(|d| d.input() == kept.input());
+        at.and_then(|i| self.kept_row_names().get(i).cloned())
+            .unwrap_or_else(|| store.label(kept))
+    }
+
+    /// Forget the kept clock `kept`: its input's rates are read on its own
     /// clock again, here and for the command line and the MCP server.
-    pub(super) fn forget_clock(&mut self, device: &str) {
+    pub(super) fn forget_clock(&mut self, kept: &clockstore::DeviceClock) {
+        let device = self.kept_row_name(kept);
         let forgot = clockstore::ClockStore::update(|s| {
-            s.remove(device);
+            s.remove_input(kept);
             Ok(())
         });
         match forgot {
@@ -735,7 +839,7 @@ impl TimegrapherApp {
                     .recording
                     .clock
                     .as_ref()
-                    .is_some_and(|c| c.device == device)
+                    .is_some_and(|c| c.input() == kept.input())
                 {
                     self.put_input_clock(None);
                 }

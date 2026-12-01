@@ -106,9 +106,8 @@ impl TimegrapherApp {
     /// Set the next test against the `i`th of the watch's full-wind tests
     /// on offer.
     pub(super) fn pick_full_wind(&mut self, i: usize) {
-        if let Some(f) = self.bench.test.guided_choices.get(i) {
-            self.bench.test.guided_earlier = Some(f.clone());
-            self.bench.test.guided_earlier_file = false;
+        if let Some(f) = self.bench.test.guided_choices.get(i).cloned() {
+            self.set_compare_with(Some(f), false);
         }
     }
 
@@ -267,13 +266,14 @@ impl TimegrapherApp {
     /// The take `take`'s hours since full wind written into its session
     /// file through core, and its row and the card read again.
     fn write_take_wind(&mut self, take: &Path, wind_h: Option<f64>) {
+        if self.moving_refuses(take) {
+            return;
+        }
         if let Err(e) = full_wind::set_take_wind_h(take, wind_h) {
             return self.error(format!("Couldn't set the take's wind: {e}"));
         }
         self.bench.take.wind.shown = None;
-        if let Ok(Some(l)) = &mut self.library {
-            l.scan();
-        }
+        self.scan_library();
     }
 
     /// The Listen card's Wind field (#1915). A take opened, or begun

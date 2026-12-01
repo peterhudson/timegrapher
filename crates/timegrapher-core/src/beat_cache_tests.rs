@@ -404,6 +404,26 @@ fn a_copy_keeps_the_culled_sides_edges() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A copy keeps each window's sides whose drop was not apart from the
+/// sound before it, with their edges (`bc/7`, #2641), so a take opened
+/// from its copy screens its unlock beat error on the same edges.
+#[test]
+fn a_copy_keeps_the_sides_not_apart() {
+    let dir = folder("apart");
+    let files = take(&dir);
+    let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
+    let cfg = StreamConfig::default();
+    let (mut log, peak) = crate::stream::analyze_files_peak(&paths, &cfg, |_| {}).unwrap();
+    log.amplitude_windows[0].set_not_apart([Some([-6.25, -0.5]), None]);
+    log.amplitude_windows[2].set_not_apart([None, Some([-6.5, -0.25])]);
+    let (back, _) = decode(&encode(&log, peak)).expect("the copy reads");
+    for (b, w) in back.amplitude_windows.iter().zip(&log.amplitude_windows) {
+        assert_eq!(b.not_apart(), w.not_apart());
+    }
+    assert!(back.amplitude_windows[0].not_apart()[0].is_some());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A window's sides withheld as too faint to read are kept in the copy and
 /// read back, so a take opened from its copy names them as the first read
 /// did (#1738).

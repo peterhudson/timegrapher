@@ -70,6 +70,11 @@ pub struct Part {
     /// The windows' sides the amplitude gate left out (`rows`: the
     /// windows with one).
     pub culled: PartFile,
+    /// The window sides and profiles whose drop was not apart from the
+    /// sound before it (`rows`: its rows; #2641). None in parts written
+    /// before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_apart: Option<PartFile>,
 }
 
 /// One file of a part, as written.
@@ -275,13 +280,18 @@ impl Writer {
                 windows.iter().filter(|w| w.has_culled()).count(),
                 gz(analysis_take::culled_csv(&windows).as_bytes())?,
             ),
+            {
+                let csv = analysis_take::not_apart_csv(&windows, profiles);
+                let rows = csv.lines().count() - 1;
+                (analysis_take::NOT_APART, rows, gz(csv.as_bytes())?)
+            },
         ];
         self.make_dir()?;
         for (kind, _, bytes) in &files {
             crate::library::write_atomic(&self.dir.join(part_name(i, kind)), bytes)?;
         }
         sync_folder(&self.dir)?;
-        let [b, w, p, c] = files.map(|(_, rows, bytes)| PartFile {
+        let [b, w, p, c, a] = files.map(|(_, rows, bytes)| PartFile {
             rows,
             bytes: bytes.len() as u64,
             sha256: sha256_hex(&bytes),
@@ -306,6 +316,7 @@ impl Writer {
             windows: w,
             profiles: p,
             culled: c,
+            not_apart: Some(a),
         });
         if let Err(e) = self.write_header() {
             // Not listed: written again, under the same names, next time.
@@ -545,14 +556,25 @@ fn read_part(dir: &Path, i: usize, part: &Part, bph: u32) -> io::Result<Rows> {
         String::from_utf8(load(kind, f)?).map_err(|e| invalid(format!("{}: {e}", at(kind))))
     };
     let bad = |kind: &'static str| move |e: String| invalid(format!("{}: {e}", at(kind)));
-    use analysis_take::{BEATS, CULLED, PROFILES, WINDOWS};
+    use analysis_take::{BEATS, CULLED, NOT_APART, PROFILES, WINDOWS};
     let (beats, clipped) =
         analysis_take::parse_beats(&text(BEATS, &part.beats)?, bph).map_err(bad(BEATS))?;
     let mut windows =
         analysis_take::parse_windows(&text(WINDOWS, &part.windows)?).map_err(bad(WINDOWS))?;
     analysis_take::parse_culled(&text(CULLED, &part.culled)?, &mut windows).map_err(bad(CULLED))?;
-    let profiles =
+    let mut profiles =
         analysis_take::parse_profiles(&load(PROFILES, &part.profiles)?).map_err(bad(PROFILES))?;
+    if let Some(f) = &part.not_apart {
+        let csv = text(NOT_APART, f)?;
+        if csv.lines().count().saturating_sub(1) != f.rows {
+            return Err(invalid(format!(
+                "{} doesn't hold the rows {HEADER} lists",
+                at(NOT_APART)
+            )));
+        }
+        analysis_take::parse_not_apart(&csv, &mut windows, &mut profiles)
+            .map_err(bad(NOT_APART))?;
+    }
     let culled = windows.iter().filter(|w| w.has_culled()).count();
     for (kind, want, got) in [
         (BEATS, part.beats.rows, beats.len()),
@@ -648,6 +670,84 @@ mod tests {
         let back = read(&take).unwrap().stored;
         assert_eq!(back.header.duration_s, 24.0);
         assert!(!back.header.rate_guessed && !back.log.rate_guessed);
+        let _ = std::fs::remove_dir_all(take);
+    }
+
+    /// A part keeps the window sides whose drop was not apart (#2641) in
+    /// its own file, read back with their edges; a part whose file holds
+    /// other rows than its list says is refused, and a part listed before
+    /// #2641, with no such file, reads as none not apart.
+    #[test]
+    fn a_part_keeps_the_sides_not_apart() {
+        let take = std::env::temp_dir().join(format!("tg-checkpoint-apart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&take);
+        std::fs::create_dir_all(&take).unwrap();
+        let mut w = Writer::new(Writing {
+            take: &take,
+            every_s: 12.0,
+            sample_rate: 48_000,
+            bytes_per_frame: 2,
+            cfg: &StreamConfig::default(),
+            software: serde_json::json!({"name": "timegrapher", "version": "test"}),
+            status: Arc::new(Mutex::new(Checkpointed::default())),
+        });
+        let window = |start_s: f64| AmplitudeWindow {
+            start_s,
+            end_s: start_s + 2.0,
+            even_deg: None,
+            odd_deg: Some(250.0),
+            beat_error_ms: None,
+            beat_error_unlock_ms: Some(0.1),
+            even_unlock_ms: None,
+            odd_unlock_ms: Some(-6.0),
+            even_drop_ms: None,
+            odd_drop_ms: Some(-0.25),
+            extra: None,
+            sound_1: [0.3, 0.3],
+        };
+        let mut ws = vec![window(1.0), window(3.0), window(5.0)];
+        ws[0].set_not_apart([Some([-6.25, -0.5]), None]);
+        ws[2].set_not_apart([Some([-6.5, -0.75]), None]);
+        let windows = vec![(0, ws)];
+        w.after_chunk(
+            &Seen {
+                windows: &windows,
+                ..seen(12.0)
+            },
+            &[],
+            12.0,
+        );
+        let apart = |take: &Path| -> io::Result<Vec<_>> {
+            Ok(read(take)?
+                .stored
+                .log
+                .amplitude_windows
+                .iter()
+                .map(AmplitudeWindow::not_apart)
+                .collect())
+        };
+        assert_eq!(
+            apart(&take).unwrap(),
+            [
+                [Some([-6.25, -0.5]), None],
+                [None, None],
+                [Some([-6.5, -0.75]), None]
+            ]
+        );
+        let list = take.join(DIR).join(HEADER);
+        let kept = std::fs::read_to_string(&list).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        assert_eq!(json["parts"][0]["not_apart"]["rows"], 2);
+        json["parts"][0]["not_apart"]["rows"] = 3.into();
+        std::fs::write(&list, json.to_string()).unwrap();
+        let e = apart(&take).unwrap_err().to_string();
+        assert!(e.contains(analysis_take::NOT_APART), "{e}");
+        json["parts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("not_apart");
+        std::fs::write(&list, json.to_string()).unwrap();
+        assert!(apart(&take).unwrap().iter().all(|a| *a == [None, None]));
         let _ = std::fs::remove_dir_all(take);
     }
 

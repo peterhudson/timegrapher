@@ -220,3 +220,72 @@ fn no_ms_rate_line_no_ms_note() {
     assert!(!html.contains(&timing_swing_text()));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `long`'s text and report, and `series`' text, give the take's length,
+/// its sound, on their Recording line: 40 s of sound with a 30 s pause its
+/// clock log shows reads 0:40, never its 1:10 on true time (Norm on #2351).
+/// Both read paths: a bare file with `--clock`, and a take's folder.
+#[test]
+fn the_recording_line_gives_the_takes_sound_not_its_span_on_true_time() {
+    let dir = std::env::temp_dir().join(format!("tg-long-length-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let take = dir.join("take");
+    std::fs::create_dir_all(&take).unwrap();
+    let run = |args: &[&str]| run_in(&dir, args);
+    let wav = take.join("w.wav");
+    run(&["synth", wav.to_str().unwrap(), "--duration", "40"]);
+    // One entry a second, the system clock stepping 30 s on at 20 s.
+    let log: String = (0..=40)
+        .map(|k| {
+            let t = 1_790_000_000 + k + if k > 20 { 30 } else { 0 };
+            format!("{t}.000000,{}\n", k * 48_000)
+        })
+        .collect();
+    let clock = take.join("clock.csv");
+    std::fs::write(&clock, log).unwrap();
+    std::fs::write(
+        take.join("session.toml"),
+        "[[recording]]\nfile = \"w.wav\"\nposition = \"DU\"\nclock = \"clock.csv\"\nsettle_s = 0.0\n",
+    )
+    .unwrap();
+    let recording = |text: &str| {
+        text.lines()
+            .find(|l| l.starts_with("Recording "))
+            .unwrap_or_else(|| panic!("no Recording line in {text}"))
+            .to_string()
+    };
+    // The bare file sits outside the take's folder, so it is read as sound
+    // files (`read_with`), not as the take's entries (#1573).
+    let alone = dir.join("alone.wav");
+    std::fs::copy(&wav, &alone).unwrap();
+    let bare = [
+        "long",
+        alone.to_str().unwrap(),
+        "--clock",
+        clock.to_str().unwrap(),
+    ];
+    let whole = ["long", take.to_str().unwrap()];
+    for (k, args) in [&bare[..], &whole[..]].into_iter().enumerate() {
+        let out = dir.join(format!("long{k}"));
+        let mut long = args.to_vec();
+        long.extend(["--out", out.to_str().unwrap()]);
+        let text = run(&long);
+        assert!(
+            recording(&text).starts_with("Recording    0:40 at 48000 Hz"),
+            "{args:?}: {text}"
+        );
+        let html = std::fs::read_to_string(out.join("report.html")).unwrap();
+        assert!(
+            html.contains("<tr><th>Recording</th><td>0:40 at 48000 Hz"),
+            "{args:?}: {html}"
+        );
+        let mut series = args.to_vec();
+        series[0] = "series";
+        let text = run(&series);
+        assert!(
+            recording(&text).starts_with("Recording    0:40 at 28800 bph"),
+            "{args:?}: {text}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

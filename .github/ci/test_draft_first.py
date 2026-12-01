@@ -42,18 +42,16 @@ class DraftRule(unittest.TestCase):
         self.assertIn(f"if: &full-suite {FULL}", WORKFLOW)
         found = jobs()
         self.assertIn("quick", found)
-        summaries = {"test-linux-result": "test-linux"}
+        summaries = {"test-linux-result": "test-linux", "test-macos-result": "test-macos"}
         for name, text in found.items():
             if name in ("mode", "quick"):
                 continue
             rule = job_if(text)
             if name == "test-macos-result":
-                # It goes by macOS's build job, which runs off a draft only,
-                # as its halves do (they need it); and also on a push to main
-                # whose macOS jobs skipped as already tested. The mode job
-                # gives no answer on a pull request (tested_at.py), so a
-                # draft still skips it.
-                self.assertEqual(rule, "${{ !cancelled() && (needs.build-macos.result != 'skipped'"
+                # As below, and also on a push to main whose macOS halves
+                # skipped as already tested; the mode job gives no answer on
+                # a pull request (tested_at.py), so a draft still skips it.
+                self.assertEqual(rule, "${{ !cancelled() && (needs.test-macos.result != 'skipped'"
                                        " || needs.mode.outputs.macos_tested_at != '') }}")
                 continue
             if name in summaries:
@@ -61,13 +59,12 @@ class DraftRule(unittest.TestCase):
                 # run there, it would fail on their "skipped".
                 self.assertEqual(rule, f"${{{{ !cancelled() && needs.{summaries[name]}.result != 'skipped' }}}}")
                 continue
-            if name in ("build-macos", "test-macos"):
+            if name == "test-macos":
                 # The full-suite rule, and not on a push to main whose tree
                 # a pull request's full run already passed (tested_at.py).
                 self.assertEqual(rule, "${{ needs.mode.outputs.full == 'true'"
-                                       " && needs.mode.outputs.macos_tested_at == '' }}", name)
-                needs = r"(?m)^    needs: \[mode, build-macos\]$" if name == "test-macos" else r"(?m)^    needs: mode$"
-                self.assertRegex(text, needs, name)
+                                       " && needs.mode.outputs.macos_tested_at == '' }}")
+                self.assertRegex(text, r"(?m)^    needs: mode$", name)
                 continue
             # A job with no `if`, or one that reads the event's draft
             # state, would run on a draft.
@@ -270,18 +267,11 @@ class TestTimes(unittest.TestCase):
         self.assertIn("path: target/nextest/*/junit.xml\n", upload)
         self.assertIn("retention-days: 7\n", upload)
         self.assertIn("!cancelled()", upload)
-        for name in ("test", "test-linux"):
+        for name in ("test", "test-linux", "test-macos"):
             text = jobs()[name]
             self.assertTrue("steps: &test-steps" in text or "steps: *test-steps" in text, name)
         # A re-run job replaces its own report instead of failing.
         self.assertIn("overwrite: true\n", upload)
-        # macOS's halves run from the build job's archive, with steps of
-        # their own, and upload the same report.
-        mac = jobs()["test-macos"]
-        mac_upload = mac.split("      - name: Test times\n", 1)[1].split("\n      - ", 1)[0]
-        for line in ("!cancelled()", "path: target/nextest/*/junit.xml\n",
-                     "retention-days: 7\n", "overwrite: true\n"):
-            self.assertIn(line, mac_upload)
 
     def test_each_test_job_names_its_report_apart(self):
         # Two jobs uploading one name would fail the second upload. The
@@ -348,70 +338,3 @@ class ModeDecides(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-def step(job_text, name):
-    """The text of the step called `name` in a job, up to the next step."""
-    found = re.search(rf"(?ms)^      - name: {re.escape(name)}\n(.*?)(?=^      - |\Z)", job_text)
-    assert found, f"no step {name}"
-    # Its own lines only: not the comments or blank line before the next.
-    return "".join(line for line in found.group(1).splitlines(keepends=True)
-                   if line.startswith("        "))
-
-
-def shared_steps():
-    return WORKFLOW.split("    steps: &test-steps\n", 1)[1].split("\n\n", 1)[0]
-
-
-class MacArchive(unittest.TestCase):
-    """macOS builds its tests once (build-macos) and its halves run them
-    from nextest's archive (#2691). Their steps are copies of the shared
-    test steps, so these keep the copies' rules the same as the shared."""
-
-    def test_the_halves_run_as_the_shared_tests_step_does(self):
-        shared = step(shared_steps(), "Tests")
-        mac = step(jobs()["test-macos"], "Tests")
-        for text in (shared, mac):
-            self.assertIn("--no-fail-fast", text)
-            self.assertIn("TIMEGRAPHER_MCP_TEST_CLI: ${{ github.workspace }}/target/release/timegrapher", text)
-            self.assertIn("        if: steps.changes.outputs.full != 'false'\n", text)
-        self.assertIn("${{ matrix.part && format('--partition slice:{0}', matrix.part) || '' }}", shared)
-        self.assertIn(" --partition slice:${{ matrix.part }} ", mac)
-        # PRs leave the heaviest pure-maths tests to Linux (#1755); main runs all.
-        self.assertIn("github.event_name == 'pull_request' && runner.os != 'Linux' && '--profile pr-off-linux'", shared)
-        self.assertIn("${{ github.event_name == 'pull_request' && '--profile pr-off-linux' || '' }}", mac)
-        # From the build job's archive, unpacked where it was built.
-        self.assertIn('cargo nextest run --archive-file "$RUNNER_TEMP/macos-tests.tar.zst" '
-                      "--extract-to . --extract-overwrite --workspace-remap . ", mac)
-        self.assertNotIn("--release", mac)
-        fetch = step(jobs()["test-macos"], "Fetch the tests")
-        self.assertIn("name: macos-tests\n", fetch)
-        self.assertIn("        if: steps.changes.outputs.full != 'false'\n", fetch)
-
-    def test_the_build_job_archives_and_checks_as_the_shared_steps_do(self):
-        build = jobs()["build-macos"]
-        shared = shared_steps()
-        self.assertIn("    env: *test-env\n", build)
-        archive = step(build, "Build the tests")
-        self.assertIn("        if: steps.changes.outputs.full != 'false'\n", archive)
-        self.assertIn('cargo nextest archive --locked --release ${{ steps.changes.outputs.packages }} '
-                      '--archive-file "$RUNNER_TEMP/macos-tests.tar.zst"', archive)
-        keep = step(build, "Keep the tests for the halves")
-        self.assertIn("name: macos-tests\n", keep)
-        self.assertIn("path: ${{ runner.temp }}/macos-tests.tar.zst\n", keep)
-        self.assertIn("if-no-files-found: error\n", keep)
-        self.assertIn("overwrite: true\n", keep)
-        # fmt, clippy and the doc tests: the shared steps' commands, run
-        # unless the run is light (the doc tests only when not narrow).
-        for command in ("cargo fmt --check",
-                        "cargo clippy --locked --all-targets ${{ steps.changes.outputs.packages }} -- -D warnings"):
-            self.assertIn(f"      - run: {command}\n", shared)
-            self.assertIn(f"      - run: {command}\n        if: steps.changes.outputs.full != 'false'\n", build)
-        doc = step(build, "Doc tests")
-        self.assertEqual(doc, step(shared, "Doc tests").replace("matrix.part != '2/2' && ", ""))
-        self.assertIn("steps.changes.outputs.packages == ''", doc)
-        self.assertIn("run: cargo test --locked --release --doc\n", doc)
-        # The same offline tests as every shared test job.
-        for name in ("Release CI gate tests (offline)", "CI watchdog tests (offline)",
-                     "Packaging script tests (offline)", "Light-run rule tests (offline)"):
-            self.assertEqual(step(build, name), step(shared, name), name)

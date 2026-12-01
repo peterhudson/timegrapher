@@ -34,7 +34,8 @@ pub struct Picker {
 
 impl Picker {
     /// Pick one file, folder or place to save. `then` runs only when one
-    /// was picked.
+    /// was picked; a place to save inside the Watches folder while it is
+    /// being moved is refused, and said (#2728).
     pub fn one(
         dialog: rfd::FileDialog,
         pick: Pick,
@@ -42,6 +43,9 @@ impl Picker {
     ) -> Self {
         let then = move |app: &mut TimegrapherApp, mut picked: Vec<PathBuf>| {
             if let Some(p) = picked.pop() {
+                if pick == Pick::Save && app.moving_refuses(&p) {
+                    return;
+                }
                 then(app, p);
             }
         };

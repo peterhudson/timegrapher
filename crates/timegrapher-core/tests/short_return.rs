@@ -7,6 +7,7 @@
 use timegrapher_core::analysis::{analyze, AnalysisConfig};
 use timegrapher_core::audio::Audio;
 use timegrapher_core::breaks::Break;
+use timegrapher_core::cores::on_every_core;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig, LiveReading, ARRIVING_PAUSE_S, AVERAGES};
 use timegrapher_core::measure::{no_watch_reason_in, Caveat, NoWatchReason};
 use timegrapher_core::session::{self, Measurement};
@@ -246,15 +247,17 @@ fn a_short_return_is_found_and_stops_as_too_short() {
 /// `analyze`'s rate.
 #[test]
 fn a_return_is_read_once_a_window_fits_over_it() {
-    for (back_s, bph) in [15.0, 20.0]
-        .into_iter()
-        .flat_map(|s| [(s, Some(28_800)), (s, None)])
-    {
-        let audio = put_back(7.0, back_s);
+    // Each take is made once and read set and on Auto; the four cases
+    // run over the machine's cores.
+    let takes = [15.0, 20.0].map(|s| (s, put_back(7.0, s)));
+    let cases: Vec<(f64, &Audio, Option<u32>)> = (takes.iter())
+        .flat_map(|(s, audio)| [(*s, audio, Some(28_800)), (*s, audio, None)])
+        .collect();
+    on_every_core(&cases, |&(back_s, audio, bph)| {
         let bph_at = (back_s, bph);
-        let rate = analyze(&audio, &set(bph)).summary.rate_s_per_day;
+        let rate = analyze(audio, &set(bph)).summary.rate_s_per_day;
         let rate = rate.unwrap_or_else(|| panic!("{bph_at:?}: analyze reads a rate"));
-        let (l, readings) = listen(&audio, bph);
+        let (l, readings) = listen(audio, bph);
         let back = back_at(&l, 7.0 + GAP_S);
         for (t, rs) in readings.iter().filter(|(t, _)| *t > 7.0 + GAP_S) {
             for (r, avg) in rs.iter().zip(AVERAGES) {
@@ -270,7 +273,9 @@ fn a_return_is_read_once_a_window_fits_over_it() {
         let read = |r: &LiveReading| r.rate_s_per_day.is_some();
         let ok = |r: &LiveReading| read(r) || (back_s < 20.0 && r.finding_beat);
         assert!(last.iter().all(ok), "{bph_at:?}: {last:?}");
-        let w = whole(&audio, bph);
+        // The saved log, logged once: the whole take's read and each card.
+        let log = saved_log(audio, bph);
+        let w = saved_read(&log, 0.0, log.duration_s);
         let end = l.duration_s();
         let r = l.reading_at(end, end).at_whole_end(&w, end);
         let heard = r.rate_s_per_day.expect("a stopped rate");
@@ -279,12 +284,11 @@ fn a_return_is_read_once_a_window_fits_over_it() {
             "{bph_at:?}: {heard} for {rate}"
         );
         // Stopped, no Average Over is left finding the beat (Walter 46).
-        let log = saved_log(&audio, bph);
         for avg in AVERAGES {
             let r = card(&l, &log, &w, avg);
             assert!(!r.finding_beat, "{bph_at:?}, {avg} s: {r:?}");
         }
-    }
+    });
 }
 
 /// (2) Pure stand noise, and stand noise with a 9 s burst of clicks at
@@ -292,41 +296,44 @@ fn a_return_is_read_once_a_window_fits_over_it() {
 /// stopped.
 #[test]
 fn noise_and_an_irregular_burst_stay_scattered() {
-    for burst in [None, Some((20.0, 9.0))] {
-        let audio = stand_noise(40.0, burst);
-        for bph in [Some(28_800), None] {
-            let at = format!("burst {burst:?}, {bph:?}");
-            let a = analyze(&audio, &set(bph)).summary;
-            assert!(!a.watch_heard, "{at}");
-            assert_ne!(
-                no_watch_reason_in(&a.caveats),
-                Some(NoWatchReason::TooShort),
-                "{at}"
-            );
-            let (l, _) = listen(&audio, bph);
-            let end = l.duration_s();
-            // Live gives no figures and never says too short. (After the
-            // burst, on Auto, a 2 s average says a watch with no beats in
-            // it, as on main.)
-            for &avg in &AVERAGES {
-                let r = l.reading(avg);
-                assert!(r.rate_s_per_day.is_none(), "{at}, {avg} s: {r:?}");
-                assert_ne!(
-                    no_watch_reason_in(&r.caveats),
-                    Some(NoWatchReason::TooShort),
-                    "{at}, {avg} s"
-                );
-            }
-            let w = whole(&audio, bph);
-            let r = l.reading_at(end, end).at_whole_end(&w, end);
-            assert!(!r.watch_heard, "{at}");
+    // Each sound is made once and read set and on Auto; the four cases
+    // run over the machine's cores.
+    let sounds = [None, Some((20.0, 9.0))].map(|burst| (burst, stand_noise(40.0, burst)));
+    let cases: Vec<_> = (sounds.iter())
+        .flat_map(|(burst, audio)| [(*burst, audio, Some(28_800)), (*burst, audio, None)])
+        .collect();
+    on_every_core(&cases, |&(burst, audio, bph)| {
+        let at = format!("burst {burst:?}, {bph:?}");
+        let a = analyze(audio, &set(bph)).summary;
+        assert!(!a.watch_heard, "{at}");
+        assert_ne!(
+            no_watch_reason_in(&a.caveats),
+            Some(NoWatchReason::TooShort),
+            "{at}"
+        );
+        let (l, _) = listen(audio, bph);
+        let end = l.duration_s();
+        // Live gives no figures and never says too short. (After the
+        // burst, on Auto, a 2 s average says a watch with no beats in
+        // it, as on main.)
+        for &avg in &AVERAGES {
+            let r = l.reading(avg);
+            assert!(r.rate_s_per_day.is_none(), "{at}, {avg} s: {r:?}");
             assert_ne!(
                 no_watch_reason_in(&r.caveats),
                 Some(NoWatchReason::TooShort),
-                "{at}"
+                "{at}, {avg} s"
             );
         }
-    }
+        let w = whole(audio, bph);
+        let r = l.reading_at(end, end).at_whole_end(&w, end);
+        assert!(!r.watch_heard, "{at}");
+        assert_ne!(
+            no_watch_reason_in(&r.caveats),
+            Some(NoWatchReason::TooShort),
+            "{at}"
+        );
+    });
 }
 
 /// (4) 9 s, 20 s of noise, 9 s back: `analyze` reads the one window the
@@ -335,7 +342,8 @@ fn noise_and_an_irregular_burst_stay_scattered() {
 #[test]
 fn a_short_return_after_a_read_run_stops_as_analyze_reads() {
     let audio = put_back(9.0, 9.0);
-    for bph in [Some(28_800), None] {
+    // Set and on Auto, side by side.
+    on_every_core(&[Some(28_800), None], |&bph| {
         let rate = analyze(&audio, &set(bph)).summary.rate_s_per_day;
         let rate = rate.unwrap_or_else(|| panic!("{bph:?}: analyze reads a rate"));
         assert!((rate - 4.98).abs() < 0.05, "{bph:?}: {rate}");
@@ -349,7 +357,7 @@ fn a_short_return_after_a_read_run_stops_as_analyze_reads() {
         );
         let heard = r.rate_s_per_day.expect("a stopped rate");
         assert!((heard - rate).abs() < 0.05, "{bph:?}: {heard} for {rate}");
-    }
+    });
 }
 
 /// 7 s, `gap` s of noise, 9 s back.
@@ -393,7 +401,8 @@ fn a_pause_of_a_window_or_more_is_a_watch_arriving() {
 #[test]
 fn a_lift_after_a_read_run_is_never_too_short() {
     let audio = put_back_after(15.0, 40.0, 0.0);
-    for bph in [Some(28_800), None] {
+    // Set and on Auto, side by side.
+    on_every_core(&[Some(28_800), None], |&bph| {
         let (l, readings) = listen(&audio, bph);
         for (t, rs) in &readings {
             for (r, avg) in rs.iter().zip(AVERAGES) {
@@ -418,7 +427,7 @@ fn a_lift_after_a_read_run_is_never_too_short() {
             Some(NoWatchReason::TooShort),
             "{bph:?}"
         );
-    }
+    });
 }
 
 /// The reading of `log` over the span from `from` to `to`, with `breaks`.
@@ -542,7 +551,8 @@ fn a_heard_reading_stops_as_the_whole_take_hears_none() {
 #[test]
 fn a_masked_gap_is_no_pause() {
     let audio = put_back(7.0, 20.0);
-    for bph in [Some(28_800), None] {
+    // Set and on Auto, side by side.
+    on_every_core(&[Some(28_800), None], |&bph| {
         let cfg = LiveConfig {
             analysis: set(bph),
             ..Default::default()
@@ -562,7 +572,7 @@ fn a_masked_gap_is_no_pause() {
                 }
             }
         }
-    }
+    });
 }
 
 /// Once a window fits over a return, it is no longer arriving: on Auto,
@@ -619,16 +629,18 @@ fn an_irregular_return_is_not_found() {
 /// with its reason. One that holds the take reads the whole's, to the bit.
 #[test]
 fn a_stopped_card_reads_its_own_span_after_a_long_run() {
-    for (back_s, bph) in [12.0, 30.0]
-        .into_iter()
-        .flat_map(|s| [(s, Some(28_800)), (s, None)])
-    {
-        let audio = put_back(120.0, back_s);
+    // Each take is made once and read set and on Auto; the four cases
+    // run over the machine's cores.
+    let takes = [12.0, 30.0].map(|s| (s, put_back(120.0, s)));
+    let cases: Vec<(f64, &Audio, Option<u32>)> = (takes.iter())
+        .flat_map(|(s, audio)| [(*s, audio, Some(28_800)), (*s, audio, None)])
+        .collect();
+    on_every_core(&cases, |&(back_s, audio, bph)| {
         let at = (back_s, bph);
-        let log = saved_log(&audio, bph);
+        let log = saved_log(audio, bph);
         let w = saved_read(&log, 0.0, log.duration_s);
         assert!(w.watch_heard, "{at:?}");
-        let (l, _) = listen(&audio, bph);
+        let (l, _) = listen(audio, bph);
         let end = l.duration_s();
         for avg in AVERAGES {
             let r = card(&l, &log, &w, avg);
@@ -664,5 +676,5 @@ fn a_stopped_card_reads_its_own_span_after_a_long_run() {
         let r = card(&l, &log, &w, end);
         assert!(r.whole_take, "{at:?}");
         assert_eq!(r.rate_s_per_day, w.rate_s_per_day, "{at:?}");
-    }
+    });
 }

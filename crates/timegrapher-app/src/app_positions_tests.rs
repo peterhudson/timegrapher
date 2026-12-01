@@ -913,6 +913,131 @@ fn a_ready_test_finds_the_picked_watchs_full_wind() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A full-wind test for Compare With, from the watch named `watch`.
+fn full_wind_named(watch: &str) -> guided::FullWind {
+    guided::FullWind {
+        wind_h: None,
+        against: None,
+        listened: false,
+        format: guided::RESULTS_FORMAT.to_string(),
+        began_utc: String::new(),
+        began_unix: 0.0,
+        watch: watch.into(),
+        calibre: String::new(),
+        bph: None,
+        lift_angle_deg: None,
+        settle_s: None,
+        measure_s: None,
+        positions: Vec::new(),
+    }
+}
+
+/// Compare With is empty, a take being read, or a choice made: a take
+/// still being read when another full-wind test is picked never lands
+/// over it, whichever finishes first, and Start Test waits for a take
+/// being read, then takes what it read, never the choice it replaced
+/// (#2411, Astra finding 10).
+#[test]
+fn a_take_still_read_for_compare_with_never_replaces_a_newer_pick() {
+    let (a, b) = (full_wind_named("A"), full_wind_named("B"));
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.new_take(NewTake::Positions, false);
+    assert_eq!(app.ready_test(), Some(NewTake::Positions));
+    app.bench.test.guided_choices = vec![b.clone()];
+    let earlier = |app: &TimegrapherApp| app.bench.test.guided_earlier.clone();
+    // A's read lands after B is picked: B stays.
+    let (tx, reading) = super::compare_take::Reading::pending("A");
+    app.bench.test.compare_take = Some(reading);
+    app.pick_full_wind(0);
+    let _ = tx.send(Ok(a.clone()));
+    app.poll_compare_take();
+    assert_eq!(earlier(&app), Some(b.clone()), "the newer pick stands");
+    assert!(app.bench.test.compare_take.is_none());
+    assert!(!app.bench.test.guided_earlier_file);
+    // A's read lands before B is picked: B, the later choice.
+    let (tx, reading) = super::compare_take::Reading::pending("A");
+    app.bench.test.compare_take = Some(reading);
+    let _ = tx.send(Ok(a.clone()));
+    app.poll_compare_take();
+    assert_eq!(earlier(&app), Some(a.clone()));
+    assert!(app.bench.test.guided_earlier_file);
+    app.pick_full_wind(0);
+    assert_eq!(earlier(&app), Some(b.clone()));
+    // Cleared while A is read: A never lands either.
+    let (tx, reading) = super::compare_take::Reading::pending("A");
+    app.bench.test.compare_take = Some(reading);
+    app.set_compare_with(None, false);
+    let _ = tx.send(Ok(a.clone()));
+    app.poll_compare_take();
+    assert_eq!(earlier(&app), None);
+    // Start Test pressed while A is read, with B picked before: it
+    // waits, and says why, rather than start against B.
+    app.pick_full_wind(0);
+    let dir = std::env::temp_dir().join(format!("tg-app-2411-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(timegrapher_core::take::MANIFEST), "").unwrap();
+    app.read_compare_take(dir.clone());
+    assert!(app.bench.test.compare_take.is_some(), "being read");
+    assert_eq!(earlier(&app), None, "B is no longer the choice");
+    let why = app.start_test_why_not();
+    assert!(
+        why.as_deref().is_some_and(|w| w.starts_with("Reading ")),
+        "{why:?}"
+    );
+    // Stood in for by a read under the test's own hand.
+    let (tx, reading) = super::compare_take::Reading::pending("A");
+    app.bench.test.compare_take = Some(reading);
+    app.start_ready_test();
+    assert_eq!(app.ready_test(), Some(NewTake::Positions), "still waiting");
+    assert!(app.bench.test.guided.is_none());
+    assert!(app.bench.recording.capture.is_none(), "nothing began");
+    // A lands with the Positions Test pane hidden, so Compare With is
+    // never drawn: the window's frame collects it all the same, and
+    // Start takes A.
+    app.show_pane(Pane::PositionsTest, false);
+    let _ = tx.send(Ok(a.clone()));
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    frames(&mut app, &ctx, 1);
+    assert!(app.bench.test.compare_take.is_none(), "collected");
+    assert_eq!(app.start_test_why_not(), None);
+    assert_eq!(earlier(&app), Some(a.clone()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // A take still being read is let go, and never lands, when Clear is
+    // pressed, when 24 Hours After is toggled (as another watch picked
+    // is), and when the test set up is left.
+    type LetGo = (&'static str, fn(&mut TimegrapherApp));
+    let lets_go: [LetGo; 3] = [
+        ("Clear", |app| {
+            app.positions_pane_action(guided::Action::ClearEarlier, None)
+        }),
+        ("24 Hours After", |app| {
+            app.find_full_wind_at(0.0);
+            app.bench.test.guided_after = !app.bench.test.guided_after;
+            app.find_full_wind_at(0.0);
+        }),
+        ("left", |app| app.leave_ready_test()),
+    ];
+    for (what, go) in lets_go {
+        app.new_take(NewTake::Positions, false);
+        let (tx, reading) = super::compare_take::Reading::pending("A");
+        app.bench.test.compare_take = Some(reading);
+        go(&mut app);
+        assert!(app.bench.test.compare_take.is_none(), "{what}: let go");
+        let _ = tx.send(Ok(a.clone()));
+        frames(&mut app, &ctx, 1);
+        assert_eq!(earlier(&app), None, "{what}: never lands");
+    }
+    // A take being read holds back only a Positions Test: another test
+    // set up starts as it would.
+    app.new_take(NewTake::Poise, false);
+    assert_eq!(app.ready_test(), Some(NewTake::Poise));
+    let (_tx, reading) = super::compare_take::Reading::pending("A");
+    app.bench.test.compare_take = Some(reading);
+    assert_eq!(app.start_test_why_not(), None);
+}
+
 /// A test set up just before the full-wind test's 12 hour mark can
 /// start once the mark passes, and a full-wind take removed is no
 /// longer found: the search sees the time and the takes, not only the
@@ -1678,6 +1803,12 @@ fn a_positions_test_stopped_before_the_beat_is_found_stays_ended() {
             "{case}: {drawn}"
         );
         assert!(!drawn.contains("24 hours after winding"), "{case}: {drawn}");
+        // What the empty table is, plainly, and no fault (#2147).
+        assert!(
+            drawn.contains("The test was stopped before any position was measured."),
+            "{case}: {drawn}"
+        );
+        assert!(!drawn.contains("analysed again"), "{case}: {drawn}");
     }
     let _ = std::fs::remove_dir_all(&base);
 }

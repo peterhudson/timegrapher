@@ -7,8 +7,9 @@
 //!
 //! [`longterm`]: crate::longterm
 
+use crate::dsp::real_fft_plans;
 use crate::longterm::Grid;
-use realfft::{num_complex::Complex, RealFftPlanner};
+use realfft::num_complex::Complex;
 use serde::Serialize;
 
 /// The spectrum, thinned for drawing.
@@ -145,8 +146,7 @@ pub fn welch(g: &Grid, scale: f64, max_points: usize) -> Option<Welch> {
         .map(|i| 0.5 - 0.5 * (std::f64::consts::TAU * (i as f64 + 0.5) / l as f64).cos())
         .collect();
     let wsum: f64 = w.iter().sum();
-    let mut planner = RealFftPlanner::<f64>::new();
-    let fwd = planner.plan_fft_forward(l);
+    let (fwd, _) = real_fft_plans(l);
     let mut power = vec![0.0; l / 2 + 1];
     let mut segments = 0;
     let mut buf = vec![0.0; l];
@@ -325,8 +325,7 @@ pub fn amplitude_spectrum(
     }
     let mean = swy / sw;
     let l = n.next_power_of_two();
-    let mut planner = RealFftPlanner::<f64>::new();
-    let fwd = planner.plan_fft_forward(l);
+    let (fwd, _) = real_fft_plans(l);
     let transform = |mut buf: Vec<f64>| {
         let mut out = fwd.make_output_vec();
         fwd.process(&mut buf, &mut out).ok().map(|_| out)
@@ -889,10 +888,10 @@ mod tests {
             .collect();
         let m = y.iter().zip(&w).map(|(v, w)| v * w).sum::<f64>() / w.iter().sum::<f64>();
         let mut buf: Vec<f64> = y.iter().zip(&w).map(|(v, w)| (v - m) * w).collect();
-        let mut out = RealFftPlanner::<f64>::new()
+        let mut out = realfft::RealFftPlanner::<f64>::new()
             .plan_fft_forward(n)
             .make_output_vec();
-        RealFftPlanner::<f64>::new()
+        realfft::RealFftPlanner::<f64>::new()
             .plan_fft_forward(n)
             .process(&mut buf, &mut out)
             .unwrap();
