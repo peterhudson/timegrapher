@@ -2026,3 +2026,48 @@ fn the_measuring_counter_writes_its_total_as_the_field_does() {
         "Measuring, 12 s of 45 s"
     );
 }
+
+/// A condition note names its stop as its table does (#2128): by the
+/// hour in Dynamic Poise, with both codes in the Positions Test.
+#[test]
+fn a_condition_note_names_its_stop_as_its_table_does() {
+    let mut readings = six_readings();
+    for r in &mut readings {
+        r.measurement.clipped_beats = 10;
+        r.measurement.clipped_fraction = 0.1;
+    }
+    let poise = table(&readings, Kind::Poise).notes;
+    let note = "Crown Down (9H): clipping on 10% of beats";
+    assert!(poise.iter().any(|n| n == note), "{poise:?}");
+    assert!(!poise.iter().any(|n| n.contains("(CD")), "{poise:?}");
+    let six = table(&readings, Kind::Positions).notes;
+    let note = "Crown Down (CD, 9H): clipping on 10% of beats";
+    assert!(six.iter().any(|n| n == note), "{six:?}");
+}
+
+/// The Start button's hover and the footer write Settle and Each
+/// Position as their fields do, at a minute and under (#1960, #2128).
+#[test]
+fn the_start_hover_and_footer_write_each_length_as_its_field_does() {
+    let t = Test::poise().timed(60.0, 60.0);
+    assert_eq!(
+        t.start_hint(1),
+        "Press once the watch is 7:30 up: it settles for 1 min, then 7:30 Up is measured \
+         for 1 min"
+    );
+    assert!(
+        t.footer_text()
+            .starts_with("Each position settles 1 min and is measured for 1 min. Beat"),
+        "{}",
+        t.footer_text()
+    );
+    let t = Test::poise().timed(20.0, 45.0);
+    assert_eq!(
+        t.start_hint(1),
+        "Press once the watch is 7:30 up: it settles for 20 s, then 7:30 Up is measured \
+         for 45 s"
+    );
+    assert!(t
+        .footer_text()
+        .starts_with("Each position settles 20 s and is measured for 45 s. Beat"));
+}

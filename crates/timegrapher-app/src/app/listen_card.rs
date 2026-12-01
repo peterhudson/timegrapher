@@ -118,11 +118,7 @@ impl TimegrapherApp {
         let pal = theme::pal(ui);
         let here = self.shown_position();
         let rows = CardRows::of(ui.max_rect().expand(f32::from(theme::CARD_PADDING)));
-        let settle = format!(
-            "Each change of position settles for {} (Settle, on the Positions Test pane), \
-             and those seconds are left out of the readings.",
-            timegrapher_core::figure_text::duration_text(self.session.settle_len())
-        );
+        let settle = settle_hint(self.session.settle_len());
         let codes = position_codes(here);
         let ten = self.card_ten();
         let side = if compact {
@@ -2582,4 +2578,14 @@ fn position_codes(p: Position) -> String {
     } else {
         format!("{} · {}", p.code(), p.witschi())
     }
+}
+
+/// The Current Position card's Settle line, the length as the Settle
+/// field writes it (core `figure_text::duration_text`, #2128).
+pub(super) fn settle_hint(settle_s: f64) -> String {
+    format!(
+        "Each change of position settles for {} (Settle, on the Positions Test pane), \
+         and those seconds are left out of the readings.",
+        timegrapher_core::figure_text::duration_text(settle_s)
+    )
 }

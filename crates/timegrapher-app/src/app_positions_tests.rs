@@ -430,6 +430,12 @@ fn the_distributions_take_the_windows_of_the_position_now() {
     }
 }
 
+/// A stop marked under 10 s is listed for the Dynamic Poise pane by the
+/// name its table gives it, by the hour (#2128).
+fn short_named_by_the_hour(t: &guided::FreeTable) {
+    assert!(t.short.iter().any(|s| s.0 == "Crown Up (3H)"), "{t:?}");
+}
+
 /// With no guided test, the Positions Test pane reads every position
 /// marked in the take: each one's settled duration and readings, the
 /// positions never marked, and the largest rate difference.
@@ -570,6 +576,7 @@ fn the_positions_table_reads_a_free_take() {
     let t = app.free_table(&egui::Context::default()).unwrap();
     let cu = t.rows.iter().find(|r| r.0 == "Crown Up (CU, 3H)").unwrap();
     assert_eq!(cu.2, guided::FreeCell::Short, "{t:?}");
+    short_named_by_the_hour(&t);
     // Twelve seconds more: 17 s measured, which holds a whole 10 s
     // reading on the take's tiling (readings start on multiples of 5 s,
     // #636) whatever the position's phase.

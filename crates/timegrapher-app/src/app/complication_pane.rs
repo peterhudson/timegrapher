@@ -933,6 +933,11 @@ mod tests {
             at_60.contains("\n3. It measures it for 1 min and fills in its row.\n"),
             "{at_60}"
         );
+        let settle_60 = about_text(60.0, 45.0, false);
+        assert!(
+            settle_60.contains("\n2. It lets the watch settle 1 min.\n"),
+            "{settle_60}"
+        );
         let at_45 = about_text(20.0, 45.0, false);
         assert!(
             at_45.contains("\n3. It measures it for 45 s and fills in its row.\n"),

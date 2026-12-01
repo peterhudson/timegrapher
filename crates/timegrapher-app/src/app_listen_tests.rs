@@ -1862,3 +1862,17 @@ fn the_beat_error_card_knows_when_the_sound_is_over() {
     let back = app.beat_error_words(None, Some(&r));
     assert_eq!(back, words(Wait::TickAndTock), "the strip moved back");
 }
+
+/// The Current Position card's Settle line writes the length as the
+/// Settle field does (#1960, #2128): "1 min" at 60 s, never "60 s".
+#[test]
+fn the_cards_settle_line_writes_its_length_as_the_field_does() {
+    assert_eq!(
+        listen_card::settle_hint(60.0),
+        "Each change of position settles for 1 min (Settle, on the Positions Test pane), \
+         and those seconds are left out of the readings."
+    );
+    assert!(
+        listen_card::settle_hint(20.0).starts_with("Each change of position settles for 20 s (")
+    );
+}

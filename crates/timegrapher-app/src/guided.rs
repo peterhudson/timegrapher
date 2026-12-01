@@ -14,6 +14,7 @@ pub(crate) use complication_grid::complication_hover_ids;
 use complication_grid::{complication_grid, complication_text};
 mod free_grid;
 mod heard;
+mod words;
 use crate::app::Position;
 use crate::theme;
 use eframe::egui::{self, RichText, Vec2};
@@ -29,6 +30,7 @@ use timegrapher_core::session::{self, Measurement, Reading, SourcedFigures};
 use timegrapher_core::steadiness::SeriesKind;
 use timegrapher_core::stream::BeatLog;
 use timegrapher_core::{complication, csv, poise, text_report};
+pub use words::position_label;
 
 /// The file a finished test just after winding is saved to, from the
 /// pane or beside a saved take, for the same six positions 24
@@ -258,15 +260,6 @@ impl Kind {
             Kind::Positions => NOT_USED,
             Kind::Poise => NOT_USED_POISE,
             Kind::Complication => NOT_USED_COMPLICATION,
-        }
-    }
-
-    /// A position in the test's table, Copy, CSV and notes: Dynamic Poise's
-    /// by the hour, "Crown Down (9H)", else "Crown Up (CU, 3H)" (#2128).
-    pub fn row_label(self, p: session::Position) -> String {
-        match self {
-            Kind::Poise => p.label(),
-            Kind::Positions | Kind::Complication => position_label(p),
         }
     }
 
@@ -1144,7 +1137,6 @@ fn step_buttons(
     first_w: f32,
     restart_w: f32,
 ) -> Option<Action> {
-    let (settle, measure) = (test.settle_s, test.measure_s);
     let code = test.step_code(test.step);
     let name = test.step_name(test.step);
     let state = test.step_state(test.step);
@@ -1159,14 +1151,7 @@ fn step_buttons(
             let (next, next_hint) = match test.next_position() {
                 Some(_) => (
                     format!("Start {} Measurement", test.step_code(n)),
-                    format!(
-                        "Press once the watch is {}: it settles for {}, then {} is \
-                         measured for {}",
-                        test.step_state(n),
-                        duration_text(settle),
-                        test.step_name(n),
-                        duration_text(measure)
-                    ),
+                    test.start_hint(n),
                 ),
                 None => (String::new(), String::new()),
             };
@@ -2235,16 +2220,9 @@ fn test_footer(ui: &mut egui::Ui, t: &Test) {
     let pal = theme::pal(ui);
     ui.add(
         egui::Label::new(
-            RichText::new(format!(
-                "Each position settles {} and is measured for {}. Beat error is a \
-                     size: which beat is longer depends on the beat the analysis locked \
-                     on first. Save the session to keep the positions with the sound; \
-                     the command line reads it the same way.",
-                duration_text(t.settle_s),
-                duration_text(t.measure_s)
-            ))
-            .small()
-            .color(pal.text_tertiary),
+            RichText::new(t.footer_text())
+                .small()
+                .color(pal.text_tertiary),
         )
         .wrap(),
     );
@@ -2564,12 +2542,6 @@ pub fn saved_comparison(later: &FullWind) -> Option<Comparison> {
     )
 }
 
-/// A position as the app names it: "Crown Up (CU, 3H)", the hobby
-/// code with the Swiss laboratory name beside it, or "Dial Up (DU)".
-pub fn position_label(p: session::Position) -> String {
-    p.display_label()
-}
-
 /// The table as text a spreadsheet takes: a header, a row for each
 /// position, the means, then the largest difference, the vertical less
 /// horizontal figures and any conditions, one a line. Fields are split by
@@ -2820,8 +2792,8 @@ fn rows_text(readings: &[Reading], kind: Kind, sep: char) -> String {
     out
 }
 
-/// The Dynamic Poise table's Mean rate, and its name on the picture's
-/// mean line and ring, "Mean +4.0", as the table's Mean row shows it.
+/// The Dynamic Poise table's Average rate, and its name on the picture's
+/// average line and ring, "Average +4.0", as its Average row shows it.
 pub fn poise_mean(readings: &[Reading]) -> Option<(f64, String)> {
     let m = timegrapher_core::poise_picture::mean(readings)?;
     Some((m, timegrapher_core::poise_picture::mean_name(m)))

@@ -1,0 +1,54 @@
+//! How a guided test names a position and a length in its words: its
+//! table, Copy, CSV and notes, its Start button's hover and its footer
+//! (Hugh on #2128). Lengths are core `figure_text::duration_text`, as the
+//! Settle and Each Position fields write them (#1960).
+
+use super::{Kind, Test};
+use timegrapher_core::figure_text::duration_text;
+use timegrapher_core::session;
+
+/// A position as the app names it: "Crown Up (CU, 3H)", the hobby
+/// code with the Swiss laboratory name beside it, or "Dial Up (DU)".
+pub fn position_label(p: session::Position) -> String {
+    p.display_label()
+}
+
+impl Kind {
+    /// A position in the test's table, Copy, CSV and notes: Dynamic Poise's
+    /// by the hour, "Crown Down (9H)", whose buttons, chips and picture all
+    /// say the hour, else "Crown Up (CU, 3H)" ([`position_label`]).
+    pub fn row_label(self, p: session::Position) -> String {
+        match self {
+            Kind::Poise => p.label(),
+            Kind::Positions | Kind::Complication => position_label(p),
+        }
+    }
+}
+
+impl Test {
+    /// The hover on Start Measurement for step `n`: "Press once the watch
+    /// is crown up: it settles for 20 s, then Crown Up is measured for 1
+    /// min".
+    pub(super) fn start_hint(&self, n: usize) -> String {
+        format!(
+            "Press once the watch is {}: it settles for {}, then {} is measured for {}",
+            self.step_state(n),
+            duration_text(self.settle_s),
+            self.step_name(n),
+            duration_text(self.measure_s)
+        )
+    }
+
+    /// The line under a test's table: how long each position settles and
+    /// is measured, and how to read and keep the results.
+    pub(super) fn footer_text(&self) -> String {
+        format!(
+            "Each position settles {} and is measured for {}. Beat error is a size: \
+             which beat is longer depends on the beat the analysis locked on first. \
+             Save the session to keep the positions with the sound; the command line \
+             reads it the same way.",
+            duration_text(self.settle_s),
+            duration_text(self.measure_s)
+        )
+    }
+}
