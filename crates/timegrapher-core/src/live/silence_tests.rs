@@ -174,6 +174,16 @@ fn a_pass_reads_the_sound_after_a_digital_silence() {
         2500
     );
     assert_eq!(
+        sound_after_silence(&cat(&[sound(1000), zeros(1000), sound(2000)]), fs),
+        2000,
+        "exactly a second is a silence"
+    );
+    assert_eq!(
+        sound_after_silence(&cat(&[sound(1000), zeros(999), sound(2001)]), fs),
+        0,
+        "a sample short of a second is not"
+    );
+    assert_eq!(
         sound_after_silence(&cat(&[sound(1000), zeros(900), sound(2100)]), fs),
         0,
         "shorter than the slowest beat: a quiet between beats"
@@ -196,4 +206,44 @@ fn a_pass_reads_the_sound_after_a_digital_silence() {
     let wait = |z: usize| pass_sound(&cat(&[zeros(1000 + z), sound(4000 - z)]), 4000, fs, 3.0);
     assert_eq!(wait(1000), Some(1000));
     assert_eq!(wait(1001), None);
+}
+
+/// One watch, then a digital silence of 5.5 s or 6 s, then another at
+/// another rate, on Auto: the lock is let go over the silence, as after
+/// as long a stretch of quiet passes, and the second watch is read at its
+/// own rate (Norm 114 on #2786).
+#[test]
+fn a_new_watch_after_a_long_silence_is_guessed_afresh() {
+    let watch = |bph: u32, duration_s: f64| {
+        generate(
+            &SynthConfig {
+                duration_s,
+                bph,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        )
+        .samples
+    };
+    for silence_s in [5.5, 6.0] {
+        for (first, then) in [(18_000, 28_800), (28_800, 18_000)] {
+            let mut s = watch(first, 15.0);
+            s.extend(std::iter::repeat_n(0.0, (silence_s * FS as f64) as usize));
+            s.extend(watch(then, 30.0));
+            let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+            for c in s.chunks(FS as usize / 10) {
+                live.push(c);
+            }
+            let r = live.reading(10.0);
+            let case = format!("{first} then {then} across {silence_s} s");
+            assert_eq!(r.bph, Some(then), "{case}");
+            assert!(
+                r.rate_s_per_day
+                    .is_some_and(|v| (v - SYNTH_RATE).abs() < 1.0),
+                "{case}: {:?}",
+                r.rate_s_per_day
+            );
+        }
+    }
 }
