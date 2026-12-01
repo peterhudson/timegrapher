@@ -1245,7 +1245,7 @@ fn a_settle_changed_after_a_test_leaves_the_test_alone() {
 /// loaded again give it back to the session.
 #[test]
 fn the_strip_and_the_test_read_one_settle() {
-    let base = std::env::temp_dir().join(format!("tg-app-one-settle-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("otg-app-settle-record-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let mut app = synthetic(20.0, 0.0);
@@ -2317,4 +2317,363 @@ fn a_kept_position_heard_at_another_rate_gives_no_figures() {
         "{dd:?}"
     );
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Dial Up marked at the take's start and left at 13 s, within the 20 s
+/// Settle: This Take says it ended in its Settle, with core's hover, not
+/// "Not marked"; the strip draws the whole stretch as one settle band,
+/// live as reopened, and its hover says it ended in its Settle (Hugh 102
+/// on #2159, Walter's walk of #2148).
+#[test]
+fn a_position_left_within_its_settle_ended_in_settle_live_and_reopened() {
+    let base = std::env::temp_dir().join(format!("tg-app-ended-settle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = moved_on_at_13_s(&base);
+    let ctx = egui::Context::default();
+    let du_cell = |app: &TimegrapherApp| {
+        let t = app.free_table(&ctx).expect("a table");
+        t.rows
+            .iter()
+            .find(|r| r.0 == "Dial Up (DU)")
+            .unwrap()
+            .2
+            .clone()
+    };
+    let live_cell = du_cell(&app);
+    let guided::FreeCell::EndedInSettle(marked_s, ended_s, settle_s) = live_cell else {
+        panic!("{live_cell:?}");
+    };
+    assert_eq!(marked_s, 0.0);
+    assert!((ended_s - 13.0).abs() < 0.05, "{ended_s}");
+    assert_eq!(settle_s, 20.0);
+    assert_eq!(
+        guided::row_hover(&live_cell).as_deref(),
+        Some("Marked at 0 s; it ended at 13 s, within the 20 s Settle, so nothing was read.")
+    );
+    // A position never marked keeps its own words.
+    let t = app.free_table(&ctx).unwrap();
+    let cu = t.rows.iter().find(|r| r.0 == "Crown Up (CU, 3H)").unwrap();
+    assert_eq!(cu.2, guided::FreeCell::NotMarked);
+    assert_eq!(guided::row_hover(&cu.2), None);
+    // The strip's band over it, and what it says on hover.
+    let band = |app: &TimegrapherApp| {
+        let settles = app.strip_settles();
+        let ended: Vec<(f64, f64)> = app
+            .ended_in_settle()
+            .into_iter()
+            .map(|(a, b, _)| (a, b))
+            .collect();
+        let (a, b, _) = app.session.position_spans(app.bench.take.position)[0];
+        let (a, b) = (a.max(0.0), b);
+        let s = crate::strip::settle_band(a, b, &settles).expect("a settle band");
+        let said = crate::strip::band_hover(a, b, s, "Dial Up (DU)", &ended);
+        (settles, s, said)
+    };
+    let (live_settles, live_band, live_said) = band(&app);
+    assert!(
+        live_band.0 == 0.0 && (live_band.1 - 13.0).abs() < 0.05,
+        "{live_band:?}"
+    );
+    assert_eq!(live_said, "Dial Up (DU) ended in Settle, 13 s: not read");
+    assert_live_marks_exactly(&app);
+    // Reopened, the same.
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    let saved = app
+        .session
+        .saved_to()
+        .map(Path::to_path_buf)
+        .expect("saved");
+    let again = opened_at_settle_20(&saved);
+    let (opened_settles, opened_band, opened_said) = band(&again);
+    assert_eq!(opened_said, live_said);
+    let near = |x: (f64, f64), y: (f64, f64)| (x.0 - y.0).abs() < 0.05 && (x.1 - y.1).abs() < 0.05;
+    assert!(
+        near(opened_band, live_band),
+        "{opened_band:?} {live_band:?}"
+    );
+    assert_eq!(
+        opened_settles.len(),
+        live_settles.len(),
+        "{opened_settles:?} {live_settles:?}"
+    );
+    for (o, l) in opened_settles.iter().zip(&live_settles) {
+        assert!(near((o.0, o.1), (l.0, l.1)) && o.2 == l.2, "{o:?} {l:?}");
+    }
+    assert!(
+        matches!(du_cell(&again), guided::FreeCell::EndedInSettle(..)),
+        "{:?}",
+        du_cell(&again)
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take on the microphone, saved as it records under `base/kept`: Dial
+/// Up from its start, moved to Dial Down at 13 s, 53 s in all, Settle 20 s.
+fn moved_on_at_13_s(base: &Path) -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.bph = Some(28800);
+    app.reset_session(48000, "test".into());
+    app.session.set_settle_s(20.0);
+    app.session.listen();
+    let audio = generate(
+        &SynthConfig {
+            duration_s: 53.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let moved = 13 * 48000;
+    let began = std::time::SystemTime::now();
+    let info = app.info("test", 48000, 16);
+    app.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
+    // Three blocks, so the clock log has the three entries it needs.
+    let half = moved + 20 * 48000;
+    let parts = [
+        (&audio.samples[..moved], 13),
+        (&audio.samples[moved..half], 33),
+        (&audio.samples[half..], 53),
+    ];
+    for (i, (part, at)) in parts.into_iter().enumerate() {
+        let block = timegrapher_core::capture::Block {
+            samples: part.to_vec(),
+            at: began + std::time::Duration::from_secs(at),
+        };
+        let r = app.session.recorder.as_mut().unwrap();
+        r.write(&block).unwrap();
+        for samples in block.samples.chunks(960) {
+            app.bench.recording.live.as_mut().unwrap().push(samples);
+        }
+        if i == 0 {
+            app.change_position(Position::DialDown);
+        }
+    }
+    app.session.recorder.as_mut().unwrap().flush().unwrap();
+    app
+}
+
+/// The take at `saved` opened again, Settle 20 s.
+fn opened_at_settle_20(saved: &Path) -> TimegrapherApp {
+    let mut again = TimegrapherApp::with_devices(Vec::new(), None);
+    again.session.set_settle_s(20.0);
+    again.start_batch(saved);
+    let t0 = Instant::now();
+    while again.bench.recording.batch.is_some() && t0.elapsed().as_secs() < 120 {
+        again.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    again
+}
+
+/// `app` as [`moved_on_at_13_s`] left it, exactly: Dial Up alone ended in
+/// its Settle; the strip one settle band, Dial Up's 13 s then Dial Down's
+/// 20 s Settle, never the read Dial Down after; Dial Down's band an
+/// ordinary settling; and Dial Down, read, keeps its figures whatever is
+/// passed to mark (Trevor on #2797).
+fn assert_live_marks_exactly(app: &TimegrapherApp) {
+    let ended = app.ended_in_settle();
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    assert!(
+        ended[0].0 == 0.0 && (ended[0].1 - 13.0).abs() < 0.05,
+        "{ended:?}"
+    );
+    assert_eq!(ended[0].2, Position::DialUp);
+    let settles = app.strip_settles();
+    assert_eq!(settles.len(), 1, "{settles:?}");
+    assert!(
+        settles[0].0 == 0.0 && (settles[0].1 - 33.0).abs() < 0.05,
+        "{settles:?}"
+    );
+    assert_eq!(settles[0].2, guided::SETTLING);
+    let dd = crate::strip::settle_band(ended[0].1, 53.0, &settles).expect("Dial Down's band");
+    let ended_at: Vec<(f64, f64)> = ended.iter().map(|e| (e.0, e.1)).collect();
+    assert_eq!(
+        crate::strip::band_hover(ended[0].1, 53.0, dd, "Dial Down (DD)", &ended_at),
+        "Settling, 20 s: not read"
+    );
+    let mut t = app.free_table(&egui::Context::default()).unwrap();
+    let read = |t: &guided::FreeTable| {
+        t.rows
+            .iter()
+            .find(|r| r.0 == "Dial Down (DD)")
+            .unwrap()
+            .2
+            .clone()
+    };
+    assert!(matches!(read(&t), guided::FreeCell::Read(..)), "{t:?}");
+    guided::mark_ended_in_settle(&mut t, &[(0.0, 13.0, "Dial Down (DD)".into())], 20.0);
+    assert!(matches!(read(&t), guided::FreeCell::Read(..)), "{t:?}");
+}
+
+/// While listening, the stretch under way is not ended in its Settle, even
+/// inside it; once stopped inside its Settle it is, ending at the end of
+/// the sound, and This Take, as the window reads it, says so (Hugh 102 and
+/// Trevor on #2797: the reason for "ended", not "moved").
+#[test]
+fn a_take_stopped_in_its_settle_ended_there_and_one_listening_has_not() {
+    let base = std::env::temp_dir().join(format!("tg-app-stopped-settle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = moved_on_at_13_s(&base);
+    let _tx = super::tests::queued_capture(&mut app, &base.join("input"));
+    assert!(app.running());
+    app.change_position(Position::CrownUp);
+    let more = generate(
+        &SynthConfig {
+            duration_s: 10.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    for samples in more.samples.chunks(960) {
+        app.bench.recording.live.as_mut().unwrap().push(samples);
+    }
+    let ended = app.ended_in_settle();
+    assert_eq!(ended.len(), 1, "listening: {ended:?}");
+    assert_eq!(ended[0].2, Position::DialUp);
+    let cu = |t: &guided::FreeTable| {
+        t.rows
+            .iter()
+            .find(|r| r.0 == "Crown Up (CU, 3H)")
+            .unwrap()
+            .2
+            .clone()
+    };
+    let ctx = egui::Context::default();
+    assert_eq!(
+        cu(&app.free_table(&ctx).unwrap()),
+        guided::FreeCell::NotMarked
+    );
+    // Stopped: Crown Up ended in its Settle, at the end of the sound.
+    app.bench.recording.capture = None;
+    let sound = app.bench.recording.live.as_ref().unwrap().duration_s();
+    assert!(
+        app.latest_s() < sound - 0.01,
+        "the last beat before the sound's end"
+    );
+    let ended = app.ended_in_settle();
+    assert_eq!(ended.len(), 2, "stopped: {ended:?}");
+    assert_eq!(ended[1].2, Position::CrownUp);
+    assert!((ended[1].0 - 53.0).abs() < 0.05, "{ended:?}");
+    assert!((ended[1].1 - sound).abs() < 1e-9, "{ended:?} {sound}");
+    let t0 = Instant::now();
+    let shown = loop {
+        if let Some(t) = app.free_table_shown(&ctx) {
+            break t;
+        }
+        assert!(t0.elapsed().as_secs() < 60, "a table");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(
+        cu(&shown),
+        guided::FreeCell::EndedInSettle(ended[1].0, sound, 20.0)
+    );
+    assert!(
+        matches!(shown.rows[0].2, guided::FreeCell::EndedInSettle(..)),
+        "Dial Up: {shown:?}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// What the window draws: This Take's Dial Up row and the strip's bands
+/// say on hover what core words, and a guided test, which marks its own
+/// settling, draws no band for a stretch ended in its Settle (Trevor on
+/// #2797).
+#[test]
+fn the_window_draws_ended_in_settle_hovers_and_a_test_draws_none() {
+    let base = std::env::temp_dir().join(format!("tg-app-drawn-settle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = moved_on_at_13_s(&base);
+    app.bench.panes_view.strip.span_s = 60.0;
+    let table = hovers_over(
+        &mut app,
+        |app, ui| app.positions_pane(ui),
+        &["Dial Up (DU)"],
+    );
+    assert!(
+        table.iter().any(|h| h
+            == "Marked at 0 s; it ended at 13 s, within the 20 s Settle, so nothing was read."),
+        "{table:?}"
+    );
+    let strip = hovers_over(
+        &mut app,
+        |app, ui| app.strip_pane(ui),
+        &["Settling", "STL", "S"],
+    );
+    for want in [
+        "Dial Up (DU) ended in Settle, 13 s: not read",
+        "Settling, 20 s: not read",
+    ] {
+        assert!(strip.iter().any(|h| h == want), "{want}: {strip:?}");
+    }
+    // In a guided test, none.
+    let mut test = guided::Test::new();
+    test.tick(30.0);
+    app.bench.test.guided_unused = test.unused(40.0);
+    assert!(app.in_test());
+    assert!(app.strip_ended().is_empty());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Each hover the pane `draw` shows over a piece of its text that is one
+/// of `words`, the pointer on each in turn.
+fn hovers_over(
+    app: &mut TimegrapherApp,
+    draw: impl Fn(&mut TimegrapherApp, &mut egui::Ui),
+    words: &[&str],
+) -> Vec<String> {
+    let ctx = themed();
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let pass = |app: &mut TimegrapherApp, at: Option<egui::Pos2>| {
+        let input = egui::RawInput {
+            events: at.map(egui::Event::PointerMoved).into_iter().collect(),
+            ..super::tests::screen()
+        };
+        ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| draw(app, ui));
+        })
+    };
+    let texts = |out: &egui::FullOutput| -> Vec<(String, egui::Pos2)> {
+        out.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()).center(),
+                )),
+                _ => None,
+            })
+            .collect()
+    };
+    // The background reads come in over a few frames.
+    let mut spots = Vec::new();
+    for _ in 0..50 {
+        spots = texts(&pass(app, None))
+            .into_iter()
+            .filter(|t| words.contains(&t.0.as_str()))
+            .map(|t| t.1)
+            .collect();
+        if !spots.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let mut hovers = Vec::new();
+    for at in spots {
+        for _ in 0..3 {
+            hovers.extend(
+                texts(&pass(app, Some(at)))
+                    .into_iter()
+                    .map(|t| t.0)
+                    .filter(|t| !words.contains(&t.as_str())),
+            );
+        }
+    }
+    hovers.sort();
+    hovers.dedup();
+    hovers
 }

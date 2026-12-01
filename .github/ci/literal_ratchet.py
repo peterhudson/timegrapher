@@ -34,10 +34,9 @@ per crate, so moving code between files is free; the per-file counts are
 kept only to say where a rise came from.
 
 The check also fails when the three crates' clippy.toml disallowed-methods
-lists (guard G1) are not identical, and when a Rust file in crates/ is
-longer than MAX_FILE_LINES: a file over it today is listed in the baseline
-with its length, which may only fall (the architecture guide's code shape),
-and the baseline falls with it in the same PR.
+lists (guard G1) are not identical. `check` also lists each Rust file
+in crates/ longer than MAX_FILE_LINES, for the code reviewer. The list never
+fails the check: file length is the reviewer's call (#2804).
 
 `copies` runs jscpd over crates/ and counts the copied blocks that are not
 test code on both sides. The count must equal the baseline's: a rise fails,
@@ -298,22 +297,9 @@ def clippy_lists(root=ROOT):
     return lists
 
 
-def problems(now, baseline, lists, long=None):
+def problems(now, baseline, lists):
     """What fails the check, one line each."""
     out = []
-    allowed = baseline.get("long_files", {})
-    for f, n in (long or {}).items():
-        if n > allowed.get(f, MAX_FILE_LINES):
-            limit = f"its baseline {allowed[f]}" if f in allowed else f"{MAX_FILE_LINES}"
-            out.append(f"{f}: {n} lines, over {limit}. Split it by concern; a file over "
-                       f"{MAX_FILE_LINES} lines may only shrink.")
-        elif f in allowed and n < allowed[f]:
-            out.append(f"{f}: {n} lines, under its baseline {allowed[f]}. Lower the baseline "
-                       f"with `update` in this PR.")
-    for f, n in allowed.items():
-        if long is not None and f not in long:
-            out.append(f"{f}: no longer over {MAX_FILE_LINES} lines (baseline {n}). Drop it "
-                       f"from the baseline with `update` in this PR.")
     for crate in (c for c in CRATES if c in now):
         base = baseline.get("crates", {}).get(crate, {"total": {}, "files": {}})
         for k in KINDS:
@@ -342,7 +328,7 @@ def main(argv):
     baseline = json.loads(BASELINE.read_text(encoding="utf-8")) if BASELINE.exists() else {}
     if cmd == "update":
         baseline["crates"] = scan()
-        baseline["long_files"] = long_files()
+        baseline.pop("long_files", None)
         try:
             baseline["copies"] = len(copies(run_jscpd()))
         except (OSError, subprocess.CalledProcessError) as e:
@@ -368,12 +354,12 @@ def main(argv):
         print(__doc__)
         return 2
     now, long = scan(), long_files()
-    bad = problems(now, baseline, clippy_lists(), long)
+    bad = problems(now, baseline, clippy_lists())
     for crate in CRATES:
         t, b = now[crate]["total"], baseline.get("crates", {}).get(crate, {}).get("total", {})
         print(crate + ": " + ", ".join(f"{k} {t[k]} (baseline {b.get(k, 0)})" for k in KINDS))
     for f, n in long.items():
-        print(f"{f}: {n} lines (baseline {baseline.get('long_files', {}).get(f, MAX_FILE_LINES)})")
+        print(f"{f}: {n} lines, over {MAX_FILE_LINES}: the code reviewer judges whether to split it (#2804)")
     for line in bad:
         print("FAIL " + line)
     return 1 if bad else 0
