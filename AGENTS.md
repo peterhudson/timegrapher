@@ -103,10 +103,13 @@ move.
   go only with the feature it covers, and the PR body names both.
 - Never push an empty commit, or close and reopen a PR, to re-run CI.
 
-## Code shape (enforced in CI)
+## Code shape
 
-Functions at most 100 lines, cyclomatic complexity at most 25, files at most 3000
-lines. A file already over a cap may only shrink.
+Functions at most 100 lines and cyclomatic complexity at most 25, enforced in CI; a
+function already over a cap may only shrink. File length is the code reviewer's
+call (#2804): one file, one concern. The reviewer asks for a split by responsibility
+whenever one is obvious, at any length, and may let a file that really is one concern
+go past about 3,000 lines. Moving one function only to cut the line count is not a split.
 
 ## Before you push
 
