@@ -13,7 +13,7 @@
 
 use crate::strength::{self, Zero};
 pub use axis::fmt_time_fine;
-use axis::{axis_ms, clock_column, label_every, time_gap, time_step, CLOCK_COLUMN};
+use axis::{axis_ms, clock_column, label_every, CLOCK_COLUMN};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use sweep::{Geom, Sweep};
 use timegrapher_core::beats::Beat;
@@ -21,7 +21,6 @@ use timegrapher_core::breaks::Break;
 use timegrapher_core::chart_scale::{axis_number, round_step, steady_ends};
 use timegrapher_core::clock::ClockFit;
 use timegrapher_core::library::length_text;
-use timegrapher_core::time_of_day::time_lines;
 pub use timegrapher_core::timing::Anchor;
 
 mod axis;
@@ -328,6 +327,9 @@ pub struct Extras<'a> {
     /// end, the position's name and its code. One over the whole take
     /// while the watch stayed put.
     pub track: &'a [(f64, f64, &'a str, &'a str)],
+    /// The stretches of the track that ended within their Settle: start
+    /// and end. Their settle band says so on hover (Hugh 102 on #2159).
+    pub ended: &'a [(f64, f64)],
     /// The Position Brush is on, with this position's code: dragging along
     /// the strip sets that stretch to the position in place of looking
     /// back.
@@ -766,6 +768,17 @@ use crate::guided::SETTLING;
 pub fn settle_band(a: f64, b: f64, settles: &[(f64, f64, &str)]) -> Option<(f64, f64)> {
     let settled = settled_from(a, b, settles);
     (settled > a).then_some((a, settled))
+}
+
+/// What the settle band `band` beginning the track's stretch `a` to `b`,
+/// in position `name`, says on hover: core's words for a stretch `ended`
+/// holds, else for a settling, with its length (Hugh 102 on #2159).
+pub fn band_hover(a: f64, b: f64, band: (f64, f64), name: &str, ended: &[(f64, f64)]) -> String {
+    use timegrapher_core::take;
+    match ended.iter().find(|e| e.0 < b && e.1 > a) {
+        Some(&(x, y)) => take::ended_in_settle_band_hover(name, y - x),
+        None => take::settling_band_hover(band.1 - band.0),
+    }
 }
 
 /// The word for a settle band `w` points long: "Settling" from 64 pt,
@@ -1223,15 +1236,15 @@ impl Frame<'_> {
             .map(|c| c.0)
     }
 
-    /// Over a settle band on the track: how long it is.
-    fn band_at(&self, p: Pos2) -> Option<f64> {
+    /// Over a settle band on the track: what it says on hover.
+    fn band_at(&self, p: Pos2) -> Option<String> {
         if !self.lane.contains(p) {
             return None;
         }
         let t = self.g.time_at(p);
-        self.extras.track.iter().find_map(|&(a, b, _, _)| {
+        self.extras.track.iter().find_map(|&(a, b, name, _)| {
             let (s0, s1) = settle_band(a, b, self.extras.settles)?;
-            (t >= s0 && t < s1).then_some(s1 - s0)
+            (t >= s0 && t < s1).then(|| band_hover(a, b, (s0, s1), name, self.extras.ended))
         })
     }
 
@@ -1361,11 +1374,8 @@ impl Frame<'_> {
     /// painting off; anywhere else, on a masked stretch, it brings that
     /// back, Mask on or off.
     fn hover(&self, resp: &egui::Response, input: &mut StripInput) {
-        if let Some(len) = resp.hover_pos().and_then(|p| self.band_at(p)) {
-            resp.clone().on_hover_text_at_pointer(format!(
-                "Settling, {}: not read",
-                crate::fields::duration(len)
-            ));
+        if let Some(said) = resp.hover_pos().and_then(|p| self.band_at(p)) {
+            resp.clone().on_hover_text_at_pointer(said);
         } else if resp.hover_pos().and_then(|p| self.painted_at(p)).is_some() {
             resp.clone().on_hover_text_at_pointer(
                 "Painted with the Position Brush. Right-click to remove the painting and bring \
@@ -1566,49 +1576,6 @@ impl Frame<'_> {
             painter.text(late_at, late_align, "Late", font.clone(), text);
         }
         (step, lines)
-    }
-
-    /// The labels of the time lines across the strip, at whole seconds,
-    /// minutes or hours, on the time axis; and where the lines fall along
-    /// the strip, in points. Lines are far enough apart for their labels:
-    /// lying across, a label's width; down, a label's height, so a
-    /// short strip down still names each minute (#1268).
-    fn paint_time_grid(&self) -> Vec<f32> {
-        let (painter, g, r) = (&self.painter, &self.g, self.g.r);
-        let mut lines = Vec::new();
-        let text = self.vis.weak_text_color();
-        let along_px = if g.horizontal { r.width() } else { r.height() } as f64;
-        let tstep = time_step(g.span, time_gap(g.horizontal), along_px);
-        let wall = self.extras.wall;
-        for t in time_lines(g.end, self.oldest, tstep) {
-            let a = g.pos(-g.half, t);
-            lines.push(if g.horizontal { a.x } else { a.y });
-            // With Time of Day, the time of day under the take's time:
-            // across, a row lower; down, the take's above the line and the
-            // time of day under it.
-            let (at, align, under, under_align) = if g.horizontal {
-                let at = Pos2::new(a.x, r.bottom() + 2.0);
-                let under = at + Vec2::new(0.0, self.row_h);
-                (at, Align2::CENTER_TOP, under, Align2::CENTER_TOP)
-            } else if wall.is_some() {
-                let at = Pos2::new(r.left() - 4.0, a.y);
-                (at, Align2::RIGHT_BOTTOM, at, Align2::RIGHT_TOP)
-            } else {
-                let at = Pos2::new(r.left() - 4.0, a.y);
-                (at, Align2::RIGHT_CENTER, at, Align2::RIGHT_TOP)
-            };
-            painter.text(at, align, length_text(t), self.font.clone(), text);
-            if let Some(w) = wall {
-                painter.text(
-                    under,
-                    under_align,
-                    w.label(t, tstep, (self.oldest, self.take_end)),
-                    self.font.clone(),
-                    text,
-                );
-            }
-        }
-        lines
     }
 
     /// The grid at `ms` and `time` (from [`Frame::paint_ms_grid`] and

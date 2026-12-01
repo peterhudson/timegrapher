@@ -649,7 +649,10 @@ said in the Rate card's **?** rather than on the card, with how to
 measure it. When the beats found don't come at regular intervals (their
 timing scatter is 2% of a beat or more, `beats::watch_heard`, as
 `analyze` uses), the cards show no figures, only **No regular beat found
-(timing scatter 8.6 ms, 5.2% of a beat)**. When nothing in the take has
+(timing scatter 8.6 ms, 5.2% of a beat)**, or, where the scatter is half a beat
+or more (no line through beats numbered at one period leaves that much, so
+the beats were miscounted), **No regular beat found (the beats found are too
+scattered to time)**. When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Nothing
@@ -778,13 +781,19 @@ positions test:
   Beat Error (amber).
 - **Duration** is the time marked in the position, less the Settle at
   the start of each stretch and less masked time.
-- **The opening stretch,** before the first move, has no Settle. If the
-  take then moves on and that stretch lasted no longer than the Settle,
-  it is the watch being handled, not a position: it has no row, the take's
-  Watches row doesn't list it, and the take saves it reading nothing, as
-  `timegrapher session` reads it (core `take::handled`, #1980).
+- **The opening stretch,** before the first move, has no Settle cut from
+  its start. If the take then moves on and that stretch lasted no longer
+  than the Settle, it is the watch being handled: nothing of it is read,
+  the take's Watches row doesn't list it, and the take saves it reading
+  nothing, as `timegrapher session` reads it (core `take::handled`, #1980).
 - **Readings** show once a position has 10 s. Under that it reads
-  "Under 10 s"; a position never marked reads "Not marked".
+  "Under 10 s"; a position never marked reads "Not marked". A position
+  whose every stretch ended within its Settle (moved on, or the take
+  stopped, before it settled; the handled opening stretch too) reads
+  "Ended in Settle", its name's hover saying where it was marked and
+  ended; on the strip that whole stretch is a settle band, live as
+  reopened, whose hover says "Dial Up (DU) ended in Settle, 13 s: not
+  read" (core `take::ENDED_IN_SETTLE`, #2159).
 - **Info**, pinned at the toolbar's right, opens a panel with those two
   rules, what Duration leaves out and when a position shows readings
   (#1528). It stays open or shut across launches.

@@ -641,11 +641,11 @@ impl TimegrapherApp {
         }
         // At the moment the cards show: the strip's newest edge when it
         // is moved back, as `card_reading` reads it.
-        let at = match self.bench.panes_view.strip_end {
-            Some(_) => self.strip_end_s(),
-            None => self.latest_s(),
+        let left = match self.bench.panes_view.strip_end {
+            Some(_) => self.settle_left_at(self.strip_end_s()),
+            None => self.settle_count(),
         };
-        let Some(left_s) = self.settle_left_at(at) else {
+        let Some(left_s) = left else {
             let w = if self.ready_test().is_some() {
                 Wait::TestStart
             } else if self.bench.recording.batch.is_some() || self.stop_read_waits().is_some() {
@@ -699,11 +699,33 @@ impl TimegrapherApp {
             .or_else(|| self.test_settle_left(at))
     }
 
+    /// Seconds of settling still to come now, as every countdown says
+    /// them (#2152). Whether the watch still settles, and so reads
+    /// nothing, is the one `settling_left`, at the last beat. While
+    /// listening, the count is by the sound's own length, the clock a
+    /// move and a guided test settle on: the last beat lags the sound, so
+    /// counted from it a 10 s Settle read "11 s". Over by the sound but
+    /// not yet by the last beat, it says the settle's last second.
+    pub(super) fn settle_count(&self) -> Option<f64> {
+        let left = self.settling_left()?;
+        let sound = self
+            .bench
+            .recording
+            .live
+            .as_ref()
+            .filter(|_| self.running())
+            .map(|l| l.duration_s());
+        Some(match sound {
+            Some(sound) => self.settle_left_at(sound).unwrap_or(left.min(1.0)),
+            None => left,
+        })
+    }
+
     /// A guided test's phase as its pane shows it: a settle counted in the
-    /// cards' own seconds, from the one `settling_left`, so the pane and
+    /// cards' own seconds, from the one `settle_count`, so the pane and
     /// the cards never say the same settle 1 s apart (Walter on #2051).
     pub(super) fn shown_phase(&self, p: Option<guided::Phase>) -> Option<guided::Phase> {
-        p.map(|p| match (p, self.settling_left()) {
+        p.map(|p| match (p, self.settle_count()) {
             (guided::Phase::Settling(_), Some(left)) => guided::Phase::Settling(left),
             (p, _) => p,
         })
@@ -1116,7 +1138,10 @@ impl TimegrapherApp {
                 fields::duration(self.bench.take.average_s)
             )
         };
-        if let Some(j) = r.jitter_us {
+        // No figure for a scatter of half a beat or more (core's
+        // `beats::scatter_stated`, Norm on #2117), as the no-watch line says.
+        let stated = |j: &f64| timegrapher_core::beats::scatter_stated(*j, r.bph_set);
+        if let Some(j) = r.jitter_us.filter(stated) {
             t += &format!(
                 "\n\nJitter {j:.0} µs: how far single beats land from the \
                  rate's straight line, the spread of the dots across the strip."

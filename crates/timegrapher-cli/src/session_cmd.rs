@@ -628,11 +628,20 @@ pub struct LeftOut {
     /// JSON.
     pub position: Option<Position>,
     pub start_s: f64,
+    /// Where its stretch ends, seconds into the recording, where the
+    /// entry or core's reason gives it; for the line only, not the JSON.
+    #[serde(skip)]
+    pub end_s: Option<f64>,
     pub why: String,
 }
 
 impl LeftOut {
-    fn new(e: &RecordingEntry, why: &take::NoReading) -> Self {
+    pub(crate) fn new(e: &RecordingEntry, why: &take::NoReading) -> Self {
+        let start_s = e.start_s.unwrap_or(0.0);
+        let end_s = e.end_s.or(match why {
+            take::NoReading::Unsettled { length_s, .. } => Some(start_s + length_s),
+            _ => None,
+        });
         // The file is named beside the reason, so not again inside it.
         let why = why.to_string();
         let why = why
@@ -642,19 +651,34 @@ impl LeftOut {
         LeftOut {
             file: e.file.clone(),
             position: position_of(e).ok(),
-            start_s: e.start_s.unwrap_or(0.0),
+            start_s,
+            end_s,
             why,
         }
     }
 
-    /// The line the summary and the note print.
+    /// The stretch left out, as the line gives it: "0–13 s"; "to 13 s"
+    /// where the entry keeps only its end, its start saved equal to it
+    /// ([`take::reads_nothing`]), never "at 13 s" (Hugh 102 on #2159);
+    /// "from 0 s" where no end is known.
+    fn span(&self) -> String {
+        let s = |t: f64| fixed_text(t, 0);
+        match self.end_s {
+            Some(end) if end == self.start_s => format!("to {} s", s(end)),
+            Some(end) => format!("{}\u{2013}{} s", s(self.start_s), s(end)),
+            None => format!("from {} s", s(self.start_s)),
+        }
+    }
+
+    /// The line the summary and the note print: the file, the position,
+    /// the stretch ([`Self::span`]) and core's reason.
     pub fn text(&self) -> String {
         format!(
-            "{}, {}, at {} s is left out: {}",
+            "{}, {}, {}, left out: {}",
             self.file,
             self.position
                 .map_or("-".to_string(), Position::display_label),
-            fixed_text(self.start_s, 0),
+            self.span(),
             self.why
         )
     }
@@ -2568,6 +2592,45 @@ mod tests {
         let why = run(std::slice::from_ref(&base), &o).unwrap_err();
         assert!(why.contains("with anything to read"), "{why}");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Every left-out line gives its stretch as a span, and a stretch that
+    /// ended within its Settle says so in core's one wording; one saved
+    /// with its start equal to its end, which keeps only where it ended,
+    /// reads "to 13 s", never "at 13 s" (Hugh 102 on #2159).
+    #[test]
+    fn a_left_out_line_gives_its_stretch_and_ended_in_settle() {
+        let entry = |start: Option<f64>, end: Option<f64>| RecordingEntry {
+            file: "audio-001.flac".into(),
+            position: Some("DU".into()),
+            start_s: start,
+            end_s: end,
+            ..Default::default()
+        };
+        let nothing = take::NoReading::Nothing;
+        assert_eq!(
+            LeftOut::new(&entry(Some(0.0), Some(13.0)), &nothing).text(),
+            "audio-001.flac, Dial Up (DU), 0\u{2013}13 s, left out: ended in Settle"
+        );
+        assert_eq!(
+            LeftOut::new(&entry(Some(13.1), Some(13.1)), &nothing).text(),
+            "audio-001.flac, Dial Up (DU), to 13 s, left out: ended in Settle"
+        );
+        let unsettled = take::NoReading::Unsettled {
+            file: "audio-001.flac".into(),
+            settle_s: 1000.0,
+            length_s: 80.0,
+        };
+        assert_eq!(
+            LeftOut::new(&entry(None, None), &unsettled).text(),
+            "audio-001.flac, Dial Up (DU), 0\u{2013}80 s, left out: a settle_s of 1000 s \
+             leaves nothing of its 80 s stretch to read; give it a shorter settle_s"
+        );
+        let outside = take::NoReading::Outside("out".into());
+        assert_eq!(
+            LeftOut::new(&entry(Some(90.0), None), &outside).text(),
+            "audio-001.flac, Dial Up (DU), from 90 s, left out: out"
+        );
     }
 
     /// A two-position take in `base/full`, with its sound, and the same take

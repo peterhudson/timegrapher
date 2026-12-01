@@ -1829,7 +1829,7 @@ fn every_reading_card_counts_the_settle_down_and_the_signal_stays() {
         .new_stretch();
     app.session.start_settle(30.0);
     push(&mut app, during);
-    let left = app.settling_left().expect("settling");
+    let left = app.settle_count().expect("settling");
     assert!(app.reading().is_none(), "nothing is read while settling");
     let text = cards_text(&app, &ctx);
     // "Settling," over "15 s", on each of the three cards.
@@ -2177,6 +2177,7 @@ fn a_tests_opening_settle_counts_down_on_every_card() {
     assert!(app.session.settling_left(now).is_none(), "no move");
     let left = app.test_settle_left(now).expect("settling");
     assert!((left - (22.0 - now)).abs() < 1e-9, "{left} at {now}");
+    let left = app.settle_count().expect("counted by the sound, #2152");
     let title = timegrapher_core::measure::Wait::Settling { left_s: left }.title();
     let (head, secs) = title.split_once(' ').expect("two words");
     let text = cards_text(&app, &ctx);
@@ -2246,7 +2247,7 @@ fn pausing_in_a_tests_opening_settle_stops_its_count() {
 }
 
 /// A guided test's pane counts its settle in the cards' seconds, from the
-/// one `settling_left`, though the test moves on with the sound's length
+/// one `settle_count`, though the test moves on with the sound's length
 /// and the cards read to the last beat (Walter on #2051).
 #[test]
 fn a_tests_pane_counts_the_settle_as_the_cards_do() {
@@ -2277,7 +2278,7 @@ fn a_tests_pane_counts_the_settle_as_the_cards_do() {
         .duration_s();
     assert!(sound > app.latest_s(), "{sound} after the last beat");
     let ticked = app.bench.test.guided.as_mut().expect("test").tick(sound);
-    let cards = app.settling_left().expect("settling");
+    let cards = app.settle_count().expect("settling");
     assert_eq!(ticked, guided::Phase::Settling(22.0 - sound));
     assert_eq!(
         app.shown_phase(Some(ticked)),
@@ -2453,6 +2454,33 @@ fn a_whole_readings_rate_hover_says_its_beats_are_the_whole_takes() {
             crate::fields::duration(r.span_s.round())
         )
     );
+}
+
+/// The Rate hover gives no jitter figure where core withholds the
+/// scatter (half a beat or more, `beats::scatter_stated`, #2117): a no-watch
+/// reading at 461.9 ms said "Jitter 461900 µs" under the sentence that
+/// withholds it. Under the bound the line is as before.
+#[test]
+fn the_rate_hover_gives_no_jitter_where_the_scatter_is_withheld() {
+    let app = synthetic(30.0, 5.0);
+    let mut r = app.reading().expect("a reading");
+    let line = |j: f64| format!("Jitter {j:.0} µs: how far single beats land");
+    for (bph_set, under, at) in [
+        (Some(28_800), 62_400.0, 62_500.0),
+        (None, 149_900.0, 150_000.0),
+    ] {
+        r.bph_set = bph_set;
+        r.jitter_us = Some(under);
+        assert!(
+            app.rate_beats_behind(Some(&r)).contains(&line(under)),
+            "{bph_set:?}"
+        );
+        for j in [at, 461_900.0] {
+            r.jitter_us = Some(j);
+            let said = app.rate_beats_behind(Some(&r));
+            assert!(!said.contains("Jitter"), "{bph_set:?} {j}: {said}");
+        }
+    }
 }
 
 /// A short stretch's Rate hover, whole, as Hugh ruled it on #2044: the

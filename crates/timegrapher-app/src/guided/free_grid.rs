@@ -123,6 +123,21 @@ pub fn free_table(
     }
 }
 
+/// `t` with each position not marked that has a stretch in `ended` (start,
+/// end and the position's label: Session::ended_in_settle) as one that
+/// ended within its `settle_s` Settle, the first such stretch's times
+/// given (Hugh 102 on #2159).
+pub fn mark_ended_in_settle(t: &mut FreeTable, ended: &[(f64, f64, String)], settle_s: f64) {
+    for (label, _, cell) in &mut t.rows {
+        if *cell != FreeCell::NotMarked {
+            continue;
+        }
+        if let Some(&(a, b, _)) = ended.iter().find(|e| e.2 == *label) {
+            *cell = FreeCell::EndedInSettle(a, b, settle_s);
+        }
+    }
+}
+
 /// A marked position's cell: read, heard with nothing read, or too short.
 fn cell_of(r: &session::PositionRow) -> FreeCell {
     match &r.measurement {
@@ -148,14 +163,18 @@ fn free_row(
     let name = ui.label(RichText::new(label).color(color));
     if let Some(h) = hint {
         name.on_hover_text(h);
+    } else if let Some(h) = row_hover(cell) {
+        name.on_hover_text(h);
     }
     match cell {
+        FreeCell::EndedInSettle(..) => {
+            let words = timegrapher_core::take::ended_in_settle_cell();
+            right(ui, words, false, pal.text_secondary);
+            empty_figures(ui);
+        }
         FreeCell::NotMarked => {
             right(ui, "Not marked".into(), false, pal.text_tertiary);
-            let figures = 3;
-            for _ in 0..figures {
-                ui.label("");
-            }
+            empty_figures(ui);
         }
         FreeCell::Short => {
             right(ui, table_duration(duration), false, pal.text);
@@ -184,6 +203,25 @@ fn free_row(
         }
     }
     ui.end_row();
+}
+
+/// A row's Rate, Amplitude and Beat Error cells, empty.
+fn empty_figures(ui: &mut egui::Ui) {
+    let figures = 3;
+    for _ in 0..figures {
+        ui.label("");
+    }
+}
+
+/// The hover on a row's name, for a position whose stretch ended within
+/// its Settle: core's words, with its times (Hugh 102 on #2159).
+pub(crate) fn row_hover(cell: &FreeCell) -> Option<String> {
+    match *cell {
+        FreeCell::EndedInSettle(marked_s, ended_s, settle_s) => Some(
+            timegrapher_core::take::ended_in_settle_hover(marked_s, ended_s, settle_s),
+        ),
+        _ => None,
+    }
 }
 
 /// The hover on a 45° stop's row.

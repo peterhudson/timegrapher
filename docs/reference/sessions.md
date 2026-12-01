@@ -273,7 +273,10 @@ end). Each stretch settles for `settle_s` from its own start, and its
 reading is labelled with the stretch, e.g. `take (600–1200 s)`. An
 entry whose `start_s` equals its `end_s` is a position that settled
 right to its end (the app saves one so when the watch was moved again,
-or painted over, before it settled): it has nothing to read.
+or painted over, before it settled): it has nothing to read; it ended
+in its Settle. Such an entry keeps only where it ended, so its left-out
+line reads `audio-001.flac, Dial Up (DU), to 13 s, left out: ended in
+Settle`; a left-out entry with both ends gives them, `0–13 s`.
 `timegrapher session` and `regress` leave it out with a note (`session`
 also lists it, and any entry whose given `settle_s` leaves it nothing, under
 "Left out" in its summary and report and in `left_out` in its JSON), the Watches list reads
@@ -664,7 +667,7 @@ A cycle's evidence names its size by quantity, one place finer than its
 figure: "timing swing 0.103 ms peak to peak" for a rate cycle shorter
 than 30 s, which a 10 s rate reading is too coarse to follow (said once
 under the findings), "rate swing 3.04 s/d peak to peak" for a longer one,
-and "7.8 deg peak to peak" for amplitude. An amplitude cycle also gives
+and "7.8° peak to peak" for amplitude. An amplitude cycle also gives
 its share of the variation. A rate cycle gives none: it is found in the
 beat timing, which wanders as a walk, so a share of it says nothing about
 the line (a real escape wheel line reads 0%). The report's table shows
