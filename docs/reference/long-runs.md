@@ -15,9 +15,9 @@ amplitude for 8 s of every minute
 ```
 Recording    30:00 at 48000 Hz, 28800 bph, 14399 beats (100.0% clean)
 Clock        not calibrated: rates are read on the sound card's clock, whose error is not measured here (--clock, or a card error stored with `timegrapher clock`, corrects it)
-Rate         +4.00 s/d over the run; 10 s slices from -19.1 to 8.1 s/d (5th-95th pct)
+Rate         +4.0 s/d over the run; 10 s slices from -19 to +8 s/d (5th-95th pct)
 Beat error   0.40 ms (from the unlock; 0.40 ms from the drop)
-Amplitude    269 deg median; slices from 255 to 270 deg (lift angle 52°, the default)
+Amplitude    269° median; slices from 255° to 270° (lift angle 52°, the default)
 Periodic changes in rate (the rate itself, not 10 s readings):
   Shortest cycle searched: 3 s
       59.99 s ±2.00   rate swing 37.02 s/d peak to peak   explains    –  false alarm under 0.0003, beyond the simulated range  matches the fourth wheel (0.0% off; a match is within the search's resolution, ±2.00 s)
@@ -26,7 +26,7 @@ Periodic changes in rate (the rate itself, not 10 s readings):
   A rate cycle shorter than 30 s is sized as a timing swing in ms: a 10 s rate reading is too coarse to follow it.
 Periodic changes in amplitude:
   Shortest cycle searched: 16 s
-      60.03 s ±2.00   11.5 deg peak to peak               explains 100%  false alarm under 0.0003, beyond the simulated range  matches the fourth wheel (0.0% off; a match is within the search's resolution, ±2.00 s)
+      60.03 s ±2.00   11.5° peak to peak                  explains 100%  false alarm under 0.0003, beyond the simulated range  matches the fourth wheel (0.0% off; a match is within the search's resolution, ±2.00 s)
 Report       syn_long/report.html
 ```
 
