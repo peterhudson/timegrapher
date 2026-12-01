@@ -246,6 +246,7 @@ fn a_once_a_minute_swing_in_every_pane() {
         c.repeat_mark = None;
     }
     every_dashed_threshold_is_named_on_its_plot(&s, &quiet, &flips);
+    the_levels_name_sits_on_the_upper_level_and_keeps_off_the_rest(&flips);
     a_once_a_minute_swing_reads_periodic_and_every_view_draws(&log, s);
 }
 
@@ -285,6 +286,13 @@ fn every_dashed_threshold_is_named_on_its_plot(
                 (view, name, s, true, wide),
                 (view, name, quiet, true, narrow),
                 (view, name, flips, false, wide),
+                (
+                    view,
+                    name,
+                    flips,
+                    false,
+                    if view == View::Periods { narrow } else { &[] },
+                ),
             ]
         })
         .filter(|&(view, _, _, clean, _)| !(clean && view == View::Readings));
@@ -328,6 +336,27 @@ fn every_dashed_threshold_is_named_on_its_plot(
                     let on = (traces.contains(c) || *c == dashes) && crate::marks::crosses(*r, pts);
                     assert!(!on, "{at}: \"{name}\" is on {what}");
                 }
+                // Beside its line, its leader short, where a wide plot
+                // leaves room along the line, crowded or not.
+                if (w > 1000.0 && h > 500.0) || (!clean && view == View::Periods) {
+                    for (c, pts) in &drawn.lines {
+                        let leader = *c == pal.text_secondary
+                            && pts.len() == 2
+                            && pts.iter().any(|p| r.expand(1.0).contains(*p));
+                        assert!(
+                            !leader || pts[0].distance(pts[1]) <= crate::marks::LEADER_MAX + 1.0,
+                            "{at}: \"{name}\" reaches far, {pts:?}"
+                        );
+                    }
+                }
+                // Crowded at its right end, it moves along the line only
+                // as far as it must, still in the right half.
+                if !clean && h > 500.0 {
+                    assert!(
+                        r.right() > 0.6 * w,
+                        "{at}: \"{name}\" at {r:?}, far from the line's right end"
+                    );
+                }
                 // By its line's right end, where the clean plots leave room.
                 if clean && w > 1000.0 && h > 500.0 {
                     assert!(
@@ -338,6 +367,48 @@ fn every_dashed_threshold_is_named_on_its_plot(
             }
         }
     }
+}
+
+/// Readings Over Time's two levels are named on the upper one, and the
+/// name keeps off both levels and each stretch's level (#2789, Trevor
+/// 197 on #2793); with no two levels, nothing is named.
+fn the_levels_name_sits_on_the_upper_level_and_keeps_off_the_rest(s: &Steadiness) {
+    let mut c = s
+        .report
+        .series
+        .iter()
+        .find(|c| c.two_state.is_some())
+        .expect("a two-state fit")
+        .clone();
+    let t = c.two_state.as_mut().expect("fit");
+    (t.low, t.high, t.two_levels) = (1.0, 3.0, true);
+    let stretch = |start_s, end_s, mean| timegrapher_core::steadiness::Segment {
+        start_s,
+        end_s,
+        mean,
+    };
+    c.changes = Some(timegrapher_core::steadiness::Changes {
+        block_s: 60.0,
+        block_sigma: 0.1,
+        long_run_sigma: 0.1,
+        segments: vec![stretch(0.0, 300.0, 1.5), stretch(300.0, 600.0, 2.5)],
+        explained: 0.9,
+        p_value: 0.001,
+        named: true,
+        note: None,
+    });
+    let (upper, lines) = state_level_lines(&c, (0.0, 600.0)).expect("two levels");
+    assert_eq!(upper, [[0.0, 3.0], [600.0, 3.0]], "on the upper level");
+    for want in [
+        vec![[0.0, 3.0], [600.0, 3.0]],
+        vec![[0.0, 1.0], [600.0, 1.0]],
+        vec![[0.0, 1.5], [300.0, 1.5]],
+        vec![[300.0, 2.5], [600.0, 2.5]],
+    ] {
+        assert!(lines.contains(&want), "{want:?} not kept off: {lines:?}");
+    }
+    c.two_state.as_mut().expect("fit").two_levels = false;
+    assert!(state_level_lines(&c, (0.0, 600.0)).is_none());
 }
 
 /// What a plot of `view` drew at `w` wide: its words and where, and its

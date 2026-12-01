@@ -976,16 +976,26 @@ fn name_state_levels(
     c: &SeriesCheck,
     (i, view): (usize, View),
 ) {
-    let Some([lo, hi]) = state_levels(c.two_state.as_ref()) else {
+    let span = (t.bounds().min()[0], t.bounds().max()[0]);
+    let Some((upper, lines)) = state_level_lines(c, span) else {
         return;
     };
-    let (a, b) = (t.bounds().min()[0], t.bounds().max()[0]);
-    let upper = hline(a, b, hi);
-    let lower = hline(a, b, lo);
-    let mut lines = vec![upper.to_vec(), lower.to_vec()];
-    lines.extend(level_lines(c).iter().map(|l| l.to_vec()));
     let id = ui.id().with(("state levels", i, view));
     name_threshold(ui, t, upper, STATE_LEVELS, lines, Vec::new(), id);
+}
+
+/// A line to name (from, to) and the lines its name keeps off.
+type Named = ([[f64; 2]; 2], Vec<Vec<[f64; 2]>>);
+
+/// Where Readings Over Time's two levels are named, across `a` to `b`:
+/// the upper level, and the lines its name keeps off (both levels and
+/// each stretch's level). None without two levels.
+fn state_level_lines(c: &SeriesCheck, (a, b): (f64, f64)) -> Option<Named> {
+    let [lo, hi] = state_levels(c.two_state.as_ref())?;
+    let upper = hline(a, b, hi);
+    let mut lines = vec![upper.to_vec(), hline(a, b, lo).to_vec()];
+    lines.extend(level_lines(c).iter().map(|l| l.to_vec()));
+    Some((upper, lines))
 }
 
 /// The levels drawn across a series' readings, one line per stretch:

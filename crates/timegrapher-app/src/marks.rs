@@ -1614,6 +1614,63 @@ mod tests {
         assert!(place().right() < half);
     }
 
+    /// A name reaches far, its leader long and over lines, only where no
+    /// point has a clear place near: in a mesh of lines around its one
+    /// point it sits past the mesh, though the short reach draws nothing
+    /// there; given a second point with room, it takes that one with a
+    /// short leader (Trevor 197 on #2793).
+    #[test]
+    fn a_name_reaches_far_only_where_no_point_has_room_near() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let frame = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(700.0, 300.0));
+        let t = egui_plot::PlotTransform::new(
+            frame,
+            egui_plot::PlotBounds::from_min_max([0.0, 0.0], [700.0, 300.0]),
+            egui::Vec2b::new(false, false),
+        );
+        // A mesh 6 apart reaching past the longest short leader on each
+        // side of (150, 150), across the plot's height.
+        let reach = f64::from(LEADER_MAX) + 20.0;
+        let (lo, hi) = (150.0 - reach, 150.0 + reach);
+        let steps = (2.0 * reach / 6.0) as usize;
+        let mut mesh: Vec<Vec<[f64; 2]>> = (0..=steps)
+            .map(|k| lo + 6.0 * k as f64)
+            .map(|x| vec![[x, 0.0], [x, 300.0]])
+            .collect();
+        mesh.extend((0..=50).map(|k| vec![[lo, 6.0 * f64::from(k)], [hi, 6.0 * f64::from(k)]]));
+        let lines: Vec<&[[f64; 2]]> = mesh.iter().map(Vec::as_slice).collect();
+        let place = |ats: &[[f64; 2]], far: bool| {
+            let mut out = None;
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let colour = crate::theme::pal(ui).text;
+                    let id = egui::Id::new(("far", ats.len(), far));
+                    let note = (ats, "a name", colour);
+                    out = if far {
+                        beside_lines_far(ui, &t, note, &lines, &[], Color32::BLACK, id)
+                    } else {
+                        beside_lines(ui, &t, note, &lines, &[], Color32::BLACK, false, id)
+                    };
+                });
+            });
+            out
+        };
+        let screen = |x: f64| t.position_from_point_x(x);
+        let caught = [[150.0, 150.0]];
+        assert!(place(&caught, false).is_none(), "no short place");
+        let (plate, [dot, near]) = place(&caught, true).expect("reached far");
+        assert!(plate.left() > screen(hi), "{plate:?} past the mesh");
+        assert!(dot.distance(near) > LEADER_MAX, "{dot:?} to {near:?}");
+        // A second point clear of the mesh: near it, its leader short.
+        let (plate, [dot, near]) = place(&[[150.0, 150.0], [600.0, 150.0]], true).expect("near");
+        assert!(
+            plate.left() > screen(500.0),
+            "{plate:?} by the second point"
+        );
+        assert!(dot.distance(near) <= LEADER_MAX);
+    }
+
     /// Two segments cross where they pass through or touch each other,
     /// not where they lie apart, side by side, or along one line.
     #[test]
