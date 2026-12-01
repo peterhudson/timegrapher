@@ -377,8 +377,9 @@ pub struct Analysis {
     pub rate_windows: Vec<WindowFit>,
     pub amplitude_windows: Vec<AmplitudeWindow>,
     /// The rate of the lock read ([`crate::timing::lock_rate`]), from
-    /// its first beats after any lead, with its jumps as cuts: what
-    /// [`analyze`] judges the lock on (Norm on #2316).
+    /// its first beats after any lead, cut at its jumps and pauses
+    /// ([`lock_cuts`]): what [`analyze`] judges the lock on (Norm on #2316,
+    /// #2405).
     #[serde(skip)]
     pub(crate) lock_rate: Option<f64>,
 }
@@ -539,7 +540,7 @@ fn analyze_read(
 ) -> Analysis {
     let fs = audio.sample_rate as f64;
     let from_s = lead_s.unwrap_or(0.0);
-    let lock_rate = crate::timing::lock_rate(&log.beats, bph, &log.jumps);
+    let lock_rate = crate::timing::lock_rate(&log.beats, bph, &lock_cuts(&log));
     // Under 10 s the beats' averaged sound says whether a watch is heard.
     let beat_sound = log.beat_sound(&log.beats, &cfg.amplitude);
     let beats = log.beats;
@@ -877,7 +878,10 @@ fn fit_take(
     // stretch with no beats.
     let jumps = jump_breaks(jumps);
     let holes = crate::clean::Cuts::new(None, &jumps, &[]);
-    let cuts = holes.piece_cuts();
+    // Across a pause of more than `clean::GAP_S` between beats no beat
+    // count is known either, so it is a cut too, as in `session` (Norm on
+    // #2405): the one cut list for every fit over a stretch of beats.
+    let cuts = holes.fit_cuts(beats);
     // The readings take only the amplitude windows clear of the jumps, as
     // `session` does: the windows themselves are kept whole.
     let clear: Vec<AmplitudeWindow> = holes
@@ -1045,7 +1049,14 @@ fn settle_beat_error(summary: &mut Summary, why: crate::measure::DropWhy) {
 pub fn lock_rate_of(log: &crate::stream::BeatLog) -> Option<f64> {
     let from = lead_of(log, log.duration_s).unwrap_or(f64::NEG_INFINITY);
     let i = log.beats.partition_point(|b| b.time < from);
-    crate::timing::lock_rate(&log.beats[i..], log.bph, &log.jumps)
+    crate::timing::lock_rate(&log.beats[i..], log.bph, &lock_cuts(log))
+}
+
+/// Where the lock's rate ([`crate::timing::lock_rate`]) is cut: the log's
+/// jumps and every pause in its beats ([`crate::clean::Cuts::fit_cuts`]),
+/// so the lock is judged on no fit the headline cuts (Norm on #2405).
+fn lock_cuts(log: &crate::stream::BeatLog) -> Vec<f64> {
+    crate::clean::Cuts::new(None, &jump_breaks(&log.jumps), &[]).fit_cuts(&log.beats)
 }
 
 /// Whether the lock a beat log `log` was read at is judged off every
@@ -1380,5 +1391,33 @@ mod tests {
         assert_eq!(s.headline_beat_error(), Some((drop, BeatErrorSource::Drop)));
         s.beat_error_source = None;
         assert_eq!(s.headline_beat_error(), None);
+    }
+
+    /// `analyze` judges its lock on a rate cut where its headline is cut
+    /// (#2405): with 2.503 s of silence 4 s in, inside the lock's first
+    /// [`beats::GUESS_SPAN_S`], the lock's rate is the watch's +10 s/d, not
+    /// a fit across the pause's phase step.
+    #[test]
+    fn analyzes_lock_rate_is_cut_at_a_pause() {
+        let mut audio = generate(
+            &SynthConfig {
+                duration_s: 30.0,
+                rate_s_per_day: 10.0,
+                ..Default::default()
+            },
+            |_| 270.0,
+            |_| 0.0,
+        );
+        let at = 4 * audio.sample_rate as usize;
+        let zeros = (2.503 * audio.sample_rate as f64).round() as usize;
+        audio
+            .samples
+            .splice(at..at, std::iter::repeat_n(0.0, zeros));
+        let cfg = AnalysisConfig {
+            bph: Some(28_800),
+            ..Default::default()
+        };
+        let rate = analyze(&audio, &cfg).lock_rate.expect("a lock rate");
+        assert!((rate - 10.0).abs() < 0.5, "lock rate {rate:+.2} s/d");
     }
 }

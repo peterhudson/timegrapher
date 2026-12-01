@@ -45,6 +45,53 @@ pub fn listed_unread(e: &RecordingEntry, m: &Manifest) -> bool {
             .is_some_and(|end| matches!(reading_window(e, m, None, end), Err(NoReading::Nothing)))
 }
 
+/// The words for a stretch that ended within its Settle, so nothing of
+/// it was read: the watch moved again, or the take stopped, before it
+/// settled. The one wording for every surface: `session`'s left-out line
+/// ([`NoReading::Nothing`]), the app's This Take cell (capitalised) and
+/// its strip, and the MCP (Hugh 102 on #2159). Not "moved": a stretch
+/// also ends in its Settle when the take is stopped there.
+pub const ENDED_IN_SETTLE: &str = "ended in Settle";
+
+/// [`ENDED_IN_SETTLE`] starting a cell: "Ended in Settle".
+pub fn ended_in_settle_cell() -> String {
+    let mut c = ENDED_IN_SETTLE.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// What a This Take row whose stretch ended within its Settle says on
+/// hover: where it was marked and ended, seconds into the take, and the
+/// `settle_s` it would have settled for (Hugh 102 on #2159).
+pub fn ended_in_settle_hover(marked_s: f64, ended_s: f64, settle_s: f64) -> String {
+    format!(
+        "Marked at {} s; it ended at {} s, within the {} Settle, so nothing was read.",
+        crate::figure_text::fixed_text(marked_s, 0),
+        crate::figure_text::fixed_text(ended_s, 0),
+        crate::figure_text::duration_text(settle_s)
+    )
+}
+
+/// What the strip's band over a stretch that ended within its Settle
+/// says on hover: the position's `label` and the stretch's `length_s`
+/// (Hugh 102 on #2159). An ordinary settle band says
+/// [`settling_band_hover`].
+pub fn ended_in_settle_band_hover(label: &str, length_s: f64) -> String {
+    format!(
+        "{label} {ENDED_IN_SETTLE}, {}: not read",
+        crate::figure_text::duration_text(length_s)
+    )
+}
+
+/// What the strip's band over a settling says on hover: its `length_s`.
+pub fn settling_band_hover(length_s: f64) -> String {
+    format!(
+        "Settling, {}: not read",
+        crate::figure_text::duration_text(length_s)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,5 +189,23 @@ mod tests {
         assert!(!handled(false, 1.0, SETTLE_S));
         // The Settle set stands, not Witschi's 20 s.
         assert!(handled(true, 25.0, 30.0) && !handled(true, 25.0, 20.0));
+    }
+
+    /// The one wording for a stretch that ended within its Settle, whole
+    /// strings (Hugh 102 on #2159).
+    #[test]
+    fn a_stretch_that_ended_in_its_settle_says_so_in_one_wording() {
+        assert_eq!(ENDED_IN_SETTLE, "ended in Settle");
+        assert_eq!(ended_in_settle_cell(), "Ended in Settle");
+        assert_eq!(
+            ended_in_settle_hover(0.0, 13.1, 20.0),
+            "Marked at 0 s; it ended at 13 s, within the 20 s Settle, so nothing was read."
+        );
+        assert_eq!(
+            ended_in_settle_band_hover("Dial Up (DU)", 13.0),
+            "Dial Up (DU) ended in Settle, 13 s: not read"
+        );
+        assert_eq!(settling_band_hover(20.0), "Settling, 20 s: not read");
+        assert_eq!(NoReading::Nothing.to_string(), "ended in Settle");
     }
 }

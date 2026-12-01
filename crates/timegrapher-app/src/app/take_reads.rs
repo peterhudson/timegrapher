@@ -394,13 +394,46 @@ impl TimegrapherApp {
     /// window reads it with [`Self::free_table_shown`].
     #[cfg(test)]
     pub(super) fn free_table(&self, ctx: &egui::Context) -> Option<guided::FreeTable> {
-        self.table_of(ctx, self.free_stretches(), false)
+        let t = self.table_of(ctx, self.free_stretches(), false)?;
+        Some(self.with_ended_in_settle(t))
     }
 
     /// [`Self::free_table`] for the window: a take on show's is read in
     /// the background when it is not kept, and none until it comes.
     pub(super) fn free_table_shown(&self, ctx: &egui::Context) -> Option<guided::FreeTable> {
-        self.table_of(ctx, self.free_stretches(), true)
+        let t = self.table_of(ctx, self.free_stretches(), true)?;
+        Some(self.with_ended_in_settle(t))
+    }
+
+    /// The take's stretches that ended within their Settle
+    /// ([`crate::session::Session::ended_in_settle`]): while listening,
+    /// those the watch was moved on from; once stopped, also one the take
+    /// stopped in, at the end of its sound.
+    pub(super) fn ended_in_settle(&self) -> Vec<(f64, f64, Position)> {
+        let stopped = (!self.running()).then(|| {
+            let sound = self
+                .bench
+                .recording
+                .live
+                .as_ref()
+                .map_or(0.0, |l| l.duration_s());
+            self.latest_s().max(sound)
+        });
+        self.session
+            .ended_in_settle(self.bench.take.position, stopped)
+    }
+
+    /// `t` with each position marked whose every stretch ended within its
+    /// Settle saying so ([`guided::mark_ended_in_settle`], Hugh 102 on
+    /// #2159).
+    fn with_ended_in_settle(&self, mut t: guided::FreeTable) -> guided::FreeTable {
+        let ended: Vec<(f64, f64, String)> = self
+            .ended_in_settle()
+            .into_iter()
+            .map(|(a, b, p)| (a, b, guided::position_label(p.core())))
+            .collect();
+        guided::mark_ended_in_settle(&mut t, &ended, self.session.settle_len());
+        t
     }
 
     /// Whether a Positions Test table of the take on show is being read

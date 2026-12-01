@@ -138,15 +138,16 @@ pub fn true_time<'a>(clock: Option<&'a ClockFit>, breaks: &[Break]) -> impl Fn(f
     move |t| cuts.true_time(t)
 }
 
-/// Whether the beat error's sign turns over across the take's breaks
-/// ([`timing::sign_turns`] on its whole stretches), so its figures are
-/// given as sizes.
+/// Whether the beat error's sign turns over across the take's breaks and
+/// pauses ([`timing::sign_turns`] on its whole stretches), so its figures
+/// are given as sizes.
 pub fn beat_error_turns(log: &BeatLog, clock: Option<&ClockFit>, breaks: &[Break]) -> bool {
-    if breaks.is_empty() {
-        return false;
-    }
-    let cuts = Cuts::new(clock, breaks, &[]);
-    timing::sign_turns(&cuts.beats(&log.beats), log.bph, &cuts.piece_cuts())
+    let holes = Cuts::new(clock, breaks, &[]);
+    let beats = holes.beats(&log.beats);
+    // The cuts the take's fit is read on ([`Cuts::fit_cuts`], Norm on #2405),
+    // so the sign is decided on the same pieces.
+    let cuts = holes.fit_cuts(&beats);
+    !cuts.is_empty() && timing::sign_turns(&beats, log.bph, &cuts)
 }
 
 pub fn analyse(log: &BeatLog, clock: Option<&ClockFit>, cfg: &LongConfig) -> LongReport {
@@ -237,8 +238,11 @@ fn analyse_figures(
     let unseen = map.map_or(0, |c| c.unseen(breaks));
     let holes = Cuts::new(map, breaks, &[]);
     let map = |t: f64| holes.true_time(t);
-    let cuts = holes.piece_cuts();
     let beats = holes.beats(&log.beats);
+    // Every listed hole and every pause of more than `clean::GAP_S` between
+    // beats (Norm on #2405), as `session` cuts: the fit, the sign, the
+    // residuals and the grids' piece starts all read this one list.
+    let cuts = holes.fit_cuts(&beats);
     let duration = map(log.duration_s);
     let mut overall = timing::fit_pieces(&beats, log.bph, &cuts);
     let turned = timing::sign_turns(&beats, log.bph, &cuts);

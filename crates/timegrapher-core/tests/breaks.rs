@@ -11,6 +11,7 @@ use timegrapher_core::periodicity::standard_wheels;
 use timegrapher_core::session;
 use timegrapher_core::stream::{analyze_file, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
+use timegrapher_core::timing;
 
 const GAP_S: f64 = 120.0;
 
@@ -81,12 +82,21 @@ fn a_take_with_a_pause_reads_as_one_watch() {
         wheels: standard_wheels(log.bph, 15),
         ..Default::default()
     };
-    // Read straight through, the phase jump at the join spoils the rate.
-    let naive = longrun::analyse(&log, None, &lc).overall.expect("fit");
+    // Fitted straight through, the phase jump at the join spoils the rate.
+    let naive = timing::fit(&log.beats, log.bph).expect("fit");
     assert!(
         (naive.rate_s_per_day - 10.0).abs() > 1.0,
         "naive {}",
         naive.rate_s_per_day
+    );
+    // With no break listed, `long` still cuts its fit where the beats pause
+    // at the join (`clean::Cuts::fit_cuts`, #2405) and reads the watch's
+    // own rate on the card's clock.
+    let unlisted = longrun::analyse(&log, None, &lc).overall.expect("fit");
+    assert!(
+        (unlisted.rate_s_per_day - 10.0).abs() < 0.3,
+        "unlisted {}",
+        unlisted.rate_s_per_day
     );
     let found = breaks::of_files(&[path.as_path()], Some(&clock), log.sample_rate).breaks;
     std::fs::remove_dir_all(&dir).ok();
