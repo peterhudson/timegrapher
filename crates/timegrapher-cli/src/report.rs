@@ -583,10 +583,7 @@ fn capitalise(s: &str) -> String {
 
 /// The take's rate as the report gives it, no sign at zero.
 fn rate_text(rate_s_per_day: f64) -> String {
-    format!(
-        "{} s/d",
-        timegrapher_core::library::signed_text(rate_s_per_day, 2)
-    )
+    format!("{} s/d", crate::long::rate_text(rate_s_per_day))
 }
 
 /// `length_s`: the take's length beside `r`, its sound, not the report's
@@ -625,8 +622,8 @@ fn facts(
                 f.rate_s_per_day
             )),
             slice_name(r.slice_s),
-            crate::session_cmd::signed(r.rate_p05, 1),
-            crate::session_cmd::signed(r.rate_p95, 1),
+            crate::long::range_text(r.rate_p05),
+            crate::long::range_text(r.rate_p95),
         ),
     };
     let clock = match (&r.clock, clock_note) {
@@ -646,7 +643,6 @@ fn facts(
         ),
         (None, _) => "not calibrated: rates are on the sound card's clock".into(),
     };
-    let o = |v: Option<f64>, d: usize| v.map_or("-".into(), |x| fixed_text(x, d));
     let _ = write!(
         body,
         r#"<table class="facts">
@@ -654,7 +650,7 @@ fn facts(
 <tr><th>Clock</th><td>{}</td></tr>
 <tr><th>Rate</th><td>{rate}</td></tr>
 <tr><th>Beat error</th><td>{}</td></tr>
-<tr><th>Amplitude</th><td>{} deg median; slices from {} to {} deg ({})</td></tr>
+<tr><th>Amplitude</th><td>{} ({})</td></tr>
 {}</table>"#,
         timegrapher_core::take_length::length_text(length_s),
         r.sample_rate,
@@ -668,9 +664,7 @@ fn facts(
                 r.escapement.drop_beat_error(Some(f.beat_error_ms)),
                 &r.caveats
             ))),
-        o(r.amplitude_deg, 0),
-        o(r.amplitude_p05, 0),
-        o(r.amplitude_p95, 0),
+        esc(&crate::long::amplitude_text(r)),
         esc(&crate::long::lift_of(r)),
         // What the figures above carry, as the text summary says it.
         crate::long::caveat_lines(&r.caveats)
@@ -1172,7 +1166,8 @@ mod tests {
         assert!(!svg.contains("-0.00"), "{svg}");
         assert!(svg.contains(": 0.00 deg (median over cycles)"), "{svg}");
         assert!(svg.contains(": +0.50 deg (median over cycles)"), "{svg}");
-        assert_eq!(rate_text(-0.001), "0.00 s/d");
-        assert_eq!(rate_text(1.234), "+1.23 s/d");
+        assert_eq!(rate_text(-0.001), "0.0 s/d");
+        assert_eq!(rate_text(1.234), "+1.2 s/d");
+        assert_eq!(rate_text(16.5), "+16.5 s/d");
     }
 }
