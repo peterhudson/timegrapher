@@ -8,6 +8,8 @@
 //! the paused take, drops it. Once the take is saved, the beats it read
 //! are kept in core's beat cache as the saved copy's, so opening the copy
 //! straight after finds them rather than reading its sound again (#2167).
+//! While it reads, the session keeps its own copy of every hour it reads,
+//! none let go to the take kept in a watch until it is done (#2779).
 
 use super::*;
 use crate::app::take_io::{
@@ -63,9 +65,13 @@ impl TimegrapherApp {
         if !self.session.paused() {
             return;
         }
-        let Some(r) = self.session.recorder.as_ref().filter(|r| r.keeps_sound()) else {
+        let Some(r) = self.session.recorder.as_mut().filter(|r| r.keeps_sound()) else {
             return;
         };
+        // Read from the session's folder, so none of its hours goes from
+        // there until this read is done (#2779).
+        let hold = Arc::new(());
+        r.hold_hours_for(&hold);
         let (dir, duration_s) = (r.dir().to_path_buf(), r.duration_s());
         let m = self.take_manifest();
         let entries = m.recordings.clone();
@@ -76,17 +82,28 @@ impl TimegrapherApp {
         let inputs = ready_engine_inputs(self.open_inputs(&[], &[]), &opening.1, duration_s);
         let settings = self.entry_settings(&opening.1);
         let (tx, rx) = std::sync::mpsc::channel();
+        let (read_tx, read_rx) = std::sync::mpsc::channel();
         let progress = Arc::new(AtomicU64::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
         open_in_background(
             opening,
             settings,
-            tx,
+            read_tx,
             progress.clone(),
             cancel.clone(),
             None,
             inputs,
         );
+        // The hours go once the read's thread is done, whether or not the
+        // window has taken in what it read yet.
+        let _ = std::thread::Builder::new()
+            .name("stop read".into())
+            .spawn(move || {
+                for read in read_rx {
+                    let _ = tx.send(read);
+                }
+                drop(hold);
+            });
         let label = match self.session.saved_to() {
             Some(p) => capture_label(p),
             None => "the take".to_string(),
