@@ -912,7 +912,7 @@ fn a_quick_window_fills_only_on_the_count() {
     fed(&mut live, &a.samples, fs);
     let last = *live.beats.last().unwrap();
     let beat = 3600.0 / 28_800.0;
-    let fill = Some(last.time + 0.5 * beat);
+    let fill = last.time + 0.5 * beat;
     let (off, from) = (last.time - 1.0, last.time + 4.0 * beat);
     let span = (off, from, from + 0.5);
     let from_first = |first: f64| -> Vec<Beat> {
@@ -924,7 +924,7 @@ fn a_quick_window_fills_only_on_the_count() {
             .collect()
     };
     let on = from_first(last.time + beat);
-    assert_eq!(live.window_fill(fill, &on, span, beat), fill.unwrap());
+    assert_eq!(live.window_fill(Some(fill), &on, span, beat), fill);
     let off_count = from_first(last.time + (1.0 + 1.0 / 3.0) * beat);
-    assert_eq!(live.window_fill(fill, &off_count, span, beat), from);
+    assert_eq!(live.window_fill(Some(fill), &off_count, span, beat), from);
 }
