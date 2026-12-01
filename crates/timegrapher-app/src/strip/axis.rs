@@ -124,6 +124,27 @@ pub(super) fn slide_inside(span: Rect, room: Rect, horizontal: bool) -> Vec2 {
     }
 }
 
+/// Which lines' labels are drawn, given each line's label rects and
+/// whether they were slid in from the edge: every line's but a slid one's
+/// that would come within 2 pt of a line's left on its line, so a slid
+/// label never lands on its neighbour, and the neighbour is kept.
+fn kept(lines: &[(Vec<Rect>, bool)]) -> Vec<bool> {
+    let on_line: Vec<Rect> = lines
+        .iter()
+        .filter(|l| !l.1)
+        .flat_map(|l| l.0.iter().map(|r| r.expand(2.0)))
+        .collect();
+    lines
+        .iter()
+        .map(|(rects, slid)| {
+            !slid
+                || !rects
+                    .iter()
+                    .any(|r| on_line.iter().any(|o| o.intersects(*r)))
+        })
+        .collect()
+}
+
 /// One time line's labels, laid out: each text, where it goes, and
 /// whether it was slid in from the edge.
 type Placed = (Vec<(Arc<Galley>, Rect)>, bool);
@@ -179,17 +200,12 @@ impl super::Frame<'_> {
             }
             placed.push((texts, by != Vec2::ZERO));
         }
-        let on_line: Vec<Rect> = placed
+        let spans: Vec<(Vec<Rect>, bool)> = placed
             .iter()
-            .filter(|p| !p.1)
-            .flat_map(|p| p.0.iter().map(|x| x.1.expand(2.0)))
+            .map(|p| (p.0.iter().map(|x| x.1).collect(), p.1))
             .collect();
-        for (texts, slid) in placed {
-            let clash = slid
-                && texts
-                    .iter()
-                    .any(|x| on_line.iter().any(|o| o.intersects(x.1)));
-            if !clash {
+        for ((texts, _), keep) in placed.into_iter().zip(kept(&spans)) {
+            if keep {
                 for (galley, rect) in texts {
                     self.painter.galley(rect.min, galley, text);
                 }
@@ -815,8 +831,8 @@ mod drawn {
                 assert!(times.len() >= 4, "{horizontal} {end}: {texts:?}");
                 for (words, at) in &times {
                     assert!(
-                        outer.contains_rect(*at),
-                        "{horizontal} {end}: {words} {at:?} cut by {outer:?}"
+                        outer.shrink(2.0).contains_rect(*at),
+                        "{horizontal} {end}: {words} {at:?} not 2 pt inside {outer:?}"
                     );
                 }
             }
@@ -834,6 +850,25 @@ mod drawn {
                 "{horizontal}: {texts:?}"
             );
         }
+    }
+
+    /// A slid line's labels that would land on, or within 2 pt of, a
+    /// neighbour left on its line are dropped and the neighbour kept; a
+    /// slid line's clear of every neighbour is kept; a line left on its
+    /// line is always kept.
+    #[test]
+    fn a_slid_label_on_its_neighbour_is_dropped_not_the_neighbour() {
+        use super::super::axis::kept;
+        let r = |x0: f32, x1: f32| Rect::from_min_max(Pos2::new(x0, 0.0), Pos2::new(x1, 12.0));
+        let neighbour = (vec![r(700.0, 760.0), r(705.0, 755.0)], false);
+        // Slid to end at 798: its left edge at 761 is within 2 pt.
+        let near = (vec![r(761.0, 798.0)], true);
+        assert_eq!(kept(&[near, neighbour.clone()]), [false, true]);
+        let clear = (vec![r(765.0, 798.0)], true);
+        assert_eq!(kept(&[clear, neighbour.clone()]), [true, true]);
+        // Two lines on their lines that touch are both kept: only a slide drops.
+        let touching = (vec![r(758.0, 790.0)], false);
+        assert_eq!(kept(&[touching, neighbour]), [true, true]);
     }
 
     /// Labels inside the room stay put; past either end they slide in
