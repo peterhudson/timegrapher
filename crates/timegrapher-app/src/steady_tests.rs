@@ -211,7 +211,14 @@ fn a_once_a_minute_swing_in_every_pane() {
             *m = [a.lag_s.last().copied().unwrap_or(m[0]) * 0.97, a.band];
         }
     }
-    every_dashed_threshold_is_named_on_its_plot(&s, &flips);
+    let mut quiet = compute(&log, None);
+    for c in &mut quiet.report.series {
+        if let Some(a) = c.autocorrelation.as_mut() {
+            a.r.iter_mut().skip(1).for_each(|r| *r *= 0.25);
+        }
+        c.repeat_mark = None;
+    }
+    every_dashed_threshold_is_named_on_its_plot(&s, &quiet, &flips);
     a_once_a_minute_swing_reads_periodic_and_every_view_draws(&log, s);
 }
 
@@ -220,7 +227,11 @@ fn a_once_a_minute_swing_in_every_pane() {
 /// drawn unnamed): by the line's right end where it has room, its plate
 /// on no trace, on none of the dashed lines and on no other word, and
 /// the notes drawn after it keeping off it (Trevor 197 on #2793).
-fn every_dashed_threshold_is_named_on_its_plot(s: &Steadiness, flips: &Steadiness) {
+fn every_dashed_threshold_is_named_on_its_plot(
+    s: &Steadiness,
+    quiet: &Steadiness,
+    flips: &Steadiness,
+) {
     let ctx = egui::Context::default();
     theme::install(&ctx);
     let pal = theme::palette(ctx.style().visuals.dark_mode);
@@ -234,11 +245,23 @@ fn every_dashed_threshold_is_named_on_its_plot(s: &Steadiness, flips: &Steadines
     ];
     // Each on the clean session, where its line has room by its right
     // end, and on the busy one, where the traces and notes crowd it.
+    // Side by side in a wide short pane, each plot about 250 pt wide, the
+    // longer names break onto two lines and may reach up from their
+    // lines, on a take that correlates as a real one does (the swing's
+    // autocorrelation fills its whole plot).
+    let wide: &[(f32, f32)] = &[(900.0, 900.0), (1900.0, 900.0)];
+    let narrow: &[(f32, f32)] = &[(900.0, 380.0)];
     let runs = cases
         .iter()
-        .flat_map(|&(view, name)| [(view, name, s, true), (view, name, flips, false)])
-        .filter(|&(view, _, _, clean)| !(clean && view == View::Readings));
-    for (view, name, s, clean) in runs {
+        .flat_map(|&(view, name)| {
+            [
+                (view, name, s, true, wide),
+                (view, name, quiet, true, narrow),
+                (view, name, flips, false, wide),
+            ]
+        })
+        .filter(|&(view, _, _, clean, _)| !(clean && view == View::Readings));
+    for (view, name, s, clean, sizes) in runs {
         let want = s
             .report
             .series
@@ -246,15 +269,15 @@ fn every_dashed_threshold_is_named_on_its_plot(s: &Steadiness, flips: &Steadines
             .filter(|c| view != View::Readings || state_levels(c.two_state.as_ref()).is_some())
             .count();
         assert!(want > 0, "{view:?}: no plot to name it on");
-        for w in [900.0, 1900.0] {
-            let drawn = drawn_plot(s, view, w);
+        for &(w, h) in sizes {
+            let drawn = drawn_plot(s, view, (w, h));
             let named: Vec<egui::Rect> = drawn
                 .texts
                 .iter()
-                .filter(|(t, _)| t == name)
+                .filter(|(t, _)| one_line(t) == name)
                 .map(|(_, r)| r.expand(crate::marks::NOTE_PAD))
                 .collect();
-            let at = format!("{view:?} {w}{}", if clean { "" } else { " busy" });
+            let at = format!("{view:?} {w}x{h}{}", if clean { "" } else { " busy" });
             assert_eq!(
                 named.len(),
                 want,
@@ -265,7 +288,7 @@ fn every_dashed_threshold_is_named_on_its_plot(s: &Steadiness, flips: &Steadines
                 for (t, o) in drawn
                     .texts
                     .iter()
-                    .filter(|(t, _)| t != name && !t.is_empty())
+                    .filter(|(t, _)| one_line(t) != name && !t.is_empty())
                 {
                     assert!(!r.intersects(*o), "{at}: \"{name}\" is on \"{t}\"");
                 }
@@ -279,7 +302,7 @@ fn every_dashed_threshold_is_named_on_its_plot(s: &Steadiness, flips: &Steadines
                     assert!(!on, "{at}: \"{name}\" is on {what}");
                 }
                 // By its line's right end, where the clean plots leave room.
-                if clean && w > 1000.0 {
+                if clean && w > 1000.0 && h > 500.0 {
                     assert!(
                         r.right() > 0.8 * w,
                         "{at}: \"{name}\" at {r:?}, not the right end"
@@ -297,7 +320,12 @@ struct Drawn {
     lines: Vec<(Color32, Vec<egui::Pos2>)>,
 }
 
-fn drawn_plot(s: &Steadiness, view: View, w: f32) -> Drawn {
+/// `t` with any break between its words taken out.
+fn one_line(t: &str) -> String {
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn drawn_plot(s: &Steadiness, view: View, (w, h): (f32, f32)) -> Drawn {
     fn flat(shape: &egui::Shape, into: &mut Drawn) {
         match shape {
             egui::Shape::Text(t) => into
@@ -324,10 +352,7 @@ fn drawn_plot(s: &Steadiness, view: View, w: f32) -> Drawn {
     // Twice, as a note keeps the place it took last frame.
     for _ in 0..2 {
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                Vec2::new(w, 900.0),
-            )),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, h))),
             ..Default::default()
         };
         let out = ctx.run(input, |ctx| {

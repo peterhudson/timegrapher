@@ -2012,6 +2012,29 @@ fn hline(x_lo: f64, x_hi: f64, y: f64) -> [[f64; 2]; 2] {
     [[x_lo, y], [x_hi, y]]
 }
 
+/// A line's name as it fits a plot `wide`: on one line, or broken at
+/// the space nearest its middle onto two where one line would take more
+/// than [`NAME_SHARE`] of the plot (Walter 124 on #2793: on plots 240 px
+/// wide the names found no place).
+fn fit_name(ui: &egui::Ui, text: &str, wide: f32) -> String {
+    let font = egui::FontId::proportional(marks::NAME_SIZE);
+    let g = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER));
+    let half = text.len() / 2;
+    let split = text
+        .match_indices(' ')
+        .map(|(k, _)| k)
+        .min_by_key(|k| k.abs_diff(half));
+    match split {
+        Some(k) if g.size().x + 2.0 * marks::NOTE_PAD > NAME_SHARE * wide => {
+            format!("{}\n{}", &text[..k], &text[k + 1..])
+        }
+        _ => text.to_owned(),
+    }
+}
+
+/// The share of a plot's width a line's name may take on one line.
+const NAME_SHARE: f32 = 0.6;
+
 /// How far apart, along a dashed threshold, the places its name may
 /// stand by are tried.
 const NAME_STEP: f32 = 60.0;
@@ -2033,11 +2056,17 @@ fn name_threshold(
     let pal = theme::pal(ui);
     let wide = (t.position_from_point_x(x_hi) - t.position_from_point_x(x_lo)).abs();
     let steps = (wide / NAME_STEP).ceil().max(1.0);
-    let places = (0..=steps as u32)
+    let places: Vec<[f64; 2]> = (0..=steps as u32)
         .map(|k| [x_hi - (x_hi - x_lo) * f64::from(k) / f64::from(steps), y])
         .collect();
-    let n = PlotNote::new(places, text.into(), pal.text_secondary, "threshold", false);
-    plot_notes_off(ui, t, &[Some(n)], lines, avoid, id)
+    let name = fit_name(ui, text, t.frame().width());
+    let on: Vec<&[[f64; 2]]> = lines.iter().map(Vec::as_slice).collect();
+    let fill = ui.visuals().extreme_bg_color.gamma_multiply(0.8);
+    let named = (places.as_slice(), name.as_str(), pal.text_secondary);
+    let mut avoid = avoid;
+    let id = id.with("threshold");
+    avoid.extend(marks::beside_lines_far(ui, t, named, &on, &avoid, fill, id).map(|p| p.0));
+    avoid
 }
 
 /// The CUSUM over the session, with its band and where the level changes.
