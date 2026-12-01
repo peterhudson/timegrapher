@@ -47,7 +47,7 @@ impl Cycle {
     }
 
     /// The size with its unit ([`size_text`]): "10.93 s/d", "0.052 ms"
-    /// or "7.8 deg".
+    /// or "7.8°".
     pub fn size_text(&self) -> String {
         size_text(self.size, self.size_unit)
     }
@@ -78,8 +78,9 @@ pub fn timing_swing_text() -> String {
 
 /// A cycle's size with its unit, written one place finer than its figure
 /// as a difference within one take (math standards, section 11):
-/// "10.93 s/d", "0.052 ms" or "7.8 deg". `unit` is "s/d", "ms" or "deg",
-/// as [`crate::longrun::RateComponent::size`] gives it.
+/// "10.93 s/d", "0.052 ms" or "7.8°". `unit` is "s/d", "ms" or "deg",
+/// as [`crate::longrun::RateComponent::size`] gives it; text writes a
+/// degree as "°", as every other amplitude is written (#2094).
 pub fn size_text(size: f64, unit: &str) -> String {
     use crate::figure_text::{base_digits, difference_digits, fixed_text};
     let digits = difference_digits(match unit {
@@ -87,12 +88,16 @@ pub fn size_text(size: f64, unit: &str) -> String {
         "s/d" => base_digits::RATE,
         _ => base_digits::AMPLITUDE,
     });
-    format!("{} {unit}", fixed_text(size, digits))
+    let figure = fixed_text(size, digits);
+    match unit {
+        "deg" => format!("{figure}°"),
+        _ => format!("{figure} {unit}"),
+    }
 }
 
 /// A cycle's size named by its quantity, peak to peak: "timing swing
 /// 0.103 ms peak to peak" below [`crate::longrun::TIMING_UNIT_BELOW_S`],
-/// "rate swing 3.04 s/d peak to peak" above it, "7.8 deg peak to peak"
+/// "rate swing 3.04 s/d peak to peak" above it, "7.8° peak to peak"
 /// for amplitude: a rate cycle is sized in two quantities, never one in
 /// two units (Norm on #2100). Session, `long` and its report all write it.
 pub fn size_words(size: f64, unit: &str) -> String {

@@ -1270,7 +1270,7 @@ fn rate_cycles_name_their_quantity_and_give_no_share() {
     assert!(!rate.contains("of the variation"), "{rate}");
     let amp = wheel.iter().find(|e| e.starts_with("amplitude")).unwrap();
     assert!(
-        amp.contains("(7.8 deg peak to peak, 30% of the variation)"),
+        amp.contains("(7.8° peak to peak, 30% of the variation)"),
         "{amp}"
     );
     let other = of("cycle_other");
