@@ -32,9 +32,6 @@ pub(in crate::app) struct StopRead {
     pub(in crate::app) label: String,
     /// The take read, once it is.
     read: Option<Box<StoppedTake>>,
-    /// Holds the session's hours in its folder while they are read
-    /// ([`Recorder::hold_hours_for`]); let go once they are.
-    hold: Option<Arc<()>>,
 }
 
 impl Drop for StopRead {
@@ -85,17 +82,28 @@ impl TimegrapherApp {
         let inputs = ready_engine_inputs(self.open_inputs(&[], &[]), &opening.1, duration_s);
         let settings = self.entry_settings(&opening.1);
         let (tx, rx) = std::sync::mpsc::channel();
+        let (read_tx, read_rx) = std::sync::mpsc::channel();
         let progress = Arc::new(AtomicU64::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
         open_in_background(
             opening,
             settings,
-            tx,
+            read_tx,
             progress.clone(),
             cancel.clone(),
             None,
             inputs,
         );
+        // The hours go once the read's thread is done, whether or not the
+        // window has taken in what it read yet.
+        let _ = std::thread::Builder::new()
+            .name("stop read".into())
+            .spawn(move || {
+                for read in read_rx {
+                    let _ = tx.send(read);
+                }
+                drop(hold);
+            });
         let label = match self.session.saved_to() {
             Some(p) => capture_label(p),
             None => "the take".to_string(),
@@ -108,7 +116,6 @@ impl TimegrapherApp {
             started: Instant::now(),
             label,
             read: None,
-            hold: Some(hold),
         });
     }
 
@@ -158,10 +165,7 @@ impl TimegrapherApp {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("it stopped part way".into()),
         };
         match done {
-            Ok(Some(o)) => {
-                s.read = Some(Box::new(StoppedTake::of(o)));
-                s.hold = None;
-            }
+            Ok(Some(o)) => s.read = Some(Box::new(StoppedTake::of(o))),
             Ok(None) => self.bench.results.bg.stop_read = None,
             Err(e) => {
                 self.bench.results.bg.stop_read = None;

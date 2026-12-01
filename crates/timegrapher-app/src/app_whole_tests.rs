@@ -1064,12 +1064,17 @@ fn a_stop_read_keeps_the_hours_it_reads_until_it_is_done() {
             .filter(|e| e.file_name().to_string_lossy().starts_with("audio-"))
             .count()
     };
-    // Before the read is taken in, the window tidies frame after frame,
-    // long enough for the hour to be kept as FLAC and let go.
+    // The window tidies frame after frame, long enough for the hour to
+    // be kept as FLAC and let go, without taking the read in: the hour
+    // goes only once the read is done, so what it read is there to take.
     let t = std::time::Instant::now();
     while t.elapsed().as_secs() < 3 {
         app.tidy_recording();
-        assert_eq!(sounds(), 1, "an hour let go while it is read");
+        if sounds() == 0 {
+            app.poll_stop_read();
+            assert!(app.stop_read_waits().is_none(), "let go while it is read");
+            break;
+        }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     while app.stop_read_waits().is_some() {
