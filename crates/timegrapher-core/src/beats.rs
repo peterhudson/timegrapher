@@ -532,6 +532,31 @@ pub fn no_regular_beat_text(jitter_us: Option<f64>, fraction: Option<f64>) -> St
     }
 }
 
+/// Timing scatter, as a share of the beat, at or above which it is not
+/// stated as a figure (Norm on #2117): for beats numbered at the period
+/// tried, no residual about their line can reach half a beat, so a
+/// scatter that does is a miscount of beats (peaks at two spacings in one
+/// window), not timing. A bound from the definition, not a tuned
+/// threshold. The verdict and its threshold
+/// ([`NO_WATCH_JITTER_FRACTION`]) don't change.
+pub const SCATTER_STATED_MAX_FRACTION: f64 = 0.5;
+
+/// Whether a timing scatter of `jitter_us` is stated as a figure: under
+/// [`SCATTER_STATED_MAX_FRACTION`] of a beat at the rate set, `bph_set`.
+/// On Auto no rate is heard in noise, so the beat is the longest any
+/// rate it could have been judged at gives (the slowest of
+/// [`STANDARD_BPH`]): a figure is withheld only where it is
+/// half a beat or more at every rate.
+pub fn scatter_stated(jitter_us: f64, bph_set: Option<u32>) -> bool {
+    let slowest = STANDARD_BPH.iter().copied().min().unwrap_or(1);
+    timing_scatter_fraction(Some(jitter_us), bph_set.unwrap_or(slowest))
+        .is_some_and(|f| f < SCATTER_STATED_MAX_FRACTION)
+}
+
+/// No regular beat found, where the timing scatter is not stated
+/// ([`scatter_stated`]): the peaks found keep no beat to time against.
+pub const NO_BEAT_KEPT_TEXT: &str = "No regular beat found (the peaks found keep no beat)";
+
 /// Median of the windows around the given beat times (sample by sample),
 /// or None when no beat's window fits in the sound ([`median_window`]).
 pub fn median_template(env: &[f32], fs: f64, times: &[f64]) -> Option<Vec<f32>> {
