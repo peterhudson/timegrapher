@@ -101,7 +101,7 @@ pub fn free_table(
         .iter()
         .filter(marked)
         .filter(|r| r.measurement.is_none())
-        .map(|r| (position_label(r.position), r.duration_s))
+        .map(|r| (Kind::Poise.row_label(r.position), r.duration_s))
         .collect();
     FreeTable {
         rows,

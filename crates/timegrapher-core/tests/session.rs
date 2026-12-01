@@ -2012,7 +2012,7 @@ fn poise_of_stops(stop_s: f64, off: f64) -> (timegrapher_core::poise::PoiseFit, 
 fn after_size(text: &str) -> &str {
     let at = text.find("Once-round wave").expect("the sentence");
     let (head, tail) = text[at..]
-        .split_once(" s/d each way from the mean")
+        .split_once(" s/d each way from the average")
         .expect("its size");
     let size = head
         .strip_prefix("Once-round wave over 8 upright positions: ")

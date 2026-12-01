@@ -125,8 +125,8 @@ pub fn positions_of(
 ) -> String {
     let mut out = heading("Positions Test", header);
     let ix = session::sourced_indices_over(None, figures, order);
-    let mut rows = table_rows(&ix, "From Average");
-    rows.push(mean_row("Average", &ix));
+    let mut rows = table_rows(&ix, "From Average", Position::display_label);
+    rows.push(mean_row(crate::poise_picture::AVERAGE, &ix));
     rows.push(vec![
         "Largest Difference".into(),
         plain(ix.d_rate, base_digits::RATE),
@@ -149,27 +149,29 @@ pub fn positions_of(
     if let Some(e) = earlier {
         out += &comparison(e, figures);
     }
-    out += &notes(readings, &ix);
+    out += &notes(readings, &ix, Position::display_label);
     out
 }
 
 /// The Dynamic Poise report: the heading, the eight upright stops in the
 /// pane's order ([`Position::UPRIGHT`]) with the same columns as the
-/// Positions Test's table and a Mean row, then core's full sentence on
+/// Positions Test's table and an Average row, each stop named as the
+/// pane names it ([`Position::label`], "Crown Down (9H)", Hugh on #2128),
+/// then core's full sentence on
 /// the once-round wave and the heavy spot ([`poise::PoiseFit::sentence`])
 /// with its caveats, and the conditions found in the sound. No picture.
 pub fn poise(header: &Header, readings: &[Reading]) -> String {
     let mut out = heading("Dynamic Poise Test", header);
     let figures = figures(readings);
     let ix = session::sourced_indices_over(None, &figures, &Position::UPRIGHT);
-    let mut rows = table_rows(&ix, "From Mean");
-    rows.push(mean_row("Mean", &ix));
+    let mut rows = table_rows(&ix, "From Average", Position::label);
+    rows.push(mean_row(crate::poise_picture::AVERAGE, &ix));
     out += &table(&rows, 2, 1);
     out.push('\n');
     let fit = poise::shown_fit(readings.iter().map(|r| (r.position, &r.measurement)));
     let words = fit.map_or_else(|| format!("{}.", poise::pending_text()), |f| f.sentence());
     out += &wrap(&words, "");
-    out += &notes(readings, &ix);
+    out += &notes(readings, &ix, Position::label);
     out
 }
 
@@ -225,7 +227,8 @@ fn facts<S: AsRef<str>>(lines: &[(&str, S)]) -> String {
 }
 
 /// The header rows and a row for each position measured.
-fn table_rows(ix: &StateIndices, from: &str) -> Vec<Vec<String>> {
+/// `name` names each position.
+fn table_rows(ix: &StateIndices, from: &str, name: fn(Position) -> String) -> Vec<Vec<String>> {
     let mut rows = vec![
         vec![
             "Position".into(),
@@ -244,7 +247,7 @@ fn table_rows(ix: &StateIndices, from: &str) -> Vec<Vec<String>> {
     ];
     for v in &ix.positions {
         rows.push(vec![
-            v.position.display_label(),
+            name(v.position),
             signed(v.rate_s_per_day, base_digits::RATE),
             signed(
                 v.rate_s_per_day.zip(ix.x).map(|(r, m)| r - m),
@@ -257,7 +260,7 @@ fn table_rows(ix: &StateIndices, from: &str) -> Vec<Vec<String>> {
     rows
 }
 
-/// The Average (or Mean) row.
+/// The Average row.
 fn mean_row(name: &str, ix: &StateIndices) -> Vec<String> {
     vec![
         name.into(),
@@ -375,15 +378,12 @@ fn comparison(e: Earlier, later: &[SourcedFigures]) -> String {
 }
 
 /// The notes under a table: the beat error's source, then each
-/// condition found in a position's sound, a bullet each.
-fn notes(readings: &[Reading], ix: &StateIndices) -> String {
+/// condition found in a position's sound, a bullet each, the position
+/// named by `name`.
+fn notes(readings: &[Reading], ix: &StateIndices, name: fn(Position) -> String) -> String {
     let mut lines = vec![ix.beat_error_summary()];
     for r in readings {
-        lines.extend(conditions(
-            &r.position.display_label(),
-            r.bph_set,
-            &r.measurement,
-        ));
+        lines.extend(conditions(&name(r.position), r.bph_set, &r.measurement));
     }
     let mut out = String::from("\nNotes\n");
     for l in lines {

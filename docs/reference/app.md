@@ -932,18 +932,19 @@ back to the position and the 6 or 10 it had before New Test. The toolbar has **V
 lit or not, those lit side by side where there is room, kept between runs), then New Test, then, with a watch picked in Watches, **Wind** and **Compare With** (below), then Settle and Each Position, the Positions Test's own,
 then **Copy** and Export…, with **Info** at the right. The banner works as
 the Positions Test's, naming each stop by the hour at the top ("Done:
-Crown Down (1 of 8)", "Turn the watch 45°, to 7:30 Up (7H30) at the top",
+Crown Down (9H, 1 of 8)", "Turn the watch 45°, to 7:30 Up (7H30) at the top",
 **Start 7H30 Measurement**); before the first stop is in it adds the
 amplitude so far, with a word when it is near 219.5°. The status bar
 reads, for instance, "Dynamic Poise Test · … · 7H30, 2 of 8", and the
 strip marks the time **Not Used for Dynamic Poise Test**. The table lists
-the eight in the stand's order with Rate, From Mean, Amplitude and Beat
-Error, then a Mean row; there is no Largest Difference, which is the six
+the eight in the stand's order, each named by the hour ("Crown Down
+(9H)", core `Position::label`), with Rate, From Average, Amplitude and
+Beat Error, then an Average row; there is no Largest Difference, which is the six
 positions' figure. Beside it, or under it on a narrow pane, each rate is
 drawn at its hour with its ± (one standard error) in magenta, on a line
 from 12H to 12H with a mark every 45°, or round a watch face with 12H at
-the top, further out when faster, and the mean as a dotted ring. Once
-five stops are in, core's `poise::fit` draws the once-round wave in grey
+the top, further out when faster, and the average as a dotted ring,
+named "Average" with its rate. Once five stops are in, core's `poise::fit` draws the once-round wave in grey
 with a line to its fastest hour, and the line over the picture is its
 `short_text`, with, near 219.5°, a grey chip saying why the heavy spot is
 not stated: the stop nearest 219.5° among those within reach of it, and its
@@ -990,7 +991,7 @@ opens again with the comparison. With a test set against, core's
 `poise_compare::compare_pair` sets the two side by side, the fuller as the
 full wind side whichever was picked, and the pane draws both: the table
 has a column group for each, headed by its amplitude range, low on the
-left, with Rate and Amplitude and one Mean row (From Mean and Beat Error
+left, with Rate and Amplitude and one Average row (From Average and Beat Error
 stay in Info and Copy); over the picture one line per wave, its key (a
 filled point and solid line for the lower amplitude, a hollow point and
 dashed line for the higher) and core's `PoiseFit::wave_line`; over the

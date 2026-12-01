@@ -613,7 +613,7 @@ fn means_cover_no_point(shapes: &[egui::epaint::ClippedShape], w: f32) {
     let names: Vec<egui::Rect> = shapes
         .iter()
         .filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text().starts_with("Mean ") => {
+            egui::Shape::Text(t) if t.galley.text().starts_with("Average ") => {
                 Some(t.galley.rect.translate(t.pos.to_vec2()))
             }
             _ => None,

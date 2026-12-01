@@ -664,11 +664,13 @@ fn about_text(settle_s: f64, measure_s: f64, ready: bool) -> String {
         "{lead} leads you through the eight upright positions, 45° apart, from 9H at the \
          top, turning the watch the same way round each time:\n\
          1. It says which hour to turn to the top.\n\
-         2. It lets the watch settle {settle_s:.0} s.\n\
-         3. It measures it for {measure_s:.0} s and fills in its row.\n\
+         2. It lets the watch settle {settle}.\n\
+         3. It measures it for {measure} and fills in its row.\n\
          The wave is fitted once {} positions are in. After the eighth the test ends by \
          itself and keeps the take.",
-        poise::MIN_SHOWN
+        poise::MIN_SHOWN,
+        settle = timegrapher_core::figure_text::duration_text(settle_s),
+        measure = timegrapher_core::figure_text::duration_text(measure_s),
     )
 }
 
@@ -1993,7 +1995,13 @@ mod tests {
                 let pal = theme::pal(ui);
                 for x in [picture.left(), picture.right()] {
                     let at = egui::pos2(x, picture.center().y);
-                    backed(&painter, at, egui::Align2::CENTER_BOTTOM, "Mean +4.0", pal);
+                    backed(
+                        &painter,
+                        at,
+                        egui::Align2::CENTER_BOTTOM,
+                        "Average +4.0",
+                        pal,
+                    );
                 }
             });
         });
@@ -2184,7 +2192,7 @@ mod tests {
         assert!(bare.contains(&number(10.0)), "{bare:?}");
         let mean_at = egui::Align2::CENTER_CENTER
             .anchor_size(dial.at(180.0, dial.radius(10.0)), Vec2::new(60.0, 13.0));
-        let keep_off = ring_numbers_keep_off(&dial, &points, &[(mean_at, "Mean +10.0")]);
+        let keep_off = ring_numbers_keep_off(&dial, &points, &[(mean_at, "Average +10.0")]);
         let texts = grid_texts(&dial, 180.0, &keep_off);
         assert!(!texts.contains(&number(-10.0)), "{texts:?}");
         assert!(!texts.contains(&number(10.0)), "{texts:?}");
@@ -2230,7 +2238,7 @@ mod tests {
     }
 
     /// A point under the name's end, not its centre, moves the name off
-    /// its bearing: Walter's ETA 2824 run, where "Mean +11.2" on the 6H
+    /// its bearing: Walter's ETA 2824 run, where "Average +11.2" on the 6H
     /// spoke covered the 6H point at +10.8.
     #[test]
     fn the_mean_name_keeps_off_a_point_under_any_part_of_it() {
@@ -2265,5 +2273,25 @@ mod tests {
             assert_ne!(moved, bearing, "{under:?}");
             assert_eq!((moved - bearing).abs(), hours().1 / 2.0);
         }
+    }
+
+    /// The about text writes Settle and Each Position as their fields do
+    /// (#1960, Hugh 102 on #2128): "1 min", never "60 s".
+    #[test]
+    fn the_about_text_writes_each_length_as_its_field_does() {
+        let at_60 = about_text(20.0, 60.0, false);
+        assert!(
+            at_60.contains("\n2. It lets the watch settle 20 s.\n"),
+            "{at_60}"
+        );
+        assert!(
+            at_60.contains("\n3. It measures it for 1 min and fills in its row.\n"),
+            "{at_60}"
+        );
+        let at_45 = about_text(20.0, 45.0, false);
+        assert!(
+            at_45.contains("\n3. It measures it for 45 s and fills in its row.\n"),
+            "{at_45}"
+        );
     }
 }

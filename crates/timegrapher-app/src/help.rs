@@ -3,6 +3,7 @@
 
 use std::sync::LazyLock;
 use timegrapher_core::distribution::{self, STRETCH_S};
+use timegrapher_core::figure_text::duration_text;
 use timegrapher_core::live::MIN_SNR;
 use timegrapher_core::measure::{RATE_SE_MIN_S, RATE_WINDOW_S};
 use timegrapher_core::steadiness::{ISO_BIN_DEG, ISO_MIN_BINS, ISO_MIN_READINGS};
@@ -584,11 +585,14 @@ pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "2. Turn the watch to the position the banner names: dial up, dial down, crown \
      down, crown left, crown up, then crown right."
             .into(),
-        format!("3. It settles for the time under Settle ({SETTLE_S:.0} s unless set otherwise)."),
         format!(
-            "4. Then it's measured for the time under Each Position ({:.0} s unless set \
+            "3. It settles for the time under Settle ({} unless set otherwise).",
+            duration_text(SETTLE_S)
+        ),
+        format!(
+            "4. Then it's measured for the time under Each Position ({} unless set \
      otherwise). Start Measurement goes on once the watch is turned.",
-            crate::guided::MEASURE_S
+            duration_text(crate::guided::MEASURE_S)
         ),
         "5. After the sixth position the test ends by itself and keeps the take.".into(),
         "## What It Shows".into(),
@@ -665,8 +669,8 @@ pub static DYNAMIC_POISE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
             .into(),
         "- The Current Position card turns to 10 for the test.".into(),
         "## What It Shows".into(),
-        "- The table gives each position's rate, its difference from the mean, amplitude and \
-     beat error, then the means."
+        "- The table gives each position's rate, its difference from the average, amplitude \
+     and beat error, then the Average row."
             .into(),
         "- The picture has each rate at the hour that was at the top, with its ±.".into(),
         format!(

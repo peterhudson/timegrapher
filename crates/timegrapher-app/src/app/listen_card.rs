@@ -119,9 +119,9 @@ impl TimegrapherApp {
         let here = self.shown_position();
         let rows = CardRows::of(ui.max_rect().expand(f32::from(theme::CARD_PADDING)));
         let settle = format!(
-            "Each change of position settles for {} s (Settle, on the Positions Test pane), \
+            "Each change of position settles for {} (Settle, on the Positions Test pane), \
              and those seconds are left out of the readings.",
-            fields::plain(self.session.settle_len())
+            timegrapher_core::figure_text::duration_text(self.session.settle_len())
         );
         let codes = position_codes(here);
         let ten = self.card_ten();

@@ -505,7 +505,7 @@ pub(super) fn compared(
 
 /// The two tests' table (spec section 2): a column group for each,
 /// headed by its amplitude range, low on the left, with Rate and
-/// Amplitude for each upright position, and one Mean row.
+/// Amplitude for each upright position, and one Average row.
 pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
     let pal = theme::pal(ui);
     let tables = [low, high].map(|r| guided::table(r, guided::Kind::Poise));
@@ -535,7 +535,7 @@ pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
             }
             ui.end_row();
             for p in guided::Kind::Poise.order() {
-                let label = guided::position_label(p.core());
+                let label = guided::Kind::Poise.row_label(p.core());
                 ui.label(RichText::new(&label).color(pal.text));
                 for t in &tables {
                     match t.rows.iter().find(|r| r.0 == label) {
@@ -557,7 +557,11 @@ pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
                 }
                 ui.end_row();
             }
-            ui.label(RichText::new(poise_picture::MEAN).strong().color(pal.text));
+            ui.label(
+                RichText::new(poise_picture::AVERAGE)
+                    .strong()
+                    .color(pal.text),
+            );
             for t in &tables {
                 let has = timegrapher_core::session::has_mean(t.rows.iter().map(|r| r.1));
                 let (rate, amp) = if has {

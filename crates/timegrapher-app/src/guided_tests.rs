@@ -1013,7 +1013,8 @@ fn the_poise_banner_turns_the_watch_45_degrees_by_the_hour() {
     t.tick(0.0);
     assert_eq!(t.tick(3.5), Phase::Turn);
     let (title, detail, _) = phase_words(&t, Phase::Turn);
-    assert_eq!(title, "Done: Crown Down (1 of 8)");
+    // The code on the Restart button beside it, in the title (#2128).
+    assert_eq!(title, "Done: Crown Down (9H, 1 of 8)");
     assert!(
         detail.starts_with(
             "Turn the watch 45°, to 7:30 Up (7H30) at the top, then press Start 7H30 Measurement."
@@ -1024,7 +1025,7 @@ fn the_poise_banner_turns_the_watch_45_degrees_by_the_hour() {
     assert_eq!(t.advance(4.0), Some(Position::Up7h30));
     let phase = t.tick(4.5);
     let (title, _, _) = phase_words(&t, phase);
-    assert_eq!(title, "7:30 Up (2 of 8)");
+    assert_eq!(title, "7:30 Up (7H30, 2 of 8)");
     assert_eq!(Kind::Poise.code(Position::CrownLeft), "6H");
     assert_eq!(Kind::Positions.code(Position::CrownLeft), "CL");
 }
@@ -1395,9 +1396,17 @@ fn a_table_of_some_stops_lists_each_stop_once() {
     ];
     let rows: Vec<Row> = read
         .iter()
-        .map(|p| (position_label(p.core()), Some(1.0), None, Some(200.0), None))
+        .map(|p| {
+            (
+                Kind::Poise.row_label(p.core()),
+                Some(1.0),
+                None,
+                Some(200.0),
+                None,
+            )
+        })
         .collect();
-    let slots = table_slots(&rows, Kind::Poise.order(), true);
+    let slots = table_slots(&rows, Kind::Poise);
     let shown: Vec<(Option<usize>, Position)> = slots
         .iter()
         .map(|&(i, p)| (i, p.expect("a stop")))
@@ -1418,9 +1427,9 @@ fn a_table_of_some_stops_lists_each_stop_once() {
     // Every stop read in the stand's order: its rows alone, in order.
     let all: Vec<Row> = POISE_ORDER
         .iter()
-        .map(|p| (position_label(p.core()), Some(1.0), None, None, None))
+        .map(|p| (Kind::Poise.row_label(p.core()), Some(1.0), None, None, None))
         .collect();
-    let slots = table_slots(&all, Kind::Poise.order(), true);
+    let slots = table_slots(&all, Kind::Poise);
     assert_eq!(slots.len(), 8);
     assert!(slots.iter().enumerate().all(|(i, s)| s.0 == Some(i)));
     // The Positions Test's tables keep their rows' own order, so a
@@ -1430,7 +1439,7 @@ fn a_table_of_some_stops_lists_each_stop_once() {
         .iter()
         .map(|p| (position_label(p.core()), Some(1.0), None, None, None))
         .collect();
-    let slots = table_slots(&six, Kind::Positions.order(), false);
+    let slots = table_slots(&six, Kind::Positions);
     assert_eq!(slots.len(), 6);
     assert_eq!(slots[0], (Some(0), Some(Position::CrownLeft)));
     assert_eq!(slots[1], (Some(1), Some(Position::DialUp)));
@@ -1444,7 +1453,7 @@ fn a_table_of_some_stops_lists_each_stop_once() {
 fn a_poise_stop_under_10_s_says_so_in_its_slot() {
     let ctx = egui::Context::default();
     theme::install(&ctx);
-    let cl = position_label(session::Position::parse("CL").expect("CL"));
+    let cl = Kind::Poise.row_label(session::Position::parse("CL").expect("CL"));
     // Wide, and tight beside the picture: its words never run back over
     // its duration (Walter on #1964: "7 sUnder 10 s" at 1000 px).
     for w in [1400.0, 950.0, 600.0] {
@@ -1920,4 +1929,100 @@ fn a_template_switch_rereads_the_rows_once() {
     t.read_on(&log, None, &[], live.settled_s(), Some(5.0));
     assert_eq!(t.readings_so_far().len(), 1);
     assert!(!t.read_after(Some(5.0)), "read after it once");
+}
+
+/// A full-wind test's results to set a test's wind against, read
+/// `wind_h` hours ago.
+fn wound(wind_h: f64) -> Option<(FullWind, f64)> {
+    let full = FullWind {
+        wind_h: None,
+        against: None,
+        listened: false,
+        format: RESULTS_FORMAT.into(),
+        began_utc: String::new(),
+        began_unix: 0.0,
+        watch: "W".into(),
+        calibre: String::new(),
+        bph: None,
+        lift_angle_deg: None,
+        settle_s: None,
+        measure_s: None,
+        positions: Vec::new(),
+    };
+    Some((full, wind_h))
+}
+
+/// Each test names a position with the code on its own buttons, in the
+/// title beside them, with wind and without (Hugh 102 on #2128): Dynamic
+/// Poise by the hour, the Positions Test by DU … CR, and the
+/// Complication Test by its name alone.
+#[test]
+fn a_step_title_carries_the_code_on_its_buttons() {
+    let mut poise = Test::poise();
+    assert_eq!(step_title_at(&poise, 0), "Crown Down (9H, 1 of 8)");
+    assert_eq!(turn_title(&poise, 0), "Done: Crown Down (9H, 1 of 8)");
+    poise.full = wound(24.1);
+    assert_eq!(
+        step_title_at(&poise, 0),
+        "Crown Down (9H, 1 of 8, 24.1 h After Full Wind)"
+    );
+    assert_eq!(
+        turn_title(&poise, 1),
+        "Done: 7:30 Up (7H30, 2 of 8, 24.1 h After Full Wind)"
+    );
+    let six = Test::new();
+    let cu = six.order().iter().position(|p| *p == Position::CrownUp);
+    let cu = cu.expect("crown up");
+    assert_eq!(
+        step_title_at(&six, cu),
+        format!("Crown Up (CU, {} of 6)", cu + 1)
+    );
+    let c = Test::complication(Position::DialUp);
+    assert_eq!(step_title_at(&c, 1), "Complication On (2 of 3)");
+}
+
+/// The Dynamic Poise table, Copy and CSV name a stop as the pane does,
+/// by the hour with no common code, and call the mean Average (#2128).
+#[test]
+fn the_poise_table_names_its_stops_by_the_hour_and_its_mean_average() {
+    assert_eq!(
+        Kind::Poise.row_label(session::Position::H9),
+        "Crown Down (9H)"
+    );
+    assert_eq!(
+        Kind::Positions.row_label(session::Position::H3),
+        "Crown Up (CU, 3H)"
+    );
+    // The six's upright four, read from one synthetic watch.
+    let readings: Vec<Reading> = six_readings()
+        .into_iter()
+        .filter(|r| r.position.is_vertical())
+        .collect();
+    let t = table(&readings, Kind::Poise);
+    let crown_down = t.rows.iter().find(|r| r.0 == "Crown Down (9H)");
+    assert!(crown_down.is_some(), "{:?}", t.rows);
+    let csv = table_text(&t, ',', Kind::Poise);
+    assert!(
+        csv.starts_with("Position,Rate (s/d),From Average (s/d),Amplitude (°),"),
+        "{csv}"
+    );
+    assert!(csv.contains("\nCrown Down (9H),"), "{csv}");
+    assert!(csv.contains("\nAverage,"), "{csv}");
+    assert!(!csv.contains("(CD") && !csv.contains("Mean"), "{csv}");
+}
+
+/// The live counter writes its total as the Each Position field does
+/// (#1960, #2128): "1 min", never "60 s", and seconds below a minute.
+#[test]
+fn the_measuring_counter_writes_its_total_as_the_field_does() {
+    let t = Test::poise().timed(20.0, 60.0);
+    assert_eq!(
+        phase_words(&t, Phase::Measuring(12.0)).1,
+        "Measuring, 12 s of 1 min"
+    );
+    let t = Test::poise().timed(20.0, 45.0);
+    assert_eq!(
+        phase_words(&t, Phase::Measuring(12.0)).1,
+        "Measuring, 12 s of 45 s"
+    );
 }
