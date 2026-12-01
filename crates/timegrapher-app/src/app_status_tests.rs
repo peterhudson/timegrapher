@@ -330,8 +330,10 @@ fn the_status_bar_paints_the_signal_to_a_tenth() {
 }
 
 /// The signal "?" says what the bar's figure does (#2545): noise alone
-/// reads under `live::MIN_SNR`, a watch whose sound stays under it counts
-/// no beat at any reading, and one over it counts beats. The real empty
+/// reads under `live::MIN_SNR`, a watch over it counts beats, and one
+/// under it counts beats only where its timing over
+/// `measure::SHORT_SPAN_S` looks like a watch's (#2696): at about 3× it
+/// does, at about 1.6× no beat is counted at any reading. The real empty
 /// stand is in `app_corpus_tests`.
 #[test]
 fn the_signal_help_holds_for_noise_and_the_floor() {
@@ -353,9 +355,20 @@ fn the_signal_help_holds_for_noise_and_the_floor() {
         generate(&cfg, |_| 270.0, |_| 0.0).samples
     };
     for seed in [1, 2] {
-        // About 3.1×: no beat counted at any reading out to 60 s.
-        let read = super::tests::signal_every(&watch(14.0, 60.0, seed), fs, 2);
-        assert!(read.iter().all(|&(_, b)| b == 0), "seed {seed}: {read:?}");
+        // About 1.6×: no beat counted at any reading out to 60 s.
+        let read = super::tests::signal_every(&watch(7.0, 60.0, seed), fs, 2);
+        assert!(
+            read.iter().all(|&(x, b)| x < MIN_SNR && b == 0),
+            "seed {seed}: {read:?}"
+        );
+        // About 3.1×, under the floor but heard by its timing: beats
+        // counted by 15 s.
+        let read = super::tests::signal_every(&watch(14.0, 20.0, seed), fs, 15);
+        assert!(
+            read.iter().all(|&(x, _)| x < MIN_SNR),
+            "seed {seed}: {read:?}"
+        );
+        assert!(read.iter().any(|&(_, b)| b > 0), "seed {seed}: {read:?}");
         // About 5.2×: beats counted by 15 s.
         let read = super::tests::signal_every(&watch(19.0, 20.0, seed), fs, 15);
         assert!(read.iter().any(|&(_, b)| b > 0), "seed {seed}: {read:?}");
