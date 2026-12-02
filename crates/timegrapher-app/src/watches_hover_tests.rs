@@ -288,12 +288,18 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
         if legacy {
             assert_eq!(positions_means(&dir).unwrap().1[2], None);
             assert!(
-                hover.contains("no mean") && hover.contains("leaves out 3 readings"),
+                hover.contains(
+                    "No Beat Error average: these readings have no recorded beat-error source."
+                ),
                 "{hover}"
             );
         } else {
             assert!(
-                hover.contains("Beat Error from the Unlock: mean of 2 of 3 positions"),
+                hover.contains(
+                    "Beat Error from the Unlock. The Beat Error average is over the 2 \
+                     positions read from the unlock; Dial Down (DD), read from the drop, \
+                     is left out."
+                ),
                 "{hover}"
             );
         }
