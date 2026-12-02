@@ -416,3 +416,107 @@ fn the_first_chunk_read_again_after_a_silence_keeps_every_beat() {
     assert_eq!(back.1.len(), alone.1.len(), "amplitude windows");
     assert!((back.1[0] - alone.1[0]).abs() < 1e-6, "{:?}", back.1[0]);
 }
+
+/// A watch at 14 to 16 dB, under the signal figure, back from a digital
+/// silence of 2 or 3 s early in a take, on Auto (#2816): live locks on to
+/// 28,800 within 5 s of its return, the louder no later than the quieter,
+/// every reading gives the watch's rate within its margin or no figures,
+/// and the last reads it. On main a window ending in the silence read a
+/// doubled signal figure and locked on to 72,000, and the rate guessed
+/// over 10 s of sound with the silence in it was 72,000 too: the peaks
+/// kept at it hid the watch until 24 to 30 s.
+#[test]
+fn a_quiet_watch_back_from_a_silence_is_locked_on_to_within_5_s() {
+    let mut wrong = Vec::new();
+    for seed in [1, 2] {
+        for gap in [(3.0, 5.0), (3.0, 6.0), (4.0, 6.0), (4.0, 7.0)] {
+            let mut locks = Vec::new();
+            for snr_db in [14.0, 15.0, 16.0] {
+                let case = format!("{snr_db} dB, seed {seed}, silent {gap:?}");
+                let s = silenced(snr_db, gap, seed);
+                let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+                let mut lock = None;
+                let mut next = 1.0;
+                let mut last = None;
+                for c in s.chunks(FS as usize / 10) {
+                    live.push(c);
+                    let t = live.duration_s();
+                    if lock.is_none() && t > gap.1 && live.bph == Some(28_800) {
+                        lock = Some(t);
+                    }
+                    if t + 1e-9 >= next {
+                        let r = live.reading_at(next, 10.0);
+                        let m = if r.beats_used >= SHORT_FIT_BEATS {
+                            RATE_MARGIN
+                        } else {
+                            SHORT_MARGIN
+                        };
+                        let off = r.rate_s_per_day.map(|v| (v - SYNTH_RATE).abs() > m);
+                        if off == Some(true) {
+                            wrong.push(format!("{case}: at {next} s {:?}", r.rate_s_per_day));
+                        }
+                        last = Some(off == Some(false));
+                        next += 1.0;
+                    }
+                }
+                if !lock.is_some_and(|l| l <= gap.1 + 5.0) {
+                    wrong.push(format!("{case}: locked at {lock:?}"));
+                }
+                if last != Some(true) {
+                    wrong.push(format!("{case}: not read at the end"));
+                }
+                locks.push(lock.unwrap_or(f64::INFINITY));
+            }
+            if locks.windows(2).any(|w| w[1] > w[0]) {
+                wrong.push(format!(
+                    "seed {seed}, silent {gap:?}: louder locks later {locks:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The signal figure's floor is the median of a window's sound: a digital
+/// silence in it, a run of the envelope's exact zeros a second or more
+/// long, is no noise (#2816). Shorter runs are read as they are.
+#[test]
+fn a_digital_silence_is_no_noise_floor() {
+    let fs = 1000.0;
+    let run = silence_run(fs);
+    let sound: Vec<f32> = (0..7 * run)
+        .map(|i| 0.01 + (i % 10) as f32 * 0.001)
+        .collect();
+    let silent = |n: usize| vec![0.0_f32; n];
+    let floor = snr_floor(&sound, fs);
+    assert_eq!(snr_floor(&[sound.clone(), silent(run)].concat(), fs), floor);
+    // Leading too, a whole number of the floor's every-7th samples long.
+    let lead = run.div_ceil(7) * 7;
+    assert_eq!(
+        snr_floor(&[silent(lead), sound.clone()].concat(), fs),
+        floor
+    );
+    assert!(
+        snr_floor(&[sound.clone(), silent(run - 1)].concat(), fs) < floor,
+        "a run under a second is read"
+    );
+    assert_eq!(snr_floor(&silent(2 * run), fs), 0.0);
+}
+
+/// The rate a quiet pass on Auto reads its peaks at is guessed over the
+/// held sound after its latest digital silence, and before one it ends
+/// in: 10 s with 3 s of silence in it, or ending in 2 s of it, name the
+/// watch's 28,800, where the silence read in named 72,000 (#2816).
+#[test]
+fn the_held_guess_reads_no_digital_silence() {
+    let a = LiveConfig::default().analysis;
+    let s = silenced(16.0, (3.0, 6.0), 1);
+    let fs = FS as f64;
+    let at = |t: f64| (t * fs) as usize;
+    // A silence 3 s into the 10 s held before 10 s.
+    assert_eq!(held_guess(&s[..at(10.0)], 0, 0.0, fs, &a), 28_800);
+    // Part of a silence at its start, told by the sound before it.
+    assert_eq!(held_guess(&s[..at(15.5)], 0, 0.0, fs, &a), 28_800);
+    // 3 s of sound, then 2 s of silence at its end.
+    assert_eq!(held_guess(&s[..at(5.0)], 0, 0.0, fs, &a), 28_800);
+}
