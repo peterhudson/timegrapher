@@ -93,12 +93,7 @@ pub fn run(a: Action, json: bool) -> Result<(), String> {
             minutes,
             save,
         } => {
-            if !minutes.is_finite() || minutes <= 0.0 {
-                return Err("--minutes must be a finite positive number of minutes".into());
-            }
-            let seconds = minutes * 60.0;
-            timegrapher_core::capture::checked_duration(seconds)
-                .map_err(|e| format!("--minutes converted to seconds {e}"))?;
+            // --minutes is checked by its flag's parser (#2574).
             if save {
                 ClockStore::load()?;
             }

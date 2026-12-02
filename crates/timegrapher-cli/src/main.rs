@@ -85,6 +85,34 @@ fn parse_recording_seconds(text: &str) -> Result<f64, String> {
     let seconds = number(text)?;
     timegrapher_core::capture::checked_recording_deadline(seconds).map(|_| seconds)
 }
+/// A length for `record`: finite, above 0 and a duration the clock can
+/// hold (core's `capture::checked_duration`, the check `record` made), so a
+/// bad length exits 2 (#2574).
+fn parse_take_seconds(text: &str) -> Result<f64, String> {
+    let seconds = number(text)?;
+    timegrapher_core::capture::checked_duration(seconds).map(|_| seconds)
+}
+/// Minutes to time a sound input for: finite, above 0, and in seconds a
+/// duration the clock can hold (core's `capture::checked_duration`), the
+/// check `clock measure` made, so a bad length exits 2 (#2574).
+fn parse_clock_minutes(text: &str) -> Result<f64, String> {
+    let minutes = timegrapher_core::input_domain::above(number(text)?, 0.0)?;
+    timegrapher_core::capture::checked_duration(minutes * 60.0)
+        .map(|_| minutes)
+        .map_err(|e| format!("converted to seconds {e}"))
+}
+/// A position, as core's `Position::parse` reads it (#2574).
+fn parse_position(text: &str) -> Result<String, String> {
+    use timegrapher_core::session::Position;
+    Position::parse(text)
+        .map(|_| text.to_string())
+        .ok_or_else(|| format!("not a position; use {}", Position::accepted_names()))
+}
+/// A stop file for `record`, refused when already there (#2574).
+fn parse_stop_file(text: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(text);
+    record_cmd::stop_file_free(&path).map(|()| path)
+}
 /// A refusal that needs two flags read together, made clap's usage error
 /// (exit 2) like a value a flag's parser refuses (#2574).
 fn usage_error(subcommand: &str, message: &str) -> ! {
@@ -531,10 +559,10 @@ enum Command {
         #[arg(long)]
         library: Option<PathBuf>,
         /// Position (core `Position::accepted_names`).
-        #[arg(long, help = format!("Position: {}", timegrapher_core::session::Position::accepted_names()))]
+        #[arg(long, value_parser = parse_position, help = format!("Position: {}", timegrapher_core::session::Position::accepted_names()))]
         position: String,
         /// Seconds to record.
-        #[arg(long, default_value_t = 120.0)]
+        #[arg(long, default_value_t = 120.0, value_parser = parse_take_seconds)]
         seconds: f64,
         /// Sound input: part of its name or id from `devices` (default:
         /// the system's default input).
@@ -563,7 +591,7 @@ enum Command {
         /// Hours since the watch was fully wound (0 for the fully wound
         /// half of a test, 24 for the run-down half); left out of the
         /// session file when not given.
-        #[arg(long)]
+        #[arg(long, value_parser = parse_non_negative)]
         wind_h: Option<f64>,
         /// A Power Reserve Test: record until the watch stops (the last
         /// beat heard before 10 minutes with none) or 80 hours pass, in
@@ -585,7 +613,7 @@ enum Command {
         /// Stop does: a way for another program to stop it. The take is
         /// kept and checked; a Power Reserve Test ends "by hand" with its
         /// hours. Refused if the file is already there.
-        #[arg(long)]
+        #[arg(long, value_parser = parse_stop_file)]
         stop_file: Option<PathBuf>,
     },
     /// Read a watch measured in several positions (and states of wind)
@@ -615,7 +643,7 @@ enum Command {
         calibre: Option<String>,
         /// Seconds skipped at the start of each recording while the watch
         /// settles (overrides the session file; default 20).
-        #[arg(long)]
+        #[arg(long, value_parser = parse_non_negative)]
         settle: Option<f64>,
         /// Skip the beat-shape measurement.
         #[arg(long)]
@@ -872,7 +900,7 @@ enum ClockAction {
         /// the system's default input).
         #[arg(long)]
         device: Option<String>,
-        #[arg(long, default_value_t = timegrapher_core::clock::MEASURE_S / 60.0)]
+        #[arg(long, default_value_t = timegrapher_core::clock::MEASURE_S / 60.0, value_parser = parse_clock_minutes)]
         minutes: f64,
         /// Keep the result for this input.
         #[arg(long)]
@@ -996,6 +1024,9 @@ fn main() -> ExitCode {
                 json,
                 quiet,
             };
+            if let Err(e) = regress_cmd::check_flags(&o) {
+                usage_error("regress", &e)
+            }
             match regress_cmd::run(&o) {
                 Ok(true) => Ok(()),
                 Ok(false) => return ExitCode::from(3),
@@ -1097,31 +1128,48 @@ fn measure_command(mut c: Command) -> Result<(), String> {
             device,
             card_ppm,
             json,
-        } => calibres_cmd::resolve_for(&file, calibre.as_deref(), bph, lift, escape_teeth)
-            .and_then(|r| {
-                let cfg = analysis_config(&r, notch, highpass);
-                let take = session_cmd::take_of(&file, bph, lift, calibre.clone());
-                clock_cmd::correction(&file, device.as_deref(), card_ppm).and_then(|c| {
-                    run_analyze(
-                        &file,
-                        &cfg,
-                        &r.train,
-                        (
-                            beats,
-                            windows,
-                            trend.map(|path| TrendOut {
-                                path,
-                                average_s: trend_average,
-                                card_ppm,
-                                device: device.clone(),
-                            }),
-                        ),
-                        c,
-                        take,
-                        json,
-                    )
-                })
-            }),
+        } => {
+            // Outputs that name the recording, a file of its take or each
+            // other are refused before anything is read: a usage error,
+            // exit 2 (#2574).
+            let outputs: Vec<(&str, &Path)> = [
+                ("--beats", beats.as_deref()),
+                ("--windows", windows.as_deref()),
+                ("--trend", trend.as_deref()),
+            ]
+            .into_iter()
+            .filter_map(|(flag, p)| p.map(|p| (flag, p)))
+            .collect();
+            if let Err(e) = output::files_apart(&file, &outputs) {
+                usage_error("analyze", &e)
+            }
+            calibres_cmd::resolve_for(&file, calibre.as_deref(), bph, lift, escape_teeth).and_then(
+                |r| {
+                    let cfg = analysis_config(&r, notch, highpass);
+                    let take = session_cmd::take_of(&file, bph, lift, calibre.clone());
+                    clock_cmd::correction(&file, device.as_deref(), card_ppm).and_then(|c| {
+                        run_analyze(
+                            &file,
+                            &cfg,
+                            &r.train,
+                            (
+                                beats,
+                                windows,
+                                trend.map(|path| TrendOut {
+                                    path,
+                                    average_s: trend_average,
+                                    card_ppm,
+                                    device: device.clone(),
+                                }),
+                            ),
+                            c,
+                            take,
+                            json,
+                        )
+                    })
+                },
+            )
+        }
         Command::Shape {
             file,
             calibre,
@@ -1298,20 +1346,27 @@ fn session_command(c: Command) -> Result<(), String> {
             no_cycles,
             out,
             json,
-        } => session_cmd::run(
-            &paths,
-            &session_cmd::Options {
-                bph,
-                lift,
-                calibre,
-                settle,
-                out,
-                json,
-                init,
-                no_shape,
-                no_cycles,
-            },
-        ),
+        } => {
+            // More than one path for --init is a usage error, exit 2; a
+            // path that is not a folder is the input failing, exit 1.
+            if init && paths.len() > 1 {
+                usage_error("session", session_cmd::INIT_ONE_FOLDER)
+            }
+            session_cmd::run(
+                &paths,
+                &session_cmd::Options {
+                    bph,
+                    lift,
+                    calibre,
+                    settle,
+                    out,
+                    json,
+                    init,
+                    no_shape,
+                    no_cycles,
+                },
+            )
+        }
         Command::Report {
             recording,
             at,
@@ -1379,7 +1434,10 @@ fn table_command(c: Command) -> Result<(), String> {
                 Ok(())
             }
             (Some(name), Some(out)) => synth_cmd::write(&out, name, seed),
-            (_, None) => Err("synth needs OUT: a WAV file, or with --scenario a folder".into()),
+            (_, None) => usage_error(
+                "synth",
+                "synth needs OUT: a WAV file, or with --scenario a folder",
+            ),
             (None, Some(out)) => {
                 let cfg = SynthConfig {
                     duration_s: duration,
@@ -1503,6 +1561,9 @@ fn tool_command(c: Command) -> Result<(), String> {
             power_reserve,
             stop_file,
         } => {
+            if folder.is_none() && watch.is_none() {
+                usage_error("record", record_cmd::FOLDER_OR_WATCH)
+            }
             let o = record_cmd::Options {
                 folder,
                 library,
@@ -1535,15 +1596,6 @@ fn run_analyze(
     take: Option<serde_json::Value>,
     json: bool,
 ) -> Result<(), String> {
-    let outputs: Vec<(&str, &Path)> = [
-        ("--beats", beats.as_deref()),
-        ("--windows", windows.as_deref()),
-        ("--trend", trend.as_ref().map(|t| t.path.as_path())),
-    ]
-    .into_iter()
-    .filter_map(|(flag, p)| p.map(|p| (flag, p)))
-    .collect();
-    output::files_apart(file, &outputs)?;
     let audio = load(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let mut a = analyze(&audio, cfg);
     let calibre = train.calibre.as_ref();

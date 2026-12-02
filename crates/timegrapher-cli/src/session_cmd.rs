@@ -325,10 +325,15 @@ pub(crate) fn position_of(e: &RecordingEntry) -> Result<Position, String> {
     }
 }
 
+/// The refusal of `--init` given other than one folder of recordings:
+/// `main` gives it for more than one path as a usage error, exit 2, and
+/// [`init`] for a path that is not a folder (#2574).
+pub const INIT_ONE_FOLDER: &str = "--init takes one folder of recordings";
+
 fn init(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     let dir = match paths {
         [p] if p.is_dir() => p.clone(),
-        _ => return Err("--init takes one folder of recordings".into()),
+        _ => return Err(INIT_ONE_FOLDER.into()),
     };
     let target = dir.join(MANIFEST);
     if target.exists() {
@@ -1004,7 +1009,7 @@ impl Session<'_> {
 }
 
 pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
-    check_seconds("--settle", o.settle, 0.0, false)?;
+    // --settle is checked by its flag's parser (#2574).
     if o.init {
         return init(paths, o);
     }

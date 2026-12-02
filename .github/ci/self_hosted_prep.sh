@@ -56,3 +56,21 @@ if [ -n "${RUNNER_TEMP:-}" ]; then
   mkdir -p "$RUNNER_TEMP"
   echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 fi
+# What older jobs left in /tmp (before TMPDIR moved, or from tools that ignore
+# TMPDIR) goes now, but only when this runner's /tmp is the service's own
+# private one (PrivateTmp=yes: its mount's root is a systemd-private
+# folder). Runners run one job at a time, so nothing in a private /tmp is
+# in use by another job; the five-minute margin spares anything this job
+# has just made. A shared /tmp is never swept.
+tmp_root="${OTG_TMP_ROOT:-/tmp}"
+mountinfo="${OTG_MOUNTINFO:-/proc/self/mountinfo}"
+# The last /tmp mount is the one in force (systemd stacks the private one
+# on the shared one).
+if awk -v t=/tmp '$5 == t { root = $4 } END { exit root !~ /^\/systemd-private-/ }' "$mountinfo" 2>/dev/null; then
+  before="$(du -s --block-size=1M "$tmp_root" 2>/dev/null | cut -f1)"
+  find "$tmp_root" -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +5 -exec rm -rf {} + 2>/dev/null || true
+  after="$(du -s --block-size=1M "$tmp_root" 2>/dev/null | cut -f1)"
+  echo "private /tmp swept: ${before:-?} MB before, ${after:-?} MB after"
+else
+  echo "/tmp is not this runner's private one: not swept"
+fi

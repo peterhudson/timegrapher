@@ -235,9 +235,7 @@ fn place(o: &mut Options) -> Result<Placed, String> {
             reserve_take: None,
         });
     }
-    let name = o.watch.clone().ok_or(
-        "give the session FOLDER, or --watch NAME to record into a watch in the app's library",
-    )?;
+    let name = o.watch.clone().ok_or(FOLDER_OR_WATCH)?;
     let root = o
         .library
         .clone()
@@ -309,6 +307,19 @@ pub fn run(o: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// Refuse a stop file already there: it would end the take at once. The
+/// flag's parser asks this, so the refusal exits 2 (#2574).
+pub fn stop_file_free(p: &Path) -> Result<(), String> {
+    if fs::symlink_metadata(p).is_ok() {
+        return Err(format!("{} is already there; remove it first", p.display()));
+    }
+    Ok(())
+}
+
+/// The refusal when neither FOLDER nor `--watch` says where to record.
+pub const FOLDER_OR_WATCH: &str =
+    "give the session FOLDER, or --watch NAME to record into a watch in the app's library";
+
 /// Record the take as [`run`] does: the options as used, the report, and
 /// the settings the JSON document's input names.
 fn record(o: &Options) -> Result<(Options, Report, serde_json::Value), String> {
@@ -325,23 +336,11 @@ fn record(o: &Options) -> Result<(Options, Report, serde_json::Value), String> {
             Position::accepted_names()
         )
     })?;
-    // A stop file already there would end the take at once.
-    if let Some(p) = o
-        .stop_file
-        .as_ref()
-        .filter(|p| fs::symlink_metadata(p).is_ok())
-    {
-        return Err(format!(
-            "--stop-file {} is already there; remove it first",
-            p.display()
-        ));
+    if let Some(p) = &o.stop_file {
+        stop_file_free(p).map_err(|e| format!("--stop-file {e}"))?;
     }
-    // Checked before place() makes the take's folder in a library, so a
-    // refused run leaves no empty take behind.
-    timegrapher_core::capture::checked_duration(o.seconds).map_err(|e| format!("--seconds {e}"))?;
-    if o.wind_h.is_some_and(|w| !w.is_finite() || w < 0.0) {
-        return Err("--wind-h must be 0 or more".into());
-    }
+    // --seconds and --wind-h are checked by their flags' parsers, before
+    // place() makes the take's folder in a library (#2574).
     // A session folder keeps one Power Reserve Test's run (#2654).
     if o.power_reserve {
         if let Some(run) = o.folder.as_deref().and_then(held_run) {

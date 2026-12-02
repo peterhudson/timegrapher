@@ -115,10 +115,11 @@ Rate         No rate in s/d: over the first 10 s after Auto locked on to the bea
   input it read. Within a schema version, fields are only added.
 - **Exit codes:** 0 when it worked, 1 for an error (the message goes to
   the error stream), 2 for a usage error (an unknown option, a
-  missing argument, or a value its option can't read, before anything is
-  read; a few out-of-range values still give 1),
+  missing argument, a value its option can't read or that is out of its
+  range, or options that don't go together, before anything is read),
   3 from `regress` when a take moved beyond its
-  margins. `record` and `doctor` exit 0 whatever they hear: no beat or
+  margins, or from `regress --holdout` when a reading can't be measured
+  or a declared holdout take has no session file. `record` and `doctor` exit 0 whatever they hear: no beat or
   clipping is reported, not refused.
 - `doctor` and `record` open the microphone only while they run.
   `doctor` changes the computer's settings only with `--apply`, and

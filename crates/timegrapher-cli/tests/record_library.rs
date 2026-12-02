@@ -139,7 +139,7 @@ fn record_files_a_test_under_a_library_watch() {
     assert_eq!(out.status.code(), Some(1));
     assert!(!elsewhere.exists());
     let out = record(&["--position", "DU"], &wav);
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--watch NAME"));
     let _ = fs::remove_dir_all(&d);
 }
@@ -278,7 +278,7 @@ fn a_refused_run_leaves_no_take_in_the_watch() {
             .output()
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(1), "{flag}: {err}");
+        assert_eq!(out.status.code(), Some(2), "{flag}: {err}");
         assert!(err.contains(flag), "{flag}: {err}");
         assert_eq!(fs::read_dir(dir.join(TAKES)).unwrap().count(), 0, "{flag}");
     }
