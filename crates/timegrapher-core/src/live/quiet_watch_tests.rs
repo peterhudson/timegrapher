@@ -1033,3 +1033,37 @@ fn a_quiet_watch_listens_past_its_first_chunk() {
         assert!(live.duration_s() >= 120.0 - 1e-9, "{bph:?}");
     }
 }
+
+/// #2720: opened at 10.5 dB on noise seeds 2 and 3, the beat finder
+/// loses the watch at a jump about 16 s in and follows the noise after
+/// it. The verdict looks back past the jump to the regular windows
+/// before it, and on main the readings at 20 s heard the watch at +865
+/// and +240 s/d from that noise. A run since a jump too short for a
+/// scatter window of its own is heard only where it is regular itself:
+/// no figures there, or figures within the floor's margins.
+#[test]
+fn a_run_of_noise_after_a_jump_in_an_opened_take_is_not_read() {
+    for seed in [2, 3] {
+        let a = watch_drawn(60.0, 10.5, seed);
+        for bph in [None, Some(28_800)] {
+            let opened = opened_at(&a.samples, a.sample_rate, bph);
+            for avg in [10.0, 60.0] {
+                let r = opened.reading_at(20.0, avg);
+                let (heard, rate_bph, rate) = heard_of(&r);
+                let margin = if r.beats_used < SHORT_FIT_BEATS {
+                    FLOOR_SHORT_MARGIN
+                } else {
+                    FLOOR_RATE_MARGIN
+                };
+                assert!(
+                    !heard
+                        || rate_bph == Some(28_800)
+                            && rate.is_some_and(|v| (v - SYNTH_RATE).abs() <= margin),
+                    "seed {seed} {bph:?} 20 s/{avg} s: {:?} on {} beats",
+                    heard_of(&r),
+                    r.beats_used
+                );
+            }
+        }
+    }
+}
