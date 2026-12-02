@@ -39,10 +39,12 @@ the even beats. Machine fields keep their own names: `even`/`odd` in
 the Tock.
 
 Exit codes: **0** success, **1** error (message on stderr), **2** a
-usage error: an unknown flag, a missing argument, or a value its flag
-can't parse, before anything is read (a few range checks still
-exit **1**), **3**
-`regress` found the engine moved away from tg.
+usage error: an unknown flag, a missing argument, a value its flag
+can't parse or holds out of its range, or flags that don't go together,
+before anything is read, **3**
+`regress` found the engine moved away from tg, or `regress --holdout`
+could not measure a reading or found a declared holdout take with no
+session file.
 
 Input files: WAV or FLAC, any sample rate (44.1 or 48 kHz recommended),
 mono or the first channel.
@@ -266,7 +268,7 @@ way.
 | `--beats` | | CSV, one row per beat: `index,time_s,quality,residual_us` |
 | `--windows` | | CSV of rate (10 s windows) and amplitude (2 s windows): `kind,start_s,end_s,rate_s_per_day,beat_error_ms,beat_error_unlock_ms,amplitude_even_deg,amplitude_odd_deg,unlock_even_ms,unlock_odd_ms,drop_even_ms,drop_odd_ms,clock_ppm` (`unlock_*` and `drop_*`: where the unlock and the drop fall on each side). Rates are on the headline's clock: `clock_ppm` is the correction's ppm, blank on the sound card's clock, as in `--trend`. A figure the headline withholds is empty: the rate off every standard rate on Auto (`off_standard_rate`); where no regular beat is found, no rows |
 
-`--beats`, `--windows` and `--trend` exit 1, before anything is read or
+`--beats`, `--windows` and `--trend` exit 2, before anything is read or
 written, when they name the recording read, a file of its take (its
 session file, record, clock log, test marks, sidecar, analysis or another
 recording), or each other.

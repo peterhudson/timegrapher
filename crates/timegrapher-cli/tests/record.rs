@@ -312,7 +312,7 @@ fn settings_must_agree_with_the_session() {
     );
 
     let out = record(&sess, &wav, &["--position", "sideways"]);
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(2));
     let _ = fs::remove_dir_all(&d);
 }
 
