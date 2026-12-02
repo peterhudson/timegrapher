@@ -1263,8 +1263,9 @@ impl Passes {
 /// passes are. Looked for until a window locks at the rate read at.
 #[derive(Clone, Debug, Default)]
 struct LockWatch {
-    /// The rates windows locked on to, in the order found.
-    rates: Vec<u32>,
+    /// The rates passes locked on to, in the order found, each with the
+    /// sample its pass ended at: by the signal figure, then by the timing.
+    rates: Vec<(usize, u32)>,
     /// The window's worth of sound before `tail_end`, and the sound before it
     /// that tells a silence's tail (`Passes::lock`), the sample the last
     /// chunk listened to ended at, for the windows that reach back into it.
@@ -1279,6 +1280,16 @@ struct LockWatch {
     /// held sound in, with that rate ([`crate::live::held_guess`]).
     last_to: Option<f64>,
     guess: crate::live::HeldGuess,
+    /// The sample the sound a pass's rate is guessed over starts from at
+    /// the earliest: the end of the last mask a pass reached into.
+    since: usize,
+    /// The rate the passes last locked on to, by the signal figure or by
+    /// the timing, and the passes since that heard nothing: the next passes
+    /// read their quiet peaks at it, not at the rate guessed, as live stays
+    /// locked on at it until [`crate::live::QUIET_LET_GO_S`] of passes hear
+    /// nothing.
+    locked: Option<u32>,
+    quiet: usize,
 }
 
 /// Whether listening on Auto locks on at `bph` anywhere in `samples`, as
@@ -1331,23 +1342,26 @@ pub fn rate_locked_in(
     }
     let to = from + sound.len();
     let passes = Passes::live(fs);
-    let ends: Vec<usize> = (passes.ends(from, from, to).into_iter())
-        .filter(|&t| {
-            let a = passes.start(from, t);
-            !masked.iter().any(|&(m0, m1)| at(m0) < t && a < at(m1))
-        })
-        .collect();
-    let found = crate::cores::on_every_core(&ends, |&t| passes.lock(&sound, from, t, fs, a));
-    let mut counts: Vec<(u32, usize)> = Vec::new();
-    for r in found.into_iter().flatten() {
-        match counts.iter_mut().find(|c| c.0 == r) {
-            Some(c) => c.1 += 1,
-            None => counts.push((r, 1)),
-        }
+    // Live's passes, run by run between those whose window reaches into
+    // a mask: each run follows the lock as live does, by the signal figure
+    // or by the timing (#2712), and none judges peaks across a mask.
+    let mut w = LockWatch::default();
+    let mut run = Vec::new();
+    for t in passes.ends(from, from, to) {
+        let start = passes.start(from, t);
+        let into = masked
+            .iter()
+            .filter(|&&(m0, m1)| at(m0) < t && start < at(m1));
+        let Some(since) = into.map(|&(_, m1)| at(m1)).max() else {
+            run.push(t);
+            continue;
+        };
+        w.follow(&passes, &run, (&sound, from), fs, a, None);
+        run.clear();
+        w.restart(since);
     }
-    // The most, and the first found of those: `max_by_key` keeps the last.
-    let most = counts.iter().map(|c| c.1).max();
-    Ok(counts.iter().find(|c| Some(c.1) == most).map(|c| c.0))
+    w.follow(&passes, &run, (&sound, from), fs, a, None);
+    Ok(w.most_often())
 }
 
 /// The rate a take's entry was heard at instead of the take's `bph`
@@ -1370,9 +1384,53 @@ pub(crate) fn rate_heard_instead(
 }
 
 impl LockWatch {
-    /// Whether a window locked on at `bph`.
+    /// Whether a pass locked on at `bph`.
     fn heard(&self, bph: u32) -> bool {
-        self.rates.contains(&bph)
+        self.rates.iter().any(|&(_, r)| r == bph)
+    }
+
+    /// The rate passes locked on to most often, each pass counted once at
+    /// the rate it locked on to first, and the first found of those.
+    fn most_often(&self) -> Option<u32> {
+        let mut counts: Vec<(u32, usize)> = Vec::new();
+        let mut last = None;
+        for &(t, r) in &self.rates {
+            if last == Some(t) {
+                continue;
+            }
+            last = Some(t);
+            match counts.iter_mut().find(|c| c.0 == r) {
+                Some(c) => c.1 += 1,
+                None => counts.push((r, 1)),
+            }
+        }
+        // `max_by_key` keeps the last of the most.
+        let most = counts.iter().map(|c| c.1).max();
+        counts.iter().find(|c| Some(c.1) == most).map(|c| c.0)
+    }
+
+    /// Listening starts again after a mask ending at sample `since`: no
+    /// peak kept before it is judged with those after, and no rate is
+    /// guessed over the sound before it.
+    fn restart(&mut self, since: usize) {
+        self.peaks.clear();
+        (self.last_to, self.guess) = (None, Default::default());
+        (self.since, self.locked, self.quiet) = (since, None, 0);
+    }
+
+    /// After a pass `update_s` on from the last: locked on at `heard`
+    /// where it locked on or heard a watch, or else one pass quieter,
+    /// letting the lock go after [`crate::live::QUIET_LET_GO_S`] of them
+    /// as live's quiet passes do.
+    fn hold(&mut self, heard: Option<u32>, update_s: f64) {
+        if heard.is_some() {
+            (self.locked, self.quiet) = (heard, 0);
+            return;
+        }
+        self.quiet += 1;
+        if self.quiet as f64 * update_s >= crate::live::QUIET_LET_GO_S {
+            (self.locked, self.quiet) = (None, 0);
+        }
     }
 
     /// The passes ending in a chunk's own stretch, up to `core_b` seconds,
@@ -1395,8 +1453,7 @@ impl LockWatch {
         let (from, mut sound) = if runs_on {
             (done - self.tail.len(), std::mem::take(&mut self.tail))
         } else {
-            self.peaks.clear();
-            (self.last_to, self.guess) = (None, Default::default());
+            self.restart(0);
             (x0, Vec::new())
         };
         let have = from + sound.len();
@@ -1406,51 +1463,78 @@ impl LockWatch {
         let to = from + sound.len();
         // Each pass once, ending after the last listened to.
         let ends = passes.ends(from, done.max(from), to);
+        self.follow(&passes, &ends, (&sound, from), fs, a, Some(bph));
+        let keep = sound.len().min(held_tail(fs, passes.win));
+        self.tail = sound[sound.len() - keep..].to_vec();
+        self.tail_end = to;
+    }
+
+    /// Live's passes ending at `ends` over `sound` held from sample
+    /// `from`, in order: the rate each locks on to by the signal figure,
+    /// and the one its quiet peaks are heard at by the timing (Norm 72 on
+    /// #2584), noted in `rates`. Stops at the first pass that locks at
+    /// `stop`, where one is given.
+    fn follow(
+        &mut self,
+        passes: &Passes,
+        ends: &[usize],
+        (sound, from): (&[f32], usize),
+        fs: f64,
+        a: &AnalysisConfig,
+        stop: Option<u32>,
+    ) {
         // A few at a time over the cores, in order, so a watch heard at
         // once costs a few windows and noise heard nowhere is read at the
         // cores' pace.
         let batch = 2 * std::thread::available_parallelism().map_or(1, |n| n.get());
         'passes: for ends in ends.chunks(batch) {
-            let quick = crate::cores::on_every_core(ends, |&t| passes.lock(&sound, from, t, fs, a));
+            let quick = crate::cores::on_every_core(ends, |&t| passes.lock(sound, from, t, fs, a));
             // The quiet peaks only of the passes before one that locks at
-            // `bph`: listening stops there, so a loud watch costs no more
+            // `stop`: listening stops there, so a loud watch costs no more
             // than its quick lock.
-            let upto = quick
-                .iter()
-                .position(|&q| q == Some(bph))
+            let upto = (quick.iter())
+                .position(|&q| stop.is_some() && q == stop)
                 .unwrap_or(ends.len());
-            let rates = self.guesses(&ends[..upto], &sound, from, fs, a);
+            let guessed = self.guesses(&ends[..upto], sound, from, fs, a);
+            // Read at the rate locked on to as the batch starts, where one is.
+            let rates = guessed.iter().map(|&g| self.locked.unwrap_or(g));
             let mut jobs = Vec::with_capacity(upto);
-            for (&t, &rate) in ends.iter().zip(&rates) {
+            for (&t, rate) in ends.iter().zip(rates) {
                 let (_, to) = crate::live::pass_span(0.0, 0.0, t as f64 / fs, rate);
                 jobs.push((t, rate, self.last_to.unwrap_or(f64::NEG_INFINITY), to));
                 self.last_to = Some(to);
             }
             let mut peaks = crate::cores::on_every_core(&jobs, |&(t, rate, after, to)| {
-                passes.quiet_peaks(&sound, from, t, fs, a, rate, (after, to))
+                passes.quiet_peaks(sound, from, t, fs, a, rate, (after, to))
             })
             .into_iter();
             for (i, quick) in quick.into_iter().enumerate() {
                 if let Some(r) = quick {
-                    self.rates.push(r);
-                    if r == bph {
+                    self.rates.push((ends[i], r));
+                    if Some(r) == stop {
                         break 'passes;
                     }
                 }
-                let (Some(peaks), Some(&(_, rate, _, to))) = (peaks.next(), jobs.get(i)) else {
+                let (Some(mut peaks), Some(&(t, read_at, after, to))) = (peaks.next(), jobs.get(i))
+                else {
                     continue;
                 };
-                if self.timing_heard(peaks, rate, to) {
-                    self.rates.push(rate);
-                    if rate == bph {
+                // At the rate this pass locks on to, or the one locked on
+                // to before it, taken or let go of earlier in the batch.
+                let rate = quick.or(self.locked).unwrap_or(guessed[i]);
+                if rate != read_at {
+                    peaks = passes.quiet_peaks(sound, from, t, fs, a, rate, (after, to));
+                }
+                let heard = self.timing_heard(peaks, rate, to);
+                self.hold(quick.or(heard.then_some(rate)), passes.step as f64 / fs);
+                if heard {
+                    self.rates.push((t, rate));
+                    if Some(rate) == stop {
                         break 'passes;
                     }
                 }
             }
         }
-        let keep = sound.len().min(held_tail(fs, passes.win));
-        self.tail = sound[sound.len() - keep..].to_vec();
-        self.tail_end = to;
     }
 }
 
@@ -1473,8 +1557,9 @@ impl LockWatch {
         for &t in ends {
             let (_, to) = crate::live::pass_span(0.0, 0.0, t as f64 / fs, slowest);
             let held = &sound[..t - from];
+            let since = self.since as f64 / fs;
             out.push(self.guess.at(to, || {
-                crate::live::held_guess(held, from as u64, 0.0, fs, a)
+                crate::live::held_guess(held, from as u64, since, fs, a)
             }));
         }
         out
