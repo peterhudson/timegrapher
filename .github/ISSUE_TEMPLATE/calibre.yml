@@ -1,7 +1,7 @@
 name: Calibre data
 description: Add a wheel's turn period, correct one, or add a calibre the table does not list.
 title: "Calibre data: "
-labels: ["calibre"]
+labels: ["type:data", "area:core"]
 body:
   - type: markdown
     attributes:
