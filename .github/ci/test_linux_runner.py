@@ -195,9 +195,12 @@ class Prep(unittest.TestCase):
             os.utime(fake / "old", (hour_ago, hour_ago))
             mounts = tmp / "mountinfo"
             # As a runner service sees it: the shared /tmp, then its own
-            # stacked on top.
+            # stacked on top, then its private /var/tmp after both (so a
+            # rule that read the last mount of any kind would miss /tmp).
             mounts.write_text("3371 3325 0:43 / /tmp rw,noatime - tmpfs tmpfs rw\n"
-                              f"3500 3371 0:43 {mount_root} /tmp rw,noatime - tmpfs tmpfs rw\n")
+                              f"3500 3371 0:43 {mount_root} /tmp rw,noatime - tmpfs tmpfs rw\n"
+                              "3501 3325 259:2 /var/tmp/systemd-private-ab94-x/tmp /var/tmp "
+                              "rw,noatime - ext4 /dev/nvme0n1p2 rw\n")
             env = {"PATH": os.environ["PATH"], "HOME": str(tmp / "home"),
                    "OTG_CACHE": str(tmp / "cache"), "GITHUB_ENV": str(tmp / "env"),
                    "OTG_MIN_FREE_GB": "0", "OTG_TMP_ROOT": str(fake),
