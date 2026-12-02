@@ -27,6 +27,12 @@ pub struct Slice {
     pub amplitude_deg: Option<f64>,
 }
 
+/// What the run's rate ([`LongReport::rate_s_per_day`]) is, said after
+/// it by `long`'s text and its HTML report: the time gained over the time
+/// heard ([`timing::rate_over_run`], Norm on #2093), not a line's slope
+/// nor a mean of the slices.
+pub const RUN_RATE_IS: &str = "over the run (the time gained over the time heard)";
+
 /// A component of the timing, with its size expressed as rate.
 #[derive(Debug, Clone, Serialize)]
 pub struct RateComponent {
@@ -84,8 +90,10 @@ pub struct LongReport {
     /// by the beat count across some of `breaks`, not told apart by their
     /// sound.
     pub caveats: Vec<crate::measure::Caveat>,
-    /// The whole run fitted at once (calibrated when `clock` is set); its
-    /// jitter is the median over the slices.
+    /// The whole run fitted stretch by stretch (calibrated when `clock` is
+    /// set), its rate (and period) the time gained over the time heard
+    /// ([`timing::rate_over_run`], #2093) and its jitter the median over
+    /// the slices.
     pub overall: Option<TimingFit>,
     /// Signed beat error from the unlock, median of the amplitude windows, ms.
     pub beat_error_unlock_ms: Option<f64>,
@@ -391,6 +399,14 @@ fn analyse_figures(
         if !jitters.is_empty() {
             f.jitter_us = median(&mut jitters);
         }
+        // The rate over the run is the time gained over the time heard,
+        // from the phase at each stretch's ends, a slice long (Norm on
+        // #2093): one line through the run weights its middle most and
+        // its ends least, so a rate that settles early read low on it.
+        if let Some(rate) = timing::rate_over_run(&beats, log.bph, &cuts, slice_s) {
+            f.rate_s_per_day = rate;
+            f.period_s = timing::period_s(nominal, rate);
+        }
     }
     let rates: Vec<f64> = slices.iter().filter_map(|s| s.rate_s_per_day).collect();
     let amps: Vec<f64> = slices.iter().filter_map(|s| s.amplitude_deg).collect();
@@ -576,8 +592,9 @@ impl LongReport {
         ]
     }
 
-    /// The run's rate in s/d, the overall fit's: none where it is
-    /// withheld ([`Self::rate_withheld`]).
+    /// The run's rate in s/d, the time gained over the time heard
+    /// ([`timing::rate_over_run`]): none where it is withheld
+    /// ([`Self::rate_withheld`]).
     pub fn rate_s_per_day(&self) -> Option<f64> {
         self.overall
             .filter(|_| !self.rate_withheld())
