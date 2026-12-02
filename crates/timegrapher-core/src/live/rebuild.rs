@@ -27,6 +27,10 @@ pub(super) struct Rebuild {
     /// The gathered sound being read again with the template built from
     /// it, a little faster than it comes in, until it catches up.
     shadow: Option<Box<Shadow>>,
+    /// Whether this analyzer is that read of the sound again: it never
+    /// starts one of its own, even after it lets its lock go and locks
+    /// again, or each would nest in the last (#2696).
+    rereading: bool,
 }
 
 /// The sound gathered read again: a fresh analyzer and the sound it has
@@ -102,7 +106,10 @@ impl LiveAnalyzer {
 
     /// Start again: the next watch heard has its template built again.
     pub(super) fn forget_rebuild(&mut self) {
-        self.rebuild = Rebuild::default();
+        self.rebuild = Rebuild {
+            rereading: self.rebuild.rereading,
+            ..Rebuild::default()
+        };
     }
 
     /// Stop building the template again: what the caller changed (a new
@@ -126,6 +133,16 @@ impl LiveAnalyzer {
     #[cfg(test)]
     pub(super) fn rereading(&self) -> bool {
         self.rebuild.shadow.is_some()
+    }
+
+    /// How many reads of the sound again are nested in each other, for
+    /// the tests: one at most.
+    #[cfg(test)]
+    pub(super) fn rereads_nested(&self) -> usize {
+        self.rebuild
+            .shadow
+            .as_ref()
+            .map_or(0, |sh| 1 + sh.live.rereads_nested())
     }
 
     /// The same change made to the analyzer reading the sound again.
@@ -182,7 +199,7 @@ impl LiveAnalyzer {
     fn rebuild_template(&mut self) {
         let Some(bph) = self
             .bph
-            .filter(|_| self.template.is_some() && !self.rebuild.done)
+            .filter(|_| self.template.is_some() && !self.rebuild.done && !self.rebuild.rereading)
         else {
             return;
         };
@@ -253,6 +270,7 @@ impl LiveAnalyzer {
         l.relock_template(&template);
         l.template = Some(template);
         l.rebuild.done = true;
+        l.rebuild.rereading = true;
         l.buf.clear();
         (l.buf0, l.total, l.next_pass) = (g0, g0, g0);
         l.settled_to = since;
@@ -294,6 +312,7 @@ impl LiveAnalyzer {
             self.rebuild.given_up = Some(KEPT_LOCK);
             return;
         }
+        l.rebuild.rereading = false;
         l.rebuild.switch_s = Some(self.duration_s());
         l.rebuild.shift = moved(&self.beats, &l.beats);
         l.numbering = std::mem::take(&mut self.numbering).taken_over(l.rebuild.shift);

@@ -846,12 +846,6 @@ fn a_timing_lock_after_no_watch_starts_with_a_jump() {
         .collect();
     x.extend_from_slice(&a.samples);
     let live = listen_with(&x, a.sample_rate, None, &mut |_, _| {});
-    eprintln!(
-        "first beat {:?} taken_late {:?} breaks {:?}",
-        live.beats.first().map(|b| b.time),
-        live.taken_late,
-        live.breaks
-    );
     let from = live.taken_late.first().map(|t| t.0);
     assert!(from.is_some_and(|f| f > 8.0), "{:?}", live.taken_late);
     assert!(
@@ -977,4 +971,29 @@ fn a_quick_window_fills_only_on_the_count() {
     assert_eq!(live.window_fill(Some(fill), &on, span, beat), fill);
     let off_count = from_first(last.time + (1.0 + 1.0 / 3.0) * beat);
     assert_eq!(live.window_fill(Some(fill), &off_count, span, beat), from);
+}
+
+/// A quiet watch heard by its timing listens on past its first chunk
+/// read again (Walter 130 on #2696): 14 dB, Auto and set to 28,800, 120 s.
+/// The read of the sound again never starts one of its own inside it (on
+/// `e1b8f45` they nested from 60 s and listening stopped there), and
+/// every 10 s reading from 20 s hears 28,800 within the floor's margin.
+#[test]
+fn a_quiet_watch_listens_past_its_first_chunk() {
+    let a = watch_drawn(120.0, 14.0, 1);
+    for bph in [None, Some(28_800)] {
+        let live = listen_with(&a.samples, a.sample_rate, bph, &mut |l, t| {
+            assert!(l.rereads_nested() <= 1, "{bph:?} at {t} s");
+            if t >= 20.0 && t % 10.0 == 0.0 {
+                let r = heard_of(&l.reading_at(t, 10.0));
+                assert!(
+                    r.1 == Some(28_800)
+                        && r.2
+                            .is_some_and(|v| (v - SYNTH_RATE).abs() <= FLOOR_RATE_MARGIN),
+                    "{bph:?} at {t} s: {r:?}"
+                );
+            }
+        });
+        assert!(live.duration_s() >= 120.0 - 1e-9, "{bph:?}");
+    }
 }
