@@ -220,3 +220,91 @@ fn the_step_panel_draws_the_watch_at_its_left() {
         );
     }
 }
+
+/// Every arrow head, all three corners, clears the case ring round the
+/// watch, for each move of both tests into an upright position (Walter on
+/// #2819: the inner barb touched the ring).
+#[test]
+fn every_arrow_head_clears_the_case() {
+    for mut test in [Test::new(), Test::poise()] {
+        for step in 0..test.order().len() - 1 {
+            test.step = step;
+            let drawn = shown(&test, Phase::Turn).expect("a next position");
+            if !drawn.0.core().is_vertical() {
+                continue;
+            }
+            let got = paint(drawn);
+            let watch = watch_rect(got.tile);
+            // The case ring's outer edge: radius 40 and a 4.5 line on the
+            // watch's 100 grid.
+            let k = (watch.width() - 2.0 * WATCH_INSET) / 100.0;
+            let ring = (40.0 + 4.5 / 2.0) * k;
+            let corners: Vec<Pos2> = got
+                .polys
+                .iter()
+                .filter(|(pts, fill)| pts.len() == 3 && *fill == got.pal.accent)
+                .flat_map(|(pts, _)| pts.clone())
+                .collect();
+            assert_eq!(corners.len(), 3, "{:?} step {step}", test.kind);
+            for c in corners {
+                let r = (c - watch.center()).length();
+                assert!(
+                    r >= ring + 1.0,
+                    "{:?} step {step}: a corner {r:.1} pt out, the ring to {ring:.1}",
+                    test.kind
+                );
+            }
+        }
+    }
+}
+
+/// The step panel keeps one height through every step and phase of both
+/// tests, at every width, the narrow ones where what happens next wraps
+/// beside the drawing included (Walter on #2819: at 800 the Dynamic Poise
+/// turn grew the panel by a line, so the pane under it jumped).
+#[test]
+fn the_step_panel_keeps_one_height_beside_the_drawing() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    for test in [Test::new(), Test::poise()] {
+        let mut test = test.timed(20.0, 60.0);
+        for w in [420.0, 500.0, 600.0, 700.0, 800.0, 1000.0, 1400.0, 2560.0] {
+            let mut heights = Vec::new();
+            for step in 0..test.order().len() {
+                test.step = step;
+                for phase in [
+                    Phase::Settling(12.0),
+                    Phase::Measuring(30.0),
+                    Phase::Paused,
+                    Phase::Turn,
+                ] {
+                    let mut h = 0.0;
+                    for _ in 0..2 {
+                        let input = egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 400.0))),
+                            ..Default::default()
+                        };
+                        let _ = ctx.run(input, |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                h = ui
+                                    .scope(|ui| super::super::banner(ui, &test, phase, None))
+                                    .response
+                                    .rect
+                                    .height();
+                            });
+                        });
+                    }
+                    heights.push((step, phase, h));
+                }
+            }
+            let first = heights[0].2;
+            for (step, phase, h) in &heights {
+                assert!(
+                    (h - first).abs() < 0.5,
+                    "{:?} at {w}: step {step} {phase:?} is {h} pt, step 0 settling {first} pt",
+                    test.kind
+                );
+            }
+        }
+    }
+}

@@ -1,0 +1,114 @@
+//! The step panel's line of what happens next, and the chips for each
+//! position after it: done, under way and to come.
+
+use super::{phase_words_at, theme, Kind, Phase, Test};
+use eframe::egui::{self, RichText, Vec2};
+
+/// Every line of what happens next the step panel can show in `test`,
+/// at each step settling, measuring, paused and waiting to be turned.
+fn details(test: &Test) -> Vec<String> {
+    let phases = [
+        Phase::Settling(test.settle_s),
+        Phase::Measuring(test.measure_s),
+        Phase::Paused,
+        Phase::Turn,
+    ];
+    (0..test.order().len())
+        .flat_map(|i| phases.map(|ph| phase_words_at(test, i, ph).1))
+        .collect()
+}
+
+/// What is happening, wrapped in two lines' room or more, and the chips,
+/// in the panel's own width `room`.
+pub(super) fn detail_line(ui: &mut egui::Ui, detail: &str, test: &Test, room: f32) {
+    let pal = theme::pal(ui);
+    let chips_w = test.order().len() as f32 * (chip_w(test.kind) + 4.0) + 8.0;
+    let detail_w = if room >= chips_w + 60.0 {
+        room - chips_w
+    } else {
+        room
+    };
+    // Room for two lines, or for the longest line the test can show
+    // wrapped at this width: the panel keeps one height from step to
+    // step and phase to phase (Walter on #2819).
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let longest = details(test)
+        .into_iter()
+        .map(|d| {
+            ui.fonts_mut(|f| f.layout(d, font.clone(), pal.text_secondary, detail_w))
+                .size()
+                .y
+        })
+        .fold(0.0_f32, f32::max);
+    let two_lines = (2.0 * ui.text_style_height(&egui::TextStyle::Small) + 4.0).max(longest);
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(
+            Vec2::new(detail_w, two_lines),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(detail_w);
+                ui.set_min_height(two_lines);
+                ui.add(
+                    egui::Label::new(RichText::new(detail).small().color(pal.text_secondary))
+                        .wrap(),
+                );
+            },
+        );
+        step_chips(ui, test);
+    });
+}
+
+/// The six positions as chips after what the step is doing: done, the one
+/// under way, and those to come, each its code. Left out where the panel
+/// has no room for them.
+fn step_chips(ui: &mut egui::Ui, test: &Test) {
+    let pal = theme::pal(ui);
+    let font = egui::FontId::proportional(11.0);
+    let (w, h, gap) = (chip_w(test.kind), 16.0, 4.0);
+    let all = test.order().len() as f32 * (w + gap);
+    if ui.available_width() < all + 8.0 {
+        return;
+    }
+    ui.add_space(ui.available_width() - all);
+    let done = test.stretches().len();
+    for i in 0..test.order().len() {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
+        let (fill, ink) = if i < done {
+            (pal.accent.gamma_multiply(0.35), pal.text)
+        } else if i == test.step {
+            (pal.accent, egui::Color32::WHITE)
+        } else {
+            (egui::Color32::TRANSPARENT, pal.text_tertiary)
+        };
+        ui.painter().rect(
+            rect,
+            4.0,
+            fill,
+            egui::Stroke::new(1.0_f32, pal.accent.gamma_multiply(0.6)),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            test.step_code(i),
+            font.clone(),
+            ink,
+        );
+        let state = if i < done {
+            "measured"
+        } else if i == test.step {
+            "under way"
+        } else {
+            "to come"
+        };
+        resp.on_hover_text(format!("{}: {state}", test.step_name(i)));
+    }
+}
+
+/// A chip's width: room for "10H30" in the Dynamic Poise test.
+fn chip_w(kind: Kind) -> f32 {
+    match kind {
+        Kind::Positions | Kind::Complication => 26.0,
+        Kind::Poise => 38.0,
+    }
+}

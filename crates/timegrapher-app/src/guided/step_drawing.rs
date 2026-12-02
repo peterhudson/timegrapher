@@ -16,6 +16,9 @@ use timegrapher_core::pose::{self, Turn};
 pub(crate) const SIZE: f32 = 72.0;
 /// The room at the tile's top for the hour at the top, points.
 const LABEL_H: f32 = 13.0;
+/// How far the watch sits inside its square, points: room between the
+/// case and the arrow round it (Walter on #2819).
+pub(crate) const WATCH_INSET: f32 = 3.0;
 
 /// What the drawing shows for `test` in `phase`: the position, and the
 /// move into it while the test waits to be turned. `None` for the
@@ -51,7 +54,7 @@ pub(crate) fn draw(ui: &mut egui::Ui, (p, turn): (Position, Option<Turn>)) -> Re
     let watch = watch_rect(tile);
     crate::icons::watch(
         &painter,
-        watch,
+        watch.shrink(WATCH_INSET),
         p.lying(),
         pal.positions,
         pal.text,
