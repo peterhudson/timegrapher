@@ -15,10 +15,12 @@ The [watchmaker skill](../../skills/watchmaker/SKILL.md) builds on it.
   kept in `crates/timegrapher-cli/tests/json_shapes/` with its type, and a field
   renamed, removed or changed in type fails the tests (a null matches any type).
 - Exit codes: `0` success, `1` error (message on stderr), `2` a usage
-  error: an unknown flag, a missing argument, or a value its flag can't
-  parse, before anything is read (a few range checks still exit
-  `1`), `3` from
-  `regress` when the engine moved away from tg ([regress](../developer/regress.md)).
+  error: an unknown flag, a missing argument, a value its flag can't
+  parse or holds out of its range, or flags that don't go together,
+  before anything is read, `3` from
+  `regress` when the engine moved away from tg ([regress](../developer/regress.md)),
+  and from `regress --holdout` when a reading can't be measured or a
+  declared holdout take has no session file.
   `record` exits 0 for every take it adds to its test. If the session file
   changed while the take recorded (another `record` into the same folder, or an
   edit) and now gives another beat rate or lift, the take is kept on its own,
@@ -464,8 +466,8 @@ it. It is looked for about four times a second. The take is kept, checked
 and added to the session file as any other; with `--power-reserve` the
 run ends `by_hand` and `power-reserve.json` is written with its hours, as
 the app's Stop Test leaves it. The `--json` document's `stopped_early` is
-true. A PATH already there when `record` starts is refused (exit 1, before
-anything is made), so a stop file left from an earlier run never ends a
+true. A PATH already there when `record` starts is refused (exit 2, a
+usage error, before anything is made), so a stop file left from an earlier run never ends a
 new one at once; `record` never removes it.
 
 `--live PATH` keeps the take's latest readings in PATH while it records,
@@ -705,7 +707,9 @@ settings; also on stderr), `settings_changed` (for `move-take`, whether
 what the take is read with changed, so a reading of it should be made
 again; `null` for the other changes and where the settings couldn't be
 written) and `caveats` (empty). A refused change exits 1 with one line on stderr and
-changes nothing.
+changes nothing; a `--bph` or `--lift` out of its range, or a `--field`
+not given as LABEL=VALUE, is a usage error, exit 2, before the library is
+opened.
 
 ## `excerpt`
 
