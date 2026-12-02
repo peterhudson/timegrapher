@@ -14,6 +14,7 @@ pub(crate) use complication_grid::complication_hover_ids;
 use complication_grid::{complication_grid, complication_text};
 mod free_grid;
 mod heard;
+mod step_drawing;
 mod words;
 use crate::app::Position;
 use crate::theme;
@@ -921,7 +922,8 @@ fn step_title_at(test: &Test, step: usize) -> String {
 }
 
 /// The step panel at the top of the pane while the test runs, one height
-/// throughout: the position, a chip for each of the six (done, now, to
+/// throughout: the step drawing at its left (the watch as it should be
+/// seen, #2672), the position, a chip for each of the six (done, now, to
 /// come), a progress bar for its settling and measuring, one line of what
 /// happens next, and Pause and Restart. Stop Test… is on the Listen card.
 pub(crate) fn banner(
@@ -937,53 +939,70 @@ pub(crate) fn banner(
         .inner_margin(egui::Margin::symmetric(14, 10));
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let (title, mut detail, frac) = phase_words(test, phase);
-        if let Some(n) = note {
-            detail = format!("{detail} · {n}");
+        match step_drawing::shown(test, phase) {
+            Some(drawn) => {
+                ui.horizontal_top(|ui| {
+                    step_drawing::draw(ui, drawn);
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| action = step_panel(ui, test, phase, note));
+                });
+            }
+            None => action = step_panel(ui, test, phase, note),
         }
-        let (first_w, restart_w) = slot_widths(ui, test);
-        // The step's buttons on the title's line where every title the
-        // test can show fits beside them, else on a row of their own: the
-        // title is never cut, and the panel keeps one height (#1955).
-        let slots_w = first_w + restart_w + 2.0 * ui.spacing().item_spacing.x;
-        let font = theme::semibold(15.0);
-        let widest = titles(test)
-            .into_iter()
-            .map(|t| ui.fonts_mut(|f| f.layout_no_wrap(t, font.clone(), pal.text).size().x))
-            .fold(0.0_f32, f32::max);
-        let beside = ui.available_width() - slots_w >= widest;
-        let title_label = |ui: &mut egui::Ui| {
-            ui.add(
-                egui::Label::new(RichText::new(&title).font(font.clone()).color(pal.text)).wrap(),
-            );
-        };
-        if beside {
-            ui.horizontal(|ui| {
-                let title_w = ui.available_width() - slots_w;
-                ui.allocate_ui_with_layout(
-                    Vec2::new(title_w, 26.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.set_width(title_w);
-                        title_label(ui);
-                    },
-                );
-                action = step_buttons(ui, test, phase, first_w, restart_w);
-            });
-        } else {
-            title_label(ui);
-            ui.horizontal(|ui| action = step_buttons(ui, test, phase, first_w, restart_w));
-        }
-        // What happens next, wrapped over up to two lines' room, never
-        // cut (Hugh on #1955).
-        detail_line(ui, &detail, test);
-        ui.add_space(4.0);
-        ui.add(
-            egui::ProgressBar::new(frac.clamp(0.0, 1.0))
-                .desired_height(6.0)
-                .fill(pal.accent),
-        );
     });
+    action
+}
+
+/// The step panel beside its drawing: the title and buttons, what happens
+/// next with the chips, and the progress bar.
+fn step_panel(ui: &mut egui::Ui, test: &Test, phase: Phase, note: Option<&str>) -> Option<Action> {
+    let pal = theme::pal(ui);
+    let mut action = None;
+    ui.set_width(ui.available_width());
+    let (title, mut detail, frac) = phase_words(test, phase);
+    if let Some(n) = note {
+        detail = format!("{detail} · {n}");
+    }
+    let (first_w, restart_w) = slot_widths(ui, test);
+    // The step's buttons on the title's line where every title the
+    // test can show fits beside them, else on a row of their own: the
+    // title is never cut, and the panel keeps one height (#1955).
+    let slots_w = first_w + restart_w + 2.0 * ui.spacing().item_spacing.x;
+    let font = theme::semibold(15.0);
+    let widest = titles(test)
+        .into_iter()
+        .map(|t| ui.fonts_mut(|f| f.layout_no_wrap(t, font.clone(), pal.text).size().x))
+        .fold(0.0_f32, f32::max);
+    let beside = ui.available_width() - slots_w >= widest;
+    let title_label = |ui: &mut egui::Ui| {
+        ui.add(egui::Label::new(RichText::new(&title).font(font.clone()).color(pal.text)).wrap());
+    };
+    if beside {
+        ui.horizontal(|ui| {
+            let title_w = ui.available_width() - slots_w;
+            ui.allocate_ui_with_layout(
+                Vec2::new(title_w, 26.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(title_w);
+                    title_label(ui);
+                },
+            );
+            action = step_buttons(ui, test, phase, first_w, restart_w);
+        });
+    } else {
+        title_label(ui);
+        ui.horizontal(|ui| action = step_buttons(ui, test, phase, first_w, restart_w));
+    }
+    // What happens next, wrapped over up to two lines' room, never
+    // cut (Hugh on #1955).
+    detail_line(ui, &detail, test);
+    ui.add_space(4.0);
+    ui.add(
+        egui::ProgressBar::new(frac.clamp(0.0, 1.0))
+            .desired_height(6.0)
+            .fill(pal.accent),
+    );
     action
 }
 
