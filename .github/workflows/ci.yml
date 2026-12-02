@@ -20,7 +20,8 @@ name: CI
 #
 # A draft pull request runs none of that: each push to a draft runs one
 # quick Linux job, `quick (ubuntu-24.04)` (fmt, clippy and the core crate's
-# tests). None of the eight required checks passes there: mcp-renderer
+# tests but its heaviest, which the full suite runs: the job's last step).
+# None of the eight required checks passes there: mcp-renderer
 # reports "skipped", and the other seven are matrix jobs, which GitHub
 # never makes when skipped, so it shows them as expected. GitHub never merges a draft, so that lets no merge through. The
 # whole suite runs when the pull request is marked ready for review, and on
@@ -557,7 +558,12 @@ jobs:
       # Core's tests, or a narrow run's packages (the comment at the top).
       - name: Core tests
         if: steps.changes.outputs.full != 'false'
-        run: cargo nextest run --locked --release --no-fail-fast ${{ steps.changes.outputs.packages || '-p timegrapher-core' }}
+        # Quick leaves out profile pr-off-linux's heaviest pure-maths tests
+        # (.config/nextest.toml), which the full Linux test job, a required
+        # check, runs on every pull request once it is ready (#2594: with
+        # them, quick's core tests took 26.7 of the job's 28.2 minutes on
+        # #2696).
+        run: cargo nextest run --locked --release --no-fail-fast --profile pr-off-linux ${{ steps.changes.outputs.packages || '-p timegrapher-core' }}
 
   # The public corpus's takes (docs/developer/regress.md), read three ways side by
   # side, each in its own job so none waits for another:
