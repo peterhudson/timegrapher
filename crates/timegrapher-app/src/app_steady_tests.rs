@@ -899,9 +899,11 @@ fn the_tests_running_moves_no_plot_and_no_control() {
                     pane.title()
                 );
                 let mut texts = Vec::new();
-                fn flat(s: &egui::Shape, into: &mut Vec<(String, egui::Pos2)>) {
+                fn flat(s: &egui::Shape, into: &mut Vec<Placed>) {
                     match s {
-                        egui::Shape::Text(t) => into.push((t.galley.text().into(), t.pos)),
+                        egui::Shape::Text(t) => {
+                            into.push((t.galley.text().into(), t.visual_bounding_rect()));
+                        }
                         egui::Shape::Vec(v) => v.iter().for_each(|s| flat(s, into)),
                         _ => {}
                     }
@@ -925,11 +927,12 @@ fn the_tests_running_moves_no_plot_and_no_control() {
 }
 
 /// A text drawn, and where.
-type Placed = (String, egui::Pos2);
+type Placed = (String, egui::Rect);
 
 /// What a run added to a pane `at` its width: a note, in the toolbar's
-/// row; the full words where wide, the time alone where CUSUM's row is
-/// full (Hugh 107 on #2806).
+/// row, clear of its controls and 12 pt short of the "i"; the full words
+/// where wide, the time alone where CUSUM's row is full (Hugh 107 and
+/// Trevor 207 on #2806).
 fn the_note_sits_in_the_toolbar_row(
     at: &str,
     (pane, w): (Pane, f32),
@@ -947,10 +950,21 @@ fn the_note_sits_in_the_toolbar_row(
         .iter()
         .map(|(_, r)| r.bottom())
         .fold(0.0, f32::max);
-    for (t, p) in &note {
+    // Clear of every control, and the ruling's 12 pt short of the "i",
+    // which stands 56 pt in from the row's right end, at the most the
+    // pane's width.
+    let clear = 12.0;
+    for (t, r) in &note {
         assert!(
-            p.y >= top && p.y <= foot,
-            "{at}: {t:?} at {p:?}, not in the toolbar's row"
+            r.center().y >= top && r.center().y <= foot,
+            "{at}: {t:?} at {r:?}, not in the toolbar's row"
+        );
+        for (name, c) in busy_tools {
+            assert!(!r.intersects(*c), "{at}: {t:?} at {r:?} is on {name}");
+        }
+        assert!(
+            r.right() <= w - 56.0 - clear,
+            "{at}: {t:?} at {r:?}, not {clear} pt clear of the \"i\""
         );
     }
     if w > 1000.0 {
@@ -959,7 +973,7 @@ fn the_note_sits_in_the_toolbar_row(
             "{at}: no \"{working}\" in {note:?}"
         );
     }
-    if w < 350.0 && pane == Pane::SteadyCusum {
+    if w < 500.0 && pane == Pane::SteadyCusum {
         assert!(
             note.iter()
                 .all(|(t, _)| t.chars().all(|c| c.is_ascii_digit() || c == ':')),
