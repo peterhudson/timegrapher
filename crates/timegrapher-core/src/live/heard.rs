@@ -147,7 +147,7 @@ impl LiveAnalyzer {
             });
         let verdict = self.verdict_at(holes, bph, window_from, end_s, st.listened_s);
         let no_watch = verdict.no_watch;
-        let (watch_heard, finding_beat) =
+        let (watch_heard, finding_beat, fit_waiting) =
             self.heard_fitted(&verdict, fit.as_ref(), (end_s, average_s), &st, fit_span);
         let listening = self.listening_at(watch_heard && verdict.awaiting, end_s);
         let read = watch_heard && listening.is_none();
@@ -210,6 +210,7 @@ impl LiveAnalyzer {
             clipped_fraction,
             watch_heard,
             finding_beat,
+            fit_waiting,
             rate_error_s_per_day: heard(assessment.confidence.and_then(|c| c.rate.se)),
             rate_no_pm: assessment.confidence.and_then(|c| c.rate.no_pm),
             rate_noise_values: crate::confidence::rate_value_count(take_rate.len())
@@ -321,7 +322,7 @@ impl LiveAnalyzer {
     /// reading, it gives no figures (Norm 119 on #2731). Its fitted beats
     /// arriving, the beat is being found; lost early in the window, no
     /// watch is heard over it. A reading still waiting for its verdict is
-    /// not asked: it waits.
+    /// not asked: it waits. The third is [`LiveReading::fit_waiting`].
     fn heard_fitted(
         &self,
         verdict: &Verdict,
@@ -329,18 +330,22 @@ impl LiveAnalyzer {
         (end_s, average_s): (f64, f64),
         st: &Stretch,
         fit_span: bool,
-    ) -> (bool, bool) {
+    ) -> (bool, bool, bool) {
         let (bph, at) = (self.numbered_bph(), (end_s, average_s));
         let (heard, found) = self.heard_or_found(verdict, fit, bph, at, &st.holes);
         // Refitted only where the rule can apply: a long reading heard.
         if !(fit_span && heard && !verdict.awaiting && average_s >= measure::SHORT_SPAN_S) {
-            return (heard, found);
+            return (heard, found, false);
         }
         let ends = measure::fit_span::fitted_ends(&self.beats[st.lo..st.hi]);
         if measure::fit_span::enough(average_s, ends) {
-            return (heard, found);
+            return (heard, found, false);
         }
-        (false, found || measure::fit_span::arriving(ends, end_s))
+        (
+            false,
+            found || measure::fit_span::arriving(ends, end_s),
+            true,
+        )
     }
 
     /// Whether a watch is heard by `verdict`, and where not, whether the

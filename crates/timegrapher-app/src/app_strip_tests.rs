@@ -1210,3 +1210,46 @@ fn a_watch_beating_to_the_end_fits_with_the_plain_length_hover() {
     drop(tx);
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// A take opened that ends inside the wait after a dropout (#2731, Walter
+/// 135 on #2831): noise in place of the watch from 30 to 33 s, then the
+/// watch to 37 s. The readings at its end rest on too short a fit to give
+/// figures, but they still hear the watch, so the strip runs to its end,
+/// as it did before the rule, and no figure is shown there.
+#[test]
+fn a_take_opened_inside_the_wait_after_a_dropout_runs_to_its_end() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let cfg = SynthConfig {
+        duration_s: 37.0,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    let mut audio = generate(&cfg, |_| 270.0, |_| 0.0);
+    let fs = audio.sample_rate as f64;
+    let n = audio.samples.len() as f64;
+    let rms = (audio
+        .samples
+        .iter()
+        .map(|x| f64::from(*x).powi(2))
+        .sum::<f64>()
+        / n)
+        .sqrt();
+    let mut x: u64 = 7;
+    for s in &mut audio.samples[(30.0 * fs) as usize..(33.0 * fs) as usize] {
+        x = x
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *s = (1.5 * rms * ((x >> 33) as f64 / (1u64 << 31) as f64 - 0.5)) as f32;
+    }
+    let log = timegrapher_core::stream::analyze_samples(
+        &audio.samples,
+        audio.sample_rate,
+        &timegrapher_core::stream::StreamConfig::default(),
+    );
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.show_log(log, "dropout".into(), vec![], vec![]);
+    let end = app.take_span().expect("a span").1;
+    assert!(end > 36.5, "the strip ends at {end}");
+    let last = app.bench.results.trend.last().expect("a trend");
+    assert!(last.heard && last.rate_s_per_day.is_none(), "{last:?}");
+}
