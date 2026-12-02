@@ -165,7 +165,8 @@ class AtHead(unittest.TestCase):
         v = self.verdicts(
             "**Math review at d12adc6: CLEAR** (Norm 1)",
             "**Walkthrough at d12adc6: CLEAR** (Walter 1)",
-            "**Code review at 543c8b6: CLEAR** (Trevor 1), as a CI-fix delta from d12adc6\n\nWalter: the plot moved.",
+            "**Code review at 543c8b6: CLEAR** (Trevor 1), as a CI-fix delta from d12adc6; Walter to walk again"
+            "\n\nNorm carries; nothing in core changed.",
         )
         at, _ = gates.gates_at_head(v, HEAD)
         self.assertEqual(at, {"code": "CLEAR", "norm": "CLEAR"})

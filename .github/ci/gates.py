@@ -25,7 +25,7 @@ For each open pull request to main it works out:
    with HOLD anywhere in it reads as HOLD. The code reviewer's "CLEAR
    carried for all gates from <old> at <new>" carries every other gate that
    was CLEAR at <old>; its "CI-fix delta from <old>" CLEAR does the same,
-   except for the gates it names. A carry naming no old head carries
+   except for the gates its first line names. A carry naming no old head carries
    nothing.
 3. A commit status, `gates`, on the head: success when every needed gate is
    CLEAR there, failure when one is HOLD, pending otherwise. Its description
@@ -229,7 +229,8 @@ def gates_at_head(verdicts, head):
         history.setdefault(v["gate"], []).append((v["sha"], v["verdict"]))
         own.setdefault(v["gate"], []).append(v["sha"])
         if v["kind"] in ("carry_all", "ci_delta") and v["from"]:
-            skip = named_gates(v["body"]) if v["kind"] == "ci_delta" else set()
+            first_line = v["body"].strip().split("\n", 1)[0]
+            skip = named_gates(first_line) if v["kind"] == "ci_delta" else set()
             for gate in list(history):
                 if gate == "code" or gate in skip:
                     continue
