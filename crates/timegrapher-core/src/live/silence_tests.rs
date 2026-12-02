@@ -511,9 +511,11 @@ fn a_digital_silence_is_no_noise_floor() {
 fn beats_in_a_digital_silence_are_no_peaks() {
     let fs = 1000.0;
     let run = silence_run(fs);
-    let mut env = vec![0.0_f32; 3 * run];
+    // Most of the beats in the silence: kept, they would make the median
+    // peak zero.
+    let mut env = vec![0.0_f32; 5 * run];
     let beats_from = env.len();
-    env.extend((0..4 * run).map(|i| if i % 100 == 0 { 1.0 } else { 0.1 }));
+    env.extend((0..2 * run).map(|i| if i % 100 == 0 { 1.0 } else { 0.1 }));
     let at = |k: usize| Beat {
         index: k as i64,
         time: k as f64 / fs,
@@ -524,7 +526,8 @@ fn beats_in_a_digital_silence_are_no_peaks() {
     let own = snr(&env, fs, &watch).unwrap();
     assert!((own - 10.0).abs() < 1e-3, "{own}");
     assert_eq!(snr(&env, fs, &with_silent), Some(own));
-    assert_eq!(snr(&env[..beats_from], fs, &with_silent[..30]), None);
+    assert!(with_silent.len() > 2 * watch.len());
+    assert_eq!(snr(&env[..beats_from], fs, &with_silent[..50]), None);
 }
 
 /// A file's read on live's passes locks as live does: a window of 2 s of
