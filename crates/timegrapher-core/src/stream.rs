@@ -1217,8 +1217,12 @@ impl Passes {
         fs: f64,
         a: &AnalysisConfig,
     ) -> Option<u32> {
-        let x = &sound[self.start(from, t) - from..t - from];
-        crate::live::lock_rate_in(x, fs, a, self.min_snr)
+        let start = self.start(from, t);
+        // With the sound before the window that tells a silence's tail,
+        // as live's pass reads it.
+        let lead = (start - from).min(crate::live::silence_run(fs));
+        let x = &sound[start - lead - from..t - from];
+        crate::live::lock_rate_in(x, t - start, fs, a, self.min_snr)
     }
 
     /// The peaks live's quiet pass ending at `t` keeps, in `sound` held
@@ -1261,7 +1265,8 @@ impl Passes {
 struct LockWatch {
     /// The rates windows locked on to, in the order found.
     rates: Vec<u32>,
-    /// The window's worth of sound before `tail_end`, the sample the last
+    /// The window's worth of sound before `tail_end`, and the sound before it
+    /// that tells a silence's tail (`Passes::lock`), the sample the last
     /// chunk listened to ended at, for the windows that reach back into it.
     tail: Vec<f32>,
     tail_end: usize,
@@ -1270,7 +1275,7 @@ struct LockWatch {
     /// ([`crate::live::timing_hears_peaks`], Norm 72 on #2584).
     peaks: Vec<Beat>,
     /// Where the last pass settled to, seconds, and the step
-    /// ([`crate::live::timing_step`]) the rate was last guessed over the
+    /// (`live::by_timing::timing_step`) the rate was last guessed over the
     /// held sound in, with that rate ([`crate::live::held_guess`]).
     last_to: Option<f64>,
     guess: crate::live::HeldGuess,
@@ -1443,8 +1448,7 @@ impl LockWatch {
                 }
             }
         }
-        let held = ((crate::live::FINDING_S * fs).ceil() as usize).max(passes.win);
-        let keep = sound.len().min(held);
+        let keep = sound.len().min(held_tail(fs, passes.win));
         self.tail = sound[sound.len() - keep..].to_vec();
         self.tail_end = to;
     }
@@ -1558,6 +1562,14 @@ pub fn first_beats_in(
     })
 }
 
+/// The sound a file's read on live's passes holds from one chunk to the
+/// next, samples: the [`crate::live::FINDING_S`] a lock by the timing
+/// judges across chunks (Trevor 158 on #2696), and at least a window and
+/// the sound before it that tells a silence's tail (#2780).
+fn held_tail(fs: f64, win: usize) -> usize {
+    ((crate::live::FINDING_S * fs).ceil() as usize).max(win + crate::live::silence_run(fs))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1599,6 +1611,48 @@ mod tests {
             "{:?}",
             w.peaks.first()
         );
+    }
+
+    /// A file read in chunks follows live's lock through a silence as the
+    /// whole file does (#2780): the tail a chunk keeps holds the sound
+    /// before a pass's window, which tells a silence's tail, so a window
+    /// reaching back across a chunk's start reads as it would whole. One
+    /// watch, 6 s of silence, then another for 3 to 4 s, in 1.3 s chunks.
+    #[test]
+    fn a_lock_through_a_silence_reads_alike_in_chunks() {
+        let fs = 48_000.0;
+        let a = AnalysisConfig::default();
+        let watch = |bph: u32, duration_s: f64| {
+            crate::synth::generate(
+                &crate::synth::SynthConfig {
+                    duration_s,
+                    bph,
+                    ..Default::default()
+                },
+                |_| 280.0,
+                |_| 0.0,
+            )
+            .samples
+        };
+        for tail in 30..=40 {
+            let tail_s = tail as f64 / 10.0;
+            for (first, then) in [(18_000, 28_800), (28_800, 18_000), (28_800, 21_600)] {
+                let mut s = watch(first, 15.0);
+                s.extend(std::iter::repeat_n(0.0, 6 * fs as usize));
+                s.extend(watch(then, tail_s));
+                let whole = lock_heard_in(&s, fs, then, &a);
+                let mut w = LockWatch::default();
+                let n = (1.3 * fs) as usize;
+                for (i, c) in s.chunks(n).enumerate() {
+                    w.listen(c, i * n, f64::INFINITY, fs, then, &a);
+                }
+                assert_eq!(w.heard(then), whole, "{first} then {then}, {tail_s} s back");
+                // The tail holds a window and the sound before it.
+                let lead = crate::live::silence_run(fs);
+                assert!(w.tail.len() >= Passes::live(fs).win + lead);
+                assert_eq!(w.tail.len(), held_tail(fs, Passes::live(fs).win));
+            }
+        }
     }
 
     /// Rule 2 of #2448 asks the sound only for a test's position with
