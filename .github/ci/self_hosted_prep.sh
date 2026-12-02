@@ -47,3 +47,12 @@ echo "OTG_CACHE=$cache" >> "$GITHUB_ENV"
 # (otg-runner.sh), so this changes no toolchain or installed tool.
 mkdir -p "$cache/home"
 echo "HOME=$cache/home" >> "$GITHUB_ENV"
+# Temp files go in the runner's own temp folder, which the runner empties
+# for every job, on the runner disk. The services run with a private /tmp
+# on the workstation's RAM-backed /tmp, which nothing empties until the
+# service restarts: test scratch folders piled up there for four days and
+# filled it (2 Dec, "No space left on device" in quick).
+if [ -n "${RUNNER_TEMP:-}" ]; then
+  mkdir -p "$RUNNER_TEMP"
+  echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+fi
