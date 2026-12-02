@@ -308,3 +308,21 @@ fn the_step_panel_keeps_one_height_beside_the_drawing() {
         }
     }
 }
+
+/// Over, up and flat each draw their arrow too, as the turns in the
+/// plane do (Trevor on #2819: an arrow for the turns alone survived).
+#[test]
+fn turning_over_standing_up_and_laying_flat_each_draw_an_arrow() {
+    let mut test = Test::new();
+    test.step = 0;
+    let over = shown(&test, Phase::Turn).expect("dial down next");
+    assert_eq!(over.1, Some(Turn::TurnOver));
+    test.step = 1;
+    let up = shown(&test, Phase::Turn).expect("crown down next");
+    assert_eq!(up.1, Some(Turn::StandUp));
+    let flat = (Position::DialUp, Some(Turn::LayFlat));
+    for drawn in [over, up, flat] {
+        assert_eq!(heads(&paint(drawn)).len(), 1, "{drawn:?}");
+        assert!(heads(&paint((drawn.0, None))).is_empty(), "{drawn:?}");
+    }
+}

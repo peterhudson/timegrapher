@@ -9,7 +9,7 @@
 //! case back for dial down. Angles are degrees clockwise from the top of
 //! the drawing.
 
-use crate::session::{Position, HOUR_CODES};
+use crate::session::Position;
 
 /// Which side of the watch faces the watchmaker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -27,7 +27,8 @@ pub struct Pose {
     /// The hour at the top, degrees clockwise from 12H on the dial;
     /// `None` lying flat.
     pub top_deg: Option<f64>,
-    /// The hour at the top as the stand names it, "9H" or "10H30"; `None`
+    /// The hour at the top as the stand names it, "9H" or "10H30"
+    /// ([`Position::code`], from [`crate::session::HOUR_CODES`]); `None`
     /// lying flat.
     pub top_code: Option<&'static str>,
     /// Where the crown is on the drawing, degrees clockwise from its top:
@@ -48,7 +49,7 @@ pub fn pose(p: Position) -> Pose {
         Some(top) => Pose {
             face: Face::Dial,
             top_deg: Some(top),
-            top_code: Some(HOUR_CODES[(top / 15.0).round() as usize % HOUR_CODES.len()]),
+            top_code: Some(p.code()),
             crown_deg: (CROWN_ON_DIAL_DEG - top).rem_euclid(360.0),
         },
         None => {
