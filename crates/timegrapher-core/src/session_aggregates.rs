@@ -241,7 +241,9 @@ impl StateIndices {
                 "The Beat Error average is over the {} positions read from {}; {}, {} left out.",
                 used.len(),
                 from(source),
-                and_list(&clauses),
+                // Each clause ends in its own phrase: ", and " between two
+                // (Hugh on #2834).
+                clauses.join(", and "),
                 if count == 1 { "is" } else { "are" }
             )
         })
@@ -797,6 +799,18 @@ mod tests {
             note(&unrecorded).unwrap(),
             "The Beat Error average is over the 2 positions read from the unlock; \
              Dial Up (DU), with no source recorded, is left out."
+        );
+        let both = [
+            row(CB, 0.4, U),
+            row(H3, 0.3, U),
+            row(H9, 0.9, D),
+            (CH, None, None, Some(0.4), None),
+        ];
+        assert_eq!(
+            note(&both).unwrap(),
+            "The Beat Error average is over the 2 positions read from the unlock; \
+             Crown Down (CD, 9H), read from the drop, and Dial Up (DU), with no source \
+             recorded, are left out."
         );
         let only = [row(H3, 0.3, U), row(CH, 0.2, D), row(CB, 0.4, D)];
         assert_eq!(

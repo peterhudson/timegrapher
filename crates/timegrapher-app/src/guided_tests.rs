@@ -792,8 +792,10 @@ fn unknown_saved_sources_stay_visible_but_do_not_enter_the_table_mean() {
     assert_eq!(t.largest_beat_error, None);
     assert_eq!(t.mean_rate, Some(3.0));
     assert_eq!(t.mean_amplitude, Some(270.0));
-    assert!(t.notes.iter().any(|n| n.contains("source not recorded")));
-    assert!(t.notes.iter().any(|n| n.contains("leaves out 2 readings")));
+    assert_eq!(
+        t.notes,
+        ["No Beat Error average: these readings have no recorded beat-error source."]
+    );
 }
 
 #[test]
