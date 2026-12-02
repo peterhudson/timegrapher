@@ -592,8 +592,9 @@ impl LongReport {
         ]
     }
 
-    /// The run's rate in s/d, the overall fit's: none where it is
-    /// withheld ([`Self::rate_withheld`]).
+    /// The run's rate in s/d, the time gained over the time heard
+    /// ([`timing::rate_over_run`]): none where it is withheld
+    /// ([`Self::rate_withheld`]).
     pub fn rate_s_per_day(&self) -> Option<f64> {
         self.overall
             .filter(|_| !self.rate_withheld())
