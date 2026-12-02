@@ -585,6 +585,28 @@ fn a_lock_by_the_timing_finds_a_rate_only_on_auto() {
     }
 }
 
+/// The analyzer that took over from the read of the sound again builds a
+/// new watch's template again too (Trevor 158 on #2696): after a restart
+/// the next watch heard gathers its first chunk, as the first did. 30 dB:
+/// the read again takes over within 80 s; then a restart and 12 s more.
+#[test]
+fn a_reread_taken_over_rebuilds_the_next_watch() {
+    let a = watch_drawn(80.0, 30.0, 1);
+    let fs = a.sample_rate;
+    let mut live = LiveAnalyzer::new(fs, cfg_at(None));
+    fed(&mut live, &a.samples, fs);
+    assert!(
+        live.template_switch_s().is_some(),
+        "the read again took over"
+    );
+    live.restart();
+    fed(&mut live, &a.samples[..12 * fs as usize], fs);
+    assert!(
+        live.rebuild_gathered_from().is_some(),
+        "the next watch gathers"
+    );
+}
+
 /// After a lock by the timing, the template is built again from the
 /// sound where the judged beats start, not from the window it locked in
 /// (Trevor 158 on #2696).
