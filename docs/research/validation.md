@@ -689,7 +689,9 @@ synthetic beats whose three sounds are placed and scaled on purpose:
 ## Signal above noise (`signal_x`): what the added-noise tests showed
 
 `signal_x` is the median beat peak over the median of the envelope, the
-desktop app's "signal N×" and `doctor`'s `check.signal_x`. Measured
+desktop app's "signal N×" and `doctor`'s `check.signal_x`. The median
+leaves out runs of exact zeros 1 s or longer (digital silence, #2816);
+where the whole envelope's median is zero there is no figure. Measured
 2026-10-09:
 
 - Pure noise reads about 1.9 to 2×.

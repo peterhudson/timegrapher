@@ -131,7 +131,8 @@ pub struct SignalCheck {
     /// Median beat peak over the median of the envelope, as the desktop
     /// app's "signal Nx" ([`crate::live::signal_figure`]); None when no
     /// beat was found, or where the envelope's median is zero, as over
-    /// digital silence. White noise reads about 1.6×; a real empty stand
+    /// mostly digital silence. The median leaves out runs of exact zeros
+    /// 1 s or longer (#2816). White noise reads about 1.6×; a real empty stand
     /// up to about 3.5×.
     pub signal_x: Option<f64>,
     /// Background late in the gap between ticks over early in it, dB.
@@ -235,8 +236,15 @@ pub fn check(audio: &Audio, cfg: &DiagnoseConfig) -> SignalCheck {
     let bph = read.bph;
     let beat_s = 3600.0 / bph as f64;
     let expected = (duration_s / beat_s).floor() as usize;
+    // Found after the digital silence a file opens on, if any: over it the
+    // beats were misplaced off the watch's ticks (#2816).
     let (found, _) = if peak > 0.0 {
-        beats::detect(&env, fs, bph)
+        let lead = crate::live::leading_silence(&env, fs);
+        let (mut found, t) = beats::detect(&env[lead..], fs, bph);
+        for b in &mut found {
+            b.time += lead as f64 / fs;
+        }
+        (found, t)
     } else {
         (Vec::new(), Vec::new())
     };

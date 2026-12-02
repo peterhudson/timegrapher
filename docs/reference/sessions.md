@@ -387,7 +387,8 @@ others are named by the beat count alone), `settings` (the analysis settings tha
 `windows` and `profiles`, `usb_clock` (`ppm`, `lines`, `spread_ppm`: the
 card's clock error from the USB lines in the sound's first ten minutes,
 ppm fast, or null), `signal_median` (the median signal figure, each beat's peak
-over the envelope's median, or null) and `shape` (one entry per
+over the envelope's median, which leaves out runs of exact zeros 1 s or
+longer, or null) and `shape` (one entry per
 recording with a shape: `recording`, its place in `session.toml` from
 0, `from_s` and `to_s`, the stretch measured, and `summary`, as a
 reading's `shape`).

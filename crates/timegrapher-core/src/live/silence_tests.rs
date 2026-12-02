@@ -479,28 +479,52 @@ fn a_quiet_watch_back_from_a_silence_is_locked_on_to_within_5_s() {
 
 /// The signal figure's floor is the median of a window's sound: a digital
 /// silence in it, a run of the envelope's exact zeros a second or more
-/// long, is no noise (#2816). Shorter runs are read as they are.
+/// long ([`silent_runs`]), is no noise (#2816). Shorter runs are read as
+/// they are.
 #[test]
 fn a_digital_silence_is_no_noise_floor() {
     let fs = 1000.0;
     let run = silence_run(fs);
+    let floor_of = |x: &[f32]| snr_floor(x, &silent_runs(x, fs));
     let sound: Vec<f32> = (0..7 * run)
         .map(|i| 0.01 + (i % 10) as f32 * 0.001)
         .collect();
     let silent = |n: usize| vec![0.0_f32; n];
-    let floor = snr_floor(&sound, fs);
-    assert_eq!(snr_floor(&[sound.clone(), silent(run)].concat(), fs), floor);
+    let floor = floor_of(&sound);
+    assert_eq!(floor_of(&[sound.clone(), silent(run)].concat()), floor);
+    // Mostly silence: still the sound's own floor.
+    assert_eq!(floor_of(&[sound.clone(), silent(8 * run)].concat()), floor);
     // Leading too, a whole number of the floor's every-7th samples long.
     let lead = run.div_ceil(7) * 7;
-    assert_eq!(
-        snr_floor(&[silent(lead), sound.clone()].concat(), fs),
-        floor
-    );
+    assert_eq!(floor_of(&[silent(lead), sound.clone()].concat()), floor);
     assert!(
-        snr_floor(&[sound.clone(), silent(run - 1)].concat(), fs) < floor,
+        floor_of(&[sound.clone(), silent(run - 1)].concat()) < floor,
         "a run under a second is read"
     );
-    assert_eq!(snr_floor(&silent(2 * run), fs), 0.0);
+    assert_eq!(floor_of(&silent(2 * run)), 0.0);
+}
+
+/// The signal figure's peaks are read over the same sound as its floor:
+/// beats placed in a digital silence before a watch, whose peaks are
+/// zero, do not pull its median down (#2816).
+#[test]
+fn beats_in_a_digital_silence_are_no_peaks() {
+    let fs = 1000.0;
+    let run = silence_run(fs);
+    let mut env = vec![0.0_f32; 3 * run];
+    let beats_from = env.len();
+    env.extend((0..4 * run).map(|i| if i % 100 == 0 { 1.0 } else { 0.1 }));
+    let at = |k: usize| Beat {
+        index: k as i64,
+        time: k as f64 / fs,
+        quality: 1.0,
+    };
+    let watch: Vec<Beat> = (beats_from..env.len()).step_by(100).map(at).collect();
+    let with_silent: Vec<Beat> = (0..env.len()).step_by(100).map(at).collect();
+    let own = snr(&env, fs, &watch).unwrap();
+    assert!((own - 10.0).abs() < 1e-3, "{own}");
+    assert_eq!(snr(&env, fs, &with_silent), Some(own));
+    assert_eq!(snr(&env[..beats_from], fs, &with_silent[..30]), None);
 }
 
 /// The rate a quiet pass on Auto reads its peaks at is guessed over the
