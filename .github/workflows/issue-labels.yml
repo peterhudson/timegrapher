@@ -1,0 +1,39 @@
+name: Issue labels
+
+# Checks each issue's labels against docs/developer/labels.md. An issue a
+# person opens gets `needs-triage` and nothing is asked of them; an issue
+# the agents open (from the maintainer's account) gets `needs-labels` while a
+# required group is missing or wrong. Logic and offline tests:
+# .github/ci/issue_labels.py. It checks out only main's copy of that file,
+# reads no issue text, and never comments.
+on:
+  issues:
+    types: [opened, reopened, closed, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: issue-labels-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write         # add or remove needs-labels and needs-triage
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          sparse-checkout: .github/ci/issue_labels.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check the labels
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          ACTION: ${{ github.event.action }}
+        run: python3 .github/ci/issue_labels.py

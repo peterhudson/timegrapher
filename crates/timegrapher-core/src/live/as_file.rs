@@ -65,6 +65,10 @@ pub(super) struct AsFile {
     /// for a feed read [`Self::on_ask`]: kept while no more than
     /// [`READ_LAG_CAP_S`] more is heard and no setting changes.
     fresh: std::sync::OnceLock<Box<LiveAnalyzer>>,
+    /// Held while a backlog is taken in before a stop
+    /// ([`LiveAnalyzer::hold_reads_as_file`]): a push keeps what it heard
+    /// but takes no finished read and starts none.
+    held: bool,
     /// Reads of everything heard made on the caller's thread, for the
     /// tests that no read is made twice.
     #[cfg(test)]
@@ -97,6 +101,7 @@ impl Clone for AsFile {
             view: self.view.clone(),
             on_ask: self.on_ask,
             fresh: self.fresh.clone(),
+            held: self.held,
             #[cfg(test)]
             reads: Default::default(),
         }
@@ -229,6 +234,16 @@ impl LiveAnalyzer {
         })
     }
 
+    /// Holds the reads as a file in the background, or lets them go on:
+    /// for a backlog taken in at once just before a stop, which reads
+    /// everything heard anyway ([`Self::read_as_file_now`]). Held, a push
+    /// keeps what it heard but takes no finished read and starts none, so
+    /// no read of sound about to be read whole is made, and the figures
+    /// stay the newest read's whatever the computer's speed (#2813).
+    pub fn hold_reads_as_file(&mut self, held: bool) {
+        self.as_file.held = held;
+    }
+
     /// No more reads as a file: the figures are this analyzer's own.
     pub(super) fn stop_reading_as_file(&mut self) {
         self.as_file = AsFile::default();
@@ -286,6 +301,9 @@ impl LiveAnalyzer {
         // the background from here on.
         self.as_file.on_ask = false;
         self.as_file.fresh = std::sync::OnceLock::new();
+        if self.as_file.held {
+            return false;
+        }
         let mut changed = false;
         if self.as_file.job.as_ref().is_some_and(|j| j.0.is_finished()) {
             changed |= self.take_read();
