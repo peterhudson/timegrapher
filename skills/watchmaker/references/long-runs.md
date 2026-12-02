@@ -47,7 +47,7 @@ amplitude, slices and the folded cycles. Details in
 ```
 Recording    30:00 at 48000 Hz, 28800 bph, 14399 beats (100.0% clean)
 Clock        not calibrated: rates are read on the sound card's clock, whose error is not measured here (--clock, or a card error stored with `timegrapher clock`, corrects it)
-Rate         +4.0 s/d over the run; 10 s slices from -19 to +8 s/d (5th-95th pct)
+Rate         +4.0 s/d over the run (the time gained over the time heard); 10 s slices from -19 to +8 s/d (5th-95th pct)
 Beat error   0.40 ms (from the unlock; 0.40 ms from the drop)
 Amplitude    269° median; slices from 255° to 270° (lift angle 52°, the default)
 Periodic changes in rate (the rate itself, not 10 s readings):
@@ -91,7 +91,8 @@ kept to two harmonics, which round off a short dip; the repository's
 - **Conditions** (only when it applies). "beat error given as a size:
   its sign differs either side of a cut" (the `beat_error_as_size`
   caveat).
-- **Rate.** The average over the run, and how far the rate wandered from
+- **Rate.** The average over the run (the time the watch gained over the
+  time it was heard), and how far the rate wandered from
   slice to slice. A wide 5th–95th range is the "wandering trace".
 - **Amplitude.** Median and range over the run. On a full-reserve run,
   the fall from start to end is the isochronism story (see

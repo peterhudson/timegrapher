@@ -617,10 +617,11 @@ fn facts(
     let rate = match (r.overall, no_rate) {
         (_, Some(line)) => esc(line),
         (o, None) => format!(
-            "{} over the run; {} slices from {} to {} s/d (5th to 95th percentile)",
+            "{} {}; {} slices from {} to {} s/d (5th to 95th percentile)",
             o.map_or("not enough clean beats".into(), |f| rate_text(
                 f.rate_s_per_day
             )),
+            timegrapher_core::longrun::RUN_RATE_IS,
             slice_name(r.slice_s),
             crate::long::range_text(r.rate_p05),
             crate::long::range_text(r.rate_p95),

@@ -333,7 +333,8 @@ pub(crate) fn spans_piece(a: &Beat, b: &Beat) -> bool {
 /// [`fit`] for a take with breaks: each stretch between `cuts` is fitted on
 /// its own, since the phase (and after a long gap the rate) does not carry
 /// across a break, and the fits are combined weighted by the beats each
-/// used, so the rate is the average over the time the watch was heard.
+/// used: a beat-weighted mean of the stretches' fits, not the time gained
+/// over the time heard (that is [`rate_over_run`]).
 /// The beat error is combined as [`signed_across`] says. Stretches
 /// shorter than [`MIN_PIECE_S`] are left out. With no cuts this is
 /// [`fit`].
@@ -366,6 +367,49 @@ pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
         jitter_us: mean(&|f| f.jitter_us),
         beats_used: n,
     })
+}
+
+/// The rate over a run, s/d: the time the watch gained over the time it
+/// was heard, read from the phase at the ends of each whole stretch
+/// between `cuts` (Norm on #2093). In a stretch at least two `end_s`
+/// long, a [`fit`] over its first and its last `end_s` of beats places its
+/// first and last beat on true time, and its gain is their beat count
+/// times the nominal period less the time between them; a shorter
+/// stretch gives its own fit's rate over its span. The gains and the times
+/// heard are summed. The mean of short fits would not do: a slice that
+/// holds whole turns of a wheel's timing cycle (10 s, two turns of a 5 s
+/// escape wheel) sees it at one phase every time and reads its slope
+/// skewed, +1.15 s/d on a 30 min ETA 2824 take. None when no stretch is
+/// fitted.
+pub fn rate_over_run(beats: &[Beat], bph: u32, cuts: &[f64], end_s: f64) -> Option<f64> {
+    let nominal = 3600.0 / bph as f64;
+    let (mut gained, mut heard) = (0.0, 0.0);
+    for p in pieces(beats, cuts).into_iter().filter(|p| whole(p)) {
+        let (first, last) = (p.first()?, p.last()?);
+        let at = |run: &[Beat], b: &Beat| -> Option<f64> {
+            let (c, _) = fit_coef(run)?;
+            Some(c[0] + c[1] * b.index as f64)
+        };
+        let ends = if span(p) >= 2.0 * end_s {
+            let head = &p[..p.partition_point(|b| b.time < first.time + end_s)];
+            let tail = &p[p.partition_point(|b| b.time <= last.time - end_s)..];
+            at(head, first).zip(at(tail, last))
+        } else {
+            None
+        };
+        match ends {
+            Some((t0, t1)) if t1 > t0 => {
+                gained += (last.index - first.index) as f64 * nominal - (t1 - t0);
+                heard += t1 - t0;
+            }
+            _ => {
+                let Some(f) = fit(p, bph) else { continue };
+                gained += f.rate_s_per_day / 86_400.0 * span(p);
+                heard += span(p);
+            }
+        }
+    }
+    (heard > 0.0).then(|| gained / heard * 86_400.0)
 }
 
 /// A signed figure (a beat error) over stretches, each `(value, weight)`:

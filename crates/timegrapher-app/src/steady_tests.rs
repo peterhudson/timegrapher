@@ -1552,14 +1552,16 @@ fn derived_compute_uses_existing_piecewise_analysis() {
     let cuts = timegrapher_core::clean::Cuts::new(None, &breaks, &[]).piece_cuts();
     let whole = timegrapher_core::timing::fit_pieces(&log.beats, log.bph, &cuts).unwrap();
     assert!((whole.rate_s_per_day + 5.0).abs() < 0.1);
+    // The run's rate is the time gained over the time heard, over the same
+    // pieces (#2093): about -5.0 too, never the latest piece's -20.
+    let run = long.overall.as_ref().unwrap().rate_s_per_day;
+    let fit_cuts = timegrapher_core::clean::Cuts::new(None, &breaks, &[]).fit_cuts(&log.beats);
     assert_eq!(
-        long.overall.as_ref().unwrap().rate_s_per_day,
-        whole.rate_s_per_day
+        Some(run),
+        timegrapher_core::timing::rate_over_run(&log.beats, log.bph, &fit_cuts, long.slice_s)
     );
-    assert!(
-        (whole.rate_s_per_day + 20.0).abs() > 10.0,
-        "not latest piece"
-    );
+    assert!((run + 5.0).abs() < 0.1, "{run}");
+    assert!((run + 20.0).abs() > 10.0, "not latest piece");
     assert_eq!(
         actual.grids[0].y.len(),
         steady_views::grids_with_breaks(&log, 10.0, &breaks)[0]
