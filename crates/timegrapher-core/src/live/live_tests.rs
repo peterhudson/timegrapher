@@ -2102,3 +2102,44 @@ fn the_settled_time_moves_on_with_the_sound() {
     );
     assert!(heard - settled < 1.0, "{settled} behind {heard}");
 }
+
+/// Reads as a file held, as for a pause's backlog (#2813): pushes that
+/// don't wait take no finished read and start none, so the figures stay
+/// the newest read's; a stop still reads everything heard, and let go,
+/// the reads go on.
+#[test]
+fn held_reads_as_a_file_wait_for_the_stop() {
+    let sound = generate(
+        &SynthConfig {
+            duration_s: 20.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    )
+    .samples;
+    let (first, rest) = sound.split_at(10 * 48_000);
+    let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).with_figures_as_file();
+    live.push_without_waiting(first);
+    while !live.read_finished() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    live.push_without_waiting(&[]);
+    assert_eq!(live.read_state(), (false, true), "the first 10 s landed");
+    let read_to = live.read_as_file_to().unwrap();
+    live.hold_reads_as_file(true);
+    for block in rest.chunks(960) {
+        live.push_without_waiting(block);
+        assert_eq!(live.read_state(), (false, true), "no read started");
+    }
+    assert_eq!(live.read_as_file_to(), Some(read_to), "the figures held");
+    live.settle();
+    let whole = live.read_as_file_to().unwrap();
+    assert!(
+        whole > read_to + 9.0,
+        "read whole: {read_to:.1} s, then {whole:.1} s"
+    );
+    live.hold_reads_as_file(false);
+    live.push_without_waiting(&rest[..960]);
+    assert_eq!(live.read_state(), (true, true), "let go, a read starts");
+}

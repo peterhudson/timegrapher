@@ -110,6 +110,17 @@ pub struct LiveConfig {
 /// the envelope's median count as signal.
 pub const MIN_SNR: f32 = 4.0;
 
+/// Two peaks within this share of a beat are one beat: the beats a pass
+/// takes start this far past the last kept, and the candidates or peaks
+/// they take the place of are cleared this far before them (as
+/// [`beats::anchor_of`] counts a new beat).
+const SAME_BEAT_BEATS: f64 = 0.5;
+
+/// Beats taken after quiet passes that start within this many beats of
+/// the last kept run on from it: the hole is filled, not a stretch too
+/// quiet to follow, so no jump (Norm 88 on #2696).
+const FILLED_GAP_BEATS: f64 = 1.5;
+
 impl Default for LiveConfig {
     fn default() -> Self {
         LiveConfig {
@@ -447,6 +458,18 @@ pub struct LiveAnalyzer {
     snr: Option<f32>,
     /// Passes in a row with no signal.
     quiet_passes: u32,
+    /// The step ([`by_timing::timing_step`]) the rate was last guessed over the held
+    /// sound in, and the rate ([`Self::quiet_peaks`]).
+    held_guess: HeldGuess,
+    /// Where beats were kept by the timing alone (Norm 72's path (b)),
+    /// seconds, oldest first: a reading across a break reads none of
+    /// them ([`Self::timing_kept_across_break`]).
+    by_timing: Vec<(f64, f64)>,
+    /// Beats taken after the sound they stand in had passed, from and
+    /// taken at, seconds: a lock by the timing's judged 10 s, refused
+    /// passes filled. A reading ending before they were taken gives no
+    /// figures, as live gave none then ([`Self::taken_after`]).
+    taken_late: Vec<(f64, f64)>,
     /// For display only: the peaks found in passes too quiet to log, each
     /// numbered from the first by the rate guessed then, the newest
     /// [`CANDIDATES_KEPT`]. Nothing is measured from them.
@@ -569,6 +592,9 @@ impl LiveAnalyzer {
             numbering: Default::default(),
             snr: None,
             quiet_passes: 0,
+            held_guess: HeldGuess::default(),
+            by_timing: Vec::new(),
+            taken_late: Vec::new(),
             candidates: VecDeque::new(),
             logged_bph: None,
             guessed_bph: None,
@@ -777,6 +803,8 @@ impl LiveAnalyzer {
         self.guessed_heard = false;
         self.forget_locks();
         self.beats.clear();
+        self.by_timing.clear();
+        self.taken_late.clear();
         self.beats_gen = fresh_gen();
         self.numbering = Default::default();
         self.clipped.clear();
@@ -787,6 +815,7 @@ impl LiveAnalyzer {
         self.sample.clear();
         self.settled_to = self.duration_s();
         self.quiet_passes = 0;
+        self.held_guess = HeldGuess::default();
         self.candidates.clear();
         self.intrinsic_breaks.clear();
         self.log_template_kept = false;
@@ -1137,7 +1166,7 @@ impl LiveAnalyzer {
     fn push_part(&mut self, samples: &[f32]) -> bool {
         self.buf.extend_from_slice(samples);
         self.total += samples.len() as u64;
-        let keep = (self.cfg.window_s * self.fs).ceil() as usize;
+        let keep = self.sound_kept();
         let mut ran = false;
         if self.total >= self.next_pass {
             self.pass();
@@ -1154,6 +1183,13 @@ impl LiveAnalyzer {
             self.buf0 += cut as u64;
         }
         ran
+    }
+
+    /// The sound held, samples: a pass's window and the most the verdict
+    /// looks back over ([`FINDING_S`]), so a lock by the timing can read
+    /// the beats it judged ([`Self::lock_by_timing`]).
+    fn sound_kept(&self) -> usize {
+        ((self.cfg.window_s + FINDING_S) * self.fs).ceil() as usize
     }
 
     fn pass(&mut self) {
@@ -1213,19 +1249,30 @@ impl LiveAnalyzer {
 
         let (bph, local) = self.beats_in(&env, x, a.bph, off);
         let beat = 3600.0 / bph as f64;
-        // Beats near the end of the window may not be complete yet; they
-        // settle on a later pass. The start of the window is skipped while
-        // the filters settle.
-        let guard = (0.6 * beat).max(0.25);
-        let from = self.settled_to.max(off + 0.25);
-        let to = end - guard;
+        let (from, to) = pass_span(self.settled_to, off, end, bph);
         if to <= from {
             return;
         }
         let s = snr(&env, fs, &local);
         self.snr = s;
-        let heard = heard_over(s, self.cfg.min_snr) || clipped_out(x, fs, &local);
-        if !heard || self.template.is_none() {
+        if self.template.is_none() {
+            // Under the signal figure, the timing may still hear a watch,
+            // as the reading's verdict hears it (Norm 72 on #2584).
+            let (bph, local) = self.quiet_peaks(buf, &env, a.bph, (bph, local), to);
+            self.quiet_pass(&local, off, from, to, 3600.0 / bph as f64);
+            if self.timing_hears_at(bph, to) {
+                self.lock_by_timing(buf, bph, to);
+            }
+            return;
+        }
+        // Heard by the signal figure, or else by the timing over the peaks
+        // settled so far: a lock lets go only where neither hears it (Norm
+        // 72 on #2584, ruling 3).
+        let quick = heard_over(s, self.cfg.min_snr) || clipped_out(x, fs, &local);
+        // Judged at `from`, over the beats already settled: this pass's
+        // own beats are judged with them in before they are taken
+        // ([`Self::counted_by_timing`]).
+        if !quick && !self.timing_hears_at(bph, from) {
             self.quiet_pass(&local, off, from, to, beat);
             return;
         }
@@ -1237,29 +1284,99 @@ impl LiveAnalyzer {
             self.settled_to = to;
             return;
         }
-        // Number this pass's beats on from the last settled beat.
-        let Some(anchor) = beats::anchor_of(&local, off, from, to, self.beats.last(), beat) else {
-            self.settled_to = to;
-            return;
+        let taken = match self.refused_to_fill(from, to, beat) {
+            Some(fill) if fill < off + 0.25 && !quick => {
+                self.take_found_again(buf, bph, (fill, to))
+            }
+            fill => {
+                let span = (self.window_fill(fill, &local, (off, from, to), beat), to);
+                self.take_heard(x, &env, &local, (off, silence_to), span, (bph, !quick))
+            }
         };
+        if !taken {
+            self.quiet_pass(&local, off, from, to, beat);
+        }
+    }
+
+    /// A pass's beats `local` found in its sound `x` (envelope `env`,
+    /// starting `off` seconds in) at `bph`, heard as a watch's: numbered on
+    /// from the last settled beat and settled from `from` to `to`, with
+    /// their amplitude windows and profiles. Heard by the timing alone
+    /// (`by_timing`), each beat is counted on from the one before by the
+    /// time between them ([`number_peaks`]), as the timing judged them,
+    /// and they are taken only where the timing still hears the watch with
+    /// them in ([`timing_hears_peaks`]), so a beat the window's template
+    /// miscounts in noise is never read (Norm 88 on #2696). False where
+    /// they are not taken: the pass is then a quiet one.
+    fn take_heard(
+        &mut self,
+        x: &[f32],
+        env: &[f32],
+        local: &[Beat],
+        (off, silence_to): (f64, Option<f64>),
+        (from, to): (f64, f64),
+        (bph, by_timing): (u32, bool),
+    ) -> bool {
+        let beat = 3600.0 / bph as f64;
+        // Number this pass's beats on from the last settled beat.
+        let Some(anchor) = beats::anchor_of(local, off, from, to, self.beats.last(), beat) else {
+            self.settled_to = to;
+            return true;
+        };
+        let mut anchor_t = local[anchor].time + off;
+        let (mut numbered, mut count_off) =
+            beats::number_on(local, anchor, anchor_t, self.beats.last(), beat);
+        if by_timing {
+            // Only the beats the rate's fit keeps: a peak or a run of them
+            // off the watch's beat (the window's template slid on to the
+            // noise) is not taken as the watch's (Norm 88 on #2696).
+            let Some(keep) = self.counted_by_timing(&mut numbered[anchor..], off, to, bph) else {
+                return false;
+            };
+            let mut k = keep.into_iter();
+            let mut i = 0;
+            numbered.retain(|_| {
+                i += 1;
+                i <= anchor || k.next().unwrap_or(true)
+            });
+            if numbered.len() <= anchor {
+                return false;
+            }
+
+            // Counted from the first beat kept.
+            anchor_t = numbered[anchor].time + off;
+            count_off = beats::count_on(anchor_t, self.beats.last(), beat).1;
+        }
+        // A hole the beats taken now fill is no stretch too quiet to follow.
+        let gap = self.beats.last().map_or(0.0, |l| anchor_t - l.time);
+        let fills = by_timing || from < self.settled_to;
         // The count runs on across a silence too: a guess, as after a
         // quiet stretch.
         let across_silence =
             silence_to.is_some_and(|t| self.beats.last().is_some_and(|b| b.time < t));
-        let resumed = self.quiet_passes > 0 || across_silence;
+        let resumed =
+            (self.quiet_passes > 0 && (!fills || gap > FILLED_GAP_BEATS * beat)) || across_silence;
         self.quiet_passes = 0;
-        let anchor_t = local[anchor].time + off;
-        let (numbered, count_off) =
-            beats::number_on(&local, anchor, anchor_t, self.beats.last(), beat);
         // Off the count by more than a quarter of a beat, or after a
         // stretch too quiet to follow: the watch's phase moved across a
         // hole (a dropout, a knock that cost a beat), so the count is a
         // guess. It is a jump.
-        if self.beats.last().is_some() && (resumed || count_off.abs() > 0.25) {
+        if self.beats.last().is_some() && (resumed || count_off.abs() > refused::ON_COUNT_BEATS) {
             self.jump_at(anchor_t, false);
         }
-        self.redrop_heard_blocks(&numbered[..anchor], off);
-        self.take_beats(x, &env, &numbered[anchor..], off, to, beat);
+        // A pass heard by the timing alone does not time again the beats
+        // settled before it: at a signal figure near 2 its window's
+        // template can slide on to the noise, 10 to 20 ms off the beat,
+        // and the rate fit judges only its new beats (Norm 88 on #2696).
+        if !by_timing {
+            self.redrop_heard_blocks(&numbered[..anchor], off);
+        }
+        self.take_beats(x, env, &numbered[anchor..], off, to, beat);
+        if by_timing {
+            self.kept_by_timing(anchor_t, to, beat);
+            self.candidates
+                .retain(|c| c.time < anchor_t - SAME_BEAT_BEATS * beat);
+        }
         self.find_jumps_and_trim();
         // Amplitude and the profiles read their degrees at the balance's
         // own period, not the set rate's (#2228); the templates are cut
@@ -1268,11 +1385,35 @@ impl LiveAnalyzer {
         // A copy reading the first chunk again from the sound's return
         // after a silence has no sound before it to guard, as at the
         // take's start.
-        let at_start = off <= 0.0 || self.sound_back_at(start);
-        self.amplitude_pass(&env, &numbered, (off, at_start), (from, to), [beat, own]);
+        let at_start = off <= 0.0 || self.sound_back_at((off * self.fs).round() as u64);
+        self.amplitude_pass(env, &numbered, (off, at_start), (from, to), [beat, own]);
         self.update_profiles_at(to, [beat, own]);
         self.settled_to = to;
         self.take_nearest_standard();
+        true
+    }
+
+    /// Beats from `from` to `to` seconds kept by the timing alone, joined
+    /// to the last such stretch where they run on from it, within a `beat`.
+    fn kept_by_timing(&mut self, from: f64, to: f64, beat: f64) {
+        match self.by_timing.last_mut() {
+            Some(last) if last.1 + beat >= from => last.1 = last.1.max(to),
+            _ => self.by_timing.push((from, to)),
+        }
+        let first = self.beats.first().map_or(to, |b| b.time);
+        let gone = self.by_timing.partition_point(|s| s.1 < first);
+        self.by_timing.drain(..gone);
+    }
+
+    /// Whether a reading from `from` to `to` seconds spans a break and
+    /// holds beats kept by the timing alone. The timing hears a watch
+    /// only over one whole 10 s window ([`timing_hears_peaks`]), so such
+    /// beats are not read across a break (Norm 88 on #2696): the reading
+    /// gives no figures. Beats kept by their signal figure read across
+    /// breaks as ever.
+    fn timing_kept_across_break(&self, from: f64, to: f64) -> bool {
+        self.breaks.iter().any(|&b| b > from && b < to)
+            && self.by_timing.iter().any(|&(a, b)| a < to && b > from)
     }
 
     /// The watch heard again at `back_s` after a digital silence: where
@@ -1338,6 +1479,48 @@ impl LiveAnalyzer {
         }
         self.settled_to = to;
         self.next_amp_s = None;
+    }
+
+    /// A quiet pass's rate and peaks before a lock: on Auto, the rate
+    /// guessed over the last [`measure::SHORT_SPAN_S`] of sound held
+    /// ([`held_guess`], asked once per [`by_timing::timing_step`]), and the window's
+    /// peaks `found` again at it where the window's own guess differs. A
+    /// 4 s window's guess wanders at a low signal figure (10 dB: 36,000,
+    /// 43,200, 72,000 and 14,400 among 28,800s) where 10 s of sound names
+    /// the rate each time, so the peaks the timing is judged on are all at
+    /// one rate. A rate set is kept.
+    fn quiet_peaks(
+        &mut self,
+        buf: &[f32],
+        env: &[f32],
+        bph_set: Option<u32>,
+        found: (u32, Vec<Beat>),
+        to: f64,
+    ) -> (u32, Vec<Beat>) {
+        if bph_set.is_some() {
+            return found;
+        }
+        let since = self.heard_cuts().look_back_from(to).max(0.0);
+        let (buf0, fs, a) = (self.buf0, self.fs, &self.cfg.analysis);
+        let guess = self
+            .held_guess
+            .at(to, || held_guess(buf, buf0, since, fs, a));
+        if guess == found.0 {
+            return found;
+        }
+        let escapement = self.cfg.analysis.amplitude.escapement;
+        let d = crate::templates::detect_for(env, self.fs, guess, escapement);
+        (guess, d.beats)
+    }
+
+    /// Whether the timing of the peaks heard by `end_s`, at `bph`, hears
+    /// a watch ([`timing_hears_peaks`]): the peaks a reading's verdict
+    /// takes ([`Self::heard_peaks`]), since the latest break or mask.
+    fn timing_hears_at(&self, bph: u32, end_s: f64) -> bool {
+        let holes = self.heard_cuts();
+        let from = (end_s - measure::SHORT_SPAN_S).max(holes.look_back_from(end_s));
+        let peaks = self.heard_peaks(from, end_s, bph);
+        timing_hears_peaks(&peaks, bph, end_s, &holes)
     }
 
     /// Let a guessed rate go: the next pass heard guesses it afresh.
@@ -1692,7 +1875,7 @@ impl LiveAnalyzer {
     /// with its beats missing, not judged by the noise's scatter (Norm on
     /// #2240). Noise before the first beat, or after the latest by `to_s`,
     /// is heard as it is (#679, #680).
-    fn heard_peaks(&self, from_s: f64, to_s: f64) -> Vec<Beat> {
+    fn heard_peaks(&self, from_s: f64, to_s: f64, bph: u32) -> Vec<Beat> {
         let beats = &self.beats[crate::session::stretch_beats(&self.beats, from_s, to_s)];
         // The beats heard by `to_s`: a reading of the past reads it as it
         // was heard then.
@@ -1712,11 +1895,7 @@ impl LiveAnalyzer {
         }
         peaks.extend_from_slice(beats);
         peaks.sort_by(|a, b| a.time.total_cmp(&b.time));
-        let beat = 3600.0 / self.numbered_bph().unwrap_or(1) as f64;
-        for i in 1..peaks.len() {
-            peaks[i].index =
-                peaks[i - 1].index + beats::beats_on(peaks[i].time - peaks[i - 1].time, beat);
-        }
+        number_peaks(&mut peaks, bph);
         peaks
     }
 
@@ -1724,8 +1903,14 @@ impl LiveAnalyzer {
     /// On Auto, in a lock off every standard rate, it gives no rate in
     /// s/d ([`LiveReading::read_off_standard`], #2223).
     pub fn reading_at(&self, end_s: f64, average_s: f64) -> LiveReading {
-        let mut r = (self.reading_as_file(end_s, end_s, average_s))
-            .unwrap_or_else(|| self.own_reading_at(end_s, average_s));
+        let mut r = (self.reading_as_file(end_s, end_s, average_s)).unwrap_or_else(|| {
+            let own = self.own_reading_at(end_s, average_s);
+            if self.timing_kept_across_break(end_s - average_s, end_s) || self.taken_after(end_s) {
+                as_file::without_figures(own)
+            } else {
+                own
+            }
+        });
         if self.lock_off_standard(end_s) {
             r.read_off_standard();
         }
@@ -2072,7 +2257,7 @@ impl LiveAnalyzer {
         let scatter = bph.map_or_else(Vec::new, |b| {
             crate::session::scatter_windows(
                 holes,
-                &self.heard_peaks(scatter_from, end_s),
+                &self.heard_peaks(scatter_from, end_s, b),
                 b,
                 scatter_from,
                 end_s,
@@ -2691,7 +2876,10 @@ mod locks;
 pub use kept_trend::keep_trend_point;
 mod numbering;
 pub use numbering::NumberingSeen;
+mod by_timing;
 mod rebuild;
+mod refused;
+pub(crate) use by_timing::{held_guess, number_peaks, pass_span, timing_hears_peaks, HeldGuess};
 mod unheard;
 pub use unheard::{heard_seconds, heard_spans, in_spans, unheard_spans};
 
@@ -2718,3 +2906,6 @@ mod relock_tests;
 
 #[cfg(test)]
 pub(crate) mod guessed_rate_tests;
+
+#[cfg(test)]
+mod quiet_watch_tests;

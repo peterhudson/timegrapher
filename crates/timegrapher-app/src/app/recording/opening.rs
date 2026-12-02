@@ -1232,4 +1232,80 @@ mod tests {
             "{question}"
         );
     }
+
+    /// The figures go on after Continue: the reads as a file the pause
+    /// held while it took in the queue (#2813) never freeze them. From
+    /// Continue the figures are live's own (`LiveAnalyzer::skip` ends the
+    /// reads as a file), and they read past the sound heard at the pause.
+    #[test]
+    fn the_figures_go_on_after_continue() {
+        use crate::app::tests::{queued_capture, save_failure_fixture};
+        use std::time::{Duration, UNIX_EPOCH};
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let (mut app, dir) = save_failure_fixture("continue-reads");
+        let watch = generate(
+            &SynthConfig {
+                duration_s: 40.0,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        let blocks: Vec<_> = (watch.samples.chunks(960).enumerate())
+            .map(|(k, c)| timegrapher_core::capture::Block {
+                samples: c.to_vec(),
+                at: UNIX_EPOCH + Duration::from_millis(2000 + 20 * k as u64),
+            })
+            .collect();
+        let mut blocks = blocks.into_iter();
+        // 10 s heard, then 5 s queued and taken in at the pause.
+        let tx = queued_capture(&mut app, &dir);
+        for b in blocks.by_ref().take(500) {
+            tx.send(Event::Audio(b)).unwrap();
+        }
+        while app.poll_for(Duration::from_secs(60)) > 0 {}
+        for b in blocks.by_ref().take(250) {
+            tx.send(Event::Audio(b)).unwrap();
+        }
+        app.pause();
+        let live = |a: &TimegrapherApp| a.bench.recording.live.clone().unwrap();
+        let average_s = app.bench.take.average_s;
+        let paused = live(&app).read_as_file_to().expect("read at the pause");
+        assert_eq!(live(&app).reading(average_s).time_s, paused);
+        // Continue: the input opens again for the paused session.
+        let (answer, rx) = channel::<Answer>();
+        app.put_opening(Opening {
+            device: None,
+            away: Away::on(rx),
+            open_for: OpenFor::Resume,
+            then: Vec::new(),
+        });
+        let (c, audio) = quiet_input(&dir.join("again"));
+        answer.send(Ok(c)).unwrap();
+        app.poll();
+        assert!(app.running(), "{:?}", app.message);
+        assert!(!live(&app).reads_as_file(), "live's own from Continue");
+        // The rest heard in its own time, a second at a go, until the
+        // figures are 5 s past the pause.
+        let mut read_to = paused;
+        for _ in 0..25 {
+            for b in blocks.by_ref().take(50) {
+                audio.send(Event::Audio(b)).unwrap();
+            }
+            while app.poll_for(Duration::from_secs(60)) > 0 {}
+            std::thread::sleep(Duration::from_millis(200));
+            read_to = live(&app).reading(average_s).time_s;
+            if read_to > paused + 5.0 {
+                break;
+            }
+        }
+        drop(app);
+        drop(audio);
+        drop(tx);
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(
+            read_to > paused + 5.0,
+            "figures at {read_to:.1} s, {paused:.1} s at the pause"
+        );
+    }
 }

@@ -123,13 +123,18 @@ impl Position {
         self.core().is_half_hour()
     }
 
-    /// How the watch lies, for its picture on the Current Position card.
-    pub(super) fn lying(self) -> crate::icons::Lying {
+    /// How the watch lies, for its picture on the Current Position card
+    /// and a guided test's step drawing: core's pose
+    /// ([`timegrapher_core::pose::pose`]), the face seen and the hour at
+    /// the top.
+    pub(crate) fn lying(self) -> crate::icons::Lying {
         use crate::icons::Lying;
-        match (self, self.core().top_deg()) {
-            (Position::DialDown, _) => Lying::DialDown,
-            (_, None) => Lying::DialUp,
+        use timegrapher_core::pose::{pose, Face};
+        let seen = pose(self.core());
+        match (seen.face, seen.top_deg) {
             (_, Some(deg)) => Lying::Top(deg as f32),
+            (Face::Dial, None) => Lying::DialUp,
+            (Face::Back, None) => Lying::DialDown,
         }
     }
 

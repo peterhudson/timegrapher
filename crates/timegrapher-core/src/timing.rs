@@ -141,6 +141,20 @@ fn fit_coef(beats: &[Beat]) -> Option<([f64; 3], Vec<&Beat>)> {
     Some((coef, sel))
 }
 
+/// Whether the fit over `beats` ([`fit`]) keeps each of them: a good beat
+/// within its scatter of the line, as a rate is read from. None where
+/// there is no fit.
+pub(crate) fn fit_keeps(beats: &[Beat]) -> Option<Vec<bool>> {
+    let (_, sel) = fit_coef(beats)?;
+    let mut kept = sel.into_iter().peekable();
+    Some(
+        beats
+            .iter()
+            .map(|b| kept.next_if(|&k| std::ptr::eq(k, b)).is_some())
+            .collect(),
+    )
+}
+
 /// The beat period to measure shape and profiles with: the fitted one, or
 /// the nominal 3600/bph when there is no fit (#807).
 pub fn beat_period_s(fit: Option<&TimingFit>, bph: u32) -> f64 {

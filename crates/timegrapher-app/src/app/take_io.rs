@@ -240,13 +240,19 @@ impl TimegrapherApp {
             return;
         }
         // The sound the input sent, and what core's gap rule holds, is the take's (#873).
+        // It is taken in at once and read whole at the stop, so no read as a
+        // file runs on it meanwhile (#2813).
+        let reads = |a: &mut Self, held| {
+            if let Some(l) = a.bench.recording.live.as_mut() {
+                l.hold_reads_as_file(held);
+            }
+        };
+        reads(self, true);
         let (queued, failure) = self.queued_blocks();
         let held = self.finish_gaps();
-        if let Err(CaptureFailure::Recording(e)) = queued
-            .into_iter()
-            .chain(held)
-            .try_for_each(|l| self.take_live(l))
-        {
+        let taken = (queued.into_iter().chain(held)).try_for_each(|l| self.take_live(l));
+        reads(self, false);
+        if let Err(CaptureFailure::Recording(e)) = taken {
             return self.recording_failed(e);
         }
         self.release_capture();

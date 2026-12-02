@@ -19,11 +19,18 @@ pub(super) struct Rebuild {
     /// both reads found (the new template's reference point against the
     /// old one's), and how their count moved.
     shift: Option<(f64, i64)>,
+    /// Where the gathering starts, when not at the window the watch was
+    /// first heard in ([`LiveAnalyzer::gather_rebuild_from`]).
+    from: Option<u64>,
     /// Why the template was not built again, when it was not.
     given_up: Option<&'static str>,
     /// The gathered sound being read again with the template built from
     /// it, a little faster than it comes in, until it catches up.
     shadow: Option<Box<Shadow>>,
+    /// Whether this analyzer is that read of the sound again: it never
+    /// starts one of its own, even after it lets its lock go and locks
+    /// again, or each would nest in the last (#2696).
+    rereading: bool,
     /// Gathered from where the sound came back after a silence: the
     /// sample, which on the copy reading it again starts the sound as a
     /// take's start does ([`LiveAnalyzer::sound_back_at`]).
@@ -103,7 +110,10 @@ impl LiveAnalyzer {
 
     /// Start again: the next watch heard has its template built again.
     pub(super) fn forget_rebuild(&mut self) {
-        self.rebuild = Rebuild::default();
+        self.rebuild = Rebuild {
+            rereading: self.rebuild.rereading,
+            ..Rebuild::default()
+        };
     }
 
     /// Stop building the template again: what the caller changed (a new
@@ -136,6 +146,16 @@ impl LiveAnalyzer {
         self.rebuild.shadow.is_some()
     }
 
+    /// How many reads of the sound again are nested in each other, for
+    /// the tests: one at most.
+    #[cfg(test)]
+    pub(super) fn rereads_nested(&self) -> usize {
+        self.rebuild
+            .shadow
+            .as_ref()
+            .map_or(0, |sh| 1 + sh.live.rereads_nested())
+    }
+
     /// The same change made to the analyzer reading the sound again.
     pub(super) fn in_shadow(&mut self, f: impl FnOnce(&mut LiveAnalyzer)) {
         if let Some(sh) = &mut self.rebuild.shadow {
@@ -162,6 +182,23 @@ impl LiveAnalyzer {
         false
     }
 
+    /// Gathers the sound for the template built again from sample `g0`
+    /// on: a lock by the timing reads its beats from the start of the
+    /// sound it judged ([`Self::lock_by_timing`]), so the first chunk
+    /// starts there too, not at the window it locked in.
+    /// The sample the template rebuild's gathering starts at, once it has
+    /// started, for the tests.
+    #[cfg(test)]
+    pub(super) fn rebuild_gathered_from(&self) -> Option<u64> {
+        self.rebuild.gather.as_ref().map(|g| g.0)
+    }
+
+    pub(super) fn gather_rebuild_from(&mut self, g0: u64) {
+        if self.rebuild.gather.is_none() && !self.rebuild.done {
+            self.rebuild.from = Some(g0);
+        }
+    }
+
     /// Gathers the sound from the window the watch was first heard in
     /// until it holds a file's first chunk, then builds the template again
     /// from it as a file's reading does ([`crate::stream::first_beats_in`])
@@ -173,19 +210,25 @@ impl LiveAnalyzer {
     fn rebuild_template(&mut self) {
         let Some(bph) = self
             .bph
-            .filter(|_| self.template.is_some() && !self.rebuild.done)
+            .filter(|_| self.template.is_some() && !self.rebuild.done && !self.rebuild.rereading)
         else {
             return;
         };
         if self.rebuild.gather.is_none() {
             let win = ((self.cfg.window_s * self.fs).ceil() as usize).min(self.buf.len());
-            let from = self.buf.len() - win;
-            // From where the sound came back, when the window starts in a
-            // silence, as the pass read it: the copy starts there as a
-            // file of the watch alone would (#2780).
-            let lead = &self.buf[from.saturating_sub(silence_run(self.fs))..];
-            let back = silence_end(lead, win, self.fs);
-            let from = from + back;
+            let (from, back) = match self.rebuild.from.take() {
+                // A lock by the timing gathers from the sound it judged.
+                Some(g0) if g0 >= self.buf0 => (((g0 - self.buf0) as usize).min(self.buf.len()), 0),
+                _ => {
+                    let from = self.buf.len() - win;
+                    // From where the sound came back, when the window starts
+                    // in a silence, as the pass read it: the copy starts there
+                    // as a file of the watch alone would (#2780).
+                    let lead = &self.buf[from.saturating_sub(silence_run(self.fs))..];
+                    let back = silence_end(lead, win, self.fs);
+                    (from + back, back)
+                }
+            };
             let g0 = self.buf0 + from as u64;
             self.rebuild.after_silence = (back > 0).then_some(g0);
             if self
@@ -248,6 +291,7 @@ impl LiveAnalyzer {
         l.relock_template(&template);
         l.template = Some(template);
         l.rebuild.done = true;
+        l.rebuild.rereading = true;
         l.rebuild.after_silence = self.rebuild.after_silence;
         l.buf.clear();
         (l.buf0, l.total, l.next_pass) = (g0, g0, g0);
@@ -290,6 +334,7 @@ impl LiveAnalyzer {
             self.rebuild.given_up = Some(KEPT_LOCK);
             return;
         }
+        l.rebuild.rereading = false;
         l.rebuild.switch_s = Some(self.duration_s());
         l.rebuild.shift = moved(&self.beats, &l.beats);
         l.numbering = std::mem::take(&mut self.numbering).taken_over(l.rebuild.shift);
