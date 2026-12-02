@@ -210,9 +210,11 @@ def gates_at_head(verdicts, head):
     delta "from <old>") says the new head is the old one plus main, or plus a
     CI fix, and nothing else. So it carries a gate only when that gate's
     verdict at <old> (its own, or carried there) was CLEAR; a carry that
-    names no old head carries nothing.
+    names no old head carries nothing, and a carry never overrides a gate's
+    own verdict at the new head, whenever it was posted.
     """
     history = {}  # gate -> [(sha as written, verdict)], oldest first
+    own = {}  # gate -> shas it posted its own verdict at
     posted = set()
 
     def verdict_at(gate, sha):
@@ -225,10 +227,14 @@ def gates_at_head(verdicts, head):
     for v in verdicts:
         posted.add(v["gate"])
         history.setdefault(v["gate"], []).append((v["sha"], v["verdict"]))
+        own.setdefault(v["gate"], []).append(v["sha"])
         if v["kind"] in ("carry_all", "ci_delta") and v["from"]:
             skip = named_gates(v["body"]) if v["kind"] == "ci_delta" else set()
             for gate in list(history):
                 if gate == "code" or gate in skip:
+                    continue
+                # A gate's own verdict at the new head is never overridden.
+                if any(same_commit(sha, v["sha"]) for sha in own.get(gate, [])):
                     continue
                 if verdict_at(gate, v["from"]) == "CLEAR":
                     history[gate].append((v["sha"], "CLEAR"))

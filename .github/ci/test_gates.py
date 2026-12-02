@@ -126,6 +126,15 @@ class AtHead(unittest.TestCase):
         at, _ = gates.gates_at_head(v, HEAD)
         self.assertEqual(at, {"code": "CLEAR", "norm": "CLEAR"})
 
+    def test_a_carry_after_a_gates_own_hold_at_the_head_leaves_the_hold(self):
+        v = self.verdicts(
+            "**Walkthrough at d12adc6: CLEAR** (Walter 1)",
+            "**Walkthrough at 543c8b6: HOLD** (Walter 1)",
+            "**CLEAR carried for all gates from d12adc6 at 543c8b6** (Trevor 1)",
+        )
+        at, _ = gates.gates_at_head(v, HEAD)
+        self.assertEqual(at, {"code": "CLEAR", "walter": "HOLD"})
+
     def test_a_carry_that_names_no_old_head_carries_nothing(self):
         v = self.verdicts(
             "**Math review at aaaaaaa: CLEAR** (Norm 1)",
