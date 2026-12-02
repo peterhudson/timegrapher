@@ -1546,6 +1546,22 @@ pub fn anchor_of(
     })
 }
 
+/// The number of a beat at `t` seconds, counted on from the `last` beat
+/// kept, `beat` seconds apart: the whole number of beats since (at least
+/// one), and how far the count is off a whole number (0 for a take's
+/// first beat, numbered 0). The one count for [`number_on`] and live's
+/// beats taken by the timing.
+pub fn count_on(t: f64, last: Option<&Beat>, beat: f64) -> (i64, f64) {
+    match last {
+        Some(last) => {
+            let count = (t - last.time) / beat;
+            let n = count.round().max(1.0);
+            (last.index + n as i64, count - n)
+        }
+        None => (0, 0.0),
+    }
+}
+
 /// A pass's or chunk's beats numbered on from the `last` beat kept, `beat`
 /// seconds apart: `local[anchor]`, at `anchor_t` seconds, gets the whole
 /// number of beats since (at least one), and the rest follow it. The first
@@ -1559,14 +1575,7 @@ pub fn number_on(
     last: Option<&Beat>,
     beat: f64,
 ) -> (Vec<Beat>, f64) {
-    let (anchor_index, off) = match last {
-        Some(last) => {
-            let count = (anchor_t - last.time) / beat;
-            let n = count.round().max(1.0);
-            (last.index + n as i64, count - n)
-        }
-        None => (0, 0.0),
-    };
+    let (anchor_index, off) = count_on(anchor_t, last, beat);
     let shift = anchor_index - local[anchor].index;
     let numbered = local
         .iter()

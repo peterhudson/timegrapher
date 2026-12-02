@@ -562,8 +562,10 @@ jobs:
         # (.config/nextest.toml), which the full Linux test job, a required
         # check, runs on every pull request once it is ready (#2594: with
         # them, quick's core tests took 26.7 of the job's 28.2 minutes on
-        # #2696).
-        run: cargo nextest run --locked --release --no-fail-fast --profile pr-off-linux ${{ steps.changes.outputs.packages || '-p timegrapher-core' }}
+        # #2696). It leaves out the quiet-watch sweeps on noise seeds 2 to
+        # 12 too, each about three minutes of a core: seed 1, every named
+        # case, and the full test job's run of every seed group still run.
+        run: cargo nextest run --locked --release --no-fail-fast --profile pr-off-linux -E 'not (binary_id(timegrapher-core) & test(/^live::quiet_watch_tests::.*_seeds_/))' ${{ steps.changes.outputs.packages || '-p timegrapher-core' }}
 
   # The public corpus's takes (docs/developer/regress.md), read three ways side by
   # side, each in its own job so none waits for another:

@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use timegrapher_core::distribution::{self, STRETCH_S};
 use timegrapher_core::figure_text::duration_text;
 use timegrapher_core::live::MIN_SNR;
-use timegrapher_core::measure::{RATE_SE_MIN_S, RATE_WINDOW_S};
+use timegrapher_core::measure::{RATE_SE_MIN_S, RATE_WINDOW_S, SHORT_SPAN_S};
 use timegrapher_core::steadiness::{ISO_BIN_DEG, ISO_MIN_BINS, ISO_MIN_READINGS};
 use timegrapher_core::take::{DEFAULT_LIFT_DEG, SETTLE_S};
 
@@ -851,8 +851,9 @@ pub static SIGNAL: LazyLock<&'static str> = LazyLock::new(|| {
     format!(
         "How far the beats stand above the background noise: the \
      typical beat's peak over the typical level between beats. Noise alone reads under \
-     {MIN_SNR:.0}×. Listening counts beats only from sound at {MIN_SNR:.0}× or more, \
-     unless they clip.\n\
+     {MIN_SNR:.0}×. Listening counts beats from sound at {MIN_SNR:.0}× or more, or sound \
+     that clips. Below {MIN_SNR:.0}×, it counts them only once their timing over \
+     {SHORT_SPAN_S:.0} s looks like a watch's.\n\
      It measures loudness, not the shape of the tick: hum, knocks or a holder that \
      smears the sound are not caught by it."
     )
@@ -953,7 +954,9 @@ mod tests {
         // both halves against live listening (#2545).
         let noise = format!("Noise alone reads under {MIN_SNR:.0}×.");
         let floor = format!(
-            "Listening counts beats only from sound at {MIN_SNR:.0}× or more, unless they clip."
+            "Listening counts beats from sound at {MIN_SNR:.0}× or more, or sound that clips. \
+             Below {MIN_SNR:.0}×, it counts them only once their timing over \
+             {SHORT_SPAN_S:.0} s looks like a watch's."
         );
         assert!(
             SIGNAL.contains(&noise) && SIGNAL.contains(&floor),
