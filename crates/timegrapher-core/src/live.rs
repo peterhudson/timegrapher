@@ -2029,16 +2029,20 @@ fn clipped_out(x: &[f32], fs: f64, beats: &[Beat]) -> bool {
 }
 
 /// The signal figure of `beats` in `env`: the median beat peak over the
-/// median of the envelope, as the readings give it. `None` with no beats,
-/// which have no peak to measure (#2546), and where the envelope's median
-/// is zero (digital silence, a muted input): neither has a figure.
+/// median of the envelope, as the readings give it, over the sound: runs
+/// of exact zeros 1 s or longer, and the beats in them, left out
+/// ([`silent_runs`], #2816). `None` where no beat is found outside those
+/// runs, which have no peak to measure (#2546), or where the median of the
+/// rest is zero (all digital silence, or a muted input).
 pub fn signal_figure(env: &[f32], fs: f64, beats: &[Beat]) -> Option<f32> {
     snr(env, fs, beats)
 }
 
-/// Median beat peak over the median of the envelope, or `None` with no
-/// beats or when that median is zero.
+/// Median beat peak over the median of the envelope, both over its
+/// sound ([`silent_runs`] left out), or `None` with no beats there or
+/// when that median is zero.
 fn snr(env: &[f32], fs: f64, beats: &[Beat]) -> Option<f32> {
+    let silent = silent_runs(env, fs);
     let w = (0.001 * fs) as usize;
     let mut peaks: Vec<f32> = beats
         .iter()
@@ -2046,19 +2050,61 @@ fn snr(env: &[f32], fs: f64, beats: &[Beat]) -> Option<f32> {
             let c = (b.time * fs).round() as usize;
             let a = c.saturating_sub(w);
             let z = (c + w).min(env.len());
-            (a < z).then(|| env[a..z].iter().copied().fold(0.0, f32::max))
+            let sound = !silent.iter().any(|r| r.contains(&c));
+            (sound && a < z).then(|| env[a..z].iter().copied().fold(0.0, f32::max))
         })
         .collect();
     if peaks.is_empty() {
         return None;
     }
-    let floor = snr_floor(env);
+    let floor = snr_floor(env, &silent);
     (floor > 0.0).then(|| median_f32(&mut peaks) / floor)
 }
 
-/// The envelope's median that [`snr`] divides by.
-fn snr_floor(env: &[f32]) -> f32 {
-    let mut all: Vec<f32> = env.iter().step_by(7).copied().collect();
+/// The digital silences in an envelope `env`: its runs of exact zeros at
+/// least [`silence_run`] long, sample ranges. The signal figure is read
+/// over the rest, its peaks and its floor alike (#2816).
+fn silent_runs(env: &[f32], fs: f64) -> Vec<std::ops::Range<usize>> {
+    let run = silence_run(fs);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < env.len() {
+        let zeros = env[i..].iter().take_while(|&&v| v == 0.0).count();
+        if zeros >= run {
+            out.push(i..i + zeros);
+        }
+        i += zeros.max(1);
+    }
+    out
+}
+
+/// The digital silence an envelope `env` opens on, samples: the first of
+/// [`silent_runs`] where it starts at the envelope's start, else 0. A
+/// check that finds its beats over a whole file finds them from here, so
+/// the silence does not misplace them (#2816).
+pub(crate) fn leading_silence(env: &[f32], fs: f64) -> usize {
+    silent_runs(env, fs)
+        .first()
+        .filter(|r| r.start == 0)
+        .map_or(0, |r| r.end)
+}
+
+/// The envelope's median that [`snr`] divides by, over its sound: the
+/// digital silences in it (`silent`, [`silent_runs`]) are no noise
+/// floor. A window ending in one, the watch going quiet, read its floor
+/// low, and Auto locked on to a rate the sound before it did not bear
+/// out (#2816). Shorter runs of zeros count, so a muted input's lone
+/// samples still leave a median of zero, and no figure. Zero with no
+/// sound.
+fn snr_floor(env: &[f32], silent: &[std::ops::Range<usize>]) -> f32 {
+    let mut all: Vec<f32> = (0..env.len())
+        .step_by(7)
+        .filter(|k| !silent.iter().any(|r| r.contains(k)))
+        .map(|k| env[k])
+        .collect();
+    if all.is_empty() {
+        return 0.0;
+    }
     median_f32(&mut all)
 }
 
@@ -2096,7 +2142,7 @@ pub(crate) fn lock_rate_in(
     // No beat in it can stand `min_snr` over the floor where no sample
     // does, and none clips where no sample clips: then it cannot lock,
     // at whatever rate, so no rate is guessed (the same test, sooner).
-    let floor = snr_floor(&env);
+    let floor = snr_floor(&env, &silent_runs(&env, fs));
     let peak = env.iter().copied().fold(0.0_f32, f32::max);
     let clips = !crate::diagnose::clipped_indices(x, crate::analysis::CLIP_LEVEL).is_empty();
     if !clips && (floor <= 0.0 || peak / floor < min_snr) {
@@ -2181,6 +2227,17 @@ pub(crate) fn sound_after_silence(x: &[f32], fs: f64) -> usize {
         }
     }
     0
+}
+
+/// Where the sound before a digital silence that `x` ends in ends,
+/// samples: the start of a closing run of exact zeros at least
+/// [`silence_run`] long with sound before it. `x.len()` with none, and
+/// where `x` is all silence.
+pub(crate) fn sound_before_silence(x: &[f32], fs: f64) -> usize {
+    match x.iter().rposition(|&v| v != 0.0) {
+        Some(last) if x.len() - (last + 1) >= silence_run(fs) => last + 1,
+        _ => x.len(),
+    }
 }
 
 /// Averaging times offered for the readings, seconds: the app's Average
