@@ -115,11 +115,17 @@ fn run_rate(r: &LongReport) -> f64 {
 #[test]
 fn a_rate_that_falls_early_reads_its_gain_over_the_run() {
     let (beats, truth) = falling_run(None).beats();
-    let r = longrun::analyse(&log_of(beats, RUN_S), None, &LongConfig::default());
+    let r = longrun::analyse(&log_of(beats.clone(), RUN_S), None, &LongConfig::default());
     let rate = run_rate(&r);
     assert!(
         (rate - truth).abs() < 0.05,
         "rate over the run {rate:.3} s/d, true gain over the time {truth:.3} s/d"
+    );
+    // The ends are placed over `long`'s own slice, 18 s on 2 h.
+    assert_eq!(r.slice_s, 18.0);
+    assert_eq!(
+        timing::rate_over_run(&beats, BPH, &[], r.slice_s),
+        Some(rate)
     );
     let f = r.overall.expect("a fit");
     let period = timegrapher_core::timing::period_s(3600.0 / BPH as f64, rate);
@@ -131,7 +137,9 @@ fn a_rate_that_falls_early_reads_its_gain_over_the_run() {
 #[test]
 fn a_listed_break_leaves_the_gain_over_the_time_heard() {
     // Listening stops for 5 s at 40 min: the audio runs on from where it
-    // stopped, so beats after the break sit 5 s earlier on its clock.
+    // stopped, so beats after the break sit 5 s earlier on its clock, and
+    // the count after it is not the watch's own (as after a renumbering),
+    // so only the cut keeps it from being read as time gained or lost.
     let (start, gap) = (2400.0, 5.0);
     let (beats, truth) = falling_run(Some((start, start + gap))).beats();
     let audio: Vec<Beat> = beats
@@ -141,6 +149,11 @@ fn a_listed_break_leaves_the_gain_over_the_time_heard() {
                 b.time - gap
             } else {
                 b.time
+            },
+            index: if b.time >= start {
+                b.index + 7
+            } else {
+                b.index
             },
             ..b
         })
@@ -156,8 +169,8 @@ fn a_listed_break_leaves_the_gain_over_the_time_heard() {
         (rate - truth).abs() < 0.05,
         "rate over the run {rate:.3} s/d, true gain over the time heard {truth:.3} s/d"
     );
-    // Counted straight across the gap, the 5 s would be read as time the
-    // watch lost: the beat count runs on through it while the audio does not.
+    // Counted straight across the gap, the step in the count and the 5 s
+    // missing from the audio would be read as rate.
     let across = timing::rate_over_run(&log.beats, BPH, &[], r.slice_s).expect("a rate");
     assert!((across - truth).abs() > 1.0, "{across} against {truth}");
 }
