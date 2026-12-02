@@ -2163,7 +2163,8 @@ impl LiveAnalyzer {
         holes: &Cuts,
     ) -> (bool, bool) {
         let Some(pause) = verdict.arriving else {
-            let heard = verdict.no_watch.is_none();
+            let heard =
+                verdict.no_watch.is_none() && self.run_since_jump_heard(fit, bph, at.0, holes);
             return (heard, !heard && self.young_regular_run(fit, bph, at, holes));
         };
         // Arriving: found while its run since the pause is regular, or too
@@ -2180,6 +2181,39 @@ impl LiveAnalyzer {
             run.is_none() || measure::regular_run(run.as_ref(), b)
         });
         (false, found)
+    }
+
+    /// Whether the run a reading ending at `end_s` is fitted as `fit` is
+    /// heard where it began at a jump in the beats too recent to hold a
+    /// whole scatter window of its own (#2720). The verdict looks back past
+    /// a jump to the windows before it ([`Self::verdict_since`]), so on its
+    /// own it would hear the watch of before the jump in a run of noise
+    /// after it, and a rate off by hundreds of s/d would be read from that
+    /// noise. Such a run is heard only where it is regular itself, by the
+    /// rule every reader uses ([`measure::regular_run`]). A run that holds
+    /// a whole window is judged by its windows, as before, and so is one
+    /// with too few beats to fit, which gives no figures anyway.
+    fn run_since_jump_heard(
+        &self,
+        fit: Option<&crate::timing::TimingFit>,
+        bph: Option<u32>,
+        end_s: f64,
+        holes: &Cuts,
+    ) -> bool {
+        let since = holes.stretch_from(end_s);
+        let at_jump = self.intrinsic_breaks.contains(&since);
+        let judged = || {
+            crate::session::holds_scatter_window(
+                holes,
+                since,
+                end_s,
+                measure::RATE_WINDOW_S,
+                measure::RATE_WINDOW_STEP_S,
+            )
+        };
+        // No fit, no figures: the verdict stands as it was.
+        let regular = || fit.is_none() || bph.is_some_and(|b| measure::regular_run(fit, b));
+        !at_jump || judged() || regular()
     }
 
     /// Whether the run a reading ending at `end_s` is fitted on is heard
