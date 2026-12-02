@@ -18,6 +18,12 @@ path = "junit.xml"
 # Apple Silicon, each OS's maths library). Together they took about
 # 1,100 CPU-seconds of a test job on 14 Nov (#1755). A test renamed here
 # runs everywhere again until this list is updated.
+#
+# A draft's quick check (ci.yml, quick) leaves them out too: on 1 Dec they
+# took 1,975 of the 6,388 test-seconds of quick's core tests on #2696, whose
+# quick job ran 28.2 of its 30 minutes (#2594). The full Linux test job, a
+# required check, still runs every one on every pull request once it is
+# marked ready.
 [profile.pr-off-linux]
 default-filter = """
 not (
