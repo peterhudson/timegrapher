@@ -18,7 +18,10 @@ fn the_slice_range_reads_as_signed_rates() {
         .lines()
         .find(|l| l.starts_with("Rate "))
         .unwrap_or_else(|| panic!("no rate line in {text}"));
-    assert!(line.contains("s/d over the run; "), "{line}");
+    assert!(
+        line.contains("s/d over the run (the time gained over the time heard); "),
+        "{line}"
+    );
     assert!(line.contains(" slices from +"), "{line}");
     assert!(line.contains(" to +"), "{line}");
     let html = std::fs::read_to_string(out.join("report.html")).unwrap();
@@ -26,6 +29,10 @@ fn the_slice_range_reads_as_signed_rates() {
         .lines()
         .find(|l| l.starts_with("<tr><th>Rate</th>"))
         .expect("the report's rate row");
+    assert!(
+        row.contains(" s/d over the run (the time gained over the time heard); "),
+        "{row}"
+    );
     assert!(row.contains(" slices from +"), "{row}");
     assert!(row.contains(" to +"), "{row}");
     // Each search says the shortest cycle it tried, in the text and the
