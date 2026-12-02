@@ -1074,7 +1074,9 @@ fn a_run_of_noise_after_a_jump_in_an_opened_take_is_not_read() {
 /// 1.1 s; and a 13 dB watch read 1 s after an 8 s silence ending at 23 s,
 /// which they read +10.1 from 8 beats over 0.9 s. Opened, whose beat
 /// finder can hear more of the window, gives none or the watch's own rate
-/// within [`FLOOR_RATE_MARGIN`].
+/// within [`FLOOR_RATE_MARGIN`]. The dropout's reading waits on its fit: opened
+/// it is Finding the Beat, as the beats back after the silence run to
+/// its end; live and stopped it rests on the second before the silence.
 #[test]
 fn a_long_reading_on_a_second_of_beats_gives_no_figures() {
     let floor = watch_drawn(60.0, 9.5, 10);
@@ -1100,6 +1102,20 @@ fn a_long_reading_on_a_second_of_beats_gives_no_figures() {
                     r.rate_s_per_day.is_none_or(own),
                     "{what} {bph:?} {how}: {r:?}"
                 );
+                if what == "dropout" {
+                    // Withheld, not lost: the watch is still heard. Opened,
+                    // the fit is on the beats back from 23 s, which run to
+                    // the reading's end: the beat is being found. Live and
+                    // stopped, it is on the second before the silence
+                    // (14.0 to 14.9 s), lost early in the window: not
+                    // (Trevor 218 on #2831).
+                    assert!(r.fit_waiting, "{what} {bph:?} {how}: {r:?}");
+                    assert_eq!(
+                        r.finding_beat,
+                        how == "opened",
+                        "{what} {bph:?} {how}: {r:?}"
+                    );
+                }
             }
         }
     }

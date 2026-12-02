@@ -80,4 +80,29 @@ mod tests {
         assert!(!arriving(Some((28.05, 29.17)), 38.0));
         assert!(!arriving(None, 38.0));
     }
+
+    /// The ends are those of the beats the fit keeps, not of the stretch
+    /// (Norm 119's section 3; Trevor 218 on #2831): a lost beat before a
+    /// run of 28,800 and a beat far off its line after it are not the
+    /// span the rate rests on.
+    #[test]
+    fn the_fitted_ends_leave_out_beats_the_fit_drops() {
+        let beat = |index: i64, quality: f32| Beat {
+            index,
+            time: 10.0 + index as f64 / 8.0 + ((index * 7) % 5 - 2) as f64 * 2e-5,
+            quality,
+        };
+        let mut beats = vec![Beat {
+            time: 8.0,
+            ..beat(-16, 0.05)
+        }];
+        beats.extend((0..=24).map(|i| beat(i, 1.0)));
+        beats.push(Beat {
+            time: 13.2 + 0.03,
+            ..beat(25, 1.0)
+        });
+        let (first, last) = fitted_ends(&beats).expect("a fit");
+        assert!((first - beats[1].time).abs() < 1e-12, "first {first}");
+        assert!((last - beats[25].time).abs() < 1e-12, "last {last}");
+    }
 }

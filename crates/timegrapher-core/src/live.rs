@@ -202,11 +202,14 @@ pub struct LiveReading {
     /// figures yet, and no verdict either, until the look back holds the
     /// watch alone (#2008). Only when `watch_heard` is false.
     pub finding_beat: bool,
-    /// A watch heard whose fitted beats span too little for a reading this
-    /// long to give figures ([`measure::fit_span::enough`], #2731): no
-    /// figures, and `watch_heard` false, but the verdict heard a watch, so
-    /// a trend counts it as heard and a stopped or opened strip draws to
-    /// it, as before the rule (Walter 135 on #2831).
+    /// A reading withheld by the fit-span rule: a watch heard whose fitted
+    /// beats span too little for a reading this long to give figures
+    /// ([`measure::fit_span::enough`], #2731), so no figures. On live's own
+    /// reading `watch_heard` is false; where the figures come from a read
+    /// as a file (the app, `record --live`) it stays true. Either way the
+    /// verdict heard a watch, so a trend counts it as heard and a stopped
+    /// or opened strip draws to it, as before the rule (Walter 135 on
+    /// #2831).
     pub fit_waiting: bool,
     /// The rate's ±, from `measure::assess` as `analyze` and `session`
     /// give theirs: the scatter of 10 s windows over the run so far,
