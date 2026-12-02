@@ -48,6 +48,10 @@ class ParseVerdict(unittest.TestCase):
         self.check("**CLEAR carried for all gates at e1b8f45** (Trevor 158). READY: full CI is green", "code", "CLEAR", "e1b8f45", "carry_all")
         self.check("**Code review at 1234abc: CLEAR** (Trevor 3), as a CI-fix delta from 0000aaa", "code", "CLEAR", "1234abc", "ci_delta")
 
+    def test_a_line_with_both_words_reads_as_hold(self):
+        self.check("**Code review at ccccccc: CLEAR → HOLD** (Trevor 223)", "code", "HOLD", "ccccccc")
+        self.check("Trevor 223: **CLEAR** is withheld; HOLD stands at ccccccc", "code", "HOLD", "ccccccc")
+
     def test_a_withdrawal_reads_as_the_verdict_it_gives(self):
         self.check("**Code review at e1b8f45: HOLD** (Trevor 158). This withdraws the carried CLEAR", "code", "HOLD", "e1b8f45")
         self.check("Norm 88: **Math review at 620f335: HOLD** (Norm 88). This withdraws my CLEAR at 620f335.", "norm", "HOLD", "620f335")
@@ -93,7 +97,7 @@ class AtHead(unittest.TestCase):
         )
         self.assertEqual((at, posted), ({}, set()))
 
-    def test_carried_for_all_gates_carries_each_gates_latest_clear(self):
+    def test_carried_for_all_gates_carries_only_what_was_clear_at_the_named_head(self):
         v = self.verdicts(
             "**Math review at d12adc6: CLEAR** (Norm 1)",
             "**Walkthrough at d12adc6: HOLD** (Walter 1)",
@@ -101,12 +105,48 @@ class AtHead(unittest.TestCase):
             "**CLEAR carried for all gates from d12adc6 at 543c8b6** (Trevor 1)",
         )
         at, _ = gates.gates_at_head(v, HEAD)
-        self.assertEqual(at, {"code": "CLEAR", "norm": "CLEAR", "max": "CLEAR"})
+        self.assertEqual(at, {"code": "CLEAR", "norm": "CLEAR"})
+
+    def test_a_carry_past_an_unwalked_head_leaves_the_gate_waiting(self):
+        # Walter CLEAR at A; code pushed at B and reviewed; main merged at C.
+        v = self.verdicts(
+            "**Walkthrough at aaaaaaa: CLEAR** (Walter 1)",
+            "**Code review at bbbbbbb: CLEAR** (Trevor 1)",
+            "**CLEAR carried for all gates from bbbbbbb at 543c8b6** (Trevor 1)",
+        )
+        at, _ = gates.gates_at_head(v, HEAD)
+        self.assertEqual(at, {"code": "CLEAR"})
+
+    def test_carries_chain_through_a_carried_head(self):
+        v = self.verdicts(
+            "**Math review at aaaaaaa: CLEAR** (Norm 1)",
+            "**CLEAR carried for all gates from aaaaaaa at bbbbbbb** (Trevor 1)",
+            "**CLEAR carried for all gates from bbbbbbb at 543c8b6** (Trevor 1)",
+        )
+        at, _ = gates.gates_at_head(v, HEAD)
+        self.assertEqual(at, {"code": "CLEAR", "norm": "CLEAR"})
+
+    def test_a_carry_that_names_no_old_head_carries_nothing(self):
+        v = self.verdicts(
+            "**Math review at aaaaaaa: CLEAR** (Norm 1)",
+            "**CLEAR carried for all gates at 543c8b6** (Trevor 1)",
+        )
+        at, _ = gates.gates_at_head(v, HEAD)
+        self.assertEqual(at, {"code": "CLEAR"})
+
+    def test_only_the_code_reviewers_line_carries(self):
+        v = self.verdicts(
+            "**Math review at d12adc6: CLEAR** (Norm 1)",
+            "**Walkthrough at 543c8b6: CLEAR** (Walter 9), as a CI-fix delta from d12adc6",
+            "**Walkthrough at 543c8b6: CLEAR** (Walter 9), CLEAR carried for all gates from d12adc6",
+        )
+        at, _ = gates.gates_at_head(v, HEAD)
+        self.assertEqual(at, {"walter": "CLEAR"})
 
     def test_a_later_hold_at_the_head_beats_a_carry(self):
         v = self.verdicts(
             "**Walkthrough at d12adc6: CLEAR** (Walter 1)",
-            "**CLEAR carried for all gates at 543c8b6** (Trevor 1)",
+            "**CLEAR carried for all gates from d12adc6 at 543c8b6** (Trevor 1)",
             "**Walkthrough at 543c8b6: HOLD** (Walter 1)",
         )
         at, _ = gates.gates_at_head(v, HEAD)
@@ -134,6 +174,11 @@ class Needed(unittest.TestCase):
     def test_code_review_always(self):
         self.assertEqual(gates.required_gates(set(), set(), ["docs/x.md"]), {"code"})
 
+    def test_core_sources_need_norm(self):
+        files = ["crates/timegrapher-core/src/rate.rs"]
+        self.assertEqual(gates.required_gates(set(), set(), files), {"code", "norm"})
+        self.assertEqual(gates.required_gates({"no-gate:norm"}, set(), files), {"code"})
+
     def test_a_gate_that_posted_a_label_and_a_path(self):
         need = gates.required_gates({"gate:hugh"}, {"norm"}, ["crates/timegrapher-app/src/ui.rs"])
         self.assertEqual(need, {"code", "norm", "hugh", "walter"})
@@ -147,6 +192,7 @@ class Needed(unittest.TestCase):
         self.assertEqual(gates.gate_state({"code"}, {"code": "CLEAR"})[0], "success")
         self.assertEqual(gates.gate_state({"code", "norm"}, {"code": "CLEAR"})[0], "pending")
         self.assertEqual(gates.gate_state({"code", "norm"}, {"code": "CLEAR", "norm": "HOLD"})[0], "failure")
+        self.assertEqual(gates.gate_state({"code", "walter"}, {"code": "HOLD"})[0], "failure")
 
 
 class Checks(unittest.TestCase):
@@ -230,7 +276,8 @@ class AppJwt(unittest.TestCase):
             pub = os.path.join(tmp, "p.pem")
             subprocess.run(["openssl", "genrsa", "-out", key, "2048"], check=True, capture_output=True)
             subprocess.run(["openssl", "rsa", "-in", key, "-pubout", "-out", pub], check=True, capture_output=True)
-            token = gates.app_jwt(42, open(key).read(), now=1000)
+            with open(key) as f:
+                token = gates.app_jwt(42, f.read(), now=1000)
             head, claims, sig = token.split(".")
             pad = lambda s: s + "=" * (-len(s) % 4)
             body = json.loads(base64.urlsafe_b64decode(pad(claims)))

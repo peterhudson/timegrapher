@@ -84,5 +84,5 @@ These go on pull requests, not issues, and the Issue labels workflow does not ch
 | Label | Meaning |
 |---|---|
 | `slot` | The pull request may be marked ready and merged by the Gates workflow once its gates are CLEAR. Taking it off stops both. |
-| `gate:<role>` | The pull request needs that gate's CLEAR (`gate:norm`, `gate:walter`, `gate:hugh`, `gate:felix`, `gate:max`, `gate:gus`, `gate:paul`). |
-| `no-gate:walter`, `no-gate:max` | The pull request touches files that normally need that gate, but has nothing for it to check. |
+| `gate:<role>` | The pull request needs that gate's CLEAR. Added when the gate is asked to review (`gate:norm`, `gate:walter`, `gate:hugh`, `gate:felix`, `gate:max`, `gate:gus`, `gate:paul`). |
+| `no-gate:norm`, `no-gate:walter`, `no-gate:max` | The pull request touches files that normally need that gate, but has nothing for it to check. |

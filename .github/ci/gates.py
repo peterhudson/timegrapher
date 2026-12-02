@@ -17,13 +17,16 @@ For each open pull request to main it works out:
 1. **Which gates it needs.** Code review always. A gate whose role has posted
    a verdict on the pull request at any head, a gate named by a `gate:<role>`
    label, and a gate whose files the pull request touches (PATH_GATES) are
-   needed too. A `no-gate:<role>` label takes away a path gate only.
+   needed too. A `no-gate:<role>` label takes away a path gate only. Any
+   other gate that has not posted is not waited for.
 2. **Each gate's verdict at the current head**, from the verdict comments
    (`**<Kind> at <sha7>: CLEAR|HOLD** (Name N)`, as docs/developer/gates.md
-   sets out). The latest verdict a role posted at the head counts. The code
-   reviewer's "CLEAR carried for all gates" carries every other gate whose
-   latest verdict is CLEAR; its "CI-fix delta" CLEAR does the same, except
-   for the gates it names.
+   sets out). The latest verdict a role posted at the head counts; a line
+   with HOLD anywhere in it reads as HOLD. The code reviewer's "CLEAR
+   carried for all gates from <old> at <new>" carries every other gate that
+   was CLEAR at <old>; its "CI-fix delta from <old>" CLEAR does the same,
+   except for the gates it names. A carry naming no old head carries
+   nothing.
 3. A commit status, `gates`, on the head: success when every needed gate is
    CLEAR there, failure when one is HOLD, pending otherwise. Its description
    names each gate and the next step.
@@ -79,9 +82,11 @@ GATE_NAMES = {
 GATE_LABEL_NAMES = {gate: gate for gate in GATE_NAMES if gate != "code"}
 
 # A pull request that touches one of these needs that gate, unless it has
-# the `no-gate:<gate>` label. Walter walks what the app draws; Max checks
-# what the CLI and the MCP server say, and the docs agents read.
+# the `no-gate:<gate>` label. Norm checks core's sources, where every figure
+# is computed; Walter walks what the app draws; Max checks what the CLI and
+# the MCP server say, and the docs agents read.
 PATH_GATES = {
+    "norm": ("crates/timegrapher-core/src/",),
     "walter": ("crates/timegrapher-app/src/",),
     "max": (
         "crates/timegrapher-cli/",
@@ -112,6 +117,7 @@ BOLD = re.compile(r"\*\*(.+?)\*\*")
 VERDICT_WORD = re.compile(r"\b(CLEAR|HOLD)\b")
 SHA_AT = re.compile(r"\bat\s+`?([0-9a-f]{7,40})\b")
 SHA_TO = re.compile(r"\bto\s+`?([0-9a-f]{7,40})\b")
+SHA_FROM = re.compile(r"\bfrom\s+`?([0-9a-f]{7,40})\b")
 LEAD_VERDICT = re.compile(r"^\s*[A-Z][a-z]+ \d+:\s*(CLEAR|HOLD)\b")
 
 
@@ -145,7 +151,9 @@ def parse_verdict(body):
         if not LEAD_VERDICT.search(line):
             return None
         segment = line
-    verdict = VERDICT_WORD.search(segment).group(1)
+    # A line that says HOLD anywhere ("CLEAR → HOLD", "my CLEAR is
+    # withdrawn; HOLD") reads as HOLD: when in doubt, wait.
+    verdict = "HOLD" if re.search(r"\bHOLD\b", line) else "CLEAR"
     sha = None
     for text in (segment, line):
         for pattern in (SHA_AT, SHA_TO):
@@ -164,7 +172,9 @@ def parse_verdict(body):
             kind = "carry_all"
         elif "ci-fix delta" in lower:
             kind = "ci_delta"
-    return {"gate": gate, "verdict": verdict, "sha": sha, "kind": kind, "body": body or ""}
+    match = SHA_FROM.search(line)
+    source = match.group(1) if match else None
+    return {"gate": gate, "verdict": verdict, "sha": sha, "kind": kind, "from": source, "body": body or ""}
 
 
 def named_gates(text):
@@ -185,26 +195,48 @@ def trusted_verdicts(comments, owner):
     return out
 
 
+def same_commit(a, b):
+    """Two shas as written (7 to 40 hex) name the same commit."""
+    return a.startswith(b) or b.startswith(a)
+
+
 def gates_at_head(verdicts, head):
     """Each gate's verdict at this head, and every gate that ever posted one.
 
     Returns (at_head, posted): at_head maps a gate to "CLEAR" or "HOLD";
     posted is the set of gates with any verdict on the pull request.
+
+    A carry ("CLEAR carried for all gates from <old> at <new>", or a CI-fix
+    delta "from <old>") says the new head is the old one plus main, or plus a
+    CI fix, and nothing else. So it carries a gate only when that gate's
+    verdict at <old> (its own, or carried there) was CLEAR; a carry that
+    names no old head carries nothing.
     """
-    at_head = {}
-    latest = {}
+    history = {}  # gate -> [(sha as written, verdict)], oldest first
     posted = set()
+
+    def verdict_at(gate, sha):
+        found = None
+        for written, verdict in history.get(gate, []):
+            if same_commit(written, sha):
+                found = verdict
+        return found
+
     for v in verdicts:
         posted.add(v["gate"])
-        here = head.startswith(v["sha"])
-        if here:
-            at_head[v["gate"]] = v["verdict"]
-            if v["kind"] in ("carry_all", "ci_delta"):
-                skip = named_gates(v["body"]) if v["kind"] == "ci_delta" else set()
-                for gate, verdict in latest.items():
-                    if gate != "code" and gate not in skip and verdict == "CLEAR":
-                        at_head[gate] = "CLEAR"
-        latest[v["gate"]] = v["verdict"]
+        history.setdefault(v["gate"], []).append((v["sha"], v["verdict"]))
+        if v["kind"] in ("carry_all", "ci_delta") and v["from"]:
+            skip = named_gates(v["body"]) if v["kind"] == "ci_delta" else set()
+            for gate in list(history):
+                if gate == "code" or gate in skip:
+                    continue
+                if verdict_at(gate, v["from"]) == "CLEAR":
+                    history[gate].append((v["sha"], "CLEAR"))
+    at_head = {}
+    for gate in history:
+        verdict = verdict_at(gate, head)
+        if verdict:
+            at_head[gate] = verdict
     return at_head, posted
 
 

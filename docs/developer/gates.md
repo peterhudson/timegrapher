@@ -12,14 +12,23 @@ The **Gates** workflow (`.github/workflows/gates.yml`, logic in `.github/ci/gate
 Max 112: **CLI/MCP at 543c8b6: CLEAR** (Max 112)
 ```
 
-The latest verdict a role posts at the current head is the one that counts, so a later HOLD withdraws an earlier CLEAR. A verdict at an older head does not count. The code reviewer's `**CLEAR carried for all gates at <sha>**` carries every other gate whose latest verdict is CLEAR. Its `CLEAR ... as a CI-fix delta from <sha>` does the same, except for the gates whose role names it mentions: those post again.
+The latest verdict a role posts at the current head is the one that counts, so a later HOLD withdraws an earlier CLEAR. A first line with HOLD anywhere in it reads as HOLD. A verdict at an older head does not count.
+
+Two lines from the code reviewer carry other gates' verdicts to a new head:
+
+- `**CLEAR carried for all gates from <old7> at <new7>**` (a pure merge of main) carries every gate that was CLEAR at `<old7>`, by its own verdict or by an earlier carry.
+- `**Code review at <new7>: CLEAR** (Name N), as a CI-fix delta from <old7>` does the same, except for the gates whose role names the comment mentions: those post again.
+
+A carry that names no old head carries nothing. A gate that was not CLEAR at the old head, for example one that walked an earlier head but not the old one, is waited for again.
 
 **Which gates a pull request needs:**
 
 - Code review (Trevor or Vernon), always.
+- Each gate named by a label: `gate:norm`, `gate:walter`, `gate:hugh`, `gate:felix`, `gate:max`, `gate:gus`, `gate:paul`. Whoever asks a gate to review adds its label at the same time.
 - Every gate whose role has posted a verdict on the pull request, at any head.
-- Each gate named by a label: `gate:norm`, `gate:walter`, `gate:hugh`, `gate:felix`, `gate:max`, `gate:gus`, `gate:paul`.
-- Walter when the pull request touches `crates/timegrapher-app/src/`, and Max when it touches the CLI, the MCP server, `skills/` or `docs/reference/agent-interface.md`. A `no-gate:walter` or `no-gate:max` label takes away only that path rule, for a change with nothing to walk or check.
+- By path: Norm when the pull request touches `crates/timegrapher-core/src/`, Walter when it touches `crates/timegrapher-app/src/`, and Max when it touches the CLI, the MCP server, `skills/` or `docs/reference/agent-interface.md`. A `no-gate:norm`, `no-gate:walter` or `no-gate:max` label takes away only that path rule, for a change with nothing for that gate to check.
+
+**A gate with no label, no verdict and no path rule is not waited for.** Asking a gate in a message is not enough: add its label.
 
 ## What it does
 
