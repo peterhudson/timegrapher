@@ -24,6 +24,7 @@
 //! with a clear sign, live and from the file alike ([`crate::beats::SideCheck`]);
 //! near no beat error it is the take's first beat. Text shows the size.
 
+pub mod fit_span;
 mod side_caveats;
 
 use crate::amplitude::AmplitudeWindow;
@@ -1639,8 +1640,7 @@ pub struct Context {
 /// seconds to collect enough beats. The one length every reading uses
 /// (#512).
 pub const RATE_WINDOW_S: f64 = 10.0;
-/// The spacing of the rate windows, s: half a window, so they half
-/// overlap.
+/// The spacing of the rate windows, s: half a window, so they overlap.
 pub const RATE_WINDOW_STEP_S: f64 = RATE_WINDOW_S / 2.0;
 
 /// The beats the rate's ± needs in the take, s: the windows half overlap

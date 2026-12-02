@@ -1067,3 +1067,40 @@ fn a_run_of_noise_after_a_jump_in_an_opened_take_is_not_read() {
         }
     }
 }
+
+/// A long reading fitted on a second or two of beats gives no figures
+/// (Norm 119 on #2731): the issue's case, 9.5 dB on noise seed 10, read at
+/// 38 s over 10 s, which live and stopped read +11.2 s/d from 9 beats over
+/// 1.1 s; and a 13 dB watch read 1 s after an 8 s silence ending at 23 s,
+/// which they read +10.1 from 8 beats over 0.9 s. Opened, whose beat
+/// finder can hear more of the window, gives none or the watch's own rate
+/// within [`FLOOR_RATE_MARGIN`].
+#[test]
+fn a_long_reading_on_a_second_of_beats_gives_no_figures() {
+    let floor = watch_drawn(60.0, 9.5, 10);
+    let mut gone = watch_drawn(35.0, 13.0, 1).samples;
+    let fs = floor.sample_rate as f64;
+    gone[(15.0 * fs) as usize..(23.0 * fs) as usize].fill(0.0);
+    for (what, samples, at) in [("floor", &floor.samples, 38.0), ("dropout", &gone, 24.0)] {
+        for bph in [None, Some(28_800)] {
+            let mut as_comes = None;
+            let stopped = listen_with(samples, floor.sample_rate, bph, &mut |l, t| {
+                if (t - at).abs() < 1e-9 {
+                    as_comes = Some(l.reading_at(t, 10.0));
+                }
+            });
+            let opened = opened_at(samples, floor.sample_rate, bph);
+            for (how, r) in [
+                ("live", as_comes.expect("read at its second")),
+                ("stopped", stopped.reading_at(at, 10.0)),
+                ("opened", opened.reading_at(at, 10.0)),
+            ] {
+                let own = |v: f64| how == "opened" && (v - SYNTH_RATE).abs() <= FLOOR_RATE_MARGIN;
+                assert!(
+                    r.rate_s_per_day.is_none_or(own),
+                    "{what} {bph:?} {how}: {r:?}"
+                );
+            }
+        }
+    }
+}
