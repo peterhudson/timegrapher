@@ -1,0 +1,239 @@
+//! The long-run report's rate over the run is the time the watch gained
+//! over the time it was heard, read from the phase at each stretch's ends
+//! (Norm 116 on #2093): never one straight line through the run, which
+//! weights its middle most and its ends least and reads a rate that
+//! settles early low, nor a mean of short slice fits, which a wheel's
+//! timing cycle skews.
+
+use timegrapher_core::beats::Beat;
+use timegrapher_core::breaks::Break;
+use timegrapher_core::longrun::{self, LongReport};
+use timegrapher_core::longterm::LongConfig;
+use timegrapher_core::stream::BeatLog;
+use timegrapher_core::timing;
+
+const BPH: u32 = 28800;
+const RUN_S: f64 = 2.0 * 3600.0;
+
+/// +50 s/d at the start falling to about +5 s/d after two hours.
+fn falling(t: f64) -> f64 {
+    5.0 + 45.0 * (-t / 1200.0).exp()
+}
+
+/// A seeded scatter, uniform with the standard deviation given, seconds: a
+/// plain LCG so the run is the same every time.
+struct Scatter(u64, f64);
+
+impl Scatter {
+    fn next(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * self.1 * 12f64.sqrt()
+    }
+}
+
+/// A synthetic run: its length, its rate at each true time (s/d), a timing
+/// offset at each true time (s) and the stretch not heard.
+struct Run<R, W> {
+    run_s: f64,
+    rate: R,
+    wobble: W,
+    jitter_s: f64,
+    hole: Option<(f64, f64)>,
+}
+
+impl<R: Fn(f64) -> f64, W: Fn(f64) -> f64> Run<R, W> {
+    /// Beats on true time, with a 0.1 ms beat error, the timing offset and
+    /// the scatter; and the watch's true gain over the time heard, s/d.
+    fn beats(&self) -> (Vec<Beat>, f64) {
+        let nominal = 3600.0 / BPH as f64;
+        let mut noise = Scatter(2093, self.jitter_s);
+        let (mut t, mut k) = (0.0_f64, 0_i64);
+        let (mut gained, mut heard) = (0.0, 0.0);
+        let mut beats = Vec::new();
+        while t < self.run_s {
+            let dt = nominal / (1.0 + (self.rate)(t) / 86400.0);
+            let inside = self.hole.is_some_and(|(a, b)| t >= a && t < b);
+            if !inside {
+                let side = if k % 2 == 0 { 0.5e-4 } else { -0.5e-4 };
+                beats.push(Beat {
+                    time: t + side + (self.wobble)(t) + noise.next(),
+                    index: k,
+                    quality: 1.0,
+                });
+                gained += nominal - dt;
+                heard += dt;
+            }
+            t += dt;
+            k += 1;
+        }
+        (beats, gained / heard * 86400.0)
+    }
+}
+
+/// A function of true time, s.
+type OfTime = fn(f64) -> f64;
+
+fn falling_run(hole: Option<(f64, f64)>) -> Run<OfTime, OfTime> {
+    Run {
+        run_s: RUN_S,
+        rate: falling,
+        wobble: |_| 0.0,
+        jitter_s: 12e-6,
+        hole,
+    }
+}
+
+fn log_of(beats: Vec<Beat>, duration_s: f64) -> BeatLog {
+    BeatLog {
+        lock_template_kept: false,
+        rate_guessed: false,
+        sample_rate: 48000,
+        duration_s,
+        bph: BPH,
+        lift_deg: 52.0,
+        escapement: Default::default(),
+        beats,
+        amplitude_windows: vec![],
+        clipped_beats: vec![],
+        clipped_samples: 0,
+        jumps: vec![],
+        sided: vec![],
+        by_count: vec![],
+        snippets: Vec::new(),
+    }
+}
+
+fn run_rate(r: &LongReport) -> f64 {
+    r.rate_s_per_day().expect("a rate over the run")
+}
+
+/// Acceptance A (Norm 116 on #2093): one line through the run read
+/// about +10.0 for a true +12.5.
+#[test]
+fn a_rate_that_falls_early_reads_its_gain_over_the_run() {
+    let (beats, truth) = falling_run(None).beats();
+    let r = longrun::analyse(&log_of(beats.clone(), RUN_S), None, &LongConfig::default());
+    let rate = run_rate(&r);
+    assert!(
+        (rate - truth).abs() < 0.05,
+        "rate over the run {rate:.3} s/d, true gain over the time {truth:.3} s/d"
+    );
+    // The ends are placed over `long`'s own slice, 18 s on 2 h.
+    assert_eq!(r.slice_s, 18.0);
+    assert_eq!(
+        timing::rate_over_run(&beats, BPH, &[], r.slice_s),
+        Some(rate)
+    );
+    let f = r.overall.expect("a fit");
+    let period = timegrapher_core::timing::period_s(3600.0 / BPH as f64, rate);
+    assert_eq!(f.period_s, period, "the period follows the rate");
+}
+
+/// Acceptance B: the 5 s with no sound is not counted, and no line or
+/// count reaches across it.
+#[test]
+fn a_listed_break_leaves_the_gain_over_the_time_heard() {
+    // Listening stops for 5 s at 40 min: the audio runs on from where it
+    // stopped, so beats after the break sit 5 s earlier on its clock, and
+    // the count after it is not the watch's own (as after a renumbering),
+    // so only the cut keeps it from being read as time gained or lost.
+    let (start, gap) = (2400.0, 5.0);
+    let (beats, truth) = falling_run(Some((start, start + gap))).beats();
+    let audio: Vec<Beat> = beats
+        .into_iter()
+        .map(|b| Beat {
+            time: if b.time >= start {
+                b.time - gap
+            } else {
+                b.time
+            },
+            index: if b.time >= start {
+                b.index + 7
+            } else {
+                b.index
+            },
+            ..b
+        })
+        .collect();
+    let breaks = [Break {
+        audio_s: start,
+        gap_s: gap,
+    }];
+    let log = log_of(audio, RUN_S - gap);
+    let r = longrun::analyse_with_breaks(&log, None, &breaks, &LongConfig::default());
+    let rate = run_rate(&r);
+    assert!(
+        (rate - truth).abs() < 0.05,
+        "rate over the run {rate:.3} s/d, true gain over the time heard {truth:.3} s/d"
+    );
+    // Counted straight across the gap, the step in the count and the 5 s
+    // missing from the audio would be read as rate.
+    let across = timing::rate_over_run(&log.beats, BPH, &[], r.slice_s).expect("a rate");
+    assert!((across - truth).abs() > 1.0, "{across} against {truth}");
+}
+
+/// Acceptance C: a 5 s timing cycle (the escape wheel, 0.335 ms peak to
+/// peak) and a 60 s rate cycle (the fourth wheel, 12.5 s/d peak to
+/// peak) on +6.0 s/d, at three phases. A mean of the 10 s slices' fits
+/// sees the 5 s cycle at one phase in every slice and read 7.4, 6.4 and
+/// 4.8.
+#[test]
+fn wheel_cycles_do_not_move_the_rate_over_the_run() {
+    use std::f64::consts::TAU;
+    for phase in [0.0, 1.3, 2.6] {
+        let run = Run {
+            run_s: 1800.0,
+            rate: move |t: f64| 6.0 + 6.25 * (TAU * t / 60.0 + phase).sin(),
+            wobble: move |t: f64| 0.1675e-3 * (TAU * t / 5.0 + phase).sin(),
+            jitter_s: 50e-6,
+            hole: None,
+        };
+        let (beats, _) = run.beats();
+        let r = longrun::analyse(&log_of(beats, 1800.0), None, &LongConfig::default());
+        assert_eq!(r.slice_s, 10.0);
+        let rate = run_rate(&r);
+        assert!((rate - 6.0).abs() < 0.05, "phase {phase}: {rate:.3} s/d");
+    }
+}
+
+/// A steady watch reads the same as one line through the run.
+#[test]
+fn a_steady_rate_reads_as_one_line_does() {
+    let run = Run {
+        run_s: RUN_S,
+        rate: |_| 6.0,
+        wobble: |_| 0.0,
+        jitter_s: 12e-6,
+        hole: None,
+    };
+    let (beats, truth) = run.beats();
+    let log = log_of(beats, RUN_S);
+    let r = longrun::analyse(&log, None, &LongConfig::default());
+    let one_line = timing::fit(&log.beats, BPH).expect("a fit");
+    let rate = run_rate(&r);
+    assert!((rate - truth).abs() < 0.05, "{rate} against {truth}");
+    assert!(
+        (rate - one_line.rate_s_per_day).abs() < 0.05,
+        "{rate} against one line's {}",
+        one_line.rate_s_per_day
+    );
+}
+
+/// A run shorter than two slices gives its one fit's rate.
+#[test]
+fn a_short_stretch_gives_its_fit() {
+    let run = Run {
+        run_s: 15.0,
+        rate: |_| 6.0,
+        wobble: |_| 0.0,
+        jitter_s: 12e-6,
+        hole: None,
+    };
+    let (beats, _) = run.beats();
+    let fit = timing::fit(&beats, BPH).expect("a fit");
+    let rate = timing::rate_over_run(&beats, BPH, &[], 10.0).expect("a rate");
+    assert!((rate - fit.rate_s_per_day).abs() < 1e-9, "{rate} {fit:?}");
+}

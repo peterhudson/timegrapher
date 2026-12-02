@@ -158,11 +158,17 @@ pub(crate) fn pass_span(settled_to: f64, off: f64, end: f64, bph: u32) -> (f64, 
 /// [`measure::SHORT_SPAN_S`] of sound `buf`, held from sample `buf0`,
 /// since `since_s` seconds: what a quiet pass on Auto reads its peaks at
 /// ([`LiveAnalyzer::quiet_peaks`]), and a file's read on live's passes
-/// too.
+/// too. Only the sound after its latest digital silence
+/// ([`silence_end`], told by the sound before the 10 s), and before one
+/// it ends in ([`sound_before_silence`]): 10 s with the silence in it
+/// guessed 72,000 for a 28,800 watch (#2816).
 pub(crate) fn held_guess(buf: &[f32], buf0: u64, since_s: f64, fs: f64, a: &AnalysisConfig) -> u32 {
     let n = ((measure::SHORT_SPAN_S * fs).ceil() as usize).min(buf.len());
     let since = ((since_s * fs).ceil().max(0.0) as u64).saturating_sub(buf0) as usize;
-    let x = &buf[(buf.len() - n).max(since.min(buf.len()))..];
+    let lo = (buf.len() - n).max(since.min(buf.len()));
+    let lead = &buf[lo.saturating_sub(silence_run(fs))..];
+    let x = &buf[lo + silence_end(lead, buf.len() - lo, fs)..];
+    let x = &x[..sound_before_silence(x, fs)];
     beats::guess_bph(&envelope(x, fs, &a.envelope), fs)
 }
 
