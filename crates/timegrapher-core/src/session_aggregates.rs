@@ -847,6 +847,52 @@ mod tests {
         );
     }
 
+    /// The note never names a position that is in the average or was not
+    /// read, and lists three as "A, B and C" (Trevor on #2834).
+    #[test]
+    fn the_beat_error_note_names_no_position_it_keeps() {
+        use BeatErrorSource::{Drop as D, Unlock as U};
+        use Position::{CB, CH, H12, H3, H6, H9};
+        let note = |rows: &[SourcedFigures]| {
+            sourced_indices(Some(0.0), rows).beat_error_note(Position::display_label)
+        };
+        // A position with no beat error at all is not left out, nor one
+        // in the average beside a reading with no source (Trevor on #2834).
+        let no_be = [
+            row(CB, 0.4, U),
+            row(H3, 0.3, U),
+            (CH, Some(1.0), Some(270.0), None, None),
+        ];
+        assert_eq!(note(&no_be), None);
+        let part = [
+            row(CH, 0.2, U),
+            (CH, None, None, Some(0.5), None),
+            row(CB, 0.4, U),
+        ];
+        assert_eq!(note(&part), None);
+        // Positions read with no beat error at all give no note.
+        let none_read = [
+            (CH, Some(1.0), Some(270.0), None, None),
+            (CB, Some(2.0), Some(260.0), None, None),
+        ];
+        assert_eq!(note(&none_read), None);
+        // Three left out for one reason: "A, B and C".
+        let three_out = [
+            row(CH, 0.2, U),
+            row(CB, 0.4, U),
+            row(H3, 0.3, U),
+            row(H6, 0.9, D),
+            row(H9, 0.8, D),
+            row(H12, 0.7, D),
+        ];
+        assert_eq!(
+            note(&three_out).unwrap(),
+            "The Beat Error average is over the 3 positions read from the unlock; \
+             Crown Down (CD, 9H), Crown Left (CL, 6H) and Crown Right (CR, 12H), read \
+             from the drop, are left out."
+        );
+    }
+
     /// No Beat Error mean from fewer than two positions of the chosen
     /// source, in the whole or a group (Norm on #2154); rate and
     /// amplitude means are untouched.
