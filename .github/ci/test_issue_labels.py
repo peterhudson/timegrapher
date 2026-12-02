@@ -10,8 +10,8 @@ BOT = {"login": "github-actions[bot]", "type": "Bot"}
 BUG = {"type:bug", "area:core", "found:review"}
 
 
-def plan(labels, action="labeled", user=AGENT, state="open", reason=None, fix_pr=False):
-    return issue_labels.plan(action, user, set(labels), state, reason, fix_pr)
+def plan(labels, user=AGENT, state="open", reason=None, fix_pr=False, triaged=False):
+    return issue_labels.plan(user, set(labels), state, reason, fix_pr, triaged)
 
 
 class Problems(unittest.TestCase):
@@ -19,7 +19,7 @@ class Problems(unittest.TestCase):
         self.assertEqual(plan(BUG), ([], [], []))
 
     def test_a_bare_agent_issue_gets_needs_labels(self):
-        add, remove, found = plan(set(), action="opened")
+        add, remove, found = plan(set())
         self.assertEqual((add, remove), (["needs-labels"], []))
         self.assertEqual(len(found), 2)
 
@@ -65,7 +65,12 @@ class Problems(unittest.TestCase):
 
 class People(unittest.TestCase):
     def test_a_person_is_never_asked_for_labels(self):
-        self.assertEqual(plan(set(), action="opened", user=PERSON), (["needs-triage"], [], []))
+        self.assertEqual(plan(set(), user=PERSON), (["needs-triage"], [], []))
+
+    def test_a_form_issue_gets_needs_triage_from_any_event(self):
+        # A form issue fires opened plus one labeled per label; any one of those
+        # runs may be the one that survives the concurrency group (Trevor 210).
+        self.assertEqual(plan({"type:bug", "found:user"}, user=PERSON), (["needs-triage"], [], []))
 
     def test_nothing_is_checked_while_needs_triage_is_on(self):
         self.assertEqual(plan({"needs-triage"}, user=PERSON), ([], [], []))
@@ -73,15 +78,21 @@ class People(unittest.TestCase):
                               reason="completed"), ([], [], []))
 
     def test_once_triaged_a_persons_issue_is_checked(self):
-        self.assertEqual(plan({"type:bug"}, action="unlabeled", user=PERSON)[0], ["needs-labels"])
-        self.assertEqual(plan({"type:bug", "area:app", "found:user"}, action="unlabeled",
-                              user=PERSON), ([], [], []))
+        self.assertEqual(plan({"type:bug"}, user=PERSON, triaged=True)[0], ["needs-labels"])
+        self.assertEqual(plan({"type:bug", "area:app", "found:user"}, user=PERSON, triaged=True),
+                         ([], [], []))
 
     def test_a_bot_is_checked_like_an_agent(self):
-        self.assertEqual(plan(set(), action="opened", user=BOT)[0], ["needs-labels"])
+        self.assertEqual(plan(set(), user=BOT)[0], ["needs-labels"])
 
 
 class Timeline(unittest.TestCase):
+    def test_removing_needs_triage_marks_the_issue_triaged(self):
+        off = {"event": "unlabeled", "label": {"name": "needs-triage"}}
+        on = {"event": "labeled", "label": {"name": "needs-triage"}}
+        self.assertTrue(issue_labels.was_triaged([on, off]))
+        self.assertFalse(issue_labels.was_triaged([on, {"event": "unlabeled", "label": None}]))
+
     def test_a_pull_request_reference_counts_as_a_fix(self):
         pr = {"event": "cross-referenced", "source": {"issue": {"number": 9, "pull_request": {}}}}
         issue = {"event": "cross-referenced", "source": {"issue": {"number": 8}}}

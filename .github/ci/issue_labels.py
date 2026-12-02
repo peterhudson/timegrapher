@@ -9,7 +9,8 @@ so runs that queue behind each other judge the labels as they are now.
 
 - An issue opened by a person (any account but the maintainer's, which the
   agents use, or a bot) gets `needs-triage`, and nothing is asked of them.
-  While `needs-triage` is on, nothing else is checked.
+  While `needs-triage` is on, nothing else is checked. Once someone removes
+  it (the issue's timeline shows that), the issue is checked like any other.
 - Any other issue must carry a complete set. If a group is missing or wrong
   it gets `needs-labels`, and the run's summary lists what is wrong. Once the
   set is complete, `needs-labels` comes off.
@@ -67,9 +68,13 @@ def is_agent(user):
     return user.get("login") in AGENT_ACCOUNTS or user.get("type") == "Bot"
 
 
-def plan(action, user, labels, state, state_reason, has_fix_pr):
-    """(labels to add, labels to remove, problems found)."""
-    if action == "opened" and not is_agent(user):
+def plan(user, labels, state, state_reason, has_fix_pr, triaged):
+    """(labels to add, labels to remove, problems found).
+
+    Decided from the author and the issue's state, never from which event
+    started the run: a form issue fires `opened` and one `labeled` per label,
+    and the per-issue concurrency group can drop any of those runs."""
+    if not is_agent(user) and not triaged:
         return ([] if NEEDS_TRIAGE in labels else [NEEDS_TRIAGE]), [], []
     if NEEDS_TRIAGE in labels:
         return [], [], []
@@ -79,6 +84,13 @@ def plan(action, user, labels, state, state_reason, has_fix_pr):
     if not found and NEEDS_LABELS in labels:
         return [], [NEEDS_LABELS], found
     return [], [], found
+
+
+def was_triaged(events):
+    """True once someone has taken `needs-triage` off the issue."""
+    return any(event.get("event") == "unlabeled"
+               and (event.get("label") or {}).get("name") == NEEDS_TRIAGE
+               for event in events)
 
 
 def cites_a_pr(events):
@@ -111,16 +123,16 @@ def main():
     api = Api(os.environ["REPOSITORY"], os.environ["GITHUB_TOKEN"])
     issue = api.request("GET", f"/issues/{number}")
     labels = {label["name"] for label in issue.get("labels", [])}
-    has_fix_pr = False
-    if "type:bug" in labels and group(labels, "origin") and issue.get("state") == "open":
+    user = issue.get("user") or {}
+    events = []
+    if not is_agent(user) or "type:bug" in labels and group(labels, "origin"):
         for page in range(1, TIMELINE_PAGES + 1):
-            events = api.request("GET", f"/issues/{number}/timeline?per_page=100&page={page}") or []
-            if cites_a_pr(events):
-                has_fix_pr = True
-            if len(events) < 100 or has_fix_pr:
+            batch = api.request("GET", f"/issues/{number}/timeline?per_page=100&page={page}") or []
+            events += batch
+            if len(batch) < 100:
                 break
-    add, remove, found = plan(action, issue.get("user") or {}, labels, issue.get("state"),
-                              issue.get("state_reason"), has_fix_pr)
+    add, remove, found = plan(user, labels, issue.get("state"), issue.get("state_reason"),
+                              cites_a_pr(events), was_triaged(events))
     if add:
         api.request("POST", f"/issues/{number}/labels", {"labels": add})
     for name in remove:
