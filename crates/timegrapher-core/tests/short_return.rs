@@ -547,7 +547,9 @@ fn a_heard_reading_stops_as_the_whole_take_hears_none() {
 
 /// A mask over the noise is no pause: the watch runs on through it, so
 /// the run after it is not arriving, and live reads it with figures from
-/// 5 s after the mask at every Average Over, set and Auto (Vernon on #2311).
+/// 9 s after the mask at every Average Over, set and Auto (Vernon on #2311;
+/// from 5 s until #2731: its beats come back about 3.5 s after the mask,
+/// and a reading then needs 4 s of them).
 #[test]
 fn a_masked_gap_is_no_pause() {
     let audio = put_back(7.0, 20.0);
@@ -562,7 +564,7 @@ fn a_masked_gap_is_no_pause() {
         for c in audio.samples.chunks(4800) {
             l.push(c);
             let t = l.duration_s();
-            if t >= 7.0 + GAP_S + 5.0 {
+            if t >= 7.0 + GAP_S + 9.0 {
                 for &avg in &AVERAGES {
                     let r = l.reading(avg);
                     assert!(
