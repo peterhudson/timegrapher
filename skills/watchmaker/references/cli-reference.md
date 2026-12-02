@@ -426,7 +426,7 @@ JSON body:
 | `sample_rate`, `bph`, `lift_deg` | The recording and settings |
 | `beats_found`, `clean_fraction` | Beats, and the fraction matched well |
 | `clock` | Null, or `{ points, rejected, span_s, ppm, rate_error_s_per_day, residual_ms, tracks_drift }`. `ppm` positive: sound card fast. `rate_error_s_per_day` is what the card adds to an uncorrected rate: negative for a fast card, whose rates read slow |
-| `overall` | As for `analyze` (rate corrected when `clock` is given) |
+| `overall` | As for `analyze` (rate corrected when `clock` is given), except `rate_s_per_day` and `period_s`: the time gained over the time heard, from the phase at each stretch's ends (#2093) |
 | `rate_p05`, `rate_p95` | Spread of the rate over slices of about 1/400 of the run |
 | `amplitude_deg`, `amplitude_p05`, `amplitude_p95` | Median and spread |
 | `caveats[]` | `sides_by_count` (`count`) and `beat_error_as_size` (the take's beat errors and the slices' are sizes, positive, not signed) as for `analyze`, and `clock_sources_disagree` as for a `session` reading; empty when none. The printed summary's `Sides` and `Conditions` lines say the same |

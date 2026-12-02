@@ -329,6 +329,7 @@ Each item below breaks rule 1, 2 or 4. Each gets an issue. None changes a figure
 |---|---|---|
 | Rate | Least-squares fit over beats, robust to outliers | Uses every beat, cancels beat error (Witschi) |
 | Rate over several stretches | Mean of fits, weighted by beats used | The rate over the time heard |
+| Rate over a run (`long`) | The time gained over the time heard, from the phase at each whole stretch's ends: a fit over its first and its last slice places its first and last beat on true time, its gain is their beat count times the nominal period less the time between them; a stretch under two slices gives its fit's rate times its span; gains and times summed (`timing::rate_over_run`, Norm 116 on #2093) | The figure's definition, with no tiling to choose. One line through a run weights its middle most: YM42's 2 h take, whose rate falls from +47 to +7 s/d, read +16.5 on it against +19.15 gained. A mean of 10 s slice fits locks to a 5 s escape wheel's timing cycle: ETA 2824's 30 min take read +10.4 that way against +9.27 gained |
 | Amplitude, beat error (unlock) | Median of 2 s windows | A mis-marked edge moves one window, not the figure |
 | Window amplitude | Mean of tick and tock | One number per window |
 | Positions Test per position, X | Mean | As NIHS 93-10 defines the positions values |

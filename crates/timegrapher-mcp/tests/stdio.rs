@@ -936,3 +936,53 @@ fn calibres_are_searched_and_a_missing_library_said(c: &mut Client, dir: &Path) 
     );
     assert_eq!(r["isError"], true, "{r}");
 }
+
+/// `long_run` (the CLI's `long --json`, and its text) gives core's rate
+/// over the run, the time gained over the time heard (#2093): on a watch
+/// whose rate falls from +50 to +5 s/d, core's figure unchanged in the
+/// document, and in the text to 0.1 s/d with the words that say what it is.
+#[test]
+fn long_run_gives_the_time_gained_over_the_run() {
+    use timegrapher_core::{longrun, longterm::LongConfig, stream, synth};
+    let cli = cli();
+    let dir = std::env::temp_dir().join(format!("otg-mcp-long-rate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let take = dir.join("falling.wav");
+    let cfg = synth::SynthConfig {
+        duration_s: 300.0,
+        rate_s_per_day: 5.0,
+        snr_db: 30.0,
+        ..Default::default()
+    };
+    let audio = synth::generate(&cfg, |_| 280.0, |t| 45.0 * (-t / 60.0).exp());
+    timegrapher_core::audio::write_wav(&take, &audio).unwrap();
+    let log = stream::analyze_file(&take, &stream::StreamConfig::default(), |_| {}).unwrap();
+    let core = longrun::analyse(&log, None, &LongConfig::default())
+        .rate_s_per_day()
+        .expect("core's rate over the run");
+    // The watch gains about +14 s/d over the 5 min; one line read about +11.
+    assert!((core - 14.0).abs() < 1.0, "{core}");
+
+    let mut c = Client::start(&cli, &take);
+    let r = c.call("long_run", json!({ "recordings": [path(&take)] }));
+    drop(c);
+    let doc = &r["structuredContent"];
+    let rate = doc["overall"]["rate_s_per_day"].as_f64().expect("a rate");
+    assert!((rate - core).abs() < 1e-9, "long_run {rate}, core {core}");
+
+    let text = Command::new(&cli)
+        .arg("long")
+        .arg(&take)
+        .arg("--out")
+        .arg(dir.join("out"))
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&text.stdout);
+    let line = format!(
+        "Rate         {:+.1} s/d over the run (the time gained over the time heard); ",
+        core
+    );
+    assert!(text.contains(&line), "{line} in {text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

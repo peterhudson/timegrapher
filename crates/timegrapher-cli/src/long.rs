@@ -1202,8 +1202,9 @@ fn print_summary(
     match (&r.overall, no_rate) {
         (_, Some(line)) => println!("Rate         {line}"),
         (Some(f), None) => println!(
-            "Rate         {} s/d over the run; {} slices from {} to {} s/d (5th-95th pct)",
+            "Rate         {} s/d {}; {} slices from {} to {} s/d (5th-95th pct)",
             rate_text(f.rate_s_per_day),
+            timegrapher_core::longrun::RUN_RATE_IS,
             crate::report::slice_name(r.slice_s),
             range_text(r.rate_p05),
             range_text(r.rate_p95)

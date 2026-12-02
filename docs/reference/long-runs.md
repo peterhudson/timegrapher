@@ -15,7 +15,7 @@ amplitude for 8 s of every minute
 ```
 Recording    30:00 at 48000 Hz, 28800 bph, 14399 beats (100.0% clean)
 Clock        not calibrated: rates are read on the sound card's clock, whose error is not measured here (--clock, or a card error stored with `timegrapher clock`, corrects it)
-Rate         +4.0 s/d over the run; 10 s slices from -19 to +8 s/d (5th-95th pct)
+Rate         +4.0 s/d over the run (the time gained over the time heard); 10 s slices from -19 to +8 s/d (5th-95th pct)
 Beat error   0.40 ms (from the unlock; 0.40 ms from the drop)
 Amplitude    269° median; slices from 255° to 270° (lift angle 52°, the default)
 Periodic changes in rate (the rate itself, not 10 s readings):
