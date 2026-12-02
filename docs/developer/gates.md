@@ -19,7 +19,7 @@ Two lines from the code reviewer carry other gates' verdicts to a new head:
 - `**CLEAR carried for all gates from <old7> at <new7>**` (a pure merge of main) carries every gate that was CLEAR at `<old7>`, by its own verdict or by an earlier carry.
 - `**Code review at <new7>: CLEAR** (Name N), as a CI-fix delta from <old7>` does the same, except for the gates whose role names the comment mentions: those post again.
 
-A carry that names no old head carries nothing. A gate that was not CLEAR at the old head, for example one that walked an earlier head but not the old one, is waited for again.
+A carry that names no old head carries nothing, and a carry never overrides a gate's own verdict at the new head, even one posted before it. A gate that was not CLEAR at the old head, for example one that walked an earlier head but not the old one, is waited for again.
 
 **Which gates a pull request needs:**
 
