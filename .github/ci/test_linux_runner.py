@@ -171,6 +171,15 @@ class Prep(unittest.TestCase):
             homes.add(lines["HOME"])
         self.assertEqual(len(homes), 2)
 
+    def test_temp_files_go_in_the_runners_temp_folder(self):
+        # 2 Dec: tests' scratch folders filled the runners' private /tmp,
+        # which is RAM-backed and emptied only when the service restarts.
+        written, _ = self.run_prep(OTG_CACHE="{tmp}/cache", RUNNER_TEMP="{tmp}/_temp")
+        lines = dict(line.split("=", 1) for line in written.splitlines())
+        self.assertEqual(lines["TMPDIR"], "{tmp}/_temp")
+        written, _ = self.run_prep(OTG_CACHE="{tmp}/cache")
+        self.assertNotIn("TMPDIR=", written)
+
     def test_the_home_folder_is_made(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
