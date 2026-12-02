@@ -333,7 +333,8 @@ pub(crate) fn spans_piece(a: &Beat, b: &Beat) -> bool {
 /// [`fit`] for a take with breaks: each stretch between `cuts` is fitted on
 /// its own, since the phase (and after a long gap the rate) does not carry
 /// across a break, and the fits are combined weighted by the beats each
-/// used, so the rate is the average over the time the watch was heard.
+/// used: a set average of the stretches' fits, not the time gained over
+/// the time heard (that is [`rate_over_run`]).
 /// The beat error is combined as [`signed_across`] says. Stretches
 /// shorter than [`MIN_PIECE_S`] are left out. With no cuts this is
 /// [`fit`].
