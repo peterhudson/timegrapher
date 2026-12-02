@@ -1145,6 +1145,9 @@ impl LiveAnalyzer {
             ran = true;
         }
         ran |= self.rebuild_after_push(samples, ran);
+        // A pass reads its window and the sound just before it, which
+        // tells a silence's tail (`pass_sound`).
+        let keep = keep + silence_run(self.fs);
         if self.buf.len() > 2 * keep {
             let cut = self.buf.len() - keep;
             self.buf.drain(..cut);
@@ -1186,12 +1189,23 @@ impl LiveAnalyzer {
     fn pass_on(&mut self, buf: &[f32]) {
         let fs = self.fs;
         let win = ((self.cfg.window_s * fs).ceil() as usize).min(buf.len());
-        // Wait for most of a window before the first pass.
-        if (win as f64) < PASS_SOUND_SHARE * self.cfg.window_s * fs {
+        let x = &buf[buf.len() - win..];
+        // Only the sound since the latest digital silence is read, and a
+        // pass waits for most of a window of it, as before the first pass
+        // (#2780). The sound before the window tells a silence's tail.
+        let lead = &buf[(buf.len() - win).saturating_sub(silence_run(fs))..];
+        let heard = silence_end(lead, win, fs);
+        if heard > 0 {
+            let back_s = (self.buf0 + (buf.len() - win + heard) as u64) as f64 / fs;
+            self.let_go_after_silence(back_s);
+        }
+        let need_s = sound_needed_s(self.cfg.window_s, self.template.is_some());
+        if ((win - heard) as f64) < need_s * fs {
             return;
         }
-        let x = &buf[buf.len() - win..];
-        let start = self.buf0 + (buf.len() - win) as u64;
+        let x = &x[heard..];
+        let start = self.buf0 + (buf.len() - x.len()) as u64;
+        let silence_to = (heard > 0).then_some(start as f64 / fs);
         let off = start as f64 / fs;
         let end = self.total as f64 / fs;
         let a = &self.cfg.analysis.clone();
@@ -1228,7 +1242,11 @@ impl LiveAnalyzer {
             self.settled_to = to;
             return;
         };
-        let resumed = self.quiet_passes > 0;
+        // The count runs on across a silence too: a guess, as after a
+        // quiet stretch.
+        let across_silence =
+            silence_to.is_some_and(|t| self.beats.last().is_some_and(|b| b.time < t));
+        let resumed = self.quiet_passes > 0 || across_silence;
         self.quiet_passes = 0;
         let anchor_t = local[anchor].time + off;
         let (numbered, count_off) =
@@ -1247,10 +1265,32 @@ impl LiveAnalyzer {
         // own period, not the set rate's (#2228); the templates are cut
         // for the set rate's, as a saved read cuts them.
         let own = crate::timing::own_beat_period_s(&numbered, bph);
-        self.amplitude_pass(&env, &numbered, off, (from, to), [beat, own]);
+        // A copy reading the first chunk again from the sound's return
+        // after a silence has no sound before it to guard, as at the
+        // take's start.
+        let at_start = off <= 0.0 || self.sound_back_at(start);
+        self.amplitude_pass(&env, &numbered, (off, at_start), (from, to), [beat, own]);
         self.update_profiles_at(to, [beat, own]);
         self.settled_to = to;
         self.take_nearest_standard();
+    }
+
+    /// The watch heard again at `back_s` after a digital silence: where
+    /// the quiet from the last beat to the pass that reads it, a held
+    /// lock's wait for sound ([`sound_needed_s`]) after `back_s`, reaches
+    /// [`QUIET_LET_GO_S`], a guessed rate is let go, so the watch back is
+    /// guessed afresh (it may beat at another rate). Those are the passes
+    /// that counted as quiet when a pass read the silence in its window
+    /// (Norm 114 on #2786).
+    fn let_go_after_silence(&mut self, back_s: f64) {
+        let read_s = back_s + sound_needed_s(self.cfg.window_s, true);
+        let long = self
+            .beats
+            .last()
+            .is_some_and(|b| read_s - b.time >= QUIET_LET_GO_S);
+        if long && self.cfg.analysis.bph.is_none() && self.template.is_some() {
+            self.let_go_of_guess();
+        }
     }
 
     /// The beats in this pass's envelope `env` of samples `x`, at the rate
@@ -1290,7 +1330,7 @@ impl LiveAnalyzer {
         self.quiet_passes += 1;
         // A long silence with a guessed rate: start over on the next
         // watch, which may beat at another rate.
-        if self.quiet_passes as f64 * self.cfg.update_s >= 5.0
+        if self.quiet_passes as f64 * self.cfg.update_s >= QUIET_LET_GO_S
             && self.cfg.analysis.bph.is_none()
             && self.template.is_some()
         {
@@ -1433,12 +1473,13 @@ impl LiveAnalyzer {
         }
     }
 
-    /// Amplitude on a grid of windows that have settled by `to`.
+    /// Amplitude on a grid of windows that have settled by `to`. `env`
+    /// starts at `off`, the start of the sound read if `at_start`.
     fn amplitude_pass(
         &mut self,
         env: &[f32],
         numbered: &[Beat],
-        off: f64,
+        (off, at_start): (f64, bool),
         (from, to): (f64, f64),
         beat: [f64; 2],
     ) {
@@ -1447,9 +1488,10 @@ impl LiveAnalyzer {
         let w = a.amplitude_window_s;
         // On the saved read's grid of windows from the take's start, so
         // live and saved read the same windows (#1738). The first may
-        // start with the take, as a saved read's does; a later one needs
-        // a beat's guard of the sound kept before it.
-        let floor = if off <= 0.0 {
+        // start with the take, as a saved read's does, or with the sound
+        // a copy reads again from after a silence (#2780); a later one
+        // needs a beat's guard of the sound kept before it.
+        let floor = if at_start {
             0.0
         } else {
             off + beats::PRE_S + 0.01
@@ -2371,7 +2413,16 @@ pub(crate) fn locks_on(x: &[f32], env: &[f32], fs: f64, beats: &[Beat], min_snr:
 /// `x`, as [`LiveAnalyzer`]'s pass reads it: its envelope, the rate it
 /// guesses there, the beats at that rate, and [`locks_on`]. None where it
 /// doesn't lock.
-pub(crate) fn lock_rate_in(x: &[f32], fs: f64, a: &AnalysisConfig, min_snr: f32) -> Option<u32> {
+pub(crate) fn lock_rate_in(
+    x: &[f32],
+    win: usize,
+    fs: f64,
+    a: &AnalysisConfig,
+    min_snr: f32,
+) -> Option<u32> {
+    let window_s = LiveConfig::default().window_s;
+    let need_s = sound_needed_s(window_s, false);
+    let x = &x[x.len() - win..][pass_sound(x, win, fs, need_s)?..];
     let env = envelope(x, fs, &a.envelope);
     // No beat in it can stand `min_snr` over the floor where no sample
     // does, and none clips where no sample clips: then it cannot lock,
@@ -2387,11 +2438,81 @@ pub(crate) fn lock_rate_in(x: &[f32], fs: f64, a: &AnalysisConfig, min_snr: f32)
     locks_on(x, &env, fs, &b, min_snr).then_some(bph)
 }
 
+/// Seconds with no watch heard after which a guessed rate is let go: a
+/// long silence, and the next watch may beat at another rate.
+const QUIET_LET_GO_S: f64 = 5.0;
+
 /// The share of a window ([`LiveConfig::window_s`]) of sound a pass
 /// waits for before it reads: listening's first pass, and so its first
 /// lock, comes once 3 of a 4 s window are heard. A file's reading follows
 /// listening's lock on the same passes (#2548).
 pub(crate) const PASS_SOUND_SHARE: f64 = 0.75;
+
+/// Where the sound a pass reads starts in its window, the last `win`
+/// samples of `x` (whatever is before them is the sound before the
+/// window, up to [`silence_run`] of it), or `None` while the window holds
+/// less than `need_s` of sound after a silence ([`sound_after_silence`]).
+/// A window half silent has no signal figure (its envelope's median is
+/// zero), and one that opens on silence tracks the beats from a start
+/// with no beat in it: back from a dropout, live read a loud watch at
+/// thousands of s/d off its first beats (#2780).
+pub(crate) fn pass_sound(x: &[f32], win: usize, fs: f64, need_s: f64) -> Option<usize> {
+    let from = silence_end(x, win, fs);
+    ((win - from) as f64 >= need_s * fs).then_some(from)
+}
+
+/// Where the sound after a digital silence starts in the window, the last
+/// `win` samples of `x` ([`sound_after_silence`] over `x`, which holds the
+/// sound before the window too): 0 with none in it.
+fn silence_end(x: &[f32], win: usize, fs: f64) -> usize {
+    sound_after_silence(x, fs).saturating_sub(x.len() - win)
+}
+
+/// The sound a pass waits for, seconds, in a window of `window_s`: for a
+/// lock, [`PASS_SOUND_SHARE`] of a window, at a take's start and after a
+/// digital silence alike; on a lock held, [`beats::ONSET_BLOCK_S`] after
+/// a silence, a stretch that holds a beat at every standard rate, so the
+/// watch is found again within about a second of its return (Norm on
+/// #2247).
+pub(crate) fn sound_needed_s(window_s: f64, locked: bool) -> f64 {
+    if locked {
+        beats::ONSET_BLOCK_S
+    } else {
+        PASS_SOUND_SHARE * window_s
+    }
+}
+
+/// The shortest digital silence a pass reads past, samples:
+/// [`beats::ONSET_BLOCK_S`], longer than the slowest standard rate's
+/// beat, so never the quiet between a watch's beats, nor a dropout of a
+/// fraction of a second.
+pub(crate) fn silence_run(fs: f64) -> usize {
+    (beats::ONSET_BLOCK_S * fs) as usize
+}
+
+/// Where the sound after the latest digital silence in `x` starts,
+/// samples: the end of the latest run of exact zeros at least
+/// [`silence_run`] long that sound follows. Silence at the end, a watch
+/// going quiet, is read as it is. 0 with no such silence.
+pub(crate) fn sound_after_silence(x: &[f32], fs: f64) -> usize {
+    let run = silence_run(fs);
+    let Some(last) = x.iter().rposition(|&v| v != 0.0) else {
+        return 0;
+    };
+    let mut zeros = 0;
+    for i in (0..last).rev() {
+        if x[i] == 0.0 {
+            zeros += 1;
+            if zeros >= run {
+                // The first sample after the run.
+                return i + zeros;
+            }
+        } else {
+            zeros = 0;
+        }
+    }
+    0
+}
 
 /// Averaging times offered for the readings, seconds: the app's Average
 /// Over, and what `analyze --trend-average` takes.
@@ -2576,6 +2697,8 @@ pub use unheard::{heard_seconds, heard_spans, in_spans, unheard_spans};
 
 #[cfg(test)]
 mod jump_tests;
+#[cfg(test)]
+mod silence_tests;
 
 #[cfg(test)]
 mod count_tests;

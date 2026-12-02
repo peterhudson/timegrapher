@@ -24,6 +24,10 @@ pub(super) struct Rebuild {
     /// The gathered sound being read again with the template built from
     /// it, a little faster than it comes in, until it catches up.
     shadow: Option<Box<Shadow>>,
+    /// Gathered from where the sound came back after a silence: the
+    /// sample, which on the copy reading it again starts the sound as a
+    /// take's start does ([`LiveAnalyzer::sound_back_at`]).
+    after_silence: Option<u64>,
 }
 
 /// The sound gathered read again: a fresh analyzer and the sound it has
@@ -119,6 +123,13 @@ impl LiveAnalyzer {
         self.rebuild.done = true;
     }
 
+    /// Whether the sound this analyzer reads starts at sample `start`
+    /// after a silence it never heard: a copy reading the first chunk
+    /// again from where the sound came back (#2780).
+    pub(super) fn sound_back_at(&self, start: u64) -> bool {
+        self.rebuild.done && self.rebuild.after_silence == Some(start)
+    }
+
     /// Whether the first chunk is being read again now, for the tests.
     #[cfg(test)]
     pub(super) fn rereading(&self) -> bool {
@@ -169,7 +180,14 @@ impl LiveAnalyzer {
         if self.rebuild.gather.is_none() {
             let win = ((self.cfg.window_s * self.fs).ceil() as usize).min(self.buf.len());
             let from = self.buf.len() - win;
+            // From where the sound came back, when the window starts in a
+            // silence, as the pass read it: the copy starts there as a
+            // file of the watch alone would (#2780).
+            let lead = &self.buf[from.saturating_sub(silence_run(self.fs))..];
+            let back = silence_end(lead, win, self.fs);
+            let from = from + back;
             let g0 = self.buf0 + from as u64;
+            self.rebuild.after_silence = (back > 0).then_some(g0);
             if self
                 .beats
                 .first()
@@ -230,6 +248,7 @@ impl LiveAnalyzer {
         l.relock_template(&template);
         l.template = Some(template);
         l.rebuild.done = true;
+        l.rebuild.after_silence = self.rebuild.after_silence;
         l.buf.clear();
         (l.buf0, l.total, l.next_pass) = (g0, g0, g0);
         l.settled_to = since;
