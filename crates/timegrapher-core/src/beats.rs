@@ -146,7 +146,7 @@ fn guess_plans(l: usize) -> (Arc<dyn RealToComplex<f64>>, Arc<dyn ComplexToReal<
 
 /// Length of the stretches [`sound_onset`] judges, seconds: longer than
 /// the slowest standard rate's beat, so a stretch of a watch holds a beat.
-const ONSET_BLOCK_S: f64 = 1.0;
+pub(crate) const ONSET_BLOCK_S: f64 = 1.0;
 
 /// Where sound starts in `env`, samples: the start of the first
 /// [`ONSET_BLOCK_S`] stretch whose loudest point reaches a quarter of the

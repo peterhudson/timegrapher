@@ -687,7 +687,14 @@ fn a_timing_pass_counts_on_from_its_first_kept_beat() {
         .collect();
     let (breaks, n) = (live.breaks.clone(), live.beats.len());
     let from = live.settled_to;
-    assert!(live.take_heard(x, &env, &local, off, (from, from + 0.6), (28_800, true)));
+    assert!(live.take_heard(
+        x,
+        &env,
+        &local,
+        (off, None),
+        (from, from + 0.6),
+        (28_800, true)
+    ));
     assert!(live.beats.len() > n, "beats kept after the early peak");
     assert!(
         (live.beats[n].time - (last.time + 2.0 * beat)).abs() < 1e-9
@@ -826,7 +833,14 @@ fn a_timing_pass_drops_the_candidates_on_its_first_beat() {
         live.candidates.push_back(Beat { time: at, ..last });
     }
     let (n, from) = (live.beats.len(), live.settled_to);
-    assert!(live.take_heard(x, &env, &local, off, (from, from + 0.6), (28_800, true)));
+    assert!(live.take_heard(
+        x,
+        &env,
+        &local,
+        (off, None),
+        (from, from + 0.6),
+        (28_800, true)
+    ));
     let first = live.beats[n].time;
     let kept: Vec<f64> = live.candidates.iter().map(|c| c.time).collect();
     assert!(kept.contains(&early), "{kept:?}");
