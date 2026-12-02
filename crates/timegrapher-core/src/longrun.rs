@@ -27,6 +27,12 @@ pub struct Slice {
     pub amplitude_deg: Option<f64>,
 }
 
+/// What the run's rate ([`LongReport::rate_s_per_day`]) is, said after
+/// it by `long`'s text and its HTML report: the time gained over the time
+/// heard ([`timing::rate_over_run`], Norm on #2093), not a line's slope
+/// nor a mean of the slices.
+pub const RUN_RATE_IS: &str = "over the run (the time gained over the time heard)";
+
 /// A component of the timing, with its size expressed as rate.
 #[derive(Debug, Clone, Serialize)]
 pub struct RateComponent {

@@ -1119,12 +1119,6 @@ fn opt(v: Option<f64>, digits: usize) -> String {
     v.map_or("-".into(), |x| fixed_text(x, digits))
 }
 
-/// What the run's rate is, said after it in the text and the HTML
-/// report: the time gained over the time heard, read from the phase at
-/// each stretch's ends (core `timing::rate_over_run`, Norm on #2093), not
-/// a line's slope nor a mean of the slices.
-pub(crate) const RUN_RATE_IS: &str = "over the run (the time gained over the time heard)";
-
 /// The run's rate over the whole take, to 0.1 s/d (math standards
 /// section 11, #2094): "+16.5". The text and the HTML report both write it.
 pub(crate) fn rate_text(rate_s_per_day: f64) -> String {
@@ -1208,8 +1202,9 @@ fn print_summary(
     match (&r.overall, no_rate) {
         (_, Some(line)) => println!("Rate         {line}"),
         (Some(f), None) => println!(
-            "Rate         {} s/d {RUN_RATE_IS}; {} slices from {} to {} s/d (5th-95th pct)",
+            "Rate         {} s/d {}; {} slices from {} to {} s/d (5th-95th pct)",
             rate_text(f.rate_s_per_day),
+            timegrapher_core::longrun::RUN_RATE_IS,
             crate::report::slice_name(r.slice_s),
             range_text(r.rate_p05),
             range_text(r.rate_p95)

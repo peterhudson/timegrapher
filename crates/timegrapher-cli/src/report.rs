@@ -621,7 +621,7 @@ fn facts(
             o.map_or("not enough clean beats".into(), |f| rate_text(
                 f.rate_s_per_day
             )),
-            crate::long::RUN_RATE_IS,
+            timegrapher_core::longrun::RUN_RATE_IS,
             slice_name(r.slice_s),
             crate::long::range_text(r.rate_p05),
             crate::long::range_text(r.rate_p95),
