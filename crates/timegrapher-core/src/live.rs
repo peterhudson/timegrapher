@@ -1265,7 +1265,11 @@ impl LiveAnalyzer {
         // own period, not the set rate's (#2228); the templates are cut
         // for the set rate's, as a saved read cuts them.
         let own = crate::timing::own_beat_period_s(&numbered, bph);
-        self.amplitude_pass(&env, &numbered, off, (from, to), [beat, own]);
+        // A copy reading the first chunk again from the sound's return
+        // after a silence has no sound before it to guard, as at the
+        // take's start.
+        let at_start = off <= 0.0 || self.sound_back_at(start);
+        self.amplitude_pass(&env, &numbered, (off, at_start), (from, to), [beat, own]);
         self.update_profiles_at(to, [beat, own]);
         self.settled_to = to;
         self.take_nearest_standard();
@@ -1469,12 +1473,13 @@ impl LiveAnalyzer {
         }
     }
 
-    /// Amplitude on a grid of windows that have settled by `to`.
+    /// Amplitude on a grid of windows that have settled by `to`. `env`
+    /// starts at `off`, the start of the sound read if `at_start`.
     fn amplitude_pass(
         &mut self,
         env: &[f32],
         numbered: &[Beat],
-        off: f64,
+        (off, at_start): (f64, bool),
         (from, to): (f64, f64),
         beat: [f64; 2],
     ) {
@@ -1483,9 +1488,10 @@ impl LiveAnalyzer {
         let w = a.amplitude_window_s;
         // On the saved read's grid of windows from the take's start, so
         // live and saved read the same windows (#1738). The first may
-        // start with the take, as a saved read's does; a later one needs
-        // a beat's guard of the sound kept before it.
-        let floor = if off <= 0.0 {
+        // start with the take, as a saved read's does, or with the sound
+        // a copy reads again from after a silence (#2780); a later one
+        // needs a beat's guard of the sound kept before it.
+        let floor = if at_start {
             0.0
         } else {
             off + beats::PRE_S + 0.01

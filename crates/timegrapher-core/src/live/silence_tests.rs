@@ -369,3 +369,50 @@ fn live_holds_the_sound_before_a_passs_window() {
         );
     }
 }
+
+/// The first chunk read again from where the watch came back after a
+/// silence, not from the window it was first heard in, keeps every beat
+/// and amplitude window of the watch heard alone (#2780): read from the
+/// window's start, it lost its first beats and cut the count.
+#[test]
+fn the_first_chunk_read_again_after_a_silence_keeps_every_beat() {
+    let watch = generate(
+        &SynthConfig {
+            duration_s: 70.0,
+            rate_s_per_day: 12.0,
+            ..Default::default()
+        },
+        |_| 280.8,
+        |_| 0.0,
+    )
+    .samples;
+    let heard = |lead: f64| {
+        let mut s = vec![0.0f32; (lead * f64::from(FS)) as usize];
+        s.extend_from_slice(&watch);
+        let mut live = LiveAnalyzer::new(FS, cfg_at(None));
+        for b in s.chunks(960) {
+            live.push(b);
+        }
+        live.settle();
+        assert!(
+            live.template_switch_s().is_some(),
+            "the first chunk was read again"
+        );
+        let beats: Vec<(i64, f64)> = (live.beats().iter())
+            .map(|b| (b.index, b.time - lead))
+            .collect();
+        let amp: Vec<f64> = (live.amplitude_windows().iter())
+            .map(|w| w.start_s - lead)
+            .collect();
+        (beats, amp, live.jumps().to_vec())
+    };
+    let (alone, back) = (heard(0.0), heard(30.0));
+    assert!(back.2.is_empty(), "no jump: {:?}", back.2);
+    assert_eq!(back.0.len(), alone.0.len(), "beats");
+    for (a, b) in alone.0.iter().zip(&back.0) {
+        assert_eq!(a.0, b.0, "beat count at {:.4}", a.1);
+        assert!((a.1 - b.1).abs() < 1e-6, "{a:?} {b:?}");
+    }
+    assert_eq!(back.1.len(), alone.1.len(), "amplitude windows");
+    assert!((back.1[0] - alone.1[0]).abs() < 1e-6, "{:?}", back.1[0]);
+}
