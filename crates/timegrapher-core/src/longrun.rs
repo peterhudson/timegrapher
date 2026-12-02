@@ -84,8 +84,10 @@ pub struct LongReport {
     /// by the beat count across some of `breaks`, not told apart by their
     /// sound.
     pub caveats: Vec<crate::measure::Caveat>,
-    /// The whole run fitted at once (calibrated when `clock` is set); its
-    /// jitter is the median over the slices.
+    /// The whole run fitted stretch by stretch (calibrated when `clock` is
+    /// set): its rate (and period) is the rate over the time heard, the
+    /// slices' fits weighted by the beats each used (#2093); its jitter is
+    /// the median over the slices.
     pub overall: Option<TimingFit>,
     /// Signed beat error from the unlock, median of the amplitude windows, ms.
     pub beat_error_unlock_ms: Option<f64>,
@@ -342,6 +344,9 @@ fn analyse_figures(
     let slice_s = (duration / 400.0).clamp(10.0, 600.0).round();
     let mut slices = Vec::new();
     let mut jitters = Vec::new();
+    // Each whole slice's fit for the rate over the run, split at any cut
+    // inside it so none crosses one (#2093).
+    let mut run_fits = Vec::new();
     let mut s = 0.0;
     let (mut bi, mut ai, mut ui) = (0, 0, 0);
     while s + slice_s <= duration + 1e-9 {
@@ -358,6 +363,10 @@ fn analyse_figures(
         };
         if let Some(f) = w {
             jitters.push(f.jitter_us);
+        }
+        if whole {
+            let inside: Vec<f64> = cuts.iter().copied().filter(|&c| c > s && c < e).collect();
+            run_fits.extend(timing::fit_pieces(&beats[b0..bi], log.bph, &inside));
         }
         let mut amps = Vec::new();
         while ai < at.len() && at[ai] < e {
@@ -390,6 +399,16 @@ fn analyse_figures(
     if let Some(f) = overall.as_mut() {
         if !jitters.is_empty() {
             f.jitter_us = median(&mut jitters);
+        }
+        // The rate over the run is the rate over the time heard: the
+        // slices' fits weighted by the beats each used, as `session`
+        // joins its files (Norm on #2093). One line through the run
+        // weights its middle most and its ends least, so a rate that
+        // settles early reads low on it. A run too short for one slice
+        // keeps its fit, which is then the one stretch's.
+        if let Some(rate) = timing::rate_across(&run_fits) {
+            f.rate_s_per_day = rate;
+            f.period_s = timing::period_s(nominal, rate);
         }
     }
     let rates: Vec<f64> = slices.iter().filter_map(|s| s.rate_s_per_day).collect();

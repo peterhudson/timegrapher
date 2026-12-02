@@ -333,13 +333,10 @@ pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
         .filter_map(|p| fit(p, bph))
         .collect();
     let n: usize = fits.iter().map(|f| f.beats_used).sum();
-    if n == 0 {
-        return None;
-    }
+    let rate = rate_across(&fits)?;
     let mean = |g: &dyn Fn(&TimingFit) -> f64| {
         fits.iter().map(|f| g(f) * f.beats_used as f64).sum::<f64>() / n as f64
     };
-    let rate = mean(&|f| f.rate_s_per_day);
     Some(TimingFit {
         rate_s_per_day: rate,
         beat_error_ms: signed_across(
@@ -351,6 +348,21 @@ pub fn fit_pieces(beats: &[Beat], bph: u32, cuts: &[f64]) -> Option<TimingFit> {
         period_s: period_s(3600.0 / bph as f64, rate),
         jitter_us: mean(&|f| f.jitter_us),
         beats_used: n,
+    })
+}
+
+/// The rate over several stretches, s/d: the mean of their fits' rates,
+/// weighted by the beats each used, so it is the rate over the time the
+/// watch was heard (math standards, "Rate over several stretches"). The
+/// one weighting [`fit_pieces`] and the long-run report's rate over the
+/// run (`longrun`, #2093) both use. None when no fit used a beat.
+pub fn rate_across(fits: &[TimingFit]) -> Option<f64> {
+    let n: usize = fits.iter().map(|f| f.beats_used).sum();
+    (n > 0).then(|| {
+        fits.iter()
+            .map(|f| f.rate_s_per_day * f.beats_used as f64)
+            .sum::<f64>()
+            / n as f64
     })
 }
 
