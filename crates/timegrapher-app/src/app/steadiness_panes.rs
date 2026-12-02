@@ -348,40 +348,87 @@ impl TimegrapherApp {
         (r.log, r.breaks)
     }
 
+    /// A Steadiness pane's toolbar: which series, its settings and
+    /// Export, "i" pinned by the "?", and in the room left over what the
+    /// tests are doing while they run ([`Self::steady_working`]).
+    pub(super) fn steady_tools(&mut self, ui: &mut egui::Ui, p: Pane) {
+        let view = p.steady_view().unwrap_or_default();
+        let (mut info, help_text) = (
+            self.bench.panes_view.steady_info.on(view),
+            help::steadiness(view),
+        );
+        let mut pin = |ui: &mut egui::Ui| {
+            let accent = theme::pal(ui).accent;
+            if theme::icon_toggle(ui, Icon::Info, info, accent)
+                .on_hover_text(INFO_HINT)
+                .clicked()
+            {
+                info = !info;
+            }
+        };
+        let spare = theme::pane_toolbar_pinned(ui, p.title(), &help_text, Some(&mut pin), |ui| {
+            self.steady_settings(ui, p);
+            self.export_button(ui, p);
+        });
+        self.bench.panes_view.steady_info.set(view, info);
+        self.steady_working(ui, spare);
+    }
+
+    /// The Isochronism pane's toolbar, with what the tests are doing in
+    /// its room left over as on a Steadiness pane's.
+    pub(super) fn isochronism_tools(&mut self, ui: &mut egui::Ui) {
+        let spare = isochronism::toolbar(ui, Pane::Isochronism.title(), |ui| {
+            isochronism::view_choice(ui, &mut self.bench.panes_view.iso_view);
+            self.export_button(ui, Pane::Isochronism);
+        });
+        self.steady_working(ui, spare);
+    }
+
     /// While the steadiness tests run: a spinner, the step they're on and
-    /// how long they've taken, for the Steadiness and Isochronism panes.
-    /// Nothing when they aren't running.
-    fn steady_working(&self, ui: &mut egui::Ui) {
+    /// how long they've taken, right-aligned in `spare`, the room the
+    /// pane's toolbar leaves over, so it never moves the plots or folds a
+    /// control (Hugh 101 on #2790). Where the words don't fit, the spinner
+    /// and the time, else the spinner alone, the words in the hover; never
+    /// cut or shrunk. Nothing when the tests aren't running.
+    fn steady_working(&self, ui: &mut egui::Ui, spare: egui::Rect) {
         if self.bench.results.steady_job.is_none() {
             return;
         }
         let pal = theme::pal(ui);
         let (stage, since) = &self.bench.results.steady_work;
-        let stage = stage.load(std::sync::atomic::Ordering::Relaxed);
-        ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new().size(12.0).color(pal.text_secondary));
-            ui.label(
-                RichText::new(format!(
-                    "{}… {}",
-                    steady::stage_text(stage),
-                    length_text(since.elapsed().as_secs_f64())
-                ))
-                .small()
-                .color(pal.text_secondary),
-            );
-        })
-        .response
-        .on_hover_text(
-            "The tests run in the background over every reading of the session, so a \
-             session of many hours takes a while; what is shown meanwhile is the last \
-             answer, if there is one.",
-        );
+        let stage = steady::stage_text(stage.load(std::sync::atomic::Ordering::Relaxed));
+        let time = length_text(since.elapsed().as_secs_f64());
+        let full = format!("{stage}… {time}");
+        let font = egui::TextStyle::Small.resolve(ui.style());
+        let width = |t: &str| {
+            let g = ui.fonts_mut(|f| f.layout_no_wrap(t.to_owned(), font.clone(), pal.text));
+            g.size().x + SPINNER + ui.spacing().item_spacing.x
+        };
+        let words = [full.as_str(), time.as_str()]
+            .into_iter()
+            .find(|t| width(t) <= spare.width());
+        if words.is_none() && spare.width() < SPINNER {
+            return;
+        }
+        let hover = match words {
+            Some(t) if t == full => WORKING_HOVER.to_string(),
+            _ => format!("{full}\n\n{WORKING_HOVER}"),
+        };
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        // A child of its own, given no room in the pane: the plots stay put.
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(spare).layout(layout));
+        let r = row.horizontal(|ui| {
+            if let Some(t) = words {
+                ui.label(RichText::new(t).small().color(pal.text_secondary));
+            }
+            ui.add(egui::Spinner::new().size(SPINNER).color(pal.text_secondary));
+        });
+        r.response.on_hover_text(hover);
     }
 
     pub(super) fn isochronism_pane(&mut self, ui: &mut egui::Ui) {
         self.update_steady(ui.ctx());
         let pal = theme::pal(ui);
-        self.steady_working(ui);
         match self.isochronism_shown() {
             Some((curve, walk)) => {
                 let walk = walk.and_then(timegrapher_core::steady_views::walk_view);
@@ -441,7 +488,6 @@ impl TimegrapherApp {
             self.bench.results.bg.shown_pass[1] = pass;
         }
         self.update_steady(ui.ctx());
-        self.steady_working(ui);
         let status = self.steady_status();
         steady::draw(
             ui,
@@ -486,3 +532,11 @@ impl TimegrapherApp {
         }
     }
 }
+
+/// The spinner's size beside what the steadiness tests are doing.
+const SPINNER: f32 = 12.0;
+
+/// The hover on what the steadiness tests are doing, under its words.
+const WORKING_HOVER: &str = "The tests run in the background over every reading of the \
+    session, so a session of many hours takes a while; what is shown meanwhile is the last \
+    answer, if there is one.";

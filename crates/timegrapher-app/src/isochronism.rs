@@ -133,7 +133,8 @@ fn info_open(ctx: &egui::Context) -> bool {
 }
 
 /// The pane's toolbar: its `controls`, then "i" pinned beside the "?".
-pub fn toolbar(ui: &mut egui::Ui, title: &str, controls: impl FnMut(&mut egui::Ui)) {
+/// Gives the row's room left over ([`theme::pane_toolbar_pinned`]).
+pub fn toolbar(ui: &mut egui::Ui, title: &str, controls: impl FnMut(&mut egui::Ui)) -> egui::Rect {
     let mut info = info_open(ui.ctx());
     let mut pin = |ui: &mut egui::Ui| {
         let accent = theme::pal(ui).accent;
@@ -144,7 +145,7 @@ pub fn toolbar(ui: &mut egui::Ui, title: &str, controls: impl FnMut(&mut egui::U
             info = !info;
         }
     };
-    theme::pane_toolbar_pinned(
+    let spare = theme::pane_toolbar_pinned(
         ui,
         title,
         &crate::help::ISOCHRONISM,
@@ -152,6 +153,7 @@ pub fn toolbar(ui: &mut egui::Ui, title: &str, controls: impl FnMut(&mut egui::U
         controls,
     );
     ui.ctx().data_mut(|d| d.insert_temp(info_id(), info));
+    spare
 }
 
 /// "i"'s paragraphs: core's for the view ([`iso_info`]), then, in the

@@ -2216,31 +2216,8 @@ impl TimegrapherApp {
                 self.strip_settings(ui);
             }),
             Pane::Sound | Pane::Scope => self.sound_tools(ui, pane),
-            p if p.steady_view().is_some() => {
-                let view = p.steady_view().unwrap_or_default();
-                let (mut info, help_text) = (
-                    self.bench.panes_view.steady_info.on(view),
-                    help::steadiness(view),
-                );
-                let mut pin = |ui: &mut egui::Ui| {
-                    let accent = theme::pal(ui).accent;
-                    if theme::icon_toggle(ui, Icon::Info, info, accent)
-                        .on_hover_text(INFO_HINT)
-                        .clicked()
-                    {
-                        info = !info;
-                    }
-                };
-                theme::pane_toolbar_pinned(ui, title, &help_text, Some(&mut pin), |ui| {
-                    self.steady_settings(ui, p);
-                    self.export_button(ui, p);
-                });
-                self.bench.panes_view.steady_info.set(view, info);
-            }
-            Pane::Isochronism => isochronism::toolbar(ui, title, |ui| {
-                isochronism::view_choice(ui, &mut self.bench.panes_view.iso_view);
-                self.export_button(ui, pane)
-            }),
+            p if p.steady_view().is_some() => self.steady_tools(ui, p),
+            Pane::Isochronism => self.isochronism_tools(ui),
             Pane::PositionsTest => self.positions_tools(ui, title),
             Pane::DynamicPoise => self.poise_tools(ui, title),
             Pane::Complication => self.complication_tools(ui, title),
