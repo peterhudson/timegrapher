@@ -1848,7 +1848,7 @@ pub fn note_icon(ui: &Ui, icon: Icon, name: &str) {
 /// comes back out when the pane is wide enough again; a pane's plot never
 /// gives up room for its tools.
 pub fn pane_toolbar(ui: &mut Ui, title: &str, help_text: &[&str], controls: impl FnMut(&mut Ui)) {
-    pane_toolbar_full(ui, title, help_text, None, controls)
+    pane_toolbar_full(ui, title, help_text, None, controls);
 }
 
 /// [`pane_toolbar`] with the pane's Info toggle ("i") pinned just left of
@@ -1875,26 +1875,30 @@ pub fn pane_toolbar_info(
 }
 
 /// [`pane_toolbar`] with one control `pinned` just left of the "?": it
-/// never folds and never moves, however the row's controls fold.
+/// never folds and never moves, however the row's controls fold. Gives
+/// the row's room left over between its last control and `pinned`
+/// ([`pane_toolbar_full`]).
 pub fn pane_toolbar_pinned(
     ui: &mut Ui,
     title: &str,
     help_text: &[&str],
     pinned: Option<&mut dyn FnMut(&mut Ui)>,
     controls: impl FnMut(&mut Ui),
-) {
+) -> egui::Rect {
     pane_toolbar_full(ui, title, help_text, pinned, controls)
 }
 
 /// A pane's toolbar: its controls, then at its right end its `pinned`
-/// control and the "?".
+/// control and the "?". Gives the room the row leaves over, from its last
+/// control to [`SPARE_CLEAR`] short of `pinned` (or of the "?"), for a
+/// pane's passing note that is no control and never folds one (#2790).
 fn pane_toolbar_full(
     ui: &mut Ui,
     title: &str,
     help_text: &[&str],
     pinned: Option<&mut dyn FnMut(&mut Ui)>,
     mut controls: impl FnMut(&mut Ui),
-) {
+) -> egui::Rect {
     let full = ui.available_rect_before_wrap();
     let q = egui::Rect::from_min_size(
         egui::pos2(full.right() - 18.0, full.top() + 4.0),
@@ -1937,6 +1941,7 @@ fn pane_toolbar_full(
     let mut icons = Vec::new();
     let outer = bar(ui);
     let mut widths: Vec<(String, f32)> = Vec::new();
+    let mut end = room.left();
     ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
         ui.set_clip_rect(room.intersect(ui.clip_rect()));
         ui.horizontal(|ui| {
@@ -1961,6 +1966,7 @@ fn pane_toolbar_full(
                 more_menu(ui, title, &folded, &mut controls);
             }
             set_bar(ui, outer.clone());
+            end = ui.min_rect().right();
         });
     });
     ui.ctx().data_mut(|d| {
@@ -1968,7 +1974,16 @@ fn pane_toolbar_full(
         d.insert_temp(keep_id(title), kept);
         d.insert_temp(key_id(title), icons);
     });
+    let right = room.right() + 4.0 - SPARE_CLEAR;
+    egui::Rect::from_min_max(
+        egui::pos2((end + BAR_GAP).min(right), full.top()),
+        egui::pos2(right, full.top() + CONTROL_H),
+    )
 }
+
+/// How far a toolbar's passing note keeps clear of the control pinned at
+/// the row's right end (Hugh 101 on #2790).
+pub const SPARE_CLEAR: f32 = 12.0;
 
 /// Each of the controls `met` in a toolbar's row and its width: as drawn
 /// now, or as last measured (`known`) while it is folded.
