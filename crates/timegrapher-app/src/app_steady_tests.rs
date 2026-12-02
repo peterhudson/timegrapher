@@ -918,13 +918,52 @@ fn the_tests_running_moves_no_plot_and_no_control() {
             for t in &idle {
                 assert!(busy.contains(t), "{at}: {t:?} moved while the tests ran");
             }
-            if w > 1000.0 {
-                assert!(
-                    busy.iter().any(|(t, _)| t.starts_with(&working)),
-                    "{at}: no \"{working}\" in {busy:?}"
-                );
-            }
+            the_note_sits_in_the_toolbar_row(&at, (pane, w), (&idle, &busy), &busy_tools, &working);
         }
     }
     drop(held);
+}
+
+/// A text drawn, and where.
+type Placed = (String, egui::Pos2);
+
+/// What a run added to a pane `at` its width: a note, in the toolbar's
+/// row; the full words where wide, the time alone where CUSUM's row is
+/// full (Hugh 107 on #2806).
+fn the_note_sits_in_the_toolbar_row(
+    at: &str,
+    (pane, w): (Pane, f32),
+    (idle, busy): (&[Placed], &[Placed]),
+    busy_tools: &[(String, egui::Rect)],
+    working: &str,
+) {
+    let note: Vec<&Placed> = busy.iter().filter(|t| !idle.contains(t)).collect();
+    assert!(!note.is_empty(), "{at}: no note while the tests ran");
+    let top = busy_tools
+        .iter()
+        .map(|(_, r)| r.top())
+        .fold(f32::INFINITY, f32::min);
+    let foot = busy_tools
+        .iter()
+        .map(|(_, r)| r.bottom())
+        .fold(0.0, f32::max);
+    for (t, p) in &note {
+        assert!(
+            p.y >= top && p.y <= foot,
+            "{at}: {t:?} at {p:?}, not in the toolbar's row"
+        );
+    }
+    if w > 1000.0 {
+        assert!(
+            note.iter().any(|(t, _)| t.starts_with(working)),
+            "{at}: no \"{working}\" in {note:?}"
+        );
+    }
+    if w < 350.0 && pane == Pane::SteadyCusum {
+        assert!(
+            note.iter()
+                .all(|(t, _)| t.chars().all(|c| c.is_ascii_digit() || c == ':')),
+            "{at}: {note:?}, not the time alone"
+        );
+    }
 }
