@@ -199,12 +199,13 @@ fn a_poise_test_measures_eight_stops_and_core_fits_the_wave(app: &TimegrapherApp
         fit.short_text
     );
     assert!((fit.wave.size.value - 30.0).abs() < 3.0, "{}", fit.text);
-    // Copy: the table in the pane's order, Mean, no Largest Difference,
-    // then core's sentence.
+    // Copy: the table in the pane's order, its stops named by the hour
+    // (#2128), Average, no Largest Difference, then core's sentence.
     let text = guided::export_text(kept, &app.guided_about(), '\t');
-    assert!(text.contains("Crown Down (CD, 9H)\t"), "{text}");
+    assert!(text.contains("\nCrown Down (9H)\t"), "{text}");
+    assert!(!text.contains("(CD"), "{text}");
     assert!(
-        text.contains("\nMean\t") && text.contains("From Mean (s/d)"),
+        text.contains("\nAverage\t") && text.contains("\tFrom Average (s/d)\t"),
         "{text}"
     );
     assert!(!text.contains("Largest Difference") && !text.contains("Vertical less"));
@@ -431,7 +432,7 @@ fn a_saved_poise_take_opened_again_shows_its_stops_and_fit(app: &mut Timegrapher
     // The six positions' own table is as it was: only its six.
     assert_eq!(t.rows.len(), 6);
     let drawn = draw(app, Pane::DynamicPoise);
-    for label in ["Crown Down (CD, 9H)", "7:30 Up (7H30)", "10:30 Up (10H30)"] {
+    for label in ["Crown Down (9H)", "7:30 Up (7H30)", "10:30 Up (10H30)"] {
         assert!(drawn.contains(label), "{label}: {drawn}");
     }
     assert!(drawn.contains(&fit.short_text), "{drawn}");
@@ -445,7 +446,7 @@ fn a_reopened_poise_takes_copy_copies_the_table_it_shows(app: &mut TimegrapherAp
     let t = app.free_table(&egui::Context::default()).expect("a table");
     let fit = guided::poise_fit(&t.upright.0).expect("fitted from eight");
     let text = guided::kept_rows_text(&t.upright.0, guided::Kind::Poise, &app.guided_about(), '\t');
-    for label in ["Crown Down (CD, 9H)", "7:30 Up (7H30)", "10:30 Up (10H30)"] {
+    for label in ["Crown Down (9H)", "7:30 Up (7H30)", "10:30 Up (10H30)"] {
         assert!(text.contains(label), "{label}: {text}");
     }
     assert!(text.contains(&fit.text), "{text}");
@@ -485,7 +486,7 @@ fn a_saved_take_of_four_stops_says_it_needs_five() {
     assert_eq!(lacks, "Needs 5 upright positions to fit; this take has 4");
     assert!(drawn.contains(&lacks), "{drawn}");
     assert!(!drawn.contains(&poise_pending()), "{drawn}");
-    assert!(drawn.contains("Crown Left (CL, 6H)"), "{drawn}");
+    assert!(drawn.contains("Crown Left (6H)"), "{drawn}");
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -524,7 +525,7 @@ fn the_pane_says_the_fit_waits_for_five_stops_in_both_views() {
             [view == PoiseView::Plot, view == PoiseView::Dial, false];
         let drawn = draw(&mut app, Pane::DynamicPoise);
         assert!(drawn.contains(&poise_pending()), "{view:?}: {drawn}");
-        for label in ["Crown Down (CD, 9H)", "7:30 Up (7H30)", "10:30 Up (10H30)"] {
+        for label in ["Crown Down (9H)", "7:30 Up (7H30)", "10:30 Up (10H30)"] {
             assert!(drawn.contains(label), "{label}");
         }
         assert!(drawn.contains("Hour at the top") == (view == PoiseView::Plot));
@@ -545,7 +546,7 @@ fn info_shows_cores_note_on_the_band() {
 }
 
 /// Hugh's review of #1499 on a measured run: the plot's key and its
-/// dotted Mean, named as the table's Mean row; the dial's Mean ring named
+/// dotted Average, named as the table's Average row; the dial's ring named
 /// too; and Info says 219.5° once, in the band's note.
 fn the_picture_has_its_key_and_mean_and_info_says_each_fact_once(app: &mut TimegrapherApp) {
     let readings = app.poise_test().unwrap().readings.clone().unwrap();
@@ -553,7 +554,7 @@ fn the_picture_has_its_key_and_mean_and_info_says_each_fact_once(app: &mut Timeg
     let row = guided::table(&readings, guided::Kind::Poise)
         .mean_rate
         .unwrap();
-    assert!(mean.starts_with("Mean ") && mean.contains(&format!("{:.1}", row.abs())));
+    assert!(mean.starts_with("Average ") && mean.contains(&format!("{:.1}", row.abs())));
     app.bench.panes_view.poise_views.0 = [true, false, false];
     let plot = draw(app, Pane::DynamicPoise);
     for word in ["Upright positions (8)", "Fitted wave", mean.as_str()] {
@@ -943,7 +944,7 @@ fn the_table_tightens_beside_the_picture_then_goes_under_it(app: &mut Timegraphe
                 .unwrap_or_else(|| panic!("{want} at {w}"))
         };
         (
-            find("Crown Down (CD, 9H)"),
+            find("Crown Down (9H)"),
             find("Once-round wave"),
             find("Beat Error"),
         )
@@ -1803,11 +1804,11 @@ fn only_the_table_scrolls_and_a_short_pane_scrolls_the_picture(app: &mut Timegra
     // Short enough that neither the table nor the picture fits.
     let size = Vec2::new(1280.0, 250.0);
     let still = wheeled(app, size, (egui::pos2(-10.0, -10.0), 0.0));
-    let row = find(&still, "Crown Down (CD, 9H)").expect("the first row");
+    let row = find(&still, "Crown Down (9H)").expect("the first row");
     let words = find(&still, "Once-round wave").expect("the fit's words");
     // Over the table.
     let rolled = wheeled(app, size, (row.center(), 200.0));
-    let row_now = find(&rolled, "Crown Down (CD, 9H)");
+    let row_now = find(&rolled, "Crown Down (9H)");
     assert!(
         row_now.is_none_or(|r| r.top() < row.top() - 20.0),
         "the table scrolled: {row:?} {row_now:?}"
@@ -1823,7 +1824,7 @@ fn only_the_table_scrolls_and_a_short_pane_scrolls_the_picture(app: &mut Timegra
     let rolled = wheeled(app, size, (words.center() + Vec2::new(0.0, 120.0), 400.0));
     let hour = find(&rolled, "Hour at the top").expect("the plot's foot");
     assert!(hour.bottom() <= size.y, "scrolled into view: {hour:?}");
-    let row_now = find(&rolled, "Crown Down (CD, 9H)").expect("the table");
+    let row_now = find(&rolled, "Crown Down (9H)").expect("the table");
     assert_eq!(row_now.top(), row.top(), "the table stays put");
 }
 
@@ -1839,7 +1840,7 @@ fn both_views_off_leave_the_table_and_words() {
     app.bench.panes_view.poise_views.0 = [false, false, false];
     let drawn = draw(&mut app, Pane::DynamicPoise);
     assert!(!drawn.contains(axis) && !drawn.contains(key), "{drawn}");
-    assert!(drawn.contains("Crown Down (CD, 9H)"), "the table: {drawn}");
+    assert!(drawn.contains("Crown Down (9H)"), "the table: {drawn}");
     assert!(drawn.contains("Once-round wave"), "the words: {drawn}");
     app.bench.panes_view.poise_views.0 = [false, true, false];
     let drawn = draw(&mut app, Pane::DynamicPoise);
@@ -1870,7 +1871,7 @@ fn the_poise_table_shows_each_stops_duration_once() {
         assert!(drawn.contains(&d), "{d}: {drawn}");
     }
     for label in [
-        "Crown Right (CR, 12H)",
+        "Crown Right (12H)",
         "7:30 Up (7H30)",
         "4:30 Up (4H30)",
         "10:30 Up (10H30)",

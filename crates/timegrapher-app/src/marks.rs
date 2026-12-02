@@ -35,7 +35,7 @@ pub const SHORT_PLOT: f32 = 100.0;
 /// Inside a short plot, the row of names' gap below the plot's top.
 pub const INSIDE_TOP: f32 = 4.0;
 /// The names' type size.
-const NAME_SIZE: f32 = 11.5;
+pub(crate) const NAME_SIZE: f32 = 11.5;
 /// From one line of a name to the next, where a name is broken a word to
 /// a line.
 const NAME_LINE_H: f32 = timegrapher_core::chart_scale::NAME_LINE_H as f32;
@@ -813,11 +813,41 @@ pub fn beside(
 pub fn beside_lines(
     ui: &egui::Ui,
     t: &egui_plot::PlotTransform,
-    (ats, note, colour): (&[[f64; 2]], &str, Color32),
+    note: (&[[f64; 2]], &str, Color32),
     lines: &[&[[f64; 2]]],
     avoid: &[egui::Rect],
     fill: Color32,
     short: bool,
+    id: egui::Id,
+) -> Option<(egui::Rect, [egui::Pos2; 2])> {
+    beside_reaching(ui, t, note, (lines, avoid), fill, (short, false), id)
+}
+
+/// [`beside_lines`] that, where no point has a clear place within a short
+/// leader, takes one anywhere in the plot clear of the lines, its leader
+/// as long as it needs and free to cross a line (a dashed threshold's
+/// name on a narrow plot crowded by its trace, Walter 124 on #2793).
+#[allow(clippy::too_many_arguments)]
+pub fn beside_lines_far(
+    ui: &egui::Ui,
+    t: &egui_plot::PlotTransform,
+    note: (&[[f64; 2]], &str, Color32),
+    lines: &[&[[f64; 2]]],
+    avoid: &[egui::Rect],
+    fill: Color32,
+    id: egui::Id,
+) -> Option<(egui::Rect, [egui::Pos2; 2])> {
+    beside_reaching(ui, t, note, (lines, avoid), fill, (false, true), id)
+}
+
+/// [`beside_lines`], and with `far` [`beside_lines_far`].
+fn beside_reaching(
+    ui: &egui::Ui,
+    t: &egui_plot::PlotTransform,
+    (ats, note, colour): (&[[f64; 2]], &str, Color32),
+    (lines, avoid): (&[&[[f64; 2]]], &[egui::Rect]),
+    fill: Color32,
+    (short, far): (bool, bool),
     id: egui::Id,
 ) -> Option<(egui::Rect, [egui::Pos2; 2])> {
     let frame = *t.frame();
@@ -837,9 +867,15 @@ pub fn beside_lines(
             ..Default::default()
         },
     );
-    job.wrap.max_rows = 1;
+    // A row for each line the note is written in (a name broken in two
+    // for a narrow plot, #2789).
+    let rows = note.lines().count().max(1);
+    job.wrap.max_rows = rows;
     let g = ui.fonts_mut(|f| f.layout_job(job));
-    let size = egui::vec2(g.size().x + 2.0 * NOTE_PAD, ROW_H + 2.0 * NOTE_PAD);
+    let size = egui::vec2(
+        g.size().x + 2.0 * NOTE_PAD,
+        ROW_H * rows as f32 + 2.0 * NOTE_PAD,
+    );
     let screen: Vec<Vec<egui::Pos2>> = lines
         .iter()
         .map(|l| l.iter().map(to_screen).collect())
@@ -847,16 +883,18 @@ pub fn beside_lines(
     let inner = frame.shrink(1.0);
     // Clear: inside the plot, off every line, its leader short and
     // crossing no line, and neither on another note.
-    let clear = |dot: egui::Pos2, r: egui::Rect| {
+    // Reaching far, the leader may be long and cross a line.
+    let clear = |dot: egui::Pos2, r: egui::Rect, reach: bool| {
         let near = r.clamp(dot);
         let from = leader_start(dot, near);
         inner.contains_rect(r)
-            && dot.distance(near) <= LEADER_MAX
+            && (reach || dot.distance(near) <= LEADER_MAX)
             && !screen.iter().any(|pts| {
                 crosses(r.expand(2.0), pts)
-                    || pts
-                        .windows(2)
-                        .any(|s| segments_cross([from, near], [s[0], s[1]]))
+                    || (!reach
+                        && pts
+                            .windows(2)
+                            .any(|s| segments_cross([from, near], [s[0], s[1]])))
             })
             && !avoid
                 .iter()
@@ -866,19 +904,23 @@ pub fn beside_lines(
     let place = if short {
         None
     } else {
-        let at = |i: usize| {
+        let at = |i: usize, reach: bool| {
             let spots = note_spots(dots[i], size, frame);
             let held = was.filter(|w| usize::from(w.0) == i).map(|w| w.1);
-            beside_place(&spots, &|r| clear(dots[i], r), held).map(|k| (i as u8, k))
+            beside_place(&spots, &|r| clear(dots[i], r, reach), held).map(|k| (i as u8, k))
         };
         // The point it took last frame while still clear there, so it
-        // doesn't hop; else the first point with a clear place.
-        was.and_then(|w| {
-            (usize::from(w.0) < dots.len())
-                .then(|| at(usize::from(w.0)))
-                .flatten()
-        })
-        .or_else(|| (0..dots.len()).find_map(at))
+        // doesn't hop; else the first point with a clear place; reaching
+        // far, only once no point has one near.
+        let search = |reach: bool| {
+            was.and_then(|w| {
+                (usize::from(w.0) < dots.len())
+                    .then(|| at(usize::from(w.0), reach))
+                    .flatten()
+            })
+            .or_else(|| (0..dots.len()).find_map(|i| at(i, reach)))
+        };
+        search(false).or_else(|| far.then(|| search(true)).flatten())
     };
     ui.data_mut(|d| d.insert_temp(id, place));
     let Some((i, k)) = place else {
@@ -1570,6 +1612,63 @@ mod tests {
         // A held point no longer on the line: back to the first.
         ctx.data_mut(|d| d.insert_temp(id, Some((5u8, 0u8))));
         assert!(place().right() < half);
+    }
+
+    /// A name reaches far, its leader long and over lines, only where no
+    /// point has a clear place near: in a mesh of lines around its one
+    /// point it sits past the mesh, though the short reach draws nothing
+    /// there; given a second point with room, it takes that one with a
+    /// short leader (Trevor 197 on #2793).
+    #[test]
+    fn a_name_reaches_far_only_where_no_point_has_room_near() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let frame = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(700.0, 300.0));
+        let t = egui_plot::PlotTransform::new(
+            frame,
+            egui_plot::PlotBounds::from_min_max([0.0, 0.0], [700.0, 300.0]),
+            egui::Vec2b::new(false, false),
+        );
+        // A mesh 6 apart reaching past the longest short leader on each
+        // side of (150, 150), across the plot's height.
+        let reach = f64::from(LEADER_MAX) + 20.0;
+        let (lo, hi) = (150.0 - reach, 150.0 + reach);
+        let steps = (2.0 * reach / 6.0) as usize;
+        let mut mesh: Vec<Vec<[f64; 2]>> = (0..=steps)
+            .map(|k| lo + 6.0 * k as f64)
+            .map(|x| vec![[x, 0.0], [x, 300.0]])
+            .collect();
+        mesh.extend((0..=50).map(|k| vec![[lo, 6.0 * f64::from(k)], [hi, 6.0 * f64::from(k)]]));
+        let lines: Vec<&[[f64; 2]]> = mesh.iter().map(Vec::as_slice).collect();
+        let place = |ats: &[[f64; 2]], far: bool| {
+            let mut out = None;
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let colour = crate::theme::pal(ui).text;
+                    let id = egui::Id::new(("far", ats.len(), far));
+                    let note = (ats, "a name", colour);
+                    out = if far {
+                        beside_lines_far(ui, &t, note, &lines, &[], Color32::BLACK, id)
+                    } else {
+                        beside_lines(ui, &t, note, &lines, &[], Color32::BLACK, false, id)
+                    };
+                });
+            });
+            out
+        };
+        let screen = |x: f64| t.position_from_point_x(x);
+        let caught = [[150.0, 150.0]];
+        assert!(place(&caught, false).is_none(), "no short place");
+        let (plate, [dot, near]) = place(&caught, true).expect("reached far");
+        assert!(plate.left() > screen(hi), "{plate:?} past the mesh");
+        assert!(dot.distance(near) > LEADER_MAX, "{dot:?} to {near:?}");
+        // A second point clear of the mesh: near it, its leader short.
+        let (plate, [dot, near]) = place(&[[150.0, 150.0], [600.0, 150.0]], true).expect("near");
+        assert!(
+            plate.left() > screen(500.0),
+            "{plate:?} by the second point"
+        );
+        assert!(dot.distance(near) <= LEADER_MAX);
     }
 
     /// Two segments cross where they pass through or touch each other,

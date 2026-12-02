@@ -172,7 +172,8 @@ impl View {
             }
             View::Autocorrelation => {
                 "How much each reading resembles the one a lag later: independent readings \
-                 stay inside the dashed band; a rise back to a peak means they repeat"
+                 stay inside the dashed band at about 95 lags in 100; a rise back to a peak means \
+                 they repeat"
             }
             View::Allan => {
                 "How much the rate's average scatters when averaged over longer and longer \
@@ -183,7 +184,7 @@ impl View {
             View::Cusum => {
                 "The running sum of each reading's distance from the mean, scaled by their \
                  long-run spread: readings with no change of level, correlated or not, stay \
-                 inside the dashed lines about 95 times in 100; a step in the level bends it \
+                 inside the dashed lines in about 95 takes in 100; a step in the level bends it \
                  into a V or a tent. The corner is marked only where the headline names \
                  a level change"
             }
@@ -967,6 +968,36 @@ fn state_levels(t: Option<&timegrapher_core::twostate::TwoState>) -> Option<[f64
     t.filter(|t| t.two_levels).map(|t| [t.low, t.high])
 }
 
+/// Names Readings Over Time's two dashed levels, on the upper one, across
+/// the plot (#2789).
+fn name_state_levels(
+    ui: &egui::Ui,
+    t: &egui_plot::PlotTransform,
+    c: &SeriesCheck,
+    (i, view): (usize, View),
+) {
+    let span = (t.bounds().min()[0], t.bounds().max()[0]);
+    let Some((upper, lines)) = state_level_lines(c, span) else {
+        return;
+    };
+    let id = ui.id().with(("state levels", i, view));
+    name_threshold(ui, t, upper, STATE_LEVELS, lines, Vec::new(), id);
+}
+
+/// A line to name (from, to) and the lines its name keeps off.
+type Named = ([[f64; 2]; 2], Vec<Vec<[f64; 2]>>);
+
+/// Where Readings Over Time's two levels are named, across `a` to `b`:
+/// the upper level, and the lines its name keeps off (both levels and
+/// each stretch's level). None without two levels.
+fn state_level_lines(c: &SeriesCheck, (a, b): (f64, f64)) -> Option<Named> {
+    let [lo, hi] = state_levels(c.two_state.as_ref())?;
+    let upper = hline(a, b, hi);
+    let mut lines = vec![upper.to_vec(), hline(a, b, lo).to_vec()];
+    lines.extend(level_lines(c).iter().map(|l| l.to_vec()));
+    Some((upper, lines))
+}
+
 /// The levels drawn across a series' readings, one line per stretch:
 /// only where the words name them (core's `Changes::named`, #1112). A
 /// split the headline turns down draws nothing; the stats line says why.
@@ -1168,6 +1199,7 @@ fn readings_plot(
         }
         p.pointer_coordinate().map(|at| at.x)
     });
+    name_state_levels(ui, &resp.transform, c, (i, r.view));
     let frame = *resp.transform.frame();
     crate::app::paint_key(
         ui.painter(),
@@ -1453,9 +1485,59 @@ fn periods_plot(ui: &mut egui::Ui, r: Row<'_>) {
     if let Some(n) = &names {
         n.draw(ui, &resp, &lines, &pts);
     }
-    for (k, (at, t)) in found.iter().chain(&headline).enumerate() {
+    let notes: Vec<_> = found.iter().chain(&headline).collect();
+    let line = [x_lo, x_hi, threshold];
+    periods_notes(ui, &resp.transform, line, &pts, &notes, short, (i, view));
+}
+
+/// The runs of `pts` that rise above `y`, each with the points on either
+/// side, so a run keeps the edges that climb to it.
+fn above(pts: &[[f64; 2]], y: f64) -> Vec<Vec<[f64; 2]>> {
+    let mut runs: Vec<Vec<[f64; 2]>> = Vec::new();
+    let mut run: Vec<[f64; 2]> = Vec::new();
+    for (k, p) in pts.iter().enumerate() {
+        if p[1] > y {
+            if run.is_empty() && k > 0 {
+                run.push(pts[k - 1]);
+            }
+            run.push(*p);
+        } else if !run.is_empty() {
+            run.push(*p);
+            runs.push(std::mem::take(&mut run));
+        }
+    }
+    if !run.is_empty() {
+        runs.push(run);
+    }
+    runs
+}
+
+/// The period search's notes: the name of its dashed line (`line`: from,
+/// to, at), then each found period's, `notes`, off it and off each other
+/// (#2789).
+fn periods_notes(
+    ui: &egui::Ui,
+    t: &egui_plot::PlotTransform,
+    [x_lo, x_hi, y]: [f64; 3],
+    pts: &[[f64; 2]],
+    notes: &[&([f64; 2], String)],
+    short: bool,
+    (i, view): (usize, View),
+) {
+    let fill = ui.visuals().extreme_bg_color.gamma_multiply(0.8);
+    let line = hline(x_lo, x_hi, y);
+    let id = ui.id().with(("threshold", i, view));
+    // The name keeps off the spikes that rise past the line, not off the
+    // noise under it, which fills a busy spectrum's whole line (Walter
+    // 124 on #2793).
+    let mut lines = above(pts, y);
+    lines.push(line.to_vec());
+    let mut avoid = name_threshold(ui, t, line, PERIODS_THRESHOLD, lines, Vec::new(), id);
+    for (k, (at, note)) in notes.iter().enumerate() {
         let id = ui.id().with(("point note", i, view, k));
-        marks::beside(ui, &resp.transform, *at, t, &pts, &[], fill, short, id);
+        if let Some(plate) = marks::beside(ui, t, *at, note, pts, &avoid, fill, short, id) {
+            avoid.push(plate);
+        }
     }
 }
 
@@ -1672,16 +1754,30 @@ fn autocorrelation_plot(ui: &mut egui::Ui, r: Row<'_>) {
                     .anchor(egui::Align2::RIGHT_TOP),
             );
         });
+    let upper = hline(0.0, x_hi, a.band);
+    let lower = hline(0.0, x_hi, -a.band);
+    let band_id = ui.id().with(("band", i, view));
+    let lines = vec![pts.clone(), upper.to_vec(), lower.to_vec()];
+    // The Ljung–Box note's place, kept clear of the band's name and the
+    // repeat's.
+    let t = &resp.transform;
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let w = ui.fonts_mut(|f| f.layout_no_wrap(ljung, font, pal.text_secondary));
+    let corner = t.position_from_point(&PlotPoint::new(x_hi, 1.35));
+    let ljung = egui::Rect::from_min_size(corner - egui::vec2(w.size().x, 0.0), w.size());
+    let avoid = name_threshold(
+        ui,
+        t,
+        upper,
+        AUTOCORRELATION_BAND,
+        lines,
+        vec![ljung],
+        band_id,
+    );
     if let Some([l, r]) = c.repeat_mark {
-        // The Ljung–Box note's place, kept clear of the repeat's.
-        let t = &resp.transform;
-        let font = egui::TextStyle::Small.resolve(ui.style());
-        let w = ui.fonts_mut(|f| f.layout_no_wrap(ljung, font, pal.text_secondary));
-        let corner = t.position_from_point(&PlotPoint::new(x_hi, 1.35));
-        let ljung = egui::Rect::from_min_size(corner - egui::vec2(w.size().x, 0.0), w.size());
         let note = format!("repeats at {}", secs(l));
         let id = ui.id().with(("point note", i, view));
-        marks::beside(ui, t, [l, r], &note, &pts, &[ljung], fill, short, id);
+        marks::beside(ui, t, [l, r], &note, &pts, &avoid, fill, short, id);
     }
 }
 
@@ -1865,16 +1961,29 @@ impl<'a> PlotNote<'a> {
 
 /// A plot's notes, placed in turn by [`marks::beside_lines`] off every
 /// line in `lines` (plot coordinates) and off the plates and leaders of
-/// those placed before it, each note's id `id` with its name.
+/// those placed before it, each note's id `id` with its name; the plates
+/// placed.
 fn plot_notes(
     ui: &egui::Ui,
     t: &egui_plot::PlotTransform,
     notes: &[Option<PlotNote<'_>>],
-    mut lines: Vec<Vec<[f64; 2]>>,
+    lines: Vec<Vec<[f64; 2]>>,
     id: egui::Id,
-) {
+) -> Vec<egui::Rect> {
+    plot_notes_off(ui, t, notes, lines, Vec::new(), id)
+}
+
+/// [`plot_notes`], each note kept off the plates in `avoid` too; `avoid`
+/// with the plates placed.
+fn plot_notes_off(
+    ui: &egui::Ui,
+    t: &egui_plot::PlotTransform,
+    notes: &[Option<PlotNote<'_>>],
+    mut lines: Vec<Vec<[f64; 2]>>,
+    mut avoid: Vec<egui::Rect>,
+    id: egui::Id,
+) -> Vec<egui::Rect> {
     let fill = ui.visuals().extreme_bg_color.gamma_multiply(0.8);
-    let mut avoid: Vec<egui::Rect> = Vec::new();
     for n in notes.iter().flatten() {
         let placed = (n.at.as_slice(), n.text.as_str(), n.colour);
         let on: Vec<&[[f64; 2]]> = lines.iter().map(Vec::as_slice).collect();
@@ -1892,12 +2001,90 @@ fn plot_notes(
         };
         lines.push(leader.map(plot).to_vec());
     }
+    avoid
+}
+
+/// What a CUSUM's dashed band is, named on the plot (#2789).
+pub(crate) const CUSUM_BAND: &str = "with no level change, inside in about 95 takes in 100";
+/// What an autocorrelation's dashed band is, named on the plot (#2789).
+pub(crate) const AUTOCORRELATION_BAND: &str =
+    "independent readings stay inside at about 95 lags in 100";
+/// What Readings Over Time's two dashed levels are, named on the upper
+/// one (#2789).
+pub(crate) const STATE_LEVELS: &str = "the two levels the readings flip between";
+/// What the period search's dashed line is, named on the plot (#2789).
+pub(crate) const PERIODS_THRESHOLD: &str = "score a period needs to be listed";
+
+/// A dashed threshold at height `y` across `x_lo`..`x_hi`, as a line
+/// the notes keep off (#2789: CUSUM, Autocorrelation, Periods and
+/// Readings Over Time drew theirs unnamed).
+fn hline(x_lo: f64, x_hi: f64, y: f64) -> [[f64; 2]; 2] {
+    [[x_lo, y], [x_hi, y]]
+}
+
+/// A line's name as it fits a plot `wide`: on one line, or broken at
+/// the space nearest its middle onto two where one line would take more
+/// than [`NAME_SHARE`] of the plot (Walter 124 on #2793: on plots 240 px
+/// wide the names found no place).
+fn fit_name(ui: &egui::Ui, text: &str, wide: f32) -> String {
+    let font = egui::FontId::proportional(marks::NAME_SIZE);
+    let g = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER));
+    let half = text.len() / 2;
+    let split = text
+        .match_indices(' ')
+        .map(|(k, _)| k)
+        .min_by_key(|k| k.abs_diff(half));
+    match split {
+        Some(k) if g.size().x + 2.0 * marks::NOTE_PAD > NAME_SHARE * wide => {
+            format!("{}\n{}", &text[..k], &text[k + 1..])
+        }
+        _ => text.to_owned(),
+    }
+}
+
+/// The share of a plot's width a line's name may take on one line.
+const NAME_SHARE: f32 = 0.6;
+
+/// How far apart, along a dashed threshold, the places its name may
+/// stand by are tried.
+const NAME_STEP: f32 = 60.0;
+
+/// Names a plot's dashed threshold `line` (from [`hline`]; `lines[0]`
+/// the plot's trace) in secondary text, as the Allan plot names its
+/// dashed line: by its right end, else further left along it, off every
+/// line in `lines` and off `avoid`; `avoid` with its plate, for the
+/// notes drawn after it.
+fn name_threshold(
+    ui: &egui::Ui,
+    t: &egui_plot::PlotTransform,
+    [[x_lo, y], [x_hi, _]]: [[f64; 2]; 2],
+    text: &str,
+    lines: Vec<Vec<[f64; 2]>>,
+    avoid: Vec<egui::Rect>,
+    id: egui::Id,
+) -> Vec<egui::Rect> {
+    let pal = theme::pal(ui);
+    let wide = (t.position_from_point_x(x_hi) - t.position_from_point_x(x_lo)).abs();
+    let steps = (wide / NAME_STEP).ceil().max(1.0);
+    let places: Vec<[f64; 2]> = (0..=steps as u32)
+        .map(|k| [x_hi - (x_hi - x_lo) * f64::from(k) / f64::from(steps), y])
+        .collect();
+    let name = fit_name(ui, text, t.frame().width());
+    let on: Vec<&[[f64; 2]]> = lines.iter().map(Vec::as_slice).collect();
+    let fill = ui.visuals().extreme_bg_color.gamma_multiply(0.8);
+    let named = (places.as_slice(), name.as_str(), pal.text_secondary);
+    let mut avoid = avoid;
+    let id = id.with("threshold");
+    avoid.extend(marks::beside_lines_far(ui, t, named, &on, &avoid, fill, id).map(|p| p.0));
+    avoid
 }
 
 /// The CUSUM over the session, with its band and where the level changes.
 fn cusum_plot(ui: &mut egui::Ui, r: Row<'_>) {
     let Row {
+        i,
         c,
+        view,
         colour,
         plot_w,
         base,
@@ -1917,7 +2104,8 @@ fn cusum_plot(ui: &mut egui::Ui, r: Row<'_>) {
         .collect();
     let m = pts.iter().map(|p| p[1].abs()).fold(1.6, f64::max) * 1.1;
     let grid = strength::Grid::new(time_grid, even_grid).zero_y();
-    grid.on(base)
+    let resp = grid
+        .on(base)
         .x_axis_formatter(clear_of_edge(plot_w, length_text))
         .y_axis_formatter(|m, _| plain(m.value, m.step_size))
         .default_y_bounds(-m, m)
@@ -1943,6 +2131,20 @@ fn cusum_plot(ui: &mut egui::Ui, r: Row<'_>) {
                 );
             }
         });
+    if let (Some(a), Some(b)) = (pts.first(), pts.last()) {
+        let upper = hline(a[0], b[0], cu.band);
+        let lower = hline(a[0], b[0], -cu.band);
+        let id = ui.id().with(("band", i, view));
+        name_threshold(
+            ui,
+            &resp.transform,
+            upper,
+            CUSUM_BAND,
+            vec![pts, upper.to_vec(), lower.to_vec()],
+            Vec::new(),
+            id,
+        );
+    }
 }
 
 /// The STFT or wavelet map of the series.

@@ -566,7 +566,7 @@ fn the_sentence_states_the_wave_then_the_heavy_spot() {
     assert_eq!(f.text, f.sentence());
     assert_eq!(
         f.text,
-        "Once-round wave over 4 upright positions: 384.1 ± 1.5 s/d each way from the mean, \
+        "Once-round wave over 4 upright positions: 384.1 ± 1.5 s/d each way from the average, \
          fastest at 181 ± 1° (nearest 6H at the top). Twice-round terms: cos 2α +25.9 ± \
          1.0 s/d. Amplitude 180°. Heavy spot hangs lowest with 6H at the top (181 ± 1°). The \
          heavy spot is from the fit at each position's own amplitude, so it rests on the lift \

@@ -127,3 +127,44 @@ fn a_position_says_how_its_beat_error_was_given() {
     );
     assert_eq!(caveat_condition("Dial Up", &Caveat::LiftUnknown), None);
 }
+
+/// Each report names a position in its notes as its table names it
+/// (Hugh 102 on #2128): Dynamic Poise by the hour, "Crown Down (9H)",
+/// the Positions Test with both codes, "Crown Up (CU, 3H)".
+#[test]
+fn a_reports_notes_name_a_stop_as_its_table_does() {
+    let s = crate::scenarios::steady_red(330.0, 0.0, 7);
+    let log = crate::scenarios::beat_log(&s, 7);
+    let clipped = |position| {
+        let mut m = session::measure(&log, None, 0.0, log.duration_s);
+        m.clipped_beats = 10;
+        m.clipped_fraction = 0.1;
+        Reading {
+            label: String::new(),
+            position,
+            wind_h: None,
+            date: None,
+            notes: None,
+            duration_s: log.duration_s,
+            bph: 28_800,
+            bph_set: None,
+            bph_set_from: None,
+            measurement: m,
+            cycles: Vec::new(),
+            shape: None,
+            reference: None,
+        }
+    };
+    let h = Header::default();
+    let text = poise(&h, &[clipped(Position::H9)]);
+    assert!(
+        text.contains("\n- Crown Down (9H): clipping on 10% of beats\n"),
+        "{text}"
+    );
+    assert!(!text.contains("(CD"), "{text}");
+    let text = positions(&h, &[clipped(Position::H3)], None);
+    assert!(
+        text.contains("\n- Crown Up (CU, 3H): clipping on 10% of beats\n"),
+        "{text}"
+    );
+}

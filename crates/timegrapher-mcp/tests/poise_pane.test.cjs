@@ -29,7 +29,7 @@ const picture = {
   wave: [[0, 1], [180, -1], [360, 1]],
   fastest: { at: 60, rate_s_per_day: 3, name: "Fastest 2H" },
   slowest_deg: 240,
-  mean: { at: 0.5, rate_s_per_day: 0.5, name: "Mean +0.5", figure: "+0.5" }, unit: "s/d", mean_title: "Mean", rate_title: "Rate",
+  mean: { at: 0.5, rate_s_per_day: 0.5, name: "Average +0.5", figure: "+0.5" }, unit: "s/d", mean_title: "Average", rate_title: "Rate",
   axis: [-4, 4, 2], key: ["Upright positions (5)", "Fitted wave"],
   heavy: ["Heavy spot", "8H at the top, 240 ± 20°"], hours,
   title: "Dynamic Poise", hour_axis: "Hour at the top", dial_key: "Further out = faster, s/d",
@@ -41,7 +41,7 @@ test("the table gives each upright position's rate, then the mean", () => {
   assert.ok(markup.includes("<h2>Dynamic Poise</h2>"), markup);
   assert.ok(markup.includes('<th>Rate<span class="unit">s/d</span></th>'), markup);
   assert.ok(/<tr data-pos="3H"><td>3H<\/td><td>3<\/td><\/tr>/.test(markup), markup);
-  assert.ok(markup.includes('<tr class="avg"><td>Mean</td><td>+0.5</td></tr>'), markup);
+  assert.ok(markup.includes('<tr class="avg"><td>Average</td><td>+0.5</td></tr>'), markup);
   assert.ok(markup.includes("8H at the top, 240 ± 20°"), "the heavy spot stays in view");
   assert.ok(/<details class="info">[\s\S]*Core words on the fit\.[\s\S]*<\/details>/.test(markup), "core's words behind the i");
 });
@@ -57,7 +57,7 @@ test("Plot draws 12H at both ends, the wave, the mean and the fastest hour", () 
   assert.equal((svg.match(/>12H</g) || []).length, 2, "12H at both ends");
   assert.equal((svg.match(/data-pos="12H"/g) || []).length, 1, "one lane");
   assert.equal((svg.match(/<g class="lane" data-pos="12H"[\s\S]*?<\/g>/)[0].match(/r="4.2"/g) || []).length, 2, "its point at each end");
-  assert.ok(svg.includes(">Fastest 2H<") && svg.includes(">Mean +0.5<") && svg.includes(">Hour at the top<"));
+  assert.ok(svg.includes(">Fastest 2H<") && svg.includes(">Average +0.5<") && svg.includes(">Hour at the top<"));
   assert.ok(markup.includes(">Upright positions (5)<") && markup.includes(">Fitted wave<"), "the key over both charts");
 });
 

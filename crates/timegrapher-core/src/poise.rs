@@ -943,7 +943,7 @@ impl PoiseFit {
         let rate = |t: &Term, signed| figure_with_pm(t.value, t.se, base_digits::RATE, signed);
         let w = &self.wave;
         let mut s = format!(
-            "Once-round wave over {} upright positions: {} s/d each way from the mean",
+            "Once-round wave over {} upright positions: {} s/d each way from the average",
             self.positions,
             rate(&w.size, false),
         );

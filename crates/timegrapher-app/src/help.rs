@@ -3,6 +3,7 @@
 
 use std::sync::LazyLock;
 use timegrapher_core::distribution::{self, STRETCH_S};
+use timegrapher_core::figure_text::duration_text;
 use timegrapher_core::live::MIN_SNR;
 use timegrapher_core::measure::{RATE_SE_MIN_S, RATE_WINDOW_S};
 use timegrapher_core::steadiness::{ISO_BIN_DEG, ISO_MIN_BINS, ISO_MIN_READINGS};
@@ -229,8 +230,9 @@ pub static POSITION: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      readings, profile, distributions and Steadiness then use only this position's beats."
             .into(),
         format!(
-            "- The settling after a move, the guided tests' Settle ({SETTLE_S:.0} s unless \
-     set), is left out of the readings. A saved take notes each position."
+            "- The settling after a move, the guided tests' Settle ({} unless set), is left \
+     out of the readings. A saved take notes each position.",
+            duration_text(SETTLE_S)
         ),
     ])
 });
@@ -453,8 +455,8 @@ const STEADY_AUTOCORRELATION: &[&str] = &[
     "How much each reading resembles the one a given time later.",
     "## What It Shows",
     "- Across: the lag. Up: the correlation, from −1 to +1.",
-    "- Independent readings stay inside the dashed band. A rise back to a peak outside it \
-     can mean the readings repeat at that lag.",
+    "- Independent readings stay inside the dashed band at about 95 lags in 100. A rise back \
+     to a peak outside it can mean the readings repeat at that lag.",
     "- The first clear repeat is marked with its lag: a peak well outside the band, after the \
      curve fell well below it, that comes back near twice its lag.",
     "- A lone peak isn't marked, since a cycle repeats and a chance bump doesn't.",
@@ -479,7 +481,7 @@ const STEADY_CUSUM: &[&str] = &[
     "The running sum of each reading's distance from the mean: a change of level bends it.",
     "## What It Shows",
     "- Scaled by the readings' long-run spread, so readings with no change of level stay \
-     inside the dashed lines about 95 times in 100, correlated or not.",
+     inside the dashed lines in about 95 takes in 100, correlated or not.",
     "- A step in the level bends the line into a V or a tent. Its corner is marked only where \
      the headline names a level change.",
 ];
@@ -584,11 +586,14 @@ pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "2. Turn the watch to the position the banner names: dial up, dial down, crown \
      down, crown left, crown up, then crown right."
             .into(),
-        format!("3. It settles for the time under Settle ({SETTLE_S:.0} s unless set otherwise)."),
         format!(
-            "4. Then it's measured for the time under Each Position ({:.0} s unless set \
+            "3. It settles for the time under Settle ({} unless set otherwise).",
+            duration_text(SETTLE_S)
+        ),
+        format!(
+            "4. Then it's measured for the time under Each Position ({} unless set \
      otherwise). Start Measurement goes on once the watch is turned.",
-            crate::guided::MEASURE_S
+            duration_text(crate::guided::MEASURE_S)
         ),
         "5. After the sixth position the test ends by itself and keeps the take.".into(),
         "## What It Shows".into(),
@@ -665,8 +670,8 @@ pub static DYNAMIC_POISE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
             .into(),
         "- The Current Position card turns to 10 for the test.".into(),
         "## What It Shows".into(),
-        "- The table gives each position's rate, its difference from the mean, amplitude and \
-     beat error, then the means."
+        "- The table gives each position's rate, its difference from the average, amplitude \
+     and beat error, then the Average row."
             .into(),
         "- The picture has each rate at the hour that was at the top, with its ±.".into(),
         format!(
@@ -909,14 +914,14 @@ mod tests {
     /// under the control that sets it (#684).
     #[test]
     fn the_help_states_the_defaults_in_use() {
-        let settle = format!("Settle ({SETTLE_S:.0} s unless");
+        let settle = format!("Settle ({} unless", duration_text(SETTLE_S));
         assert!(super::POSITION.concat().contains(&settle));
         let lift = format!("Lift is the default {DEFAULT_LIFT_DEG:.0}°");
         assert!(super::CALIBRE.concat().contains(&lift));
         let test = super::POSITIONS_TEST.concat();
         let measure = format!(
-            "time under Each Position ({:.0} s unless",
-            crate::guided::MEASURE_S
+            "time under Each Position ({} unless",
+            duration_text(crate::guided::MEASURE_S)
         );
         assert!(test.contains(&settle) && test.contains(&measure), "{test}");
         assert!(!test.contains("under Measure"), "{test}");
