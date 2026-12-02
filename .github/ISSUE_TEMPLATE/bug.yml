@@ -1,7 +1,7 @@
 name: Something broke
 description: A crash, a hang, a wrong screen, a command that fails, or the microphone not working.
 title: "Bug: "
-labels: ["bug"]
+labels: ["type:bug", "found:user"]
 body:
   - type: markdown
     attributes:

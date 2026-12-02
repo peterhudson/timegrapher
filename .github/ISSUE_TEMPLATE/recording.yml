@@ -1,7 +1,7 @@
 name: Contribute a recording
 description: Share a recording of a watch for the public test corpus, with no problem to report.
 title: "Recording: "
-labels: ["recording"]
+labels: ["type:data", "area:core"]
 body:
   - type: markdown
     attributes:

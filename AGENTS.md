@@ -171,3 +171,6 @@ commit messages or the PR body. Recordings other than the public corpus
 Open a new issue only for a real, confirmed problem you found that your PR does not
 fix and that would otherwise be lost. Say how to reproduce it. Do not open issues for
 plans, questions or notes; ask those in a comment on your PR instead.
+If your account can set labels, give the issue its `type:`, `area:` and (for a bug)
+`found:` labels when you open it, as `docs/developer/labels.md` defines them. If it
+cannot, leave them: the issue gets `needs-triage` and the maintainer's team adds them.

@@ -1,7 +1,7 @@
 name: A reading looks wrong
 description: Rate, amplitude or beat error disagrees with another timegrapher, or jumps about when the watch should be steady.
 title: "Reading: "
-labels: ["reading"]
+labels: ["type:bug", "found:user"]
 body:
   - type: markdown
     attributes:
