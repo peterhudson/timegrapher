@@ -14,6 +14,8 @@ pub(crate) use complication_grid::complication_hover_ids;
 use complication_grid::{complication_grid, complication_text};
 mod free_grid;
 mod heard;
+mod step_drawing;
+mod step_line;
 mod words;
 use crate::app::Position;
 use crate::theme;
@@ -899,14 +901,9 @@ impl Test {
     }
 }
 
-/// The title for the position under way, with its buttons' code: "Crown
-/// Down (9H, 1 of 8)", "Dial Up (DU, 1 of 6, 24.1 h After Full Wind)",
-/// "Complication On (2 of 3)" (its name is its code, Hugh on #2128).
-fn step_title(test: &Test) -> String {
-    step_title_at(test, test.step)
-}
-
-/// [`step_title`] for step `step`.
+/// The title for step `step`, with its buttons' code: "Crown Down (9H, 1
+/// of 8)", "Dial Up (DU, 1 of 6, 24.1 h After Full Wind)", "Complication
+/// On (2 of 3)" (its name is its code, Hugh on #2128).
 fn step_title_at(test: &Test, step: usize) -> String {
     let i = step.min(test.order().len() - 1);
     let (name, n, of) = (test.step_name(i), step + 1, test.order().len());
@@ -921,7 +918,8 @@ fn step_title_at(test: &Test, step: usize) -> String {
 }
 
 /// The step panel at the top of the pane while the test runs, one height
-/// throughout: the position, a chip for each of the six (done, now, to
+/// throughout: the step drawing at its left (the watch as it should be
+/// seen, #2672), the position, a chip for each of the six (done, now, to
 /// come), a progress bar for its settling and measuring, one line of what
 /// happens next, and Pause and Restart. Stop Test… is on the Listen card.
 pub(crate) fn banner(
@@ -937,53 +935,73 @@ pub(crate) fn banner(
         .inner_margin(egui::Margin::symmetric(14, 10));
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let (title, mut detail, frac) = phase_words(test, phase);
-        if let Some(n) = note {
-            detail = format!("{detail} · {n}");
+        match step_drawing::shown(test, phase) {
+            Some(drawn) => {
+                ui.horizontal_top(|ui| {
+                    step_drawing::draw(ui, drawn);
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| action = step_panel(ui, test, phase, note));
+                });
+            }
+            None => action = step_panel(ui, test, phase, note),
         }
-        let (first_w, restart_w) = slot_widths(ui, test);
-        // The step's buttons on the title's line where every title the
-        // test can show fits beside them, else on a row of their own: the
-        // title is never cut, and the panel keeps one height (#1955).
-        let slots_w = first_w + restart_w + 2.0 * ui.spacing().item_spacing.x;
-        let font = theme::semibold(15.0);
-        let widest = titles(test)
-            .into_iter()
-            .map(|t| ui.fonts_mut(|f| f.layout_no_wrap(t, font.clone(), pal.text).size().x))
-            .fold(0.0_f32, f32::max);
-        let beside = ui.available_width() - slots_w >= widest;
-        let title_label = |ui: &mut egui::Ui| {
-            ui.add(
-                egui::Label::new(RichText::new(&title).font(font.clone()).color(pal.text)).wrap(),
-            );
-        };
-        if beside {
-            ui.horizontal(|ui| {
-                let title_w = ui.available_width() - slots_w;
-                ui.allocate_ui_with_layout(
-                    Vec2::new(title_w, 26.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.set_width(title_w);
-                        title_label(ui);
-                    },
-                );
-                action = step_buttons(ui, test, phase, first_w, restart_w);
-            });
-        } else {
-            title_label(ui);
-            ui.horizontal(|ui| action = step_buttons(ui, test, phase, first_w, restart_w));
-        }
-        // What happens next, wrapped over up to two lines' room, never
-        // cut (Hugh on #1955).
-        detail_line(ui, &detail, test);
-        ui.add_space(4.0);
-        ui.add(
-            egui::ProgressBar::new(frac.clamp(0.0, 1.0))
-                .desired_height(6.0)
-                .fill(pal.accent),
-        );
     });
+    action
+}
+
+/// The step panel beside its drawing: the title and buttons, what happens
+/// next with the chips, and the progress bar.
+fn step_panel(ui: &mut egui::Ui, test: &Test, phase: Phase, note: Option<&str>) -> Option<Action> {
+    let pal = theme::pal(ui);
+    let mut action = None;
+    // The panel's own width, before a row of buttons wider than it can
+    // widen it: what happens next wraps at the same width in every phase.
+    let room = ui.available_width();
+    ui.set_width(room);
+    let (title, mut detail, frac) = phase_words(test, phase);
+    if let Some(n) = note {
+        detail = format!("{detail} · {n}");
+    }
+    let (first_w, restart_w) = slot_widths(ui, test);
+    // The step's buttons on the title's line where every title the
+    // test can show fits beside them, else on a row of their own: the
+    // title is never cut, and the panel keeps one height (#1955).
+    let slots_w = first_w + restart_w + 2.0 * ui.spacing().item_spacing.x;
+    let font = theme::semibold(15.0);
+    let widest = titles(test)
+        .into_iter()
+        .map(|t| ui.fonts_mut(|f| f.layout_no_wrap(t, font.clone(), pal.text).size().x))
+        .fold(0.0_f32, f32::max);
+    let beside = ui.available_width() - slots_w >= widest;
+    let title_label = |ui: &mut egui::Ui| {
+        ui.add(egui::Label::new(RichText::new(&title).font(font.clone()).color(pal.text)).wrap());
+    };
+    if beside {
+        ui.horizontal(|ui| {
+            let title_w = ui.available_width() - slots_w;
+            ui.allocate_ui_with_layout(
+                Vec2::new(title_w, 26.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(title_w);
+                    title_label(ui);
+                },
+            );
+            action = step_buttons(ui, test, phase, first_w, restart_w);
+        });
+    } else {
+        title_label(ui);
+        ui.horizontal(|ui| action = step_buttons(ui, test, phase, first_w, restart_w));
+    }
+    // What happens next, wrapped over up to two lines' room, never
+    // cut (Hugh on #1955).
+    step_line::detail_line(ui, &detail, test, room);
+    ui.add_space(4.0);
+    ui.add(
+        egui::ProgressBar::new(frac.clamp(0.0, 1.0))
+            .desired_height(6.0)
+            .fill(pal.accent),
+    );
     action
 }
 
@@ -1017,10 +1035,15 @@ fn turn_title(test: &Test, i: usize) -> String {
 /// The step panel's title, what is happening, and how far through its
 /// settling and measuring the position is.
 fn phase_words(test: &Test, phase: Phase) -> (String, String, f32) {
+    phase_words_at(test, test.step, phase)
+}
+
+/// [`phase_words`] at step `step`.
+fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f32) {
     let (settle, measure) = (test.settle_s, test.measure_s);
     match phase {
         Phase::Settling(left) => (
-            step_title(test),
+            step_title_at(test, step),
             format!(
                 "Letting the watch settle, {:.0} s",
                 timegrapher_core::measure::settle_seconds(left)
@@ -1028,27 +1051,27 @@ fn phase_words(test: &Test, phase: Phase) -> (String, String, f32) {
             ((settle - left) / (settle + measure)) as f32,
         ),
         Phase::Measuring(done) => (
-            step_title(test),
+            step_title_at(test, step),
             format!("Measuring, {done:.0} s of {}", duration_text(measure)),
             ((settle + done) / (settle + measure)) as f32,
         ),
         Phase::Paused => (
-            step_title(test),
+            step_title_at(test, step),
             format!(
                 "Paused. Resume settles and measures {} again from the start; until \
                  then the strip marks the time {}.",
-                test.step_name(test.step),
+                test.step_name(step),
                 test.kind.not_used()
             ),
             0.0,
         ),
-        Phase::Turn => match test.next_position() {
+        Phase::Turn => match test.order().get(step + 1).copied() {
             Some(_) if test.kind == Kind::Complication => {
-                let next = test.step_code(test.step + 1);
+                let next = test.step_code(step + 1);
                 // A whole sentence of its own, as the other tests' are
                 // (#2003): never a lower-case end to the title's.
                 (
-                    turn_title(test, test.step),
+                    turn_title(test, step),
                     format!(
                         "When it's {}, press Start {next} Measurement. Until then the strip \
                          reads {}.",
@@ -1059,7 +1082,7 @@ fn phase_words(test: &Test, phase: Phase) -> (String, String, f32) {
                 )
             }
             Some(p) if test.kind == Kind::Poise => (
-                turn_title(test, test.step),
+                turn_title(test, step),
                 format!(
                     "Turn the watch 45°, to {} ({}) at the top, then press Start {} \
                      Measurement. Until then the strip marks it Not Used.",
@@ -1071,7 +1094,7 @@ fn phase_words(test: &Test, phase: Phase) -> (String, String, f32) {
             ),
             // The position first, whole (Hugh on #1955).
             Some(p) => (
-                turn_title(test, test.step),
+                turn_title(test, step),
                 format!(
                     "Turn the watch to it, then press Start {} Measurement. Until then \
                      the strip marks it Not Used.",
@@ -1080,7 +1103,7 @@ fn phase_words(test: &Test, phase: Phase) -> (String, String, f32) {
                 1.0,
             ),
             None => (
-                turn_title(test, test.step),
+                turn_title(test, step),
                 "Reading them together and keeping the take…".to_string(),
                 1.0,
             ),
@@ -1211,89 +1234,6 @@ fn step_buttons(
         }
     }
     action
-}
-
-/// What is happening, wrapped in two lines' room or more, and the chips.
-fn detail_line(ui: &mut egui::Ui, detail: &str, test: &Test) {
-    let pal = theme::pal(ui);
-    let chips_w = test.order().len() as f32 * (chip_w(test.kind) + 4.0) + 8.0;
-    let room = ui.available_width();
-    let detail_w = if room >= chips_w + 60.0 {
-        room - chips_w
-    } else {
-        room
-    };
-    let two_lines = 2.0 * ui.text_style_height(&egui::TextStyle::Small) + 4.0;
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(
-            Vec2::new(detail_w, two_lines),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                ui.set_width(detail_w);
-                ui.set_min_height(two_lines);
-                ui.add(
-                    egui::Label::new(RichText::new(detail).small().color(pal.text_secondary))
-                        .wrap(),
-                );
-            },
-        );
-        step_chips(ui, test);
-    });
-}
-
-/// The six positions as chips after what the step is doing: done, the one
-/// under way, and those to come, each its code. Left out where the panel
-/// has no room for them.
-fn step_chips(ui: &mut egui::Ui, test: &Test) {
-    let pal = theme::pal(ui);
-    let font = egui::FontId::proportional(11.0);
-    let (w, h, gap) = (chip_w(test.kind), 16.0, 4.0);
-    let all = test.order().len() as f32 * (w + gap);
-    if ui.available_width() < all + 8.0 {
-        return;
-    }
-    ui.add_space(ui.available_width() - all);
-    let done = test.stretches().len();
-    for i in 0..test.order().len() {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
-        let (fill, ink) = if i < done {
-            (pal.accent.gamma_multiply(0.35), pal.text)
-        } else if i == test.step {
-            (pal.accent, egui::Color32::WHITE)
-        } else {
-            (egui::Color32::TRANSPARENT, pal.text_tertiary)
-        };
-        ui.painter().rect(
-            rect,
-            4.0,
-            fill,
-            egui::Stroke::new(1.0_f32, pal.accent.gamma_multiply(0.6)),
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            test.step_code(i),
-            font.clone(),
-            ink,
-        );
-        let state = if i < done {
-            "measured"
-        } else if i == test.step {
-            "under way"
-        } else {
-            "to come"
-        };
-        resp.on_hover_text(format!("{}: {state}", test.step_name(i)));
-    }
-}
-
-/// A chip's width: room for "10H30" in the Dynamic Poise test.
-fn chip_w(kind: Kind) -> f32 {
-    match kind {
-        Kind::Positions | Kind::Complication => 26.0,
-        Kind::Poise => 38.0,
-    }
 }
 
 /// The figures as the pane writes them, by core's `figure_text`: signed

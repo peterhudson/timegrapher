@@ -1,0 +1,328 @@
+//! Tests of the guided tests' step drawing (#2672): each of the 14
+//! positions drawn as core's pose says, and the move into it shown only
+//! while the test waits to be turned.
+
+use super::*;
+use timegrapher_core::pose::Face;
+
+/// What one drawing painted: the tile, the texts, the filled polygons
+/// with their fill, and the palette it drew with.
+struct Painted {
+    tile: Rect,
+    texts: Vec<String>,
+    polys: Vec<(Vec<Pos2>, Color32)>,
+    pal: &'static theme::Palette,
+}
+
+fn paint(shown: (Position, Option<Turn>)) -> Painted {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut tile = Rect::NOTHING;
+    let mut pal = None;
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
+        ..Default::default()
+    };
+    let out = ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            pal = Some(theme::pal(ui));
+            tile = draw(ui, shown);
+        });
+    });
+    let mut texts = Vec::new();
+    let mut polys = Vec::new();
+    for c in &out.shapes {
+        match &c.shape {
+            Shape::Text(t) => texts.push(t.galley.text().to_string()),
+            Shape::Path(p) if p.closed && p.fill != Color32::TRANSPARENT => {
+                polys.push((p.points.clone(), p.fill));
+            }
+            _ => {}
+        }
+    }
+    Painted {
+        tile,
+        texts,
+        polys,
+        pal: pal.expect("drawn"),
+    }
+}
+
+/// The angle of `p` round `c`, degrees clockwise from straight up.
+fn bearing(c: Pos2, p: Pos2) -> f64 {
+    let d = p - c;
+    f64::from(d.x.atan2(-d.y).to_degrees()).rem_euclid(360.0)
+}
+
+fn centre_of(points: &[Pos2]) -> Pos2 {
+    let n = points.len() as f32;
+    let sum = points.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2());
+    (sum / n).to_pos2()
+}
+
+/// Every one of the 14 steps, the six of the Positions Test and the
+/// eight of the Dynamic Poise test, is drawn as core's pose says: the
+/// hour at the top written over it (none lying flat), the dial's numbers
+/// only where the dial faces the watchmaker, and the crown on its side.
+#[test]
+fn each_of_the_fourteen_steps_draws_its_face_top_hour_and_crown() {
+    let mut drawn = 0;
+    for test in [Test::new(), Test::poise()] {
+        for &p in test.order() {
+            let seen = pose::pose(p.core());
+            let got = paint((p, None));
+            let at = format!("{:?} {p:?}", test.kind);
+            // The hour at the top, alone at the tile's top.
+            let tops: Vec<&String> = got.texts.iter().filter(|t| t.contains('H')).collect();
+            match seen.top_code {
+                Some(code) => assert_eq!(tops, [code], "{at}: {:?}", got.texts),
+                None => assert!(tops.is_empty(), "{at}: {:?}", got.texts),
+            }
+            // The dial's 12 shows only with the dial facing.
+            let dial = got.texts.iter().any(|t| t == "12");
+            assert_eq!(dial, seen.face == Face::Dial, "{at}: {:?}", got.texts);
+            // The crown: the watch's one four-cornered block in the
+            // positions ink, on the side core names.
+            let crowns: Vec<&Vec<Pos2>> = got
+                .polys
+                .iter()
+                .filter(|(pts, fill)| pts.len() == 4 && *fill == got.pal.positions)
+                .map(|(pts, _)| pts)
+                .collect();
+            assert_eq!(crowns.len(), 1, "{at}");
+            let centre = watch_rect(got.tile).center();
+            let deg = bearing(centre, centre_of(crowns[0]));
+            let off = (deg - seen.crown_deg + 180.0).rem_euclid(360.0) - 180.0;
+            assert!(
+                off.abs() < 2.0,
+                "{at}: crown at {deg:.1}°, core says {}",
+                seen.crown_deg
+            );
+            drawn += 1;
+        }
+    }
+    assert_eq!(drawn, 14);
+}
+
+/// The arrow's head: the one three-cornered fill in the accent.
+fn heads(got: &Painted) -> Vec<Pos2> {
+    got.polys
+        .iter()
+        .filter(|(pts, fill)| pts.len() == 3 && *fill == got.pal.accent)
+        .map(|(pts, _)| pts[0])
+        .collect()
+}
+
+/// Measuring, the drawing is the position under way and has no arrow;
+/// waiting to be turned, it is the next position with the move into it,
+/// and the last position measured has no next. The Complication Test,
+/// in one position throughout, has no drawing.
+#[test]
+fn the_drawing_shows_the_next_position_and_its_move_only_while_turning() {
+    let mut test = Test::new();
+    test.step = 2;
+    assert_eq!(
+        shown(&test, Phase::Measuring(3.0)),
+        Some((Position::CrownDown, None))
+    );
+    assert_eq!(
+        shown(&test, Phase::Turn),
+        Some((Position::CrownLeft, Some(Turn::Rotate { deg: 90.0 })))
+    );
+    test.step = 0;
+    assert_eq!(
+        shown(&test, Phase::Turn),
+        Some((Position::DialDown, Some(Turn::TurnOver)))
+    );
+    test.step = 5;
+    assert_eq!(
+        shown(&test, Phase::Turn),
+        Some((Position::CrownRight, None))
+    );
+    assert!(heads(&paint((Position::CrownDown, None))).is_empty());
+    let complication = Test::complication(Position::DialUp);
+    assert_eq!(shown(&complication, Phase::Measuring(1.0)), None);
+    assert_eq!(shown(&complication, Phase::Turn), None);
+}
+
+/// Each Dynamic Poise turn is drawn clockwise, the way core turns it:
+/// the arrow's head lies clockwise of where its arc starts, round the
+/// watch's middle, on the side away from the crown.
+#[test]
+fn a_poise_turn_is_drawn_clockwise_away_from_the_crown() {
+    let mut test = Test::poise();
+    for step in 0..test.order().len() - 1 {
+        test.step = step;
+        let drawn = shown(&test, Phase::Turn).expect("a next stop");
+        let got = paint(drawn);
+        let tips = heads(&got);
+        assert_eq!(tips.len(), 1, "step {step}");
+        let centre = watch_rect(got.tile).center();
+        let crown = pose::pose(drawn.0.core()).crown_deg;
+        let tip = bearing(centre, tips[0]);
+        // 45° of arc centred opposite the crown: the head ends 22.5° on
+        // clockwise of the far side.
+        let want = (crown + 180.0 + 22.5).rem_euclid(360.0);
+        let off = (tip - want + 180.0).rem_euclid(360.0) - 180.0;
+        assert!(
+            off.abs() < 4.0,
+            "step {step}: head at {tip:.1}°, want {want:.1}°"
+        );
+    }
+}
+
+/// The step panel keeps the drawing in its own place at its left for
+/// every step of both tests, and leaves it out of the Complication Test.
+#[test]
+fn the_step_panel_draws_the_watch_at_its_left() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    for (test, drawn) in [
+        (Test::new(), true),
+        (Test::poise(), true),
+        (Test::complication(Position::DialUp), false),
+    ] {
+        let mut lefts = Vec::new();
+        let mut test = test.timed(10.0, 30.0);
+        for step in 0..test.order().len().max(1) {
+            test.step = step;
+            for phase in [Phase::Settling(5.0), Phase::Measuring(10.0), Phase::Turn] {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 400.0))),
+                    ..Default::default()
+                };
+                let mut pal = None;
+                let out = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        pal = Some(theme::pal(ui));
+                        super::super::banner(ui, &test, phase, None);
+                    });
+                });
+                let card = pal.expect("drawn").card;
+                let tile = out.shapes.iter().find_map(|c| match &c.shape {
+                    Shape::Rect(r) if r.fill == card && r.rect.width() == SIZE => Some(r.rect),
+                    _ => None,
+                });
+                assert_eq!(
+                    tile.is_some(),
+                    drawn,
+                    "{:?} step {step} {phase:?}",
+                    test.kind
+                );
+                lefts.extend(tile.map(|t| t.min));
+            }
+        }
+        lefts.dedup();
+        assert!(
+            lefts.len() <= 1,
+            "{:?}: the drawing moved: {lefts:?}",
+            test.kind
+        );
+    }
+}
+
+/// Every arrow head, all three corners, clears the case ring round the
+/// watch, for each move of both tests into an upright position (Walter on
+/// #2819: the inner barb touched the ring).
+#[test]
+fn every_arrow_head_clears_the_case() {
+    for mut test in [Test::new(), Test::poise()] {
+        for step in 0..test.order().len() - 1 {
+            test.step = step;
+            let drawn = shown(&test, Phase::Turn).expect("a next position");
+            if !drawn.0.core().is_vertical() {
+                continue;
+            }
+            let got = paint(drawn);
+            let watch = watch_rect(got.tile);
+            // The case ring's outer edge: radius 40 and a 4.5 line on the
+            // watch's 100 grid.
+            let k = (watch.width() - 2.0 * WATCH_INSET) / 100.0;
+            let ring = (40.0 + 4.5 / 2.0) * k;
+            let corners: Vec<Pos2> = got
+                .polys
+                .iter()
+                .filter(|(pts, fill)| pts.len() == 3 && *fill == got.pal.accent)
+                .flat_map(|(pts, _)| pts.clone())
+                .collect();
+            assert_eq!(corners.len(), 3, "{:?} step {step}", test.kind);
+            for c in corners {
+                let r = (c - watch.center()).length();
+                assert!(
+                    r >= ring + 1.0,
+                    "{:?} step {step}: a corner {r:.1} pt out, the ring to {ring:.1}",
+                    test.kind
+                );
+            }
+        }
+    }
+}
+
+/// The step panel keeps one height through every step and phase of both
+/// tests, at every width, the narrow ones where what happens next wraps
+/// beside the drawing included (Walter on #2819: at 800 the Dynamic Poise
+/// turn grew the panel by a line, so the pane under it jumped).
+#[test]
+fn the_step_panel_keeps_one_height_beside_the_drawing() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    for test in [Test::new(), Test::poise()] {
+        let mut test = test.timed(20.0, 60.0);
+        for w in [420.0, 500.0, 600.0, 700.0, 800.0, 1000.0, 1400.0, 2560.0] {
+            let mut heights = Vec::new();
+            for step in 0..test.order().len() {
+                test.step = step;
+                for phase in [
+                    Phase::Settling(12.0),
+                    Phase::Measuring(30.0),
+                    Phase::Paused,
+                    Phase::Turn,
+                ] {
+                    let mut h = 0.0;
+                    for _ in 0..2 {
+                        let input = egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 400.0))),
+                            ..Default::default()
+                        };
+                        let _ = ctx.run(input, |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                h = ui
+                                    .scope(|ui| super::super::banner(ui, &test, phase, None))
+                                    .response
+                                    .rect
+                                    .height();
+                            });
+                        });
+                    }
+                    heights.push((step, phase, h));
+                }
+            }
+            let first = heights[0].2;
+            for (step, phase, h) in &heights {
+                assert!(
+                    (h - first).abs() < 0.5,
+                    "{:?} at {w}: step {step} {phase:?} is {h} pt, step 0 settling {first} pt",
+                    test.kind
+                );
+            }
+        }
+    }
+}
+
+/// Over, up and flat each draw their arrow too, as the turns in the
+/// plane do (Trevor on #2819: an arrow for the turns alone survived).
+#[test]
+fn turning_over_standing_up_and_laying_flat_each_draw_an_arrow() {
+    let mut test = Test::new();
+    test.step = 0;
+    let over = shown(&test, Phase::Turn).expect("dial down next");
+    assert_eq!(over.1, Some(Turn::TurnOver));
+    test.step = 1;
+    let up = shown(&test, Phase::Turn).expect("crown down next");
+    assert_eq!(up.1, Some(Turn::StandUp));
+    let flat = (Position::DialUp, Some(Turn::LayFlat));
+    for drawn in [over, up, flat] {
+        assert_eq!(heads(&paint(drawn)).len(), 1, "{drawn:?}");
+        assert!(heads(&paint((drawn.0, None))).is_empty(), "{drawn:?}");
+    }
+}

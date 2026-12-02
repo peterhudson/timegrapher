@@ -744,7 +744,13 @@ Start Test starts listening and brings the pane to the front. While it
 runs the status bar reads, for instance, "Positions Test · Dial Down
 (DD), 2 of 6".
 A banner at the top of the pane names the position and shows a progress
-bar while the watch settles and is measured. It then says which position
+bar while the watch settles and is measured. A small drawing at its left
+shows the watch as it should be seen: the dial or, for Dial Down, the case
+back, the hour at the top written over it, and the crown on its side. While
+the test waits to be turned, the drawing shows the next position with an
+arrow for the move (over, up, or round the way it turns). Each face, hour,
+crown side and move is core's `pose::pose` and `pose::turn`, the same for
+the Dynamic Poise test's eight stops. The banner then says which position
 to turn the watch to; press the button naming it (**Start CL
 Measurement**) once it is there. **Restart DD Measurement**, naming the
 position just measured (or the one under way), settles and measures it
