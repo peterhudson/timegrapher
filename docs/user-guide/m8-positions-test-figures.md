@@ -62,7 +62,9 @@ Ie    = | X(24 h) − X(full) |, each X over the positions read in both
 
 - **Means over positions:** a watch on the wrist turns through many
   positions, so the mean rate X is the nearest single figure to its rate
-  worn.
+  worn. On one continuous take, X is made from its readings' rates, not
+  from the time the watch gained over the time it was heard; the command
+  line's `long` gives that as its rate over the run.
 - **The largest difference D:** how much the rate depends on position at
   all. A poised balance with a well-set hairspring gives a small D.
 - **Vertical against horizontal, DVH:** in the horizontal positions the
