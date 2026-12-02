@@ -527,6 +527,33 @@ fn beats_in_a_digital_silence_are_no_peaks() {
     assert_eq!(snr(&env[..beats_from], fs, &with_silent[..30]), None);
 }
 
+/// A file's read on live's passes locks as live does: a window of 2 s of
+/// sound then 2 s of digital silence locks on to no rate, where its floor
+/// read over the silence locked on to 72,000 (#2816).
+#[test]
+fn a_window_ending_in_a_silence_locks_on_to_no_wrong_rate() {
+    let a = LiveConfig::default().analysis;
+    let s = silenced(16.0, (3.0, 6.0), 1);
+    let fs = FS as f64;
+    let win = (LiveConfig::default().window_s * fs) as usize;
+    let x = &s[..(5.0 * fs) as usize];
+    assert_eq!(lock_rate_in(x, win, fs, &a, MIN_SNR), None);
+}
+
+/// The sound before a digital silence `x` ends in: a closing run of
+/// [`silence_run`] zeros or more is cut, a shorter one kept, and all
+/// silence is kept as it is.
+#[test]
+fn the_sound_before_a_closing_silence_ends_where_it_starts() {
+    let fs = 1000.0;
+    let run = silence_run(fs);
+    let x = |zeros: usize| [vec![0.5_f32; 500], vec![0.0; zeros]].concat();
+    assert_eq!(sound_before_silence(&x(run), fs), 500);
+    assert_eq!(sound_before_silence(&x(run - 1), fs), 500 + run - 1);
+    assert_eq!(sound_before_silence(&x(0), fs), 500);
+    assert_eq!(sound_before_silence(&vec![0.0; 2 * run], fs), 2 * run);
+}
+
 /// The rate a quiet pass on Auto reads its peaks at is guessed over the
 /// held sound after its latest digital silence, and before one it ends
 /// in: 10 s with 3 s of silence in it, or ending in 2 s of it, name the
