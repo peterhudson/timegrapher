@@ -129,11 +129,12 @@ pub struct SignalCheck {
     /// Tick peak over background, dB.
     pub tick_to_noise_db: Option<f64>,
     /// Median beat peak over the median of the envelope, as the desktop
-    /// app's "signal Nx" ([`crate::live::signal_figure`]); None when no
-    /// beat was found, or where the envelope's median is zero, as over
-    /// mostly digital silence. The median leaves out runs of exact zeros
-    /// 1 s or longer (#2816). White noise reads about 1.6×; a real empty stand
-    /// up to about 3.5×.
+    /// app's "signal Nx" ([`crate::live::signal_figure`]), read over the
+    /// sound: runs of exact zeros 1 s or longer, and the beats in them, are
+    /// left out (#2816). None where no beat is found outside those runs,
+    /// or where the median of the rest is zero (all digital silence, or a
+    /// muted input). White noise reads about 1.6×; a real empty stand up
+    /// to about 3.5×.
     pub signal_x: Option<f64>,
     /// Background late in the gap between ticks over early in it, dB.
     /// Near 0 for a fixed gain; several dB when automatic gain pumps.

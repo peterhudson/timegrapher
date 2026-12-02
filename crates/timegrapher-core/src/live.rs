@@ -2018,10 +2018,11 @@ fn clipped_out(x: &[f32], fs: f64, beats: &[Beat]) -> bool {
 }
 
 /// The signal figure of `beats` in `env`: the median beat peak over the
-/// median of the envelope, as the readings give it ([`snr_floor`]: runs
-/// of exact zeros 1 s or longer left out, #2816). `None` with no beats,
-/// which have no peak to measure (#2546), and where the envelope's median
-/// is zero (mostly digital silence, a muted input): neither has a figure.
+/// median of the envelope, as the readings give it, over the sound: runs
+/// of exact zeros 1 s or longer, and the beats in them, left out
+/// ([`silent_runs`], #2816). `None` where no beat is found outside those
+/// runs, which have no peak to measure (#2546), or where the median of the
+/// rest is zero (all digital silence, or a muted input).
 pub fn signal_figure(env: &[f32], fs: f64, beats: &[Beat]) -> Option<f32> {
     snr(env, fs, beats)
 }
