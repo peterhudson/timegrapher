@@ -623,7 +623,7 @@ hour, and those with none as one state of their own), following Witschi:
 
 | Value | Meaning |
 | --- | --- |
-| X, XH, XV | mean rate over all, horizontal and vertical positions |
+| X, XH, XV | mean rate over all, horizontal and vertical positions; on one continuous take, X is the mean of its readings, not the time the watch gained over the take (`long` gives that) |
 | D, DV, DH | largest rate difference between positions; over vertical and horizontal positions only |
 | DVH | vertical mean minus horizontal mean (rate and amplitude) |
 | Di | 6H minus CH |

@@ -62,7 +62,8 @@ Ie    = | X(24 h) − X(full) |, each X over the positions read in both
 
 - **Means over positions:** a watch on the wrist turns through many
   positions, so the mean rate X is the nearest single figure to its rate
-  worn.
+  worn. On one continuous take, X is the mean of its readings, not the
+  time the watch gained over the take; `timegrapher long` gives that.
 - **The largest difference D:** how much the rate depends on position at
   all. A poised balance with a well-set hairspring gives a small D.
 - **Vertical against horizontal, DVH:** in the horizontal positions the
