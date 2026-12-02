@@ -1,0 +1,249 @@
+"""Offline tests for gates.py (agents#64). The verdict lines are real first
+lines from merged pull requests' comments."""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import gates  # noqa: E402
+
+HEAD = "543c8b6aa0f6a2f1d0b2c3e4f5a6b7c8d9e0f1a2"
+
+
+def comment(body, at, login="peterhudson", cid=0):
+    return {"body": body, "created_at": at, "user": {"login": login}, "id": cid}
+
+
+def pr(draft=False, labels=(), fork=False):
+    base = {"full_name": "o/r"}
+    return {
+        "draft": draft,
+        "labels": [{"name": n} for n in labels],
+        "head": {"repo": {"full_name": "x/r" if fork else "o/r"}, "sha": HEAD},
+        "base": {"repo": base, "ref": "main"},
+    }
+
+
+class ParseVerdict(unittest.TestCase):
+    def check(self, line, gate, verdict, sha, kind="own"):
+        got = gates.parse_verdict(line + "\n\nmore")
+        self.assertIsNotNone(got, line)
+        self.assertEqual((got["gate"], got["verdict"], got["sha"], got["kind"]), (gate, verdict, sha, kind))
+
+    def test_the_forms_gates_post(self):
+        self.check("**Math review at 4356a28: CLEAR** (Norm 120)", "norm", "CLEAR", "4356a28")
+        self.check("**CLI/MCP at 4356a28: HOLD** (Max 112)", "max", "HOLD", "4356a28")
+        self.check("Max 111: **MCP/CLI at 5414f9f: HOLD** (Max 111)", "max", "HOLD", "5414f9f")
+        self.check("**Walkthrough at 543c8b6: CLEAR** (Walter 134), carried from d12adc6 as READ only.", "walter", "CLEAR", "543c8b6")
+        self.check("**Code review at fe2bdc7: CLEAR, as a delta from 23335db** (Trevor 211)", "code", "CLEAR", "fe2bdc7")
+        self.check("**Code review at e46a882: HOLD** (Vernon 9), as a delta from e1b8f45. One ask.", "code", "HOLD", "e46a882")
+        self.check("Hugh 79: CLEAR at 5b7980b on the words.", "hugh", "CLEAR", "5b7980b")
+        self.check("Hugh 79: CLEAR carried to 23335db. Since 5b7980b, only layout changed.", "hugh", "CLEAR", "23335db")
+        self.check("Norm 88: **Math review at 38fef7a: CLEAR** (Norm 88), carried from `e46a882`.", "norm", "CLEAR", "38fef7a")
+
+    def test_the_code_reviewers_carries(self):
+        self.check("**CLEAR carried for all gates from df366ed at 7219e4a** (Trevor 158)", "code", "CLEAR", "7219e4a", "carry_all")
+        self.check("**CLEAR carried for all gates at e1b8f45** (Trevor 158). READY: full CI is green", "code", "CLEAR", "e1b8f45", "carry_all")
+        self.check("**Code review at 1234abc: CLEAR** (Trevor 3), as a CI-fix delta from 0000aaa", "code", "CLEAR", "1234abc", "ci_delta")
+
+    def test_a_withdrawal_reads_as_the_verdict_it_gives(self):
+        self.check("**Code review at e1b8f45: HOLD** (Trevor 158). This withdraws the carried CLEAR", "code", "HOLD", "e1b8f45")
+        self.check("Norm 88: **Math review at 620f335: HOLD** (Norm 88). This withdraws my CLEAR at 620f335.", "norm", "HOLD", "620f335")
+
+    def test_comments_that_are_not_verdicts(self):
+        for line in (
+            "Ike 62: new head **d12adc6** for re-gating (Trevor 217, Norm 120, Max 112). Since 4356a28:",
+            "Ike 39: **Peter's before and after: OK.** At 16:28Z",
+            "Norm 88: **Ruling on the 10/11 dB floor (#2696, asked by Ike 39 before a push)**",
+            "Trevor 158: interim note at `a037463`. This is not a verdict",
+            "Walter 130: filed the note from my walk at 8697f65 as #2822. It does not hold this PR.",
+            "Gates: marked ready at 543c8b6, which starts full CI. Code review CLEAR.",
+            "**Code review: CLEAR** (Trevor 1)",  # no head named
+            "",
+        ):
+            self.assertIsNone(gates.parse_verdict(line), line)
+
+
+class AtHead(unittest.TestCase):
+    def verdicts(self, *rows, login="peterhudson"):
+        return gates.trusted_verdicts(
+            [comment(body, f"2026-12-02T{i:02d}:00:00Z", login, i) for i, body in enumerate(rows)],
+            "peterhudson",
+        )
+
+    def test_the_latest_verdict_at_the_head_counts(self):
+        v = self.verdicts(
+            "**Math review at 543c8b6: CLEAR** (Norm 1)",
+            "**Math review at 543c8b6: HOLD** (Norm 1). This replaces my CLEAR above.",
+        )
+        at, posted = gates.gates_at_head(v, HEAD)
+        self.assertEqual(at, {"norm": "HOLD"})
+        self.assertEqual(posted, {"norm"})
+
+    def test_a_verdict_at_an_older_head_does_not_count(self):
+        at, posted = gates.gates_at_head(self.verdicts("**Walkthrough at d12adc6: CLEAR** (Walter 1)"), HEAD)
+        self.assertEqual(at, {})
+        self.assertEqual(posted, {"walter"})
+
+    def test_only_the_owners_account_counts(self):
+        at, posted = gates.gates_at_head(
+            self.verdicts("**Code review at 543c8b6: CLEAR** (Trevor 1)", login="someone"), HEAD
+        )
+        self.assertEqual((at, posted), ({}, set()))
+
+    def test_carried_for_all_gates_carries_each_gates_latest_clear(self):
+        v = self.verdicts(
+            "**Math review at d12adc6: CLEAR** (Norm 1)",
+            "**Walkthrough at d12adc6: HOLD** (Walter 1)",
+            "**CLI/MCP at aaaaaaa: CLEAR** (Max 1)",
+            "**CLEAR carried for all gates from d12adc6 at 543c8b6** (Trevor 1)",
+        )
+        at, _ = gates.gates_at_head(v, HEAD)
+        self.assertEqual(at, {"code": "CLEAR", "norm": "CLEAR", "max": "CLEAR"})
+
+    def test_a_later_hold_at_the_head_beats_a_carry(self):
+        v = self.verdicts(
+            "**Walkthrough at d12adc6: CLEAR** (Walter 1)",
+            "**CLEAR carried for all gates at 543c8b6** (Trevor 1)",
+            "**Walkthrough at 543c8b6: HOLD** (Walter 1)",
+        )
+        at, _ = gates.gates_at_head(v, HEAD)
+        self.assertEqual(at["walter"], "HOLD")
+
+    def test_a_ci_fix_delta_does_not_carry_the_gates_it_names(self):
+        v = self.verdicts(
+            "**Math review at d12adc6: CLEAR** (Norm 1)",
+            "**Walkthrough at d12adc6: CLEAR** (Walter 1)",
+            "**Code review at 543c8b6: CLEAR** (Trevor 1), as a CI-fix delta from d12adc6\n\nWalter: the plot moved.",
+        )
+        at, _ = gates.gates_at_head(v, HEAD)
+        self.assertEqual(at, {"code": "CLEAR", "norm": "CLEAR"})
+
+    def test_a_plain_delta_carries_nothing(self):
+        v = self.verdicts(
+            "**Math review at d12adc6: CLEAR** (Norm 1)",
+            "**Code review at 543c8b6: CLEAR** (Trevor 1), as a delta from d12adc6",
+        )
+        at, _ = gates.gates_at_head(v, HEAD)
+        self.assertEqual(at, {"code": "CLEAR"})
+
+
+class Needed(unittest.TestCase):
+    def test_code_review_always(self):
+        self.assertEqual(gates.required_gates(set(), set(), ["docs/x.md"]), {"code"})
+
+    def test_a_gate_that_posted_a_label_and_a_path(self):
+        need = gates.required_gates({"gate:hugh"}, {"norm"}, ["crates/timegrapher-app/src/ui.rs"])
+        self.assertEqual(need, {"code", "norm", "hugh", "walter"})
+
+    def test_no_gate_label_drops_only_a_path_gate(self):
+        files = ["crates/timegrapher-cli/src/main.rs"]
+        self.assertEqual(gates.required_gates({"no-gate:max"}, set(), files), {"code"})
+        self.assertEqual(gates.required_gates({"no-gate:max"}, {"max"}, files), {"code", "max"})
+
+    def test_state(self):
+        self.assertEqual(gates.gate_state({"code"}, {"code": "CLEAR"})[0], "success")
+        self.assertEqual(gates.gate_state({"code", "norm"}, {"code": "CLEAR"})[0], "pending")
+        self.assertEqual(gates.gate_state({"code", "norm"}, {"code": "CLEAR", "norm": "HOLD"})[0], "failure")
+
+
+class Checks(unittest.TestCase):
+    REQ = ("a", "b")
+
+    def run_(self, name, conclusion, started, status="completed", i=0):
+        return {"name": name, "conclusion": conclusion, "status": status, "started_at": started, "id": i}
+
+    def test_all_success(self):
+        ok, bad = gates.checks_state([self.run_("a", "success", "1"), self.run_("b", "success", "1")], self.REQ)
+        self.assertTrue(ok)
+
+    def test_skipped_missing_or_running_is_not_green(self):
+        for runs in (
+            [self.run_("a", "success", "1"), self.run_("b", "skipped", "1")],
+            [self.run_("a", "success", "1")],
+            [self.run_("a", "success", "1"), self.run_("b", None, "1", status="in_progress")],
+        ):
+            self.assertEqual(gates.checks_state(runs, self.REQ), (False, ["b"]))
+
+    def test_the_newest_run_of_a_name_counts(self):
+        runs = [
+            self.run_("a", "success", "1"),
+            self.run_("b", "failure", "1", i=1),
+            self.run_("b", "success", "2", i=2),
+        ]
+        self.assertTrue(gates.checks_state(runs, self.REQ)[0])
+        runs[2]["started_at"] = "0"
+        self.assertFalse(gates.checks_state(runs, self.REQ)[0])
+
+
+class BehindMain(unittest.TestCase):
+    def test_shared_files_and_baselines_stop_it(self):
+        self.assertEqual(gates.behind_main_problems(["a.rs"], ["b.rs"], False), [])
+        self.assertEqual(gates.behind_main_problems(["a.rs"], ["a.rs", "b.rs"], False), ["a.rs"])
+        self.assertEqual(
+            gates.behind_main_problems(["a.rs"], [".github/ci/literal_baseline.json"], False),
+            [".github/ci/literal_baseline.json"],
+        )
+        self.assertTrue(gates.behind_main_problems([], [], True))
+
+
+class Plan(unittest.TestCase):
+    def test_a_draft_is_marked_ready_only_with_the_slot_and_auto(self):
+        self.assertEqual(gates.plan(pr(True, ["slot"]), "success", False, [], [], "unknown", "ready")[0], "ready")
+        self.assertEqual(gates.plan(pr(True, ["slot"]), "success", False, [], [], "unknown", "on")[0], "ready")
+        self.assertIsNone(gates.plan(pr(True, ["slot"]), "success", False, [], [], "unknown", "off")[0])
+        self.assertIsNone(gates.plan(pr(True, []), "success", False, [], [], "unknown", "on")[0])
+        self.assertIsNone(gates.plan(pr(True, ["slot"]), "pending", False, [], [], "unknown", "on")[0])
+        self.assertIsNone(gates.plan(pr(True, ["slot"], fork=True), "success", False, [], [], "unknown", "on")[0])
+
+    def test_a_ready_one_merges_only_when_everything_holds(self):
+        good = (pr(False, ["slot"]), "success", True, [], [], "clean", "on")
+        self.assertEqual(gates.plan(*good)[0], "merge")
+        for i, bad in ((1, "failure"), (2, False), (4, ["a.rs"]), (5, "blocked"), (6, "ready")):
+            args = list(good)
+            args[i] = bad
+            self.assertIsNone(gates.plan(*args)[0], (i, bad))
+        self.assertIsNone(gates.plan(pr(False, []), *good[1:])[0])
+        self.assertIsNone(gates.plan(pr(False, ["slot"], fork=True), *good[1:])[0])
+
+    def test_merge_log(self):
+        self.assertEqual(gates.merge_log("agents#65", "o"), ("o/agents", 65))
+        for bad in ("", None, "agents", "#65", "a/b#65", "agents#x"):
+            self.assertIsNone(gates.merge_log(bad, "o"), bad)
+
+    def test_mode(self):
+        self.assertEqual([gates.mode(v) for v in ("on", " ON ", "ready", "", None, "yes")], ["on", "on", "ready", "off", "off", "off"])
+
+    def test_description_fits_a_status(self):
+        self.assertLessEqual(len(gates.describe(["x" * 200], "note")), 140)
+
+
+class AppJwt(unittest.TestCase):
+    def test_signed_with_the_key_and_names_the_app(self):
+        import base64, json, shutil, subprocess, tempfile
+        if not shutil.which("openssl"):
+            self.skipTest("no openssl")
+        with tempfile.TemporaryDirectory() as tmp:
+            key = os.path.join(tmp, "k.pem")
+            pub = os.path.join(tmp, "p.pem")
+            subprocess.run(["openssl", "genrsa", "-out", key, "2048"], check=True, capture_output=True)
+            subprocess.run(["openssl", "rsa", "-in", key, "-pubout", "-out", pub], check=True, capture_output=True)
+            token = gates.app_jwt(42, open(key).read(), now=1000)
+            head, claims, sig = token.split(".")
+            pad = lambda s: s + "=" * (-len(s) % 4)
+            body = json.loads(base64.urlsafe_b64decode(pad(claims)))
+            self.assertEqual(body, {"iat": 940, "exp": 1540, "iss": "42"})
+            sig_path = os.path.join(tmp, "sig")
+            with open(sig_path, "wb") as f:
+                f.write(base64.urlsafe_b64decode(pad(sig)))
+            ok = subprocess.run(
+                ["openssl", "dgst", "-sha256", "-verify", pub, "-signature", sig_path],
+                input=f"{head}.{claims}".encode(), capture_output=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
