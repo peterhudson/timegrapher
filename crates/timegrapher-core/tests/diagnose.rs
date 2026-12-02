@@ -297,8 +297,9 @@ fn a_watch_with_few_beats_is_named_for_them_faint_or_not() {
 }
 
 /// A watch heard for 12 s of a 30 s take, the rest exact zeros: the
-/// envelope's median is zero, so the signal has no figure, not one over a
-/// vanishing floor (it read 3e305, #784), and the evidence says so.
+/// signal figure is the 12 s of watch's own, within 5%, read over its
+/// sound (#2816), not one over a vanishing floor (it read 3e305, #784),
+/// and the evidence says so.
 #[test]
 fn digital_silence_gives_no_signal_figure() {
     let mut a = generate(
@@ -315,9 +316,15 @@ fn digital_silence_gives_no_signal_figure() {
         *v = 0.0;
     }
     let c = check(&a, &DiagnoseConfig::default());
-    assert_eq!(c.signal_x, None, "{c:?}");
-    // The 12 s of watch are heard, as `analyze` hears them (#2091): with no
-    // signal figure the ticks are not called faint (#784), so no
+    let mut own = a.clone();
+    own.samples.truncate(k);
+    let own_x = check(&own, &DiagnoseConfig::default())
+        .signal_x
+        .expect("the watch's own figure");
+    let x = c.signal_x.expect("a figure");
+    assert!((x / own_x - 1.0).abs() <= 0.05, "{x} vs {own_x}: {c:?}");
+    // The 12 s of watch are heard, as `analyze` hears them (#2091): at
+    // their own figure the ticks are not called faint (#784), so no
     // `no_ticks`, and the watch's readings are given.
     assert!(c.watch_heard, "{c:?}");
     assert!(!c.has(IssueCode::NoTicks), "{:?}", c.issues);
@@ -325,4 +332,40 @@ fn digital_silence_gives_no_signal_figure() {
         c.rate_s_per_day.is_some() && c.beat_error_ms.is_some(),
         "{c:?}"
     );
+}
+
+/// Exact zeros, then 12 s of a watch at 30 dB: the signal figure is the
+/// watch's own, within 5%, and its ticks are not called faint. The beats
+/// placed in the silence have no peak, and the silence is no floor
+/// (#2816); they once read 2.2× and `no_ticks` after 10 s of zeros.
+#[test]
+fn zeros_before_a_watch_leave_its_signal_figure() {
+    let own_of = || {
+        generate(
+            &SynthConfig {
+                duration_s: 12.0,
+                snr_db: 30.0,
+                ..Default::default()
+            },
+            |_| 270.0,
+            |_| 0.0,
+        )
+    };
+    let own = check(&own_of(), &DiagnoseConfig::default());
+    let own_x = own.signal_x.expect("the watch's own figure");
+    for zeros_s in [10.0, 18.0] {
+        let mut a = own_of();
+        let n = (zeros_s * f64::from(a.sample_rate)) as usize;
+        let mut samples = vec![0.0_f32; n];
+        samples.extend_from_slice(&a.samples);
+        a.samples = samples;
+        let c = check(&a, &DiagnoseConfig::default());
+        let x = c.signal_x.expect("a figure");
+        assert!(
+            (x / own_x - 1.0).abs() <= 0.05,
+            "{zeros_s} s: {x} vs {own_x}"
+        );
+        assert!(!c.has(IssueCode::NoTicks), "{zeros_s} s: {:?}", c.issues);
+        assert!(c.watch_heard, "{zeros_s} s: {c:?}");
+    }
 }
