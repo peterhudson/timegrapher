@@ -1310,7 +1310,9 @@ fn a_timed_clocks_figures_are_at_its_place() {
 
 /// A card with limits always shows a chip, shortened in steps where it
 /// doesn't fit and never dropped (Hugh, #1808): the first limit and how
-/// many more, then how many, then a bare warning chip.
+/// many more, then how many, then a bare warning chip. With no room for
+/// any words beside the caption, the chip goes to the trend row's end
+/// (#2332), bare where that has no room for words either.
 #[test]
 fn a_cards_limits_chip_shortens_and_is_never_dropped() {
     let two = [
@@ -1340,9 +1342,13 @@ fn a_cards_limits_chip_shortens_and_is_never_dropped() {
     theme::install(&ctx);
     let drawn = |limits: &[(String, String)]| {
         let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(120.0, 24.0));
+        let spark = egui::Rect::from_min_size(egui::pos2(10.0, 40.0), egui::vec2(20.0, 18.0));
         let out = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                readouts::card_title(ui, rect, "Amplitude", &["Help."], limits, (None, false));
+                let moved =
+                    readouts::card_title(ui, rect, "Amplitude", &["Help."], limits, (None, false));
+                assert_eq!(moved, !limits.is_empty());
+                let _ = readouts::trend_chip(ui, spark, "Amplitude", limits, moved);
             });
         });
         let paths = out
@@ -1685,6 +1691,57 @@ fn at_800_a_caveat_leaves_the_reading_cards_captions_whole() {
         !chip.expand(2.5).contains(*last),
         "the chip {chip:?} on the trend's last point {last:?}"
     );
+}
+
+/// A co-axial's Amplitude and Beat Error chips say "beta" at every window
+/// width, in the shortest of core's forms that fits, never only "1 limit"
+/// or a bare warning chip (#2332, Norm's re-check: "1 limit" at 1280, no
+/// words at 1000 and 800). Live, Omega 8500 picked, as the shakedown ran.
+#[test]
+fn a_co_axial_cards_chips_say_beta_at_every_width() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.set_calibre("Omega 8500".into());
+    assert_eq!(
+        app.escapement(),
+        timegrapher_core::escapement::Escapement::CoAxial
+    );
+    app.reset_session(48000, "syn".into());
+    let cfg = SynthConfig {
+        bph: 25_200,
+        duration_s: 60.0,
+        rate_s_per_day: 3.0,
+        beat_error_ms: 0.6,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 190.0, |_| 0.0);
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in audio.samples.chunks(960) {
+        if live.push(b) {
+            let r = live.reading(app.bench.take.average_s);
+            app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
+        }
+    }
+    app.poll();
+    app.refresh_trend();
+    app.bench.panes_view.readings_pinned = true;
+    let ctx = themed();
+    for w in [2560.0, 1920.0, 1280.0, 1000.0, 800.0] {
+        let (row, text) = card_row(&mut app, &ctx, w, None);
+        let beta = text
+            .lines()
+            .filter(|l| l.to_lowercase().contains("beta"))
+            .count();
+        assert_eq!(beta, 2, "Amplitude's and Beat Error's chips at {w}: {text}");
+        assert!(
+            row.chips.len() >= 2,
+            "both chips drawn at {w}: {:?}",
+            row.chips
+        );
+        assert!(
+            !text.lines().any(|l| l == "1 limit"),
+            "a bare count at {w}: {text}"
+        );
+    }
 }
 
 /// The three reading figures share one size at every width, the largest

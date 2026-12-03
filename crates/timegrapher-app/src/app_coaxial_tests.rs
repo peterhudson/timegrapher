@@ -94,25 +94,53 @@ fn a_co_axial_calibres_lift_is_set_as_a_levers() {
 }
 
 /// The amplitude's co-axial caveat keeps the owner's full words wherever
-/// they fit, and tries core's shorter ones before the count (Hugh on
-/// #2319).
+/// they fit, and tries each of core's shorter ones in turn, down to
+/// "Beta", before the count (Hugh on #2319, Norm on #2332).
 #[test]
 fn the_estimate_chip_tries_shorter_words_before_the_count() {
-    use timegrapher_core::measure::{Caveat, COAXIAL_ESTIMATE_SHORTER};
+    use timegrapher_core::measure::{Caveat, COAXIAL_ESTIMATE_SHORTER, COAXIAL_SHORTEST};
     let c = Caveat::CoaxialEstimate;
     let one = [(c.short(52.0, 0).unwrap(), c.long(None).unwrap())];
     assert_eq!(one[0].0, "co-axial escapement estimate (beta)");
     let words = |room: usize| readouts::limits_chip_words(&one, |w| w.len() <= room);
     assert_eq!(words(99), "Co-axial Escapement Estimate (beta)");
     assert_eq!(words(30), "Co-axial Estimate (beta)");
-    assert_eq!(words(10), "1 limit");
+    assert_eq!(words(10), "Beta");
+    assert_eq!(words(3), "", "a bare chip where not even Beta fits");
     assert_eq!(
         COAXIAL_ESTIMATE_SHORTER.len(),
         "Co-axial Estimate (beta)".len()
     );
+    assert_eq!(COAXIAL_SHORTEST.len(), "Beta".len());
     let two = [one[0].clone(), one[0].clone()];
     let words = |room: usize| readouts::limits_chip_words(&two, |w| w.len() <= room);
     assert_eq!(words(30), "Co-axial Estimate (beta) +1");
+    assert_eq!(words(10), "Beta +1");
+    // A limit with no shorter form still falls to the count.
+    let other = [("clipped".to_string(), "Clipped.".to_string())];
+    let words = |room: usize| readouts::limits_chip_words(&other, |w| w.len() <= room);
+    assert_eq!(words(7), "Clipped");
+    assert_eq!(
+        words(6),
+        "",
+        "no shorter form: \"1 limit\" doesn't fit either"
+    );
+}
+
+/// The Beat Error chip's co-axial words where the unlock gave a beat
+/// error fall to "Beta" before the count; where it gave none, the reason
+/// is kept whole or the count is shown, as before (Norm on #2332).
+#[test]
+fn the_beat_error_chip_falls_to_beta_before_the_count() {
+    use timegrapher_core::measure::{Caveat, DropWhy};
+    let chip = |why: Option<DropWhy>, room: usize| {
+        let c = Caveat::CoaxialBeatError { why };
+        let one = [(c.short(52.0, 0).unwrap(), c.long(None).unwrap())];
+        readouts::limits_chip_words(&one, |w| w.len() <= room)
+    };
+    assert_eq!(chip(None, 99), "Co-axial (beta)");
+    assert_eq!(chip(None, 10), "Beta");
+    assert_eq!(chip(Some(DropWhy::UnlockNotFound), 10), "1 limit");
 }
 
 /// The Beat Error chip says where a co-axial's beat error comes from in

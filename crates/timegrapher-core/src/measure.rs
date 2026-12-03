@@ -1492,23 +1492,35 @@ pub const COAXIAL_ESTIMATE_SHORT: &str = "co-axial escapement estimate (beta)";
 /// for it (Hugh on #2319): the app's chip tries it next.
 pub const COAXIAL_ESTIMATE_SHORTER: &str = "co-axial estimate (beta)";
 
-/// A caveat's few words ([`Caveat::short`]) shorter still, where it has a
-/// shorter form, for a mark too narrow for them: the one place each
-/// limit's forms are kept.
-pub fn shorter_words(short: &str) -> Option<&'static str> {
-    (short == COAXIAL_ESTIMATE_SHORT).then_some(COAXIAL_ESTIMATE_SHORTER)
+/// The shortest form of each co-axial caveat, for a mark with no room for
+/// any longer one (Norm's re-check on #2332): that the reading is beta.
+pub const COAXIAL_SHORTEST: &str = "beta";
+
+/// A caveat's few words ([`Caveat::short`]) shorter still, longest first,
+/// where it has shorter forms, for a mark too narrow for them: the one
+/// place each limit's forms are kept. Empty where it has none.
+pub fn shorter_words(short: &str) -> &'static [&'static str] {
+    match short {
+        COAXIAL_ESTIMATE_SHORT => &[COAXIAL_ESTIMATE_SHORTER, COAXIAL_SHORTEST],
+        COAXIAL_BEAT_ERROR_SHORT => &[COAXIAL_SHORTEST],
+        _ => &[],
+    }
 }
 
 /// [`Caveat::CoaxialEstimate`] as a sentence.
 pub const COAXIAL_ESTIMATE_LONG: &str = "The amplitude is a co-axial escapement estimate \
      (beta): it uses the Swiss lever's formula and has not been checked against a reference.";
 
+/// [`Caveat::CoaxialBeatError`]'s few words where the unlock gave a beat
+/// error ([`coaxial_beat_error_short`]).
+const COAXIAL_BEAT_ERROR_SHORT: &str = "co-axial (beta)";
+
 /// [`Caveat::CoaxialBeatError`] in a few words, short enough for a card's
 /// chip at 1920 wide (Walter on #2317): that the take is read for a
 /// co-axial, or why it has no beat error.
 fn coaxial_beat_error_short(why: Option<DropWhy>) -> String {
     match why {
-        None => "co-axial (beta)".to_string(),
+        None => COAXIAL_BEAT_ERROR_SHORT.to_string(),
         Some(w) => format!("co-axial: {}", w.words()),
     }
 }
