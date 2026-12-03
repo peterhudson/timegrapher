@@ -2021,6 +2021,11 @@ mod tests {
         // starts at the noise, as before.
         env[200..250].fill(0.01);
         assert_eq!(sound_onset(&env, fs), Some(200));
+        // Zeros after a low noise, not from the file's start, are passed
+        // over too (Trevor 231's mutant).
+        env[..100].fill(0.01);
+        env[100..250].fill(0.0);
+        assert_eq!(sound_onset(&env, fs), Some(250));
     }
 
     /// Beats of a watch with 0.5 ms beat error and 0.1 ms of scatter, with
