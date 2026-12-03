@@ -2284,32 +2284,62 @@ mod tests {
         }
     }
 
+    /// What `poise_body` is drawn with in a test: the views, a kept take's
+    /// stops, a test on the Bench, a test compared, Info on, and the
+    /// pane's size.
+    struct Case<'a> {
+        view: [bool; 3],
+        kept: Option<&'a [timegrapher_core::session::Reading]>,
+        test: Option<&'a guided::Test>,
+        compared: Option<&'a Compared>,
+        info: bool,
+        size: Vec2,
+    }
+
+    impl<'a> Case<'a> {
+        /// A 1600 x 900 pane with Info off: a kept take's `kept` stops, or
+        /// the start screen.
+        fn new(view: [bool; 3], kept: Option<&'a [timegrapher_core::session::Reading]>) -> Self {
+            Case {
+                view,
+                kept,
+                test: None,
+                compared: None,
+                info: false,
+                size: Vec2::new(1600.0, 900.0),
+            }
+        }
+    }
+
     /// The texts drawn by `poise_body` in a 1600 x 900 pane, with their
     /// places: a kept take's `kept` stops, or the start screen.
     fn body_texts(
         view: [bool; 3],
         kept: Option<&[timegrapher_core::session::Reading]>,
     ) -> Vec<(String, egui::Rect)> {
+        case_texts(&Case::new(view, kept))
+    }
+
+    /// The texts drawn by `poise_body` for `case`, with their places.
+    fn case_texts(case: &Case<'_>) -> Vec<(String, egui::Rect)> {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                Vec2::new(1600.0, 900.0),
-            )),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, case.size)),
             ..Default::default()
         };
+        let phase = case.test.map(|_| guided::Phase::Settling(20.0));
         let mut out = None;
         for _ in 0..2 {
             out = Some(ctx.run(input.clone(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     poise_body(
                         ui,
-                        (None, None, None),
-                        (kept, &[], kept.is_some()),
+                        (case.test, phase, None),
+                        (case.kept, &[], case.kept.is_some()),
                         None,
-                        (view, false, None),
-                        ((20.0, 60.0), None, false),
+                        (case.view, case.info, None),
+                        ((20.0, 60.0), case.compared, false),
                     );
                 });
             }));
@@ -2416,6 +2446,83 @@ mod tests {
                 assert!(fit.left() > guided::POISE_TABLE_W, "{view:?}: {fit:?}");
                 assert!(fit.top() < bottom, "{view:?}: {fit:?} over {bottom}");
             }
+        }
+    }
+
+    /// With every view off on a narrow pane, Info comes under the fit
+    /// line, at the table's left, and everything under the table keeps to
+    /// the table's width (Trevor 227 on #2858: a done take of three
+    /// upright stops, 1000 x 900, Info on).
+    #[test]
+    fn with_every_view_off_info_follows_the_fit_line_in_the_tables_width() {
+        let stops = three_stops();
+        let needs = poise::unfitted_text(3, true);
+        let texts = case_texts(&Case {
+            info: true,
+            size: Vec2::new(1000.0, 900.0),
+            ..Case::new([false; 3], Some(&stops))
+        });
+        let fit = text_at(&texts, &needs).unwrap_or_else(|| panic!("{texts:?}"));
+        let left = texts
+            .iter()
+            .map(|(_, r)| r.left())
+            .fold(f32::INFINITY, f32::min);
+        let title = text_at(&texts, poise_picture::TITLE).unwrap_or_else(|| panic!("{texts:?}"));
+        assert!(title.top() >= fit.bottom(), "Info {title:?} under {fit:?}");
+        assert!(
+            (title.left() - left).abs() < 1.0,
+            "Info {title:?} at {left}"
+        );
+        let note = poise::null_band_note();
+        assert!(text_at(&texts, &note).is_some(), "Info's note: {texts:?}");
+        for (t, r) in texts.iter().filter(|(_, r)| r.top() >= fit.top()) {
+            assert!(
+                r.right() <= left + guided::POISE_TABLE_W + 1.0,
+                "{t:?} at {r:?} past the table's width"
+            );
+        }
+    }
+
+    /// With every view off, core's line stays under the table while a test
+    /// runs with no stop in yet, and with a test picked to compare before
+    /// one starts: only the start screen has nothing under the about text
+    /// (Hugh 113, Trevor 227 on #2858).
+    #[test]
+    fn with_every_view_off_a_running_or_compared_test_keeps_its_line() {
+        let test = guided::Test::poise();
+        let pending = poise::pending_text();
+        let running = case_texts(&Case {
+            test: Some(&test),
+            ..Case::new([false; 3], None)
+        });
+        let fit = text_at(&running, &pending).unwrap_or_else(|| panic!("{running:?}"));
+        assert!(fit.left() < guided::POISE_TABLE_W, "{fit:?}");
+        assert!(
+            running
+                .iter()
+                .filter(|(_, r)| r.bottom() <= fit.top())
+                .count()
+                > 3,
+            "under the table: {running:?}"
+        );
+        let other = poise_compare::Other {
+            readings: three_stops(),
+            wind_h: None,
+            marked: None,
+        };
+        let compared = poise_compare::compared(&[], (None, None), Some(other)).expect("compared");
+        let needs = poise::unfitted_text(3, true);
+        let both = case_texts(&Case {
+            compared: Some(&compared),
+            ..Case::new([false; 3], None)
+        });
+        for line in [needs.as_str(), pending.as_str()] {
+            let at = text_at(&both, line).unwrap_or_else(|| panic!("{line:?} in {both:?}"));
+            assert!(at.left() < guided::POISE_TABLE_W, "{line:?} {at:?}");
+            assert!(
+                both.iter().filter(|(_, r)| r.bottom() <= at.top()).count() > 3,
+                "{line:?} under the table: {both:?}"
+            );
         }
     }
 
