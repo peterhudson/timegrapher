@@ -588,3 +588,89 @@ fn a_positions_test_with_nothing_measured_shows_a_dash() {
     assert!(!dashed(&take, one));
     assert!(!take_cells(&take, one, None)[3..6].contains(&"—".to_string()));
 }
+
+/// A Dynamic Poise Test's row (#2010): blank, not dim, while its stops
+/// are read again or when they couldn't be, its hover saying which; once
+/// read, the Average row's figures, never a dash, its hover saying what
+/// they are an Average of; and the dim dash when no stop was measured.
+#[test]
+fn a_dynamic_poise_tests_row_shows_its_average_once_read() {
+    use crate::take_readings::poise_rows::PoiseMeans;
+    let dir = std::env::temp_dir().join(format!("tg-app-poise-avg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(timegrapher_core::library::POISE_TEST_FILE),
+        timegrapher_core::poise_test::Mark::new(None, None, Path::new("")).text(),
+    )
+    .unwrap();
+    let take = Take {
+        name: "2026-12-03 04.00".into(),
+        bytes: 1_000_000,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: Some(500.0),
+        positions: ["9H", "7H30", "6H"].map(String::from).to_vec(),
+        at_end: None,
+        power_reserve: None,
+        wind_h: None,
+    };
+    let row = |state: Option<PoiseRow>| {
+        let mut readings = TakeReadings::default();
+        if let Some(s) = state {
+            readings.poise_mut().set(&dir, s);
+        }
+        let cx = TakesContext {
+            others: &[],
+            writable: true,
+            keeping: None,
+            unsorted: false,
+            picked: None,
+            on_show: None,
+            held: None,
+            writing: None,
+            readings: &readings,
+        };
+        let (cells, dim) = row_cells(&take, &dir, &cx);
+        (cells, dim, take_hover(&take, &cx, &dir, None, None))
+    };
+    for (state, says) in [
+        (None, "being read from the take's stops"),
+        (Some(PoiseRow::Reading), "being read from the take's stops"),
+        (
+            Some(PoiseRow::Read(Err("no sound".into()))),
+            "the take's stops couldn't be read: no sound",
+        ),
+    ] {
+        let (cells, dim, hover) = row(state);
+        assert_eq!(cells[1], "Dynamic Poise Test");
+        assert_eq!(&cells[3..6], ["", "", ""], "{cells:?}");
+        assert!(!dim);
+        assert!(
+            hover.contains(&format!("\n\nRate, Amplitude and Beat Error: {says}.")),
+            "{hover}"
+        );
+    }
+    let read = |stops, figures| Some(PoiseRow::Read(Ok(PoiseMeans { stops, figures })));
+    let (cells, dim, hover) = row(read(3, [Some(-2.04), Some(271.4), Some(0.314)]));
+    assert_eq!(&cells[3..6], ["−2.0", "271", "0.31"], "{cells:?}");
+    assert!(!dim);
+    assert!(
+        hover.contains(
+            "Rate, Amplitude and Beat Error: Average of the 3 upright positions measured."
+        ),
+        "{hover}"
+    );
+    let (_, _, hover) = row(read(1, [Some(1.0), Some(280.0), Some(0.2)]));
+    assert!(
+        hover.contains("Error: the one upright position measured."),
+        "{hover}"
+    );
+    let (cells, dim, hover) = row(read(0, [None; 3]));
+    assert_eq!(&cells[3..6], ["—", "—", "—"], "{cells:?}");
+    assert!(dim);
+    assert!(hover.contains("no upright position measured."), "{hover}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

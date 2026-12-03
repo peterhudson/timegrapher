@@ -53,8 +53,10 @@ take's clock, as the Bench reads the whole take. A take is read the first time t
 figures are then kept. A take still being recorded is read once it stops. A Positions Test's row gives the mean of its
 positions, as its table does. A Power Reserve Test's gives its run time
 as its Length and a dim "—" for the figures, which are hour by hour in
-the take. A Dynamic Poise Test's shows a dim "—" too: its figures are stop
-by stop in the take, and its hover names the stops, 9H to 10H30.
+the take. A Dynamic Poise Test's row gives the Average of its upright
+stops, as its table does, its row blank while its stops are read again
+from the take, and a dim "—" when no stop was measured. Its hover names
+the stops, 9H to 10H30.
 
 **In the picture,** the four takes are one watch in four positions, on
 four days, before its service: the rate ranges from +16.5 s/d dial up to

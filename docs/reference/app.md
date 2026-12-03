@@ -357,9 +357,14 @@ under it its calibre, beat rate, lift angle and added fields, with
   figures its table shows ("Mean of the six positions" in the row's hover),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
-  hover says). A Dynamic Poise Test's row shows a dim "—" too: its
-  figures are stop by stop in the take, and its hover names the stops as
-  its pane does, 9H to 10H30 (#2002). Its take is known by
+  hover says). A Dynamic Poise Test's row shows its pane's Average row:
+  rate, amplitude and beat error over its upright stops, each read again
+  from the take on a thread of its own, one take at a time, by the one
+  reading the pane shows when the take is opened (stops under 10 s left
+  out), and a dim "—" when no stop was measured (#2010). Its row is blank
+  while it is read, and its hover says so, or why it couldn't be read;
+  once read, the hover says what the figures are an Average of, and names
+  the stops as its pane does, 9H to 10H30 (#2002). Its take is known by
   `poise-test.json` beside its sound. Rows show **Analysis Only**, **Incomplete**
   or **On Show** after the date when it is one. A take still being
   recorded on the Bench shows **Recording** instead, and a dim "—" after

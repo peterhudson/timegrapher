@@ -1382,12 +1382,62 @@ impl TimegrapherApp {
             Ok(Some(l)) => l.readings_revision(),
             _ => Default::default(),
         };
+        let poise = self.poise_key(at.clone());
         for t in &e.takes {
             let dir = e.take_dir(t);
-            if watches::TakeReadings::read_for(t, &dir) && writing.as_ref() != Some(&dir) {
+            if writing.as_ref() == Some(&dir) {
+                continue;
+            }
+            if watches::TakeReadings::read_for(t, &dir) {
                 self.watches_view.take_readings.want(&dir, &at, ctx);
+            } else if library::take_test(&dir) == Some(library::TakeTest::Poise) {
+                self.watches_view.take_readings.want_poise(&dir, &poise);
             }
         }
+        self.start_poise_row(ctx);
+    }
+
+    /// What a Dynamic Poise row's read reads beside its take (#2010): the
+    /// library's revision `at`, and what [`Self::entry_settings`] takes
+    /// from the Bench where the take's session file says nothing.
+    fn poise_key(
+        &self,
+        at: library::ReadingsRevision,
+    ) -> crate::take_readings::poise_rows::PoiseKey {
+        crate::take_readings::poise_rows::PoiseKey {
+            at,
+            bph: self.bench.take.bph,
+            lift_bits: self.bench.take.lift_deg.to_bits(),
+            lift_known: self.lift_known(),
+        }
+    }
+
+    /// Start reading the next Dynamic Poise take waiting for its row, when
+    /// none is being read: its upright stops, by the one reading the
+    /// Dynamic Poise pane shows when the take is opened
+    /// ([`compare_take::table_of_take`], as Compare With reads a take), read
+    /// with the settings its own file gives.
+    pub(super) fn start_poise_row(&mut self, ctx: &egui::Context) {
+        let Some((dir, key)) = self.watches_view.take_readings.poise_next() else {
+            return;
+        };
+        let file = dir.join(timegrapher_core::take::MANIFEST);
+        let m: Result<timegrapher_core::session::Manifest, String> = std::fs::read_to_string(&file)
+            .map_err(|e| e.to_string())
+            .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()));
+        let rows = self.watches_view.take_readings.poise_mut();
+        let m = match m {
+            Ok(m) => m,
+            Err(e) => return rows.refused(&dir, &key, format!("{}: {e}", file.display())),
+        };
+        let settings = self.entry_settings(&m);
+        let base = dir.clone();
+        let read: crate::take_readings::poise_rows::Reader =
+            Box::new(move || compare_take::table_of_take(&base, &m, settings).map(|t| t.upright.0));
+        self.watches_view
+            .take_readings
+            .poise_mut()
+            .start(dir, key, read, ctx);
     }
 
     /// Make the library at its folder when there is none yet.

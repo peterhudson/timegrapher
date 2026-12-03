@@ -1966,3 +1966,87 @@ fn a_kept_positions_test_read_again_is_still_saved() {
     assert!(app.metadata_unsaved(), "an edit still shows as unsaved");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A Dynamic Poise Test's take in the Watches list (#2010): its row's
+/// stops are read again from the take on a thread of their own, in an
+/// app with nothing open, and give the figures of the Average row its
+/// pane shows when the take is opened, not the last stop's; a take not
+/// marked as one is read as any take is.
+#[test]
+fn a_poise_takes_row_shows_the_average_its_pane_shows() {
+    use crate::take_readings::poise_rows::PoiseRow;
+    let stops = &guided::Kind::Poise.order()[..5];
+    let (app, base) = saved_and_opened("watches-row", stops);
+    let ctx = egui::Context::default();
+    // The stops the pane's table shows (`poise_kept` once read in the
+    // background).
+    let kept = app.free_table(&ctx).expect("a table").upright.0;
+    let shown = guided::table(&kept, guided::Kind::Poise);
+    let want = [shown.mean_rate, shown.mean_amplitude, shown.mean_beat_error];
+    assert!(want.iter().all(Option::is_some), "{want:?}");
+    let last = kept.last().unwrap().measurement.rate_s_per_day;
+    assert!(last.is_some() && last != want[0], "{last:?} {want:?}");
+    drop(app);
+    // The take as a watch's, in its takes folder.
+    let watch = base.join("w");
+    std::fs::create_dir_all(&watch).unwrap();
+    std::fs::rename(base.join("saved"), watch.join(library::TAKES)).unwrap();
+    let name = std::fs::read_dir(watch.join(library::TAKES))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .into_owned();
+    let take = library::Take {
+        name,
+        bytes: 0,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: None,
+        positions: stops.iter().map(|p| p.code().to_string()).collect(),
+        at_end: None,
+        power_reserve: None,
+        wind_h: None,
+    };
+    let e = library::WatchEntry {
+        dir: watch.clone(),
+        watch: library::Watch::new("Pepsi"),
+        takes: vec![take.clone()],
+        photos: Vec::new(),
+    };
+    let dir = e.take_dir(&take);
+    let mut fresh = TimegrapherApp::with_devices(Vec::new(), None);
+    fresh.want_take_readings(&e, &ctx);
+    let rows = &fresh.watches_view.take_readings;
+    assert!(rows.of(&dir).is_some(), "not marked: read as any take");
+    assert_eq!(rows.poise().of(&dir), None);
+    std::fs::write(
+        dir.join(library::POISE_TEST_FILE),
+        timegrapher_core::poise_test::Mark::new(None, None, Path::new("")).text(),
+    )
+    .unwrap();
+    fresh.want_take_readings(&e, &ctx);
+    assert_eq!(
+        fresh.watches_view.take_readings.poise().of(&dir),
+        Some(&PoiseRow::Reading)
+    );
+    assert!(fresh.watches_view.take_readings.asked_under(&watch));
+    let t = Instant::now();
+    let read = loop {
+        fresh.want_take_readings(&e, &ctx);
+        match fresh.watches_view.take_readings.poise().of(&dir) {
+            Some(PoiseRow::Read(r)) => break r.clone(),
+            _ if t.elapsed().as_secs() > 300 => panic!("never read"),
+            _ => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    };
+    let means = read.expect("read");
+    assert_eq!(means.figures, want);
+    assert_eq!(means.stops, stops.len());
+    assert!(!fresh.watches_view.take_readings.being_read(&dir));
+    let _ = std::fs::remove_dir_all(&base);
+}
