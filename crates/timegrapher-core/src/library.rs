@@ -63,8 +63,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// that rate over its clock log. 4: a take gained `wind_h` (#1665). 5: a
 /// take kept as its parts alone, its save never finished, reads to its
 /// last part (2c of #1514). 6: a take whose clock a scan left for later
-/// ([`Clocks::Later`]) is listed as such (#2413).
-const CACHE_FORMAT: u32 = 6;
+/// ([`Clocks::Later`]) is listed as such (#2413). 7: a take gained its
+/// note, `notes` (#2222).
+const CACHE_FORMAT: u32 = 7;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -674,6 +675,10 @@ pub struct Take {
     /// ([`crate::full_wind::take_wind_h`]): none where not given (#1665).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wind_h: Option<f64>,
+    /// The person's own note on the take, as its session file gives it
+    /// ([`crate::take_note::take_notes`]): none where it has none (#2222).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
 }
 
 impl Take {
@@ -930,6 +935,33 @@ pub fn reading(take_dir: &Path) -> Result<Reading, String> {
         }
     }
     Ok(r)
+}
+
+/// Make `change` to the take in `take_dir`, one that changes nothing its
+/// reading reads (a note, #2222), keeping the reading kept for it before,
+/// if any: else it would be worked out again (a minute for a 9 h take).
+pub(crate) fn keeping_reading(
+    take_dir: &Path,
+    change: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let key = reading_key(take_dir);
+    let before = readings_kept()
+        .remove(&key)
+        .filter(|k| k.stamp == reading_stamp(take_dir));
+    change()?;
+    let (Some(mut k), Some(p)) = (before, readings_path()) else {
+        return Ok(());
+    };
+    if outside(take_dir, k.outside.first.as_deref()).ok() != Some(k.outside.clone()) {
+        return Ok(());
+    }
+    k.stamp = reading_stamp(take_dir);
+    let mut kept = readings_kept();
+    kept.insert(key, k);
+    if let Ok(b) = serde_json::to_vec(&kept) {
+        let _ = write_atomic(&p, &b);
+    }
+    Ok(())
 }
 
 /// The take's last position with anything to read
@@ -2858,6 +2890,7 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
             .and_then(|t| crate::power_reserve::Results::from_json(&t).ok())
             .map(|r| r.summary()),
         wind_h: manifest.as_ref().and_then(crate::full_wind::take_wind_h),
+        notes: manifest.as_ref().and_then(crate::take_note::take_notes),
     };
     Ok((take, unread.get()))
 }

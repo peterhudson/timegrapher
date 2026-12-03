@@ -433,6 +433,7 @@ impl TimegrapherApp {
                 }
             }
             Some(watches::TakeAction::SetWind(take, wind_h)) => self.set_take_wind(&take, wind_h),
+            Some(watches::TakeAction::Note(take)) => self.open_take_note(take),
             Some(watches::TakeAction::Delete(take)) => {
                 let bytes = folder_size(&take);
                 self.watches_view.take_ask = Some(watches::Ask::Delete { take, bytes });
@@ -451,6 +452,48 @@ impl TimegrapherApp {
             Some(watches::TakeAction::CancelKeep) => self.bench.keeping.take_keep = None,
             None => {}
         }
+    }
+
+    /// Note… on a take: the Take Note window, filled with its note; or
+    /// why it can't be written now, in the status bar.
+    pub(super) fn open_take_note(&mut self, take: PathBuf) {
+        if let Some(why) = self.take_busy(&take, true) {
+            return self.error(why);
+        }
+        let notes = timegrapher_core::take_note::read_take_notes(&take);
+        self.watches_view.take_note = Some(crate::take_note::NoteForm::new(take, notes.as_deref()));
+    }
+
+    /// The Take Note window, while it is open, and its Save.
+    pub(super) fn take_note_dialog(&mut self, ctx: &egui::Context) {
+        let Some(f) = self.watches_view.take_note.as_mut() else {
+            return;
+        };
+        match crate::take_note::note_dialog(ctx, f) {
+            Some(true) => {
+                if let Some(f) = self.watches_view.take_note.take() {
+                    self.save_take_note(&f.take, &f.text);
+                }
+            }
+            Some(false) => self.watches_view.take_note = None,
+            None => {}
+        }
+    }
+
+    /// The note `text` written on the take `take` through core, and its
+    /// row read again; or why not, in the status bar. Not refused on the
+    /// take the Bench holds: its next save keeps the note.
+    pub(super) fn save_take_note(&mut self, take: &Path, text: &str) {
+        if let Some(why) = self.take_busy(take, true) {
+            return self.error(why);
+        }
+        if self.moving_refuses(take) {
+            return;
+        }
+        if let Err(e) = timegrapher_core::take_note::set_take_notes(take, text) {
+            return self.error(crate::take_note::failed(&e));
+        }
+        self.scan_library();
     }
 
     /// Move a take into another watch (by its id): one in Unsorted is
@@ -1499,3 +1542,7 @@ impl TimegrapherApp {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../app_note_tests.rs"]
+mod note_tests;

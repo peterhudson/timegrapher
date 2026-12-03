@@ -1,5 +1,5 @@
-//! `watches new|edit|add-take|move-take|keep-analysis-only|delete-take|
-//! add-photos|delete-photo` make the app's Watches changes, and only
+//! `watches new|edit|add-take|move-take|note|keep-analysis-only|
+//! delete-take|add-photos|delete-photo` make the app's Watches changes, and only
 //! `add-take` works while the app has the library open.
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -586,6 +586,7 @@ fn a_take_being_recorded_is_not_moved_kept_or_deleted() {
         vec!["watches", "move-take", &t, "--to", "Daytona"],
         vec!["watches", "keep-analysis-only", &t],
         vec!["watches", "delete-take", &t, "--yes"],
+        vec!["watches", "note", &t, "Serviced"],
     ] {
         let e = refused(&base, &args);
         assert!(e.contains("is being recorded now"), "{args:?}: {e}");
@@ -597,5 +598,61 @@ fn a_take_being_recorded_is_not_moved_kept_or_deleted() {
         .unwrap()
         .is_empty());
     drop(r);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `note` writes a take's note into its session file, as the app's
+/// Note… does, and removes it with no text; `show` gives it as `notes`,
+/// null where there is none, and as a `Note:` line under the take
+/// (#2222). A folder outside the library is refused.
+#[test]
+fn a_takes_note_is_written_shown_and_removed() {
+    let base = scratch("note");
+    ok(&base, &["watches", "new", "Pepsi"]);
+    let outside = base.join("2026-11-12 10.00 Dial Up");
+    take(&outside);
+    let doc = ok(
+        &base,
+        &["watches", "add-take", "Pepsi", outside.to_str().unwrap()],
+    );
+    let t = doc["take"].as_str().unwrap().to_owned();
+    assert_eq!(show(&base, "Pepsi")["takes"][0]["notes"], Value::Null);
+    let note = "New balance complete.\nRoom 21 °C";
+    let doc = ok(&base, &["watches", "note", &t, note]);
+    assert_eq!(doc["action"], "note");
+    assert_eq!(doc["take"], t.as_str());
+    assert_eq!(doc["watch"]["name"], "Pepsi");
+    assert_eq!(show(&base, "Pepsi")["takes"][0]["notes"], note);
+    let m: timegrapher_core::session::Manifest =
+        toml::from_str(&std::fs::read_to_string(Path::new(&t).join("session.toml")).unwrap())
+            .unwrap();
+    assert_eq!(m.notes.as_deref(), Some(note));
+    // The text form: an indented Note: line under the take, its second
+    // line set in under the first.
+    let out = run(&base, &["watches", "show", "Pepsi"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("\n      Note: New balance complete.\n            Room 21 °C\n"),
+        "{text}"
+    );
+    // Without text, it goes.
+    let out = run(&base, &["watches", "note", &t]);
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("removed the note on {t}\n")
+    );
+    assert_eq!(show(&base, "Pepsi")["takes"][0]["notes"], Value::Null);
+    let text = String::from_utf8(run(&base, &["watches", "show", "Pepsi"]).stdout).unwrap();
+    assert!(!text.contains("Note:"), "{text}");
+    // Never a folder outside the library.
+    let e = refused(
+        &base,
+        &["watches", "note", outside.to_str().unwrap(), "Serviced"],
+    );
+    assert!(e.contains("not a take of these watches"), "{e}");
+    assert!(!std::fs::read_to_string(outside.join("session.toml"))
+        .unwrap()
+        .contains("notes"));
     let _ = std::fs::remove_dir_all(&base);
 }

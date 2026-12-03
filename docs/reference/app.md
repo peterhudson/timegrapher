@@ -380,9 +380,21 @@ under it its calibre, beat rate, lift angle and added fields, with
 Right-clicking a take, or **…**, offers **Open**,
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
-**Keep Analysis Only…**, **Move to Another Watch** and **Delete…** (asking
+**Keep Analysis Only…**, **Move to Another Watch**, **Set Wind**,
+**Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
-leaves the window empty, as at the start). Moving the take on show, or
+leaves the window empty, as at the start). **Note…** opens **Take Note**:
+one box of several lines, filled with the take's note, Return making a
+new line, then **Cancel** and **Save**; Save writes it as the top-level
+`notes` of the take's `session.toml` (core `take_note::set_take_notes`,
+the rest of the file kept), and saving it empty removes it. The take's
+row then shows the note under its figures, dim and wrapped in full,
+never cut short. It is greyed out on a read-only copy and on a take
+being recorded or having its sound removed; on a take being moved, read
+or played it says why in the status bar, and a write that fails says
+"Couldn't save the take's note: …". The take the Bench saved into keeps
+its note through its next save. A note never changes how the take is
+read, and the take's kept reading stays kept. Moving the take on show, or
 filing it from Unsorted Takes, takes the Watches view to the watch it went
 to, and the Bench's card and the status line name that watch. A take
 moved or filed under a watch takes, in its `session.toml`, that watch's

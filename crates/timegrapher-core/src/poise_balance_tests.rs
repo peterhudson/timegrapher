@@ -408,6 +408,7 @@ fn watch_with(names: &[&str], poise: &[&str], trials: &[&str]) -> (Scratch, Watc
                 at_end: None,
                 power_reserve: None,
                 wind_h: None,
+                notes: None,
             }
         })
         .collect();
