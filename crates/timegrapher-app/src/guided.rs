@@ -1458,7 +1458,7 @@ fn table_grid(
                 ui.label("");
                 right_in(ui, fw, plain(t.mean_amplitude, AMPLITUDE), true, pal.text);
                 right_in(ui, fw, plain(t.mean_beat_error, BEAT_ERROR), true, pal.text)
-                    .on_hover_text(&t.beat_error_summary);
+                    .on_hover_text(&t.beat_error_mean_hover);
                 ui.end_row();
             }
             if averaged && !poise {
@@ -2178,7 +2178,12 @@ pub struct Table {
     /// Each position's beat error dimmed: not from the unlock (from the
     /// drop, or its source not recorded), as in the Power Reserve table.
     pub beat_error_dimmed: Vec<bool>,
-    pub beat_error_summary: String,
+    /// The Beat Error lines where there are no hovers, as a take's hover
+    /// gives them (core [`session::StateIndices::beat_error_lines`]).
+    pub beat_error_lines: Vec<String>,
+    /// The Average row's Beat Error hover: its source, in the cells'
+    /// words (core `session::beat_error_source_label`).
+    pub beat_error_mean_hover: String,
     pub mean_rate: Option<f64>,
     pub mean_amplitude: Option<f64>,
     pub mean_beat_error: Option<f64>,
@@ -2264,8 +2269,9 @@ fn kept_figures(full: &FullWind) -> Vec<SourcedFigures> {
 fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> Table {
     let over: Vec<session::Position> = kind.order().iter().map(|p| p.core()).collect();
     let ix = session::sourced_indices_over(None, figures, &over);
-    let beat_error_summary = ix.beat_error_summary();
-    notes.extend((!figures.is_empty()).then(|| beat_error_summary.clone())); // #1911
+    // The note only when a position is left out of the average, or there
+    // is none to take (Hugh on #2154 and #2349).
+    notes.extend(ix.beat_error_note(|p| kind.row_label(p)));
 
     // From Average only once there is an average (#1959).
     let averaged = session::has_mean(figures.iter().map(|f| f.1));
@@ -2278,7 +2284,8 @@ fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> T
             .iter()
             .map(|f| crate::reserve::beat_error_dimmed(f.4))
             .collect(),
-        beat_error_summary,
+        beat_error_lines: ix.beat_error_lines(|p| kind.row_label(p)),
+        beat_error_mean_hover: session::beat_error_source_label(ix.beat_error_source).into(),
         rows: figures
             .iter()
             .map(|&(p, rate, amp, be, _)| {

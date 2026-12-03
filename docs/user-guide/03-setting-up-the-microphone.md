@@ -60,7 +60,7 @@ with a meter, rather than guessing:
   pin 1, the signal on pin 2 and ground on pin 3. An adapter to a 3.5 mm
   plug takes pin 2 to the tip and pin 3 to the sleeve, and leaves pin 1
   unconnected. Measure your own stand's pins before you rely on this: a
-  different stand can differ.
+  different stand can differ. Chapter 3b takes this stand step by step.
 - A tip-and-sleeve (mono) plug in a stereo jack puts the signal on the
   left channel, and the right channel can pick up hum. The app mixes the
   channels to mono, so that hum is added to every tick: a low signal
@@ -307,4 +307,4 @@ timegrapher doctor --device "USB"
 ---
 
 Previous: [Your First Take](02-your-first-take.md) ·
-Next: [The Window](04-the-window.md)
+Next: [Using a Weishi-Type Stand](03b-weishi-type-stand.md)
