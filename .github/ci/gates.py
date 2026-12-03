@@ -68,6 +68,7 @@ ROLES = {
     "Max": "max",
     "Gus": "gus",
     "Paul": "paul",
+    "Harold": "harold",
 }
 GATE_NAMES = {
     "code": "Code review",
@@ -78,6 +79,7 @@ GATE_NAMES = {
     "max": "Max",
     "gus": "Gus",
     "paul": "Paul",
+    "harold": "Harold",
 }
 GATE_LABEL_NAMES = {gate: gate for gate in GATE_NAMES if gate != "code"}
 

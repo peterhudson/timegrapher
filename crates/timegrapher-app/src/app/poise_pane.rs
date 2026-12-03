@@ -441,6 +441,8 @@ fn poise_body(
         info_beside_w: INFO_BESIDE_W,
         rule_h: PICTURE_H,
         top: false,
+        // With every view off, core's words go under the table (#1863).
+        under: !view.contains(&true),
     };
     // A take that is done (no test on the Bench and no sound coming in,
     // Trevor on #1622): no more stops will come.
@@ -457,7 +459,14 @@ fn poise_body(
         mean: guided::poise_mean(&c.other.readings),
         compared: c,
     });
+    // With every view off and the about text in the table's place, nothing
+    // under it: the about text already says when the wave is fitted (Hugh
+    // 113 on #2858).
+    let about_only = layout.under && test.is_none() && kept.is_none() && compared.is_none();
     let picture = |ui: &mut egui::Ui| {
+        if about_only {
+            return;
+        }
         let p = picture_block(
             ui,
             (readings, fit.as_ref(), &mean),
@@ -2272,6 +2281,248 @@ mod tests {
             let moved = mean_name_off(&dial, (bearing, mean, size), (&drawn(&[under]), &[]), false);
             assert_ne!(moved, bearing, "{under:?}");
             assert_eq!((moved - bearing).abs(), hours().1 / 2.0);
+        }
+    }
+
+    /// What `poise_body` is drawn with in a test: the views, a kept take's
+    /// stops, a test on the Bench, a test compared, Info on, and the
+    /// pane's size.
+    struct Case<'a> {
+        view: [bool; 3],
+        kept: Option<&'a [timegrapher_core::session::Reading]>,
+        test: Option<&'a guided::Test>,
+        compared: Option<&'a Compared>,
+        info: bool,
+        size: Vec2,
+    }
+
+    impl<'a> Case<'a> {
+        /// A 1600 x 900 pane with Info off: a kept take's `kept` stops, or
+        /// the start screen.
+        fn new(view: [bool; 3], kept: Option<&'a [timegrapher_core::session::Reading]>) -> Self {
+            Case {
+                view,
+                kept,
+                test: None,
+                compared: None,
+                info: false,
+                size: Vec2::new(1600.0, 900.0),
+            }
+        }
+    }
+
+    /// The texts drawn by `poise_body` in a 1600 x 900 pane, with their
+    /// places: a kept take's `kept` stops, or the start screen.
+    fn body_texts(
+        view: [bool; 3],
+        kept: Option<&[timegrapher_core::session::Reading]>,
+    ) -> Vec<(String, egui::Rect)> {
+        case_texts(&Case::new(view, kept))
+    }
+
+    /// The texts drawn by `poise_body` for `case`, with their places.
+    fn case_texts(case: &Case<'_>) -> Vec<(String, egui::Rect)> {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, case.size)),
+            ..Default::default()
+        };
+        let phase = case.test.map(|_| guided::Phase::Settling(20.0));
+        let mut out = None;
+        for _ in 0..2 {
+            out = Some(ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    poise_body(
+                        ui,
+                        (case.test, phase, None),
+                        (case.kept, &[], case.kept.is_some()),
+                        None,
+                        (case.view, case.info, None),
+                        ((20.0, 60.0), case.compared, false),
+                    );
+                });
+            }));
+        }
+        out.expect("a frame")
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The place of the text drawn that starts `starts`, if drawn.
+    fn text_at(texts: &[(String, egui::Rect)], starts: &str) -> Option<egui::Rect> {
+        texts
+            .iter()
+            .find(|(t, _)| t.starts_with(starts))
+            .map(|(_, r)| *r)
+    }
+
+    /// Three upright stops of a take that is done.
+    fn three_stops() -> Vec<timegrapher_core::session::Reading> {
+        let s = timegrapher_core::scenarios::all().remove(0);
+        let log = timegrapher_core::scenarios::beat_log(&s, 7);
+        let mut m = timegrapher_core::session::measure(&log, None, 0.0, log.duration_s);
+        m.rate_s_per_day = Some(4.0);
+        m.amplitude_deg = Some(270.0);
+        timegrapher_core::session::Position::UPRIGHT[..3]
+            .iter()
+            .map(|&position| timegrapher_core::session::Reading {
+                label: String::new(),
+                position,
+                wind_h: None,
+                date: None,
+                notes: None,
+                duration_s: log.duration_s,
+                bph: 28_800,
+                bph_set: None,
+                bph_set_from: None,
+                measurement: m.clone(),
+                cycles: Vec::new(),
+                shape: None,
+                reference: None,
+            })
+            .collect()
+    }
+
+    /// With every view off, core's words on the fit sit under the table,
+    /// at its left, not alone in an empty column beside it (#1863, Hugh on
+    /// #1853); with a view on, they stay over the picture beside it. On
+    /// the start screen with every view off, nothing is drawn under the
+    /// about text, which already says when the wave is fitted (Hugh 113
+    /// on #2858).
+    #[test]
+    fn with_every_view_off_the_fit_line_goes_under_the_table() {
+        let pending = poise::pending_text();
+        let start = body_texts([false; 3], None);
+        assert!(text_at(&start, "New Test leads").is_some(), "{start:?}");
+        assert!(text_at(&start, &pending).is_none(), "{start:?}");
+        // A done take with three upright stops: core's whole line, under
+        // every row of the table and at its left.
+        let stops = three_stops();
+        let needs = poise::unfitted_text(3, true);
+        let kept = body_texts([false; 3], Some(&stops));
+        let fit = text_at(&kept, &needs).unwrap_or_else(|| panic!("{needs:?} in {kept:?}"));
+        assert!(kept.iter().any(|(t, _)| *t == needs), "whole: {kept:?}");
+        let table: Vec<egui::Rect> = kept
+            .iter()
+            .filter(|(t, _)| *t != needs)
+            .map(|(_, r)| *r)
+            .collect();
+        assert!(table.len() > 3, "the table's rows: {kept:?}");
+        let left = table.iter().map(|r| r.left()).fold(f32::INFINITY, f32::min);
+        let bottom = table
+            .iter()
+            .map(|r| r.bottom())
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(fit.top() >= bottom, "{fit:?} under the table's {bottom}");
+        assert!(
+            (fit.left() - left).abs() < 1.0,
+            "{fit:?} at the table's {left}"
+        );
+        for view in [
+            [true, false, false],
+            [false, true, false],
+            [false, false, true],
+        ] {
+            for (texts, line) in [
+                (body_texts(view, None), pending.as_str()),
+                (body_texts(view, Some(&stops)), needs.as_str()),
+            ] {
+                let fit = text_at(&texts, line).unwrap_or_else(|| panic!("{view:?} {texts:?}"));
+                // Beside the table's column, and not under the table.
+                let bottom = texts
+                    .iter()
+                    .filter(|(t, r)| t != line && r.right() < guided::POISE_TABLE_W)
+                    .map(|(_, r)| r.bottom())
+                    .fold(f32::NEG_INFINITY, f32::max);
+                assert!(fit.left() > guided::POISE_TABLE_W, "{view:?}: {fit:?}");
+                assert!(fit.top() < bottom, "{view:?}: {fit:?} over {bottom}");
+            }
+        }
+    }
+
+    /// With every view off on a narrow pane, Info comes under the fit
+    /// line, at the table's left, and everything under the table keeps to
+    /// the table's width (Trevor 227 on #2858: a done take of three
+    /// upright stops, 1000 x 900, Info on).
+    #[test]
+    fn with_every_view_off_info_follows_the_fit_line_in_the_tables_width() {
+        let stops = three_stops();
+        let needs = poise::unfitted_text(3, true);
+        let texts = case_texts(&Case {
+            info: true,
+            size: Vec2::new(1000.0, 900.0),
+            ..Case::new([false; 3], Some(&stops))
+        });
+        let fit = text_at(&texts, &needs).unwrap_or_else(|| panic!("{texts:?}"));
+        let left = texts
+            .iter()
+            .map(|(_, r)| r.left())
+            .fold(f32::INFINITY, f32::min);
+        let title = text_at(&texts, poise_picture::TITLE).unwrap_or_else(|| panic!("{texts:?}"));
+        assert!(title.top() >= fit.bottom(), "Info {title:?} under {fit:?}");
+        assert!(
+            (title.left() - left).abs() < 1.0,
+            "Info {title:?} at {left}"
+        );
+        let note = poise::null_band_note();
+        assert!(text_at(&texts, &note).is_some(), "Info's note: {texts:?}");
+        for (t, r) in texts.iter().filter(|(_, r)| r.top() >= fit.top()) {
+            assert!(
+                r.right() <= left + guided::POISE_TABLE_W + 1.0,
+                "{t:?} at {r:?} past the table's width"
+            );
+        }
+    }
+
+    /// With every view off, core's line stays under the table while a test
+    /// runs with no stop in yet, and with a test picked to compare before
+    /// one starts: only the start screen has nothing under the about text
+    /// (Hugh 113, Trevor 227 on #2858).
+    #[test]
+    fn with_every_view_off_a_running_or_compared_test_keeps_its_line() {
+        let test = guided::Test::poise();
+        let pending = poise::pending_text();
+        let running = case_texts(&Case {
+            test: Some(&test),
+            ..Case::new([false; 3], None)
+        });
+        let fit = text_at(&running, &pending).unwrap_or_else(|| panic!("{running:?}"));
+        assert!(fit.left() < guided::POISE_TABLE_W, "{fit:?}");
+        assert!(
+            running
+                .iter()
+                .filter(|(_, r)| r.bottom() <= fit.top())
+                .count()
+                > 3,
+            "under the table: {running:?}"
+        );
+        let other = poise_compare::Other {
+            readings: three_stops(),
+            wind_h: None,
+            marked: None,
+        };
+        let compared = poise_compare::compared(&[], (None, None), Some(other)).expect("compared");
+        let needs = poise::unfitted_text(3, true);
+        let both = case_texts(&Case {
+            compared: Some(&compared),
+            ..Case::new([false; 3], None)
+        });
+        for line in [needs.as_str(), pending.as_str()] {
+            let at = text_at(&both, line).unwrap_or_else(|| panic!("{line:?} in {both:?}"));
+            assert!(at.left() < guided::POISE_TABLE_W, "{line:?} {at:?}");
+            assert!(
+                both.iter().filter(|(_, r)| r.bottom() <= at.top()).count() > 3,
+                "{line:?} under the table: {both:?}"
+            );
         }
     }
 

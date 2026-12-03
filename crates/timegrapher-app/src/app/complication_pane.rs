@@ -282,6 +282,7 @@ fn complication_body(
         info_beside_w: INFO_BESIDE_W,
         rule_h: 3.0 * PLOT_MIN_H,
         top,
+        under: false,
     };
     // Over the table, on a narrow pane, the plots take their least height
     // so the table shows under them (Walter).
