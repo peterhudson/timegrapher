@@ -919,7 +919,11 @@ full-wind test against it. They are greyed with
 keeps the same results as `positions-test.json` in its folder. 24 hours
 after winding, with the watch neither wound nor worn since, pick that
 test in Compare With (or, from a file, **From a File…** there, or **Load
-Full-Wind Results…** with no watch): the pane shows those results as
+Full-Wind Results…** with no watch; a take picked there is read at its
+own beat rate, never the Bench's, and at the lift on show where it is of
+the same watch, kept in its folder or named for it; a take of another
+watch keeps its own lift, core `library::beside_settings`, #2879): the
+pane shows those results as
 a Full Wind table with when that test began, the watch and the calibre,
 and **Remove** sets them aside. Start Test then runs the six again
 against them, and the banner names the hours since the full-wind test
@@ -1050,7 +1054,9 @@ both fixed while a test runs. At Full Wind, Start Test sets the watch's
 wind to now, as the Positions Test's full-wind step does; at Let Down the
 Listen card's wind is left as it is. Compare With lists **None**, then the
 watch's Dynamic Poise takes at the other wind, newest first, any age, each
-read in the background as its own table reads it and labelled by core's
+read in the background as its own table reads it, at its own beat rate,
+never the Bench's, and at the lift of the take on show where it is of the
+same watch (core `library::beside_settings`, #2879), and labelled by core's
 `poise_picture::test_labels` ("2026-11-29 10.02 · 8 positions · 258–268°",
 stepping down to the name, then the time, where the toolbar is narrow);
 a take kept before Wind was kept is listed at either. Under a separator,
@@ -1135,7 +1141,9 @@ Dynamic Poise test of that watch, kept or on the Bench, is set against the
 newest trial kept with an older Dynamic Poise take (core
 `poise_balance::trial_tests`): core's `poise_correction::correct` on the
 test the trial followed, the first test after it, and the test on show
-where it is later still. A share is drawn on the balance as recorded then:
+where it is later still, each kept test read at its own beat rate, never
+the Bench's, and at the lift of the test on show, so both tests' amplitudes
+rest on one lift (core `library::beside_settings`, #2879). A share is drawn on the balance as recorded then:
 on a rim a wedge at the place with its level, on screws, nuts and weights
 an arrow (out where the trial added at its place: a screw or nut out, a
 weight's slot turned in; else in) or +/− (washers) on each one core's split

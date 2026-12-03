@@ -351,6 +351,51 @@ pub fn own_settings(m: &Manifest) -> Result<crate::take::EntrySettings, String> 
     Ok(own_settings_of(m, calibre_of(m)?.as_ref()))
 }
 
+/// The take a surface reads another take beside: the watch it is of (its
+/// name, and the watch's folder where one is picked) and the lift it is
+/// read at, with whether that lift is known.
+#[derive(Debug, Clone, Copy)]
+pub struct OnShow<'a> {
+    pub watch: &'a str,
+    pub watch_dir: Option<&'a Path>,
+    pub lift_deg: f64,
+    pub lift_known: bool,
+}
+
+/// The settings the take in `dir`, session file `m`, is read with beside
+/// the take `on_show`, to set the two side by side (Compare With, a
+/// trial's kept tests): its own beat rate, escapement and teeth
+/// ([`own_settings`]), never the Bench's (#2879). The lift is not
+/// measured but assumed of the watch, and an amplitude scales with it,
+/// so a take of the same watch ([`same_watch`]) is read at the lift
+/// `on_show` is, and two amplitudes set side by side rest on one lift; a
+/// take of another watch keeps its own (Norm 144 on #2909).
+pub fn beside_settings(
+    dir: &Path,
+    m: &Manifest,
+    on_show: &OnShow,
+) -> Result<crate::take::EntrySettings, String> {
+    let mut settings = own_settings(m)?;
+    if same_watch(dir, m, on_show) {
+        let analysis = &mut settings.stream.analysis;
+        analysis.amplitude.lift_deg = on_show.lift_deg;
+        analysis.lift_known = on_show.lift_known;
+    }
+    Ok(settings)
+}
+
+/// Whether the take in `dir`, session file `m`, is of the watch `on_show`
+/// is: kept in that watch's folder (so a watch renamed since still is),
+/// or its session file names that watch. No watch named on either side is
+/// no watch in common.
+pub fn same_watch(dir: &Path, m: &Manifest, on_show: &OnShow) -> bool {
+    if on_show.watch_dir.is_some_and(|w| dir.starts_with(w)) {
+        return true;
+    }
+    let named = on_show.watch.trim();
+    !named.is_empty() && m.watch.as_deref().map(str::trim) == Some(named)
+}
+
 /// The calibre session file `m` names, as the user's calibres resolve it.
 fn calibre_of(m: &Manifest) -> Result<Option<crate::take::Calibre>, String> {
     let user = match (&m.calibre, crate::calibre_store::default_path()) {
