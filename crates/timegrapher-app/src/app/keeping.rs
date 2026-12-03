@@ -18,6 +18,9 @@ pub(super) struct Keeping {
     /// The form was opened from Keep in a Watch…: Done keeps what is on
     /// show in the new watch.
     pub(super) keep_after_form: bool,
+    /// The form was opened from the Calibre card's Add to Watches…: Done
+    /// copies the take opened into the new watch (#1628).
+    pub(super) add_after_form: bool,
     /// The watch (or Unsorted) picked before Keep in a Watch… showed the
     /// one it keeps into, put back if its question is cancelled.
     pub(super) keep_back: Option<watches_view::Picked>,
@@ -76,6 +79,7 @@ impl Default for Keeping {
             kept: Vec::new(),
             kept_delete_ask: None,
             keep_after_form: false,
+            add_after_form: false,
             keep_back: None,
             take_keep: None,
             take_add: None,

@@ -203,22 +203,35 @@ impl TimegrapherApp {
 
     /// The take's span on every stacked time pane's axis, the fitted
     /// strip's, the charts' and Readings Over Time's: from its start to its
-    /// end or now, the paper's newest moment ([`Self::paper_latest_s`]) or
-    /// its newest reading, whichever is later (a reading's time is its
-    /// window's end). None before there is any (Hugh, #1252). Stopped or
-    /// opened, only a reading with the watch heard counts: one read in the
-    /// silence after a run-down's last beat describes nothing, so the span
-    /// ends at the watch's last beat, as the cards do (#2373, Norm on #2351).
+    /// end or now. While listening, the paper's newest moment
+    /// ([`Self::paper_latest_s`]) or its newest reading, whichever is later
+    /// (a reading's time is its window's end). None before there is any
+    /// (Hugh, #1252). Stopped or opened, the paper's end alone
+    /// ([`Self::paper_latest_s`]), so Fit on and off end alike (#2861). A
+    /// reading after a run-down's last beat still holds the watch's beats
+    /// in its window and is heard, but past that beat it describes nothing
+    /// new, so the span never runs on to it (#2373, Norm on #2351, #2845).
     pub(super) fn take_span(&self) -> Option<(f64, f64)> {
-        let last_reading = if self.running() {
-            self.bench.results.trend.last().map_or(0.0, |p| p.t)
+        let end = if self.running() {
+            let last_reading = self.bench.results.trend.last().map_or(0.0, |p| p.t);
+            last_reading.max(self.paper_latest_s())
         } else {
-            Some(self.last_heard_s())
-                .filter(|t| t.is_finite())
-                .unwrap_or(0.0)
+            self.paper_latest_s()
         };
-        let end = last_reading.max(self.paper_latest_s());
         (end > 0.0).then_some((0.0, end))
+    }
+
+    /// The run of readings the time panes draw: stopped or opened, those
+    /// up to the take's end (`take`, [`Self::take_span`]), so a reading
+    /// whose window ends past a run-down's last beat neither draws past the
+    /// strip's end nor stretches the charts' axis beyond it (#2845).
+    /// While listening, all of them.
+    pub(super) fn trend_in_span(&self, take: Option<(f64, f64)>) -> &[TrendPoint] {
+        let trend = &self.bench.results.trend;
+        match take.filter(|_| !self.running()) {
+            Some((_, end)) => &trend[..trend.partition_point(|p| p.t <= end)],
+            None => trend,
+        }
     }
 
     /// The paper's newest moment, s. While listening: the newest beat, or
@@ -226,16 +239,18 @@ impl TimegrapherApp {
     /// ([`LiveAnalyzer::settled_s`]), so the paper moves on though no beat
     /// comes, as a printing timegrapher's does, while a beating watch's
     /// newest beat stays at the edge (#2335, #2125; Hugh on #2373).
-    /// Stopped or opened: where the cards' readings end, the last beat of
-    /// the watch heard, else the sound's end (core's one rule,
-    /// [`timegrapher_core::beats::last_watch_beat_s`]), so the strip shows
-    /// what the cards describe (Walter and Vernon on #2373).
+    /// Stopped or opened: the strip's end, the watch's last beat or a later
+    /// return after a dropout (core's one rule,
+    /// [`timegrapher_core::beats::last_strip_beat_s`], #2861), else the
+    /// sound's end. The cards' readings end at the watch's last beat
+    /// ([`timegrapher_core::beats::last_watch_beat_s`]), which is that
+    /// beat but for such a return (Walter and Vernon on #2373).
     pub(super) fn paper_latest_s(&self) -> f64 {
         let Some(live) = &self.bench.recording.live else {
             return 0.0;
         };
         if !self.running() {
-            return timegrapher_core::beats::last_watch_beat_s(live.beats())
+            return timegrapher_core::beats::last_strip_beat_s(live.beats())
                 .unwrap_or_else(|| live.duration_s());
         }
         live.settled_s().max(self.latest_s())

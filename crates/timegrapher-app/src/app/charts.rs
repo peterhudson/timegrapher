@@ -134,13 +134,12 @@ impl TimegrapherApp {
             egui::Sense::hover(),
         );
         let average = self.bench.take.average_s;
-        let (series, unit, decimals) =
-            chart_lines(reading, &self.bench.results.trend, average, pal);
-        let (mut plot, grid) = chart_plot(reading, theme::time_gutter(ui.ctx()));
         // One time axis for every chart in the pane: the take's, from its
         // start to its end or now, not each chart's own first and last
         // reading, so their times line up (Hugh, #1252).
         let take = self.take_span();
+        let (series, unit, decimals) = chart_lines(reading, self.trend_in_span(take), average, pal);
+        let (mut plot, grid) = chart_plot(reading, theme::time_gutter(ui.ctx()));
         if let Some((t0, t1)) = take {
             plot = plot.include_x(t0).include_x(t1);
         }

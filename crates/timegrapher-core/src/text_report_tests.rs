@@ -168,3 +168,32 @@ fn a_reports_notes_name_a_stop_as_its_table_does() {
         "{text}"
     );
 }
+
+/// No Notes heading when there is nothing under it: positions read with
+/// no beat error and no condition; one line when the source is known
+/// (Trevor on #2834).
+#[test]
+fn notes_have_no_heading_with_nothing_under_it() {
+    let no_be = session::sourced_indices(
+        None,
+        &[
+            (Position::CH, Some(1.0), Some(270.0), None, None),
+            (Position::CB, Some(2.0), Some(260.0), None, None),
+        ],
+    );
+    assert_eq!(notes(&[], &no_be, Position::display_label), "");
+    let unlock = session::sourced_indices(
+        None,
+        &[(
+            Position::CH,
+            Some(1.0),
+            Some(270.0),
+            Some(0.2),
+            Some(session::BeatErrorSource::Unlock),
+        )],
+    );
+    assert_eq!(
+        notes(&[], &unlock, Position::display_label),
+        format!("\nNotes\n{}", wrap("Beat Error from the Unlock.", "- "))
+    );
+}

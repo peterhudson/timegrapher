@@ -350,7 +350,12 @@ jobs:
     runs-on: ${{ fromJSON(needs.mode.outputs.linux_test) }}
     permissions:
       contents: read
-    timeout-minutes: 45
+    # 75 minutes on the workstation, 45 on GitHub's machines. The
+    # workstation's five runners share one computer: with two or three pull
+    # requests in full CI, a half took 39 to 45 minutes there on 2 Dec and
+    # two were cancelled at 45 with every test passed. GitHub's take 26 to
+    # 42.
+    timeout-minutes: ${{ contains(needs.mode.outputs.linux_test, 'self-hosted') && 75 || 45 }}
     # Where test-linux-result runs (the Summary runner step).
     outputs:
       summary_runner: ${{ steps.summary.outputs.quick }}
@@ -509,7 +514,10 @@ jobs:
     runs-on: ${{ fromJSON(needs.mode.outputs.linux_quick) }}
     permissions:
       contents: read
-    timeout-minutes: 30
+    # 50 minutes on the workstation (shared, as the test halves above: on
+    # 2 Dec its core tests ran 28 minutes there and were cancelled at 30),
+    # 30 on GitHub's machines.
+    timeout-minutes: ${{ contains(needs.mode.outputs.linux_quick, 'self-hosted') && 50 || 30 }}
     env:
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"

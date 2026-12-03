@@ -120,7 +120,7 @@ impl TickProfile {
     /// window (#2228).
     pub fn at_lift(&self, osc_period_s: f64, from_lift: f64, to_lift: f64) -> Option<f64> {
         match self.amplitude_deg {
-            Some(a) => crate::amplitude::in_gate(a * to_lift / from_lift),
+            Some(a) => crate::amplitude::in_gate(a * to_lift / from_lift, to_lift),
             None => self.amplitude_at(osc_period_s, to_lift),
         }
     }
@@ -622,7 +622,7 @@ fn averaged(
 mod tests {
     use super::*;
     const SHORT: UnlockWindow = UnlockWindow::SHORT;
-    use crate::amplitude::{MAX_AMPLITUDE_DEG, MIN_AMPLITUDE_DEG};
+    use crate::amplitude::{min_amplitude_deg, MAX_AMPLITUDE_DEG};
     use crate::analysis::{analyze, AnalysisConfig};
     use crate::synth::{generate, SynthConfig};
 
@@ -688,14 +688,15 @@ mod tests {
     }
 
     /// A profile's amplitude at another lift is read again from its own
-    /// edges through the gate, not scaled: a lift that takes it under
-    /// [`crate::amplitude::MIN_AMPLITUDE_DEG`] drops it, and going back
-    /// brings it back exactly (#1539).
+    /// edges through the gate, not scaled: a lift that takes it over
+    /// [`crate::amplitude::MAX_AMPLITUDE_DEG`] drops it, and going back
+    /// brings it back exactly (#1539). The floor is one unlock-to-drop
+    /// time at every lift, so no lift takes a side under it (#2853).
     #[test]
     fn a_profiles_amplitude_follows_the_gate_at_a_new_lift() {
         let osc = 0.4;
-        // The unlock-to-drop time that reads 105° at a 52° lift.
-        let dt_s = osc / std::f64::consts::PI * (52.0_f64 / (2.0 * 105.0)).asin();
+        // The unlock-to-drop time that reads 340° at a 52° lift.
+        let dt_s = osc / std::f64::consts::PI * (52.0_f64 / (2.0 * 340.0)).asin();
         let p = TickProfile {
             side: Side::A,
             beats: 10,
@@ -715,15 +716,43 @@ mod tests {
             drop_not_apart: false,
         };
         let at = |lift| p.amplitude_at(osc, lift);
-        assert!((at(52.0).unwrap() - 105.0).abs() < 1e-9);
-        // 105 × 45 / 52 is under the 100° floor: a scale would keep it.
-        assert_eq!(at(45.0), None);
-        assert!((at(60.0).unwrap() - 105.0 * 60.0 / 52.0).abs() < 1e-9);
+        assert!((at(52.0).unwrap() - 340.0).abs() < 1e-9);
+        // 340 × 60 / 52 is over the 380° top: a scale would keep it.
+        assert_eq!(at(60.0), None);
+        assert!((at(45.0).unwrap() - 340.0 * 45.0 / 52.0).abs() < 1e-9);
         let no_edges = TickProfile {
             drop_ms: None,
             ..p.clone()
         };
         assert_eq!(no_edges.amplitude_at(osc, 52.0), None);
+    }
+
+    /// A profile's amplitude it has is scaled and gated at the new lift,
+    /// not the old (#2853): 90° at 59° reads 79.32° at 52°, over that
+    /// lift's 74.3° floor, though under 59°'s 84.3°.
+    #[test]
+    fn a_profiles_amplitude_is_gated_at_the_new_lift() {
+        let p = TickProfile {
+            side: Side::A,
+            beats: 10,
+            t0_ms: -5.0,
+            step_ms: 0.1,
+            median: Vec::new(),
+            p10: Vec::new(),
+            p90: Vec::new(),
+            floor: 0.0,
+            unlock_ms: None,
+            drop_ms: None,
+            peak_ms: None,
+            amplitude_deg: Some(90.0),
+            sound1_ms: None,
+            sound2_ms: None,
+            sound3_ms: None,
+            drop_not_apart: false,
+        };
+        let a = p.at_lift(0.25, 59.0, 52.0).expect("read at 52°");
+        assert!((a - 90.0 * 52.0 / 59.0).abs() < 1e-9, "{a}");
+        assert_eq!(format!("{a:.2}"), "79.32");
     }
 
     /// One side's good beats from `from_s` up to but not at `to_s`, each
@@ -793,8 +822,8 @@ mod tests {
     }
 
     /// A profile's amplitude passes the gate a window's side does
-    /// ([`side_deg`]): read at a lift that puts the beat outside 100 to
-    /// 380°, it is withheld, though its edges stay.
+    /// ([`side_deg`]): read at a lift that puts the beat outside the
+    /// gate at that lift, it is withheld, though its edges stay.
     #[test]
     fn a_profiles_amplitude_outside_the_gate_is_withheld() {
         let fs = 48_000.0;
@@ -832,17 +861,19 @@ mod tests {
         };
         let (kept, raw) = at(52.0);
         assert!(
-            (MIN_AMPLITUDE_DEG..=MAX_AMPLITUDE_DEG).contains(&raw),
+            (min_amplitude_deg(52.0)..=MAX_AMPLITUDE_DEG).contains(&raw),
             "{raw}"
         );
         assert!(
             (kept.expect("in the gate") - raw).abs() < 1e-6,
             "{kept:?} {raw}"
         );
-        for lift in [10.0, 200.0] {
+        // About 259° at 52°: over 380° at 80° and 200°. No lift takes it
+        // under the floor, one unlock-to-drop time at every lift (#2853).
+        for lift in [80.0, 200.0] {
             let (kept, raw) = at(lift);
             assert!(
-                !(MIN_AMPLITUDE_DEG..=MAX_AMPLITUDE_DEG).contains(&raw),
+                !(min_amplitude_deg(lift)..=MAX_AMPLITUDE_DEG).contains(&raw),
                 "{lift}: {raw}"
             );
             assert_eq!(kept, None, "{lift}° lift reads {raw}°");

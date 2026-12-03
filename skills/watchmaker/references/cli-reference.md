@@ -39,10 +39,12 @@ the even beats. Machine fields keep their own names: `even`/`odd` in
 the Tock.
 
 Exit codes: **0** success, **1** error (message on stderr), **2** a
-usage error: an unknown flag, a missing argument, or a value its flag
-can't parse, before anything is read (a few range checks still
-exit **1**), **3**
-`regress` found the engine moved away from tg.
+usage error: an unknown flag, a missing argument, a value its flag
+can't parse or holds out of its range, or flags that don't go together,
+before anything is read, **3**
+`regress` found the engine moved away from tg, or `regress --holdout`
+could not measure a reading or found a declared holdout take with no
+session file.
 
 Input files: WAV or FLAC, any sample rate (44.1 or 48 kHz recommended),
 mono or the first channel.
@@ -266,7 +268,7 @@ way.
 | `--beats` | | CSV, one row per beat: `index,time_s,quality,residual_us` |
 | `--windows` | | CSV of rate (10 s windows) and amplitude (2 s windows): `kind,start_s,end_s,rate_s_per_day,beat_error_ms,beat_error_unlock_ms,amplitude_even_deg,amplitude_odd_deg,unlock_even_ms,unlock_odd_ms,drop_even_ms,drop_odd_ms,clock_ppm` (`unlock_*` and `drop_*`: where the unlock and the drop fall on each side). Rates are on the headline's clock: `clock_ppm` is the correction's ppm, blank on the sound card's clock, as in `--trend`. A figure the headline withholds is empty: the rate off every standard rate on Auto (`off_standard_rate`); where no regular beat is found, no rows |
 
-`--beats`, `--windows` and `--trend` exit 1, before anything is read or
+`--beats`, `--windows` and `--trend` exit 2, before anything is read or
 written, when they name the recording read, a file of its take (its
 session file, record, clock log, test marks, sidecar, analysis or another
 recording), or each other.
@@ -279,7 +281,7 @@ JSON body:
 | `bph` | Beat rate used; null where `watch_heard` is false and no rate was set (`analyze/3`) |
 | `beats_found` | Ticks found; compare with `duration_s × bph / 3600`. 0 where `watch_heard` is false (`analyze/3`): no beats of a watch were found, so `beats_found_fraction` is 0 and `beats_missing` is set |
 | `watch_heard` | False when no regular beat is found; show none of the other numbers. With the `no_watch` reason `scatter` or `no_beat_sound`, the beats are no steadier than noise (an empty stand, a stopped watch): say no watch was heard. With `too_short`, the beats were regular but no run lasted 10 s: say so, and ask for a longer recording |
-| `caveats[]` | What limits how far the readings can be trusted, each with a `code`: `no_watch` (`reason`: `scatter`, `no_beat_sound`, or `too_short`, the beats came in regular runs, but none that began after a pause, a cut or the recording's start lasted the 10 s a reading needs), `set_rate_disagrees` (`heard`), `other_rate_heard` (`heard`: a stretch, such as a `session` position, heard at another beat rate than its take's; no readings), `short_span` (`span_s`), `clipped` (`fraction`), `beats_missing` (`fraction`), `lift_unknown`, `coaxial_estimate`, `coaxial_beat_error` (`why`, when there is no beat error), `faint_sides_withheld` (`sides`, `windows`: sides whose unlock was too faint to read, left out of the amplitude and beat error), `amplitude_out_of_range` (`sides`, `windows`, `two_sided`, `windows_in_span`: no amplitude, because too few windows read both sides inside 100° to 380° at the lift angle used), `drop_not_apart` (`sides`, `windows`: sides left out of the amplitude because their drop was not distinct from the sound before it), `clock_unknown`, `breaks` (`count`), `sides_by_count` (`count`), `beat_error_as_size`; a `session` reading's measurement can also carry `masked` (`seconds`) and `clock_sources_disagree` (`usb_ppm`, `log_ppm`, `log_ppm_sd`), which `long` and `series` carry too. Empty when nothing does; what each means and what to do is in [findings.md](findings.md#what-limits-the-readings-caveats) |
+| `caveats[]` | What limits how far the readings can be trusted, each with a `code`: `no_watch` (`reason`: `scatter`, `no_beat_sound`, or `too_short`, the beats came in regular runs, but none that began after a pause, a cut or the recording's start lasted the 10 s a reading needs), `set_rate_disagrees` (`heard`), `other_rate_heard` (`heard`: a stretch, such as a `session` position, heard at another beat rate than its take's; no readings), `short_span` (`span_s`), `clipped` (`fraction`), `beats_missing` (`fraction`), `lift_unknown`, `coaxial_estimate`, `coaxial_beat_error` (`why`, when there is no beat error), `faint_sides_withheld` (`sides`, `windows`: sides whose unlock was too faint to read, left out of the amplitude and beat error), `amplitude_out_of_range` (`sides`, `windows`, `two_sided`, `windows_in_span`: no amplitude, because too few windows read both sides inside 100° × lift / 70 to 380° at the lift angle used), `drop_not_apart` (`sides`, `windows`: sides left out of the amplitude because their drop was not distinct from the sound before it), `clock_unknown`, `breaks` (`count`), `sides_by_count` (`count`), `beat_error_as_size`; a `session` reading's measurement can also carry `masked` (`seconds`) and `clock_sources_disagree` (`usb_ppm`, `log_ppm`, `log_ppm_sd`), which `long` and `series` carry too. Empty when nothing does; what each means and what to do is in [findings.md](findings.md#what-limits-the-readings-caveats) |
 | `beats_found_fraction`, `timing_scatter_fraction` | Beats found over the beats the length holds; the median timing scatter as a share of the beat (0.02 or more: no regular beat) |
 | `confidence` | `rate`, `amplitude`, `beat_error`, each `se`: one standard error in the reading's unit. Null when no regular beat is found, and each also null until the recording holds 30 of its values: about 300 s of beats for the rate (every other 10 s window), so a recording of a minute or two has no rate ±, and about 60 s for the amplitude and beat error (2 s windows) |
 | `shape` | The Tick (`even`) and the Tock (`odd`), each `windows_measured`, `share_with_sound_1`, `share_with_sound_2`, `i12_ms`, `i13_ms`, `ratio13`, `tail_ratio`; and `beat_error_first_quarter_ms`, `beat_error_last_quarter_ms`, `beat_error_quarter_windows`. Read with [tick-shape.md](tick-shape.md#rules-for-possible-faults). Null when no regular beat is found |
@@ -298,8 +300,9 @@ JSON body:
 | `timing_periods`, `amplitude_periods` | Up to five periodic components: `{ period_s, power, prominence, resolution_s, wheel }`. `power` is the fraction of variance explained; `resolution_s` is the search's resolution at that period (period² over the span searched); `wheel` is a wheel whose turn is within `resolution_s` or 1% of the turn, whichever is wider, the rule `long` names wheels by. A hint only on a short file: confirm with `long` |
 
 `overall` is null when there weren't enough clean beats to fit.
-Amplitudes outside 100–380° are discarded as implausible and come back
-null.
+Amplitudes outside 100° × lift / 70 (the lowest the unlock search
+reaches at the lift used; 74° at 52°) to 380° are discarded as
+implausible and come back null.
 
 ## shape
 
