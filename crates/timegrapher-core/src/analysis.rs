@@ -540,7 +540,7 @@ fn analyze_read(
 ) -> Analysis {
     let fs = audio.sample_rate as f64;
     let from_s = lead_s.unwrap_or(0.0);
-    let lock_rate = crate::timing::lock_rate(&log.beats, bph, &lock_cuts(&log));
+    let lock_rate = crate::timing::lock_rate(&log.beats, bph, &lock_cuts(&log.jumps, &log.beats));
     // Under 10 s the beats' averaged sound says whether a watch is heard.
     let beat_sound = log.beat_sound(&log.beats, &cfg.amplitude);
     let beats = log.beats;
@@ -1049,14 +1049,16 @@ fn settle_beat_error(summary: &mut Summary, why: crate::measure::DropWhy) {
 pub fn lock_rate_of(log: &crate::stream::BeatLog) -> Option<f64> {
     let from = lead_of(log, log.duration_s).unwrap_or(f64::NEG_INFINITY);
     let i = log.beats.partition_point(|b| b.time < from);
-    crate::timing::lock_rate(&log.beats[i..], log.bph, &lock_cuts(log))
+    crate::timing::lock_rate(&log.beats[i..], log.bph, &lock_cuts(&log.jumps, &log.beats))
 }
 
-/// Where the lock's rate ([`crate::timing::lock_rate`]) is cut: the log's
-/// jumps and every pause in its beats ([`crate::clean::Cuts::fit_cuts`]),
-/// so the lock is judged on no fit the headline cuts (Norm on #2405).
-fn lock_cuts(log: &crate::stream::BeatLog) -> Vec<f64> {
-    crate::clean::Cuts::new(None, &jump_breaks(&log.jumps), &[]).fit_cuts(&log.beats)
+/// Where a lock's rate ([`crate::timing::lock_rate`]) over `beats` is
+/// cut: the `jumps` (a saved log's jumps, live's breaks) and every pause
+/// in the beats ([`crate::clean::Cuts::fit_cuts`]), so the lock is judged
+/// on no fit the headline cuts (Norm on #2405). The one rule for a saved
+/// read and live (#2802).
+pub(crate) fn lock_cuts(jumps: &[f64], beats: &[Beat]) -> Vec<f64> {
+    crate::clean::Cuts::new(None, &jump_breaks(jumps), &[]).fit_cuts(beats)
 }
 
 /// Whether the lock a beat log `log` was read at is judged off every

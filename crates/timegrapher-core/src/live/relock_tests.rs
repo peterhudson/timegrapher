@@ -428,3 +428,57 @@ fn a_watch_found_now_and_then_off_the_count_lets_the_lock_go() {
     assert!(locked <= 9.0, "locked {locked} s after");
     assert!(read.is_some_and(|r| r <= 13.0), "{read:?}");
 }
+
+/// A watch at `bph` whose odd side is 6 dB quieter, at 14 dB, noise
+/// seed `seed`, left on the stand 90 s on Auto, in 0.1 s blocks: the
+/// template finds the quiet side's beats only now and then, so a pass
+/// holds fewer beats than its sound's slots, and its 4 s guess names half
+/// or twice the rate. That is the watch, not another one: once locked,
+/// its rate is held to the end, with a 10 s rate every second from the
+/// first (Norm 143 on #2905).
+fn one_side_quieter_holds(bph: u32, seed: u64) {
+    let mut cfg = SynthConfig {
+        duration_s: 90.0,
+        bph,
+        snr_db: 14.0,
+        seed,
+        ..Default::default()
+    };
+    let g = 10f64.powf(-6.0 / 20.0);
+    cfg.odd_gains = Some(cfg.sounds.each_ref().map(|s| s.gain * g));
+    let s = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    let mut live = LiveAnalyzer::new(cfg.sample_rate, LiveConfig::default());
+    let (mut locked, mut rated) = (None, None);
+    let mut next = 1.0;
+    for c in s.chunks(cfg.sample_rate as usize / 10) {
+        live.push(c);
+        let t = live.duration_s();
+        match (locked, live.bph()) {
+            (None, Some(b)) => locked = Some((t, b)),
+            (Some(_), b) => assert_eq!(b, Some(bph), "{bph} seed {seed} at {t:.1} s"),
+            _ => {}
+        }
+        if t + 1e-9 >= next {
+            let r = live.reading_at(next, 10.0).rate_s_per_day;
+            match rated {
+                None => rated = r.map(|_| next),
+                Some(_) => assert!(r.is_some(), "{bph} seed {seed}: no rate at {next} s"),
+            }
+            next += 1.0;
+        }
+    }
+    assert_eq!(locked.map(|l| l.1), Some(bph), "{bph} seed {seed}");
+    assert!(
+        rated.is_some_and(|t| t <= 15.0),
+        "{bph} seed {seed}: {rated:?}"
+    );
+}
+
+/// [`one_side_quieter_holds`] at 28,800, seed 6: a doubt from the slots
+/// alone let it go at 29 s, and it was held at 14,400 from 40 s; and at
+/// 21,600, seed 5, whose guess names twice the rate (let go at 13 s).
+#[test]
+fn a_watch_with_one_side_quieter_keeps_its_lock() {
+    one_side_quieter_holds(28_800, 6);
+    one_side_quieter_holds(21_600, 5);
+}

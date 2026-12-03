@@ -92,21 +92,14 @@ impl LiveAnalyzer {
     }
 
     /// Where a lock's rate ([`crate::timing::lock_rate`]) over `beats` is
-    /// cut: live's breaks, and every pause in the beats
-    /// ([`crate::clean::Cuts::fit_cuts`]), so the lock is judged on no fit
-    /// the headline cuts, as a saved read's lock is
-    /// ([`crate::analysis::lock_rate_of`]; Norm on #2405, #2802).
+    /// cut: live's breaks and every pause in its first
+    /// [`beats::GUESS_SPAN_S`] of beats, the span the rate reads, by the one
+    /// rule a saved read's lock is cut by ([`crate::analysis::lock_cuts`];
+    /// Norm on #2405, #2802).
     fn lock_cuts(&self, beats: &[Beat]) -> Vec<f64> {
-        // Only the span the lock's rate reads.
         let t0 = beats.first().map_or(0.0, |b| b.time);
-        let beats = &beats[..beats.partition_point(|b| b.time < t0 + beats::GUESS_SPAN_S)];
-        let breaks: Vec<crate::breaks::Break> = (self.breaks.iter())
-            .map(|&audio_s| crate::breaks::Break {
-                audio_s,
-                gap_s: 0.0,
-            })
-            .collect();
-        crate::clean::Cuts::new(None, &breaks, &[]).fit_cuts(beats)
+        let span = &beats[..beats.partition_point(|b| b.time < t0 + beats::GUESS_SPAN_S)];
+        crate::analysis::lock_cuts(&self.breaks, span)
     }
 
     /// The beat rate heard that the rate set disagrees with at `t`

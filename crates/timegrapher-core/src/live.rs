@@ -569,9 +569,10 @@ const CANDIDATES_KEPT: usize = 2000;
 /// low-wind Peacock and the dying YM42 excerpt among them), the lowest
 /// was 0.70 and the 1st percentile 0.83 or more; the 12 passes under 0.75
 /// all guessed the locked rate. The share is of the beats the pass's
-/// sound holds at the locked rate where the template found fewer (#2801):
-/// heard live over the first 10 minutes of 35 corpus takes, that asked a
-/// guess 12 times more, and let no lock go.
+/// sound holds at the locked rate where the template found fewer (#2801),
+/// but a pass doubted on that alone whose guess is a whole fraction or
+/// multiple of the locked rate (one side of the watch found now and then)
+/// counts as one with enough beats (Norm 143 on #2905).
 const LOCK_GOOD_SHARE: f64 = 0.75;
 
 /// The doubt that lets Auto's lock go, seconds: passes of doubt times
@@ -1603,6 +1604,17 @@ impl LiveAnalyzer {
             return false;
         }
         let guess = beats::guess_bph(env, self.fs);
+        // Doubted by the share of slots alone, a guess at a whole fraction
+        // or multiple of the locked rate is the watch with one side found
+        // now and then (a side quieter than the other, Norm 143 on #2905),
+        // not another watch: the pass counts as one the template found
+        // enough beats in, as before #2801.
+        let by_slots = good as f64 >= LOCK_GOOD_SHARE * local.len() as f64;
+        let (lo, hi) = (guess.min(locked).max(1), guess.max(locked));
+        if by_slots && guess != locked && hi % lo == 0 {
+            self.doubt = self.doubt.and_then(|(r, n)| (n > 1).then_some((r, n - 1)));
+            return false;
+        }
         self.doubt = match self.doubt {
             _ if guess == locked => None,
             Some((r, n)) if r == guess => Some((r, n + 1)),
