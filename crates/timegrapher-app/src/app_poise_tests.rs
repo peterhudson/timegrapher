@@ -955,8 +955,11 @@ fn the_table_tightens_beside_the_picture_then_goes_under_it(app: &mut Timegraphe
         title.left() > row.left() + guided::POISE_TABLE_W,
         "{row:?} {title:?}"
     );
-    // Narrower: tight, still beside, and within its width.
-    let (row, title, last) = at(app, 900.0);
+    // Narrower: tight, still beside, and the picture clear of the table's
+    // last column, which is as wide as its cells (Hugh 119 on #2085): with
+    // its ± each figure needs more than the old fixed tight column, so the
+    // tight table is wider and needs a wider pane to sit beside.
+    let (row, title, last) = at(app, 940.0);
     assert!(
         title.left() > row.left() + guided::TIGHT_TABLE_W,
         "{row:?} {title:?}"
@@ -965,10 +968,7 @@ fn the_table_tightens_beside_the_picture_then_goes_under_it(app: &mut Timegraphe
         title.left() < row.left() + guided::POISE_TABLE_W,
         "tight: {title:?}"
     );
-    assert!(
-        last.right() <= row.left() + guided::TIGHT_TABLE_W,
-        "{last:?}"
-    );
+    assert!(title.left() > last.right(), "{last:?} {title:?}");
     // Narrow: the picture over the table.
     let (row, title, _) = at(app, 780.0);
     assert!(title.bottom() < row.top(), "{row:?} {title:?}");
@@ -1964,5 +1964,235 @@ fn a_kept_positions_test_read_again_is_still_saved() {
     assert!(!on_disk.listened);
     app.bench.take.calibre = "Another".into();
     assert!(app.metadata_unsaved(), "an edit still shows as unsaved");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A Dynamic Poise Test's take in the Watches list (#2010): its row's
+/// stops are read again from the take on a thread of their own, in an
+/// app with nothing open and its Bench at another lift and beat rate,
+/// and give the figures of the Average row its pane shows when the take
+/// is opened, not the last stop's; a take not marked as one is read as
+/// any take is.
+#[test]
+fn a_poise_takes_row_shows_the_average_its_pane_shows() {
+    use crate::take_readings::poise_rows::PoiseRow;
+    let stops = &guided::Kind::Poise.order()[..5];
+    let (app, base) = saved_and_opened("watches-row", stops);
+    let ctx = egui::Context::default();
+    // The stops the pane's table shows (`poise_kept` once read in the
+    // background).
+    let kept = app.free_table(&ctx).expect("a table").upright.0;
+    let shown = guided::table(&kept, guided::Kind::Poise);
+    let want = [shown.mean_rate, shown.mean_amplitude, shown.mean_beat_error];
+    assert!(want.iter().all(Option::is_some), "{want:?}");
+    let last = kept.last().unwrap().measurement.rate_s_per_day;
+    assert!(last.is_some() && last != want[0], "{last:?} {want:?}");
+    counts_follow_core(&kept, stops.len());
+    drop(app);
+    // The take as a watch's, in its takes folder.
+    let watch = base.join("w");
+    std::fs::create_dir_all(&watch).unwrap();
+    std::fs::rename(base.join("saved"), watch.join(library::TAKES)).unwrap();
+    let name = std::fs::read_dir(watch.join(library::TAKES))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .into_owned();
+    let take = library::Take {
+        name,
+        bytes: 0,
+        audio: true,
+        incomplete: false,
+        started_utc: None,
+        named_start: None,
+        duration_s: None,
+        positions: stops.iter().map(|p| p.code().to_string()).collect(),
+        at_end: None,
+        power_reserve: None,
+        wind_h: None,
+        notes: None,
+    };
+    let e = library::WatchEntry {
+        dir: watch.clone(),
+        watch: library::Watch::new("Pepsi"),
+        takes: vec![take.clone()],
+        photos: Vec::new(),
+    };
+    let dir = e.take_dir(&take);
+    let mut fresh = TimegrapherApp::with_devices(Vec::new(), None);
+    // The Bench at another lift and beat rate: the row reads the take
+    // with its own, as its pane does (Walter 147 on #2877).
+    fresh.bench.take.lift_deg = 40.0;
+    fresh.bench.take.bph = Some(21_600);
+    fresh.want_take_readings(&e, &ctx);
+    let rows = &fresh.watches_view.take_readings;
+    assert!(rows.of(&dir).is_some(), "not marked: read as any take");
+    assert_eq!(rows.poise().of(&dir), None);
+    std::fs::write(
+        dir.join(library::POISE_TEST_FILE),
+        timegrapher_core::poise_test::Mark::new(None, None, Path::new("")).text(),
+    )
+    .unwrap();
+    fresh.want_take_readings(&e, &ctx);
+    assert_eq!(
+        fresh.watches_view.take_readings.poise().of(&dir),
+        Some(&PoiseRow::Reading)
+    );
+    assert!(fresh.watches_view.take_readings.asked_under(&watch));
+    let t = Instant::now();
+    let read = loop {
+        fresh.want_take_readings(&e, &ctx);
+        match fresh.watches_view.take_readings.poise().of(&dir) {
+            Some(PoiseRow::Read(r)) => break r.clone(),
+            _ if t.elapsed().as_secs() > 300 => panic!("never read"),
+            _ => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    };
+    let means = read.expect("read");
+    assert_eq!(means.figures, want);
+    assert_eq!(means.counts, [stops.len(); 3]);
+    // The row's read lets go of the take once in (the take's own reading,
+    // asked before it was marked, may still run).
+    assert!(!fresh.watches_view.take_readings.poise().being_read(&dir));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The stops of a saved take, `kept`, `n` of them, read for a Dynamic
+/// Poise row with every rate withheld and with Beat Error from mixed
+/// sources: the figures are the pane table's, and each count the stops
+/// that figure's Average is over (Norm 134 on #2877).
+fn counts_follow_core(kept: &[timegrapher_core::session::Reading], n: usize) {
+    // On Auto, a lock off every standard rate withholds each stop's rate
+    // and keeps its amplitude and beat error (#2253): the row's figures
+    // are still the pane's, and its counts the stops behind each, not
+    // none (Norm 134 on #2877).
+    let mut withheld = kept.to_vec();
+    for r in &mut withheld {
+        r.measurement.rate_s_per_day = None;
+    }
+    let off = crate::take_readings::poise_rows::PoiseMeans::of(&withheld);
+    let t = guided::table(&withheld, guided::Kind::Poise);
+    assert_eq!(
+        off.figures,
+        [t.mean_rate, t.mean_amplitude, t.mean_beat_error]
+    );
+    assert!(off.figures[0].is_none() && off.figures[1].is_some() && off.figures[2].is_some());
+    assert_eq!(off.counts, [0, n, n]);
+    assert_eq!(off.read, off.counts);
+    // Mixed sources, three stops from the unlock and two from the drop:
+    // the Beat Error's count is its chosen source's alone (core
+    // `group_count`), the stops its Average is over (Norm 134).
+    let mut mixed = kept.to_vec();
+    for r in mixed.iter_mut().skip(3) {
+        let m = &mut r.measurement;
+        m.beat_error_unlock_ms = None;
+        m.beat_error_ms = Some(0.5);
+        m.beat_error_source = Some(timegrapher_core::session::BeatErrorSource::Drop);
+    }
+    let part = crate::take_readings::poise_rows::PoiseMeans::of(&mixed);
+    let t = guided::table(&mixed, guided::Kind::Poise);
+    assert_eq!(part.figures[2], t.mean_beat_error);
+    assert!(part.figures[2].is_some());
+    assert_eq!(part.counts, [n, n, 3]);
+    assert_eq!(part.read, [n; 3], "all five read a Beat Error");
+    assert!(
+        !part.beat_error_lines.is_empty(),
+        "the table says two are left out"
+    );
+}
+
+/// A Dynamic Poise row in the Watches list is read again when its take's
+/// files change, and not when the window comes back to the front with
+/// nothing it reads changed (#2010, Vernon 176 on #2877): each focus
+/// scans the library, and a row keyed on the whole revision would read
+/// every Dynamic Poise take's sound again each time.
+#[test]
+fn a_poise_row_is_read_again_when_its_take_changes_not_at_every_scan() {
+    let base = std::env::temp_dir().join(format!("tg-app-poise-rescan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let dir = lib.add(&library::Watch::new("Pepsi")).unwrap();
+    let id = lib.watches[0].watch.id.clone();
+    drop(lib);
+    let take = dir.join(library::TAKES).join("2026-12-03 04.00");
+    std::fs::create_dir_all(&take).unwrap();
+    let manifest = |lift: u32| {
+        format!("bph = 28800\nlift = {lift}\n\n[[recording]]\nfile = \".\"\nposition = \"9H\"\n")
+    };
+    std::fs::write(take.join(timegrapher_core::take::MANIFEST), manifest(55)).unwrap();
+    std::fs::write(
+        take.join(library::POISE_TEST_FILE),
+        timegrapher_core::poise_test::Mark::new(None, None, Path::new("")).text(),
+    )
+    .unwrap();
+    let cfg = SynthConfig {
+        duration_s: 40.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 270.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&take.join("take_part01-001.wav"), &audio).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root.clone()));
+    app.pick_watch(&id);
+    let ctx = themed();
+    let pane = |app: &mut TimegrapherApp, focus: bool| {
+        let events = if focus {
+            vec![egui::Event::WindowFocused(true)]
+        } else {
+            Vec::new()
+        };
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            app.reread_library_on_focus(ctx);
+            egui::CentralPanel::default().show(ctx, |ui| app.watch_pane(ui));
+        });
+    };
+    let read = |app: &mut TimegrapherApp| {
+        let t = Instant::now();
+        while app.watches_view.take_readings.asked_under(&take) {
+            assert!(t.elapsed().as_secs() < 300, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            pane(app, false);
+        }
+    };
+    let revision = |app: &TimegrapherApp| match &app.library {
+        Ok(Some(l)) => l.readings_revision(),
+        _ => panic!("no library"),
+    };
+    pane(&mut app, false);
+    assert!(app.watches_view.take_readings.asked_under(&take), "asked");
+    read(&mut app);
+    let row = app.watches_view.take_readings.poise().of(&take).cloned();
+    use crate::take_readings::poise_rows::PoiseRow;
+    assert!(matches!(row, Some(PoiseRow::Read(_))), "{row:?}");
+    // The window back to the front: a scan, nothing the row reads changed.
+    let was = revision(&app);
+    pane(&mut app, true);
+    assert_ne!(revision(&app), was, "the focus scanned");
+    assert!(
+        !app.watches_view.take_readings.asked_under(&take),
+        "not read again"
+    );
+    assert_eq!(
+        app.watches_view.take_readings.poise().of(&take),
+        row.as_ref()
+    );
+    // Its session file changed, as a re-save of its marks changes it: read
+    // again at the next scan.
+    std::fs::write(take.join(timegrapher_core::take::MANIFEST), manifest(52)).unwrap();
+    pane(&mut app, true);
+    assert!(
+        app.watches_view.take_readings.asked_under(&take),
+        "read again"
+    );
+    read(&mut app);
+    drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

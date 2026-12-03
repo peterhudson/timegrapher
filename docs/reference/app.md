@@ -191,7 +191,10 @@ reading cards always keeping room for their captions whole: at the
 narrowest they go without their "?", and the caption carries the same
 help, opening on hover and kept open by a click; a card's limits chip
 moves to the right end of its trend row, under the figure, on all three
-cards alike. In Quick Listen on the microphone the Listen card holds a
+cards alike. It moves there at any width where the title row has no
+room for any of its words beside the whole caption, so a co-axial's
+chips still say **Beta** at 1000 and 800; only at 800 in Quick Listen, where the Listen card's three icons leave the trend row too little room, the chip shows its warning sign alone, and its hover gives the whole sentence. In Quick Listen on the
+microphone the Listen card holds a
 third icon, the headphones, and is 40 points wider at its compact and
 narrowest steps (180 and 168); only there do the reading cards go to
 their short captions (**Amp.**, **B.E.**) at 800. In a watch's take, a
@@ -355,16 +358,35 @@ under it its calibre, beat rate, lift angle and added fields, with
   stretch ending at the watch's last beat: the end of the latest run of
   good beats with no gap over 2 s, at least 10 s long (core's
   `beats::last_watch_beat_s`, #2081), so a quiet stand after the watch
-  is lifted, and any stray beat in its hiss, moves nothing. The row's
+  is lifted, and any stray beat in its hiss, moves nothing. Where a watch
+  came back after that beat for a shorter run (its beats regular and
+  their sound a watch's, not the clicks of handling it), they read the
+  stretch ending at its last beat instead, and show **No regular beat
+  found (the beats were regular, but no run of them lasted the 10 s a
+  reading needs)** with no figures, never the run before the pause
+  (core's `LiveAnalyzer::stopped_reading_at`, #2330). The row's
   hover says, on the line after its
   figures, that the cards at Stop can differ, as they read only the last Average Over. A test's last
   window never stands for the test: a Positions Test's row shows its Mean row, the
   figures its table shows ("Mean of the six positions" in the row's hover),
   and a Power Reserve Test's shows its run time as its Length and a dim
   "—" for the figures, which are hour by hour in the take ("open it", the
-  hover says). A Dynamic Poise Test's row shows a dim "—" too: its
-  figures are stop by stop in the take, and its hover names the stops as
-  its pane does, 9H to 10H30 (#2002). Its take is known by
+  hover says). A Dynamic Poise Test's row shows its pane's Average row:
+  rate, amplitude and beat error over its upright stops, each read again
+  from the take on a thread of its own, one take at a time, by the one
+  reading the pane shows when the take is opened (stops under 10 s left
+  out), and a dim "—" when no stop was measured (#2010). Its row is blank
+  while it is read, and its hover says so, or why it couldn't be read;
+  once read, the hover says how many upright stops each figure is an
+  Average of (one line when the three agree; on Auto with every rate
+  withheld, the Amplitude and Beat Error still count theirs, and Rate
+  says the stops measured give none; a Beat Error count is of its
+  chosen source alone, core `session::group_count`), then the
+  table's Beat Error lines, and names the stops as its pane does, 9H to
+  10H30 (#2002). A row is read again when the take's files, the clock
+  corrections or the user's calibres change, not at every scan; it is
+  read with the take's own settings, never the Bench's. Its take is
+  known by
   `poise-test.json` beside its sound. Rows show **Analysis Only**, **Incomplete**
   or **On Show** after the date when it is one. A take still being
   recorded on the Bench shows **Recording** instead, and a dim "—" after
@@ -669,7 +691,10 @@ timing scatter is 2% of a beat or more, `beats::watch_heard`, as
 (timing scatter 8.6 ms, 5.2% of a beat)**, or, where the scatter is half a beat
 or more (no line through beats numbered at one period leaves that much, so
 the beats were miscounted), **No regular beat found (the beats found are too
-scattered to time)**. When nothing in the take has
+scattered to time)**. Where the beats were regular but no run of them
+between pauses lasted 10 s, they show **No regular beat found (the beats
+were regular, but no run of them lasted the 10 s a reading needs)**
+(core's `measure::too_short`, #2257). When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Nothing
@@ -801,7 +826,8 @@ Position card is pressed, so a free take becomes a partial or full
 positions test:
 
 - **Columns:** Position, Duration, Rate (magenta), Amplitude (violet) and
-  Beat Error (amber).
+  Beat Error (amber), each figure with its ± after it where core gives
+  one ("+2.1 ± 0.3", as the table under a test writes it).
 - **Duration** is the time marked in the position, less the Settle at
   the start of each stretch and less masked time.
 - **The opening stretch,** before the first move, has no Settle cut from
@@ -838,7 +864,13 @@ Under the banner, the table fills in as each position is measured, read
 with core `session::measure` as `session` does (rate on the input's
 measured clock when there is one): each position by name ("Crown Up
 (CU, 3H)"), its rate, its rate less the mean of the positions measured,
-its amplitude and its beat error (a size); the position under way says
+its amplitude and its beat error (a size); the rate, amplitude and beat
+error each with its ± after it, "+2.1 ± 0.3": one standard error, core's
+for the reading (`session::FigureSes`), rounded up at the figure's place,
+the same ± the Dynamic Poise picture draws. A figure core gives no ± (too
+few values to read the noise from, #1576; a beat error from the drop)
+stands alone. The charts beside the table draw each position's ± as a bar
+through its dot, and their axis holds the bars (#2085). The position under way says
 it is settling, then "Measuring…" until it has 10 s, then shows its
 figures so far, in the accent colour, read again every second as This
 Take is. Then an Average row, a Largest Difference row (rate, D;
@@ -971,7 +1003,8 @@ reads, for instance, "Dynamic Poise Test · … · 7H30, 2 of 8", and the
 strip marks the time **Not Used for Dynamic Poise Test**. The table lists
 the eight in the stand's order, each named by the hour ("Crown Down
 (9H)", core `Position::label`), with Rate, From Average, Amplitude and
-Beat Error, then an Average row; there is no Largest Difference, which is the six
+Beat Error, each but From Average with its ± as the Positions Test's
+table writes it, then an Average row; there is no Largest Difference, which is the six
 positions' figure. Beside it, or under it on a narrow pane, each rate is
 drawn at its hour with its ± (one standard error) in magenta, on a line
 from 12H to 12H with a mark every 45°, or round a watch face with 12H at
