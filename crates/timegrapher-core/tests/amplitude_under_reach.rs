@@ -328,3 +328,19 @@ fn a_faint_unlock_on_one_side_is_read_as_before() {
         assert!(!said, "{who}");
     }
 }
+
+/// The other side of the limit: an impulse 1.4 times the unlock (0.5
+/// against 0.35) at SNR 30 leaves the unlock before the search at least
+/// half the loudest sound inside it, so 65° gives none and says it is out
+/// of range (Vernon 179 on #2891: with a higher share it read 115.8°).
+#[test]
+fn an_impulse_under_the_share_gives_no_amplitude() {
+    let watch = Watch {
+        impulse: 0.5,
+        ..Watch::at(28_800, 65.0)
+    };
+    for (who, read, said) in readings_of(&watch) {
+        assert_eq!(read, None, "{who}");
+        assert!(said, "{who}");
+    }
+}
