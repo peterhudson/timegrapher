@@ -106,14 +106,15 @@ input in the desktop's sound settings before the wiring.
    (chapter 2).
 2. **The signal figure** in the status bar should be well above 4×.
 3. **The Tick Tock Profile** (chapter 7) should show the quiet unlock as
-   well as the drop, with its Unlock mark on a clear first sound.
+   well as the drop, with its Unlock line on a clear first sound.
 4. **The readings** should settle on the cards. The box measures the
    same ticks its own way, so its figures can differ a little.
+5. **To compare amplitudes,** set the same lift angle on the box and in
+   the app (the **Lift** control, chapter 5): the amplitude depends on it.
 
 | What you see | What to check |
 | --- | --- |
-| No regular beat found, signal under 4× | The box is on; the adapter's tip is on pin 2, not pin 1; the right input is picked. |
-| A steady level and no ticks | Pin 1 is on the tip. Unplug at once and rewire. |
+| No regular beat found, signal under 4×, or near silence | The box is on; the right input is picked; the adapter's tip is on pin 2, not pin 1 (pin 1 on the tip gives no ticks: unplug and rewire). |
 | "Clipping" | Lower the Line In volume. |
 | Hum in the Profile, low signal | The right channel of a mono plug (chapter 3). |
 
