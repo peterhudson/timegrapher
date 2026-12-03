@@ -6,9 +6,13 @@ name: Gates
 #
 # Safety, since the repository is public:
 # - It runs on GitHub's own machines, never the self-hosted runners.
-# - It checks out only main's copy of gates.py (pull_request_target and
-#   issue_comment runs use main's workflow and main's files), and never
-#   checks out, builds or runs a pull request's code.
+# - It checks out only main's copy of gates.py, and never checks out,
+#   builds or runs a pull request's code.
+# - No pull_request_target trigger: every such run ended in
+#   startup_failure on its first evening live (3 Dec), with no job
+#   started. A push, a label or marking ready is picked up by the next
+#   comment, finished CI run or the 10-minute schedule; every run looks at
+#   every pull request with the slot label.
 # - It reads verdicts only from the repository owner's account, and puts no
 #   event text into a shell command.
 # - It acts with the repository's GitHub App (GATES_APP_ID and
@@ -19,8 +23,6 @@ name: Gates
 #   and merges, "ready" only marks ready, anything else (or unset) only posts
 #   the status.
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled]
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
@@ -71,6 +73,6 @@ jobs:
           GATES_APP_KEY: ${{ secrets.GATES_APP_KEY }}
           AUTO_MERGE: ${{ vars.AUTO_MERGE }}
           MERGE_LOG: ${{ vars.MERGE_LOG }}
-          PR: ${{ github.event.pull_request.number || github.event.issue.number || join(github.event.workflow_run.pull_requests.*.number, ' ') || github.event.inputs.pr }}
+          PR: ${{ github.event.issue.number || join(github.event.workflow_run.pull_requests.*.number, ' ') || github.event.inputs.pr }}
           ALL: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.pr == '')) && '1' || '' }}
         run: python3 .github/ci/gates.py

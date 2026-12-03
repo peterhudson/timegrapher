@@ -56,6 +56,9 @@ class ParseVerdict(unittest.TestCase):
         self.check("**Code review at e1b8f45: HOLD** (Trevor 158). This withdraws the carried CLEAR", "code", "HOLD", "e1b8f45")
         self.check("Norm 88: **Math review at 620f335: HOLD** (Norm 88). This withdraws my CLEAR at 620f335.", "norm", "HOLD", "620f335")
 
+    def test_harolds_verdict(self):
+        self.check("**Horology and design at 543c8b6: CLEAR** (Harold 1)", "harold", "CLEAR", "543c8b6")
+
     def test_comments_that_are_not_verdicts(self):
         for line in (
             "Ike 62: new head **d12adc6** for re-gating (Trevor 217, Norm 120, Max 112). Since 4356a28:",

@@ -24,7 +24,7 @@ A carry that names no old head carries nothing, and a carry never overrides a ga
 **Which gates a pull request needs:**
 
 - Code review (Trevor or Vernon), always.
-- Each gate named by a label: `gate:norm`, `gate:walter`, `gate:hugh`, `gate:felix`, `gate:max`, `gate:gus`, `gate:paul`. Whoever asks a gate to review adds its label at the same time.
+- Each gate named by a label: `gate:norm`, `gate:walter`, `gate:hugh`, `gate:felix`, `gate:max`, `gate:gus`, `gate:paul`, `gate:harold`. Whoever asks a gate to review adds its label at the same time.
 - Every gate whose role has posted a verdict on the pull request, at any head.
 - By path: Norm when the pull request touches `crates/timegrapher-core/src/`, Walter when it touches `crates/timegrapher-app/src/`, and Max when it touches the CLI, the MCP server, `skills/` or `docs/reference/agent-interface.md`. A `no-gate:norm`, `no-gate:walter` or `no-gate:max` label takes away only that path rule, for a change with nothing for that gate to check.
 
@@ -57,7 +57,7 @@ The repository variable `AUTO_MERGE` (Settings, Secrets and variables, Actions, 
 
 The repository is public, so the workflow runs on GitHub's own machines, never the self-hosted runners. It checks out only main's copy of `gates.py`, never a pull request's code, and puts no event text into a shell command. It acts through the repository's GitHub App (variable `GATES_APP_ID`, secret `GATES_APP_KEY`), because what the built-in Actions token does starts no other workflow: a pull request it marked ready would never run full CI. The app has no bypass of main's ruleset.
 
-It runs on each pull request event, comment, finished CI run, and every 10 minutes.
+It runs on each pull request comment, each finished CI run, and every 10 minutes, so a new label or push shows within about 10 minutes.
 
 ## What it does not check
 
