@@ -206,18 +206,26 @@ impl TimegrapherApp {
     /// end or now. While listening, the paper's newest moment
     /// ([`Self::paper_latest_s`]) or its newest reading, whichever is later
     /// (a reading's time is its window's end). None before there is any
-    /// (Hugh, #1252). Stopped or opened, the paper's end alone: the watch's
-    /// last beat, as the cards' readings end (core's one rule), else the
-    /// sound's end. A reading after a run-down's last beat still holds the
-    /// watch's beats in its window and is heard, but past that beat it
-    /// describes nothing new, so the span never runs on to it (#2373, Norm
-    /// on #2351, #2845).
+    /// (Hugh, #1252). Stopped or opened, the paper's end: the watch's last
+    /// beat, as the cards' readings end (core's one rule), else the sound's
+    /// end; or, if later, the newest good beat the newest heard reading
+    /// holds ([`timegrapher_core::beats::last_good_beat_by`]), so a return
+    /// after a dropout too short for that rule still shows (#2861). A
+    /// reading after a run-down's last beat still holds the watch's beats
+    /// in its window and is heard, but past that beat it describes nothing
+    /// new, so the span never runs on to it (#2373, Norm on #2351, #2845).
     pub(super) fn take_span(&self) -> Option<(f64, f64)> {
         let end = if self.running() {
             let last_reading = self.bench.results.trend.last().map_or(0.0, |p| p.t);
             last_reading.max(self.paper_latest_s())
         } else {
-            self.paper_latest_s()
+            let heard_beat = self.bench.recording.live.as_ref().and_then(|l| {
+                let t = self.last_heard_s();
+                t.is_finite()
+                    .then(|| timegrapher_core::beats::last_good_beat_by(l.beats(), t))
+                    .flatten()
+            });
+            heard_beat.map_or(self.paper_latest_s(), |b| b.max(self.paper_latest_s()))
         };
         (end > 0.0).then_some((0.0, end))
     }

@@ -1650,6 +1650,21 @@ pub fn last_watch_beat_s(beats: &[Beat]) -> Option<f64> {
     crate::timing::spans_piece(start, end).then_some(end.time)
 }
 
+/// The newest good beat ([`Beat::is_good`]) at or before `t`, seconds:
+/// where a reading ending at `t` that heard the watch last heard it. With
+/// [`last_watch_beat_s`], where a stopped take's strip ends: a short
+/// return after a dropout, too short a run for that rule, is still the
+/// watch when a reading heard it (#2861); the silence after a run-down's
+/// last beat holds no good beat to reach (#2845).
+pub fn last_good_beat_by(beats: &[Beat], t: f64) -> Option<f64> {
+    let upto = beats.partition_point(|b| b.time <= t);
+    beats[..upto]
+        .iter()
+        .rev()
+        .find(|b| b.is_good())
+        .map(|b| b.time)
+}
+
 /// How long the watch was heard in `beats`, seconds: the runs of good
 /// beats ([`Beat::is_good`]) with no pause between them, each as long as a
 /// piece the fit keeps, summed; the runs [`last_watch_beat_s`] counts. At
@@ -1894,6 +1909,26 @@ mod tests {
         // No run long enough, or no beats.
         assert_eq!(last_watch_beat_s(&at(run(0.0, 9.0, 0.125).collect())), None);
         assert_eq!(last_watch_beat_s(&[]), None);
+    }
+
+    /// The newest good beat a reading ending at `t` holds (#2861): a poor
+    /// beat, or one after `t`, is not it.
+    #[test]
+    fn the_newest_good_beat_by_a_time_skips_poor_and_later_beats() {
+        let beat = |time: f64, quality: f32| Beat {
+            index: 0,
+            time,
+            quality,
+        };
+        let beats = [
+            beat(1.0, 1.0),
+            beat(2.0, 1.0),
+            beat(3.0, 0.0),
+            beat(4.0, 1.0),
+        ];
+        assert_eq!(last_good_beat_by(&beats, 3.5), Some(2.0));
+        assert_eq!(last_good_beat_by(&beats, 4.0), Some(4.0));
+        assert_eq!(last_good_beat_by(&beats, 0.5), None);
     }
 
     /// Where no beat's window fits in the sound, or there are no beats,

@@ -1259,3 +1259,55 @@ fn a_run_down_read_again_fits_to_its_last_beat() {
     drop(tx);
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// A watch heard again after a dropout, the take stopped a few seconds
+/// later: the return is too short a run for core's last-beat rule, but the
+/// readings over it heard the watch, so Fit's span runs on past the
+/// dropout to the newest good beat they hold, not back to the beat before
+/// it (#2861). The charts are read again first, as the window does, so
+/// every runner reads the same run.
+#[test]
+fn a_return_after_a_dropout_stays_on_the_fitted_strip() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    for end_s in [37.0, 41.0] {
+        let base = std::env::temp_dir().join(format!("tg-strip-return-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&base);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.reset_session(48000, "return".into());
+        let tx = super::tests::queued_capture(&mut app, &base);
+        let cfg = SynthConfig {
+            duration_s: end_s,
+            rate_s_per_day: 5.0,
+            ..Default::default()
+        };
+        let mut samples = generate(&cfg, |_| 270.0, |_| 0.0).samples;
+        // 3 s of the empty stand's hiss at 30 s: the watch off the stand.
+        let mut empty = SynthConfig {
+            duration_s: 3.0,
+            seed: 7,
+            ..Default::default()
+        };
+        empty.sounds.iter_mut().for_each(|s| s.gain = 0.0);
+        let hiss = generate(&empty, |_| 270.0, |_| 0.0).samples;
+        samples[30 * 48000..33 * 48000].copy_from_slice(&hiss);
+        hear(&mut app, &tx, &samples, 2000);
+        app.stop();
+        app.rebuild_trend();
+        let beats = app.bench.recording.live.as_ref().unwrap().beats();
+        let before = timegrapher_core::beats::last_watch_beat_s(beats).expect("the first run");
+        assert!(
+            before < 30.5,
+            "{end_s}: core's rule ends before the dropout, {before}"
+        );
+        let last = beats.last().expect("beats").time;
+        app.fit_strip();
+        let (_, end) = app.take_span().expect("a span");
+        assert!(
+            end > 35.0 && end <= last,
+            "{end_s}: Fit ends at {end}, last beat {last}"
+        );
+        assert_eq!(app.strip_end_s(), end);
+        drop(tx);
+        let _ = std::fs::remove_dir_all(base);
+    }
+}
