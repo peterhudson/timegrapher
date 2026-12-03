@@ -363,8 +363,13 @@ under it its calibre, beat rate, lift angle and added fields, with
   reading the pane shows when the take is opened (stops under 10 s left
   out), and a dim "—" when no stop was measured (#2010). Its row is blank
   while it is read, and its hover says so, or why it couldn't be read;
-  once read, the hover says what the figures are an Average of, and names
-  the stops as its pane does, 9H to 10H30 (#2002). Its take is known by
+  once read, the hover says how many upright stops each figure is an
+  Average of (one line when the three agree; on Auto with every rate
+  withheld, the Amplitude and Beat Error still count theirs), then the
+  table's Beat Error lines, and names the stops as its pane does, 9H to
+  10H30 (#2002). A row is read again when the take's files, the clock
+  corrections, the user's calibres or the Bench's beat rate or lift
+  change, not at every scan. Its take is known by
   `poise-test.json` beside its sound. Rows show **Analysis Only**, **Incomplete**
   or **On Show** after the date when it is one. A take still being
   recorded on the Bench shows **Recording** instead, and a dim "—" after

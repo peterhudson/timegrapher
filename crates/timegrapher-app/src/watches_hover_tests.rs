@@ -653,7 +653,13 @@ fn a_dynamic_poise_tests_row_shows_its_average_once_read() {
             "{hover}"
         );
     }
-    let read = |stops, figures| Some(PoiseRow::Read(Ok(PoiseMeans { stops, figures })));
+    let read = |n, figures| {
+        Some(PoiseRow::Read(Ok(PoiseMeans {
+            figures,
+            counts: [n; 3],
+            beat_error_lines: Vec::new(),
+        })))
+    };
     let (cells, dim, hover) = row(read(3, [Some(-2.04), Some(271.4), Some(0.314)]));
     assert_eq!(&cells[3..6], ["−2.0", "271", "0.31"], "{cells:?}");
     assert!(!dim);
@@ -666,6 +672,24 @@ fn a_dynamic_poise_tests_row_shows_its_average_once_read() {
     let (_, _, hover) = row(read(1, [Some(1.0), Some(280.0), Some(0.2)]));
     assert!(
         hover.contains("Error: the one upright position measured."),
+        "{hover}"
+    );
+    // On Auto with every rate withheld (#2253), the Amplitude and Beat
+    // Error still show, and the hover counts the positions behind each,
+    // with the table's Beat Error lines (Norm 134 on #2877).
+    let (cells, dim, hover) = row(Some(PoiseRow::Read(Ok(PoiseMeans {
+        figures: [None, Some(279.45), Some(0.40)],
+        counts: [0, 5, 5],
+        beat_error_lines: vec!["Beat Error from the unlock.".into()],
+    }))));
+    assert_eq!(&cells[3..6], ["", "279", "0.40"], "{cells:?}");
+    assert!(!dim);
+    assert!(
+        hover.contains(
+            "\n\nRate: no upright position measured.\nAmplitude: Average of the 5 upright \
+             positions measured.\nBeat Error: Average of the 5 upright positions measured.\n\n\
+             Beat Error from the unlock."
+        ),
         "{hover}"
     );
     let (cells, dim, hover) = row(read(0, [None; 3]));

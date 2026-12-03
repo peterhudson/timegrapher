@@ -13,36 +13,53 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use timegrapher_core::library::ReadingsRevision;
-use timegrapher_core::session::Reading;
+use timegrapher_core::session::{PositionValue, Reading};
 
 /// The row's Rate (s/d), Amplitude (°) and Beat Error (ms) figures.
 pub type Figures = [Option<f64>; 3];
 
-/// What a Dynamic Poise row's read gave: how many upright positions
-/// were measured (each once, however often it was read; core
-/// `poise::point` says which give a point), and the Average row's figures
-/// over them.
-#[derive(Debug, Clone, PartialEq)]
+/// What a Dynamic Poise row's read gave: the Average row's figures, how
+/// many upright positions each figure is over, and the table's Beat
+/// Error lines (its source, and which positions its average leaves out).
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PoiseMeans {
-    pub stops: usize,
     pub figures: Figures,
+    /// For Rate, Amplitude and Beat Error, the upright positions with
+    /// that figure: each once, however often it was read.
+    pub counts: [usize; 3],
+    pub beat_error_lines: Vec<String>,
 }
 
 impl PoiseMeans {
     /// The Average row the pane shows for the take's `readings`, its
-    /// upright stops read for 10 s or more.
+    /// upright stops read for 10 s or more: its figures from the pane's
+    /// table, and their counts from the positions core averages them
+    /// over (`session::sourced_indices_over` on the table's own figures
+    /// and positions), so the count is of the stops behind each figure
+    /// shown (Norm 134 on #2877).
     pub fn of(readings: &[Reading]) -> PoiseMeans {
         let t = guided::table(readings, guided::Kind::Poise);
-        let mut measured = Vec::new();
-        for r in readings {
-            let point = timegrapher_core::poise::point(r.position, &r.measurement);
-            if point.is_some() && !measured.contains(&r.position) {
-                measured.push(r.position);
-            }
-        }
+        let over: Vec<_> = guided::Kind::Poise
+            .order()
+            .iter()
+            .map(|p| p.core())
+            .collect();
+        let figures = timegrapher_core::text_report::figures(readings);
+        let ix = timegrapher_core::session::sourced_indices_over(None, &figures, &over);
+        let count = |f: fn(&PositionValue) -> Option<f64>| {
+            ix.positions
+                .iter()
+                .filter(|v| f(v).is_some_and(f64::is_finite))
+                .count()
+        };
         PoiseMeans {
-            stops: measured.len(),
             figures: [t.mean_rate, t.mean_amplitude, t.mean_beat_error],
+            counts: [
+                count(|v| v.rate_s_per_day),
+                count(|v| v.amplitude_deg),
+                count(|v| v.beat_error_ms),
+            ],
+            beat_error_lines: t.beat_error_lines,
         }
     }
 }
@@ -56,17 +73,17 @@ pub enum PoiseRow {
     Read(Result<PoiseMeans, String>),
 }
 
-/// Everything a row's read reads beside the take's own files: the
-/// library's [`ReadingsRevision`] (a scan, the clock corrections, the
-/// user's calibres), and what the Bench gives where the take's session
-/// file doesn't: its beat rate, its lift angle (as bits) and whether the
-/// lift is known. Any of them changed, the take is read again.
+/// Everything a row's read reads: the take's own files (core
+/// `library::take_stamp`) and the settings files a reading reads outside
+/// it, the clock corrections and the user's calibres
+/// ([`ReadingsRevision::settings_only`]). It is read with its own
+/// settings (core `library::own_settings`), never the Bench's, so nothing
+/// on the Bench is in it. Either changed, the take is read again; a scan
+/// that changes neither reads nothing.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PoiseKey {
     pub at: ReadingsRevision,
-    pub bph: Option<u32>,
-    pub lift_bits: u64,
-    pub lift_known: bool,
+    pub stamp: String,
 }
 
 /// What reads a take's upright stops, on the thread of its own.
@@ -79,6 +96,10 @@ type Done = (PathBuf, PoiseKey, Result<PoiseMeans, String>);
 #[derive(Default)]
 pub struct PoiseRows {
     known: HashMap<PathBuf, (PoiseKey, PoiseRow)>,
+    /// What each take was last asked at, quick to tell each frame: the
+    /// library's whole revision, without the take's stamp. Only when it
+    /// changes is the take's stamp worked out.
+    asked: HashMap<PathBuf, PoiseKey>,
     /// The takes asked for and not yet being read, in the order asked.
     waiting: VecDeque<PathBuf>,
     /// The take being read now, and the key it is read at: its sound is
@@ -88,10 +109,17 @@ pub struct PoiseRows {
 }
 
 impl PoiseRows {
-    /// Ask for the row of the take in `dir` at `key`, unless asked at it
-    /// already. A take read before keeps its figures on show until it is
-    /// read again.
-    pub fn want(&mut self, dir: &Path, key: &PoiseKey) {
+    /// Ask for the row of the take in `dir`, `asked` the library's whole
+    /// revision (no stamp): unless asked at it already,
+    /// its [`PoiseKey`] is worked out by `key`, and it is read unless
+    /// read at that key. A take read before keeps its figures on show
+    /// until it is read again.
+    pub fn want(&mut self, dir: &Path, asked: &PoiseKey, key: impl FnOnce() -> PoiseKey) {
+        if self.asked.get(dir) == Some(asked) {
+            return;
+        }
+        self.asked.insert(dir.to_path_buf(), asked.clone());
+        let key = &key();
         if self.known.get(dir).is_some_and(|(k, _)| k == key) {
             return;
         }
@@ -199,7 +227,7 @@ mod tests {
 
     fn key(scan: u32) -> PoiseKey {
         PoiseKey {
-            bph: Some(28_800 + scan),
+            stamp: scan.to_string(),
             ..Default::default()
         }
     }
@@ -228,8 +256,8 @@ mod tests {
         let ctx = egui::Context::default();
         let (a, b) = (PathBuf::from("w/takes/a"), PathBuf::from("w/takes/b"));
         let mut rows = PoiseRows::default();
-        rows.want(&a, &key(0));
-        rows.want(&b, &key(0));
+        rows.want(&a, &key(0), || key(0));
+        rows.want(&b, &key(0), || key(0));
         assert_eq!(rows.of(&a), Some(&PoiseRow::Reading));
         assert!(rows.asked_under(Path::new("w")) && !rows.being_read(&a));
         assert_eq!(rows.left().count(), 2);
@@ -240,14 +268,8 @@ mod tests {
         assert_eq!(rows.next(), None, "one at a time");
         settle(&mut rows);
         assert!(!rows.being_read(&a));
-        assert_eq!(
-            rows.of(&a),
-            Some(&PoiseRow::Read(Ok(PoiseMeans {
-                stops: 0,
-                figures: [None; 3]
-            })))
-        );
-        rows.want(&a, &key(0));
+        assert_eq!(rows.of(&a), Some(&PoiseRow::Read(Ok(PoiseMeans::of(&[])))));
+        rows.want(&a, &key(0), || key(0));
         assert_eq!(
             rows.next().map(|n| n.0),
             Some(b.clone()),
@@ -264,9 +286,9 @@ mod tests {
         let ctx = egui::Context::default();
         let a = PathBuf::from("a");
         let mut rows = PoiseRows::default();
-        rows.want(&a, &key(0));
+        rows.want(&a, &key(0), || key(0));
         let (dir, k) = rows.next().unwrap();
-        rows.want(&a, &key(1));
+        rows.want(&a, &key(1), || key(1));
         rows.start(dir, k, reader(Ok(Vec::new())), &ctx);
         settle(&mut rows);
         assert_eq!(rows.of(&a), Some(&PoiseRow::Reading), "dropped");
@@ -275,7 +297,7 @@ mod tests {
         rows.start(dir, k, reader(Err("no sound".into())), &ctx);
         settle(&mut rows);
         assert_eq!(rows.of(&a), Some(&PoiseRow::Read(Err("no sound".into()))));
-        rows.want(&a, &key(2));
+        rows.want(&a, &key(2), || key(2));
         let (dir, k) = rows.next().unwrap();
         rows.start(dir, k, Box::new(|| panic!("boom")), &ctx);
         settle(&mut rows);
@@ -284,9 +306,28 @@ mod tests {
             "{:?}",
             rows.of(&a)
         );
-        rows.want(&a, &key(3));
+        rows.want(&a, &key(3), || key(3));
         let (dir, k) = rows.next().unwrap();
         rows.refused(&dir, &k, "unreadable".into());
         assert_eq!(rows.of(&a), Some(&PoiseRow::Read(Err("unreadable".into()))));
+    }
+
+    /// Asked again at the same library revision, a take's key isn't
+    /// worked out again; at a new revision (a scan, say) whose key is the
+    /// same (the take and its settings files as they were), it isn't
+    /// read again.
+    #[test]
+    fn a_scan_that_changes_nothing_a_row_reads_reads_nothing() {
+        let a = PathBuf::from("a");
+        let mut rows = PoiseRows::default();
+        rows.want(&a, &key(0), || key(0));
+        let _ = rows.next().unwrap();
+        rows.land(&a, &key(0), Ok(PoiseMeans::of(&[])));
+        rows.want(&a, &key(0), || panic!("worked out again"));
+        rows.want(&a, &key(1), || key(0));
+        assert_eq!(rows.next(), None, "same key: not read again");
+        assert!(matches!(rows.of(&a), Some(PoiseRow::Read(Ok(_)))));
+        rows.want(&a, &key(2), || key(2));
+        assert_eq!(rows.next().map(|n| n.1), Some(key(2)), "a new key: read");
     }
 }

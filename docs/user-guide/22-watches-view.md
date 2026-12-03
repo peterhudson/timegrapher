@@ -54,9 +54,10 @@ figures are then kept. A take still being recorded is read once it stops. A Posi
 positions, as its table does. A Power Reserve Test's gives its run time
 as its Length and a dim "—" for the figures, which are hour by hour in
 the take. A Dynamic Poise Test's row gives the Average of its upright
-stops, as its table does, its row blank while its stops are read again
-from the take, and a dim "—" when no stop was measured. Its hover names
-the stops, 9H to 10H30.
+stops, as its table does. The row is blank while those stops are read
+again from the take, and shows a dim "—" when no stop was measured. Its
+hover names the stops, 9H to 10H30, and how many stops each figure is
+an Average of.
 
 **In the picture,** the four takes are one watch in four positions, on
 four days, before its service: the rate ranges from +16.5 s/d dial up to

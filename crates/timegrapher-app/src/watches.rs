@@ -952,10 +952,12 @@ fn positions_summary(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3], 
 /// on the take's clock), Amplitude (°), Beat Error (ms, its size) and Size
 /// (MB). A take's figures are its own `reading`, as `session` reads its
 /// last position; blank until it is worked out. A guided test's row names
-/// the test (`test`, from [`row_test`]): a Positions Test's figures are its
-/// Mean row; a Dynamic Poise Test's and a Power Reserve Test's are stop by
-/// stop or hour by hour in the take, so their rows show a dash. Never a
-/// test's last window as if it stood for the test.
+/// the test (`test`, from [`row_test`] with a Dynamic Poise Test's
+/// figures read in, [`poise_figures`]): a Positions Test's figures are its
+/// Mean row, a Dynamic Poise Test's its pane's Average row (#2010), and
+/// a dash when either has none; a Power Reserve Test's are hour by hour
+/// in the take, so its row shows a dash. Never a test's last window as if
+/// it stood for the test.
 pub fn take_cells(
     t: &Take,
     test: Option<(TakeTest, [Option<f64>; 3])>,
@@ -1604,18 +1606,43 @@ fn poise_unread(test: Option<(TakeTest, [Option<f64>; 3])>, poise: Option<&Poise
 }
 
 /// The takes row's hover on a Dynamic Poise Test's figures: what they
-/// stand for, the upright stops measured, or where their read is.
+/// stand for, the upright positions behind each, or where their read is.
+/// One line for the three when they are over the same positions, else a
+/// line each (Norm 134 on #2877: on Auto with every rate withheld, the
+/// Amplitude and Beat Error still stand for their positions); then the
+/// table's Beat Error lines, as a Positions Test's row gives them.
 fn poise_hover(poise: Option<&PoiseRow>) -> String {
-    let what = match poise {
-        Some(PoiseRow::Read(Ok(p))) => match p.stops {
-            0 => "no upright position measured".to_string(),
-            1 => "the one upright position measured".to_string(),
-            n => format!("Average of the {n} upright positions measured"),
-        },
-        Some(PoiseRow::Read(Err(why))) => format!("the take's stops couldn't be read: {why}"),
-        Some(PoiseRow::Reading) | None => "being read from the take's stops".to_string(),
+    let of = |n: usize| match n {
+        0 => "no upright position measured".to_string(),
+        1 => "the one upright position measured".to_string(),
+        n => format!("Average of the {n} upright positions measured"),
     };
-    format!("\n\nRate, Amplitude and Beat Error: {what}.")
+    let text = match poise {
+        Some(PoiseRow::Read(Ok(p))) => {
+            let [rate, amp, be] = p.counts;
+            let mut text = if rate == amp && amp == be {
+                format!("Rate, Amplitude and Beat Error: {}.", of(rate))
+            } else {
+                ["Rate", "Amplitude", "Beat Error"]
+                    .iter()
+                    .zip(p.counts)
+                    .map(|(name, n)| format!("{name}: {}.", of(n)))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            if !p.beat_error_lines.is_empty() {
+                text.push_str(&format!("\n\n{}", p.beat_error_lines.join(" ")));
+            }
+            text
+        }
+        Some(PoiseRow::Read(Err(why))) => {
+            format!("Rate, Amplitude and Beat Error: the take's stops couldn't be read: {why}.")
+        }
+        Some(PoiseRow::Reading) | None => {
+            "Rate, Amplitude and Beat Error: being read from the take's stops.".to_string()
+        }
+    };
+    format!("\n\n{text}")
 }
 
 /// The progress of a take of `e` whose sound is being removed, with its

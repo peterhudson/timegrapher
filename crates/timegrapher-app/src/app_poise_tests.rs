@@ -1969,9 +1969,10 @@ fn a_kept_positions_test_read_again_is_still_saved() {
 
 /// A Dynamic Poise Test's take in the Watches list (#2010): its row's
 /// stops are read again from the take on a thread of their own, in an
-/// app with nothing open, and give the figures of the Average row its
-/// pane shows when the take is opened, not the last stop's; a take not
-/// marked as one is read as any take is.
+/// app with nothing open and its Bench at another lift and beat rate,
+/// and give the figures of the Average row its pane shows when the take
+/// is opened, not the last stop's; a take not marked as one is read as
+/// any take is.
 #[test]
 fn a_poise_takes_row_shows_the_average_its_pane_shows() {
     use crate::take_readings::poise_rows::PoiseRow;
@@ -1986,6 +1987,22 @@ fn a_poise_takes_row_shows_the_average_its_pane_shows() {
     assert!(want.iter().all(Option::is_some), "{want:?}");
     let last = kept.last().unwrap().measurement.rate_s_per_day;
     assert!(last.is_some() && last != want[0], "{last:?} {want:?}");
+    // On Auto, a lock off every standard rate withholds each stop's rate
+    // and keeps its amplitude and beat error (#2253): the row's figures
+    // are still the pane's, and its counts the stops behind each, not
+    // none (Norm 134 on #2877).
+    let mut withheld = kept.clone();
+    for r in &mut withheld {
+        r.measurement.rate_s_per_day = None;
+    }
+    let off = crate::take_readings::poise_rows::PoiseMeans::of(&withheld);
+    let t = guided::table(&withheld, guided::Kind::Poise);
+    assert_eq!(
+        off.figures,
+        [t.mean_rate, t.mean_amplitude, t.mean_beat_error]
+    );
+    assert!(off.figures[0].is_none() && off.figures[1].is_some() && off.figures[2].is_some());
+    assert_eq!(off.counts, [0, stops.len(), stops.len()]);
     drop(app);
     // The take as a watch's, in its takes folder.
     let watch = base.join("w");
@@ -2020,6 +2037,10 @@ fn a_poise_takes_row_shows_the_average_its_pane_shows() {
     };
     let dir = e.take_dir(&take);
     let mut fresh = TimegrapherApp::with_devices(Vec::new(), None);
+    // The Bench at another lift and beat rate: the row reads the take
+    // with its own, as its pane does (Walter 147 on #2877).
+    fresh.bench.take.lift_deg = 40.0;
+    fresh.bench.take.bph = Some(21_600);
     fresh.want_take_readings(&e, &ctx);
     let rows = &fresh.watches_view.take_readings;
     assert!(rows.of(&dir).is_some(), "not marked: read as any take");
@@ -2046,7 +2067,9 @@ fn a_poise_takes_row_shows_the_average_its_pane_shows() {
     };
     let means = read.expect("read");
     assert_eq!(means.figures, want);
-    assert_eq!(means.stops, stops.len());
-    assert!(!fresh.watches_view.take_readings.being_read(&dir));
+    assert_eq!(means.counts, [stops.len(); 3]);
+    // The row's read lets go of the take once in (the take's own reading,
+    // asked before it was marked, may still run).
+    assert!(!fresh.watches_view.take_readings.poise().being_read(&dir));
     let _ = std::fs::remove_dir_all(&base);
 }

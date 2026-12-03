@@ -1382,7 +1382,6 @@ impl TimegrapherApp {
             Ok(Some(l)) => l.readings_revision(),
             _ => Default::default(),
         };
-        let poise = self.poise_key(at.clone());
         for t in &e.takes {
             let dir = e.take_dir(t);
             if writing.as_ref() == Some(&dir) {
@@ -1391,32 +1390,31 @@ impl TimegrapherApp {
             if watches::TakeReadings::read_for(t, &dir) {
                 self.watches_view.take_readings.want(&dir, &at, ctx);
             } else if library::take_test(&dir) == Some(library::TakeTest::Poise) {
-                self.watches_view.take_readings.want_poise(&dir, &poise);
+                // The take's stamp only when the library or the Bench has
+                // changed since it was last asked: a scan that changed
+                // nothing it reads doesn't read it again.
+                let key = || crate::take_readings::poise_rows::PoiseKey {
+                    at: at.settings_only(),
+                    stamp: library::take_stamp(&dir),
+                };
+                let asked = crate::take_readings::poise_rows::PoiseKey {
+                    at: at.clone(),
+                    stamp: String::new(),
+                };
+                self.watches_view
+                    .take_readings
+                    .want_poise(&dir, &asked, key);
             }
         }
         self.start_poise_row(ctx);
-    }
-
-    /// What a Dynamic Poise row's read reads beside its take (#2010): the
-    /// library's revision `at`, and what [`Self::entry_settings`] takes
-    /// from the Bench where the take's session file says nothing.
-    fn poise_key(
-        &self,
-        at: library::ReadingsRevision,
-    ) -> crate::take_readings::poise_rows::PoiseKey {
-        crate::take_readings::poise_rows::PoiseKey {
-            at,
-            bph: self.bench.take.bph,
-            lift_bits: self.bench.take.lift_deg.to_bits(),
-            lift_known: self.lift_known(),
-        }
     }
 
     /// Start reading the next Dynamic Poise take waiting for its row, when
     /// none is being read: its upright stops, by the one reading the
     /// Dynamic Poise pane shows when the take is opened
     /// ([`compare_take::table_of_take`], as Compare With reads a take), read
-    /// with the settings its own file gives.
+    /// with the take's own settings, as its own reading is (core
+    /// `library::own_settings`), never the Bench's.
     pub(super) fn start_poise_row(&mut self, ctx: &egui::Context) {
         let Some((dir, key)) = self.watches_view.take_readings.poise_next() else {
             return;
@@ -1430,7 +1428,10 @@ impl TimegrapherApp {
             Ok(m) => m,
             Err(e) => return rows.refused(&dir, &key, format!("{}: {e}", file.display())),
         };
-        let settings = self.entry_settings(&m);
+        let settings = match library::own_settings(&m) {
+            Ok(s) => s,
+            Err(e) => return rows.refused(&dir, &key, format!("{}: {e}", file.display())),
+        };
         let base = dir.clone();
         let read: crate::take_readings::poise_rows::Reader =
             Box::new(move || compare_take::table_of_take(&base, &m, settings).map(|t| t.upright.0));
