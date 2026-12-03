@@ -106,10 +106,10 @@ fn side(index: i64) -> f64 {
     }
 }
 
-/// Least-squares fit of `t = a + b*k + c*s` over the selected beats.
 /// The fewest good beats a rate's fit is solved over.
 const FIT_MIN_BEATS: usize = 6;
 
+/// Least-squares fit of `t = a + b*k + c*s` over the selected beats.
 fn solve(beats: &[&Beat]) -> Option<[f64; 3]> {
     if beats.len() < FIT_MIN_BEATS {
         return None;
@@ -1211,6 +1211,27 @@ mod tests {
             })
             .collect();
         assert_eq!(one_side_filled(&quieter, 43_200, 10.0), None);
+    }
+
+    /// One side filled, and only 4 peaks between, scattered 1 to 1.4 ms
+    /// off the beat as noise is (#2846): too few to judge as noise, so
+    /// not one side, as the doc says.
+    #[test]
+    fn too_few_peaks_between_are_not_judged_noise() {
+        let beat = 3600.0 / 43_200.0;
+        let mut beats = every(2, 60, 43_200);
+        for b in &mut beats {
+            b.time = b.index as f64 * beat + (((b.index * 31) % 13) as f64 - 6.0) * 1e-4;
+        }
+        for (i, off) in [(21, 1.0e-3), (51, -1.0e-3), (81, 1.4e-3), (101, -1.4e-3)] {
+            beats.push(Beat {
+                index: i,
+                time: i as f64 * beat + off,
+                quality: 1.0,
+            });
+        }
+        beats.sort_by(|a, b| a.time.total_cmp(&b.time));
+        assert_eq!(one_side_filled(&beats, 43_200, 10.0), None);
     }
 
     /// A whole window's beats, one more than its span's slots as the ends

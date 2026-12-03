@@ -2,7 +2,7 @@
 //! is heard live by the timing, as the reading hears it (Norm 72 on
 //! #2584): live, stopped and opened give one answer.
 
-use super::by_timing::timing_hears_peaks;
+use super::by_timing::{timing_heard_rate, timing_hears_peaks};
 use super::*;
 use crate::synth::{generate, SynthConfig};
 
@@ -1124,12 +1124,19 @@ fn a_long_reading_on_a_second_of_beats_gives_no_figures() {
 
 /// Live on Auto never locks a quiet watch at twice its rate (#2846): its
 /// peaks fill one side of 43,200's slots only, so the timing hears it at
-/// 21,600. A 12 dB watch (seed 6) and an 11 dB one (seed 4) were held at
-/// 43,200 for 30 s with no rate; each is locked at 21,600 and read at
-/// 40 s.
+/// 21,600, and live locks on at that rate at once. A 12 dB watch (seed 6)
+/// and an 11 dB one (seed 4) were held at 43,200 for 30 s with no rate;
+/// each is locked at 21,600 by 12 s and 20 s and read at 40 s. An 11 dB
+/// one (seed 3), locked at the rate guessed instead, was never locked in
+/// 40 s; it is locked at 21,600 by then (its reading at 40 s has too few
+/// beats for a rate).
 #[test]
 fn live_never_locks_a_quiet_watch_at_twice_its_rate() {
-    for (snr_db, seed) in [(12.0, 6), (11.0, 4)] {
+    for (snr_db, seed, by, reads) in [
+        (12.0, 6, 12.0, true),
+        (11.0, 4, 20.0, true),
+        (11.0, 3, 40.0, false),
+    ] {
         let a = generate(
             &SynthConfig {
                 duration_s: 40.0,
@@ -1142,12 +1149,61 @@ fn live_never_locks_a_quiet_watch_at_twice_its_rate() {
             |_| 0.0,
         );
         let mut twice = false;
-        let live = listen_with(&a.samples, a.sample_rate, None, &mut |l, _| {
+        let mut locked_at = None;
+        let live = listen_with(&a.samples, a.sample_rate, None, &mut |l, t| {
             twice |= l.bph() == Some(43_200);
+            if l.bph() == Some(21_600) {
+                locked_at.get_or_insert(t);
+            }
         });
         let r = live.reading(10.0);
         assert!(!twice, "{snr_db} dB, seed {seed}: locked at 43,200");
+        assert!(
+            locked_at.is_some_and(|t| t <= by),
+            "{snr_db} dB, seed {seed}: locked at 21,600 at {locked_at:?} s, by {by} s"
+        );
         assert_eq!(r.bph, Some(21_600), "{snr_db} dB, seed {seed}");
-        assert!(r.rate_s_per_day.is_some(), "{snr_db} dB, seed {seed}");
+        assert_eq!(
+            r.rate_s_per_day.is_some(),
+            reads,
+            "{snr_db} dB, seed {seed}"
+        );
     }
+}
+
+/// The timing hears a watch at half the rate only where the fuller side's
+/// peaks, numbered at half the rate, are heard there (#2846, "there or
+/// nowhere"): a 21,600 watch's beats at 43,200 with noise between them
+/// are heard at 21,600, but with its beats gone for 2 s, the noise
+/// keeping the window whole at 43,200, at no rate.
+#[test]
+fn half_the_rate_is_heard_only_where_its_window_is_whole() {
+    let beat = 3600.0 / 43_200.0;
+    let none = Cuts::none();
+    let peaks = |gap: bool| -> Vec<Beat> {
+        let mut out: Vec<Beat> = (0..120i64)
+            .filter(|i| i % 6 == 3 || (i % 2 == 0 && !(gap && (48..72).contains(i))))
+            .map(|i| {
+                let off = if i % 2 == 0 {
+                    (((i * 31) % 13) as f64 - 6.0) * 0.5e-4
+                } else {
+                    let sign = if (i / 6) % 2 == 0 { 1.0 } else { -1.0 };
+                    sign * (0.7e-3 + ((i * 7) % 5) as f64 * 0.1e-3)
+                };
+                Beat {
+                    index: i,
+                    time: 0.05 + i as f64 * beat + off,
+                    quality: 1.0,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.time.total_cmp(&b.time));
+        out
+    };
+    let to = 0.05 + 120.0 * beat;
+    assert_eq!(
+        timing_heard_rate(&peaks(false), 43_200, to, &none),
+        Some(21_600)
+    );
+    assert_eq!(timing_heard_rate(&peaks(true), 43_200, to, &none), None);
 }
