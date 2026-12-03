@@ -9,11 +9,12 @@ labelled [`agent-ready`](https://github.com/peterhudson/timegrapher/labels/agent
 are ready for someone outside the core team to claim, whether you write the
 code yourself or with an AI agent.
 
-## Now: fixing what testing found
+## Now: 1.2, fixes and small features
 
 The desktop app's code reorganisation
 ([#1988](https://github.com/peterhudson/timegrapher/issues/1988)) is done.
-Before any new feature, the project is fixing the bugs found in testing:
+The project is fixing the bugs found in testing, and building the small
+features planned for 1.2:
 
 - [#2130](https://github.com/peterhudson/timegrapher/issues/2130) gathers the
   bugs found in testing 1.1 and in the shakedown runs since.
