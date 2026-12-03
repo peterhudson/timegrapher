@@ -622,6 +622,7 @@ fn poise_take(name: &str) -> (PathBuf, Take) {
         at_end: None,
         power_reserve: None,
         wind_h: None,
+        notes: None,
     };
     (dir, take)
 }
@@ -798,6 +799,23 @@ fn a_dynamic_poise_rows_hover_counts_each_figures_stops() {
         )),
         "{hover}"
     );
+    // Two stops, rate and amplitude withheld, Beat Error one from each
+    // source: no figure has an Average, but the stops read a Beat Error,
+    // so the hover splits and never says nothing was measured (Vernon
+    // 176 on #2877).
+    let why = "No Beat Error average: only 9H is read from the unlock.";
+    let (cells, dim, hover) = row(poise_averaged([0; 3], [0, 0, 2], [None; 3], &[why]));
+    assert_eq!(&cells[3..6], ["—", "—", "—"], "{cells:?}");
+    assert!(dim);
+    assert!(
+        hover.contains(&format!(
+            "\n\nRate: none of the 2 upright positions measured gives one.\nAmplitude: none of \
+             the 2 upright positions measured gives one.\nBeat Error: no Average of the 2 \
+             upright positions measured.\n\n{why}"
+        )),
+        "{hover}"
+    );
+    assert!(!hover.contains("Rate, Amplitude and Beat Error"), "{hover}");
     // One stop that reads a Beat Error: a mean of one is no Average
     // (Walter 147's one-stop take).
     let (cells, _, hover) = row(poise_averaged(

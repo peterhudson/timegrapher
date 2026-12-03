@@ -2013,6 +2013,7 @@ fn a_poise_takes_row_shows_the_average_its_pane_shows() {
         at_end: None,
         power_reserve: None,
         wind_h: None,
+        notes: None,
     };
     let e = library::WatchEntry {
         dir: watch.clone(),
@@ -2101,4 +2102,97 @@ fn counts_follow_core(kept: &[timegrapher_core::session::Reading], n: usize) {
         !part.beat_error_lines.is_empty(),
         "the table says two are left out"
     );
+}
+
+/// A Dynamic Poise row in the Watches list is read again when its take's
+/// files change, and not when the window comes back to the front with
+/// nothing it reads changed (#2010, Vernon 176 on #2877): each focus
+/// scans the library, and a row keyed on the whole revision would read
+/// every Dynamic Poise take's sound again each time.
+#[test]
+fn a_poise_row_is_read_again_when_its_take_changes_not_at_every_scan() {
+    let base = std::env::temp_dir().join(format!("tg-app-poise-rescan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    let dir = lib.add(&library::Watch::new("Pepsi")).unwrap();
+    let id = lib.watches[0].watch.id.clone();
+    drop(lib);
+    let take = dir.join(library::TAKES).join("2026-12-03 04.00");
+    std::fs::create_dir_all(&take).unwrap();
+    let manifest = |lift: u32| {
+        format!("bph = 28800\nlift = {lift}\n\n[[recording]]\nfile = \".\"\nposition = \"9H\"\n")
+    };
+    std::fs::write(take.join(timegrapher_core::take::MANIFEST), manifest(55)).unwrap();
+    std::fs::write(
+        take.join(library::POISE_TEST_FILE),
+        timegrapher_core::poise_test::Mark::new(None, None, Path::new("")).text(),
+    )
+    .unwrap();
+    let cfg = SynthConfig {
+        duration_s: 40.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 270.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&take.join("take_part01-001.wav"), &audio).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root.clone()));
+    app.pick_watch(&id);
+    let ctx = themed();
+    let pane = |app: &mut TimegrapherApp, focus: bool| {
+        let events = if focus {
+            vec![egui::Event::WindowFocused(true)]
+        } else {
+            Vec::new()
+        };
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            app.reread_library_on_focus(ctx);
+            egui::CentralPanel::default().show(ctx, |ui| app.watch_pane(ui));
+        });
+    };
+    let read = |app: &mut TimegrapherApp| {
+        let t = Instant::now();
+        while app.watches_view.take_readings.asked_under(&take) {
+            assert!(t.elapsed().as_secs() < 300, "never read");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            pane(app, false);
+        }
+    };
+    let revision = |app: &TimegrapherApp| match &app.library {
+        Ok(Some(l)) => l.readings_revision(),
+        _ => panic!("no library"),
+    };
+    pane(&mut app, false);
+    assert!(app.watches_view.take_readings.asked_under(&take), "asked");
+    read(&mut app);
+    let row = app.watches_view.take_readings.poise().of(&take).cloned();
+    use crate::take_readings::poise_rows::PoiseRow;
+    assert!(matches!(row, Some(PoiseRow::Read(_))), "{row:?}");
+    // The window back to the front: a scan, nothing the row reads changed.
+    let was = revision(&app);
+    pane(&mut app, true);
+    assert_ne!(revision(&app), was, "the focus scanned");
+    assert!(
+        !app.watches_view.take_readings.asked_under(&take),
+        "not read again"
+    );
+    assert_eq!(
+        app.watches_view.take_readings.poise().of(&take),
+        row.as_ref()
+    );
+    // Its session file changed, as a re-save of its marks changes it: read
+    // again at the next scan.
+    std::fs::write(take.join(timegrapher_core::take::MANIFEST), manifest(52)).unwrap();
+    pane(&mut app, true);
+    assert!(
+        app.watches_view.take_readings.asked_under(&take),
+        "read again"
+    );
+    read(&mut app);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
 }
