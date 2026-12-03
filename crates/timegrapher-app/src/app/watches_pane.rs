@@ -525,13 +525,22 @@ impl TimegrapherApp {
             return None;
         }
         let p = PathBuf::from(&self.bench.keeping.opened_path);
-        let root = match &self.library {
-            Ok(Some(l)) if l.read_only.is_none() => l.root.clone(),
-            // Made with the first watch.
-            Ok(None) => self.library_root()?,
-            _ => return None,
-        };
+        if matches!(&self.library, Ok(Some(l)) if l.read_only.is_some()) {
+            return None;
+        }
+        let root = self.watches_root()?;
         library::not_already_in(&p, &root).is_ok().then_some(p)
+    }
+
+    /// Where the Watches folder is: the open library's, else, before the
+    /// first watch makes it, the folder chosen for it. None where it
+    /// can't be read.
+    pub(super) fn watches_root(&self) -> Option<PathBuf> {
+        match &self.library {
+            Ok(Some(l)) => Some(l.root.clone()),
+            Ok(None) => self.library_root(),
+            Err(_) => None,
+        }
     }
 
     /// Keep what is on show in the watch `id`: the unsaved Quick Listen
@@ -878,7 +887,9 @@ impl TimegrapherApp {
             .filter(|n| !n.is_empty())
             .map(|n| (n, true))
             .or_else(|| {
-                (!self.bench.take.watch.is_empty()).then(|| (self.bench.take.watch.clone(), false))
+                // As a session file wrote it, spaces at the ends dropped.
+                let own = self.bench.take.watch.trim();
+                (!own.is_empty()).then(|| (own.to_string(), false))
             })
     }
 

@@ -505,7 +505,7 @@ fn the_watch_line_menu_offers_add_to_watches_for_a_takes_own_watch() {
     assert_eq!(
         app.watch_line_hover(),
         format!(
-            "{start}pepsi {pick}\n\nNamed in this take; Pepsi is in your Watches, but this \
+            "{start}pepsi{pick}\n\nNamed in this take; Pepsi is in your Watches, but this \
              take isn't"
         )
     );

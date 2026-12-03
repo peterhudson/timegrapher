@@ -203,15 +203,14 @@ impl TimegrapherApp {
             return None;
         };
         let dir = self.opened_take_folder()?;
-        let (root, into, refused) = match &self.library {
+        let (into, refused) = match &self.library {
             Ok(Some(l)) => (
-                l.root.clone(),
                 l.find(&name)
                     .map(|e| (e.watch.id.clone(), e.watch.name.clone())),
                 l.read_only.clone(),
             ),
             // Made with the first watch.
-            Ok(None) => (self.library_root()?, None, None),
+            Ok(None) => (None, None),
             Err(e) => {
                 let refused = Some(format!("The Watches folder can't be read: {e}"));
                 return Some(OwnWatchAdd {
@@ -221,6 +220,7 @@ impl TimegrapherApp {
                 });
             }
         };
+        let root = self.watches_root()?;
         library::not_already_in(&dir, &root).ok()?;
         Some(OwnWatchAdd {
             name,
@@ -626,6 +626,75 @@ mod tests {
         assert!(app.watches_view.watch_form.is_none());
         assert!(app.bench.keeping.take_add.is_none());
         assert_eq!(app.message.clone().unwrap().0, why);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A first-time user (Vernon on #2857): no Watches folder yet. Add to
+    /// Watches… shows, and on save the folder is made with the watch and
+    /// the copy in it, the original untouched.
+    #[test]
+    fn add_to_watches_makes_the_watches_folder_for_a_first_user() {
+        let (mut app, base, _, from) = with_take("own-first");
+        let root = base.join("New Watches");
+        app.use_library(Some(root.clone()));
+        assert!(matches!(app.library, Ok(None)), "no Watches folder yet");
+        opened(&mut app, &from, "Rolex Submariner 41mm");
+        let o = app.own_watch_add().unwrap();
+        assert_eq!((o.into, o.refused), (None, None));
+        app.add_own_watch();
+        app.save_watch_form();
+        wait(&mut app);
+        assert_eq!(
+            app.message.clone().unwrap().0,
+            "Added Rolex Submariner 41mm; this take copied into it."
+        );
+        let e = lib(&mut app).find("Rolex Submariner 41mm").unwrap().clone();
+        assert!(e.dir.starts_with(&root));
+        assert_eq!(e.takes.len(), 1);
+        assert!(from.join("take_part01-001.flac").is_file());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A Watches folder that can't be read: the item shows, disabled
+    /// with the reason, and a click changes nothing.
+    #[test]
+    fn add_to_watches_waits_on_a_watches_folder_that_cant_be_read() {
+        let (mut app, base, _, from) = with_take("own-unread");
+        let root = base.join("Broken Watches");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("library.toml"), "this is not toml [").unwrap();
+        app.use_library(Some(root));
+        assert!(app.library.is_err());
+        opened(&mut app, &from, "Seamaster");
+        let why = app.own_watch_add().unwrap().refused.unwrap();
+        assert!(
+            why.starts_with("The Watches folder can't be read: "),
+            "{why}"
+        );
+        app.add_own_watch();
+        assert!(app.watches_view.watch_form.is_none());
+        assert!(app.bench.keeping.take_add.is_none());
+        assert_eq!(app.message.clone().unwrap().0, why);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// No item for a lone sound file in a plain folder (no session file),
+    /// though a name is left on the card, nor while a watch is open from
+    /// Watches (Vernon on #2857).
+    #[test]
+    fn add_to_watches_needs_a_take_folder_and_no_watch_open() {
+        let (mut app, base, id, from) = with_take("own-plain");
+        let plain = base.join("Downloads");
+        std::fs::create_dir_all(&plain).unwrap();
+        let lone = plain.join("tick.flac");
+        std::fs::write(&lone, vec![7u8; 1024]).unwrap();
+        opened(&mut app, &from, "Seamaster");
+        assert!(app.own_watch_add().is_some());
+        app.bench.keeping.opened_path = lone.display().to_string();
+        assert_eq!(app.own_watch_add(), None);
+        opened(&mut app, &from, "Seamaster");
+        app.watches_view.watch_open = Some(id);
+        assert_eq!(app.own_watch_add(), None);
         let _ = std::fs::remove_dir_all(&base);
     }
 }
