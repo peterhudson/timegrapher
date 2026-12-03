@@ -200,11 +200,7 @@ pub(super) fn measure_take_with(
     let m = manifest_of(dir)?;
     let linked = linked(dir, &m);
     let cal = calibre_of(&m)?;
-    let settings = crate::take::EntrySettings {
-        stream: crate::take::stream_settings(&m, cal.as_ref(), crate::take::Given::default()),
-        card_clock: false,
-        settle_s: None,
-    };
+    let settings = own_settings_of(&m, cal.as_ref());
     let mut used = None;
     let mut unread = None;
     let mut found = None;
@@ -300,11 +296,7 @@ fn position_whole(
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
 ) -> Option<crate::session::Measurement> {
     use crate::take_context::{Masks, TakeContext};
-    let settings = crate::take::EntrySettings {
-        stream: crate::take::stream_settings(m, cal.as_ref(), crate::take::Given::default()),
-        card_clock: false,
-        settle_s: None,
-    };
+    let settings = own_settings_of(m, cal.as_ref());
     let (ctx, log) = TakeContext::open(
         dir,
         m,
@@ -335,6 +327,28 @@ pub(super) fn manifest_of(dir: &Path) -> Result<Manifest, String> {
     let file = dir.join(crate::take::MANIFEST);
     let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The settings a take's own figures are read with, nothing given: its
+/// session file `m`, else its calibre `cal`, else the defaults
+/// ([`crate::take::stream_settings`]). One place for a take's own
+/// reading here and for a surface that reads a take's figures beside
+/// the Bench's ([`own_settings`]).
+fn own_settings_of(m: &Manifest, cal: Option<&crate::take::Calibre>) -> crate::take::EntrySettings {
+    crate::take::EntrySettings {
+        stream: crate::take::stream_settings(m, cal, crate::take::Given::default()),
+        card_clock: false,
+        settle_s: None,
+    }
+}
+
+/// The settings the take whose session file is `m` is read with for its
+/// own figures, as [`reading`] reads it: its own beat rate and lift, its
+/// calibre's from the user's calibres where it gives none, never the
+/// Bench's (Walter 147 on #2877: the app's Dynamic Poise row read a take
+/// at the Bench's lift).
+pub fn own_settings(m: &Manifest) -> Result<crate::take::EntrySettings, String> {
+    Ok(own_settings_of(m, calibre_of(m)?.as_ref()))
 }
 
 /// The calibre session file `m` names, as the user's calibres resolve it.
@@ -486,6 +500,15 @@ pub(super) fn path_stamp(p: &Path) -> Option<String> {
 pub(super) fn reading_stamp(dir: &Path) -> String {
     let report = dir.join(crate::take::REPORT_DIR);
     stamp_digest(&files_stamp(dir, |sub| sub != report))
+}
+
+/// [`reading_stamp`] for a surface that keeps a figure it reads from a
+/// take in memory (the app's Dynamic Poise rows, #2010): what changes
+/// when the take does, so it reads the take again then and only then.
+/// Quick next to a reading: it reads no sound, only the files' sizes and
+/// times.
+pub fn take_stamp(dir: &Path) -> String {
+    reading_stamp(dir)
 }
 
 /// The SHA-256 of `files` ([`FileStamp`]s in path order), kept in place

@@ -951,6 +951,19 @@ pub struct ReadingsRevision {
     settings: Vec<Option<(u64, u128)>>,
 }
 
+impl ReadingsRevision {
+    /// This revision without its scan: only the settings files a reading
+    /// reads outside its take. With [`take_stamp`] for the take's own
+    /// files, a surface reads a take again when either changes, not at
+    /// every scan (#2010).
+    pub fn settings_only(&self) -> ReadingsRevision {
+        ReadingsRevision {
+            scan: 0,
+            settings: self.settings.clone(),
+        }
+    }
+}
+
 /// A take's fingerprint for the cache: the bytes and newest change of
 /// every file in it, and how many files and folders it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

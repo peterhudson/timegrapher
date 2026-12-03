@@ -1721,10 +1721,10 @@ fn state(wind_h: Option<f64>, readings: &[&Reading], over: &[Position]) -> State
 #[path = "session_aggregates.rs"]
 mod session_aggregates;
 pub use session_aggregates::{
-    comparison, group_mean, has_mean, judge_rows_lock, largest_beat_error, mean_se, position_rows,
-    positions_table, sourced, sourced_indices, sourced_indices_over, Comparison, FigureSes,
-    LargestBeatError, LiftGap, PositionGroup, PositionRow, PositionsTable, SourcedFigures,
-    TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S,
+    comparison, group_count, group_mean, has_mean, judge_rows_lock, largest_beat_error, mean_se,
+    position_rows, positions_table, sourced, sourced_indices, sourced_indices_over, Comparison,
+    FigureSes, LargestBeatError, LiftGap, PositionGroup, PositionRow, PositionsTable,
+    SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S,
 };
 
 fn largest(v: impl Iterator<Item = f64>) -> Option<f64> {

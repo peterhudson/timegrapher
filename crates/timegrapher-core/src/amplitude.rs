@@ -477,9 +477,15 @@ pub const SEARCH_LIFT_DEG: f64 = 70.0;
 /// and a 52° lift, 180° puts the unlock 18.5 ms before the drop, inside
 /// the floor of a 20 ms template.
 pub fn template_pre_s(osc_period_s: f64) -> f64 {
+    (reach_unlock_s(osc_period_s) + 0.005).max(PRE_S)
+}
+
+/// Seconds before the drop the unlock lies at the search's reach, at this
+/// oscillation period: a swing of [`SEARCH_REACH_DEG`] at the
+/// [`SEARCH_LIFT_DEG`] lift, so of [`min_amplitude_deg`] at every lift.
+fn reach_unlock_s(osc_period_s: f64) -> f64 {
     let s = (SEARCH_LIFT_DEG / (2.0 * SEARCH_REACH_DEG)).clamp(0.0, 1.0);
-    let unlock_s = osc_period_s / std::f64::consts::PI * s.asin();
-    (unlock_s + 0.005).max(PRE_S)
+    osc_period_s / std::f64::consts::PI * s.asin()
 }
 
 /// Where a side's unlock is read: which template, and how far before the
@@ -1066,6 +1072,20 @@ pub fn windows_between_at(
         }
         _ => None,
     };
+    // Where the templates of every beat given put both sides' unlocks
+    // before the search's reach (#2874), those unlocks: only then is a window
+    // looked back, from them.
+    let look = {
+        let before = |even: bool| {
+            let times = side_times(beats, even);
+            before_search(env, fs, &times, (osc_period_s, long_pre_s), None, cfg)
+        };
+        let (e, o) = (before(true), before(false));
+        match (e, o) {
+            (Some(e), Some(o)) if unlocks_before(Some(e), Some(o)) => Some([e.0, o.0]),
+            _ => None,
+        }
+    };
     let pick = |g: Option<(Option<f64>, Option<f64>)>, k: usize| -> Option<Guide> {
         match long {
             Some(l) => Some(Guide::Long(l[k])),
@@ -1086,14 +1106,20 @@ pub fn windows_between_at(
             hi += 1;
         }
         let win = &beats[lo..hi];
-        let side = |even: bool| -> Option<SideEdges> {
-            let times = side_times(win, even);
-            if times.len() < 3 {
+        let times = [side_times(win, true), side_times(win, false)];
+        let side = |k: usize| -> Option<SideEdges> {
+            if times[k].len() < 3 {
                 return None;
             }
-            side_edges(env, fs, &times, from[usize::from(!even)], long_pre_s, cfg)
+            side_edges(env, fs, &times[k], from[k], long_pre_s, cfg)
         };
-        reads.push((start, lo..hi, [side(true), side(false)]));
+        let mut sides = [side(0), side(1)];
+        if let Some(guides) = look {
+            let t = [times[0].as_slice(), times[1].as_slice()];
+            let osc = (osc_period_s, long_pre_s);
+            sides = look_back(sides, env, fs, (t, guides), osc, cfg);
+        }
+        reads.push((start, lo..hi, sides));
         start += window_s;
     }
     for (start, span, sides) in reads {
@@ -1356,6 +1382,104 @@ fn side_edges(
     Some(SideEdges {
         sound_1,
         edges: (!late).then_some((unlock, drop, not_apart)),
+    })
+}
+
+/// Seconds before the drop the look-back for an unlock before the search
+/// starts at `osc_period_s` ([`look_back`]): where a swing as wide as the
+/// lift puts the unlock (a sine of 1/2, a sixth of the oscillation, at
+/// every lift), and the margin for its edge that [`template_pre_s`] has. A
+/// watch can't keep going at a swing under its lift, so no unlock lies
+/// before it (#2874).
+fn look_back_pre_s(osc_period_s: f64) -> f64 {
+    osc_period_s / 6.0 + 0.005
+}
+
+/// A sound before the search on one side (#2874): on a template of
+/// `times` [`look_back_pre_s`] long, sound 1 as [`edges`] finds it, by its
+/// own detection (the onset share of the drop, or 4 noise SDs), looked for
+/// from `from` seconds from the beat times (from the template's start
+/// when None, as [`edges_guided`] does), where its unlock lies before the
+/// search's start. On a chunk's templates (`from` None) it must also stand
+/// at least [`EARLIER_SOUND_MIN`] of the loudest sound inside the search
+/// before the drop, so a faint bump far before a real unlock is not taken
+/// for it; a window's own templates are not judged for height (Norm 139's
+/// ruling (A)). Its unlock and drop, seconds from the beat times, and
+/// whether its drop was not apart ([`Edges::not_apart`]). Anything found
+/// there reads under the gate's floor ([`min_amplitude_deg`]) at every
+/// lift. Between the reach and the search's start (2 ms) the unlock lies
+/// inside the search, but the template's floor, read on its first 3 ms,
+/// can hold its rise, and the search then reads a later edge, inside the
+/// gate (36,000 bph at 44°, 58° read 67°).
+fn before_search(
+    env: &[f32],
+    fs: f64,
+    times: &[f64],
+    (osc_period_s, long_pre_s): (f64, f64),
+    from: Option<f64>,
+    cfg: &AmplitudeConfig,
+) -> Option<(f64, f64, bool)> {
+    let pre_s = look_back_pre_s(osc_period_s).max(long_pre_s);
+    let origin = (pre_s * fs).round() as usize;
+    let at = |i: f64| (i - origin as f64) / fs;
+    let tmpl = trimmed_template_from(env, fs, times, pre_s)?;
+    let guide = from.map(|f| origin as f64 + f * fs);
+    let e = edges_guided(&tmpl, fs, origin, cfg.onset_fraction, guide)?;
+    let start = -(long_pre_s - FLOOR_S);
+    // On the templates of every beat, the earlier sound stands at least
+    // EARLIER_SOUND_MIN of the loudest sound inside the search before the
+    // drop, as an earlier sound must to be taken over the one the search
+    // finds (Norm 139's ruling (A) on #2874): a faint bump far before a
+    // real unlock is not taken for it.
+    let loud = from.is_some() || {
+        let t = moving_average(&tmpl, ((0.0002 * fs) as usize).max(1));
+        let inside = (origin as f64 + start * fs).max(0.0) as usize;
+        let end = (e.drop - 0.0015 * fs).max(0.0) as usize;
+        crate::dsp::argmax(&t, inside, end)
+            .is_none_or(|(_, top)| e.unlock_level - e.floor >= EARLIER_SOUND_MIN * (top - e.floor))
+    };
+    (at(e.unlock) < start && loud).then(|| (at(e.unlock), at(e.drop), e.not_apart))
+}
+
+/// Whether a chunk's two sides' sounds before the search on templates of
+/// their every beat, `e` and `o` ([`before_search`]), are their unlocks
+/// (#2874): both found, and lying within [`SIDES_UNLOCK_AGREE_SHARE`] of
+/// each other ([`sides_agree`]). The balance swings the same arc each way,
+/// so the sides' unlocks lie before the search together or not at all, as
+/// they go long together ([`UnlockWindow::of_unlocks`]): a sound before
+/// the search on one side alone, or on both sides apart, is some other
+/// sound (two clicks before the search 8 ms apart at 110° keep the
+/// reading).
+fn unlocks_before(e: Option<(f64, f64, bool)>, o: Option<(f64, f64, bool)>) -> bool {
+    matches!((e, o), (Some(e), Some(o)) if sides_agree(e.0, o.0, 1.0, SIDES_UNLOCK_AGREE_SHARE))
+}
+
+/// A window's two sides, `sides` (even, odd), each on its beats `times`,
+/// in a chunk whose templates of every beat put both unlocks before the
+/// search, at `guides` seconds from the beat times ([`unlocks_before`],
+/// #2874). The swing is under what the search reaches
+/// ([`min_amplitude_deg`]) and what the search took was a later sound,
+/// the impulse, which is never read as the unlock. Each side is read from
+/// its sound before the search, looked for from [`UNLOCK_SEARCH_S`] before
+/// its guide as a window's sound 1 is ([`edges_guided`]), and the
+/// amplitude gate culls it as it does any side under its floor. A side
+/// whose window holds no such sound is withheld, edges and all: the
+/// chunk's templates are the stronger evidence (on noisier sound, 2 or 3
+/// windows in 20 kept the impulse, Norm 139).
+fn look_back(
+    sides: [Option<SideEdges>; 2],
+    env: &[f32],
+    fs: f64,
+    (times, guides): ([&[f64]; 2], [f64; 2]),
+    osc: (f64, f64),
+    cfg: &AmplitudeConfig,
+) -> [Option<SideEdges>; 2] {
+    let mut k = 0;
+    sides.map(|s| {
+        let i = k;
+        k += 1;
+        let edges = before_search(env, fs, times[i], osc, Some(guides[i]), cfg);
+        s.map(|s| SideEdges { edges, ..s })
     })
 }
 
