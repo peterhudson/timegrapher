@@ -199,7 +199,7 @@ impl LiveAnalyzer {
         if !self.as_file.on {
             return None;
         }
-        let own = self.own_reading_at(end_s, average_s);
+        let own = self.own_reading(end_s, average_s, false);
         // Live shows no figures yet: none from the read either.
         if !own.watch_heard || own.finding_beat {
             return Some(own);
