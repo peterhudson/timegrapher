@@ -191,7 +191,9 @@ reading cards always keeping room for their captions whole: at the
 narrowest they go without their "?", and the caption carries the same
 help, opening on hover and kept open by a click; a card's limits chip
 moves to the right end of its trend row, under the figure, on all three
-cards alike. The three figures share
+cards alike. It moves there at any width where the title row has no
+room for any of its words beside the whole caption, so a co-axial's
+chips still say **Beta** at 1000 and 800. The three figures share
 one size, the largest at which every card's figure and unit fit whole. Compact,
 Current Position is captioned **Position**, with a smaller picture, the
 position's two-letter code beside it ("CR"; the name is in its hover),
