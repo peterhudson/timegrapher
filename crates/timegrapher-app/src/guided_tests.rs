@@ -792,8 +792,10 @@ fn unknown_saved_sources_stay_visible_but_do_not_enter_the_table_mean() {
     assert_eq!(t.largest_beat_error, None);
     assert_eq!(t.mean_rate, Some(3.0));
     assert_eq!(t.mean_amplitude, Some(270.0));
-    assert!(t.notes.iter().any(|n| n.contains("source not recorded")));
-    assert!(t.notes.iter().any(|n| n.contains("leaves out 2 readings")));
+    assert_eq!(
+        t.notes,
+        ["No Beat Error average: these readings have no recorded beat-error source."]
+    );
 }
 
 #[test]
@@ -867,7 +869,8 @@ fn the_table_is_written_for_a_spreadsheet() {
     let t = Table {
         beat_error_hovers: Vec::new(),
         beat_error_dimmed: Vec::new(),
-        beat_error_summary: String::new(),
+        beat_error_lines: Vec::new(),
+        beat_error_mean_hover: String::new(),
         rows: vec![
             (
                 "Dial Up (DU)".into(),
@@ -928,8 +931,43 @@ fn position_sources_live_in_cell_hovers_with_one_summary() {
     assert_eq!(t.beat_error_hovers[1], "Beat Error from the Drop");
     // Dimmed as the Power Reserve table dims it (#1076).
     assert_eq!(t.beat_error_dimmed, vec![false, true, false]);
-    assert!(t.beat_error_summary.contains("mean of 2 of 3 positions"));
-    assert_eq!(t.notes[0], t.beat_error_summary);
+    // The one note names the row left out, as the table names it, and the
+    // Average's hover is its source, as the cells' are (Hugh on #2154).
+    assert_eq!(
+        t.notes[0],
+        "The Beat Error average is over the 2 positions read from the unlock; \
+         Dial Down (DD), read from the drop, is left out."
+    );
+    assert_eq!(t.beat_error_mean_hover, "Beat Error from the Unlock");
+    assert!((t.mean_beat_error.unwrap() - 0.3).abs() < 1e-12);
+}
+
+/// No note when every position is from one source, nor after the first
+/// position (#2349); Dynamic Poise names a row as its table does.
+#[test]
+fn the_beat_error_note_shows_only_when_a_position_is_left_out() {
+    use session::{BeatErrorSource as S, Position as P};
+    let all = [
+        (P::CH, Some(1.0), Some(270.0), Some(0.2), Some(S::Unlock)),
+        (P::H3, Some(3.0), Some(290.0), Some(0.4), Some(S::Unlock)),
+    ];
+    assert!(table_of(&all, Vec::new(), Kind::Positions).notes.is_empty());
+    let first = table_of(&all[..1], Vec::new(), Kind::Positions);
+    assert!(first.notes.is_empty(), "{:?}", first.notes);
+    assert_eq!(first.mean_beat_error, None);
+    let poise = table_of(
+        &[
+            (P::H3, Some(1.0), Some(270.0), Some(0.2), Some(S::Unlock)),
+            (P::H9, Some(3.0), Some(290.0), Some(0.4), Some(S::Drop)),
+        ],
+        Vec::new(),
+        Kind::Poise,
+    );
+    assert_eq!(
+        poise.notes,
+        ["No Beat Error average: only Crown Up (3H) is read from the unlock."]
+    );
+    assert_eq!(poise.mean_beat_error, None);
 }
 
 /// The table's beat-error cells and key, as drawn: a beat error from

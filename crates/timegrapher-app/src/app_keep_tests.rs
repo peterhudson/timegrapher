@@ -1237,6 +1237,15 @@ fn a_watchs_takes_are_kept_moved_deleted_and_added() {
     app.bench.recording.input = Input::File;
     app.bench.keeping.opened_path = outside.display().to_string();
     assert_eq!(app.addable_take(), Some(outside.clone()));
+    // Not while another copy of the app holds the Watches folder (Vernon
+    // on #2857).
+    if let Ok(Some(l)) = &mut app.library {
+        l.read_only = Some("Another copy of the app has it open".into());
+    }
+    assert_eq!(app.addable_take(), None);
+    if let Ok(Some(l)) = &mut app.library {
+        l.read_only = None;
+    }
     app.answer_take_ask(watches::Ask::Add {
         from: outside.clone(),
         watch: Some(pepsi_id.clone()),

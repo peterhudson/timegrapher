@@ -84,7 +84,7 @@ rows. Only the measured seconds in each position count.
 | Mark | Part | What it shows |
 | --- | --- | --- |
 | 9 | A position's row | Its name with both codes ("Crown Left (CL, 6H)"), its rate, its rate less the average of the positions measured (**From Average**), its amplitude and its beat error (as a size). The position under way reads "Settling…", then "Measuring…", then its figures so far. |
-| 10 | **Average** | The mean rate, amplitude and beat error over the positions measured: X in M8, the usual letter for it on a timegrapher. |
+| 10 | **Average** | The mean rate, amplitude and beat error over the positions measured: X in M8, the usual letter for it on a timegrapher. The Beat Error average is over the positions read from one source, the unlock where any is; when a position is left out, a note under the table says which: "The Beat Error average is over the 5 positions read from the unlock; Crown Down (CD, 9H), read from the drop, is left out." With fewer than two from that source there is no Beat Error average. |
 | 11 | **Largest Difference** | The highest less the lowest of each: D (for difference) for the rate. |
 | 12 | Vertical less horizontal | The mean of the crown positions less the mean of dial up and dial down, for rate and amplitude: DVH (difference, vertical less horizontal). |
 
