@@ -546,6 +546,20 @@ fn characteristic_values(s: &Value) -> String {
         1,
         true,
     );
+    let largest = &s["beat_error_max"];
+    let position = largest["position"]
+        .as_str()
+        .and_then(timegrapher_core::session::Position::parse);
+    if let (Some(position), Some(beat_error_ms)) = (position, largest["beat_error_ms"].as_f64()) {
+        let m = timegrapher_core::session::LargestBeatError {
+            position,
+            beat_error_ms,
+        };
+        parts.push(format!(
+            "- largest unsigned beat error over the positions: {} (beat_error_max)",
+            m.words()
+        ));
+    }
     format!("Characteristic values{at}:\n{}", parts.join("\n"))
 }
 
@@ -711,6 +725,26 @@ mod tests {
             "{s}"
         );
         assert!(!s.contains("clock hasn't been measured"), "{s}");
+    }
+
+    /// The largest beat error is told with its position, in core's words
+    /// (`LargestBeatError::words`, #2364), and left out when core gives none.
+    #[test]
+    fn the_largest_beat_error_names_its_position() {
+        let doc = |max: Value| {
+            json!({
+                "schema": "timegrapher.session/1",
+                "readings": [{ "position": "CH", "measurement": { "rate_s_per_day": 6.0 } }],
+                "report": { "states": [{ "wind_h": 0.0, "x": 2.7, "beat_error_max": max }] },
+            })
+        };
+        let s = lead(&doc(json!({ "position": "6H", "beat_error_ms": 0.7 }))).unwrap();
+        assert!(
+            s.contains("- largest unsigned beat error over the positions: 0.70 ms in Crown Left (CL, 6H) (beat_error_max)"),
+            "{s}"
+        );
+        let s = lead(&doc(Value::Null)).unwrap();
+        assert!(!s.contains("beat_error_max"), "{s}");
     }
 
     #[test]
