@@ -1696,38 +1696,40 @@ fn an_ordinary_take_of_the_six_positions_loads_to_compare_with() {
     let _ = std::fs::remove_dir_all(base);
 }
 
-/// A take picked in Compare With is read with its own beat rate and lift,
-/// as it is read opened by itself, never the Bench's (#2879): with the
-/// Bench at another lift and beat rate, its rows are still the bits its
-/// own This Take table shows, and the Full Wind keeps its own settings.
+/// A take picked in Compare With is read at its own beat rate, never the
+/// Bench's, and, of the same watch, at the lift on show, so the two
+/// tests' amplitudes rest on one lift; of another watch, at its own lift
+/// (#2879, Norm 144 on #2909). Its file keeping 49° and the Bench another
+/// beat rate: its rows are the bits its own This Take table shows at the
+/// lift on show, and the Full Wind keeps its own beat rate.
 #[test]
-fn a_take_compared_with_is_read_with_its_own_settings_not_the_benchs() {
+fn a_take_compared_with_is_read_at_its_own_beat_rate_and_the_lift_on_show() {
     let stops = &guided::Kind::Positions.order()[..3];
     let (mut app, base) = super::poise_tests::saved_and_opened("compare2879", stops);
-    let (bph, lift) = (app.bench.take.bph, app.bench.take.lift_deg);
+    let lift = app.bench.take.lift_deg;
     let table = app.free_table(&egui::Context::default()).expect("a table");
     let own = super::compare_take::kept_rows(&table);
     assert_eq!(own.len(), stops.len(), "{table:?}");
-    // The Bench at another lift and beat rate.
-    app.bench.take.lift_deg = 40.0;
+    let dir = PathBuf::from(&app.bench.keeping.opened_path);
+    let m = super::poise_tests::keep_watch_and_lift(&dir, "W", 49.0);
+    assert!(m.bph.is_some(), "kept with its beat rate");
+    assert_ne!(lift, 49.0, "another lift on show");
+    assert_ne!(m.bph, Some(21_600));
     app.bench.take.bph = Some(21_600);
-    assert_ne!(
-        (Some(21_600), 40.0),
-        (bph, lift),
-        "another lift and beat rate"
-    );
-    app.read_compare_take(PathBuf::from(&app.bench.keeping.opened_path));
-    let t = Instant::now();
-    while app.bench.test.compare_take.is_some() && t.elapsed().as_secs() < 300 {
-        app.poll_compare_take();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let full = app
-        .bench
-        .test
-        .guided_earlier
-        .clone()
-        .unwrap_or_else(|| panic!("read to compare with: {:?}", app.message));
+    let read = |app: &mut TimegrapherApp, watch: &str| {
+        app.bench.take.watch = watch.into();
+        app.read_compare_take(dir.clone());
+        let t = Instant::now();
+        while app.bench.test.compare_take.is_some() && t.elapsed().as_secs() < 300 {
+            app.poll_compare_take();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        app.bench
+            .test
+            .guided_earlier
+            .clone()
+            .unwrap_or_else(|| panic!("read to compare with: {:?}", app.message))
+    };
     let bits = |rows: &[guided::KeptRow]| {
         rows.iter()
             .map(|r| {
@@ -1741,16 +1743,16 @@ fn a_take_compared_with_is_read_with_its_own_settings_not_the_benchs() {
             })
             .collect::<Vec<_>>()
     };
+    // The same watch: at the lift on show, its own beat rate.
+    let full = read(&mut app, "W");
     assert_eq!(bits(&full.positions), bits(&own));
-    // Its own session file's beat rate, and the lift it was read at
-    // opened by itself.
-    let dir = PathBuf::from(&app.bench.keeping.opened_path);
-    let m: timegrapher_core::session::Manifest = toml::from_str(
-        &std::fs::read_to_string(dir.join(timegrapher_core::take::MANIFEST)).unwrap(),
-    )
-    .unwrap();
-    assert!(m.bph.is_some(), "kept with its beat rate");
     assert_eq!((full.bph, full.lift_angle_deg), (m.bph, Some(lift)));
+    // Another watch: its own lift, so other amplitudes.
+    let other = read(&mut app, "Another");
+    assert_eq!((other.bph, other.lift_angle_deg), (m.bph, Some(49.0)));
+    let amplitudes =
+        |f: &guided::FullWind| -> Vec<_> { f.positions.iter().map(|r| r.amplitude_deg).collect() };
+    assert_ne!(amplitudes(&other), amplitudes(&full));
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

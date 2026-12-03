@@ -2534,3 +2534,79 @@ fn a_takes_start_is_read_one_way() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A take read beside another (#2879, Norm 144 on #2909): its own beat
+/// rate and escapement, never the Bench's, and the lift of the take on
+/// show when it is of the same watch, by its folder (a watch renamed
+/// since) or its session file's name; a take of another watch, or of no
+/// watch named, keeps its own lift.
+#[test]
+fn a_take_read_beside_another_takes_the_lift_on_show_only_for_the_same_watch() {
+    use crate::escapement::Escapement;
+    let m = Manifest {
+        watch: Some("Pepsi".into()),
+        bph: Some(21_600),
+        lift: Some(49.0),
+        lift_known: Some(true),
+        escapement: Some(Escapement::CoAxial),
+        ..Default::default()
+    };
+    let watch_dir = Path::new("/lib/Pepsi");
+    let on_show = |watch, watch_dir, known| OnShow {
+        watch,
+        watch_dir,
+        lift_deg: 52.0,
+        lift_known: known,
+    };
+    let read = |dir: &str, s: OnShow| {
+        let a = beside_settings(Path::new(dir), &m, &s)
+            .unwrap()
+            .stream
+            .analysis;
+        (
+            a.bph,
+            a.amplitude.escapement,
+            a.amplitude.lift_deg,
+            a.lift_known,
+        )
+    };
+    let own = own_settings(&m).unwrap().stream.analysis;
+    assert_eq!((own.amplitude.lift_deg, own.lift_known), (49.0, true));
+    let at = |lift, known| (Some(21_600), Escapement::CoAxial, lift, known);
+    for (dir, s, want) in [
+        // Named the same, wherever it is kept.
+        ("/x/t", on_show("Pepsi", None, false), at(52.0, false)),
+        ("/x/t", on_show(" Pepsi ", None, true), at(52.0, true)),
+        // In the watch's folder, though named otherwise (renamed since).
+        (
+            "/lib/Pepsi/takes/t",
+            on_show("Coke", Some(watch_dir), true),
+            at(52.0, true),
+        ),
+        // Another watch, by name and folder: its own lift.
+        (
+            "/x/t",
+            on_show("Coke", Some(watch_dir), true),
+            at(49.0, true),
+        ),
+        (
+            "/lib/Pepsi2/t",
+            on_show("Coke", Some(watch_dir), false),
+            at(49.0, true),
+        ),
+        // No watch named on show: nothing in common.
+        ("/x/t", on_show("", None, false), at(49.0, true)),
+    ] {
+        assert_eq!(read(dir, s), want, "{dir} {s:?}");
+    }
+    // No watch named in the take either.
+    let unnamed = Manifest {
+        watch: None,
+        ..m.clone()
+    };
+    let a = beside_settings(Path::new("/x/t"), &unnamed, &on_show("", None, false))
+        .unwrap()
+        .stream
+        .analysis;
+    assert_eq!(a.amplitude.lift_deg, 49.0);
+}

@@ -491,31 +491,36 @@ fn a_take_being_read_for_the_list_waits_to_be_moved() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A take read for Compare With in the Dynamic Poise pane is read with
-/// its own beat rate and lift, as it is read opened by itself, never the
-/// Bench's (#2879): with the Bench at another lift and beat rate, its
-/// stops are still the figures its own table shows.
+/// A take read for Compare With in the Dynamic Poise pane is read at its
+/// own beat rate, never the Bench's, and, of the same watch, at the lift
+/// on show, so both tests' amplitudes rest on one lift; of another watch,
+/// at its own lift (#2879, Norm 144 on #2909). Its file keeping 49° and
+/// the Bench another beat rate: its stops are the figures its own table
+/// shows at the lift on show.
 #[test]
-fn a_take_compared_with_is_read_with_its_own_settings_not_the_benchs() {
+fn a_take_compared_with_is_read_at_its_own_beat_rate_and_the_lift_on_show() {
     let stops = &guided::Kind::Poise.order()[..3];
     let (mut app, base) = crate::app::poise_tests::saved_and_opened("cmp2879", stops);
     let take = app.take_on_show().expect("opened");
     let ctx = egui::Context::default();
     let own = app.free_table(&ctx).expect("a table").upright.0;
     assert_eq!(own.len(), stops.len(), "{own:?}");
-    // The Bench at another lift and beat rate.
-    assert_ne!(app.bench.take.lift_deg, 40.0);
+    crate::app::poise_tests::keep_watch_and_lift(&take, "W", 49.0);
+    assert_ne!(app.bench.take.lift_deg, 49.0, "another lift on show");
     assert_ne!(app.bench.take.bph, Some(21_600));
-    app.bench.take.lift_deg = 40.0;
     app.bench.take.bph = Some(21_600);
-    app.poise_read(&ctx, take.clone());
-    let t0 = std::time::Instant::now();
-    while !app.bench.test.poise_compare.read.contains_key(&take) {
-        assert!(t0.elapsed().as_secs() < 300, "read in time");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        app.poise_poll();
-    }
-    let read = app.bench.test.poise_compare.read.remove(&take).unwrap();
+    let read = |app: &mut TimegrapherApp, watch: &str| {
+        app.bench.take.watch = watch.into();
+        app.poise_read(&ctx, take.clone());
+        let t0 = std::time::Instant::now();
+        while !app.bench.test.poise_compare.read.contains_key(&take) {
+            assert!(t0.elapsed().as_secs() < 300, "read in time");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            app.poise_poll();
+        }
+        let read = app.bench.test.poise_compare.read.remove(&take).unwrap();
+        read.expect("the take reads").readings
+    };
     let figures = |rs: &[Reading]| {
         rs.iter()
             .map(|r| {
@@ -529,10 +534,13 @@ fn a_take_compared_with_is_read_with_its_own_settings_not_the_benchs() {
             })
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        figures(&read.expect("the take reads").readings),
-        figures(&own)
-    );
+    // The same watch: at the lift on show, its own beat rate.
+    assert_eq!(figures(&read(&mut app, "W")), figures(&own));
+    // Another watch: its own lift, so other amplitudes.
+    let other = read(&mut app, "Another");
+    let amplitudes =
+        |rs: &[Reading]| -> Vec<_> { rs.iter().map(|r| r.measurement.amplitude_deg).collect() };
+    assert_ne!(amplitudes(&other), amplitudes(&own));
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -825,7 +825,7 @@ fn a_kept_trial_sets_the_next_kept_test_against_it() {
         newer,
         rim,
         trial,
-    } = two_kept_tests();
+    } = two_kept_tests("2690");
     let ctx = egui::Context::default();
     let readings = app
         .free_table(&ctx)
@@ -891,35 +891,46 @@ fn a_kept_trial_sets_the_next_kept_test_against_it() {
     );
 }
 
-/// The kept tests a trial is worked out from are read with their own
-/// beat rate and lift, as each is read opened by itself, never the
-/// Bench's (#2879): with the Bench at another lift and beat rate, the
-/// older test still reads as the newer on show does.
+/// The kept tests a trial is worked out from are read at their own beat
+/// rate, never the Bench's, and at the lift of the test on show, so the
+/// fit's one lift scale holds (#2879, Norm 144 on #2909): the older
+/// test's file keeping 49° and another watch name (a watch renamed since,
+/// still in its folder), and the Bench another beat rate, it still reads
+/// as the newer on show does.
 #[test]
-fn a_trials_kept_tests_are_read_with_their_own_settings_not_the_benchs() {
+fn a_trials_kept_tests_are_read_at_their_own_beat_rate_and_the_lift_on_show() {
     let Kept {
         mut app,
         base,
         made,
+        newer,
         trial,
         ..
-    } = two_kept_tests();
+    } = two_kept_tests("2879");
     let ctx = egui::Context::default();
     let readings = app
         .free_table(&ctx)
         .expect("the opened test's stops")
         .upright
         .0;
-    // The Bench at another lift and beat rate.
-    assert_ne!(app.bench.take.lift_deg, 40.0);
+    let older = newer.parent().unwrap().join("2026-11-01 10.00");
+    crate::app::poise_tests::keep_watch_and_lift(&older, "Renamed", 49.0);
+    assert_ne!(app.bench.take.lift_deg, 49.0, "another lift on show");
     assert_ne!(app.bench.take.bph, Some(21_600));
-    app.bench.take.lift_deg = 40.0;
     app.bench.take.bph = Some(21_600);
     let got = answered(&mut app, &ctx, &readings);
     let state = State::of(&readings, None);
     let want = poise_correction::correct(&state, &state, None, &trial.trial(), None, None);
     let c = got.correction.expect("an answer");
     assert_eq!((&c.text, &c.short_text), (&want.text, &want.short_text));
+    // The kept test read is the test on show to the bit, its amplitudes
+    // at the lift on show, not its file's 49°.
+    let read = app.bench.test.poise_trial.read.clone();
+    let kept = read.expect("read").expect("the kept tests read");
+    assert!(!kept.is_empty());
+    for k in &kept {
+        assert_eq!(k.points, state.points);
+    }
     drop(app);
     let _ = (
         std::fs::remove_dir_all(&base),
@@ -952,12 +963,14 @@ struct Kept {
     trial: KeptTrial,
 }
 
-fn two_kept_tests() -> Kept {
+/// Made under folders named by `tag`, so two tests run at once don't
+/// remove each other's takes (Vernon 185).
+fn two_kept_tests(tag: &str) -> Kept {
     let order = guided::Kind::Poise.order();
-    let (first, made) = crate::app::poise_tests::saved_and_opened("trial2690", order);
+    let (first, made) = crate::app::poise_tests::saved_and_opened(&format!("trial{tag}"), order);
     let saved = PathBuf::from(&first.bench.keeping.opened_path);
     drop(first);
-    let (mut app, base, w) = with_library("trial");
+    let (mut app, base, w) = with_library(&format!("trial{tag}"));
     let takes = w.join(library::TAKES);
     let (older, newer) = (
         takes.join("2026-11-01 10.00"),

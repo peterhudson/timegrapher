@@ -933,14 +933,27 @@ impl TimegrapherApp {
         }
     }
 
+    /// The take on show, for a take read beside it (core
+    /// `library::beside_settings`, #2879): the watch on the Bench, the
+    /// folder `watch_dir` of the watch its takes are listed from, and the
+    /// lift on show with whether it is known.
+    pub(super) fn on_show<'a>(&'a self, watch_dir: Option<&'a Path>) -> library::OnShow<'a> {
+        library::OnShow {
+            watch: &self.bench.take.watch,
+            watch_dir,
+            lift_deg: self.bench.take.lift_deg,
+            lift_known: self.lift_known(),
+        }
+    }
+
     /// [`Self::entry_settings`] for the take being opened to go on show,
     /// read for the escapement on show ([`Self::escapement`], core's one
     /// rule `Escapement::setting`) as it is for the lift and beat rate on
     /// show: a take read again for a calibre picked over it lands read for
     /// that calibre's escapement, not its session file's (#2600). A take
     /// read beside the one on show, such as a Full Wind compare take, is
-    /// read with its own settings, escapement included (core
-    /// `library::own_settings`, #2879; Norm 69).
+    /// read with its own escapement (core `library::beside_settings`,
+    /// #2879; Norm 69).
     pub(super) fn shown_entry_settings(
         &self,
         m: &Manifest,
