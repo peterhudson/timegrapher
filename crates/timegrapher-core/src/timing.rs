@@ -155,6 +155,35 @@ pub(crate) fn fit_keeps(beats: &[Beat]) -> Option<Vec<bool>> {
     )
 }
 
+/// The side (0 for the even beats, 1 for the odd) whose slots alone the
+/// beats `beats` (numbered at `bph`) fill over `span_s` seconds, where
+/// half of `bph` is a standard rate: the share of half the rate's beats
+/// that the beats the rate's fit keeps ([`fit_keeps`]) on their fuller
+/// side fill is higher than the share of `bph`'s that all those kept
+/// fill, by more than 2 standard errors
+/// ([`crate::confidence::share_differs`], the one test of which read
+/// keeps more). The other side's slots are then empty: a watch at half
+/// the rate, heard as at `bph` (#2846: a 21,600 bph watch at 10 to
+/// 13 dB fit 43,200 too). None where both sides are filled alike, or
+/// there is no fit.
+pub(crate) fn one_side_filled(beats: &[Beat], bph: u32, span_s: f64) -> Option<i64> {
+    if bph % 2 != 0 || !crate::beats::STANDARD_BPH.contains(&(bph / 2)) {
+        return None;
+    }
+    let keeps = fit_keeps(beats)?;
+    let kept = || beats.iter().zip(&keeps).filter(|(_, &k)| k).map(|(b, _)| b);
+    let even = kept().filter(|b| b.index.rem_euclid(2) == 0).count();
+    let all = kept().count();
+    // The slots each rate's span holds, counting the beats at both ends
+    // as the kept ones are counted (as a file's read counts them,
+    // `analysis::reads_better`), and no more kept than slots.
+    let slots = |rate: u32| crate::beats::expected_beats(span_s, rate) + 1.0;
+    let (n, n_half) = (slots(bph), slots(bph / 2));
+    let fuller = even.max(all - even) as f64;
+    let half = crate::confidence::share_differs((all as f64).min(n), n, fuller.min(n_half), n_half);
+    (half == Some(true)).then_some(i64::from(2 * even < all))
+}
+
 /// The beat period to measure shape and profiles with: the fitted one, or
 /// the nominal 3600/bph when there is no fit (#807).
 pub fn beat_period_s(fit: Option<&TimingFit>, bph: u32) -> f64 {
@@ -1090,5 +1119,70 @@ mod tests {
             doc,
             serde_json::json!({ "bph": 18_000, "bph_measured": 17_570.25, "bph_measured_se": null })
         );
+    }
+
+    /// `n` beats at `bph`, numbered from 0 with every `step`-th slot
+    /// filled, a few tens of microseconds off the beat.
+    fn every(step: i64, n: i64, bph: u32) -> Vec<Beat> {
+        let beat = 3600.0 / bph as f64;
+        (0..n)
+            .map(|i| Beat {
+                index: i * step,
+                time: (i * step) as f64 * beat + ((i * 7919) % 13) as f64 * 1e-5,
+                quality: 1.0,
+            })
+            .collect()
+    }
+
+    /// [`every`] other slot of 43,200's filled by a watch's beats, and a
+    /// peak of noise in every third slot between them, up to 4 ms off
+    /// the beat either way (the beats up to 0.6 ms), as a 21,600 bph
+    /// watch at 12 dB is heard at 43,200 (#2846: a scatter of about
+    /// 0.3 ms on the watch's side, 1 to 4.7 ms on the other), the watch's
+    /// side being `side`.
+    fn twice_the_rate(side: i64) -> Vec<Beat> {
+        let beat = 3600.0 / 43_200.0;
+        let mut out: Vec<Beat> = (0..120)
+            .filter(|i| i % 2 == side || i % 6 == (1 - side) + 2)
+            .map(|i| {
+                let noise = if i % 2 == side {
+                    0.0
+                } else {
+                    (((i * 7919) % 17) as f64 - 8.0) * 0.5e-3
+                };
+                Beat {
+                    index: i,
+                    time: i as f64 * beat + (((i * 31) % 13) as f64 - 6.0) * 1e-4 + noise,
+                    quality: 1.0,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.time.total_cmp(&b.time));
+        out
+    }
+
+    /// A 21,600 bph watch's beats numbered at 43,200 fill one side's
+    /// slots only, with noise between, so they are a watch at half the
+    /// rate (#2846); a watch at 43,200, both sides filled, is not, nor
+    /// are beats at a rate whose half is no standard rate (25,200).
+    #[test]
+    fn beats_on_one_side_only_are_a_watch_at_half_the_rate() {
+        assert_eq!(one_side_filled(&twice_the_rate(0), 43_200, 10.0), Some(0));
+        assert_eq!(one_side_filled(&twice_the_rate(1), 43_200, 10.0), Some(1));
+        assert_eq!(one_side_filled(&every(1, 120, 43_200), 43_200, 10.0), None);
+        let mut slow = twice_the_rate(0);
+        let beat = 3600.0 / 25_200.0 / (3600.0 / 43_200.0);
+        for b in &mut slow {
+            b.time *= beat;
+        }
+        assert_eq!(one_side_filled(&slow, 25_200, 10.0 * beat), None);
+    }
+
+    /// A whole window's beats, one more than its span's slots as the ends
+    /// count, fill both sides alike (#2846): a share of over 1 on the
+    /// fuller side once read a 36,000 bph watch at 18,000.
+    #[test]
+    fn a_whole_window_is_not_one_side() {
+        assert_eq!(one_side_filled(&every(1, 101, 36_000), 36_000, 10.0), None);
     }
 }

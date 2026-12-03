@@ -2,6 +2,7 @@
 //! is heard live by the timing, as the reading hears it (Norm 72 on
 //! #2584): live, stopped and opened give one answer.
 
+use super::by_timing::timing_hears_peaks;
 use super::*;
 use crate::synth::{generate, SynthConfig};
 
@@ -1118,5 +1119,35 @@ fn a_long_reading_on_a_second_of_beats_gives_no_figures() {
                 }
             }
         }
+    }
+}
+
+/// Live on Auto never locks a quiet watch at twice its rate (#2846): its
+/// peaks fill one side of 43,200's slots only, so the timing hears it at
+/// 21,600. A 12 dB watch (seed 6) and an 11 dB one (seed 4) were held at
+/// 43,200 for 30 s with no rate; each is locked at 21,600 and read at
+/// 40 s.
+#[test]
+fn live_never_locks_a_quiet_watch_at_twice_its_rate() {
+    for (snr_db, seed) in [(12.0, 6), (11.0, 4)] {
+        let a = generate(
+            &SynthConfig {
+                duration_s: 40.0,
+                bph: 21_600,
+                snr_db,
+                seed,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        let mut twice = false;
+        let live = listen_with(&a.samples, a.sample_rate, None, &mut |l, _| {
+            twice |= l.bph() == Some(43_200);
+        });
+        let r = live.reading(10.0);
+        assert!(!twice, "{snr_db} dB, seed {seed}: locked at 43,200");
+        assert_eq!(r.bph, Some(21_600), "{snr_db} dB, seed {seed}");
+        assert!(r.rate_s_per_day.is_some(), "{snr_db} dB, seed {seed}");
     }
 }

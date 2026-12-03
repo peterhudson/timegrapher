@@ -185,21 +185,74 @@ pub(crate) fn number_peaks(peaks: &mut [Beat], bph: u32) {
 
 /// Path (b) of the one test of a watch heard (Norm 72 on #2584): whether
 /// `peaks` (numbered at `bph`) over the last [`measure::SHORT_SPAN_S`]
-/// before `to` seconds hear a watch by their timing, judged as a reading
-/// judges a window's beats: the window clear of `holes` and whole (a
-/// good peak in each of its parts, [`crate::clean::Cuts::whole`]), so
-/// regularity is assessed ([`measure::regularity_assessed`]), its timing
-/// scatter that of [`crate::timing::window_fit`], and [`timing_hears`]
-/// with the beats' sound unasked, so only a scatter under
-/// [`crate::beats::NOISE_DOUBT_FRACTION`] hears it. One window ending at
-/// the pass, so a watch that stops or is lost in noise is not heard
-/// by the sound before it. Live's passes under the signal figure ask it,
-/// and a file's read on live's pass grid asks it of the same peaks.
+/// before `to` seconds hear a watch by their timing at `bph`
+/// ([`timing_heard_rate`] names `bph`). Live's passes under the signal
+/// figure ask it, and a file's read on live's pass grid asks it of the
+/// same peaks.
 pub(crate) fn timing_hears_peaks(peaks: &[Beat], bph: u32, to: f64, holes: &Cuts) -> bool {
-    let from = to - measure::SHORT_SPAN_S;
-    let lo = peaks.partition_point(|b| b.time < from);
+    timing_heard_rate(peaks, bph, to, holes) == Some(bph)
+}
+
+/// The rate the timing of `peaks` (numbered at `bph`) over the last
+/// [`measure::SHORT_SPAN_S`] before `to` seconds hears a watch at
+/// ([`timing_hears_window`]): `bph`, or half of it where that is a
+/// standard rate and the peaks the rate's fit keeps fill one side's
+/// slots only ([`crate::timing::one_side_filled`], #2846), and the other
+/// side's peaks, numbered at half the rate, do not on their own hear a
+/// watch there: they are noise, not a quieter side. The fuller side's
+/// peaks, numbered at half the rate, are then judged again at it, and
+/// the timing hears the watch there or nowhere. A 21,600 bph watch at 10 to 13 dB fits
+/// 43,200 too, every other slot empty, and was locked there. None where
+/// the timing hears no watch.
+pub(crate) fn timing_heard_rate(peaks: &[Beat], bph: u32, to: f64, holes: &Cuts) -> Option<u32> {
+    let window = timing_window(peaks, to);
+    if !timing_hears_window(window, bph, to, holes) {
+        return None;
+    }
+    let Some(side) = crate::timing::one_side_filled(window, bph, measure::SHORT_SPAN_S) else {
+        return Some(bph);
+    };
+    // One side's peaks, numbered at half the rate.
+    let at_half = |s: i64| -> Vec<Beat> {
+        let on_side = window.iter().filter(|b| b.index.rem_euclid(2) == s);
+        on_side
+            .map(|b| Beat {
+                index: b.index.div_euclid(2),
+                ..*b
+            })
+            .collect()
+    };
+    let half = bph / 2;
+    // The other side's peaks heard on their own as a watch's are its
+    // beats too, only quieter (one side's sound weaker, or turned down by
+    // an automatic gain): the watch beats at `bph`.
+    if timing_hears_window(&at_half(1 - side), half, to, holes) {
+        return Some(bph);
+    }
+    timing_hears_window(&at_half(side), half, to, holes).then_some(half)
+}
+
+/// The peaks of `peaks` (oldest first) in the last
+/// [`measure::SHORT_SPAN_S`] before `to` seconds.
+fn timing_window(peaks: &[Beat], to: f64) -> &[Beat] {
+    let lo = peaks.partition_point(|b| b.time < to - measure::SHORT_SPAN_S);
     let hi = peaks.partition_point(|b| b.time < to);
-    let peaks = &peaks[lo..hi];
+    &peaks[lo..hi]
+}
+
+/// Whether the peaks of one window ending at `to` seconds
+/// ([`timing_window`]), numbered at `bph`, hear a watch by their timing,
+/// judged as a reading judges a window's beats: the window clear of
+/// `holes` and whole (a good peak in each of its parts,
+/// [`crate::clean::Cuts::whole`]), so regularity is assessed
+/// ([`measure::regularity_assessed`]), its timing scatter that of
+/// [`crate::timing::window_fit`], and [`timing_hears`] with the beats'
+/// sound unasked, so only a scatter under
+/// [`crate::beats::NOISE_DOUBT_FRACTION`] hears it. One window ending at
+/// the pass, so a watch that stops or is lost in noise is not heard by
+/// the sound before it.
+fn timing_hears_window(peaks: &[Beat], bph: u32, to: f64, holes: &Cuts) -> bool {
+    let from = to - measure::SHORT_SPAN_S;
     let good: Vec<Beat> = peaks.iter().filter(|b| b.is_good()).copied().collect();
     let part = crate::session::window_part_s(&[]);
     let whole = holes.whole(&good, from, to, part);
