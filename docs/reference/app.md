@@ -2066,7 +2066,8 @@ the **Microphone** group (the microphone menu and **Rescan** on their own
 line under the row's name, the group's width for every device, a name
 too long for it cut in the middle with "…" so its end shows, whole in its
 hover and in the menu; **Show Every Input**), **Level** (**Input Level**, **Automatic Gain** with its
-warning in the caption, and **Peak** with its shaded band) and **Quartz
+warning in the caption, and **Peak** with its shaded band), **Hearing**
+(**Output** and **Volume**, see Hearing the microphone) and **Quartz
 Correction**, each input's kept clock as a row with Forget (see True
 Clock). **Watches Folder** (below) and **Calibres** (Manage Calibres,
 below). It opens at the
@@ -2147,6 +2148,23 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   on Windows), with the Peak meter here to watch as you change it. The
   same code (`timegrapher_core::mixer`) gives `timegrapher doctor` its
   proposals.
+- **Hearing the microphone** (#2236). The headphones icon on the Listen
+  card, after Save, plays the microphone as it comes, mono on every
+  channel and before any filter, so a watchmaker can listen for a knock or
+  a rub. It shows while the sound is the microphone's (Quick Listen, a
+  watch's take or a test), never on a recording opened. A click turns it
+  on or off; on, it is drawn picked. It is off each time the app starts,
+  stays as set from one take to the next, and is never turned on by
+  itself. Its hover names the output and the volume, and while off warns
+  that speakers near the microphone are heard too. Settings under
+  Microphone, **Hearing**: **Output**, the system's own (`System (name)`)
+  or any output the system offers, and **Volume**, 0 to 100% of the
+  microphone's own level, 40% until set; both kept with the app's
+  settings. The readings, the take and the saved sound don't change.
+  Core holds the sound path (`timegrapher_core::hearing`,
+  `capture::hear`): at most 0.2 s of sound waits between microphone and
+  output, the oldest let go first. An output that can't open says why on
+  the status line, and the icon goes off.
 - **Automatic Gain.** In Settings under Microphone, for an input whose
   own automatic gain the app can reach: the sound card's mixer switch on
   Linux, on a Mac a USB microphone's switch, set over USB

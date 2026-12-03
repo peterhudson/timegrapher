@@ -1,0 +1,325 @@
+//! Hearing the microphone (#2236): the raw sound of a live input, on its
+//! way to a sound output, as a watchmaker listens on a bench timegrapher's
+//! headphones for a balance knocking or a hairspring rubbing.
+//!
+//! A live input's own audio callback hands each block of mono samples to
+//! its [`Tap`] before anything else reads them, so what is heard is the
+//! microphone as it came, before any filter. The tap holds them only while
+//! an [`Ear`] is open on it, and never more than [`HEARING_LAG_S`] of
+//! sound, so the sound heard stays close behind the watch. An output reads
+//! them through [`Heard`] at its own rate, scaled by the volume. Nothing
+//! here changes what is measured: the readings, the take and the saved
+//! sound take the same blocks as before.
+//!
+//! The output itself is opened by `capture::hear` (the `capture` feature).
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// The most sound, in seconds, held between the microphone and the output.
+/// An output whose clock runs slower than the input's falls behind by a
+/// little each second; past this, the oldest sound is let go, so what is
+/// heard stays within a fifth of a second of the watch. It is also room
+/// for a Linux input's 100 ms reads (`capture::LIVE_READ_S`).
+pub const HEARING_LAG_S: f64 = 0.2;
+
+/// Why hearing can't start on an input that isn't live, such as a file:
+/// only a microphone is heard.
+pub const NOT_LIVE_TEXT: &str = "only a microphone can be heard";
+
+/// The samples of `held` at `pos`, a position in samples, drawn as a
+/// straight line between the two either side of it: the one resampling
+/// rule for sound played out (`capture::play` and [`Heard`]). None when
+/// the sample after `pos` hasn't come yet.
+pub(crate) fn between(held: impl Fn(usize) -> Option<f32>, pos: f64) -> Option<f32> {
+    let i = pos as usize;
+    match (held(i), held(i + 1)) {
+        (Some(a), Some(b)) => {
+            let f = (pos - i as f64) as f32;
+            Some(a + (b - a) * f)
+        }
+        _ => None,
+    }
+}
+
+/// A live input's sound held for an output, between the input's audio
+/// callback and the output's. Neither callback ever waits on the other:
+/// each only tries the lock, and on a clash the input's block goes
+/// unheard, or the output plays its next stretch from what it holds.
+#[derive(Debug)]
+pub struct Tap {
+    queue: Mutex<VecDeque<f32>>,
+    /// An [`Ear`] is open on it: only then is sound held.
+    open: AtomicBool,
+    /// The volume, 0 to 1 times the microphone's, as f32 bits.
+    gain: AtomicU32,
+    /// The input's samples a second.
+    rate: u32,
+}
+
+impl Tap {
+    /// A closed tap on an input of `rate` samples a second.
+    pub(crate) fn new(rate: u32) -> Arc<Tap> {
+        Arc::new(Tap {
+            queue: Mutex::new(VecDeque::new()),
+            open: AtomicBool::new(false),
+            gain: AtomicU32::new(0f32.to_bits()),
+            rate: rate.max(1),
+        })
+    }
+
+    /// The most samples held: [`HEARING_LAG_S`] of the input's sound.
+    fn cap(&self) -> usize {
+        (HEARING_LAG_S * f64::from(self.rate)).ceil() as usize
+    }
+
+    /// Hold `samples` for the output, when an ear is open, letting go of
+    /// the oldest past [`HEARING_LAG_S`]. Never waits: an audio callback
+    /// mustn't.
+    pub(crate) fn push(&self, samples: &[f32]) {
+        if !self.open.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Ok(mut q) = self.queue.try_lock() {
+            q.extend(samples.iter().copied());
+            let over = q.len().saturating_sub(self.cap());
+            q.drain(..over);
+        }
+    }
+
+    /// Move everything held to `out`, if the lock is free now.
+    fn take_into(&self, out: &mut VecDeque<f32>) {
+        if let Ok(mut q) = self.queue.try_lock() {
+            out.extend(q.drain(..));
+        }
+    }
+
+    fn gain(&self) -> f32 {
+        f32::from_bits(self.gain.load(Ordering::Relaxed))
+    }
+}
+
+/// The microphone being heard: while it lives, its input's [`Tap`] holds
+/// the sound for an output. Dropping it stops the holding and lets go of
+/// what was held. One at a time on an input.
+#[derive(Debug)]
+pub struct Ear {
+    tap: Arc<Tap>,
+}
+
+impl Ear {
+    /// Open `tap` at `volume` (0 to 1).
+    pub(crate) fn open(tap: Arc<Tap>, volume: f32) -> Ear {
+        if let Ok(mut q) = tap.queue.lock() {
+            q.clear();
+        }
+        let ear = Ear { tap };
+        ear.set_volume(volume);
+        ear.tap.open.store(true, Ordering::Relaxed);
+        ear
+    }
+
+    /// How loud it is heard, from 0 (silent) to 1 (the microphone's own
+    /// level), from the next stretch the output plays.
+    pub fn set_volume(&self, volume: f32) {
+        let v = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.tap.gain.store(v.to_bits(), Ordering::Relaxed);
+    }
+
+    /// The volume, 0 to 1.
+    pub fn volume(&self) -> f32 {
+        self.tap.gain()
+    }
+
+    /// The input's samples a second.
+    pub fn rate(&self) -> u32 {
+        self.tap.rate
+    }
+
+    /// What an output running at `out_rate` frames a second plays.
+    pub fn heard(&self, out_rate: u32) -> Heard {
+        Heard {
+            tap: self.tap.clone(),
+            held: VecDeque::new(),
+            pos: 0.0,
+            step: f64::from(self.tap.rate) / f64::from(out_rate.max(1)),
+        }
+    }
+}
+
+impl Drop for Ear {
+    fn drop(&mut self) {
+        self.tap.open.store(false, Ordering::Relaxed);
+        if let Ok(mut q) = self.tap.queue.lock() {
+            q.clear();
+        }
+    }
+}
+
+/// The microphone's sound as an output reads it: [`Heard::fill`] at the
+/// start of each of the output's callbacks, then [`Heard::sample`] for each
+/// frame.
+#[derive(Debug)]
+pub struct Heard {
+    tap: Arc<Tap>,
+    /// The input's samples taken from the tap and not yet played past.
+    held: VecDeque<f32>,
+    /// Position in `held`, in input samples.
+    pos: f64,
+    /// Input samples per output frame.
+    step: f64,
+}
+
+impl Heard {
+    /// Take what the input has sent since the last call, keeping no more
+    /// than [`HEARING_LAG_S`] of sound in hand.
+    pub fn fill(&mut self) {
+        let done = self.pos as usize;
+        self.held.drain(..done.min(self.held.len()));
+        self.pos -= done as f64;
+        self.tap.take_into(&mut self.held);
+        let over = self.held.len().saturating_sub(self.tap.cap());
+        if over > 0 {
+            self.held.drain(..over);
+            self.pos = 0.0;
+        }
+    }
+
+    /// The next frame's sample, at the volume: silence while the sound
+    /// for it hasn't come, and from the moment the [`Ear`] is let go.
+    pub fn sample(&mut self) -> f32 {
+        if !self.tap.open.load(Ordering::Relaxed) {
+            return 0.0;
+        }
+        let held = &self.held;
+        match between(|i| held.get(i).copied(), self.pos) {
+            Some(s) => {
+                self.pos += self.step;
+                (s * self.tap.gain()).clamp(-1.0, 1.0)
+            }
+            None => 0.0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `n` frames as the output plays them, filling first.
+    fn play(h: &mut Heard, n: usize) -> Vec<f32> {
+        h.fill();
+        (0..n).map(|_| h.sample()).collect()
+    }
+
+    fn ramp(n: usize) -> Vec<f32> {
+        (0..n).map(|i| i as f32 / 1000.0).collect()
+    }
+
+    /// At 100% and the input's own rate, the output plays the microphone's
+    /// samples as they came; each waits for the one after it.
+    #[test]
+    fn the_microphone_is_heard_as_it_came_at_full_volume() {
+        let tap = Tap::new(48_000);
+        let ear = Ear::open(tap.clone(), 1.0);
+        let mut h = ear.heard(48_000);
+        let x = ramp(100);
+        tap.push(&x);
+        let out = play(&mut h, 99);
+        assert_eq!(out, x[..99].to_vec());
+        // The last waits for its successor: silence, not a repeat.
+        assert_eq!(h.sample(), 0.0);
+        tap.push(&[0.5]);
+        assert_eq!(play(&mut h, 1), vec![x[99]]);
+    }
+
+    /// The volume scales the sound heard, from the next stretch on, and
+    /// keeps it within full scale.
+    #[test]
+    fn the_volume_scales_what_is_heard() {
+        let tap = Tap::new(48_000);
+        let ear = Ear::open(tap.clone(), 0.4);
+        let mut h = ear.heard(48_000);
+        tap.push(&[0.5, -0.25, 0.1, 0.0]);
+        let out = play(&mut h, 2);
+        assert!((out[0] - 0.2).abs() < 1e-6, "{out:?}");
+        assert!((out[1] + 0.1).abs() < 1e-6, "{out:?}");
+        ear.set_volume(0.0);
+        assert_eq!(play(&mut h, 1), vec![0.0]);
+        ear.set_volume(7.0);
+        assert_eq!(ear.volume(), 1.0);
+        ear.set_volume(f32::NAN);
+        assert_eq!(ear.volume(), 0.0);
+    }
+
+    /// Letting go of the ear stops it: the output plays silence at once,
+    /// and the input's sound is no longer held.
+    #[test]
+    fn hearing_stops_when_the_ear_is_let_go() {
+        let tap = Tap::new(48_000);
+        let ear = Ear::open(tap.clone(), 1.0);
+        let mut h = ear.heard(48_000);
+        tap.push(&ramp(10));
+        drop(ear);
+        assert!(play(&mut h, 10).iter().all(|&s| s == 0.0));
+        tap.push(&[0.5; 10]);
+        assert!(tap.queue.lock().unwrap().is_empty());
+    }
+
+    /// Nothing is held before an ear opens, so a live input costs nothing
+    /// unheard, and an ear opens on fresh sound.
+    #[test]
+    fn nothing_is_held_unheard() {
+        let tap = Tap::new(48_000);
+        tap.push(&[0.5; 100]);
+        assert!(tap.queue.lock().unwrap().is_empty());
+        let ear = Ear::open(tap.clone(), 1.0);
+        let mut h = ear.heard(48_000);
+        assert_eq!(play(&mut h, 1), vec![0.0]);
+    }
+
+    /// An output that falls behind hears the newest sound: at most
+    /// HEARING_LAG_S is held, in the tap and in hand alike.
+    #[test]
+    fn what_is_heard_stays_close_behind_the_watch() {
+        let tap = Tap::new(1000);
+        let ear = Ear::open(tap.clone(), 1.0);
+        let mut h = ear.heard(1000);
+        let x = ramp(1000);
+        tap.push(&x);
+        let cap = (HEARING_LAG_S * 1000.0) as usize;
+        assert_eq!(tap.queue.lock().unwrap().len(), cap);
+        let out = play(&mut h, 1);
+        assert_eq!(out, vec![x[1000 - cap]]);
+        // In hand too: an output that took a block and fell behind.
+        tap.push(&x);
+        h.fill();
+        assert!(h.held.len() <= cap, "{}", h.held.len());
+        assert_eq!(h.sample(), x[1000 - cap]);
+    }
+
+    /// An output at another rate plays the sound drawn between the
+    /// input's samples, at the input's speed: 48 kHz heard at 32 kHz
+    /// steps 1.5 samples a frame.
+    #[test]
+    fn an_output_at_another_rate_hears_the_sound_resampled() {
+        let tap = Tap::new(48_000);
+        let ear = Ear::open(tap.clone(), 1.0);
+        let mut h = ear.heard(32_000);
+        tap.push(&ramp(10));
+        let out = play(&mut h, 6);
+        let want = [0.0, 0.0015, 0.003, 0.0045, 0.006, 0.0075];
+        for (o, w) in out.iter().zip(want) {
+            assert!((o - w).abs() < 1e-6, "{out:?}");
+        }
+        // The next fill keeps the place between samples.
+        tap.push(&ramp(10)[..2]);
+        let next = play(&mut h, 1)[0];
+        assert!((next - 0.009).abs() < 1e-6, "{next}");
+    }
+}

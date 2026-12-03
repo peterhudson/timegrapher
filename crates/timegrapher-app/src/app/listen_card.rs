@@ -563,10 +563,57 @@ impl TimegrapherApp {
         if (!self.session.mic() || self.bench.recording.quick_listen) && !testing {
             self.save_menu(ui_b, LISTEN_BUTTON);
         }
+        if self.hearing_shown() {
+            self.headphones(ui_b);
+        }
         if !compact {
             listen_length(ui_b, top, &length, state);
         }
         self.listen_fields(ui, foot);
+    }
+
+    /// Whether the Listen card offers the headphones icon: while the
+    /// sound is the microphone's (Quick Listen, a watch's take or a
+    /// test), never on a recording opened (#2236).
+    pub(super) fn hearing_shown(&self) -> bool {
+        self.bench.recording.input == Input::Microphone
+            && matches!(
+                self.session.state(),
+                session::State::Idle | session::State::Listening | session::State::Paused { .. }
+            )
+    }
+
+    /// The headphones icon: a click hears the microphone on the output
+    /// and at the volume set in Settings > Microphone > Hearing, or
+    /// stops it (#2236).
+    fn headphones(&mut self, ui_b: &mut egui::Ui) {
+        let pal = theme::pal(ui_b);
+        let hearing = &mut self.bench.recording.hearing;
+        hearing.list_outputs(false);
+        let hint = hearing_hint(
+            hearing.on,
+            hearing.output_name().as_deref(),
+            hearing.percent(),
+        );
+        if theme::icon_button(
+            ui_b,
+            Icon::Headphones,
+            LISTEN_BUTTON,
+            8,
+            pal.accent,
+            false,
+            hearing.on,
+        )
+        .on_hover_text(hint)
+        .clicked()
+        {
+            hearing.on = !hearing.on;
+            applog::info(if hearing.on {
+                "hearing the microphone"
+            } else {
+                "stopped hearing the microphone"
+            });
+        }
     }
 
     /// Whether the take on show is listening, stopped or opened.
@@ -2479,6 +2526,21 @@ fn listen_length(ui_b: &mut egui::Ui, top: egui::Rect, length: &str, state: &str
             "The take's length: the sound heard so far while listening, or the whole \
              take opened",
         );
+}
+
+/// The headphones icon's hover (Hugh on #2236): off, what a click does
+/// and the speakers' warning; on, how to stop. `output` is the output's
+/// name as the system gives it, once listed.
+pub(super) fn hearing_hint(on: bool, output: Option<&str>, percent: u32) -> String {
+    let output = output.unwrap_or("the system's output");
+    if on {
+        format!("Hearing the microphone on {output}, at {percent}%. Click to stop.")
+    } else {
+        format!(
+            "Hear the microphone on {output}, at {percent}%. Speakers near the microphone are \
+             heard too: use headphones."
+        )
+    }
 }
 
 /// The Save menu's "Saving to" line: one line, the menu as wide as it

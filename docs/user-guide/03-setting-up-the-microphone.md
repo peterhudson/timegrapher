@@ -206,6 +206,21 @@ the top. With it off, every tick is heard at the same gain, the one
 background rises by more than 3 dB through the gap between ticks, the
 mark automatic gain leaves (below).
 
+## Hearing the Watch
+
+A bench timegrapher lets you listen to the watch on headphones: a knock,
+a rub or a hairspring touching often sounds before it shows. The app does
+the same.
+
+- **Headphones icon**, on the Listen card after Save: click it to hear
+  the microphone, click again to stop. It shows while you listen to a
+  microphone, not on a recording you opened.
+- **Settings > Microphone > Hearing:** **Output** picks where you hear it
+  (the system's own output unless you pick another), and **Volume** how
+  loud, from 0 to 100%.
+- **Use headphones.** Speakers near the microphone are heard by it too.
+- What you hear changes nothing that is measured or saved.
+
 ## The Signal Figure
 
 The status bar shows **signal**, for example **signal 15.2×**, while

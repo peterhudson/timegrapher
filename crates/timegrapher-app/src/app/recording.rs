@@ -4,6 +4,7 @@
 
 use super::*;
 
+pub(super) mod hearing;
 pub(super) mod inputs;
 pub(super) mod opening;
 
@@ -48,6 +49,9 @@ pub(super) struct Recording {
     pub(super) opening: bool,
     /// The input's level meter, level control and automatic gain switch.
     pub(super) meter: input_meter::InputMeter,
+    /// The microphone heard on headphones: the Listen card's icon, and
+    /// Settings > Microphone > Hearing (#2236).
+    pub(super) hearing: hearing::Headphones,
     /// The stored clock error of the input this session listens to, if one
     /// was measured (`timegrapher clock measure --save`).
     pub(super) clock: Option<clockstore::DeviceClock>,
@@ -101,6 +105,7 @@ impl Default for Recording {
             anchor: None,
             opening: false,
             meter: input_meter::InputMeter::default(),
+            hearing: Default::default(),
             clock: None,
             clock_track: None,
             kept_live: Default::default(),
@@ -117,6 +122,17 @@ impl Default for Recording {
 }
 
 impl TimegrapherApp {
+    /// Keep the microphone heard while the headphones icon is on and a
+    /// microphone is listening (#2236); a failure goes to the status bar
+    /// and turns the icon off.
+    pub(super) fn tend_hearing(&mut self) {
+        let mic = self.running() && self.session.mic();
+        let live = self.bench.recording.capture.as_ref().filter(|_| mic);
+        if let Some(e) = self.bench.recording.hearing.tend(live) {
+            self.error(format!("Can't hear the microphone: {e}"));
+        }
+    }
+
     /// List the inputs, once, and keep the chosen one if it is still there,
     /// else take the first.
     pub(super) fn ensure_devices(&mut self) {

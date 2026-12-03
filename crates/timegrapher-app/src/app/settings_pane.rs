@@ -300,14 +300,7 @@ impl TimegrapherApp {
                         // and the slider would snap it and say it changed
                         // with no touch (Walter 115).
                         let mut pct = (st.level * 100.0).round();
-                        ui.spacing_mut().slider_width = (w - 64.0).max(60.0);
-                        let r = ui
-                            .add(
-                                egui::Slider::new(&mut pct, 0.0..=100.0)
-                                    .show_value(false)
-                                    .step_by(1.0),
-                            )
-                            .on_hover_text(LEVEL_HINT);
+                        let r = percent_slider(ui, &mut pct, w, LEVEL_HINT);
                         ui.label(RichText::new(&st.text).color(pal.text_secondary));
                         // Set once the drag ends, or on a click or key, not on
                         // every pixel; on its whole steps, it changes only on
@@ -549,8 +542,8 @@ impl TimegrapherApp {
         }
     }
 
-    /// Settings > Microphone's groups: the microphone, then its level.
-    /// Quartz Correction follows.
+    /// Settings > Microphone's groups: the microphone, its level, then
+    /// Hearing (#2236). Quartz Correction follows.
     pub(super) fn microphone_page(&mut self, ui: &mut egui::Ui) {
         self.refresh_gain();
         let input_fault = self.bench.recording.input_fault.clone();
@@ -615,6 +608,37 @@ impl TimegrapherApp {
                 PEAK_HINT,
                 |ui| {
                     self.peak_control(ui, 240.0);
+                },
+            );
+        });
+        self.hearing_group(ui);
+    }
+
+    /// Settings > Microphone > Hearing (Hugh on #2236): the output the
+    /// microphone is heard on, and how loud. The Listen card's headphones
+    /// icon switches it.
+    pub(super) fn hearing_group(&mut self, ui: &mut egui::Ui) {
+        let hearing = &mut self.bench.recording.hearing;
+        hearing.list_outputs(false);
+        theme::group(ui, "Hearing", None, |g| {
+            g.row_under(
+                "Output",
+                theme::Caption::Text(SPEAKERS_WORDS),
+                OUTPUT_HINT,
+                |ui| {
+                    output_menu(ui, hearing, ui.available_width());
+                },
+            );
+            g.row(
+                "Volume",
+                theme::Caption::Text("How loud you hear it. The readings don't change."),
+                VOLUME_HINT,
+                |ui| {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(240.0, ui.spacing().interact_size.y),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| volume_control(ui, hearing, 240.0),
+                    );
                 },
             );
         });
@@ -1074,4 +1098,81 @@ impl TimegrapherApp {
             self.session_write_failed(&e);
         }
     }
+}
+
+/// Settings > Microphone > Hearing's Output caption, and the warning in
+/// the headphones icon's hover (Hugh on #2236).
+const SPEAKERS_WORDS: &str = "Speakers near the microphone are heard too: use headphones.";
+const OUTPUT_HINT: &str = "Where you hear the microphone";
+const VOLUME_HINT: &str = "How loud you hear the microphone";
+
+/// The Output menu's words for an output: its name as the system gives
+/// it, and for none picked, the system's own, `System ({name})`.
+pub(super) fn output_label(hearing: &recording::hearing::Headphones, id: Option<&str>) -> String {
+    match id {
+        None => match hearing.system_output() {
+            Some(o) => format!("System ({})", o.name),
+            None => "System".to_string(),
+        },
+        Some(id) => hearing
+            .outputs
+            .iter()
+            .find(|o| o.id == id)
+            .map_or_else(|| id.to_string(), |o| o.name.clone()),
+    }
+}
+
+/// The Output menu, `w` wide: the system's own output, then each the
+/// system offers. A pick moves the sound heard now to it.
+fn output_menu(ui: &mut egui::Ui, hearing: &mut recording::hearing::Headphones, w: f32) {
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+    let mut picked = hearing.output.clone();
+    let shown = output_label(hearing, picked.as_deref());
+    let ids: Vec<Option<String>> = std::iter::once(None)
+        .chain(hearing.outputs.iter().map(|o| Some(o.id.clone())))
+        .collect();
+    let r = egui::ComboBox::from_id_salt("hearing output")
+        .selected_text(shown)
+        .width(w.max(60.0))
+        .show_ui(ui, |ui| {
+            for id in ids {
+                let label = output_label(hearing, id.as_deref());
+                ui.selectable_value(&mut picked, id, label);
+            }
+        });
+    r.response.on_hover_text(OUTPUT_HINT);
+    if r.inner.is_some() {
+        // Listed again each time the menu opens, for one plugged in.
+        hearing.list_outputs(true);
+    }
+    hearing.set_output(picked);
+}
+
+/// A slider from 0 to 100% on whole steps, in a row `w` wide with room
+/// for its value beside it: Input Level's and Volume's.
+fn percent_slider<N: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    pct: &mut N,
+    w: f32,
+    hint: &str,
+) -> egui::Response {
+    ui.spacing_mut().slider_width = (w - 64.0).max(60.0);
+    ui.add(
+        egui::Slider::new(pct, N::from_f64(0.0)..=N::from_f64(100.0))
+            .show_value(false)
+            .step_by(1.0),
+    )
+    .on_hover_text(hint)
+}
+
+/// The Volume slider from 0 to 100% and its value beside it, `w` wide.
+/// On the slider's whole steps, so it never snaps a value and says it
+/// changed with no touch (Walter 115).
+fn volume_control(ui: &mut egui::Ui, hearing: &mut recording::hearing::Headphones, w: f32) {
+    let pal = theme::pal(ui);
+    let mut pct = hearing.percent() as f32;
+    if percent_slider(ui, &mut pct, w, VOLUME_HINT).changed() {
+        hearing.set_percent(pct);
+    }
+    ui.label(RichText::new(format!("{}%", hearing.percent())).color(pal.text_secondary));
 }
