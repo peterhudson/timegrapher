@@ -605,12 +605,8 @@ impl TimegrapherApp {
         let now = self.mic_heard_now();
         let hearing = &mut self.bench.recording.hearing;
         hearing.list_outputs(false);
-        let hint = hearing_hint(
-            hearing.on,
-            now,
-            hearing.output_name().as_deref(),
-            hearing.percent(),
-        );
+        let output = hearing.output_label(hearing.output.as_deref());
+        let hint = hearing_hint(hearing.on, now, &output, hearing.percent());
         if theme::icon_button(
             ui_b,
             Icon::Headphones,
@@ -2562,10 +2558,9 @@ impl ListenIcons {
 /// The headphones icon's hover (Hugh on #2236): off, what a click does
 /// and the speakers' warning; on with a microphone listening (`now`,
 /// [`TimegrapherApp::mic_heard_now`]), how to stop; on with none, when it
-/// will be heard (Hugh 115 on #2863). `output` is the output's name as
-/// the system gives it, once listed.
-pub(super) fn hearing_hint(on: bool, now: bool, output: Option<&str>, percent: u32) -> String {
-    let output = output.unwrap_or("the system's output");
+/// will be heard (Hugh 115 on #2863). `output` is what the Output menu
+/// calls it ([`super::recording::hearing::Headphones::output_label`]).
+pub(super) fn hearing_hint(on: bool, now: bool, output: &str, percent: u32) -> String {
     if on && now {
         format!("Hearing the microphone on {output}, at {percent}%. Click to stop.")
     } else if on {

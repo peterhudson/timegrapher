@@ -10,7 +10,7 @@
 //! hearing opens on none, refused when a test asks ([`REFUSE`]).
 
 use crate::away::Away;
-use timegrapher_core::capture::{Capture, OutputDevice};
+use timegrapher_core::capture::{output_choices, Capture, InputChoice, OutputDevice};
 
 /// The microphone heard on an output.
 #[cfg(not(test))]
@@ -38,6 +38,9 @@ thread_local! {
     /// Why the next output a test opens is refused, when it says.
     pub(in crate::app) static REFUSE: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
+    /// How many listings of the outputs a test has started.
+    pub(in crate::app) static LISTINGS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 
 /// A test's stand-in for the microphone heard: its output and volume.
@@ -110,6 +113,8 @@ pub(in crate::app) struct Headphones {
     pub(in crate::app) outputs: Vec<OutputDevice>,
     listing: Option<Away<Result<Vec<OutputDevice>, String>>>,
     listed: bool,
+    /// The Output menu was open last frame.
+    menu_open: bool,
     running: Option<Running>,
 }
 
@@ -122,6 +127,7 @@ impl Default for Headphones {
             outputs: Vec::new(),
             listing: None,
             listed: false,
+            menu_open: false,
             running: None,
         }
     }
@@ -141,8 +147,19 @@ impl Headphones {
         }
         #[cfg(test)]
         {
+            LISTINGS.with(|n| n.set(n.get() + 1));
             self.listing = Some(Away::answered(outputs()));
         }
+    }
+
+    /// The Output menu is `open` this frame: the outputs are listed again
+    /// as it opens, for one plugged in since, and not on each frame it
+    /// stays open (Trevor 230 on #2863).
+    pub(in crate::app) fn menu_shown(&mut self, open: bool) {
+        if open && !self.menu_open {
+            self.list_outputs(true);
+        }
+        self.menu_open = open;
     }
 
     /// The output and volume as the settings keep them.
@@ -160,22 +177,44 @@ impl Headphones {
         self.volume = kept.hearing_volume.clamp(0.0, 1.0);
     }
 
-    /// The system's own output, as last listed.
-    pub(in crate::app) fn system_output(&self) -> Option<&OutputDevice> {
-        self.outputs.iter().find(|o| o.is_default)
+    /// The outputs worth offering, by core's rule for the inputs too
+    /// ([`output_choices`]), as last listed: the system's own first.
+    fn offered(&self) -> Vec<InputChoice> {
+        output_choices(&self.outputs)
     }
 
-    /// The name of the output heard on: the one playing, else the one
-    /// picked (or the system's own) as last listed; none until listed.
-    pub(in crate::app) fn output_name(&self) -> Option<String> {
-        if let Some(Running::Playing(h)) = &self.running {
-            return Some(h.output().name.clone());
+    /// What the output `id` is called, in the Output menu and the
+    /// headphones icon's hover alike: none, the system's own, as core
+    /// names the system default ("System default (via PulseAudio)"); one
+    /// picked by its entry's words, else its name as listed, else its
+    /// id, as when it is unplugged.
+    pub(in crate::app) fn output_label(&self, id: Option<&str>) -> String {
+        let offered = self.offered();
+        let entry = offered
+            .iter()
+            .find(|c| id.map_or(c.is_default, |id| c.id == id));
+        match (entry, id) {
+            (Some(c), _) => c.label.clone(),
+            (None, None) => "System default".to_string(),
+            (None, Some(id)) => self
+                .outputs
+                .iter()
+                .find(|o| o.id == id)
+                .map_or_else(|| id.to_string(), |o| o.name.clone()),
         }
-        match &self.output {
-            Some(id) => self.outputs.iter().find(|o| &o.id == id),
-            None => self.system_output(),
-        }
-        .map(|o| o.name.clone())
+    }
+
+    /// The Output menu's entries, by id: the system's own (none), then
+    /// each other output offered.
+    pub(in crate::app) fn menu(&self) -> Vec<Option<String>> {
+        std::iter::once(None)
+            .chain(
+                self.offered()
+                    .into_iter()
+                    .filter(|c| !c.is_default)
+                    .map(|c| Some(c.id)),
+            )
+            .collect()
     }
 
     /// The volume as a whole percent.
@@ -321,16 +360,16 @@ mod tests {
     #[test]
     fn the_headphones_hovers_name_the_output_and_the_volume() {
         assert_eq!(
-            hearing_hint(false, false, Some("External Headphones"), 40),
+            hearing_hint(false, false, "External Headphones", 40),
             "Hear the microphone on External Headphones, at 40%. Speakers near the \
              microphone are heard too: use headphones."
         );
         assert_eq!(
-            hearing_hint(true, true, Some("External Headphones"), 65),
+            hearing_hint(true, true, "External Headphones", 65),
             "Hearing the microphone on External Headphones, at 65%. Click to stop."
         );
         assert_eq!(
-            hearing_hint(true, false, Some("External Headphones"), 65),
+            hearing_hint(true, false, "External Headphones", 65),
             "You'll hear the microphone on External Headphones, at 65%, when you listen. \
              Click to turn it off."
         );
@@ -345,7 +384,12 @@ mod tests {
         assert!(app.listen_icons().headphones);
         let text = card(&mut app, button(1), false);
         assert!(
-            text.contains(&hearing_hint(false, false, Some("Built-in Speakers"), 40)),
+            text.contains(&hearing_hint(
+                false,
+                false,
+                "Built-in Speakers (default)",
+                40
+            )),
             "{text}"
         );
         app.bench.recording.input = Input::File;
@@ -385,7 +429,7 @@ mod tests {
         let text = card(&mut app, button(1), false);
         assert!(app.bench.recording.hearing.playing());
         assert!(
-            text.contains(&hearing_hint(true, true, Some("External Headphones"), 65)),
+            text.contains(&hearing_hint(true, true, "External Headphones", 65)),
             "{text}"
         );
         match &app.bench.recording.hearing.running {
@@ -464,16 +508,103 @@ mod tests {
             "Speakers near the microphone are heard too: use headphones.",
             "Volume",
             "How loud you hear it. The readings don't change.",
-            "System (Built-in Speakers)",
+            "Built-in Speakers (default)",
             "40%",
         ] {
             assert!(text.lines().any(|l| l == words), "{words}: {text}");
         }
         let h = &app.bench.recording.hearing;
-        assert_eq!(
-            crate::app::settings_pane::output_label(h, Some("phones")),
-            "External Headphones"
+        assert_eq!(h.output_label(Some("phones")), "External Headphones");
+        assert_eq!(h.output_label(None), "Built-in Speakers (default)");
+        assert_eq!(h.menu(), [None, Some("phones".to_string())]);
+    }
+
+    /// An output picked and since unplugged is named the same way in the
+    /// icon's hover and the Output menu: by its id, as the system no
+    /// longer lists it (Trevor 230 on #2863).
+    #[test]
+    fn an_output_unplugged_is_named_alike_in_the_hover_and_the_menu() {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench
+            .recording
+            .hearing
+            .set_output(Some("usb-phones".into()));
+        let text = card(&mut app, button(1), false);
+        let menu = app.bench.recording.hearing.output_label(Some("usb-phones"));
+        assert_eq!(menu, "usb-phones");
+        assert!(
+            text.contains(
+                "Hear the microphone on usb-phones, at 40%. Speakers near the microphone \
+                 are heard too: use headphones."
+            ),
+            "{text}"
         );
+    }
+
+    /// On Linux the Output menu offers what the Microphone menu would: the
+    /// system default, named alike, and no ALSA plugin such as "Discard
+    /// all samples", which plays nothing heard (Walter 144 on #2863).
+    #[test]
+    fn the_output_menu_offers_no_alsa_plugins() {
+        let mut h = Headphones::default();
+        let out = |id: &str, name: &str, is_default| OutputDevice {
+            id: id.into(),
+            name: name.into(),
+            is_default,
+        };
+        h.outputs = vec![
+            out(
+                "alsa:default",
+                "Playback/recording through the PulseAudio sound server",
+                true,
+            ),
+            out(
+                "alsa:null",
+                "Discard all samples (playback) or generate zero samples (capture)",
+                false,
+            ),
+            out("alsa:jack", "JACK Audio Connection Kit", false),
+            out("alsa:pulse", "PulseAudio Sound Server", false),
+            out(
+                "alsa:hw:CARD=PCH,DEV=0",
+                "HDA Intel PCH, ALC897 Analog",
+                false,
+            ),
+        ];
+        let labels: Vec<String> = h
+            .menu()
+            .iter()
+            .map(|id| h.output_label(id.as_deref()))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "System default (via PulseAudio)",
+                "HDA Intel PCH, ALC897 Analog (direct)"
+            ]
+        );
+    }
+
+    /// The outputs are listed again as the Output menu opens, once, not on
+    /// each frame it stays open (Trevor 230 on #2863).
+    #[test]
+    fn the_output_menu_lists_the_outputs_once_as_it_opens() {
+        let mut h = Headphones::default();
+        let listings = || LISTINGS.with(std::cell::Cell::get);
+        let before = listings();
+        for _ in 0..5 {
+            h.menu_shown(true);
+            h.tend(None);
+        }
+        assert_eq!(listings(), before + 1);
+        h.menu_shown(false);
+        h.tend(None);
+        assert_eq!(listings(), before + 1);
+        for _ in 0..5 {
+            h.menu_shown(true);
+            h.tend(None);
+        }
+        assert_eq!(listings(), before + 2);
     }
 
     /// A long output name, longer than the menu is wide, is drawn whole
@@ -524,7 +655,7 @@ mod tests {
             })
             .collect();
         let bare = |s: &str| s.split_whitespace().collect::<String>();
-        let want = bare(&format!("System ({long})"));
+        let want = bare(&format!("{long} (default)"));
         assert!(drawn.iter().any(|d| bare(d) == want), "{drawn:?}");
         assert!(!drawn.iter().any(|d| d.contains('…')), "{drawn:?}");
     }

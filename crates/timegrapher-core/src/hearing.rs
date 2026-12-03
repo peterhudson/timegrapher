@@ -14,7 +14,7 @@
 //! The output itself is opened by `capture::hear` (the `capture` feature).
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The most sound, in seconds, held between the microphone and the output.
@@ -50,8 +50,12 @@ pub(crate) fn between(held: impl Fn(usize) -> Option<f32>, pos: f64) -> Option<f
 #[derive(Debug)]
 pub struct Tap {
     queue: Mutex<VecDeque<f32>>,
-    /// An [`Ear`] is open on it: only then is sound held.
-    open: AtomicBool,
+    /// The [`Ear`] open on it, by its number, or 0 while none is: only
+    /// then is sound held. Each ear opened gets a new number, so an ear
+    /// let go late can't close the one opened after it.
+    open: AtomicU64,
+    /// The last ear's number.
+    ears: AtomicU64,
     /// The volume, 0 to 1 times the microphone's, as f32 bits.
     gain: AtomicU32,
     /// The input's samples a second.
@@ -63,7 +67,8 @@ impl Tap {
     pub(crate) fn new(rate: u32) -> Arc<Tap> {
         Arc::new(Tap {
             queue: Mutex::new(VecDeque::new()),
-            open: AtomicBool::new(false),
+            open: AtomicU64::new(0),
+            ears: AtomicU64::new(0),
             gain: AtomicU32::new(0f32.to_bits()),
             rate: rate.max(1),
         })
@@ -77,8 +82,9 @@ impl Tap {
     /// Hold `samples` for the output, when an ear is open, letting go of
     /// the oldest past [`HEARING_LAG_S`]. Never waits: an audio callback
     /// mustn't.
+    #[cfg_attr(not(feature = "capture"), allow(dead_code))]
     pub(crate) fn push(&self, samples: &[f32]) {
-        if !self.open.load(Ordering::Relaxed) {
+        if self.open.load(Ordering::Acquire) == 0 {
             return;
         }
         if let Ok(mut q) = self.queue.try_lock() {
@@ -102,10 +108,13 @@ impl Tap {
 
 /// The microphone being heard: while it lives, its input's [`Tap`] holds
 /// the sound for an output. Dropping it stops the holding and lets go of
-/// what was held. One at a time on an input.
+/// what was held. One at a time on an input: opening another takes the
+/// tap over, and the one before then neither closes it nor is heard.
 #[derive(Debug)]
 pub struct Ear {
     tap: Arc<Tap>,
+    /// This ear's number on the tap.
+    id: u64,
 }
 
 impl Ear {
@@ -114,9 +123,10 @@ impl Ear {
         if let Ok(mut q) = tap.queue.lock() {
             q.clear();
         }
-        let ear = Ear { tap };
+        let id = tap.ears.fetch_add(1, Ordering::Relaxed) + 1;
+        let ear = Ear { tap, id };
         ear.set_volume(volume);
-        ear.tap.open.store(true, Ordering::Relaxed);
+        ear.tap.open.store(id, Ordering::Release);
         ear
     }
 
@@ -145,6 +155,7 @@ impl Ear {
     pub fn heard(&self, out_rate: u32) -> Heard {
         Heard {
             tap: self.tap.clone(),
+            ear: self.id,
             held: VecDeque::new(),
             pos: 0.0,
             step: f64::from(self.tap.rate) / f64::from(out_rate.max(1)),
@@ -154,7 +165,13 @@ impl Ear {
 
 impl Drop for Ear {
     fn drop(&mut self) {
-        self.tap.open.store(false, Ordering::Relaxed);
+        let mine = self
+            .tap
+            .open
+            .compare_exchange(self.id, 0, Ordering::AcqRel, Ordering::Acquire);
+        if mine.is_err() {
+            return;
+        }
         if let Ok(mut q) = self.tap.queue.lock() {
             q.clear();
         }
@@ -167,6 +184,9 @@ impl Drop for Ear {
 #[derive(Debug)]
 pub struct Heard {
     tap: Arc<Tap>,
+    /// The number of the [`Ear`] it plays: it is heard only while that
+    /// ear is the one open on the tap.
+    ear: u64,
     /// The input's samples taken from the tap and not yet played past.
     held: VecDeque<f32>,
     /// Position in `held`, in input samples.
@@ -179,6 +199,9 @@ impl Heard {
     /// Take what the input has sent since the last call, keeping no more
     /// than [`HEARING_LAG_S`] of sound in hand.
     pub fn fill(&mut self) {
+        if !self.heard() {
+            return;
+        }
         let done = self.pos as usize;
         self.held.drain(..done.min(self.held.len()));
         self.pos -= done as f64;
@@ -193,7 +216,7 @@ impl Heard {
     /// The next frame's sample, at the volume: silence while the sound
     /// for it hasn't come, and from the moment the [`Ear`] is let go.
     pub fn sample(&mut self) -> f32 {
-        if !self.tap.open.load(Ordering::Relaxed) {
+        if !self.heard() {
             return 0.0;
         }
         let held = &self.held;
@@ -204,6 +227,11 @@ impl Heard {
             }
             None => 0.0,
         }
+    }
+
+    /// Its ear is the one open on the tap.
+    fn heard(&self) -> bool {
+        self.tap.open.load(Ordering::Acquire) == self.ear
     }
 }
 
@@ -321,5 +349,67 @@ mod tests {
         tap.push(&ramp(10)[..2]);
         let next = play(&mut h, 1)[0];
         assert!((next - 0.009).abs() < 1e-6, "{next}");
+    }
+
+    /// An ear let go late, after another opened on the same microphone
+    /// (an output that was still opening when another was picked), leaves
+    /// the new one heard, and is no longer heard itself.
+    #[test]
+    fn an_ear_let_go_late_leaves_the_next_heard() {
+        let tap = Tap::new(48_000);
+        let old = Ear::open(tap.clone(), 1.0);
+        let mut was = old.heard(48_000);
+        let new = Ear::open(tap.clone(), 1.0);
+        let mut h = new.heard(48_000);
+        drop(old);
+        tap.push(&[0.5; 10]);
+        h.fill();
+        assert_eq!(h.sample(), 0.5);
+        // The old output takes nothing from the new one, and is silent.
+        tap.push(&[0.25; 10]);
+        was.fill();
+        assert_eq!(was.sample(), 0.0);
+        assert!(was.held.is_empty());
+        assert_eq!(tap.queue.lock().unwrap().len(), 10);
+        // The new one let go closes the tap.
+        drop(new);
+        tap.push(&[0.5; 10]);
+        assert!(tap.queue.lock().unwrap().len() <= 10);
+        assert_eq!(h.sample(), 0.0);
+    }
+
+    /// Sound played is let go as the output goes on: steady sound, longer
+    /// than HEARING_LAG_S, is heard once through, with no stretch heard
+    /// again.
+    #[test]
+    fn steady_sound_is_heard_once_through() {
+        let tap = Tap::new(1000);
+        let ear = Ear::open(tap.clone(), 1.0);
+        let mut h = ear.heard(1000);
+        // Nonzero samples, so a frame that waited shows as silence.
+        let x: Vec<f32> = (1..=500).map(|i| i as f32 / 1000.0).collect();
+        let mut out = Vec::new();
+        for block in x.chunks(50) {
+            tap.push(block);
+            out.extend(play(&mut h, 50));
+        }
+        // One frame waited, at the end of the first block, for the next
+        // sample; the last sample still waits for its successor.
+        let heard: Vec<f32> = out.into_iter().filter(|&s| s != 0.0).collect();
+        assert_eq!(heard, x[..499]);
+    }
+
+    /// Letting go of the ear silences the output at once, even with sound
+    /// still in hand.
+    #[test]
+    fn letting_go_silences_sound_in_hand() {
+        let tap = Tap::new(48_000);
+        let ear = Ear::open(tap.clone(), 1.0);
+        let mut h = ear.heard(48_000);
+        tap.push(&[0.5; 100]);
+        assert_eq!(play(&mut h, 3), vec![0.5; 3]);
+        assert!(!h.held.is_empty());
+        drop(ear);
+        assert_eq!(h.sample(), 0.0);
     }
 }

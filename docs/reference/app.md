@@ -2164,8 +2164,13 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   that speakers near the microphone are heard too, and while on with no
   microphone listening (before Listen, after Stop) it says the sound is
   heard once listening starts. Settings under
-  Microphone, **Hearing**: **Output**, the system's own (`System (name)`)
-  or any output the system offers, and **Volume**, 0 to 100% of the
+  Microphone, **Hearing**: **Output**, the system's own, then the others
+  offered by the Microphone menu's rule (`capture::output_choices`, the
+  same as `capture::choices`): on Linux the system default, named as the
+  Microphone menu names it (`System default (via PulseAudio)`), and each
+  card's direct device, none of ALSA's plugins; elsewhere every output,
+  the default marked `(default)`. The hover and the menu name an output
+  by one rule; one picked and since unplugged by its id. **Volume**, 0 to 100% of the
   microphone's own level, 40% until set; both kept with the app's
   settings. The readings, the take and the saved sound don't change.
   Core holds the sound path (`timegrapher_core::hearing`,

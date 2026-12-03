@@ -1106,30 +1106,13 @@ const SPEAKERS_WORDS: &str = "Speakers near the microphone are heard too: use he
 const OUTPUT_HINT: &str = "Where you hear the microphone";
 const VOLUME_HINT: &str = "How loud you hear the microphone";
 
-/// The Output menu's words for an output: its name as the system gives
-/// it, and for none picked, the system's own, `System ({name})`.
-pub(super) fn output_label(hearing: &recording::hearing::Headphones, id: Option<&str>) -> String {
-    match id {
-        None => match hearing.system_output() {
-            Some(o) => format!("System ({})", o.name),
-            None => "System".to_string(),
-        },
-        Some(id) => hearing
-            .outputs
-            .iter()
-            .find(|o| o.id == id)
-            .map_or_else(|| id.to_string(), |o| o.name.clone()),
-    }
-}
-
-/// The Output menu, `w` wide: the system's own output, then each the
-/// system offers. A pick moves the sound heard now to it.
+/// The Output menu, `w` wide: the system's own output, then each other
+/// offered by core's rule for the Microphone menu too. A pick moves the
+/// sound heard now to it.
 fn output_menu(ui: &mut egui::Ui, hearing: &mut recording::hearing::Headphones, w: f32) {
     let mut picked = hearing.output.clone();
-    let shown = output_label(hearing, picked.as_deref());
-    let ids: Vec<Option<String>> = std::iter::once(None)
-        .chain(hearing.outputs.iter().map(|o| Some(o.id.clone())))
-        .collect();
+    let shown = hearing.output_label(picked.as_deref());
+    let ids = hearing.menu();
     let r = egui::ComboBox::from_id_salt("hearing output")
         .selected_text(shown)
         .width(w.max(60.0))
@@ -1138,15 +1121,12 @@ fn output_menu(ui: &mut egui::Ui, hearing: &mut recording::hearing::Headphones, 
         .show_ui(ui, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             for id in ids {
-                let label = output_label(hearing, id.as_deref());
+                let label = hearing.output_label(id.as_deref());
                 ui.selectable_value(&mut picked, id, label);
             }
         });
     r.response.on_hover_text(OUTPUT_HINT);
-    if r.inner.is_some() {
-        // Listed again each time the menu opens, for one plugged in.
-        hearing.list_outputs(true);
-    }
+    hearing.menu_shown(r.inner.is_some());
     hearing.set_output(picked);
 }
 

@@ -470,6 +470,16 @@ pub struct InputDevice {
     pub supported: Vec<InputConfig>,
 }
 
+/// A sound output the system offers (#2236).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OutputDevice {
+    /// The output's id, which [`find_output`] takes.
+    pub id: String,
+    /// Its name as the system gives it, such as "External Headphones".
+    pub name: String,
+    pub is_default: bool,
+}
+
 /// What a short recording was made with.
 #[derive(Debug, Clone, Serialize)]
 pub struct Recorded {
@@ -527,6 +537,32 @@ pub struct InputChoice {
 /// other programs) and each card's direct `hw:` device, labelled as such.
 /// Other systems' lists are kept as they are, the default first.
 pub fn choices(devices: &[InputDevice]) -> Vec<InputChoice> {
+    offered(devices, "input")
+}
+
+/// The outputs worth offering a person (see `outputs`), by the one rule
+/// the inputs are offered by ([`choices`]): on Linux the system default
+/// and each card's direct device, not ALSA's plugins (null, rate
+/// converters, JACK, OSS and so on), which play nothing a watchmaker can
+/// hear. Other systems' lists are kept as they are, the default first.
+pub fn output_choices(outputs: &[OutputDevice]) -> Vec<InputChoice> {
+    let devices: Vec<InputDevice> = outputs
+        .iter()
+        .map(|o| InputDevice {
+            id: o.id.clone(),
+            name: o.name.clone(),
+            manufacturer: None,
+            is_default: o.is_default,
+            default_config: None,
+            supported: Vec::new(),
+        })
+        .collect();
+    offered(&devices, "output")
+}
+
+/// The devices of one kind worth offering, `noun` naming the kind
+/// ("input" or "output") where the words say which.
+fn offered(devices: &[InputDevice], noun: &str) -> Vec<InputChoice> {
     let alsa: Vec<&InputDevice> = devices
         .iter()
         .filter(|d| d.id.starts_with("alsa:"))
@@ -558,8 +594,10 @@ pub fn choices(devices: &[InputDevice]) -> Vec<InputChoice> {
             None
         }
     };
-    let shared = "Whichever input the desktop's sound settings choose, shared with other \
-                  programs. Use this while the desktop sound server is running.";
+    let shared = format!(
+        "Whichever {noun} the desktop's sound settings choose, shared with other \
+         programs. Use this while the desktop sound server is running."
+    );
     let mut out = Vec::new();
     let mut have_default = false;
     for d in &alsa {
@@ -571,7 +609,7 @@ pub fn choices(devices: &[InputDevice]) -> Vec<InputChoice> {
                     Some(s) => format!("System default (via {s})"),
                     None => "System default".into(),
                 },
-                detail: shared.into(),
+                detail: shared.clone(),
                 is_default: true,
             });
         }
@@ -589,7 +627,7 @@ pub fn choices(devices: &[InputDevice]) -> Vec<InputChoice> {
                         "PulseAudio"
                     }
                 ),
-                detail: shared.into(),
+                detail: shared.clone(),
                 is_default: false,
             });
         }
@@ -779,7 +817,7 @@ pub fn explain_error(e: &str) -> String {
 #[cfg(feature = "capture")]
 pub use device::{
     find, find_output, hear, host, list, open, open_for_duration, open_input, outputs, play,
-    record, Hearing, OutputDevice, Playback,
+    record, Hearing, Playback,
 };
 
 #[cfg(feature = "capture")]
@@ -1173,16 +1211,6 @@ mod device {
         pub fn finished(&self) -> bool {
             self.played.load(Ordering::Relaxed) >= self.len
         }
-    }
-
-    /// A sound output the system offers (#2236).
-    #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-    pub struct OutputDevice {
-        /// The output's id, which [`find_output`] takes.
-        pub id: String,
-        /// Its name as the system gives it, such as "External Headphones".
-        pub name: String,
-        pub is_default: bool,
     }
 
     /// Every output the default audio host offers, the default first.
@@ -1846,6 +1874,86 @@ mod tests {
         let e = replay_files(&[a, odd], "take".into()).err().unwrap();
         assert!(e.contains("11025 Hz"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The outputs offered by the inputs' rule (#2236, Walter 144 on
+    /// #2863): on Linux the system default, named as the Microphone menu
+    /// names it, and each card's direct device; none of ALSA's plugins,
+    /// such as "Discard all samples", which play nothing heard.
+    #[test]
+    fn outputs_are_offered_by_the_inputs_rule() {
+        let out = |id: &str, name: &str, is_default| OutputDevice {
+            id: id.into(),
+            name: name.into(),
+            is_default,
+        };
+        let pulse = "Playback/recording through the PulseAudio sound server";
+        let list = vec![
+            out("alsa:default", pulse, true),
+            out(
+                "alsa:null",
+                "Discard all samples (playback) or generate zero samples (capture)",
+                false,
+            ),
+            out(
+                "alsa:samplerate",
+                "Rate Converter Plugin Using Samplerate Library",
+                false,
+            ),
+            out("alsa:jack", "JACK Audio Connection Kit", false),
+            out("alsa:oss", "Open Sound System", false),
+            out("alsa:pulse", "PulseAudio Sound Server", false),
+            out(
+                "alsa:hw:CARD=PCH,DEV=0",
+                "HDA Intel PCH, ALC897 Analog",
+                false,
+            ),
+            out(
+                "alsa:plughw:CARD=PCH,DEV=0",
+                "HDA Intel PCH, ALC897 Analog",
+                false,
+            ),
+            out(
+                "alsa:dmix:CARD=PCH,DEV=0",
+                "HDA Intel PCH, ALC897 Analog",
+                false,
+            ),
+            out(
+                "alsa:hw:CARD=0,DEV=0",
+                "HDA Intel PCH, ALC897 Analog",
+                false,
+            ),
+        ];
+        let c = output_choices(&list);
+        let labels: Vec<&str> = c.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "System default (via PulseAudio)",
+                "HDA Intel PCH, ALC897 Analog (direct)",
+            ]
+        );
+        assert_eq!(c[0].id, "alsa:default");
+        assert!(c[0].is_default);
+        assert!(
+            c[0].detail.starts_with("Whichever output "),
+            "{}",
+            c[0].detail
+        );
+        // The inputs' menu says "input" in the same words.
+        let inputs = choices(&[dev("alsa:default", pulse, true)]);
+        assert!(inputs[0].detail.starts_with("Whichever input "));
+        assert_eq!(inputs[0].label, c[0].label);
+        // Elsewhere the list is kept, the default first and so named.
+        let mac = output_choices(&[
+            out("coreaudio:phones", "External Headphones", false),
+            out("coreaudio:speakers", "MacBook Pro Speakers", true),
+        ]);
+        let labels: Vec<&str> = mac.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["MacBook Pro Speakers (default)", "External Headphones"]
+        );
     }
 
     #[test]
