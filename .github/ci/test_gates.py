@@ -56,6 +56,11 @@ class ParseVerdict(unittest.TestCase):
         self.check("**Code review at e1b8f45: HOLD** (Trevor 158). This withdraws the carried CLEAR", "code", "HOLD", "e1b8f45")
         self.check("Norm 88: **Math review at 620f335: HOLD** (Norm 88). This withdraws my CLEAR at 620f335.", "norm", "HOLD", "620f335")
 
+    def test_every_role_is_a_gate_its_label_can_name(self):
+        for gate in set(gates.ROLES.values()):
+            self.assertIn(gate, gates.GATE_NAMES)
+        self.assertEqual(gates.required_gates({"gate:harold"}, set(), []), {"code", "harold"})
+
     def test_harolds_verdict(self):
         self.check("**Horology and design at 543c8b6: CLEAR** (Harold 1)", "harold", "CLEAR", "543c8b6")
 

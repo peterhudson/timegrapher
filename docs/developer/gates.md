@@ -57,7 +57,7 @@ The repository variable `AUTO_MERGE` (Settings, Secrets and variables, Actions, 
 
 The repository is public, so the workflow runs on GitHub's own machines, never the self-hosted runners. It checks out only main's copy of `gates.py`, never a pull request's code, and puts no event text into a shell command. It acts through the repository's GitHub App (variable `GATES_APP_ID`, secret `GATES_APP_KEY`), because what the built-in Actions token does starts no other workflow: a pull request it marked ready would never run full CI. The app has no bypass of main's ruleset.
 
-It runs on each pull request comment, each finished CI run, and every 10 minutes, so a new label or push shows within about 10 minutes.
+It runs on each pull request comment, each finished CI run, and every 10 minutes, so a new label or push usually shows within about 10 minutes.
 
 ## What it does not check
 
