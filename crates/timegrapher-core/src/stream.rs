@@ -397,10 +397,11 @@ impl State {
         let mut found = f.beats;
         let mut line = f.line;
         if let Some(t) = f.template {
-            // A short window's template, tried in its place ([`State::chunk`]),
-            // with the line its own template's read found in force.
+            // A short window's template, tried in its place ([`State::chunk`]).
+            // Its read founds its own line: carrying in the line the first
+            // template's read found changed no reading (Norm 129 on #2862).
             if let Some(lock) = self.lock_try.take() {
-                let (b, level, l) = lock.detect_carried(env, self.fs, f.bph, None, 0.0, line);
+                let (b, level, l) = lock.detect_carried(env, self.fs, f.bph, None, 0.0, None);
                 (found, self.template, self.level) = (b, Some(lock), level);
                 line = l.or(line);
             } else {
