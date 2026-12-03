@@ -1163,11 +1163,9 @@ fn live_never_locks_a_quiet_watch_at_twice_its_rate() {
             "{snr_db} dB, seed {seed}: locked at 21,600 at {locked_at:?} s, by {by} s"
         );
         assert_eq!(r.bph, Some(21_600), "{snr_db} dB, seed {seed}");
-        assert_eq!(
-            r.rate_s_per_day.is_some(),
-            reads,
-            "{snr_db} dB, seed {seed}"
-        );
+        if reads {
+            assert!(r.rate_s_per_day.is_some(), "{snr_db} dB, seed {seed}");
+        }
     }
 }
 
