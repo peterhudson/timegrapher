@@ -456,6 +456,37 @@ fn the_watch_line_menu_offers_no_watch_the_recent_watches_new_and_find() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take from outside Watches that names its own watch adds Add to
+/// Watches… above New Watch…, or Add This Take to the watch of that name
+/// where Watches have one (#1628, Hugh's spec).
+#[test]
+fn the_watch_line_menu_offers_add_to_watches_for_a_takes_own_watch() {
+    let (mut app, base) = line_app("own-menu", &["Pepsi"], None);
+    let take = base.join("outside").join("2026-11-18 11.51");
+    std::fs::create_dir_all(&take).unwrap();
+    std::fs::write(take.join("session.json"), "{}").unwrap();
+    app.bench.recording.input = Input::File;
+    app.bench.keeping.opened_path = take.display().to_string();
+    let menu = line_menu(&mut app, false);
+    assert!(!menu.iter().any(|l| l.starts_with("Add")), "{menu:?}");
+    app.bench.take.watch = "Rolex Submariner 41mm".into();
+    let menu = line_menu(&mut app, false);
+    let at = menu.iter().position(|l| l == "Add to Watches…");
+    assert_eq!(
+        at.map(|i| menu[i + 1].as_str()),
+        Some("New Watch…"),
+        "{menu:?}"
+    );
+    app.bench.take.watch = "Pepsi".into();
+    let menu = line_menu(&mut app, false);
+    assert!(
+        menu.contains(&"Add This Take to Pepsi".to_string()),
+        "{menu:?}"
+    );
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// For a watch with no calibre on a card too narrow for its Beat Rate,
 /// the beat rates head the title menu, the one in use ticked; a rate
 /// picked there is the card's and saved to the watch.

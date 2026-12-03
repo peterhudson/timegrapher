@@ -1015,7 +1015,8 @@ impl TimegrapherApp {
     }
 
     /// The Watch line's menu: No Watch (Quick Listen), up to five recent
-    /// watches, New Watch… and Find in Watches…. Another watch can't be
+    /// watches, Add to Watches… for a take's own watch not in them, New
+    /// Watch… and Find in Watches…. Another watch can't be
     /// picked while listening: the readings so far are of this one.
     pub(super) fn watch_line_menu(&mut self, ui: &mut egui::Ui, rates_here: bool) {
         let pal = theme::pal(ui);
@@ -1102,6 +1103,8 @@ impl TimegrapherApp {
             }
         }
         ui.separator();
+        // A take from outside Watches that names its own watch (#1628).
+        self.own_watch_item(ui);
         if ui
             .button("New Watch…")
             .on_hover_text("Add a watch: its name, calibre, lift angle and beat rate")

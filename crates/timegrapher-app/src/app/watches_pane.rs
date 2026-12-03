@@ -1295,6 +1295,7 @@ impl TimegrapherApp {
     /// The form for a new watch: only its name is needed.
     pub(super) fn open_new_watch_form(&mut self) {
         self.watches_view.new_watch_on_mic = false;
+        self.bench.keeping.add_after_form = false;
         let mut w = library::Watch::new("");
         w.calibre = Some(String::new());
         w.notes = Some(String::new());
@@ -1315,6 +1316,7 @@ impl TimegrapherApp {
             Some(watches::FormAction::Cancel) => {
                 self.watches_view.watch_form = None;
                 self.bench.keeping.keep_after_form = false;
+                self.bench.keeping.add_after_form = false;
             }
             None => {}
         }
@@ -1472,7 +1474,11 @@ impl TimegrapherApp {
         match done {
             Ok(()) => {
                 self.watches_view.watch_form = None;
-                if f.new && std::mem::take(&mut self.bench.keeping.keep_after_form) {
+                if f.new && std::mem::take(&mut self.bench.keeping.add_after_form) {
+                    // Add to Watches…: the take opened copied into it.
+                    let said = format!("Added {}; this take copied into it.", w.name);
+                    self.copy_own_take(w.id.clone(), said);
+                } else if f.new && std::mem::take(&mut self.bench.keeping.keep_after_form) {
                     match self.bench.test.test_keep.take() {
                         Some(kind) => self.keep_test(kind, Some(&w.id)),
                         None => self.keep_into(&w.id),
