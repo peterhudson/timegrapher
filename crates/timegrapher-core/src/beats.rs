@@ -84,13 +84,17 @@ pub fn beats_on(dt_s: f64, beat_s: f64) -> i64 {
 /// are its subharmonics; otherwise keep the established single-lag choice.
 /// A candidate needs positive evidence and at least half the best score.
 ///
-/// The 10 s looked at start where sound does ([`sound_onset`]): silence
-/// before a watch is placed holds no beat, and a rate with no beat energy
-/// behind it (a score of 0 or below) is never picked (#476). With none
-/// scoring above 0, as in digital silence, the guess is 28,800 bph.
+/// The 10 s looked at start where sound does ([`sound_onset`]), and hold
+/// no digital silence ([`guess_stretch`]): silence before a watch is
+/// placed holds no beat, and a rate with no beat energy behind it (a
+/// score of 0 or below) is never picked (#476). With none scoring above
+/// 0, as in digital silence, the guess is 28,800 bph.
 pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
-    let env = &env[sound_onset(env, fs).unwrap_or(0)..];
-    let n = env.len().min((fs * GUESS_SPAN_S) as usize);
+    let env = guess_stretch(env, fs);
+    let n = env.len();
+    if n == 0 {
+        return 28800;
+    }
     // Smooth over 2 ms so beat error and jitter don't split the peaks.
     let smooth = crate::dsp::moving_average(&env[..n], (0.002 * fs) as usize);
     let seg = &smooth[..];
@@ -143,6 +147,51 @@ pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
         Some(b) if supported.iter().all(|s| b % s == 0) => b,
         _ => previous,
     }
+}
+
+/// The sound [`guess_bph`] looks at in `env`: up to [`GUESS_SPAN_S`] from
+/// where sound starts ([`sound_onset`]) with no digital silence in it, a
+/// run of exact zeros [`crate::live::silence_run`] long or longer. Where
+/// one falls in the span, the stretch is taken again from its end, and
+/// the longest found is kept; the first that fills the span ends the
+/// search. A 28,800 watch with 2 s of zeros 3 s in guessed 72,000 over
+/// the 10 s with them in, and a file's read kept that rate for its whole
+/// first chunk, 47 s (#2830), as live's guess did before #2816.
+fn guess_stretch(env: &[f32], fs: f64) -> &[f32] {
+    let span = (fs * GUESS_SPAN_S) as usize;
+    let run = crate::live::silence_run(fs).max(1);
+    let mut a = sound_onset(env, fs).unwrap_or(0);
+    let mut best = a..(a + span).min(env.len());
+    while a < env.len() {
+        let end = (a + span).min(env.len());
+        let Some(z) = first_silence(env, a, end, run) else {
+            // No silence in the span: it is the stretch, if the longest.
+            return if end - a > best.len() || best.start == a {
+                &env[a..end]
+            } else {
+                &env[best]
+            };
+        };
+        if z - a > best.len() || best.start == a {
+            best = a..z;
+        }
+        a = z + env[z..].iter().take_while(|&&v| v == 0.0).count();
+    }
+    &env[best]
+}
+
+/// Where the first run of at least `run` exact zeros starting in
+/// `env[a..end]` starts, if one does; the run may go on past `end`.
+fn first_silence(env: &[f32], a: usize, end: usize, run: usize) -> Option<usize> {
+    let mut i = a;
+    while i < end {
+        let zeros = env[i..].iter().take(run).take_while(|&&v| v == 0.0).count();
+        if zeros >= run {
+            return Some(i);
+        }
+        i += zeros + 1;
+    }
+    None
 }
 
 /// The forward and inverse plans of an `l`-point real FFT, made once per
@@ -2189,6 +2238,32 @@ mod tests {
         let fs = 48_000.0;
         assert_eq!(guess_bph(&vec![0.0; (12.0 * fs) as usize], fs), 28_800);
         assert_eq!(sound_onset(&vec![0.0; (12.0 * fs) as usize], fs), None);
+    }
+
+    /// A digital silence in the 10 s a rate is guessed over, a dropout,
+    /// is left out: the stretch after it is guessed over, or the one
+    /// before where the sound after is shorter. Over the silence a 28,800
+    /// watch guessed 72,000 (#2830).
+    #[test]
+    fn a_dropout_in_the_guessed_span_is_left_out() {
+        let fs = 48_000.0;
+        let at = |t: f64| (t * fs) as usize;
+        let e = crate::dsp::EnvelopeConfig::default();
+        for bph in [21_600, 28_800, 36_000] {
+            let c = crate::synth::SynthConfig {
+                duration_s: 20.0,
+                bph,
+                snr_db: 20.0,
+                ..Default::default()
+            };
+            let x = crate::synth::generate(&c, |_| 280.0, |_| 0.0).samples;
+            for (a, b) in [(3.0, 5.0), (1.0, 2.5), (8.0, 9.5), (6.0, 20.0)] {
+                let mut x = x.clone();
+                x[at(a)..at(b)].fill(0.0);
+                let env = crate::dsp::envelope(&x, fs, &e);
+                assert_eq!(guess_bph(&env, fs), bph, "{bph} bph, zeros {a} to {b} s");
+            }
+        }
     }
 
     /// The loud stretches' level is core's 90th percentile of the 1 s

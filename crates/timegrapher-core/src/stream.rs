@@ -1707,6 +1707,37 @@ mod tests {
         crate::synth::generate(&c, |_| 280.0, |_| 0.0)
     }
 
+    /// A watch with 2 s of digital silence 3 s in, a dropout, is read at
+    /// its own rate from the start. The 10 s its rate was guessed over
+    /// held the silence and guessed 72,000, kept for the whole first
+    /// chunk (47 s), and live's figures, read as a file's, showed
+    /// "Finding the beat" for about a minute (#2830).
+    #[test]
+    fn a_dropout_near_the_start_does_not_set_the_files_rate() {
+        let fs = 48_000.0;
+        let at = |t: f64| (t * fs) as usize;
+        for (snr_db, seed) in [16.0, 17.0, 20.0]
+            .into_iter()
+            .flat_map(|d| (1..=3).map(move |s| (d, s)))
+        {
+            let c = crate::synth::SynthConfig {
+                duration_s: 15.0,
+                snr_db,
+                seed,
+                ..Default::default()
+            };
+            let mut s = crate::synth::generate(&c, |_| 280.0, |_| 0.0).samples;
+            s[at(3.0)..at(5.0)].fill(0.0);
+            let log = analyze_samples(&s, fs as u32, &StreamConfig::default());
+            assert_eq!(log.bph, 28_800, "seed {seed}");
+            assert!(
+                log.beats.len() > 80,
+                "seed {seed}: {} beats",
+                log.beats.len()
+            );
+        }
+    }
+
     /// A file's read on Auto hears live's lock by the timing where the
     /// 10 s it judges spans the chunks the file is read in: the tail held
     /// across them is [`crate::live::FINDING_S`], not a window (Trevor
