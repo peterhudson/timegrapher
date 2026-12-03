@@ -1696,6 +1696,65 @@ fn an_ordinary_take_of_the_six_positions_loads_to_compare_with() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// A take picked in Compare With is read with its own beat rate and lift,
+/// as it is read opened by itself, never the Bench's (#2879): with the
+/// Bench at another lift and beat rate, its rows are still the bits its
+/// own This Take table shows, and the Full Wind keeps its own settings.
+#[test]
+fn a_take_compared_with_is_read_with_its_own_settings_not_the_benchs() {
+    let stops = &guided::Kind::Positions.order()[..3];
+    let (mut app, base) = super::poise_tests::saved_and_opened("compare2879", stops);
+    let (bph, lift) = (app.bench.take.bph, app.bench.take.lift_deg);
+    let table = app.free_table(&egui::Context::default()).expect("a table");
+    let own = super::compare_take::kept_rows(&table);
+    assert_eq!(own.len(), stops.len(), "{table:?}");
+    // The Bench at another lift and beat rate.
+    app.bench.take.lift_deg = 40.0;
+    app.bench.take.bph = Some(21_600);
+    assert_ne!(
+        (Some(21_600), 40.0),
+        (bph, lift),
+        "another lift and beat rate"
+    );
+    app.read_compare_take(PathBuf::from(&app.bench.keeping.opened_path));
+    let t = Instant::now();
+    while app.bench.test.compare_take.is_some() && t.elapsed().as_secs() < 300 {
+        app.poll_compare_take();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let full = app
+        .bench
+        .test
+        .guided_earlier
+        .clone()
+        .unwrap_or_else(|| panic!("read to compare with: {:?}", app.message));
+    let bits = |rows: &[guided::KeptRow]| {
+        rows.iter()
+            .map(|r| {
+                (
+                    r.position.clone(),
+                    r.rate_s_per_day.map(f64::to_bits),
+                    r.amplitude_deg.map(f64::to_bits),
+                    r.beat_error_ms.map(f64::to_bits),
+                    r.beat_error_source,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(bits(&full.positions), bits(&own));
+    // Its own session file's beat rate, and the lift it was read at
+    // opened by itself.
+    let dir = PathBuf::from(&app.bench.keeping.opened_path);
+    let m: timegrapher_core::session::Manifest = toml::from_str(
+        &std::fs::read_to_string(dir.join(timegrapher_core::take::MANIFEST)).unwrap(),
+    )
+    .unwrap();
+    assert!(m.bph.is_some(), "kept with its beat rate");
+    assert_eq!((full.bph, full.lift_angle_deg), (m.bph, Some(lift)));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Every chart off in the Positions Test pane (#1852): the table stays,
 /// no chart's Horizontal and Vertical lanes are drawn; on again, they are.
 #[test]

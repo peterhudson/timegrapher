@@ -891,6 +891,42 @@ fn a_kept_trial_sets_the_next_kept_test_against_it() {
     );
 }
 
+/// The kept tests a trial is worked out from are read with their own
+/// beat rate and lift, as each is read opened by itself, never the
+/// Bench's (#2879): with the Bench at another lift and beat rate, the
+/// older test still reads as the newer on show does.
+#[test]
+fn a_trials_kept_tests_are_read_with_their_own_settings_not_the_benchs() {
+    let Kept {
+        mut app,
+        base,
+        made,
+        trial,
+        ..
+    } = two_kept_tests();
+    let ctx = egui::Context::default();
+    let readings = app
+        .free_table(&ctx)
+        .expect("the opened test's stops")
+        .upright
+        .0;
+    // The Bench at another lift and beat rate.
+    assert_ne!(app.bench.take.lift_deg, 40.0);
+    assert_ne!(app.bench.take.bph, Some(21_600));
+    app.bench.take.lift_deg = 40.0;
+    app.bench.take.bph = Some(21_600);
+    let got = answered(&mut app, &ctx, &readings);
+    let state = State::of(&readings, None);
+    let want = poise_correction::correct(&state, &state, None, &trial.trial(), None, None);
+    let c = got.correction.expect("an answer");
+    assert_eq!((&c.text, &c.short_text), (&want.text, &want.short_text));
+    drop(app);
+    let _ = (
+        std::fs::remove_dir_all(&base),
+        std::fs::remove_dir_all(&made),
+    );
+}
+
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap() {

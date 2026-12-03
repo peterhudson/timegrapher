@@ -491,6 +491,52 @@ fn a_take_being_read_for_the_list_waits_to_be_moved() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take read for Compare With in the Dynamic Poise pane is read with
+/// its own beat rate and lift, as it is read opened by itself, never the
+/// Bench's (#2879): with the Bench at another lift and beat rate, its
+/// stops are still the figures its own table shows.
+#[test]
+fn a_take_compared_with_is_read_with_its_own_settings_not_the_benchs() {
+    let stops = &guided::Kind::Poise.order()[..3];
+    let (mut app, base) = crate::app::poise_tests::saved_and_opened("cmp2879", stops);
+    let take = app.take_on_show().expect("opened");
+    let ctx = egui::Context::default();
+    let own = app.free_table(&ctx).expect("a table").upright.0;
+    assert_eq!(own.len(), stops.len(), "{own:?}");
+    // The Bench at another lift and beat rate.
+    assert_ne!(app.bench.take.lift_deg, 40.0);
+    assert_ne!(app.bench.take.bph, Some(21_600));
+    app.bench.take.lift_deg = 40.0;
+    app.bench.take.bph = Some(21_600);
+    app.poise_read(&ctx, take.clone());
+    let t0 = std::time::Instant::now();
+    while !app.bench.test.poise_compare.read.contains_key(&take) {
+        assert!(t0.elapsed().as_secs() < 300, "read in time");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        app.poise_poll();
+    }
+    let read = app.bench.test.poise_compare.read.remove(&take).unwrap();
+    let figures = |rs: &[Reading]| {
+        rs.iter()
+            .map(|r| {
+                let m = &r.measurement;
+                (
+                    r.position,
+                    m.rate_s_per_day.map(f64::to_bits),
+                    m.amplitude_deg.map(f64::to_bits),
+                    m.beat_error().map(f64::to_bits),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        figures(&read.expect("the take reads").readings),
+        figures(&own)
+    );
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Every circle drawn in the plot, the fuller test's (hollow, on the
 /// card's colour) apart from the other's: the plot by its hour axis, the
 /// two "12H" names lowest down, and its "s/d" unit, the lowest.

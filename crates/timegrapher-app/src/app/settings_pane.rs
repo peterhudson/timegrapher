@@ -938,8 +938,9 @@ impl TimegrapherApp {
     /// rule `Escapement::setting`) as it is for the lift and beat rate on
     /// show: a take read again for a calibre picked over it lands read for
     /// that calibre's escapement, not its session file's (#2600). A take
-    /// read beside the one on show, such as a Full Wind compare take,
-    /// keeps its own file's (Norm 69).
+    /// read beside the one on show, such as a Full Wind compare take, is
+    /// read with its own settings, escapement included (core
+    /// `library::own_settings`, #2879; Norm 69).
     pub(super) fn shown_entry_settings(
         &self,
         m: &Manifest,

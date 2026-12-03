@@ -893,7 +893,8 @@ impl TimegrapherApp {
     }
 
     /// Read the kept tests among `tests` in the background, in order:
-    /// before, then after and later where kept.
+    /// before, then after and later where kept, each with its own
+    /// settings (core `library::own_settings`), never the Bench's (#2879).
     fn read_trial_tests(
         &mut self,
         ctx: &egui::Context,
@@ -930,7 +931,14 @@ impl TimegrapherApp {
                 .iter()
                 .find(|k| &e.take_dir(k) == dir)
                 .and_then(|k| k.wind_h);
-            let settings = self.entry_settings(&m);
+            let settings = match library::own_settings(&m) {
+                Ok(s) => s,
+                Err(err) => {
+                    self.bench.test.poise_trial.read =
+                        Some(Err(format!("{}: {err}", file.display())));
+                    return;
+                }
+            };
             jobs.push((dir.clone(), m, settings, wind_h));
         }
         let (tx, rx) = std::sync::mpsc::channel();

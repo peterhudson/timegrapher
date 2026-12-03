@@ -367,7 +367,9 @@ impl TimegrapherApp {
     }
 
     /// Read the take in `dir` in the background, unless it is read or
-    /// being read: its manifest here, its table on a thread of its own.
+    /// being read: its manifest here, its table on a thread of its own,
+    /// with the take's own settings (core `library::own_settings`), never
+    /// the Bench's (#2879).
     fn poise_read(&mut self, ctx: &egui::Context, dir: PathBuf) {
         let st = &self.bench.test.poise_compare;
         if st.read.contains_key(&dir) || st.reading.contains(&dir) {
@@ -391,7 +393,14 @@ impl TimegrapherApp {
                 .find(|t| e.take_dir(t) == dir)
                 .and_then(|t| t.wind_h)
         });
-        let settings = self.entry_settings(&m);
+        let settings = match library::own_settings(&m) {
+            Ok(s) => s,
+            Err(e) => {
+                let e = format!("{}: {e}", file.display());
+                self.bench.test.poise_compare.read.insert(dir, Err(e));
+                return;
+            }
+        };
         let marked = marked_in(&dir);
         let st = &mut self.bench.test.poise_compare;
         let tx = st

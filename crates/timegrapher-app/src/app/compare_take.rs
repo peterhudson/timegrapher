@@ -220,8 +220,10 @@ impl TimegrapherApp {
         }
     }
 
-    /// Read the take in `dir` to compare with, in the background, as the
-    /// take on show is read: its beat rate and lift.
+    /// Read the take in `dir` to compare with, in the background, with
+    /// the take's own settings (core `library::own_settings`: its own beat
+    /// rate and lift, else its calibre's), never the Bench's, as the
+    /// Watches row reads it (#2879).
     pub(super) fn read_compare_take(&mut self, dir: PathBuf) {
         let file = dir.join(take::MANIFEST);
         let m: Manifest = match std::fs::read_to_string(&file)
@@ -231,7 +233,10 @@ impl TimegrapherApp {
             Ok(m) => m,
             Err(e) => return self.error(format!("Couldn't load {}: {e}", file.display())),
         };
-        let settings = self.entry_settings(&m);
+        let settings = match library::own_settings(&m) {
+            Ok(s) => s,
+            Err(e) => return self.error(format!("Couldn't load {}: {e}", file.display())),
+        };
         let name = dir
             .file_name()
             .map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into());
