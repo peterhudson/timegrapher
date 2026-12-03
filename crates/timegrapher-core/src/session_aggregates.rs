@@ -194,11 +194,21 @@ impl LargestBeatError {
     /// The figure and where it was read, "0.45 ms in Dial Up (DU)": the
     /// words every report gives it in.
     pub fn words(self) -> String {
+        self.words_pm(None)
+    }
+
+    /// [`Self::words`] with the figure's ± after it where `se` gives one,
+    /// "0.45 ± 0.02 ms in Dial Up (DU)", written as every table cell
+    /// writes a ± ([`crate::figure_text::figure_with_pm`]). Its ± is
+    /// [`StateIndices::beat_error_max_se`].
+    pub fn words_pm(self, se: Option<f64>) -> String {
         format!(
             "{} ms in {}",
-            crate::figure_text::fixed_text(
+            crate::figure_text::figure_with_pm(
                 self.beat_error_ms,
-                crate::figure_text::base_digits::BEAT_ERROR
+                se,
+                crate::figure_text::base_digits::BEAT_ERROR,
+                false
             ),
             self.position.display_label()
         )
@@ -331,6 +341,28 @@ fn group_values(
 }
 
 impl StateIndices {
+    /// The ± of the largest beat error ([`Self::beat_error_max`]): the ±
+    /// of its named position's beat error, the same readings' ± the
+    /// table writes beside that position (Norm 138 on #2885: the largest
+    /// gets no method of its own). `None` where there is no largest, or
+    /// that position's figure has no ± ([`FigureSes`]).
+    pub fn beat_error_max_se(&self) -> Option<f64> {
+        let max = self.beat_error_max?;
+        self.positions
+            .iter()
+            .find(|v| v.position == max.position)?
+            .ses
+            .beat_error
+    }
+
+    /// The largest beat error with its ± and its position, as a table
+    /// writes it under its rows ([`LargestBeatError::words_pm`]); `None`
+    /// where core gives no largest.
+    pub fn beat_error_max_words(&self) -> Option<String> {
+        self.beat_error_max
+            .map(|m| m.words_pm(self.beat_error_max_se()))
+    }
+
     /// The one note under a positions table on its Beat Error average
     /// (Hugh on #2154 and #2349): none when it would say nothing the
     /// cells don't (every position from the chosen source, or one
@@ -926,6 +958,54 @@ mod tests {
             )],
         );
         assert_eq!(none.beat_error_max, None);
+    }
+    /// The largest beat error's ± is its named position's beat error ±,
+    /// over that position's readings (Norm 138 on #2885, #2886): never
+    /// another position's, never the widest, and none where that
+    /// position's figure has none.
+    #[test]
+    fn the_largest_beat_errors_pm_is_its_positions() {
+        use BeatErrorSource::{Drop as D, Unlock as U};
+        let be = |p, v, s, se| {
+            let mut r = row(p, v, s);
+            r.5.beat_error = se;
+            r
+        };
+        // Crown Left read twice: its ± is of the mean of the two,
+        // √(0.06² + 0.08²)/2 = 0.05, neither reading's own.
+        let s = sourced_indices(
+            Some(0.0),
+            &[
+                be(Position::CH, 0.2, U, Some(0.01)),
+                be(Position::H6, 0.7, U, Some(0.06)),
+                be(Position::H3, 0.5, U, Some(0.09)),
+                be(Position::H6, 0.7, U, Some(0.08)),
+                be(Position::CB, 9.0, D, None),
+            ],
+        );
+        assert!((s.beat_error_max_se().unwrap() - 0.05).abs() < 1e-12);
+        assert_eq!(
+            s.beat_error_max_words().as_deref(),
+            Some("0.70 ± 0.05 ms in Crown Left (CL, 6H)")
+        );
+        // Its position has no ±: the figure stands alone, as in its cell.
+        let bare = sourced_indices(
+            Some(0.0),
+            &[
+                be(Position::CH, 0.2, U, Some(0.01)),
+                be(Position::H6, 0.7, U, None),
+            ],
+        );
+        assert_eq!(bare.beat_error_max_se(), None);
+        assert_eq!(
+            bare.beat_error_max_words().as_deref(),
+            Some("0.70 ms in Crown Left (CL, 6H)")
+        );
+        let one = sourced_indices(Some(0.0), &[be(Position::CH, 0.2, U, Some(0.01))]);
+        assert_eq!(
+            (one.beat_error_max_se(), one.beat_error_max_words()),
+            (None, None)
+        );
     }
     #[test]
     fn unknown_source_rows_never_enter_beat_error_aggregates() {
