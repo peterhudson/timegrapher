@@ -122,11 +122,18 @@ impl Default for Recording {
 }
 
 impl TimegrapherApp {
+    /// Whether a microphone is listening now, so the headphones icon,
+    /// when on, is hearing it: the one rule for `tend_hearing` and the
+    /// icon's hover (Hugh 115 on #2863).
+    pub(super) fn mic_heard_now(&self) -> bool {
+        self.running() && self.session.mic()
+    }
+
     /// Keep the microphone heard while the headphones icon is on and a
     /// microphone is listening (#2236); a failure goes to the status bar
     /// and turns the icon off.
     pub(super) fn tend_hearing(&mut self) {
-        let mic = self.running() && self.session.mic();
+        let mic = self.mic_heard_now();
         let live = self.bench.recording.capture.as_ref().filter(|_| mic);
         if let Some(e) = self.bench.recording.hearing.tend(live) {
             self.error(format!("Can't hear the microphone: {e}"));

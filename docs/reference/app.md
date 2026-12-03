@@ -2160,8 +2160,10 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   watch's take or a test), never on a recording opened. A click turns it
   on or off; on, it is drawn picked. It is off each time the app starts,
   stays as set from one take to the next, and is never turned on by
-  itself. Its hover names the output and the volume, and while off warns
-  that speakers near the microphone are heard too. Settings under
+  itself. Its hover names the output and the volume; while off it warns
+  that speakers near the microphone are heard too, and while on with no
+  microphone listening (before Listen, after Stop) it says the sound is
+  heard once listening starts. Settings under
   Microphone, **Hearing**: **Output**, the system's own (`System (name)`)
   or any output the system offers, and **Volume**, 0 to 100% of the
   microphone's own level, 40% until set; both kept with the app's

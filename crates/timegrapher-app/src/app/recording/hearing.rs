@@ -321,13 +321,18 @@ mod tests {
     #[test]
     fn the_headphones_hovers_name_the_output_and_the_volume() {
         assert_eq!(
-            hearing_hint(false, Some("External Headphones"), 40),
+            hearing_hint(false, false, Some("External Headphones"), 40),
             "Hear the microphone on External Headphones, at 40%. Speakers near the \
              microphone are heard too: use headphones."
         );
         assert_eq!(
-            hearing_hint(true, Some("External Headphones"), 65),
+            hearing_hint(true, true, Some("External Headphones"), 65),
             "Hearing the microphone on External Headphones, at 65%. Click to stop."
+        );
+        assert_eq!(
+            hearing_hint(true, false, Some("External Headphones"), 65),
+            "You'll hear the microphone on External Headphones, at 65%, when you listen. \
+             Click to turn it off."
         );
     }
 
@@ -340,7 +345,7 @@ mod tests {
         assert!(app.listen_icons().headphones);
         let text = card(&mut app, button(1), false);
         assert!(
-            text.contains(&hearing_hint(false, Some("Built-in Speakers"), 40)),
+            text.contains(&hearing_hint(false, false, Some("Built-in Speakers"), 40)),
             "{text}"
         );
         app.bench.recording.input = Input::File;
@@ -369,13 +374,18 @@ mod tests {
         card(&mut app, button(1), true);
         assert!(app.bench.recording.hearing.on);
         assert!(!app.bench.recording.hearing.playing());
+        // The hover says when it will be heard.
+        let later = "You'll hear the microphone on External Headphones, at 65%, when you \
+                     listen. Click to turn it off.";
+        let text = card(&mut app, button(1), false);
+        assert!(text.contains(later), "{text}");
         // Listening: heard, the icon (now second, after Stop) picked.
         app.session.listen();
         let _tx = queued_capture(&mut app, &base);
         let text = card(&mut app, button(1), false);
         assert!(app.bench.recording.hearing.playing());
         assert!(
-            text.contains(&hearing_hint(true, Some("External Headphones"), 65)),
+            text.contains(&hearing_hint(true, true, Some("External Headphones"), 65)),
             "{text}"
         );
         match &app.bench.recording.hearing.running {
@@ -393,9 +403,12 @@ mod tests {
         }
         // Stopped listening: nothing heard, the icon still on.
         app.bench.recording.capture = None;
-        card(&mut app, button(1), false);
+        let text = card(&mut app, button(1), false);
         assert!(app.bench.recording.hearing.on);
         assert!(!app.bench.recording.hearing.playing());
+        let after = "You'll hear the microphone on External Headphones, at 20%, when you \
+                     listen. Click to turn it off.";
+        assert!(text.contains(after), "{text}");
         // The next take is heard again; a click stops it.
         let _tx = queued_capture(&mut app, &base);
         card(&mut app, button(1), false);
