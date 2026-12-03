@@ -2429,6 +2429,8 @@ pub enum Icon {
     Listen,
     Stop,
     Save,
+    /// Hear the microphone on headphones (#2236).
+    Headphones,
     DialUp,
     DialDown,
     CrownUp,

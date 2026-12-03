@@ -148,12 +148,14 @@ fn guess_plans(l: usize) -> (Arc<dyn RealToComplex<f64>>, Arc<dyn ComplexToReal<
 /// the slowest standard rate's beat, so a stretch of a watch holds a beat.
 pub(crate) const ONSET_BLOCK_S: f64 = 1.0;
 
-/// Where sound starts in `env`, samples: the start of the first
-/// [`ONSET_BLOCK_S`] stretch whose loudest point reaches a quarter of the
-/// loud stretches' (the 90th percentile of the stretches' loudest points,
-/// by core's one rule, [`crate::dsp::quantile_f32`]).
+/// Where sound starts in `env`, samples: the first sample that is not an
+/// exact zero from the start of the first [`ONSET_BLOCK_S`] stretch whose
+/// loudest point reaches a quarter of the loud stretches' (the 90th
+/// percentile of the stretches' loudest points, by core's one rule,
+/// [`crate::dsp::quantile_f32`]).
 /// So digital silence or a low noise before a watch is placed is passed
-/// over. `None` when the envelope is all zero.
+/// over, also where the silence ends inside that stretch (#2836). `None`
+/// when the envelope is all zero.
 pub fn sound_onset(env: &[f32], fs: f64) -> Option<usize> {
     let w = ((ONSET_BLOCK_S * fs) as usize).max(1);
     let tops: Vec<f32> = env
@@ -169,7 +171,8 @@ pub fn sound_onset(env: &[f32], fs: f64) -> Option<usize> {
     if loud <= 0.0 {
         return None;
     }
-    tops.iter().position(|&t| t >= 0.25 * loud).map(|i| i * w)
+    let block = tops.iter().position(|&t| t >= 0.25 * loud)? * w;
+    Some(block + env[block..].iter().take_while(|&&v| v == 0.0).count())
 }
 
 /// One detected beat.
@@ -1650,6 +1653,43 @@ pub fn last_watch_beat_s(beats: &[Beat]) -> Option<f64> {
     crate::timing::spans_piece(start, end).then_some(end.time)
 }
 
+/// The fewest good beats in a run, with no pause between them, that ends a
+/// stopped take's strip ([`last_strip_beat_s`]): two of each side, so a
+/// stray good beat or two in hiss never moves it (Norm on #2869).
+pub const RETURN_MIN_BEATS: usize = 4;
+
+/// Where a stopped or opened take's strip ends, seconds: the watch's last
+/// beat ([`last_watch_beat_s`], where its readings end) or, if later, the
+/// end of the latest run of good beats ([`Beat::is_good`]) with no pause
+/// between them ([`crate::clean::paused`]) holding at least
+/// [`RETURN_MIN_BEATS`], so a return after a dropout too short for that
+/// rule still shows (#2861). The silence after a run-down's last beat
+/// holds no such run (#2845). `None` when there is no watch's last beat.
+pub fn last_strip_beat_s(beats: &[Beat]) -> Option<f64> {
+    let watch = last_watch_beat_s(beats)?;
+    let mut good = beats.iter().rev().filter(|b| b.is_good());
+    let Some(mut later) = good.next() else {
+        return Some(watch);
+    };
+    let (mut end, mut count) = (later, 1);
+    for b in good {
+        if count >= RETURN_MIN_BEATS || b.time <= watch {
+            break;
+        }
+        if crate::clean::paused(b, later) {
+            (end, count) = (b, 1);
+        } else {
+            count += 1;
+        }
+        later = b;
+    }
+    Some(if count >= RETURN_MIN_BEATS {
+        end.time.max(watch)
+    } else {
+        watch
+    })
+}
+
 /// How long the watch was heard in `beats`, seconds: the runs of good
 /// beats ([`Beat::is_good`]) with no pause between them, each as long as a
 /// piece the fit keeps, summed; the runs [`last_watch_beat_s`] counts. At
@@ -1896,6 +1936,42 @@ mod tests {
         assert_eq!(last_watch_beat_s(&[]), None);
     }
 
+    /// A stopped take's strip ends at the watch's last beat, or at a later
+    /// run of at least RETURN_MIN_BEATS good beats with no pause: a lone
+    /// good beat or three after a pause don't move it, four do (#2861).
+    #[test]
+    fn the_strips_end_takes_a_return_of_four_good_beats() {
+        let beat = |time: f64| Beat {
+            index: 0,
+            time,
+            quality: 1.0,
+        };
+        let watch: Vec<Beat> = (0..=240).map(|k| beat(f64::from(k) * 0.125)).collect();
+        let with = |after: &[f64]| -> Vec<Beat> {
+            let mut b = watch.clone();
+            b.extend(after.iter().map(|&t| beat(t)));
+            b
+        };
+        assert_eq!(last_strip_beat_s(&watch), Some(30.0));
+        assert_eq!(last_strip_beat_s(&with(&[35.0])), Some(30.0));
+        assert_eq!(last_strip_beat_s(&with(&[35.0, 35.125, 35.25])), Some(30.0));
+        let four = with(&[35.0, 35.125, 35.25, 35.375]);
+        assert_eq!(last_strip_beat_s(&four), Some(35.375));
+        // A run of four, then a lone stray after a pause: the run's end.
+        let mut stray = four.clone();
+        stray.push(beat(40.0));
+        assert_eq!(last_strip_beat_s(&stray), Some(35.375));
+        // A poor beat is not one of the four.
+        let mut poor = with(&[35.0, 35.125, 35.25]);
+        poor.push(Beat {
+            index: 0,
+            time: 35.375,
+            quality: 0.0,
+        });
+        assert_eq!(last_strip_beat_s(&poor), Some(30.0));
+        assert_eq!(last_strip_beat_s(&[]), None);
+    }
+
     /// Where no beat's window fits in the sound, or there are no beats,
     /// there is no template: None, not a template of NaN, and `detect`
     /// finds no beats with an empty template (#1210).
@@ -2003,6 +2079,26 @@ mod tests {
         // Quiet before the watch is still passed over.
         env[..300].fill(0.01);
         assert_eq!(sound_onset(&env, fs), Some(300));
+    }
+
+    /// Digital silence that ends inside a stretch is passed over to its
+    /// last zero, not only to the stretch's start (#2836): the read starts
+    /// where the sound does.
+    #[test]
+    fn the_onset_skips_the_zeros_a_stretch_opens_on() {
+        let fs = 100.0;
+        let mut env = vec![0.2_f32; 1000];
+        env[..250].fill(0.0);
+        assert_eq!(sound_onset(&env, fs), Some(250));
+        // A low noise before the zeros' end is not zero: the stretch
+        // starts at the noise, as before.
+        env[200..250].fill(0.01);
+        assert_eq!(sound_onset(&env, fs), Some(200));
+        // Zeros after a low noise, not from the file's start, are passed
+        // over too (Trevor 231's mutant).
+        env[..100].fill(0.01);
+        env[100..250].fill(0.0);
+        assert_eq!(sound_onset(&env, fs), Some(250));
     }
 
     /// Beats of a watch with 0.5 ms beat error and 0.1 ms of scatter, with
