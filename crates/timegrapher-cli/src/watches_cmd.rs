@@ -237,6 +237,9 @@ fn takes_json(e: &WatchEntry, readings: &[Option<Reading>]) -> Vec<Value> {
                 // Hours from full wind to its start; null where the wind
                 // was not given, never taken as full wind (#1665).
                 "wind_h": t.wind_h,
+                // The person's own note on the take; null where it has
+                // none (#2222).
+                "notes": t.notes,
             })
         })
         .collect()
@@ -278,8 +281,21 @@ fn print_takes(e: &WatchEntry, readings: &[Option<Reading>]) {
     for (t, reading) in e.takes.iter().zip(readings) {
         let test = library::take_test(&e.take_dir(t));
         println!("    {}: {}", t.name, take_line(t, test, reading.as_ref()));
+        if let Some(n) = &t.notes {
+            println!("{}", note_lines(n));
+        }
         println!("      Folder: {}", e.take_dir(t).display());
     }
+}
+
+/// A take's note as `show` prints it under the take: `Note:` and the
+/// note, each further line of it set in under the first, with no blank
+/// line left by a trailing Return.
+fn note_lines(note: &str) -> String {
+    format!(
+        "      Note: {}",
+        note.trim_end().replace('\n', "\n            ")
+    )
 }
 
 /// A take's facts as the app lists them, with its own reading's figures,
@@ -314,6 +330,7 @@ mod tests {
                 position: "DU".into(),
             }),
             wind_h: None,
+            notes: None,
         };
         assert_eq!(
             take_line(&t, None, None),
