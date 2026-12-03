@@ -367,7 +367,10 @@ impl TimegrapherApp {
     }
 
     /// Read the take in `dir` in the background, unless it is read or
-    /// being read: its manifest here, its table on a thread of its own.
+    /// being read: its manifest here, its table on a thread of its own,
+    /// with its own beat rate, never the Bench's, and the lift on show
+    /// where it is of the same watch (core `library::beside_settings`,
+    /// #2879).
     fn poise_read(&mut self, ctx: &egui::Context, dir: PathBuf) {
         let st = &self.bench.test.poise_compare;
         if st.read.contains_key(&dir) || st.reading.contains(&dir) {
@@ -391,7 +394,17 @@ impl TimegrapherApp {
                 .find(|t| e.take_dir(t) == dir)
                 .and_then(|t| t.wind_h)
         });
-        let settings = self.entry_settings(&m);
+        let watch_dir = self.open_watch().map(|e| e.dir.as_path());
+        let settings = match library::beside_settings(&dir, &m, &self.on_show(watch_dir)) {
+            Ok(s) => s,
+            // The user's calibres file, which `e` names, failed: said as a
+            // read of the take is (Vernon 185).
+            Err(e) => {
+                let e = format!("{}: {e}", dir.display());
+                self.bench.test.poise_compare.read.insert(dir, Err(e));
+                return;
+            }
+        };
         let marked = marked_in(&dir);
         let st = &mut self.bench.test.poise_compare;
         let tx = st

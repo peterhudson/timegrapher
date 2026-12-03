@@ -370,6 +370,23 @@ fn listened_each(
     (app, base)
 }
 
+/// The take in `dir` kept as of the watch `watch` at lift `lift_deg`: its
+/// session file rewritten so; and the session file as it now is.
+pub(crate) fn keep_watch_and_lift(
+    dir: &Path,
+    watch: &str,
+    lift_deg: f64,
+) -> timegrapher_core::session::Manifest {
+    let file = dir.join(timegrapher_core::take::MANIFEST);
+    let mut m: timegrapher_core::session::Manifest =
+        toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    m.watch = Some(watch.into());
+    m.lift = Some(lift_deg);
+    m.lift_known = Some(true);
+    std::fs::write(&file, toml::to_string(&m).unwrap()).unwrap();
+    m
+}
+
 /// [`listened`], saved, then opened in a fresh app as a saved take is
 /// opened (#1619); and the folder to remove.
 pub(super) fn saved_and_opened(
