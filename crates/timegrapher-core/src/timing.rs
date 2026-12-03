@@ -180,7 +180,7 @@ pub(crate) fn fit_keeps(beats: &[Beat]) -> Option<Vec<bool>> {
 /// None where both sides are filled alike, the other side's beats are a
 /// watch's or too few to judge, or there is no fit.
 pub(crate) fn one_side_filled(beats: &[Beat], bph: u32, span_s: f64) -> Option<i64> {
-    if bph % 2 != 0 || !crate::beats::STANDARD_BPH.contains(&(bph / 2)) {
+    if !bph.is_multiple_of(2) || !crate::beats::STANDARD_BPH.contains(&(bph / 2)) {
         return None;
     }
     let (coef, kept) = fit_coef(beats)?;
