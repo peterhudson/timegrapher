@@ -670,7 +670,7 @@ pub(crate) const PASS1_GATE_S: f64 = 0.001;
 const DROP_SHARE: f32 = 0.6;
 /// How far the sound between two must fall, as a share of the lower of
 /// them, for them to be two sounds and not one lumpy one.
-pub(crate) const DROP_DIP: f32 = 0.5;
+const DROP_DIP: f32 = 0.5;
 
 /// Where the drop sits on a template, seconds from `origin`: the last
 /// sound that reaches [`DROP_SHARE`] of the template's highest peak above
