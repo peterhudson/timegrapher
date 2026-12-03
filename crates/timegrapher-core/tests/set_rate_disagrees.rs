@@ -45,20 +45,26 @@ fn named(caveats: &[Caveat]) -> Option<u32> {
 /// Every row of Norm 73's table (#2326 issuecomment-7263990951) bar the
 /// 20,000 blind spot: sound bph, its rate s/d, the rate set, the rate
 /// named (none where the set rate agrees), and the s/d read at the set
-/// rate, which stays (Norm 73, point 4).
-const ROWS: [(u32, f64, u32, Option<u32>, f64); 12] = [
-    (17_570, 0.0, 17_570, None, 0.0),
-    (17_600, 0.0, 17_600, None, 0.0),
-    (19_000, 0.0, 19_000, None, 0.0),
-    (17_570, 0.0, 18_000, Some(17_570), -2_064.0),
-    (18_000, 0.0, 17_570, Some(18_000), 2_114.5),
-    (21_600, 0.0, 21_000, Some(21_600), 2_468.6),
-    (17_280, 0.0, 17_570, Some(17_280), -1_426.1),
-    (28_800, 0.0, 17_570, Some(28_800), -1_426.1),
-    (21_600, 0.0, 28_800, Some(21_600), -0.1),
-    (21_600, 0.0, 18_000, Some(21_600), 0.0),
-    (28_800, -2_174.0, 28_800, Some(28_075), -2_174.0),
-    (21_600, 300.0, 21_600, None, 300.0),
+/// rate, which stays (Norm 73, point 4), or none where the watch's beats
+/// skip places of the rate set: a watch beating at another rate, named
+/// with no figure (Norm 142 on #2904: 3:4, 5:3 and 5:6).
+/// A row: sound bph, its rate s/d, the rate set, the rate named, the s/d
+/// read at the set rate.
+type Row = (u32, f64, u32, Option<u32>, Option<f64>);
+
+const ROWS: [Row; 12] = [
+    (17_570, 0.0, 17_570, None, Some(0.0)),
+    (17_600, 0.0, 17_600, None, Some(0.0)),
+    (19_000, 0.0, 19_000, None, Some(0.0)),
+    (17_570, 0.0, 18_000, Some(17_570), Some(-2_064.0)),
+    (18_000, 0.0, 17_570, Some(18_000), Some(2_114.5)),
+    (21_600, 0.0, 21_000, Some(21_600), Some(2_468.6)),
+    (17_280, 0.0, 17_570, Some(17_280), Some(-1_426.1)),
+    (28_800, 0.0, 17_570, Some(28_800), None),
+    (21_600, 0.0, 28_800, Some(21_600), None),
+    (21_600, 0.0, 18_000, Some(21_600), None),
+    (28_800, -2_174.0, 28_800, Some(28_075), Some(-2_174.0)),
+    (21_600, 300.0, 21_600, None, Some(300.0)),
 ];
 
 #[test]
@@ -68,9 +74,14 @@ fn every_row_of_the_ruling() {
         .filter_map(|&(sound, rate, set, want, read)| {
             let s = at(&watch(sound, rate), set);
             let got = (s.bph_heard, named(&s.caveats));
-            let r = s.rate_s_per_day.unwrap_or(f64::NAN);
-            (got != (want, want) || (r - read).abs() > 0.06)
-                .then(|| format!("{sound} at {rate} set {set}: {got:?} {r} for {want:?} {read}"))
+            let r = s.rate_s_per_day;
+            let off = match (r, read) {
+                (Some(r), Some(read)) => (r - read).abs() > 0.06,
+                (r, read) => r.is_some() != read.is_some(),
+            };
+            (got != (want, want) || off).then(|| {
+                format!("{sound} at {rate} set {set}: {got:?} {r:?} for {want:?} {read:?}")
+            })
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

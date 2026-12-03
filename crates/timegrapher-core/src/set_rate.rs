@@ -257,9 +257,9 @@ pub fn neighbours(bph: u32) -> (Option<u32>, Option<u32>) {
 /// The beat rate heard that a set rate disagrees with, bph, the one rule
 /// for `bph_heard` and the caveat `set_rate_disagrees` on every surface
 /// (Norm 73 and Norm 84 on #2326): none on Auto (`set` none), and none
-/// unless a watch is heard: `(watch_heard, awaiting)` is the reading's
-/// verdict, no watch heard or none yet under 10 s of sound
-/// ([`crate::measure::awaiting_verdict`]). The set rate disagrees
+/// unless the set rate is [`judged`]: `(watch_heard, awaiting)` is the
+/// reading's verdict, as [`judged`] gives it, or none yet under 10 s of
+/// sound ([`crate::measure::awaiting_verdict`]). The set rate disagrees
 /// (a) where the rate `guessed` from the sound, read without the set
 /// rate, is neither of its [`neighbours`], and then the guess is named,
 /// since a fit at the set rate can echo it; or (b) where the rate read at
@@ -281,6 +281,16 @@ pub fn disagrees(
         lock_rate,
         measured_bph,
     )
+}
+
+/// Whether a reading's set rate is judged against the watch
+/// ([`disagrees`]): where a watch is heard (`watch_heard`), or where the
+/// reason none is, `no_watch`, is that its beats skip places of the set
+/// rate's ([`crate::measure::NoWatchReason::SkipsPlaces`]): a watch
+/// beating at another rate, whose rate heard is named while its figures
+/// are withheld (Hugh 120 on #2904, Norm's other option on #2656).
+pub fn judged(watch_heard: bool, no_watch: Option<crate::measure::NoWatchReason>) -> bool {
+    watch_heard || no_watch == Some(crate::measure::NoWatchReason::SkipsPlaces)
 }
 
 /// [`disagrees`] for a reader that may keep no guess of the rate, as a

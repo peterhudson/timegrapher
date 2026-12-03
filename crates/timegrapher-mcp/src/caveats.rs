@@ -27,18 +27,17 @@ pub fn fact(c: &Value, lift_deg: Option<f64>) -> Option<String> {
 /// timing scatter of the beats, in ms and as a share of the beat period,
 /// when the measurement gives it (`jitter_us`, with the beat rate).
 pub fn no_regular_beat(m: &Value, bph: Option<f64>) -> String {
-    use timegrapher_core::measure::NoWatchReason;
-    // The reason as core reads it (scatter where none is given), in
-    // core's words for it.
-    let reason = m["caveats"]
+    use timegrapher_core::measure::Caveat;
+    // The caveats as core reads them (scatter where no reason is given,
+    // the beat rate heard where a set rate disagrees), in core's words.
+    let caveats: Vec<Caveat> = m["caveats"]
         .as_array()
         .into_iter()
         .flatten()
-        .find(|c| c["code"] == "no_watch")
-        .and_then(|c| serde_json::from_value::<NoWatchReason>(c["reason"].clone()).ok())
-        .unwrap_or_default();
-    let said = timegrapher_core::measure::no_watch_text(
-        reason,
+        .filter_map(|c| serde_json::from_value::<Caveat>(c.clone()).ok())
+        .collect();
+    let said = timegrapher_core::measure::no_watch_said(
+        &caveats,
         m["jitter_us"].as_f64(),
         bph.filter(|b| *b > 0.0).map(|b| b.round() as u32),
     );

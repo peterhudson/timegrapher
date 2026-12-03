@@ -95,7 +95,7 @@ impl LiveAnalyzer {
     /// reading judges it: judged once per lock, on its rate
     /// ([`Self::lock_and_rate_at`]) and the rate guessed when it locked
     /// on, so a watch running down keeps one verdict; only where the
-    /// reading hears a watch (`watch_heard`) and the take's verdict no
+    /// set rate is judged (`watch_heard`, [`crate::set_rate::judged`]) and the take's verdict no
     /// longer waits at `t` ([`measure::awaiting_verdict`] on the sound
     /// heard, as [`Self::verdict_at`] reads it). Under (b) the lock's beat
     /// rate heard is named. None on Auto and for an imported beat log's

@@ -764,7 +764,10 @@ fn set_rate_heard(
             })
     });
     let measured = crate::timing::MeasuredRate::of(bph, rate, None).map(|m| m.bph);
-    let verdict = (heard.no_watch.is_none(), heard.awaiting);
+    let verdict = (
+        crate::set_rate::judged(heard.no_watch.is_none(), heard.no_watch),
+        heard.awaiting,
+    );
     crate::set_rate::disagrees(cfg.bph, verdict, guessed, lock_rate, measured)
 }
 

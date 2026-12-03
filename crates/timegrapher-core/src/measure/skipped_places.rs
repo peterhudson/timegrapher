@@ -15,61 +15,103 @@ use crate::beats::Beat;
 
 /// The longest cycle looked for, in oscillations: 5, the 4:5 of two
 /// standard rates (14,400 to 18,000, 17,280 to 21,600, 28,800 to 36,000).
-/// The standard rates in small ratios are 1:2, 2:3, 3:4 and 4:5, so every
-/// pair of them repeats within 5 oscillations of one side.
+/// The standard rates in small ratios are 1:2, 2:3, 3:4, 4:5 and 5:6
+/// (18,000 to 21,600), so every pair of them repeats within 5
+/// oscillations of one side.
 pub const LONGEST_CYCLE: i64 = 5;
 
 /// The fewest beats, on average, each place in a cycle must hold for a
 /// side to be judged: a side with fewer is not judged at that cycle.
 pub const LEAST_BEATS_PER_PLACE: usize = 5;
 
-/// The share of the best place's median beat quality
-/// ([`Beat::quality`]) under which a place holds none of a watch's beats.
-/// A watch's own beats keep the same quality at every oscillation: their
-/// places differ by sampling alone. Noise found where the watch does not
-/// beat matches the beat template at well under half a beat's quality.
-pub const PLACE_QUALITY_SHARE: f64 = 0.5;
+/// The share of the best place's weight under which a place holds none
+/// of a watch's beats: a place's weight is its count of good beats times
+/// their median quality ([`Beat::quality`]). A watch's own beats fall at
+/// every place alike, as many and as clear, and differ by sampling alone.
+/// Where it beats at another rate, the places between hold none of its
+/// beats, or noise found there instead: fewer good beats, of lower
+/// quality, so the weight falls on both counts.
+pub const PLACE_WEIGHT_SHARE: f64 = 0.35;
+
+/// How far, in standard deviations, a place's count of good beats must
+/// fall short of the fullest place's for its shortfall to be more than
+/// chance: the difference of two counts, whose spread is at most the
+/// square root of their sum. A watch at the rate read at loses beats to
+/// noise at every place alike; a few beats per place differ by chance.
+pub const SHORT_BY_SD: f64 = 2.5;
 
 /// Whether the beats of `beats` from `from_s` on fall on only some of the
-/// places of the beat rate they were found at: on either side, at some
-/// cycle of 2 to [`LONGEST_CYCLE`] oscillations, the median quality of
-/// the good beats ([`Beat::is_good`]) at one place of the cycle is under
-/// [`PLACE_QUALITY_SHARE`] of the best place's, a place with no good beat
-/// counting as quality 0. Each beat's side and oscillation come from its
-/// number ([`Beat::index`]). A side is judged at a cycle only where it
-/// holds [`LEAST_BEATS_PER_PLACE`] good beats per place. `beats` are in time order. The one rule every
+/// places of the beat rate they were found at: both sides skip a place at
+/// some cycle of 2 to [`LONGEST_CYCLE`] oscillations, or one side skips
+/// half the places of a cycle or more (a sound once a second beside a
+/// watch at the rate read at, as a clock on the bench, falls at one place
+/// of a cycle of 3 to 5 on one side alone; Vernon 183 on #2904). A side
+/// skips a place where that place
+/// both weighs under [`PLACE_WEIGHT_SHARE`] of the heaviest place, and
+/// holds fewer good beats ([`Beat::is_good`]) than the fullest place by
+/// [`SHORT_BY_SD`] standard deviations or more (Norm 142 on #2904: no
+/// false alarm on a watch at the rate read at, down to 6 dB). Each beat's
+/// side and oscillation come from its number ([`Beat::index`]). A side is
+/// judged at a cycle only where it holds [`LEAST_BEATS_PER_PLACE`] good
+/// beats per place. `beats` are in time order. The one rule every
 /// reader's verdict takes ([`super::no_watch_reason_of`]).
 pub fn skips_places(beats: &[Beat], from_s: f64) -> bool {
     // In time order, so a live reading's look back is read alone.
     let beats = &beats[beats.partition_point(|b| b.time < from_s)..];
-    (0..2).any(|side| {
-        let on_side: Vec<&Beat> = beats
+    let sides: [Vec<&Beat>; 2] = [0, 1].map(|side| {
+        beats
             .iter()
             .filter(|b| b.is_good() && b.index.rem_euclid(2) == side)
-            .collect();
-        (2..=LONGEST_CYCLE).any(|cycle| skips_at(&on_side, cycle))
-    })
+            .collect()
+    });
+    let judged = sides.map(|side| {
+        (2..=LONGEST_CYCLE)
+            .filter_map(|c| skipped_at(&side, c).map(|n| (n, c)))
+            .collect::<Vec<_>>()
+    });
+    let skips = |s: usize| judged[s].iter().any(|&(n, _)| n > 0);
+    // A side alone where it skips half its places or more: a sound once
+    // a second empties one place of a cycle of 3 to 5 on one side.
+    let alone = |s: usize| judged[s].iter().any(|&(n, c)| n > 0 && 2 * n >= places(c));
+    skips(0) && skips(1) || alone(0) || alone(1)
 }
 
-/// Whether one side's beats, `side`, skip a place of a `cycle` of
-/// oscillations ([`skips_places`]).
-fn skips_at(side: &[&Beat], cycle: i64) -> bool {
-    let places = usize::try_from(cycle).unwrap_or(usize::MAX);
-    if side.len() < LEAST_BEATS_PER_PLACE.saturating_mul(places) {
-        return false;
+/// The places in a cycle of `cycle` oscillations.
+fn places(cycle: i64) -> usize {
+    usize::try_from(cycle).unwrap_or(usize::MAX)
+}
+
+/// How many places of a `cycle` of oscillations one side's beats, `side`,
+/// skip ([`skips_places`]); None where the side holds too few good beats
+/// to be judged at it.
+fn skipped_at(side: &[&Beat], cycle: i64) -> Option<usize> {
+    if side.len() < LEAST_BEATS_PER_PLACE.saturating_mul(places(cycle)) {
+        return None;
     }
-    let medians: Vec<f64> = (0..cycle)
+    let at = |place: i64| {
+        side.iter()
+            .filter(move |b| b.index.div_euclid(2).rem_euclid(cycle) == place)
+    };
+    let held: Vec<(usize, f64)> = (0..cycle)
         .map(|place| {
-            crate::dsp::median_of(
-                side.iter()
-                    .filter(|b| b.index.div_euclid(2).rem_euclid(cycle) == place)
-                    .map(|b| f64::from(b.quality)),
-            )
-            .unwrap_or(0.0)
+            let median = crate::dsp::median_of(at(place).map(|b| f64::from(b.quality)));
+            (at(place).count(), median.unwrap_or(0.0))
         })
         .collect();
-    let best = medians.iter().copied().fold(0.0, f64::max);
-    best > 0.0 && medians.iter().any(|&m| m < PLACE_QUALITY_SHARE * best)
+    let weights: Vec<f64> = held.iter().map(|&(n, m)| n as f64 * m).collect();
+    let best = weights.iter().copied().fold(0.0, f64::max);
+    let most = held.iter().map(|h| h.0).max().unwrap_or(0) as f64;
+    Some(
+        held.iter()
+            .zip(&weights)
+            .filter(|&(&(n, _), &w)| {
+                let n = n as f64;
+                best > 0.0
+                    && w < PLACE_WEIGHT_SHARE * best
+                    && (most - n) >= SHORT_BY_SD * (most + n).sqrt()
+            })
+            .count(),
+    )
 }
 
 #[cfg(test)]
@@ -107,17 +149,88 @@ mod tests {
     }
 
     /// A watch beating 3 times to the grid's 4 (21,600 read at 28,800)
-    /// leaves places with no beat; with noise found there instead, at a
-    /// third of the beats' quality, the places are skipped all the same.
+    /// leaves places with no beat; with noise found at half of them
+    /// instead, at half the beats' quality, the places are skipped all the
+    /// same. A place a few beats short by chance is not.
     #[test]
     fn a_watch_at_another_rate_skips_places() {
         let on = |i: i64| matches!(i.rem_euclid(4), 1 | 2);
         let alone: Vec<Beat> = (0..480).filter(|&i| on(i)).map(|i| beat(i, 1.0)).collect();
         assert!(skips_places(&alone, 0.0));
         let noisy: Vec<Beat> = (0..480)
-            .map(|i| beat(i, if on(i) { 1.5 } else { 0.5 }))
+            .filter(|&i| on(i) || i.rem_euclid(8) == 0)
+            .map(|i| beat(i, if on(i) { 1.4 } else { 0.7 }))
             .collect();
         assert!(skips_places(&noisy, 0.0));
+        // 8 beats at one place of 4 to the others' 9 on each side, of
+        // half the quality: short by chance, not skipped.
+        let short: Vec<Beat> = (0..72)
+            .filter(|&i: &i64| !(i.div_euclid(2).rem_euclid(4) == 3 && i >= 64))
+            .map(|i| {
+                beat(
+                    i,
+                    if i.div_euclid(2).rem_euclid(4) == 3 {
+                        0.5
+                    } else {
+                        1.0
+                    },
+                )
+            })
+            .collect();
+        assert!(!skips_places(&short, 0.0));
+    }
+
+    /// Beats on both sides over `per` cycles of `cycle` oscillations:
+    /// every place's beats at quality 1, but at place 0 only the first
+    /// `held` of its `per`, at `quality`.
+    fn places(cycle: i64, per: i64, held: i64, quality: f32) -> Vec<Beat> {
+        (0..2 * cycle * per)
+            .filter(|i| i.div_euclid(2).rem_euclid(cycle) != 0 || i.div_euclid(2 * cycle) < held)
+            .map(|i| {
+                let off = i.div_euclid(2).rem_euclid(cycle) == 0;
+                beat(i, if off { quality } else { 1.0 })
+            })
+            .collect()
+    }
+
+    /// The two lines, pinned from both sides at a cycle of 2: a place
+    /// holding 20 good beats to the other's 40 is short by 2.58 standard
+    /// deviations, past [`SHORT_BY_SD`]; at quality 0.68 it weighs 0.34 of
+    /// the other, under [`PLACE_WEIGHT_SHARE`], and skips; at 0.72 it
+    /// weighs 0.36 and does not. At quality 0.5, 20 beats skip, while 21,
+    /// short by 2.43, do not (Vernon 183 on #2904).
+    #[test]
+    fn the_weight_and_the_shortfall_are_both_needed() {
+        assert!(skips_places(&places(2, 40, 20, 0.68), 0.0));
+        assert!(!skips_places(&places(2, 40, 20, 0.72), 0.0));
+        assert!(skips_places(&places(2, 40, 20, 0.5), 0.0));
+        assert!(!skips_places(&places(2, 40, 21, 0.5), 0.0));
+    }
+
+    /// Picks under [`crate::beats::JUMP_QUALITY`] are not a watch's beats:
+    /// noise picked at every place a watch at another rate leaves empty,
+    /// as many as its beats but at quality 0.1, leaves those places
+    /// skipped (Vernon 183 on #2904).
+    #[test]
+    fn noise_under_a_good_beats_quality_holds_no_place() {
+        let on = |i: i64| matches!(i.rem_euclid(4), 1 | 2);
+        let noisy: Vec<Beat> = (0..480)
+            .map(|i| beat(i, if on(i) { 1.0 } else { 0.1 }))
+            .collect();
+        assert!(skips_places(&noisy, 0.0));
+    }
+
+    /// A sound once a second beside a watch at the rate read at, as a
+    /// clock on the bench (Vernon 183 on #2904): it falls on one side at
+    /// one place of a cycle, so one side alone skips a place, which a
+    /// watch at another rate never does: no place is skipped.
+    #[test]
+    fn one_side_alone_skips_no_place() {
+        let one_side: Vec<Beat> = (0..480)
+            .filter(|&i: &i64| i.rem_euclid(2) == 1 || i.div_euclid(2).rem_euclid(3) != 0)
+            .map(|i| beat(i, 1.0))
+            .collect();
+        assert!(!skips_places(&one_side, 0.0));
     }
 
     /// The 4:5 ratio, a cycle of 5 oscillations, is looked for; beats
@@ -130,11 +243,17 @@ mod tests {
             .map(|i| beat(i, 1.0))
             .collect();
         assert!(skips_places(&five, 0.0));
-        // A watch at the rate read at for 25 s, then one at another rate.
-        let mut late: Vec<Beat> = (0..200).map(|i| beat(i, 1.0)).collect();
-        late.extend((200..680).filter(|i| i % 4 == 1).map(|i| beat(i, 1.0)));
+        // A watch at the rate read at for 125 s, then one at another rate
+        // for 20 s: judged from the start, the watch's own beats hold
+        // every place; from the change, they skip.
+        let mut late: Vec<Beat> = (0..1000).map(|i| beat(i, 1.0)).collect();
+        late.extend(
+            (1000..1160)
+                .filter(|i| matches!(i % 4, 1 | 2))
+                .map(|i| beat(i, 1.0)),
+        );
         assert!(!skips_places(&late, 0.0));
-        assert!(skips_places(&late, 200.0 * 0.125));
+        assert!(skips_places(&late, 1000.0 * 0.125));
         let few: Vec<Beat> = (0..36)
             .filter(|i| i % 4 == 1)
             .map(|i| beat(i, 1.0))

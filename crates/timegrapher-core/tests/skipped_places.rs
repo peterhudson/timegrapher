@@ -6,7 +6,8 @@
 use std::path::{Path, PathBuf};
 use timegrapher_core::analysis::AnalysisConfig;
 use timegrapher_core::audio::{write_wav, Audio};
-use timegrapher_core::measure::{no_watch_reason_in, Caveat, NoWatchReason};
+use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
+use timegrapher_core::measure::{no_watch_reason_in, no_watch_said, Caveat, NoWatchReason};
 use timegrapher_core::session::{self, Manifest, RecordingEntry};
 use timegrapher_core::stream::{analyze_file, StreamConfig};
 use timegrapher_core::synth::{generate, SynthConfig};
@@ -73,13 +74,83 @@ fn a_watch_read_at_another_standard_rate_is_no_watch() {
             (None, None, None),
             "{bph} read at {set}"
         );
-        // `analyze` gives the same verdict on the same sound.
+        // `analyze` gives the same verdict on the same sound, and names
+        // the rate heard (Hugh 120 on #2904).
         let cfg = AnalysisConfig {
             bph: Some(set),
             ..Default::default()
         };
-        let a = timegrapher_core::analysis::analyze(&watch(bph, 26.0, 1, 60.0, 5.0), &cfg);
-        assert!(!a.summary.watch_heard, "analyze: {bph} read at {set}");
+        let a = timegrapher_core::analysis::analyze(&watch(bph, 26.0, 1, 60.0, 5.0), &cfg).summary;
+        assert!(!a.watch_heard, "analyze: {bph} read at {set}");
+        assert_eq!(a.rate_s_per_day, None, "analyze: {bph} read at {set}");
+        assert_eq!(a.bph_heard, Some(bph), "analyze: {bph} read at {set}");
+        assert!(
+            a.caveats.contains(&Caveat::SetRateDisagrees { heard: bph }),
+            "analyze: {bph} read at {set}: {:?}",
+            a.caveats
+        );
+        assert_eq!(
+            no_watch_said(&a.caveats, a.jitter_us, a.bph_set),
+            format!("Heard at {bph} bph, not at the beat rate set")
+        );
+    }
+}
+
+/// Live listening at a rate set wrong (a 21,600 watch, 28,800 picked on
+/// the Calibre card) withholds the figures and names the rate to pick
+/// instead, where the figures would be, every second once judged and at
+/// 10 s and 60 s averages alike (Hugh 120 and Norm 142 on #2904).
+#[test]
+fn live_at_a_rate_set_wrong_names_the_rate_heard() {
+    for (bph, set) in [(21_600, 28_800), (28_800, 21_600), (21_600, 18_000)] {
+        let audio = watch(bph, 26.0, 1, 60.0, 5.0);
+        let mut l = LiveAnalyzer::new(
+            audio.sample_rate,
+            LiveConfig {
+                analysis: AnalysisConfig {
+                    bph: Some(set),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        for (second, c) in audio.samples.chunks(audio.sample_rate as usize).enumerate() {
+            l.push(c);
+            if second < 10 {
+                continue;
+            }
+            for average in [10.0, 60.0] {
+                let r = l.reading(average);
+                let at = format!("{bph} at {set}, {} s over {average} s", second + 1);
+                assert_eq!(r.rate_s_per_day, None, "{at}");
+                assert!(
+                    r.caveats.contains(&Caveat::SetRateDisagrees { heard: bph }),
+                    "{at}: {:?}",
+                    r.caveats
+                );
+            }
+        }
+        if set == 18_000 {
+            continue;
+        }
+        // Where the beats are judged at all, they skip places.
+        let r = l.reading(10.0);
+        assert_eq!(
+            no_watch_reason_in(&r.caveats),
+            Some(NoWatchReason::SkipsPlaces),
+            "{bph} at {set}: {:?}",
+            r.caveats
+        );
+        assert_eq!(r.rate_s_per_day, None, "{bph} at {set}");
+        assert!(
+            r.caveats.contains(&Caveat::SetRateDisagrees { heard: bph }),
+            "{bph} at {set}: {:?}",
+            r.caveats
+        );
+        assert_eq!(
+            no_watch_said(&r.caveats, r.jitter_us, r.bph_set),
+            format!("Heard at {bph} bph, not at the beat rate set")
+        );
     }
 }
 
@@ -102,13 +173,13 @@ fn a_watch_read_at_its_own_rate_skips_no_place() {
 }
 
 /// A Positions Test take on Auto whose Dial Up is a 28,800 watch and
-/// whose Crown Up is a 21,600 one at 13 to 16 dB (Walter 137 on #2843):
+/// whose Crown Up is a 21,600 one at 12 to 16 dB (Walter 137 on #2843):
 /// Crown Up gives no figures and names the rate heard, as #2448 does for
 /// a position with no watch at the take's rate. Before, at 15 and 16 dB
 /// it read +4.9 s/d with a 12.50 ms beat error (one 28,800 half-period).
 #[test]
 fn a_position_at_another_rate_names_the_rate_heard() {
-    for snr_db in [13.0, 15.0, 16.0] {
+    for snr_db in [12.0, 13.0, 15.0, 16.0] {
         let dir = folder(&format!("positions-{snr_db}"));
         let mut a = watch(28_800, 30.0, 1, 83.4, 5.0);
         a.samples
@@ -217,20 +288,110 @@ fn a_takes_reading_says_a_set_rate_disagrees() {
     let _: &Path = &dir;
 }
 
-/// The reason's words, said where the figures would be and under them,
-/// say the beats were regular and fall on only some places, never the
-/// timing scatter; its JSON reason is `skips_places`.
+/// The reason's words, said where the figures would be and under them
+/// (Hugh 120 on #2904), where no rate heard is named; its JSON reason is
+/// `skips_places`.
 #[test]
 fn skipped_places_are_worded_as_regular_beats_at_another_rate() {
     use timegrapher_core::measure::no_watch_text;
     let r = NoWatchReason::SkipsPlaces;
     assert_eq!(
         no_watch_text(r, Some(299.0), Some(28_800)),
-        "No regular beat found at this beat rate (the beats found fall on only some of its \
-         places, as a watch beating at another rate does)"
+        "No regular beat found at this beat rate (the beats found come at only some of its \
+         beats, as a watch beating at another rate does)"
     );
-    let why = r.why_text().unwrap();
-    assert!(why.contains("only some of the beat rate's places"), "{why}");
-    assert!(!why.contains("scatter"), "{why}");
+    assert_eq!(
+        r.why_text().unwrap(),
+        "A watch read at its own beat rate is heard at every beat that rate expects. Here the \
+         beats found come at only some of them, as a watch beating at another rate does when \
+         read at this one. No rate, amplitude or beat error is shown then, since those figures \
+         would not be this watch's."
+    );
     assert_eq!(serde_json::to_value(r).unwrap(), "skips_places");
+}
+
+/// A watch at the rate read at beside a clock ticking once a second, as
+/// loud as the watch's drop (Vernon 183 on #2904): the tick falls at one
+/// place of one side's cycle, never the watch's beats skipping places, so
+/// the watch is heard with its own figures (+5 s/d, 0.4 ms, 280° by
+/// construction), at the rate set and on Auto; and at the rate set at
+/// the phases of the tick that skipped places on one side.
+#[test]
+fn a_clock_ticking_beside_the_watch_skips_no_place() {
+    // The review's cases, and the phases a scan of 25 per beat found
+    // skipping before both sides were asked for.
+    for (case, (bph, at_s)) in [
+        (18_000, 0.048),
+        (21_600, 0.040),
+        (28_800, 0.040),
+        (18_000, 0.2 * 18.0 / 25.0),
+        (21_600, 3600.0 / 21_600.0 * 5.0 / 25.0),
+        (21_600, 3600.0 / 21_600.0 * 20.0 / 25.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let c = SynthConfig {
+            duration_s: 40.0,
+            bph,
+            snr_db: 26.0,
+            seed: 3,
+            rate_s_per_day: 5.0,
+            ..Default::default()
+        };
+        let mut a = generate(&c, |_| 280.0, |_| 0.0);
+        let clean = generate(&SynthConfig { snr_db: 200.0, ..c }, |_| 280.0, |_| 0.0);
+        let peak = clean.samples.iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
+        let fs = f64::from(a.sample_rate);
+        let mut t0 = at_s;
+        while t0 < c.duration_s {
+            let i0 = (t0 * fs) as usize;
+            for k in 0..(0.008 * fs) as usize {
+                let t = k as f64 / fs;
+                let click = f64::from(peak)
+                    * (-t / 0.001).exp()
+                    * (2.0 * std::f64::consts::PI * 3000.0 * t).sin();
+                if let Some(s) = a.samples.get_mut(i0 + k) {
+                    *s += click as f32;
+                }
+            }
+            t0 += 1.0;
+        }
+        // At the scan's phases Auto locks at twice the watch's rate, which
+        // main reads with a beat error of several ms and no amplitude: no
+        // watch at that rate is the truth there (#2907 is Auto's lock).
+        let sets = if case < 3 {
+            vec![Some(bph), None]
+        } else {
+            vec![Some(bph)]
+        };
+        for set in sets {
+            let cfg = AnalysisConfig {
+                bph: set,
+                ..Default::default()
+            };
+            let s = timegrapher_core::analysis::analyze(&a, &cfg).summary;
+            assert_ne!(
+                no_watch_reason_in(&s.caveats),
+                Some(NoWatchReason::SkipsPlaces),
+                "{bph} set {set:?}"
+            );
+        }
+        // The review's cases keep main's figures; at the other phases the
+        // tick moves the rate itself, as on main.
+        if case >= 3 {
+            continue;
+        }
+        let s = timegrapher_core::analysis::analyze(
+            &a,
+            &AnalysisConfig {
+                bph: Some(bph),
+                ..Default::default()
+            },
+        )
+        .summary;
+        assert!(s.watch_heard, "{bph}: {:?}", s.caveats);
+        let rate = s.rate_s_per_day.expect("a rate");
+        assert!((rate - 5.0).abs() < 1.5, "{bph}: {rate}");
+    }
 }

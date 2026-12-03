@@ -3300,11 +3300,11 @@ fn plain_error(m: &str) -> String {
 }
 
 /// "No regular beat found", in core's words: with the timing scatter
-/// that decided it, or that the beats' sound shows no unlock or drop.
+/// that decided it, or that the beats' sound shows no unlock or drop; or
+/// the beat rate heard where the rate set disagrees with it
+/// ([`timegrapher_core::measure::no_watch_said`]).
 fn no_regular_beat(r: &LiveReading) -> String {
-    use timegrapher_core::measure;
-    let why = measure::no_watch_reason_in(&r.caveats).unwrap_or_default();
-    measure::no_watch_text(why, r.jitter_us, r.bph_set)
+    timegrapher_core::measure::no_watch_said(&r.caveats, r.jitter_us, r.bph_set)
 }
 
 /// A take's changes of position and the settling after each.

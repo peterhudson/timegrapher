@@ -477,11 +477,34 @@ pub fn no_watch_text(
              a reading needs)",
             crate::figure_text::duration_text(crate::timing::MIN_PIECE_S)
         ),
+        // Hugh 120's words (#2904).
         NoWatchReason::SkipsPlaces => {
-            "No regular beat found at this beat rate (the beats found fall on only some of its \
-             places, as a watch beating at another rate does)"
+            "No regular beat found at this beat rate (the beats found come at only some of its \
+             beats, as a watch beating at another rate does)"
                 .into()
         }
+    }
+}
+
+/// The sentence said where the figures would be for a reading with no
+/// watch heard, from its `caveats`: where a rate set disagrees with the
+/// beat rate heard ([`Caveat::SetRateDisagrees`], which a reading with no
+/// watch carries only where its beats skip places,
+/// [`crate::set_rate::judged`]), that rate (Hugh 120 on #2904): "Heard at
+/// 21600 bph, not at the beat rate set"; otherwise [`no_watch_text`] for
+/// its reason ([`NoWatchReason::Scatter`] where it gives none).
+pub fn no_watch_said(caveats: &[Caveat], jitter_us: Option<f64>, bph_set: Option<u32>) -> String {
+    let heard = caveats.iter().find_map(|c| match c {
+        Caveat::SetRateDisagrees { heard } => Some(*heard),
+        _ => None,
+    });
+    match heard {
+        Some(heard) => format!("Heard at {heard} bph, not at the beat rate set"),
+        None => no_watch_text(
+            no_watch_reason_in(caveats).unwrap_or_default(),
+            jitter_us,
+            bph_set,
+        ),
     }
 }
 
@@ -543,10 +566,11 @@ impl NoWatchReason {
             NoWatchReason::TooShort => return None,
             NoWatchReason::SkipsPlaces => {
                 return Some(
-                    "A watch's beats sound alike at every swing. Here the beats found fall on \
-                     only some of the beat rate's places, as a watch beating at another rate \
-                     does when read at this one. No rate, amplitude or beat error is shown \
-                     then, since those figures would not be this watch's at this beat rate."
+                    "A watch read at its own beat rate is heard at every beat that rate \
+                     expects. Here the beats found come at only some of them, as a watch \
+                     beating at another rate does when read at this one. No rate, amplitude \
+                     or beat error is shown then, since those figures would not be this \
+                     watch's."
                         .into(),
                 )
             }

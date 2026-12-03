@@ -526,7 +526,13 @@ impl Measurement {
         }
         let heard = crate::set_rate::disagrees_with(
             bph_set,
-            (self.watch_heard, self.awaiting),
+            (
+                crate::set_rate::judged(
+                    self.watch_heard,
+                    crate::measure::no_watch_reason_in(&self.caveats),
+                ),
+                self.awaiting,
+            ),
             None,
             crate::analysis::lock_rate_of(log),
             self.measured(log.bph).map(|m| m.bph),
@@ -1953,11 +1959,7 @@ pub fn no_regular_beat_in(m: &Measurement, bph_set: Option<u32>) -> String {
     if let Some(heard) = other {
         return format!("Heard at {heard} bph, not at the test's beat rate");
     }
-    crate::measure::no_watch_text(
-        crate::measure::no_watch_reason_in(&m.caveats).unwrap_or_default(),
-        m.jitter_us,
-        bph_set,
-    )
+    crate::measure::no_watch_said(&m.caveats, m.jitter_us, bph_set)
 }
 
 #[expect(

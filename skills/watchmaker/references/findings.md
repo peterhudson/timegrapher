@@ -79,11 +79,12 @@ record again with the watch held against the microphone for 10 s or more
 without lifting it. Tell them: *"I heard a regular beat, but not for 10
 seconds in one go; let's record it again for longer."*
 
-For `skips_places`, regular beats were heard, but on one side they fall on
-only some places of the beat rate read at, every 2 to 5 swings, as a watch
-beating at another rate does: a 21,600 bph watch read at 28,800 has a beat
+For `skips_places`, regular beats were heard, but they fall on only some
+places of the beat rate read at, every 2 to 5 swings, as a watch beating at
+another rate does: a 21,600 bph watch read at 28,800 has a beat
 at every fourth place. The readings would not be this watch's. Check the
-beat rate set (`--bph` or the calibre's), and run `analyze` without
+beat rate set (`--bph` or the calibre's); where `set_rate_disagrees` is
+there too, its `heard` is the rate to read at, else run `analyze` without
 `--bph`. Tell them: *"The watch doesn't seem to beat at the rate I read
 it at; let me check which rate it does."*
 

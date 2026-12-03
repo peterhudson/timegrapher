@@ -1332,3 +1332,65 @@ fn faint_sides_of_the_whole_take_are_said_on_amplitude_and_beat_error_only() {
         );
     }
 }
+
+/// A watch beating at another rate than the one set has no figures, but
+/// the status bar's chip names the rate it beats at, live and on the
+/// take opened, so the user knows which rate to pick (Hugh 120 and
+/// Walter 153 on #2904): a 21,600 watch at a set 28,800, and a watch at
+/// 17,571 (−2,059 s/d at a set 18,000, #2338), whose opened take's cards
+/// read a stretch with no guess of the rate, so its whole take names it.
+#[test]
+fn the_chip_names_the_rate_heard_where_the_set_rate_disagrees() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let heard = |app: &TimegrapherApp| -> Vec<String> {
+        app.status_limits().into_iter().map(|l| l.0).collect()
+    };
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.bph = Some(28_800);
+    app.reset_session(48000, "syn".into());
+    let cfg = SynthConfig {
+        bph: 21_600,
+        duration_s: 40.0,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in audio.samples.chunks(960) {
+        live.push(b);
+    }
+    app.poll();
+    let r = app.card_reading().expect("a reading");
+    assert_eq!(r.rate_s_per_day, None, "{r:?}");
+    assert!(
+        heard(&app).contains(&"21600 bph heard".to_string()),
+        "{:?}",
+        heard(&app)
+    );
+    let base = std::env::temp_dir().join(format!("tg-chip-heard-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 18_000,
+        rate_s_per_day: -2059.0,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&base.join("off.wav"), &audio).unwrap();
+    std::fs::write(
+        base.join("session.toml"),
+        "bph = 18000\n\n[[recording]]\nfile = 'off.wav'\nposition = 'DU'\n",
+    )
+    .unwrap();
+    let mut opened = opened_take(&base);
+    let _ = std::fs::remove_dir_all(&base);
+    opened.bench.take.average_s = 10.0;
+    // Read as the window reads it in the background.
+    assert!(opened.whole_take().is_some());
+    assert!(
+        heard(&opened).contains(&"17571 bph heard".to_string()),
+        "{:?}",
+        heard(&opened)
+    );
+}
