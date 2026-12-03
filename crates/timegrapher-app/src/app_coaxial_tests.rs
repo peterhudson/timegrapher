@@ -145,10 +145,62 @@ fn the_beat_error_chip_falls_to_beta_before_the_count() {
 
 /// A co-axial's Amplitude and Beat Error chips say "beta" at every window
 /// width, in the shortest of core's forms that fits, never only "1 limit"
-/// or a bare warning chip (#2332, Norm's re-check: "1 limit" at 1280, no
-/// words at 1000 and 800). Live, Omega 8500 picked, as the shakedown ran.
+/// (#2332, Norm's re-check: "1 limit" at 1280, no words at 1000 and 800).
+/// The one exception is 800 in Quick Listen, where the Listen card's three
+/// icons leave the trend row too little room: there both cards keep a bare
+/// warning chip, its hover giving the whole sentence (Hugh on #2882).
+/// Live, Omega 8500 picked, as the shakedown ran.
 #[test]
-fn a_co_axial_cards_chips_say_beta_at_every_width() {
+fn a_co_axial_cards_chips_say_beta_wherever_it_fits() {
+    let ctx = super::tests::themed();
+    let mut apps = [false, true].map(listening_to_an_omega_8500);
+    for (quick_listen, w) in [
+        (false, 2560.0),
+        (false, 1920.0),
+        (false, 1280.0),
+        (false, 1000.0),
+        (false, 800.0),
+        (true, 1000.0),
+        (true, 900.0),
+        (true, 800.0),
+    ] {
+        let app = &mut apps[usize::from(quick_listen)];
+        let (row, text) = super::readouts_tests::card_row(app, &ctx, w, None);
+        let at = format!("{w}, Quick Listen {quick_listen}");
+        let beta = text
+            .lines()
+            .filter(|l| l.to_lowercase().contains("beta"))
+            .count();
+        let bare = quick_listen && w == 800.0;
+        assert_eq!(
+            beta,
+            if bare { 0 } else { 2 },
+            "Amplitude's and Beat Error's chips at {at}: {text}"
+        );
+        assert!(
+            !text.lines().any(|l| l == "1 limit"),
+            "a bare count at {at}: {text}"
+        );
+        // Both cards draw their chip, bare or not: never dropped.
+        let amplitude = row
+            .captions
+            .iter()
+            .find(|c| c.0 == "Amplitude" || c.0 == "Amp.")
+            .expect("the Amplitude card drawn")
+            .1;
+        let chips = row
+            .chips
+            .iter()
+            .filter(|c| c.left() >= amplitude.left() - 1.0)
+            .count();
+        assert_eq!(chips, 2, "Amplitude's and Beat Error's chips at {at}");
+    }
+}
+
+/// The app listening live to a synthetic Omega 8500 (25,200 bph, 190°,
+/// +3 s/d, 0.6 ms) for 60 s, its readings pinned; Quick Listen's three
+/// icons on the Listen card with `quick_listen`.
+fn listening_to_an_omega_8500(quick_listen: bool) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.set_calibre("Omega 8500".into());
     assert_eq!(app.escapement(), CoAxial);
@@ -171,19 +223,8 @@ fn a_co_axial_cards_chips_say_beta_at_every_width() {
     app.poll();
     app.refresh_trend();
     app.bench.panes_view.readings_pinned = true;
-    let ctx = super::tests::themed();
-    for w in [2560.0, 1920.0, 1280.0, 1000.0, 800.0] {
-        let (_, text) = super::readouts_tests::card_row(&mut app, &ctx, w, None);
-        let beta = text
-            .lines()
-            .filter(|l| l.to_lowercase().contains("beta"))
-            .count();
-        assert_eq!(beta, 2, "Amplitude's and Beat Error's chips at {w}: {text}");
-        assert!(
-            !text.lines().any(|l| l == "1 limit"),
-            "a bare count at {w}: {text}"
-        );
-    }
+    app.bench.recording.quick_listen = quick_listen;
+    app
 }
 
 /// The Beat Error chip says where a co-axial's beat error comes from in

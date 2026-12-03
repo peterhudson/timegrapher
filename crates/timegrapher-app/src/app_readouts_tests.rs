@@ -1464,13 +1464,13 @@ fn a_watch_heard_while_it_settles_is_no_missing_watch() {
 /// each caption's text, where it is drawn and the "?"s right of the first
 /// reading card's left edge; and each figure's size.
 pub(super) struct CardRow {
-    captions: Vec<(String, egui::Rect)>,
+    pub(super) captions: Vec<(String, egui::Rect)>,
     marks: usize,
     figures: Vec<f32>,
     /// The right edge of the rate's unit, "s/d", whole.
     rate_unit_right: Option<f32>,
     /// Where limits chips are drawn: rounded plates 18 pt tall.
-    chips: Vec<egui::Rect>,
+    pub(super) chips: Vec<egui::Rect>,
     /// Where each trend line's last point is drawn.
     last_points: Vec<egui::Pos2>,
 }
@@ -1690,6 +1690,41 @@ fn at_800_a_caveat_leaves_the_reading_cards_captions_whole() {
     assert!(
         !chip.expand(2.5).contains(*last),
         "the chip {chip:?} on the trend's last point {last:?}"
+    );
+}
+
+/// At 1000 the Rate card's limits chip has no room beside "Rate" and its
+/// "?", so it goes to the trend row's end, as the other cards' do, and is
+/// never dropped (Hugh, #1808; Trevor on #2882). A rate far from every
+/// standard rate on Auto gives the Rate card its one limit.
+#[test]
+fn at_1000_the_rate_cards_chip_goes_to_its_trend_row() {
+    let mut app = synthetic_set(60.0, -2174.4, None, |_| 280.0, |_| 0.0);
+    app.bench.panes_view.readings_pinned = true;
+    let caveats = app.reading().expect("a reading").caveats;
+    assert!(
+        !reading_limits("Rate", &caveats, 52.0, 30, false).is_empty(),
+        "a Rate limit: {caveats:?}"
+    );
+    let ctx = themed();
+    let (row, text) = card_row(&mut app, &ctx, 1000.0, None);
+    let rate = row.captions.iter().find(|c| c.0 == "Rate").expect("Rate").1;
+    let next = row.captions[1].1.left();
+    let chips: Vec<_> = row
+        .chips
+        .iter()
+        .filter(|c| c.left() >= rate.left() - 1.0 && c.right() <= next)
+        .collect();
+    assert_eq!(
+        chips.len(),
+        1,
+        "the Rate card's chip: {:?}\n{text}",
+        row.chips
+    );
+    assert!(
+        chips[0].top() > rate.bottom(),
+        "under the title row, at the trend row's end: {:?}",
+        chips[0]
     );
 }
 

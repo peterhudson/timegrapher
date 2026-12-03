@@ -193,7 +193,7 @@ help, opening on hover and kept open by a click; a card's limits chip
 moves to the right end of its trend row, under the figure, on all three
 cards alike. It moves there at any width where the title row has no
 room for any of its words beside the whole caption, so a co-axial's
-chips still say **Beta** at 1000 and 800. In Quick Listen on the
+chips still say **Beta** at 1000 and 800; only at 800 in Quick Listen, where the Listen card's three icons leave the trend row too little room, the chip shows its warning sign alone, and its hover gives the whole sentence. In Quick Listen on the
 microphone the Listen card holds a
 third icon, the headphones, and is 40 points wider at its compact and
 narrowest steps (180 and 168); only there do the reading cards go to
