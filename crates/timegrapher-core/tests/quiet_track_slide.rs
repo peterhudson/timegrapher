@@ -3,7 +3,7 @@
 
 use timegrapher_core::audio::Audio;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
-use timegrapher_core::stream::{analyze_samples, StreamConfig};
+use timegrapher_core::stream::{analyze_samples, StreamConfig, CHUNK_S};
 use timegrapher_core::synth::{generate, SynthConfig};
 
 /// The synth watch's own rate, s/d ([`SynthConfig`]'s default).
@@ -69,6 +69,82 @@ fn a_track_walked_off_the_count_gives_no_rate_from_the_walk() {
             }
         }
     }
+    assert!(off.is_empty(), "{off:#?}");
+}
+
+/// How far past the floor margins a heard reading near the floor may lie,
+/// s/d: the bound Norm accepted for the readings newly off on #2862.
+const PAST_MARGIN: f64 = 4.0;
+
+/// The heard readings of a synth watch at `snr_db`, opened on each of
+/// `bphs`, at each second over 2 to 60 s, wholly from `from_s` on, that
+/// read it further than the floor margins and [`PAST_MARGIN`] from its own
+/// rate, or at the wrong beat rate.
+fn read_past_the_margins(snr_db: f64, seed: u64, bphs: &[Option<u32>], from_s: f64) -> Vec<String> {
+    let a = watch(60.0, snr_db, seed);
+    let mut off = Vec::new();
+    for &bph in bphs {
+        let mut s = StreamConfig::default();
+        s.analysis.bph = bph;
+        let log = analyze_samples(&a.samples, a.sample_rate, &s);
+        let mut c = LiveConfig::default();
+        c.analysis.bph = bph;
+        let opened = LiveAnalyzer::from_log(log, c);
+        for t in 1..=60 {
+            for avg in [2.0, 4.0, 10.0, 20.0, 30.0, 60.0] {
+                if (t as f64) - avg < from_s {
+                    continue;
+                }
+                let r = opened.reading_at(t as f64, avg);
+                let heard = r.watch_heard && r.listening.is_none() && r.rate_s_per_day.is_some();
+                let margin = if r.beats_used >= SHORT_FIT_BEATS {
+                    FLOOR_RATE_MARGIN
+                } else {
+                    FLOOR_SHORT_MARGIN
+                };
+                let wrong = r.bph != Some(28_800)
+                    || r.rate_s_per_day
+                        .is_none_or(|v| (v - SYNTH_RATE).abs() > margin + PAST_MARGIN);
+                if heard && wrong {
+                    off.push(format!(
+                        "{snr_db} dB seed {seed} {bph:?} {t} s/{avg} s: {:?} {:?} on {} beats",
+                        r.bph, r.rate_s_per_day, r.beats_used
+                    ));
+                }
+            }
+        }
+    }
+    off
+}
+
+/// Norm 129's case on #2862: at 8 dB (seed 6) the track walks through the
+/// noise at the take's start before it finds the watch. The beats it took
+/// on that walk are slid, as later in a take, so no fit takes the walk as
+/// rate: opened, on Auto and set, every heard reading reads the watch
+/// within the floor margins and [`PAST_MARGIN`], or gives no figures. Read
+/// with the walk's beats good, it gave 548 s/d set and 17,305 s/d on Auto
+/// (Vernon 181).
+#[test]
+fn a_walk_to_the_watch_at_the_take_start_gives_no_rate() {
+    let off = read_past_the_margins(8.0, 6, &[None, Some(28_800)], f64::NEG_INFINITY);
+    assert!(off.is_empty(), "{off:#?}");
+}
+
+/// The watch's line, carried from one read of a take into the next
+/// (Norm 129 on #2862), keeps a walk out of the readings near the floor,
+/// opened and set to 28,800, every heard reading within the floor margins
+/// and [`PAST_MARGIN`]:
+/// - from the third pass's template read into the read on it: at 8.5 dB
+///   (seed 5), without it the read founds a line on a walk and reads
+///   +340 s/d at 21 s over 20 s on 104 beats;
+/// - from one stretch of the file ([`CHUNK_S`]) into the next: at 9 dB
+///   (seed 7), without it the second stretch reads +480.5 s/d at 51 s
+///   over 2 s. (A reading across the two stretches, 48 s over 2 s, reads
+///   −245 s/d on 8 beats either way, one of the 13 Norm accepted.)
+#[test]
+fn the_line_carried_between_reads_keeps_a_walk_out() {
+    let mut off = read_past_the_margins(8.5, 5, &[Some(28_800)], f64::NEG_INFINITY);
+    off.extend(read_past_the_margins(9.0, 7, &[Some(28_800)], CHUNK_S));
     assert!(off.is_empty(), "{off:#?}");
 }
 

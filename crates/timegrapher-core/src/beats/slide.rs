@@ -463,18 +463,7 @@ mod tests {
             FOUND_WINDOW * window,
             "no line yet"
         );
-        // A steady generator of normal draws (xorshift, Box-Muller).
-        let mut s: u64 = 2862;
-        let mut normal = || {
-            let mut u = [0.0; 2];
-            for v in &mut u {
-                s ^= s << 13;
-                s ^= s >> 7;
-                s ^= s << 17;
-                *v = ((s >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
-            }
-            (-2.0 * u[0].ln()).sqrt() * (std::f64::consts::TAU * u[1]).cos()
-        };
+        let mut normal = normals(2862);
         for k in 0..240 {
             let sd = if k < 40 { 0.0001 } else { 0.0015 } * fs;
             slide.found(
@@ -499,5 +488,104 @@ mod tests {
             window,
             "founding stops at the beat window"
         );
+    }
+
+    /// A steady generator of normal draws (xorshift, Box-Muller).
+    fn normals(mut s: u64) -> impl FnMut() -> f64 {
+        move || {
+            let mut u = [0.0; 2];
+            for v in &mut u {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                *v = ((s >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
+            }
+            (-2.0 * u[0].ln()).sqrt() * (std::f64::consts::TAU * u[1]).cos()
+        }
+    }
+
+    /// A clean watch, scattering 0.3 ms, whose rate bends smoothly (Vernon
+    /// 181 on #2862): steady, then its timing bends by 4 ms over the next
+    /// 64 beats (8 s), a rate change of 86 s/d, then steady at its new
+    /// rate. No beat within 1 ms of where the watch has it is slid: a line
+    /// fitted over [`LINE_BEATS`] follows the bend. Fitted over 128 beats,
+    /// as the YM42's 2 h take showed over 104 to 112 s, the line lags the
+    /// bend and slides the watch's own beats where it ends.
+    #[test]
+    fn a_clean_watch_whose_rate_bends_keeps_its_beats() {
+        let fs = 48_000.0;
+        let (per, window) = (0.125 * fs, super::super::BEAT_WINDOW_S * fs);
+        let bend = 0.004 * fs;
+        let mut normal = normals(2862);
+        let mut slide = Slide::default();
+        let mut near = Vec::new();
+        for k in 0..600i64 {
+            let j = (k - 200).clamp(0, 64) as f64;
+            let past = (k - 264).max(0) as f64;
+            let watch = k as f64 * per + bend * (j / 64.0).powi(2) + 2.0 * bend / 64.0 * past;
+            let t = watch + 0.0003 * fs * normal();
+            near.push((t - watch).abs() < 0.001 * fs);
+            slide.found((t, k), per, window, true, false);
+        }
+        let slid: Vec<usize> = slide
+            .finish()
+            .iter()
+            .enumerate()
+            .filter_map(|(k, (m, _))| m.filter(|_| near[k]).map(|_| k))
+            .collect();
+        assert!(slid.is_empty(), "the watch's own beats slid: {slid:?}");
+    }
+
+    /// A line scattering past the no-watch limit ([`NO_WATCH_JITTER_FRACTION`]
+    /// of the period) holds 3 times that limit, not 3 times its scatter
+    /// (Norm 129 on #2862).
+    #[test]
+    fn a_line_scattering_past_the_no_watch_limit_holds_only_to_it() {
+        let fs = 48_000.0;
+        let (per, window) = (0.125 * fs, super::super::BEAT_WINDOW_S * fs);
+        let mut normal = normals(129);
+        let mut slide = Slide {
+            line: Some(([Some(0.0), Some(0.0)], per)),
+            ..Slide::default()
+        };
+        slide.on = (0..LINE_BEATS as i64)
+            .map(|k| (k as f64 * per + 0.010 * fs * normal(), k))
+            .collect();
+        let cap = NO_WATCH_JITTER_FRACTION * per;
+        let sd = slide.scatter().expect("a line with its scatter");
+        assert!(sd > cap, "the line scatters past the limit: {sd} vs {cap}");
+        assert!(
+            (slide.hold_window(window) - 3.0 * cap).abs() < 1e-9,
+            "{} vs {}",
+            slide.hold_window(window),
+            3.0 * cap
+        );
+    }
+
+    /// [`FOUND_ON`] - 1 beats on a line, then `off` beats off it, then one
+    /// more on it: with [`STRAY`] off it, the run is ended and no line is
+    /// founded; with one fewer, the line is founded.
+    #[test]
+    fn as_many_strays_as_stray_end_a_line_being_founded() {
+        let fs = 48_000.0;
+        let (per, window) = (0.125 * fs, super::super::BEAT_WINDOW_S * fs);
+        let founds = |off: usize| {
+            let mut slide = Slide::default();
+            let mut k = 0i64;
+            let mut beat = |slide: &mut Slide, d: f64| {
+                slide.found((k as f64 * per + d, k), per, window, true, false);
+                k += 1;
+            };
+            for _ in 1..FOUND_ON {
+                beat(&mut slide, 0.0);
+            }
+            for _ in 0..off {
+                beat(&mut slide, 0.005 * fs);
+            }
+            beat(&mut slide, 0.0);
+            slide.line.is_some()
+        };
+        assert!(!founds(STRAY), "{STRAY} strays end the run");
+        assert!(founds(STRAY - 1), "{} strays do not", STRAY - 1);
     }
 }
