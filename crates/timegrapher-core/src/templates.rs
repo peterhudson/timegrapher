@@ -103,7 +103,8 @@ impl Template {
 }
 
 /// What [`detect_for`] finds: the beats, the templates they were tracked
-/// on, and the level to carry on to the sound after ([`detect_after`]).
+/// on, and the level to carry on to the sound after
+/// ([`crate::beats::detect_after_at`]).
 #[derive(Debug, Clone)]
 pub struct Detected {
     pub beats: Vec<Beat>,

@@ -748,20 +748,9 @@ pub(crate) fn drop_offset(template: &[f32], fs: f64, origin: usize) -> Option<f6
 
 /// Find every beat by correlating with a given template, on sound that
 /// follows sound already tracked, whose typical beat matched the template
-/// at `level`: returns the beats
-/// and the level to carry on to the sound after. A stretch heard as
-/// silence then gives no beats, rather than the noise's peaks (#609).
-pub fn detect_after(
-    env: &[f32],
-    fs: f64,
-    bph: u32,
-    template: &[f32],
-    level: Option<f32>,
-) -> (Vec<Beat>, Option<f32>) {
-    detect_after_at(env, fs, bph, template, None, level, 0.0)
-}
-
-/// [`detect_after`] on sound that starts `off` seconds into the take, so
+/// at `level`: returns the beats and the level to carry on to the sound
+/// after. A stretch heard as silence then gives no beats, rather than the
+/// noise's peaks (#609). The sound starts `off` seconds into the take, so
 /// that each beat is put on its drop on the take's own grid of
 /// [`DROP_BLOCK_S`] ([`onto_the_drop`]), the same however the sound is
 /// cut into reads; with a co-axial's `sides`, on the sound its own side's
