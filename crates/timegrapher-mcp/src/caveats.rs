@@ -465,6 +465,37 @@ mod tests {
         );
     }
 
+    /// A watch beating at another rate than the one set: MCP says the
+    /// rate heard from the `analyze/3` document itself, as the CLI's text
+    /// does (Max 121 on #2904).
+    #[test]
+    fn a_watch_at_another_rate_is_named_from_the_document() {
+        use timegrapher_core::analysis::{analyze, AnalysisConfig};
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let audio = generate(
+            &SynthConfig {
+                bph: 21_600,
+                duration_s: 60.0,
+                snr_db: 26.0,
+                rate_s_per_day: 5.0,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        let cfg = AnalysisConfig {
+            bph: Some(28_800),
+            ..Default::default()
+        };
+        let doc =
+            timegrapher_core::analyze_doc::body(&analyze(&audio, &cfg).summary, None).unwrap();
+        assert_eq!(
+            no_regular_beat(&doc, doc["bph_set"].as_f64()),
+            "Heard at 21600 bph, not at the beat rate set. There are no rate, amplitude or \
+             beat error readings."
+        );
+    }
+
     #[test]
     fn the_views_get_the_no_regular_beat_sentence() {
         let said = "No regular beat found (timing scatter 8.6 ms, 6.9% of a beat). There are \

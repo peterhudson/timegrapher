@@ -515,7 +515,7 @@ impl Measurement {
     /// ([`Self::heard_at_another_rate`]).
     ///
     /// At a rate set, the reading says where the set rate disagrees with
-    /// the beat rate heard ([`crate::set_rate::disagrees`], #2338): a log
+    /// the beat rate heard ([`crate::set_rate::disagrees_with`], #2338): a log
     /// keeps no guess, so only where the lock's rate
     /// ([`crate::analysis::lock_rate_of`]) is out of reach of the rate
     /// set, naming the beat rate heard over this reading
@@ -524,15 +524,18 @@ impl Measurement {
         if crate::analysis::lock_off_standard(bph_set, log) {
             self.read_off_standard(log.bph);
         }
+        let no_watch = crate::measure::no_watch_reason_in(&self.caveats);
         let heard = crate::set_rate::disagrees_with(
             bph_set,
             (
-                crate::set_rate::judged(
-                    self.watch_heard,
-                    crate::measure::no_watch_reason_in(&self.caveats),
-                ),
+                crate::set_rate::judged(self.watch_heard, no_watch),
                 self.awaiting,
             ),
+            no_watch != Some(crate::measure::NoWatchReason::SkipsPlaces)
+                && crate::measure::skipped_places::holds_every_place(
+                    &log.beats[stretch_beats(&log.beats, self.start_s, self.end_s)],
+                    self.start_s,
+                ),
             None,
             crate::analysis::lock_rate_of(log),
             self.measured(log.bph).map(|m| m.bph),

@@ -76,6 +76,24 @@ pub fn skips_places(beats: &[Beat], from_s: f64) -> bool {
     skips(0) && skips(1) || alone(0) || alone(1)
 }
 
+/// Whether the beats of `beats` from `from_s` on are known to fall on
+/// every place of the beat rate they were found at: on both sides enough
+/// good beats to judge every cycle ([`LEAST_BEATS_PER_PLACE`] per place
+/// at [`LONGEST_CYCLE`]), and no place skipped ([`skips_places`]). Only
+/// then is a fit at that rate the watch's own beats, whose rate is a
+/// measurement (Norm 142 on #2904, #2918).
+pub fn holds_every_place(beats: &[Beat], from_s: f64) -> bool {
+    let from = &beats[beats.partition_point(|b| b.time < from_s)..];
+    let least = LEAST_BEATS_PER_PLACE.saturating_mul(places(LONGEST_CYCLE));
+    let enough = |side: i64| {
+        from.iter()
+            .filter(|b| b.is_good() && b.index.rem_euclid(2) == side)
+            .count()
+            >= least
+    };
+    enough(0) && enough(1) && !skips_places(beats, from_s)
+}
+
 /// The places in a cycle of `cycle` oscillations.
 fn places(cycle: i64) -> usize {
     usize::try_from(cycle).unwrap_or(usize::MAX)

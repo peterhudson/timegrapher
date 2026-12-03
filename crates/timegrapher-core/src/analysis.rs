@@ -213,7 +213,9 @@ impl Summary {
     /// ([`crate::measure::watch_beats`]), and `beats_missing` follows from
     /// that share by its one rule, with its caveat. No rate is heard in
     /// noise: `bph_heard` and the `set_rate_disagrees` caveat are left
-    /// out, and with no rate set, so is `timing_scatter_fraction`, a
+    /// out, but for a watch beating at another rate, whose beats skip
+    /// places and whose rate heard is named ([`crate::set_rate::judged`]),
+    /// and with no rate set, so is `timing_scatter_fraction`, a
     /// share of a rate guessed from noise. `jitter_us` stays, the
     /// evidence. Only the documents that count beats this way call it
     /// (`analyze/3`, [`crate::analyze_doc::body`]); the verdict itself
@@ -226,17 +228,22 @@ impl Summary {
             crate::measure::watch_beats(false, self.beats_found, self.bph, self.bph_set);
         self.beats_found = found;
         self.beats_found_fraction = 0.0;
-        self.bph_heard = None;
+        // The rate heard stays where a set rate is still judged: a watch
+        // beating at another rate, whose beats skip places (Max 121 on
+        // #2904, `set_rate::judged`).
+        let judged =
+            crate::set_rate::judged(false, crate::measure::no_watch_reason_in(&self.caveats));
+        if !judged {
+            self.bph_heard = None;
+        }
         if bph.is_none() {
             self.timing_scatter_fraction = None;
         }
         self.doubts.beats_missing = crate::measure::beats_missing(self.beats_found_fraction);
-        self.caveats.retain(|c| {
-            !matches!(
-                c,
-                crate::measure::Caveat::BeatsMissing { .. }
-                    | crate::measure::Caveat::SetRateDisagrees { .. }
-            )
+        self.caveats.retain(|c| match c {
+            crate::measure::Caveat::BeatsMissing { .. } => false,
+            crate::measure::Caveat::SetRateDisagrees { .. } => judged,
+            _ => true,
         });
         if self.doubts.beats_missing {
             crate::measure::add(
@@ -660,6 +667,10 @@ struct Heard {
     expected: f64,
     clipping: Clipping,
     usb_clock: Option<UsbClock>,
+    /// The beats after any lead of noise are enough to judge and fall on
+    /// every place of the rate's
+    /// ([`crate::measure::skipped_places::holds_every_place`]).
+    every_place: bool,
 }
 
 /// The shape of a take's beats in `env` at `fs`, on its fitted beat period.
@@ -739,15 +750,17 @@ fn hear(
         expected: crate::beats::expected_beats(listened_s, bph),
         clipping: Clipping::measure(&audio.samples, fs, beats),
         usb_clock: usbclock::measure(&audio.samples, audio.sample_rate),
+        every_place: crate::measure::skipped_places::holds_every_place(beats, from_s),
     }
 }
 
 /// The beat rate heard that the rate set disagrees with
-/// ([`crate::set_rate::disagrees`], Norm on #2326): judged at the rate
+/// ([`crate::set_rate::disagrees_with`], Norm on #2326): judged at the rate
 /// set, `bph`, against the rate `guessed` from the sound and the lock's
 /// rate `lock_rate` ([`crate::timing::lock_rate`]), only where a watch is
-/// heard; naming the beat rate heard over the whole take on the clock its
-/// rate is read on (its USB lines' where they apply).
+/// heard, the rate measured first where the beats hold every place
+/// (Norm 142 on #2904); naming the beat rate heard over the whole take
+/// on the clock its rate is read on (its USB lines' where they apply).
 fn set_rate_heard(
     cfg: &AnalysisConfig,
     (bph, guessed): (u32, u32),
@@ -768,7 +781,14 @@ fn set_rate_heard(
         crate::set_rate::judged(heard.no_watch.is_none(), heard.no_watch),
         heard.awaiting,
     );
-    crate::set_rate::disagrees(cfg.bph, verdict, guessed, lock_rate, measured)
+    crate::set_rate::disagrees_with(
+        cfg.bph,
+        verdict,
+        heard.every_place,
+        Some(guessed),
+        lock_rate,
+        measured,
+    )
 }
 
 /// A whole take's assessment, from its `jumps` and the jumps that name

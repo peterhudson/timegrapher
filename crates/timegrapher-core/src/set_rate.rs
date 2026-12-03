@@ -254,6 +254,16 @@ pub fn neighbours(bph: u32) -> (Option<u32>, Option<u32>) {
     )
 }
 
+/// Whether a reading's set rate is judged against the watch
+/// ([`disagrees_with`]): where a watch is heard (`watch_heard`), or where the
+/// reason none is, `no_watch`, is that its beats skip places of the set
+/// rate's ([`crate::measure::NoWatchReason::SkipsPlaces`]): a watch
+/// beating at another rate, whose rate heard is named while its figures
+/// are withheld (Hugh 120 on #2904, Norm's other option on #2656).
+pub fn judged(watch_heard: bool, no_watch: Option<crate::measure::NoWatchReason>) -> bool {
+    watch_heard || no_watch == Some(crate::measure::NoWatchReason::SkipsPlaces)
+}
+
 /// The beat rate heard that a set rate disagrees with, bph, the one rule
 /// for `bph_heard` and the caveat `set_rate_disagrees` on every surface
 /// (Norm 73 and Norm 84 on #2326): none on Auto (`set` none), and none
@@ -266,52 +276,34 @@ pub fn neighbours(bph: u32) -> (Option<u32>, Option<u32>) {
 /// the set rate over the lock, `lock_rate` s/d, is out of
 /// [`crate::timing::in_standard_reach`], and then the beat rate heard,
 /// `measured_bph`, is named to a whole bph. The s/d read at the set rate
-/// stays: only the caveat is added.
-pub fn disagrees(
-    set: Option<u32>,
-    (watch_heard, awaiting): (bool, bool),
-    guessed: u32,
-    lock_rate: Option<f64>,
-    measured_bph: Option<f64>,
-) -> Option<u32> {
-    disagrees_with(
-        set,
-        (watch_heard, awaiting),
-        Some(guessed),
-        lock_rate,
-        measured_bph,
-    )
-}
-
-/// Whether a reading's set rate is judged against the watch
-/// ([`disagrees`]): where a watch is heard (`watch_heard`), or where the
-/// reason none is, `no_watch`, is that its beats skip places of the set
-/// rate's ([`crate::measure::NoWatchReason::SkipsPlaces`]): a watch
-/// beating at another rate, whose rate heard is named while its figures
-/// are withheld (Hugh 120 on #2904, Norm's other option on #2656).
-pub fn judged(watch_heard: bool, no_watch: Option<crate::measure::NoWatchReason>) -> bool {
-    watch_heard || no_watch == Some(crate::measure::NoWatchReason::SkipsPlaces)
-}
-
-/// [`disagrees`] for a reader that may keep no guess of the rate, as a
-/// take's beat log keeps none (#2338): with `guessed` none, only test
-/// (b) is judged, the rate read at the set rate over the lock.
+/// stays: only the caveat is added. A reader that keeps no guess, as a
+/// take's beat log keeps none (#2338), passes `guessed` none: only test
+/// (b) is judged then.
+///
+/// Test (b) is judged first, naming the rate measured, where the beats
+/// are known to fall on every place of the set rate's (`every_place`,
+/// [`crate::measure::skipped_places::holds_every_place`]): the fit at the
+/// set rate is the watch's own beats then. Where they skip places, or are
+/// too few yet to tell, the fit may be an alias's and its rate means
+/// nothing, so only the guess, under (a), names the rate (Norm 142 on
+/// #2904, amending Norm 73 on #2326; #2918). A watch at 17,571 set to
+/// 18,000 is named 17,571 on every surface, never the guess 17,280 it
+/// would read +1,370 s/d at.
 pub fn disagrees_with(
     set: Option<u32>,
     (watch_heard, awaiting): (bool, bool),
+    every_place: bool,
     guessed: Option<u32>,
     lock_rate: Option<f64>,
     measured_bph: Option<f64>,
 ) -> Option<u32> {
     let set = set.filter(|_| watch_heard && !awaiting)?;
-    let (below, above) = neighbours(set);
-    if let Some(g) = guessed.filter(|&g| Some(g) != below && Some(g) != above) {
-        return Some(g);
-    }
     let off = lock_rate.is_some_and(|r| r.is_finite() && !crate::timing::in_standard_reach(r));
-    measured_bph
-        .filter(|b| off && b.is_finite() && *b > 0.0)
-        .map(|b| b.round_ties_even() as u32)
+    let measured = measured_bph
+        .filter(|b| every_place && off && b.is_finite() && *b > 0.0)
+        .map(|b| b.round_ties_even() as u32);
+    let (below, above) = neighbours(set);
+    measured.or_else(|| guessed.filter(|&g| Some(g) != below && Some(g) != above))
 }
 
 #[cfg(test)]

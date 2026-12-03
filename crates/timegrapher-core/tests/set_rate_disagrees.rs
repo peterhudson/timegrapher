@@ -1,5 +1,5 @@
 //! A set beat rate said to disagree with the watch (Norm 73 and Norm 84
-//! on #2326): `set_rate::disagrees`, the one rule. A set rate disagrees
+//! on #2326): `set_rate::disagrees_with`, the one rule. A set rate disagrees
 //! where the rate guessed from the sound is neither standard rate beside
 //! it (the guess is named), or where the rate read at it is beyond
 //! `beats::STANDARD_REACH_S_PER_DAY` (the beat rate heard is named, to a
@@ -10,7 +10,7 @@ use timegrapher_core::analysis::{analyze, AnalysisConfig, Summary};
 use timegrapher_core::audio::Audio;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
 use timegrapher_core::measure::Caveat;
-use timegrapher_core::set_rate::{disagrees, neighbours};
+use timegrapher_core::set_rate::{disagrees_with, neighbours};
 use timegrapher_core::synth::{generate, SynthConfig};
 
 /// A synthetic balance beating `bph` at 280° for 40 s, seed 1, gaining
@@ -103,6 +103,17 @@ fn a_watch_typed_inside_the_gap_reads_no_watch_only() {
         .any(|c| matches!(c, Caveat::NoWatch { .. })));
 }
 
+/// The rule for a reader with a guess, whose beats hold every place.
+fn disagrees(
+    set: Option<u32>,
+    verdict: (bool, bool),
+    guessed: u32,
+    lock_rate: Option<f64>,
+    measured_bph: Option<f64>,
+) -> Option<u32> {
+    disagrees_with(set, verdict, true, Some(guessed), lock_rate, measured_bph)
+}
+
 /// The rule alone: the neighbours of a set rate, a standard rate its own;
 /// a guess beside a typed rate agrees; the reach is 1000 s/d, inclusive;
 /// nothing on Auto or with no watch heard.
@@ -123,9 +134,11 @@ fn the_rule() {
         disagrees(Some(17_570), (true, false), 21_600, Some(0.0), m),
         Some(21_600)
     );
+    // (b) before (a) where the beats hold every place: the rate measured,
+    // not the guess (Norm 142 on #2904, amending Norm 73; #2918).
     assert_eq!(
         disagrees(Some(18_000), (true, false), 17_280, Some(-2_064.0), m),
-        Some(17_280)
+        Some(17_570)
     );
     assert_eq!(
         disagrees(Some(18_000), (true, false), 18_000, Some(-2_064.0), m),

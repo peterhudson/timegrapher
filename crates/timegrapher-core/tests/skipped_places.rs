@@ -395,3 +395,104 @@ fn a_clock_ticking_beside_the_watch_skips_no_place() {
         assert!((rate - 5.0).abs() < 1.5, "{bph}: {rate}");
     }
 }
+
+/// A watch beating at 17,571 bph (18,000 at −2,059 s/d) at a set 18,000 is
+/// named at the rate measured, 17,571, on every surface: live every second
+/// from 20 s at 10 s and 60 s averages, `analyze`, and a take's reading
+/// as it reopens; never the guess 17,280, at which it would read about
+/// +1,370 s/d (Norm 142 on #2904, #2918). Its beats fall on every place
+/// of 18,000's, so the fit there is the watch's own. Where the beats skip
+/// places, the guess names the rate (21,600 at a set 28,800, above).
+#[test]
+fn the_rate_measured_is_named_where_the_beats_hold_every_place() {
+    for (snr_db, secs) in [(30.0, 40.0), (26.0, 60.0), (26.0, 90.0)] {
+        let audio = watch(18_000, snr_db, 1, secs, -2059.0);
+        let at = format!("{snr_db} dB, {secs} s");
+        let mut l = LiveAnalyzer::new(
+            audio.sample_rate,
+            LiveConfig {
+                analysis: AnalysisConfig {
+                    bph: Some(18_000),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        for (second, c) in audio.samples.chunks(audio.sample_rate as usize).enumerate() {
+            l.push(c);
+            if second + 1 < 20 {
+                continue;
+            }
+            for average in [10.0, 60.0] {
+                let r = l.reading(average);
+                assert!(
+                    r.caveats
+                        .contains(&Caveat::SetRateDisagrees { heard: 17_571 }),
+                    "live, {at}, {} s over {average} s: {:?}",
+                    second + 1,
+                    r.caveats
+                );
+            }
+        }
+        let cfg = AnalysisConfig {
+            bph: Some(18_000),
+            ..Default::default()
+        };
+        let a = timegrapher_core::analysis::analyze(&audio, &cfg).summary;
+        assert_eq!(a.bph_heard, Some(17_571), "analyze, {at}: {:?}", a.caveats);
+        let m = read_at(&audio, 18_000, &format!("measured-{secs}"));
+        assert!(
+            m.caveats
+                .contains(&Caveat::SetRateDisagrees { heard: 17_571 }),
+            "take, {at}: {:?}",
+            m.caveats
+        );
+    }
+    // The order in the one rule: the guess only where the beats are not
+    // known to hold every place.
+    use timegrapher_core::set_rate::disagrees_with;
+    let m = Some(17_570.6);
+    let verdict = (true, false);
+    let both = |every| {
+        disagrees_with(
+            Some(18_000),
+            verdict,
+            every,
+            Some(17_280),
+            Some(-2_059.0),
+            m,
+        )
+    };
+    assert_eq!(both(true), Some(17_571));
+    assert_eq!(both(false), Some(17_280));
+}
+
+/// The `analyze/3` document, which agents and MCP read, names the rate
+/// heard as the text does: 21,600 read at a set 28,800 gives `bph_heard`
+/// 21600, the caveat `set_rate_disagrees` naming it, and no figures
+/// (Max 121 on #2904).
+#[test]
+fn the_analyze_document_names_the_rate_heard() {
+    let cfg = AnalysisConfig {
+        bph: Some(28_800),
+        ..Default::default()
+    };
+    let s = timegrapher_core::analysis::analyze(&watch(21_600, 26.0, 1, 60.0, 5.0), &cfg).summary;
+    let doc = timegrapher_core::analyze_doc::body(&s, None).unwrap();
+    assert_eq!(doc["watch_heard"], false, "{doc}");
+    assert_eq!(doc["bph_heard"], 21_600, "{doc}");
+    assert!(doc["rate_s_per_day"].is_null(), "{doc}");
+    let caveats = doc["caveats"].as_array().unwrap();
+    assert!(
+        caveats
+            .iter()
+            .any(|c| c["code"] == "set_rate_disagrees" && c["heard"] == 21_600),
+        "{doc}"
+    );
+    assert!(
+        caveats
+            .iter()
+            .any(|c| c["code"] == "no_watch" && c["reason"] == "skips_places"),
+        "{doc}"
+    );
+}
