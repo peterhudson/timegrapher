@@ -441,6 +441,8 @@ fn poise_body(
         info_beside_w: INFO_BESIDE_W,
         rule_h: PICTURE_H,
         top: false,
+        // With every view off, core's words go under the table (#1863).
+        under: !view.contains(&true),
     };
     // A take that is done (no test on the Bench and no sound coming in,
     // Trevor on #1622): no more stops will come.
@@ -2272,6 +2274,64 @@ mod tests {
             let moved = mean_name_off(&dial, (bearing, mean, size), (&drawn(&[under]), &[]), false);
             assert_ne!(moved, bearing, "{under:?}");
             assert_eq!((moved - bearing).abs(), hours().1 / 2.0);
+        }
+    }
+
+    /// With every view off, core's words on the fit sit under the table,
+    /// at its left, not alone in an empty column beside it (#1863, Hugh on
+    /// #1853); with a view on, they stay over the picture beside it.
+    #[test]
+    fn with_every_view_off_the_fit_line_goes_under_the_table() {
+        let place = |view: [bool; 3]| {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1600.0, 900.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = None;
+            for _ in 0..2 {
+                out = Some(ctx.run(input.clone(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        poise_body(
+                            ui,
+                            (None, None, None),
+                            (None, &[], false),
+                            None,
+                            (view, false, None),
+                            ((20.0, 60.0), None, false),
+                        );
+                    });
+                }));
+            }
+            let out = out.expect("a frame");
+            let at = |starts: &str| {
+                out.shapes
+                    .iter()
+                    .find_map(|c| match &c.shape {
+                        egui::Shape::Text(t) if t.galley.text().starts_with(starts) => {
+                            Some(t.galley.rect.translate(t.pos.to_vec2()))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("{starts:?} drawn with {view:?}"))
+            };
+            (at("New Test leads"), at(&poise::pending_text()))
+        };
+        let (about, fit) = place([false; 3]);
+        assert!(fit.top() > about.bottom(), "{fit:?} under {about:?}");
+        assert!((fit.left() - about.left()).abs() < 1.0, "{fit:?} {about:?}");
+        for view in [
+            [true, false, false],
+            [false, true, false],
+            [false, false, true],
+        ] {
+            let (about, fit) = place(view);
+            assert!(fit.left() > about.right(), "{view:?}: {fit:?} {about:?}");
+            assert!(fit.top() < about.bottom(), "{view:?}: {fit:?} {about:?}");
         }
     }
 
