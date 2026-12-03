@@ -174,11 +174,62 @@ pub fn sourced_indices_over(
         amplitude_mean: group_mean(&positions, Amplitude, None),
         beat_error_mean: group_mean(&positions, BeatError, None),
         d_beat_error: spread(beat_errors.iter().copied()),
+        beat_error_max: largest_beat_error(&positions),
         beat_error_source: selected.beat_error_source,
         beat_error_sources: selected.beat_error_sources,
         caveats: source_caveats(&selected, figures.iter()),
         positions,
     }
+}
+
+/// The largest unsigned beat error over a state's positions, ms, and the
+/// position it was read in (#2364).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct LargestBeatError {
+    pub position: Position,
+    pub beat_error_ms: f64,
+}
+
+impl LargestBeatError {
+    /// The figure and where it was read, "0.45 ms in Dial Up (DU)": the
+    /// words every report gives it in.
+    pub fn words(self) -> String {
+        format!(
+            "{} ms in {}",
+            crate::figure_text::fixed_text(
+                self.beat_error_ms,
+                crate::figure_text::base_digits::BEAT_ERROR
+            ),
+            self.position.display_label()
+        )
+    }
+}
+
+/// The largest of the positions' unsigned beat errors and its position:
+/// the one place it is chosen (#2364). It follows the mean's rules: only
+/// the source [`select_beat_errors`] picks over every position counts,
+/// and it needs [`MEAN_LEAST_POSITIONS`] positions of that source, as the
+/// largest of one position is that position. Of equal values, the first
+/// in `positions`' order is named.
+pub fn largest_beat_error(positions: &[PositionValue]) -> Option<LargestBeatError> {
+    let selected = select_beat_errors(
+        positions
+            .iter()
+            .map(|v| v.beat_error_ms.zip(v.beat_error_source)),
+    );
+    if selected.values.len() < MEAN_LEAST_POSITIONS {
+        return None;
+    }
+    let (i, value) =
+        selected
+            .values
+            .iter()
+            .copied()
+            .reduce(|best, next| if next.1 > best.1 { next } else { best })?;
+    Some(LargestBeatError {
+        position: positions[i].position,
+        beat_error_ms: value,
+    })
 }
 
 /// Horizontal (dial up and down) or vertical (crown or any upright
@@ -803,6 +854,57 @@ mod tests {
             s.caveats.as_slice(),
             [crate::measure::Caveat::FROM_DROP]
         ));
+    }
+    /// The largest beat error is the largest of the chosen source's
+    /// positions and names its position (#2364): a larger drop figure
+    /// beside unlock ones never wins, a tie names the first in the test's
+    /// order, and one position of the source gives none, as the mean does.
+    #[test]
+    fn the_largest_beat_error_names_its_position_from_the_chosen_source() {
+        use BeatErrorSource::{Drop as D, Unlock as U};
+        let s = sourced_indices(
+            Some(0.0),
+            &[
+                row(Position::CH, 0.2, U),
+                row(Position::H6, 0.7, U),
+                row(Position::H3, 0.5, U),
+                row(Position::CB, 9.0, D),
+            ],
+        );
+        assert_eq!(
+            s.beat_error_max,
+            Some(LargestBeatError {
+                position: Position::H6,
+                beat_error_ms: 0.7
+            })
+        );
+        assert_eq!(
+            s.beat_error_max.unwrap().words(),
+            "0.70 ms in Crown Left (CL, 6H)"
+        );
+        let tie = sourced_indices(
+            Some(0.0),
+            &[row(Position::H3, 0.4, U), row(Position::CB, 0.4, U)],
+        );
+        let named = tie.beat_error_max.map(|m| m.position);
+        assert_eq!(named, Some(Position::CB), "Position::ALL puts CB before 3H");
+        let one = sourced_indices(
+            Some(0.0),
+            &[row(Position::CH, 0.3, U), row(Position::CB, 0.9, D)],
+        );
+        assert_eq!(one.beat_error_max, None);
+        let none = sourced_indices(
+            Some(0.0),
+            &[(
+                Position::CH,
+                Some(1.0),
+                Some(280.0),
+                Some(0.4),
+                None,
+                FigureSes::NONE,
+            )],
+        );
+        assert_eq!(none.beat_error_max, None);
     }
     #[test]
     fn unknown_source_rows_never_enter_beat_error_aggregates() {

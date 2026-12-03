@@ -1619,7 +1619,7 @@ fn print_states(s: &Session) {
     println!();
     for st in &r.states {
         println!(
-            "{:<21} X {} s/d (H {}, V {}); D {} s/d, {} deg; DVH {} s/d, {} deg; Di {} s/d",
+            "{:<21} X {} s/d (H {}, V {}); D {} s/d, {} deg; DVH {} s/d, {} deg; Di {} s/d; largest beat error {}",
             {
                 let w = wind_state(st.wind_h);
                 w[..1].to_uppercase() + &w[1..]
@@ -1631,7 +1631,8 @@ fn print_states(s: &Session) {
             opt(st.d_amplitude, 0),
             signed(st.dvh_rate, 1),
             signed(st.dvh_amplitude, 0),
-            signed(st.di, 1)
+            signed(st.di, 1),
+            st.beat_error_max.map_or_else(|| "-".into(), |m| m.words())
         );
     }
     for i in &r.isochronism {

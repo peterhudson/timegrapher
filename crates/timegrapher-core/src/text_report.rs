@@ -93,7 +93,9 @@ pub fn positions(header: &Header, readings: &[Reading], earlier: Option<Earlier>
 
 /// [`positions`] with the six rows in `order`, the order of the table the
 /// report is of (an opened take's, in the card's order, #1705). `order`
-/// holds the six; the figures under the rows don't depend on it.
+/// holds the six; the figures under the rows don't depend on it, save
+/// that of two positions with exactly the same largest beat error the
+/// first in `order` is named ([`session::largest_beat_error`]).
 pub fn positions_in(
     header: &Header,
     readings: &[Reading],
@@ -136,6 +138,7 @@ pub fn positions_of(
             "Vertical less horizontal amplitude",
             unit(signed(ix.dvh_amplitude, base_digits::AMPLITUDE), "°"),
         ),
+        ("Largest beat error", largest_beat_error(&ix)),
     ]);
     if let Some(e) = earlier {
         out += &comparison(e, figures);
@@ -194,6 +197,13 @@ fn heading(title: &str, h: &Header) -> String {
     out += &facts(&lines);
     out.push('\n');
     out
+}
+
+/// The largest beat error and the position it was read in (core
+/// [`session::largest_beat_error`], #2364); a dash when there is none.
+fn largest_beat_error(ix: &StateIndices) -> String {
+    ix.beat_error_max
+        .map_or_else(|| MISSING.to_string(), |m| m.words())
 }
 
 /// Seconds in each position, "20 s in each position".

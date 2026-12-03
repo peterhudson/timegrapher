@@ -35,6 +35,7 @@ takes[].duration_s number
 takes[].incomplete bool
 takes[].name string
 takes[].named_start null
+takes[].notes null
 takes[].path string
 takes[].positions array
 takes[].reading object
