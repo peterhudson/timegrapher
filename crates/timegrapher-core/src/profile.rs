@@ -727,6 +727,34 @@ mod tests {
         assert_eq!(no_edges.amplitude_at(osc, 52.0), None);
     }
 
+    /// A profile's amplitude it has is scaled and gated at the new lift,
+    /// not the old (#2853): 90° at 59° reads 79.32° at 52°, over that
+    /// lift's 74.3° floor, though under 59°'s 84.3°.
+    #[test]
+    fn a_profiles_amplitude_is_gated_at_the_new_lift() {
+        let p = TickProfile {
+            side: Side::A,
+            beats: 10,
+            t0_ms: -5.0,
+            step_ms: 0.1,
+            median: Vec::new(),
+            p10: Vec::new(),
+            p90: Vec::new(),
+            floor: 0.0,
+            unlock_ms: None,
+            drop_ms: None,
+            peak_ms: None,
+            amplitude_deg: Some(90.0),
+            sound1_ms: None,
+            sound2_ms: None,
+            sound3_ms: None,
+            drop_not_apart: false,
+        };
+        let a = p.at_lift(0.25, 59.0, 52.0).expect("read at 52°");
+        assert!((a - 90.0 * 52.0 / 59.0).abs() < 1e-9, "{a}");
+        assert_eq!(format!("{a:.2}"), "79.32");
+    }
+
     /// One side's good beats from `from_s` up to but not at `to_s`, each
     /// cut out where [`snippet`] cuts it.
     #[test]

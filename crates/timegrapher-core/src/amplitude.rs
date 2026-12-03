@@ -2537,6 +2537,37 @@ mod tests {
         }
     }
 
+    /// A side with an amplitude but no edges kept is scaled and gated at
+    /// the new lift, not the old (#2853): 90° at 59° reads 79.32° at 52°,
+    /// over that lift's 74.3° floor, though under 59°'s 84.3°.
+    #[test]
+    fn a_side_without_edges_is_gated_at_the_new_lift() {
+        let mut w = AmplitudeWindow {
+            start_s: 0.0,
+            end_s: 2.0,
+            even_deg: Some(90.0),
+            odd_deg: None,
+            beat_error_ms: Some(0.1),
+            beat_error_unlock_ms: None,
+            even_unlock_ms: None,
+            odd_unlock_ms: None,
+            even_drop_ms: None,
+            odd_drop_ms: None,
+            extra: None,
+            sound_1: [f32::NAN; 2],
+        };
+        at_lift(
+            &mut w,
+            0.25,
+            59.0,
+            52.0,
+            crate::escapement::Escapement::SwissLever,
+        );
+        let a = w.even_deg.expect("read at 52°");
+        assert!((a - 90.0 * 52.0 / 59.0).abs() < 1e-9, "{a}");
+        assert_eq!(format!("{a:.2}"), "79.32");
+    }
+
     /// [`SEARCH_LIFT_DEG`] is the calibre table's largest lift, so the
     /// unlock search reaches [`SEARCH_REACH_DEG`] at every calibre's lift,
     /// and no calibre's floor ([`min_amplitude_deg`]) is above it.
