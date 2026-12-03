@@ -2609,4 +2609,21 @@ fn a_take_read_beside_another_takes_the_lift_on_show_only_for_the_same_watch() {
         .stream
         .analysis;
     assert_eq!(a.amplitude.lift_deg, 49.0);
+    // A take kept with an empty name (`record --watch ""`), nothing named
+    // on show: no watch in common, its own lift (Vernon 185).
+    for named in ["", " "] {
+        let blank = Manifest {
+            watch: Some(named.into()),
+            ..m.clone()
+        };
+        let a = beside_settings(Path::new("/x/t"), &blank, &on_show("", None, false))
+            .unwrap()
+            .stream
+            .analysis;
+        assert_eq!(
+            (a.amplitude.lift_deg, a.lift_known),
+            (49.0, true),
+            "{named:?}"
+        );
+    }
 }
