@@ -351,10 +351,12 @@ under it its calibre, beat rate, lift angle and added fields, with
   good beats with no gap over 2 s, at least 10 s long (core's
   `beats::last_watch_beat_s`, #2081), so a quiet stand after the watch
   is lifted, and any stray beat in its hiss, moves nothing. Where a watch
-  came back after that beat for a shorter run, and is being found at its
-  last beat, they read the stretch ending there instead, as the saved
-  read of that stretch gives it, never the run before the pause (core's
-  `LiveAnalyzer::stopped_reading_at`, #2330). The row's
+  came back after that beat for a shorter run (its beats regular and
+  their sound a watch's, not the clicks of handling it), they read the
+  stretch ending at its last beat instead, and show **No regular beat
+  found (the beats were regular, but no run of them lasted the 10 s a
+  reading needs)** with no figures, never the run before the pause
+  (core's `LiveAnalyzer::stopped_reading_at`, #2330). The row's
   hover says, on the line after its
   figures, that the cards at Stop can differ, as they read only the last Average Over. A test's last
   window never stands for the test: a Positions Test's row shows its Mean row, the

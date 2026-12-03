@@ -690,16 +690,17 @@ fn opened(log: &BeatLog, bph: Option<u32>) -> LiveAnalyzer {
     LiveAnalyzer::from_log(log.clone(), cfg)
 }
 
-/// `first` s of watch, then `tail` s of the stand's noise with a burst of
-/// clicks at no steady rate through its middle third.
-fn lifted_into_clicks(first: f64, tail: f64) -> Audio {
+/// `first` s of watch, lifted into `tail` s of the stand's noise with a
+/// burst of clicks at no steady rate, `burst.1` s long from `burst.0` s
+/// after the lift: the watch being handled.
+fn lifted_into_clicks(first: f64, tail: f64, burst: (f64, f64)) -> Audio {
     let cfg = SynthConfig {
         bph: 28_800,
         duration_s: first,
         ..Default::default()
     };
     let mut audio = generate(&cfg, |_| 280.0, |_| 0.0);
-    let clicks = stand_noise(tail, Some((tail / 3.0, tail / 3.0)));
+    let clicks = stand_noise(tail, Some(burst));
     assert_eq!(audio.sample_rate, clicks.sample_rate);
     audio.samples.extend_from_slice(&clicks.samples);
     audio
@@ -707,48 +708,54 @@ fn lifted_into_clicks(first: f64, tail: f64) -> Audio {
 
 /// #2330: 30 s of watch, 20 s of noise, then 9 s back, stopped, set and
 /// on Auto. The watch's last beat is the first run's, 29.9 s, but the
-/// watch came back after it, too short a run for a piece, and is being
-/// found there: a stopped card shorter than the take reads at the
-/// return's last beat, never the first run's figures. Read as its own
-/// span's saved read gives it (Norm's ruling on #2311), from 10 s on it
-/// is no regular beat, too short. A take lifted into the stand's noise,
-/// a burst of irregular clicks in it, still reads at the watch's last
-/// beat, with figures (#2081).
+/// watch came back after it, too short a run for a piece: a stopped card
+/// shorter than the take reads at the return's last beat, and says no
+/// regular beat, too short, with no figures, at every Average Over (Norm
+/// 136). A take lifted into the stand's noise with the clicks of handling
+/// it (1 to 4 s and 8 s from 12 s after the lift, Vernon 177 and Norm 136;
+/// 10 s from 10 s) still reads at the watch's last beat, with figures
+/// (#2081): those clicks are no watch by their sound.
 #[test]
 fn a_stopped_card_reads_a_short_return_after_a_long_run() {
-    let takes = [
-        (true, put_back(30.0, 9.0)),
-        (false, lifted_into_clicks(30.0, 30.0)),
-    ];
-    let cases: Vec<(bool, &Audio, Option<u32>)> = (takes.iter())
-        .flat_map(|(back, audio)| [(*back, audio, Some(28_800)), (*back, audio, None)])
+    let mut takes = vec![(true, put_back(30.0, 9.0))];
+    for burst in [
+        (12.0, 1.0),
+        (12.0, 1.5),
+        (12.0, 2.0),
+        (12.0, 3.0),
+        (12.0, 4.0),
+    ] {
+        takes.push((false, lifted_into_clicks(30.0, 30.0, burst)));
+    }
+    takes.push((false, lifted_into_clicks(30.0, 30.0, (12.0, 8.0))));
+    takes.push((false, lifted_into_clicks(30.0, 30.0, (10.0, 10.0))));
+    let cases: Vec<(usize, bool, &Audio, Option<u32>)> = (takes.iter().enumerate())
+        .flat_map(|(k, (back, a))| [(k, *back, a, Some(28_800)), (k, *back, a, None)])
         .collect();
-    on_every_core(&cases, |&(back, audio, bph)| {
+    on_every_core(&cases, |&(k, back, audio, bph)| {
         let log = saved_log(audio, bph);
         let l = opened(&log, bph);
         let last = timegrapher_core::beats::last_watch_beat_s(l.beats()).expect("a run");
-        assert!((29.0..30.0).contains(&last), "{back}, {bph:?}: {last}");
+        assert!((29.0..30.0).contains(&last), "{k}, {bph:?}: {last}");
         for avg in AVERAGES.into_iter().filter(|&a| a < l.duration_s()) {
-            let here = format!("{back}, {bph:?}, {avg} s");
+            let here = format!("take {k}, {bph:?}, {avg} s");
             let (at, r) = l.stopped_reading_at(avg).expect("a reading");
             if !back {
                 assert_eq!(at, last, "{here}");
                 assert!(r.rate_s_per_day.is_some(), "{here}: {r:?}");
                 continue;
             }
-            assert!(at > 50.0 && r.finding_beat, "{here}: {at} {r:?}");
-            let own = saved_read(&log, at - avg, at);
-            let card = r.read_as_saved(&own, avg);
-            assert!(!card.finding_beat && !card.whole_take, "{here}: {card:?}");
-            assert_eq!(card.rate_s_per_day, own.rate_s_per_day, "{here}");
-            if avg >= 10.0 {
-                assert_eq!(card.rate_s_per_day, None, "{here}");
-                assert_eq!(
-                    no_watch_reason_in(&card.caveats),
-                    Some(NoWatchReason::TooShort),
-                    "{here}"
-                );
-            }
+            assert!(at > 50.0, "{here}: {at}");
+            assert!(!r.finding_beat && !r.watch_heard, "{here}: {r:?}");
+            assert!(r.listening.is_none(), "{here}: {r:?}");
+            let figures = (r.rate_s_per_day, r.amplitude_deg, r.beat_error_ms);
+            assert_eq!(figures, (None, None, None), "{here}: {r:?}");
+            assert_eq!(r.beat_error_unlock_ms, None, "{here}: {r:?}");
+            assert_eq!(
+                no_watch_reason_in(&r.caveats),
+                Some(NoWatchReason::TooShort),
+                "{here}"
+            );
         }
     });
 }
