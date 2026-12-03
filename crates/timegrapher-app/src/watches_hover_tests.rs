@@ -370,6 +370,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             at_end: None,
             power_reserve: None,
             wind_h: None,
+            notes: None,
         };
         let hover = take_hover(&take, &cx, &dir, Some(3), None);
         assert!(hover.contains("Rate and Amplitude: Mean of the 3 positions measured"));

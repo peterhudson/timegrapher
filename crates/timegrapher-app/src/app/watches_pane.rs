@@ -646,7 +646,7 @@ impl TimegrapherApp {
     pub(super) fn take_busy(&self, take: &Path, keep: bool) -> Option<String> {
         let inside = |p: &Path| p.starts_with(take);
         if self.running() && self.session.saved_to().is_some_and(inside) {
-            return Some("This take is still being recorded. Press Stop first.".into());
+            return Some(crate::take_note::RECORDING.into());
         }
         if self.playing_in(take) {
             return Some("This take is being played. Press Stop first.".into());
