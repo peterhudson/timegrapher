@@ -97,6 +97,10 @@ Right-clicking a take, or **…** over the table, opens its menu. Chapter
   given is never counted as full wind. Not on a take being
   recorded or saved on the Bench, whose next save would undo it: set
   that one in the Listen card's Wind box (chapter 5).
+- **Note…**: a note of your own on the take, such as work done on the
+  watch or the room it was in. Type it in **Take Note** (Return starts a
+  new line) and press **Save**. It shows under the take's figures, and
+  goes with the take when it is moved. Save it empty to remove it.
 - **Delete…**: after asking, with its size. It can't be undone.
 
 A take moved or filed takes the new watch's name, calibre, lift angle

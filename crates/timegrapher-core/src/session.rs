@@ -1629,6 +1629,9 @@ pub struct StateIndices {
     pub beat_error_mean: Option<f64>,
     /// Largest difference between the positions' unsigned beat errors, ms.
     pub d_beat_error: Option<f64>,
+    /// The largest unsigned beat error over the positions, and its
+    /// position ([`largest_beat_error`], #2364).
+    pub beat_error_max: Option<LargestBeatError>,
     /// Source and input counts for this aggregate's beat-error statistic.
     pub beat_error_source: Option<BeatErrorSource>,
     pub beat_error_sources: BeatErrorSources,
@@ -1723,10 +1726,10 @@ fn state(wind_h: Option<f64>, readings: &[&Reading], over: &[Position]) -> State
 #[path = "session_aggregates.rs"]
 mod session_aggregates;
 pub use session_aggregates::{
-    comparison, group_count, group_mean, has_mean, judge_rows_lock, position_rows, positions_table,
-    sourced_indices, sourced_indices_over, Comparison, LiftGap, PositionGroup, PositionRow,
-    PositionsTable, SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS,
-    POSITION_MIN_S,
+    comparison, group_count, group_mean, has_mean, judge_rows_lock, largest_beat_error,
+    position_rows, positions_table, sourced_indices, sourced_indices_over, Comparison,
+    LargestBeatError, LiftGap, PositionGroup, PositionRow, PositionsTable, SourcedFigures,
+    TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S,
 };
 
 fn largest(v: impl Iterator<Item = f64>) -> Option<f64> {

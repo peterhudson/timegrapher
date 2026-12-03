@@ -759,6 +759,7 @@ function sessionView(doc, limits, reserve) {
       ${tile("Mean Rate", "--rate", signed(state.x, 1), "s/d", "")}
       ${tile("Largest Difference", "--rate", num(state.d_rate, 1), "s/d", "between positions")}
       ${tile("Mean Amplitude", "--amplitude", num(state.amplitude_mean, 0), "°", Number.isFinite(state.dvh_amplitude) ? `vertical minus horizontal ${signed(state.dvh_amplitude, 0)}°` : "")}
+      ${state.beat_error_max ? tile("Largest Beat Error", "--beat-error", num(state.beat_error_max.beat_error_ms, 2), "ms", `in ${esc(positionName(state.beat_error_max.position))}`) : ""}
     </div>`;
   }
   if (limits && limits.length) html += limitsCard(limits);

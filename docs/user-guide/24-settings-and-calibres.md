@@ -146,9 +146,11 @@ calibre while listening and the readings follow it.
   **Lift** on the Calibre card, 52° until you do.
 - **The Amplitude card** carries the chip **Co-axial Escapement
   Estimate (beta)**, or **Co-axial Estimate (beta)** where the card is
-  narrower: the Swiss lever's formula is used, and the figure hasn't been
-  checked against a reference (M4).
-- **The Beat Error card** carries the chip **Co-axial (beta)**: the beat
+  narrower, and **Beta** where it is narrower still: the Swiss lever's
+  formula is used, and the figure hasn't been checked against a
+  reference (M4).
+- **The Beat Error card** carries the chip **Co-axial (beta)**, or
+  **Beta** where the card is narrow: the beat
   error is the unlock's alone, never the drop's, since on a co-axial the
   two sides end on different events (M5). Where the unlock isn't found,
   no beat error is given, and the chip says why.

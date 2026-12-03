@@ -27,6 +27,8 @@
 pub mod fit_span;
 mod side_caveats;
 
+use side_caveats::amplitude_range_words;
+
 use crate::amplitude::AmplitudeWindow;
 use crate::confidence::{self, Confidence, Doubts};
 use crate::timing::WindowFit;
@@ -447,7 +449,7 @@ impl Wait {
             Wait::OutOfRange => format!(
                 "Amplitude needs both sides read inside {} in enough windows: too few \
                  were at the lift angle used.",
-                amplitude_range_words()
+                amplitude_range_words(None)
             ),
         }
     }
@@ -701,19 +703,12 @@ impl DropWhy {
     }
 }
 
-/// The range a side's amplitude is read in, as the out-of-range words
-/// give it: "100° to 380°".
-fn amplitude_range_words() -> String {
-    use crate::amplitude::{MAX_AMPLITUDE_DEG, MIN_AMPLITUDE_DEG};
-    format!("{MIN_AMPLITUDE_DEG:.0}° to {MAX_AMPLITUDE_DEG:.0}°")
-}
-
 /// [`Caveat::AmplitudeOutOfRange`] in a few words, at the lift angle
-/// `lift_deg`: "amplitude outside 100° to 380° at a 52° lift".
+/// `lift_deg`: "amplitude outside 74° to 380° at a 52° lift".
 fn out_of_range_short(lift_deg: f64) -> String {
     format!(
         "amplitude outside {} at a {}° lift",
-        amplitude_range_words(),
+        amplitude_range_words(Some(lift_deg)),
         crate::figure_text::plain_text(lift_deg)
     )
 }
@@ -742,7 +737,7 @@ fn out_of_range_text(c: OutOfRange, lift_deg: Option<f64>) -> String {
          {both}. Every amplitude is worked out from the lift angle.",
         plural(c.sides),
         plural(c.windows),
-        amplitude_range_words(),
+        amplitude_range_words(lift_deg),
         sides = c.sides,
         windows = c.windows,
     )
@@ -1007,7 +1002,7 @@ pub enum Caveat {
     DropNotApart { sides: usize, windows: usize },
     /// The reading gives no amplitude, and `sides` window sides, in
     /// `windows` windows, had their edges found but read outside
-    /// [`crate::amplitude::MIN_AMPLITUDE_DEG`] to
+    /// [`crate::amplitude::min_amplitude_deg`] to
     /// [`crate::amplitude::MAX_AMPLITUDE_DEG`] at the lift angle in use
     /// ([`crate::amplitude::side_deg`]): why the amplitude is missing, as
     /// on a co-axial read at a Swiss lever's lift (#2578). `two_sided` of
@@ -1492,23 +1487,35 @@ pub const COAXIAL_ESTIMATE_SHORT: &str = "co-axial escapement estimate (beta)";
 /// for it (Hugh on #2319): the app's chip tries it next.
 pub const COAXIAL_ESTIMATE_SHORTER: &str = "co-axial estimate (beta)";
 
-/// A caveat's few words ([`Caveat::short`]) shorter still, where it has a
-/// shorter form, for a mark too narrow for them: the one place each
-/// limit's forms are kept.
-pub fn shorter_words(short: &str) -> Option<&'static str> {
-    (short == COAXIAL_ESTIMATE_SHORT).then_some(COAXIAL_ESTIMATE_SHORTER)
+/// The shortest form of each co-axial caveat, for a mark with no room for
+/// any longer one (Norm's re-check on #2332): that the reading is beta.
+pub const COAXIAL_SHORTEST: &str = "beta";
+
+/// A caveat's few words ([`Caveat::short`]) shorter still, longest first,
+/// where it has shorter forms, for a mark too narrow for them: the one
+/// place each limit's forms are kept. Empty where it has none.
+pub fn shorter_words(short: &str) -> &'static [&'static str] {
+    match short {
+        COAXIAL_ESTIMATE_SHORT => &[COAXIAL_ESTIMATE_SHORTER, COAXIAL_SHORTEST],
+        COAXIAL_BEAT_ERROR_SHORT => &[COAXIAL_SHORTEST],
+        _ => &[],
+    }
 }
 
 /// [`Caveat::CoaxialEstimate`] as a sentence.
 pub const COAXIAL_ESTIMATE_LONG: &str = "The amplitude is a co-axial escapement estimate \
      (beta): it uses the Swiss lever's formula and has not been checked against a reference.";
 
+/// [`Caveat::CoaxialBeatError`]'s few words where the unlock gave a beat
+/// error ([`coaxial_beat_error_short`]).
+const COAXIAL_BEAT_ERROR_SHORT: &str = "co-axial (beta)";
+
 /// [`Caveat::CoaxialBeatError`] in a few words, short enough for a card's
 /// chip at 1920 wide (Walter on #2317): that the take is read for a
 /// co-axial, or why it has no beat error.
 fn coaxial_beat_error_short(why: Option<DropWhy>) -> String {
     match why {
-        None => "co-axial (beta)".to_string(),
+        None => COAXIAL_BEAT_ERROR_SHORT.to_string(),
         Some(w) => format!("co-axial: {}", w.words()),
     }
 }

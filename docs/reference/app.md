@@ -191,13 +191,21 @@ reading cards always keeping room for their captions whole: at the
 narrowest they go without their "?", and the caption carries the same
 help, opening on hover and kept open by a click; a card's limits chip
 moves to the right end of its trend row, under the figure, on all three
-cards alike. The three figures share
+cards alike. It moves there at any width where the title row has no
+room for any of its words beside the whole caption, so a co-axial's
+chips still say **Beta** at 1000 and 800; only at 800 in Quick Listen, where the Listen card's three icons leave the trend row too little room, the chip shows its warning sign alone, and its hover gives the whole sentence. In Quick Listen on the
+microphone the Listen card holds a
+third icon, the headphones, and is 40 points wider at its compact and
+narrowest steps (180 and 168); only there do the reading cards go to
+their short captions (**Amp.**, **B.E.**) at 800. In a watch's take, a
+test or a recording opened it holds two icons and keeps 140 and 126.
+The three figures share
 one size, the largest at which every card's figure and unit fit whole. Compact,
 Current Position is captioned **Position**, with a smaller picture, the
 position's two-letter code beside it ("CR"; the name is in its hover),
 and under it one pop-up, **Set**, of the six positions (with their keys)
 instead of the buttons (none while a take is on show or a test runs); the keys still work, and the bars aren't shown. Listen keeps
-its two icons, gives the take's length beside its caption ("Listen
+its icons, gives the take's length beside its caption ("Listen
 12:48"; on the narrowest windows in the Listen icon's hover instead),
 and its two boxes take the widest form that fits whole, down to **10 s**
 and **Wind** without their arrows, as at 1000 and 800 wide. Their hovers
@@ -350,7 +358,13 @@ under it its calibre, beat rate, lift angle and added fields, with
   stretch ending at the watch's last beat: the end of the latest run of
   good beats with no gap over 2 s, at least 10 s long (core's
   `beats::last_watch_beat_s`, #2081), so a quiet stand after the watch
-  is lifted, and any stray beat in its hiss, moves nothing. The row's
+  is lifted, and any stray beat in its hiss, moves nothing. Where a watch
+  came back after that beat for a shorter run (its beats regular and
+  their sound a watch's, not the clicks of handling it), they read the
+  stretch ending at its last beat instead, and show **No regular beat
+  found (the beats were regular, but no run of them lasted the 10 s a
+  reading needs)** with no figures, never the run before the pause
+  (core's `LiveAnalyzer::stopped_reading_at`, #2330). The row's
   hover says, on the line after its
   figures, that the cards at Stop can differ, as they read only the last Average Over. A test's last
   window never stands for the test: a Positions Test's row shows its Mean row, the
@@ -393,9 +407,21 @@ under it its calibre, beat rate, lift angle and added fields, with
 Right-clicking a take, or **…**, offers **Open**,
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
-**Keep Analysis Only…**, **Move to Another Watch** and **Delete…** (asking
+**Keep Analysis Only…**, **Move to Another Watch**, **Set Wind**,
+**Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
-leaves the window empty, as at the start). Moving the take on show, or
+leaves the window empty, as at the start). **Note…** opens **Take Note**:
+one box of several lines, filled with the take's note, Return making a
+new line, then **Cancel** and **Save**; Save writes it as the top-level
+`notes` of the take's `session.toml` (core `take_note::set_take_notes`,
+the rest of the file kept), and saving it empty removes it. The take's
+row then shows the note under its figures, dim and wrapped in full,
+never cut short. It is greyed out on a read-only copy and on a take
+being recorded or having its sound removed; on a take being moved, read
+or played it says why in the status bar, and a write that fails says
+"Couldn't save the take's note: …". The take the Bench saved into keeps
+its note through its next save. A note never changes how the take is
+read, and the take's kept reading stays kept. Moving the take on show, or
 filing it from Unsorted Takes, takes the Watches view to the watch it went
 to, and the Bench's card and the status line name that watch. A take
 moved or filed under a watch takes, in its `session.toml`, that watch's
@@ -665,7 +691,10 @@ timing scatter is 2% of a beat or more, `beats::watch_heard`, as
 (timing scatter 8.6 ms, 5.2% of a beat)**, or, where the scatter is half a beat
 or more (no line through beats numbered at one period leaves that much, so
 the beats were miscounted), **No regular beat found (the beats found are too
-scattered to time)**. When nothing in the take has
+scattered to time)**. Where the beats were regular but no run of them
+between pauses lasted 10 s, they show **No regular beat found (the beats
+were regular, but no run of them lasted the 10 s a reading needs)**
+(core's `measure::too_short`, #2257). When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Nothing
@@ -2079,7 +2108,8 @@ the **Microphone** group (the microphone menu and **Rescan** on their own
 line under the row's name, the group's width for every device, a name
 too long for it cut in the middle with "…" so its end shows, whole in its
 hover and in the menu; **Show Every Input**), **Level** (**Input Level**, **Automatic Gain** with its
-warning in the caption, and **Peak** with its shaded band) and **Quartz
+warning in the caption, and **Peak** with its shaded band), **Hearing**
+(**Output** and **Volume**, see Hearing the microphone) and **Quartz
 Correction**, each input's kept clock as a row with Forget (see True
 Clock). **Watches Folder** (below) and **Calibres** (Manage Calibres,
 below). It opens at the
@@ -2160,6 +2190,30 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   on Windows), with the Peak meter here to watch as you change it. The
   same code (`timegrapher_core::mixer`) gives `timegrapher doctor` its
   proposals.
+- **Hearing the microphone** (#2236). The headphones icon, last on the
+  Listen card, plays the microphone as it comes, mono on every
+  channel and before any filter, so a watchmaker can listen for a knock or
+  a rub. It shows while the sound is the microphone's (Quick Listen, a
+  watch's take or a test), never on a recording opened. A click turns it
+  on or off; on, it is drawn picked. It is off each time the app starts,
+  stays as set from one take to the next, and is never turned on by
+  itself. Its hover names the output and the volume; while off it warns
+  that speakers near the microphone are heard too, and while on with no
+  microphone listening (before Listen, after Stop) it says the sound is
+  heard once listening starts. Settings under
+  Microphone, **Hearing**: **Output**, the system's own, then the others
+  offered by the Microphone menu's rule (`capture::output_choices`, the
+  same as `capture::choices`): on Linux the system default, named as the
+  Microphone menu names it (`System default (via PulseAudio)`), and each
+  card's direct device, none of ALSA's plugins; elsewhere every output,
+  the default marked `(default)`. The hover and the menu name an output
+  by one rule; one picked and since unplugged by its id. **Volume**, 0 to 100% of the
+  microphone's own level, 40% until set; both kept with the app's
+  settings. The readings, the take and the saved sound don't change.
+  Core holds the sound path (`timegrapher_core::hearing`,
+  `capture::hear`): at most 0.2 s of sound waits between microphone and
+  output, the oldest let go first. An output that can't open says why on
+  the status line, and the icon goes off.
 - **Automatic Gain.** In Settings under Microphone, for an input whose
   own automatic gain the app can reach: the sound card's mixer switch on
   Linux, on a Mac a USB microphone's switch, set over USB

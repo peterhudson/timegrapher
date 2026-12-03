@@ -138,8 +138,9 @@ settings folder; `at_end` is what the app showed when the take was saved,
 to be retired; a take with `audio` false kept only its analysis, which
 its reading is read from. A take's `wind_h` is its hours from full wind
 to its start, null where the wind was not given, which is never taken as
-full wind (#1665); the watch's `full_wind` is when it was last fully
-wound, UTC, or null.
+full wind (#1665); its `notes` is the person's own note on it, or null
+(#2222); the watch's `full_wind` is when it was last fully wound, UTC,
+or null.
 
 For a multi-position test, the chat app records each position into one
 folder with `record_position` and then reads the folder with `run_session`.
@@ -319,7 +320,8 @@ the timegrapher app draws them:
   app, no reading reaches across the take's breaks, moves, settling ends
   or masks, and the rates are on the take's clock where it corrects them,
   which the rate chart states.
-- `run_session`: the characteristic values, then a Positions Test pane
+- `run_session`: the characteristic values (with the largest beat error
+  and its position, `beat_error_max`, where core gives one), then a Positions Test pane
   for each state of wind, headed in core's words ("Full wind", "24 h
   after winding", "Wind not given"), laid out as the app's test panes
   (#1729): the table on the left (each position's rate, amplitude and
