@@ -26,6 +26,7 @@
 
 pub mod fit_span;
 mod side_caveats;
+pub mod skipped_places;
 
 use side_caveats::amplitude_range_words;
 
@@ -476,6 +477,11 @@ pub fn no_watch_text(
              a reading needs)",
             crate::figure_text::duration_text(crate::timing::MIN_PIECE_S)
         ),
+        NoWatchReason::SkipsPlaces => {
+            "No regular beat found at this beat rate (the beats found fall on only some of its \
+             places, as a watch beating at another rate does)"
+                .into()
+        }
     }
 }
 
@@ -504,6 +510,10 @@ pub enum NoWatchReason {
     /// run ([`regular_run`]), each run between pauses too short for one
     /// ([`too_short`], Norm on #2257).
     TooShort,
+    /// The beats were regular, but on a side they fall on only some
+    /// places of the beat rate's grid, as a watch beating at another rate
+    /// read at this one ([`skipped_places::skips_places`], #2656).
+    SkipsPlaces,
 }
 
 impl NoWatchReason {
@@ -531,6 +541,15 @@ impl NoWatchReason {
                  or the Tock's. Here, as on an empty stand, neither shows."
                 .into(),
             NoWatchReason::TooShort => return None,
+            NoWatchReason::SkipsPlaces => {
+                return Some(
+                    "A watch's beats sound alike at every swing. Here the beats found fall on \
+                     only some of the beat rate's places, as a watch beating at another rate \
+                     does when read at this one. No rate, amplitude or beat error is shown \
+                     then, since those figures would not be this watch's at this beat rate."
+                        .into(),
+                )
+            }
         };
         Some(format!(
             "{why} No rate, amplitude or beat error is shown then, since those figures would \
@@ -590,18 +609,22 @@ pub fn too_short(
 /// beats that came in short regular runs, said as
 /// [`NoWatchReason::TooShort`] ([`too_short`] of `beats` since the take's
 /// start or latest cut, counting runs begun from `from_s`): the one
-/// reason every reader gives (Norm on #2257).
+/// reason every reader gives (Norm on #2257). Where that hears a watch,
+/// beats from `from_s` on that fall on only some places of the beat
+/// rate's grid are [`NoWatchReason::SkipsPlaces`]
+/// ([`skipped_places::skips_places`], #2656).
 pub fn no_watch_reason_of(
     jitter_us: Option<f64>,
     bph: u32,
     (assessed, beat_sound): (bool, Option<bool>),
     (beats, from_s): (&[crate::beats::Beat], f64),
 ) -> Option<NoWatchReason> {
-    match no_watch_reason(jitter_us, bph, assessed, beat_sound)? {
-        NoWatchReason::Scatter if too_short(jitter_us, beats, from_s, bph) => {
+    match no_watch_reason(jitter_us, bph, assessed, beat_sound) {
+        Some(NoWatchReason::Scatter) if too_short(jitter_us, beats, from_s, bph) => {
             Some(NoWatchReason::TooShort)
         }
-        r => Some(r),
+        None if skipped_places::skips_places(beats, from_s) => Some(NoWatchReason::SkipsPlaces),
+        r => r,
     }
 }
 

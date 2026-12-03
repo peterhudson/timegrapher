@@ -274,10 +274,29 @@ pub fn disagrees(
     lock_rate: Option<f64>,
     measured_bph: Option<f64>,
 ) -> Option<u32> {
+    disagrees_with(
+        set,
+        (watch_heard, awaiting),
+        Some(guessed),
+        lock_rate,
+        measured_bph,
+    )
+}
+
+/// [`disagrees`] for a reader that may keep no guess of the rate, as a
+/// take's beat log keeps none (#2338): with `guessed` none, only test
+/// (b) is judged, the rate read at the set rate over the lock.
+pub fn disagrees_with(
+    set: Option<u32>,
+    (watch_heard, awaiting): (bool, bool),
+    guessed: Option<u32>,
+    lock_rate: Option<f64>,
+    measured_bph: Option<f64>,
+) -> Option<u32> {
     let set = set.filter(|_| watch_heard && !awaiting)?;
     let (below, above) = neighbours(set);
-    if Some(guessed) != below && Some(guessed) != above {
-        return Some(guessed);
+    if let Some(g) = guessed.filter(|&g| Some(g) != below && Some(g) != above) {
+        return Some(g);
     }
     let off = lock_rate.is_some_and(|r| r.is_finite() && !crate::timing::in_standard_reach(r));
     measured_bph

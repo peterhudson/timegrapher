@@ -513,9 +513,29 @@ impl Measurement {
     /// a guided test's position measured while listening heard another
     /// watch (#2448). It gives no readings
     /// ([`Self::heard_at_another_rate`]).
+    ///
+    /// At a rate set, the reading says where the set rate disagrees with
+    /// the beat rate heard ([`crate::set_rate::disagrees`], #2338): a log
+    /// keeps no guess, so only where the lock's rate
+    /// ([`crate::analysis::lock_rate_of`]) is out of reach of the rate
+    /// set, naming the beat rate heard over this reading
+    /// ([`crate::set_rate::disagrees_with`]).
     pub fn judge_lock(&mut self, bph_set: Option<u32>, log: &BeatLog) {
         if crate::analysis::lock_off_standard(bph_set, log) {
             self.read_off_standard(log.bph);
+        }
+        let heard = crate::set_rate::disagrees_with(
+            bph_set,
+            (self.watch_heard, self.awaiting),
+            None,
+            crate::analysis::lock_rate_of(log),
+            self.measured(log.bph).map(|m| m.bph),
+        );
+        if let Some(heard) = heard {
+            crate::measure::add(
+                &mut self.caveats,
+                crate::measure::Caveat::SetRateDisagrees { heard },
+            );
         }
         let other = self
             .rate_s_per_day
