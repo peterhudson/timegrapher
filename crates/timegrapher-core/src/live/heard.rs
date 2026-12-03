@@ -78,26 +78,32 @@ impl LiveAnalyzer {
     /// reading there, where Average Over does not hold the whole take: at
     /// the watch's last beat ([`crate::beats::last_watch_beat_s`], Norm on
     /// #2081), so a quiet stand's hiss after the watch is lifted, and the
-    /// clicks of handling it, move nothing. Where the good beats after that
-    /// beat are a watch put back, heard on its own by the test a run not
-    /// yet judged on a whole window takes ([`Self::run_heard_alone`]), the
-    /// reading ends at the latest of them instead, and since that run is
-    /// shorter than a piece the fit keeps, it is no regular beat, too short
-    /// ([`NoWatchReason::TooShort`]), at every Average Over: never the run
-    /// before the pause (Norm 136's ruling on #2330). None where no run of
-    /// beats is long enough for a piece.
+    /// clicks of handling it, move nothing. The good beats after that beat
+    /// are split at their pauses ([`crate::clean::paused`]); where one of
+    /// those runs, the latest first, is a watch put back, heard on its own
+    /// by the test a run not yet judged on a whole window takes
+    /// ([`Self::run_heard_alone`]), the reading ends at its last beat
+    /// instead, so handling clicks after a return don't hide it (Vernon 177).
+    /// Shorter than a piece the fit keeps, that run is no regular beat, too
+    /// short ([`NoWatchReason::TooShort`]), at every Average Over: never the
+    /// run before the pause (Norm 136's ruling on #2330). None where no run
+    /// of beats is long enough for a piece.
     pub fn stopped_reading_at(&self, average_s: f64) -> Option<(f64, LiveReading)> {
         let at = crate::beats::last_watch_beat_s(&self.beats)?;
         let good: Vec<Beat> = (self.beats.iter())
             .filter(|b| b.is_good() && b.time > at)
             .copied()
             .collect();
-        if let (Some(b), [first, .., last]) = (self.numbered_bph(), good.as_slice()) {
-            let (start, back) = (first.time, last.time);
-            let fit = crate::timing::fit(&good, b);
-            let holes = self.stretch_at(start, back).holes;
-            if self.run_heard_alone(fit.as_ref(), b, (start, back), &holes) {
-                return Some((back, too_short(self.reading_at(back, average_s))));
+        if let Some(b) = self.numbered_bph() {
+            let runs = good.chunk_by(|x, y| !crate::clean::paused(x, y));
+            for run in runs.rev() {
+                let [first, .., last] = run else { continue };
+                let (start, back) = (first.time, last.time);
+                let fit = crate::timing::fit(run, b);
+                let holes = self.stretch_at(start, back).holes;
+                if self.run_heard_alone(fit.as_ref(), b, (start, back), &holes) {
+                    return Some((back, too_short(self.reading_at(back, average_s))));
+                }
             }
         }
         Some((at, self.reading_at(at, average_s)))
