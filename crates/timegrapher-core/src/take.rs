@@ -1248,9 +1248,16 @@ fn open_sound(
 
 /// `opened`, opened with no masks, with the stretches `masked` by hand
 /// left out of everything read from it: the last step of every open.
+/// On Auto, a log listening locks on at (not [`BeatLog::rate_guessed`])
+/// then takes the nearest standard in reach, as live's lock does
+/// ([`BeatLog::take_nearest_standard`]), so every reader of the opened
+/// take reads it against the standard `analyze` does (#2360).
 pub(crate) fn with_masks(mut opened: OpenedEntry, masked: &[[f64; 2]]) -> OpenedEntry {
     opened.masked = session::masked_spans(masked);
     session::mask_log(&mut opened.log, &opened.masked);
+    if opened.bph_set.is_none() && !opened.log.rate_guessed {
+        opened.log.take_nearest_standard();
+    }
     opened
 }
 
@@ -1545,7 +1552,8 @@ pub fn measure_opened(
     };
     let mut measurement = measure(&log);
     // On Auto, a watch heard within reach of a standard rate other than
-    // the one guessed is read at that one (Norm on #2316).
+    // the one guessed is read at that one (Norm on #2316); a log not
+    // only guessed took it when opened ([`with_masks`]).
     if bph_set.is_none() && measurement.watch_heard {
         let guessed = log.bph;
         log.take_nearest_standard();

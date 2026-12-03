@@ -1212,6 +1212,49 @@ fn a_watch_beating_to_the_end_fits_with_the_plain_length_hover() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// A take opened that ends inside the wait after a dropout (#2731, Walter
+/// 135 on #2831): noise in place of the watch from 30 to 33 s, then the
+/// watch to 37 s. The readings at its end rest on too short a fit to give
+/// figures, but they still hear the watch, so its trend counts them as
+/// heard, as it did before the rule, and no figure is shown there. Where
+/// the strip ends is core's last watch beat (#2845), which no reading moves.
+#[test]
+fn a_take_opened_inside_the_wait_after_a_dropout_still_hears_the_watch() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let cfg = SynthConfig {
+        duration_s: 37.0,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    let mut audio = generate(&cfg, |_| 270.0, |_| 0.0);
+    let fs = audio.sample_rate as f64;
+    let n = audio.samples.len() as f64;
+    let rms = (audio
+        .samples
+        .iter()
+        .map(|x| f64::from(*x).powi(2))
+        .sum::<f64>()
+        / n)
+        .sqrt();
+    let mut x: u64 = 7;
+    for s in &mut audio.samples[(30.0 * fs) as usize..(33.0 * fs) as usize] {
+        x = x
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *s = (1.5 * rms * ((x >> 33) as f64 / (1u64 << 31) as f64 - 0.5)) as f32;
+    }
+    let log = timegrapher_core::stream::analyze_samples(
+        &audio.samples,
+        audio.sample_rate,
+        &timegrapher_core::stream::StreamConfig::default(),
+    );
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.show_log(log, "dropout".into(), vec![], vec![]);
+    let last = app.bench.results.trend.last().expect("a trend");
+    assert!(last.t > 36.5, "the trend ends at {}", last.t);
+    assert!(last.heard && last.rate_s_per_day.is_none(), "{last:?}");
+}
+
 /// A run-down, stopped and its charts read again over the whole take, as
 /// the window reads them on its next frame: the readings up to a window
 /// past the last beat still hold the watch's beats and are heard, and
@@ -1258,4 +1301,69 @@ fn a_run_down_read_again_fits_to_its_last_beat() {
     assert_eq!(app.strip_end_s(), last);
     drop(tx);
     let _ = std::fs::remove_dir_all(base);
+}
+
+/// A watch back after a dropout, the take stopped a few seconds later:
+/// the return is too short a run for core's last-beat rule, and no reading
+/// over it need be heard yet, but four good beats in a row are the watch,
+/// so the strip, Fit on or off, runs on past the dropout to the return's
+/// last good beat, not back to the beat before it (#2861, Norm on #2869).
+/// A stop before live finds the watch again leaves it at that beat.
+#[test]
+fn a_return_after_a_dropout_stays_on_the_fitted_strip() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    // (dropout, stopped at, the return heard as good beats)
+    for (gap, end_s, back) in [
+        (3, 37.0, true),
+        (3, 41.0, true),
+        (5, 40.0, true),
+        (5, 44.0, true),
+        (8, 42.0, false),
+        (8, 46.0, true),
+        (8, 50.0, true),
+    ] {
+        let base = std::env::temp_dir().join(format!("tg-strip-return-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&base);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.reset_session(48000, "return".into());
+        let tx = super::tests::queued_capture(&mut app, &base);
+        let cfg = SynthConfig {
+            duration_s: end_s,
+            rate_s_per_day: 5.0,
+            ..Default::default()
+        };
+        let mut samples = generate(&cfg, |_| 270.0, |_| 0.0).samples;
+        // The empty stand's hiss from 30 s: the watch off the stand.
+        let mut empty = SynthConfig {
+            duration_s: f64::from(gap),
+            seed: 7,
+            ..Default::default()
+        };
+        empty.sounds.iter_mut().for_each(|s| s.gain = 0.0);
+        let hiss = generate(&empty, |_| 270.0, |_| 0.0).samples;
+        samples[30 * 48000..(30 + gap as usize) * 48000].copy_from_slice(&hiss);
+        hear(&mut app, &tx, &samples, 2000);
+        app.stop();
+        app.rebuild_trend();
+        let beats = app.bench.recording.live.as_ref().unwrap().beats();
+        let case = format!("{gap} s dropout, stopped at {end_s}");
+        let before = timegrapher_core::beats::last_watch_beat_s(beats).expect("the first run");
+        assert!(before < 30.5, "{case}: core's last beat {before}");
+        let newest_good = beats.iter().rev().find(|b| b.is_good()).expect("good").time;
+        app.fit_strip();
+        let (_, end) = app.take_span().expect("a span");
+        if back {
+            assert!(end > f64::from(30 + gap), "{case}: Fit ends at {end}");
+            assert_eq!(end, newest_good, "{case}");
+        } else {
+            assert_eq!(end, before, "{case}");
+        }
+        assert_eq!(app.strip_end_s(), end);
+        // Fit off, the strip ends at the same beat (Norm 131 on #2869).
+        app.bench.panes_view.strip_fit = false;
+        app.bench.panes_view.strip_end = None;
+        assert_eq!(app.strip_end_s(), end, "{case}: Fit off");
+        drop(tx);
+        let _ = std::fs::remove_dir_all(base);
+    }
 }
