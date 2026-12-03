@@ -459,7 +459,14 @@ fn poise_body(
         mean: guided::poise_mean(&c.other.readings),
         compared: c,
     });
+    // With every view off and the about text in the table's place, nothing
+    // under it: the about text already says when the wave is fitted (Hugh
+    // 113 on #2858).
+    let about_only = layout.under && test.is_none() && kept.is_none() && compared.is_none();
     let picture = |ui: &mut egui::Ui| {
+        if about_only {
+            return;
+        }
         let p = picture_block(
             ui,
             (readings, fit.as_ref(), &mean),
@@ -2277,61 +2284,138 @@ mod tests {
         }
     }
 
+    /// The texts drawn by `poise_body` in a 1600 x 900 pane, with their
+    /// places: a kept take's `kept` stops, or the start screen.
+    fn body_texts(
+        view: [bool; 3],
+        kept: Option<&[timegrapher_core::session::Reading]>,
+    ) -> Vec<(String, egui::Rect)> {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(1600.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = None;
+        for _ in 0..2 {
+            out = Some(ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    poise_body(
+                        ui,
+                        (None, None, None),
+                        (kept, &[], kept.is_some()),
+                        None,
+                        (view, false, None),
+                        ((20.0, 60.0), None, false),
+                    );
+                });
+            }));
+        }
+        out.expect("a frame")
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The place of the text drawn that starts `starts`, if drawn.
+    fn text_at(texts: &[(String, egui::Rect)], starts: &str) -> Option<egui::Rect> {
+        texts
+            .iter()
+            .find(|(t, _)| t.starts_with(starts))
+            .map(|(_, r)| *r)
+    }
+
+    /// Three upright stops of a take that is done.
+    fn three_stops() -> Vec<timegrapher_core::session::Reading> {
+        let s = timegrapher_core::scenarios::all().remove(0);
+        let log = timegrapher_core::scenarios::beat_log(&s, 7);
+        let mut m = timegrapher_core::session::measure(&log, None, 0.0, log.duration_s);
+        m.rate_s_per_day = Some(4.0);
+        m.amplitude_deg = Some(270.0);
+        timegrapher_core::session::Position::UPRIGHT[..3]
+            .iter()
+            .map(|&position| timegrapher_core::session::Reading {
+                label: String::new(),
+                position,
+                wind_h: None,
+                date: None,
+                notes: None,
+                duration_s: log.duration_s,
+                bph: 28_800,
+                bph_set: None,
+                bph_set_from: None,
+                measurement: m.clone(),
+                cycles: Vec::new(),
+                shape: None,
+                reference: None,
+            })
+            .collect()
+    }
+
     /// With every view off, core's words on the fit sit under the table,
     /// at its left, not alone in an empty column beside it (#1863, Hugh on
-    /// #1853); with a view on, they stay over the picture beside it.
+    /// #1853); with a view on, they stay over the picture beside it. On
+    /// the start screen with every view off, nothing is drawn under the
+    /// about text, which already says when the wave is fitted (Hugh 113
+    /// on #2858).
     #[test]
     fn with_every_view_off_the_fit_line_goes_under_the_table() {
-        let place = |view: [bool; 3]| {
-            let ctx = egui::Context::default();
-            crate::theme::install(&ctx);
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    Vec2::new(1600.0, 900.0),
-                )),
-                ..Default::default()
-            };
-            let mut out = None;
-            for _ in 0..2 {
-                out = Some(ctx.run(input.clone(), |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        poise_body(
-                            ui,
-                            (None, None, None),
-                            (None, &[], false),
-                            None,
-                            (view, false, None),
-                            ((20.0, 60.0), None, false),
-                        );
-                    });
-                }));
-            }
-            let out = out.expect("a frame");
-            let at = |starts: &str| {
-                out.shapes
-                    .iter()
-                    .find_map(|c| match &c.shape {
-                        egui::Shape::Text(t) if t.galley.text().starts_with(starts) => {
-                            Some(t.galley.rect.translate(t.pos.to_vec2()))
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| panic!("{starts:?} drawn with {view:?}"))
-            };
-            (at("New Test leads"), at(&poise::pending_text()))
-        };
-        let (about, fit) = place([false; 3]);
-        assert!(fit.top() > about.bottom(), "{fit:?} under {about:?}");
-        assert!((fit.left() - about.left()).abs() < 1.0, "{fit:?} {about:?}");
+        let pending = poise::pending_text();
+        let start = body_texts([false; 3], None);
+        assert!(text_at(&start, "New Test leads").is_some(), "{start:?}");
+        assert!(text_at(&start, &pending).is_none(), "{start:?}");
+        // A done take with three upright stops: core's whole line, under
+        // every row of the table and at its left.
+        let stops = three_stops();
+        let needs = poise::unfitted_text(3, true);
+        let kept = body_texts([false; 3], Some(&stops));
+        let fit = text_at(&kept, &needs).unwrap_or_else(|| panic!("{needs:?} in {kept:?}"));
+        assert!(kept.iter().any(|(t, _)| *t == needs), "whole: {kept:?}");
+        let table: Vec<egui::Rect> = kept
+            .iter()
+            .filter(|(t, _)| *t != needs)
+            .map(|(_, r)| *r)
+            .collect();
+        assert!(table.len() > 3, "the table's rows: {kept:?}");
+        let left = table.iter().map(|r| r.left()).fold(f32::INFINITY, f32::min);
+        let bottom = table
+            .iter()
+            .map(|r| r.bottom())
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(fit.top() >= bottom, "{fit:?} under the table's {bottom}");
+        assert!(
+            (fit.left() - left).abs() < 1.0,
+            "{fit:?} at the table's {left}"
+        );
         for view in [
             [true, false, false],
             [false, true, false],
             [false, false, true],
         ] {
-            let (about, fit) = place(view);
-            assert!(fit.left() > about.right(), "{view:?}: {fit:?} {about:?}");
-            assert!(fit.top() < about.bottom(), "{view:?}: {fit:?} {about:?}");
+            for (texts, line) in [
+                (body_texts(view, None), pending.as_str()),
+                (body_texts(view, Some(&stops)), needs.as_str()),
+            ] {
+                let fit = text_at(&texts, line).unwrap_or_else(|| panic!("{view:?} {texts:?}"));
+                // Beside the table's column, and not under the table.
+                let bottom = texts
+                    .iter()
+                    .filter(|(t, r)| t != line && r.right() < guided::POISE_TABLE_W)
+                    .map(|(_, r)| r.bottom())
+                    .fold(f32::NEG_INFINITY, f32::max);
+                assert!(fit.left() > guided::POISE_TABLE_W, "{view:?}: {fit:?}");
+                assert!(fit.top() < bottom, "{view:?}: {fit:?} over {bottom}");
+            }
         }
     }
 
