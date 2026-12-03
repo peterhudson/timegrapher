@@ -145,6 +145,7 @@ pub fn positions_of(
             "Vertical less horizontal amplitude",
             unit(signed(ix.dvh_amplitude, base_digits::AMPLITUDE), "°"),
         ),
+        ("Largest beat error", largest_beat_error(&ix)),
     ]);
     if let Some(e) = earlier {
         out += &comparison(e, figures);
@@ -203,6 +204,13 @@ fn heading(title: &str, h: &Header) -> String {
     out += &facts(&lines);
     out.push('\n');
     out
+}
+
+/// The largest beat error and the position it was read in (core
+/// [`session::largest_beat_error`], #2364); a dash when there is none.
+fn largest_beat_error(ix: &StateIndices) -> String {
+    ix.beat_error_max
+        .map_or_else(|| MISSING.to_string(), |m| m.words())
 }
 
 /// Seconds in each position, "20 s in each position".

@@ -123,6 +123,24 @@ fn a_positions_session_writes_its_positions_report() {
         assert!(row.contains(&shown), "{shown} in {row}");
     }
     assert!(text.contains("Vertical less horizontal rate"), "{text}");
+    // The largest beat error and its position, the session's own (#2364).
+    let max = &doc["report"]["states"][0]["beat_error_max"];
+    let ms = max["beat_error_ms"].as_f64().expect("a largest beat error");
+    let code = match max["position"].as_str().unwrap() {
+        "CH" => "DU",
+        "CB" => "DD",
+        c => c,
+    };
+    let line = text
+        .lines()
+        .find(|l| l.starts_with("Largest beat error"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let shown = timegrapher_core::figure_text::fixed_text(ms, 2);
+    assert!(
+        line.contains(&format!("{shown} ms in ")),
+        "{shown} in {line}"
+    );
+    assert!(line.contains(&format!("{code})")), "{code} in {line}");
     assert!(!text.contains("Against the Full-Wind Test"), "{text}");
     assert!(text
         .lines()
