@@ -1273,4 +1273,32 @@ mod tests {
         assert_eq!(at(Position::CB), ses(0.5, Some(0.03)));
         assert_eq!(at(Position::H3), FigureSes::NONE);
     }
+
+    /// A position read twice whose second stretch has no rate and no
+    /// amplitude (too short to read them) keeps the first reading's rate
+    /// and amplitude ±: each ± is over the readings with that figure, as
+    /// the figure is (Vernon 180 on #2085, `session` on a take holding a
+    /// position twice, one stretch short).
+    #[test]
+    fn a_reading_without_a_figure_leaves_its_positions_pm_alone() {
+        let first = FigureSes {
+            rate: Some(0.3),
+            amplitude: Some(1.5),
+            beat_error: None,
+        };
+        let s = sourced_indices(
+            Some(0.0),
+            &[
+                (Position::CH, Some(2.0), Some(280.0), None, None, first),
+                (Position::CH, None, None, None, None, FigureSes::NONE),
+            ],
+        );
+        let ch = s
+            .positions
+            .iter()
+            .find(|v| v.position == Position::CH)
+            .unwrap();
+        assert_eq!(ch.ses.rate, Some(0.3));
+        assert_eq!(ch.ses.amplitude, Some(1.5));
+    }
 }

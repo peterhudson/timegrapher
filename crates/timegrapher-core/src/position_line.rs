@@ -334,12 +334,11 @@ pub fn position_line_over(
     }
     let averages = average_lines(state, kind);
     // The axis holds each ± bar whole.
-    let bar = |l: &Lane| l.value.zip(l.pm).map(|(v, e)| [v - e, v + e]);
     let drawn: Vec<f64> = lanes
         .iter()
         .flat_map(|l| [l.value, l.full_wind])
         .flatten()
-        .chain(lanes.iter().filter_map(bar).flatten())
+        .chain(lanes.iter().filter_map(|l| pm_bar(kind, l)).flatten())
         .chain(averages.iter().map(|a| a.value))
         .collect();
     let extent = (!drawn.is_empty()).then(|| {
@@ -360,6 +359,18 @@ pub fn position_line_over(
         extent,
         axis,
     }
+}
+
+/// A lane's ± bar on a line of `kind`: from `value − pm` to `value + pm`,
+/// stopped at 0 for a beat error, which is a size, as its axis is (Walter
+/// 151 on #2085); `None` where the lane has no figure or no ±.
+pub fn pm_bar(kind: SeriesKind, lane: &Lane) -> Option<[f64; 2]> {
+    let (v, e) = lane.value.zip(lane.pm)?;
+    let lo = match kind {
+        SeriesKind::BeatError => (v - e).max(0.0),
+        _ => v - e,
+    };
+    Some([lo, v + e])
 }
 
 /// One state of wind's three position lines.
@@ -869,5 +880,34 @@ mod tests {
         let amp = position_line(&st, None, SeriesKind::Amplitude);
         let du = amp.lanes.iter().find(|l| l.position == "DU").unwrap();
         assert_eq!(du.pm, Some(2.0));
+    }
+
+    /// A beat error is a size: a ± larger than its figure stops its bar
+    /// at 0, and the axis with it (Walter 151 on #2085: 0.02 ± 0.16 ran
+    /// through the lane names). A rate's bar goes below 0 as it is.
+    #[test]
+    fn a_beat_errors_bar_stops_at_0() {
+        let mut figs = six(0.0);
+        for f in &mut figs {
+            f.3 = Some(0.02);
+            f.4 = Some(BeatErrorSource::Unlock);
+        }
+        figs[0].5 = FigureSes {
+            rate: Some(9.0),
+            amplitude: None,
+            beat_error: Some(0.16),
+        };
+        let st = sourced_indices(Some(0.0), &figs);
+        let be = position_line(&st, None, SeriesKind::BeatError);
+        let du = be.lanes.iter().find(|l| l.position == "DU").unwrap();
+        assert_eq!(du.pm, Some(0.16));
+        let [lo, hi] = pm_bar(SeriesKind::BeatError, du).unwrap();
+        assert_eq!(lo, 0.0);
+        assert!((hi - 0.18).abs() < 1e-12, "{hi}");
+        assert_eq!(be.extent.unwrap()[0], 0.0);
+        assert!(be.axis.unwrap()[0] >= 0.0, "{:?}", be.axis);
+        let rate = position_line(&st, None, SeriesKind::Rate);
+        let du = rate.lanes.iter().find(|l| l.position == "DU").unwrap();
+        assert_eq!(pm_bar(SeriesKind::Rate, du), Some([-7.0, 11.0]));
     }
 }

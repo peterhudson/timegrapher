@@ -15,7 +15,7 @@ use crate::steady::series_colour;
 use crate::strength::{self, Grid, Strength};
 use crate::theme;
 use eframe::egui;
-use timegrapher_core::position_line::{kept_axis, test_lines, PositionLine};
+use timegrapher_core::position_line::{kept_axis, pm_bar, test_lines, PositionLine};
 use timegrapher_core::session::{PositionGroup, SourcedFigures};
 
 /// The height of each chart's title row, points.
@@ -374,8 +374,8 @@ fn one(
         let now = at(v, y);
         // The ± as a bar through the dot along the value axis, as the
         // Dynamic Poise picture draws its points' (#2085).
-        if let Some(e) = l.pm {
-            let bar = [at(v - e, y), at(v + e, y)];
+        if let Some([lo, hi]) = pm_bar(line.series, l) {
+            let bar = [at(lo, y), at(hi, y)];
             painter.line_segment(bar, egui::Stroke::new(theme::PM_BAR_W, ink));
         }
         if let Some(w) = l.full_wind {

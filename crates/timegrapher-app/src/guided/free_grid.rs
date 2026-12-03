@@ -9,14 +9,15 @@ use super::*;
 pub(super) fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
     let pal = theme::pal(ui);
     let (mut tops, mut extra_tops) = (Vec::new(), Vec::new());
+    let ws = free_cols(ui, t);
     let grid = egui::Grid::new("free-positions")
         .num_columns(5)
-        .spacing(Vec2::new(16.0, 5.0))
+        .spacing(Vec2::new(GAP, 5.0))
         .min_col_width(LABEL_W.min(FIGURE_W))
         .striped(true)
         .show(ui, |ui| {
             position_head(ui);
-            for (h, unit, hint) in [
+            for (w, (h, unit, hint)) in ws.into_iter().zip([
                 (
                     "Duration",
                     "",
@@ -29,27 +30,27 @@ pub(super) fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
                     "The balance's swing, from the lift angle set",
                 ),
                 ("Beat Error", "ms", "From the unlock, as a size"),
-            ] {
-                // Beat error's figures are in the text colour in light
-                // mode: its swatch beside the heading says whose they are.
-                let be = pal.trace_beat_error;
-                let swatch = (h == "Beat Error" && pal.ink(be) != be).then_some(be);
-                column_head_swatch(ui, FIGURE_W, h, unit, hint, swatch);
+            ]) {
+                column_head_swatch(ui, w, h, unit, hint, be_swatch(ui, h));
             }
             ui.end_row();
             for (label, duration, cell, pm) in &t.rows {
                 tops.push(ui.cursor().top());
-                free_row(ui, (label, *duration, cell, *pm), None);
+                free_row(ui, (label, *duration, cell, *pm), (&ws, None));
             }
             tops.push(ui.cursor().top());
             if t.read >= 2 {
-                free_means(ui, t);
+                free_means(ui, t, &ws);
             }
             // The 45° stops after the six's Average and Largest
             // Difference, set apart by a rule: in neither (Hugh on #1964).
             for (label, _, duration, cell, pm) in &t.extra {
                 extra_tops.push(ui.cursor().top());
-                free_row(ui, (label, *duration, cell, *pm), Some(FORTY_FIVE_HINT));
+                free_row(
+                    ui,
+                    (label, *duration, cell, *pm),
+                    (&ws, Some(FORTY_FIVE_HINT)),
+                );
             }
             extra_tops.push(ui.cursor().top());
         });
@@ -164,12 +165,97 @@ fn pms_of(r: &session::PositionRow) -> FigureSes {
         .map_or(FigureSes::NONE, FigureSes::of)
 }
 
+/// The swatch beside the Beat Error heading: its figures are in the text
+/// colour in light mode, and the swatch says whose they are.
+fn be_swatch(ui: &egui::Ui, head: &str) -> Option<egui::Color32> {
+    let pal = theme::pal(ui);
+    let be = pal.trace_beat_error;
+    (head == "Beat Error" && pal.ink(be) != be).then_some(be)
+}
+
+/// Each figure column's width, Duration to Beat Error: as wide as its
+/// heading and its widest cell (Hugh 119 on #2085).
+fn free_cols(ui: &egui::Ui, t: &FreeTable) -> [f32; 4] {
+    let rows: Vec<[String; 4]> = t
+        .rows
+        .iter()
+        .map(|r| free_cells(r.1, &r.2, r.3))
+        .chain(t.extra.iter().map(|e| free_cells(e.2, &e.3, e.4)))
+        .collect();
+    let means = means_cells(t);
+    let mut c = 0;
+    ["Duration", "Rate", "Amplitude", "Beat Error"].map(|h| {
+        let i = c;
+        c += 1;
+        let extra = if be_swatch(ui, h).is_some() {
+            SWATCH_W
+        } else {
+            0.0
+        };
+        let cells = rows.iter().map(|r| r[i].clone());
+        let more = means.iter().map(|r| r[i].clone());
+        table_cols::column_w(ui, (FIGURE_W, h, extra), cells.chain(more))
+    })
+}
+
+/// A stop's cells as its row writes them: Duration (or what the stop has
+/// in its place), then Rate, Amplitude and Beat Error with their ±s, empty
+/// where there are none.
+fn free_cells(duration: f64, cell: &FreeCell, pm: FigureSes) -> [String; 4] {
+    let none = String::new;
+    match cell {
+        FreeCell::EndedInSettle(..) => [
+            timegrapher_core::take::ended_in_settle_cell(),
+            none(),
+            none(),
+            none(),
+        ],
+        FreeCell::NotMarked => ["Not marked".into(), none(), none(), none()],
+        FreeCell::Short => [table_duration(duration), UNDER_10_S.into(), none(), none()],
+        FreeCell::Unread => [
+            table_duration(duration),
+            "No reading".into(),
+            none(),
+            none(),
+        ],
+        FreeCell::Read(rate, amp, be) => [
+            table_duration(duration),
+            with_pm(*rate, pm.rate, RATE, true),
+            with_pm(*amp, pm.amplitude, AMPLITUDE, false),
+            with_pm(*be, pm.beat_error, BEAT_ERROR, false),
+        ],
+    }
+}
+
+/// The Average and Largest Difference rows' cells, Duration to Beat Error,
+/// once two positions have readings.
+fn means_cells(t: &FreeTable) -> Vec<[String; 4]> {
+    if t.read < 2 {
+        return Vec::new();
+    }
+    vec![
+        [
+            format!("{} of 6", t.read),
+            signed(t.mean[0], RATE),
+            plain(t.mean[1], AMPLITUDE),
+            plain(t.mean[2], BEAT_ERROR),
+        ],
+        [
+            String::new(),
+            plain(t.largest[0], RATE),
+            plain(t.largest[1], AMPLITUDE),
+            plain(t.largest[2], BEAT_ERROR),
+        ],
+    ]
+}
+
 /// One stop's row: its name (with `hint` on hover), Duration, Rate,
-/// Amplitude and Beat Error, each with its ± (`pm`), as far as read.
+/// Amplitude and Beat Error, each with its ± (`pm`), as far as read, in
+/// columns `ws` wide.
 fn free_row(
     ui: &mut egui::Ui,
     (label, duration, cell, pm): (&str, f64, &FreeCell, FigureSes),
-    hint: Option<&str>,
+    (ws, hint): (&[f32; 4], Option<&str>),
 ) {
     let pal = theme::pal(ui);
     let marked = *cell != FreeCell::NotMarked;
@@ -180,46 +266,31 @@ fn free_row(
     } else if let Some(h) = row_hover(cell) {
         name.on_hover_text(h);
     }
+    let [d, rate, amp, be] = free_cells(duration, cell, pm);
+    let d_ink = match cell {
+        FreeCell::EndedInSettle(..) => pal.text_secondary,
+        FreeCell::NotMarked => pal.text_tertiary,
+        _ => pal.text,
+    };
+    right_in(ui, ws[0], d, false, d_ink);
     match cell {
-        FreeCell::EndedInSettle(..) => {
-            let words = timegrapher_core::take::ended_in_settle_cell();
-            right(ui, words, false, pal.text_secondary);
-            empty_figures(ui);
-        }
-        FreeCell::NotMarked => {
-            right(ui, "Not marked".into(), false, pal.text_tertiary);
-            empty_figures(ui);
-        }
+        FreeCell::EndedInSettle(..) | FreeCell::NotMarked => empty_figures(ui),
         FreeCell::Short => {
-            right(ui, table_duration(duration), false, pal.text);
-            under_10_s_cell(ui, FIGURE_W);
+            under_10_s_cell(ui, (ws[1], false));
             for _ in 0..2 {
                 ui.label("");
             }
         }
         FreeCell::Unread => {
-            right(ui, table_duration(duration), false, pal.text);
-            right(ui, "No reading".into(), false, pal.text_secondary);
+            right_in(ui, ws[1], rate, false, pal.text_secondary);
             for _ in 0..2 {
                 ui.label("");
             }
         }
-        FreeCell::Read(rate, amp, be) => {
-            right(ui, table_duration(duration), false, pal.text);
-            right(
-                ui,
-                with_pm(*rate, pm.rate, RATE, true),
-                false,
-                pal.trace_rate,
-            );
-            let amp = with_pm(*amp, pm.amplitude, AMPLITUDE, false);
-            right(ui, amp, false, pal.trace_amplitude);
-            right(
-                ui,
-                with_pm(*be, pm.beat_error, BEAT_ERROR, false),
-                false,
-                pal.ink(pal.trace_beat_error),
-            );
+        FreeCell::Read(..) => {
+            right_in(ui, ws[1], rate, false, pal.trace_rate);
+            right_in(ui, ws[2], amp, false, pal.trace_amplitude);
+            right_in(ui, ws[3], be, false, pal.ink(pal.trace_beat_error));
         }
     }
     ui.end_row();
@@ -249,24 +320,25 @@ pub(crate) const FORTY_FIVE_HINT: &str =
     "Read in a Quick Listen. Not in Average or Largest Difference.";
 
 /// A free take's table's Average and Largest Difference rows.
-fn free_means(ui: &mut egui::Ui, t: &FreeTable) {
+fn free_means(ui: &mut egui::Ui, t: &FreeTable, ws: &[f32; 4]) {
     let pal = theme::pal(ui);
     let inks = [
         pal.trace_rate,
         pal.trace_amplitude,
         pal.ink(pal.trace_beat_error),
     ];
-    ui.label(RichText::new("Average").strong().color(pal.text))
-        .on_hover_text("Over the positions read");
-    right(ui, format!("{} of 6", t.read), false, pal.text_secondary);
-    right(ui, signed(t.mean[0], RATE), true, inks[0]);
-    right(ui, plain(t.mean[1], AMPLITUDE), true, inks[1]);
-    right(ui, plain(t.mean[2], BEAT_ERROR), true, inks[2]);
-    ui.end_row();
-    largest_label(ui);
-    ui.label("");
-    right(ui, plain(t.largest[0], RATE), true, inks[0]);
-    right(ui, plain(t.largest[1], AMPLITUDE), true, inks[1]);
-    right(ui, plain(t.largest[2], BEAT_ERROR), true, inks[2]);
-    ui.end_row();
+    for (i, [d, figures @ ..]) in means_cells(t).into_iter().enumerate() {
+        if i == 0 {
+            ui.label(RichText::new("Average").strong().color(pal.text))
+                .on_hover_text("Over the positions read");
+            right_in(ui, ws[0], d, false, pal.text_secondary);
+        } else {
+            largest_label(ui);
+            ui.label("");
+        }
+        for ((f, w), ink) in figures.into_iter().zip(&ws[1..]).zip(inks) {
+            right_in(ui, *w, f, true, ink);
+        }
+        ui.end_row();
+    }
 }
