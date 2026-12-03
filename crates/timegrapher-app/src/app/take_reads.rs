@@ -218,10 +218,12 @@ impl TimegrapherApp {
     /// an opened take's at its end ([`Self::opened_end_s`]) as its whole
     /// reading gives it, where Average Over holds that whole stretch (core's
     /// `LiveReading::at_whole_end`, #2075); else, opened or just stopped, at
-    /// the watch's last beat (core's `beats::last_watch_beat_s`), never at
-    /// a later point whose look-back still hears the watch over a quiet
-    /// stand's hiss; with no run of beats long enough for that, at the
-    /// last beat with a watch heard, as before. One still finding the beat
+    /// the watch's last beat, never at a later point whose look-back still
+    /// hears the watch over a quiet stand's hiss, or at a short return
+    /// after it that is still finding the beat (core's
+    /// `LiveAnalyzer::stopped_reading_at`, #2081, #2330); with no run of
+    /// beats long enough for that, at the last beat with a watch heard, as
+    /// before. One still finding the beat
     /// there reads as the saved read of its own span (core's
     /// `LiveReading::read_as_saved`, Norm on #2311).
     pub(super) fn stopped_reading(&self, live: &LiveAnalyzer, average: f64) -> LiveReading {
@@ -234,14 +236,13 @@ impl TimegrapherApp {
                 return r;
             }
         }
-        let at =
-            timegrapher_core::beats::last_watch_beat_s(live.beats()).unwrap_or_else(
-                || match stopped {
-                    Some(_) => live.duration_s(),
-                    None => self.latest_s().min(self.last_heard_s()),
-                },
-            );
-        let r = live.reading_at(at, average);
+        let (at, r) = live.stopped_reading_at(average).unwrap_or_else(|| {
+            let at = match stopped {
+                Some(_) => live.duration_s(),
+                None => self.latest_s().min(self.last_heard_s()),
+            };
+            (at, live.reading_at(at, average))
+        });
         // Still finding the beat, a wait the stopped take can't end: as
         // the saved read of its own span gives it (Norm on #2311).
         match r.finding_beat.then(|| self.own_span_read(at - average, at)) {

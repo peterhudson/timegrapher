@@ -74,6 +74,30 @@ impl LiveAnalyzer {
         r
     }
 
+    /// Where a stopped take's reading over `average_s` ends, and the
+    /// reading there, where Average Over does not hold the whole take: at
+    /// the watch's last beat ([`crate::beats::last_watch_beat_s`], Norm on
+    /// #2081), so a quiet stand's hiss after the watch is lifted moves
+    /// nothing. Where good beats came after that beat, a watch put back
+    /// for a run too short for a piece the fit keeps, and live at the
+    /// latest of them is finding the beat (as it says live through the
+    /// return), the reading ends there instead: the card reads the return,
+    /// never the run before the pause (#2330). The caller reads one still
+    /// finding the beat as its own span's saved read gives it
+    /// ([`LiveReading::read_as_saved`], Norm's ruling on #2311). None
+    /// where no run of beats is long enough for a piece.
+    pub fn stopped_reading_at(&self, average_s: f64) -> Option<(f64, LiveReading)> {
+        let at = crate::beats::last_watch_beat_s(&self.beats)?;
+        let back = self.beats.iter().rev().find(|b| b.is_good())?.time;
+        if back > at {
+            let r = self.reading_at(back, average_s);
+            if r.finding_beat {
+                return Some((back, r));
+            }
+        }
+        Some((at, self.reading_at(at, average_s)))
+    }
+
     /// A reading's drop beat error, `fit`'s, as the take's escapement gives
     /// it ([`crate::escapement::Escapement::drop_beat_error`]), adding to
     /// `caveats` the one an amplitude carries on a co-axial, where an

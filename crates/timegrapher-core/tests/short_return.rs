@@ -680,3 +680,75 @@ fn a_stopped_card_reads_its_own_span_after_a_long_run() {
         assert_eq!(r.rate_s_per_day, w.rate_s_per_day, "{at:?}");
     });
 }
+
+/// The stopped take as it opens: live built from its saved log.
+fn opened(log: &BeatLog, bph: Option<u32>) -> LiveAnalyzer {
+    let cfg = LiveConfig {
+        analysis: set(bph),
+        ..Default::default()
+    };
+    LiveAnalyzer::from_log(log.clone(), cfg)
+}
+
+/// `first` s of watch, then `tail` s of the stand's noise with a burst of
+/// clicks at no steady rate through its middle third.
+fn lifted_into_clicks(first: f64, tail: f64) -> Audio {
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: first,
+        ..Default::default()
+    };
+    let mut audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let clicks = stand_noise(tail, Some((tail / 3.0, tail / 3.0)));
+    assert_eq!(audio.sample_rate, clicks.sample_rate);
+    audio.samples.extend_from_slice(&clicks.samples);
+    audio
+}
+
+/// #2330: 30 s of watch, 20 s of noise, then 9 s back, stopped, set and
+/// on Auto. The watch's last beat is the first run's, 29.9 s, but the
+/// watch came back after it, too short a run for a piece, and is being
+/// found there: a stopped card shorter than the take reads at the
+/// return's last beat, never the first run's figures. Read as its own
+/// span's saved read gives it (Norm's ruling on #2311), from 10 s on it
+/// is no regular beat, too short. A take lifted into the stand's noise,
+/// a burst of irregular clicks in it, still reads at the watch's last
+/// beat, with figures (#2081).
+#[test]
+fn a_stopped_card_reads_a_short_return_after_a_long_run() {
+    let takes = [
+        (true, put_back(30.0, 9.0)),
+        (false, lifted_into_clicks(30.0, 30.0)),
+    ];
+    let cases: Vec<(bool, &Audio, Option<u32>)> = (takes.iter())
+        .flat_map(|(back, audio)| [(*back, audio, Some(28_800)), (*back, audio, None)])
+        .collect();
+    on_every_core(&cases, |&(back, audio, bph)| {
+        let log = saved_log(audio, bph);
+        let l = opened(&log, bph);
+        let last = timegrapher_core::beats::last_watch_beat_s(l.beats()).expect("a run");
+        assert!((29.0..30.0).contains(&last), "{back}, {bph:?}: {last}");
+        for avg in AVERAGES.into_iter().filter(|&a| a < l.duration_s()) {
+            let here = format!("{back}, {bph:?}, {avg} s");
+            let (at, r) = l.stopped_reading_at(avg).expect("a reading");
+            if !back {
+                assert_eq!(at, last, "{here}");
+                assert!(r.rate_s_per_day.is_some(), "{here}: {r:?}");
+                continue;
+            }
+            assert!(at > 50.0 && r.finding_beat, "{here}: {at} {r:?}");
+            let own = saved_read(&log, at - avg, at);
+            let card = r.read_as_saved(&own, avg);
+            assert!(!card.finding_beat && !card.whole_take, "{here}: {card:?}");
+            assert_eq!(card.rate_s_per_day, own.rate_s_per_day, "{here}");
+            if avg >= 10.0 {
+                assert_eq!(card.rate_s_per_day, None, "{here}");
+                assert_eq!(
+                    no_watch_reason_in(&card.caveats),
+                    Some(NoWatchReason::TooShort),
+                    "{here}"
+                );
+            }
+        }
+    });
+}
