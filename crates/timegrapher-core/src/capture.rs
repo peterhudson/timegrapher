@@ -8,6 +8,7 @@
 //! checks work without it.
 
 use crate::audio;
+use crate::hearing::{Ear, Tap};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -267,6 +268,9 @@ pub struct Capture {
     stop: Arc<AtomicBool>,
     /// A replayed file's speed, times its own, as f32 bits.
     speed: Arc<AtomicU32>,
+    /// The live input's sound held for an output while it is heard
+    /// ([`Capture::ear`], #2236); a file's is never filled.
+    tap: Arc<Tap>,
     #[cfg(feature = "capture")]
     _stream: Option<device::Held>,
 }
@@ -277,6 +281,17 @@ impl Capture {
     pub fn set_speed(&self, speed: f32) {
         self.speed
             .store(speed.clamp(0.1, 100.0).to_bits(), Ordering::Relaxed);
+    }
+
+    /// Start hearing this input at `volume` (0 to 1): its sound is held
+    /// for an output from now until the [`Ear`] is let go (#2236).
+    /// [`hear`] plays it on an output. A file is refused with
+    /// [`crate::hearing::NOT_LIVE_TEXT`]: only a microphone is heard.
+    pub fn ear(&self, volume: f32) -> Result<Ear, String> {
+        if self.is_file {
+            return Err(crate::hearing::NOT_LIVE_TEXT.into());
+        }
+        Ok(Ear::open(self.tap.clone(), volume))
     }
 }
 
@@ -366,6 +381,7 @@ pub fn replay_files(paths: &[PathBuf], label: String) -> Result<Capture, String>
         is_file: true,
         stop,
         speed,
+        tap: Tap::new(fs),
         #[cfg(feature = "capture")]
         _stream: None,
     })
@@ -454,6 +470,16 @@ pub struct InputDevice {
     pub supported: Vec<InputConfig>,
 }
 
+/// A sound output the system offers (#2236).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OutputDevice {
+    /// The output's id, which [`find_output`] takes.
+    pub id: String,
+    /// Its name as the system gives it, such as "External Headphones".
+    pub name: String,
+    pub is_default: bool,
+}
+
 /// What a short recording was made with.
 #[derive(Debug, Clone, Serialize)]
 pub struct Recorded {
@@ -511,6 +537,32 @@ pub struct InputChoice {
 /// other programs) and each card's direct `hw:` device, labelled as such.
 /// Other systems' lists are kept as they are, the default first.
 pub fn choices(devices: &[InputDevice]) -> Vec<InputChoice> {
+    offered(devices, "input")
+}
+
+/// The outputs worth offering a person (see `outputs`), by the one rule
+/// the inputs are offered by ([`choices`]): on Linux the system default
+/// and each card's direct device, not ALSA's plugins (null, rate
+/// converters, JACK, OSS and so on), which play nothing a watchmaker can
+/// hear. Other systems' lists are kept as they are, the default first.
+pub fn output_choices(outputs: &[OutputDevice]) -> Vec<InputChoice> {
+    let devices: Vec<InputDevice> = outputs
+        .iter()
+        .map(|o| InputDevice {
+            id: o.id.clone(),
+            name: o.name.clone(),
+            manufacturer: None,
+            is_default: o.is_default,
+            default_config: None,
+            supported: Vec::new(),
+        })
+        .collect();
+    offered(&devices, "output")
+}
+
+/// The devices of one kind worth offering, `noun` naming the kind
+/// ("input" or "output") where the words say which.
+fn offered(devices: &[InputDevice], noun: &str) -> Vec<InputChoice> {
     let alsa: Vec<&InputDevice> = devices
         .iter()
         .filter(|d| d.id.starts_with("alsa:"))
@@ -542,8 +594,10 @@ pub fn choices(devices: &[InputDevice]) -> Vec<InputChoice> {
             None
         }
     };
-    let shared = "Whichever input the desktop's sound settings choose, shared with other \
-                  programs. Use this while the desktop sound server is running.";
+    let shared = format!(
+        "Whichever {noun} the desktop's sound settings choose, shared with other \
+         programs. Use this while the desktop sound server is running."
+    );
     let mut out = Vec::new();
     let mut have_default = false;
     for d in &alsa {
@@ -555,7 +609,7 @@ pub fn choices(devices: &[InputDevice]) -> Vec<InputChoice> {
                     Some(s) => format!("System default (via {s})"),
                     None => "System default".into(),
                 },
-                detail: shared.into(),
+                detail: shared.clone(),
                 is_default: true,
             });
         }
@@ -573,7 +627,7 @@ pub fn choices(devices: &[InputDevice]) -> Vec<InputChoice> {
                         "PulseAudio"
                     }
                 ),
-                detail: shared.into(),
+                detail: shared.clone(),
                 is_default: false,
             });
         }
@@ -761,7 +815,10 @@ pub fn explain_error(e: &str) -> String {
 }
 
 #[cfg(feature = "capture")]
-pub use device::{find, host, list, open, open_for_duration, open_input, play, record, Playback};
+pub use device::{
+    find, find_output, hear, host, list, open, open_for_duration, open_input, outputs, play,
+    record, Hearing, Playback,
+};
 
 #[cfg(feature = "capture")]
 mod device {
@@ -968,16 +1025,21 @@ mod device {
             None => QUEUE_BLOCKS,
         });
         let (dev, cfg) = (dev.clone(), config);
+        let tap = Tap::new(config.sample_rate);
+        let ear_tap = tap.clone();
         let stream = Held::start(move || {
-            let build_with = |cfg: &cpal::StreamConfig, tx: SyncSender<Event>| match format {
-                SampleFormat::I16 => Ok(build::<i16>(&dev, cfg, tx)),
-                SampleFormat::U16 => Ok(build::<u16>(&dev, cfg, tx)),
-                SampleFormat::I32 => Ok(build::<i32>(&dev, cfg, tx)),
-                SampleFormat::F32 => Ok(build::<f32>(&dev, cfg, tx)),
-                SampleFormat::I8 => Ok(build::<i8>(&dev, cfg, tx)),
-                SampleFormat::U8 => Ok(build::<u8>(&dev, cfg, tx)),
-                SampleFormat::F64 => Ok(build::<f64>(&dev, cfg, tx)),
-                other => Err(format!("unsupported sample format {other}")),
+            let build_with = |cfg: &cpal::StreamConfig, tx: SyncSender<Event>| {
+                let tap = ear_tap.clone();
+                match format {
+                    SampleFormat::I16 => Ok(build::<i16>(&dev, cfg, tx, tap)),
+                    SampleFormat::U16 => Ok(build::<u16>(&dev, cfg, tx, tap)),
+                    SampleFormat::I32 => Ok(build::<i32>(&dev, cfg, tx, tap)),
+                    SampleFormat::F32 => Ok(build::<f32>(&dev, cfg, tx, tap)),
+                    SampleFormat::I8 => Ok(build::<i8>(&dev, cfg, tx, tap)),
+                    SampleFormat::U8 => Ok(build::<u8>(&dev, cfg, tx, tap)),
+                    SampleFormat::F64 => Ok(build::<f64>(&dev, cfg, tx, tap)),
+                    other => Err(format!("unsupported sample format {other}")),
+                }
             };
             // The long read first (#2605); an input that refuses it is
             // opened with its own.
@@ -1009,6 +1071,7 @@ mod device {
                 is_file: false,
                 stop: Arc::new(AtomicBool::new(false)),
                 speed: Arc::new(AtomicU32::new(1.0f32.to_bits())),
+                tap,
                 _stream: Some(stream),
             },
             rec,
@@ -1150,99 +1213,229 @@ mod device {
         }
     }
 
-    /// Play mono `samples` at `rate` on the default output, on every channel,
-    /// resampled if the output can't run at `rate`.
-    pub fn play(samples: Arc<Vec<f32>>, rate: u32) -> Result<Playback, String> {
-        let dev = cpal::default_host()
+    /// Every output the default audio host offers, the default first.
+    /// Only their names are read: no output is opened.
+    pub fn outputs() -> Result<Vec<OutputDevice>, String> {
+        let host = cpal::default_host();
+        let def = host
             .default_output_device()
-            .ok_or("no sound output found")?;
+            .and_then(|d| d.id().ok())
+            .map(|i| i.to_string());
+        let mut out: Vec<OutputDevice> = host
+            .output_devices()
+            .map_err(|e| e.to_string())?
+            .map(|d| output_of(&d, def.as_deref()))
+            .collect();
+        out.sort_by_key(|d| !d.is_default);
+        Ok(out)
+    }
+
+    fn output_of(dev: &cpal::Device, default_id: Option<&str>) -> OutputDevice {
+        let id = dev.id().map(|i| i.to_string()).unwrap_or_default();
+        OutputDevice {
+            is_default: default_id == Some(id.as_str()),
+            name: dev
+                .description()
+                .ok()
+                .map(|d| d.name().to_string())
+                .unwrap_or_else(|| id.clone()),
+            id,
+        }
+    }
+
+    /// The output whose id is `id`, or the default output when `id` is
+    /// `None`, and how the system names it.
+    pub fn find_output(id: Option<&str>) -> Result<(cpal::Device, OutputDevice), String> {
+        let host = cpal::default_host();
+        let def = host
+            .default_output_device()
+            .and_then(|d| d.id().ok())
+            .map(|i| i.to_string());
+        // The default by its place in the list where it is there, so it
+        // has the name [`outputs`] gives it: the system's default device
+        // can name itself otherwise ("Default Audio Device").
+        let want = id.or(def.as_deref());
+        let listed = match want {
+            Some(want) => host
+                .output_devices()
+                .map_err(|e| e.to_string())?
+                .find(|d| d.id().is_ok_and(|i| i.to_string() == want)),
+            None => None,
+        };
+        let dev = match (listed, id) {
+            (Some(d), _) => Some(d),
+            (None, None) => host.default_output_device(),
+            (None, Some(_)) => None,
+        };
+        let dev = dev.ok_or_else(|| match id {
+            None => "no sound output found".to_string(),
+            Some(id) => format!("the sound output {id} isn't there now"),
+        })?;
+        let info = output_of(&dev, def.as_deref());
+        Ok((dev, info))
+    }
+
+    /// The configuration an output plays at: `rate` where it offers it,
+    /// as 32-bit float in two channels or fewer where it has them;
+    /// otherwise its own default, the sound resampled to it.
+    fn output_config(dev: &cpal::Device, rate: u32) -> Result<cpal::SupportedStreamConfig, String> {
         let supported = dev
             .supported_output_configs()
             .map_err(|e| e.to_string())?
             .filter(|c| c.min_sample_rate() <= rate && rate <= c.max_sample_rate())
             .max_by_key(|c| (c.sample_format() == SampleFormat::F32, c.channels() <= 2))
             .map(|c| c.with_sample_rate(rate));
-        let supported = match supported {
-            Some(c) => c,
-            None => dev.default_output_config().map_err(|e| e.to_string())?,
-        };
+        match supported {
+            Some(c) => Ok(c),
+            None => dev.default_output_config().map_err(|e| e.to_string()),
+        }
+    }
+
+    /// Start `dev` playing what `source` makes for an output at
+    /// `config`'s rate, on every channel.
+    fn start_output<S: Source>(
+        dev: cpal::Device,
+        supported: &cpal::SupportedStreamConfig,
+        source: impl FnOnce(u32) -> S,
+    ) -> Result<Held, String> {
         let config: cpal::StreamConfig = supported.config();
-        let played = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let feed = Feed {
-            samples: samples.clone(),
-            pos: 0.0,
-            step: rate as f64 / config.sample_rate as f64,
-            channels: config.channels.max(1) as usize,
-            played: played.clone(),
-        };
         let format = supported.sample_format();
-        let cfg = config;
-        let stream = Held::start(move || {
+        let src = source(config.sample_rate);
+        Held::start(move || {
             match format {
-                SampleFormat::F32 => build_output::<f32>(&dev, &cfg, feed),
-                SampleFormat::I16 => build_output::<i16>(&dev, &cfg, feed),
-                SampleFormat::U16 => build_output::<u16>(&dev, &cfg, feed),
-                SampleFormat::I32 => build_output::<i32>(&dev, &cfg, feed),
-                SampleFormat::F64 => build_output::<f64>(&dev, &cfg, feed),
+                SampleFormat::F32 => build_output::<f32, S>(&dev, &config, src),
+                SampleFormat::I16 => build_output::<i16, S>(&dev, &config, src),
+                SampleFormat::U16 => build_output::<u16, S>(&dev, &config, src),
+                SampleFormat::I32 => build_output::<i32, S>(&dev, &config, src),
+                SampleFormat::F64 => build_output::<f64, S>(&dev, &config, src),
                 other => return Err(format!("unsupported output format {other}")),
             }
             .map_err(|e| e.to_string())
+        })
+    }
+
+    /// Play mono `samples` at `rate` on the default output, on every channel,
+    /// resampled if the output can't run at `rate`.
+    pub fn play(samples: Arc<Vec<f32>>, rate: u32) -> Result<Playback, String> {
+        let dev = cpal::default_host()
+            .default_output_device()
+            .ok_or("no sound output found")?;
+        let supported = output_config(&dev, rate)?;
+        let played = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (len, counted) = (samples.len(), played.clone());
+        let stream = start_output(dev, &supported, |out_rate| Feed {
+            samples,
+            pos: 0.0,
+            step: rate as f64 / out_rate as f64,
+            played: counted,
         })?;
         Ok(Playback {
             played,
-            len: samples.len(),
+            len,
             rate,
             _stream: stream,
         })
     }
 
-    /// The source as the output callback reads it.
+    /// The microphone heard on an output (#2236). Dropping it stops the
+    /// sound and the holding of it.
+    pub struct Hearing {
+        ear: Ear,
+        output: OutputDevice,
+        _stream: Held,
+    }
+
+    impl Hearing {
+        /// How loud it is heard, 0 to 1 ([`Ear::set_volume`]).
+        pub fn set_volume(&self, volume: f32) {
+            self.ear.set_volume(volume);
+        }
+
+        /// The output it plays on, as the system names it.
+        pub fn output(&self) -> &OutputDevice {
+            &self.output
+        }
+    }
+
+    /// Play what `ear` hears on the output whose id is `output`, or the
+    /// default output, mono on every channel and resampled as [`play`]
+    /// is, at the ear's volume. Opening the output can take up to
+    /// [`START_WAIT_S`], so call it off a window's frame.
+    pub fn hear(ear: Ear, output: Option<&str>) -> Result<Hearing, String> {
+        let (dev, info) = find_output(output)?;
+        let supported = output_config(&dev, ear.rate())?;
+        let stream = start_output(dev, &supported, |out_rate| ear.heard(out_rate))?;
+        Ok(Hearing {
+            ear,
+            output: info,
+            _stream: stream,
+        })
+    }
+
+    /// What an output's callback plays: [`Source::fill`] once a callback,
+    /// then [`Source::next`] for each frame, then [`Source::played`].
+    trait Source: Send + 'static {
+        fn fill(&mut self) {}
+        fn next(&mut self) -> f32;
+        fn played(&mut self) {}
+    }
+
+    /// A sound kept whole, as the output callback reads it.
     struct Feed {
         samples: Arc<Vec<f32>>,
         /// Position in source samples.
         pos: f64,
         /// Source samples per output frame.
         step: f64,
-        channels: usize,
         played: Arc<std::sync::atomic::AtomicUsize>,
     }
 
-    impl Feed {
+    impl Source for Feed {
         fn next(&mut self) -> f32 {
-            let i = self.pos as usize;
-            let s = match (self.samples.get(i), self.samples.get(i + 1)) {
-                (Some(&a), Some(&b)) => {
-                    let f = (self.pos - i as f64) as f32;
-                    a + (b - a) * f
-                }
-                (Some(&a), None) => a,
-                _ => 0.0,
-            };
+            let samples = &self.samples;
+            let s = crate::hearing::between(|i| samples.get(i).copied(), self.pos)
+                .or_else(|| samples.get(self.pos as usize).copied())
+                .unwrap_or(0.0);
             self.pos += self.step;
             s
         }
+
+        fn played(&mut self) {
+            self.played.store(
+                (self.pos as usize).min(self.samples.len()),
+                Ordering::Relaxed,
+            );
+        }
     }
 
-    fn build_output<T>(
+    impl Source for crate::hearing::Heard {
+        fn fill(&mut self) {
+            crate::hearing::Heard::fill(self);
+        }
+
+        fn next(&mut self) -> f32 {
+            crate::hearing::Heard::sample(self)
+        }
+    }
+
+    fn build_output<T, S: Source>(
         device: &cpal::Device,
         config: &cpal::StreamConfig,
-        mut feed: Feed,
+        mut source: S,
     ) -> Result<cpal::Stream, cpal::Error>
     where
         T: SizedSample + FromSample<f32>,
     {
+        let ch = config.channels.max(1) as usize;
         device.build_output_stream(
             *config,
             move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-                let ch = feed.channels;
+                source.fill();
                 for frame in data.chunks_mut(ch) {
-                    let s = T::from_sample(feed.next());
+                    let s = T::from_sample(source.next());
                     frame.iter_mut().for_each(|o| *o = s);
                 }
-                feed.played.store(
-                    (feed.pos as usize).min(feed.samples.len()),
-                    Ordering::Relaxed,
-                );
+                source.played();
             },
             |_| {},
             None,
@@ -1262,6 +1455,7 @@ mod device {
         device: &cpal::Device,
         config: &cpal::StreamConfig,
         tx: SyncSender<Event>,
+        tap: Arc<Tap>,
     ) -> Result<cpal::Stream, cpal::Error>
     where
         T: SizedSample,
@@ -1282,6 +1476,8 @@ mod device {
                             / ch as f32
                     })
                     .collect();
+                // Heard as it came, before anything reads it (#2236).
+                tap.push(&samples);
                 queue.send(Block {
                     samples,
                     at: SystemTime::now(),
@@ -1678,6 +1874,86 @@ mod tests {
         let e = replay_files(&[a, odd], "take".into()).err().unwrap();
         assert!(e.contains("11025 Hz"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The outputs offered by the inputs' rule (#2236, Walter 144 on
+    /// #2863): on Linux the system default, named as the Microphone menu
+    /// names it, and each card's direct device; none of ALSA's plugins,
+    /// such as "Discard all samples", which play nothing heard.
+    #[test]
+    fn outputs_are_offered_by_the_inputs_rule() {
+        let out = |id: &str, name: &str, is_default| OutputDevice {
+            id: id.into(),
+            name: name.into(),
+            is_default,
+        };
+        let pulse = "Playback/recording through the PulseAudio sound server";
+        let list = vec![
+            out("alsa:default", pulse, true),
+            out(
+                "alsa:null",
+                "Discard all samples (playback) or generate zero samples (capture)",
+                false,
+            ),
+            out(
+                "alsa:samplerate",
+                "Rate Converter Plugin Using Samplerate Library",
+                false,
+            ),
+            out("alsa:jack", "JACK Audio Connection Kit", false),
+            out("alsa:oss", "Open Sound System", false),
+            out("alsa:pulse", "PulseAudio Sound Server", false),
+            out(
+                "alsa:hw:CARD=PCH,DEV=0",
+                "HDA Intel PCH, ALC897 Analog",
+                false,
+            ),
+            out(
+                "alsa:plughw:CARD=PCH,DEV=0",
+                "HDA Intel PCH, ALC897 Analog",
+                false,
+            ),
+            out(
+                "alsa:dmix:CARD=PCH,DEV=0",
+                "HDA Intel PCH, ALC897 Analog",
+                false,
+            ),
+            out(
+                "alsa:hw:CARD=0,DEV=0",
+                "HDA Intel PCH, ALC897 Analog",
+                false,
+            ),
+        ];
+        let c = output_choices(&list);
+        let labels: Vec<&str> = c.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "System default (via PulseAudio)",
+                "HDA Intel PCH, ALC897 Analog (direct)",
+            ]
+        );
+        assert_eq!(c[0].id, "alsa:default");
+        assert!(c[0].is_default);
+        assert!(
+            c[0].detail.starts_with("Whichever output "),
+            "{}",
+            c[0].detail
+        );
+        // The inputs' menu says "input" in the same words.
+        let inputs = choices(&[dev("alsa:default", pulse, true)]);
+        assert!(inputs[0].detail.starts_with("Whichever input "));
+        assert_eq!(inputs[0].label, c[0].label);
+        // Elsewhere the list is kept, the default first and so named.
+        let mac = output_choices(&[
+            out("coreaudio:phones", "External Headphones", false),
+            out("coreaudio:speakers", "MacBook Pro Speakers", true),
+        ]);
+        let labels: Vec<&str> = mac.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["MacBook Pro Speakers (default)", "External Headphones"]
+        );
     }
 
     #[test]

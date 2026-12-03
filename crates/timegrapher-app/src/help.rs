@@ -71,6 +71,10 @@ pub const MICROPHONE: &[&str] = &[
      clips, and the words beside it say so.",
     "- The Peak meter shows the loudest sample in the last half second, in dBFS (decibels \
      below the most the input can carry). The words beside it say when the sound clips.",
+    "## Hearing",
+    "- The headphones icon on the Listen card plays the microphone on the Output set here, \
+     at the Volume set here. The readings don't change.",
+    "- Speakers near the microphone are heard too: use headphones.",
     "## Quartz Correction",
     "- Quartz Correction lists the clock error kept for each input, by the name the system \
      gives it, with Forget beside each.",
@@ -246,6 +250,8 @@ pub const LISTEN: &[&str] = &[
     "- A watch picked from Save or the Watch line while Quick Listen listens takes the take. \
      Listening goes on, and it is saved into that watch as it goes.",
     "- Save: keeps what is on show in one of your watches or in a folder.",
+    "- Headphones: hear the microphone, on the output and at the volume set in Settings > \
+     Microphone > Hearing.",
     "- Average: how many seconds of beats each reading is worked out over. Longer is \
      steadier, shorter follows changes sooner.",
 ];
