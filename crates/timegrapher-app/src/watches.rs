@@ -48,6 +48,7 @@ pub const HELP: &[&str] = &[
      deleting the sound, to save space), Move to Another Watch, Set Wind, Note… and Delete….",
     "- Note… keeps a note of your own with the take, such as work done on the watch. It shows \
      under the take's figures; saving it empty removes it.",
+    "## Adding a Recording",
     "- Open Recording… and Open Folder… in the File menu ask whether to add a recording from \
      outside your watches to one of them, or just to open it.",
     "- Adding one asks for anything its files don't say.",
