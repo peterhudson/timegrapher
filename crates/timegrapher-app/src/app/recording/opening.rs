@@ -248,6 +248,8 @@ impl TimegrapherApp {
             )),
         }
         self.bench.recording.input_fault = None;
+        // Heard from the new input on, when the icon is on.
+        self.bench.recording.hearing.let_go();
         self.bench.recording.capture = Some(c);
         self.apply_agc();
     }
@@ -279,6 +281,7 @@ impl TimegrapherApp {
         self.message = None;
         applog::info(&format!("microphone resumed at {} Hz", c.sample_rate));
         self.bench.recording.input_fault = None;
+        self.bench.recording.hearing.let_go();
         self.bench.recording.capture = Some(c);
         self.apply_agc();
     }

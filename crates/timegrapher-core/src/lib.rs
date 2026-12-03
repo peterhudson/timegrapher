@@ -54,6 +54,7 @@ pub mod flac;
 pub mod full_wind;
 pub mod gappy;
 pub mod heard_read;
+pub mod hearing;
 pub mod histogram;
 pub mod icons;
 pub mod input_domain;

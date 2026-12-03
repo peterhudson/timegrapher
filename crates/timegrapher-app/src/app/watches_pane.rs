@@ -568,13 +568,22 @@ impl TimegrapherApp {
             return None;
         }
         let p = PathBuf::from(&self.bench.keeping.opened_path);
-        let root = match &self.library {
-            Ok(Some(l)) if l.read_only.is_none() => l.root.clone(),
-            // Made with the first watch.
-            Ok(None) => self.library_root()?,
-            _ => return None,
-        };
+        if matches!(&self.library, Ok(Some(l)) if l.read_only.is_some()) {
+            return None;
+        }
+        let root = self.watches_root()?;
         library::not_already_in(&p, &root).is_ok().then_some(p)
+    }
+
+    /// Where the Watches folder is: the open library's, else, before the
+    /// first watch makes it, the folder chosen for it. None where it
+    /// can't be read.
+    pub(super) fn watches_root(&self) -> Option<PathBuf> {
+        match &self.library {
+            Ok(Some(l)) => Some(l.root.clone()),
+            Ok(None) => self.library_root(),
+            Err(_) => None,
+        }
     }
 
     /// Keep what is on show in the watch `id`: the unsaved Quick Listen
@@ -921,7 +930,9 @@ impl TimegrapherApp {
             .filter(|n| !n.is_empty())
             .map(|n| (n, true))
             .or_else(|| {
-                (!self.bench.take.watch.is_empty()).then(|| (self.bench.take.watch.clone(), false))
+                // As a session file wrote it, spaces at the ends dropped.
+                let own = self.bench.take.watch.trim();
+                (!own.is_empty()).then(|| (own.to_string(), false))
             })
     }
 
@@ -1338,6 +1349,7 @@ impl TimegrapherApp {
     /// The form for a new watch: only its name is needed.
     pub(super) fn open_new_watch_form(&mut self) {
         self.watches_view.new_watch_on_mic = false;
+        self.bench.keeping.add_after_form = false;
         let mut w = library::Watch::new("");
         w.calibre = Some(String::new());
         w.notes = Some(String::new());
@@ -1358,6 +1370,7 @@ impl TimegrapherApp {
             Some(watches::FormAction::Cancel) => {
                 self.watches_view.watch_form = None;
                 self.bench.keeping.keep_after_form = false;
+                self.bench.keeping.add_after_form = false;
             }
             None => {}
         }
@@ -1515,7 +1528,11 @@ impl TimegrapherApp {
         match done {
             Ok(()) => {
                 self.watches_view.watch_form = None;
-                if f.new && std::mem::take(&mut self.bench.keeping.keep_after_form) {
+                if f.new && std::mem::take(&mut self.bench.keeping.add_after_form) {
+                    // Add to Watches…: the take opened copied into it.
+                    let said = format!("Added {}; this take copied into it.", w.name);
+                    self.copy_own_take(w.id.clone(), said);
+                } else if f.new && std::mem::take(&mut self.bench.keeping.keep_after_form) {
                     match self.bench.test.test_keep.take() {
                         Some(kind) => self.keep_test(kind, Some(&w.id)),
                         None => self.keep_into(&w.id),

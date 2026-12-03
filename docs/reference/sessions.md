@@ -208,7 +208,8 @@ different events), the unlock's is found whatever the lift angle, and the
 amplitude, read with the Swiss lever's formula, carries the
 `coaxial_estimate` caveat. Each reading carries `coaxial_beat_error`, with
 `why` when it has no beat error. A reading where too few windows read
-both its sides inside 100° to 380° at its lift angle for an amplitude
+both its sides inside 100° × lift / 70 (what the unlock search reaches
+at its lift angle) to 380° for an amplitude
 (none, or under the 10% share a window figure needs), and some sides read
 outside it, as a co-axial read at the default 52° may, gives no amplitude
 and carries `amplitude_out_of_range` (`sides`, `windows`, `two_sided`,
@@ -366,7 +367,7 @@ adds a **Sound** row saying none was kept and what measured it.
 | `beats.csv.gz` | Every beat, gzipped CSV with the header line `index_step,residual_us,quality,clipped`: the step in the beat's number from the beat before (from 0 for the first; the numbers are the beat log's own, after Tick and Tock are matched across jumps, so their parity gives the side), the beat's time in whole µs less where the beat before and that many nominal beats at the header's `bph` put it (from 0 µs for the first), its quality written in full (the shortest decimal that reads back to the same value), and 1 when it clipped, else 0. Times read back to within 0.5 µs |
 | `windows.csv.gz` | Every 2-second amplitude window, gzipped CSV with the header line `start_s,end_s,even_deg,odd_deg,beat_error_ms,beat_error_unlock_ms,even_unlock_ms,odd_unlock_ms,even_drop_ms,odd_drop_ms` (the beat log's fields, each written so it reads back exactly; empty where there is none) |
 | `profiles.bin.gz` | The Tick Tock profiles of each 2 seconds, gzipped binary, below |
-| `culled.csv.gz` | The window sides the amplitude gate (100° to 380°) left out at the kept lift, gzipped CSV with the header line `window,even_unlock_ms,even_drop_ms,odd_unlock_ms,odd_drop_ms`: the window's row in `windows.csv.gz` from 0, and each culled side's unlock and drop, ms from the beat time (empty for a side not culled). Only windows with a culled side have a row. When the take is read at another lift, these sides are read again and gated at it (#1333). Optional: a take kept before it has none, and is read without it |
+| `culled.csv.gz` | The window sides the amplitude gate (100° × lift / 70 to 380°) left out at the kept lift, gzipped CSV with the header line `window,even_unlock_ms,even_drop_ms,odd_unlock_ms,odd_drop_ms`: the window's row in `windows.csv.gz` from 0, and each culled side's unlock and drop, ms from the beat time (empty for a side not culled). Only windows with a culled side have a row. When the take is read at another lift, these sides are read again and gated at it (#1333). Optional: a take kept before it has none, and is read without it |
 | `not_apart.csv.gz` | The window sides and Tick Tock profiles whose drop could not be told apart from the sound before it (#2641), gzipped CSV with the header line `kind,index,side,unlock_ms,drop_ms`: `window` rows give the window's row in `windows.csv.gz` from 0, the side (0 Tick, 1 Tock) and its unlock and drop, ms from the beat time; `profile` rows give the stretch's profile from 0 and the side, with no edges. Such a side gives no amplitude at any lift; its edges still count for the unlock beat error. Optional: a take kept before it has none, and is read without it |
 | `sound.bin.gz` | The beats' sound the watch verdict reads where the timing can't say (under 10 s of sound since the start or a break, or a scatter in doubt), gzipped binary, below (#2069). Optional: a take kept before it has none, and one that can't be read is read as none, so its stretches under 10 s give no figures |
 

@@ -15,7 +15,7 @@ use crate::profiles;
 use crate::report::{self, ReportDialog};
 use crate::reserve;
 use crate::scope;
-use crate::settings::{Settings, RATE_ONLY};
+use crate::settings::{HearingSettings, Settings, RATE_ONLY};
 use crate::settings_window::{self, Tab};
 use crate::steady::{self, Steadiness};
 use crate::strip::{self, Anchor, StripInput, StripView};
@@ -831,9 +831,17 @@ const POSITION_COMPACT_W: f32 = 112.0;
 /// A compact Listen card gives the take's length beside its caption; on
 /// the narrowest windows it drops to `LISTEN_NARROWEST_W`, still room for
 /// both, and the reading cards keep `CAPTION_FIT_W`, room for their
-/// captions whole.
+/// captions whole. Both hold two icons: Listen or Stop, and Save or the
+/// headphones.
 const LISTEN_COMPACT_W: f32 = 140.0;
 const LISTEN_NARROWEST_W: f32 = 126.0;
+/// The same two steps while the card holds three icons, Listen or Stop,
+/// Save and the headphones, which is only in Quick Listen on the
+/// microphone (Hugh 115 on #2863): one icon wider compact, and at the
+/// narrowest just the three icons, their gaps and the card's padding.
+const LISTEN_THREE_COMPACT_W: f32 = LISTEN_COMPACT_W + LISTEN_BUTTON;
+const LISTEN_THREE_NARROWEST_W: f32 =
+    3.0 * LISTEN_BUTTON + 2.0 * LISTEN_GAP + 2.0 * theme::CARD_PADDING as f32;
 const CAPTION_FIT_W: f32 = 118.0;
 /// The compact Calibre card: wide enough for the beat rate and the lift
 /// side by side where the reading cards keep their captions whole beside
@@ -849,8 +857,12 @@ const POSITION_PIC_COMPACT: f32 = 40.0;
 /// The picture on the card at 10, and its two rows of buttons' height.
 const POSITION_PIC_TEN: f32 = 30.0;
 const POSITION_ROW_TEN: f32 = 22.0;
-/// The Listen card's buttons.
+/// The Listen card's buttons, and the gap between them.
 const LISTEN_BUTTON: f32 = 40.0;
+const LISTEN_GAP: f32 = 8.0;
+/// How loud the microphone is heard on headphones until a volume is set:
+/// 40% of its own level (#2236).
+pub(crate) const HEARING_VOLUME: f32 = 0.4;
 
 /// A readings card's three rows inside its padding.
 #[derive(Clone)]
@@ -1710,6 +1722,7 @@ impl TimegrapherApp {
             agc_on: self.agc_on.clone(),
             watch_list_shows: self.watches_view.watch_list_shows.clone(),
             after_save_command: self.after_save_command.clone(),
+            hearing: self.bench.recording.hearing.kept(),
         }
     }
 
@@ -1773,6 +1786,7 @@ impl TimegrapherApp {
             agc_on,
             watch_list_shows,
             after_save_command,
+            hearing,
         } = s;
         (self.after_save_command, self.agc_on) = (after_save_command, agc_on);
         self.settings_last = Tab::from_key(&settings_section);
@@ -1788,10 +1802,8 @@ impl TimegrapherApp {
         if AVERAGES.contains(&average_s) {
             self.set_average(average_s);
         }
-        self.cal.migrate(custom_calibres);
-        self.cal
-            .restore(recent_calibres, short_added, short_removed);
-        self.restore_device(device);
+        self.restore_calibres(custom_calibres, recent_calibres, short_added, short_removed);
+        self.restore_microphone(device, hearing);
         strip.set_half_width(strip.half_width_ms);
         strip.set_span(strip.span_s);
         // One left on is kept: a pane with none shown would be empty.
@@ -1825,9 +1837,23 @@ impl TimegrapherApp {
         };
     }
 
+    /// The calibres typed in by an older version moved to the user
+    /// calibre file, and the recent and short lists put back.
+    fn restore_calibres(
+        &mut self,
+        custom: Vec<crate::settings::CustomCalibre>,
+        recent: Vec<String>,
+        added: Vec<String>,
+        removed: Vec<String>,
+    ) {
+        self.cal.migrate(custom);
+        self.cal.restore(recent, added, removed);
+    }
+
     /// The input `device` saved last time, checked against the inputs
-    /// when they are listed.
-    fn restore_device(&mut self, device: Option<String>) {
+    /// when they are listed, and how it was heard (#2236).
+    fn restore_microphone(&mut self, device: Option<String>, hearing: HearingSettings) {
+        self.bench.recording.hearing.restore(hearing);
         if let Some(d) = device.filter(|d| {
             !self.bench.recording.devices_listed
                 || capture::choices(&self.bench.recording.devices)
@@ -3150,6 +3176,7 @@ impl eframe::App for TimegrapherApp {
         }
 
         crate::pump::timed("poll", || self.poll());
+        self.tend_hearing();
 
         self.export_tick(ctx);
 

@@ -60,7 +60,7 @@ with a meter, rather than guessing:
   pin 1, the signal on pin 2 and ground on pin 3. An adapter to a 3.5 mm
   plug takes pin 2 to the tip and pin 3 to the sleeve, and leaves pin 1
   unconnected. Measure your own stand's pins before you rely on this: a
-  different stand can differ.
+  different stand can differ. Chapter 3b takes this stand step by step.
 - A tip-and-sleeve (mono) plug in a stereo jack puts the signal on the
   left channel, and the right channel can pick up hum. The app mixes the
   channels to mono, so that hum is added to every tick: a low signal
@@ -206,6 +206,21 @@ the top. With it off, every tick is heard at the same gain, the one
 background rises by more than 3 dB through the gap between ticks, the
 mark automatic gain leaves (below).
 
+## Hearing the Watch
+
+A bench timegrapher lets you listen to the watch on headphones: a knock,
+a rub or a hairspring touching often sounds before it shows. The app does
+the same.
+
+- **Headphones icon**, the last icon on the Listen card: click it to hear
+  the microphone, click again to stop. It shows while you listen to a
+  microphone, not on a recording you opened.
+- **Settings > Microphone > Hearing:** **Output** picks where you hear it
+  (the system's own output unless you pick another), and **Volume** how
+  loud, from 0 to 100%.
+- **Use headphones.** Speakers near the microphone are heard by it too.
+- What you hear changes nothing that is measured or saved.
+
 ## The Signal Figure
 
 The status bar shows **signal**, for example **signal 15.2×**, while
@@ -292,4 +307,4 @@ timegrapher doctor --device "USB"
 ---
 
 Previous: [Your First Take](02-your-first-take.md) ·
-Next: [The Window](04-the-window.md)
+Next: [Using a Weishi-Type Stand](03b-weishi-type-stand.md)
