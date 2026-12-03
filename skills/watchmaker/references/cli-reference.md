@@ -300,8 +300,9 @@ JSON body:
 | `timing_periods`, `amplitude_periods` | Up to five periodic components: `{ period_s, power, prominence, resolution_s, wheel }`. `power` is the fraction of variance explained; `resolution_s` is the search's resolution at that period (period² over the span searched); `wheel` is a wheel whose turn is within `resolution_s` or 1% of the turn, whichever is wider, the rule `long` names wheels by. A hint only on a short file: confirm with `long` |
 
 `overall` is null when there weren't enough clean beats to fit.
-Amplitudes outside 100–380° are discarded as implausible and come back
-null.
+Amplitudes outside 100° × lift / 70 (the lowest the unlock search
+reaches at the lift used; 74° at 52°) to 380° are discarded as
+implausible and come back null.
 
 ## shape
 
