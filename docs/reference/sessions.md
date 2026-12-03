@@ -208,8 +208,8 @@ different events), the unlock's is found whatever the lift angle, and the
 amplitude, read with the Swiss lever's formula, carries the
 `coaxial_estimate` caveat. Each reading carries `coaxial_beat_error`, with
 `why` when it has no beat error. A reading where too few windows read
-both its sides inside its lift angle's range (from 100° × lift / 70,
-what the unlock search reaches, to 380°) for an amplitude
+both its sides inside 100° × lift / 70 (what the unlock search reaches
+at its lift angle) to 380° for an amplitude
 (none, or under the 10% share a window figure needs), and some sides read
 outside it, as a co-axial read at the default 52° may, gives no amplitude
 and carries `amplitude_out_of_range` (`sides`, `windows`, `two_sided`,
