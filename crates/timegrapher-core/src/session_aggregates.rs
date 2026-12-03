@@ -342,9 +342,9 @@ fn group_values(
 
 impl StateIndices {
     /// The ± of the largest beat error ([`Self::beat_error_max`]): the ±
-    /// of its named position's beat error, the same readings' ± the
-    /// table writes beside that position (Norm 138 on #2885: the largest
-    /// gets no method of its own). `None` where there is no largest, or
+    /// of its named position's figure, the mean of that position's
+    /// readings ([`mean_se`]); for a position read once, the ± its row
+    /// writes (Norm 138 on #2885: the largest gets no method of its own). `None` where there is no largest, or
     /// that position's figure has no ± ([`FigureSes`]).
     pub fn beat_error_max_se(&self) -> Option<f64> {
         let max = self.beat_error_max?;

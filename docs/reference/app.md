@@ -874,7 +874,11 @@ through its dot, and their axis holds the bars (#2085). The position under way s
 it is settling, then "Measuring…" until it has 10 s, then shows its
 figures so far, in the accent colour, read again every second as This
 Take is. Then an Average row, a Largest Difference row (rate, D;
-amplitude; beat error), vertical less horizontal for rate and
+amplitude; beat error), the largest beat error with its ± and the
+position it was read in ("Largest beat error: 0.57 ± 0.01 ms in Crown
+Right (CR, 12H).", core `StateIndices::beat_error_max_words`: the ± is
+that position's figure's, the mean of its readings; none for a saved
+24 hour half, which keeps no ±), vertical less horizontal for rate and
 amplitude (DVH), all from core `session::indices`, the values
 `session` gives (a position read twice is averaged first), and a plain line for each condition found in a
 position's sound: no regular beat (with its timing scatter), clipping,
