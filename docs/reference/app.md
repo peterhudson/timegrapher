@@ -191,13 +191,18 @@ reading cards always keeping room for their captions whole: at the
 narrowest they go without their "?", and the caption carries the same
 help, opening on hover and kept open by a click; a card's limits chip
 moves to the right end of its trend row, under the figure, on all three
-cards alike. The three figures share
+cards alike. In Quick Listen on the microphone the Listen card holds a
+third icon, the headphones, and is 40 points wider at its compact and
+narrowest steps (180 and 168); only there do the reading cards go to
+their short captions (**Amp.**, **B.E.**) at 800. In a watch's take, a
+test or a recording opened it holds two icons and keeps 140 and 126.
+The three figures share
 one size, the largest at which every card's figure and unit fit whole. Compact,
 Current Position is captioned **Position**, with a smaller picture, the
 position's two-letter code beside it ("CR"; the name is in its hover),
 and under it one pop-up, **Set**, of the six positions (with their keys)
 instead of the buttons (none while a take is on show or a test runs); the keys still work, and the bars aren't shown. Listen keeps
-its two icons, gives the take's length beside its caption ("Listen
+its icons, gives the take's length beside its caption ("Listen
 12:48"; on the narrowest windows in the Listen icon's hover instead),
 and its two boxes take the widest form that fits whole, down to **10 s**
 and **Wind** without their arrows, as at 1000 and 800 wide. Their hovers
@@ -2075,7 +2080,8 @@ the **Microphone** group (the microphone menu and **Rescan** on their own
 line under the row's name, the group's width for every device, a name
 too long for it cut in the middle with "…" so its end shows, whole in its
 hover and in the menu; **Show Every Input**), **Level** (**Input Level**, **Automatic Gain** with its
-warning in the caption, and **Peak** with its shaded band) and **Quartz
+warning in the caption, and **Peak** with its shaded band), **Hearing**
+(**Output** and **Volume**, see Hearing the microphone) and **Quartz
 Correction**, each input's kept clock as a row with Forget (see True
 Clock). **Watches Folder** (below) and **Calibres** (Manage Calibres,
 below). It opens at the
@@ -2156,6 +2162,30 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   on Windows), with the Peak meter here to watch as you change it. The
   same code (`timegrapher_core::mixer`) gives `timegrapher doctor` its
   proposals.
+- **Hearing the microphone** (#2236). The headphones icon, last on the
+  Listen card, plays the microphone as it comes, mono on every
+  channel and before any filter, so a watchmaker can listen for a knock or
+  a rub. It shows while the sound is the microphone's (Quick Listen, a
+  watch's take or a test), never on a recording opened. A click turns it
+  on or off; on, it is drawn picked. It is off each time the app starts,
+  stays as set from one take to the next, and is never turned on by
+  itself. Its hover names the output and the volume; while off it warns
+  that speakers near the microphone are heard too, and while on with no
+  microphone listening (before Listen, after Stop) it says the sound is
+  heard once listening starts. Settings under
+  Microphone, **Hearing**: **Output**, the system's own, then the others
+  offered by the Microphone menu's rule (`capture::output_choices`, the
+  same as `capture::choices`): on Linux the system default, named as the
+  Microphone menu names it (`System default (via PulseAudio)`), and each
+  card's direct device, none of ALSA's plugins; elsewhere every output,
+  the default marked `(default)`. The hover and the menu name an output
+  by one rule; one picked and since unplugged by its id. **Volume**, 0 to 100% of the
+  microphone's own level, 40% until set; both kept with the app's
+  settings. The readings, the take and the saved sound don't change.
+  Core holds the sound path (`timegrapher_core::hearing`,
+  `capture::hear`): at most 0.2 s of sound waits between microphone and
+  output, the oldest let go first. An output that can't open says why on
+  the status line, and the icon goes off.
 - **Automatic Gain.** In Settings under Microphone, for an input whose
   own automatic gain the app can reach: the sound card's mixer switch on
   Linux, on a Mac a USB microphone's switch, set over USB
