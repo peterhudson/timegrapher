@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use timegrapher_core::analysis_take;
 use timegrapher_core::calibre_store::{self, UserCalibres};
 use timegrapher_core::library::{self, FromCalibre, Library, Watch, WatchEntry};
-use timegrapher_core::{input_domain, take};
+use timegrapher_core::take;
 
 /// The changes, as subcommands of `watches`.
 #[derive(Subcommand)]
@@ -113,18 +113,26 @@ pub struct Details {
     #[arg(long)]
     calibre: Option<String>,
     /// Beat rate in beats per hour, where the calibre gives none.
-    #[arg(long)]
-    bph: Option<u64>,
+    #[arg(long, value_parser = crate::parse_bph)]
+    bph: Option<u32>,
     /// Lift angle in degrees, where the calibre gives none.
-    #[arg(long)]
+    #[arg(long, value_parser = crate::parse_lift)]
     lift: Option<f64>,
     /// Notes, as typed; for `edit`, "" removes them.
     #[arg(long)]
     notes: Option<String>,
     /// A field of the watch's, as LABEL=VALUE (repeatable): one it has is
     /// set, one it hasn't is added as text, as Add Field does.
-    #[arg(long = "field", value_name = "LABEL=VALUE")]
+    #[arg(long = "field", value_name = "LABEL=VALUE", value_parser = parse_field)]
     fields: Vec<String>,
+}
+
+/// A `--field` LABEL=VALUE, checked as core's `Watch::set_field` takes
+/// it, so a bad one exits 2 (#2574).
+fn parse_field(text: &str) -> Result<String, String> {
+    let (label, value) = text.split_once('=').ok_or("give it as LABEL=VALUE")?;
+    Watch::new("").set_field(label, value)?;
+    Ok(text.to_string())
 }
 
 /// The library's folder: `library`, or `~/Timegrapher Data`, absolute,
@@ -220,7 +228,7 @@ fn apply(w: &mut Watch, d: &Details) -> Result<(), String> {
     let given = given_by(w.calibre.as_deref())?;
     // Core says why; the flag to leave out is the command line's.
     if let Some(b) = d.bph {
-        w.set_bph(Some(input_domain::bph(b)?), given)
+        w.set_bph(Some(b), given)
             .map_err(|e| format!("{e}, or leave out --bph"))?;
     }
     if let Some(l) = d.lift {

@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -179,6 +180,43 @@ class Prep(unittest.TestCase):
         self.assertEqual(lines["TMPDIR"], "{tmp}/_temp")
         written, _ = self.run_prep(OTG_CACHE="{tmp}/cache")
         self.assertNotIn("TMPDIR=", written)
+
+    def sweep(self, mount_root):
+        # A fake /tmp with an old folder and a new one, and a fake mount
+        # table whose /tmp has the given root.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            (tmp / "work").mkdir()
+            fake = tmp / "faketmp"
+            (fake / "old").mkdir(parents=True)
+            (fake / "old" / "f").write_text("x")
+            (fake / "new").mkdir()
+            hour_ago = time.time() - 3600
+            os.utime(fake / "old", (hour_ago, hour_ago))
+            mounts = tmp / "mountinfo"
+            # As a runner service sees it: the shared /tmp, then its own
+            # stacked on top, then its private /var/tmp after both (so a
+            # rule that read the last mount of any kind would miss /tmp).
+            mounts.write_text("3371 3325 0:43 / /tmp rw,noatime - tmpfs tmpfs rw\n"
+                              f"3500 3371 0:43 {mount_root} /tmp rw,noatime - tmpfs tmpfs rw\n"
+                              "3501 3325 259:2 /var/tmp/systemd-private-ab94-x/tmp /var/tmp "
+                              "rw,noatime - ext4 /dev/nvme0n1p2 rw\n")
+            env = {"PATH": os.environ["PATH"], "HOME": str(tmp / "home"),
+                   "OTG_CACHE": str(tmp / "cache"), "GITHUB_ENV": str(tmp / "env"),
+                   "OTG_MIN_FREE_GB": "0", "OTG_TMP_ROOT": str(fake),
+                   "OTG_MOUNTINFO": str(mounts)}
+            subprocess.run(["bash", str(PREP)], env=env, cwd=tmp / "work", check=True,
+                           capture_output=True)
+            return sorted(p.name for p in fake.iterdir())
+
+    def test_a_private_tmp_loses_what_older_jobs_left(self):
+        # 2 Dec: 47 GB of old jobs' scratch folders in the runners' private
+        # /tmp, which only a service restart (and a sudo prompt) cleared.
+        root = "/systemd-private-ab94-actions.runner.x.service-4FdqDV/tmp"
+        self.assertEqual(self.sweep(root), ["new"])
+
+    def test_a_shared_tmp_is_never_swept(self):
+        self.assertEqual(self.sweep("/"), ["new", "old"])
 
     def test_the_home_folder_is_made(self):
         with tempfile.TemporaryDirectory() as tmp:

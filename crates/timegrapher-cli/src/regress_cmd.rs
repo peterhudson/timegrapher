@@ -610,6 +610,23 @@ fn tally(rows: &[Row]) -> Counts {
     c
 }
 
+/// The flags that go together, checked before anything is read: `main`
+/// asks this before [`run`], so a refusal exits 2 (#2574).
+pub fn check_flags(o: &Options) -> Result<(), String> {
+    if o.holdout && (o.write_baseline || o.smoke) {
+        return Err("--holdout runs alone: holdout takes are never in the baseline".into());
+    }
+    if o.reveal && !o.holdout {
+        return Err("--reveal goes with --holdout".into());
+    }
+    if o.fetch_only && (o.write_baseline || o.json) {
+        return Err(
+            "--fetch-only reads no take: it goes without --write-baseline and --json".into(),
+        );
+    }
+    Ok(())
+}
+
 fn max_of(it: impl Iterator<Item = Option<f64>>) -> Option<f64> {
     it.flatten()
         .fold(None, |m, v| Some(m.map_or(v, |m: f64| m.max(v))))
@@ -632,17 +649,6 @@ pub fn run(o: &Options) -> Result<bool, String> {
             o.root.display(),
             crate::corpus::INDEX
         ));
-    }
-    if o.holdout && (o.write_baseline || o.smoke) {
-        return Err("--holdout runs alone: holdout takes are never in the baseline".into());
-    }
-    if o.reveal && !o.holdout {
-        return Err("--reveal goes with --holdout".into());
-    }
-    if o.fetch_only && (o.write_baseline || o.json) {
-        return Err(
-            "--fetch-only reads no take: it goes without --write-baseline and --json".into(),
-        );
     }
     let verified = if let (Some(c), true) = (&corpus, o.fetch || o.fetch_only) {
         crate::corpus::fetch(&o.root, c, &o.takes, o.smoke, o.holdout, o.quiet).map_err(|e| {

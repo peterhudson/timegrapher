@@ -381,9 +381,12 @@ fn comparison(e: Earlier, later: &[SourcedFigures]) -> String {
 /// condition found in a position's sound, a bullet each, the position
 /// named by `name`.
 fn notes(readings: &[Reading], ix: &StateIndices, name: fn(Position) -> String) -> String {
-    let mut lines = vec![ix.beat_error_summary()];
+    let mut lines = ix.beat_error_lines(name);
     for r in readings {
         lines.extend(conditions(&name(r.position), r.bph_set, &r.measurement));
+    }
+    if lines.is_empty() {
+        return String::new();
     }
     let mut out = String::from("\nNotes\n");
     for l in lines {
