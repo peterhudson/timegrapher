@@ -1,7 +1,8 @@
-//! `timegrapher watches new|edit|add-take|move-take|keep-analysis-only|
+//! `timegrapher watches new|edit|add-take|move-take|note|keep-analysis-only|
 //! delete-take|add-photos|delete-photo`: the changes the app's Watches
 //! view makes, from the command line, each by the same function of core's
-//! `library` (and `analysis_take` for Keep Analysis Only) the app calls.
+//! `library` (`analysis_take` for Keep Analysis Only, `take_note` for a
+//! take's note) the app calls.
 //!
 //! Each takes the library's lock, as the app does, so it is refused while
 //! a copy of the app has the library open: two programs never write the
@@ -71,6 +72,15 @@ pub enum Change {
         /// The watch it goes to, by its name.
         #[arg(long)]
         to: String,
+    },
+    /// Write a note of your own on a take of the library (its folder, as
+    /// `watches show` gives it), kept in its session file, as Note… does
+    /// in the app. Without TEXT, the take's note is removed.
+    Note {
+        /// The take's folder, as `watches show` gives it.
+        take: PathBuf,
+        /// The note, as typed; left out or empty, the note is removed.
+        text: Option<String>,
     },
     /// Read a take's sound once more, keep its analysis, check it reads
     /// back, and only then delete the sound, keeping every other file in
@@ -317,6 +327,7 @@ fn change(c: &Change, library: Option<&Path>) -> Result<Done, String> {
             move_it,
         } => add_take(library, watch, folder, *move_it),
         Change::MoveTake { take, to } => move_take(library, take, to),
+        Change::Note { take, text } => note(library, take, text.as_deref()),
         Change::KeepAnalysisOnly { take } => keep_analysis_only(library, take),
         Change::DeleteTake { take, yes } => delete_take(library, take, *yes),
         Change::AddPhotos { watch, files } => add_photos(library, watch, files),
@@ -430,6 +441,27 @@ fn move_take(library: Option<&Path>, take: &Path, to: &str) -> Result<Done, Stri
 fn take_of(lib: &Library, take: &Path) -> Result<Option<Value>, String> {
     lib.take_in_library(take)?;
     Ok(lib.watch_of(take).map(watch_json))
+}
+
+/// `note`: the take's note written, or removed, through core
+/// ([`timegrapher_core::take_note::set_take_notes`]), as the app's Note…
+/// writes it.
+fn note(library: Option<&Path>, take: &Path, text: Option<&str>) -> Result<Done, String> {
+    let lib = open(library, false)?;
+    let take = absolute(take);
+    let watch = take_of(&lib, &take)?;
+    let text = text.unwrap_or_default();
+    timegrapher_core::take_note::set_take_notes(&take, text)?;
+    let said = if text.trim().is_empty() {
+        format!("removed the note on {}", take.display())
+    } else {
+        format!("saved the note on {}", take.display())
+    };
+    Ok(Done {
+        watch,
+        take: Some(take),
+        ..done("note", said)
+    })
 }
 
 fn keep_analysis_only(library: Option<&Path>, take: &Path) -> Result<Done, String> {

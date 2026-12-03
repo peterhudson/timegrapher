@@ -37,6 +37,8 @@ pub(super) struct WatchesView {
     /// A question about a take (Delete, Keep Analysis Only, Add to
     /// a Watch), and the take being kept as its analysis in the background.
     pub(super) take_ask: Option<watches::Ask>,
+    /// The Take Note window on a take, while it is open (#2222).
+    pub(super) take_note: Option<crate::take_note::NoteForm>,
     /// The takes' own readings the Watches list shows, worked out on a
     /// thread of their own.
     pub(super) take_readings: watches::TakeReadings,
@@ -62,6 +64,7 @@ impl Default for WatchesView {
             watches_wide: true,
             watch_form: None,
             take_ask: None,
+            take_note: None,
             take_readings: watches::TakeReadings::default(),
             thumbs: Default::default(),
             folded: Default::default(),

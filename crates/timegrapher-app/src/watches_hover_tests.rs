@@ -23,6 +23,7 @@ fn a_takes_hover_names_the_engine_that_read_it() {
         at_end: None,
         power_reserve: None,
         wind_h: None,
+        notes: None,
     };
     let dir = PathBuf::from("watch/test");
     let read = Reading {
@@ -79,6 +80,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         at_end: None,
         power_reserve: None,
         wind_h: None,
+        notes: None,
     };
     let read = Reading {
         position: Some("CU".into()),
@@ -182,6 +184,7 @@ fn a_take_line_says_what_it_measured_with_beat_error_as_a_size() {
         at_end: None,
         power_reserve: None,
         wind_h: None,
+        notes: None,
     };
     let reading = Reading {
         position: Some("CL".into()),
@@ -282,6 +285,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             at_end: None,
             power_reserve: None,
             wind_h: None,
+            notes: None,
         };
         let hover = take_hover(&take, &cx, &dir, Some(3), None);
         assert!(hover.contains("Rate and Amplitude: Mean of the 3 positions measured"));
@@ -366,6 +370,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             at_end: None,
             power_reserve: None,
             wind_h: None,
+            notes: None,
         };
         let hover = take_hover(&take, &cx, &dir, Some(3), None);
         assert!(hover.contains("Rate and Amplitude: Mean of the 3 positions measured"));
@@ -396,6 +401,7 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
         at_end: None,
         power_reserve: None,
         wind_h: None,
+        notes: None,
     };
     let e = WatchEntry {
         dir: "/nowhere/Pepsi".into(),
@@ -443,6 +449,7 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
         at_end: None,
         power_reserve: None,
         wind_h: None,
+        notes: None,
     };
     let e = WatchEntry {
         dir: "/nowhere/Pepsi".into(),
@@ -500,6 +507,7 @@ fn a_watchs_size_waits_while_a_take_records_into_it() {
         at_end: None,
         power_reserve: None,
         wind_h: None,
+        notes: None,
     };
     let e = WatchEntry {
         dir: "/nowhere/Pepsi".into(),
@@ -556,6 +564,7 @@ fn open_greyed_out_gives_the_real_reason() {
         at_end: None,
         power_reserve: None,
         wind_h: None,
+        notes: None,
     });
     assert_eq!(open_why(&e, false, bench), Some("Pick a take first"));
     assert_eq!(open_why(&e, true, bench), bench);
@@ -579,6 +588,7 @@ fn a_positions_test_with_nothing_measured_shows_a_dash() {
         at_end: None,
         power_reserve: None,
         wind_h: None,
+        notes: None,
     };
     let none = Some((TakeTest::Positions, [None; 3]));
     assert!(dashed(&take, none));
