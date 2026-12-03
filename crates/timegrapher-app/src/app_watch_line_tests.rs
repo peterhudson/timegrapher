@@ -416,6 +416,7 @@ fn the_watch_line_menu_offers_no_watch_the_recent_watches_new_and_find() {
             at_end: None,
             power_reserve: None,
             wind_h: None,
+            notes: None,
         };
         for e in &mut l.watches {
             match e.watch.name.as_str() {
@@ -452,6 +453,66 @@ fn the_watch_line_menu_offers_no_watch_the_recent_watches_new_and_find() {
     let menu = line_menu(&mut app, false);
     assert_eq!(menu[0], NO_WATCH);
     assert!(menu.contains(&"✓ Gamma".to_string()), "{menu:?}");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take from outside Watches that names its own watch adds Add to
+/// Watches… above New Watch…, or Add This Take to the watch of that name
+/// where Watches have one (#1628, Hugh's spec).
+#[test]
+fn the_watch_line_menu_offers_add_to_watches_for_a_takes_own_watch() {
+    let (mut app, base) = line_app("own-menu", &["Pepsi"], None);
+    let take = base.join("outside").join("2026-11-18 11.51");
+    std::fs::create_dir_all(&take).unwrap();
+    std::fs::write(take.join("session.json"), "{}").unwrap();
+    app.bench.recording.input = Input::File;
+    app.bench.keeping.opened_path = take.display().to_string();
+    let menu = line_menu(&mut app, false);
+    assert!(!menu.iter().any(|l| l.starts_with("Add")), "{menu:?}");
+    app.bench.take.watch = "Rolex Submariner 41mm".into();
+    let menu = line_menu(&mut app, false);
+    let at = menu.iter().position(|l| l == "Add to Watches…");
+    assert_eq!(
+        at.map(|i| menu[i + 1].as_str()),
+        Some("New Watch…"),
+        "{menu:?}"
+    );
+    let o = app.own_watch_add().unwrap();
+    assert_eq!(
+        take_add::own_watch_words(&o).1,
+        "Make a watch named Rolex Submariner 41mm from this take's details, then copy the take \
+         into it. The original stays where it is."
+    );
+    // The title's hover: the name in no watch of Watches (Hugh on #2857).
+    let start = "Calibre: the watch on the microphone, ";
+    let pick = ". Click to pick another, No Watch for a Quick Listen, or find one in Watches.";
+    assert_eq!(
+        app.watch_line_hover(),
+        format!("{start}Rolex Submariner 41mm{pick}\n\nNamed in this take; not in your Watches")
+    );
+    app.bench.take.watch = "pepsi ".into();
+    let menu = line_menu(&mut app, false);
+    assert!(
+        menu.contains(&"Add This Take to Pepsi".to_string()),
+        "{menu:?}"
+    );
+    let o = app.own_watch_add().unwrap();
+    assert_eq!(
+        take_add::own_watch_words(&o).1,
+        "Copy this take into Pepsi in your Watches. The original stays where it is."
+    );
+    // A watch of its name in Watches, this take not in it.
+    assert_eq!(
+        app.watch_line_hover(),
+        format!(
+            "{start}pepsi{pick}\n\nNamed in this take; Pepsi is in your Watches, but this \
+             take isn't"
+        )
+    );
+    // A watch open from Watches: no note.
+    app.pick_watch(&watch_id(&app, "Pepsi"));
+    assert_eq!(app.watch_line_hover(), format!("{start}Pepsi{pick}"));
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -1333,6 +1394,7 @@ fn a_take_is_recording_only_while_its_microphone_runs() {
         at_end: None,
         power_reserve: None,
         wind_h: None,
+        notes: None,
     };
     let e = library::WatchEntry {
         dir: base.join("Pepsi"),

@@ -118,8 +118,14 @@ pub(super) const LISTEN_WIDE_W: f32 = 350.0;
 pub(super) const LISTEN_HOURS_W: f32 = 260.0;
 
 /// The cards' widths at `total`: Current Position, Listen, Calibre and
-/// each reading card.
-fn card_widths(total: f32, gap: f32) -> [f32; 4] {
+/// each reading card; `three` while the Listen card holds three icons
+/// ([`TimegrapherApp::listen_icons`]), which widens its compact steps.
+fn card_widths(total: f32, gap: f32, three: bool) -> [f32; 4] {
+    let (listen_compact_w, listen_narrowest_w) = if three {
+        (LISTEN_THREE_COMPACT_W, LISTEN_THREE_NARROWEST_W)
+    } else {
+        (LISTEN_COMPACT_W, LISTEN_NARROWEST_W)
+    };
     // The first layout that fits, from every card full down: Current
     // Position, Listen and Calibre keep their full width before the
     // reading cards keep theirs (a reading card needs little room for
@@ -133,22 +139,22 @@ fn card_widths(total: f32, gap: f32) -> [f32; 4] {
         (POSITION_W, LISTEN_HOURS_W, CALIBRE_W, READING_FULL_W),
         (POSITION_W, LISTEN_W, CALIBRE_W, READING_FULL_W),
         (POSITION_W, LISTEN_W, CALIBRE_W, READING_ROOMY_W),
-        (POSITION_W, LISTEN_COMPACT_W, CALIBRE_W, READING_ROOMY_W),
+        (POSITION_W, listen_compact_w, CALIBRE_W, READING_ROOMY_W),
         (
             POSITION_COMPACT_W,
-            LISTEN_COMPACT_W,
+            listen_compact_w,
             CALIBRE_W,
             READING_ROOMY_W,
         ),
         (
             POSITION_COMPACT_W,
-            LISTEN_COMPACT_W,
+            listen_compact_w,
             CALIBRE_ROOMY_W,
             CAPTION_FIT_W,
         ),
         (
             POSITION_COMPACT_W,
-            LISTEN_NARROWEST_W,
+            listen_narrowest_w,
             CALIBRE_ROOMY_W,
             CAPTION_FIT_W,
         ),
@@ -159,7 +165,7 @@ fn card_widths(total: f32, gap: f32) -> [f32; 4] {
         .find(|&layout| rest(layout) >= layout.3)
         .unwrap_or((
             POSITION_COMPACT_W,
-            LISTEN_NARROWEST_W,
+            listen_narrowest_w,
             CALIBRE_COMPACT_W,
             CAPTION_FIT_W,
         ));
@@ -184,9 +190,16 @@ pub(super) fn card_rects(block: egui::Rect, widths: [f32; 6], gap: f32) -> [egui
 }
 
 /// The six cards' widths at `total`, in the order of `card_rects`:
-/// Position, Listen, Rate, Amplitude, Beat Error and Calibre.
+/// Position, Listen, Rate, Amplitude, Beat Error and Calibre, with two
+/// icons on the Listen card.
+#[cfg(test)]
 pub(super) fn six_widths(total: f32, gap: f32) -> [f32; 6] {
-    let [position_w, listen_w, calibre_w, reading_w] = card_widths(total, gap);
+    six_widths_for(total, gap, false)
+}
+
+/// [`six_widths`], with three icons on the Listen card when `three`.
+pub(super) fn six_widths_for(total: f32, gap: f32, three: bool) -> [f32; 6] {
+    let [position_w, listen_w, calibre_w, reading_w] = card_widths(total, gap, three);
     [
         position_w, listen_w, reading_w, reading_w, reading_w, calibre_w,
     ]
@@ -359,7 +372,8 @@ fn card_row(ui: &mut egui::Ui, rect: egui::Rect, salt: &str) -> egui::Ui {
 /// whole caption beside a "?" ([`cards_short`]), there is no "?": the
 /// caption carries its help, on a hover and kept open by a click, so the
 /// caption stays whole (Hugh on #1954). The caption is cut short before
-/// the chip is.
+/// the chip is. True where the limits chip had no room for any of its
+/// words here and goes to the trend row instead ([`trend_chip`], #2332).
 pub(crate) fn card_title(
     ui: &mut egui::Ui,
     rect: egui::Rect,
@@ -367,9 +381,10 @@ pub(crate) fn card_title(
     help: &[&str],
     limits: &[(String, String)],
     (note, bare): (Option<&(String, String)>, bool),
-) {
+) -> bool {
     let pal = theme::pal(ui);
     let mut child = card_row(ui, rect, caption);
+    let mut moved = false;
     child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         // Tight, so a reading card's caption stays whole at 800.
         ui.spacing_mut().item_spacing.x = title_gap();
@@ -395,12 +410,19 @@ pub(crate) fn card_title(
         // Limits always show in a chip, shortened to fit beside the whole
         // caption, never dropped (Hugh, #1808); on a bare card, at the
         // trend row's end instead ([`trend_chip`]), the caption whole.
+        // Where not even its shortest words fit there, it goes to the
+        // trend row's end, as on a bare card, rather than a chip with no
+        // words beside the caption (#2332).
         if !limits.is_empty() && !bare {
             let room = ui.available_width();
             let words =
                 limits_chip_words(limits, |w| theme::chip_w(ui, w) + 4.0 + caption_w <= room);
-            let sentences: Vec<String> = limits.iter().map(|l| l.1.clone()).collect();
-            theme::chip(ui, &words, caption, &sentences, ui.available_width());
+            if words.is_empty() {
+                moved = true;
+            } else {
+                let sentences: Vec<String> = limits.iter().map(|l| l.1.clone()).collect();
+                theme::chip(ui, &words, caption, &sentences, ui.available_width());
+            }
         }
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             // Too narrow for the whole caption even with no "?" (narrower
@@ -423,13 +445,16 @@ pub(crate) fn card_title(
             }
         });
     });
+    moved
 }
 
-/// On a bare reading card (the narrowest step), its limits chip at the
-/// right end of its trend row `spark`, under the figure, where the title
-/// row has no room for it beside the whole caption: the same chip, hover
-/// and click, in the same place on all three cards (Hugh on #2026). The
-/// room left for the trend, the whole row when there is no chip.
+/// On a bare reading card (the narrowest step), or one whose title row
+/// has no room for any of its chip's words ([`card_title`]'s return,
+/// #2332), its limits chip at the right end of its trend row `spark`,
+/// under the figure, where the title row has no room for it beside the
+/// whole caption: the same chip, hover and click, in the same place on
+/// all three cards (Hugh on #2026). The room left for the trend, the
+/// whole row when there is no chip.
 pub(crate) fn trend_chip(
     ui: &mut egui::Ui,
     spark: egui::Rect,
@@ -440,7 +465,9 @@ pub(crate) fn trend_chip(
     if !bare || limits.is_empty() {
         return spark;
     }
-    let words = limits_chip_words(limits, |w| theme::chip_w(ui, w) <= spark.width() / 2.0);
+    let words = limits_chip_words(limits, |w| {
+        theme::chip_w(ui, w) <= spark.width() * TREND_CHIP_SHARE
+    });
     let w = if words.is_empty() {
         theme::CHIP_ICON + 14.0
     } else {
@@ -460,11 +487,17 @@ pub(crate) fn trend_chip(
     )
 }
 
+/// The most of a trend row its limits chip may take with words in it
+/// ([`trend_chip`]); a wider one goes without words. Three fifths, so
+/// "Beta" fits in an 800 window's 68 pt trend row (#2332); it was half.
+const TREND_CHIP_SHARE: f32 = 0.6;
+
 /// What a card's limits chip says, the first form that `fits` (Hugh,
-/// #1808): the first limit's words and how many more, then its shorter
-/// words where core gives some (`measure::shorter_words`, Hugh on #2319),
-/// then how many limits, then nothing, a bare warning chip. Every card's
-/// the same way.
+/// #1808): the first limit's words and how many more, then each of its
+/// shorter forms in turn, longest first, where core gives some
+/// (`measure::shorter_words`, Hugh on #2319, Norm on #2332), then how
+/// many limits, then nothing, a bare warning chip. Every card's the same
+/// way.
 pub(crate) fn limits_chip_words(
     limits: &[(String, String)],
     fits: impl Fn(&str) -> bool,
@@ -479,17 +512,18 @@ pub(crate) fn limits_chip_words(
         1 => "1 limit".to_string(),
         _ => format!("{n} limits"),
     };
-    // The first limit's shorter words, where core gives it some.
+    // The first limit's shorter forms, where core gives it some.
     let shorter = limits
         .first()
-        .and_then(|l| timegrapher_core::measure::shorter_words(&l.0))
+        .map_or(&[][..], |l| timegrapher_core::measure::shorter_words(&l.0))
+        .iter()
         .map(|w| match n {
             0 | 1 => chip_words(w),
             _ => format!("{} +{}", chip_words(w), n - 1),
         });
-    [Some(named), shorter, Some(count)]
-        .into_iter()
-        .flatten()
+    std::iter::once(named)
+        .chain(shorter)
+        .chain(std::iter::once(count))
         .find(|w| fits(w))
         .unwrap_or_default()
 }
@@ -803,7 +837,7 @@ impl TimegrapherApp {
         let r = self.shown_on_cards();
         let gap = theme::GAP;
         let total = ui.available_width();
-        let widths = six_widths(total, gap);
+        let widths = six_widths_for(total, gap, self.listen_icons().three());
         let position_compact = widths[0] < POSITION_W;
         let listen_compact = widths[1] < LISTEN_W;
         let compact = widths[2] < READING_FULL_W;
@@ -931,7 +965,7 @@ impl TimegrapherApp {
         let compact = c.compact;
         let rate = r.and_then(|r| r.rate_s_per_day);
         let rate_facts = reading_limits("Rate", caveats, lift_now, beats, false);
-        card_title(
+        let low = card_title(
             ui,
             rows.title,
             "Rate",
@@ -1004,7 +1038,7 @@ impl TimegrapherApp {
             behind += &c.whole_caveats[0];
         }
         let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
-        let spark = trend_chip(ui, spark, "Rate", &rate_facts, c.short);
+        let spark = trend_chip(ui, spark, "Rate", &rate_facts, c.short || low);
         let colour = theme::pal(ui).trace_rate;
         sparkline::draw(ui, spark, place, &c.spark, &sparkline::RATE, colour);
         figure_row(
@@ -1173,7 +1207,7 @@ impl TimegrapherApp {
             beats,
             empty,
         );
-        card_title(
+        let low = card_title(
             ui,
             rows.title,
             steady::title(SeriesKind::Amplitude),
@@ -1234,7 +1268,7 @@ impl TimegrapherApp {
         let faint = amplitude_said(caveats);
         let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
         let caption = steady::title(SeriesKind::Amplitude);
-        let spark = trend_chip(ui, spark, caption, &facts, c.short);
+        let spark = trend_chip(ui, spark, caption, &facts, c.short || low);
         let colour = theme::pal(ui).trace_amplitude;
         sparkline::draw(ui, spark, place, &c.spark, &sparkline::AMPLITUDE, colour);
         figure_row(
@@ -1261,7 +1295,7 @@ impl TimegrapherApp {
         let drop = r.and_then(|r| r.beat_error_ms);
         let caption = steady::title(SeriesKind::BeatError);
         let be_facts = reading_limits(caption, caveats, lift_now, beats, false);
-        card_title(
+        let low = card_title(
             ui,
             rows.title,
             caption,
@@ -1317,7 +1351,7 @@ impl TimegrapherApp {
         let be = r.and_then(beat_error_figure);
         let wait = self.beat_error_words(c.unheard.as_ref(), r);
         let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
-        let spark = trend_chip(ui, spark, caption, &be_facts, c.short);
+        let spark = trend_chip(ui, spark, caption, &be_facts, c.short || low);
         let colour = theme::pal(ui).trace_beat_error;
         sparkline::draw(ui, spark, place, &c.spark, &sparkline::BEAT_ERROR, colour);
         figure_row(

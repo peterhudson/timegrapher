@@ -94,25 +94,137 @@ fn a_co_axial_calibres_lift_is_set_as_a_levers() {
 }
 
 /// The amplitude's co-axial caveat keeps the owner's full words wherever
-/// they fit, and tries core's shorter ones before the count (Hugh on
-/// #2319).
+/// they fit, and tries each of core's shorter ones in turn, down to
+/// "Beta", before the count (Hugh on #2319, Norm on #2332).
 #[test]
 fn the_estimate_chip_tries_shorter_words_before_the_count() {
-    use timegrapher_core::measure::{Caveat, COAXIAL_ESTIMATE_SHORTER};
+    use timegrapher_core::measure::{Caveat, COAXIAL_ESTIMATE_SHORTER, COAXIAL_SHORTEST};
     let c = Caveat::CoaxialEstimate;
     let one = [(c.short(52.0, 0).unwrap(), c.long(None).unwrap())];
     assert_eq!(one[0].0, "co-axial escapement estimate (beta)");
     let words = |room: usize| readouts::limits_chip_words(&one, |w| w.len() <= room);
     assert_eq!(words(99), "Co-axial Escapement Estimate (beta)");
     assert_eq!(words(30), "Co-axial Estimate (beta)");
-    assert_eq!(words(10), "1 limit");
+    assert_eq!(words(10), "Beta");
+    assert_eq!(words(3), "", "a bare chip where not even Beta fits");
     assert_eq!(
         COAXIAL_ESTIMATE_SHORTER.len(),
         "Co-axial Estimate (beta)".len()
     );
+    assert_eq!(COAXIAL_SHORTEST.len(), "Beta".len());
     let two = [one[0].clone(), one[0].clone()];
     let words = |room: usize| readouts::limits_chip_words(&two, |w| w.len() <= room);
     assert_eq!(words(30), "Co-axial Estimate (beta) +1");
+    assert_eq!(words(10), "Beta +1");
+    // A limit with no shorter form still falls to the count.
+    let other = [("clipped".to_string(), "Clipped.".to_string())];
+    let words = |room: usize| readouts::limits_chip_words(&other, |w| w.len() <= room);
+    assert_eq!(words(7), "Clipped");
+    assert_eq!(
+        words(6),
+        "",
+        "no shorter form: \"1 limit\" doesn't fit either"
+    );
+}
+
+/// The Beat Error chip's co-axial words where the unlock gave a beat
+/// error fall to "Beta" before the count; where it gave none, the reason
+/// is kept whole or the count is shown, as before (Norm on #2332).
+#[test]
+fn the_beat_error_chip_falls_to_beta_before_the_count() {
+    use timegrapher_core::measure::{Caveat, DropWhy};
+    let chip = |why: Option<DropWhy>, room: usize| {
+        let c = Caveat::CoaxialBeatError { why };
+        let one = [(c.short(52.0, 0).unwrap(), c.long(None).unwrap())];
+        readouts::limits_chip_words(&one, |w| w.len() <= room)
+    };
+    assert_eq!(chip(None, 99), "Co-axial (beta)");
+    assert_eq!(chip(None, 10), "Beta");
+    assert_eq!(chip(Some(DropWhy::UnlockNotFound), 10), "1 limit");
+}
+
+/// A co-axial's Amplitude and Beat Error chips say "beta" at every window
+/// width, in the shortest of core's forms that fits, never only "1 limit"
+/// (#2332, Norm's re-check: "1 limit" at 1280, no words at 1000 and 800).
+/// The one exception is 800 in Quick Listen, where the Listen card's three
+/// icons leave the trend row too little room: there both cards keep a bare
+/// warning chip, its hover giving the whole sentence (Hugh on #2882).
+/// Live, Omega 8500 picked, as the shakedown ran.
+#[test]
+fn a_co_axial_cards_chips_say_beta_wherever_it_fits() {
+    let ctx = super::tests::themed();
+    let mut apps = [false, true].map(listening_to_an_omega_8500);
+    for (quick_listen, w) in [
+        (false, 2560.0),
+        (false, 1920.0),
+        (false, 1280.0),
+        (false, 1000.0),
+        (false, 800.0),
+        (true, 1000.0),
+        (true, 900.0),
+        (true, 800.0),
+    ] {
+        let app = &mut apps[usize::from(quick_listen)];
+        let (row, text) = super::readouts_tests::card_row(app, &ctx, w, None);
+        let at = format!("{w}, Quick Listen {quick_listen}");
+        let beta = text
+            .lines()
+            .filter(|l| l.to_lowercase().contains("beta"))
+            .count();
+        let bare = quick_listen && w == 800.0;
+        assert_eq!(
+            beta,
+            if bare { 0 } else { 2 },
+            "Amplitude's and Beat Error's chips at {at}: {text}"
+        );
+        assert!(
+            !text.lines().any(|l| l == "1 limit"),
+            "a bare count at {at}: {text}"
+        );
+        // Both cards draw their chip, bare or not: never dropped.
+        let amplitude = row
+            .captions
+            .iter()
+            .find(|c| c.0 == "Amplitude" || c.0 == "Amp.")
+            .expect("the Amplitude card drawn")
+            .1;
+        let chips = row
+            .chips
+            .iter()
+            .filter(|c| c.left() >= amplitude.left() - 1.0)
+            .count();
+        assert_eq!(chips, 2, "Amplitude's and Beat Error's chips at {at}");
+    }
+}
+
+/// The app listening live to a synthetic Omega 8500 (25,200 bph, 190°,
+/// +3 s/d, 0.6 ms) for 60 s, its readings pinned; Quick Listen's three
+/// icons on the Listen card with `quick_listen`.
+fn listening_to_an_omega_8500(quick_listen: bool) -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.set_calibre("Omega 8500".into());
+    assert_eq!(app.escapement(), CoAxial);
+    app.reset_session(48000, "syn".into());
+    let cfg = timegrapher_core::synth::SynthConfig {
+        bph: 25_200,
+        duration_s: 60.0,
+        rate_s_per_day: 3.0,
+        beat_error_ms: 0.6,
+        ..Default::default()
+    };
+    let audio = timegrapher_core::synth::generate(&cfg, |_| 190.0, |_| 0.0);
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in audio.samples.chunks(960) {
+        if live.push(b) {
+            let r = live.reading(app.bench.take.average_s);
+            app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
+        }
+    }
+    app.poll();
+    app.refresh_trend();
+    app.bench.panes_view.readings_pinned = true;
+    app.bench.recording.quick_listen = quick_listen;
+    app
 }
 
 /// The Beat Error chip says where a co-axial's beat error comes from in

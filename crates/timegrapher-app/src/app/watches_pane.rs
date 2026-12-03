@@ -433,6 +433,7 @@ impl TimegrapherApp {
                 }
             }
             Some(watches::TakeAction::SetWind(take, wind_h)) => self.set_take_wind(&take, wind_h),
+            Some(watches::TakeAction::Note(take)) => self.open_take_note(take),
             Some(watches::TakeAction::Delete(take)) => {
                 let bytes = folder_size(&take);
                 self.watches_view.take_ask = Some(watches::Ask::Delete { take, bytes });
@@ -451,6 +452,48 @@ impl TimegrapherApp {
             Some(watches::TakeAction::CancelKeep) => self.bench.keeping.take_keep = None,
             None => {}
         }
+    }
+
+    /// Note… on a take: the Take Note window, filled with its note; or
+    /// why it can't be written now, in the status bar.
+    pub(super) fn open_take_note(&mut self, take: PathBuf) {
+        if let Some(why) = self.take_busy(&take, true) {
+            return self.error(why);
+        }
+        let notes = timegrapher_core::take_note::read_take_notes(&take);
+        self.watches_view.take_note = Some(crate::take_note::NoteForm::new(take, notes.as_deref()));
+    }
+
+    /// The Take Note window, while it is open, and its Save.
+    pub(super) fn take_note_dialog(&mut self, ctx: &egui::Context) {
+        let Some(f) = self.watches_view.take_note.as_mut() else {
+            return;
+        };
+        match crate::take_note::note_dialog(ctx, f) {
+            Some(true) => {
+                if let Some(f) = self.watches_view.take_note.take() {
+                    self.save_take_note(&f.take, &f.text);
+                }
+            }
+            Some(false) => self.watches_view.take_note = None,
+            None => {}
+        }
+    }
+
+    /// The note `text` written on the take `take` through core, and its
+    /// row read again; or why not, in the status bar. Not refused on the
+    /// take the Bench holds: its next save keeps the note.
+    pub(super) fn save_take_note(&mut self, take: &Path, text: &str) {
+        if let Some(why) = self.take_busy(take, true) {
+            return self.error(why);
+        }
+        if self.moving_refuses(take) {
+            return;
+        }
+        if let Err(e) = timegrapher_core::take_note::set_take_notes(take, text) {
+            return self.error(crate::take_note::failed(&e));
+        }
+        self.scan_library();
     }
 
     /// Move a take into another watch (by its id): one in Unsorted is
@@ -525,13 +568,22 @@ impl TimegrapherApp {
             return None;
         }
         let p = PathBuf::from(&self.bench.keeping.opened_path);
-        let root = match &self.library {
-            Ok(Some(l)) if l.read_only.is_none() => l.root.clone(),
-            // Made with the first watch.
-            Ok(None) => self.library_root()?,
-            _ => return None,
-        };
+        if matches!(&self.library, Ok(Some(l)) if l.read_only.is_some()) {
+            return None;
+        }
+        let root = self.watches_root()?;
         library::not_already_in(&p, &root).is_ok().then_some(p)
+    }
+
+    /// Where the Watches folder is: the open library's, else, before the
+    /// first watch makes it, the folder chosen for it. None where it
+    /// can't be read.
+    pub(super) fn watches_root(&self) -> Option<PathBuf> {
+        match &self.library {
+            Ok(Some(l)) => Some(l.root.clone()),
+            Ok(None) => self.library_root(),
+            Err(_) => None,
+        }
     }
 
     /// Keep what is on show in the watch `id`: the unsaved Quick Listen
@@ -603,7 +655,7 @@ impl TimegrapherApp {
     pub(super) fn take_busy(&self, take: &Path, keep: bool) -> Option<String> {
         let inside = |p: &Path| p.starts_with(take);
         if self.running() && self.session.saved_to().is_some_and(inside) {
-            return Some("This take is still being recorded. Press Stop first.".into());
+            return Some(crate::take_note::RECORDING.into());
         }
         if self.playing_in(take) {
             return Some("This take is being played. Press Stop first.".into());
@@ -878,7 +930,9 @@ impl TimegrapherApp {
             .filter(|n| !n.is_empty())
             .map(|n| (n, true))
             .or_else(|| {
-                (!self.bench.take.watch.is_empty()).then(|| (self.bench.take.watch.clone(), false))
+                // As a session file wrote it, spaces at the ends dropped.
+                let own = self.bench.take.watch.trim();
+                (!own.is_empty()).then(|| (own.to_string(), false))
             })
     }
 
@@ -1295,6 +1349,7 @@ impl TimegrapherApp {
     /// The form for a new watch: only its name is needed.
     pub(super) fn open_new_watch_form(&mut self) {
         self.watches_view.new_watch_on_mic = false;
+        self.bench.keeping.add_after_form = false;
         let mut w = library::Watch::new("");
         w.calibre = Some(String::new());
         w.notes = Some(String::new());
@@ -1315,6 +1370,7 @@ impl TimegrapherApp {
             Some(watches::FormAction::Cancel) => {
                 self.watches_view.watch_form = None;
                 self.bench.keeping.keep_after_form = false;
+                self.bench.keeping.add_after_form = false;
             }
             None => {}
         }
@@ -1371,10 +1427,61 @@ impl TimegrapherApp {
         };
         for t in &e.takes {
             let dir = e.take_dir(t);
-            if watches::TakeReadings::read_for(t, &dir) && writing.as_ref() != Some(&dir) {
+            if writing.as_ref() == Some(&dir) {
+                continue;
+            }
+            if watches::TakeReadings::read_for(t, &dir) {
                 self.watches_view.take_readings.want(&dir, &at, ctx);
+            } else if library::take_test(&dir) == Some(library::TakeTest::Poise) {
+                // The take's stamp only when the library's revision has
+                // changed since it was last asked: a scan that changed
+                // nothing it reads doesn't read it again.
+                let key = || crate::take_readings::poise_rows::PoiseKey {
+                    at: at.settings_only(),
+                    stamp: library::take_stamp(&dir),
+                };
+                let asked = crate::take_readings::poise_rows::PoiseKey {
+                    at: at.clone(),
+                    stamp: String::new(),
+                };
+                self.watches_view
+                    .take_readings
+                    .want_poise(&dir, &asked, key);
             }
         }
+        self.start_poise_row(ctx);
+    }
+
+    /// Start reading the next Dynamic Poise take waiting for its row, when
+    /// none is being read: its upright stops, by the one reading the
+    /// Dynamic Poise pane shows when the take is opened
+    /// ([`compare_take::table_of_take`], as Compare With reads a take), read
+    /// with the take's own settings, as its own reading is (core
+    /// `library::own_settings`), never the Bench's.
+    pub(super) fn start_poise_row(&mut self, ctx: &egui::Context) {
+        let Some((dir, key)) = self.watches_view.take_readings.poise_next() else {
+            return;
+        };
+        let file = dir.join(timegrapher_core::take::MANIFEST);
+        let m: Result<timegrapher_core::session::Manifest, String> = std::fs::read_to_string(&file)
+            .map_err(|e| e.to_string())
+            .and_then(|t| toml::from_str(&t).map_err(|e| e.to_string()));
+        let rows = self.watches_view.take_readings.poise_mut();
+        let m = match m {
+            Ok(m) => m,
+            Err(e) => return rows.refused(&dir, &key, format!("{}: {e}", file.display())),
+        };
+        let settings = match library::own_settings(&m) {
+            Ok(s) => s,
+            Err(e) => return rows.refused(&dir, &key, format!("{}: {e}", file.display())),
+        };
+        let base = dir.clone();
+        let read: crate::take_readings::poise_rows::Reader =
+            Box::new(move || compare_take::table_of_take(&base, &m, settings).map(|t| t.upright.0));
+        self.watches_view
+            .take_readings
+            .poise_mut()
+            .start(dir, key, read, ctx);
     }
 
     /// Make the library at its folder when there is none yet.
@@ -1472,7 +1579,11 @@ impl TimegrapherApp {
         match done {
             Ok(()) => {
                 self.watches_view.watch_form = None;
-                if f.new && std::mem::take(&mut self.bench.keeping.keep_after_form) {
+                if f.new && std::mem::take(&mut self.bench.keeping.add_after_form) {
+                    // Add to Watches…: the take opened copied into it.
+                    let said = format!("Added {}; this take copied into it.", w.name);
+                    self.copy_own_take(w.id.clone(), said);
+                } else if f.new && std::mem::take(&mut self.bench.keeping.keep_after_form) {
                     match self.bench.test.test_keep.take() {
                         Some(kind) => self.keep_test(kind, Some(&w.id)),
                         None => self.keep_into(&w.id),
@@ -1499,3 +1610,7 @@ impl TimegrapherApp {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../app_note_tests.rs"]
+mod note_tests;

@@ -550,7 +550,10 @@ fn the_charts_panned_to_the_newest_reading_follow_new_ones() {
     assert!(end[end.len() - 1] > 90.0, "{end:?}");
     // A minute more heard, a reading a second, as listening adds them
     // (the take behind them unchanged, so nothing reads them again):
-    // the charts move with it, the length kept.
+    // the charts move with it, the length kept. Listening, as only then
+    // does a reading past the last beat run the take on (#2845).
+    let base = std::env::temp_dir().join(format!("tg-charts-follow-{}", std::process::id()));
+    let _tx = super::tests::queued_capture(&mut app, &base);
     let more = |app: &mut TimegrapherApp, s: usize| {
         for _ in 0..s {
             let mut p = *app.bench.results.trend.last().unwrap();
@@ -570,6 +573,7 @@ fn the_charts_panned_to_the_newest_reading_follow_new_ones() {
     assert!(back[0] < later[0], "{later:?} {back:?}");
     more(&mut app, 30);
     assert_eq!(look(&mut app, Vec::new()), back);
+    let _ = std::fs::remove_dir_all(base);
 }
 
 /// The strip lying across and the charts share one left gutter, fitted to
@@ -1302,7 +1306,7 @@ fn a_reading_alone_is_a_dot() {
         .trend
         .iter()
         .rev()
-        .find(|p| p.rate_s_per_day.is_some())
+        .find(|p| p.rate_s_per_day.is_some() && p.t <= app.paper_latest_s())
         .cloned()
         .expect("a reading");
     app.bench.results.trend = vec![one];

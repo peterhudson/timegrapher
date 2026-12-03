@@ -554,19 +554,78 @@ impl TimegrapherApp {
                 .max_rect(top)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        buttons.spacing_mut().item_spacing.x = 8.0;
+        buttons.spacing_mut().item_spacing.x = LISTEN_GAP;
         let ui_b = &mut buttons;
         let length_hint = format!("\n\n{length} · {state}");
         self.listen_go(ui_b, compact.then_some(length_hint.as_str()));
-        // A watch's take saves itself as it goes, and a test's at its end.
-        let testing = self.ready_test().is_some() || self.test_listening();
-        if (!self.session.mic() || self.bench.recording.quick_listen) && !testing {
+        let icons = self.listen_icons();
+        if icons.save {
             self.save_menu(ui_b, LISTEN_BUTTON);
+        }
+        if icons.headphones {
+            self.headphones(ui_b);
         }
         if !compact {
             listen_length(ui_b, top, &length, state);
         }
         self.listen_fields(ui, foot);
+    }
+
+    /// Which icons the Listen card holds after Listen or Stop: the one
+    /// rule for what `listen_buttons` draws and how wide `readouts` lays
+    /// the card. Keyed on the mode, never on the take's state, so the
+    /// card keeps its width from Listen through Stop (Hugh 115 on #2863).
+    /// - Save: on the microphone only in Quick Listen (a watch's take
+    ///   saves itself as it goes, and a test's at its end); on a
+    ///   recording opened, as before, unless a test plays it.
+    /// - The headphones: whenever the sound is the microphone's (Quick
+    ///   Listen, a watch's take or a test), never on a recording opened
+    ///   (#2236).
+    pub(super) fn listen_icons(&self) -> ListenIcons {
+        let testing = self.ready_test().is_some() || self.test_listening();
+        let mic = self.bench.recording.input == Input::Microphone;
+        let quick = self.bench.recording.quick_listen;
+        let save = !testing
+            && if mic {
+                quick
+            } else {
+                !self.session.mic() || quick
+            };
+        ListenIcons {
+            save,
+            headphones: mic,
+        }
+    }
+
+    /// The headphones icon: a click hears the microphone on the output
+    /// and at the volume set in Settings > Microphone > Hearing, or
+    /// stops it (#2236).
+    fn headphones(&mut self, ui_b: &mut egui::Ui) {
+        let pal = theme::pal(ui_b);
+        let now = self.mic_heard_now();
+        let hearing = &mut self.bench.recording.hearing;
+        hearing.list_outputs(false);
+        let output = hearing.output_label(hearing.output.as_deref());
+        let hint = hearing_hint(hearing.on, now, &output, hearing.percent());
+        if theme::icon_button(
+            ui_b,
+            Icon::Headphones,
+            LISTEN_BUTTON,
+            8,
+            pal.accent,
+            false,
+            hearing.on,
+        )
+        .on_hover_text(hint)
+        .clicked()
+        {
+            hearing.on = !hearing.on;
+            applog::info(if hearing.on {
+                "hearing the microphone"
+            } else {
+                "stopped hearing the microphone"
+            });
+        }
     }
 
     /// Whether the take on show is listening, stopped or opened.
@@ -965,11 +1024,7 @@ impl TimegrapherApp {
             None if narrow => NO_WATCH_SHORT,
             _ => name.as_str(),
         };
-        let not_kept = if named.as_ref().is_some_and(|w| !w.1) {
-            "\n\nNamed in this take; not in your Watches"
-        } else {
-            ""
-        };
+        let hover = self.watch_line_hover();
         let font = theme::semibold(if narrow { 12.0 } else { 13.0 });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -1002,11 +1057,7 @@ impl TimegrapherApp {
                         )
                         .frame_when_inactive(false),
                     )
-                    .on_hover_text(format!(
-                        "Calibre: the watch on the microphone, {name}. Click to pick \
-                         another, No Watch for a Quick Listen, or find one in Watches.\
-                         {not_kept}"
-                    ));
+                    .on_hover_text(hover);
                 egui::Popup::menu(&button)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
                     .show(|ui| self.watch_line_menu(ui, rates_here));
@@ -1014,8 +1065,37 @@ impl TimegrapherApp {
         });
     }
 
+    /// The Calibre card's title hover: the watch on the microphone, and
+    /// for a take's own watch not open from Watches, whether Watches hold
+    /// a watch of that name (core's [`library::Library::find`], Hugh on
+    /// #2857).
+    pub(super) fn watch_line_hover(&self) -> String {
+        let named = self.named_watch();
+        let name = named.as_ref().map_or(NO_WATCH, |w| w.0.as_str());
+        let note = match &named {
+            Some((n, false)) => {
+                let found = match &self.library {
+                    Ok(Some(l)) => l.find(n).map(|e| e.watch.name.clone()),
+                    _ => None,
+                };
+                match found {
+                    Some(n) => format!(
+                        "\n\nNamed in this take; {n} is in your Watches, but this take isn't"
+                    ),
+                    None => "\n\nNamed in this take; not in your Watches".to_string(),
+                }
+            }
+            _ => String::new(),
+        };
+        format!(
+            "Calibre: the watch on the microphone, {name}. Click to pick another, No Watch for \
+             a Quick Listen, or find one in Watches.{note}"
+        )
+    }
+
     /// The Watch line's menu: No Watch (Quick Listen), up to five recent
-    /// watches, New Watch… and Find in Watches…. Another watch can't be
+    /// watches, Add to Watches… for a take's own watch not in them, New
+    /// Watch… and Find in Watches…. Another watch can't be
     /// picked while listening: the readings so far are of this one.
     pub(super) fn watch_line_menu(&mut self, ui: &mut egui::Ui, rates_here: bool) {
         let pal = theme::pal(ui);
@@ -1102,6 +1182,8 @@ impl TimegrapherApp {
             }
         }
         ui.separator();
+        // A take from outside Watches that names its own watch (#1628).
+        self.own_watch_item(ui);
         if ui
             .button("New Watch…")
             .on_hover_text("Add a watch: its name, calibre, lift angle and beat rate")
@@ -2479,6 +2561,42 @@ fn listen_length(ui_b: &mut egui::Ui, top: egui::Rect, length: &str, state: &str
             "The take's length: the sound heard so far while listening, or the whole \
              take opened",
         );
+}
+
+/// The icons the Listen card holds after Listen or Stop
+/// ([`TimegrapherApp::listen_icons`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ListenIcons {
+    pub(super) save: bool,
+    pub(super) headphones: bool,
+}
+
+impl ListenIcons {
+    /// Three icons in all: the card is laid wider at its compact steps.
+    pub(super) fn three(self) -> bool {
+        self.save && self.headphones
+    }
+}
+
+/// The headphones icon's hover (Hugh on #2236): off, what a click does
+/// and the speakers' warning; on with a microphone listening (`now`,
+/// [`TimegrapherApp::mic_heard_now`]), how to stop; on with none, when it
+/// will be heard (Hugh 115 on #2863). `output` is what the Output menu
+/// calls it ([`super::recording::hearing::Headphones::output_label`]).
+pub(super) fn hearing_hint(on: bool, now: bool, output: &str, percent: u32) -> String {
+    if on && now {
+        format!("Hearing the microphone on {output}, at {percent}%. Click to stop.")
+    } else if on {
+        format!(
+            "You'll hear the microphone on {output}, at {percent}%, when you listen. Click to \
+             turn it off."
+        )
+    } else {
+        format!(
+            "Hear the microphone on {output}, at {percent}%. Speakers near the microphone are \
+             heard too: use headphones."
+        )
+    }
 }
 
 /// The Save menu's "Saving to" line: one line, the menu as wide as it

@@ -53,8 +53,11 @@ take's clock, as the Bench reads the whole take. A take is read the first time t
 figures are then kept. A take still being recorded is read once it stops. A Positions Test's row gives the mean of its
 positions, as its table does. A Power Reserve Test's gives its run time
 as its Length and a dim "—" for the figures, which are hour by hour in
-the take. A Dynamic Poise Test's shows a dim "—" too: its figures are stop
-by stop in the take, and its hover names the stops, 9H to 10H30.
+the take. A Dynamic Poise Test's row gives the Average of its upright
+stops, as its table does. The row is blank while those stops are read
+again from the take, and shows a dim "—" when no stop was measured. Its
+hover names the stops, 9H to 10H30, and how many stops each figure is
+an Average of.
 
 **In the picture,** the four takes are one watch in four positions, on
 four days, before its service: the rate ranges from +16.5 s/d dial up to
@@ -94,6 +97,10 @@ Right-clicking a take, or **…** over the table, opens its menu. Chapter
   given is never counted as full wind. Not on a take being
   recorded or saved on the Bench, whose next save would undo it: set
   that one in the Listen card's Wind box (chapter 5).
+- **Note…**: a note of your own on the take, such as work done on the
+  watch or the room it was in. Type it in **Take Note** (Return starts a
+  new line) and press **Save**. It shows under the take's figures, and
+  goes with the take when it is moved. Save it empty to remove it.
 - **Delete…**: after asking, with its size. It can't be undone.
 
 A take moved or filed takes the new watch's name, calibre, lift angle

@@ -96,11 +96,62 @@ pub fn sourced_indices_over(
         amplitude_mean: group_mean(&positions, Amplitude, None),
         beat_error_mean: group_mean(&positions, BeatError, None),
         d_beat_error: spread(beat_errors.iter().copied()),
+        beat_error_max: largest_beat_error(&positions),
         beat_error_source: selected.beat_error_source,
         beat_error_sources: selected.beat_error_sources,
         caveats: source_caveats(&selected, figures.iter()),
         positions,
     }
+}
+
+/// The largest unsigned beat error over a state's positions, ms, and the
+/// position it was read in (#2364).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct LargestBeatError {
+    pub position: Position,
+    pub beat_error_ms: f64,
+}
+
+impl LargestBeatError {
+    /// The figure and where it was read, "0.45 ms in Dial Up (DU)": the
+    /// words every report gives it in.
+    pub fn words(self) -> String {
+        format!(
+            "{} ms in {}",
+            crate::figure_text::fixed_text(
+                self.beat_error_ms,
+                crate::figure_text::base_digits::BEAT_ERROR
+            ),
+            self.position.display_label()
+        )
+    }
+}
+
+/// The largest of the positions' unsigned beat errors and its position:
+/// the one place it is chosen (#2364). It follows the mean's rules: only
+/// the source [`select_beat_errors`] picks over every position counts,
+/// and it needs [`MEAN_LEAST_POSITIONS`] positions of that source, as the
+/// largest of one position is that position. Of equal values, the first
+/// in `positions`' order is named.
+pub fn largest_beat_error(positions: &[PositionValue]) -> Option<LargestBeatError> {
+    let selected = select_beat_errors(
+        positions
+            .iter()
+            .map(|v| v.beat_error_ms.zip(v.beat_error_source)),
+    );
+    if selected.values.len() < MEAN_LEAST_POSITIONS {
+        return None;
+    }
+    let (i, value) =
+        selected
+            .values
+            .iter()
+            .copied()
+            .reduce(|best, next| if next.1 > best.1 { next } else { best })?;
+    Some(LargestBeatError {
+        position: positions[i].position,
+        beat_error_ms: value,
+    })
 }
 
 /// Horizontal (dial up and down) or vertical (crown or any upright
@@ -153,59 +204,143 @@ pub fn group_mean(
     kind: crate::steadiness::SeriesKind,
     group: Option<PositionGroup>,
 ) -> Option<f64> {
+    mean_of(group_values(positions, kind, group)?.into_iter())
+}
+
+/// How many positions [`group_mean`] takes its mean of `kind` over
+/// `group` from, by the same selection: 0 where it gives no mean. For a
+/// surface that says what an average is of (#2010, Norm 134 on #2877):
+/// a beat error's count is of the chosen source alone.
+pub fn group_count(
+    positions: &[PositionValue],
+    kind: crate::steadiness::SeriesKind,
+    group: Option<PositionGroup>,
+) -> usize {
+    group_values(positions, kind, group).map_or(0, |v| v.iter().filter(|x| x.is_finite()).count())
+}
+
+/// The values [`group_mean`] takes its mean of, or `None` where it gives
+/// none: a beat error's of the one source [`select_beat_errors`] picks
+/// over every position, and only from [`MEAN_LEAST_POSITIONS`] of them.
+fn group_values(
+    positions: &[PositionValue],
+    kind: crate::steadiness::SeriesKind,
+    group: Option<PositionGroup>,
+) -> Option<Vec<f64>> {
     use crate::steadiness::SeriesKind;
     let inside = |v: &PositionValue| group.is_none_or(|g| PositionGroup::of(v.position) == g);
     let kept = positions.iter().filter(|v| inside(v));
     match kind {
-        SeriesKind::Rate => mean_of(kept.filter_map(|v| v.rate_s_per_day)),
-        SeriesKind::Amplitude => mean_of(kept.filter_map(|v| v.amplitude_deg)),
+        SeriesKind::Rate => Some(kept.filter_map(|v| v.rate_s_per_day).collect()),
+        SeriesKind::Amplitude => Some(kept.filter_map(|v| v.amplitude_deg).collect()),
         SeriesKind::BeatError => {
             let selected = select_beat_errors(
                 positions
                     .iter()
                     .map(|v| v.beat_error_ms.zip(v.beat_error_source)),
             );
-            mean_of(
-                selected
-                    .values
-                    .iter()
-                    .filter(|(i, _)| inside(&positions[*i]))
-                    .map(|(_, value)| *value),
-            )
+            // A mean of one position is that position, counted over the
+            // positions of the chosen source in the group (Norm on #2154).
+            let values: Vec<f64> = selected
+                .values
+                .iter()
+                .filter(|(i, _)| inside(&positions[*i]))
+                .map(|(_, value)| *value)
+                .collect();
+            (values.len() >= MEAN_LEAST_POSITIONS).then_some(values)
         }
     }
 }
 
 impl StateIndices {
-    /// Words for a position-table mean, including the actual source count and
-    /// why legacy unknown-source readings do not contribute.
-    pub fn beat_error_summary(&self) -> String {
-        let mut text = match self.beat_error_source {
-            Some(source) => {
-                let used = match source {
-                    BeatErrorSource::Unlock => self.beat_error_sources.unlock,
-                    BeatErrorSource::Drop => self.beat_error_sources.drop,
-                };
-                format!(
-                    "{}: mean of {used} of {} positions.",
-                    beat_error_source_label(Some(source)),
-                    self.positions.len()
-                )
-            }
-            None => format!("{}: no mean.", beat_error_source_label(None)),
-        };
-        for caveat in &self.caveats {
-            if matches!(
-                caveat,
-                crate::measure::Caveat::BeatErrorUnknownSource { .. }
-            ) {
-                if let Some(note) = caveat.long(None) {
-                    text.push(' ');
-                    text.push_str(&note);
-                }
-            }
+    /// The one note under a positions table on its Beat Error average
+    /// (Hugh on #2154 and #2349): none when it would say nothing the
+    /// cells don't (every position from the chosen source, or one
+    /// position read); else the rows left out of the average, or why
+    /// there is none. `name` names a row as the caller's table does.
+    pub fn beat_error_note(&self, name: impl Fn(Position) -> String) -> Option<String> {
+        if self.positions.len() < MEAN_LEAST_POSITIONS {
+            return None;
         }
-        text
+        let unrecorded = |v: &PositionValue| {
+            v.beat_error_source.is_none()
+                && v.caveats
+                    .iter()
+                    .any(|c| matches!(c, crate::measure::Caveat::BeatErrorUnknownSource { .. }))
+        };
+        let Some(source) = self.beat_error_source else {
+            return self.positions.iter().any(unrecorded).then(|| {
+                "No Beat Error average: these readings have no recorded beat-error source."
+                    .to_string()
+            });
+        };
+        let from = |s: BeatErrorSource| match s {
+            BeatErrorSource::Unlock => "the unlock",
+            BeatErrorSource::Drop => "the drop",
+        };
+        let read = |v: &&PositionValue| v.beat_error_ms.is_some_and(f64::is_finite);
+        let used: Vec<_> = (self.positions.iter())
+            .filter(read)
+            .filter(|v| v.beat_error_source == Some(source))
+            .collect();
+        if used.len() < MEAN_LEAST_POSITIONS {
+            let only = used.first().map(|v| name(v.position))?;
+            return Some(format!(
+                "No Beat Error average: only {only} is read from {}.",
+                from(source)
+            ));
+        }
+        let mut out: Vec<(Vec<String>, String)> = Vec::new();
+        let other: Vec<_> = (self.positions.iter())
+            .filter(read)
+            .filter_map(|v| v.beat_error_source.filter(|&s| s != source).map(|s| (v, s)))
+            .collect();
+        if let Some(&(_, s)) = other.first() {
+            let names = other.iter().map(|(v, _)| name(v.position)).collect();
+            out.push((names, format!("read from {}", from(s))));
+        }
+        let none: Vec<_> = self.positions.iter().filter(|v| unrecorded(v)).collect();
+        if !none.is_empty() {
+            let names = none.iter().map(|v| name(v.position)).collect();
+            out.push((names, "with no source recorded".to_string()));
+        }
+        let count: usize = out.iter().map(|(names, _)| names.len()).sum();
+        let clauses: Vec<String> = (out.iter())
+            .map(|(names, why)| format!("{}, {why}", and_list(names)))
+            .collect();
+        (count > 0).then(|| {
+            format!(
+                "The Beat Error average is over the {} positions read from {}; {}, {} left out.",
+                used.len(),
+                from(source),
+                // Each clause ends in its own phrase: ", and " between two
+                // (Hugh on #2834).
+                clauses.join(", and "),
+                if count == 1 { "is" } else { "are" }
+            )
+        })
+    }
+
+    /// The Beat Error lines where there are no hovers (`timegrapher
+    /// session`'s notes, a take's hover): the source once, then
+    /// [`Self::beat_error_note`] when there is one (Hugh on #2154).
+    pub fn beat_error_lines(&self, name: impl Fn(Position) -> String) -> Vec<String> {
+        let source = self
+            .beat_error_source
+            .map(|s| format!("{}.", beat_error_source_label(Some(s))));
+        source
+            .into_iter()
+            .chain(self.beat_error_note(name))
+            .collect()
+    }
+}
+
+/// "A", "A and B", "A, B and C".
+fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -612,7 +747,8 @@ mod tests {
                 ..
             }]
         ));
-        assert!((s.beat_error_mean.unwrap() - 0.3).abs() < 1e-12);
+        // One position from the unlock: no mean of one (Norm on #2154).
+        assert_eq!(s.beat_error_mean, None);
         assert_eq!(s.beat_error_source, Some(BeatErrorSource::Unlock));
         assert_eq!(
             s.beat_error_sources,
@@ -663,6 +799,50 @@ mod tests {
             [crate::measure::Caveat::FROM_DROP]
         ));
     }
+    /// The largest beat error is the largest of the chosen source's
+    /// positions and names its position (#2364): a larger drop figure
+    /// beside unlock ones never wins, a tie names the first in the test's
+    /// order, and one position of the source gives none, as the mean does.
+    #[test]
+    fn the_largest_beat_error_names_its_position_from_the_chosen_source() {
+        use BeatErrorSource::{Drop as D, Unlock as U};
+        let s = sourced_indices(
+            Some(0.0),
+            &[
+                row(Position::CH, 0.2, U),
+                row(Position::H6, 0.7, U),
+                row(Position::H3, 0.5, U),
+                row(Position::CB, 9.0, D),
+            ],
+        );
+        assert_eq!(
+            s.beat_error_max,
+            Some(LargestBeatError {
+                position: Position::H6,
+                beat_error_ms: 0.7
+            })
+        );
+        assert_eq!(
+            s.beat_error_max.unwrap().words(),
+            "0.70 ms in Crown Left (CL, 6H)"
+        );
+        let tie = sourced_indices(
+            Some(0.0),
+            &[row(Position::H3, 0.4, U), row(Position::CB, 0.4, U)],
+        );
+        let named = tie.beat_error_max.map(|m| m.position);
+        assert_eq!(named, Some(Position::CB), "Position::ALL puts CB before 3H");
+        let one = sourced_indices(
+            Some(0.0),
+            &[row(Position::CH, 0.3, U), row(Position::CB, 0.9, D)],
+        );
+        assert_eq!(one.beat_error_max, None);
+        let none = sourced_indices(
+            Some(0.0),
+            &[(Position::CH, Some(1.0), Some(280.0), Some(0.4), None)],
+        );
+        assert_eq!(none.beat_error_max, None);
+    }
     #[test]
     fn unknown_source_rows_never_enter_beat_error_aggregates() {
         let figures = [
@@ -682,32 +862,232 @@ mod tests {
         ));
         let mixed = [figures[0], row(Position::CH, 0.2, BeatErrorSource::Unlock)];
         let s = sourced_indices(Some(0.0), &mixed);
-        assert_eq!(s.beat_error_mean, Some(0.2));
+        // One position read: no mean of one (Norm on #2154).
+        assert_eq!(s.beat_error_mean, None);
         assert_eq!(s.beat_error_source, Some(BeatErrorSource::Unlock));
         assert!(matches!(
             s.positions[0].caveats.as_slice(),
             [crate::measure::Caveat::BeatErrorUnknownSource { readings: 1 }]
         ));
     }
+    /// The note on the Beat Error average says only what the cells
+    /// don't (Hugh on #2154 and #2349), naming rows as the caller does.
     #[test]
-    fn position_mean_words_count_the_selected_source_and_explain_unknowns() {
-        let known = sourced_indices(
-            Some(0.0),
-            &[
-                row(Position::CH, 0.2, BeatErrorSource::Unlock),
-                row(Position::CB, 0.8, BeatErrorSource::Drop),
-                row(Position::H3, 0.4, BeatErrorSource::Unlock),
-            ],
+    fn the_beat_error_note_names_only_the_positions_left_out() {
+        use BeatErrorSource::{Drop as D, Unlock as U};
+        use Position::{CB, CH, H12, H3, H6, H9};
+        let note = |rows: &[SourcedFigures]| {
+            sourced_indices(Some(0.0), rows).beat_error_note(Position::display_label)
+        };
+        let all = [row(CH, 0.2, U), row(CB, 0.4, U), row(H3, 0.3, U)];
+        assert_eq!(note(&all), None);
+        assert_eq!(note(&all[..1]), None, "after one position (#2349)");
+        let one_out = [
+            row(CH, 0.2, U),
+            row(CB, 0.4, U),
+            row(H3, 0.3, U),
+            row(H6, 0.3, U),
+            row(H12, 0.3, U),
+            row(H9, 0.9, D),
+        ];
+        assert_eq!(
+            note(&one_out).unwrap(),
+            "The Beat Error average is over the 5 positions read from the unlock; \
+             Crown Down (CD, 9H), read from the drop, is left out."
+        );
+        let two_out = [
+            row(CH, 0.2, U),
+            row(CB, 0.4, U),
+            row(H9, 0.9, D),
+            row(H3, 0.8, D),
+        ];
+        assert_eq!(
+            note(&two_out).unwrap(),
+            "The Beat Error average is over the 2 positions read from the unlock; \
+             Crown Down (CD, 9H) and Crown Up (CU, 3H), read from the drop, are left out."
+        );
+        let unrecorded = [
+            row(CB, 0.4, U),
+            row(H3, 0.3, U),
+            (CH, None, None, Some(0.4), None),
+        ];
+        assert_eq!(
+            note(&unrecorded).unwrap(),
+            "The Beat Error average is over the 2 positions read from the unlock; \
+             Dial Up (DU), with no source recorded, is left out."
+        );
+        let both = [
+            row(CB, 0.4, U),
+            row(H3, 0.3, U),
+            row(H9, 0.9, D),
+            (CH, None, None, Some(0.4), None),
+        ];
+        assert_eq!(
+            note(&both).unwrap(),
+            "The Beat Error average is over the 2 positions read from the unlock; \
+             Crown Down (CD, 9H), read from the drop, and Dial Up (DU), with no source \
+             recorded, are left out."
+        );
+        let only = [row(H3, 0.3, U), row(CH, 0.2, D), row(CB, 0.4, D)];
+        assert_eq!(
+            note(&only).unwrap(),
+            "No Beat Error average: only Crown Up (CU, 3H) is read from the unlock."
+        );
+        let none = [
+            (CH, None, None, Some(0.4), None),
+            (CB, None, None, Some(0.5), None),
+        ];
+        assert_eq!(
+            note(&none).unwrap(),
+            "No Beat Error average: these readings have no recorded beat-error source."
+        );
+        // Dynamic Poise names its rows as its own table does.
+        let poise = sourced_indices_over(
+            None,
+            &[row(H3, 0.3, U), row(H9, 0.4, D), row(H6, 0.5, D)],
+            &Position::UPRIGHT,
         );
         assert_eq!(
-            known.beat_error_summary(),
-            "Beat Error from the Unlock: mean of 2 of 3 positions."
+            poise.beat_error_note(Position::label).unwrap(),
+            "No Beat Error average: only Crown Up (3H) is read from the unlock."
         );
-        let unknown = sourced_indices(Some(0.0), &[(Position::CH, None, None, Some(0.4), None)]);
-        assert!(unknown.beat_error_summary().contains("source not recorded"));
-        assert!(unknown.beat_error_summary().contains("no mean"));
-        assert!(unknown
-            .beat_error_summary()
-            .contains("leaves out 1 reading whose"));
+        // The text report, with no hovers, says the source once first.
+        let ix = sourced_indices(Some(0.0), &one_out);
+        let lines = ix.beat_error_lines(Position::display_label);
+        assert_eq!(lines[0], "Beat Error from the Unlock.");
+        assert_eq!(lines[1..], [note(&one_out).unwrap()]);
+        let ix = sourced_indices(Some(0.0), &all);
+        assert_eq!(
+            ix.beat_error_lines(Position::display_label),
+            ["Beat Error from the Unlock."]
+        );
+    }
+
+    /// The note never names a position that is in the average or was not
+    /// read, and lists three as "A, B and C" (Trevor on #2834).
+    #[test]
+    fn the_beat_error_note_names_no_position_it_keeps() {
+        use BeatErrorSource::{Drop as D, Unlock as U};
+        use Position::{CB, CH, H12, H3, H6, H9};
+        let note = |rows: &[SourcedFigures]| {
+            sourced_indices(Some(0.0), rows).beat_error_note(Position::display_label)
+        };
+        // A position with no beat error at all is not left out, nor one
+        // in the average beside a reading with no source (Trevor on #2834).
+        let no_be = [
+            row(CB, 0.4, U),
+            row(H3, 0.3, U),
+            (CH, Some(1.0), Some(270.0), None, None),
+        ];
+        assert_eq!(note(&no_be), None);
+        let part = [
+            row(CH, 0.2, U),
+            (CH, None, None, Some(0.5), None),
+            row(CB, 0.4, U),
+        ];
+        assert_eq!(note(&part), None);
+        // Positions read with no beat error at all give no note.
+        let none_read = [
+            (CH, Some(1.0), Some(270.0), None, None),
+            (CB, Some(2.0), Some(260.0), None, None),
+        ];
+        assert_eq!(note(&none_read), None);
+        // Three left out for one reason: "A, B and C".
+        let three_out = [
+            row(CH, 0.2, U),
+            row(CB, 0.4, U),
+            row(H3, 0.3, U),
+            row(H6, 0.9, D),
+            row(H9, 0.8, D),
+            row(H12, 0.7, D),
+        ];
+        assert_eq!(
+            note(&three_out).unwrap(),
+            "The Beat Error average is over the 3 positions read from the unlock; \
+             Crown Down (CD, 9H), Crown Left (CL, 6H) and Crown Right (CR, 12H), read \
+             from the drop, are left out."
+        );
+    }
+
+    /// No Beat Error mean from fewer than two positions of the chosen
+    /// source, in the whole or a group (Norm on #2154); rate and
+    /// amplitude means are untouched.
+    #[test]
+    fn a_beat_error_mean_needs_two_positions_of_its_source() {
+        use crate::steadiness::SeriesKind::BeatError;
+        use BeatErrorSource::{Drop as D, Unlock as U};
+        use Position::{CB, CH, H3, H9};
+        let s = sourced_indices(
+            Some(0.0),
+            &[
+                row(CH, 0.2, U),
+                row(CB, 0.4, D),
+                row(H3, 0.6, D),
+                row(H9, 0.8, D),
+            ],
+        );
+        assert_eq!(s.beat_error_mean, None);
+        assert_eq!(s.x, Some(1.0));
+        assert_eq!(s.amplitude_mean, Some(270.0));
+        let s = sourced_indices(
+            Some(0.0),
+            &[
+                row(CH, 0.2, U),
+                row(CB, 0.4, D),
+                row(H3, 0.6, U),
+                row(H9, 0.8, D),
+            ],
+        );
+        assert!((s.beat_error_mean.unwrap() - 0.4).abs() < 1e-12);
+        let s = sourced_indices(
+            Some(0.0),
+            &[
+                row(CH, 0.2, U),
+                row(CB, 0.4, U),
+                row(H3, 0.6, U),
+                row(H9, 0.8, U),
+            ],
+        );
+        assert!((s.beat_error_mean.unwrap() - 0.5).abs() < 1e-12);
+        let s = sourced_indices(
+            Some(0.0),
+            &[
+                row(CH, 0.2, U),
+                row(H3, 0.6, U),
+                row(H9, 0.8, U),
+                row(CB, 0.4, D),
+            ],
+        );
+        let mean = |g| group_mean(&s.positions, BeatError, g);
+        assert_eq!(mean(Some(PositionGroup::Horizontal)), None);
+        assert!((mean(Some(PositionGroup::Vertical)).unwrap() - 0.7).abs() < 1e-12);
+        assert!((mean(None).unwrap() - 1.6 / 3.0).abs() < 1e-12);
+    }
+
+    /// The count behind each mean is the positions it is taken over: a
+    /// beat error's of the chosen source alone, and 0 where there is no
+    /// mean (Norm 134 on #2877): three from the unlock and two from the
+    /// drop count 3; one of each, no mean, counts 0.
+    #[test]
+    fn a_means_count_is_the_positions_it_is_over() {
+        use crate::steadiness::SeriesKind::{Amplitude, BeatError, Rate};
+        use BeatErrorSource::{Drop, Unlock};
+        let mixed = [
+            row(Position::H9, 0.3, Unlock),
+            row(Position::H6, 0.3, Unlock),
+            row(Position::H3, 0.3, Unlock),
+            row(Position::H12, 0.5, Drop),
+            row(Position::H1h30, 0.5, Drop),
+        ];
+        let ix = sourced_indices_over(None, &mixed, &Position::UPRIGHT);
+        let count = |ix: &StateIndices, k| group_count(&ix.positions, k, None);
+        assert_eq!([count(&ix, Rate), count(&ix, Amplitude)], [5, 5]);
+        assert_eq!(count(&ix, BeatError), 3);
+        assert!((ix.beat_error_mean.unwrap() - 0.3).abs() < 1e-12);
+        let pair = [row(Position::H9, 0.3, Unlock), row(Position::H6, 0.5, Drop)];
+        let ix = sourced_indices_over(None, &pair, &Position::UPRIGHT);
+        assert_eq!(ix.beat_error_mean, None);
+        assert_eq!(count(&ix, BeatError), 0);
+        assert_eq!(count(&ix, Rate), 2);
     }
 }

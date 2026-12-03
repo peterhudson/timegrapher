@@ -202,6 +202,14 @@ pub struct LiveReading {
     /// figures yet, and no verdict either, until the look back holds the
     /// watch alone (#2008). Only when `watch_heard` is false.
     pub finding_beat: bool,
+    /// A reading withheld by the fit-span rule: a watch heard whose fitted
+    /// beats span too little for a reading this long to give figures
+    /// ([`measure::fit_span::enough`], #2731), so no figures. On live's own
+    /// reading `watch_heard` is false; where the figures come from a read
+    /// as a file (the app, `record --live`) it stays true. Either way the
+    /// verdict heard a watch, so a trend counts it as heard, as before the
+    /// rule (Walter 135 on #2831).
+    pub fit_waiting: bool,
     /// The rate's ±, from `measure::assess` as `analyze` and `session`
     /// give theirs: the scatter of 10 s windows over the run so far,
     /// scaled to the averaging time, its noise from at least
@@ -337,6 +345,7 @@ impl LiveReading {
                 jitter_us: whole.jitter_us,
                 caveats: whole.caveats.clone(),
                 finding_beat: false,
+                fit_waiting: false,
                 listening: None,
                 whole_take: true,
                 ..as_file::without_figures(self)
@@ -363,6 +372,7 @@ impl LiveReading {
         let mut r = Self {
             watch_heard: true,
             finding_beat: false,
+            fit_waiting: false,
             rate_s_per_day: whole.rate_s_per_day,
             rate_error_s_per_day: c.and_then(|c| c.rate.se),
             rate_no_pm: c.and_then(|c| c.rate.no_pm),
@@ -2144,7 +2154,7 @@ pub(crate) fn lock_rate_in(
 
 /// Seconds with no watch heard after which a guessed rate is let go: a
 /// long silence, and the next watch may beat at another rate.
-const QUIET_LET_GO_S: f64 = 5.0;
+pub(crate) const QUIET_LET_GO_S: f64 = 5.0;
 
 /// The share of a window ([`LiveConfig::window_s`]) of sound a pass
 /// waits for before it reads: listening's first pass, and so its first
@@ -2353,7 +2363,9 @@ impl TrendReading {
             // empty stand opened at Average Over 2 or 4 s had its first
             // seconds' readings say a watch was found, and the strip drew
             // its noise as one (#1965).
-            heard: r.beats_used > 0 && r.watch_heard && r.listening.is_none(),
+            // A watch heard on too short a fit for figures is still heard
+            // (#2731).
+            heard: r.beats_used > 0 && (r.watch_heard || r.fit_waiting) && r.listening.is_none(),
         }
     }
 }

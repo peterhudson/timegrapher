@@ -14,6 +14,7 @@ guide explains what each fact means and where it can mislead.
 1. [What a Timegrapher Measures](01-what-a-timegrapher-measures.md): the beat, its three sounds, rate, amplitude and beat error
 2. [Your First Take](02-your-first-take.md): Quick Listen, from install to a saved take
 3. [Setting Up the Microphone](03-setting-up-the-microphone.md): the input, the level, clipping, automatic gain and Quartz Correction
+    - 3b. [Using a Weishi-Type Stand](03b-weishi-type-stand.md): the "1000" and "1900" stands' GX16 plug, the adapter cable, the input and the level
 
 **The App**
 

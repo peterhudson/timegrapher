@@ -102,7 +102,9 @@ pub fn positions(header: &Header, readings: &[Reading], earlier: Option<Earlier>
 
 /// [`positions`] with the six rows in `order`, the order of the table the
 /// report is of (an opened take's, in the card's order, #1705). `order`
-/// holds the six; the figures under the rows don't depend on it.
+/// holds the six; the figures under the rows don't depend on it, save
+/// that of two positions with exactly the same largest beat error the
+/// first in `order` is named ([`session::largest_beat_error`]).
 pub fn positions_in(
     header: &Header,
     readings: &[Reading],
@@ -145,6 +147,7 @@ pub fn positions_of(
             "Vertical less horizontal amplitude",
             unit(signed(ix.dvh_amplitude, base_digits::AMPLITUDE), "°"),
         ),
+        ("Largest beat error", largest_beat_error(&ix)),
     ]);
     if let Some(e) = earlier {
         out += &comparison(e, figures);
@@ -203,6 +206,13 @@ fn heading(title: &str, h: &Header) -> String {
     out += &facts(&lines);
     out.push('\n');
     out
+}
+
+/// The largest beat error and the position it was read in (core
+/// [`session::largest_beat_error`], #2364); a dash when there is none.
+fn largest_beat_error(ix: &StateIndices) -> String {
+    ix.beat_error_max
+        .map_or_else(|| MISSING.to_string(), |m| m.words())
 }
 
 /// Seconds in each position, "20 s in each position".
@@ -381,9 +391,12 @@ fn comparison(e: Earlier, later: &[SourcedFigures]) -> String {
 /// condition found in a position's sound, a bullet each, the position
 /// named by `name`.
 fn notes(readings: &[Reading], ix: &StateIndices, name: fn(Position) -> String) -> String {
-    let mut lines = vec![ix.beat_error_summary()];
+    let mut lines = ix.beat_error_lines(name);
     for r in readings {
         lines.extend(conditions(&name(r.position), r.bph_set, &r.measurement));
+    }
+    if lines.is_empty() {
+        return String::new();
     }
     let mut out = String::from("\nNotes\n");
     for l in lines {
