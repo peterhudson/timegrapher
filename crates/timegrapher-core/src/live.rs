@@ -2154,7 +2154,7 @@ pub(crate) fn lock_rate_in(
 
 /// Seconds with no watch heard after which a guessed rate is let go: a
 /// long silence, and the next watch may beat at another rate.
-const QUIET_LET_GO_S: f64 = 5.0;
+pub(crate) const QUIET_LET_GO_S: f64 = 5.0;
 
 /// The share of a window ([`LiveConfig::window_s`]) of sound a pass
 /// waits for before it reads: listening's first pass, and so its first

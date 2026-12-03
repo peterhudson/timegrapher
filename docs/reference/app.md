@@ -191,7 +191,10 @@ reading cards always keeping room for their captions whole: at the
 narrowest they go without their "?", and the caption carries the same
 help, opening on hover and kept open by a click; a card's limits chip
 moves to the right end of its trend row, under the figure, on all three
-cards alike. In Quick Listen on the microphone the Listen card holds a
+cards alike. It moves there at any width where the title row has no
+room for any of its words beside the whole caption, so a co-axial's
+chips still say **Beta** at 1000 and 800; only at 800 in Quick Listen, where the Listen card's three icons leave the trend row too little room, the chip shows its warning sign alone, and its hover gives the whole sentence. In Quick Listen on the
+microphone the Listen card holds a
 third icon, the headphones, and is 40 points wider at its compact and
 narrowest steps (180 and 168); only there do the reading cards go to
 their short captions (**Amp.**, **B.E.**) at 800. In a watch's take, a
@@ -355,7 +358,13 @@ under it its calibre, beat rate, lift angle and added fields, with
   stretch ending at the watch's last beat: the end of the latest run of
   good beats with no gap over 2 s, at least 10 s long (core's
   `beats::last_watch_beat_s`, #2081), so a quiet stand after the watch
-  is lifted, and any stray beat in its hiss, moves nothing. The row's
+  is lifted, and any stray beat in its hiss, moves nothing. Where a watch
+  came back after that beat for a shorter run (its beats regular and
+  their sound a watch's, not the clicks of handling it), they read the
+  stretch ending at its last beat instead, and show **No regular beat
+  found (the beats were regular, but no run of them lasted the 10 s a
+  reading needs)** with no figures, never the run before the pause
+  (core's `LiveAnalyzer::stopped_reading_at`, #2330). The row's
   hover says, on the line after its
   figures, that the cards at Stop can differ, as they read only the last Average Over. A test's last
   window never stands for the test: a Positions Test's row shows its Mean row, the
@@ -385,9 +394,21 @@ under it its calibre, beat rate, lift angle and added fields, with
 Right-clicking a take, or **…**, offers **Open**,
 **Show in Finder** (Show in Explorer on Windows, Show in File Manager on
 Linux),
-**Keep Analysis Only…**, **Move to Another Watch** and **Delete…** (asking
+**Keep Analysis Only…**, **Move to Another Watch**, **Set Wind**,
+**Note…** and **Delete…** (asking
 first, with its size; it can't be undone; deleting the take on show
-leaves the window empty, as at the start). Moving the take on show, or
+leaves the window empty, as at the start). **Note…** opens **Take Note**:
+one box of several lines, filled with the take's note, Return making a
+new line, then **Cancel** and **Save**; Save writes it as the top-level
+`notes` of the take's `session.toml` (core `take_note::set_take_notes`,
+the rest of the file kept), and saving it empty removes it. The take's
+row then shows the note under its figures, dim and wrapped in full,
+never cut short. It is greyed out on a read-only copy and on a take
+being recorded or having its sound removed; on a take being moved, read
+or played it says why in the status bar, and a write that fails says
+"Couldn't save the take's note: …". The take the Bench saved into keeps
+its note through its next save. A note never changes how the take is
+read, and the take's kept reading stays kept. Moving the take on show, or
 filing it from Unsorted Takes, takes the Watches view to the watch it went
 to, and the Bench's card and the status line name that watch. A take
 moved or filed under a watch takes, in its `session.toml`, that watch's
@@ -657,7 +678,10 @@ timing scatter is 2% of a beat or more, `beats::watch_heard`, as
 (timing scatter 8.6 ms, 5.2% of a beat)**, or, where the scatter is half a beat
 or more (no line through beats numbered at one period leaves that much, so
 the beats were miscounted), **No regular beat found (the beats found are too
-scattered to time)**. When nothing in the take has
+scattered to time)**. Where the beats were regular but no run of them
+between pauses lasted 10 s, they show **No regular beat found (the beats
+were regular, but no run of them lasted the 10 s a reading needs)**
+(core's `measure::too_short`, #2257). When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Nothing

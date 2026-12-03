@@ -797,7 +797,7 @@ enum Command {
     },
     /// The watches in the library the app keeps, with their details and
     /// takes, and the takes Quick Listen left in Unsorted; and the changes
-    /// the app's Watches view makes (new, edit, add-take, move-take,
+    /// the app's Watches view makes (new, edit, add-take, move-take, note,
     /// keep-analysis-only, delete-take, add-photos, delete-photo).
     Watches {
         #[command(subcommand)]

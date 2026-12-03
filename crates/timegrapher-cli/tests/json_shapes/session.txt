@@ -255,6 +255,9 @@ report.position_lines[].rate.unit string
 report.position_lines[].wind_h null
 report.states array
 report.states[].amplitude_mean number
+report.states[].beat_error_max object
+report.states[].beat_error_max.beat_error_ms number
+report.states[].beat_error_max.position string
 report.states[].beat_error_mean number
 report.states[].beat_error_source string
 report.states[].beat_error_sources object

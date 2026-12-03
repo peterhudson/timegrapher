@@ -416,6 +416,7 @@ fn the_watch_line_menu_offers_no_watch_the_recent_watches_new_and_find() {
             at_end: None,
             power_reserve: None,
             wind_h: None,
+            notes: None,
         };
         for e in &mut l.watches {
             match e.watch.name.as_str() {
@@ -1393,6 +1394,7 @@ fn a_take_is_recording_only_while_its_microphone_runs() {
         at_end: None,
         power_reserve: None,
         wind_h: None,
+        notes: None,
     };
     let e = library::WatchEntry {
         dir: base.join("Pepsi"),
