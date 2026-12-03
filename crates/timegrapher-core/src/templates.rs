@@ -19,8 +19,8 @@
 //! alone, exactly as before.
 
 use crate::beats::{
-    detect_after, detect_after_at, drop_offset, median_template, median_window, track_peaks, Beat,
-    DROP_BLOCK_S, DROP_SNAP_S, PASS1_GATE_S, PRE_S,
+    detect_carried, drop_offset, median_template, median_window, track_peaks, Beat, DROP_BLOCK_S,
+    DROP_SNAP_S, PASS1_GATE_S, PRE_S,
 };
 use crate::dsp::correlate;
 use crate::escapement::Escapement;
@@ -73,7 +73,32 @@ impl Template {
         level: Option<f32>,
         off: f64,
     ) -> (Vec<Beat>, Option<f32>) {
-        detect_after_at(env, fs, bph, &self.shared, self.sides.as_ref(), level, off)
+        let (beats, level, _) = self.detect_carried(env, fs, bph, level, off, None);
+        (beats, level)
+    }
+
+    /// [`Template::detect_after_at`] with the watch's line carried from an
+    /// earlier read, and the line this read leaves
+    /// ([`crate::beats::detect_carried`]).
+    pub(crate) fn detect_carried(
+        &self,
+        env: &[f32],
+        fs: f64,
+        bph: u32,
+        level: Option<f32>,
+        off: f64,
+        carried: Option<crate::beats::Carried>,
+    ) -> (Vec<Beat>, Option<f32>, Option<crate::beats::Carried>) {
+        detect_carried(
+            env,
+            fs,
+            bph,
+            &self.shared,
+            self.sides.as_ref(),
+            level,
+            off,
+            carried,
+        )
     }
 }
 
@@ -84,19 +109,23 @@ pub struct Detected {
     pub beats: Vec<Beat>,
     pub template: Template,
     pub level: Option<f32>,
+    /// The watch's line the last read left, on `env`'s clock
+    /// ([`crate::beats::Carried`]).
+    pub(crate) line: Option<crate::beats::Carried>,
 }
 
 /// Find every beat ([`crate::beats::detect`]) of a take read for
 /// `escapement`: on a co-axial the last pass is read again with each
 /// side's own template ([`side_templates`]), cut from its beats.
 pub fn detect_for(env: &[f32], fs: f64, bph: u32, escapement: Escapement) -> Detected {
-    let done = |beats, shared, level| Detected {
+    let done = |beats, shared, level, line| Detected {
         beats,
         template: Template {
             shared,
             sides: None,
         },
         level,
+        line,
     };
 
     let beat = 3600.0 / bph as f64;
@@ -121,32 +150,35 @@ pub fn detect_for(env: &[f32], fs: f64, bph: u32, escapement: Escapement) -> Det
     // Sound too short for a beat's window has no template, so no beats:
     // an empty template, never one of NaN (#1210).
     let Some(template) = median_template(env, fs, &sample) else {
-        return done(Vec::new(), Vec::new(), None);
+        return done(Vec::new(), Vec::new(), None, None);
     };
-    let (beats, level) = detect_after(env, fs, bph, &template, None);
+    let (beats, level, line) = detect_carried(env, fs, bph, &template, None, None, 0.0, None);
     // Pass 2 lines the beats up more closely than the maxima did, so a
-    // template rebuilt from its beats is sharper for the final pass.
+    // template rebuilt from its beats is sharper for the final pass. It is
+    // the watch's sound, so it is cut from every beat the track took as
+    // good, slid ones too ([`Beat::is_tracked`]), as a beat's sound is.
     let good: Vec<f64> = beats
         .iter()
-        .filter(|b| b.is_good())
+        .filter(|b| b.is_tracked())
         .map(|b| b.time)
         .collect();
     let step = (good.len() / 2000).max(1);
     let sample: Vec<f64> = good.into_iter().step_by(step).collect();
     if sample.len() < 10 {
-        return done(beats, template, level);
+        return done(beats, template, level, line);
     }
     let Some(template) = median_template(env, fs, &sample) else {
-        return done(beats, template, level);
+        return done(beats, template, level, line);
     };
-    let (beats, level) = detect_after(env, fs, bph, &template, None);
+    let (beats, level, line) = detect_carried(env, fs, bph, &template, None, None, 0.0, line);
     let sides = escapement
         .is_co_axial()
         .then(|| side_templates(env, fs, &beats));
     let Some(sides) = sides.flatten() else {
-        return done(beats, template, level);
+        return done(beats, template, level, line);
     };
-    let (beats, level) = detect_after_at(env, fs, bph, &template, Some(&sides), None, 0.0);
+    let (beats, level, line) =
+        detect_carried(env, fs, bph, &template, Some(&sides), None, 0.0, line);
     Detected {
         beats,
         template: Template {
@@ -154,6 +186,7 @@ pub fn detect_for(env: &[f32], fs: f64, bph: u32, escapement: Escapement) -> Det
             sides: Some(sides),
         },
         level,
+        line,
     }
 }
 
@@ -175,7 +208,8 @@ fn on_the_drop(env: &[f32], fs: f64, times: Vec<f64>) -> Vec<f64> {
     times.iter().map(|t| t + drop).collect()
 }
 
-/// Each side's template ([`median_template`]), cut from the good beats of
+/// Each side's template ([`median_template`]), cut from the beats the track
+/// took as good ([`Beat::is_tracked`]) of
 /// `beats` on that side where they were timed. They are not moved onto a
 /// drop first, as pass 1's are: with the shared template's beats moved by
 /// [`drop_offset`] of the side's own median window, some takes' sides were
@@ -186,7 +220,7 @@ fn on_the_drop(env: &[f32], fs: f64, times: Vec<f64>) -> Vec<f64> {
 pub fn side_templates(env: &[f32], fs: f64, beats: &[Beat]) -> Option<Sides> {
     let side = |p: i64| {
         let times: Vec<f64> = (beats.iter())
-            .filter(|b| b.is_good() && b.index.rem_euclid(2) == p)
+            .filter(|b| b.is_tracked() && b.index.rem_euclid(2) == p)
             .map(|b| b.time)
             .collect();
         (times.len() >= SIDE_TEMPLATE_MIN)

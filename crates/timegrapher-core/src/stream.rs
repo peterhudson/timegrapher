@@ -159,7 +159,7 @@ impl BeatLog {
         };
         let snips: Vec<(f64, bool, &[f32])> = beats
             .iter()
-            .filter(|b| b.is_good())
+            .filter(|b| b.is_tracked())
             .filter_map(|b| Some((b.time, b.index.rem_euclid(2) == 0, find(b.time)?)))
             .collect();
         crate::measure::stretch_beat_sound(
@@ -192,6 +192,10 @@ struct State {
     /// The typical beat's match with `template` at the end of the sound
     /// read so far ([`beats::detect_after`]).
     level: Option<f32>,
+    /// The watch's line the last read left, on the take's clock: the next
+    /// read, of this chunk again or the next, starts with it in force
+    /// (Norm 129 on #2862, [`beats::Carried`]).
+    line: Option<beats::Carried>,
     /// Tick and Tock told apart across each jump by their sound, as live
     /// listening tells them.
     sides: beats::SideCheck,
@@ -288,15 +292,18 @@ impl State {
         let (local, heard_first) = match &self.template {
             Some(t) => {
                 let at = x0 as f64 / fs;
-                let (b, level) = t.detect_after_at(env, fs, self.bph, self.level, at);
-                self.level = level;
+                let (b, level, line) =
+                    t.detect_carried(env, fs, self.bph, self.level, at, self.line);
+                (self.level, self.line) = (level, line.or(self.line));
                 self.listen_for_lock(x, x0, core_b);
                 (b, false)
             }
             None => {
                 let first = self.first_beats(env);
                 self.listen_for_lock(x, x0, core_b);
-                first?
+                let (b, heard_first, line) = first?;
+                self.line = line.map(|l| l.shifted(x0 as f64 / fs));
+                (b, heard_first)
             }
         };
         let off = x0 as f64 / fs;
@@ -382,17 +389,20 @@ impl State {
     /// The beats of a chunk before a watch has been heard, and whether the
     /// watch is first heard in it after beats were already kept; none
     /// where the chunk holds no sound.
-    fn first_beats(&mut self, env: &[f32]) -> Option<(Vec<Beat>, bool)> {
+    fn first_beats(&mut self, env: &[f32]) -> Option<(Vec<Beat>, bool, Option<beats::Carried>)> {
         let a = &self.cfg.analysis;
         let f = first_beats_in(env, self.fs, a.bph, a)?;
         self.bph = f.bph;
         let mut heard_first = false;
         let mut found = f.beats;
+        let mut line = f.line;
         if let Some(t) = f.template {
-            // A short window's template, tried in its place ([`State::chunk`]).
+            // A short window's template, tried in its place ([`State::chunk`]),
+            // with the line its own template's read found in force.
             if let Some(lock) = self.lock_try.take() {
-                let (b, level) = lock.detect_after_at(env, self.fs, f.bph, None, 0.0);
+                let (b, level, l) = lock.detect_carried(env, self.fs, f.bph, None, 0.0, line);
                 (found, self.template, self.level) = (b, Some(lock), level);
+                line = l.or(line);
             } else {
                 self.template = Some(t);
                 self.level = f.level;
@@ -401,7 +411,7 @@ impl State {
             // and no count of beats runs on from them.
             heard_first = !self.beats.is_empty();
         }
-        Some((found, heard_first))
+        Some((found, heard_first, line))
     }
 
     /// Clipping, counted on this chunk's own stretch: its clipped samples
@@ -1051,6 +1061,7 @@ impl State {
             lock_template_kept: false,
             locks: LockWatch::default(),
             level: None,
+            line: None,
             sides: beats::SideCheck::default(),
             jumps: Vec::new(),
             bph: cfg.analysis.bph.unwrap_or(0),
@@ -1115,12 +1126,13 @@ fn beat_window<'a>(env: &'a [f32], fs: f64, b: &Beat) -> Option<&'a [f32]> {
     profile::snippet(env, fs, b.time, crate::amplitude::UnlockWindow::SHORT)
 }
 
-/// Beat `b`'s window `w` as the beat sound is judged from it: only a good
-/// beat's ([`Beat::is_good`]), with whether it is a Tick (an even beat).
+/// Beat `b`'s window `w` as the beat sound is judged from it: only a beat
+/// the track took as good, slid or not ([`Beat::is_tracked`]), with
+/// whether it is a Tick (an even beat).
 /// The one choice for the take's beat sound sample and the first chunk's
 /// watch test ([`watch_heard_in`]).
 fn sound_snippet<'a>(b: &Beat, w: &'a [f32]) -> Option<(bool, &'a [f32])> {
-    b.is_good().then_some((b.index.rem_euclid(2) == 0, w))
+    b.is_tracked().then_some((b.index.rem_euclid(2) == 0, w))
 }
 
 /// Whether the first stretch's `beats` (times from the start of `env`)
@@ -1510,6 +1522,9 @@ pub struct FirstBeats {
     pub template: Option<Template>,
     /// The level to carry on to the sound after ([`beats::detect_after`]).
     pub level: Option<f32>,
+    /// The watch's line the read left, times from the start of `env`
+    /// ([`beats::Carried`]).
+    pub(crate) line: Option<beats::Carried>,
 }
 
 /// The beat template as a file's reading builds it, from the envelope
@@ -1537,6 +1552,7 @@ pub fn first_beats_in(
     let d = crate::templates::detect_for(&env[from..], fs, bph, a.amplitude.escapement);
     let (b, t, level) = (d.beats, d.template, d.level);
     let shift = from as f64 / fs;
+    let line = d.line.map(|l| l.shifted(shift));
     let beats: Vec<Beat> = b
         .into_iter()
         .map(|x| Beat {
@@ -1559,6 +1575,7 @@ pub fn first_beats_in(
         beats,
         template: heard.then_some(t),
         level: if heard { level } else { None },
+        line: line.filter(|_| heard),
     })
 }
 

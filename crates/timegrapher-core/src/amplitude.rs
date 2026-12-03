@@ -1256,11 +1256,13 @@ pub fn share_of_ratio(ratio: f64) -> f64 {
     2.0 * (ratio - 1.0) / (ratio + 1.0)
 }
 
-/// The times of the good beats of one side (even or not) in `beats`.
+/// The times of the beats of one side (even or not) in `beats` the track
+/// took as good, slid ones too: a beat's sound is read from every beat the
+/// track took ([`Beat::is_tracked`]).
 fn good_side_times(beats: &[Beat], even: bool) -> Vec<f64> {
     beats
         .iter()
-        .filter(|b| b.is_good() && (b.index.rem_euclid(2) == 0) == even)
+        .filter(|b| b.is_tracked() && (b.index.rem_euclid(2) == 0) == even)
         .map(|b| b.time)
         .collect()
 }

@@ -108,9 +108,121 @@ pub(super) struct Slide {
     /// For each beat before the first line, where that line has it due
     /// (sample) if the track walked to the watch through it.
     walk: Vec<Option<f64>>,
+    /// The watch's line an earlier read of the take found, brought into
+    /// this one (samples here: where a beat of each side lies, and the
+    /// period), until it is anchored to this read's beats or this read
+    /// founds its own ([`Carried`]).
+    carried: Option<([f64; 2], f64)>,
+    /// For each beat found, whether it steered the track and the beat
+    /// window did not rescue it: the beats a carried line is anchored by.
+    steered: Vec<bool>,
 }
 
+/// The watch's line as one read of a take leaves it, carried into the
+/// next read of the same or the following sound (Norm 129 on #2862): the
+/// time of a beat of each side, seconds on the reads' shared clock, and
+/// the period, seconds. The next read's templates may time the beats at
+/// another point of their sound, so the line is anchored to that read's
+/// own beats, each side apart ([`ANCHOR_ON`]), before it judges any.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Carried {
+    pub(crate) phase: [f64; 2],
+    pub(crate) period: f64,
+}
+
+impl Carried {
+    /// The same line on a clock `dt` seconds behind.
+    pub(crate) fn shifted(self, dt: f64) -> Self {
+        Carried {
+            phase: self.phase.map(|p| p + dt),
+            ..self
+        }
+    }
+}
+
+/// Beats of one side, within [`FOUND_SPAN`] beats, that lie within
+/// [`FOUND_WINDOW`] of one offset from a carried line ([`Carried`]) and
+/// anchor that side of it to this read. A side's beats are a watch's
+/// when they keep one offset from the line its earlier read found;
+/// noise lands anywhere within [`super::MAX_OFFSET`] of it.
+const ANCHOR_ON: usize = 4;
+
 impl Slide {
+    /// A slide with the line `carried` from an earlier read, in samples
+    /// of this read ([`Carried`]).
+    pub(super) fn carrying(carried: Option<([f64; 2], f64)>) -> Self {
+        Slide {
+            carried,
+            ..Slide::default()
+        }
+    }
+
+    /// The watch's line as this read leaves it, both sides, in samples
+    /// (a beat of each side, and the period).
+    pub(super) fn line_out(&self) -> Option<([f64; 2], f64)> {
+        let (at, p) = self.line?;
+        Some(([at[0]?, at[1]? + p], p))
+    }
+
+    /// Side `s` of the carried line anchored to this read's beats, as of
+    /// beat `i`: the start of that side (sample of its beat 0), where
+    /// [`ANCHOR_ON`] of its steering beats within [`FOUND_SPAN`] keep one
+    /// offset from a side of the carried line.
+    fn anchored(&self, i: usize, s: usize, window: f64) -> Option<f64> {
+        let (phase, p) = self.carried?;
+        let k = self.at[i].1;
+        let near: Vec<(f64, i64)> = (0..=i)
+            .rev()
+            .take_while(|&j| k - self.at[j].1 < FOUND_SPAN)
+            .filter(|&j| self.steered[j] && side(self.at[j].1) == s)
+            .map(|j| self.at[j])
+            .collect();
+        let reach = super::MAX_OFFSET * p;
+        let mut best: Option<(usize, f64)> = None;
+        for ph in phase {
+            let r: Vec<f64> = near
+                .iter()
+                .map(|&(t, _)| (t - ph + p).rem_euclid(2.0 * p) - p)
+                .collect();
+            for &c in r.iter().filter(|c| c.abs() < reach) {
+                let by: Vec<usize> = (0..r.len())
+                    .filter(|&j| (r[j] - c).abs() < FOUND_WINDOW * window)
+                    .collect();
+                if by.len() >= ANCHOR_ON && best.is_none_or(|(n, _)| by.len() > n) {
+                    let start = by
+                        .iter()
+                        .map(|&j| near[j].0 - near[j].1 as f64 * p)
+                        .sum::<f64>()
+                        / by.len() as f64;
+                    best = Some((by.len(), start));
+                }
+            }
+        }
+        best.map(|(_, start)| start)
+    }
+
+    /// Anchors side `s` of the carried line at `start` (sample of its beat
+    /// 0): the beats of that side found so far are judged by it, but a
+    /// beat a whole number of beats off it is the watch off its count, for
+    /// the jump search.
+    fn anchor(&mut self, s: usize, start: f64, window: f64) {
+        let p = self.carried.map_or(0.0, |c| c.1);
+        let mut line = self.line.unwrap_or(([None, None], p));
+        line.0[s] = Some(start);
+        for j in 0..self.at.len() {
+            let (t, k) = self.at[j];
+            if side(k) != s {
+                continue;
+            }
+            let d = start + k as f64 * p;
+            let r = (t - d) / p;
+            let whole = (r - r.round()).abs() * p < window;
+            self.dues[j] = Some(d);
+            self.marks[j] = ((t - d).abs() >= window && !whole).then_some(d);
+        }
+        self.line = Some(line);
+    }
+
     /// The next beat found, beat `k` at sample `t` with the track's beat
     /// period `per`: whether it `steers` the track (a faint peak kept
     /// between beats does not), and whether the beat window `rescued` it,
@@ -138,6 +250,7 @@ impl Slide {
         self.marks.push(due.filter(|_| self.sliding));
         self.dues.push(due);
         self.walk.push(None);
+        self.steered.push(steers && !rescued);
         if !steers || rescued {
             return;
         }
@@ -148,8 +261,15 @@ impl Slide {
             if self.on.len() > LINE_BEATS {
                 self.on.pop_front();
             }
-            let on: Vec<_> = self.on.iter().copied().collect();
-            self.line = Some(fit(&on, self.line.map_or(per, |l| l.1)));
+            // A carried line keeps its own period until its beats here
+            // are as many as found one.
+            if self.on.len() >= FOUND_ON {
+                let on: Vec<_> = self.on.iter().copied().collect();
+                let old = self.line;
+                let (at, p) = fit(&on, old.map_or(per, |l| l.1));
+                let at = [0, 1].map(|s| at[s].or(old.and_then(|l| l.0[s])));
+                self.line = Some((at, p));
+            }
             self.run.clear();
             self.stray = 0;
             return;
@@ -158,19 +278,19 @@ impl Slide {
     }
 
     /// Each beat found: where the line had it due (sample) if it is slid,
-    /// and where the line has it due. With `walked`, a read that goes on
-    /// from where the watch was already heard, the beats the track walked
-    /// to its first line through are slid too; at a take's start they may
-    /// be a lead of noise, which is left to read as noise. A beat off the
+    /// and where the line has it due. The beats the track walked to its
+    /// first line through are slid too, at a take's start as later: a
+    /// lead of noise still reads as noise, since what says noise or watch
+    /// reads every beat the track took ([`super::Beat::is_tracked`], Norm
+    /// 129 on #2862). A beat off the
     /// line alone, between beats on it, is no slide: a clear watch's beat
     /// timed now and then on another of its sounds is that, which keeping
     /// a side on one sound answers ([`super::detect_after_at`]).
-    pub(super) fn finish(self, walked: bool) -> Vec<(Option<f64>, Option<f64>)> {
-        let walk = self.walk.into_iter().map(move |w| w.filter(|_| walked));
+    pub(super) fn finish(self) -> Vec<(Option<f64>, Option<f64>)> {
         let marks: Vec<Option<f64>> = self
             .marks
             .into_iter()
-            .zip(walk)
+            .zip(self.walk)
             .map(|(m, w)| m.or(w))
             .collect();
         let slid = |j: Option<usize>| j.and_then(|j| marks.get(j)).is_some_and(Option::is_some);
@@ -184,6 +304,14 @@ impl Slide {
     /// line being founded.
     fn found_line(&mut self, i: usize, per: f64, window: f64) {
         let (t, k) = self.at[i];
+        let s = side(k);
+        if self.line.is_none_or(|l| l.0[s].is_none()) {
+            if let Some(start) = self.anchored(i, s, window) {
+                self.anchor(s, start, window);
+                self.sliding = self.marks[i].is_some();
+                return;
+            }
+        }
         // Beats more than the span back leave the run.
         let first = self.run.iter().position(|&j| k - self.at[j].1 < FOUND_SPAN);
         self.run.drain(..first.unwrap_or(self.run.len()));
@@ -242,7 +370,10 @@ impl Slide {
     }
 }
 
-/// The highest [`super::Beat::quality`] a slid beat ([`Slide`]) is given, so it is
-/// never good: a beat the track walked through the noise to is not timed
-/// from, however well it matched.
-pub(super) const SLID_QUALITY: f32 = JUMP_QUALITY;
+/// The [`super::Beat::quality`] a slid beat ([`Slide`]) that matched well
+/// is given, so it is never good: a beat the track walked through the
+/// noise to is not timed from, however well it matched. It lies just
+/// under [`JUMP_QUALITY`], a value no match gives, so the witnesses of
+/// noise or watch still read it as a beat the track took
+/// ([`super::Beat::is_tracked`], Norm on #2862).
+pub(crate) const SLID_QUALITY: f32 = f32::from_bits(JUMP_QUALITY.to_bits() - 1);
