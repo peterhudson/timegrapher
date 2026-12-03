@@ -74,6 +74,41 @@ impl LiveAnalyzer {
         r
     }
 
+    /// Where a stopped take's reading over `average_s` ends, and the
+    /// reading there, where Average Over does not hold the whole take: at
+    /// the watch's last beat ([`crate::beats::last_watch_beat_s`], Norm on
+    /// #2081), so a quiet stand's hiss after the watch is lifted, and the
+    /// clicks of handling it, move nothing. The good beats after that beat
+    /// are split at their pauses ([`crate::clean::paused`]); where one of
+    /// those runs, the latest first, is a watch put back, heard on its own
+    /// by the test a run not yet judged on a whole window takes
+    /// ([`Self::run_heard_alone`]), the reading ends at its last beat
+    /// instead, so handling clicks after a return don't hide it (Vernon 177).
+    /// Shorter than a piece the fit keeps, that run is no regular beat, too
+    /// short ([`NoWatchReason::TooShort`]), at every Average Over: never the
+    /// run before the pause (Norm 136's ruling on #2330). None where no run
+    /// of beats is long enough for a piece.
+    pub fn stopped_reading_at(&self, average_s: f64) -> Option<(f64, LiveReading)> {
+        let at = crate::beats::last_watch_beat_s(&self.beats)?;
+        let good: Vec<Beat> = (self.beats.iter())
+            .filter(|b| b.is_good() && b.time > at)
+            .copied()
+            .collect();
+        if let Some(b) = self.numbered_bph() {
+            let runs = good.chunk_by(|x, y| !crate::clean::paused(x, y));
+            for run in runs.rev() {
+                let [first, .., last] = run else { continue };
+                let (start, back) = (first.time, last.time);
+                let fit = crate::timing::fit(run, b);
+                let holes = self.stretch_at(start, back).holes;
+                if self.run_heard_alone(fit.as_ref(), b, (start, back), &holes) {
+                    return Some((back, too_short(self.reading_at(back, average_s))));
+                }
+            }
+        }
+        Some((at, self.reading_at(at, average_s)))
+    }
+
     /// A reading's drop beat error, `fit`'s, as the take's escapement gives
     /// it ([`crate::escapement::Escapement::drop_beat_error`]), adding to
     /// `caveats` the one an amplitude carries on a co-axial, where an
@@ -438,10 +473,28 @@ impl LiveAnalyzer {
         // stand noise scatters under 2% often, #675). Not yet judged on a
         // whole window, it says a beat is heard only where its sound says
         // a watch, not merely where nothing says otherwise (#2014).
-        if !began_after_quiet || !measure::regular_run(Some(fit), b) {
+        began_after_quiet && self.run_heard_alone(Some(fit), b, (start, end_s), holes)
+    }
+
+    /// Whether the run of beats from `start_s` to `end_s`, fitted as `fit`
+    /// at `bph`, is a watch heard on its own: a [`measure::regular_run`]
+    /// whose own verdict finds no watch missing, judged on a whole window
+    /// or, where none fits yet, by its beats' averaged sound showing a
+    /// watch (Norm: stand noise scatters under 2% often, #675; #2014). The
+    /// one test of a run not yet judged on a whole window: live's Finding
+    /// the Beat ([`Self::young_regular_run`]) and a stopped card's return
+    /// ([`Self::stopped_reading_at`], Norm 136 on #2330).
+    fn run_heard_alone(
+        &self,
+        fit: Option<&crate::timing::TimingFit>,
+        bph: u32,
+        (start_s, end_s): (f64, f64),
+        holes: &Cuts,
+    ) -> bool {
+        if !measure::regular_run(fit, bph) {
             return false;
         }
-        let v = self.verdict_since(holes, bph, (start, end_s), end_s - start, start);
+        let v = self.verdict_since(holes, Some(bph), (start_s, end_s), end_s - start_s, start_s);
         v.no_watch.is_none() && (v.assessed || v.beat_sound == Some(true))
     }
 
@@ -606,4 +659,25 @@ impl LiveAnalyzer {
         // A window fitted over the beats after the pause: none spans it.
         (!scatter.iter().any(|w| w.end_s > pause)).then_some(pause)
     }
+}
+
+/// `r`, a stopped card's reading at a return shorter than a piece the fit
+/// keeps: no figures, and no regular beat, too short (#2257's reason),
+/// never Finding the Beat or Listening, as the stopped take can't wait for
+/// more (Norm 136 on #2330).
+fn too_short(r: LiveReading) -> LiveReading {
+    let mut r = LiveReading {
+        finding_beat: false,
+        fit_waiting: false,
+        listening: None,
+        ..as_file::without_figures(r)
+    };
+    r.caveats.retain(|c| !matches!(c, Caveat::NoWatch { .. }));
+    measure::add(
+        &mut r.caveats,
+        Caveat::NoWatch {
+            reason: NoWatchReason::TooShort,
+        },
+    );
+    r
 }
