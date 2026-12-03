@@ -186,6 +186,9 @@ pub const CARD_RADIUS: u8 = 10;
 pub const CONTROL_RADIUS: u8 = 6;
 /// Space between cards, and inside them.
 pub const GAP: f32 = 12.0;
+/// A ± bar's stroke through a chart's point: the Dynamic Poise picture's
+/// and the Positions Test's charts' (#2085).
+pub const PM_BAR_W: f32 = 1.5;
 pub const CARD_PADDING: i8 = 16;
 
 /// The readings cards' three rows, 8 apart: the title, the figure and the
