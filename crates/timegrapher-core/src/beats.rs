@@ -1650,6 +1650,43 @@ pub fn last_watch_beat_s(beats: &[Beat]) -> Option<f64> {
     crate::timing::spans_piece(start, end).then_some(end.time)
 }
 
+/// The fewest good beats in a run, with no pause between them, that ends a
+/// stopped take's strip ([`last_strip_beat_s`]): two of each side, so a
+/// stray good beat or two in hiss never moves it (Norm on #2869).
+pub const RETURN_MIN_BEATS: usize = 4;
+
+/// Where a stopped or opened take's strip ends, seconds: the watch's last
+/// beat ([`last_watch_beat_s`], where its readings end) or, if later, the
+/// end of the latest run of good beats ([`Beat::is_good`]) with no pause
+/// between them ([`crate::clean::paused`]) holding at least
+/// [`RETURN_MIN_BEATS`], so a return after a dropout too short for that
+/// rule still shows (#2861). The silence after a run-down's last beat
+/// holds no such run (#2845). `None` when there is no watch's last beat.
+pub fn last_strip_beat_s(beats: &[Beat]) -> Option<f64> {
+    let watch = last_watch_beat_s(beats)?;
+    let mut good = beats.iter().rev().filter(|b| b.is_good());
+    let Some(mut later) = good.next() else {
+        return Some(watch);
+    };
+    let (mut end, mut count) = (later, 1);
+    for b in good {
+        if count >= RETURN_MIN_BEATS || b.time <= watch {
+            break;
+        }
+        if crate::clean::paused(b, later) {
+            (end, count) = (b, 1);
+        } else {
+            count += 1;
+        }
+        later = b;
+    }
+    Some(if count >= RETURN_MIN_BEATS {
+        end.time.max(watch)
+    } else {
+        watch
+    })
+}
+
 /// How long the watch was heard in `beats`, seconds: the runs of good
 /// beats ([`Beat::is_good`]) with no pause between them, each as long as a
 /// piece the fit keeps, summed; the runs [`last_watch_beat_s`] counts. At
@@ -1894,6 +1931,42 @@ mod tests {
         // No run long enough, or no beats.
         assert_eq!(last_watch_beat_s(&at(run(0.0, 9.0, 0.125).collect())), None);
         assert_eq!(last_watch_beat_s(&[]), None);
+    }
+
+    /// A stopped take's strip ends at the watch's last beat, or at a later
+    /// run of at least RETURN_MIN_BEATS good beats with no pause: a lone
+    /// good beat or three after a pause don't move it, four do (#2861).
+    #[test]
+    fn the_strips_end_takes_a_return_of_four_good_beats() {
+        let beat = |time: f64| Beat {
+            index: 0,
+            time,
+            quality: 1.0,
+        };
+        let watch: Vec<Beat> = (0..=240).map(|k| beat(f64::from(k) * 0.125)).collect();
+        let with = |after: &[f64]| -> Vec<Beat> {
+            let mut b = watch.clone();
+            b.extend(after.iter().map(|&t| beat(t)));
+            b
+        };
+        assert_eq!(last_strip_beat_s(&watch), Some(30.0));
+        assert_eq!(last_strip_beat_s(&with(&[35.0])), Some(30.0));
+        assert_eq!(last_strip_beat_s(&with(&[35.0, 35.125, 35.25])), Some(30.0));
+        let four = with(&[35.0, 35.125, 35.25, 35.375]);
+        assert_eq!(last_strip_beat_s(&four), Some(35.375));
+        // A run of four, then a lone stray after a pause: the run's end.
+        let mut stray = four.clone();
+        stray.push(beat(40.0));
+        assert_eq!(last_strip_beat_s(&stray), Some(35.375));
+        // A poor beat is not one of the four.
+        let mut poor = with(&[35.0, 35.125, 35.25]);
+        poor.push(Beat {
+            index: 0,
+            time: 35.375,
+            quality: 0.0,
+        });
+        assert_eq!(last_strip_beat_s(&poor), Some(30.0));
+        assert_eq!(last_strip_beat_s(&[]), None);
     }
 
     /// Where no beat's window fits in the sound, or there are no beats,
