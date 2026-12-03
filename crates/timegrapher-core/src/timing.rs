@@ -107,8 +107,11 @@ fn side(index: i64) -> f64 {
 }
 
 /// Least-squares fit of `t = a + b*k + c*s` over the selected beats.
+/// The fewest good beats a rate's fit is solved over.
+const FIT_MIN_BEATS: usize = 6;
+
 fn solve(beats: &[&Beat]) -> Option<[f64; 3]> {
-    if beats.len() < 6 {
+    if beats.len() < FIT_MIN_BEATS {
         return None;
     }
     // Centre k and t for numerical stability.
@@ -157,31 +160,45 @@ pub(crate) fn fit_keeps(beats: &[Beat]) -> Option<Vec<bool>> {
 
 /// The side (0 for the even beats, 1 for the odd) whose slots alone the
 /// beats `beats` (numbered at `bph`) fill over `span_s` seconds, where
-/// half of `bph` is a standard rate: the share of half the rate's beats
-/// that the beats the rate's fit keeps ([`fit_keeps`]) on their fuller
-/// side fill is higher than the share of `bph`'s that all those kept
-/// fill, by more than 2 standard errors
-/// ([`crate::confidence::share_differs`], the one test of which read
-/// keeps more). The other side's slots are then empty: a watch at half
-/// the rate, heard as at `bph` (#2846: a 21,600 bph watch at 10 to
-/// 13 dB fit 43,200 too). None where both sides are filled alike, or
-/// there is no fit.
+/// half of `bph` is a standard rate: a watch at half the rate, heard as
+/// at `bph` (#2846: a 21,600 bph watch at 10 to 13 dB fit 43,200 too).
+/// Both must hold, on the beats the rate's fit keeps ([`fit_keeps`]):
+/// - the share of half the rate's beats that those on the fuller side
+///   fill is higher than the share of `bph`'s that all of them fill, by
+///   more than 2 standard errors ([`crate::confidence::share_differs`],
+///   the one test of which read keeps more), counting the beats at both
+///   ends of the span, and no more kept than slots;
+/// - the other side's are noise, not a watch's beats: at least as many
+///   as a fit is solved over, and scattered about the fit (their robust
+///   SD, the timing scatter a verdict judges) by at least
+///   [`crate::beats::NOISE_DOUBT_FRACTION`] of a beat, where the timing
+///   alone no longer hears a watch. A quieter side of a watch (one
+///   side's sound weaker, or turned down by an automatic gain) fills
+///   fewer slots too, but its beats sit on the fit; a side with too few
+///   beats to judge is not taken for noise.
+///
+/// None where both sides are filled alike, the other side's beats are a
+/// watch's or too few to judge, or there is no fit.
 pub(crate) fn one_side_filled(beats: &[Beat], bph: u32, span_s: f64) -> Option<i64> {
     if bph % 2 != 0 || !crate::beats::STANDARD_BPH.contains(&(bph / 2)) {
         return None;
     }
-    let keeps = fit_keeps(beats)?;
-    let kept = || beats.iter().zip(&keeps).filter(|(_, &k)| k).map(|(b, _)| b);
-    let even = kept().filter(|b| b.index.rem_euclid(2) == 0).count();
-    let all = kept().count();
-    // The slots each rate's span holds, counting the beats at both ends
-    // as the kept ones are counted (as a file's read counts them,
-    // `analysis::reads_better`), and no more kept than slots.
+    let (coef, kept) = fit_coef(beats)?;
+    let even = kept.iter().filter(|b| b.index.rem_euclid(2) == 0).count();
+    let all = kept.len();
     let slots = |rate: u32| crate::beats::expected_beats(span_s, rate) + 1.0;
     let (n, n_half) = (slots(bph), slots(bph / 2));
     let fuller = even.max(all - even) as f64;
     let half = crate::confidence::share_differs((all as f64).min(n), n, fuller.min(n_half), n_half);
-    (half == Some(true)).then_some(i64::from(2 * even < all))
+    let side = i64::from(2 * even < all);
+    let other: Vec<f64> = (kept.iter())
+        .filter(|b| b.index.rem_euclid(2) != side)
+        .map(|b| residual(b, &coef))
+        .collect();
+    let beat = 3600.0 / bph as f64;
+    let noise = other.len() >= FIT_MIN_BEATS
+        && robust_sd(&other) >= crate::beats::NOISE_DOUBT_FRACTION * beat;
+    (half == Some(true) && noise).then_some(side)
 }
 
 /// The beat period to measure shape and profiles with: the fitted one, or
@@ -1176,6 +1193,24 @@ mod tests {
             b.time *= beat;
         }
         assert_eq!(one_side_filled(&slow, 25_200, 10.0 * beat), None);
+    }
+
+    /// A watch at 43,200 whose quieter side's beats are found in only a
+    /// third of its slots, but on the fit, is not one side (#2846): one
+    /// side's sound weaker, or turned down by an automatic gain, is not
+    /// noise.
+    #[test]
+    fn a_quieter_side_on_the_fit_is_not_noise() {
+        let beat = 3600.0 / 43_200.0;
+        let quieter: Vec<Beat> = (0..120)
+            .filter(|i| i % 2 == 0 || i % 6 == 1)
+            .map(|i| Beat {
+                index: i,
+                time: i as f64 * beat + (((i * 31) % 13) as f64 - 6.0) * 1e-4,
+                quality: 1.0,
+            })
+            .collect();
+        assert_eq!(one_side_filled(&quieter, 43_200, 10.0), None);
     }
 
     /// A whole window's beats, one more than its span's slots as the ends

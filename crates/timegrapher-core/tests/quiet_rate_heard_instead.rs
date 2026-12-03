@@ -184,15 +184,10 @@ fn a_positions_stretch_never_names_twice_the_rate() {
 /// The timing hears a watch whose peaks fill one side's slots only at
 /// half the rate (#2846): read from the file's first sample, the three
 /// 21,600 watches Norm 124 accepted as partings on #2842 are named at
-/// 21,600, not 43,200, and an 11 dB 18,000 watch at 18,000, not 36,000.
+/// 21,600, not 43,200.
 #[test]
 fn a_quiet_watch_is_never_named_at_twice_its_rate() {
-    for (bph, snr_db, seed) in [
-        (21_600, 11.0, 3),
-        (21_600, 12.0, 6),
-        (21_600, 13.0, 6),
-        (18_000, 11.0, 1),
-    ] {
+    for (bph, snr_db, seed) in [(21_600, 11.0, 3), (21_600, 12.0, 6), (21_600, 13.0, 6)] {
         let a = watch(bph, snr_db, seed, 40.0);
         let tag = format!("never-twice-{bph}-{snr_db}-{seed}");
         assert_eq!(

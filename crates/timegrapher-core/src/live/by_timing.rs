@@ -197,11 +197,10 @@ pub(crate) fn timing_hears_peaks(peaks: &[Beat], bph: u32, to: f64, holes: &Cuts
 /// [`measure::SHORT_SPAN_S`] before `to` seconds hears a watch at
 /// ([`timing_hears_window`]): `bph`, or half of it where that is a
 /// standard rate and the peaks the rate's fit keeps fill one side's
-/// slots only ([`crate::timing::one_side_filled`], #2846), and the other
-/// side's peaks, numbered at half the rate, do not on their own hear a
-/// watch there: they are noise, not a quieter side. The fuller side's
-/// peaks, numbered at half the rate, are then judged again at it, and
-/// the timing hears the watch there or nowhere. A 21,600 bph watch at 10 to 13 dB fits
+/// slots only, the other side's peaks noise, not a quieter side's beats
+/// ([`crate::timing::one_side_filled`], #2846). The fuller side's peaks,
+/// numbered at half the rate, are then judged again at it, and the
+/// timing hears the watch there or nowhere. A 21,600 bph watch at 10 to 13 dB fits
 /// 43,200 too, every other slot empty, and was locked there. None where
 /// the timing hears no watch.
 pub(crate) fn timing_heard_rate(peaks: &[Beat], bph: u32, to: f64, holes: &Cuts) -> Option<u32> {
@@ -212,24 +211,16 @@ pub(crate) fn timing_heard_rate(peaks: &[Beat], bph: u32, to: f64, holes: &Cuts)
     let Some(side) = crate::timing::one_side_filled(window, bph, measure::SHORT_SPAN_S) else {
         return Some(bph);
     };
-    // One side's peaks, numbered at half the rate.
-    let at_half = |s: i64| -> Vec<Beat> {
-        let on_side = window.iter().filter(|b| b.index.rem_euclid(2) == s);
-        on_side
-            .map(|b| Beat {
-                index: b.index.div_euclid(2),
-                ..*b
-            })
-            .collect()
-    };
-    let half = bph / 2;
-    // The other side's peaks heard on their own as a watch's are its
-    // beats too, only quieter (one side's sound weaker, or turned down by
-    // an automatic gain): the watch beats at `bph`.
-    if timing_hears_window(&at_half(1 - side), half, to, holes) {
-        return Some(bph);
-    }
-    timing_hears_window(&at_half(side), half, to, holes).then_some(half)
+    // The fuller side's peaks, numbered at half the rate.
+    let at_half: Vec<Beat> = window
+        .iter()
+        .filter(|b| b.index.rem_euclid(2) == side)
+        .map(|b| Beat {
+            index: b.index.div_euclid(2),
+            ..*b
+        })
+        .collect();
+    timing_hears_window(&at_half, bph / 2, to, holes).then_some(bph / 2)
 }
 
 /// The peaks of `peaks` (oldest first) in the last
