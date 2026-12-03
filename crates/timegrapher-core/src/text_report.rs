@@ -78,16 +78,7 @@ pub fn software() -> String {
 pub fn figures(readings: &[Reading]) -> Vec<SourcedFigures> {
     readings
         .iter()
-        .map(|r| {
-            let m = &r.measurement;
-            (
-                r.position,
-                m.rate_s_per_day,
-                m.amplitude_deg,
-                m.beat_error(),
-                m.beat_error_source,
-            )
-        })
+        .map(|r| session::sourced(r.position, &r.measurement))
         .collect()
 }
 

@@ -200,11 +200,7 @@ pub(super) fn measure_take_with(
     let m = manifest_of(dir)?;
     let linked = linked(dir, &m);
     let cal = calibre_of(&m)?;
-    let settings = crate::take::EntrySettings {
-        stream: crate::take::stream_settings(&m, cal.as_ref(), crate::take::Given::default()),
-        card_clock: false,
-        settle_s: None,
-    };
+    let settings = own_settings_of(&m, cal.as_ref());
     let mut used = None;
     let mut unread = None;
     let mut found = None;
@@ -300,11 +296,7 @@ fn position_whole(
     correction: impl FnOnce(&Path) -> Result<Option<(f64, String)>, String>,
 ) -> Option<crate::session::Measurement> {
     use crate::take_context::{Masks, TakeContext};
-    let settings = crate::take::EntrySettings {
-        stream: crate::take::stream_settings(m, cal.as_ref(), crate::take::Given::default()),
-        card_clock: false,
-        settle_s: None,
-    };
+    let settings = own_settings_of(m, cal.as_ref());
     let (ctx, log) = TakeContext::open(
         dir,
         m,
@@ -335,6 +327,73 @@ pub(super) fn manifest_of(dir: &Path) -> Result<Manifest, String> {
     let file = dir.join(crate::take::MANIFEST);
     let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The settings a take's own figures are read with, nothing given: its
+/// session file `m`, else its calibre `cal`, else the defaults
+/// ([`crate::take::stream_settings`]). One place for a take's own
+/// reading here and for a surface that reads a take's figures beside
+/// the Bench's ([`own_settings`]).
+fn own_settings_of(m: &Manifest, cal: Option<&crate::take::Calibre>) -> crate::take::EntrySettings {
+    crate::take::EntrySettings {
+        stream: crate::take::stream_settings(m, cal, crate::take::Given::default()),
+        card_clock: false,
+        settle_s: None,
+    }
+}
+
+/// The settings the take whose session file is `m` is read with for its
+/// own figures, as [`reading`] reads it: its own beat rate and lift, its
+/// calibre's from the user's calibres where it gives none, never the
+/// Bench's (Walter 147 on #2877: the app's Dynamic Poise row read a take
+/// at the Bench's lift).
+pub fn own_settings(m: &Manifest) -> Result<crate::take::EntrySettings, String> {
+    Ok(own_settings_of(m, calibre_of(m)?.as_ref()))
+}
+
+/// The take a surface reads another take beside: the watch it is of (its
+/// name, and the watch's folder where one is picked) and the lift it is
+/// read at, with whether that lift is known.
+#[derive(Debug, Clone, Copy)]
+pub struct OnShow<'a> {
+    pub watch: &'a str,
+    pub watch_dir: Option<&'a Path>,
+    pub lift_deg: f64,
+    pub lift_known: bool,
+}
+
+/// The settings the take in `dir`, session file `m`, is read with beside
+/// the take `on_show`, to set the two side by side (Compare With, a
+/// trial's kept tests): its own beat rate, escapement and teeth
+/// ([`own_settings`]), never the Bench's (#2879). The lift is not
+/// measured but assumed of the watch, and an amplitude scales with it,
+/// so a take of the same watch ([`same_watch`]) is read at the lift
+/// `on_show` is, and two amplitudes set side by side rest on one lift; a
+/// take of another watch keeps its own (Norm 144 on #2909).
+pub fn beside_settings(
+    dir: &Path,
+    m: &Manifest,
+    on_show: &OnShow,
+) -> Result<crate::take::EntrySettings, String> {
+    let mut settings = own_settings(m)?;
+    if same_watch(dir, m, on_show) {
+        let analysis = &mut settings.stream.analysis;
+        analysis.amplitude.lift_deg = on_show.lift_deg;
+        analysis.lift_known = on_show.lift_known;
+    }
+    Ok(settings)
+}
+
+/// Whether the take in `dir`, session file `m`, is of the watch `on_show`
+/// is: kept in that watch's folder (so a watch renamed since still is),
+/// or its session file names that watch. No watch named on either side is
+/// no watch in common.
+pub fn same_watch(dir: &Path, m: &Manifest, on_show: &OnShow) -> bool {
+    if on_show.watch_dir.is_some_and(|w| dir.starts_with(w)) {
+        return true;
+    }
+    let named = on_show.watch.trim();
+    !named.is_empty() && m.watch.as_deref().map(str::trim) == Some(named)
 }
 
 /// The calibre session file `m` names, as the user's calibres resolve it.
@@ -486,6 +545,15 @@ pub(super) fn path_stamp(p: &Path) -> Option<String> {
 pub(super) fn reading_stamp(dir: &Path) -> String {
     let report = dir.join(crate::take::REPORT_DIR);
     stamp_digest(&files_stamp(dir, |sub| sub != report))
+}
+
+/// [`reading_stamp`] for a surface that keeps a figure it reads from a
+/// take in memory (the app's Dynamic Poise rows, #2010): what changes
+/// when the take does, so it reads the take again then and only then.
+/// Quick next to a reading: it reads no sound, only the files' sizes and
+/// times.
+pub fn take_stamp(dir: &Path) -> String {
+    reading_stamp(dir)
 }
 
 /// The SHA-256 of `files` ([`FileStamp`]s in path order), kept in place

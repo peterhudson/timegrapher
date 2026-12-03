@@ -1284,8 +1284,10 @@ impl LiveAnalyzer {
             // as the reading's verdict hears it (Norm 72 on #2584).
             let (bph, local) = self.quiet_peaks(buf, &env, a.bph, (bph, local), to);
             self.quiet_pass(&local, off, from, to, 3600.0 / bph as f64);
-            if self.timing_hears_at(bph, to) {
-                self.lock_by_timing(buf, bph, to);
+            // At the rate the timing hears it at: half the rate guessed
+            // where the peaks fill one side's slots only (#2846).
+            if let Some(heard) = self.timing_rate_at(bph, to) {
+                self.lock_by_timing(buf, heard, to);
             }
             return;
         }
@@ -1329,7 +1331,7 @@ impl LiveAnalyzer {
     /// (`by_timing`), each beat is counted on from the one before by the
     /// time between them ([`number_peaks`]), as the timing judged them,
     /// and they are taken only where the timing still hears the watch with
-    /// them in ([`timing_hears_peaks`]), so a beat the window's template
+    /// them in ([`by_timing::timing_hears_peaks`]), so a beat the window's template
     /// miscounts in noise is never read (Norm 88 on #2696). False where
     /// they are not taken: the pass is then a quiet one.
     fn take_heard(
@@ -1439,7 +1441,7 @@ impl LiveAnalyzer {
 
     /// Whether a reading from `from` to `to` seconds spans a break and
     /// holds beats kept by the timing alone. The timing hears a watch
-    /// only over one whole 10 s window ([`timing_hears_peaks`]), so such
+    /// only over one whole 10 s window ([`by_timing::timing_hears_peaks`]), so such
     /// beats are not read across a break (Norm 88 on #2696): the reading
     /// gives no figures. Beats kept by their signal figure read across
     /// breaks as ever.
@@ -1553,13 +1555,20 @@ impl LiveAnalyzer {
     }
 
     /// Whether the timing of the peaks heard by `end_s`, at `bph`, hears
-    /// a watch ([`timing_hears_peaks`]): the peaks a reading's verdict
+    /// a watch ([`by_timing::timing_hears_peaks`]): the peaks a reading's verdict
     /// takes ([`Self::heard_peaks`]), since the latest break or mask.
     fn timing_hears_at(&self, bph: u32, end_s: f64) -> bool {
+        self.timing_rate_at(bph, end_s) == Some(bph)
+    }
+
+    /// The rate the timing of the peaks heard by `end_s`, numbered at
+    /// `bph`, hears a watch at ([`by_timing::timing_heard_rate`]): `bph`,
+    /// or half of it where they fill one side's slots only (#2846).
+    fn timing_rate_at(&self, bph: u32, end_s: f64) -> Option<u32> {
         let holes = self.heard_cuts();
         let from = (end_s - measure::SHORT_SPAN_S).max(holes.look_back_from(end_s));
         let peaks = self.heard_peaks(from, end_s, bph);
-        timing_hears_peaks(&peaks, bph, end_s, &holes)
+        by_timing::timing_heard_rate(&peaks, bph, end_s, &holes)
     }
 
     /// Let a guessed rate go: the next pass heard guesses it afresh.
@@ -2470,7 +2479,7 @@ mod by_timing;
 mod heard;
 mod rebuild;
 mod refused;
-pub(crate) use by_timing::{held_guess, number_peaks, pass_span, timing_hears_peaks, HeldGuess};
+pub(crate) use by_timing::{held_guess, number_peaks, pass_span, timing_heard_rate, HeldGuess};
 mod unheard;
 pub use unheard::{heard_seconds, heard_spans, in_spans, unheard_spans};
 

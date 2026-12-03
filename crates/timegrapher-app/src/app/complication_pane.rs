@@ -277,7 +277,7 @@ fn complication_body(
         fresh
     });
     let layout = test_body::Layout {
-        table_ws: &[TABLE_W],
+        table_ws: vec![TABLE_W],
         result_min_w: PLOTS_MIN_W,
         info_beside_w: INFO_BESIDE_W,
         rule_h: 3.0 * PLOT_MIN_H,
