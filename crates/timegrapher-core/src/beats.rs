@@ -23,8 +23,8 @@ use slide::{Slide, SLID_QUALITY};
 /// line had it due, seconds, when it is slid ([`Slide`]).
 type Found = (f64, f32, Option<f64>, Option<f64>);
 /// A watch's line in samples ([`Slide::line_out`]): a beat of each side,
-/// and the period.
-type Line = ([f64; 2], f64);
+/// the period, and its scatter.
+type Line = ([f64; 2], f64, f64);
 
 /// Standard beat rates in vibrations (beats) per hour.
 pub const STANDARD_BPH: [u32; 11] = [
@@ -260,7 +260,7 @@ fn track_slides(
     beat: f64,
     gate: Option<f64>,
     level: Option<f32>,
-    carried: Option<([f64; 2], f64)>,
+    carried: Option<Line>,
 ) -> (Vec<Found>, Option<f32>, Option<Line>) {
     let n = x.len();
     let start_span = (beat * fs * 1.5) as usize;
@@ -802,11 +802,18 @@ pub(crate) fn detect_carried(
     // A read past a take's start goes on from where the watch was heard.
     // The take's clock against this read's samples of the correlation.
     let clock = off + pre / fs;
-    let into = carried.map(|c| (c.phase.map(|t| (t - clock) * fs), c.period * fs));
+    let into = carried.map(|c| {
+        (
+            c.phase.map(|t| (t - clock) * fs),
+            c.period * fs,
+            c.scatter * fs,
+        )
+    });
     let (peaks, level, line) = track_slides(&corr, fs, beat, None, level, into);
-    let line = line.map(|(at, p)| Carried {
+    let line = line.map(|(at, p, sd)| Carried {
         phase: at.map(|t| t / fs + clock),
         period: p / fs,
+        scatter: sd / fs,
     });
     let mut q: Vec<f32> = peaks.iter().map(|p| p.1).collect();
     let typical = median_f32(&mut q).max(f32::MIN_POSITIVE);

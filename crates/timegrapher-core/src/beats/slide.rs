@@ -1,7 +1,7 @@
 //! Where the file read's tracker was carried off the watch (Norm 117 on
 //! #2720): [`Slide`].
 
-use super::{side, JUMP_QUALITY};
+use super::{side, JUMP_QUALITY, NO_WATCH_JITTER_FRACTION};
 
 /// Beats found on one straight line, each within [`FOUND_WINDOW`] of it,
 /// and all within [`FOUND_SPAN`] beats, that found the watch's line
@@ -20,8 +20,10 @@ const FOUND_SPAN: i64 = 16;
 /// How near its line, as a share of [`super::BEAT_WINDOW_S`], a beat
 /// founding it lies: half a millisecond, which a watch's timing keeps
 /// within and noise's seldom does. A wider window founded lines on stand
-/// noise. Once the line is founded, a beat within the whole window is on
-/// it.
+/// noise. It widens only from the scatter of a line the take already had,
+/// never past the beat window ([`Slide::found_window`]). Once the
+/// line is founded, a beat within the hold window is on it
+/// ([`Slide::hold_window`]).
 const FOUND_WINDOW: f64 = 0.25;
 
 /// Beats found off a line being founded that end it: noise between the
@@ -112,7 +114,7 @@ pub(super) struct Slide {
     /// this one (samples here: where a beat of each side lies, and the
     /// period), until it is anchored to this read's beats or this read
     /// founds its own ([`Carried`]).
-    carried: Option<([f64; 2], f64)>,
+    carried: Option<([f64; 2], f64, f64)>,
     /// For each beat found, whether it steered the track and the beat
     /// window did not rescue it: the beats a carried line is anchored by.
     steered: Vec<bool>,
@@ -120,14 +122,16 @@ pub(super) struct Slide {
 
 /// The watch's line as one read of a take leaves it, carried into the
 /// next read of the same or the following sound (Norm 129 on #2862): the
-/// time of a beat of each side, seconds on the reads' shared clock, and
-/// the period, seconds. The next read's templates may time the beats at
+/// time of a beat of each side, seconds on the reads' shared clock, the
+/// period, and the line's scatter ([`Slide::scatter`]; 0 when it has too
+/// few beats to give one), seconds. The next read's templates may time the beats at
 /// another point of their sound, so the line is anchored to that read's
 /// own beats, each side apart ([`ANCHOR_ON`]), before it judges any.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Carried {
     pub(crate) phase: [f64; 2],
     pub(crate) period: f64,
+    pub(crate) scatter: f64,
 }
 
 impl Carried {
@@ -150,7 +154,7 @@ const ANCHOR_ON: usize = 4;
 impl Slide {
     /// A slide with the line `carried` from an earlier read, in samples
     /// of this read ([`Carried`]).
-    pub(super) fn carrying(carried: Option<([f64; 2], f64)>) -> Self {
+    pub(super) fn carrying(carried: Option<([f64; 2], f64, f64)>) -> Self {
         Slide {
             carried,
             ..Slide::default()
@@ -158,10 +162,58 @@ impl Slide {
     }
 
     /// The watch's line as this read leaves it, both sides, in samples
-    /// (a beat of each side, and the period).
-    pub(super) fn line_out(&self) -> Option<([f64; 2], f64)> {
+    /// (a beat of each side, the period, and its scatter).
+    pub(super) fn line_out(&self) -> Option<([f64; 2], f64, f64)> {
         let (at, p) = self.line?;
-        Some(([at[0]?, at[1]? + p], p))
+        Some(([at[0]?, at[1]? + p], p, self.scatter().unwrap_or(0.0)))
+    }
+
+    /// The scatter of the watch's line, samples (Norm 129 on #2862): the
+    /// robust SD ([`crate::dsp::robust_sd`]) of the
+    /// residuals of its beats, those on it alone, over its last
+    /// [`LINE_BEATS`]. Slid beats never enter it. None before the line
+    /// holds [`FOUND_ON`] beats.
+    fn scatter(&self) -> Option<f64> {
+        let line = self.line?;
+        if self.on.len() < FOUND_ON {
+            return None;
+        }
+        let r: Vec<f64> = self
+            .on
+            .iter()
+            .filter_map(|&(t, k)| Some(t - due(&line, k)?))
+            .collect();
+        Some(crate::dsp::robust_sd(&r)).filter(|sd| sd.is_finite())
+    }
+
+    /// How far off the watch's line, samples, a beat is still on it: the
+    /// beat window, or 3 times the line's scatter where that is wider, the
+    /// scatter taken from the beats before this one. A dying watch
+    /// scatters 0.5 to 1.8 ms, which a 2 ms window cannot hold. The
+    /// scatter is capped at the no-watch limit
+    /// ([`NO_WATCH_JITTER_FRACTION`] of the period): a line that scatters
+    /// more is not a watch's (Norm 129 on #2862).
+    fn hold_window(&self, window: f64) -> f64 {
+        match (self.scatter(), self.line) {
+            (Some(sd), Some((_, p))) => window.max(3.0 * sd.min(NO_WATCH_JITTER_FRACTION * p)),
+            _ => window,
+        }
+    }
+
+    /// How near a line being founded, samples, a beat founding it lies:
+    /// [`FOUND_WINDOW`] of the beat window with no line before, so stand
+    /// noise and a lead of noise are judged as ever; widened to 3 times
+    /// the scatter of the line this take already had (carried from the
+    /// read before, or held in this one), as holding takes a watch's beats
+    /// in, never past the beat window itself (Norm 129 on #2862). One
+    /// scatter founded a dying watch's line after its 4 ms steps about
+    /// half the times it tried.
+    fn found_window(&self, window: f64) -> f64 {
+        let base = FOUND_WINDOW * window;
+        let had = self
+            .scatter()
+            .or_else(|| self.carried.map(|c| c.2).filter(|&s| s > 0.0));
+        had.map_or(base, |s| (3.0 * s).max(base).min(window))
     }
 
     /// Side `s` of the carried line anchored to this read's beats, as of
@@ -169,7 +221,8 @@ impl Slide {
     /// [`ANCHOR_ON`] of its steering beats within [`FOUND_SPAN`] keep one
     /// offset from a side of the carried line.
     fn anchored(&self, i: usize, s: usize, window: f64) -> Option<f64> {
-        let (phase, p) = self.carried?;
+        let (phase, p, _) = self.carried?;
+        let near_on = self.found_window(window);
         let k = self.at[i].1;
         let near: Vec<(f64, i64)> = (0..=i)
             .rev()
@@ -186,7 +239,7 @@ impl Slide {
                 .collect();
             for &c in r.iter().filter(|c| c.abs() < reach) {
                 let by: Vec<usize> = (0..r.len())
-                    .filter(|&j| (r[j] - c).abs() < FOUND_WINDOW * window)
+                    .filter(|&j| (r[j] - c).abs() < near_on)
                     .collect();
                 if by.len() >= ANCHOR_ON && best.is_none_or(|(n, _)| by.len() > n) {
                     let start = by
@@ -207,6 +260,7 @@ impl Slide {
     /// the jump search.
     fn anchor(&mut self, s: usize, start: f64, window: f64) {
         let p = self.carried.map_or(0.0, |c| c.1);
+        let hold = self.hold_window(window);
         let mut line = self.line.unwrap_or(([None, None], p));
         line.0[s] = Some(start);
         for j in 0..self.at.len() {
@@ -218,7 +272,7 @@ impl Slide {
             let r = (t - d) / p;
             let whole = (r - r.round()).abs() * p < window;
             self.dues[j] = Some(d);
-            self.marks[j] = ((t - d).abs() >= window && !whole).then_some(d);
+            self.marks[j] = ((t - d).abs() >= hold && !whole).then_some(d);
         }
         self.line = Some(line);
     }
@@ -237,9 +291,10 @@ impl Slide {
         rescued: bool,
     ) {
         let i = self.at.len();
+        let hold = self.hold_window(window);
         self.at.push((t, k));
         let due = self.line.as_ref().and_then(|l| due(l, k));
-        let on_line = due.map(|d| (t - d).abs() < window);
+        let on_line = due.map(|d| (t - d).abs() < hold);
         if steers {
             match on_line {
                 Some(true) => self.sliding = false,
@@ -274,7 +329,7 @@ impl Slide {
             self.stray = 0;
             return;
         }
-        self.found_line(i, per, window);
+        self.found_line(i, per, window, hold);
     }
 
     /// Each beat found: where the line had it due (sample) if it is slid,
@@ -301,8 +356,8 @@ impl Slide {
     }
 
     /// Beat `i` off the watch's line, or with none yet, taken towards a
-    /// line being founded.
-    fn found_line(&mut self, i: usize, per: f64, window: f64) {
+    /// line being founded; `hold`, the hold window it was judged by.
+    fn found_line(&mut self, i: usize, per: f64, window: f64, hold: f64) {
         let (t, k) = self.at[i];
         let s = side(k);
         if self.line.is_none_or(|l| l.0[s].is_none()) {
@@ -316,7 +371,8 @@ impl Slide {
         let first = self.run.iter().position(|&j| k - self.at[j].1 < FOUND_SPAN);
         self.run.drain(..first.unwrap_or(self.run.len()));
         let run: Vec<_> = self.run.iter().map(|&j| self.at[j]).collect();
-        let fits = due(&fit(&run, per), k).is_none_or(|d| (t - d).abs() < FOUND_WINDOW * window);
+        let near_on = self.found_window(window);
+        let fits = due(&fit(&run, per), k).is_none_or(|d| (t - d).abs() < near_on);
         if fits {
             self.run.push(i);
         } else {
@@ -330,7 +386,7 @@ impl Slide {
         }
         let run: Vec<_> = self.run.iter().map(|&j| self.at[j]).collect();
         let line = fit(&run, per);
-        let off = |&(t, k): &(f64, i64)| due(&line, k).filter(|d| (t - d).abs() >= window);
+        let off = |&(t, k): &(f64, i64)| due(&line, k).filter(|d| (t - d).abs() >= hold);
         // The beats since the line began are judged by it, and those just
         // before it that lie on it are the watch too, as where it came out
         // of a jump.
@@ -377,3 +433,63 @@ impl Slide {
 /// noise or watch still read it as a beat the track took
 /// ([`super::Beat::is_tracked`], Norm on #2862).
 pub(crate) const SLID_QUALITY: f32 = f32::from_bits(JUMP_QUALITY.to_bits() - 1);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A watch steady at first, then scattering 1.5 ms from beat to beat as
+    /// the YM42 did dying (Norm 129 on #2862): the hold window takes in 3
+    /// times its line's scatter, and so does the founding window once it
+    /// is lost, but founding never reaches past the beat window. On the
+    /// noise after such a watch stops, a founding window of 3 times its
+    /// scatter, uncapped, would take in a third of the noise's beats
+    /// around any line (4 ms of the 12.5 ms either side).
+    #[test]
+    fn a_scattering_watch_widens_founding_only_to_the_beat_window() {
+        let fs = 48_000.0;
+        let (per, window) = (0.125 * fs, super::super::BEAT_WINDOW_S * fs);
+        let mut slide = Slide::default();
+        assert_eq!(
+            slide.found_window(window),
+            FOUND_WINDOW * window,
+            "no line yet"
+        );
+        // A steady generator of normal draws (xorshift, Box-Muller).
+        let mut s: u64 = 2862;
+        let mut normal = || {
+            let mut u = [0.0; 2];
+            for v in &mut u {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                *v = ((s >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
+            }
+            (-2.0 * u[0].ln()).sqrt() * (std::f64::consts::TAU * u[1]).cos()
+        };
+        for k in 0..240 {
+            let sd = if k < 40 { 0.0001 } else { 0.0015 } * fs;
+            slide.found(
+                (k as f64 * per + sd * normal(), k),
+                per,
+                window,
+                true,
+                false,
+            );
+        }
+        let sd = slide.scatter().expect("a line with its scatter");
+        assert!(
+            3.0 * sd > window,
+            "the watch scatters past a third of the beat window: {sd}"
+        );
+        assert!(
+            slide.hold_window(window) > window,
+            "holding takes its scatter in"
+        );
+        assert_eq!(
+            slide.found_window(window),
+            window,
+            "founding stops at the beat window"
+        );
+    }
+}
