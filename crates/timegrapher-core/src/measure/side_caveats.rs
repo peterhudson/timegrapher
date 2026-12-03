@@ -1,8 +1,21 @@
 //! The words of the caveats about window sides left out of the amplitude
 //! (#1738, #2641), and when a reading carries the one for drops not apart,
-//! split from `measure` by concern.
+//! and the range a side's amplitude is read in (#2853), split from
+//! `measure` by concern.
 
 use super::{plural, Caveat};
+
+/// The range a side's amplitude is read in at the lift angle `lift_deg`,
+/// as the out-of-range words give it: "74° to 380°" at 52°
+/// ([`crate::amplitude::min_amplitude_deg`], #2853); where the lift is
+/// not known here, the range it sets.
+pub(super) fn amplitude_range_words(lift_deg: Option<f64>) -> String {
+    use crate::amplitude::{min_amplitude_deg, MAX_AMPLITUDE_DEG};
+    match lift_deg {
+        Some(l) => format!("{:.0}° to {MAX_AMPLITUDE_DEG:.0}°", min_amplitude_deg(l)),
+        None => format!("the lift angle's range (up to {MAX_AMPLITUDE_DEG:.0}°)"),
+    }
+}
 
 /// [`Caveat::FaintSidesWithheld`] as a sentence, for `sides` sides in
 /// `windows` windows (Hugh's words on #1800).

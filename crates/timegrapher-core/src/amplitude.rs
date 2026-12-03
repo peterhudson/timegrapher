@@ -299,23 +299,42 @@ const EARLIER_SOUND_MIN: f32 = 0.5;
 /// `faint_windows_in_the_majority_are_not_withheld`.
 pub const FAINT_SOUND_MAX_SHARE: f32 = 0.28;
 
-/// Lowest amplitude a window reads, degrees.
-pub const MIN_AMPLITUDE_DEG: f64 = 100.0;
+/// The amplitude the unlock search is sized to reach at the
+/// [`SEARCH_LIFT_DEG`] lift, degrees ([`template_pre_s`]). At another
+/// lift the search reaches the same unlock-to-drop time, which reads
+/// [`min_amplitude_deg`] there.
+pub const SEARCH_REACH_DEG: f64 = 100.0;
 /// The highest amplitude a side is read as, degrees: above it the edges
 /// were marked on the wrong sounds.
 pub const MAX_AMPLITUDE_DEG: f64 = 380.0;
 
-/// One side's amplitude from the time from its unlock to its drop at
-/// `lift_deg`, or None outside [`MIN_AMPLITUDE_DEG`] to
-/// [`MAX_AMPLITUDE_DEG`]: the one rule, at a take's first read and at any
-/// later lift ([`at_lift`]), so the gate applies at the lift in use.
-pub fn side_deg(unlock_to_drop_s: f64, osc_period_s: f64, lift_deg: f64) -> Option<f64> {
-    in_gate(amplitude_deg(unlock_to_drop_s, osc_period_s, lift_deg))
+/// The lowest amplitude a side is read as at `lift_deg`, degrees: what
+/// the unlock search reaches there, [`SEARCH_REACH_DEG`] × lift /
+/// [`SEARCH_LIFT_DEG`] (84.3° at 59°, 74.3° at 52°). A lower one would
+/// put the unlock before the search starts, so what was found there is
+/// an earlier sound or a bump of noise, never the unlock. The search
+/// reaches one unlock-to-drop time at every lift, so in time the floor
+/// is the same at every lift (#2853).
+pub fn min_amplitude_deg(lift_deg: f64) -> f64 {
+    SEARCH_REACH_DEG * lift_deg / SEARCH_LIFT_DEG
 }
 
-/// `a` if it lies in [`MIN_AMPLITUDE_DEG`] to [`MAX_AMPLITUDE_DEG`].
-pub(crate) fn in_gate(a: f64) -> Option<f64> {
-    (MIN_AMPLITUDE_DEG..=MAX_AMPLITUDE_DEG)
+/// One side's amplitude from the time from its unlock to its drop at
+/// `lift_deg`, or None outside [`min_amplitude_deg`] to
+/// [`MAX_AMPLITUDE_DEG`] at that lift: the one rule, at a take's first
+/// read and at any later lift ([`at_lift`]), so the gate applies at the
+/// lift in use.
+pub fn side_deg(unlock_to_drop_s: f64, osc_period_s: f64, lift_deg: f64) -> Option<f64> {
+    in_gate(
+        amplitude_deg(unlock_to_drop_s, osc_period_s, lift_deg),
+        lift_deg,
+    )
+}
+
+/// `a` if it lies in [`min_amplitude_deg`] at `lift_deg` to
+/// [`MAX_AMPLITUDE_DEG`].
+pub(crate) fn in_gate(a: f64, lift_deg: f64) -> Option<f64> {
+    (min_amplitude_deg(lift_deg)..=MAX_AMPLITUDE_DEG)
         .contains(&a)
         .then_some(a)
 }
@@ -372,14 +391,14 @@ pub fn at_lift(
     let apart = w.not_apart();
     for (k, (kept, culled, deg)) in sides.into_iter().enumerate() {
         let Some([u, d]) = kept.map(|(u, d)| [u, d]).or(culled) else {
-            new[k].0 = deg.and_then(|a| in_gate(a * to_lift / from_lift));
+            new[k].0 = deg.and_then(|a| in_gate(a * to_lift / from_lift, to_lift));
             continue;
         };
         // An amplitude is in proportion to the lift, so a side read at
         // one is scaled, at whatever period it was read; a side culled or
         // left out is read from its edges at `osc_period_s` (#2228).
         let read = match (kept, deg) {
-            (Some(_), Some(a)) => in_gate(a * to_lift / from_lift),
+            (Some(_), Some(a)) => in_gate(a * to_lift / from_lift, to_lift),
             _ => side_deg((d - u) / 1000.0, osc_period_s, to_lift),
         };
         new[k] = match read {
@@ -446,18 +465,19 @@ pub fn relift(
 /// read at (90°, [`crate::input_domain::LIFT_RANGE_DEG`]) starts the
 /// search 42 ms before the drop at 28,800 bph, where it found an earlier
 /// sound on the ETA 2824 holder take and lost its amplitude and beat
-/// error. At a lift over 70° the search reaches the unlock down to about
-/// 100° × lift / 70.
+/// error. At any lift the search reaches the unlock down to
+/// [`min_amplitude_deg`], 100° × lift / 70, and that is the gate's floor
+/// (#2853).
 pub const SEARCH_LIFT_DEG: f64 = 70.0;
 
 /// Seconds before the drop a template must start for sound 1 to be found
-/// at [`MIN_AMPLITUDE_DEG`] at this oscillation period and the
+/// at [`SEARCH_REACH_DEG`] at this oscillation period and the
 /// [`SEARCH_LIFT_DEG`] lift: the unlock, after the 3 ms the floor is taken
 /// on and a margin for its edge; never less than [`PRE_S`]. At 18,000 bph
 /// and a 52° lift, 180° puts the unlock 18.5 ms before the drop, inside
 /// the floor of a 20 ms template.
 pub fn template_pre_s(osc_period_s: f64) -> f64 {
-    let s = (SEARCH_LIFT_DEG / (2.0 * MIN_AMPLITUDE_DEG)).clamp(0.0, 1.0);
+    let s = (SEARCH_LIFT_DEG / (2.0 * SEARCH_REACH_DEG)).clamp(0.0, 1.0);
     let unlock_s = osc_period_s / std::f64::consts::PI * s.asin();
     (unlock_s + 0.005).max(PRE_S)
 }
@@ -483,8 +503,9 @@ impl UnlockWindow {
         pre_s: PRE_S,
     };
 
-    /// The template that reaches the unlock down to [`MIN_AMPLITUDE_DEG`]
-    /// at this oscillation period ([`template_pre_s`]).
+    /// The template that reaches the unlock down to [`SEARCH_REACH_DEG`]
+    /// at the [`SEARCH_LIFT_DEG`] lift, at this oscillation period
+    /// ([`template_pre_s`]).
     pub fn long(osc_period_s: f64) -> UnlockWindow {
         UnlockWindow {
             long: true,
@@ -569,7 +590,7 @@ pub type Culled = [Option<[f64; 2]>; 2];
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Extra {
     /// A side whose edges were found but whose amplitude fell outside
-    /// [`MIN_AMPLITUDE_DEG`] to [`MAX_AMPLITUDE_DEG`] at the lift it was
+    /// [`min_amplitude_deg`] to [`MAX_AMPLITUDE_DEG`] at the lift it was
     /// read with: its unlock and drop, ms from the beat time, kept so a
     /// later lift can read it again ([`at_lift`], #1333). None for a side
     /// kept or never found.
@@ -1015,7 +1036,7 @@ pub fn windows_between_at(
     // about one window in 40 that way), so a window's sound 1 is looked for
     // from UNLOCK_SEARCH_S before this one, unless a sound as loud as
     // EARLIER_SOUND_MIN comes before it. Each side's guide is first read
-    // on a template that reaches the unlock at MIN_AMPLITUDE_DEG
+    // on a template that reaches the unlock at SEARCH_REACH_DEG
     // ([`template_pre_s`]); where that unlock lies beyond a PRE_S
     // template's search ([`Guide::Long`]), the side is read on long
     // templates throughout, as one of PRE_S finds the impulse there
@@ -1786,20 +1807,21 @@ mod tests {
         assert_eq!(lower.even_unlock_ms, Some(u));
         assert_eq!(lower.culled()[0], None);
         assert!(lower.beat_error_unlock_ms.is_some());
-        // Back to 52°, by way of 12° (under the gate): as first read.
+        // Back to 52°, by way of 60° (over the gate; no lift takes a side
+        // under it, #2853): as first read.
         let mut back = lower.clone();
         at_lift(
             &mut back,
             osc,
             45.0,
-            12.0,
+            60.0,
             crate::escapement::Escapement::SwissLever,
         );
-        assert_eq!(back.even_deg, None, "under the gate at 12°");
+        assert_eq!(back.even_deg, None, "over the gate at 60°");
         at_lift(
             &mut back,
             osc,
-            12.0,
+            60.0,
             52.0,
             crate::escapement::Escapement::SwissLever,
         );
@@ -2448,8 +2470,76 @@ mod tests {
         }
     }
 
+    /// The gate's floor is what the unlock search reaches at the lift in
+    /// use (#2853): at 52° and 59°, at 28,800 and 18,000 bph, a side whose
+    /// unlock lies just inside the long template's search is read and one
+    /// just before it is not, and the run-down YM42's 25.85 ms at 59°
+    /// (about 92°) is read where a fixed 100° dropped it.
+    #[test]
+    fn the_amplitude_floor_is_what_the_search_reaches() {
+        for lift in [52.0, 59.0] {
+            let floor = min_amplitude_deg(lift);
+            assert!((floor - 100.0 * lift / 70.0).abs() < 1e-12, "{lift}");
+            for osc in [0.25, 0.4] {
+                // Where the long template puts an unlock it can still find:
+                // its start, less the floor it is read on and the margin.
+                let reach_s = template_pre_s(osc) - 0.005;
+                let inside = side_deg(reach_s * (1.0 - 1e-6), osc, lift);
+                assert!(inside.is_some_and(|a| a >= floor), "{lift}° {osc}");
+                assert!((inside.unwrap() - floor).abs() < 1e-3, "{inside:?}");
+                assert_eq!(side_deg(reach_s * (1.0 + 1e-6), osc, lift), None);
+            }
+        }
+        let rundown = side_deg(0.025_85, 0.25, 59.0).expect("read at 59°");
+        assert!((91.0..94.0).contains(&rundown), "{rundown}");
+        assert_eq!(rundown.round(), 92.0);
+        // 74.3° at 52° and 84.3° at 59°, as the docs and words give them.
+        assert_eq!(format!("{:.1}", min_amplitude_deg(52.0)), "74.3");
+        assert_eq!(format!("{:.1}", min_amplitude_deg(59.0)), "84.3");
+        assert_eq!(min_amplitude_deg(SEARCH_LIFT_DEG), SEARCH_REACH_DEG);
+    }
+
+    /// A lift change never moves a side across the floor, as the floor is
+    /// one unlock-to-drop time at every lift (#2853): a side at 90° at
+    /// 59° is read at 52° (79.4°, under the old 100°) and back again, by
+    /// [`at_lift`] and [`side_deg`] alike.
+    #[test]
+    fn a_lift_change_never_crosses_the_floor() {
+        let osc = 0.25;
+        let t = osc / std::f64::consts::PI * (59.0_f64 / (2.0 * 90.0)).asin();
+        let at59 = side_deg(t, osc, 59.0).expect("90° at 59°");
+        let at52 = side_deg(t, osc, 52.0).expect("read at 52°");
+        assert!((at52 - 90.0 * 52.0 / 59.0).abs() < 1e-9, "{at52}");
+        let mut w = AmplitudeWindow {
+            start_s: 0.0,
+            end_s: 2.0,
+            even_deg: Some(at59),
+            odd_deg: Some(at59),
+            beat_error_ms: Some(0.1),
+            beat_error_unlock_ms: Some(0.1),
+            even_unlock_ms: Some(-t * 1000.0),
+            odd_unlock_ms: Some(-t * 1000.0),
+            even_drop_ms: Some(0.0),
+            odd_drop_ms: Some(0.0),
+            extra: None,
+            sound_1: [f32::NAN; 2],
+        };
+        let lever = crate::escapement::Escapement::SwissLever;
+        at_lift(&mut w, osc, 59.0, 52.0, lever);
+        assert!((w.even_deg.unwrap() - at52).abs() < 1e-9);
+        assert!((w.odd_deg.unwrap() - at52).abs() < 1e-9);
+        assert_eq!(w.culled(), [None, None]);
+        at_lift(&mut w, osc, 52.0, 59.0, lever);
+        assert!((w.even_deg.unwrap() - at59).abs() < 1e-9);
+        // At any lift from 10° to 90°, kept: only 380° moves with the lift.
+        for lift in [10.0, 30.0, 70.0, 90.0] {
+            assert!(side_deg(t, osc, lift).is_some(), "{lift}");
+        }
+    }
+
     /// [`SEARCH_LIFT_DEG`] is the calibre table's largest lift, so the
-    /// unlock search reaches [`MIN_AMPLITUDE_DEG`] at every calibre's lift.
+    /// unlock search reaches [`SEARCH_REACH_DEG`] at every calibre's lift,
+    /// and no calibre's floor ([`min_amplitude_deg`]) is above it.
     #[test]
     fn the_search_lift_is_the_calibre_tables_largest() {
         let largest = crate::calibres::all()

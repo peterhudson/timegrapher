@@ -2525,8 +2525,7 @@ fn a_takes_size_counts_every_file_inside_it() {
 /// subfolders too (#1323), and reads the sound as core reads the take: a
 /// session file that names only its calibre is read at the calibre's
 /// beat rate, lift and teeth (#1324). Read at 52° instead of the
-/// calibre's 59°, a watch at 108° reads under 100° and every amplitude
-/// window is thrown away.
+/// calibre's 59°, a watch at 108° reads 95°: the kept windows read 108°.
 #[test]
 fn keep_analysis_only_keeps_subfolders_and_the_calibres_settings() {
     let base = std::env::temp_dir().join(format!("tg-app-keep-nested-{}", std::process::id()));
@@ -2612,6 +2611,15 @@ fn keep_analysis_only_keeps_subfolders_and_the_calibres_settings() {
         .filter(|w| w.even_deg.is_some())
         .count();
     assert!(kept > 0, "no amplitude window kept");
+    let median = timegrapher_core::dsp::median_of(
+        stored
+            .log
+            .amplitude_windows
+            .iter()
+            .filter_map(|w| w.even_deg),
+    )
+    .expect("an amplitude");
+    assert!((median - 108.0).abs() < 5.0, "read at 59°: {median}");
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

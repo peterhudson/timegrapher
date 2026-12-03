@@ -26,6 +26,8 @@
 
 mod side_caveats;
 
+use side_caveats::amplitude_range_words;
+
 use crate::amplitude::AmplitudeWindow;
 use crate::confidence::{self, Confidence, Doubts};
 use crate::timing::WindowFit;
@@ -446,7 +448,7 @@ impl Wait {
             Wait::OutOfRange => format!(
                 "Amplitude needs both sides read inside {} in enough windows: too few \
                  were at the lift angle used.",
-                amplitude_range_words()
+                amplitude_range_words(None)
             ),
         }
     }
@@ -700,19 +702,12 @@ impl DropWhy {
     }
 }
 
-/// The range a side's amplitude is read in, as the out-of-range words
-/// give it: "100° to 380°".
-fn amplitude_range_words() -> String {
-    use crate::amplitude::{MAX_AMPLITUDE_DEG, MIN_AMPLITUDE_DEG};
-    format!("{MIN_AMPLITUDE_DEG:.0}° to {MAX_AMPLITUDE_DEG:.0}°")
-}
-
 /// [`Caveat::AmplitudeOutOfRange`] in a few words, at the lift angle
-/// `lift_deg`: "amplitude outside 100° to 380° at a 52° lift".
+/// `lift_deg`: "amplitude outside 74° to 380° at a 52° lift".
 fn out_of_range_short(lift_deg: f64) -> String {
     format!(
         "amplitude outside {} at a {}° lift",
-        amplitude_range_words(),
+        amplitude_range_words(Some(lift_deg)),
         crate::figure_text::plain_text(lift_deg)
     )
 }
@@ -741,7 +736,7 @@ fn out_of_range_text(c: OutOfRange, lift_deg: Option<f64>) -> String {
          {both}. Every amplitude is worked out from the lift angle.",
         plural(c.sides),
         plural(c.windows),
-        amplitude_range_words(),
+        amplitude_range_words(lift_deg),
         sides = c.sides,
         windows = c.windows,
     )
@@ -1006,7 +1001,7 @@ pub enum Caveat {
     DropNotApart { sides: usize, windows: usize },
     /// The reading gives no amplitude, and `sides` window sides, in
     /// `windows` windows, had their edges found but read outside
-    /// [`crate::amplitude::MIN_AMPLITUDE_DEG`] to
+    /// [`crate::amplitude::min_amplitude_deg`] to
     /// [`crate::amplitude::MAX_AMPLITUDE_DEG`] at the lift angle in use
     /// ([`crate::amplitude::side_deg`]): why the amplitude is missing, as
     /// on a co-axial read at a Swiss lever's lift (#2578). `two_sided` of
