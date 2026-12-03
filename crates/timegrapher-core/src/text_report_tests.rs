@@ -177,8 +177,22 @@ fn notes_have_no_heading_with_nothing_under_it() {
     let no_be = session::sourced_indices(
         None,
         &[
-            (Position::CH, Some(1.0), Some(270.0), None, None),
-            (Position::CB, Some(2.0), Some(260.0), None, None),
+            (
+                Position::CH,
+                Some(1.0),
+                Some(270.0),
+                None,
+                None,
+                session::FigureSes::NONE,
+            ),
+            (
+                Position::CB,
+                Some(2.0),
+                Some(260.0),
+                None,
+                None,
+                session::FigureSes::NONE,
+            ),
         ],
     );
     assert_eq!(notes(&[], &no_be, Position::display_label), "");
@@ -190,6 +204,7 @@ fn notes_have_no_heading_with_nothing_under_it() {
             Some(270.0),
             Some(0.2),
             Some(session::BeatErrorSource::Unlock),
+            session::FigureSes::NONE,
         )],
     );
     assert_eq!(

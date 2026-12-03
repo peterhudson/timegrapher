@@ -44,7 +44,7 @@ const PLOT_ASPECT: f32 = 0.5;
 const INFO_BESIDE_W: f32 = 1100.0;
 /// A point's radius, and its ± bar's width.
 const DOT_R: f32 = 4.2;
-const BAR_W: f32 = 1.5;
+const BAR_W: f32 = theme::PM_BAR_W;
 /// The picture's margins: left for the rate's numbers, bottom for the
 /// hours and their name, top for the fastest hour's label.
 const LEFT: f32 = 46.0;
@@ -436,7 +436,7 @@ fn poise_body(
     let mean = guided::poise_mean(readings);
     let bottom = ui.available_rect_before_wrap().bottom();
     let layout = test_body::Layout {
-        table_ws: &[guided::POISE_TABLE_W, guided::TIGHT_TABLE_W],
+        table_ws: guided::poise_table_ws(ui, readings, live),
         result_min_w: PICTURE_MIN_W,
         info_beside_w: INFO_BESIDE_W,
         rule_h: PICTURE_H,

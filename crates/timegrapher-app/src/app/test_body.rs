@@ -15,7 +15,7 @@ pub(super) const INFO_W: f32 = 300.0;
 /// result, widest first; the result's least width; the pane width Info
 /// needs to sit beside the rest; and the height of the rule before it.
 pub(super) struct Layout {
-    pub table_ws: &'static [f32],
+    pub table_ws: Vec<f32>,
     pub result_min_w: f32,
     pub info_beside_w: f32,
     pub rule_h: f32,

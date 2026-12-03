@@ -955,8 +955,11 @@ fn the_table_tightens_beside_the_picture_then_goes_under_it(app: &mut Timegraphe
         title.left() > row.left() + guided::POISE_TABLE_W,
         "{row:?} {title:?}"
     );
-    // Narrower: tight, still beside, and within its width.
-    let (row, title, last) = at(app, 900.0);
+    // Narrower: tight, still beside, and the picture clear of the table's
+    // last column, which is as wide as its cells (Hugh 119 on #2085): with
+    // its ± each figure needs more than the old fixed tight column, so the
+    // tight table is wider and needs a wider pane to sit beside.
+    let (row, title, last) = at(app, 940.0);
     assert!(
         title.left() > row.left() + guided::TIGHT_TABLE_W,
         "{row:?} {title:?}"
@@ -965,10 +968,7 @@ fn the_table_tightens_beside_the_picture_then_goes_under_it(app: &mut Timegraphe
         title.left() < row.left() + guided::POISE_TABLE_W,
         "tight: {title:?}"
     );
-    assert!(
-        last.right() <= row.left() + guided::TIGHT_TABLE_W,
-        "{last:?}"
-    );
+    assert!(title.left() > last.right(), "{last:?} {title:?}");
     // Narrow: the picture over the table.
     let (row, title, _) = at(app, 780.0);
     assert!(title.bottom() < row.top(), "{row:?} {title:?}");
