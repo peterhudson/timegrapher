@@ -166,8 +166,8 @@ fn the_passes_before_a_mask_count() {
 
 /// Where the timing also fits twice a 21,600 watch's rate (#2846), a
 /// position's stretch, which starts at the Settle time, never names
-/// 43,200 (Norm 124 on #2842). Read from the file's first sample, these
-/// three name 43,200, a parting Norm accepted.
+/// 43,200 (Norm 124 on #2842). Read from the file's first sample, see
+/// [`a_quiet_watch_is_never_named_at_twice_its_rate`].
 #[test]
 fn a_positions_stretch_never_names_twice_the_rate() {
     for (snr_db, seed) in [(11.0, 3), (12.0, 6), (13.0, 6)] {
@@ -177,6 +177,23 @@ fn a_positions_stretch_never_names_twice_the_rate() {
         assert!(
             r.is_none() || r == Some(21_600),
             "{snr_db} dB, seed {seed}: {r:?}"
+        );
+    }
+}
+
+/// The timing hears a watch whose peaks fill one side's slots only at
+/// half the rate (#2846): read from the file's first sample, the three
+/// 21,600 watches Norm 124 accepted as partings on #2842 are named at
+/// 21,600, not 43,200.
+#[test]
+fn a_quiet_watch_is_never_named_at_twice_its_rate() {
+    for (bph, snr_db, seed) in [(21_600, 11.0, 3), (21_600, 12.0, 6), (21_600, 13.0, 6)] {
+        let a = watch(bph, snr_db, seed, 40.0);
+        let tag = format!("never-twice-{bph}-{snr_db}-{seed}");
+        assert_eq!(
+            locked(&a, (0.0, 40.0), &[], &tag),
+            Some(bph),
+            "{bph} bph at {snr_db} dB, seed {seed}"
         );
     }
 }

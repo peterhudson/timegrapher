@@ -370,6 +370,23 @@ fn listened_each(
     (app, base)
 }
 
+/// The take in `dir` kept as of the watch `watch` at lift `lift_deg`: its
+/// session file rewritten so; and the session file as it now is.
+pub(crate) fn keep_watch_and_lift(
+    dir: &Path,
+    watch: &str,
+    lift_deg: f64,
+) -> timegrapher_core::session::Manifest {
+    let file = dir.join(timegrapher_core::take::MANIFEST);
+    let mut m: timegrapher_core::session::Manifest =
+        toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    m.watch = Some(watch.into());
+    m.lift = Some(lift_deg);
+    m.lift_known = Some(true);
+    std::fs::write(&file, toml::to_string(&m).unwrap()).unwrap();
+    m
+}
+
 /// [`listened`], saved, then opened in a fresh app as a saved take is
 /// opened (#1619); and the folder to remove.
 pub(super) fn saved_and_opened(
@@ -955,8 +972,11 @@ fn the_table_tightens_beside_the_picture_then_goes_under_it(app: &mut Timegraphe
         title.left() > row.left() + guided::POISE_TABLE_W,
         "{row:?} {title:?}"
     );
-    // Narrower: tight, still beside, and within its width.
-    let (row, title, last) = at(app, 900.0);
+    // Narrower: tight, still beside, and the picture clear of the table's
+    // last column, which is as wide as its cells (Hugh 119 on #2085): with
+    // its ± each figure needs more than the old fixed tight column, so the
+    // tight table is wider and needs a wider pane to sit beside.
+    let (row, title, last) = at(app, 940.0);
     assert!(
         title.left() > row.left() + guided::TIGHT_TABLE_W,
         "{row:?} {title:?}"
@@ -965,10 +985,7 @@ fn the_table_tightens_beside_the_picture_then_goes_under_it(app: &mut Timegraphe
         title.left() < row.left() + guided::POISE_TABLE_W,
         "tight: {title:?}"
     );
-    assert!(
-        last.right() <= row.left() + guided::TIGHT_TABLE_W,
-        "{last:?}"
-    );
+    assert!(title.left() > last.right(), "{last:?} {title:?}");
     // Narrow: the picture over the table.
     let (row, title, _) = at(app, 780.0);
     assert!(title.bottom() < row.top(), "{row:?} {title:?}");

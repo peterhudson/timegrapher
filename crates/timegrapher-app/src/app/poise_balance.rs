@@ -893,7 +893,9 @@ impl TimegrapherApp {
     }
 
     /// Read the kept tests among `tests` in the background, in order:
-    /// before, then after and later where kept.
+    /// before, then after and later where kept, each with its own beat
+    /// rate, never the Bench's, at the lift on show, the takes being of
+    /// the watch `e` (core `library::beside_settings`, #2879).
     fn read_trial_tests(
         &mut self,
         ctx: &egui::Context,
@@ -930,7 +932,16 @@ impl TimegrapherApp {
                 .iter()
                 .find(|k| &e.take_dir(k) == dir)
                 .and_then(|k| k.wind_h);
-            let settings = self.entry_settings(&m);
+            let settings = match library::beside_settings(dir, &m, &self.on_show(Some(&e.dir))) {
+                Ok(s) => s,
+                // The user's calibres file, which `err` names, failed:
+                // said as a read of the take is (Vernon 185).
+                Err(err) => {
+                    self.bench.test.poise_trial.read =
+                        Some(Err(format!("{}: {err}", dir.display())));
+                    return;
+                }
+            };
             jobs.push((dir.clone(), m, settings, wind_h));
         }
         let (tx, rx) = std::sync::mpsc::channel();
