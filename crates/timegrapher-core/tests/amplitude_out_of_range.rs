@@ -122,10 +122,14 @@ fn the_caveat_names_the_range_and_the_lift() {
              from the lift angle."
         )
     );
-    assert!(c
-        .long(None)
-        .unwrap()
-        .starts_with("No amplitude: at the lift angle used, 2 sides"));
+    assert_eq!(
+        c.long(None).as_deref(),
+        Some(
+            "No amplitude: at the lift angle used, 2 sides in 1 window read outside 100° × \
+             lift / 70 to 380°, and no window read both sides inside it. Every amplitude is \
+             worked out from the lift angle."
+        )
+    );
     // A few windows read both sides, under the floor (Norm 60, Hugh 67 on
     // #2625).
     let few = Caveat::AmplitudeOutOfRange(OutOfRange {
@@ -144,8 +148,8 @@ fn the_caveat_names_the_range_and_the_lift() {
     );
     assert_eq!(
         measure::Wait::OutOfRange.text(),
-        "Amplitude needs both sides read inside the lift angle's range (up to 380°) in \
-         enough windows: too few were at the lift angle used."
+        "Amplitude needs both sides read inside 100° × lift / 70 to 380° in enough \
+         windows: too few were at the lift angle used."
     );
     assert_eq!(c.reading_scope(), Some(measure::Scope::Amplitude));
     assert_eq!(MAX_AMPLITUDE_DEG, 380.0, "the words name the gate");

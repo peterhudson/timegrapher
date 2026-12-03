@@ -8,12 +8,16 @@ use super::{plural, Caveat};
 /// The range a side's amplitude is read in at the lift angle `lift_deg`,
 /// as the out-of-range words give it: "74° to 380°" at 52°
 /// ([`crate::amplitude::min_amplitude_deg`], #2853); where the lift is
-/// not known here, the range it sets.
+/// not known here, the rule: "100° × lift / 70 to 380°".
 pub(super) fn amplitude_range_words(lift_deg: Option<f64>) -> String {
-    use crate::amplitude::{min_amplitude_deg, MAX_AMPLITUDE_DEG};
+    use crate::amplitude::{
+        min_amplitude_deg, MAX_AMPLITUDE_DEG, SEARCH_LIFT_DEG, SEARCH_REACH_DEG,
+    };
     match lift_deg {
         Some(l) => format!("{:.0}° to {MAX_AMPLITUDE_DEG:.0}°", min_amplitude_deg(l)),
-        None => format!("the lift angle's range (up to {MAX_AMPLITUDE_DEG:.0}°)"),
+        None => format!(
+            "{SEARCH_REACH_DEG:.0}° × lift / {SEARCH_LIFT_DEG:.0} to {MAX_AMPLITUDE_DEG:.0}°"
+        ),
     }
 }
 
