@@ -207,9 +207,8 @@ pub struct LiveReading {
     /// ([`measure::fit_span::enough`], #2731), so no figures. On live's own
     /// reading `watch_heard` is false; where the figures come from a read
     /// as a file (the app, `record --live`) it stays true. Either way the
-    /// verdict heard a watch, so a trend counts it as heard and a stopped
-    /// or opened strip draws to it, as before the rule (Walter 135 on
-    /// #2831).
+    /// verdict heard a watch, so a trend counts it as heard, as before the
+    /// rule (Walter 135 on #2831).
     pub fit_waiting: bool,
     /// The rate's ±, from `measure::assess` as `analyze` and `session`
     /// give theirs: the scatter of 10 s windows over the run so far,

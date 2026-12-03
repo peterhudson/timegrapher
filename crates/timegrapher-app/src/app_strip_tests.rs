@@ -726,9 +726,10 @@ fn masked_beats_are_faint_under_the_hatching() {
     assert!(last_masked < first_line && last_masked < first_full);
 }
 
-/// The take's span ends at its newest beat or its newest reading, whichever
-/// is later, with none before there is either; with Fit on, the strip's
-/// newest edge is that end and never past it (#1256).
+/// Stopped, the take's span ends at the watch's last beat, with none before
+/// there is any: a heard reading whose window ends past that beat doesn't
+/// run it on (#2845). With Fit on, the strip's newest edge is that end and
+/// never past it (#1256).
 #[test]
 fn the_takes_span_ends_at_its_newest_beat_or_reading() {
     let empty = TimegrapherApp::with_devices(Vec::new(), None);
@@ -752,13 +753,13 @@ fn the_takes_span_ends_at_its_newest_beat_or_reading() {
     app.bench.results.trend = vec![reading(beat - 10.0)];
     assert_eq!(app.take_span(), Some((0.0, beat)));
     app.bench.results.trend = vec![reading(beat - 10.0), reading(beat + 5.0)];
-    assert_eq!(app.take_span(), Some((0.0, beat + 5.0)));
+    assert_eq!(app.take_span(), Some((0.0, beat)));
 
     app.bench.panes_view.strip_fit = true;
     app.bench.panes_view.strip_end = None;
-    assert_eq!(app.strip_end_s(), beat + 5.0);
+    assert_eq!(app.strip_end_s(), beat);
     app.bench.panes_view.strip_end = Some(1e9);
-    assert_eq!(app.strip_end_s(), beat + 5.0);
+    assert_eq!(app.strip_end_s(), beat);
     app.bench.panes_view.strip_end = Some(12.0);
     assert_eq!(app.strip_end_s(), 12.0);
     app.bench.panes_view.strip_fit = false;
@@ -1214,10 +1215,11 @@ fn a_watch_beating_to_the_end_fits_with_the_plain_length_hover() {
 /// A take opened that ends inside the wait after a dropout (#2731, Walter
 /// 135 on #2831): noise in place of the watch from 30 to 33 s, then the
 /// watch to 37 s. The readings at its end rest on too short a fit to give
-/// figures, but they still hear the watch, so the strip runs to its end,
-/// as it did before the rule, and no figure is shown there.
+/// figures, but they still hear the watch, so its trend counts them as
+/// heard, as it did before the rule, and no figure is shown there. Where
+/// the strip ends is core's last watch beat (#2845), which no reading moves.
 #[test]
-fn a_take_opened_inside_the_wait_after_a_dropout_runs_to_its_end() {
+fn a_take_opened_inside_the_wait_after_a_dropout_still_hears_the_watch() {
     use timegrapher_core::synth::{generate, SynthConfig};
     let cfg = SynthConfig {
         duration_s: 37.0,
@@ -1248,8 +1250,55 @@ fn a_take_opened_inside_the_wait_after_a_dropout_runs_to_its_end() {
     );
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.show_log(log, "dropout".into(), vec![], vec![]);
-    let end = app.take_span().expect("a span").1;
-    assert!(end > 36.5, "the strip ends at {end}");
     let last = app.bench.results.trend.last().expect("a trend");
+    assert!(last.t > 36.5, "the trend ends at {}", last.t);
     assert!(last.heard && last.rate_s_per_day.is_none(), "{last:?}");
+}
+
+/// A run-down, stopped and its charts read again over the whole take, as
+/// the window reads them on its next frame: the readings up to a window
+/// past the last beat still hold the watch's beats and are heard, and
+/// Fit still ends at the watch's last beat, where the cards' readings
+/// end (#2845). Read again here, not left to how far listening got
+/// before Stop, so every runner reads the same run.
+#[test]
+fn a_run_down_read_again_fits_to_its_last_beat() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-strip-reread-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "rundown again".into());
+    let tx = super::tests::queued_capture(&mut app, &base);
+    let cfg = SynthConfig {
+        duration_s: 40.0,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 270.0, |_| 0.0);
+    hear(&mut app, &tx, &audio.samples, 2000);
+    hear(&mut app, &tx, &vec![0.0; 48000 * 35], 42_000);
+    app.stop();
+    app.rebuild_trend();
+    let last = timegrapher_core::beats::last_watch_beat_s(
+        app.bench.recording.live.as_ref().unwrap().beats(),
+    )
+    .expect("the watch's beats");
+    let heard_after = app
+        .bench
+        .results
+        .trend
+        .iter()
+        .filter(|p| p.heard && p.t > last)
+        .count();
+    assert!(heard_after > 0, "a heard reading past {last}");
+    app.fit_strip();
+    assert!(app.strip_fitted());
+    assert_eq!(
+        app.take_span(),
+        Some((0.0, last)),
+        "Fit ends at the last beat"
+    );
+    assert_eq!(app.strip_end_s(), last);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
 }
