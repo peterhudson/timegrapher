@@ -86,8 +86,27 @@ impl LiveAnalyzer {
         let to = locks.get(i + 1).map_or(t, |n| n.from_s.min(t));
         let a = self.beats.partition_point(|b| b.time < lock.from_s);
         let z = self.beats.partition_point(|b| b.time <= to);
-        let rate = crate::timing::lock_rate(&self.beats[a..z.max(a)], lock.bph, &self.breaks);
+        let beats = &self.beats[a..z.max(a)];
+        let rate = crate::timing::lock_rate(beats, lock.bph, &self.lock_cuts(beats));
         Some((lock, rate))
+    }
+
+    /// Where a lock's rate ([`crate::timing::lock_rate`]) over `beats` is
+    /// cut: live's breaks, and every pause in the beats
+    /// ([`crate::clean::Cuts::fit_cuts`]), so the lock is judged on no fit
+    /// the headline cuts, as a saved read's lock is
+    /// ([`crate::analysis::lock_rate_of`]; Norm on #2405, #2802).
+    fn lock_cuts(&self, beats: &[Beat]) -> Vec<f64> {
+        // Only the span the lock's rate reads.
+        let t0 = beats.first().map_or(0.0, |b| b.time);
+        let beats = &beats[..beats.partition_point(|b| b.time < t0 + beats::GUESS_SPAN_S)];
+        let breaks: Vec<crate::breaks::Break> = (self.breaks.iter())
+            .map(|&audio_s| crate::breaks::Break {
+                audio_s,
+                gap_s: 0.0,
+            })
+            .collect();
+        crate::clean::Cuts::new(None, &breaks, &[]).fit_cuts(beats)
     }
 
     /// The beat rate heard that the rate set disagrees with at `t`
@@ -138,13 +157,17 @@ impl LiveAnalyzer {
         let (Some(bph), true, None) = (self.bph, self.found_bph, self.cfg.analysis.bph) else {
             return;
         };
-        let Some(lock) = self.locks.0.last_mut().filter(|l| l.bph == bph) else {
+        let Some(from_s) = (self.locks.0.last())
+            .filter(|l| l.bph == bph)
+            .map(|l| l.from_s)
+        else {
             return;
         };
-        let a = self.beats.partition_point(|b| b.time < lock.from_s);
-        let rate = crate::timing::lock_rate(&self.beats[a..], bph, &self.breaks);
+        let a = self.beats.partition_point(|b| b.time < from_s);
+        let beats = &self.beats[a..];
+        let rate = crate::timing::lock_rate(beats, bph, &self.lock_cuts(beats));
         let near = rate.and_then(|r| crate::timing::OffStandard::nearest_in_reach(bph, r));
-        if let Some(n) = near.filter(|&n| n != bph) {
+        if let (Some(n), Some(lock)) = (near.filter(|&n| n != bph), self.locks.0.last_mut()) {
             lock.bph = n;
             self.bph = Some(n);
             self.logged_bph = Some(n);
@@ -426,6 +449,34 @@ mod tests {
         l.template = Some(vec![7.0].into());
         l.back_to_watchs_lock();
         assert_eq!(l.template, Some(vec![7.0].into()));
+    }
+
+    /// A lock's rate is judged on no fit that crosses a pause in its beats
+    /// (#2802): 4 s of a 28,800 bph watch on its standard rate, a pause
+    /// of 3 s, and 3 s more counted on 100 ms late (a stop the count
+    /// carried across). Fitted straight across, the step reads as a rate
+    /// off every standard; each run on its own is on it.
+    #[test]
+    fn a_locks_rate_is_not_fitted_across_a_pause() {
+        let mut l = locked(&[(0.0, 4.0, 28_800)]);
+        let step = 0.125;
+        let n = l.beats.len() as i64;
+        for k in 0..24 {
+            let index = n + 24 + k;
+            l.beats.push(Beat {
+                index,
+                time: index as f64 * step + 0.1,
+                quality: 1.0,
+            });
+        }
+        assert!(!l.lock_off_standard(9.9));
+        let (_, rate) = l.lock_and_rate_at(9.9).expect("a lock");
+        assert!(rate.is_some_and(|r| r.abs() < 1.0), "{rate:?}");
+        // The same beats fitted across the pause, as live's lock was
+        // judged with only its breaks cut.
+        let across = crate::timing::lock_rate(&l.beats, 28_800, &l.breaks);
+        let off = crate::timing::OffStandard::of(None, 28_800, across);
+        assert!(off.is_some(), "{across:?}");
     }
 
     /// A template built again from the first chunk (#1327) is the lock's

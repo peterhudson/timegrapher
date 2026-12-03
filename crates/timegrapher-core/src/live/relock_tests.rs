@@ -359,3 +359,72 @@ fn a_lure_between_two_runs_of_the_watch_is_let_go() {
     let rate = live.reading_at(end, 60.0).rate_s_per_day.expect("a rate");
     assert!((rate - 5.0).abs() < 2.0, "rate {rate} s/d");
 }
+
+/// A watch at `first` bph for 15 s, 2 s of digital silence, then another
+/// at `second` for 30 s, at 30 dB with noise seeds `seed` and `seed` + 10,
+/// heard live on Auto in 0.1 s blocks: the seconds after the second
+/// watch's return at which Auto first held its rate, and at which a 10 s
+/// reading, asked each second, first gave a rate at it (#2801).
+fn swapped(first: u32, second: u32, seed: u64) -> (Option<f64>, Option<f64>) {
+    let watch = |bph: u32, duration_s: f64, seed: u64| {
+        let cfg = SynthConfig {
+            bph,
+            duration_s,
+            seed,
+            ..Default::default()
+        };
+        generate(&cfg, |_| 280.0, |_| 0.0).samples
+    };
+    let fs = SynthConfig::default().sample_rate;
+    let mut s = watch(first, 15.0, seed);
+    s.extend(vec![0.0; 2 * fs as usize]);
+    s.extend(watch(second, 30.0, seed + 10));
+    let back = 17.0;
+    let mut live = LiveAnalyzer::new(fs, LiveConfig::default());
+    let (mut locked, mut read) = (None, None);
+    let mut next = back + 1.0;
+    for c in s.chunks(fs as usize / 10) {
+        live.push(c);
+        let t = live.duration_s();
+        if locked.is_none() && t > back && live.bph() == Some(second) {
+            locked = Some(t - back);
+        }
+        if t + 1e-9 >= next {
+            let r = live.reading_at(next, 10.0);
+            if read.is_none() && r.bph == Some(second) && r.rate_s_per_day.is_some() {
+                read = Some(next - back);
+            }
+            next += 1.0;
+        }
+    }
+    (locked, read)
+}
+
+/// Another watch put on the stand after a silence too short to let the
+/// lock go: the old rate's template finds the new watch only where its
+/// beats fall on the old count, a beat a second or so, every one of them
+/// good. Fewer than [`LOCK_GOOD_SHARE`] of the beats the pass's sound
+/// holds at the locked rate doubts the lock, so the new watch is read
+/// (#2801: 17,570 then 28,800 was never read, Auto held 18,000).
+#[test]
+fn another_watch_after_a_short_silence_is_read() {
+    for seed in 1..=3 {
+        let (locked, read) = swapped(17_570, 28_800, seed);
+        let locked = locked.expect("locked on to the new watch");
+        assert!(locked <= 6.0, "seed {seed}: locked {locked} s after");
+        assert!(read.is_some_and(|r| r <= 10.0), "seed {seed}: {read:?}");
+    }
+}
+
+/// The new watch, heard only now and then at the old lock's rate (a
+/// pass's beats taken with a jump, then quiet passes): those passes do
+/// not end the quiet, so the old lock is let go [`QUIET_LET_GO_S`] after
+/// the new watch came, not once the old count happens to miss it for that
+/// long in a row (#2801: 28,800 then 18,000 locked 14.5 s after).
+#[test]
+fn a_watch_found_now_and_then_off_the_count_lets_the_lock_go() {
+    let (locked, read) = swapped(28_800, 18_000, 2);
+    let locked = locked.expect("locked on to the new watch");
+    assert!(locked <= 9.0, "locked {locked} s after");
+    assert!(read.is_some_and(|r| r <= 13.0), "{read:?}");
+}
