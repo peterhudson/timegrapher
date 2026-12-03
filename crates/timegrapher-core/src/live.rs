@@ -468,11 +468,12 @@ pub struct LiveAnalyzer {
     snr: Option<f32>,
     /// Passes in a row with no signal.
     quiet_passes: u32,
-    /// Quiet passes since Auto's lock last took beats on its count. A
-    /// pass that takes beats only with a jump does not end them: another
-    /// watch put on the stand after a short silence is found at the old
-    /// rate now and then, a beat or two off the count each time, and so
-    /// held the old lock however long it beat (#2801).
+    /// Quiet passes since Auto's lock last took beats on its count, or
+    /// beats the timing bore out. A pass that takes beats by their signal
+    /// figure only with a jump does not end them: another watch put on
+    /// the stand after a short silence is found at the old rate now and
+    /// then, a beat or two off the count each time, which held the old
+    /// lock for as long as that went on (#2801).
     lost_passes: u32,
     /// The step ([`by_timing::timing_step`]) the rate was last guessed over the held
     /// sound in, and the rate ([`Self::quiet_peaks`]).
@@ -567,7 +568,10 @@ const CANDIDATES_KEPT: usize = 2000;
 /// corpus takes heard live at their own rate (about 31,600 passes, the
 /// low-wind Peacock and the dying YM42 excerpt among them), the lowest
 /// was 0.70 and the 1st percentile 0.83 or more; the 12 passes under 0.75
-/// all guessed the locked rate.
+/// all guessed the locked rate. The share is of the beats the pass's
+/// sound holds at the locked rate where the template found fewer (#2801):
+/// heard live over the first 10 minutes of 35 corpus takes, that asked a
+/// guess 12 times more, and let no lock go.
 const LOCK_GOOD_SHARE: f64 = 0.75;
 
 /// The doubt that lets Auto's lock go, seconds: passes of doubt times
