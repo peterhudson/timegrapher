@@ -37,9 +37,9 @@ pub(super) fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
                 column_head_swatch(ui, FIGURE_W, h, unit, hint, swatch);
             }
             ui.end_row();
-            for (label, duration, cell) in &t.rows {
+            for (label, duration, cell, pm) in &t.rows {
                 tops.push(ui.cursor().top());
-                free_row(ui, (label, *duration, cell), None);
+                free_row(ui, (label, *duration, cell, *pm), None);
             }
             tops.push(ui.cursor().top());
             if t.read >= 2 {
@@ -47,9 +47,9 @@ pub(super) fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
             }
             // The 45° stops after the six's Average and Largest
             // Difference, set apart by a rule: in neither (Hugh on #1964).
-            for (label, _, duration, cell) in &t.extra {
+            for (label, _, duration, cell, pm) in &t.extra {
                 extra_tops.push(ui.cursor().top());
-                free_row(ui, (label, *duration, cell), Some(FORTY_FIVE_HINT));
+                free_row(ui, (label, *duration, cell, *pm), Some(FORTY_FIVE_HINT));
             }
             extra_tops.push(ui.cursor().top());
         });
@@ -76,9 +76,16 @@ pub fn free_table(
     six: TakeReadings,
     (upright, upright_rows): (TakeReadings, &[session::PositionRow]),
 ) -> FreeTable {
-    let rows: Vec<(String, f64, FreeCell)> = card_rows(t)
+    let rows: Vec<(String, f64, FreeCell, FigureSes)> = card_rows(t)
         .into_iter()
-        .map(|r| (position_label(r.position), r.duration_s, cell_of(&r)))
+        .map(|r| {
+            (
+                position_label(r.position),
+                r.duration_s,
+                cell_of(&r),
+                pms_of(&r),
+            )
+        })
         .collect();
     let read = rows
         .iter()
@@ -94,7 +101,7 @@ pub fn free_table(
         .filter(marked)
         .map(|r| {
             let (l, d) = (position_label(r.position), r.duration_s);
-            (l, r.position.common(), d, cell_of(r))
+            (l, r.position.common(), d, cell_of(r), pms_of(r))
         })
         .collect();
     let short = upright_rows
@@ -128,7 +135,7 @@ pub fn free_table(
 /// ended within its `settle_s` Settle, the first such stretch's times
 /// given (Hugh 102 on #2159).
 pub fn mark_ended_in_settle(t: &mut FreeTable, ended: &[(f64, f64, String)], settle_s: f64) {
-    for (label, _, cell) in &mut t.rows {
+    for (label, _, cell, _) in &mut t.rows {
         if *cell != FreeCell::NotMarked {
             continue;
         }
@@ -150,11 +157,18 @@ fn cell_of(r: &session::PositionRow) -> FreeCell {
     }
 }
 
+/// A read position's ±s: its reading's (core [`FigureSes::of`], #2085).
+fn pms_of(r: &session::PositionRow) -> FigureSes {
+    r.measurement
+        .as_ref()
+        .map_or(FigureSes::NONE, FigureSes::of)
+}
+
 /// One stop's row: its name (with `hint` on hover), Duration, Rate,
-/// Amplitude and Beat Error, as far as read.
+/// Amplitude and Beat Error, each with its ± (`pm`), as far as read.
 fn free_row(
     ui: &mut egui::Ui,
-    (label, duration, cell): (&str, f64, &FreeCell),
+    (label, duration, cell, pm): (&str, f64, &FreeCell, FigureSes),
     hint: Option<&str>,
 ) {
     let pal = theme::pal(ui);
@@ -192,11 +206,17 @@ fn free_row(
         }
         FreeCell::Read(rate, amp, be) => {
             right(ui, table_duration(duration), false, pal.text);
-            right(ui, signed(*rate, RATE), false, pal.trace_rate);
-            right(ui, plain(*amp, AMPLITUDE), false, pal.trace_amplitude);
             right(
                 ui,
-                plain(*be, BEAT_ERROR),
+                with_pm(*rate, pm.rate, RATE, true),
+                false,
+                pal.trace_rate,
+            );
+            let amp = with_pm(*amp, pm.amplitude, AMPLITUDE, false);
+            right(ui, amp, false, pal.trace_amplitude);
+            right(
+                ui,
+                with_pm(*be, pm.beat_error, BEAT_ERROR, false),
                 false,
                 pal.ink(pal.trace_beat_error),
             );

@@ -26,11 +26,13 @@ pub(crate) use free_grid::row_hover;
 pub use free_grid::{free_table, mark_ended_in_settle};
 use timegrapher_core::clock::ClockFit;
 use timegrapher_core::figure_text::base_digits::{AMPLITUDE, BEAT_ERROR, RATE};
-use timegrapher_core::figure_text::{duration_text, fixed_text, signed_text, true_minus};
+use timegrapher_core::figure_text::{
+    duration_text, figure_with_pm, fixed_text, signed_text, true_minus,
+};
 use timegrapher_core::library::TakeTest;
 use timegrapher_core::poise_picture::AVERAGE;
 use timegrapher_core::reading_text::WindHours;
-use timegrapher_core::session::{self, Measurement, Reading, SourcedFigures};
+use timegrapher_core::session::{self, FigureSes, Measurement, Reading, SourcedFigures};
 use timegrapher_core::steadiness::SeriesKind;
 use timegrapher_core::stream::BeatLog;
 use timegrapher_core::{complication, csv, poise, text_report};
@@ -1246,6 +1248,16 @@ pub(crate) fn plain(v: Option<f64>, d: usize) -> String {
     v.map_or_else(|| "—".to_string(), |x| true_minus(&fixed_text(x, d)))
 }
 
+/// A table cell's figure at `d` decimals with its ± after it where core
+/// gives one (core `figure_with_pm`: "+10.2 ± 0.3", the ± rounded up,
+/// #1576; #2085), a dash where there is no figure. `signed` for a rate.
+pub(crate) fn with_pm(v: Option<f64>, se: Option<f64>, d: usize, signed: bool) -> String {
+    v.map_or_else(
+        || "—".to_string(),
+        |x| true_minus(&figure_with_pm(x, se, d, signed)),
+    )
+}
+
 /// A table's title, in the pane's own type.
 fn heading(ui: &mut egui::Ui, text: &str, hint: &str) {
     let pal = theme::pal(ui);
@@ -1427,15 +1439,18 @@ fn table_grid(
                             let d = t.durations.get(i).copied().unwrap_or_default();
                             right_in(ui, fw, table_duration(d), false, pal.text);
                         }
-                        right_in(ui, fw, signed(*rate, RATE), false, pal.text);
+                        let pm = t.pms.get(i).copied().unwrap_or_default();
+                        right_in(ui, fw, with_pm(*rate, pm.rate, RATE, true), false, pal.text);
                         right_in(ui, from_w, signed(*from_mean, RATE), false, pal.text);
-                        right_in(ui, fw, plain(*amp, AMPLITUDE), false, pal.text);
+                        let amp = with_pm(*amp, pm.amplitude, AMPLITUDE, false);
+                        right_in(ui, fw, amp, false, pal.text);
                         let be_ink = if t.beat_error_dimmed.get(i).copied().unwrap_or(false) {
                             pal.text_secondary
                         } else {
                             pal.text
                         };
-                        right_in(ui, fw, plain(*be, BEAT_ERROR), false, be_ink).on_hover_text(
+                        let be = with_pm(*be, pm.beat_error, BEAT_ERROR, false);
+                        right_in(ui, fw, be, false, be_ink).on_hover_text(
                             t.beat_error_hovers.get(i).map(String::as_str).unwrap_or(""),
                         );
                     }
@@ -2171,6 +2186,10 @@ pub type Row = (String, Option<f64>, Option<f64>, Option<f64>, Option<f64>);
 /// rate less the mean, amplitude and beat error (a size), then the means.
 pub struct Table {
     pub rows: Vec<Row>,
+    /// Each row's ±s, written after its Rate, Amplitude and Beat Error
+    /// (core [`FigureSes`], #2085); none for a saved test's results,
+    /// which keep none.
+    pub pms: Vec<FigureSes>,
     /// The stops marked under 10 s, too short to read: each label and
     /// duration, shown in its slot as the Positions table shows it.
     pub short: Vec<(String, f64)>,
@@ -2257,6 +2276,7 @@ fn kept_figures(full: &FullWind) -> Vec<SourcedFigures> {
                 k.amplitude_deg,
                 k.beat_error_ms,
                 k.beat_error_source,
+                FigureSes::NONE,
             ))
         })
         .collect()
@@ -2286,9 +2306,10 @@ fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> T
             .collect(),
         beat_error_lines: ix.beat_error_lines(|p| kind.row_label(p)),
         beat_error_mean_hover: session::beat_error_source_label(ix.beat_error_source).into(),
+        pms: figures.iter().map(|f| f.5).collect(),
         rows: figures
             .iter()
-            .map(|&(p, rate, amp, be, _)| {
+            .map(|&(p, rate, amp, be, ..)| {
                 (
                     kind.row_label(p),
                     rate,
@@ -2336,7 +2357,8 @@ pub enum FreeCell {
 /// are core `session::positions_table`'s.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FreeTable {
-    pub rows: Vec<(String, f64, FreeCell)>,
+    /// Each position's label, duration, cell and ±s (#2085).
+    pub rows: Vec<(String, f64, FreeCell, FigureSes)>,
     /// Rate (s/d), amplitude (degrees) and beat error (ms).
     pub mean: [Option<f64>; 3],
     pub largest: [Option<f64>; 3],
@@ -2344,8 +2366,8 @@ pub struct FreeTable {
     pub read: usize,
     /// The 45° stops read in the take, after the six and outside their
     /// Average and Largest Difference (Peter, 2026-11-18, #1941): each
-    /// stop's label, code, duration and figures.
-    pub extra: Vec<(String, &'static str, f64, FreeCell)>,
+    /// stop's label, code, duration, figures and their ±s.
+    pub extra: Vec<(String, &'static str, f64, FreeCell, FigureSes)>,
     /// The six positions as readings, for the pane's exports with no test
     /// on the Bench (#1660).
     pub six: TakeReadings,

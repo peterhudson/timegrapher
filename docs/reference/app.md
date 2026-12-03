@@ -789,7 +789,8 @@ Position card is pressed, so a free take becomes a partial or full
 positions test:
 
 - **Columns:** Position, Duration, Rate (magenta), Amplitude (violet) and
-  Beat Error (amber).
+  Beat Error (amber), each figure with its ± after it where core gives
+  one ("+2.1 ± 0.3", as the table under a test writes it).
 - **Duration** is the time marked in the position, less the Settle at
   the start of each stretch and less masked time.
 - **The opening stretch,** before the first move, has no Settle cut from
@@ -826,7 +827,13 @@ Under the banner, the table fills in as each position is measured, read
 with core `session::measure` as `session` does (rate on the input's
 measured clock when there is one): each position by name ("Crown Up
 (CU, 3H)"), its rate, its rate less the mean of the positions measured,
-its amplitude and its beat error (a size); the position under way says
+its amplitude and its beat error (a size); the rate, amplitude and beat
+error each with its ± after it, "+2.1 ± 0.3": one standard error, core's
+for the reading (`session::FigureSes`), rounded up at the figure's place,
+the same ± the Dynamic Poise picture draws. A figure core gives no ± (too
+few values to read the noise from, #1576; a beat error from the drop)
+stands alone. The charts beside the table draw each position's ± as a bar
+through its dot, and their axis holds the bars (#2085). The position under way says
 it is settling, then "Measuring…" until it has 10 s, then shows its
 figures so far, in the accent colour, read again every second as This
 Take is. Then an Average row, a Largest Difference row (rate, D;
@@ -959,7 +966,8 @@ reads, for instance, "Dynamic Poise Test · … · 7H30, 2 of 8", and the
 strip marks the time **Not Used for Dynamic Poise Test**. The table lists
 the eight in the stand's order, each named by the hour ("Crown Down
 (9H)", core `Position::label`), with Rate, From Average, Amplitude and
-Beat Error, then an Average row; there is no Largest Difference, which is the six
+Beat Error, each but From Average with its ± as the Positions Test's
+table writes it, then an Average row; there is no Largest Difference, which is the six
 positions' figure. Beside it, or under it on a narrow pane, each rate is
 drawn at its hour with its ± (one standard error) in magenta, on a line
 from 12H to 12H with a mark every 45°, or round a watch face with 12H at

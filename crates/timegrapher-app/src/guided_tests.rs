@@ -774,6 +774,7 @@ fn unknown_saved_sources_stay_visible_but_do_not_enter_the_table_mean() {
                 Some(280.0),
                 Some(0.4),
                 None,
+                FigureSes::NONE,
             ),
             (
                 session::Position::CB,
@@ -781,6 +782,7 @@ fn unknown_saved_sources_stay_visible_but_do_not_enter_the_table_mean() {
                 Some(260.0),
                 Some(0.8),
                 None,
+                FigureSes::NONE,
             ),
         ],
         Vec::new(),
@@ -826,6 +828,7 @@ fn the_table_summary_is_the_session_values() {
             Some(280.0),
             Some(0.2),
             Some(session::BeatErrorSource::Unlock),
+            FigureSes::NONE,
         ),
         (
             P::CH,
@@ -833,6 +836,7 @@ fn the_table_summary_is_the_session_values() {
             Some(290.0),
             Some(0.4),
             Some(session::BeatErrorSource::Unlock),
+            FigureSes::NONE,
         ),
         (
             P::H3,
@@ -840,6 +844,7 @@ fn the_table_summary_is_the_session_values() {
             Some(250.0),
             Some(0.1),
             Some(session::BeatErrorSource::Unlock),
+            FigureSes::NONE,
         ),
     ];
     let t = table_of(&figures, Vec::new(), Kind::Positions);
@@ -867,6 +872,7 @@ fn the_table_summary_is_the_session_values() {
 #[test]
 fn the_table_is_written_for_a_spreadsheet() {
     let t = Table {
+        pms: Vec::new(),
         beat_error_hovers: Vec::new(),
         beat_error_dimmed: Vec::new(),
         beat_error_lines: Vec::new(),
@@ -919,9 +925,30 @@ fn position_sources_live_in_cell_hovers_with_one_summary() {
     use session::{BeatErrorSource as S, Position as P};
     let t = table_of(
         &[
-            (P::CH, Some(1.0), Some(270.0), Some(0.2), Some(S::Unlock)),
-            (P::CB, Some(2.0), Some(280.0), Some(0.8), Some(S::Drop)),
-            (P::H3, Some(3.0), Some(290.0), Some(0.4), Some(S::Unlock)),
+            (
+                P::CH,
+                Some(1.0),
+                Some(270.0),
+                Some(0.2),
+                Some(S::Unlock),
+                FigureSes::NONE,
+            ),
+            (
+                P::CB,
+                Some(2.0),
+                Some(280.0),
+                Some(0.8),
+                Some(S::Drop),
+                FigureSes::NONE,
+            ),
+            (
+                P::H3,
+                Some(3.0),
+                Some(290.0),
+                Some(0.4),
+                Some(S::Unlock),
+                FigureSes::NONE,
+            ),
         ],
         Vec::new(),
         Kind::Positions,
@@ -948,8 +975,22 @@ fn position_sources_live_in_cell_hovers_with_one_summary() {
 fn the_beat_error_note_shows_only_when_a_position_is_left_out() {
     use session::{BeatErrorSource as S, Position as P};
     let all = [
-        (P::CH, Some(1.0), Some(270.0), Some(0.2), Some(S::Unlock)),
-        (P::H3, Some(3.0), Some(290.0), Some(0.4), Some(S::Unlock)),
+        (
+            P::CH,
+            Some(1.0),
+            Some(270.0),
+            Some(0.2),
+            Some(S::Unlock),
+            FigureSes::NONE,
+        ),
+        (
+            P::H3,
+            Some(3.0),
+            Some(290.0),
+            Some(0.4),
+            Some(S::Unlock),
+            FigureSes::NONE,
+        ),
     ];
     assert!(table_of(&all, Vec::new(), Kind::Positions).notes.is_empty());
     let first = table_of(&all[..1], Vec::new(), Kind::Positions);
@@ -957,8 +998,22 @@ fn the_beat_error_note_shows_only_when_a_position_is_left_out() {
     assert_eq!(first.mean_beat_error, None);
     let poise = table_of(
         &[
-            (P::H3, Some(1.0), Some(270.0), Some(0.2), Some(S::Unlock)),
-            (P::H9, Some(3.0), Some(290.0), Some(0.4), Some(S::Drop)),
+            (
+                P::H3,
+                Some(1.0),
+                Some(270.0),
+                Some(0.2),
+                Some(S::Unlock),
+                FigureSes::NONE,
+            ),
+            (
+                P::H9,
+                Some(3.0),
+                Some(290.0),
+                Some(0.4),
+                Some(S::Drop),
+                FigureSes::NONE,
+            ),
         ],
         Vec::new(),
         Kind::Poise,
@@ -979,8 +1034,22 @@ fn a_position_from_the_drop_is_drawn_grey_under_its_key() {
     let draw = |drop_source: S| {
         let t = table_of(
             &[
-                (P::CH, Some(1.0), Some(270.0), Some(0.2), Some(S::Unlock)),
-                (P::CB, Some(2.0), Some(280.0), Some(0.8), Some(drop_source)),
+                (
+                    P::CH,
+                    Some(1.0),
+                    Some(270.0),
+                    Some(0.2),
+                    Some(S::Unlock),
+                    FigureSes::NONE,
+                ),
+                (
+                    P::CB,
+                    Some(2.0),
+                    Some(280.0),
+                    Some(0.8),
+                    Some(drop_source),
+                    FigureSes::NONE,
+                ),
             ],
             Vec::new(),
             Kind::Positions,
@@ -1635,13 +1704,30 @@ fn the_pane_says_the_next_step_once_set_up() {
 fn one_rated_row_of_two_has_no_average() {
     use timegrapher_core::session::Position as P;
     let figures = [
-        (P::CH, Some(2.0), Some(280.0), Some(0.2), None),
-        (P::CB, None, Some(270.0), None, None),
+        (
+            P::CH,
+            Some(2.0),
+            Some(280.0),
+            Some(0.2),
+            None,
+            FigureSes::NONE,
+        ),
+        (P::CB, None, Some(270.0), None, None, FigureSes::NONE),
     ];
     let t = table_of(&figures, Vec::new(), Kind::Positions);
     assert!(!session::has_mean(t.rows.iter().map(|r| r.1)));
     assert!(t.rows.iter().all(|r| r.2.is_none()), "{:?}", t.rows);
-    let both = [figures[0], (P::CB, Some(4.0), Some(270.0), Some(0.1), None)];
+    let both = [
+        figures[0],
+        (
+            P::CB,
+            Some(4.0),
+            Some(270.0),
+            Some(0.1),
+            None,
+            FigureSes::NONE,
+        ),
+    ];
     let t = table_of(&both, Vec::new(), Kind::Positions);
     assert!(t.rows.iter().all(|r| r.2.is_some()), "{:?}", t.rows);
 }
@@ -2114,4 +2200,78 @@ fn the_start_hover_and_footer_write_each_length_as_its_field_does() {
     assert!(t
         .footer_text()
         .starts_with("Each position settles 20 s and is measured for 45 s. Beat"));
+}
+
+/// The Positions Test's table writes each figure's ± after it where core
+/// gives the reading one (core `figure_with_pm`, #2085), and the figure
+/// alone where it gives none; From Average keeps no ±.
+#[test]
+fn the_positions_table_writes_each_figures_pm() {
+    // A short settle, so the synthetic watch is quicker to hear; each
+    // position measured for the default time, which reads a rate ±.
+    let (settle, measure) = (10.0, MEASURE_S);
+    let each = settle + measure;
+    let rates = [2.0, 4.0, -3.0, -1.0, 0.0, 6.0];
+    let cfg = SynthConfig {
+        duration_s: each * 6.0 + 1.0,
+        rate_s_per_day: 0.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |t| rates[((t / each) as usize).min(5)]);
+    let mut live = LiveAnalyzer::new(48000, LiveConfig::default());
+    for b in audio.samples.chunks(4800) {
+        live.push(b);
+    }
+    let log = crate::steady::log_of(&live).expect("beat rate");
+    let mut t = Test::new().timed(settle, measure);
+    t.tick(0.0);
+    for i in 1..=6 {
+        assert_eq!(t.tick(each * i as f64), Phase::Turn);
+        t.read_new(&log, None, &[], live.settled_s());
+        t.advance(each * i as f64);
+    }
+    t.finish(&log, None, &[]);
+    let texts: Vec<String> = drawn(&t, Phase::Finished, None)
+        .into_iter()
+        .map(|(s, _)| s)
+        .collect();
+    let readings = t.readings.as_ref().unwrap();
+    let mut with = 0;
+    for r in readings {
+        let m = &r.measurement;
+        let se = FigureSes::of(m);
+        for (cell, pm) in [
+            (with_pm(m.rate_s_per_day, se.rate, RATE, true), se.rate),
+            (
+                with_pm(m.amplitude_deg, se.amplitude, AMPLITUDE, false),
+                se.amplitude,
+            ),
+            (
+                with_pm(m.beat_error(), se.beat_error, BEAT_ERROR, false),
+                se.beat_error,
+            ),
+        ] {
+            assert!(texts.contains(&cell), "{}: {cell} in {texts:?}", r.label);
+            assert_eq!(cell.contains(" ± "), pm.is_some(), "{cell}");
+            with += usize::from(pm.is_some());
+        }
+    }
+    assert_eq!(with, 18, "every figure of the six has its ±");
+}
+
+/// A cell's ± is core's, rounded up at the figure's place (#1576); no ±,
+/// the figure alone; no figure, a dash.
+#[test]
+fn a_cells_pm_is_cores_rounded_up() {
+    assert_eq!(
+        with_pm(Some(-1.26), Some(0.21), RATE, true),
+        "\u{2212}1.3 ± 0.3"
+    );
+    assert_eq!(with_pm(Some(2.0), None, RATE, true), "+2.0");
+    assert_eq!(with_pm(Some(281.4), Some(0.3), AMPLITUDE, false), "281 ± 1");
+    assert_eq!(
+        with_pm(Some(0.3), Some(0.011), BEAT_ERROR, false),
+        "0.30 ± 0.02"
+    );
+    assert_eq!(with_pm(None, Some(0.2), RATE, true), "—");
 }

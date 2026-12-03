@@ -39,6 +39,12 @@ pub struct Lane {
     pub name: String,
     /// This test's figure, `None` where it has none.
     pub value: Option<f64>,
+    /// Its standard error, drawn as a bar through the dot, `value` ±
+    /// `pm` ([`crate::session::FigureSes`], #2085); `None` where core
+    /// gives none. Not yet in the JSON: the report and the MCP view draw
+    /// no bar (#2893).
+    #[serde(skip)]
+    pub pm: Option<f64>,
     /// The full-wind test's figure at this position, on a later state.
     pub full_wind: Option<f64>,
     /// `value` and `full_wind` as written beside a chart's title and in a
@@ -117,6 +123,18 @@ fn figure(v: &PositionValue, kind: SeriesKind) -> Option<f64> {
         SeriesKind::BeatError => v.beat_error_ms,
     }
     .filter(|x| x.is_finite())
+}
+
+/// The standard error of a position's figure for `kind`, where it has
+/// that figure and core gives it one.
+fn figure_se(v: &PositionValue, kind: SeriesKind) -> Option<f64> {
+    figure(v, kind)?;
+    match kind {
+        SeriesKind::Rate => v.ses.rate,
+        SeriesKind::Amplitude => v.ses.amplitude,
+        SeriesKind::BeatError => v.ses.beat_error,
+    }
+    .filter(|e| e.is_finite() && *e > 0.0)
 }
 
 /// A figure with its unit as a screen writes it, a negative one with a
@@ -304,6 +322,7 @@ pub fn position_line_over(
                 group,
                 name,
                 value,
+                pm: figure_se(v, kind),
                 full_wind: earlier,
                 text,
                 full_wind_text,
@@ -314,10 +333,13 @@ pub fn position_line_over(
         }
     }
     let averages = average_lines(state, kind);
+    // The axis holds each ± bar whole.
+    let bar = |l: &Lane| l.value.zip(l.pm).map(|(v, e)| [v - e, v + e]);
     let drawn: Vec<f64> = lanes
         .iter()
         .flat_map(|l| [l.value, l.full_wind])
         .flatten()
+        .chain(lanes.iter().filter_map(bar).flatten())
         .chain(averages.iter().map(|a| a.value))
         .collect();
     let extent = (!drawn.is_empty()).then(|| {
@@ -427,7 +449,7 @@ pub fn test_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::{sourced_indices, BeatErrorSource};
+    use crate::session::{sourced_indices, BeatErrorSource, FigureSes};
 
     fn figures(rates: &[(Position, f64, f64)]) -> Vec<SourcedFigures> {
         rates
@@ -439,6 +461,7 @@ mod tests {
                     Some(a),
                     Some(0.2),
                     Some(BeatErrorSource::Unlock),
+                    FigureSes::NONE,
                 )
             })
             .collect()
@@ -498,6 +521,7 @@ mod tests {
                     Some(270.0),
                     Some(b),
                     Some(BeatErrorSource::Unlock),
+                    FigureSes::NONE,
                 )
             })
             .collect();
@@ -716,7 +740,14 @@ mod tests {
     #[test]
     fn ten_positions_draw_ten_lanes_and_average_the_six() {
         let mut ten = six(0.0);
-        ten.push((Position::H1h30, Some(100.0), Some(250.0), None, None));
+        ten.push((
+            Position::H1h30,
+            Some(100.0),
+            Some(250.0),
+            None,
+            None,
+            FigureSes::NONE,
+        ));
         let six_only = vec![sourced_indices(Some(0.0), &ten)];
         let every = vec![sourced_indices_over(Some(0.0), &ten, &Position::TEN)];
         let lines = state_lines_over(&six_only, &every);
@@ -734,7 +765,14 @@ mod tests {
     #[test]
     fn a_test_draws_by_the_session_rule() {
         let mut more = six(9.0);
-        more.push((Position::H1h30, Some(100.0), Some(250.0), None, None));
+        more.push((
+            Position::H1h30,
+            Some(100.0),
+            Some(250.0),
+            None,
+            None,
+            FigureSes::NONE,
+        ));
         let late = test_lines(
             Some(24.0),
             &six(-3.0),
@@ -794,5 +832,42 @@ mod tests {
                 assert_eq!(a.value, b.value, "each its own amplitude");
             }
         }
+    }
+
+    /// Each lane carries its figure's ± from core (#2085), none where the
+    /// figure has none, and the axis holds every ± bar whole: a Dial Up
+    /// rate of +2.0 ± 9.0 s/d reaches −7 and +11, past the dots alone.
+    #[test]
+    fn a_lane_carries_its_pm_and_the_axis_holds_its_bar() {
+        let mut figs = six(0.0);
+        figs[0].5 = FigureSes {
+            rate: Some(9.0),
+            amplitude: Some(2.0),
+            beat_error: None,
+        };
+        let st = sourced_indices(Some(0.0), &figs);
+        let line = position_line(&st, None, SeriesKind::Rate);
+        let du = line.lanes.iter().find(|l| l.position == "DU").unwrap();
+        assert_eq!((du.value, du.pm), (Some(2.0), Some(9.0)));
+        assert!(line
+            .lanes
+            .iter()
+            .filter(|l| l.position != "DU")
+            .all(|l| l.pm.is_none()));
+        let [lo, hi] = line.extent.unwrap();
+        assert!(lo <= -7.0 && hi >= 11.0, "{lo} {hi}");
+        let [alo, ahi, _] = line.axis.unwrap();
+        assert!(alo <= -7.0 && ahi >= 11.0, "{alo} {ahi}");
+        let bare = position_line(
+            &sourced_indices(Some(0.0), &six(0.0)),
+            None,
+            SeriesKind::Rate,
+        );
+        assert!(bare.extent.unwrap()[0] > -7.0, "no ±, no wider axis");
+        let be = position_line(&st, None, SeriesKind::BeatError);
+        assert!(be.lanes.iter().all(|l| l.pm.is_none()), "no beat error ±");
+        let amp = position_line(&st, None, SeriesKind::Amplitude);
+        let du = amp.lanes.iter().find(|l| l.position == "DU").unwrap();
+        assert_eq!(du.pm, Some(2.0));
     }
 }

@@ -1595,6 +1595,10 @@ pub struct PositionValue {
     pub beat_error_ms: Option<f64>,
     /// Readings averaged into this value.
     pub readings: usize,
+    /// The ± of each figure ([`FigureSes`], #2085). Not yet in the JSON:
+    /// the reports and the MCP view give no ± on these (#2893).
+    #[serde(skip)]
+    pub ses: FigureSes,
     /// Source and input counts for this aggregate's beat-error statistic.
     pub beat_error_source: Option<BeatErrorSource>,
     pub beat_error_sources: BeatErrorSources,
@@ -1703,16 +1707,7 @@ pub(crate) use session_wind::{wind_key, wind_keys};
 fn state(wind_h: Option<f64>, readings: &[&Reading], over: &[Position]) -> StateIndices {
     let figures: Vec<SourcedFigures> = readings
         .iter()
-        .map(|r| {
-            let m = &r.measurement;
-            (
-                r.position,
-                m.rate_s_per_day,
-                m.amplitude_deg,
-                m.beat_error(),
-                m.beat_error_source,
-            )
-        })
+        .map(|r| sourced(r.position, &r.measurement))
         .collect();
     sourced_indices_over(wind_h, &figures, over)
 }
@@ -1723,9 +1718,9 @@ fn state(wind_h: Option<f64>, readings: &[&Reading], over: &[Position]) -> State
 #[path = "session_aggregates.rs"]
 mod session_aggregates;
 pub use session_aggregates::{
-    comparison, group_mean, has_mean, judge_rows_lock, position_rows, positions_table,
-    sourced_indices, sourced_indices_over, Comparison, LiftGap, PositionGroup, PositionRow,
-    PositionsTable, SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS,
+    comparison, group_mean, has_mean, judge_rows_lock, mean_se, position_rows, positions_table,
+    sourced, sourced_indices, sourced_indices_over, Comparison, FigureSes, LiftGap, PositionGroup,
+    PositionRow, PositionsTable, SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS,
     POSITION_MIN_S,
 };
 
