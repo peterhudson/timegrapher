@@ -99,7 +99,7 @@ mod tests {
                 x = x
                     .wrapping_mul(6_364_136_223_846_793_005)
                     .wrapping_add(1_442_695_040_888_963_407);
-                (x >> 33) % 3 != 0
+                !(x >> 33).is_multiple_of(3)
             })
             .map(|i| beat(i, 0.8))
             .collect();
