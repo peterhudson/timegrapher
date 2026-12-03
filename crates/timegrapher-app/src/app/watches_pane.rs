@@ -1390,7 +1390,7 @@ impl TimegrapherApp {
             if watches::TakeReadings::read_for(t, &dir) {
                 self.watches_view.take_readings.want(&dir, &at, ctx);
             } else if library::take_test(&dir) == Some(library::TakeTest::Poise) {
-                // The take's stamp only when the library or the Bench has
+                // The take's stamp only when the library's revision has
                 // changed since it was last asked: a scan that changed
                 // nothing it reads doesn't read it again.
                 let key = || crate::take_readings::poise_rows::PoiseKey {

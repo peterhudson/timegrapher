@@ -1987,22 +1987,7 @@ fn a_poise_takes_row_shows_the_average_its_pane_shows() {
     assert!(want.iter().all(Option::is_some), "{want:?}");
     let last = kept.last().unwrap().measurement.rate_s_per_day;
     assert!(last.is_some() && last != want[0], "{last:?} {want:?}");
-    // On Auto, a lock off every standard rate withholds each stop's rate
-    // and keeps its amplitude and beat error (#2253): the row's figures
-    // are still the pane's, and its counts the stops behind each, not
-    // none (Norm 134 on #2877).
-    let mut withheld = kept.clone();
-    for r in &mut withheld {
-        r.measurement.rate_s_per_day = None;
-    }
-    let off = crate::take_readings::poise_rows::PoiseMeans::of(&withheld);
-    let t = guided::table(&withheld, guided::Kind::Poise);
-    assert_eq!(
-        off.figures,
-        [t.mean_rate, t.mean_amplitude, t.mean_beat_error]
-    );
-    assert!(off.figures[0].is_none() && off.figures[1].is_some() && off.figures[2].is_some());
-    assert_eq!(off.counts, [0, stops.len(), stops.len()]);
+    counts_follow_core(&kept, stops.len());
     drop(app);
     // The take as a watch's, in its takes folder.
     let watch = base.join("w");
@@ -2072,4 +2057,48 @@ fn a_poise_takes_row_shows_the_average_its_pane_shows() {
     // asked before it was marked, may still run).
     assert!(!fresh.watches_view.take_readings.poise().being_read(&dir));
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The stops of a saved take, `kept`, `n` of them, read for a Dynamic
+/// Poise row with every rate withheld and with Beat Error from mixed
+/// sources: the figures are the pane table's, and each count the stops
+/// that figure's Average is over (Norm 134 on #2877).
+fn counts_follow_core(kept: &[timegrapher_core::session::Reading], n: usize) {
+    // On Auto, a lock off every standard rate withholds each stop's rate
+    // and keeps its amplitude and beat error (#2253): the row's figures
+    // are still the pane's, and its counts the stops behind each, not
+    // none (Norm 134 on #2877).
+    let mut withheld = kept.to_vec();
+    for r in &mut withheld {
+        r.measurement.rate_s_per_day = None;
+    }
+    let off = crate::take_readings::poise_rows::PoiseMeans::of(&withheld);
+    let t = guided::table(&withheld, guided::Kind::Poise);
+    assert_eq!(
+        off.figures,
+        [t.mean_rate, t.mean_amplitude, t.mean_beat_error]
+    );
+    assert!(off.figures[0].is_none() && off.figures[1].is_some() && off.figures[2].is_some());
+    assert_eq!(off.counts, [0, n, n]);
+    assert_eq!(off.read, off.counts);
+    // Mixed sources, three stops from the unlock and two from the drop:
+    // the Beat Error's count is its chosen source's alone (core
+    // `group_count`), the stops its Average is over (Norm 134).
+    let mut mixed = kept.to_vec();
+    for r in mixed.iter_mut().skip(3) {
+        let m = &mut r.measurement;
+        m.beat_error_unlock_ms = None;
+        m.beat_error_ms = Some(0.5);
+        m.beat_error_source = Some(timegrapher_core::session::BeatErrorSource::Drop);
+    }
+    let part = crate::take_readings::poise_rows::PoiseMeans::of(&mixed);
+    let t = guided::table(&mixed, guided::Kind::Poise);
+    assert_eq!(part.figures[2], t.mean_beat_error);
+    assert!(part.figures[2].is_some());
+    assert_eq!(part.counts, [n, n, 3]);
+    assert_eq!(part.read, [n; 3], "all five read a Beat Error");
+    assert!(
+        !part.beat_error_lines.is_empty(),
+        "the table says two are left out"
+    );
 }

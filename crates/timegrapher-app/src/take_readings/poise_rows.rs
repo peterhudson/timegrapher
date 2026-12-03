@@ -24,19 +24,25 @@ pub type Figures = [Option<f64>; 3];
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PoiseMeans {
     pub figures: Figures,
-    /// For Rate, Amplitude and Beat Error, the upright positions with
-    /// that figure: each once, however often it was read.
+    /// For Rate, Amplitude and Beat Error, the upright positions its
+    /// Average is over (core `session::group_count`): each once, however
+    /// often it was read; a Beat Error's of its chosen source alone; 0
+    /// where there is no Average.
     pub counts: [usize; 3],
+    /// For each, the upright positions that read it at all, averaged or
+    /// not: a Beat Error read at one stop, or from two sources one each,
+    /// has no Average (core `session::MEAN_LEAST_POSITIONS`).
+    pub read: [usize; 3],
     pub beat_error_lines: Vec<String>,
 }
 
 impl PoiseMeans {
     /// The Average row the pane shows for the take's `readings`, its
     /// upright stops read for 10 s or more: its figures from the pane's
-    /// table, and their counts from the positions core averages them
-    /// over (`session::sourced_indices_over` on the table's own figures
-    /// and positions), so the count is of the stops behind each figure
-    /// shown (Norm 134 on #2877).
+    /// table, and their counts from core's own selection
+    /// (`session::group_count` on `sourced_indices_over` of the table's
+    /// own figures and positions), so each count is of the stops behind
+    /// the figure shown (Norm 134 on #2877).
     pub fn of(readings: &[Reading]) -> PoiseMeans {
         let t = guided::table(readings, guided::Kind::Poise);
         let over: Vec<_> = guided::Kind::Poise
@@ -46,18 +52,21 @@ impl PoiseMeans {
             .collect();
         let figures = timegrapher_core::text_report::figures(readings);
         let ix = timegrapher_core::session::sourced_indices_over(None, &figures, &over);
-        let count = |f: fn(&PositionValue) -> Option<f64>| {
+        let count = |kind| timegrapher_core::session::group_count(&ix.positions, kind, None);
+        let read = |f: fn(&PositionValue) -> Option<f64>| {
             ix.positions
                 .iter()
                 .filter(|v| f(v).is_some_and(f64::is_finite))
                 .count()
         };
+        use timegrapher_core::steadiness::SeriesKind::{Amplitude, BeatError, Rate};
         PoiseMeans {
             figures: [t.mean_rate, t.mean_amplitude, t.mean_beat_error],
-            counts: [
-                count(|v| v.rate_s_per_day),
-                count(|v| v.amplitude_deg),
-                count(|v| v.beat_error_ms),
+            counts: [count(Rate), count(Amplitude), count(BeatError)],
+            read: [
+                read(|v| v.rate_s_per_day),
+                read(|v| v.amplitude_deg),
+                read(|v| v.beat_error_ms),
             ],
             beat_error_lines: t.beat_error_lines,
         }

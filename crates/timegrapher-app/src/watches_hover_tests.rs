@@ -589,14 +589,10 @@ fn a_positions_test_with_nothing_measured_shows_a_dash() {
     assert!(!take_cells(&take, one, None)[3..6].contains(&"—".to_string()));
 }
 
-/// A Dynamic Poise Test's row (#2010): blank, not dim, while its stops
-/// are read again or when they couldn't be, its hover saying which; once
-/// read, the Average row's figures, never a dash, its hover saying what
-/// they are an Average of; and the dim dash when no stop was measured.
-#[test]
-fn a_dynamic_poise_tests_row_shows_its_average_once_read() {
-    use crate::take_readings::poise_rows::PoiseMeans;
-    let dir = std::env::temp_dir().join(format!("tg-app-poise-avg-{}", std::process::id()));
+/// A Dynamic Poise Test's take, marked by its file, in a folder of its
+/// own named for `name`; with its library entry.
+fn poise_take(name: &str) -> (PathBuf, Take) {
+    let dir = std::env::temp_dir().join(format!("tg-app-poise-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
@@ -617,25 +613,72 @@ fn a_dynamic_poise_tests_row_shows_its_average_once_read() {
         power_reserve: None,
         wind_h: None,
     };
-    let row = |state: Option<PoiseRow>| {
-        let mut readings = TakeReadings::default();
-        if let Some(s) = state {
-            readings.poise_mut().set(&dir, s);
-        }
-        let cx = TakesContext {
-            others: &[],
-            writable: true,
-            keeping: None,
-            unsorted: false,
-            picked: None,
-            on_show: None,
-            held: None,
-            writing: None,
-            readings: &readings,
-        };
-        let (cells, dim) = row_cells(&take, &dir, &cx);
-        (cells, dim, take_hover(&take, &cx, &dir, None, None))
+    (dir, take)
+}
+
+/// The take's row cells, whether they are dim, and its hover, with its
+/// Dynamic Poise row at `state`.
+fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], bool, String) {
+    let mut readings = TakeReadings::default();
+    if let Some(s) = state {
+        readings.poise_mut().set(dir, s);
+    }
+    let cx = TakesContext {
+        others: &[],
+        writable: true,
+        keeping: None,
+        unsorted: false,
+        picked: None,
+        on_show: None,
+        held: None,
+        writing: None,
+        readings: &readings,
     };
+    let (cells, dim) = row_cells(take, dir, &cx);
+    (cells, dim, take_hover(take, &cx, dir, None, None))
+}
+
+/// A Dynamic Poise row read, its figures over `n` positions each.
+fn poise_read(n: usize, figures: [Option<f64>; 3]) -> Option<PoiseRow> {
+    poise_counted([n; 3], figures, &[])
+}
+
+/// A Dynamic Poise row read, each figure over its count of positions,
+/// with the table's Beat Error `lines`.
+fn poise_counted(
+    counts: [usize; 3],
+    figures: [Option<f64>; 3],
+    lines: &[&str],
+) -> Option<PoiseRow> {
+    poise_averaged(counts, counts, figures, lines)
+}
+
+/// [`poise_counted`] with `read` positions reading each figure, more
+/// than its Average is over where it has none.
+fn poise_averaged(
+    counts: [usize; 3],
+    read: [usize; 3],
+    figures: [Option<f64>; 3],
+    lines: &[&str],
+) -> Option<PoiseRow> {
+    Some(PoiseRow::Read(Ok(
+        crate::take_readings::poise_rows::PoiseMeans {
+            figures,
+            counts,
+            read,
+            beat_error_lines: lines.iter().map(|l| l.to_string()).collect(),
+        },
+    )))
+}
+
+/// A Dynamic Poise Test's row (#2010): blank, not dim, while its stops
+/// are read again or when they couldn't be, its hover saying which; once
+/// read, the Average row's figures, never a dash, its hover saying what
+/// they are an Average of; and the dim dash when no stop was measured.
+#[test]
+fn a_dynamic_poise_tests_row_shows_its_average_once_read() {
+    let (dir, take) = poise_take("avg");
+    let row = |state: Option<PoiseRow>| poise_row(&take, &dir, state);
     for (state, says) in [
         (None, "being read from the take's stops"),
         (Some(PoiseRow::Reading), "being read from the take's stops"),
@@ -653,14 +696,7 @@ fn a_dynamic_poise_tests_row_shows_its_average_once_read() {
             "{hover}"
         );
     }
-    let read = |n, figures| {
-        Some(PoiseRow::Read(Ok(PoiseMeans {
-            figures,
-            counts: [n; 3],
-            beat_error_lines: Vec::new(),
-        })))
-    };
-    let (cells, dim, hover) = row(read(3, [Some(-2.04), Some(271.4), Some(0.314)]));
+    let (cells, dim, hover) = row(poise_read(3, [Some(-2.04), Some(271.4), Some(0.314)]));
     assert_eq!(&cells[3..6], ["−2.0", "271", "0.31"], "{cells:?}");
     assert!(!dim);
     assert!(
@@ -669,32 +705,104 @@ fn a_dynamic_poise_tests_row_shows_its_average_once_read() {
         ),
         "{hover}"
     );
-    let (_, _, hover) = row(read(1, [Some(1.0), Some(280.0), Some(0.2)]));
+    let (_, _, hover) = row(poise_read(1, [Some(1.0), Some(280.0), Some(0.2)]));
     assert!(
         hover.contains("Error: the one upright position measured."),
         "{hover}"
     );
+    let (cells, dim, hover) = row(poise_read(0, [None; 3]));
+    assert_eq!(&cells[3..6], ["—", "—", "—"], "{cells:?}");
+    assert!(dim);
+    assert!(hover.contains("no upright position measured."), "{hover}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Dynamic Poise row whose figures are over different stops says how
+/// many each is over (Norm 134, Hugh 117 on #2877): every rate withheld
+/// on Auto, one stop with no Beat Error, Beat Error from mixed sources
+/// (the chosen source's count, never all), and none averaged.
+#[test]
+fn a_dynamic_poise_rows_hover_counts_each_figures_stops() {
+    let (dir, take) = poise_take("counts");
+    let row = |state: Option<PoiseRow>| poise_row(&take, &dir, state);
     // On Auto with every rate withheld (#2253), the Amplitude and Beat
     // Error still show, and the hover counts the positions behind each,
     // with the table's Beat Error lines (Norm 134 on #2877).
-    let (cells, dim, hover) = row(Some(PoiseRow::Read(Ok(PoiseMeans {
-        figures: [None, Some(279.45), Some(0.40)],
-        counts: [0, 5, 5],
-        beat_error_lines: vec!["Beat Error from the unlock.".into()],
-    }))));
+    let (cells, dim, hover) = row(poise_counted(
+        [0, 5, 5],
+        [None, Some(279.45), Some(0.40)],
+        &["Beat Error from the unlock."],
+    ));
     assert_eq!(&cells[3..6], ["", "279", "0.40"], "{cells:?}");
     assert!(!dim);
     assert!(
         hover.contains(
-            "\n\nRate: no upright position measured.\nAmplitude: Average of the 5 upright \
-             positions measured.\nBeat Error: Average of the 5 upright positions measured.\n\n\
-             Beat Error from the unlock."
+            "\n\nRate: none of the 5 upright positions measured gives one.\nAmplitude: Average \
+             of the 5 upright positions measured.\nBeat Error: Average of the 5 upright \
+             positions measured.\n\nBeat Error from the unlock."
         ),
         "{hover}"
     );
-    let (cells, dim, hover) = row(read(0, [None; 3]));
-    assert_eq!(&cells[3..6], ["—", "—", "—"], "{cells:?}");
-    assert!(dim);
-    assert!(hover.contains("no upright position measured."), "{hover}");
+    // One stop with no Beat Error (Walter 147, Hugh 117).
+    let (cells, _, hover) = row(poise_counted(
+        [1, 1, 0],
+        [Some(1.0), Some(280.0), None],
+        &[],
+    ));
+    assert_eq!(&cells[3..6], ["+1.0", "280", ""], "{cells:?}");
+    assert!(
+        hover.ends_with(
+            "\nBeat Error: the one upright position measured doesn't give one.\n\n\
+             Click to pick this take, double-click to open it. Right-click for more."
+        ),
+        "{hover}"
+    );
+    // Three stops from the unlock and two from the drop: the Beat Error
+    // is the Average of the three, never of five (Norm 134 on #2877).
+    let note = "Beat Error average is over the 3 positions read from the unlock.";
+    let (_, _, hover) = row(poise_counted(
+        [5, 5, 3],
+        [Some(1.0), Some(280.0), Some(0.3)],
+        &["Beat Error from the Unlock.", note],
+    ));
+    assert!(
+        hover.contains("\nBeat Error: Average of the 3 upright positions measured.\n\n"),
+        "{hover}"
+    );
+    assert!(!hover.contains("Rate, Amplitude and Beat Error"), "{hover}");
+    // One from each: no Beat Error average, so no count claiming one;
+    // the table's line says why.
+    let why = "No Beat Error average: only 9H is read from the unlock.";
+    let (cells, _, hover) = row(poise_averaged(
+        [2, 2, 0],
+        [2, 2, 2],
+        [Some(1.0), Some(280.0), None],
+        &[why],
+    ));
+    assert_eq!(cells[5], "", "{cells:?}");
+    assert!(
+        hover.contains(&format!(
+            "Rate: Average of the 2 upright positions measured.\nAmplitude: Average of the 2 \
+             upright positions measured.\nBeat Error: no Average of the 2 upright positions \
+             measured.\n\n{why}"
+        )),
+        "{hover}"
+    );
+    // One stop that reads a Beat Error: a mean of one is no Average
+    // (Walter 147's one-stop take).
+    let (cells, _, hover) = row(poise_averaged(
+        [1, 1, 0],
+        [1, 1, 1],
+        [Some(1.0), Some(280.0), None],
+        &[],
+    ));
+    assert_eq!(cells[5], "", "{cells:?}");
+    assert!(
+        hover.contains(
+            "Rate: the one upright position measured.\nAmplitude: the one upright position \
+             measured.\nBeat Error: no Average of the one upright position measured."
+        ),
+        "{hover}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

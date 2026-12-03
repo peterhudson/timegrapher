@@ -1609,8 +1609,10 @@ fn poise_unread(test: Option<(TakeTest, [Option<f64>; 3])>, poise: Option<&Poise
 /// stand for, the upright positions behind each, or where their read is.
 /// One line for the three when they are over the same positions, else a
 /// line each (Norm 134 on #2877: on Auto with every rate withheld, the
-/// Amplitude and Beat Error still stand for their positions); then the
-/// table's Beat Error lines, as a Positions Test's row gives them.
+/// Amplitude and Beat Error still stand for their positions), a figure
+/// with none saying the stops measured give none (Hugh 117), or that
+/// those that give it have no Average; then the table's Beat Error
+/// lines, as a Positions Test's row gives them, which say why.
 fn poise_hover(poise: Option<&PoiseRow>) -> String {
     let of = |n: usize| match n {
         0 => "no upright position measured".to_string(),
@@ -1620,17 +1622,31 @@ fn poise_hover(poise: Option<&PoiseRow>) -> String {
     let text = match poise {
         Some(PoiseRow::Read(Ok(p))) => {
             let [rate, amp, be] = p.counts;
-            let mut text = if rate == amp && amp == be {
+            let most = p.read.into_iter().max().unwrap_or(0);
+            // A figure with no Average: none of the stops measured gives
+            // it (Hugh 117), or those that do are too few or of two
+            // sources for one, which the Beat Error lines then say.
+            let none = |name: &str, read: usize| match (read, most) {
+                (0, 1) => format!("{name}: the one upright position measured doesn't give one."),
+                (0, m) => format!("{name}: none of the {m} upright positions measured gives one."),
+                (1, _) => format!("{name}: no Average of the one upright position measured."),
+                (r, _) => format!("{name}: no Average of the {r} upright positions measured."),
+            };
+            let explained = !p.beat_error_lines.is_empty();
+            let mut text = if rate == amp && amp == be && p.read == p.counts {
                 format!("Rate, Amplitude and Beat Error: {}.", of(rate))
             } else {
                 ["Rate", "Amplitude", "Beat Error"]
                     .iter()
-                    .zip(p.counts)
-                    .map(|(name, n)| format!("{name}: {}.", of(n)))
+                    .zip(p.counts.into_iter().zip(p.read))
+                    .map(|(name, (n, read))| match n {
+                        0 => none(name, read),
+                        n => format!("{name}: {}.", of(n)),
+                    })
                     .collect::<Vec<_>>()
                     .join("\n")
             };
-            if !p.beat_error_lines.is_empty() {
+            if explained {
                 text.push_str(&format!("\n\n{}", p.beat_error_lines.join(" ")));
             }
             text
