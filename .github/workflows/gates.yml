@@ -1,0 +1,76 @@
+name: Gates
+
+# The `gates` status on each pull request, and the automatic mark-ready and
+# merge (agents#64, docs/developer/gates.md). Logic and offline tests:
+# .github/ci/gates.py and test_gates.py.
+#
+# Safety, since the repository is public:
+# - It runs on GitHub's own machines, never the self-hosted runners.
+# - It checks out only main's copy of gates.py (pull_request_target and
+#   issue_comment runs use main's workflow and main's files), and never
+#   checks out, builds or runs a pull request's code.
+# - It reads verdicts only from the repository owner's account, and puts no
+#   event text into a shell command.
+# - It acts with the repository's GitHub App (GATES_APP_ID and
+#   GATES_APP_KEY), because what the built-in token does starts no other
+#   workflow: a PR it marked ready would never run full CI, and a merge it
+#   made would never run main's CI. The app cannot bypass main's ruleset.
+# - The repository variable AUTO_MERGE is the off switch: "on" marks ready
+#   and merges, "ready" only marks ready, anything else (or unset) only posts
+#   the status.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled]
+  issue_comment:
+    types: [created, edited, deleted]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  schedule:
+    - cron: "4,14,24,34,44,54 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request numbers (blank for all open ones)
+        required: false
+
+permissions: {}
+
+# One run at a time, so two merges never race. GitHub keeps one run waiting
+# and drops older waiting ones; every run looks at every pull request with
+# the slot label, and the schedule refreshes the rest.
+concurrency:
+  group: gates
+  cancel-in-progress: false
+
+jobs:
+  gates:
+    if: github.event_name != 'issue_comment' || github.event.issue.pull_request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The built-in token only reads and posts the status; the app does the
+    # rest.
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: .github/ci/gates.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check gates, mark ready, merge
+        env:
+          REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GATES_APP_ID: ${{ vars.GATES_APP_ID }}
+          GATES_APP_KEY: ${{ secrets.GATES_APP_KEY }}
+          AUTO_MERGE: ${{ vars.AUTO_MERGE }}
+          MERGE_LOG: ${{ vars.MERGE_LOG }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number || join(github.event.workflow_run.pull_requests.*.number, ' ') || github.event.inputs.pr }}
+          ALL: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.pr == '')) && '1' || '' }}
+        run: python3 .github/ci/gates.py
