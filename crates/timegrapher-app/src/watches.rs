@@ -622,6 +622,7 @@ impl TakesContext<'_> {
     }
 }
 
+pub use crate::take_readings::poise_rows::PoiseRow;
 pub use crate::take_readings::{TakeReading, TakeReadings};
 
 /// What a take measured and is, in a line: core's facts for it with its
@@ -896,22 +897,23 @@ pub fn positions_means(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3]
     positions_summary(dir).map(|m| (m.0, m.1))
 }
 
-/// Whether a take's row shows a dim dash for its figures, as they are
-/// part by part in the take: a Power Reserve Test's hour by hour, a
-/// Dynamic Poise Test's stop by stop (#2002); and a Positions Test
-/// stopped before any position was measured, which has none, not blanks
-/// (#2007). One rule for its cells and their dimming (Vernon on #2021).
+/// Whether a take's row shows a dim dash for its figures: a Power
+/// Reserve Test's, as they are hour by hour in the take; and a Positions
+/// Test or a Dynamic Poise Test with none, stopped before any position
+/// was measured, not blanks (#2007, #2010). One rule for its cells and
+/// their dimming (Vernon on #2021).
 fn dashed(t: &Take, test: Option<(TakeTest, [Option<f64>; 3])>) -> bool {
     t.power_reserve.is_some()
         || matches!(
             test,
-            Some((TakeTest::Poise, _)) | Some((TakeTest::Positions, [None, None, None]))
+            Some((TakeTest::Poise | TakeTest::Positions, [None, None, None]))
         )
 }
 
-/// The guided test a take's row names, with the figures it shows: a
-/// Positions Test's Mean row; none for a Dynamic Poise Test, whose stops
-/// are in the take, so its row shows a dash (#2002).
+/// The guided test a take's row names, with the figures its saved
+/// results give: a Positions Test's Mean row; none for a Dynamic Poise
+/// Test, whose figures are its stops read again from the take
+/// ([`poise_figures`], #2010).
 pub fn row_test(dir: &std::path::Path) -> Option<(TakeTest, [Option<f64>; 3])> {
     match timegrapher_core::library::take_test(dir)? {
         TakeTest::Positions => positions_means(dir).map(|m| (TakeTest::Positions, m.1)),
@@ -955,10 +957,12 @@ fn positions_summary(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3], 
 /// on the take's clock), Amplitude (°), Beat Error (ms, its size) and Size
 /// (MB). A take's figures are its own `reading`, as `session` reads its
 /// last position; blank until it is worked out. A guided test's row names
-/// the test (`test`, from [`row_test`]): a Positions Test's figures are its
-/// Mean row; a Dynamic Poise Test's and a Power Reserve Test's are stop by
-/// stop or hour by hour in the take, so their rows show a dash. Never a
-/// test's last window as if it stood for the test.
+/// the test (`test`, from [`row_test`] with a Dynamic Poise Test's
+/// figures read in, [`poise_figures`]): a Positions Test's figures are its
+/// Mean row, a Dynamic Poise Test's its pane's Average row (#2010), and
+/// a dash when either has none; a Power Reserve Test's are hour by hour
+/// in the take, so its row shows a dash. Never a test's last window as if
+/// it stood for the test.
 pub fn take_cells(
     t: &Take,
     test: Option<(TakeTest, [Option<f64>; 3])>,
@@ -1534,7 +1538,7 @@ fn take_hover(
         .or_else(|| timegrapher_core::library::take_test(dir));
     let mut figures = figures_hover(count, reserve);
     if test == Some(TakeTest::Poise) {
-        figures.push_str(&in_the_take("stop by stop"));
+        figures.push_str(&poise_hover(cx.readings.poise().of(dir)));
     }
     if let Some((_, _, summary)) = positions_summary(dir).filter(|s| !s.2.is_empty()) {
         figures.push_str(&format!("\n\n{summary}"));
@@ -1578,7 +1582,16 @@ const BEING_WRITTEN: &str = "This take is being recorded on the Bench. Its posit
 /// take still being recorded shows a dim dash after Started, never the
 /// positions or figures of its first write (#2027; Gus on #2032).
 fn row_cells(t: &Take, dir: &Path, cx: &TakesContext) -> ([String; 7], bool) {
-    let test = row_test(dir);
+    let row = row_test(dir);
+    let poise = cx.readings.poise().of(dir);
+    if poise_unread(row, poise) && !cx.being_written(dir) {
+        // Its figures blank, as any take's until they are worked out; the
+        // hover says where its read is.
+        let mut cells = take_cells(t, None, None);
+        cells[1] = TakeTest::Poise.name().to_string();
+        return (cells, false);
+    }
+    let test = poise_figures(row, poise);
     let mut cells = take_cells(t, test, cx.readings.reading(dir));
     if !cx.being_written(dir) {
         return (cells, dashed(t, test));
@@ -1587,6 +1600,83 @@ fn row_cells(t: &Take, dir: &Path, cx: &TakesContext) -> ([String; 7], bool) {
         *c = "—".to_string();
     }
     (cells, true)
+}
+
+/// A row's test with its figures: a Dynamic Poise Test's are the pane's
+/// Average row over its stops, once they are read again from the take
+/// (#2010); any other's as [`row_test`] gives them.
+fn poise_figures(
+    test: Option<(TakeTest, [Option<f64>; 3])>,
+    poise: Option<&PoiseRow>,
+) -> Option<(TakeTest, [Option<f64>; 3])> {
+    match (test, poise) {
+        (Some((TakeTest::Poise, _)), Some(PoiseRow::Read(Ok(p)))) => {
+            Some((TakeTest::Poise, p.figures))
+        }
+        _ => test,
+    }
+}
+
+/// Whether a Dynamic Poise Test's row has no figures yet: its stops are
+/// being read, wait to be, or couldn't be read.
+fn poise_unread(test: Option<(TakeTest, [Option<f64>; 3])>, poise: Option<&PoiseRow>) -> bool {
+    matches!(test, Some((TakeTest::Poise, _))) && !matches!(poise, Some(PoiseRow::Read(Ok(_))))
+}
+
+/// The takes row's hover on a Dynamic Poise Test's figures: what they
+/// stand for, the upright positions behind each, or where their read is.
+/// One line for the three when they are over the same positions, else a
+/// line each (Norm 134 on #2877: on Auto with every rate withheld, the
+/// Amplitude and Beat Error still stand for their positions), a figure
+/// with none saying the stops measured give none (Hugh 117), or that
+/// those that give it have no Average; then the table's Beat Error
+/// lines, as a Positions Test's row gives them, which say why.
+fn poise_hover(poise: Option<&PoiseRow>) -> String {
+    let of = |n: usize| match n {
+        0 => "no upright position measured".to_string(),
+        1 => "the one upright position measured".to_string(),
+        n => format!("Average of the {n} upright positions measured"),
+    };
+    let text = match poise {
+        Some(PoiseRow::Read(Ok(p))) => {
+            let [rate, amp, be] = p.counts;
+            let most = p.read.into_iter().max().unwrap_or(0);
+            // A figure with no Average: none of the stops measured gives
+            // it (Hugh 117), or those that do are too few or of two
+            // sources for one, which the Beat Error lines then say.
+            let none = |name: &str, read: usize| match (read, most) {
+                (0, 1) => format!("{name}: the one upright position measured doesn't give one."),
+                (0, m) => format!("{name}: none of the {m} upright positions measured gives one."),
+                (1, _) => format!("{name}: no Average of the one upright position measured."),
+                (r, _) => format!("{name}: no Average of the {r} upright positions measured."),
+            };
+            let explained = !p.beat_error_lines.is_empty();
+            let mut text = if rate == amp && amp == be && p.read == p.counts {
+                format!("Rate, Amplitude and Beat Error: {}.", of(rate))
+            } else {
+                ["Rate", "Amplitude", "Beat Error"]
+                    .iter()
+                    .zip(p.counts.into_iter().zip(p.read))
+                    .map(|(name, (n, read))| match n {
+                        0 => none(name, read),
+                        n => format!("{name}: {}.", of(n)),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            if explained {
+                text.push_str(&format!("\n\n{}", p.beat_error_lines.join(" ")));
+            }
+            text
+        }
+        Some(PoiseRow::Read(Err(why))) => {
+            format!("Rate, Amplitude and Beat Error: the take's stops couldn't be read: {why}.")
+        }
+        Some(PoiseRow::Reading) | None => {
+            "Rate, Amplitude and Beat Error: being read from the take's stops.".to_string()
+        }
+    };
+    format!("\n\n{text}")
 }
 
 /// The progress of a take of `e` whose sound is being removed, with its

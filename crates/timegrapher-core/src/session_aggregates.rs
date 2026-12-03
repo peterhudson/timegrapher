@@ -204,12 +204,35 @@ pub fn group_mean(
     kind: crate::steadiness::SeriesKind,
     group: Option<PositionGroup>,
 ) -> Option<f64> {
+    mean_of(group_values(positions, kind, group)?.into_iter())
+}
+
+/// How many positions [`group_mean`] takes its mean of `kind` over
+/// `group` from, by the same selection: 0 where it gives no mean. For a
+/// surface that says what an average is of (#2010, Norm 134 on #2877):
+/// a beat error's count is of the chosen source alone.
+pub fn group_count(
+    positions: &[PositionValue],
+    kind: crate::steadiness::SeriesKind,
+    group: Option<PositionGroup>,
+) -> usize {
+    group_values(positions, kind, group).map_or(0, |v| v.iter().filter(|x| x.is_finite()).count())
+}
+
+/// The values [`group_mean`] takes its mean of, or `None` where it gives
+/// none: a beat error's of the one source [`select_beat_errors`] picks
+/// over every position, and only from [`MEAN_LEAST_POSITIONS`] of them.
+fn group_values(
+    positions: &[PositionValue],
+    kind: crate::steadiness::SeriesKind,
+    group: Option<PositionGroup>,
+) -> Option<Vec<f64>> {
     use crate::steadiness::SeriesKind;
     let inside = |v: &PositionValue| group.is_none_or(|g| PositionGroup::of(v.position) == g);
     let kept = positions.iter().filter(|v| inside(v));
     match kind {
-        SeriesKind::Rate => mean_of(kept.filter_map(|v| v.rate_s_per_day)),
-        SeriesKind::Amplitude => mean_of(kept.filter_map(|v| v.amplitude_deg)),
+        SeriesKind::Rate => Some(kept.filter_map(|v| v.rate_s_per_day).collect()),
+        SeriesKind::Amplitude => Some(kept.filter_map(|v| v.amplitude_deg).collect()),
         SeriesKind::BeatError => {
             let selected = select_beat_errors(
                 positions
@@ -224,9 +247,7 @@ pub fn group_mean(
                 .filter(|(i, _)| inside(&positions[*i]))
                 .map(|(_, value)| *value)
                 .collect();
-            (values.len() >= MEAN_LEAST_POSITIONS)
-                .then(|| mean_of(values.into_iter()))
-                .flatten()
+            (values.len() >= MEAN_LEAST_POSITIONS).then_some(values)
         }
     }
 }
@@ -1041,5 +1062,32 @@ mod tests {
         assert_eq!(mean(Some(PositionGroup::Horizontal)), None);
         assert!((mean(Some(PositionGroup::Vertical)).unwrap() - 0.7).abs() < 1e-12);
         assert!((mean(None).unwrap() - 1.6 / 3.0).abs() < 1e-12);
+    }
+
+    /// The count behind each mean is the positions it is taken over: a
+    /// beat error's of the chosen source alone, and 0 where there is no
+    /// mean (Norm 134 on #2877): three from the unlock and two from the
+    /// drop count 3; one of each, no mean, counts 0.
+    #[test]
+    fn a_means_count_is_the_positions_it_is_over() {
+        use crate::steadiness::SeriesKind::{Amplitude, BeatError, Rate};
+        use BeatErrorSource::{Drop, Unlock};
+        let mixed = [
+            row(Position::H9, 0.3, Unlock),
+            row(Position::H6, 0.3, Unlock),
+            row(Position::H3, 0.3, Unlock),
+            row(Position::H12, 0.5, Drop),
+            row(Position::H1h30, 0.5, Drop),
+        ];
+        let ix = sourced_indices_over(None, &mixed, &Position::UPRIGHT);
+        let count = |ix: &StateIndices, k| group_count(&ix.positions, k, None);
+        assert_eq!([count(&ix, Rate), count(&ix, Amplitude)], [5, 5]);
+        assert_eq!(count(&ix, BeatError), 3);
+        assert!((ix.beat_error_mean.unwrap() - 0.3).abs() < 1e-12);
+        let pair = [row(Position::H9, 0.3, Unlock), row(Position::H6, 0.5, Drop)];
+        let ix = sourced_indices_over(None, &pair, &Position::UPRIGHT);
+        assert_eq!(ix.beat_error_mean, None);
+        assert_eq!(count(&ix, BeatError), 0);
+        assert_eq!(count(&ix, Rate), 2);
     }
 }

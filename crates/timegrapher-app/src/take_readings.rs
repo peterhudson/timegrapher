@@ -9,6 +9,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
+pub mod poise_rows;
+
+use poise_rows::{PoiseKey, PoiseRows};
 use timegrapher_core::library::{Reading, ReadingsRevision, Take};
 
 /// Where the Watches list is with a take's own reading (core
@@ -59,6 +62,9 @@ pub struct TakeReadings {
     /// reading thread, so it doesn't open old-folder takes as they are
     /// copied (#2645). What isn't asked now is asked once the move ends.
     held: bool,
+    /// The Dynamic Poise Tests' rows, their stops read again (#2010):
+    /// held, waited for and counted with the readings.
+    poise: PoiseRows,
 }
 
 /// Why a take asked for has no reading when the reading threads stop
@@ -326,6 +332,7 @@ impl TakeReadings {
     /// Take in the readings worked out, and the clocks read, since last
     /// time.
     pub fn poll(&mut self) {
+        self.poise.poll();
         let Some(Work { rx, queue, .. }) = &self.work else {
             return;
         };
@@ -386,14 +393,15 @@ impl TakeReadings {
 
     /// Whether a take in `dir`, or the folder itself, is being read now or
     /// waits to be, its reading or its clock: asked for and its answer not
-    /// yet in. Move Watches… waits for every one, not only the take being
-    /// read at that moment (#2645).
+    /// yet in, a Dynamic Poise row's included. Move Watches… waits for
+    /// every one, not only the take being read at that moment (#2645).
     pub fn asked_under(&self, dir: &Path) -> bool {
         self.pending
             .iter()
             .chain(&self.clocks_pending)
             .any(|p| p.starts_with(dir))
             || self.being_read(dir)
+            || self.poise.asked_under(dir)
     }
 
     /// Take in the clock read for the take in `dir`.
@@ -439,7 +447,34 @@ impl TakeReadings {
 
     /// Whether the take in `dir`, or one inside it, is being read now.
     pub fn being_read(&self, dir: &Path) -> bool {
-        self.now.lock().unwrap().iter().any(|p| p.starts_with(dir))
+        self.now.lock().unwrap().iter().any(|p| p.starts_with(dir)) || self.poise.being_read(dir)
+    }
+
+    /// The Dynamic Poise Tests' rows, as far as they are read (#2010).
+    pub fn poise(&self) -> &PoiseRows {
+        &self.poise
+    }
+
+    /// Ask for the row of the Dynamic Poise Test's take in `dir`
+    /// ([`PoiseRows::want`]), unless held while the Watches folder moves.
+    pub fn want_poise(&mut self, dir: &Path, asked: &PoiseKey, key: impl FnOnce() -> PoiseKey) {
+        if !self.held {
+            self.poise.want(dir, asked, key);
+        }
+    }
+
+    /// The Dynamic Poise take to read next, when none is being read and
+    /// the readings aren't held; its read goes to [`Self::poise_mut`].
+    pub fn poise_next(&mut self) -> Option<(PathBuf, PoiseKey)> {
+        if self.held {
+            return None;
+        }
+        self.poise.next()
+    }
+
+    /// The Dynamic Poise rows, to start or refuse a read.
+    pub fn poise_mut(&mut self) -> &mut PoiseRows {
+        &mut self.poise
     }
 
     /// Say the take in `dir` waits to be read: asked for, not answered.
@@ -460,6 +495,7 @@ impl TakeReadings {
             .as_ref()
             .map_or_else(HashSet::new, |w| w.queue.waiting());
         takes.extend(self.now.lock().unwrap().iter().cloned());
+        takes.extend(self.poise.left().cloned());
         takes.len()
     }
 
