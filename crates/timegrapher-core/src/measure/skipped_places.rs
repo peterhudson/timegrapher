@@ -43,9 +43,11 @@ pub const SHORT_BY_SD: f64 = 2.5;
 /// Whether the beats of `beats` from `from_s` on fall on only some of the
 /// places of the beat rate they were found at: both sides skip a place at
 /// some cycle of 2 to [`LONGEST_CYCLE`] oscillations, or one side skips
-/// half the places of a cycle or more (a sound once a second beside a
-/// watch at the rate read at, as a clock on the bench, falls at one place
-/// of a cycle of 3 to 5 on one side alone; Vernon 183 on #2904). A side
+/// half the places of a cycle or more, and more than a sound once a
+/// second beside a watch at the rate read at, as a clock on the bench,
+/// could empty there: it falls at one place of a cycle of 2 to 5 on one
+/// side, which at 14,400 bph is half a cycle of 2 and 2 of a cycle of 4
+/// (Vernon 183 on #2904). A side
 /// skips a place where that place
 /// both weighs under [`PLACE_WEIGHT_SHARE`] of the heaviest place, and
 /// holds fewer good beats ([`Beat::is_good`]) than the fullest place by
@@ -70,9 +72,16 @@ pub fn skips_places(beats: &[Beat], from_s: f64) -> bool {
             .collect::<Vec<_>>()
     });
     let skips = |s: usize| judged[s].iter().any(|&(n, _)| n > 0);
-    // A side alone where it skips half its places or more: a sound once
-    // a second empties one place of a cycle of 3 to 5 on one side.
-    let alone = |s: usize| judged[s].iter().any(|&(n, c)| n > 0 && 2 * n >= places(c));
+    // A side alone where it skips half a cycle's places or more, and more
+    // than a sound once a second could empty there (`ticks_in`): at
+    // 14,400 bph such a sound, a clock's, empties one place of a cycle of
+    // 2 on one side, half of it, and 2 of a cycle of 4.
+    let ticks = |c: i64| ticks_in(beats, c);
+    let alone = |s: usize| {
+        judged[s]
+            .iter()
+            .any(|&(n, c)| 2 * n >= places(c) && n > ticks(c))
+    };
     skips(0) && skips(1) || alone(0) || alone(1)
 }
 
@@ -92,6 +101,31 @@ pub fn holds_every_place(beats: &[Beat], from_s: f64) -> bool {
             >= least
     };
     enough(0) && enough(1) && !skips_places(beats, from_s)
+}
+
+/// How many places of a `cycle` of oscillations a sound once a second,
+/// as a clock's, can empty on one side: the whole seconds the cycle lasts
+/// where it lasts a whole number of them, to within a standard rate's
+/// reach ([`crate::timing::in_standard_reach`]), so the sound falls at
+/// the same places every cycle; none where it does not, and it moves
+/// across them. The oscillation is read from the first and last of
+/// `beats` and their numbers ([`Beat::index`]), 2 beats to one.
+fn ticks_in(beats: &[Beat], cycle: i64) -> usize {
+    let (Some(a), Some(b)) = (beats.first(), beats.last()) else {
+        return 0;
+    };
+    let steps = b.index - a.index;
+    if steps <= 0 {
+        return 0;
+    }
+    let lasts_s = (b.time - a.time) / steps as f64 * 2.0 * cycle as f64;
+    let whole = lasts_s.round();
+    let rate = (whole / lasts_s - 1.0) * 86_400.0;
+    if whole >= 1.0 && crate::timing::in_standard_reach(rate) {
+        whole as usize
+    } else {
+        0
+    }
 }
 
 /// The places in a cycle of `cycle` oscillations.
@@ -249,6 +283,42 @@ mod tests {
             .map(|i| beat(i, 1.0))
             .collect();
         assert!(!skips_places(&one_side, 0.0));
+    }
+
+    /// A sound once a second empties at most the whole seconds a cycle
+    /// lasts, where it lasts a whole number of them within a standard
+    /// rate's reach (Vernon 183 on #2904): at 28,800 bph a cycle of 4 is
+    /// 1 s and one of 2 is 0.5 s; at 14,400, 1 s and 2 s; at 18,000 a
+    /// cycle of 5 is 2 s; a 14,400 watch 2,000 s/d off lasts no whole
+    /// second (999 s/d off still does). So at 14,400 one side skipping half a cycle of 2 or 4,
+    /// where such a sound falls, skips nothing; at 28,800 it does.
+    #[test]
+    fn a_sound_once_a_second_empties_only_its_own_places() {
+        let at = |bph: f64, rate: f64| -> Vec<Beat> {
+            let t = 3600.0 / bph / (1.0 + rate / 86_400.0);
+            (0..480)
+                .map(|i| Beat {
+                    index: i,
+                    time: i as f64 * t,
+                    quality: 1.0,
+                })
+                .collect()
+        };
+        let ticks = |bph, rate, c| ticks_in(&at(bph, rate), c);
+        assert_eq!((ticks(28_800.0, 0.0, 2), ticks(28_800.0, 0.0, 4)), (0, 1));
+        assert_eq!((ticks(14_400.0, 0.0, 2), ticks(14_400.0, 0.0, 4)), (1, 2));
+        assert_eq!((ticks(18_000.0, 0.0, 5), ticks(18_000.0, 0.0, 4)), (2, 0));
+        assert_eq!(ticks(14_400.0, 999.0, 2), 1);
+        assert_eq!(ticks(14_400.0, 2_000.0, 2), 0);
+        assert_eq!(ticks_in(&[], 2), 0);
+        let half_of_two = |bph: f64| -> Vec<Beat> {
+            at(bph, 0.0)
+                .into_iter()
+                .filter(|b| b.index.rem_euclid(2) == 1 || b.index.div_euclid(2).rem_euclid(2) != 0)
+                .collect()
+        };
+        assert!(!skips_places(&half_of_two(14_400.0), 0.0));
+        assert!(skips_places(&half_of_two(28_800.0), 0.0));
     }
 
     /// The 4:5 ratio, a cycle of 5 oscillations, is looked for; beats
