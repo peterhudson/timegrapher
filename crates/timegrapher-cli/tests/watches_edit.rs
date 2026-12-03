@@ -586,7 +586,6 @@ fn a_take_being_recorded_is_not_moved_kept_or_deleted() {
         vec!["watches", "move-take", &t, "--to", "Daytona"],
         vec!["watches", "keep-analysis-only", &t],
         vec!["watches", "delete-take", &t, "--yes"],
-        vec!["watches", "note", &t, "Serviced"],
     ] {
         let e = refused(&base, &args);
         assert!(e.contains("is being recorded now"), "{args:?}: {e}");
@@ -654,5 +653,34 @@ fn a_takes_note_is_written_shown_and_removed() {
     assert!(!std::fs::read_to_string(outside.join("session.toml"))
         .unwrap()
         .contains("notes"));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `note` is refused on a take still being recorded, as `move-take` is,
+/// and its session file is left as it is.
+#[test]
+fn a_take_being_recorded_is_not_given_a_note() {
+    use timegrapher_core::recorder::{Recorder, SessionInfo};
+    let base = scratch("recording-note");
+    let w = ok(&base, &["watches", "new", "Pepsi"]);
+    let folder = PathBuf::from(w["watch"]["folder"].as_str().unwrap());
+    let info = SessionInfo {
+        watch: "Pepsi".into(),
+        position: "DU".into(),
+        lift_deg: 52.0,
+        bph: Some(28800),
+        device: "test".into(),
+        sample_rate: 8000,
+        bits: 16,
+        software: "test".into(),
+        calibre: String::new(),
+        escapement: None,
+    };
+    let r = Recorder::start(&folder.join(TAKES), info).unwrap();
+    let t = r.dir().to_str().unwrap().to_owned();
+    let e = refused(&base, &["watches", "note", &t, "Serviced"]);
+    assert!(e.contains("is being recorded now"), "{e}");
+    assert!(!r.dir().join("session.toml").exists());
+    drop(r);
     let _ = std::fs::remove_dir_all(&base);
 }
