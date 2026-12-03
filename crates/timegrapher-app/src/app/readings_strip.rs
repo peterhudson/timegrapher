@@ -7,7 +7,7 @@
 //! stays where it is either way.
 
 use super::readouts::{
-    amplitude_figure, beat_error_figure, card_rects, heard, rate_figure, six_widths,
+    amplitude_figure, beat_error_figure, card_rects, heard, rate_figure, six_widths_for,
 };
 use super::*;
 use timegrapher_core::figure_text::true_minus;
@@ -102,7 +102,11 @@ impl TimegrapherApp {
         let ctx = ui.ctx().clone();
         if !is_open(&ctx) {
             let pal = theme::pal(ui);
-            let cells = card_rects(rect, six_widths(rect.width(), theme::GAP), theme::GAP);
+            let cells = card_rects(
+                rect,
+                six_widths_for(rect.width(), theme::GAP, self.listen_icons().three()),
+                theme::GAP,
+            );
             for c in cells {
                 ui.painter()
                     .rect_filled(c, egui::CornerRadius::same(theme::CARD_RADIUS), pal.card);

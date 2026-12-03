@@ -212,7 +212,7 @@ A bench timegrapher lets you listen to the watch on headphones: a knock,
 a rub or a hairspring touching often sounds before it shows. The app does
 the same.
 
-- **Headphones icon**, on the Listen card after Save: click it to hear
+- **Headphones icon**, the last icon on the Listen card: click it to hear
   the microphone, click again to stop. It shows while you listen to a
   microphone, not on a recording you opened.
 - **Settings > Microphone > Hearing:** **Output** picks where you hear it

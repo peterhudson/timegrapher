@@ -831,10 +831,17 @@ const POSITION_COMPACT_W: f32 = 112.0;
 /// A compact Listen card gives the take's length beside its caption; on
 /// the narrowest windows it drops to `LISTEN_NARROWEST_W`, still room for
 /// both, and the reading cards keep `CAPTION_FIT_W`, room for their
-/// captions whole. Both hold its three icons, Listen, Save and
-/// headphones, side by side (Hugh on #2236).
-const LISTEN_COMPACT_W: f32 = 180.0;
-const LISTEN_NARROWEST_W: f32 = 166.0;
+/// captions whole. Both hold two icons: Listen or Stop, and Save or the
+/// headphones.
+const LISTEN_COMPACT_W: f32 = 140.0;
+const LISTEN_NARROWEST_W: f32 = 126.0;
+/// The same two steps while the card holds three icons, Listen or Stop,
+/// Save and the headphones, which is only in Quick Listen on the
+/// microphone (Hugh 115 on #2863): one icon wider compact, and at the
+/// narrowest just the three icons, their gaps and the card's padding.
+const LISTEN_THREE_COMPACT_W: f32 = LISTEN_COMPACT_W + LISTEN_BUTTON;
+const LISTEN_THREE_NARROWEST_W: f32 =
+    3.0 * LISTEN_BUTTON + 2.0 * LISTEN_GAP + 2.0 * theme::CARD_PADDING as f32;
 const CAPTION_FIT_W: f32 = 118.0;
 /// The compact Calibre card: wide enough for the beat rate and the lift
 /// side by side where the reading cards keep their captions whole beside
@@ -850,8 +857,9 @@ const POSITION_PIC_COMPACT: f32 = 40.0;
 /// The picture on the card at 10, and its two rows of buttons' height.
 const POSITION_PIC_TEN: f32 = 30.0;
 const POSITION_ROW_TEN: f32 = 22.0;
-/// The Listen card's buttons.
+/// The Listen card's buttons, and the gap between them.
 const LISTEN_BUTTON: f32 = 40.0;
+const LISTEN_GAP: f32 = 8.0;
 /// How loud the microphone is heard on headphones until a volume is set:
 /// 40% of its own level (#2236).
 pub(crate) const HEARING_VOLUME: f32 = 0.4;

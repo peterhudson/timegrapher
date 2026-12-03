@@ -554,16 +554,15 @@ impl TimegrapherApp {
                 .max_rect(top)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        buttons.spacing_mut().item_spacing.x = 8.0;
+        buttons.spacing_mut().item_spacing.x = LISTEN_GAP;
         let ui_b = &mut buttons;
         let length_hint = format!("\n\n{length} · {state}");
         self.listen_go(ui_b, compact.then_some(length_hint.as_str()));
-        // A watch's take saves itself as it goes, and a test's at its end.
-        let testing = self.ready_test().is_some() || self.test_listening();
-        if (!self.session.mic() || self.bench.recording.quick_listen) && !testing {
+        let icons = self.listen_icons();
+        if icons.save {
             self.save_menu(ui_b, LISTEN_BUTTON);
         }
-        if self.hearing_shown() {
+        if icons.headphones {
             self.headphones(ui_b);
         }
         if !compact {
@@ -572,15 +571,30 @@ impl TimegrapherApp {
         self.listen_fields(ui, foot);
     }
 
-    /// Whether the Listen card offers the headphones icon: while the
-    /// sound is the microphone's (Quick Listen, a watch's take or a
-    /// test), never on a recording opened (#2236).
-    pub(super) fn hearing_shown(&self) -> bool {
-        self.bench.recording.input == Input::Microphone
-            && matches!(
-                self.session.state(),
-                session::State::Idle | session::State::Listening | session::State::Paused { .. }
-            )
+    /// Which icons the Listen card holds after Listen or Stop: the one
+    /// rule for what `listen_buttons` draws and how wide `readouts` lays
+    /// the card. Keyed on the mode, never on the take's state, so the
+    /// card keeps its width from Listen through Stop (Hugh 115 on #2863).
+    /// - Save: on the microphone only in Quick Listen (a watch's take
+    ///   saves itself as it goes, and a test's at its end); on a
+    ///   recording opened, as before, unless a test plays it.
+    /// - The headphones: whenever the sound is the microphone's (Quick
+    ///   Listen, a watch's take or a test), never on a recording opened
+    ///   (#2236).
+    pub(super) fn listen_icons(&self) -> ListenIcons {
+        let testing = self.ready_test().is_some() || self.test_listening();
+        let mic = self.bench.recording.input == Input::Microphone;
+        let quick = self.bench.recording.quick_listen;
+        let save = !testing
+            && if mic {
+                quick
+            } else {
+                !self.session.mic() || quick
+            };
+        ListenIcons {
+            save,
+            headphones: mic,
+        }
     }
 
     /// The headphones icon: a click hears the microphone on the output
@@ -2526,6 +2540,21 @@ fn listen_length(ui_b: &mut egui::Ui, top: egui::Rect, length: &str, state: &str
             "The take's length: the sound heard so far while listening, or the whole \
              take opened",
         );
+}
+
+/// The icons the Listen card holds after Listen or Stop
+/// ([`TimegrapherApp::listen_icons`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ListenIcons {
+    pub(super) save: bool,
+    pub(super) headphones: bool,
+}
+
+impl ListenIcons {
+    /// Three icons in all: the card is laid wider at its compact steps.
+    pub(super) fn three(self) -> bool {
+        self.save && self.headphones
+    }
 }
 
 /// The headphones icon's hover (Hugh on #2236): off, what a click does

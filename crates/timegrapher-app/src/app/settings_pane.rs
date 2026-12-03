@@ -1125,7 +1125,6 @@ pub(super) fn output_label(hearing: &recording::hearing::Headphones, id: Option<
 /// The Output menu, `w` wide: the system's own output, then each the
 /// system offers. A pick moves the sound heard now to it.
 fn output_menu(ui: &mut egui::Ui, hearing: &mut recording::hearing::Headphones, w: f32) {
-    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
     let mut picked = hearing.output.clone();
     let shown = output_label(hearing, picked.as_deref());
     let ids: Vec<Option<String>> = std::iter::once(None)
@@ -1134,7 +1133,10 @@ fn output_menu(ui: &mut egui::Ui, hearing: &mut recording::hearing::Headphones, 
     let r = egui::ComboBox::from_id_salt("hearing output")
         .selected_text(shown)
         .width(w.max(60.0))
+        // Whole, never cut with "…" (Hugh 115 on #2863).
+        .wrap_mode(egui::TextWrapMode::Wrap)
         .show_ui(ui, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             for id in ids {
                 let label = output_label(hearing, id.as_deref());
                 ui.selectable_value(&mut picked, id, label);

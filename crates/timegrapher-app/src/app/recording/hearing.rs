@@ -331,23 +331,25 @@ mod tests {
         );
     }
 
-    /// Before Listen, the headphones are the third icon, after Listen and
-    /// Save, their hover naming the system's own output at the volume
+    /// Before Listen, the headphones are the second icon, after Listen
+    /// (Save is Quick Listen's once it listens), their hover naming the system's own output at the volume
     /// set; on a recording opened they aren't there.
     #[test]
     fn the_headphones_show_with_a_microphone_and_not_on_a_recording_opened() {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-        assert!(app.hearing_shown());
-        let text = card(&mut app, button(2), false);
+        assert!(app.listen_icons().headphones);
+        let text = card(&mut app, button(1), false);
         assert!(
             text.contains(&hearing_hint(false, Some("Built-in Speakers"), 40)),
             "{text}"
         );
         app.bench.recording.input = Input::File;
         app.session.analysed();
-        assert!(!app.hearing_shown());
-        let text = card(&mut app, button(2), false);
-        assert!(!text.contains("Hear the microphone"), "{text}");
+        assert!(!app.listen_icons().headphones);
+        for n in 0..3 {
+            let text = card(&mut app, button(n), false);
+            assert!(!text.contains("Hear the microphone"), "{text}");
+        }
     }
 
     /// A click on the icon hears the microphone listening, on the output
@@ -364,7 +366,7 @@ mod tests {
             .set_output(Some("phones".into()));
         app.bench.recording.hearing.set_percent(65.0);
         // Before Listen: on, but nothing heard yet.
-        card(&mut app, button(2), true);
+        card(&mut app, button(1), true);
         assert!(app.bench.recording.hearing.on);
         assert!(!app.bench.recording.hearing.playing());
         // Listening: heard, the icon (now second, after Stop) picked.
@@ -459,6 +461,59 @@ mod tests {
             crate::app::settings_pane::output_label(h, Some("phones")),
             "External Headphones"
         );
+    }
+
+    /// A long output name, longer than the menu is wide, is drawn whole
+    /// in Settings > Microphone at 800, never cut with "…" (Hugh 115 on
+    /// #2863).
+    #[test]
+    fn a_long_output_name_is_drawn_whole_at_800() {
+        let long = "Playback/recording through the PulseAudio sound server, on the \
+                    computer's built-in analogue stereo output, headphone jack at the front";
+        let ctx = ctx();
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.recording.hearing.list_outputs(false);
+        app.tend_hearing();
+        app.bench.recording.hearing.outputs = vec![OutputDevice {
+            id: "default".into(),
+            name: long.into(),
+            is_default: true,
+        }];
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let mut out = None;
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            out = Some(ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.set_max_width(300.0);
+                    app.hearing_group(ui);
+                });
+            }));
+        }
+        // What is drawn, glyph by glyph, its rows joined: a cut row
+        // would end in "…".
+        let drawn: Vec<String> = out
+            .expect("drawn")
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(
+                    t.galley
+                        .rows
+                        .iter()
+                        .flat_map(|r| r.row.glyphs.iter().map(|g| g.chr))
+                        .collect::<String>(),
+                ),
+                _ => None,
+            })
+            .collect();
+        let bare = |s: &str| s.split_whitespace().collect::<String>();
+        let want = bare(&format!("System ({long})"));
+        assert!(drawn.iter().any(|d| bare(d) == want), "{drawn:?}");
+        assert!(!drawn.iter().any(|d| d.contains('…')), "{drawn:?}");
     }
 
     /// The output and the volume are kept with the app's settings; the
