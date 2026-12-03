@@ -659,6 +659,103 @@ fn opened(
     (read.log, read.measurement)
 }
 
+/// `audio` written to a file and opened as a take is opened
+/// (`take::open_files`), on Auto or set: the beat log every reader of the
+/// opened take reads, before any of them measures it.
+fn opened_log(audio: &Audio, bph: Option<u32>) -> timegrapher_core::stream::BeatLog {
+    use timegrapher_core::take;
+    let dir = std::env::temp_dir().join(format!(
+        "tg-off-standard-log-{}-{:?}-{}",
+        std::process::id(),
+        bph,
+        audio.samples.len()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("take.wav");
+    timegrapher_core::audio::write_wav(&wav, audio).unwrap();
+    let s = take::EntrySettings {
+        stream: timegrapher_core::stream::StreamConfig {
+            analysis: set(bph),
+            ..Default::default()
+        },
+        card_clock: true,
+        settle_s: Some(0.0),
+    };
+    let (usb, card) = (|_: &[_]| Ok(None), |_: &std::path::Path| Ok(None));
+    let o = take::open_files(std::slice::from_ref(&wav), None, &s, usb, card, |_, _| {}).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    o.log
+}
+
+/// An opened take on Auto whose guess lands on a standard rate other than
+/// the one in reach (#2360): 17,280 gaining 990 s/d, guessed as 18,000.
+/// Every reading of the opened take's beats reads it at 17,280, as
+/// `analyze` does and as the same take set to 17,280 reads, within
+/// 0.05 s/d: the opened engine's reading at its end (the app's cards,
+/// `heard_read::reading_engine`), the whole take over its beats
+/// (`session::measure_together`, the app's whole take) and its Positions
+/// Test table (`session::positions_table`), each from the log the take
+/// opens to (`take::open_files`).
+#[test]
+fn an_opened_take_reads_at_the_nearest_standard_everywhere() {
+    use timegrapher_core::heard_read::{reading_engine, Cuts};
+    use timegrapher_core::session::{measure_together, positions_table, Position};
+    let audio = watch(17_280, 990.0, 60.0);
+    let want = analyze(&audio, &set(Some(17_280))).summary;
+    let want = want.rate_s_per_day.expect("a set rate's rate");
+    let s = analyze(&audio, &set(None)).summary;
+    let got = s.rate_s_per_day.expect("analyze's rate");
+    assert_eq!(s.bph, 17_280);
+    assert!((got - want).abs() < 0.05, "analyze {got} for {want}");
+    let log = opened_log(&audio, None);
+    assert_eq!(log.bph, 17_280, "the log the take opens to");
+    let set_log = opened_log(&audio, Some(17_280));
+    // A rate set is never moved, though another standard is nearer.
+    assert_eq!(opened_log(&audio, Some(18_000)).bph, 18_000);
+    let near = |got: Option<f64>, want: Option<f64>, what: &str| {
+        let (got, want) = (got.expect(what), want.expect(what));
+        assert!((got - want).abs() < 0.05, "{what}: {got} for {want}");
+    };
+    // The opened engine's reading at the take's end, as the cards show it.
+    let engine = |log, bph| reading_engine(log, live_cfg(bph), Cuts::default(), None);
+    let (auto, set_17280) = (
+        engine(log.clone(), None),
+        engine(set_log.clone(), Some(17_280)),
+    );
+    for average_s in [10.0, 60.0] {
+        let r = auto.reading_at(auto.duration_s(), average_s);
+        let w = set_17280.reading_at(set_17280.duration_s(), average_s);
+        assert_eq!(r.bph, Some(17_280), "cards over {average_s} s");
+        assert!(off_standard(&r.caveats).is_none(), "{:?}", r.caveats);
+        near(r.rate_s_per_day, w.rate_s_per_day, "the cards");
+    }
+    // The whole take over its beats, as the app reads it.
+    let spans = [(0.0, log.duration_s)];
+    let whole = |l| measure_together(l, None, &[], &[], (&spans, &spans)).expect("a reading");
+    let (mut w, ws) = (whole(&log), whole(&set_log));
+    w.judge_lock(None, &log);
+    near(w.rate_s_per_day, ws.rate_s_per_day, "the whole take");
+    // Its Positions Test table.
+    let stretches = [(Position::CH, 0.0, 30.0), (Position::H6, 30.0, 60.0)];
+    let table = |l| positions_table(l, None, &[], &[], &stretches, 10.0);
+    let (mut t, ts) = (table(&log), table(&set_log));
+    t.judge_lock(None, &log);
+    let mut read = 0;
+    for (r, rs) in t.rows.iter().zip(&ts.rows) {
+        let Some(ms) = rs.measurement.as_ref() else {
+            assert!(r.measurement.is_none(), "{:?}", r.position);
+            continue;
+        };
+        let m = r
+            .measurement
+            .as_ref()
+            .expect("a position read set is read on Auto");
+        near(m.rate_s_per_day, ms.rate_s_per_day, "a position");
+        read += 1;
+    }
+    assert_eq!(read, 2);
+}
+
 /// The beat log of `audio` read as a file, on Auto or at a set rate.
 fn log_of(audio: &Audio, bph: Option<u32>) -> timegrapher_core::stream::BeatLog {
     let cfg = timegrapher_core::stream::StreamConfig {
