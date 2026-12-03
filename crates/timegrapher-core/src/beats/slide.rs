@@ -32,8 +32,16 @@ const FOUND_WINDOW: f64 = 0.25;
 /// before [`FOUND_ON`] on it say it was not the watch's.
 const STRAY: usize = 5;
 
-/// The beats on the watch's line its fit is taken over, both sides.
-const LINE_BEATS: usize = 128;
+/// The beats on the watch's line its fit, and its scatter, are taken over,
+/// both sides: 4 s at 28,800 (Norm 129 on #2862). A real watch's rate
+/// always changes, and a straight line's lag on a bending rate grows as the
+/// square of its span, so a long line leaves a drifting watch's own beats
+/// off it and reads the lag as scatter: at 128 beats a clean watch drifting
+/// 1.4 ms over 8 s had beats within 1 ms of its local line slid. At a
+/// quarter of that span the lag falls to about a sixteenth. 32 beats still
+/// lie on one line, so one beat, or a few, cannot drag it, and a walk's
+/// random steps do not line up the way a rate change does.
+const LINE_BEATS: usize = 32;
 
 /// A straight line through beats, a period shared by both sides and each
 /// side's own start, so beat error does not bend it: (each side's beat 0,
