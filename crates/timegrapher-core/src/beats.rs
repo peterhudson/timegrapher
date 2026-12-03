@@ -14,6 +14,14 @@ use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use serde::Serialize;
 use std::sync::{Arc, LazyLock, Mutex};
 
+#[path = "beats/slide.rs"]
+mod slide;
+use slide::{Slide, SLID_QUALITY};
+
+/// A peak the tracker found: seconds, its match, and where the watch's
+/// line had it due, seconds, when it is slid ([`Slide`]).
+type Found = (f64, f32, Option<f64>);
+
 /// Standard beat rates in vibrations (beats) per hour.
 pub const STANDARD_BPH: [u32; 11] = [
     12000, 14400, 17280, 18000, 19800, 21600, 25200, 28800, 36000, 43200, 72000,
@@ -153,7 +161,9 @@ pub(crate) const ONSET_BLOCK_S: f64 = 1.0;
 /// loud stretches' (the 90th percentile of the stretches' loudest points,
 /// by core's one rule, [`crate::dsp::quantile_f32`]).
 /// So digital silence or a low noise before a watch is placed is passed
-/// over. `None` when the envelope is all zero.
+/// over, and with it the exact zeros that stretch opens on: a stretch
+/// part silence and part watch, with its zeros in, misled the rate guess
+/// (#2836). `None` when the envelope is all zero.
 pub fn sound_onset(env: &[f32], fs: f64) -> Option<usize> {
     let w = ((ONSET_BLOCK_S * fs) as usize).max(1);
     let tops: Vec<f32> = env
@@ -169,7 +179,9 @@ pub fn sound_onset(env: &[f32], fs: f64) -> Option<usize> {
     if loud <= 0.0 {
         return None;
     }
-    tops.iter().position(|&t| t >= 0.25 * loud).map(|i| i * w)
+    let block = tops.iter().position(|&t| t >= 0.25 * loud)? * w;
+    // The digital silence a block opens on is passed over too (#2836).
+    Some(block + env[block..].iter().take_while(|&&v| v == 0.0).count())
 }
 
 /// One detected beat.
@@ -214,10 +226,6 @@ impl Beat {
 /// stretch that opens on silence, or falls silent, does not take the noise
 /// for the beat. Without it, as for a take's first stretch and live
 /// listening's short windows, every peak may be a beat.
-#[expect(
-    clippy::too_many_lines,
-    reason = "over the limit before it was set; split it (architecture guide, section 12)"
-)]
 pub(crate) fn track_peaks(
     x: &[f32],
     fs: f64,
@@ -225,6 +233,23 @@ pub(crate) fn track_peaks(
     gate: Option<f64>,
     level: Option<f32>,
 ) -> (Vec<(f64, f32)>, Option<f32>) {
+    let (peaks, level) = track_slides(x, fs, beat, gate, level);
+    (peaks.into_iter().map(|(t, v, _)| (t, v)).collect(), level)
+}
+
+/// [`track_peaks`], with where the watch's line had each slid peak due,
+/// seconds ([`Slide`]); `None` for a peak on the line.
+#[expect(
+    clippy::too_many_lines,
+    reason = "over the limit before it was set; split it (architecture guide, section 12)"
+)]
+fn track_slides(
+    x: &[f32],
+    fs: f64,
+    beat: f64,
+    gate: Option<f64>,
+    level: Option<f32>,
+) -> (Vec<Found>, Option<f32>) {
     let n = x.len();
     let start_span = (beat * fs * 1.5) as usize;
     let Some((first, _)) = argmax(x, 0, start_span) else {
@@ -249,6 +274,8 @@ pub(crate) fn track_peaks(
     // A slow average of the match halfway between beats, where a watch
     // is silent: the noise, measured only while the track holds.
     let mut noise: Option<f32> = None;
+    // Where the track was carried off the watch ([`Slide`]).
+    let mut slide = Slide::default();
     let half = 0.3 * beat * fs;
     while pred + half < n as f64 {
         // With a level to judge by, a track lost (a long run missed) looks
@@ -340,6 +367,13 @@ pub(crate) fn track_peaks(
             || out.len() < 4
             || (t - pred).abs() < MAX_OFFSET * per
             || misses >= MAX_MISSES && !weak && peaked;
+        if take {
+            // A beat the beat window rescued is on time by where it was
+            // looked for, which says nothing of the watch.
+            let on_time = !rescued && (t - pred).abs() < BEAT_WINDOW_S * fs;
+            let steers = gate.is_none() && !weak;
+            slide.found((t, k), per, BEAT_WINDOW_S * fs, steers, on_time);
+        }
         if take && !weak {
             let anchors = out.iter().rev().filter(|o| o.3).take(3);
             // Nothing heard times nothing: in digital silence the gate's
@@ -399,8 +433,9 @@ pub(crate) fn track_peaks(
     };
     let peaks = out
         .into_iter()
-        .filter(|o| !(o.4 && in_silence(o.2)))
-        .map(|(t, v, ..)| (t / fs, v))
+        .zip(slide.marks)
+        .filter(|(o, _)| !(o.4 && in_silence(o.2)))
+        .map(|((t, v, ..), slid)| (t / fs, v, slid.map(|d| d / fs)))
         .collect();
     (peaks, level)
 }
@@ -736,13 +771,13 @@ pub fn detect_after_at(
     let zm: Vec<f32> = template.iter().map(|v| v - mean).collect();
     let corr = correlate(env, &zm);
     let pre = PRE_S * fs;
-    let (peaks, level) = track_peaks(&corr, fs, beat, None, level);
+    let (peaks, level) = track_slides(&corr, fs, beat, None, level);
     let mut q: Vec<f32> = peaks.iter().map(|p| p.1).collect();
     let typical = median_f32(&mut q).max(f32::MIN_POSITIVE);
 
     let mut beats = Vec::with_capacity(peaks.len());
     let mut index = 0i64;
-    for (k, &(t, v)) in peaks.iter().enumerate() {
+    for (k, &(t, v, _)) in peaks.iter().enumerate() {
         if k > 0 {
             index += beats_on(t - peaks[k - 1].0, beat);
         }
@@ -753,9 +788,21 @@ pub fn detect_after_at(
         });
     }
     keep_sides_on_one_sound(&corr, fs, typical, &mut beats);
+    // A slid beat is never good ([`Slide`]), unless keeping its side on
+    // one sound moved it back onto the line, where the watch's beat is.
+    let slid: Vec<bool> = beats
+        .iter()
+        .zip(&peaks)
+        .map(|(b, p)| {
+            p.2.is_some_and(|due| (b.time - pre / fs - due).abs() >= BEAT_WINDOW_S)
+        })
+        .collect();
     match sides {
         Some(s) => crate::templates::onto_own_side(env, fs, s, &mut beats, off),
         None => onto_the_drop(env, fs, template, &mut beats, off),
+    }
+    for (b, _) in beats.iter_mut().zip(slid).filter(|(_, s)| *s) {
+        b.quality = b.quality.min(SLID_QUALITY);
     }
     (beats, level)
 }
