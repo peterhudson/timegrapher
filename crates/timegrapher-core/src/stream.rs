@@ -1540,13 +1540,15 @@ impl LockWatch {
                 if rate != read_at {
                     peaks = passes.quiet_peaks(sound, from, t, fs, a, rate, (after, to));
                 }
+                // Heard at `rate`, or at half of it where the peaks fill
+                // one side's slots only (#2846).
                 let heard = self.timing_heard(peaks, rate, to);
                 if stop.is_none() {
-                    self.hold(quick.or(heard.then_some(rate)), passes.step as f64 / fs);
+                    self.hold(quick.or(heard), passes.step as f64 / fs);
                 }
-                if heard {
-                    self.rates.push((t, rate));
-                    if Some(rate) == stop {
+                if let Some(heard) = heard {
+                    self.rates.push((t, heard));
+                    if Some(heard) == stop {
                         break 'passes;
                     }
                 }
@@ -1582,12 +1584,13 @@ impl LockWatch {
         out
     }
 
-    /// Whether the timing hears a watch at `rate` once a pass's `peaks`
-    /// join those kept, judged over the last
+    /// The rate the timing hears a watch at once a pass's `peaks`, read at
+    /// `rate`, join those kept, judged over the last
     /// [`crate::measure::SHORT_SPAN_S`] to `to` seconds, as live judges
-    /// its quiet passes
-    /// ([`crate::live::timing_hears_peaks`]).
-    fn timing_heard(&mut self, peaks: Vec<Beat>, rate: u32, to: f64) -> bool {
+    /// its quiet passes ([`crate::live::timing_heard_rate`]): `rate`, or
+    /// half of it where they fill one side's slots only (#2846). None
+    /// where it hears none.
+    fn timing_heard(&mut self, peaks: Vec<Beat>, rate: u32, to: f64) -> Option<u32> {
         self.peaks.extend(peaks);
         let keep_from = to - crate::live::FINDING_S;
         let drop = self.peaks.partition_point(|b| b.time < keep_from);
@@ -1597,7 +1600,7 @@ impl LockWatch {
         let mut judged = self.peaks[lo..].to_vec();
         crate::live::number_peaks(&mut judged, rate);
         let holes = crate::clean::Cuts::none();
-        crate::live::timing_hears_peaks(&judged, rate, to, &holes)
+        crate::live::timing_heard_rate(&judged, rate, to, &holes)
     }
 }
 
