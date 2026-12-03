@@ -1,6 +1,7 @@
 //! A guided test pane's body, as the Dynamic Poise and Complication panes
 //! lay it out: the banner while the test runs, the table beside the
-//! result (or the result over the table where the pane is narrow), and
+//! result (or the result over the table where the pane is narrow, or
+//! under it where nothing is drawn beside it), and
 //! the Info panel beside them or under them (#1499, #1576).
 
 use super::*;
@@ -21,6 +22,22 @@ pub(super) struct Layout {
     /// A take just opened: the scroll areas start at the top (Hugh on
     /// #1799).
     pub top: bool,
+    /// Nothing is drawn beside the table, only words: the result goes
+    /// under the table, in its column (Dynamic Poise with every view
+    /// off, Hugh on #1853, #1863).
+    pub under: bool,
+}
+
+impl Layout {
+    /// The table's width with nothing beside it: the first of its widths
+    /// that `main_w` holds, else `main_w`.
+    fn alone_w(&self, main_w: f32) -> f32 {
+        self.table_ws
+            .iter()
+            .copied()
+            .find(|w| main_w >= *w)
+            .unwrap_or(main_w)
+    }
 }
 
 /// What a pane's body draws besides the test's table: what the pane says
@@ -100,7 +117,15 @@ pub(super) fn test_body(
             if layout.top {
                 scroll = scroll.vertical_scroll_offset(0.0);
             }
-            if let Some(table_w) = side {
+            if layout.under {
+                // The result under the table, and all of it scrolls.
+                ui.vertical(|ui| {
+                    ui.set_width(layout.alone_w(main_w));
+                    scroll.show(ui, |ui| {
+                        stacked(ui, [&table, parts.result], parts, info && !beside)
+                    });
+                });
+            } else if let Some(table_w) = side {
                 // Only the table scrolls; the result stays put beside it
                 // (#1729, rule 2).
                 ui.horizontal_top(|ui| {
@@ -131,13 +156,7 @@ pub(super) fn test_body(
             } else {
                 // The result first (Hugh, #1499), and all of it scrolls.
                 scroll.show(ui, |ui| {
-                    (parts.result)(ui);
-                    ui.add_space(8.0);
-                    table(ui);
-                    if info && !beside {
-                        ui.add_space(8.0);
-                        (parts.info)(ui);
-                    }
+                    stacked(ui, [parts.result, &table], parts, info && !beside)
                 });
             }
         });
@@ -160,4 +179,22 @@ pub(super) fn test_body(
         }
     });
     action
+}
+
+/// Two parts one over the other, then Info where it goes under too: the
+/// result over the table on a narrow pane (Hugh, #1499), or the table
+/// over the result where nothing is drawn beside it (#1863).
+fn stacked(
+    ui: &mut egui::Ui,
+    [first, second]: [&dyn Fn(&mut egui::Ui); 2],
+    parts: &Parts<'_>,
+    info: bool,
+) {
+    first(ui);
+    ui.add_space(8.0);
+    second(ui);
+    if info {
+        ui.add_space(8.0);
+        (parts.info)(ui);
+    }
 }

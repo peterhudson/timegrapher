@@ -195,5 +195,5 @@ On a Mac, use **Cmd** in place of Ctrl.
 
 ---
 
-Previous: [Setting Up the Microphone](03-setting-up-the-microphone.md) ·
+Previous: [Using a Weishi-Type Stand](03b-weishi-type-stand.md) ·
 Next: [The Readings Cards and the Calibre Card](05-the-readings-cards.md)

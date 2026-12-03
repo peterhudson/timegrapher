@@ -17,6 +17,23 @@ pub(super) struct TakeAdd {
     /// Bytes copied so far.
     done: Arc<AtomicU64>,
     cancel: Arc<AtomicBool>,
+    /// What the status bar says once it is in, where not the usual words.
+    said: Option<String>,
+}
+
+/// What the Calibre card's ▾ menu offers for a take opened from outside
+/// Watches that names its own watch (#1628, Hugh's spec): a new watch
+/// made from the take's record, or the watch already in Watches that
+/// core finds by that name ([`library::Library::find`]); and why it
+/// can't be done now, if it can't.
+#[derive(Debug, PartialEq)]
+pub(super) struct OwnWatchAdd {
+    /// The watch the take names.
+    pub(super) name: String,
+    /// The watch of that name in Watches, by id and its own name.
+    pub(super) into: Option<(String, String)>,
+    /// Why the item is disabled: the Watches folder locked, or unread.
+    pub(super) refused: Option<String>,
 }
 
 impl TakeAdd {
@@ -36,6 +53,18 @@ impl TimegrapherApp {
     /// same disk, else copied on a thread of its own, once core has found
     /// room for it.
     pub(super) fn start_take_add(&mut self, from: PathBuf, id: String, keep_original: bool) {
+        self.start_take_add_said(from, id, keep_original, None);
+    }
+
+    /// [`Self::start_take_add`], the status bar saying `said` once the
+    /// take is in.
+    fn start_take_add_said(
+        &mut self,
+        from: PathBuf,
+        id: String,
+        keep_original: bool,
+        said: Option<String>,
+    ) {
         if self.bench.keeping.take_add.is_some() {
             return self.info_msg(self.adding_already());
         }
@@ -48,7 +77,7 @@ impl TimegrapherApp {
         };
         if let Some(to) = plan.moved().map(Path::to_path_buf) {
             let done = lib.finish_add(&plan, Ok(to));
-            return self.take_added(&plan.from, id, done);
+            return self.take_added(&plan.from, id, done, said);
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let done = Arc::new(AtomicU64::new(0));
@@ -64,6 +93,7 @@ impl TimegrapherApp {
             rx,
             done,
             cancel,
+            said,
         });
     }
 
@@ -107,7 +137,7 @@ impl TimegrapherApp {
         if in_use {
             return self.added_in_use(a.watch, done);
         }
-        self.take_added(&a.plan.from, a.watch, done);
+        self.take_added(&a.plan.from, a.watch, done, a.said);
     }
 
     /// A move copied in whose original was in use when the copy ended:
@@ -130,6 +160,7 @@ impl TimegrapherApp {
         from: &Path,
         id: String,
         done: Result<(PathBuf, Option<String>), String>,
+        said: Option<String>,
     ) {
         match done {
             Ok((to, left)) => {
@@ -140,13 +171,112 @@ impl TimegrapherApp {
                 self.watches_view.unsorted_open = false;
                 match left {
                     Some(why) => self.error(why),
-                    None => self.info_msg(format!(
-                        "Added \"{}\" to the watch's takes.",
-                        file_name(&to)
-                    )),
+                    None => self.info_msg(said.unwrap_or_else(|| {
+                        format!("Added \"{}\" to the watch's takes.", file_name(&to))
+                    })),
                 }
             }
             Err(e) => self.error(format!("The take couldn't be added: {e}")),
+        }
+    }
+
+    /// The folder of the take opened, when it is one (with its session
+    /// file): the opened folder, or the folder of the part opened.
+    fn opened_take_folder(&self) -> Option<PathBuf> {
+        if !self.opened_recording() {
+            return None;
+        }
+        let p = PathBuf::from(&self.bench.keeping.opened_path);
+        let dir = if p.is_dir() {
+            p
+        } else {
+            p.parent()?.to_path_buf()
+        };
+        library::is_take_folder(&dir).then_some(dir)
+    }
+
+    /// The Calibre card's Add to Watches… item, if it shows: only for a
+    /// take opened from outside Watches that names a watch not in them
+    /// (#1628).
+    pub(super) fn own_watch_add(&self) -> Option<OwnWatchAdd> {
+        let Some((name, false)) = self.named_watch() else {
+            return None;
+        };
+        let dir = self.opened_take_folder()?;
+        let (into, refused) = match &self.library {
+            Ok(Some(l)) => (
+                l.find(&name)
+                    .map(|e| (e.watch.id.clone(), e.watch.name.clone())),
+                l.read_only.clone(),
+            ),
+            // Made with the first watch.
+            Ok(None) => (None, None),
+            Err(e) => {
+                let refused = Some(format!("The Watches folder can't be read: {e}"));
+                return Some(OwnWatchAdd {
+                    name,
+                    into: None,
+                    refused,
+                });
+            }
+        };
+        let root = self.watches_root()?;
+        library::not_already_in(&dir, &root).ok()?;
+        Some(OwnWatchAdd {
+            name,
+            into,
+            refused,
+        })
+    }
+
+    /// The item in the Calibre card's ▾ menu: Add to Watches…, or Add
+    /// This Take to the watch of that name; disabled, with the reason,
+    /// while the Watches folder can't be written.
+    pub(super) fn own_watch_item(&mut self, ui: &mut egui::Ui) {
+        let Some(o) = self.own_watch_add() else {
+            return;
+        };
+        let (words, hover) = own_watch_words(&o);
+        let r = ui
+            .add_enabled(o.refused.is_none(), egui::Button::new(words))
+            .on_hover_text(hover)
+            .on_disabled_hover_text(o.refused.unwrap_or_default());
+        if r.clicked() {
+            self.add_own_watch();
+        }
+    }
+
+    /// Add to Watches…: the New Watch form, filled in from the take's own
+    /// record, and the copy once it is saved; or, where Watches have a
+    /// watch of that name, the copy into it at once (Hugh on #1628).
+    pub(super) fn add_own_watch(&mut self) {
+        let Some(o) = self.own_watch_add() else {
+            return;
+        };
+        if let Some(why) = o.refused {
+            return self.info_msg(why);
+        }
+        match o.into {
+            Some((id, n)) => self.copy_own_take(id, format!("Copied this take into {n}.")),
+            None => {
+                self.open_new_watch_form();
+                if let Some(mut f) = self.watches_view.watch_form.take() {
+                    self.fill_from_take(&mut f.watch);
+                    f.watch.name = o.name;
+                    self.watches_view.watch_form = Some(f);
+                }
+                self.bench.keeping.add_after_form = true;
+            }
+        }
+    }
+
+    /// Copy the take opened into the watch `id` through core's add path,
+    /// the original left where it is, then show the copy; the status bar
+    /// says `said` once it is in.
+    pub(super) fn copy_own_take(&mut self, id: String, said: String) {
+        match self.opened_take_folder() {
+            Some(dir) => self.start_take_add_said(dir, id, true, Some(said)),
+            None => self.error("The take is no longer open, so it wasn't copied.".into()),
         }
     }
 
@@ -202,6 +332,24 @@ impl TimegrapherApp {
         if cancel {
             self.cancel_take_add();
         }
+    }
+}
+
+/// The Add to Watches… item's words and hover for `o` (Hugh on #2857).
+pub(super) fn own_watch_words(o: &OwnWatchAdd) -> (String, String) {
+    match &o.into {
+        Some((_, n)) => (
+            format!("Add This Take to {n}"),
+            format!("Copy this take into {n} in your Watches. The original stays where it is."),
+        ),
+        None => (
+            "Add to Watches…".to_string(),
+            format!(
+                "Make a watch named {} from this take's details, then copy the take into it. \
+                 The original stays where it is.",
+                o.name
+            ),
+        ),
     }
 }
 
@@ -286,6 +434,7 @@ mod tests {
             rx,
             done: Arc::new(AtomicU64::new(0)),
             cancel: Arc::new(AtomicBool::new(stop)),
+            said: None,
         });
         app.poll_take_add();
         assert!(app.bench.keeping.take_add.is_none());
@@ -354,6 +503,198 @@ mod tests {
         ended(&mut app, plan, &id, copied, false);
         assert!(!from.exists());
         assert_eq!(lib(&mut app).find("Pepsi").unwrap().takes.len(), 3);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `with_take`'s take opened, as Open Folder… leaves it: its session
+    /// file naming `watch`, its beat rate on the card.
+    fn opened(app: &mut TimegrapherApp, from: &Path, watch: &str) {
+        app.bench.recording.input = Input::File;
+        app.bench.keeping.opened_path = from.display().to_string();
+        app.bench.take.watch = watch.into();
+        app.bench.take.bph = Some(28800);
+        app.watches_view.watch_open = None;
+    }
+
+    /// Add to Watches… (#1628, Hugh's spec): for a take from outside
+    /// Watches naming a watch not in them, the New Watch form opens filled
+    /// in from the take, and on save the take is copied into the new
+    /// watch, the original left where it was; the copy is then on show,
+    /// and the status bar says so in one line.
+    #[test]
+    fn add_to_watches_makes_the_takes_own_watch_and_copies_the_take_in() {
+        let (mut app, base, _, from) = with_take("own-new");
+        opened(&mut app, &from, "Rolex Submariner 41mm");
+        let name = "Rolex Submariner 41mm".to_string();
+        assert_eq!(
+            app.own_watch_add(),
+            Some(OwnWatchAdd {
+                name: name.clone(),
+                into: None,
+                refused: None,
+            })
+        );
+        app.add_own_watch();
+        let f = app
+            .watches_view
+            .watch_form
+            .as_ref()
+            .expect("the New Watch form");
+        assert!(f.new);
+        assert_eq!(f.watch.name, name);
+        assert_eq!(f.watch.bph, Some(28800));
+        assert!(app.bench.keeping.take_add.is_none(), "nothing copied yet");
+        app.save_watch_form();
+        assert!(app.watches_view.watch_form.is_none());
+        wait(&mut app);
+        assert_eq!(
+            app.message.clone().unwrap().0,
+            "Added Rolex Submariner 41mm; this take copied into it."
+        );
+        let e = lib(&mut app).find(&name).unwrap().clone();
+        assert_eq!(e.takes.len(), 1);
+        assert_eq!(e.watch.bph, Some(28800));
+        assert!(
+            from.join("take_part01-001.flac").is_file(),
+            "copied, not moved"
+        );
+        // The copy is on show, in its watch: nothing more to add.
+        assert!(Path::new(&app.bench.keeping.opened_path).starts_with(&e.dir));
+        assert_eq!(app.named_watch(), Some((name, true)));
+        assert_eq!(app.own_watch_add(), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Where Watches have a watch of the name the take gives, the item is
+    /// Add This Take to it: the take is copied in at once, no form. A
+    /// plain New Watch… after Add to Watches… copies nothing.
+    #[test]
+    fn a_takes_own_watch_already_in_watches_takes_the_copy_at_once() {
+        let (mut app, base, id, from) = with_take("own-into");
+        opened(&mut app, &from, "pepsi ");
+        let o = app.own_watch_add().unwrap();
+        assert_eq!(o.into, Some((id.clone(), "Pepsi".to_string())));
+        app.add_own_watch();
+        assert!(app.watches_view.watch_form.is_none());
+        wait(&mut app);
+        assert_eq!(
+            app.message.clone().unwrap().0,
+            "Copied this take into Pepsi."
+        );
+        assert_eq!(lib(&mut app).find("Pepsi").unwrap().takes.len(), 1);
+        assert!(from.is_dir());
+        assert_eq!(app.watches_view.watch_open.as_deref(), Some(id.as_str()));
+
+        // Its form left for a plain New Watch…: that watch copies nothing.
+        opened(&mut app, &from, "Seamaster");
+        app.add_own_watch();
+        assert!(app.bench.keeping.add_after_form);
+        app.open_new_watch_form();
+        assert!(!app.bench.keeping.add_after_form);
+        app.watches_view.watch_form.as_mut().unwrap().watch.name = "Other".into();
+        app.save_watch_form();
+        assert!(app.bench.keeping.take_add.is_none());
+        assert!(lib(&mut app).find("Other").unwrap().takes.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The item shows only for a take opened from outside Watches naming
+    /// a watch not in them, and is disabled, with the reason, while the
+    /// Watches folder can only be read.
+    #[test]
+    fn add_to_watches_shows_only_for_a_take_from_outside_and_waits_on_a_lock() {
+        let (mut app, base, _, from) = with_take("own-when");
+        // No watch named, or none opened: no item.
+        opened(&mut app, &from, "");
+        assert_eq!(app.own_watch_add(), None);
+        opened(&mut app, &from, "Seamaster");
+        app.bench.recording.input = Input::Microphone;
+        assert_eq!(app.own_watch_add(), None);
+        // A take in the Watches folder already: no item.
+        opened(&mut app, &from, "Seamaster");
+        let inside = lib(&mut app).root.join("loose take");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::copy(from.join("session.toml"), inside.join("session.toml")).unwrap();
+        app.bench.keeping.opened_path = inside.display().to_string();
+        assert_eq!(app.own_watch_add(), None);
+        // Locked: shown, disabled with the reason; a click does nothing.
+        opened(&mut app, &from, "Seamaster");
+        let why = "Another copy of the app has the Watches folder open".to_string();
+        lib(&mut app).read_only = Some(why.clone());
+        assert_eq!(app.own_watch_add().unwrap().refused, Some(why.clone()));
+        app.add_own_watch();
+        assert!(app.watches_view.watch_form.is_none());
+        assert!(app.bench.keeping.take_add.is_none());
+        assert_eq!(app.message.clone().unwrap().0, why);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A first-time user (Vernon on #2857): no Watches folder yet. Add to
+    /// Watches… shows, and on save the folder is made with the watch and
+    /// the copy in it, the original untouched.
+    #[test]
+    fn add_to_watches_makes_the_watches_folder_for_a_first_user() {
+        let (mut app, base, _, from) = with_take("own-first");
+        let root = base.join("New Watches");
+        app.use_library(Some(root.clone()));
+        assert!(matches!(app.library, Ok(None)), "no Watches folder yet");
+        opened(&mut app, &from, "Rolex Submariner 41mm");
+        let o = app.own_watch_add().unwrap();
+        assert_eq!((o.into, o.refused), (None, None));
+        app.add_own_watch();
+        app.save_watch_form();
+        wait(&mut app);
+        assert_eq!(
+            app.message.clone().unwrap().0,
+            "Added Rolex Submariner 41mm; this take copied into it."
+        );
+        let e = lib(&mut app).find("Rolex Submariner 41mm").unwrap().clone();
+        assert!(e.dir.starts_with(&root));
+        assert_eq!(e.takes.len(), 1);
+        assert!(from.join("take_part01-001.flac").is_file());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A Watches folder that can't be read: the item shows, disabled
+    /// with the reason, and a click changes nothing.
+    #[test]
+    fn add_to_watches_waits_on_a_watches_folder_that_cant_be_read() {
+        let (mut app, base, _, from) = with_take("own-unread");
+        let root = base.join("Broken Watches");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("library.toml"), "this is not toml [").unwrap();
+        app.use_library(Some(root));
+        assert!(app.library.is_err());
+        opened(&mut app, &from, "Seamaster");
+        let why = app.own_watch_add().unwrap().refused.unwrap();
+        assert!(
+            why.starts_with("The Watches folder can't be read: "),
+            "{why}"
+        );
+        app.add_own_watch();
+        assert!(app.watches_view.watch_form.is_none());
+        assert!(app.bench.keeping.take_add.is_none());
+        assert_eq!(app.message.clone().unwrap().0, why);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// No item for a lone sound file in a plain folder (no session file),
+    /// though a name is left on the card, nor while a watch is open from
+    /// Watches (Vernon on #2857).
+    #[test]
+    fn add_to_watches_needs_a_take_folder_and_no_watch_open() {
+        let (mut app, base, id, from) = with_take("own-plain");
+        let plain = base.join("Downloads");
+        std::fs::create_dir_all(&plain).unwrap();
+        let lone = plain.join("tick.flac");
+        std::fs::write(&lone, vec![7u8; 1024]).unwrap();
+        opened(&mut app, &from, "Seamaster");
+        assert!(app.own_watch_add().is_some());
+        app.bench.keeping.opened_path = lone.display().to_string();
+        assert_eq!(app.own_watch_add(), None);
+        opened(&mut app, &from, "Seamaster");
+        app.watches_view.watch_open = Some(id);
+        assert_eq!(app.own_watch_add(), None);
         let _ = std::fs::remove_dir_all(&base);
     }
 }
