@@ -3006,3 +3006,108 @@ fn an_off_standard_watch_stopped_on_auto_has_no_rate_in_s_per_day() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The Listen card's left and right edges and the reading captions, as
+/// drawn on the bench `w` wide: from where its own caption and Rate's
+/// are drawn, each a card's padding inside its card.
+fn listen_card_at(app: &mut TimegrapherApp, w: f32) -> (f32, f32, Vec<String>) {
+    let ctx = themed();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, 800.0));
+    let mut out = None;
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| app.panels(ctx)));
+    }
+    let texts: Vec<(String, egui::Rect)> = out
+        .expect("drawn")
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.pos.y < 120.0 => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect();
+    let left_of = |name: &str| {
+        texts
+            .iter()
+            .find(|t| t.0 == name)
+            .map(|t| t.1.left())
+            .unwrap_or_else(|| panic!("no {name}: {texts:?}"))
+    };
+    let pad = f32::from(theme::CARD_PADDING);
+    let left = left_of("Listen") - pad;
+    let right = left_of("Rate") - pad - theme::GAP;
+    let captions = ["Rate", "Amplitude", "Beat Error", "Amp.", "B.E."]
+        .iter()
+        .filter(|c| texts.iter().any(|t| t.0 == **c))
+        .map(|c| c.to_string())
+        .collect();
+    (left, right, captions)
+}
+
+/// Quick Listen on the microphone at 800 (Hugh 115 on #2863): its three
+/// icons, Stop, Save and the headphones, lie inside the Listen card, and
+/// the reading cards take the captions that fit the room left, drawn
+/// whole: "Rate", "Amp.", "B.E.".
+#[test]
+fn quick_listen_at_800_holds_three_icons_inside_the_listen_card() {
+    let mut app = synthetic(60.0, 20.0);
+    app.bench.panes_view.readings_pinned = true;
+    app.bench.recording.quick_listen = true;
+    assert!(app.listen_icons().three());
+    let (left, right, captions) = listen_card_at(&mut app, 800.0);
+    let pad = f32::from(theme::CARD_PADDING);
+    let icons = 3.0 * LISTEN_BUTTON + 2.0 * LISTEN_GAP;
+    assert!(
+        left + pad + icons <= right - pad + 0.5,
+        "icons to {}, card inside to {}",
+        left + pad + icons,
+        right - pad
+    );
+    assert_eq!(captions, ["Rate", "Amp.", "B.E."]);
+}
+
+/// A watch's take on the microphone at 800, the headphones shown: the
+/// Listen card keeps two icons and main's 126, and the reading captions
+/// stay whole.
+#[test]
+fn a_watchs_take_at_800_keeps_the_narrow_listen_card_and_whole_captions() {
+    let mut app = synthetic(60.0, 20.0);
+    app.bench.panes_view.readings_pinned = true;
+    app.bench.recording.quick_listen = false;
+    let icons = app.listen_icons();
+    assert!(icons.headphones && !icons.save);
+    let (left, right, captions) = listen_card_at(&mut app, 800.0);
+    assert!(
+        (right - left - LISTEN_NARROWEST_W).abs() < 0.5,
+        "{}",
+        right - left
+    );
+    assert_eq!(LISTEN_NARROWEST_W, 126.0);
+    assert_eq!(captions, ["Rate", "Amplitude", "Beat Error"]);
+}
+
+/// Quick Listen keeps the Listen card's width from Listen through Stop:
+/// the icons it holds go by the mode, not the take's state.
+#[test]
+fn quick_listens_card_keeps_its_width_through_stop() {
+    let mut app = synthetic(60.0, 20.0);
+    app.bench.panes_view.readings_pinned = true;
+    app.bench.recording.quick_listen = true;
+    for w in [800.0, 1000.0] {
+        let (l0, r0, _) = listen_card_at(&mut app, w);
+        let listening = app.session.state();
+        app.session.analysed();
+        app.bench.recording.input = Input::Microphone;
+        let (l1, r1, _) = listen_card_at(&mut app, w);
+        assert_ne!(listening, app.session.state());
+        assert_eq!((l0, r0), (l1, r1), "at {w}");
+        app.session.listen();
+    }
+}

@@ -168,6 +168,30 @@ pub struct Settings {
     /// take is saved with listening stopped, the take's folder passed to it
     /// ([`crate::after_save`]). Empty runs nothing.
     pub after_save_command: String,
+    /// Settings > Microphone > Hearing (#2236), kept beside the other
+    /// settings.
+    #[serde(flatten)]
+    pub hearing: HearingSettings,
+}
+
+/// Settings > Microphone > Hearing as the settings keep it (#2236): the
+/// output the microphone is heard on, by id (`None` is the system's own),
+/// and how loud, 0 to 1. Whether it is heard is not kept: the headphones
+/// icon is off each time the app starts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HearingSettings {
+    pub hearing_output: Option<String>,
+    pub hearing_volume: f32,
+}
+
+impl Default for HearingSettings {
+    fn default() -> Self {
+        Self {
+            hearing_output: None,
+            hearing_volume: crate::app::HEARING_VOLUME,
+        }
+    }
 }
 
 /// A calibre's train as earlier versions kept it in the settings.
@@ -250,6 +274,7 @@ impl Default for Settings {
             agc_on: Vec::new(),
             watch_list_shows: None,
             after_save_command: String::new(),
+            hearing: HearingSettings::default(),
         }
     }
 }

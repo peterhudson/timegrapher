@@ -118,8 +118,14 @@ pub(super) const LISTEN_WIDE_W: f32 = 350.0;
 pub(super) const LISTEN_HOURS_W: f32 = 260.0;
 
 /// The cards' widths at `total`: Current Position, Listen, Calibre and
-/// each reading card.
-fn card_widths(total: f32, gap: f32) -> [f32; 4] {
+/// each reading card; `three` while the Listen card holds three icons
+/// ([`TimegrapherApp::listen_icons`]), which widens its compact steps.
+fn card_widths(total: f32, gap: f32, three: bool) -> [f32; 4] {
+    let (listen_compact_w, listen_narrowest_w) = if three {
+        (LISTEN_THREE_COMPACT_W, LISTEN_THREE_NARROWEST_W)
+    } else {
+        (LISTEN_COMPACT_W, LISTEN_NARROWEST_W)
+    };
     // The first layout that fits, from every card full down: Current
     // Position, Listen and Calibre keep their full width before the
     // reading cards keep theirs (a reading card needs little room for
@@ -133,22 +139,22 @@ fn card_widths(total: f32, gap: f32) -> [f32; 4] {
         (POSITION_W, LISTEN_HOURS_W, CALIBRE_W, READING_FULL_W),
         (POSITION_W, LISTEN_W, CALIBRE_W, READING_FULL_W),
         (POSITION_W, LISTEN_W, CALIBRE_W, READING_ROOMY_W),
-        (POSITION_W, LISTEN_COMPACT_W, CALIBRE_W, READING_ROOMY_W),
+        (POSITION_W, listen_compact_w, CALIBRE_W, READING_ROOMY_W),
         (
             POSITION_COMPACT_W,
-            LISTEN_COMPACT_W,
+            listen_compact_w,
             CALIBRE_W,
             READING_ROOMY_W,
         ),
         (
             POSITION_COMPACT_W,
-            LISTEN_COMPACT_W,
+            listen_compact_w,
             CALIBRE_ROOMY_W,
             CAPTION_FIT_W,
         ),
         (
             POSITION_COMPACT_W,
-            LISTEN_NARROWEST_W,
+            listen_narrowest_w,
             CALIBRE_ROOMY_W,
             CAPTION_FIT_W,
         ),
@@ -159,7 +165,7 @@ fn card_widths(total: f32, gap: f32) -> [f32; 4] {
         .find(|&layout| rest(layout) >= layout.3)
         .unwrap_or((
             POSITION_COMPACT_W,
-            LISTEN_NARROWEST_W,
+            listen_narrowest_w,
             CALIBRE_COMPACT_W,
             CAPTION_FIT_W,
         ));
@@ -184,9 +190,16 @@ pub(super) fn card_rects(block: egui::Rect, widths: [f32; 6], gap: f32) -> [egui
 }
 
 /// The six cards' widths at `total`, in the order of `card_rects`:
-/// Position, Listen, Rate, Amplitude, Beat Error and Calibre.
+/// Position, Listen, Rate, Amplitude, Beat Error and Calibre, with two
+/// icons on the Listen card.
+#[cfg(test)]
 pub(super) fn six_widths(total: f32, gap: f32) -> [f32; 6] {
-    let [position_w, listen_w, calibre_w, reading_w] = card_widths(total, gap);
+    six_widths_for(total, gap, false)
+}
+
+/// [`six_widths`], with three icons on the Listen card when `three`.
+pub(super) fn six_widths_for(total: f32, gap: f32, three: bool) -> [f32; 6] {
+    let [position_w, listen_w, calibre_w, reading_w] = card_widths(total, gap, three);
     [
         position_w, listen_w, reading_w, reading_w, reading_w, calibre_w,
     ]
@@ -824,7 +837,7 @@ impl TimegrapherApp {
         let r = self.shown_on_cards();
         let gap = theme::GAP;
         let total = ui.available_width();
-        let widths = six_widths(total, gap);
+        let widths = six_widths_for(total, gap, self.listen_icons().three());
         let position_compact = widths[0] < POSITION_W;
         let listen_compact = widths[1] < LISTEN_W;
         let compact = widths[2] < READING_FULL_W;

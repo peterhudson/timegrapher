@@ -206,12 +206,11 @@ impl TimegrapherApp {
     /// end or now. While listening, the paper's newest moment
     /// ([`Self::paper_latest_s`]) or its newest reading, whichever is later
     /// (a reading's time is its window's end). None before there is any
-    /// (Hugh, #1252). Stopped or opened, the paper's end alone: the watch's
-    /// last beat, as the cards' readings end (core's one rule), else the
-    /// sound's end. A reading after a run-down's last beat still holds the
-    /// watch's beats in its window and is heard, but past that beat it
-    /// describes nothing new, so the span never runs on to it (#2373, Norm
-    /// on #2351, #2845).
+    /// (Hugh, #1252). Stopped or opened, the paper's end alone
+    /// ([`Self::paper_latest_s`]), so Fit on and off end alike (#2861). A
+    /// reading after a run-down's last beat still holds the watch's beats
+    /// in its window and is heard, but past that beat it describes nothing
+    /// new, so the span never runs on to it (#2373, Norm on #2351, #2845).
     pub(super) fn take_span(&self) -> Option<(f64, f64)> {
         let end = if self.running() {
             let last_reading = self.bench.results.trend.last().map_or(0.0, |p| p.t);
@@ -240,16 +239,18 @@ impl TimegrapherApp {
     /// ([`LiveAnalyzer::settled_s`]), so the paper moves on though no beat
     /// comes, as a printing timegrapher's does, while a beating watch's
     /// newest beat stays at the edge (#2335, #2125; Hugh on #2373).
-    /// Stopped or opened: where the cards' readings end, the last beat of
-    /// the watch heard, else the sound's end (core's one rule,
-    /// [`timegrapher_core::beats::last_watch_beat_s`]), so the strip shows
-    /// what the cards describe (Walter and Vernon on #2373).
+    /// Stopped or opened: the strip's end, the watch's last beat or a later
+    /// return after a dropout (core's one rule,
+    /// [`timegrapher_core::beats::last_strip_beat_s`], #2861), else the
+    /// sound's end. The cards' readings end at the watch's last beat
+    /// ([`timegrapher_core::beats::last_watch_beat_s`]), which is that
+    /// beat but for such a return (Walter and Vernon on #2373).
     pub(super) fn paper_latest_s(&self) -> f64 {
         let Some(live) = &self.bench.recording.live else {
             return 0.0;
         };
         if !self.running() {
-            return timegrapher_core::beats::last_watch_beat_s(live.beats())
+            return timegrapher_core::beats::last_strip_beat_s(live.beats())
                 .unwrap_or_else(|| live.duration_s());
         }
         live.settled_s().max(self.latest_s())

@@ -63,11 +63,13 @@ pub(crate) struct SecondReading {
     /// apart: the jump's time, the profile's place and its stretch, and the
     /// stretch's sound from sample `lo`, to read again if they swap.
     held: Option<Held>,
-    /// The amplitude windows found so far, in time order, and the chunks
-    /// they came from: each stretch is cut on the window its latest one
-    /// was read on ([`crate::amplitude::profile_window_at`], #1924).
+    /// The amplitude windows found so far, in time order, as the kept
+    /// log has them ([`Self::windows_found`]), and how many chunks and
+    /// side swaps they were read from: each stretch is cut on the window
+    /// its latest one was read on
+    /// ([`crate::amplitude::profile_window_at`], #1924).
     windows: Vec<AmplitudeWindow>,
-    window_chunks: std::collections::BTreeSet<usize>,
+    windows_from: (usize, usize),
 }
 
 /// [`SecondReading::held`].
@@ -102,28 +104,50 @@ impl SecondReading {
             stretches: Vec::new(),
             held: None,
             windows: Vec::new(),
-            window_chunks: std::collections::BTreeSet::new(),
+            windows_from: (0, 0),
         }
     }
 
-    /// Take in the amplitude windows of each chunk in `found` not yet
-    /// taken (a chunk's windows come back whole), keeping time order.
-    pub(crate) fn windows_found(&mut self, found: &[(usize, Vec<AmplitudeWindow>)]) {
-        for (chunk, wins) in found {
-            if !self.window_chunks.insert(*chunk) {
-                continue;
-            }
-            for w in wins {
-                let i = self.windows.partition_point(|x| x.start_s <= w.start_s);
-                self.windows.insert(i, w.clone());
-            }
+    /// The amplitude windows found so far, `found` (each chunk's whole,
+    /// in any order), as the kept log has them: in chunk order, each
+    /// swapped by the side `swaps` made after its chunk
+    /// ([`stream::swap_found`]), then their faint sides withheld
+    /// ([`crate::amplitude::withhold_faint_by_chunk`] on the grid of
+    /// [`stream::amplitude_chunk_of`] for windows `window_s` long), so a
+    /// profile is cut on the template it is cut on after (#2853). Read
+    /// again whenever a chunk or a swap comes in, as a swap can start
+    /// within a chunk already taken.
+    pub(crate) fn windows_found(
+        &mut self,
+        found: &[(usize, Vec<AmplitudeWindow>)],
+        swaps: &[(usize, f64)],
+        window_s: f64,
+    ) {
+        if self.windows_from == (found.len(), swaps.len()) {
+            return;
         }
+        self.windows_from = (found.len(), swaps.len());
+        let mut chunks: Vec<&(usize, Vec<AmplitudeWindow>)> = found.iter().collect();
+        chunks.sort_by_key(|c| c.0);
+        chunks.dedup_by_key(|c| c.0);
+        self.windows = chunks
+            .into_iter()
+            .flat_map(|(k, wins)| {
+                wins.iter().map(move |w| {
+                    let mut w = w.clone();
+                    stream::swap_found(&mut w, *k, swaps);
+                    w
+                })
+            })
+            .collect();
+        crate::amplitude::withhold_faint_by_chunk(&mut self.windows, |s| {
+            stream::amplitude_chunk_of(s, window_s)
+        });
     }
 
     /// Every amplitude window of the take, read whole beforehand.
     pub(crate) fn all_windows(&mut self, wins: &[AmplitudeWindow]) {
         self.windows = wins.to_vec();
-        self.window_chunks.clear();
     }
 
     /// The samples after those read so far.
@@ -537,7 +561,7 @@ fn keep(
             }
             swaps = seen.swaps.len();
             second.release(seen.pending);
-            second.windows_found(seen.windows);
+            second.windows_found(seen.windows, seen.swaps, cfg.analysis.amplitude_window_s);
             let until = profile_bound_found(
                 (seen.core_a, seen.heard),
                 second.read(),
@@ -565,6 +589,93 @@ fn keep(
 mod tests {
     use super::*;
     use crate::amplitude::AmplitudeWindow;
+
+    /// A chunk's windows taken in while recording have their faint sides
+    /// withheld as the kept log's are, so a profile picks its template
+    /// from the same window (#2853): the chunk's last window has a faint
+    /// Tick whose unlock lies on another sound (sides disagree, the short
+    /// template), which the kept log withholds, falling back to the window
+    /// before it (the long one).
+    #[test]
+    fn windows_taken_in_are_screened_for_faint_sides_as_kept() {
+        let osc = 0.25;
+        let win = |i: usize, even_ms: f64, even_sound: f32| AmplitudeWindow {
+            start_s: 2.0 * i as f64,
+            end_s: 2.0 * i as f64 + 2.0,
+            even_deg: Some(110.0),
+            odd_deg: Some(110.0),
+            beat_error_ms: Some(0.1),
+            beat_error_unlock_ms: Some(0.1),
+            even_unlock_ms: Some(even_ms),
+            odd_unlock_ms: Some(-40.0),
+            even_drop_ms: Some(0.0),
+            odd_drop_ms: Some(0.0),
+            extra: None,
+            sound_1: [even_sound, 1.0],
+        };
+        let mut wins: Vec<AmplitudeWindow> = (0..9).map(|i| win(i, -40.0, 1.0)).collect();
+        wins.push(win(9, -55.0, 0.1));
+        let window_s = 2.0;
+        let mut kept = wins.clone();
+        crate::amplitude::withhold_faint_by_chunk(&mut kept, |s| {
+            stream::amplitude_chunk_of(s, window_s)
+        });
+        let at = |w: &[AmplitudeWindow]| crate::amplitude::profile_window_at(w, 20.0, osc);
+        assert!(at(&kept).long, "kept: the window before the faint one");
+        assert!(!at(&wins).long, "unscreened: the faint side's wrong sound");
+        let mut r = SecondReading::new(48_000, &[]);
+        r.windows_found(&[(0, wins)], &[], window_s);
+        assert_eq!(at(&r.windows), at(&kept));
+        assert_eq!(format!("{:?}", r.windows), format!("{kept:?}"));
+    }
+
+    /// A side swap that starts within a chunk already taken in reaches its
+    /// windows before their faint sides are judged, as in the kept log: a
+    /// Tick that is faint against the chunk's Ticks only while the sides
+    /// are named the old way is kept once the swap comes (#2853).
+    #[test]
+    fn a_swap_after_a_chunk_is_taken_in_is_judged_as_kept() {
+        let win = |i: usize, sound_1: [f32; 2]| AmplitudeWindow {
+            start_s: 2.0 * i as f64,
+            end_s: 2.0 * i as f64 + 2.0,
+            even_deg: Some(250.0),
+            odd_deg: Some(250.0),
+            beat_error_ms: Some(0.1),
+            beat_error_unlock_ms: Some(0.1),
+            even_unlock_ms: Some(-10.0),
+            odd_unlock_ms: Some(-10.0),
+            even_drop_ms: Some(0.0),
+            odd_drop_ms: Some(0.0),
+            extra: None,
+            sound_1,
+        };
+        // The Tick loud then quiet; from 10 s the sides are the other way
+        // round, so the Tick is loud throughout.
+        let mut wins: Vec<AmplitudeWindow> = (0..10)
+            .map(|i| win(i, if i < 5 { [1.0, 0.2] } else { [0.2, 1.0] }))
+            .collect();
+        wins[9].sound_1 = [0.15, 1.0];
+        let swaps = [(1, 10.0)];
+        let kept = |swaps: &[(usize, f64)]| {
+            let mut w = wins.clone();
+            for w in &mut w {
+                stream::swap_found(w, 0, swaps);
+            }
+            crate::amplitude::withhold_faint_by_chunk(&mut w, |s| {
+                stream::amplitude_chunk_of(s, 2.0)
+            });
+            w
+        };
+        let (before, after) = (kept(&[]), kept(&swaps));
+        assert!(before[9].even_unlock_ms.is_none(), "faint unswapped");
+        assert!(after[9].odd_unlock_ms.is_some() && after[9].even_unlock_ms.is_some());
+        let mut r = SecondReading::new(48_000, &[]);
+        let found = [(0, wins.clone())];
+        r.windows_found(&found, &[], 2.0);
+        assert_eq!(format!("{:?}", r.windows), format!("{before:?}"));
+        r.windows_found(&found, &swaps, 2.0);
+        assert_eq!(format!("{:?}", r.windows), format!("{after:?}"));
+    }
     use crate::analysis_take::{self, files, measure};
     use crate::audio::{self, Audio};
     use crate::synth::{generate, SynthConfig};

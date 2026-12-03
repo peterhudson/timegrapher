@@ -8,7 +8,7 @@ use eframe::egui::{self, epaint, Color32, Pos2, Rect, Shape, Stroke};
 use std::sync::OnceLock;
 
 /// Every icon, in the order of [`drawing`]'s arms.
-const ALL: [Icon; 88] = [
+const ALL: [Icon; 89] = [
     Icon::Readings,
     Icon::Watch,
     Icon::Strip,
@@ -38,6 +38,7 @@ const ALL: [Icon; 88] = [
     Icon::Listen,
     Icon::Stop,
     Icon::Save,
+    Icon::Headphones,
     Icon::DialUp,
     Icon::DialDown,
     Icon::CrownUp,
@@ -211,6 +212,11 @@ fn drawing(icon: Icon) -> &'static str {
         // A floppy disk, its body, label and shutter: Save.
         Icon::Save => {
             r#"<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4"/><path d="M8 20v-6h8v6"/>"#
+        }
+        // Headphones: a headband arc and two ear cups, to hear the
+        // microphone as a bench timegrapher's headphones do (#2236).
+        Icon::Headphones => {
+            r#"<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.5" height="7" rx="1.5"/><rect x="16.5" y="14" width="4.5" height="7" rx="1.5"/>"#
         }
         // The positions, the watch head on a timegrapher's stand: lying,
         // tilted so its top shows, the crystal's dome and 12 o'clock's

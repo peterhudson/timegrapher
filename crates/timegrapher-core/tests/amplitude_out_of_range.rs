@@ -1,6 +1,6 @@
-//! A reading whose every amplitude side reads outside 100° to 380° at the
-//! lift angle in use says why it gives no amplitude (#2578): the
-//! `amplitude_out_of_range` caveat, in every reader, worded once in core.
+//! A reading whose every amplitude side reads outside its gate (100° ×
+//! lift / 70 to 380°) at the lift angle in use says why it gives no
+//! amplitude (#2578): the `amplitude_out_of_range` caveat, in every reader, worded once in core.
 //!
 //! The watch is synthetic: 21,600 bph at 300° with a 36° lift, so its
 //! unlock-to-drop time is about 6.4 ms, as short as a co-axial's. Read at
@@ -112,20 +112,24 @@ fn the_caveat_names_the_range_and_the_lift() {
     );
     assert_eq!(
         c.short(52.0, 0).as_deref(),
-        Some("amplitude outside 100° to 380° at a 52° lift")
+        Some("amplitude outside 74° to 380° at a 52° lift")
     );
     assert_eq!(
         c.long(Some(52.0)).as_deref(),
         Some(
-            "No amplitude: at a lift angle of 52°, 2 sides in 1 window read outside 100° to \
+            "No amplitude: at a lift angle of 52°, 2 sides in 1 window read outside 74° to \
              380°, and no window read both sides inside it. Every amplitude is worked out \
              from the lift angle."
         )
     );
-    assert!(c
-        .long(None)
-        .unwrap()
-        .starts_with("No amplitude: at the lift angle used, 2 sides"));
+    assert_eq!(
+        c.long(None).as_deref(),
+        Some(
+            "No amplitude: at the lift angle used, 2 sides in 1 window read outside 100° × \
+             lift / 70 to 380°, and no window read both sides inside it. Every amplitude is \
+             worked out from the lift angle."
+        )
+    );
     // A few windows read both sides, under the floor (Norm 60, Hugh 67 on
     // #2625).
     let few = Caveat::AmplitudeOutOfRange(OutOfRange {
@@ -138,14 +142,14 @@ fn the_caveat_names_the_range_and_the_lift() {
         few.long(Some(48.0)).as_deref(),
         Some(
             "No amplitude: at a lift angle of 48°, 406 sides in 300 windows read outside \
-             100° to 380°, and only 15 of 319 windows read both sides inside it, under the \
+             69° to 380°, and only 15 of 319 windows read both sides inside it, under the \
              10% an amplitude needs. Every amplitude is worked out from the lift angle."
         )
     );
     assert_eq!(
         measure::Wait::OutOfRange.text(),
-        "Amplitude needs both sides read inside 100° to 380° in enough windows: too few \
-         were at the lift angle used."
+        "Amplitude needs both sides read inside 100° × lift / 70 to 380° in enough \
+         windows: too few were at the lift angle used."
     );
     assert_eq!(c.reading_scope(), Some(measure::Scope::Amplitude));
     assert_eq!(MAX_AMPLITUDE_DEG, 380.0, "the words name the gate");
