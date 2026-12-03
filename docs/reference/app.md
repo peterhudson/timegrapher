@@ -358,7 +358,13 @@ under it its calibre, beat rate, lift angle and added fields, with
   stretch ending at the watch's last beat: the end of the latest run of
   good beats with no gap over 2 s, at least 10 s long (core's
   `beats::last_watch_beat_s`, #2081), so a quiet stand after the watch
-  is lifted, and any stray beat in its hiss, moves nothing. The row's
+  is lifted, and any stray beat in its hiss, moves nothing. Where a watch
+  came back after that beat for a shorter run (its beats regular and
+  their sound a watch's, not the clicks of handling it), they read the
+  stretch ending at its last beat instead, and show **No regular beat
+  found (the beats were regular, but no run of them lasted the 10 s a
+  reading needs)** with no figures, never the run before the pause
+  (core's `LiveAnalyzer::stopped_reading_at`, #2330). The row's
   hover says, on the line after its
   figures, that the cards at Stop can differ, as they read only the last Average Over. A test's last
   window never stands for the test: a Positions Test's row shows its Mean row, the
@@ -672,7 +678,10 @@ timing scatter is 2% of a beat or more, `beats::watch_heard`, as
 (timing scatter 8.6 ms, 5.2% of a beat)**, or, where the scatter is half a beat
 or more (no line through beats numbered at one period leaves that much, so
 the beats were miscounted), **No regular beat found (the beats found are too
-scattered to time)**. When nothing in the take has
+scattered to time)**. Where the beats were regular but no run of them
+between pauses lasted 10 s, they show **No regular beat found (the beats
+were regular, but no run of them lasted the 10 s a reading needs)**
+(core's `measure::too_short`, #2257). When nothing in the take has
 had a regular beat after its first few seconds, the strip shows the
 sounds that might be beats as faint dots, under the line **No regular
 beat found yet. The faint dots are sounds that might be beats.** Nothing

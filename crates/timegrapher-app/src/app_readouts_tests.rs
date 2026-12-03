@@ -2960,6 +2960,47 @@ fn a_stopped_card_reads_its_own_span_after_a_long_run() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// 30 s of watch, 20 s of noise, then 9 s back, stopped (#2330): the
+/// watch's last beat is the first run's, but the watch came back after it
+/// for a run too short to read, so a card whose Average Over is shorter
+/// than the take reads the return (core's
+/// `LiveAnalyzer::stopped_reading_at`): no regular beat, too short, with
+/// no figures, at every Average Over; never the first run's figures,
+/// never Finding the Beat (Norm 136).
+#[test]
+fn a_stopped_short_return_after_a_long_run_reads_the_return() {
+    use timegrapher_core::measure::{no_watch_reason_in, NoWatchReason};
+    let base = std::env::temp_dir().join(format!("tg-long-then-short-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut app = stopped_short_return(&base, (30.0, 20.0, 9.0));
+    let end = app.stopped_take().expect("stopped").live.duration_s();
+    for average in timegrapher_core::live::AVERAGES
+        .into_iter()
+        .filter(|&a| a < end)
+    {
+        app.bench.take.average_s = average;
+        let _ = app.whole_take();
+        let s = app.stopped_take().expect("stopped");
+        let (at, _) = s.live.stopped_reading_at(average).expect("a reading");
+        assert!(at > 50.0, "{average} s: {at}");
+        let r = app.card_reading().expect("a reading");
+        assert!(!r.finding_beat && !r.whole_take, "{average} s: {r:?}");
+        assert!(
+            !r.watch_heard && r.listening.is_none(),
+            "{average} s: {r:?}"
+        );
+        assert_eq!(r.time_s, at, "{average} s");
+        let figures = (r.rate_s_per_day, r.amplitude_deg, r.beat_error_ms);
+        assert_eq!(figures, (None, None, None), "{average} s: {r:?}");
+        assert_eq!(
+            no_watch_reason_in(&r.caveats),
+            Some(NoWatchReason::TooShort),
+            "{average} s"
+        );
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// 30 s of watch, 20 s of noise, then 11 s back, stopped: at the watch's
 /// last beat live is still finding the beat at every Average Over, and
 /// the whole take hears the watch, so each card reads as the saved read
