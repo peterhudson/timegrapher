@@ -148,12 +148,14 @@ fn guess_plans(l: usize) -> (Arc<dyn RealToComplex<f64>>, Arc<dyn ComplexToReal<
 /// the slowest standard rate's beat, so a stretch of a watch holds a beat.
 pub(crate) const ONSET_BLOCK_S: f64 = 1.0;
 
-/// Where sound starts in `env`, samples: the start of the first
-/// [`ONSET_BLOCK_S`] stretch whose loudest point reaches a quarter of the
-/// loud stretches' (the 90th percentile of the stretches' loudest points,
-/// by core's one rule, [`crate::dsp::quantile_f32`]).
+/// Where sound starts in `env`, samples: the first sample that is not an
+/// exact zero from the start of the first [`ONSET_BLOCK_S`] stretch whose
+/// loudest point reaches a quarter of the loud stretches' (the 90th
+/// percentile of the stretches' loudest points, by core's one rule,
+/// [`crate::dsp::quantile_f32`]).
 /// So digital silence or a low noise before a watch is placed is passed
-/// over. `None` when the envelope is all zero.
+/// over, also where the silence ends inside that stretch (#2836). `None`
+/// when the envelope is all zero.
 pub fn sound_onset(env: &[f32], fs: f64) -> Option<usize> {
     let w = ((ONSET_BLOCK_S * fs) as usize).max(1);
     let tops: Vec<f32> = env
@@ -169,7 +171,8 @@ pub fn sound_onset(env: &[f32], fs: f64) -> Option<usize> {
     if loud <= 0.0 {
         return None;
     }
-    tops.iter().position(|&t| t >= 0.25 * loud).map(|i| i * w)
+    let block = tops.iter().position(|&t| t >= 0.25 * loud)? * w;
+    Some(block + env[block..].iter().take_while(|&&v| v == 0.0).count())
 }
 
 /// One detected beat.
@@ -2003,6 +2006,21 @@ mod tests {
         // Quiet before the watch is still passed over.
         env[..300].fill(0.01);
         assert_eq!(sound_onset(&env, fs), Some(300));
+    }
+
+    /// Digital silence that ends inside a stretch is passed over to its
+    /// last zero, not only to the stretch's start (#2836): the read starts
+    /// where the sound does.
+    #[test]
+    fn the_onset_skips_the_zeros_a_stretch_opens_on() {
+        let fs = 100.0;
+        let mut env = vec![0.2_f32; 1000];
+        env[..250].fill(0.0);
+        assert_eq!(sound_onset(&env, fs), Some(250));
+        // A low noise before the zeros' end is not zero: the stretch
+        // starts at the noise, as before.
+        env[200..250].fill(0.01);
+        assert_eq!(sound_onset(&env, fs), Some(200));
     }
 
     /// Beats of a watch with 0.5 ms beat error and 0.1 ms of scatter, with
