@@ -320,7 +320,8 @@ the timegrapher app draws them:
   app, no reading reaches across the take's breaks, moves, settling ends
   or masks, and the rates are on the take's clock where it corrects them,
   which the rate chart states.
-- `run_session`: the characteristic values, then a Positions Test pane
+- `run_session`: the characteristic values (with the largest beat error
+  and its position, `beat_error_max`, where core gives one), then a Positions Test pane
   for each state of wind, headed in core's words ("Full wind", "24 h
   after winding", "Wind not given"), laid out as the app's test panes
   (#1729): the table on the left (each position's rate, amplitude and
