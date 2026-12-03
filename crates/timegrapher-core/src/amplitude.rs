@@ -1066,6 +1066,18 @@ pub fn windows_between_at(
         }
         _ => None,
     };
+    // Whether the templates of every beat given put both sides' unlocks
+    // before the long search (#2874): only then is a window looked back.
+    let look = long.is_some() && {
+        let before = |even: bool| {
+            let times = side_times(beats, even);
+            let t = trimmed_template_from(env, fs, &times, long_pre_s)?;
+            let e = edges(&t, fs, long_origin, cfg.onset_fraction)?;
+            let found = (at(Some(e.unlock))?, e.unlock_level - e.floor);
+            before_search(env, fs, &times, (osc_period_s, long_pre_s), found, cfg)
+        };
+        unlocks_before(before(true), before(false))
+    };
     let pick = |g: Option<(Option<f64>, Option<f64>)>, k: usize| -> Option<Guide> {
         match long {
             Some(l) => Some(Guide::Long(l[k])),
@@ -1086,14 +1098,19 @@ pub fn windows_between_at(
             hi += 1;
         }
         let win = &beats[lo..hi];
-        let side = |even: bool| -> Option<SideEdges> {
-            let times = side_times(win, even);
-            if times.len() < 3 {
+        let times = [side_times(win, true), side_times(win, false)];
+        let side = |k: usize| -> Option<SideEdges> {
+            if times[k].len() < 3 {
                 return None;
             }
-            side_edges(env, fs, &times, from[usize::from(!even)], long_pre_s, cfg)
+            side_edges(env, fs, &times[k], from[k], long_pre_s, cfg)
         };
-        reads.push((start, lo..hi, [side(true), side(false)]));
+        let mut sides = [side(0), side(1)];
+        if look {
+            let t = [times[0].as_slice(), times[1].as_slice()];
+            sides = look_back(sides, env, fs, t, (osc_period_s, long_pre_s), cfg);
+        }
+        reads.push((start, lo..hi, sides));
         start += window_s;
     }
     for (start, span, sides) in reads {
@@ -1357,6 +1374,108 @@ fn side_edges(
         sound_1,
         edges: (!late).then_some((unlock, drop, not_apart)),
     })
+}
+
+/// Seconds before the drop the look-back for an unlock before the search
+/// starts at `osc_period_s` ([`SideEdges::look_back`]): where a swing as
+/// wide as the lift puts the unlock (a sine of 1/2, a sixth of the
+/// oscillation, at every lift), and the margin for its edge that
+/// [`template_pre_s`] has. A watch can't keep going at a swing under its
+/// lift, so no unlock lies before it (#2874).
+pub fn look_back_pre_s(osc_period_s: f64) -> f64 {
+    osc_period_s / 6.0 + 0.005
+}
+
+/// A sound before the search on one side (#2874): on a template of
+/// `times` [`look_back_pre_s`] long, the first sound 1, where it lies
+/// before the long template's search starts (`long_pre_s` less the floor's
+/// 3 ms), stands at least [`EARLIER_SOUND_MIN`] of the sound 1 the search
+/// took (`found`: its unlock, seconds from the beat times, and its height
+/// over the floor), and is a sound apart from it ([`apart`]). Its unlock
+/// and drop, seconds from the beat times, and whether its drop was not
+/// apart ([`Edges::not_apart`]). [`look_back`] decides whether it is the
+/// unlock.
+fn before_search(
+    env: &[f32],
+    fs: f64,
+    times: &[f64],
+    (osc_period_s, long_pre_s): (f64, f64),
+    found: (f64, f32),
+    cfg: &AmplitudeConfig,
+) -> Option<(f64, f64, bool)> {
+    let pre_s = look_back_pre_s(osc_period_s).max(long_pre_s);
+    let origin = (pre_s * fs).round() as usize;
+    let at = |i: f64| (i - origin as f64) / fs;
+    let tmpl = trimmed_template_from(env, fs, times, pre_s)?;
+    let e = edges_after(&tmpl, fs, origin, cfg.onset_fraction, 0)?;
+    (at(e.unlock) < -(long_pre_s - FLOOR_S)
+        && e.unlock_level - e.floor >= EARLIER_SOUND_MIN * found.1
+        && apart(&tmpl, fs, &e, origin as f64 + found.0 * fs))
+    .then(|| (at(e.unlock), at(e.drop), e.not_apart))
+}
+
+/// Whether two sides' sounds before the search, `e` and `o`
+/// ([`before_search`]), are their unlocks (#2874): both found, and lying
+/// within [`SIDES_UNLOCK_AGREE_SHARE`] of each other ([`sides_agree`]).
+/// The balance swings the same arc each way, so the sides' unlocks lie
+/// before the search together or not at all, as they go long together
+/// ([`UnlockWindow::of_unlocks`]): a sound before the search on one side
+/// alone is some other sound (on Peter's Yacht-Master 40 min before it
+/// stopped, one at 38 ms on the Tick only, with its unlock at 29 ms and the
+/// Tock's at 27 ms).
+fn unlocks_before(e: Option<(f64, f64, bool)>, o: Option<(f64, f64, bool)>) -> bool {
+    matches!((e, o), (Some(e), Some(o)) if sides_agree(e.0, o.0, 1.0, SIDES_UNLOCK_AGREE_SHARE))
+}
+
+/// A window's two sides read on long templates, `sides` (even, odd), each
+/// on its beats `times`, once the templates of every beat given put both
+/// unlocks before the search ([`unlocks_before`], #2874). Where the
+/// window's own two sides do too, the swing is under what the search
+/// reaches ([`min_amplitude_deg`]) and what the search took on each side
+/// was a later sound, the impulse: both sides are read from those sounds,
+/// and the amplitude gate culls them as it does any side under its floor.
+/// Otherwise the window's sides are left as the search read them.
+fn look_back(
+    sides: [Option<SideEdges>; 2],
+    env: &[f32],
+    fs: f64,
+    times: [&[f64]; 2],
+    osc: (f64, f64),
+    cfg: &AmplitudeConfig,
+) -> [Option<SideEdges>; 2] {
+    let before = |k: usize| {
+        let s = sides[k].as_ref()?;
+        let found = (s.edges?.0, s.sound_1);
+        before_search(env, fs, times[k], osc, found, cfg)
+    };
+    let (e, o) = (before(0), before(1));
+    if !unlocks_before(e, o) {
+        return sides;
+    }
+    let [se, so] = sides;
+    [
+        se.map(|s| SideEdges { edges: e, ..s }),
+        so.map(|s| SideEdges { edges: o, ..s }),
+    ]
+}
+
+/// Whether the sound 1 of `e` on template `t` and the sound whose edge
+/// lies at sample `later` are two sounds, not one: the template falls
+/// between them to [`crate::beats::DROP_DIP`] of the lower over the floor,
+/// the test beat timing uses (#2874).
+fn apart(t: &[f32], fs: f64, e: &Edges, later: f64) -> bool {
+    let t = moving_average(t, ((0.0002 * fs) as usize).max(1));
+    let top = (e.unlock.max(0.0) as usize..t.len()).find(|&i| t[i] >= e.unlock_level);
+    let at = later.max(0.0) as usize;
+    let look = (at + (0.0006 * fs) as usize).min(t.len().saturating_sub(1));
+    let (Some(top), Some((_, h))) = (top, crate::dsp::argmax(&t, at, look + 1)) else {
+        return false;
+    };
+    if top >= at {
+        return false;
+    }
+    let dip = t[top..at].iter().copied().fold(f32::INFINITY, f32::min) - e.floor;
+    dip <= crate::beats::DROP_DIP * (e.unlock_level - e.floor).min(h - e.floor)
 }
 
 /// A side's read in one window ([`side_edges`]): the height over the floor
