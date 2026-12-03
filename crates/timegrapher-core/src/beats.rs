@@ -840,32 +840,49 @@ pub(crate) fn detect_carried(
     // same, each side. Near where the track was off the line, one moved
     // further from the line than the window was moved onto another sound
     // in the noise, not the watch's drop, and is not good either.
-    let from_line = |b: &Beat, p: &Found| p.3.map(|due| b.time - pre / fs - due);
-    let moved: [Option<f64>; 2] = [0, 1].map(|s| {
-        crate::dsp::median_of(
-            beats
-                .iter()
-                .zip(&peaks)
-                .zip(&slid)
-                .filter(|((b, _), &sl)| side(b.index) == s && !sl)
-                .filter_map(|((b, p), _)| from_line(b, p)),
-        )
-    });
-    let near_slide: Vec<bool> = (0..beats.len())
-        .map(|i| {
-            slid[i.saturating_sub(NEAR_SLIDE)..(i + NEAR_SLIDE + 1).min(slid.len())].contains(&true)
-        })
+    let from_line: Vec<Option<f64>> = beats
+        .iter()
+        .zip(&peaks)
+        .map(|(b, p)| p.3.map(|due| b.time - pre / fs - due))
         .collect();
-    for (((b, p), sl), near) in beats.iter_mut().zip(&peaks).zip(slid).zip(near_slide) {
-        let strayed = near
-            && moved[side(b.index)]
-                .zip(from_line(b, p))
-                .is_some_and(|(m, r)| (r - m).abs() >= BEAT_WINDOW_S);
-        if (sl || strayed) && b.is_good() {
+    let sides: Vec<usize> = beats.iter().map(|b| side(b.index)).collect();
+    for (b, not_watch) in beats
+        .iter_mut()
+        .zip(off_the_watch(&slid, &from_line, &sides))
+    {
+        if not_watch && b.is_good() {
             b.quality = SLID_QUALITY;
         }
     }
     (beats, level, line)
+}
+
+/// Which beats are not the watch's, of those [`detect_carried`] found:
+/// each one `slid` ([`Slide`]), and each one within [`NEAR_SLIDE`] of a
+/// slid one that moving onto its drop took further from the watch's line
+/// than the window was moved, by [`BEAT_WINDOW_S`] or more: onto another
+/// sound in the noise, not the watch's drop. Each side's move is the median
+/// of its beats not slid; `from_line` is each beat's time from the line,
+/// s, after the move, and `sides` its side.
+fn off_the_watch(slid: &[bool], from_line: &[Option<f64>], sides: &[usize]) -> Vec<bool> {
+    let moved: [Option<f64>; 2] = [0, 1].map(|s| {
+        crate::dsp::median_of(
+            (0..slid.len())
+                .filter(|&i| sides[i] == s && !slid[i])
+                .filter_map(|i| from_line[i]),
+        )
+    });
+    (0..slid.len())
+        .map(|i| {
+            let near = slid[i.saturating_sub(NEAR_SLIDE)..(i + NEAR_SLIDE + 1).min(slid.len())]
+                .contains(&true);
+            let strayed = near
+                && moved[sides[i]]
+                    .zip(from_line[i])
+                    .is_some_and(|(m, r)| (r - m).abs() >= BEAT_WINDOW_S);
+            slid[i] || strayed
+        })
+        .collect()
 }
 
 /// Beats either side of a slid one ([`Slide`]) where a beat moved onto

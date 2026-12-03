@@ -137,6 +137,9 @@ fn a_walk_to_the_watch_at_the_take_start_gives_no_rate() {
 /// - from the third pass's template read into the read on it: at 8.5 dB
 ///   (seed 5), without it the read founds a line on a walk and reads
 ///   +340 s/d at 21 s over 20 s on 104 beats;
+/// - anchored to the read's own beats before it judges any: at 9 dB
+///   (seed 1), judging them by it at once reads −3.2 s/d at 50 s over 20
+///   to 60 s on 41 beats;
 /// - from one stretch of the file ([`CHUNK_S`]) into the next: at 9 dB
 ///   (seed 7), without it the second stretch reads +480.5 s/d at 51 s
 ///   over 2 s. (A reading across the two stretches, 48 s over 2 s, reads
@@ -144,7 +147,26 @@ fn a_walk_to_the_watch_at_the_take_start_gives_no_rate() {
 #[test]
 fn the_line_carried_between_reads_keeps_a_walk_out() {
     let mut off = read_past_the_margins(8.5, 5, &[Some(28_800)], f64::NEG_INFINITY);
+    off.extend(read_past_the_margins(
+        9.0,
+        1,
+        &[Some(28_800)],
+        f64::NEG_INFINITY,
+    ));
     off.extend(read_past_the_margins(9.0, 7, &[Some(28_800)], CHUNK_S));
+    assert!(off.is_empty(), "{off:#?}");
+}
+
+/// The templates are cut from every beat the track took on the watch's
+/// sound, slid ones too ([`timegrapher_core::beats::Beat::is_tracked`]), as
+/// a beat's sound is: cut from good beats alone, near the floor they miss
+/// the stretches the slide judged, and at 8.5 dB (seed 6) on Auto the read
+/// takes another beat rate, −17,306 s/d at 35 s over 2 s (Vernon 181 on
+/// #2862). Opened, every heard reading reads the watch within the floor
+/// margins and [`PAST_MARGIN`].
+#[test]
+fn templates_cut_from_the_tracked_beats_keep_the_beat_rate() {
+    let off = read_past_the_margins(8.5, 6, &[None, Some(28_800)], f64::NEG_INFINITY);
     assert!(off.is_empty(), "{off:#?}");
 }
 

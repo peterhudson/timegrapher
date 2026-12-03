@@ -588,4 +588,80 @@ mod tests {
         assert!(!founds(STRAY), "{STRAY} strays end the run");
         assert!(founds(STRAY - 1), "{} strays do not", STRAY - 1);
     }
+
+    /// A beat off the watch's line alone, between beats on it, is no
+    /// slide: a clear watch's beat timed now and then on another of its
+    /// sounds is that. Two off it together are (Vernon 181 on #2862).
+    #[test]
+    fn a_lone_beat_off_the_line_is_no_slide_and_two_together_are() {
+        let fs = 48_000.0;
+        let (per, window) = (0.125 * fs, super::super::BEAT_WINDOW_S * fs);
+        let mut slide = Slide::default();
+        let off = |k: i64| matches!(k, 60 | 90 | 91);
+        for k in 0..120i64 {
+            let d = if off(k) { 0.003 * fs } else { 0.0 };
+            slide.found((k as f64 * per + d, k), per, window, true, false);
+        }
+        let slid: Vec<usize> = slide
+            .finish()
+            .iter()
+            .enumerate()
+            .filter_map(|(k, (m, _))| m.map(|_| k))
+            .collect();
+        assert_eq!(slid, [90, 91]);
+    }
+
+    /// Near a slide, a beat that moving onto its drop took 2 ms or more
+    /// further from the line than its side's beats moved went onto another
+    /// sound in the noise, and is not the watch's; the same beat with no
+    /// slide within [`super::super::NEAR_SLIDE`] beats is left as it is
+    /// (Vernon 181 on #2862).
+    #[test]
+    fn a_beat_moved_off_the_line_near_a_slide_is_not_the_watch() {
+        let n = 60;
+        let mut slid = vec![false; n];
+        slid[20] = true;
+        let near = 20 + super::super::NEAR_SLIDE;
+        let far = near + 1 + super::super::NEAR_SLIDE;
+        let from_line: Vec<Option<f64>> = (0..n)
+            .map(|i| {
+                Some(if i == near || i == far {
+                    0.0035
+                } else {
+                    0.0005
+                })
+            })
+            .collect();
+        let sides: Vec<usize> = (0..n).map(|i| i % 2).collect();
+        let off = super::super::off_the_watch(&slid, &from_line, &sides);
+        let which: Vec<usize> = (0..n).filter(|&i| off[i]).collect();
+        assert_eq!(which, [20, near]);
+    }
+
+    /// A line carried into a read is anchored to that read's own beats,
+    /// each side, only where [`ANCHOR_ON`] of them keep one offset from it,
+    /// never on noise, whose beats land anywhere about it; the watch's
+    /// beats, timed 3 ms later in their sound by this read's template,
+    /// anchor it there (Vernon 181 on #2862).
+    #[test]
+    fn a_carried_line_anchors_on_the_watch_not_on_noise() {
+        let fs = 48_000.0;
+        let (per, window) = (0.125 * fs, super::super::BEAT_WINDOW_S * fs);
+        let mut normal = normals(181);
+        let mut slide = Slide::carrying(Some(([0.0, per], per, 0.0)));
+        for k in 0..40i64 {
+            let d = (0.004 * normal()).clamp(-0.012, 0.012) * fs;
+            slide.found((k as f64 * per + d, k), per, window, true, false);
+        }
+        assert!(slide.line.is_none(), "anchored on noise: {:?}", slide.line);
+        for k in 40..60i64 {
+            slide.found((k as f64 * per + 0.003 * fs, k), per, window, true, false);
+        }
+        let (at, p) = slide.line.expect("anchored on the watch");
+        assert!((p / per - 1.0).abs() < 1e-9, "{p}");
+        for start in at {
+            let start = start.expect("each side anchored") / fs;
+            assert!((start - 0.003).abs() < 1e-4, "{start}");
+        }
+    }
 }
