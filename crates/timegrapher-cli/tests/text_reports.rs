@@ -141,6 +141,36 @@ fn a_positions_session_writes_its_positions_report() {
         "{shown} in {line}"
     );
     assert!(line.contains(&format!("{code})")), "{code} in {line}");
+    // The same figure and position in `session`'s text output and in
+    // report.html's characteristic values (#2364).
+    let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .args(["session", dir.to_str().unwrap()])
+        .env("TIMEGRAPHER_CONFIG_DIR", dir.join("config"))
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let printed = String::from_utf8_lossy(&out.stdout);
+    let state = printed
+        .lines()
+        .find(|l| l.contains("; largest beat error "))
+        .unwrap_or_else(|| panic!("{printed}"));
+    let said = state.split("; largest beat error ").nth(1).unwrap();
+    assert!(
+        said.starts_with(&format!("{shown} ms in ")),
+        "{shown} in {said}"
+    );
+    assert!(said.contains(&format!("{code})")), "{code} in {said}");
+    let html = std::fs::read_to_string(dir.join("session_report/report.html")).unwrap();
+    let row = html
+        .split("<tr><th>Largest beat error</th>")
+        .nth(1)
+        .and_then(|r| r.split("</tr>").next())
+        .unwrap_or_else(|| panic!("no Largest beat error row"));
+    assert!(
+        row.contains(&format!(">{shown} ms in ")),
+        "{shown} in {row}"
+    );
+    assert!(row.contains(&format!("{code})")), "{code} in {row}");
     assert!(!text.contains("Against the Full-Wind Test"), "{text}");
     assert!(text
         .lines()

@@ -102,7 +102,9 @@ pub fn positions(header: &Header, readings: &[Reading], earlier: Option<Earlier>
 
 /// [`positions`] with the six rows in `order`, the order of the table the
 /// report is of (an opened take's, in the card's order, #1705). `order`
-/// holds the six; the figures under the rows don't depend on it.
+/// holds the six; the figures under the rows don't depend on it, save
+/// that of two positions with exactly the same largest beat error the
+/// first in `order` is named ([`session::largest_beat_error`]).
 pub fn positions_in(
     header: &Header,
     readings: &[Reading],
