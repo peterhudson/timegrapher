@@ -1283,13 +1283,16 @@ struct LockWatch {
     /// The sample the sound a pass's rate is guessed over starts from at
     /// the earliest: the end of the last mask a pass reached into.
     since: usize,
-    /// The rate the passes last locked on to, by the signal figure or by
-    /// the timing, and the passes since that heard nothing: the next passes
-    /// read their quiet peaks at it, not at the rate guessed, as live stays
-    /// locked on at it until [`crate::live::QUIET_LET_GO_S`] of passes hear
-    /// nothing.
+    /// Following every pass ([`rate_locked_in`]): the rate the passes last
+    /// locked on to, by the signal figure or by the timing, and the passes
+    /// since that heard nothing. The next passes read their quiet peaks at
+    /// it, not at the rate guessed, as live stays locked on at it until
+    /// [`crate::live::QUIET_LET_GO_S`] of passes hear nothing.
     locked: Option<u32>,
     quiet: usize,
+    /// The passes read at once over the cores: twice their number where
+    /// none is set. The result is the same whatever it is.
+    batch: Option<usize>,
 }
 
 /// Whether listening on Auto locks on at `bph` anywhere in `samples`, as
@@ -1473,7 +1476,12 @@ impl LockWatch {
     /// `from`, in order: the rate each locks on to by the signal figure,
     /// and the one its quiet peaks are heard at by the timing (Norm 72 on
     /// #2584), noted in `rates`. Stops at the first pass that locks at
-    /// `stop`, where one is given.
+    /// `stop`, where one is given; it then asks only whether any pass
+    /// locks at that rate, each pass's quiet peaks read at the rate
+    /// guessed. With no `stop`, every pass, holding the lock as live does
+    /// (`locked`): held there, a timing lock at twice a 13 dB watch's rate
+    /// turned a file's read on Auto to a guessed rate (Trevor 224 on
+    /// #2842), so a file's read keeps its first-lock question.
     fn follow(
         &mut self,
         passes: &Passes,
@@ -1486,7 +1494,8 @@ impl LockWatch {
         // A few at a time over the cores, in order, so a watch heard at
         // once costs a few windows and noise heard nowhere is read at the
         // cores' pace.
-        let batch = 2 * std::thread::available_parallelism().map_or(1, |n| n.get());
+        let cores = || 2 * std::thread::available_parallelism().map_or(1, |n| n.get());
+        let batch = self.batch.unwrap_or_else(cores);
         'passes: for ends in ends.chunks(batch) {
             let quick = crate::cores::on_every_core(ends, |&t| passes.lock(sound, from, t, fs, a));
             // The quiet peaks only of the passes before one that locks at
@@ -1519,14 +1528,22 @@ impl LockWatch {
                 else {
                     continue;
                 };
-                // At the rate this pass locks on to, or the one locked on
-                // to before it, taken or let go of earlier in the batch.
-                let rate = quick.or(self.locked).unwrap_or(guessed[i]);
+                // Following every pass, at the rate this pass locks on to,
+                // or the one locked on to before it, taken or let go of
+                // earlier in the batch.
+                let held = if stop.is_none() {
+                    quick.or(self.locked)
+                } else {
+                    None
+                };
+                let rate = held.unwrap_or(guessed[i]);
                 if rate != read_at {
                     peaks = passes.quiet_peaks(sound, from, t, fs, a, rate, (after, to));
                 }
                 let heard = self.timing_heard(peaks, rate, to);
-                self.hold(quick.or(heard.then_some(rate)), passes.step as f64 / fs);
+                if stop.is_none() {
+                    self.hold(quick.or(heard.then_some(rate)), passes.step as f64 / fs);
+                }
                 if heard {
                     self.rates.push((t, rate));
                     if Some(rate) == stop {
@@ -1696,6 +1713,65 @@ mod tests {
             "{:?}",
             w.peaks.first()
         );
+    }
+
+    /// A lock is held while passes hear it, and let go after
+    /// [`crate::live::QUIET_LET_GO_S`] of passes in a row that hear
+    /// nothing, as live counts its quiet passes from the last that heard
+    /// the watch (`LiveAnalyzer::take_heard` resets them).
+    #[test]
+    fn a_lock_is_let_go_after_lives_quiet_time_in_a_row() {
+        let update_s = crate::live::LiveConfig::default().update_s;
+        let short = (crate::live::QUIET_LET_GO_S / update_s).ceil() as usize - 1;
+        let mut w = LockWatch::default();
+        w.hold(Some(21_600), update_s);
+        for _ in 0..short {
+            w.hold(None, update_s);
+        }
+        assert_eq!(w.locked, Some(21_600), "held, quiet for {short} passes");
+        w.hold(Some(21_600), update_s);
+        for _ in 0..short {
+            w.hold(None, update_s);
+        }
+        assert_eq!(w.locked, Some(21_600), "heard again: counted afresh");
+        w.hold(None, update_s);
+        assert_eq!(w.locked, None, "let go");
+    }
+
+    /// Following every pass reads the same whatever the number of passes
+    /// read at once over the cores: a lock taken or let go within one
+    /// batch reads the next passes' quiet peaks again at the rate held
+    /// (Trevor 224 on #2842). A 9 dB watch whose lock is held and let go.
+    #[test]
+    fn every_pass_is_followed_alike_whatever_the_batch() {
+        let a = crate::synth::generate(
+            &crate::synth::SynthConfig {
+                duration_s: 40.0,
+                bph: 21_600,
+                snr_db: 9.0,
+                seed: 2,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        let fs = a.sample_rate as f64;
+        let cfg = AnalysisConfig::default();
+        let from = (10.0 * fs) as usize;
+        let sound = &a.samples[from..];
+        let passes = Passes::live(fs);
+        let ends = passes.ends(from, from, from + sound.len());
+        let rates = |batch| {
+            let mut w = LockWatch {
+                batch: Some(batch),
+                ..Default::default()
+            };
+            w.follow(&passes, &ends, (sound, from), fs, &cfg, None);
+            w.rates
+        };
+        let one = rates(1);
+        assert!(one.iter().any(|&(_, r)| r == 21_600), "{one:?}");
+        assert_eq!(rates(64), one);
     }
 
     /// A file read in chunks follows live's lock through a silence as the

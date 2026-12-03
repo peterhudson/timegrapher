@@ -93,3 +93,90 @@ fn a_quiet_watch_is_not_named_at_twice_its_rate_after_the_lock() {
     let a = watch(21_600, 9.0, 2, 40.0);
     assert_eq!(locked(&a, (10.0, 40.0), &[], "held"), Some(21_600));
 }
+
+/// The lock is let go after live's quiet time
+/// (`live::QUIET_LET_GO_S`), as live lets it go (Norm 124 on #2842): a
+/// loud watch at 18,000 bph for 10 s, then a 14 dB one at 21,600 for
+/// 40 s, is named at 21,600, the rate live locks on to most often. Held
+/// for ever, the first watch's lock read the second's peaks at 18,000.
+#[test]
+fn a_lock_is_let_go_for_a_quiet_watch_at_another_rate() {
+    for seed in 1..=3 {
+        let mut a = watch(18_000, 40.0, seed, 10.0);
+        a.samples.extend(watch(21_600, 14.0, seed, 40.0).samples);
+        let tag = format!("let-go-{seed}");
+        assert_eq!(
+            locked(&a, (0.0, 50.0), &[], &tag),
+            Some(21_600),
+            "seed {seed}"
+        );
+    }
+}
+
+/// A file's read on Auto keeps its own question, whether any pass locks
+/// at the rate read at, with no lock held (Trevor 224 on #2842): a 13 dB
+/// watch at 21,600 whose timing a pass also hears at 43,200 keeps its
+/// rate, not guessed. Held there, the 43,200 lock stuck for all 40 s.
+#[test]
+fn a_files_read_on_auto_holds_no_lock() {
+    let a = watch(21_600, 13.0, 6, 40.0);
+    let s = timegrapher_core::stream::StreamConfig::default();
+    let r = timegrapher_core::stream::analyze_samples(&a.samples, a.sample_rate, &s);
+    assert_eq!(r.bph, 21_600);
+    assert!(!r.rate_guessed);
+}
+
+/// A quiet watch at 21,600, 6 s of silence, then a quiet one at 28,800:
+/// the first watch's lock is let go in the silence, so the second is
+/// heard at its own rate and, heard in more passes, named (Trevor 224 on
+/// #2842). Held for ever, the second watch's peaks were read at 21,600.
+#[test]
+fn a_quiet_watch_after_a_silence_is_heard_at_its_own_rate() {
+    let mut a = watch(21_600, 14.0, 1, 15.0);
+    a.samples
+        .extend(std::iter::repeat_n(0.0, 6 * a.sample_rate as usize));
+    a.samples.extend(watch(28_800, 14.0, 1, 25.0).samples);
+    assert_eq!(locked(&a, (0.0, 46.0), &[], "after-silence"), Some(28_800));
+}
+
+/// Each pass counts once, at the rate it locked on to: a loud watch at
+/// 18,000 for 12 s, whose passes lock by the signal figure and are heard
+/// by the timing too, then a 14 dB watch at 21,600 for 36 s, heard in
+/// more passes, is named at 21,600. Counted twice, the loud watch's
+/// passes outnumbered it.
+#[test]
+fn each_pass_counts_once() {
+    let mut a = watch(18_000, 40.0, 1, 12.0);
+    a.samples.extend(watch(21_600, 14.0, 1, 36.0).samples);
+    assert_eq!(locked(&a, (0.0, 48.0), &[], "once"), Some(21_600));
+}
+
+/// The passes before a mask count: a 14 dB watch for 15 s, then silence
+/// masked where it starts, is heard at its rate in the passes before it.
+#[test]
+fn the_passes_before_a_mask_count() {
+    let mut a = watch(21_600, 14.0, 1, 15.0);
+    a.samples
+        .extend(std::iter::repeat_n(0.0, 10 * a.sample_rate as usize));
+    assert_eq!(
+        locked(&a, (0.0, 25.0), &[(15.0, 16.0)], "before-mask"),
+        Some(21_600)
+    );
+}
+
+/// Where the timing also fits twice a 21,600 watch's rate (#2846), a
+/// position's stretch, which starts at the Settle time, never names
+/// 43,200 (Norm 124 on #2842). Read from the file's first sample, these
+/// three name 43,200, a parting Norm accepted.
+#[test]
+fn a_positions_stretch_never_names_twice_the_rate() {
+    for (snr_db, seed) in [(11.0, 3), (12.0, 6), (13.0, 6)] {
+        let a = watch(21_600, snr_db, seed, 40.0);
+        let tag = format!("twice-{snr_db}-{seed}");
+        let r = locked(&a, (20.0, 40.0), &[], &tag);
+        assert!(
+            r.is_none() || r == Some(21_600),
+            "{snr_db} dB, seed {seed}: {r:?}"
+        );
+    }
+}
