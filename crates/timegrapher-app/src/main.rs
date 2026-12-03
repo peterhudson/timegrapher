@@ -49,6 +49,7 @@ mod sparkline;
 mod steady;
 mod strength;
 mod strip;
+mod take_note;
 mod take_readings;
 mod take_wind;
 mod tfmap;

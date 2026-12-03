@@ -1359,6 +1359,14 @@ impl PendingSave {
         }
         for (file, bytes) in &self.written {
             before(SaveStep::Stage, &self.dest.join(file))?;
+            // A note written on the take since it was saved stays (#2222).
+            if file == take::MANIFEST {
+                fs::write(
+                    update.staged.join(file),
+                    crate::take_note::carried(&self.dest, bytes),
+                )?;
+                continue;
+            }
             fs::write(update.staged.join(file), bytes)?;
         }
         update.install(&mut before)?;

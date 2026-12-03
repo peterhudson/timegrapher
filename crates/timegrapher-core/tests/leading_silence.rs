@@ -221,3 +221,34 @@ fn a_short_low_noise_before_the_watch_gives_no_beats() {
     assert!(early.is_empty(), "beats in the noise: {early:?}");
     reads_as_alone(&alone, &led, None, "short noise");
 }
+
+/// Norm 120's case on #2836: a clean watch (28,800 bph, +5.0 s/d, 16 dB,
+/// 24 s) after 1.25 to 2.5 s of exact zeros was read as no watch (Auto
+/// guessed 72,000 bph), where with no silence, or 1, 3, 4 or 5 s of it, it
+/// was read at +5.0 s/d. The read now starts where the sound does, not at
+/// the start of the 1 s stretch the silence ends in.
+#[test]
+fn a_watch_after_a_short_digital_silence_is_heard() {
+    let w = generate(
+        &SynthConfig {
+            duration_s: 24.0,
+            snr_db: 16.0,
+            seed: 1,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let own_rate = SynthConfig::default().rate_s_per_day;
+    for zeros_s in [0.0, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+        let led = after_lead(&w, zeros_s, 0.0);
+        let s = analyze(&led, &AnalysisConfig::default()).summary;
+        assert!(s.watch_heard, "{zeros_s} s of zeros: {:?}", s.caveats);
+        assert_eq!(s.bph, 28_800, "{zeros_s} s of zeros");
+        let rate = s.rate_s_per_day.expect("a rate");
+        assert!(
+            (rate - own_rate).abs() < 0.1,
+            "{zeros_s} s of zeros: {rate}"
+        );
+    }
+}

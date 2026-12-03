@@ -45,7 +45,10 @@ pub const HELP: &[&str] = &[
     "- Clicking a row picks it. Open, at the right of the Takes title, or a double click opens \
      it on the Bench, and the take already on show is not read again.",
     "- Right-clicking it, or …, offers Keep Analysis Only… (keeping what was measured and \
-     deleting the sound, to save space), Move to Another Watch and Delete….",
+     deleting the sound, to save space), Move to Another Watch, Set Wind, Note… and Delete….",
+    "- Note… keeps a note of your own with the take, such as work done on the watch. It shows \
+     under the take's figures; saving it empty removes it.",
+    "## Adding a Recording",
     "- Open Recording… and Open Folder… in the File menu ask whether to add a recording from \
      outside your watches to one of them, or just to open it.",
     "- Adding one asks for anything its files don't say.",
@@ -579,6 +582,8 @@ pub enum TakeAction {
     /// Stop keeping a take as its analysis.
     CancelKeep,
     SetWind(PathBuf, Option<f64>),
+    /// Note…: open the Take Note window on this take (#2222).
+    Note(PathBuf),
 }
 
 /// What the takes list needs besides the watch: the other watches (id,
@@ -1168,13 +1173,15 @@ fn take_menu(
         .on_disabled_hover_text(if cx.others.is_empty() { no_watch } else { why });
     });
     let wind = crate::take_wind::set_wind_menu(ui, t, &dir, (changes, cx.held));
+    let recording = cx.writing == Some(dir.as_path());
+    let note = crate::take_note::note_menu_item(ui, &dir, (changes, recording), why);
     let delete = ui
         .add_enabled(changes, theme::destructive(ui, "Delete…"))
         .on_hover_text("Delete the take and its sound. It asks first.")
         .on_disabled_hover_text(why)
         .clicked()
         .then(|| TakeAction::Delete(dir.clone()));
-    wind.or(delete).or(act)
+    wind.or(note).or(delete).or(act)
 }
 
 /// The watch's takes as a table, newest first: a click picks a row, a
@@ -1218,11 +1225,22 @@ pub fn takes_table(
             let dir = e.take_dir(t);
             let picked = cx.picked == Some(dir.as_path());
             let means = positions_means(&dir);
-            let (rect, r) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
+            // A note goes under the figures, wrapped in full (#2222).
+            let note = t
+                .notes
+                .as_deref()
+                .map(|n| crate::take_note::note_galley(ui, n, w - 12.0, pal.text_secondary));
+            let note_h = note.as_ref().map_or(0.0, |g| g.size().y + 4.0);
+            let (whole, r) = ui.allocate_exact_size(Vec2::new(w, row_h + note_h), Sense::click());
+            let rect = egui::Rect::from_min_size(whole.min, Vec2::new(w, row_h));
             if picked {
-                ui.painter().rect_filled(rect, 4.0, pal.control_active);
+                ui.painter().rect_filled(whole, 4.0, pal.control_active);
             } else if r.hovered() {
-                ui.painter().rect_filled(rect, 4.0, pal.control_hover);
+                ui.painter().rect_filled(whole, 4.0, pal.control_hover);
+            }
+            if let Some(g) = note {
+                let at = egui::pos2(whole.left() + 6.0, rect.bottom() - 2.0);
+                ui.painter_at(whole).galley(at, g, pal.text_secondary);
             }
             let reading = cx.readings.reading(&dir);
             let (mut cells, dim) = row_cells(t, &dir, cx);
@@ -2149,6 +2167,7 @@ mod tests {
             at_end: None,
             power_reserve: None,
             wind_h: None,
+            notes: None,
         };
         assert_eq!(keep_refused(&whole, &dir, (true, false), "read only"), None);
         assert_eq!(
@@ -2306,6 +2325,7 @@ mod tests {
             }),
             power_reserve: None,
             wind_h: None,
+            notes: None,
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -2409,6 +2429,7 @@ mod tests {
                 position: "DU".into(),
             }),
             wind_h: None,
+            notes: None,
         };
         assert_eq!(take_cells(&t, None, None)[2], "1:53");
         assert!(take_line(&t, None, None).starts_with("Power Reserve 1 min 53 s"));
@@ -2436,6 +2457,7 @@ mod tests {
             at_end: None,
             power_reserve: None,
             wind_h: None,
+            notes: None,
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -2579,6 +2601,7 @@ mod tests {
             at_end: None,
             power_reserve: None,
             wind_h: None,
+            notes: None,
         };
         assert_eq!(take_cells(&t, None, None)[1], "DU");
         assert_eq!(
@@ -2613,6 +2636,7 @@ mod tests {
             at_end: None,
             power_reserve: None,
             wind_h: None,
+            notes: None,
         };
         assert_eq!(row_test(&dir), None);
         assert!(TakeReadings::read_for(&t, &dir));
@@ -2715,6 +2739,7 @@ mod tests {
             at_end: None,
             power_reserve: None,
             wind_h: None,
+            notes: None,
         };
         let at = |name: &str| {
             lib.watches

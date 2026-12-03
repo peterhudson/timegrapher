@@ -334,7 +334,7 @@ fn indices_table(states: &[StateIndices]) -> String {
     }
     s.push_str("<th>Meaning</th></tr></thead><tbody>");
     type Row<'a> = (&'a str, &'a dyn Fn(&StateIndices) -> String, &'a str);
-    let rows: [Row; 10] = [
+    let rows: [Row; 11] = [
         (
             "X",
             &|st| signed(st.x, 1),
@@ -390,6 +390,14 @@ fn indices_table(states: &[StateIndices]) -> String {
                 )
             },
             "largest difference, and vertical minus horizontal, deg",
+        ),
+        (
+            "Largest beat error",
+            &|st| {
+                st.beat_error_max
+                    .map_or_else(|| "-".into(), |m| esc(&m.words()))
+            },
+            "largest unsigned beat error over the positions, ms, and its position",
         ),
     ];
     for (name, f, what) in rows {

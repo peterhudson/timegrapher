@@ -202,6 +202,9 @@ the characteristic values docs/reference/sessions.md defines:
   For "vertical against horizontal", quote `dvh_amplitude`, never
   `d_amplitude`.
 - **Di**: 6H minus CH.
+- **Largest beat error** (`beat_error_max`): the largest unsigned beat
+  error over the positions, `beat_error_ms`, and the `position` it was
+  read in; null with fewer than two positions read from one source.
 - With the 24-hour half: each position's change (`rate_change`,
   `amplitude_change`, `beat_error_change`), Im (the largest, leaving out
   12H, as NIHS 93-10 does), Ie (the change in X).

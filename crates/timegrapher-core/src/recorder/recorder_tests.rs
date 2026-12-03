@@ -1423,3 +1423,30 @@ fn a_take_names_its_inputs_endpoint_beside_its_name() {
     assert!(session(r.dir()).get("device_twin").is_none());
     let _ = fs::remove_dir_all(&parent);
 }
+
+/// Save Again into a take a note was written on since keeps the note,
+/// though the session file the Bench saves has none (#2222).
+#[test]
+fn save_again_keeps_a_note_written_on_the_take() {
+    let (mut r, base) = save_fixture("note");
+    let parent = base.join("saved");
+    let manifest: &[(&str, &[u8])] = &[(
+        "session.toml",
+        b"watch = \"Save test\"\n\n[[recording]]\nfile = \".\"\nposition = \"DU\"\n",
+    )];
+    let dest = r.save_copy_with_files(&parent, "", None, manifest).unwrap();
+    crate::take_note::set_take_notes(&dest, "Balance complete replaced").unwrap();
+    append_second(&mut r, 2);
+    let again = r.save_copy_with_files(&parent, "", None, manifest).unwrap();
+    assert_eq!(again, dest);
+    let text = fs::read_to_string(dest.join("session.toml")).unwrap();
+    let m: crate::session::Manifest = toml::from_str(&text).unwrap();
+    assert_eq!(
+        m.notes.as_deref(),
+        Some("Balance complete replaced"),
+        "{text}"
+    );
+    assert_eq!(m.watch.as_deref(), Some("Save test"));
+    drop(r);
+    let _ = fs::remove_dir_all(&base);
+}

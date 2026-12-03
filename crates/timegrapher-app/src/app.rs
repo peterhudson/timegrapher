@@ -3194,6 +3194,7 @@ impl eframe::App for TimegrapherApp {
         self.open_ask_dialog(ctx);
         self.setup_sheet_dialog(ctx);
         self.take_ask_dialog(ctx);
+        self.take_note_dialog(ctx);
         self.poll_take_keep();
         self.poll_take_add();
         self.reread_library_on_focus(ctx);
