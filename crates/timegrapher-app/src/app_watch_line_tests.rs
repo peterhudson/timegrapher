@@ -477,12 +477,41 @@ fn the_watch_line_menu_offers_add_to_watches_for_a_takes_own_watch() {
         Some("New Watch…"),
         "{menu:?}"
     );
-    app.bench.take.watch = "Pepsi".into();
+    let o = app.own_watch_add().unwrap();
+    assert_eq!(
+        take_add::own_watch_words(&o).1,
+        "Make a watch named Rolex Submariner 41mm from this take's details, then copy the take \
+         into it. The original stays where it is."
+    );
+    // The title's hover: the name in no watch of Watches (Hugh on #2857).
+    let start = "Calibre: the watch on the microphone, ";
+    let pick = ". Click to pick another, No Watch for a Quick Listen, or find one in Watches.";
+    assert_eq!(
+        app.watch_line_hover(),
+        format!("{start}Rolex Submariner 41mm{pick}\n\nNamed in this take; not in your Watches")
+    );
+    app.bench.take.watch = "pepsi ".into();
     let menu = line_menu(&mut app, false);
     assert!(
         menu.contains(&"Add This Take to Pepsi".to_string()),
         "{menu:?}"
     );
+    let o = app.own_watch_add().unwrap();
+    assert_eq!(
+        take_add::own_watch_words(&o).1,
+        "Copy this take into Pepsi in your Watches. The original stays where it is."
+    );
+    // A watch of its name in Watches, this take not in it.
+    assert_eq!(
+        app.watch_line_hover(),
+        format!(
+            "{start}pepsi {pick}\n\nNamed in this take; Pepsi is in your Watches, but this \
+             take isn't"
+        )
+    );
+    // A watch open from Watches: no note.
+    app.pick_watch(&watch_id(&app, "Pepsi"));
+    assert_eq!(app.watch_line_hover(), format!("{start}Pepsi{pick}"));
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }

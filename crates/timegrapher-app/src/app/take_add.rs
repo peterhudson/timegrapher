@@ -213,7 +213,7 @@ impl TimegrapherApp {
             // Made with the first watch.
             Ok(None) => (self.library_root()?, None, None),
             Err(e) => {
-                let refused = Some(format!("Your watches can't be read: {e}"));
+                let refused = Some(format!("The Watches folder can't be read: {e}"));
                 return Some(OwnWatchAdd {
                     name,
                     into: None,
@@ -236,18 +236,7 @@ impl TimegrapherApp {
         let Some(o) = self.own_watch_add() else {
             return;
         };
-        let (words, hover) = match &o.into {
-            Some((_, n)) => (
-                format!("Add This Take to {n}"),
-                "Copy this take into the watch of that name in your Watches. The original \
-                 stays where it is.",
-            ),
-            None => (
-                "Add to Watches…".to_string(),
-                "Make a watch from this take's own details, then copy the take into it. The \
-                 original stays where it is.",
-            ),
-        };
+        let (words, hover) = own_watch_words(&o);
         let r = ui
             .add_enabled(o.refused.is_none(), egui::Button::new(words))
             .on_hover_text(hover)
@@ -343,6 +332,24 @@ impl TimegrapherApp {
         if cancel {
             self.cancel_take_add();
         }
+    }
+}
+
+/// The Add to Watches… item's words and hover for `o` (Hugh on #2857).
+pub(super) fn own_watch_words(o: &OwnWatchAdd) -> (String, String) {
+    match &o.into {
+        Some((_, n)) => (
+            format!("Add This Take to {n}"),
+            format!("Copy this take into {n} in your Watches. The original stays where it is."),
+        ),
+        None => (
+            "Add to Watches…".to_string(),
+            format!(
+                "Make a watch named {} from this take's details, then copy the take into it. \
+                 The original stays where it is.",
+                o.name
+            ),
+        ),
     }
 }
 

@@ -965,11 +965,7 @@ impl TimegrapherApp {
             None if narrow => NO_WATCH_SHORT,
             _ => name.as_str(),
         };
-        let not_kept = if named.as_ref().is_some_and(|w| !w.1) {
-            "\n\nNamed in this take; not in your Watches"
-        } else {
-            ""
-        };
+        let hover = self.watch_line_hover();
         let font = theme::semibold(if narrow { 12.0 } else { 13.0 });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -1002,16 +998,40 @@ impl TimegrapherApp {
                         )
                         .frame_when_inactive(false),
                     )
-                    .on_hover_text(format!(
-                        "Calibre: the watch on the microphone, {name}. Click to pick \
-                         another, No Watch for a Quick Listen, or find one in Watches.\
-                         {not_kept}"
-                    ));
+                    .on_hover_text(hover);
                 egui::Popup::menu(&button)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
                     .show(|ui| self.watch_line_menu(ui, rates_here));
             });
         });
+    }
+
+    /// The Calibre card's title hover: the watch on the microphone, and
+    /// for a take's own watch not open from Watches, whether Watches hold
+    /// a watch of that name (core's [`library::Library::find`], Hugh on
+    /// #2857).
+    pub(super) fn watch_line_hover(&self) -> String {
+        let named = self.named_watch();
+        let name = named.as_ref().map_or(NO_WATCH, |w| w.0.as_str());
+        let note = match &named {
+            Some((n, false)) => {
+                let found = match &self.library {
+                    Ok(Some(l)) => l.find(n).map(|e| e.watch.name.clone()),
+                    _ => None,
+                };
+                match found {
+                    Some(n) => format!(
+                        "\n\nNamed in this take; {n} is in your Watches, but this take isn't"
+                    ),
+                    None => "\n\nNamed in this take; not in your Watches".to_string(),
+                }
+            }
+            _ => String::new(),
+        };
+        format!(
+            "Calibre: the watch on the microphone, {name}. Click to pick another, No Watch for \
+             a Quick Listen, or find one in Watches.{note}"
+        )
     }
 
     /// The Watch line's menu: No Watch (Quick Listen), up to five recent
