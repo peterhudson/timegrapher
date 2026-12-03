@@ -698,43 +698,20 @@ fn opened_log(audio: &Audio, bph: Option<u32>) -> timegrapher_core::stream::Beat
 /// opens to (`take::open_files`).
 #[test]
 fn an_opened_take_reads_at_the_nearest_standard_everywhere() {
-    reads_at_17280_everywhere(&watch(17_280, 990.0, 60.0));
-}
-
-/// [`an_opened_take_reads_at_the_nearest_standard_everywhere`] for a
-/// quiet watch, at 12 dB (Vernon 173 on #2860): listening never locks on
-/// at the log's rate, so its rate is only guessed
-/// (`BeatLog::rate_guessed`), yet `analyze` hears it at 17,280, and so
-/// does every reading of the opened take.
-#[test]
-fn a_quiet_opened_take_reads_at_the_nearest_standard_everywhere() {
-    let cfg = SynthConfig {
-        bph: 17_280,
-        rate_s_per_day: 990.0,
-        duration_s: 60.0,
-        snr_db: 12.0,
-        ..Default::default()
-    };
-    reads_at_17280_everywhere(&generate(&cfg, |_| 280.0, |_| 0.0));
-}
-
-/// `audio`, a 17,280 gaining 990 s/d that Auto guesses as 18,000, read
-/// as `analyze` reads it and opened on Auto, set to 17,280 and set to
-/// 18,000: see [`an_opened_take_reads_at_the_nearest_standard_everywhere`].
-fn reads_at_17280_everywhere(audio: &Audio) {
     use timegrapher_core::heard_read::{reading_engine, Cuts};
     use timegrapher_core::session::{measure_together, positions_table, Position};
-    let want = analyze(audio, &set(Some(17_280))).summary;
+    let audio = watch(17_280, 990.0, 60.0);
+    let want = analyze(&audio, &set(Some(17_280))).summary;
     let want = want.rate_s_per_day.expect("a set rate's rate");
-    let s = analyze(audio, &set(None)).summary;
+    let s = analyze(&audio, &set(None)).summary;
     let got = s.rate_s_per_day.expect("analyze's rate");
     assert_eq!(s.bph, 17_280);
     assert!((got - want).abs() < 0.05, "analyze {got} for {want}");
-    let log = opened_log(audio, None);
+    let log = opened_log(&audio, None);
     assert_eq!(log.bph, 17_280, "the log the take opens to");
-    let set_log = opened_log(audio, Some(17_280));
+    let set_log = opened_log(&audio, Some(17_280));
     // A rate set is never moved, though another standard is nearer.
-    assert_eq!(opened_log(audio, Some(18_000)).bph, 18_000);
+    assert_eq!(opened_log(&audio, Some(18_000)).bph, 18_000);
     let near = |got: Option<f64>, want: Option<f64>, what: &str| {
         let (got, want) = (got.expect(what), want.expect(what));
         assert!((got - want).abs() < 0.05, "{what}: {got} for {want}");
@@ -1016,4 +993,38 @@ fn a_positions_table_off_standard_has_no_rate() {
     }
     let i = &t.indices;
     assert_eq!((i.x, i.d_rate, i.dvh_rate), (None, None, None), "{i:?}");
+}
+
+/// Room noise with no watch, opened on Auto (Norm 128 and Vernon 173 on
+/// #2860): its rate is only guessed (`BeatLog::rate_guessed`), at 72,000,
+/// and its "lock rate" is in reach of 43,200. A guess is not a lock, so
+/// the log opens at its guess, as live's lock rule holds it, and nothing
+/// reads a watch in it. Seeded xorshift noise, as `tests/equivalence.rs`
+/// builds an empty stand, with a seed that guesses this way (the corpus's
+/// `ym42_DU_65h_excerpt_emptystand` does the same).
+#[test]
+fn an_empty_stand_opens_at_its_guess() {
+    let mut x = 0x2545_f491_4f6c_dd1du64 ^ 2u64.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let samples = (0..48_000 * 60)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            ((x >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 0.02
+        })
+        .collect();
+    let audio = Audio {
+        samples,
+        sample_rate: 48_000,
+    };
+    let log = opened_log(&audio, None);
+    assert!(log.rate_guessed, "a lock on noise");
+    assert_eq!(log.bph, 72_000);
+    // The input is one that would move were a guess taken for a lock.
+    let mut moved = log.clone();
+    moved.take_nearest_standard();
+    assert_eq!(moved.bph, 43_200, "the guess's nearest standard in reach");
+    let engine = LiveAnalyzer::from_log(log, live_cfg(None));
+    let r = engine.reading_at(engine.duration_s(), 10.0);
+    assert!(!r.watch_heard && r.rate_s_per_day.is_none(), "{r:?}");
 }

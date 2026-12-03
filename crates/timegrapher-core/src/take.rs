@@ -1248,14 +1248,14 @@ fn open_sound(
 
 /// `opened`, opened with no masks, with the stretches `masked` by hand
 /// left out of everything read from it: the last step of every open.
-/// On Auto, the log then takes the nearest standard in reach, as live's
-/// lock does ([`BeatLog::take_nearest_standard`]), its rate locked on at
-/// or only guessed (Vernon 173 on #2860), so every reader of the opened
+/// On Auto, a log listening locks on at (not [`BeatLog::rate_guessed`])
+/// then takes the nearest standard in reach, as live's lock does
+/// ([`BeatLog::take_nearest_standard`]), so every reader of the opened
 /// take reads it against the standard `analyze` does (#2360).
 pub(crate) fn with_masks(mut opened: OpenedEntry, masked: &[[f64; 2]]) -> OpenedEntry {
     opened.masked = session::masked_spans(masked);
     session::mask_log(&mut opened.log, &opened.masked);
-    if opened.bph_set.is_none() {
+    if opened.bph_set.is_none() && !opened.log.rate_guessed {
         opened.log.take_nearest_standard();
     }
     opened
@@ -1517,7 +1517,7 @@ pub fn measure_opened(
     let OpenedEntry {
         files,
         kept,
-        log,
+        mut log,
         clock: fit,
         clock_from,
         clock_ppm,
@@ -1550,9 +1550,17 @@ pub fn measure_opened(
             start_s,
         )
     };
-    // On Auto, it took the nearest standard in reach when it opened
-    // ([`with_masks`], Norm on #2316).
     let mut measurement = measure(&log);
+    // On Auto, a watch heard within reach of a standard rate other than
+    // the one guessed is read at that one (Norm on #2316); a log not
+    // only guessed took it when opened ([`with_masks`]).
+    if bph_set.is_none() && measurement.watch_heard {
+        let guessed = log.bph;
+        log.take_nearest_standard();
+        if log.bph != guessed {
+            measurement = measure(&log);
+        }
+    }
     measurement.take_doubts(s.stream.analysis.lift_known, unlisted);
     // On Auto, a lock off every standard rate gives no rate in s/d
     // (#2223), judged once on the lock's first 10 s (Norm on #2316).
