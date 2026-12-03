@@ -67,6 +67,10 @@ fn a_takes_note_is_read_kept_and_leaves_its_reading_kept() {
     // An edit that does change what it reads is still read again.
     timegrapher_core::full_wind::set_take_wind_h(&t, Some(2.0)).unwrap();
     assert_eq!(library::kept_reading(&t), None);
+    // A note written then never makes that stale reading current again.
+    take_note::set_take_notes(&t, "After Set Wind").unwrap();
+    assert_eq!(library::kept_reading(&t), None);
+    take_note::set_take_notes(&t, "New balance complete.\nRoom 21 °C").unwrap();
 
     // Moved to another watch, and filed under it with its settings: the
     // note goes with the take.

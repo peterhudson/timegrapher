@@ -289,9 +289,13 @@ fn print_takes(e: &WatchEntry, readings: &[Option<Reading>]) {
 }
 
 /// A take's note as `show` prints it under the take: `Note:` and the
-/// note, each further line of it set in under the first.
+/// note, each further line of it set in under the first, with no blank
+/// line left by a trailing Return.
 fn note_lines(note: &str) -> String {
-    format!("      Note: {}", note.replace('\n', "\n            "))
+    format!(
+        "      Note: {}",
+        note.trim_end().replace('\n', "\n            ")
+    )
 }
 
 /// A take's facts as the app lists them, with its own reading's figures,

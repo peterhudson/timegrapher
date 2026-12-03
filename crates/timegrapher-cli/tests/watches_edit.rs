@@ -616,7 +616,7 @@ fn a_takes_note_is_written_shown_and_removed() {
     );
     let t = doc["take"].as_str().unwrap().to_owned();
     assert_eq!(show(&base, "Pepsi")["takes"][0]["notes"], Value::Null);
-    let note = "New balance complete.\nRoom 21 °C";
+    let note = "New balance complete.\nRoom 21 °C\n";
     let doc = ok(&base, &["watches", "note", &t, note]);
     assert_eq!(doc["action"], "note");
     assert_eq!(doc["take"], t.as_str());
@@ -631,7 +631,9 @@ fn a_takes_note_is_written_shown_and_removed() {
     let out = run(&base, &["watches", "show", "Pepsi"]);
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(
-        text.contains("\n      Note: New balance complete.\n            Room 21 °C\n"),
+        text.contains(
+            "\n      Note: New balance complete.\n            Room 21 °C\n      Folder: "
+        ),
         "{text}"
     );
     // Without text, it goes.

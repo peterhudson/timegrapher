@@ -103,6 +103,26 @@ fn a_note_is_refused_on_a_take_being_kept_and_a_failed_write_says_so() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// While the Watches folder is being moved, a note is refused with the
+/// move's words and the take's session file is left as it is: written
+/// then, it would land in the old folder after the copy (#2718).
+#[test]
+fn a_note_is_refused_while_the_watches_folder_moves() {
+    let (mut app, base, take) = with_take("moving");
+    let file = take.join(timegrapher_core::take::MANIFEST);
+    let before = std::fs::read(&file).unwrap();
+    let (_tx, rx) = std::sync::mpsc::channel();
+    app.bench.keeping.library_moving = Some((base.clone(), rx));
+    app.save_take_note(&take, "Serviced");
+    app.bench.keeping.library_moving = None;
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    assert_eq!(
+        app.message.as_ref().map(|(m, _)| m.as_str()),
+        Some(super::super::library_folder::MOVING_NOW)
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 fn take(name: &str, notes: Option<&str>) -> Take {
     Take {
         name: name.into(),

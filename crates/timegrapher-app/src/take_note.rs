@@ -41,18 +41,31 @@ impl NoteForm {
     }
 }
 
-/// Note… in the menu of the take in `dir`: greyed out where `changes`
-/// says it can't be written (saying `why`), or while the Bench records
-/// into it (`recording`).
+/// Why Note… is greyed out, if it is: where `changes` says the take
+/// can't be written, `why`; else while the Bench records into it
+/// (`recording`), [`RECORDING`].
+pub fn note_refused((changes, recording): (bool, bool), why: &str) -> Option<&str> {
+    if !changes {
+        Some(why)
+    } else if recording {
+        Some(RECORDING)
+    } else {
+        None
+    }
+}
+
+/// Note… in the menu of the take in `dir`, greyed out as
+/// [`note_refused`] says.
 pub fn note_menu_item(
     ui: &mut egui::Ui,
     dir: &Path,
-    (changes, recording): (bool, bool),
+    can: (bool, bool),
     why: &str,
 ) -> Option<TakeAction> {
-    ui.add_enabled(changes && !recording, egui::Button::new("Note…"))
+    let refused = note_refused(can, why);
+    ui.add_enabled(refused.is_none(), egui::Button::new("Note…"))
         .on_hover_text(HOVER)
-        .on_disabled_hover_text(if recording && changes { RECORDING } else { why })
+        .on_disabled_hover_text(refused.unwrap_or_default())
         .clicked()
         .then(|| TakeAction::Note(dir.to_path_buf()))
 }
@@ -126,6 +139,17 @@ mod tests {
             failed("permission denied"),
             "Couldn't save the take's note: permission denied"
         );
+    }
+
+    /// Greyed out on a copy that can't write (its words), and on the take
+    /// being recorded ([`RECORDING`]); live otherwise.
+    #[test]
+    fn note_is_greyed_out_where_it_cant_write() {
+        let why = "This copy of the app can only read your watches";
+        assert_eq!(note_refused((true, true), why), Some(RECORDING));
+        assert_eq!(note_refused((false, true), why), Some(why));
+        assert_eq!(note_refused((false, false), why), Some(why));
+        assert_eq!(note_refused((true, false), why), None);
     }
 
     /// The window opens filled with the note the take has, or empty.
