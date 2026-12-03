@@ -1463,7 +1463,7 @@ fn a_watch_heard_while_it_settles_is_no_missing_watch() {
 /// The reading cards' title rows and figures across a window `w` wide:
 /// each caption's text, where it is drawn and the "?"s right of the first
 /// reading card's left edge; and each figure's size.
-struct CardRow {
+pub(super) struct CardRow {
     captions: Vec<(String, egui::Rect)>,
     marks: usize,
     figures: Vec<f32>,
@@ -1485,7 +1485,7 @@ fn flat(shape: &egui::Shape, into: &mut Vec<egui::Shape>) {
 
 /// Draws the bench, its readings pinned, `w` wide, after `pointer` (if
 /// any) has rested on a spot.
-fn card_row(
+pub(super) fn card_row(
     app: &mut TimegrapherApp,
     ctx: &egui::Context,
     w: f32,
@@ -1691,57 +1691,6 @@ fn at_800_a_caveat_leaves_the_reading_cards_captions_whole() {
         !chip.expand(2.5).contains(*last),
         "the chip {chip:?} on the trend's last point {last:?}"
     );
-}
-
-/// A co-axial's Amplitude and Beat Error chips say "beta" at every window
-/// width, in the shortest of core's forms that fits, never only "1 limit"
-/// or a bare warning chip (#2332, Norm's re-check: "1 limit" at 1280, no
-/// words at 1000 and 800). Live, Omega 8500 picked, as the shakedown ran.
-#[test]
-fn a_co_axial_cards_chips_say_beta_at_every_width() {
-    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.set_calibre("Omega 8500".into());
-    assert_eq!(
-        app.escapement(),
-        timegrapher_core::escapement::Escapement::CoAxial
-    );
-    app.reset_session(48000, "syn".into());
-    let cfg = SynthConfig {
-        bph: 25_200,
-        duration_s: 60.0,
-        rate_s_per_day: 3.0,
-        beat_error_ms: 0.6,
-        ..Default::default()
-    };
-    let audio = generate(&cfg, |_| 190.0, |_| 0.0);
-    let live = app.bench.recording.live.as_mut().unwrap();
-    for b in audio.samples.chunks(960) {
-        if live.push(b) {
-            let r = live.reading(app.bench.take.average_s);
-            app.bench.results.trend.push(TrendPoint::of(r.time_s, &r));
-        }
-    }
-    app.poll();
-    app.refresh_trend();
-    app.bench.panes_view.readings_pinned = true;
-    let ctx = themed();
-    for w in [2560.0, 1920.0, 1280.0, 1000.0, 800.0] {
-        let (row, text) = card_row(&mut app, &ctx, w, None);
-        let beta = text
-            .lines()
-            .filter(|l| l.to_lowercase().contains("beta"))
-            .count();
-        assert_eq!(beta, 2, "Amplitude's and Beat Error's chips at {w}: {text}");
-        assert!(
-            row.chips.len() >= 2,
-            "both chips drawn at {w}: {:?}",
-            row.chips
-        );
-        assert!(
-            !text.lines().any(|l| l == "1 limit"),
-            "a bare count at {w}: {text}"
-        );
-    }
 }
 
 /// The three reading figures share one size at every width, the largest
