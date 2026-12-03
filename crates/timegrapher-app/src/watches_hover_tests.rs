@@ -292,15 +292,93 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
         if legacy {
             assert_eq!(positions_means(&dir).unwrap().1[2], None);
             assert!(
-                hover.contains("no mean") && hover.contains("leaves out 3 readings"),
+                hover.contains(
+                    "No Beat Error average: these readings have no recorded beat-error source."
+                ),
                 "{hover}"
             );
         } else {
             assert!(
-                hover.contains("Beat Error from the Unlock: mean of 2 of 3 positions"),
+                hover.contains(
+                    "Beat Error from the Unlock. The Beat Error average is over the 2 \
+                     positions read from the unlock; Dial Down (DD), read from the drop, \
+                     is left out."
+                ),
                 "{hover}"
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// A Positions take whose readings have no beat error gets no Beat Error
+/// lines in its hover, and no blank lines for them (Trevor on #2834).
+#[test]
+fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
+    use crate::guided::{FullWind, KeptRow, RESULTS_FILE, RESULTS_FORMAT};
+    use timegrapher_core::session::BeatErrorSource as S;
+    {
+        let dir = std::env::temp_dir().join(format!("tg-no-be-hover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let full = FullWind {
+            wind_h: None,
+            against: None,
+            listened: false,
+            format: RESULTS_FORMAT.into(),
+            began_utc: String::new(),
+            began_unix: 0.0,
+            watch: String::new(),
+            calibre: String::new(),
+            bph: None,
+            lift_angle_deg: None,
+            settle_s: None,
+            measure_s: None,
+            positions: [("DU", S::Unlock), ("DD", S::Drop), ("CU", S::Unlock)]
+                .into_iter()
+                .map(|(p, source)| KeptRow {
+                    position: p.into(),
+                    rate_s_per_day: Some(1.0),
+                    amplitude_deg: Some(270.0),
+                    beat_error_ms: None,
+                    beat_error_source: Some(source),
+                })
+                .collect(),
+        };
+        std::fs::write(dir.join(RESULTS_FILE), full.to_json()).unwrap();
+        let readings = TakeReadings::default();
+        let cx = TakesContext {
+            others: &[],
+            writable: true,
+            keeping: None,
+            unsorted: false,
+            picked: None,
+            on_show: None,
+            held: None,
+            writing: None,
+            readings: &readings,
+        };
+        let take = Take {
+            name: "test".into(),
+            bytes: 0,
+            audio: false,
+            incomplete: false,
+            started_utc: None,
+            named_start: None,
+            duration_s: None,
+            positions: vec!["DU".into(), "DD".into(), "CU".into()],
+            at_end: None,
+            power_reserve: None,
+            wind_h: None,
+        };
+        let hover = take_hover(&take, &cx, &dir, Some(3), None);
+        assert!(hover.contains("Rate and Amplitude: Mean of the 3 positions measured"));
+        assert_eq!(positions_means(&dir).unwrap().1[2], None);
+        assert!(!hover.contains("Beat Error"), "{hover}");
+        assert!(
+            !hover.ends_with('\n') && !hover.contains("\n\n\n"),
+            "{hover:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

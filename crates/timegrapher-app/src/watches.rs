@@ -941,7 +941,7 @@ fn positions_summary(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3], 
                 (
                     t.rows.len(),
                     [t.mean_rate, t.mean_amplitude, t.mean_beat_error],
-                    t.beat_error_summary,
+                    t.beat_error_lines.join(" "),
                 )
             })
             .unwrap_or_default();
@@ -1535,7 +1535,7 @@ fn take_hover(
     if test == Some(TakeTest::Poise) {
         figures.push_str(&in_the_take("stop by stop"));
     }
-    if let Some((_, _, summary)) = positions_summary(dir) {
+    if let Some((_, _, summary)) = positions_summary(dir).filter(|s| !s.2.is_empty()) {
         figures.push_str(&format!("\n\n{summary}"));
     }
     match cx.readings.of(dir) {
