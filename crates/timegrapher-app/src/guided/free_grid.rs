@@ -30,7 +30,7 @@ pub(super) fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
                     "°",
                     "The balance's swing, from the lift angle set",
                 ),
-                ("Beat Error", "ms", "From the unlock, as a size"),
+                ("Beat Error", "ms", BEAT_ERROR_HEAD_HINT),
             ]) {
                 column_head_swatch(ui, w, h, unit, hint, be_swatch(ui, h));
             }

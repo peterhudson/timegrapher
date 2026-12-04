@@ -1425,9 +1425,7 @@ fn table_grid(
     // The dimming's key over the table, as the Power Reserve table's;
     // the Dynamic Poise pane's is in its Info panel (#1537).
     (!poise).then(|| crate::reserve::dim_key(ui, t.beat_error_dimmed.iter().any(|d| *d)));
-    let be_hint = crate::reserve::beat_error_hint(
-        "As a size, from the unlock, or from the drop where the unlock isn't found.",
-    );
+    let be_hint = crate::reserve::beat_error_hint(BEAT_ERROR_HEAD_HINT);
     let slots = table_slots(&t.rows, kind);
     // The Dynamic Poise table says how long each stop was read, as This
     // Take's does (Peter, 2026-11-18).
@@ -1671,6 +1669,11 @@ fn head_row(ui: &mut egui::Ui, c: &Cols, from_word: &str, be_hint: &str) {
     }
     ui.end_row();
 }
+
+/// The Beat Error heading's hover in the positions tables (This Test,
+/// This Take, the Complication Test): where its figures come from.
+pub(crate) const BEAT_ERROR_HEAD_HINT: &str =
+    "As a size, from the unlock, or from the drop where the unlock isn't found.";
 
 /// The facts under a Positions Test table: its largest beat error, its
 /// vertical less horizontal figures, then its notes.
