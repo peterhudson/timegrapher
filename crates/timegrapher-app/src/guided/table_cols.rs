@@ -96,7 +96,7 @@ pub(super) fn largest_cells(t: &Table) -> [String; 3] {
     [
         plain(t.largest_difference, RATE),
         plain(t.largest_amplitude, AMPLITUDE),
-        plain(t.largest_beat_error, BEAT_ERROR),
+        plain(t.beat_error_difference, BEAT_ERROR),
     ]
 }
 

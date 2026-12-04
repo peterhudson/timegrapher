@@ -1672,8 +1672,17 @@ fn head_row(ui: &mut egui::Ui, c: &Cols, from_word: &str, be_hint: &str) {
     ui.end_row();
 }
 
+/// The facts under a Positions Test table: its largest beat error, its
+/// vertical less horizontal figures, then its notes.
 fn table_notes(ui: &mut egui::Ui, t: &Table) {
     let pal = theme::pal(ui);
+    if let Some(words) = &t.beat_error_max {
+        ui.label(RichText::new(format!("Largest beat error: {words}.")).color(pal.text))
+            .on_hover_text(
+                "The largest of the positions' beat errors, from the source the Average uses, \
+                 and the position it was read in",
+            );
+    }
     if t.dvh_rate.is_some() || t.dvh_amplitude.is_some() {
         ui.label(
             RichText::new(format!(
@@ -2218,7 +2227,13 @@ pub struct Table {
     pub largest_difference: Option<f64>,
     /// The same for amplitude, degrees, and beat error, ms.
     pub largest_amplitude: Option<f64>,
-    pub largest_beat_error: Option<f64>,
+    pub beat_error_difference: Option<f64>,
+    /// The largest beat error with its ± and the position it was read in,
+    /// "0.70 ± 0.03 ms in Crown Left (CL, 6H)": core
+    /// [`session::StateIndices::beat_error_max_words`] (#2886). None
+    /// where core gives none (fewer than two positions of the chosen
+    /// beat-error source).
+    pub beat_error_max: Option<String>,
     /// The vertical positions' mean rate less the horizontal ones', s/d
     /// (DVH).
     pub dvh_rate: Option<f64>,
@@ -2332,7 +2347,8 @@ fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> T
         mean_beat_error: ix.beat_error_mean,
         largest_difference: ix.d_rate,
         largest_amplitude: ix.d_amplitude,
-        largest_beat_error: ix.d_beat_error,
+        beat_error_difference: ix.d_beat_error,
+        beat_error_max: ix.beat_error_max_words(),
         dvh_rate: ix.dvh_rate,
         dvh_amplitude: ix.dvh_amplitude,
         notes,
@@ -2569,7 +2585,7 @@ pub fn table_text(t: &Table, sep: char, kind: Kind) -> String {
         num(t.largest_difference, 1),
         String::new(),
         num(t.largest_amplitude, 0),
-        num(t.largest_beat_error, 2),
+        num(t.beat_error_difference, 2),
     ]);
     out.push('\n');
     out += &line(&[

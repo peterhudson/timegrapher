@@ -88,6 +88,12 @@ rows. Only the measured seconds in each position count.
 | 11 | **Largest Difference** | The highest less the lowest of each: D (for difference) for the rate. |
 | 12 | Vertical less horizontal | The mean of the crown positions less the mean of dial up and dial down, for rate and amplitude: DVH (difference, vertical less horizontal). |
 
+Under the table, **Largest beat error** gives the largest of the
+positions' beat errors with its ±, and the position it was read in:
+"Largest beat error: 0.57 ± 0.01 ms in Crown Right (CR, 12H)." It is
+over the positions the Beat Error average is over, and its ± is that
+position's. A saved 24 hour half keeps no ±, so its line has none.
+
 Lines below the table name any condition found in a position's sound: no
 regular beat, clipping, under 10 s of beats, or a beat error read as a
 size. The table gives no verdict and no pass or fail.
