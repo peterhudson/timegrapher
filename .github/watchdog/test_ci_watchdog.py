@@ -22,8 +22,21 @@ def ci_run(**changes):
     return run
 
 
-def job(id, name, conclusion="success", status="completed", created_at=None):
-    return dict(id=id, name=name, status=status, conclusion=conclusion, created_at=created_at)
+def job(id, name, conclusion="success", status="completed", created_at=None, steps=None):
+    return dict(id=id, name=name, status=status, conclusion=conclusion, created_at=created_at,
+                steps=steps or [])
+
+
+def lost_finish():
+    """CI run 47241126048: `mode` passed every step in 9 seconds, then GitHub
+    cancelled it at its 5-minute limit, so the whole suite was skipped."""
+    steps = [dict(name=name, conclusion="success") for name in
+             ("Set up job", "Run actions/checkout@v7", "Draft or ready", "Linux runner",
+              "Already tested", "Post Run actions/checkout@v7", "Complete job")]
+    jobs = [job(1, "mode", "cancelled", steps=steps), job(2, "quick (ubuntu-24.04)", "skipped"),
+            job(3, "test (ubuntu-24.04 1/2)", "skipped")]
+    annotations = {1: [dict(message="The job has exceeded the maximum execution time of 5m0s")]}
+    return jobs, annotations
 
 
 def macos_stall():
@@ -108,6 +121,48 @@ class Plan(unittest.TestCase):
         jobs = [job(1, "test (windows-latest)", "cancelled")]
         timeout = {1: [dict(message="The job has exceeded the maximum execution time of 45m0s")]}
         self.assertEqual(watchdog.plan(ci_run(conclusion="cancelled"), jobs, timeout, False)[0], "skip")
+
+    def test_a_job_that_passed_every_step_then_timed_out_is_rerun(self):
+        jobs, annotations = lost_finish()
+        action, why = watchdog.plan(ci_run(conclusion="cancelled"), jobs, annotations, False)
+        self.assertEqual(action, "rerun")
+        self.assertIn("`mode`", why)
+        self.assertIn("after every step had passed", why)
+
+    def test_a_job_that_timed_out_inside_a_step_is_not_rerun(self):
+        jobs, annotations = lost_finish()
+        # A hang: the step was still running when the limit hit.
+        jobs[0]["steps"][2]["conclusion"] = None
+        self.assertEqual(watchdog.plan(ci_run(conclusion="cancelled"), jobs, annotations, False)[0],
+                         "skip")
+        jobs[0]["steps"][2]["conclusion"] = "failure"
+        self.assertEqual(watchdog.plan(ci_run(conclusion="cancelled"), jobs, annotations, False)[0],
+                         "skip")
+        # No steps reported says nothing about how far the job got.
+        jobs[0]["steps"] = []
+        self.assertEqual(watchdog.plan(ci_run(conclusion="cancelled"), jobs, annotations, False)[0],
+                         "skip")
+
+    def test_passed_steps_alone_are_not_a_lost_finish(self):
+        jobs, _ = lost_finish()
+        # Cancelled by hand, or for a newer run: no time-limit annotation.
+        by_hand = {1: [dict(message="The run was canceled by @someone.")]}
+        self.assertEqual(watchdog.plan(ci_run(conclusion="cancelled"), jobs, by_hand, False)[0], "skip")
+        self.assertEqual(watchdog.plan(ci_run(conclusion="cancelled"), jobs, {1: []}, False)[0], "skip")
+
+    def test_a_lost_finish_on_a_pull_request_reruns_its_failed_jobs(self):
+        jobs, annotations = lost_finish()
+        api = FakeAPI(ci_run(conclusion="cancelled"), jobs, annotations)
+        self.assertEqual(watchdog.completed(api, 50, log=quiet), "rerun")
+        self.assertEqual(api.posts, [("/actions/runs/50/rerun-failed-jobs", None)])
+
+    def test_a_lost_finish_on_the_last_attempt_is_flagged_on_the_pull_request(self):
+        jobs, annotations = lost_finish()
+        api = FakeAPI(ci_run(conclusion="cancelled", run_attempt=3), jobs, annotations)
+        self.assertEqual(watchdog.completed(api, 50, log=quiet), "give-up")
+        [(path, body)] = api.posts
+        self.assertEqual(path, "/issues/7/comments")
+        self.assertIn("after every step had passed", body["body"])
 
     def test_one_real_failure_beside_a_stall_blocks_the_rerun(self):
         jobs, annotations = macos_stall()
