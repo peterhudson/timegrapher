@@ -41,6 +41,7 @@ pub mod complication;
 pub mod confidence;
 pub mod cores;
 pub mod csv;
+pub mod csv_report;
 pub mod cusum;
 pub mod diagnose;
 pub mod distribution;

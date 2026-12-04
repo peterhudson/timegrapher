@@ -596,17 +596,6 @@ impl TimegrapherApp {
         let nothing = (!self.positions_measured(ui.ctx())).then_some("Nothing measured yet");
         theme::bar_gap(ui);
         let about = self.guided_about();
-        let text = |t: Option<&guided::Test>, sep: char| match (t, &saved, &kept) {
-            (Some(t), ..) => Some(guided::export_text(t, &about, sep)),
-            (None, Some(s), _) => Some(guided::saved_export_text(s, &about, sep)),
-            (None, None, Some(k)) => Some(guided::kept_rows_text(
-                k,
-                guided::Kind::Positions,
-                &about,
-                sep,
-            )),
-            _ => None,
-        };
         if theme::tool_button(
             ui,
             Icon::SaveTable,
@@ -615,9 +604,10 @@ impl TimegrapherApp {
              file a spreadsheet opens",
             nothing,
         ) {
-            if let Some(text) = text(self.positions_test(), ',') {
-                let d = guided::csv_dialog(&self.guided_dir());
-                self.save_text_as(d, "the Positions Test", text);
+            if let Some(file) = self.positions_csv_file(ui.ctx()) {
+                let d =
+                    guided::csv_dialog(guided::Kind::Positions, &about.watch, &self.guided_dir());
+                self.save_text_as(d, "the Positions Test", file);
             }
         }
         if theme::tool_button(
@@ -644,7 +634,7 @@ impl TimegrapherApp {
             false,
             nothing,
         ) {
-            if let Some(text) = text(self.positions_test(), '\t') {
+            if let Some(text) = self.positions_export(ui.ctx(), '\t') {
                 ui.ctx().copy_text(text);
                 self.info_msg("Copied the Positions Test table".to_string());
             }
@@ -672,6 +662,35 @@ impl TimegrapherApp {
                 self.save_text_as(d, "the Positions Test's results", k.to_json());
             }
         }
+    }
+
+    /// The table the pane shows as core `csv_report` writes it, fields
+    /// split by `sep`: the test's, an opened 24 hour half's saved results
+    /// (#1706), or an opened take's This Take (#1660). Copy takes it as
+    /// it is; None when nothing is measured.
+    pub(super) fn positions_export(&self, ctx: &egui::Context, sep: char) -> Option<String> {
+        let about = self.guided_about();
+        if let Some(t) = self.positions_test() {
+            return Some(guided::export_text(t, &about, sep));
+        }
+        if let Some(s) = self.positions_saved() {
+            return Some(guided::saved_export_text(s, &about, sep));
+        }
+        let kept = self.positions_kept(ctx)?;
+        Some(guided::kept_rows_text(
+            &kept,
+            guided::Kind::Positions,
+            &about,
+            sep,
+        ))
+    }
+
+    /// What Save as CSV… writes: [`Self::positions_export`] with commas,
+    /// opening with a byte-order mark so a spreadsheet reads it as UTF-8
+    /// (core `csv_report::file_text`, #2851).
+    pub(super) fn positions_csv_file(&self, ctx: &egui::Context) -> Option<String> {
+        self.positions_export(ctx, ',')
+            .map(|t| timegrapher_core::csv_report::file_text(&t))
     }
 
     /// An opened 24 hour half's saved results, as the pane shows them with
