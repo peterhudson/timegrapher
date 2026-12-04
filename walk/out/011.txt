@@ -1,0 +1,17 @@
+app: base running
+took 17.7 s
+$ powershell -NoProfile -Command "Get-Clipboard -Raw"
+Watch	
+Calibre	
+Beat Rate (bph)	28800
+Lift Angle (Â°)	52
+
+Position	Rate (s/d)	Rate Standard Error (s/d)	From Average (s/d)	Amplitude (Â°)	Amplitude Standard Error (Â°)	Beat Error (ms)	Beat Error Standard Error (ms)
+Dial Up (DU)	-28.7	6.9		196	5	0.13	0.01
+Average	-28.7			196			
+Largest Difference							
+
+Vertical less horizontal rate (s/d)	
+Vertical less horizontal amplitude (Â°)	
+
+
