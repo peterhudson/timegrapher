@@ -5,27 +5,28 @@ pressing anything. This page lists each one: when it happens, what it
 does to what you see, and where the app says so. Each links to the
 chapter that gives the method in full.
 
-None of them fills in a missing figure. A step either moves a figure
-onto a better clock or rate, waits, or leaves something out and says so.
+None of them makes up a missing figure. A step moves figures onto a
+better clock or rate, holds a figure back, or leaves something out.
+Most say so on screen; the rows that don't say "Not said".
 
 ## Steps That Move Figures Already Shown
 
 | Step | When | What moves | Where it says so |
 | --- | --- | --- | --- |
-| **The recording's own clock (USB lines)** | Listening through a USB microphone: once 30 s of sound are in, then again at 1, 2, 4, 8 and 10 minutes. | Every reading is put on the corrected clock: the Rate figure, the charts, and the Paper Strip's dots already drawn, whose slope changes. A card 12 ppm off moves the rate by about 1 s/d. The lines replace a correction kept for the input; the two are not added. | Before 30 s, the Rate figure's hover says which clock it is on for now. After, it says how far the lines moved the rate; for a card 12 ppm slow: "USB lines corrected the clock (card -12 ppm), moving the rate by -1.0 s/d". [M3](m3-the-sound-cards-clock.md) |
-| **Auto lets go of a beat rate** | On Auto, when fewer than 3 in 4 beats at the locked rate are good and a fresh guess names another rate, for 3 s of passes. A rate set by hand is never let go. | The beat rate, and every reading after it, are read again at the new rate. After a pause, the lock that read the watch is put back. | The Calibre card's Beat Rate. [M1](m1-beats.md) |
-| **Tick and Tock told apart after a jump** | After a pause, a break, a join or a move to a new position. | The count across the hole is a guess. The first 16 good beats of each side are compared by sound with the 32 before it; where they show the sides swapped, the beats are numbered on by one, so Tick stays Tick. | On the Beat Error card, "Waiting for Tick and Tock" until it is told; "Tick and Tock Unclear", or the chip "sides named by count", where it can't be. [M5](m5-beat-error.md) |
+| **The recording's own clock (USB lines)** | Listening through a USB microphone: once 30 s of sound are in, then again at 1, 2, 4, 8 and 10 minutes. | Every reading moves onto the corrected clock: the Rate figure, the charts and the Paper Strip's dots already drawn. A card 12 ppm off, with no correction kept, moves the rate by about 1 s/d. | Before 30 s, the Rate figure's hover says which clock it is on for now. After, it says how far the lines moved the rate; for a card 12 ppm slow: "USB lines corrected the clock (card -12 ppm), moving the rate by -1.0 s/d". [M3](m3-the-sound-cards-clock.md) |
+| **Auto lets go of a beat rate** | On Auto: when fewer than 3 in 4 beats at the locked rate are good and a fresh guess names another rate, for 3 s of passes; or after 5 s with no watch heard, as when the watch is lifted off. A rate set by hand is never let go. | The beat rate, and every reading after it, are read again at the new rate. After a pause, the rate heard as a watch longest is put back. | The Calibre card's Beat Rate. [M1](m1-beats.md) |
+| **Tick and Tock told apart after a jump** | After a pause, a break, a join or a move to a new position. | The count across the gap is checked by sound, or, where the two sound alike, by the sign of the beat error; where Tick and Tock swapped, the beats are renumbered so Tick stays Tick. | On the Beat Error card, "Waiting for Tick and Tock" until it is told; "Tick and Tock Unclear", or the chip **Sides Named by Count**, where it can't be. [M5](m5-beat-error.md) |
 
 ## Steps That Hold a Figure Back
 
 | Step | When | What you see |
 | --- | --- | --- |
-| **Under 10 s of sound** | From the start, and after each break. | "Under 10 s Heard": no figures, and no verdict on whether a watch is heard. |
-| **A regular beat** | Judged on 10 s windows. | Beats scattering 2% of a beat or more read as no watch: "No regular beat found (timing scatter X ms, Y% of a beat)", and no readings. |
+| **Under 10 s of sound** | From the start, and after each break. | "Listening" while you listen; "Under 10 s Heard" once the sound is over (stopped, or an opened take at its end). No figures, and no verdict on whether a watch is heard. |
+| **A regular beat** | Judged on 10 s windows. | Beats scattering 2% of a beat or more read as no watch: "No regular beat found (timing scatter X ms, Y% of a beat)", and no readings. From 0.6% up to 2%, a stretch whose averaged Tick and Tock sounds show neither an unlock nor a drop reads no watch too: "No regular beat found (neither the Tick's nor the Tock's sound shows an unlock or a drop)". |
 | **Settling after a move** | After each position change, for the Settle time (20 s unless you set it). | "Settling, 20 s", counting down. The whole take leaves the settling out. [Chapter 20](20-positions-test.md) |
 | **A beat rate that was only guessed** | On Auto, where listening never locked on and no watch was heard (hiss, an empty stand). | The Calibre card reads "Auto" with no number, and no rate is taken from the guess. |
 | **Far from every standard rate** | On Auto, judged once per lock on its first 10 s: the watch more than 1000 s/d from every standard rate. | No rate in s/d. The hover gives the beat rate heard and the rate against the standard on each side. [M1](m1-beats.md) |
-| **The ±** | Until about 30 short readings are in, within an hour either side. | No ±. The Rate hover counts them: "± after 5 min of beats; 12 of 30 so far". [M7](m7-the-plus-minus.md) |
+| **The ±** | Until 30 rates of 10 s each are in, borrowed from within an hour either side where a reading has fewer. | No ±. The Rate hover counts them: "± after 5 min of beats: it needs 30 rates of 10 s each, and has 12." [M7](m7-the-plus-minus.md) |
 | **Too few windows** | A window figure (amplitude, beat error) from under 10% of its windows. | No figure. Under 60%, the figure is greyed and the chip gives the count. [M6](m6-averaging-windows-and-cuts.md) |
 
 ## Steps That Leave Something Out
@@ -33,23 +34,25 @@ onto a better clock or rate, waits, or leaves something out and says so.
 | Step | What is left out | Where it says so |
 | --- | --- | --- |
 | **Knocks** | Short bursts with more than twice a typical tick's energy are set to silence before beats are found. | Not said: a long knock still shows on the strip. [M1](m1-beats.md) |
-| **A noise lead** | Opening a whole file, the stretch before the watch is first heard. | The chip "first 12 s left out". |
-| **Breaks** | No reading is fitted across a pause, a gap or a forward clock step of 0.5 s or more. | The chip "2 breaks". [M6](m6-averaging-windows-and-cuts.md) |
-| **Amplitude out of range** | A side reading under the unlock search's reach (74° at a 52° lift) or over 380°. | Where that leaves no amplitude: on the Amplitude card, "Out of Range", and the chip "amplitude outside 74° to 380° at a 52° lift". [M4](m4-amplitude-and-lift-angle.md) |
-| **A faint unlock** | A side whose first sound is under 0.28 of that side's usual level nearby: left out of amplitude and beat error. | The chip "2 faint sides left out". [M4](m4-amplitude-and-lift-angle.md) |
-| **A drop not distinct** | A side whose drop runs into a louder sound before it: no amplitude from it. | The chip "2 sides left out, drop not distinct". [M4](m4-amplitude-and-lift-angle.md) |
-| **Tick and Tock disagree** | A window whose two sides' unlock-to-drop times differ by more than 1.4 times: both sides' amplitudes and its unlock beat error. | Where no window gives an unlock beat error and most were left out so, the beat error is the drop's and its hover says why. [M4](m4-amplitude-and-lift-angle.md), [M5](m5-beat-error.md) |
-| **A stray unlock** | A window's unlock beat error where one side's unlock-to-drop time lies past Tukey's far fences: 3 interquartile ranges outside that side's middle half over the reading. Its amplitude stays. | Not said on its own. [M5](m5-beat-error.md) |
-| **An unlock whose signs disagree** | The unlock's beat error, where its windows split either side of zero more than their spread allows. | The chip "beat error from the drop". [M5](m5-beat-error.md) |
+| **A noise lead** | Opening a whole file, the stretch before the watch is first heard. | The chip **First 12 s Left Out**. |
+| **Breaks** | No reading is fitted across a pause, a gap, a forward clock step of 0.5 s or more, or a stumble where the beats step off together by more than 4 ms. | The chip **2 Breaks**. [M6](m6-averaging-windows-and-cuts.md) |
+| **Amplitude out of range** | A side reading under the unlock search's reach (74° at a 52° lift) or over 380°. | Where it leaves no amplitude: "Out of Range" in the Amplitude card's figure, and its hover names the lift and the range. Where an amplitude is still given: not said. [M4](m4-amplitude-and-lift-angle.md) |
+| **A side that jumps alone** | One side's amplitude in a window, more than 5 robust standard deviations (at least 0.5°) from that side's neighbours' median within 60 s, while the other side moved under a quarter as much. Its edges stay. | Not said. [M4](m4-amplitude-and-lift-angle.md) |
+| **A faint unlock** | A side whose first sound is under 0.28 of that side's usual level nearby: left out of amplitude and beat error. | The chip **2 Faint Sides Left Out**. [M4](m4-amplitude-and-lift-angle.md) |
+| **A drop not distinct** | A side whose drop runs into a louder sound before it: no amplitude from it. | The chip **2 Sides Left Out, Drop Not Distinct**. [M4](m4-amplitude-and-lift-angle.md) |
+| **Tick and Tock disagree** | A window whose two sides' unlock-to-drop times differ by more than 1.4 times on a Swiss lever, or 1.4 times off the watch's own ratio on a co-axial (the median over the take, from 30 windows): both sides' amplitudes and its unlock beat error. | Where no window gives an unlock beat error and most were left out so, a Swiss lever's beat error is the drop's and its hover says why; a co-axial's is none. [M4](m4-amplitude-and-lift-angle.md), [M5](m5-beat-error.md) |
+| **A stray unlock** | A window's unlock beat error where one side's unlock-to-drop time lies past Tukey's far fences: 3 interquartile ranges outside that side's middle half over the whole take (so far, while listening). Its amplitude stays. | Not said on its own. [M5](m5-beat-error.md) |
+| **An unlock whose signs disagree** | The unlock's beat error, where its windows split either side of zero more than their spread allows. | The chip **Beat Error From the Drop**. [M5](m5-beat-error.md) |
 
 ## What Nothing Corrects
 
 - **A non-USB input** (a line-in or built-in sound input) puts no USB
   lines in the sound: its readings stay on the card's clock unless
   Quartz Correction kept one for it ([Chapter 3](03-setting-up-the-microphone.md)).
-- **USB lines through a hub, dock or Thunderbolt device** time the card
-  against that device's crystal. A reading past 100 ppm is kept but not
-  used, and the hover says so.
+- **USB lines through a device with its own USB controller** (many
+  docks and Thunderbolt devices; not a plain hub, which passes the
+  computer's frames on) time the card against that device's crystal. A
+  reading past 100 ppm is kept but not used, and the hover says so.
 - **The lift angle.** With no calibre set, 52° is used and the Lift
   hover says it is the default.
 

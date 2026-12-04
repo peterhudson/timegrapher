@@ -56,10 +56,11 @@ except where said:
 
 | Left out | When | Chip |
 | --- | --- | --- |
-| A side out of range | It reads under the unlock search's reach, 100° × lift ÷ 70 (74° at 52°), or over 380°. Its edges are kept, so another lift angle can read it. | "amplitude outside 74° to 380° at a 52° lift", where it leaves no amplitude |
-| A faint unlock | The side's first sound is under 0.28 of the same side's in the 47 s around it. Left out of amplitude and beat error. | "2 faint sides left out" |
-| A drop not distinct | The drop runs into a louder sound before it, so its edge can't be placed. No amplitude; its unlock still counts. | "2 sides left out, drop not distinct" |
-| Both sides of a window | The Tick's and Tock's unlock-to-drop times differ by more than 1.4 times: one is on the wrong sound, and they can't say which. | None for the amplitude; the beat error says so (M5) |
+| A side out of range | It reads under the unlock search's reach, 100° × lift ÷ 70 (74° at 52°), or over 380°. Its edges are kept, so another lift angle can read it. | None. Where it leaves no amplitude, the card reads "Out of Range" and its hover names the lift and the range |
+| A side that jumps alone | The side's amplitude is more than 5 robust standard deviations (at least 0.5°) from that side's neighbours' median within 60 s, while the other side moved under a quarter as much. Its edges stay. | None |
+| A faint unlock | The side's first sound is under 0.28 of the same side's in the same 47 s stretch. Left out of amplitude and beat error. | **2 Faint Sides Left Out** |
+| A drop not distinct | The drop runs into a louder sound before it, so its edge can't be placed. No amplitude; its unlock still counts. | **2 Sides Left Out, Drop Not Distinct** |
+| Both sides of a window | On a Swiss lever, the Tick's and Tock's unlock-to-drop times differ by more than 1.4 times; on a co-axial, their ratio is 1.4 times off the watch's own, the median over the take (judged only from 30 windows): one is on the wrong sound, and they can't say which. | None for the amplitude; the beat error says so (M5) |
 
 A figure from under 10% of its windows is not given; under 60% it is
 greyed, with the count. [What the App Does on Its
