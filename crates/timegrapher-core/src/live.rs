@@ -2134,17 +2134,7 @@ fn snr(env: &[f32], fs: f64, beats: &[Beat]) -> Option<f32> {
 /// least [`silence_run`] long, sample ranges. The signal figure is read
 /// over the rest, its peaks and its floor alike (#2816).
 fn silent_runs(env: &[f32], fs: f64) -> Vec<std::ops::Range<usize>> {
-    let run = silence_run(fs);
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < env.len() {
-        let zeros = env[i..].iter().take_while(|&&v| v == 0.0).count();
-        if zeros >= run {
-            out.push(i..i + zeros);
-        }
-        i += zeros.max(1);
-    }
-    out
+    crate::dsp::zero_runs(env, silence_run(fs)).collect()
 }
 
 /// The digital silence an envelope `env` opens on, samples: the first of

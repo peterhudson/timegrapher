@@ -1319,6 +1319,7 @@ fn save_as_text_writes_the_poise_tests_report(mut app: TimegrapherApp, base: &st
         lift_angle_deg: Some(about.lift_angle_deg),
         settle_s: Some(t.settle_s),
         measure_s: Some(t.measure_s),
+        names: Default::default(),
     };
     assert!(!about.calibre.contains('°'), "{}", about.calibre);
     let text = press_save_as_text(app, &base.join("poise.txt"));
@@ -1358,6 +1359,7 @@ fn save_as_text_writes_an_opened_poise_takes_report(app: TimegrapherApp, base: &
         lift_angle_deg: Some(about.lift_angle_deg),
         settle_s: None,
         measure_s: None,
+        names: Default::default(),
     };
     let text = press_save_as_text(app, &base.join("kept.txt"));
     assert_eq!(text, timegrapher_core::text_report::poise(&header, &kept));

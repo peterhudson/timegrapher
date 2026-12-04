@@ -172,6 +172,9 @@ pub struct Settings {
     /// take is saved with listening stopped, the take's folder passed to it
     /// ([`crate::after_save`]). Empty runs nothing.
     pub after_save_command: String,
+    /// Settings > General > Position Names (#1994): how positions are
+    /// named on screen. Saved takes keep their stable codes.
+    pub position_names: timegrapher_core::position_names::PositionNames,
     /// Settings > Microphone > Hearing (#2236), kept beside the other
     /// settings.
     #[serde(flatten)]
@@ -280,6 +283,7 @@ impl Default for Settings {
             agc_on: Vec::new(),
             watch_list_shows: None,
             after_save_command: String::new(),
+            position_names: Default::default(),
             hearing: HearingSettings::default(),
         }
     }

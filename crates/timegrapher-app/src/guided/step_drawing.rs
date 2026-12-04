@@ -42,7 +42,14 @@ pub(crate) fn draw(ui: &mut egui::Ui, (p, turn): (Position, Option<Turn>)) -> Re
     let painter = ui.painter_at(tile);
     painter.rect_filled(tile, 6.0, pal.card);
     let seen = pose::pose(p.core());
-    if let Some(code) = seen.top_code {
+    // The hour at the top, or in Hour Down the position's own name, which
+    // has no H (#1994).
+    let names = crate::app::position::names(ui.ctx());
+    let tag = match names {
+        crate::app::position::Names::HourDown => seen.top_code.map(|_| p.code_in(names)),
+        _ => seen.top_code,
+    };
+    if let Some(code) = tag {
         painter.text(
             Pos2::new(tile.center().x, tile.top() + 2.0),
             egui::Align2::CENTER_TOP,

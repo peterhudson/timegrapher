@@ -227,9 +227,7 @@ impl TimegrapherApp {
                 ui,
                 Icon::Listen,
                 "New Test",
-                "Set a Dynamic Poise Test up on a clear Bench, then press Start Test on the \
-                 Listen card. It begins at 9H at the top and turns the watch 45° at a time \
-                 through the eight upright positions.",
+                &poise_new_test_hint(self.position_names),
                 true,
                 None,
             ) {
@@ -475,7 +473,12 @@ fn poise_body(
         );
         pressed.set(p.or(pressed.get()));
     };
-    let mut notes = guided::poise_table_notes(readings);
+    // Core's notes in the position names chosen (#1994).
+    let names = super::position::names(ui.ctx());
+    let mut notes: Vec<String> = guided::poise_table_notes(readings)
+        .iter()
+        .map(|n| names.rename(n))
+        .collect();
     // Core's whole answer on the two tests, first in Info (spec 2.3).
     if let Some(c) = compared {
         notes.insert(0, screen(&c.comparison.text));
@@ -1785,6 +1788,21 @@ fn clear_of(at: egui::Pos2, size: Vec2, others: &[egui::Rect]) -> bool {
         .anchor_size(at, size)
         .expand(BACKING);
     !others.iter().any(|o| o.intersects(label))
+}
+
+/// New Test's hover on the Dynamic Poise pane: where the test begins, in
+/// the position names chosen (#1994): "9H at the top", or "3 Down (3D)"
+/// in Hour Down, which has no H.
+fn poise_new_test_hint(names: super::position::Names) -> String {
+    let first = match names {
+        super::position::Names::HourDown => Position::CrownDown.label_in(names).to_string(),
+        _ => "9H at the top".to_string(),
+    };
+    format!(
+        "Set a Dynamic Poise Test up on a clear Bench, then press Start Test on the Listen \
+         card. It begins at {first} and turns the watch 45° at a time through the eight \
+         upright positions."
+    )
 }
 
 #[cfg(test)]

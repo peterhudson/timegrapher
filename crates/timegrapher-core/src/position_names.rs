@@ -1,0 +1,278 @@
+//! How the positions are named on screen and in text: one choice of four
+//! conventions (#1994). The [`Position`] underneath, its JSON and saved
+//! files keep their stable codes; only what is shown follows the choice.
+//!
+//! | Choice | Flat | Crown up, left, down, right | 45° stops |
+//! |---|---|---|---|
+//! | Crown | DU, DD | CU, CL, CD, CR | 1H30 … |
+//! | Hour up (Witschi's) | CH, CB | 3H, 6H, 9H, 12H | 1H30 … |
+//! | Hour down | DU, DD | 9D, 12D, 3D, 6D | 7:30D … |
+//! | Pendant | DU, DD | PU, PL, PD, PR | 1H30 … |
+//!
+//! Hour down names the hour at the bottom, the one opposite the hour at
+//! the top: crown up (3H) is 9D, and 1H30 is 7:30D. It has no H, which
+//! reads as "haut" (Peter's ruling on #1994).
+
+use crate::session::Position;
+use serde::{Deserialize, Serialize};
+
+/// The naming convention chosen for positions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PositionNames {
+    /// Crown Up (CU): the names most hobby timegraphers use, as before.
+    #[default]
+    Crown,
+    /// 3 Up (3H): Witschi's, the hour at the top.
+    HourUp,
+    /// 9 Down (9D): the hour at the bottom.
+    HourDown,
+    /// Pendant Up (PU): the older American adjusting names.
+    Pendant,
+}
+
+impl PositionNames {
+    /// The four, in the order a choice lists them.
+    pub const ALL: [PositionNames; 4] = [
+        PositionNames::Crown,
+        PositionNames::HourUp,
+        PositionNames::HourDown,
+        PositionNames::Pendant,
+    ];
+
+    /// Its name in a choice: "Crown", "Hour Up", "Hour Down", "Pendant".
+    pub fn title(self) -> &'static str {
+        match self {
+            PositionNames::Crown => "Crown",
+            PositionNames::HourUp => "Hour Up",
+            PositionNames::HourDown => "Hour Down",
+            PositionNames::Pendant => "Pendant",
+        }
+    }
+
+    /// Its name on a command line: "crown", "hour-up", "hour-down",
+    /// "pendant".
+    pub fn flag(self) -> &'static str {
+        match self {
+            PositionNames::Crown => "crown",
+            PositionNames::HourUp => "hour-up",
+            PositionNames::HourDown => "hour-down",
+            PositionNames::Pendant => "pendant",
+        }
+    }
+
+    /// The choice named by [`PositionNames::flag`] or
+    /// [`PositionNames::title`], ignoring case, spaces, hyphens and
+    /// underscores.
+    pub fn parse(s: &str) -> Option<PositionNames> {
+        let key = |t: &str| -> String {
+            t.chars()
+                .filter(char::is_ascii_alphanumeric)
+                .map(|c| c.to_ascii_lowercase())
+                .collect()
+        };
+        let k = key(s);
+        PositionNames::ALL.into_iter().find(|n| key(n.flag()) == k)
+    }
+
+    /// One line on what it shows, for a choice's hover and a help text.
+    pub fn example(self) -> String {
+        let shown: Vec<String> = [Position::H3, Position::H1h30]
+            .into_iter()
+            .map(|p| p.short_in(self))
+            .collect();
+        format!("Crown up reads {}; 1:30 up reads {}", shown[0], shown[1])
+    }
+}
+
+impl PositionNames {
+    /// `text`, a line core wrote with Crown's labels ("Crown Down (CD,
+    /// 9H), read from the drop, is left out"; a Dynamic Poise line's
+    /// "Crown Down (9H)"), with each position's label in these names
+    /// instead: "3 Down (3D), read from the drop, is left out". As it is
+    /// in Crown. For the lines under a table, as its rows are shown
+    /// (Vernon on #1994).
+    pub fn rename(self, text: &str) -> String {
+        if self == PositionNames::Crown {
+            return text.to_string();
+        }
+        let mut out = text.to_string();
+        for p in Position::TEN {
+            let shown = p.label_in(self);
+            for crown in [p.display_label(), p.label()] {
+                if crown != shown {
+                    out = out.replace(&crown, &shown);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The hour at the bottom of an upright position, in half hours from 12
+/// (0 to 23); none lying flat.
+fn bottom_half_hours(p: Position) -> Option<usize> {
+    p.top_deg().map(|deg| ((deg / 15.0) as usize + 12) % 24)
+}
+
+/// An hour in half hours from 12 as the clock face reads it: "9", "7:30",
+/// "12".
+fn clock_hour(half_hours: usize) -> String {
+    let h = match half_hours / 2 {
+        0 => 12,
+        h => h,
+    };
+    if half_hours.is_multiple_of(2) {
+        h.to_string()
+    } else {
+        format!("{h}:30")
+    }
+}
+
+/// The pendant names of the four crown positions: the pendant is where
+/// the crown is.
+fn pendant(p: Position) -> Option<(&'static str, &'static str)> {
+    match p {
+        Position::H3 => Some(("PU", "Pendant Up")),
+        Position::H6 => Some(("PL", "Pendant Left")),
+        Position::H9 => Some(("PD", "Pendant Down")),
+        Position::H12 => Some(("PR", "Pendant Right")),
+        _ => None,
+    }
+}
+
+impl Position {
+    /// The short name in `names`: "CU", "3H", "9D", "PU"; "1H30" or
+    /// "7:30D" for a 45° stop; "DU" or (Hour Up) "CH" lying flat.
+    pub fn short_in(self, names: PositionNames) -> String {
+        match names {
+            PositionNames::Crown => self.common().to_string(),
+            PositionNames::HourUp => self.code().to_string(),
+            PositionNames::HourDown => bottom_half_hours(self).map_or_else(
+                || self.common().to_string(),
+                |h| format!("{}D", clock_hour(h)),
+            ),
+            PositionNames::Pendant => {
+                pendant(self).map_or_else(|| self.common().to_string(), |(s, _)| s.to_string())
+            }
+        }
+    }
+
+    /// The name in words in `names`: "Crown Up", "3 Up", "9 Down",
+    /// "Pendant Up"; "Dial Up" lying flat in all four.
+    pub fn words_in(self, names: PositionNames) -> String {
+        let up = |p: Position| p.top_deg().map(|d| clock_hour(d as usize / 15));
+        match names {
+            PositionNames::Crown => self.name().to_string(),
+            PositionNames::HourUp => {
+                up(self).map_or_else(|| self.name().to_string(), |h| format!("{h} Up"))
+            }
+            PositionNames::HourDown => bottom_half_hours(self).map_or_else(
+                || self.name().to_string(),
+                |h| format!("{} Down", clock_hour(h)),
+            ),
+            PositionNames::Pendant => {
+                pendant(self).map_or_else(|| self.name().to_string(), |(_, w)| w.to_string())
+            }
+        }
+    }
+
+    /// The label as the app and the text report show it in `names`: the
+    /// words with the short name, "9 Down (9D)". Crown keeps
+    /// [`Position::display_label`], "Crown Up (CU, 3H)", as before.
+    pub fn label_in(self, names: PositionNames) -> String {
+        match names {
+            PositionNames::Crown => self.display_label(),
+            n => format!("{} ({})", self.words_in(n), self.short_in(n)),
+        }
+    }
+
+    /// The label the Dynamic Poise table and report give a stop in
+    /// `names`: by the hour at the top in Crown, "Crown Down (9H)", as its
+    /// stand is turned ([`Position::label`], Hugh on #2128); another
+    /// choice's own label, "3 Down (3D)".
+    pub fn poise_label_in(self, names: PositionNames) -> String {
+        match names {
+            PositionNames::Crown => self.label(),
+            n => self.label_in(n),
+        }
+    }
+
+    /// The labels the position is shown with in `names`: its label, and
+    /// upright its Dynamic Poise label too.
+    fn labels_in(self, names: PositionNames) -> Vec<String> {
+        let mut labels = vec![self.label_in(names)];
+        if self.top_deg().is_some() {
+            labels.push(self.poise_label_in(names));
+        }
+        labels
+    }
+
+    /// The position's other names, once each, for a hover: "Also: 3 Up,
+    /// 9 Down, Pendant Up, 9D, PU" for crown up in Crown; none where it
+    /// has no other. A name its label in `names` already holds, "3H" in
+    /// "Crown Up (CU, 3H)", is not given again (Hugh on #1994).
+    pub fn also_in(self, names: PositionNames) -> Option<String> {
+        let shown = self.labels_in(names);
+        let mut others: Vec<String> = Vec::new();
+        let words = PositionNames::ALL.map(|n| self.words_in(n));
+        let shorts = PositionNames::ALL.map(|n| self.short_in(n));
+        for n in words.into_iter().chain(shorts) {
+            if !shown.iter().any(|l| holds(l, &n)) && !others.contains(&n) {
+                others.push(n);
+            }
+        }
+        (!others.is_empty()).then(|| format!("Also: {}", others.join(", ")))
+    }
+}
+
+impl crate::session::Finding {
+    /// The finding with the position of its recording named in `names`:
+    /// "… in 1:30 Down (1:30D) (w_1H30.wav)"; Crown's as before, "… in
+    /// Crown Down (9H) (…)". Other findings as they are.
+    pub fn named_in(&self, readings: &[crate::session::Reading], names: PositionNames) -> Self {
+        let mut f = self.clone();
+        if let Some(p) = self
+            .recording
+            .and_then(|i| readings.get(i))
+            .map(|r| r.position)
+        {
+            let (from, to) = (
+                format!("{} (", p.label()),
+                format!("{} (", p.poise_label_in(names)),
+            );
+            f.title = f.title.replace(&from, &to);
+            f.evidence = f.evidence.replace(&from, &to);
+        }
+        f
+    }
+}
+
+/// Whether `label` holds `name` whole, not as part of a longer name:
+/// "Crown Up (CU, 3H)" holds "3H" and "Crown Up", not "U".
+fn holds(label: &str, name: &str) -> bool {
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == ':');
+    label.match_indices(name).any(|(i, _)| {
+        !part(label[..i].chars().next_back()) && !part(label[i + name.len()..].chars().next())
+    })
+}
+
+/// The position an hour name gives, "9D", "7:30 down" or "3 up", as
+/// [`Position::parse`] has reduced it (letters and digits, lower case):
+/// "9d", "730down", "3up".
+pub(crate) fn parse_hour(k: &str) -> Option<Position> {
+    let (hour, of): (&str, fn(Position) -> Option<usize>) =
+        match k.strip_suffix("down").or_else(|| k.strip_suffix('d')) {
+            Some(h) => (h, bottom_half_hours),
+            None => (k.strip_suffix("up")?, |p| {
+                p.top_deg().map(|d| d as usize / 15)
+            }),
+        };
+    Position::TEN
+        .into_iter()
+        .find(|p| of(*p).is_some_and(|h| clock_hour(h).replace(':', "") == hour))
+}
+
+#[cfg(test)]
+#[path = "position_names_tests.rs"]
+mod tests;
