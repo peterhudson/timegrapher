@@ -62,6 +62,17 @@ fn drawn(
     pointer: Option<egui::Pos2>,
     dark: bool,
 ) -> (Vec<(String, egui::Rect)>, egui::FullOutput, egui::Color32) {
+    drawn_along(saved, size, &[pointer; 4], dark)
+}
+
+/// [`drawn`] one frame for each place of the pointer in `path`, in one
+/// window.
+fn drawn_along(
+    saved: &FullWind,
+    size: egui::Vec2,
+    path: &[Option<egui::Pos2>],
+    dark: bool,
+) -> (Vec<(String, egui::Rect)>, egui::FullOutput, egui::Color32) {
     let ctx = egui::Context::default();
     theme::install(&ctx);
     ctx.set_theme(if dark {
@@ -71,7 +82,7 @@ fn drawn(
     });
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
     let mut out = None;
-    for _ in 0..4 {
+    for &pointer in path {
         let mut input = egui::RawInput {
             screen_rect: Some(screen),
             ..Default::default()
@@ -197,6 +208,61 @@ fn a_hovered_row_names_its_position_in_the_charts() {
         )
         .unwrap();
     }
+}
+
+/// The outlines drawn round a row: unfilled rectangles with a stroke.
+fn outlines(out: &egui::FullOutput) -> Vec<egui::Rect> {
+    out.shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Rect(r)
+                if r.fill == egui::Color32::TRANSPARENT && r.stroke.width > 0.0 =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The pointer on a chart's lane outlines that position's row in the
+/// table (#1729); moved off the table and the charts to the pane's empty
+/// corner, no row stays outlined and no chart names one (Vernon 198 on
+/// #2959).
+#[test]
+fn a_hovered_lane_outlines_its_row_and_leaving_clears_it() {
+    let saved = halves();
+    let size = egui::vec2(2000.0, 820.0);
+    let (texts, still, _) = drawn(&saved, size, None, true);
+    assert!(outlines(&still).is_empty(), "{:?}", outlines(&still));
+    let row = **find(&texts, "Crown Up (CU, 3H)").first().expect("row");
+    // CU's lane, by its name beside the first chart's plot.
+    let lane = **find(&texts, "CU").first().expect("CU's lane");
+    assert!(
+        lane.left() > row.right(),
+        "{lane:?} is a chart's, not the table's"
+    );
+    let (_, out, _) = drawn(&saved, size, Some(lane.center()), true);
+    let round: Vec<_> = outlines(&out)
+        .into_iter()
+        .filter(|o| o.contains_rect(row))
+        .collect();
+    assert_eq!(round.len(), 1, "CU's row outlined: {:?}", outlines(&out));
+    let corner = egui::pos2(5.0, size.y - 5.0);
+    let path = [
+        Some(row.center()),
+        Some(row.center()),
+        Some(corner),
+        Some(corner),
+    ];
+    let (texts, out, _) = drawn_along(&saved, size, &path, true);
+    assert!(outlines(&out).is_empty(), "{:?}", outlines(&out));
+    assert!(
+        !texts
+            .iter()
+            .any(|(t, _)| t.starts_with("Crown Up (CU, 3H) +")),
+        "no chart names CU"
+    );
 }
 
 /// Too narrow for both, the charts go over the table.

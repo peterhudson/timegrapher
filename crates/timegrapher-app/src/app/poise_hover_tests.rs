@@ -9,16 +9,29 @@ use super::*;
 /// `at`, after enough frames for a hover to be kept and drawn; with the
 /// stop the pane keeps hovered.
 fn hovered(case: &Case<'_>, at: Option<egui::Pos2>) -> (Vec<egui::Shape>, Option<Stop>) {
+    along(case, &[at; 3])
+}
+
+/// `poise_body` drawing `case` one frame for each place of the pointer in
+/// `path` (none: the pointer gone), in one window, an event sent only
+/// where it moves: the last frame's
+/// shapes, and the stop then kept hovered.
+fn along(case: &Case<'_>, path: &[Option<egui::Pos2>]) -> (Vec<egui::Shape>, Option<Stop>) {
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
-    let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, case.size)),
-        events: at.map(egui::Event::PointerMoved).into_iter().collect(),
-        ..Default::default()
-    };
     let mut out = None;
-    for _ in 0..3 {
-        out = Some(ctx.run(input.clone(), |ctx| {
+    let mut was = None;
+    for (i, &at) in path.iter().enumerate() {
+        // An event only where the pointer moves, as a window sends them.
+        let moved = i == 0 || at != was;
+        was = at;
+        let event = at.map_or(egui::Event::PointerGone, egui::Event::PointerMoved);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, case.size)),
+            events: moved.then_some(event).into_iter().collect(),
+            ..Default::default()
+        };
+        let frame = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 poise_body(
                     ui,
@@ -29,9 +42,11 @@ fn hovered(case: &Case<'_>, at: Option<egui::Pos2>) -> (Vec<egui::Shape>, Option
                     ((20.0, 60.0), case.compared, false),
                 );
             });
-        }));
+        });
+        out = Some(frame);
     }
     let out = out.expect("a frame");
+    let at = path.last().copied().flatten();
     // A picture for review, where asked for: the pane as hovered.
     if let (Ok(d), Some(at)) = (std::env::var("SHOT_DIR"), at) {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, case.size);
@@ -235,4 +250,98 @@ fn with_two_tests_a_row_rings_both_tests_points_at_its_stop() {
             assert_eq!(round, 1, "{:?} at {p:?}", r.position);
         }
     }
+}
+
+/// The pointer moved off a row to the pane's empty corner, off the table
+/// and the picture: no row stays outlined, no point ringed, nothing kept
+/// hovered (Vernon 198 on #2959).
+#[test]
+fn leaving_a_row_clears_the_hover() {
+    let stops = three_stops();
+    let case = Case {
+        size: Vec2::new(1000.0, 900.0),
+        ..Case::new([true, true, false], Some(&stops))
+    };
+    let (still, ..) = hovered(&case, None);
+    let row = row_name(&still, stops[0].position).center();
+    let corner = egui::pos2(5.0, case.size.y - 5.0);
+    let path = [
+        Some(row),
+        Some(row),
+        Some(row),
+        Some(corner),
+        Some(corner),
+        Some(corner),
+    ];
+    let (shapes, hover) = along(&case, &path);
+    assert_eq!(hover, None);
+    assert!(rings(&shapes).is_empty(), "{:?}", rings(&shapes));
+    assert!(outlines(&shapes).is_empty(), "{:?}", outlines(&shapes));
+}
+
+/// The pointer in the pane but off the pictures hovers nothing: under the
+/// table with the Plot alone, and in a corner of the Dial's square,
+/// outside its outer ring, with the Dial alone (Vernon 198 on #2959).
+#[test]
+fn the_pointer_off_the_pictures_hovers_no_stop() {
+    let stops = three_stops();
+    let plot = Case {
+        size: Vec2::new(1000.0, 900.0),
+        ..Case::new([true, false, false], Some(&stops))
+    };
+    let under = egui::pos2(100.0, plot.size.y - 50.0);
+    let (shapes, hover) = hovered(&plot, Some(under));
+    assert_eq!(hover, None);
+    assert!(rings(&shapes).is_empty() && outlines(&shapes).is_empty());
+    let dial = Case {
+        view: [false, true, false],
+        ..plot
+    };
+    let (still, _) = hovered(&dial, None);
+    // The key sits in the dial's square's top right, past the rings.
+    let key = text_rect(&still, "Further out");
+    let corner = key.left_bottom() + Vec2::new(0.0, 12.0);
+    let (shapes, hover) = hovered(&dial, Some(corner));
+    assert_eq!(hover, None, "{corner:?}");
+    assert!(rings(&shapes).is_empty());
+}
+
+/// 12H is drawn at both ends of the plot: the pointer on its right-hand
+/// point hovers 12H and rings both its points (Vernon 198 on #2959).
+#[test]
+fn twelve_hours_right_hand_point_hovers_twelve_hours() {
+    let mut stops = three_stops();
+    let twelve = Stop::UPRIGHT[6];
+    assert_eq!(twelve.top_deg(), Some(0.0));
+    stops[0].position = twelve;
+    let case = Case {
+        size: Vec2::new(1000.0, 900.0),
+        ..Case::new([true, false, false], Some(&stops))
+    };
+    let (still, _) = hovered(&case, None);
+    let points = dots(&still);
+    assert_eq!(points.len(), stops.len() + 1, "{points:?}");
+    let right = points
+        .iter()
+        .copied()
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .expect("a point");
+    let (shapes, hover) = hovered(&case, Some(right));
+    assert_eq!(hover, Some(twelve));
+    let ringed = rings(&shapes);
+    assert_eq!(ringed.len(), 2, "{ringed:?}");
+    assert!(ringed.contains(&right), "{ringed:?}");
+}
+
+/// The place of the first text drawn that starts `starts`.
+fn text_rect(shapes: &[egui::Shape], starts: &str) -> egui::Rect {
+    shapes
+        .iter()
+        .find_map(|s| match s {
+            egui::Shape::Text(t) if t.galley.text().starts_with(starts) => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{starts:?} drawn"))
 }
