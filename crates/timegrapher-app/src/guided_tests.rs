@@ -791,7 +791,7 @@ fn unknown_saved_sources_stay_visible_but_do_not_enter_the_table_mean() {
     assert_eq!(t.rows[0].4, Some(0.4));
     assert_eq!(t.rows[1].4, Some(0.8));
     assert_eq!(t.mean_beat_error, None);
-    assert_eq!(t.largest_beat_error, None);
+    assert_eq!(t.beat_error_difference, None);
     assert_eq!(t.mean_rate, Some(3.0));
     assert_eq!(t.mean_amplitude, Some(270.0));
     assert_eq!(
@@ -854,9 +854,9 @@ fn the_table_summary_is_the_session_values() {
     assert_eq!(t.largest_difference, Some(15.0));
     // Dial Up's 285° and 0.3 ms against Crown Up's 250° and 0.1 ms.
     assert_eq!(t.largest_amplitude, Some(35.0));
-    assert!((t.largest_beat_error.unwrap() - 0.2).abs() < 1e-9);
+    assert!((t.beat_error_difference.unwrap() - 0.2).abs() < 1e-9);
     assert_eq!(t.largest_amplitude, ix.d_amplitude);
-    assert_eq!(t.largest_beat_error, ix.d_beat_error);
+    assert_eq!(t.beat_error_difference, ix.d_beat_error);
     assert_eq!(t.mean_rate, ix.x);
     assert_eq!(t.mean_amplitude, ix.amplitude_mean);
     assert_eq!(t.mean_beat_error, ix.beat_error_mean);
@@ -892,7 +892,8 @@ fn the_table_is_written_for_a_spreadsheet() {
         mean_beat_error: Some(0.4),
         largest_difference: None,
         largest_amplitude: Some(31.0),
-        largest_beat_error: None,
+        beat_error_difference: None,
+        beat_error_max: None,
         dvh_rate: None,
         dvh_amplitude: Some(-31.0),
         notes: vec!["Crown Up (CU, 3H): no regular beat found".into()],
@@ -2257,6 +2258,62 @@ fn the_positions_table_writes_each_figures_pm() {
         }
     }
     assert_eq!(with, 18, "every figure of the six has its ±");
+}
+
+/// Under the Positions Test's table, the largest beat error with its ±
+/// and the position it was read in (#2886, core
+/// `StateIndices::beat_error_max_words`): the position whose Beat Error
+/// cell reads largest, with that cell's own ± (Norm 138 on #2885).
+#[test]
+fn the_positions_table_names_its_largest_beat_error() {
+    let (settle, measure) = (10.0, MEASURE_S);
+    let each = settle + measure;
+    // The beat error grows through the take, so each position reads its
+    // own and the largest is not the first.
+    let cfg = SynthConfig {
+        duration_s: each * 6.0 + 1.0,
+        rate_s_per_day: 0.0,
+        beat_error_ms: 0.2,
+        beat_error_drift_ms_per_s: 0.4 / (each * 6.0),
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut live = LiveAnalyzer::new(48000, LiveConfig::default());
+    for b in audio.samples.chunks(4800) {
+        live.push(b);
+    }
+    let log = crate::steady::log_of(&live).expect("beat rate");
+    let mut t = Test::new().timed(settle, measure);
+    t.tick(0.0);
+    for i in 1..=6 {
+        assert_eq!(t.tick(each * i as f64), Phase::Turn);
+        t.read_new(&log, None, &[], live.settled_s());
+        t.advance(each * i as f64);
+    }
+    t.finish(&log, None, &[]);
+    let texts: Vec<String> = drawn(&t, Phase::Finished, None)
+        .into_iter()
+        .map(|(s, _)| s)
+        .collect();
+    let readings = t.readings.as_ref().unwrap();
+    assert_eq!(readings.len(), 6);
+    let largest = readings
+        .iter()
+        .max_by(|a, b| {
+            let be = |r: &Reading| r.measurement.beat_error().unwrap_or(f64::NAN);
+            be(a).total_cmp(&be(b))
+        })
+        .unwrap();
+    assert_ne!(largest.position, readings[0].position);
+    let m = &largest.measurement;
+    let se = FigureSes::of(m).beat_error;
+    assert!(se.is_some(), "the largest's reading has a ±");
+    let line = format!(
+        "Largest beat error: {} ms in {}.",
+        with_pm(m.beat_error(), se, BEAT_ERROR, false),
+        Kind::Positions.row_label(largest.position)
+    );
+    assert!(texts.contains(&line), "{line} in {texts:?}");
 }
 
 /// A cell's ± is core's, rounded up at the figure's place (#1576); no ±,
