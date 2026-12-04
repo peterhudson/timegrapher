@@ -322,3 +322,157 @@ fn a_narrow_cards_menu_heads_with_the_rate_typed() {
         .collect();
     assert_eq!(ticked.len(), 1, "{ticked:?}");
 }
+
+/// A balance off every standard rate heard on Auto for `seconds`: the
+/// Beat Rate box's words then read "Auto … heard".
+fn heard_on_auto(seconds: f64) -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "syn".into());
+    let audio = generate(
+        &SynthConfig {
+            bph: 17_570,
+            duration_s: seconds,
+            rate_s_per_day: 0.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in audio.samples.chunks(960) {
+        live.push(b);
+    }
+    app.poll();
+    app
+}
+
+/// The Calibre card's rate words in a controls row `w` wide.
+fn rate_words_at(app: &TimegrapherApp, w: f32) -> Option<String> {
+    let ctx = themed();
+    let mut words = None;
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.allocate_ui(Vec2::new(w, 30.0), |ui| {
+                ui.set_max_width(w);
+                words = app.rate_words_here(ui);
+            });
+        });
+    });
+    words
+}
+
+/// Lift keeps the room for its value first, then the Beat Rate box takes
+/// its longest words that fit: `Auto 17571 heard`, else `17571 heard`,
+/// else the card's narrow form (Hugh 124 on #2952). Rates with short
+/// words read as before at every width.
+#[test]
+fn the_rate_box_steps_its_words_down_beside_the_lift() {
+    let app = heard_on_auto(20.0);
+    let full = app.bph_shown(app.auto_rate());
+    assert!(
+        full.starts_with("Auto ") && full.ends_with(" heard"),
+        "{full}"
+    );
+    let short = full.trim_start_matches("Auto ").to_string();
+    // The Calibre card's roomy controls row.
+    let row = CALIBRE_ROOMY_W - 2.0 * 16.0;
+    assert_eq!(rate_words_at(&app, 400.0), Some(full.clone()));
+    assert_eq!(rate_words_at(&app, row), Some(short.clone()));
+    assert_eq!(rate_words_at(&app, 150.0), None);
+    for (bph, words) in [(None, None), (Some(18_000), Some("18000 bph"))] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.take.bph = bph;
+        let words = words.map(str::to_string);
+        for w in [row, 400.0] {
+            let at = rate_words_at(&app, w);
+            match &words {
+                Some(t) => assert_eq!(at.as_ref(), Some(t), "{w}"),
+                None => assert_eq!(at.as_deref(), Some("Auto"), "{w}"),
+            }
+        }
+    }
+}
+
+/// On the Bench at 1920, the Calibre card shows the lift's value and the
+/// rate's short words side by side, neither cut; at 800 the rate heads
+/// the Calibre menu in full (Hugh 124 on #2952).
+#[test]
+fn the_lift_keeps_its_value_beside_a_rate_heard() {
+    let ctx = themed();
+    let mut app = heard_on_auto(20.0);
+    let full = app.bph_shown(app.auto_rate());
+    let short = full.trim_start_matches("Auto ").to_string();
+    let texts = |app: &mut TimegrapherApp, w: f32, events: Vec<egui::Event>| {
+        app.bench.panes_view.readings_pinned = true;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(w, 1000.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| app.panels(ctx));
+        out.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let find = |t: &[(String, egui::Rect)], words: &str| {
+        t.iter()
+            .find(|x| x.0 == words)
+            .map(|x| x.1)
+            .unwrap_or_else(|| panic!("{words}: {t:?}"))
+    };
+    texts(&mut app, 1920.0, vec![]);
+    let t = texts(&mut app, 1920.0, vec![]);
+    let lift = find(&t, "52°");
+    let rate = find(&t, &short);
+    assert!(!t.iter().any(|x| x.0 == full), "{t:?}");
+    let label = find(&t, "Lift");
+    // One row: the lift's value, then the rate's words.
+    assert!(
+        (lift.center().y - rate.center().y).abs() < 1.0,
+        "{lift:?} {rate:?}"
+    );
+    assert!(
+        label.right() < lift.left() && lift.right() < rate.left(),
+        "{label:?} {lift:?} {rate:?}"
+    );
+    // The rate's words end short of its ▾: the row starts 10 left of
+    // "Lift" and is the roomy card's, the ▾ its last 24.
+    let arrow = label.left() - 10.0 + CALIBRE_ROOMY_W - 2.0 * 16.0 - 24.0;
+    assert!(rate.right() <= arrow, "{rate:?} ends past {arrow}");
+    // At 800 the card is narrow: Lift keeps the row, the rate heads the
+    // Calibre menu.
+    texts(&mut app, 800.0, vec![]);
+    let t = texts(&mut app, 800.0, vec![]);
+    find(&t, "52°");
+    assert!(!t.iter().any(|x| x.0 == short), "{t:?}");
+    let at = find(&t, "Not Set").center();
+    let click = vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ];
+    texts(&mut app, 800.0, click);
+    texts(&mut app, 800.0, vec![]);
+    let t = texts(&mut app, 800.0, vec![]);
+    find(&t, &format!("Beat Rate: Auto, {short}"));
+}

@@ -1037,7 +1037,7 @@ impl TimegrapherApp {
         let narrow = ui.available_width() < NARROW_TITLE_W;
         // A watch with no calibre whose Beat Rate field is hidden for
         // width: the beat rates head this menu.
-        let rates_here = ui.available_width() < TWO_FIELDS_W
+        let rates_here = self.rate_words_here(ui).is_none()
             && self.watch_sets_here()
             && !self.bph_set_by_calibre();
         // The take's own watch where it isn't in Watches, as the status
@@ -1306,7 +1306,7 @@ impl TimegrapherApp {
         };
         let current = self.bench.take.calibre.clone();
         let mut bph = self.bench.take.bph;
-        let picked = if ui.available_width() >= TWO_FIELDS_W || self.bph_set_by_calibre() {
+        let picked = if self.rate_words_here(ui).is_some() || self.bph_set_by_calibre() {
             self.cal.picker(ui, &current, rate)
         } else {
             // Too narrow for both under the picker: the lift keeps the
@@ -1476,9 +1476,8 @@ impl TimegrapherApp {
     /// narrow for both, the lift alone (nothing finds it, while Auto finds
     /// the beat rate), the beat rates in a submenu of the Calibre menu.
     pub(super) fn rate_and_lift(&mut self, ui: &mut egui::Ui) {
-        let pal = theme::pal(ui);
-        let auto = self.auto_rate();
-        let both = ui.available_width() >= TWO_FIELDS_W;
+        let rate_words = self.rate_words_here(ui);
+        let both = rate_words.is_some();
         let watch_sets = !self.take_shows_rate_and_lift();
         let calibre = self.bench.take.calibre.clone();
         let set_by = move |what: &str| {
@@ -1490,33 +1489,12 @@ impl TimegrapherApp {
                 )
             }
         };
-        let words_w = |ui: &mut egui::Ui, words: &str| {
-            ui.fonts_mut(|f| {
-                f.layout_no_wrap(
-                    words.to_string(),
-                    egui::FontId::proportional(13.0),
-                    pal.text,
-                )
-                .size()
-                .x
-            })
-        };
-        // The beat rate in words that say whether it was found or set, and
-        // the room it takes at the end of the row: as wide as its words.
+        // The beat rate in words that say whether it was found or set, in
+        // the room it takes at the end of the row.
         let bph_set = self.bph_set_by_calibre();
-        let shown = self.bph_shown(auto);
-        // Never narrower than the widest rate typed, so a bare "Auto"
-        // shows every digit as it is typed (Walter 164 on #2950).
-        let widest = format!("{} bph", timegrapher_core::input_domain::BPH_RANGE.end());
-        let text_w = words_w(ui, &shown).max(words_w(ui, &widest));
-        let sp = ui.spacing();
-        let bph_w = if bph_set {
-            text_w + 4.0
-        } else {
-            text_w + fields::COMBO_CHROME_W
-        };
+        let shown = rate_words.clone().unwrap_or_default();
         let lift_w = if both {
-            ui.available_width() - bph_w - sp.item_spacing.x
+            ui.available_width() - self.rate_box_w(ui, &shown) - ui.spacing().item_spacing.x
         } else {
             ui.available_width()
         };
@@ -1572,6 +1550,40 @@ impl TimegrapherApp {
             Some(Err(why)) => self.error(why),
             _ => {}
         }
+    }
+
+    /// The beat rate's words where the Calibre card's controls row holds
+    /// them beside the lift, else None: the card's narrow form, the rate
+    /// heading the Calibre menu. The lift gets the room for its value and
+    /// ▾ first, measured; then the rate's words, longest first:
+    /// `Auto 17571 heard`, then `17571 heard` (Hugh 124 on #2952). Never
+    /// cut, never a smaller font.
+    pub(super) fn rate_words_here(&self, ui: &mut egui::Ui) -> Option<String> {
+        let row = ui.available_width();
+        let lift = show_degrees(self.bench.take.lift_deg);
+        let lift_w = words_w(ui, "Lift") + 4.0 + words_w(ui, &lift) + fields::COMBO_CHROME_W;
+        let room = row - lift_w - ui.spacing().item_spacing.x;
+        let (how, rate) = self.bph_parts(self.auto_rate());
+        let full = self.bph_shown(self.auto_rate());
+        let short = (how.is_some() && !rate.is_empty()).then_some(rate);
+        let forms: Vec<String> = std::iter::once(full).chain(short).collect();
+        if let Some(fits) = forms.iter().find(|w| self.rate_box_w(ui, w) <= room) {
+            return Some(fits.clone());
+        }
+        // A rate the calibre sets has no menu to go to: its shortest words.
+        forms.last().filter(|_| self.bph_set_by_calibre()).cloned()
+    }
+
+    /// The room the beat rate's box takes for `words`: as wide as them,
+    /// as text where the calibre sets the rate, else as the field, never
+    /// narrower than the widest rate typed, so a bare "Auto" shows every
+    /// digit as it is typed (Walter 164 on #2950).
+    fn rate_box_w(&self, ui: &mut egui::Ui, words: &str) -> f32 {
+        if self.bph_set_by_calibre() {
+            return words_w(ui, words) + 4.0;
+        }
+        let widest = format!("{} bph", timegrapher_core::input_domain::BPH_RANGE.end());
+        words_w(ui, words).max(words_w(ui, &widest)) + fields::COMBO_CHROME_W
     }
 
     /// Whether the card's Lift and Beat Rate belong to the watch picked: a
@@ -2755,4 +2767,14 @@ pub(super) fn settle_hint(settle_s: f64) -> String {
          and those seconds are left out of the readings.",
         timegrapher_core::figure_text::duration_text(settle_s)
     )
+}
+
+/// The width of `words` in the Calibre card's controls font.
+fn words_w(ui: &mut egui::Ui, words: &str) -> f32 {
+    let color = theme::pal(ui).text;
+    ui.fonts_mut(|f| {
+        f.layout_no_wrap(words.to_string(), egui::FontId::proportional(13.0), color)
+            .size()
+            .x
+    })
 }
