@@ -963,11 +963,64 @@ fn position_sources_live_in_cell_hovers_with_one_summary() {
     // Average's hover is its source, as the cells' are (Hugh on #2154).
     assert_eq!(
         t.notes[0],
-        "The Beat Error average is over the 2 positions read from the unlock; \
+        "The Beat Error figures across positions use only the 2 positions read from the unlock; \
          Dial Down (DD), read from the drop, is left out."
     );
     assert_eq!(t.beat_error_mean_hover, "Beat Error from the Unlock");
     assert!((t.mean_beat_error.unwrap() - 0.3).abs() < 1e-12);
+}
+
+/// Norm 138's case on #2887, under the app's table: the largest beat
+/// error leaves the drop row out, and the note drawn under it says the
+/// Beat Error figures across positions do, not only the average.
+#[test]
+fn the_note_under_the_largest_beat_error_covers_it() {
+    use session::{BeatErrorSource as S, Position as P};
+    let f = |p, be, s| {
+        (
+            p,
+            Some(4.0),
+            Some(285.0),
+            Some(be),
+            Some(s),
+            FigureSes::NONE,
+        )
+    };
+    let t = table_of(
+        &[
+            f(P::CH, 0.20, S::Unlock),
+            f(P::H6, 0.70, S::Unlock),
+            f(P::H3, 0.50, S::Unlock),
+            f(P::CB, 0.90, S::Drop),
+        ],
+        Vec::new(),
+        Kind::Positions,
+    );
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let out = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| table_notes(ui, &t));
+    });
+    let tops: Vec<(String, f32)> = out
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(x) => Some((x.galley.text().to_string(), x.pos.y)),
+            _ => None,
+        })
+        .collect();
+    let top = |s: &str| {
+        tops.iter()
+            .find(|(t, _)| t == s)
+            .map(|(_, y)| *y)
+            .unwrap_or_else(|| panic!("{s} in {tops:?}"))
+    };
+    let largest = top("Largest beat error: 0.70 ms in Crown Left (CL, 6H).");
+    let note = top(
+        "The Beat Error figures across positions use only the 3 positions read from the \
+         unlock; Dial Down (DD), read from the drop, is left out.",
+    );
+    assert!(largest < note, "{tops:?}");
 }
 
 /// No note when every position is from one source, nor after the first
