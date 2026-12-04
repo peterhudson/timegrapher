@@ -164,11 +164,11 @@ pub fn full_winds_in(takes: &std::path::Path, now_unix: f64) -> Vec<FullWind> {
 /// A full-wind test as the list to pick from names it: when it began and
 /// what it measured, "2026-10-27 18:58 UTC · 6 positions", or
 /// "… · Dial Up only" for a test stopped after one.
-pub fn choice_text(full: &FullWind) -> String {
+pub fn choice_text(full: &FullWind, names: crate::app::position::Names) -> String {
     let measured = match full.positions.as_slice() {
         [one] => format!(
             "{} only",
-            Position::from_name(&one.position).map_or(one.position.as_str(), |p| p.name())
+            Position::from_name(&one.position).map_or(one.position.as_str(), |p| p.name_in(names))
         ),
         all => format!("{} positions", all.len()),
     };
@@ -1733,8 +1733,11 @@ pub(crate) fn fact_lines(
     notes: &[String],
 ) {
     let pal = theme::pal(ui);
+    // Core writes these in Crown's names; shown in the names chosen, as
+    // the rows are (#1994).
+    let names = crate::app::position::names(ui.ctx());
     if let Some(sentence) = beat_error_max {
-        ui.label(RichText::new(sentence).color(pal.text))
+        ui.label(RichText::new(names.rename(sentence)).color(pal.text))
             .on_hover_text(
                 "The largest of the positions' beat errors, from the source the Average uses, \
                  and the position it was read in",
@@ -1755,7 +1758,7 @@ pub(crate) fn fact_lines(
         );
     }
     for n in notes {
-        ui.label(RichText::new(n).color(pal.text));
+        ui.label(RichText::new(names.rename(n)).color(pal.text));
     }
 }
 
@@ -2408,7 +2411,7 @@ fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> T
         largest_difference: ix.d_rate,
         largest_amplitude: ix.d_amplitude,
         beat_error_difference: ix.d_beat_error,
-        beat_error_max: ix.beat_error_max_sentence(),
+        beat_error_max: ix.beat_error_max_sentence(Default::default()),
         dvh_rate: ix.dvh_rate,
         dvh_amplitude: ix.dvh_amplitude,
         notes,
@@ -2742,6 +2745,7 @@ fn csv_head(about: &About) -> csv_report::Head {
         calibre: about.calibre.clone(),
         bph: about.bph,
         lift_angle_deg: Some(about.lift_angle_deg),
+        names: about.names,
         ..Default::default()
     }
 }

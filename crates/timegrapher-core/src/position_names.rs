@@ -85,6 +85,30 @@ impl PositionNames {
     }
 }
 
+impl PositionNames {
+    /// `text`, a line core wrote with Crown's labels ("Crown Down (CD,
+    /// 9H), read from the drop, is left out"; a Dynamic Poise line's
+    /// "Crown Down (9H)"), with each position's label in these names
+    /// instead: "3 Down (3D), read from the drop, is left out". As it is
+    /// in Crown. For the lines under a table, as its rows are shown
+    /// (Vernon on #1994).
+    pub fn rename(self, text: &str) -> String {
+        if self == PositionNames::Crown {
+            return text.to_string();
+        }
+        let mut out = text.to_string();
+        for p in Position::TEN {
+            let shown = p.label_in(self);
+            for crown in [p.display_label(), p.label()] {
+                if crown != shown {
+                    out = out.replace(&crown, &shown);
+                }
+            }
+        }
+        out
+    }
+}
+
 /// The hour at the bottom of an upright position, in half hours from 12
 /// (0 to 23); none lying flat.
 fn bottom_half_hours(p: Position) -> Option<usize> {

@@ -1390,6 +1390,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
         calibre: s.calibre.unwrap_or_default().to_string(),
         bph: s.bph,
         lift_angle_deg: Some(s.lift_deg),
+        names: s.names,
         ..Default::default()
     };
     let any = |set: &[Position]| readings.iter().any(|r| set.contains(&r.position));

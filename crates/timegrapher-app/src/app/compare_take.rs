@@ -288,9 +288,12 @@ impl TimegrapherApp {
         }
         match &self.bench.test.guided_earlier {
             Some(e) if self.bench.test.guided_earlier_file => {
-                format!("{} (from a file)", guided::choice_text(e))
+                format!(
+                    "{} (from a file)",
+                    guided::choice_text(e, self.position_names)
+                )
             }
-            Some(e) => guided::choice_text(e),
+            Some(e) => guided::choice_text(e, self.position_names),
             None if self.bench.test.guided_choices.is_empty() => {
                 "None from 12 to 36 hours ago".to_string()
             }

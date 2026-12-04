@@ -79,6 +79,7 @@ fn test_head() -> Head {
         full_wind: None,
         settle_s: Some(20.0),
         measure_s: Some(60.0),
+        names: Default::default(),
     }
 }
 
@@ -123,7 +124,7 @@ Vertical less horizontal amplitude (°),-18
     assert_eq!(rest, line(&[note], ','));
     // The largest beat error's ± is that position's own.
     ix.beat_error_max = None;
-    assert_eq!(ix.beat_error_max_sentence(), None);
+    assert_eq!(ix.beat_error_max_sentence(Default::default()), None);
 }
 
 /// Every standard error cell is core `pm_text` at its figure's place,
@@ -254,7 +255,7 @@ fn a_24_hour_half_gives_the_full_wind_test_against_it() {
         ),
         "{text}"
     );
-    let c = comparison(e, &later, ',').unwrap();
+    let c = comparison(e, &later, Default::default(), ',').unwrap();
     assert!(text.ends_with(&format!("\n\n{c}")), "{text}");
     assert!(
         c.starts_with(

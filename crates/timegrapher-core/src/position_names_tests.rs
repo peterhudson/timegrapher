@@ -241,3 +241,43 @@ fn a_finding_names_its_position_as_chosen() {
     assert_eq!(down.title, f.title);
     assert_eq!(f.named_in(&[reading], Crown).evidence, f.evidence);
 }
+
+/// A line core wrote in Crown's labels reads in the names chosen; a
+/// Dynamic Poise line's labels too; Crown's as it is (Vernon on #1994).
+#[test]
+fn a_line_under_a_table_is_renamed_as_chosen() {
+    let note = "Crown Down (CD, 9H), read from the drop, is left out of the average.";
+    assert_eq!(
+        HourDown.rename(note),
+        "3 Down (3D), read from the drop, is left out of the average."
+    );
+    assert_eq!(
+        HourDown.rename("Crown Down (9H) and 1:30 Up (1H30)"),
+        "3 Down (3D) and 7:30 Down (7:30D)"
+    );
+    assert_eq!(
+        Pendant.rename(note),
+        "Pendant Down (PD), read from the drop, is left out of the average."
+    );
+    assert_eq!(Crown.rename(note), note);
+    for n in PositionNames::ALL {
+        for p in P::TEN {
+            let line = format!("{} and {}.", p.display_label(), p.label());
+            let shown = p.label_in(n);
+            let want = format!("{shown} and {shown}.");
+            if n != Crown {
+                assert_eq!(n.rename(&line), want, "{n:?} {p:?}");
+            }
+        }
+    }
+}
+
+/// The largest beat error's sentence names its position as chosen.
+#[test]
+fn the_largest_beat_error_sentence_names_its_position_as_chosen() {
+    let ix = crate::session::sourced_indices(Some(0.0), &six());
+    let down = ix.beat_error_max_sentence(HourDown).unwrap();
+    assert!(down.ends_with("in 6 Down (6D)."), "{down}");
+    let crown = ix.beat_error_max_sentence(Crown).unwrap();
+    assert!(crown.contains("Crown Right (CR, 12H)"), "{crown}");
+}

@@ -142,9 +142,11 @@ impl TimegrapherApp {
                 return;
             }
             let font = egui::FontId::proportional(12.0);
-            let code = ui
-                .painter()
-                .layout_no_wrap(shown.code().to_string(), font, theme::ON_TEAL);
+            let code = ui.painter().layout_no_wrap(
+                shown.code_in(self.position_names).to_string(),
+                font,
+                theme::ON_TEAL,
+            );
             let w = 4.0 + 18.0 + 4.0 + 3.0 + code.size().x + 3.0 + 4.0 + 10.0 + 4.0;
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), egui::Sense::click());
             let on = self.bench.take.brush.is_some();

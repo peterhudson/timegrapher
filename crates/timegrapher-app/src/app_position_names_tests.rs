@@ -150,3 +150,53 @@ fn the_strip_and_a_tests_words_follow_the_choice() {
     );
     assert_eq!(test.step_code(2), "9H");
 }
+
+/// The lines under a table, written by core in Crown's labels, are drawn
+/// in the names chosen: in Hour Down the largest beat error and a drop
+/// note name "3 Down (3D)", and no "Crown" shows (Vernon on #1994).
+#[test]
+fn the_lines_under_a_table_follow_the_choice() {
+    let ctx = themed();
+    super::position::set_names(&ctx, Names::HourDown);
+    let note = "Crown Down (CD, 9H), read from the drop, is left out.".to_string();
+    let out = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            crate::guided::fact_lines(
+                ui,
+                (
+                    Some("Largest beat error: 0.70 ms in Crown Down (CD, 9H)."),
+                    [None, None],
+                ),
+                std::slice::from_ref(&note),
+            );
+        });
+    });
+    let texts: Vec<String> = out
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        texts.contains(&"Largest beat error: 0.70 ms in 3 Down (3D).".to_string()),
+        "{texts:?}"
+    );
+    assert!(
+        texts.contains(&"3 Down (3D), read from the drop, is left out.".to_string()),
+        "{texts:?}"
+    );
+    assert!(!texts.iter().any(|t| t.contains("Crown")), "{texts:?}");
+}
+
+/// The Compact Readings, the brush chip and a step's picture take their
+/// code from the choice: in Hour Down 1H30 is "7:30D" everywhere.
+#[test]
+fn a_positions_code_in_hour_down_has_no_h() {
+    for p in Position::TEN {
+        let code = p.code_in(Names::HourDown);
+        assert!(!code.contains('H'), "{p:?} {code}");
+    }
+    assert_eq!(Position::Up1h30.code_in(Names::HourDown), "7:30D");
+}

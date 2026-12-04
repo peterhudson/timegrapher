@@ -94,9 +94,15 @@ fn a_full_wind_choice_says_when_and_what_it_measured() {
         measure_s: None,
         positions: vec![row("DU")],
     };
-    assert_eq!(choice_text(&f), "2026-10-27 18:58 UTC · Dial Up only");
+    assert_eq!(
+        choice_text(&f, Default::default()),
+        "2026-10-27 18:58 UTC · Dial Up only"
+    );
     f.positions = ORDER.iter().map(|p| row(p.code())).collect();
-    assert_eq!(choice_text(&f), "2026-10-27 18:58 UTC · 6 positions");
+    assert_eq!(
+        choice_text(&f, Default::default()),
+        "2026-10-27 18:58 UTC · 6 positions"
+    );
 }
 
 /// A figure that rounds to zero reads 0.0, with no sign.
@@ -554,7 +560,13 @@ fn six_positions_read_their_own_rates() {
         hours: WindHours::measured(24.0),
         lifts,
     };
-    let csv = csv_report::comparison(against([full.lift_angle_deg; 2]), &later_figs, ',').unwrap();
+    let csv = csv_report::comparison(
+        against([full.lift_angle_deg; 2]),
+        &later_figs,
+        Default::default(),
+        ',',
+    )
+    .unwrap();
     assert!(csv.starts_with("Position,Rate at Full Wind (s/d),Rate at 24.0 h (s/d)"));
     assert!(
         c.amplitude_note(WindHours::measured(24.0)).is_none(),
@@ -591,7 +603,7 @@ fn six_positions_read_their_own_rates() {
         "named as the heads name it: {note}"
     );
     assert!(
-        csv_report::comparison(against(test.lifts()), &later_figs, ',')
+        csv_report::comparison(against(test.lifts()), &later_figs, Default::default(), ',')
             .unwrap()
             .contains(&format!("\"{note}\"")),
         "{note}"
@@ -1489,6 +1501,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
                 full_wind: Some((full_began(&s), s.wind_h.unwrap())),
                 settle_s: s.settle_s,
                 measure_s: s.measure_s,
+                names: about.names,
             },
             &rows,
             &[],
@@ -1504,7 +1517,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
     assert!(
         csv.ends_with(&format!(
             "\n\n{}",
-            csv_report::comparison(e, &rows, ',').unwrap()
+            csv_report::comparison(e, &rows, Default::default(), ',').unwrap()
         )),
         "{csv}"
     );
