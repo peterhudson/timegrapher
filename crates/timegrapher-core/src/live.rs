@@ -441,6 +441,10 @@ pub struct LiveAnalyzer {
     bph: Option<u32>,
     /// Whether `bph` is the rate Auto found, not one set.
     found_bph: bool,
+    /// Whether the log this was built from ([`Self::from_log`]) was read
+    /// on Auto at the rate `bph` holds: back on Auto its beats stand, as
+    /// Auto found that rate (#2452).
+    log_read_on_auto: bool,
     /// The rate a fresh guess names instead of Auto's lock, and the
     /// passes of doubt it holds ([`LiveAnalyzer::lock_doubted`]).
     doubt: Option<(u32, u32)>,
@@ -588,6 +592,7 @@ impl LiveAnalyzer {
             fs: sample_rate as f64,
             bph: cfg.analysis.bph,
             found_bph: false,
+            log_read_on_auto: false,
             doubt: None,
             cfg,
             buf: Vec::new(),
@@ -653,6 +658,7 @@ impl LiveAnalyzer {
         let guessed = log.rate_guessed && a.cfg.analysis.bph.is_none();
         a.bph = numbered.filter(|_| !guessed);
         a.logged_bph = a.bph;
+        a.log_read_on_auto = a.bph.is_some() && a.cfg.analysis.bph.is_none();
         a.guessed_bph = numbered.filter(|_| guessed);
         // The clean beats' sound the log kept, each with its side: the
         // verdict's sample, and the profiles' recent span.
@@ -819,6 +825,7 @@ impl LiveAnalyzer {
         self.stop_reading_as_file();
         self.bph = self.cfg.analysis.bph;
         self.found_bph = false;
+        self.log_read_on_auto = false;
         self.doubt = None;
         self.logged_bph = self.bph;
         self.guessed_bph = None;
@@ -1026,11 +1033,7 @@ impl LiveAnalyzer {
             // The rate the beats are already read at, or Auto where Auto
             // found that rate: the beats so far stand. Auto after a rate
             // set by hand listens for the rate afresh.
-            let stands = match bph {
-                Some(b) => Some(b) == self.bph,
-                None => self.found_bph,
-            };
-            if !stands {
+            if !self.stands_at(bph) {
                 if let Some(heard) = self.back_to_held(bph) {
                     return heard;
                 }
@@ -1043,6 +1046,16 @@ impl LiveAnalyzer {
             });
         }
         heard
+    }
+
+    /// Whether the beats so far stand with the beat rate set to `bph`:
+    /// the rate they are read at, or Auto where Auto found that rate,
+    /// listening or in the log this was built from (#2452).
+    pub(super) fn stands_at(&self, bph: Option<u32>) -> bool {
+        match bph {
+            Some(b) => Some(b) == self.bph,
+            None => self.found_bph || self.log_read_on_auto,
+        }
     }
 
     /// Say whether the lift angle is the calibre's and the sound card's

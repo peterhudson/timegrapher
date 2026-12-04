@@ -1969,11 +1969,24 @@ pub fn form(ctx: &egui::Context, f: &mut Form, cal: &mut Calibres) -> Option<For
                 .font(theme::semibold(15.0)),
         );
         ui.add_space(6.0);
-        crate::theme::scroll(egui::ScrollArea::vertical())
+        let refused = crate::theme::scroll(egui::ScrollArea::vertical())
             .max_height(420.0)
             .show(ui, |ui| {
                 ui.push_id("watch form fields", |ui| fields(ui, &mut f.watch, cal))
-            });
+                    .inner
+            })
+            .inner;
+        // A beat rate typed and refused says why under the fields, as a
+        // save that fails does; a rate taken clears it.
+        let said = timegrapher_core::input_domain::bph_refused_text();
+        // The Return that commits a refused rate is the field's, not the
+        // form's: the form stays open to say why (Walter 164 on #2950).
+        let refused_now = matches!(refused, Some(Some(_)));
+        match refused {
+            Some(Some(why)) => f.error = Some(why),
+            Some(None) if f.error.as_deref() == Some(said.as_str()) => f.error = None,
+            _ => {}
+        }
         if let Some(e) = &f.error {
             theme::alert_label(ui, theme::Alert::Bad, e, false);
         }
@@ -1990,7 +2003,8 @@ pub fn form(ctx: &egui::Context, f: &mut Form, cal: &mut Calibres) -> Option<For
                 DialogButton::new(Role::Cancel, "Cancel", "Close without changing anything"),
             ],
         ) {
-            Some(0) => act = Some(FormAction::Save),
+            Some(0) if !refused_now => act = Some(FormAction::Save),
+            Some(0) => {}
             Some(_) => act = Some(FormAction::Cancel),
             None => {}
         }
@@ -2005,7 +2019,9 @@ pub fn form(ctx: &egui::Context, f: &mut Form, cal: &mut Calibres) -> Option<For
 const FROM_CALIBRE: &str =
     "Set by the calibre: pick another calibre, or change it in Manage Calibres…";
 
-fn fields(ui: &mut egui::Ui, w: &mut Watch, cal: &mut Calibres) {
+/// The form's fields; where a beat rate was typed or picked, the words
+/// that refused it, or None where it was taken ([`bph_row`]).
+fn fields(ui: &mut egui::Ui, w: &mut Watch, cal: &mut Calibres) -> Option<Option<String>> {
     let pal = theme::pal(ui);
     theme::row(
         ui,
@@ -2041,7 +2057,7 @@ fn fields(ui: &mut egui::Ui, w: &mut Watch, cal: &mut Calibres) {
     let given = given(w.calibre.as_deref().unwrap_or_default());
     w.hold_calibre(given);
     lift_row(ui, w, given);
-    bph_row(ui, w, given);
+    let refused = bph_row(ui, w, given);
     own_fields(ui, w);
     let mut notes = w.notes.clone().unwrap_or_default();
     ui.label("Notes");
@@ -2061,6 +2077,7 @@ fn fields(ui: &mut egui::Ui, w: &mut Watch, cal: &mut Calibres) {
         .small()
         .color(pal.text_secondary),
     );
+    refused
 }
 
 /// The watch's lift angle: the calibre's (`given`) where it gives one,
@@ -2104,8 +2121,10 @@ fn lift_row(ui: &mut egui::Ui, w: &mut Watch, given: FromCalibre) {
 }
 
 /// The watch's beat rate: the calibre's (`given`) where it gives one,
-/// else set here.
-fn bph_row(ui: &mut egui::Ui, w: &mut Watch, given: FromCalibre) {
+/// else set here. Where a rate was typed or picked, the words that refused
+/// it, or None where it was taken.
+fn bph_row(ui: &mut egui::Ui, w: &mut Watch, given: FromCalibre) -> Option<Option<String>> {
+    let mut refused = None;
     theme::row(
         ui,
         "Beat Rate",
@@ -2118,21 +2137,28 @@ fn bph_row(ui: &mut egui::Ui, w: &mut Watch, given: FromCalibre) {
                 ui.label(format!("{b} bph from the calibre"))
                     .on_hover_text(FROM_CALIBRE);
             }
-            // Shown only when the calibre gives none, offering the
-            // standard rates: core's `Watch::set_bph` refusal can't apply.
+            // Shown only when the calibre gives none, so core's
+            // `Watch::set_bph` refusal can't apply: a rate typed, read as
+            // the Calibre card's is, or picked (Hugh 124 on #2224).
             None => {
-                egui::ComboBox::from_id_salt("form bph")
-                    .selected_text(w.bph.map_or("Auto".to_string(), |b| format!("{b} bph")))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut w.bph, None, "Auto");
-                        for b in timegrapher_core::beats::STANDARD_BPH {
-                            ui.selectable_value(&mut w.bph, Some(b), format!("{b} bph"));
-                        }
-                    });
+                let shown = w.bph.map_or("Auto".to_string(), |b| format!("{b} bph"));
+                match fields::bph_field(ui, "form bph", w.bph, &shown, FORM_BPH_W).1 {
+                    Some(Ok(bph)) => {
+                        w.bph = bph;
+                        refused = Some(None);
+                    }
+                    Some(Err(why)) => refused = Some(Some(why)),
+                    None => {}
+                }
             }
         },
     );
+    refused
 }
+
+/// The watch form's Beat Rate field's width: room for `Auto` and every
+/// rate it takes, and its ▾.
+pub(crate) const FORM_BPH_W: f32 = 140.0;
 
 /// The fields the user added, each with its label, value and kind, to
 /// remove or move up.
@@ -2320,6 +2346,57 @@ mod tests {
         });
         let added = draw(&mut w, &mut cal);
         assert_eq!(added.iter().filter(|t| *t == "×").count(), 1, "{added:?}");
+    }
+
+    /// A beat rate typed into the watch form and refused, then Return:
+    /// the Return is the field's, so the form stays open, says why, and
+    /// saves nothing; a rate taken clears the words (Walter 164 on #2950).
+    #[test]
+    fn a_refused_rate_in_the_form_keeps_it_open_and_says_why() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut cal = Calibres::in_memory();
+        let mut f = Form {
+            watch: Watch::new("Pepsi"),
+            new: true,
+            error: None,
+        };
+        let mut frame = |f: &mut Form, events: Vec<egui::Event>| {
+            let mut act = None;
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| act = form(ctx, f, &mut cal),
+            );
+            act
+        };
+        let typed = |f: &mut Form,
+                     frame: &mut dyn FnMut(&mut Form, Vec<egui::Event>) -> Option<FormAction>,
+                     text: &str| {
+            frame(f, vec![]);
+            ctx.memory_mut(|m| m.request_focus(fields::bph_field_id("form bph")));
+            frame(f, vec![]);
+            frame(f, vec![]);
+            let mut events = vec![egui::Event::Text(text.into())];
+            events.extend([true, false].map(|pressed| egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }));
+            frame(f, events)
+        };
+        let refused = timegrapher_core::input_domain::bph_refused_text();
+        assert_eq!(typed(&mut f, &mut frame, "80000"), None);
+        assert_eq!(f.error.as_deref(), Some(refused.as_str()));
+        assert_eq!(f.watch.bph, None);
+        assert_eq!(frame(&mut f, vec![]), None, "still open");
+        typed(&mut f, &mut frame, "17570");
+        assert_eq!(f.watch.bph, Some(17_570));
+        assert_eq!(f.error, None);
     }
 
     /// The header names the beat rate and lift angle a take starts with:

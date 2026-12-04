@@ -1,0 +1,324 @@
+//! The Calibre card's Beat Rate as a field like Lift (#2224, Hugh 124 and
+//! Norm 149 on #2223): a rate typed is read by core, refused never
+//! clamped, and read at as a rate picked is.
+
+use super::tests::themed;
+use super::*;
+use timegrapher_core::synth::{generate, SynthConfig};
+
+/// Core's refusal, as the status bar gives it: 48 characters or fewer,
+/// so it is never cut there (Hugh 124 on #2950).
+const REFUSED: &str = "Beat rate: a whole number, 12000 to 72000 bph";
+
+/// One frame of the bench 1920 wide, with `events`; the texts drawn.
+fn frame(app: &mut TimegrapherApp, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<String> {
+    app.bench.panes_view.readings_pinned = true;
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(1920.0, 1000.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run(input, |ctx| app.panels(ctx));
+    out.shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `typed` typed into the Calibre card's Beat Rate field, then Return.
+fn type_rate(app: &mut TimegrapherApp, ctx: &egui::Context, typed: &str) {
+    frame(app, ctx, vec![]);
+    ctx.memory_mut(|m| m.request_focus(crate::fields::bph_field_id("bph")));
+    frame(app, ctx, vec![]);
+    frame(app, ctx, vec![]);
+    let enter = [true, false].map(|pressed| egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let mut events = vec![egui::Event::Text(typed.to_string())];
+    events.extend(enter);
+    frame(app, ctx, events);
+    frame(app, ctx, vec![]);
+}
+
+/// A balance beating `sound` bph for `seconds`, heard after `typed` is
+/// typed into the Beat Rate field on Auto (live: the typed rate seeds
+/// the reading before any beat is heard).
+fn heard_typed(sound: u32, typed: &str, seconds: f64) -> TimegrapherApp {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "syn".into());
+    type_rate(&mut app, &ctx, typed);
+    let audio = generate(
+        &SynthConfig {
+            bph: sound,
+            duration_s: seconds,
+            rate_s_per_day: 0.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in audio.samples.chunks(960) {
+        live.push(b);
+    }
+    app.poll();
+    app
+}
+
+/// A rate out of range, or not a whole number, is refused: the rate set
+/// stays, the box shows it again, and the status bar says why in core's
+/// words. A rate in range is taken, and the box reads it (Hugh 124).
+#[test]
+fn a_refused_rate_keeps_the_rate_and_says_why() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.bph = Some(18_000);
+    app.reset_session(48000, "syn".into());
+    assert!(REFUSED.chars().count() <= 48);
+    assert_eq!(readouts::error_short(REFUSED), format!("{REFUSED}…"));
+    for typed in ["11999", "72001", "17570.5", "abc", "80000"] {
+        app.message = None;
+        type_rate(&mut app, &ctx, typed);
+        assert_eq!(app.bench.take.bph, Some(18_000), "{typed}");
+        assert_eq!(app.message, Some((REFUSED.to_string(), true)), "{typed}");
+        let texts = frame(&mut app, &ctx, vec![]);
+        assert!(texts.iter().any(|t| t == "18000 bph"), "{typed}: {texts:?}");
+        // The status bar shows the words whole, its "…" opening the
+        // message (Hugh 124 on #2950).
+        let shown = format!("{REFUSED}…");
+        assert!(texts.contains(&shown), "{typed}: {texts:?}");
+    }
+    type_rate(&mut app, &ctx, "17570");
+    assert_eq!(app.bench.take.bph, Some(17_570));
+    let texts = frame(&mut app, &ctx, vec![]);
+    assert!(texts.iter().any(|t| t == "17570 bph"), "{texts:?}");
+}
+
+/// A 17,570 balance read at 17,570 typed reads 0.0 s/d, at 17,571 −4.9
+/// s/d, and its amplitude and beat error don't move (Norm 149 on #2223,
+/// step 5 point 2).
+#[test]
+fn a_typed_rate_reads_the_balance_at_it() {
+    let read = |typed: &str| {
+        let app = heard_typed(17_570, typed, 60.0);
+        assert_eq!(app.bench.take.bph, typed.parse().ok());
+        app.card_reading().expect("a reading")
+    };
+    let at = read("17570");
+    let off = read("17571");
+    let s =
+        |r: &LiveReading| timegrapher_core::figure_text::signed_text(r.rate_s_per_day.unwrap(), 1);
+    assert_eq!(s(&at), "0.0", "{at:?}");
+    assert_eq!(s(&off), "-4.9", "{off:?}");
+    let a = |r: &LiveReading| {
+        format!(
+            "{:.0} {:.1}",
+            r.amplitude_deg.unwrap(),
+            r.beat_error_ms.unwrap()
+        )
+    };
+    assert_eq!(a(&at), a(&off));
+}
+
+/// Live at 28,800, typed 17,570, then 28,800 typed back: the reading
+/// from before comes back whole, at the standard rate (Norm 149, step 5
+/// point 5).
+#[test]
+fn back_to_a_standard_rate_typed_reads_as_before() {
+    let ctx = themed();
+    let mut app = heard_typed(28_800, "28800", 30.0);
+    let first = app.card_reading().expect("a reading");
+    assert_eq!(first.bph_set, Some(28_800));
+    type_rate(&mut app, &ctx, "17570");
+    assert_eq!(app.bench.take.bph, Some(17_570));
+    type_rate(&mut app, &ctx, "28800");
+    app.poll();
+    let again = app.card_reading().expect("a reading");
+    assert_eq!(
+        (
+            again.bph_set,
+            again.rate_s_per_day,
+            again.amplitude_deg,
+            again.beat_error_ms
+        ),
+        (
+            first.bph_set,
+            first.rate_s_per_day,
+            first.amplitude_deg,
+            first.beat_error_ms
+        )
+    );
+}
+
+/// A take of `sound` bph written with `session` (its `session.toml` top
+/// lines), opened and read whole.
+fn opened(sound: u32, session: &str, name: &str) -> (TimegrapherApp, std::path::PathBuf) {
+    let base = std::env::temp_dir().join(format!("tg-typed-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let audio = generate(
+        &SynthConfig {
+            bph: sound,
+            duration_s: 30.0,
+            rate_s_per_day: 0.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    timegrapher_core::audio::write_wav(&base.join("take.wav"), &audio).unwrap();
+    std::fs::write(
+        base.join("session.toml"),
+        format!("{session}[[recording]]\nfile = 'take.wav'\nposition = 'DU'\n"),
+    )
+    .unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.open_recording(&base, false);
+    read_whole(&mut app);
+    (app, base)
+}
+
+/// Wait for the take on show to be read whole.
+fn read_whole(app: &mut TimegrapherApp) {
+    let t = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll();
+    }
+    assert!(app.bench.recording.batch.is_none(), "{:?}", app.message);
+}
+
+/// A take opened on Auto, set to its own rate typed, then Auto again:
+/// the app reads an opened take whole again at each rate, so back on
+/// Auto it gives its first reading exactly (Norm 149, step 5 point 4).
+/// That re-read never reaches the live round trip #2452 broke; core's
+/// `an_opened_take_set_to_its_rate_and_back_to_auto_keeps_its_beats`
+/// proves that fix (Vernon 195 on #2950).
+#[test]
+fn an_opened_take_typed_its_rate_and_back_to_auto_reads_as_before() {
+    let ctx = themed();
+    let (mut app, base) = opened(28_800, "", "auto");
+    let figures = |r: LiveReading| (r.rate_s_per_day, r.amplitude_deg, r.beat_error_ms);
+    let first = app.card_reading().expect("a reading");
+    assert!(first.rate_s_per_day.is_some(), "{first:?}");
+    assert_eq!(first.bph_set, None);
+    type_rate(&mut app, &ctx, "28800");
+    read_whole(&mut app);
+    assert_eq!(app.bench.take.bph, Some(28_800));
+    assert!(app.card_reading().and_then(|r| r.rate_s_per_day).is_some());
+    app.change_bph(None);
+    read_whole(&mut app);
+    let again = app.card_reading().expect("a reading");
+    assert_eq!(again.bph_set, None);
+    assert_eq!(figures(again), figures(first));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A take saved at 17,570 typed reads the same when opened: 0.0 s/d,
+/// at the rate set (Norm 149, step 5 point 6).
+#[test]
+fn a_take_at_a_typed_rate_opens_at_it() {
+    let (app, base) = opened(17_570, "bph = 17570\n\n", "typed");
+    assert_eq!(app.bench.take.bph, Some(17_570));
+    let r = app.card_reading().expect("a reading");
+    assert_eq!(r.bph_set, Some(17_570));
+    let rate = timegrapher_core::figure_text::signed_text(r.rate_s_per_day.unwrap(), 1);
+    assert_eq!(rate, "0.0", "{r:?}");
+    let live = heard_typed(17_570, "17570", 30.0).card_reading().unwrap();
+    let a = |r: &LiveReading| format!("{:.0}", r.amplitude_deg.unwrap());
+    assert_eq!(a(&r), a(&live));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A Calibre card too narrow for the Beat Rate field: the rate heads the
+/// Calibre menu, and a rate typed earlier heads its rates, ticked (Hugh
+/// 124 on #2224; Vernon 195 on #2950).
+#[test]
+fn a_narrow_cards_menu_heads_with_the_rate_typed() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.bph = Some(17_570);
+    app.reset_session(48000, "syn".into());
+    let at = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        app.bench.panes_view.readings_pinned = true;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(800.0, 1000.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| app.panels(ctx));
+        out.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let find = |texts: &[(String, egui::Rect)], words: &str| {
+        texts
+            .iter()
+            .find(|t| t.0 == words)
+            .map(|t| t.1)
+            .unwrap_or_else(|| panic!("{words}: {texts:?}"))
+    };
+    let click = |p: egui::Pos2| {
+        vec![
+            egui::Event::PointerMoved(p),
+            egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+    at(&mut app, vec![]);
+    let texts = at(&mut app, vec![]);
+    assert!(
+        !texts.iter().any(|t| t.0 == "17570 bph"),
+        "no Beat Rate field at 800: {texts:?}"
+    );
+    let calibre = find(&texts, "Not Set");
+    at(&mut app, click(calibre.center()));
+    at(&mut app, vec![]);
+    let texts = at(&mut app, vec![]);
+    let row = find(&texts, "Beat Rate: 17570 bph");
+    let mut texts = Vec::new();
+    for _ in 0..4 {
+        texts = at(&mut app, vec![egui::Event::PointerMoved(row.center())]);
+    }
+    let typed = find(&texts, "✓ 17570 bph");
+    let auto = find(&texts, "Auto: found from the beats");
+    assert!(typed.top() < auto.top(), "first: {typed:?} {auto:?}");
+    // One rate ticked: the one typed (the calibre list ticks Not Set).
+    let rates = |t: &&(String, egui::Rect)| t.0.ends_with(" bph") || t.0.starts_with("✓ Auto");
+    let ticked: Vec<_> = texts
+        .iter()
+        .filter(rates)
+        .filter(|t| t.0.starts_with('✓'))
+        .collect();
+    assert_eq!(ticked.len(), 1, "{ticked:?}");
+}
