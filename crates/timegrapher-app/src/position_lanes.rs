@@ -118,6 +118,36 @@ pub fn rows_hovered<K>(
     }
 }
 
+/// A pane's frame starts with no table row under the pointer: the
+/// tables' [`rows_hovered`] put one in `table` as they draw.
+pub fn no_row_hovered<K>(ui: &egui::Ui, table: egui::Id)
+where
+    K: Copy + Send + Sync + 'static,
+{
+    ui.data_mut(|d| d.insert_temp(table, None::<K>));
+}
+
+/// A pane's frame ends by keeping in `hover`, for the next frame to
+/// draw, the key whose table row is under the pointer, else the one
+/// under it on the pane's `chart` (#1729, #2175): the one merge every
+/// test pane with a table and a picture uses. Repaints when it changes.
+pub fn keep_hovered<K>(ui: &egui::Ui, (hover, table): (egui::Id, egui::Id), chart: Option<K>)
+where
+    K: Copy + PartialEq + Send + Sync + 'static,
+{
+    let (was, row) = ui.data(|d| {
+        (
+            d.get_temp::<Option<K>>(hover).flatten(),
+            d.get_temp::<Option<K>>(table).flatten(),
+        )
+    });
+    let now = row.or(chart);
+    if now != was {
+        ui.data_mut(|d| d.insert_temp(hover, now));
+        ui.ctx().request_repaint();
+    }
+}
+
 /// `lines` on the axes their charts drew last frame, each kept while it
 /// still frames the line's values (core's [`kept_axis`], #2346), so a
 /// figure read again a tenth off never moves its chart's axis.
@@ -150,7 +180,7 @@ pub fn beside<R>(
     let lines = kept(ui, lines);
     let refs: Vec<&PositionLine> = lines.iter().collect();
     let hover: Option<&'static str> = ui.data(|d| d.get_temp(hover_id())).flatten();
-    ui.data_mut(|d| d.insert_temp(table_hover_id(), None::<&'static str>));
+    no_row_hovered::<&'static str>(ui, table_hover_id());
     let room = ui.available_rect_before_wrap();
     // As wide as last frame's widest table, then measured again.
     let widest: f32 = ui.data(|d| d.get_temp(table_w_id())).unwrap_or_default();
@@ -202,12 +232,7 @@ pub fn beside<R>(
         })
         .inner
     };
-    let table: Option<&'static str> = ui.data(|d| d.get_temp(table_hover_id())).flatten();
-    let now = table.or(at);
-    if now != hover {
-        ui.data_mut(|d| d.insert_temp(hover_id(), now));
-        ui.ctx().request_repaint();
-    }
+    keep_hovered(ui, (hover_id(), table_hover_id()), at);
     out
 }
 

@@ -1539,7 +1539,28 @@ fn table_grid(
         crate::position_lanes::table_rows(ui, (grid.response.rect.x_range(), 5.0), &codes, &tops);
         crate::position_lanes::note_table_w(ui, grid.response.rect.width());
     }
+    if poise {
+        // The hovered stop's row outlined, as the picture's point is
+        // ringed (#2175). The stops come first, each with its position;
+        // a row of no stop after them is never a point.
+        let stops: Vec<_> = slots
+            .iter()
+            .map_while(|(_, p)| p.map(|p| p.core()))
+            .collect();
+        let x = (grid.response.rect.x_range(), 5.0);
+        let tops = &tops[..=stops.len()];
+        crate::position_lanes::rows_hovered(ui, x, (&stops, tops), poise_hover_ids());
+    }
     (!poise).then(|| table_notes(ui, t));
+}
+
+/// Where the Dynamic Poise pane keeps the stop hovered in its table or
+/// its picture, and the one under the pointer in its table (#2175).
+pub(crate) fn poise_hover_ids() -> (egui::Id, egui::Id) {
+    (
+        egui::Id::new("poise hover"),
+        egui::Id::new("poise table hover"),
+    )
 }
 
 /// A table's rows top to bottom, each with the position it is of, placed
