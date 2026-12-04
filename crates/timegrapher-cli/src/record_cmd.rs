@@ -47,6 +47,7 @@ use timegrapher_core::escapement::Escapement;
 use timegrapher_core::library::{self, Library};
 use timegrapher_core::library::{base_digits, fixed_text, signed_text};
 use timegrapher_core::live::{keep_trend_point, LiveAnalyzer, LiveConfig, NumberingSeen};
+use timegrapher_core::measure;
 use timegrapher_core::power_reserve;
 use timegrapher_core::recorder::{self, Recorder, SessionInfo};
 use timegrapher_core::session::{self, Manifest, Position};
@@ -96,13 +97,16 @@ struct Check {
     /// beat: 2% or more is no regular beat.
     timing_scatter_ms: Option<f64>,
     timing_scatter_fraction: Option<f64>,
-    bph: u32,
+    /// The beat rate read at: where no regular beat is heard, the one
+    /// set, or none on Auto ([`measure::watch_beats`], Norm on #2738).
+    bph: Option<u32>,
     bph_set: Option<u32>,
     /// Where `bph_set` came from; left out with no rate set.
     #[serde(skip_serializing_if = "Option::is_none")]
     bph_set_from: Option<timegrapher_core::set_rate::BphFrom>,
     beats_found: usize,
-    beats_expected: usize,
+    /// The beats `bph` expects over the stretch read; null where `bph` is.
+    beats_expected: Option<usize>,
     rate_s_per_day: Option<f64>,
     /// The beat rate heard over the stretch read, from its rate
     /// (`bph_measured`, `bph_measured_se`; #2223).
@@ -1193,13 +1197,27 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
     // take not much longer than its settling may leave too little.
     let check = |from_s: f64, to_s: f64, bph: u32, m: Option<&session::Measurement>| {
         let heard = whole.watch_heard && m.is_some_and(|m| m.watch_heard);
-        let beats_found = m.map_or(0, |m| m.beats);
         // The scatter of the stretch read, with its breaks and masks, as
         // `session` gives it; over the whole take when that stretch gives
         // none (nothing read once settled, or too short for a window).
         let scatter_us = m.and_then(|m| m.jitter_us).or(whole.jitter_us);
         // Whether a regular beat is heard, from the same stretch.
         let watch_heard = m.map_or(whole.watch_heard, |m| m.watch_heard);
+        // The beats of a watch, as the session's JSON counts them for the
+        // take it saves (`Measurement::watch_counts`), none with nothing
+        // read; and the rate as every reading gives it, from the stretch
+        // read or else the whole take: the rate set, else the rate
+        // listening locked at, even while the verdict waits, else none
+        // (`measure::rate_given`, Norm 148 on #2943).
+        let beats_found = m.map_or(0, |m| m.watch_counts().0);
+        // Beats expected only where the beats are counted: a watch heard
+        // and no longer waiting for its verdict. Elsewhere "0 of N" would
+        // read as every beat missed (Norm 148 on #2943).
+        let counted = m.is_some_and(session::Measurement::heard_as_watch);
+        let r = m.unwrap_or(&whole);
+        let given =
+            measure::rate_given(set.bph.is_some(), r.rate_guessed, r.watch_heard, r.awaiting)
+                .then_some(bph);
         let m = m.filter(|_| heard);
         Check {
             bph_set: set.bph,
@@ -1209,9 +1227,13 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
             watch_heard,
             timing_scatter_ms: scatter_us.map(|j| j / 1000.0),
             timing_scatter_fraction: beats::timing_scatter_fraction(scatter_us, bph),
-            bph,
+            bph: given,
             beats_found,
-            beats_expected: beats::expected_beats(to_s - from_s, bph).round() as usize,
+            // At the rate given: none where it would be a rate guessed
+            // from noise (Norm 148 on #2943).
+            beats_expected: given
+                .filter(|_| counted)
+                .map(|b| beats::expected_beats(to_s - from_s, b).round() as usize),
             rate_s_per_day: m.and_then(|m| m.rate_s_per_day),
             measured: m.and_then(|m| m.measured(bph)),
             amplitude_deg: m.and_then(|m| m.amplitude_deg),
@@ -1504,21 +1526,33 @@ fn print_report(r: &Report) {
         let f = |v: Option<f64>, d: usize, u: &str| {
             v.map_or("-".to_string(), |x| format!("{} {u}", signed_text(x, d)))
         };
+        // The beats only where they are counted, and the rate only where
+        // one is given (Norm 148 on #2943).
+        let head = [
+            c.beats_expected
+                .map(|e| format!("{} beats of {e} expected", c.beats_found)),
+            c.bph.map(|b| format!("at {b} bph")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+        let head = if head.is_empty() {
+            String::new()
+        } else {
+            format!(": {head}")
+        };
         println!(
-            "Quick look   {} to {} s: {} beats of {} expected at {} bph; rate {}, amplitude {}, beat error {}",
+            "Quick look   {} to {} s{head}; rate {}, amplitude {}, beat error {}",
             fixed_text(c.from_s, 0),
             fixed_text(c.to_s, 0),
-            c.beats_found,
-            c.beats_expected,
-            c.bph,
             f(c.rate_s_per_day, 1, "s/d"),
             c.amplitude_deg.map_or("-".into(), |a| {
                 format!("{}°", fixed_text(a, base_digits::AMPLITUDE))
             }),
-            c.beat_error_ms
-                .map_or("-".into(), |b| {
-                    format!("{} ms", fixed_text(b.abs(), base_digits::BEAT_ERROR))
-                }),
+            c.beat_error_ms.map_or("-".into(), |b| {
+                format!("{} ms", fixed_text(b.abs(), base_digits::BEAT_ERROR))
+            }),
         );
         if c.rate_s_per_day.is_none() {
             println!(
@@ -2234,10 +2268,10 @@ mod tests {
             watch_heard: true,
             timing_scatter_ms: None,
             timing_scatter_fraction: None,
-            bph: 28800,
+            bph: Some(28800),
             bph_set: Some(28800),
             beats_found: 8,
-            beats_expected: 8,
+            beats_expected: Some(8),
             rate_s_per_day: None,
             measured: None,
             amplitude_deg: None,

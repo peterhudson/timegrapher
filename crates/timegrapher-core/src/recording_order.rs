@@ -62,27 +62,73 @@ pub fn order_warning(files: &[PathBuf]) -> Option<String> {
 /// A FLAC only takes its name once it is checked against the WAV
 /// ([`crate::flac::encode_wav`]), so the WAV is left over until deleted.
 pub fn recordings_in(path: &Path, listed: &[String]) -> Result<Vec<PathBuf>, String> {
-    // The FLAC an hour was kept as, when there is one: a WAV with a FLAC
-    // twin is the same sound, left over until it is deleted.
-    let twin = |p: &Path| -> Option<PathBuf> {
-        let f = crate::flac::flac_path(p);
-        (crate::flac::is_wav(p) && f.is_file()).then_some(f)
-    };
     if !path.is_dir() {
-        // A WAV named that is now kept as FLAC is read as its FLAC.
-        return Ok(vec![twin(path).unwrap_or_else(|| path.to_path_buf())]);
+        return in_folder(path, listed, Vec::new());
     }
-    let mut files: Vec<PathBuf> = std::fs::read_dir(path)
+    let seen = std::fs::read_dir(path)
         .map_err(|e| format!("Can't read the folder {}: {e}", path.display()))?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|p| {
-            p.is_file()
-                && p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                    e.eq_ignore_ascii_case("wav") || e.eq_ignore_ascii_case("flac")
-                })
-        })
         .collect();
-    files.retain(|p| twin(p).is_none());
+    in_folder(path, listed, seen)
+}
+
+/// The file an hour is read from: its FLAC once it is kept as FLAC
+/// (#503), whether or not its WAV is deleted yet; any other path as it
+/// is. A take's hour can be kept as FLAC while it is read (the recorder
+/// keeps the hour closed at a Stop so on a thread of its own, #2945).
+fn as_kept(p: &Path) -> PathBuf {
+    let f = crate::flac::flac_path(p);
+    match crate::flac::is_wav(p) && f.is_file() {
+        true => f,
+        false => p.to_path_buf(),
+    }
+}
+
+/// The file `p` is read from ([`as_kept`]) when it is there. Looked at
+/// again when it isn't: a WAV kept as FLAC meanwhile is gone only after
+/// its FLAC took its name (#2945).
+fn kept_file(p: &Path) -> Option<PathBuf> {
+    let there = |k: PathBuf| k.is_file().then_some(k);
+    there(as_kept(p)).or_else(|| there(as_kept(p)))
+}
+
+/// Whether the WAV `p` is kept as a FLAC that `seen` lists too, however
+/// its name is cased there: the hour is read from that FLAC as the
+/// listing spells it, and `p` is left out (#503). Only a FLAC the WAV's
+/// own name reaches ([`crate::flac::flac_path`]) counts, so on a disk
+/// that tells case apart `x.FLAC` beside `x.wav` is a file of its own.
+fn twin_listed(p: &Path, seen: &[PathBuf]) -> bool {
+    let flac = crate::flac::flac_path(p);
+    crate::flac::is_wav(p)
+        && flac.is_file()
+        && seen.iter().any(|q| {
+            q.parent() == flac.parent()
+                && (q.file_name().and_then(|n| n.to_str()))
+                    .zip(flac.file_name().and_then(|n| n.to_str()))
+                    .is_some_and(|(q, f)| q.eq_ignore_ascii_case(f))
+        })
+}
+
+/// [`recordings_in`], the folder `path` holding `seen` as its listing
+/// read it. A WAV the listing saw that is kept as FLAC by the time it is
+/// looked at ([`kept_file`]) is read as that FLAC, never left out with
+/// the FLAC not yet listed (#2945); one whose FLAC the listing names too
+/// is left out ([`twin_listed`]), so each hour is read once.
+fn in_folder(path: &Path, listed: &[String], seen: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    if !path.is_dir() {
+        // A WAV named that is now kept as FLAC is read as its FLAC.
+        return Ok(vec![as_kept(path)]);
+    }
+    let mut files: Vec<PathBuf> = seen
+        .iter()
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("wav") || e.eq_ignore_ascii_case("flac"))
+        })
+        .filter(|p| !twin_listed(p, &seen))
+        .filter_map(|p| kept_file(p))
+        .collect();
     if files.is_empty() {
         return Err(format!(
             "There are no WAV or FLAC files in {}.",
@@ -92,11 +138,8 @@ pub fn recordings_in(path: &Path, listed: &[String]) -> Result<Vec<PathBuf>, Str
     files.sort_by(|a, b| natural_order(&file_name(a), &file_name(b)));
     let mut names: Vec<String> = Vec::new();
     for entry in listed {
-        let mut file = path.join(entry);
-        if (crate::flac::is_wav(&file) && !file.is_file()) || twin(&file).is_some() {
-            file = crate::flac::flac_path(&file);
-        }
-        if file.is_file() && file.parent().is_some_and(|parent| parent == path) {
+        let file = kept_file(&path.join(entry));
+        if let Some(file) = file.filter(|f| f.parent().is_some_and(|parent| parent == path)) {
             let name = file_name(&file);
             if !names.contains(&name) {
                 names.push(name);
@@ -226,6 +269,78 @@ mod tests {
                 "other.wav"
             ]
         );
+    }
+
+    /// The folder read while an hour is kept as FLAC (#2945): the listing
+    /// saw the hour's WAV alone, and by the time it is looked at its FLAC
+    /// has taken its name, with the WAV still there or already deleted.
+    /// The hour is read as its FLAC, once, whatever the listing saw; a WAV
+    /// gone with no FLAC is left out as before.
+    #[test]
+    fn an_hour_kept_as_flac_while_the_folder_is_read_is_read_as_its_flac() {
+        let f = Folder::new();
+        for n in ["audio-001.flac", "audio-002.wav"] {
+            f.file(n);
+        }
+        let seen = |names: &[&str]| names.iter().map(|n| f.0.join(n)).collect();
+        let names = |seen: Vec<PathBuf>| -> Result<Vec<String>, String> {
+            Ok(in_folder(&f.0, &[], seen)?
+                .iter()
+                .map(|p| file_name(p))
+                .collect())
+        };
+        let read = |v: &[&str]| Ok(v.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        // Listed before the FLAC took its name; looked at once the WAV
+        // went.
+        assert_eq!(names(seen(&["audio-001.wav"])), read(&["audio-001.flac"]));
+        assert_eq!(
+            names(seen(&["audio-001.wav", "audio-002.wav"])),
+            read(&["audio-001.flac", "audio-002.wav"])
+        );
+        // Listed after the FLAC took its name, before the WAV went: both.
+        assert_eq!(
+            names(seen(&["audio-001.wav", "audio-001.flac", "audio-002.wav"])),
+            read(&["audio-001.flac", "audio-002.wav"])
+        );
+        // Looked at after the FLAC took its name, before the WAV went.
+        f.file("audio-001.wav");
+        assert_eq!(names(seen(&["audio-001.wav"])), read(&["audio-001.flac"]));
+        std::fs::remove_file(f.0.join("audio-001.wav")).unwrap();
+        // A WAV gone with no FLAC: left out, as any file gone is.
+        assert_eq!(
+            names(seen(&["audio-003.wav", "audio-002.wav"])),
+            read(&["audio-002.wav"])
+        );
+        assert!(names(seen(&["audio-003.wav"])).is_err());
+        // Through the folder read itself: as before.
+        assert_eq!(f.names(&[]), ["audio-001.flac", "audio-002.wav"]);
+        // One hour, whichever side of the keep it was named on.
+        assert_eq!(
+            as_kept(&f.0.join("audio-001.wav")),
+            f.0.join("audio-001.flac")
+        );
+        assert_eq!(
+            as_kept(&f.0.join("audio-002.wav")),
+            f.0.join("audio-002.wav")
+        );
+    }
+
+    /// A WAV beside its FLAC twin cased otherwise (`x.wav`, `x.FLAC`):
+    /// on a disk that ignores case the FLAC is its twin and the hour is
+    /// read once, as the listing spells it; on one that tells case apart
+    /// they are two files, both read (Felix 60 on #2961).
+    #[test]
+    fn a_twin_cased_otherwise_is_read_once_where_the_disk_ignores_case() {
+        let f = Folder::new();
+        for n in ["x.wav", "x.FLAC"] {
+            f.file(n);
+        }
+        let ignores_case = f.0.join("x.flac").is_file();
+        let want: &[&str] = match ignores_case {
+            true => &["x.FLAC"],
+            false => &["x.FLAC", "x.wav"],
+        };
+        assert_eq!(f.names(&[]), want, "ignores case: {ignores_case}");
     }
 
     #[test]

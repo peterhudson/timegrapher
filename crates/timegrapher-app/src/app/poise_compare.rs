@@ -530,7 +530,8 @@ pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
     } else {
         (guided::FIGURE_W, guided::GAP)
     };
-    egui::Grid::new("poise compare table")
+    let mut tops = Vec::new();
+    let grid = egui::Grid::new("poise compare table")
         .num_columns(5)
         .spacing(Vec2::new(gap, 5.0))
         .striped(true)
@@ -548,6 +549,7 @@ pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
             }
             ui.end_row();
             for p in guided::Kind::Poise.order() {
+                tops.push(ui.cursor().top());
                 let label = guided::Kind::Poise.row_label(p.core());
                 let names = super::position::names(ui.ctx());
                 ui.label(
@@ -573,6 +575,7 @@ pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
                 }
                 ui.end_row();
             }
+            tops.push(ui.cursor().top());
             ui.label(
                 RichText::new(poise_picture::AVERAGE)
                     .strong()
@@ -590,6 +593,15 @@ pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
             }
             ui.end_row();
         });
+    // The hovered stop's row outlined, as both tests' points at it are
+    // ringed (#2175).
+    let stops: Vec<_> = guided::Kind::Poise
+        .order()
+        .iter()
+        .map(|p| p.core())
+        .collect();
+    let x = (grid.response.rect.x_range(), 5.0);
+    crate::position_lanes::rows_hovered(ui, x, (&stops, &tops), guided::poise_hover_ids());
 }
 
 #[cfg(test)]

@@ -398,6 +398,15 @@ fn a_hovered_stretch_gives_its_figures_in_each_title(app: &mut TimegrapherApp) {
         .expect("the On row");
     let by_row = figures(&draw_hovered(app, size, on.center()));
     assert_eq!(by_row.len(), 3, "{by_row:?}");
+    // The pointer moved off the row to the pane's empty corner, off the
+    // table and the plots: nothing stays hovered (Vernon 198 on #2959).
+    let corner = egui::pos2(5.0, size.y - 5.0);
+    let off = figures(&draw_along(
+        app,
+        size,
+        &[on.center(), on.center(), corner, corner],
+    ));
+    assert!(off.is_empty(), "{off:?}");
     assert!(
         by_row[0].ends_with('°') && by_row[0].contains('±'),
         "{by_row:?}"
@@ -564,9 +573,19 @@ fn a_take_opened_again_starts_at_the_top(app: &mut TimegrapherApp) {
 /// The pane drawn with the pointer at `at`, a few frames so a hover in
 /// the table reaches the plots.
 fn draw_hovered(app: &mut TimegrapherApp, size: Vec2, at: egui::Pos2) -> Vec<(String, egui::Rect)> {
+    draw_along(app, size, &[at; 4])
+}
+
+/// The pane drawn one frame for each place in `path`, the pointer moved
+/// there, in one window; the last frame's texts.
+fn draw_along(
+    app: &mut TimegrapherApp,
+    size: Vec2,
+    path: &[egui::Pos2],
+) -> Vec<(String, egui::Rect)> {
     let ctx = themed();
     let mut drawn = Vec::new();
-    for _ in 0..4 {
+    for &at in path {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events: vec![egui::Event::PointerMoved(at)],

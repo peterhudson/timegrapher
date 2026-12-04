@@ -699,7 +699,7 @@ state it; longer ones are in s/d. Each cycle in `summary.json` carries its
 ## For programs and agents
 
 `summary.json` (and `--json`, which prints the same) carries every value
-in the report, with `"schema": "timegrapher.session/4"`; the name changes
+in the report, with `"schema": "timegrapher.session/5"`; the name changes
 when a field changes meaning. `bph`, at the top and on each reading, is
 the beat rate set, or on Auto the rate heard; it is null where no watch
 is heard (as on hiss or voices), or where under 10 s the verdict still
@@ -707,7 +707,10 @@ waits and Auto only guessed a rate it never locked on to (version 4,
 #2566). Each finding has a stable `code` (the table
 above), the `recording` it is about (an index into `readings`), a `title`
 and its `evidence` as text. `watch_heard` in a measurement is false when
-no regular beat was found, and its readings are then null;
+no regular beat was found, and its readings are then null and its
+`beats` and `clean_fraction` are 0, as no beats of a watch were found
+(version 5, #2738; so are the `beats` and `clean_fraction` columns of
+`readings.csv`);
 `unlock_coverage` is the share of amplitude windows that found the unlock,
 `clipped_fraction` the share of clipped beats and `jitter_us` the median
 timing scatter. `calibrated` says whether the rate is corrected for the

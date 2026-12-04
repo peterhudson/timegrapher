@@ -31,6 +31,9 @@ impl LiveAnalyzer {
         was.held = Held::default();
         was.stop_reading_as_file();
         was.cfg.analysis.bph = set;
+        // Its rate's source as its rate is now: `set_bph` has already
+        // named the new one's (Norm 149 on #2950).
+        was.cfg.analysis.bph_from = crate::set_rate::BphFrom::of(set, None, None);
         let until = self.total + (HELD_S * self.fs).round() as u64;
         self.held = Held(Some((Box::new(was), until)));
     }
@@ -40,12 +43,7 @@ impl LiveAnalyzer {
     /// beats; none when there is none or it doesn't stand.
     pub(super) fn back_to_held(&mut self, bph: Option<u32>) -> Option<bool> {
         let (was, _) = self.held.0.as_ref()?;
-        let stands = bph == was.cfg.analysis.bph
-            || match bph {
-                Some(b) => Some(b) == was.bph,
-                None => was.found_bph,
-            };
-        if !stands {
+        if bph != was.cfg.analysis.bph && !was.stands_at(bph) {
             return None;
         }
         let (mut was, _) = self.held.0.take()?;

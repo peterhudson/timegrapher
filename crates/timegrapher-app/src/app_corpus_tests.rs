@@ -172,7 +172,10 @@ fn differences(id: &str, app: &Option<WholeTake>, cli: &serde_json::Value) -> Ve
     same("beat error", w.m.beat_error_ms, "beat_error_ms");
     same("start", Some(w.m.start_s), "start_s");
     same("end", Some(w.m.end_s), "end_s");
-    same("beats", Some(w.m.beats as f64), "beats");
+    // The beats of a watch, as session/5 counts them (core's
+    // `Measurement::watch_counts`, #2738): none where no watch is heard or
+    // the verdict waits. The app draws no whole-take count of its own.
+    same("beats", Some(w.m.watch_counts().0 as f64), "beats");
     // The caveats each names, in any order.
     let mut app_codes = timegrapher_core::edge_takes::caveat_codes(&w.m);
     let mut cli_codes: Vec<String> = m["caveats"]

@@ -647,7 +647,7 @@ fn facts(
     let _ = write!(
         body,
         r#"<table class="facts">
-<tr><th>Recording</th><td>{} at {} Hz, {} bph, {} beats ({}% clean)</td></tr>
+<tr><th>Recording</th><td>{} at {} Hz{}, {} beats ({}% clean)</td></tr>
 <tr><th>Clock</th><td>{}</td></tr>
 <tr><th>Rate</th><td>{rate}</td></tr>
 <tr><th>Beat error</th><td>{}</td></tr>
@@ -655,7 +655,7 @@ fn facts(
 {}</table>"#,
         timegrapher_core::take_length::length_text(length_s),
         r.sample_rate,
-        r.bph,
+        crate::long::bph_words(r.bph),
         r.beats_found,
         fixed_text(r.clean_fraction * 100.0, 1),
         esc(&clock),

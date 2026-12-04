@@ -232,11 +232,12 @@ Reserve", holding its own `session.toml` and `power-reserve.json`. The `--json` 
 adds `power_reserve` with the same contents, and `session FOLDER --json`
 gives it too whenever the folder holds `power-reserve.json`.
 
-JSON body (`record/2`): `take`, `library_watch` (null when FOLDER was
+JSON body (`record/3`): `take`, `library_watch` (null when FOLDER was
 given), `session_file`, `position`, `wind_h`,
 `seconds`, `source`, `sample_rate`, `check` (`watch_heard`,
-`timing_scatter_ms`, `timing_scatter_fraction`, `bph`, `beats_found`,
-`beats_expected`, `rate_s_per_day`, `amplitude_deg`, `beat_error_ms`,
+`timing_scatter_ms`, `timing_scatter_fraction`, `bph` (null where no
+regular beat is heard and no rate was set), `beats_found` (0 where no
+regular beat is heard), `beats_expected` (null where no beats are counted), `rate_s_per_day`, `amplitude_deg`, `beat_error_ms`,
 `clipping`), and `input.settings.lift_from` says where the lift angle
 came from: `given`, `take` (the session file's, for a later take),
 `calibre` or `default`. When no regular beat was found or the ticks clipped, record
@@ -426,8 +427,8 @@ JSON body:
 | Field | Meaning |
 | --- | --- |
 | `duration_s` | The stretch read, on true time: the clock's correction and any gaps in; not the take's length, which the text's `Recording` line gives as its sound, frames ÷ sample rate on the sound card's clock, #2351 |
-| `sample_rate`, `bph`, `lift_deg` | The recording and settings |
-| `beats_found`, `clean_fraction` | Beats, and the fraction matched well |
+| `sample_rate`, `bph`, `lift_deg` | The recording and settings; `bph` is null where no regular beat is heard and no rate was set (`long/2`) |
+| `beats_found`, `clean_fraction` | Beats, and the fraction matched well; both 0 where no regular beat is heard, or while the verdict still waits (under 10 s of beats), and `beats.csv` then has no rows (`long/2`) |
 | `clock` | Null, or `{ points, rejected, span_s, ppm, rate_error_s_per_day, residual_ms, tracks_drift }`. `ppm` positive: sound card fast. `rate_error_s_per_day` is what the card adds to an uncorrected rate: negative for a fast card, whose rates read slow |
 | `overall` | As for `analyze` (rate corrected when `clock` is given), except `rate_s_per_day` and `period_s`: the time gained over the time heard, from the phase at each stretch's ends (#2093) |
 | `rate_p05`, `rate_p95` | Spread of the rate over slices of about 1/400 of the run |

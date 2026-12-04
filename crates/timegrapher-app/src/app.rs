@@ -903,20 +903,6 @@ struct ClockWords {
 
 /// A reading's limit in short in Title Case, for its chip: "9 s of Beats",
 /// "3% Clipped", "28800 bph Heard".
-/// The beat rate's choices: Auto, then the standard rates, the one in use ticked.
-fn bph_choices(ui: &mut egui::Ui, bph: &mut Option<u32>) {
-    let choices = std::iter::once((None, "Auto: found from the beats".to_string())).chain(
-        STANDARD_BPH
-            .into_iter()
-            .map(|b| (Some(b), format!("{b} bph"))),
-    );
-    for (v, words) in choices {
-        if theme::menu_item(ui, *bph == v, words).clicked() {
-            *bph = v;
-        }
-    }
-}
-
 fn chip_words(short: &str) -> String {
     short
         .split(' ')
@@ -3446,6 +3432,10 @@ mod steady_tests;
 #[cfg(test)]
 #[path = "app_lift_tests.rs"]
 mod lift_tests;
+
+#[cfg(test)]
+#[path = "app_typed_rate_tests.rs"]
+mod typed_rate_tests;
 
 #[cfg(test)]
 #[path = "app_coaxial_tests.rs"]

@@ -95,8 +95,9 @@ fn noise_in_the_doubt_zone() -> LiveAnalyzer {
     let mut moved = std::collections::HashMap::new();
     for b in &mut log.beats {
         let k = b.index - first.index;
-        let t =
-            first.time + k as f64 * beat + 0.0008 * ((k * 7919).rem_euclid(13) as f64 / 6.0 - 1.0);
+        let t = first.time
+            + k as f64 * beat
+            + 0.016 * beat * ((k * 7919).rem_euclid(13) as f64 / 6.0 - 1.0);
         moved.insert(b.time.to_bits(), t);
         b.time = t;
     }

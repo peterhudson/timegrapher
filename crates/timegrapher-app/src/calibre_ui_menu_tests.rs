@@ -758,6 +758,22 @@ fn a_co_axial_shows_its_lift_and_its_beta_tag() {
     );
 }
 
+/// Where to click to open the menu named by the words drawn at `at`:
+/// on the words, except the Beat Rate field's "Auto", whose menu is its
+/// ▾, the field's right 24 px, here 12 px in from its right edge: the
+/// field starts 10 px and the text box's 4 px margin left of its words
+/// (Vernon 195 on #2950).
+fn opens_at(button: &str, at: egui::Rect) -> egui::Pos2 {
+    if button == "Auto" {
+        egui::pos2(
+            at.left() - 14.0 + crate::watches::FORM_BPH_W - 12.0,
+            at.center().y,
+        )
+    } else {
+        at.center()
+    }
+}
+
 /// Astra's shakedown, #2377: in Edit Watch, one Escape in a drop-down or
 /// menu closes only that, never the dialog and the edits typed into it,
 /// and Return there never saves it. A second Escape, with nothing open,
@@ -807,7 +823,7 @@ fn keys_in_an_edit_watch_menu_stay_in_the_menu() {
         run(vec![]);
         let (_, out, _) = run(vec![]);
         let at = drawn_at(&out, button).unwrap_or_else(|| panic!("the {button} button"));
-        run(click(at.center()));
+        run(click(opens_at(button, at)));
         run(vec![]);
         let (_, out, _) = run(vec![]);
         assert!(drawn_at(&out, inside).is_some(), "{button}: menu open");
@@ -823,7 +839,7 @@ fn keys_in_an_edit_watch_menu_stay_in_the_menu() {
         assert_eq!(notes.as_deref(), Some("Timing"), "{button}");
         // The Calibre search takes Return itself and closes: open it again.
         if drawn_at(&out, inside).is_none() {
-            run(click(at.center()));
+            run(click(opens_at(button, at)));
             run(vec![]);
             let (_, out, _) = run(vec![]);
             assert!(drawn_at(&out, inside).is_some(), "{button}: open again");
@@ -890,7 +906,7 @@ fn a_reshown_dialog_takes_its_first_escape() {
     run(true, vec![]);
     let (_, out) = run(true, vec![]);
     let at = drawn_at(&out, "Auto").expect("the Beat Rate drop-down");
-    run(true, click(at.center()));
+    run(true, click(opens_at("Auto", at)));
     run(true, vec![]);
     let (_, out) = run(true, vec![]);
     assert!(drawn_at(&out, "18000 bph").is_some(), "the drop-down open");

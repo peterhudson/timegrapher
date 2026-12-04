@@ -479,7 +479,7 @@ app's settings: Freedman–Diaconis widths rounded to 1, 2 or 5 times a
 power of ten, never finer than 0.1 s/d, 0.5° or 0.01 ms, and the outer
 0.5% each side left off the scale. The text output prints the whole take's summary lines.
 
-## JSON (`timegrapher.series/4`)
+## JSON (`timegrapher.series/5`)
 
 The usual envelope (see [agent-interface.md](agent-interface.md)), then
 the fields below. Version 2 removed the one-word `verdict` of each
@@ -489,7 +489,9 @@ headlines state facts. Version 4 (#1665) leaves the wind not given unless
 `--wind-h` sets it: `config.wind_h`, each bin's and stretch's
 `from_wind_h` and `to_wind_h`, and each walk point's `wind_h` are null
 then, and the bins and stretches gain `from_h` and `to_h`, hours from the
-take's start, always given. Everything else is as in version 1.
+take's start, always given. Version 5 (#2738) gives `bph` null where no
+regular beat is heard and no rate was set, as `analyze/3` does. Everything
+else is as in version 1.
 
 `input.settings` lists the wheels and meshes as `long` does
 ([long-runs.md](long-runs.md)): `named_wheels`, `named_meshes`,
@@ -503,7 +505,7 @@ below, which measure each wheel's line size.
 | Field | Contents |
 |---|---|
 | `duration_s` | the stretch read, on true time: the clock's correction and any gaps in; not the take's length, which the text's `Recording` line gives as its sound, frames ÷ sample rate on the sound card's clock, #2351 |
-| `bph` | the take |
+| `bph` | the take's; null where no regular beat is heard and no rate was set |
 | `caveats[]` | conditions detected, each with a `code`: `sides_by_count` (`count`: the breaks across which Tick and Tock were named by the beat count, not told apart by their sound) and `beat_error_as_size` (the beat error's sign differs either side of a break, so its readings are sizes, positive, not signed), as for `analyze`; empty when none |
 | `config` | the detection settings used |
 | `series[]` | one entry each for `rate` (s/d), `amplitude` (deg) and `beat_error` (ms, from the unlock), in that order |
