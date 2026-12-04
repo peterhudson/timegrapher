@@ -1,0 +1,35 @@
+app: head running
+took 14.6 s
+$ robocopy "D:\w\Watches\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial Up" "%USERPROFILE%\Timegrapher Data\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial Up" /E /NFL /NDL /NJH /NP & dir "%USERPROFILE%\Timegrapher Data\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial Up"
+
+
+------------------------------------------------------------------------------
+
+               Total    Copied   Skipped  Mismatch    FAILED    Extras
+    Dirs :         1         1         0         0         0         0
+   Files :         7         7         0         0         0         0
+   Bytes :  271.39 m  271.39 m         0         0         0         0
+   Times :   0:00:00   0:00:00                       0:00:00   0:00:00
+
+
+   Speed :           299,866,269 Bytes/sec.
+   Speed :            17,158.486 MegaBytes/min.
+   Ended : Friday, December 4, 2026 1:23:16 AM
+
+ Volume in drive C is Windows
+ Volume Serial Number is 4CDA-EECE
+
+ Directory of C:\Users\runneradmin\Timegrapher Data\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial Up
+
+12/04/2026  01:15 AM    <DIR>          .
+12/04/2026  01:23 AM    <DIR>          ..
+12/04/2026  01:15 AM        66,001,958 audio-001.flac
+12/04/2026  01:15 AM             6,819 audio-002.flac
+12/04/2026  01:15 AM       163,477,746 audio-003.flac
+12/04/2026  01:15 AM        55,061,522 audio-004.flac
+12/04/2026  01:15 AM            19,574 clock.csv
+12/04/2026  01:15 AM             3,603 session.json
+12/04/2026  01:15 AM             1,868 session.toml
+               7 File(s)    284,573,090 bytes
+               2 Dir(s)  31,798,239,232 bytes free
+
