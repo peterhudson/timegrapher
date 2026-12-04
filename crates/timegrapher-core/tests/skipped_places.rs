@@ -154,6 +154,48 @@ fn live_at_a_rate_set_wrong_names_the_rate_heard() {
     }
 }
 
+/// Live names the guess, never the fit at the set rate over an alias,
+/// where the guess is not beside the rate measured: a 28,800 watch at a
+/// set 17,570 (5:3) and a 14,400 one at a set 18,000 (4:5), whose fits
+/// read 17,894 and 18,288 and whose beats live hears at every place, are
+/// named 28800 and 14400 every second from 11 s at every average
+/// (Hugh 120 and Norm 142 on #2904 at 5cc5fdd).
+#[test]
+fn live_names_the_guess_where_the_rate_measured_is_an_alias() {
+    for (bph, set) in [(28_800, 17_570), (14_400, 18_000)] {
+        let audio = watch(bph, 26.0, 1, 60.0, 5.0);
+        let mut l = LiveAnalyzer::new(
+            audio.sample_rate,
+            LiveConfig {
+                analysis: AnalysisConfig {
+                    bph: Some(set),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        for (second, c) in audio.samples.chunks(audio.sample_rate as usize).enumerate() {
+            l.push(c);
+            if second < 10 {
+                continue;
+            }
+            for average in timegrapher_core::live::AVERAGES {
+                let r = l.reading(average);
+                let named: Vec<u32> = r
+                    .caveats
+                    .iter()
+                    .filter_map(|c| match c {
+                        Caveat::SetRateDisagrees { heard } => Some(*heard),
+                        _ => None,
+                    })
+                    .collect();
+                let at = format!("{bph} at {set}, {} s over {average} s", second + 1);
+                assert_eq!(named, [bph], "{at}");
+            }
+        }
+    }
+}
+
 /// The same watches read at their own rate, set or on Auto, and across
 /// the signal levels a watch is heard at, skip no place: the rule moves
 /// no reading of a watch at the rate it is read at.

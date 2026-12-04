@@ -286,9 +286,14 @@ pub fn judged(watch_heard: bool, no_watch: Option<crate::measure::NoWatchReason>
 /// set rate is the watch's own beats then. Where they skip places, or are
 /// too few yet to tell, the fit may be an alias's and its rate means
 /// nothing, so only the guess, under (a), names the rate (Norm 142 on
-/// #2904, amending Norm 73 on #2326; #2918). A watch at 17,571 set to
-/// 18,000 is named 17,571 on every surface, never the guess 17,280 it
-/// would read +1,370 s/d at.
+/// #2904, amending Norm 73 on #2326; #2918). Where a guess is kept, the
+/// rate measured is named only where the guess is one of its own
+/// [`neighbours`]: the guess, read without the set rate, is never an
+/// alias of it, while a fit at the set rate over live's beats can be one
+/// (Norm 142 on #2904 at 5cc5fdd: a 14,400 watch at a set 18,000 fits
+/// 18,288, whose neighbours are 18,000 and 19,800). A watch at 17,571 set
+/// to 18,000, guessed 17,280, is named 17,571 on every surface, never the
+/// guess it would read +1,370 s/d at.
 pub fn disagrees_with(
     set: Option<u32>,
     (watch_heard, awaiting): (bool, bool),
@@ -299,9 +304,16 @@ pub fn disagrees_with(
 ) -> Option<u32> {
     let set = set.filter(|_| watch_heard && !awaiting)?;
     let off = lock_rate.is_some_and(|r| r.is_finite() && !crate::timing::in_standard_reach(r));
+    let beside = |m: u32| {
+        guessed.is_none_or(|g| {
+            let (low, high) = neighbours(m);
+            Some(g) == low || Some(g) == high
+        })
+    };
     let measured = measured_bph
         .filter(|b| every_place && off && b.is_finite() && *b > 0.0)
-        .map(|b| b.round_ties_even() as u32);
+        .map(|b| b.round_ties_even() as u32)
+        .filter(|&m| beside(m));
     let (below, above) = neighbours(set);
     measured.or_else(|| guessed.filter(|&g| Some(g) != below && Some(g) != above))
 }
