@@ -2,12 +2,14 @@
 # input listening is being timed, with two inputs' clocks kept.
 output = "settings-quartz-correction.png"
 
-marks = []
+# 1 the page and its "?", 2 the input listening, timed, 3 a kept clock
+# and Forget.
+marks = [[1, 772, 194], [2, 1172, 238], [3, 1172, 330]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
 actions = [["sleep", 5], ["stand", "DU"], ["click", 571, 107], ["sleep", 12],
-           ["click", 1044, 19], ["sleep", 2], ["click", 424, 258], ["sleep", 2]]
+           ["click", 1100, 19], ["sleep", 2], ["click", 424, 205], ["sleep", 2]]
 
 [data]
 corpus = "dd3235_DU_30min"

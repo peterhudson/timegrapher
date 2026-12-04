@@ -1046,6 +1046,7 @@ mod tests {
             ("HISTOGRAMS", own(&HISTOGRAMS)),
             ("power_reserve", power_reserve("Current Position")),
             ("LIBRARY_HELP", own(crate::settings_window::LIBRARY_HELP)),
+            ("QUARTZ_HELP", own(crate::settings_window::QUARTZ_HELP)),
             ("MANAGE_HELP", own(crate::calibre_ui::MANAGE_HELP)),
             ("watches::HELP", own(crate::watches::HELP)),
         ]

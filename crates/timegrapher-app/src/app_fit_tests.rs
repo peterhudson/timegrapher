@@ -172,8 +172,20 @@ fn quartz_correction_is_a_page_after_microphone() {
         assert!(text.lines().any(|l| l == group), "{group}: {text}");
     }
     assert!(!text.contains("USB Microphone 1"), "{text}");
-    let (_, side) = galley_of(&out, "Quartz Correction");
-    assert!(whole(&side));
+    // Whole: not cut by the sidebar's edge either.
+    let side = out
+        .shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Quartz Correction" => Some((
+                t.pos.x + t.galley.size().x,
+                c.clip_rect.right(),
+                whole(&t.galley),
+            )),
+            _ => None,
+        })
+        .unwrap();
+    assert!(side.2 && side.0 <= side.1, "cut by the sidebar: {side:?}");
     let out = settings_at(&mut app, &ctx, Tab::QuartzCorrection, (1920.0, 1080.0));
     let titles = galleys(&out)
         .into_iter()

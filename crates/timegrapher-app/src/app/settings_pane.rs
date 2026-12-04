@@ -430,8 +430,9 @@ impl TimegrapherApp {
             ui.horizontal_top(|ui| {
                 let h = ui.available_height();
                 let down = egui::Layout::top_down(egui::Align::Min);
-                ui.allocate_ui_with_layout(Vec2::new(SETTINGS_SIDEBAR_W, h), down, |ui| {
-                    ui.set_min_size(Vec2::new(SETTINGS_SIDEBAR_W, h));
+                let side = settings_window::sidebar_w(ui, SETTINGS_SIDEBAR_W);
+                ui.allocate_ui_with_layout(Vec2::new(side, h), down, |ui| {
+                    ui.set_min_size(Vec2::new(side, h));
                     settings_window::sidebar(ui, &mut tab);
                 });
                 ui.separator();

@@ -223,7 +223,8 @@ const REFERENCE_DBFS: [f64; 2] = [
     timegrapher_core::diagnose::TARGET_PEAK_DBFS,
     timegrapher_core::diagnose::HOT_PEAK_DBFS,
 ];
-/// The width of the Settings window's sidebar.
+/// The least width of the Settings window's sidebar; it grows to hold its
+/// longest name whole.
 const SETTINGS_SIDEBAR_W: f32 = 146.0;
 /// The Settings window's greatest height: on a screen 924 pt high or
 /// more, every page fits it without scrolling, Quartz Correction with six
@@ -2649,20 +2650,18 @@ fn stacked(
     let step_gap = charts::step_gap(ui);
     let room = ui.available_height();
     let w = ui.available_width();
-    // The note under the plots, whole and wrapping: its room is measured
-    // at the pane's width, the tallest it can be, so the plots are sized
-    // once whatever it names (#2965).
-    let note = if chip {
-        STACKED_NOTE_H
-    } else {
-        (1..kinds.len())
-            .map(|n| {
-                let (what, remedy) = no_room_words(&kinds[..n], &kinds[n..]);
-                stacked_note_h(ui, &no_room(&what, &remedy), w)
-            })
-            .fold(STACKED_NOTE_H, f32::max)
+    // The note under the first `n` plots, whole and wrapping: its room is
+    // measured at the pane's width for what it names, so the plots are
+    // sized to leave it (#2965). With every plot drawn, none is drawn, and
+    // the least is kept as before.
+    let note = |n: usize| {
+        if chip || n >= kinds.len() {
+            return STACKED_NOTE_H;
+        }
+        let (what, remedy) = no_room_words(&kinds[..n], &kinds[n..]);
+        stacked_note_h(ui, &no_room(&what, &remedy), w).max(STACKED_NOTE_H)
     };
-    let fits = |n: usize| charts::stacked_h(ui, n, least) + note;
+    let fits = |n: usize| charts::stacked_h(ui, n, least) + note(n);
     let mut n = kinds.len();
     while n > 1 && fits(n) > room {
         n -= 1;
@@ -2671,7 +2670,7 @@ fn stacked(
     let room = if left_out.is_empty() || chip {
         room
     } else {
-        room - note
+        room - note(n)
     };
     let left = (!left_out.is_empty()).then(|| no_room_words(&kinds[..n], left_out));
     let h = ((room - step_gap * (n as f32 - 1.0)) / n.max(1) as f32).max(24.0);
