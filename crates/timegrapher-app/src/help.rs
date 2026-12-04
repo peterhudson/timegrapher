@@ -1052,6 +1052,18 @@ mod tests {
         ]
     }
 
+    /// Quartz Correction's "?" names what it gives as True Clock, the
+    /// app's one name for a rate corrected for the card's clock (Hugh 127
+    /// on #2971).
+    #[test]
+    fn quartz_correction_help_answers_in_true_clock() {
+        assert_eq!(
+            crate::settings_window::QUARTZ_HELP[0],
+            "Each input's quartz clock error, timed against the computer's clock and kept, so \
+             rates read on that input are corrected as True Clock."
+        );
+    }
+
     /// Every "?" text has the shape of the design guide's section 6
     /// (Hugh, #1520): a one-sentence answer, then headed groups of short
     /// bullets and steps, no group over six bullets; and the toolbar's

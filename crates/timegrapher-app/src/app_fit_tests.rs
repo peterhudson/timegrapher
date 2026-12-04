@@ -186,6 +186,11 @@ fn quartz_correction_is_a_page_after_microphone() {
         })
         .unwrap();
     assert!(side.2 && side.0 <= side.1, "cut by the sidebar: {side:?}");
+    // With the room before it after it too (Vernon 202).
+    assert!(
+        side.1 - side.0 >= settings_window::SIDEBAR_NAME_X / 2.0 - 0.5,
+        "no room after the sidebar's longest name: {side:?}"
+    );
     let out = settings_at(&mut app, &ctx, Tab::QuartzCorrection, (1920.0, 1080.0));
     let titles = galleys(&out)
         .into_iter()
@@ -295,4 +300,98 @@ fn the_sheets_failure_is_said_whole() {
             "{button} moved"
         );
     }
+}
+
+/// The page's room on a screen `(w, h)`, at General.
+fn page_room(ctx: &egui::Context, screen: (f32, f32)) -> f32 {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let _ = settings_at(&mut app, ctx, Tab::General, screen);
+    ctx.data(|d| {
+        d.get_temp::<settings_pane::SettingsFit>(egui::Id::new(settings_pane::SETTINGS_FIT))
+    })
+    .unwrap()
+    .room_h
+}
+
+/// The Settings window is 860 pt tall at most (#2965): on a 1920 x 1080
+/// screen it is 860, and on one 800 high the screen less 64, 736, so the
+/// page's room differs by their difference (Vernon 202).
+#[test]
+fn the_settings_window_is_860_tall_at_most() {
+    let ctx = themed();
+    let tall = page_room(&ctx, (1920.0, 1080.0));
+    let short = page_room(&ctx, (1920.0, 800.0));
+    assert!(
+        ((tall - short) - (860.0 - 736.0)).abs() < 1.0,
+        "{tall} at 1080, {short} at 800"
+    );
+    // A taller screen gives no more.
+    assert!((page_room(&ctx, (2560.0, 1440.0)) - tall).abs() < 1.0);
+}
+
+/// Stacked plots in a `w` by `h` region: which are drawn, and the note's
+/// bottom (if painted) with the region's.
+fn stacked_in(w: f32, h: f32, chip: bool) -> ([bool; 3], Option<f32>, f32) {
+    let ctx = themed();
+    let mut fit = [false; 3];
+    let mut bottom = 0.0;
+    let out = ctx.run(sized(w + 40.0, h + 200.0), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.allocate_ui_with_layout(
+                Vec2::new(w, h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_max_height(h);
+                    bottom = ui.max_rect().top() + h;
+                    fit = stacked(ui, [true; 3], (STACKED_MIN_H, chip), |_, _, _| {});
+                },
+            );
+        });
+    });
+    let note = galleys(&out)
+        .into_iter()
+        .find(|(_, g)| g.text().contains("not shown: no room"))
+        .map(|(p, g)| p.y + g.size().y);
+    (fit, note, bottom)
+}
+
+/// With `chip`, the note is words in a chip under the first plot, not a
+/// line under the plots, so its wrapped height takes no room from them
+/// (Vernon 202): a pane with room for two plots and a one-line note
+/// draws two.
+#[test]
+fn a_chip_note_takes_no_room_from_the_plots() {
+    let w = 200.0;
+    let ctx = themed();
+    let mut h = 0.0;
+    let _ = ctx.run(sized(800.0, 800.0), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            h = charts::stacked_h(ui, 2, STACKED_MIN_H) + STACKED_NOTE_H + 1.0;
+        });
+    });
+    let (fit, _, _) = stacked_in(w, h, true);
+    assert_eq!(fit, [true, true, false], "at {h}");
+    // A line under the plots, wrapped at this width, takes more than
+    // one line: there only one fits.
+    let (fit, note, _) = stacked_in(w, h, false);
+    assert_eq!(fit, [true, false, false], "at {h}");
+    assert!(note.is_some());
+}
+
+/// The note under stacked plots stays inside the pane at every height,
+/// those where a plot is dropped included (Vernon 202).
+#[test]
+fn the_stacked_note_stays_inside_the_pane_at_every_height() {
+    let mut seen = 0;
+    for h in 150..=320 {
+        let (_, note, bottom) = stacked_in(200.0, h as f32, false);
+        if let Some(note) = note {
+            seen += 1;
+            assert!(
+                note <= bottom + 0.01,
+                "at {h}: note ends {note}, pane {bottom}"
+            );
+        }
+    }
+    assert!(seen > 50, "the note was drawn at {seen} heights");
 }

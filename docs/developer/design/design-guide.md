@@ -285,7 +285,7 @@ No control appears or disappears with the state of the pane. A control that does
 
 - **Each section is a rounded group, at most 560 pt wide,** with a small grey title above it. Rows are separated by hairlines.
 - **Each row has its label at the left, with a short caption under it in secondary, and its control at the right of the same row.**
-- **A sentence is never cut with "…".** A caption, a warning in a caption's place, a hint or a note wraps, whole (#2965). Only a name or value in a fixed slot (a device, a take, a calibre, a table cell) may be cut, with its whole text in its hover.
+- **A sentence is never cut with "…".** A caption, a warning in a caption's place, a hint or a note wraps, whole (#2965). Only a name or value in a fixed slot (a device, a take, a calibre, a table cell) may be cut, with its whole text in its hover. The status bar's one-line message is the other exception (#2055, #2057): it is cut to its line, and a click gives the whole message.
 - Sections are ordered by how often they're used.
 
 ![Don't: switches far from their labels](dont-settings.png)

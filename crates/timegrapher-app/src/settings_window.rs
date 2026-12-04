@@ -84,7 +84,7 @@ pub const TABS: [(Tab, Icon, &str, &str); 5] = [
 ];
 
 /// Where a sidebar row's name starts, past its icon.
-const SIDEBAR_NAME_X: f32 = 36.0;
+pub(crate) const SIDEBAR_NAME_X: f32 = 36.0;
 
 /// A sidebar row's names' size.
 const SIDEBAR_NAME_PT: f32 = 13.5;
@@ -154,8 +154,8 @@ pub fn sidebar(ui: &mut egui::Ui, tab: &mut Tab) -> bool {
 }
 
 pub const QUARTZ_HELP: &[&str] = &[
-    "Each input's quartz clock error, timed against the computer's clock and kept, so its \
-     rates are shown on true time.",
+    "Each input's quartz clock error, timed against the computer's clock and kept, so rates \
+     read on that input are corrected as True Clock.",
     "## How It Is Timed",
     "- A sound card's quartz clock runs a little fast or slow, so every rate read on it is off \
      by the same amount.",
@@ -163,8 +163,7 @@ pub const QUARTZ_HELP: &[&str] = &[
      minutes, Keep stores that error for the input.",
     "- It is only right if the computer's clock is kept by internet time.",
     "## What It Changes",
-    "- Rates from that input are shown corrected as True Clock from then on. Each input keeps \
-     its own.",
+    "- Each input keeps its own, so changing the microphone changes the correction used.",
     "## Forget",
     "- Each input kept is listed here with its error, when it was measured and how.",
     "- Forget asks first, then removes it: rates from that input are read on its own clock \
