@@ -1,0 +1,1 @@
+[["launch", "base"], ["wait", 8], ["key", "win", "up"], ["wait", 2], ["key", "ctrl", "o"], ["wait", 3], ["type", "%USERPROFILE%\\Timegrapher Data\\41mm Datejust Wimbledon\\takes\\2026-11-18 09.01 Dial Up\\audio-001.flac"], ["key", "enter"], ["wait", 4]]
