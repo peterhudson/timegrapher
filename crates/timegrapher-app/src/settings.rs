@@ -139,6 +139,10 @@ pub struct Settings {
     pub check_updates: bool,
     /// Keep the computer from sleeping on its own while listening.
     pub keep_awake: bool,
+    /// Settings > General > Stop With No Beat (#1934): stop listening by
+    /// itself once no beat has been heard for `no_beat_stop_min` minutes.
+    pub no_beat_stop: bool,
+    pub no_beat_stop_min: u32,
     /// Listen to the microphone as soon as the app opens.
     pub listen_at_open: bool,
     /// The microphone has been set up (Set Up the Microphone, or a listen
@@ -264,6 +268,8 @@ impl Default for Settings {
             short_removed: Vec::new(),
             check_updates: true,
             keep_awake: true,
+            no_beat_stop: true,
+            no_beat_stop_min: timegrapher_core::power_reserve::NO_BEAT_STOP_DEFAULT_MIN,
             listen_at_open: true,
             mic_set_up: false,
             setup_declined: false,

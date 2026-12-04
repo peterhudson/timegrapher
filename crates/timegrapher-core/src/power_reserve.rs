@@ -223,7 +223,23 @@ impl Heard {
     /// Whether the watch has stopped by `now_s` (audio seconds): no beat
     /// heard for [`STOP_AFTER_S`] since the last. Never before a first.
     pub fn stopped(&self, now_s: f64) -> bool {
-        self.last_s.is_some_and(|l| now_s - l >= STOP_AFTER_S)
+        self.stopped_after(now_s, STOP_AFTER_S, None)
+    }
+
+    /// [`Heard::stopped`] with the silence `after_s` (seconds) given: the
+    /// one rule, which a listening take's Stop With No Beat passes its
+    /// own length to (#1934). No beat heard for `after_s` of sound
+    /// listened to since the last; never before a first. Listening that
+    /// last started again at `listened_from_s` (audio seconds: a Resume,
+    /// or the input back after the computer slept), later than the last
+    /// beat, counts its silence from there: the audio clock moves on by a
+    /// pause, which wasn't listened to (Norm 145 on #2942). A Power
+    /// Reserve Test never pauses.
+    pub fn stopped_after(&self, now_s: f64, after_s: f64, listened_from_s: Option<f64>) -> bool {
+        self.last_s.is_some_and(|l| {
+            let from = listened_from_s.map_or(l, |r| r.max(l));
+            now_s - from >= after_s
+        })
     }
 
     /// How a test that began at `began_s` has ended by `now_s` (audio
@@ -958,6 +974,48 @@ pub fn sentence(
         None => format!("Power reserve {run} in {position}. {ended}."),
         Some(from) => format!("Ran {run} in {position} from the take's start. {ended}. {from}."),
     }
+}
+
+/// Stop With No Beat's least and most, whole minutes (#1934). No less
+/// than [`STOP_AFTER_S`]: a take of [`LONG_TAKE_S`] or more is read as a
+/// run ([`from_long_take`]), whose end says "No beat heard" only when its
+/// sound goes on [`STOP_AFTER_S`] past the last beat, so a shorter stop
+/// would have it say the take ended while the watch still ran. No more
+/// than an hour: past that, the setting records the silence it is there
+/// to stop.
+pub const NO_BEAT_STOP_MIN: std::ops::RangeInclusive<u32> =
+    (STOP_AFTER_S as u32 / 60)..=NO_BEAT_STOP_MOST_MIN;
+/// The most minutes Stop With No Beat can be set to.
+const NO_BEAT_STOP_MOST_MIN: u32 = 60;
+/// Stop With No Beat's minutes as it starts: the Power Reserve Test's
+/// own [`STOP_AFTER_S`], never a second typed-in figure.
+pub const NO_BEAT_STOP_DEFAULT_MIN: u32 = STOP_AFTER_S as u32 / 60;
+
+/// `min`, the minutes asked of Stop With No Beat, kept within
+/// [`NO_BEAT_STOP_MIN`].
+pub fn no_beat_stop_min(min: u32) -> u32 {
+    min.clamp(*NO_BEAT_STOP_MIN.start(), *NO_BEAT_STOP_MIN.end())
+}
+
+/// What a listening take says as Stop With No Beat stops it (#1934),
+/// with `last_beat` when its last beat was heard ([`ago_words`]): the
+/// Power Reserve Test's own ending words ([`Ending::text_since`]).
+/// "Stopped listening. No beat heard since 4 Dec 22:42." `after_min`
+/// names the silence when the last beat's time can't be said.
+pub fn no_beat_stop_text(last_beat: Option<&str>, after_min: u32) -> String {
+    let ended = match last_beat {
+        Some(_) => Ending::Stopped.text_since(last_beat),
+        None => format!("No beat heard for {after_min} min"),
+    };
+    format!("Stopped listening. {ended}.")
+}
+
+/// The minute `ago_s` seconds before `now_unix` (Unix seconds), in this
+/// computer's time zone, as [`last_beat_words`] says a last beat's time:
+/// "4 Dec 22:42". For a take still listening, whose last beat was heard
+/// `ago_s` of its sound ago.
+pub fn ago_words(now_unix: f64, ago_s: f64) -> Option<String> {
+    minute_words(now_unix - ago_s, &chrono::Local)
 }
 
 /// When a run's last beat was heard, in this computer's time zone, as a
@@ -2238,5 +2296,94 @@ mod tests {
         assert_eq!(hour(1800.0, 3500.0).read_share(), None);
         assert_eq!(hour(3600.0, -10.0).read_share(), None);
         assert_eq!(hour(0.0, 10.0).read_share(), None);
+    }
+
+    /// Stop With No Beat (#1934): the one silence rule with its length
+    /// given. At the Power Reserve Test's own length it stops exactly
+    /// where [`Heard::stopped`] does, a second sooner not at all; a longer
+    /// one waits for its own; never before a first beat.
+    #[test]
+    fn the_silence_rule_takes_its_length() {
+        let step = 0.2;
+        let h = heard(&beats(0.0, 120.0, step, 1.0), step);
+        let t = h.last_s.unwrap();
+        let ten = f64::from(NO_BEAT_STOP_DEFAULT_MIN) * 60.0;
+        assert_eq!(ten, STOP_AFTER_S);
+        assert!(!h.stopped_after(t + ten - 1.0, ten, None));
+        assert!(h.stopped_after(t + ten, ten, None));
+        assert_eq!(h.stopped_after(t + ten, ten, None), h.stopped(t + ten));
+        assert_eq!(
+            h.stopped_after(t + ten - 1.0, ten, None),
+            h.stopped(t + ten - 1.0)
+        );
+        let hour = 3600.0;
+        assert!(!h.stopped_after(t + hour - 1.0, hour, None));
+        assert!(h.stopped_after(t + hour, hour, None));
+        // A pause of 15 min from t + 60, resumed at t + 960 of the audio
+        // clock: the silence counts from the Resume.
+        let resumed = Some(t + 960.0);
+        assert!(!h.stopped_after(t + 961.0, ten, resumed));
+        assert!(!h.stopped_after(t + 960.0 + ten - 1.0, ten, resumed));
+        assert!(h.stopped_after(t + 960.0 + ten, ten, resumed));
+        // A Resume before the last beat changes nothing: the silence still
+        // counts from the last beat, never from the Resume.
+        assert!(h.stopped_after(t + ten, ten, Some(t - 30.0)));
+        assert!(!h.stopped_after(t + ten - 1.0, ten, Some(t - 300.0)));
+        // 15 min of sound with no beat from the start: listening goes on.
+        assert!(!heard(&[], step).stopped_after(900.0, ten, None));
+        assert!(!heard(&[], step).stopped_after(1e6, ten, resumed));
+    }
+
+    /// Stop With No Beat's minutes: 10 to begin with, the Power Reserve
+    /// Test's own, kept from 10 to 60 (#1934).
+    #[test]
+    fn the_no_beat_stop_is_kept_from_ten_to_sixty_minutes() {
+        assert_eq!(NO_BEAT_STOP_DEFAULT_MIN, 10);
+        assert_eq!(NO_BEAT_STOP_MIN, 10..=60);
+        assert_eq!(no_beat_stop_min(5), 10);
+        assert_eq!(no_beat_stop_min(0), 10);
+        assert_eq!(no_beat_stop_min(10), 10);
+        assert_eq!(no_beat_stop_min(25), 25);
+        assert_eq!(no_beat_stop_min(60), 60);
+        assert_eq!(no_beat_stop_min(90), 60);
+    }
+
+    /// What the status bar says as Stop With No Beat stops a take: the
+    /// Power Reserve Test's ending words, whole (#1934).
+    #[test]
+    fn a_no_beat_stop_says_when_the_last_beat_was_heard() {
+        assert_eq!(
+            no_beat_stop_text(Some("4 Dec 22:42"), 10),
+            "Stopped listening. No beat heard since 4 Dec 22:42."
+        );
+        assert_eq!(
+            no_beat_stop_text(None, 25),
+            "Stopped listening. No beat heard for 25 min."
+        );
+        let now = crate::full_wind::unix_of_utc("2026-12-04T22:52:30Z").unwrap();
+        assert_eq!(
+            ago_words(now, 600.0),
+            minute_words(now - 600.0, &chrono::Local)
+        );
+        let utc = chrono::FixedOffset::east_opt(0).unwrap();
+        assert_eq!(minute_words(now - 600.0, &utc).unwrap(), "4 Dec 22:42");
+    }
+
+    /// A take of six hours or more that Stop With No Beat ended at its
+    /// least (#1934) keeps that much silence after its last beat, so it
+    /// reads as a run no beat ended, naming the last beat, never as one
+    /// the take ended while the watch still ran.
+    #[test]
+    fn a_long_take_stopped_with_no_beat_reads_as_no_beat_heard() {
+        let least = f64::from(*NO_BEAT_STOP_MIN.start()) * 60.0;
+        let log = take_of(LONG_TAKE_S + 60.0, least);
+        let r = from_long_take(&log, None, &[], &[], &["DU"], "2026-12-04T00:00:00Z", true)
+            .expect("a long take");
+        assert_eq!(r.ending, Ending::Stopped);
+        assert!(
+            r.ending_text().starts_with("No beat heard since "),
+            "{}",
+            r.ending_text()
+        );
     }
 }
