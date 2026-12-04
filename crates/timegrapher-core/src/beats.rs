@@ -50,9 +50,12 @@ pub const GUESS_SPAN_S: f64 = 10.0;
 /// [`crate::live::silence_run`], which marks a break between watches.
 pub(crate) const GUESS_SILENCE_S: f64 = 0.02;
 /// The span [`guess_bph`] takes the sound's level over, s, to take it
-/// off before it looks for beats: one beat of the slowest standard rate,
-/// so a beat at any standard rate is a whole number of beats of it and
-/// nothing of the beats is taken off with the level. The level of a
+/// off before it looks for beats: one beat of the slowest standard rate.
+/// A mean over it passes nothing at that beat's frequency (3⅓ Hz) and its
+/// whole multiples, and above 3⅓ Hz at most about a fifth of a tone (the
+/// first side lobe of sin x / x), so every standard rate's beat, at 3⅓ Hz
+/// or above, keeps at least about four fifths of its fundamental (17,280
+/// and 18,000 lose the most; 12,000, 36,000 and 72,000 none). The level of a
 /// watch set down on the stand rises over its first 0.5 to 2 s; taken
 /// off as one mean over the 10 s, that rise outweighed the beats at
 /// short lags, and a 28,800 watch at 16 dB guessed 72,000 (#2937).
