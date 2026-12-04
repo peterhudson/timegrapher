@@ -71,6 +71,7 @@ mod revision;
 use revision::Revision;
 mod live_usb;
 use live_usb::reading_clock;
+mod heard_line;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_menu;
 mod masks;
@@ -3471,6 +3472,10 @@ mod listen_tests;
 #[cfg(test)]
 #[path = "app_readouts_tests.rs"]
 mod readouts_tests;
+
+#[cfg(test)]
+#[path = "app_heard_tests.rs"]
+mod heard_tests;
 
 #[cfg(test)]
 #[path = "app_save_tests.rs"]

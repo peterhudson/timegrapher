@@ -1,5 +1,6 @@
 //! The readouts and the status bar: the figures shown, the clocks behind them, the status line and notices, and what shows when nothing is open.
 
+use super::heard_line::{heard_band, heard_line, heard_texts};
 use super::*;
 use crate::sparkline;
 use timegrapher_core::figure_text::{figure, figure_with_pm as with_pm, true_minus};
@@ -1034,11 +1035,33 @@ impl TimegrapherApp {
         {
             behind = format!("{n}\n\n{}", behind.trim_start());
         }
-        if whole_rate.is_some() {
-            behind += &c.whole_caveats[0];
+        // The beat rate heard where a rate is set, under the figure where
+        // it has room, else in the figure's hover (Hugh 124 on #2223).
+        let line = r.filter(|_| heard && rate.is_some()).and_then(heard_texts);
+        if let Some((w, _)) = whole_rate {
+            // Where the line or its hover gives the beat rate heard, the
+            // whole take's "differs from the … heard" isn't said again
+            // here; the status bar's chip keeps it (Walter 162, Hugh 124
+            // on #2941).
+            let mut said = caveats.to_vec();
+            if line.is_some() {
+                let named = |c: &&Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
+                said.extend(w.m.caveats.iter().filter(named).copied());
+            }
+            behind += &whole_caveats_text(&w.m.caveats, &said, Scope::Rate, lift_now);
         }
         let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
-        let spark = trend_chip(ui, spark, "Rate", &rate_facts, c.short || low);
+        let chipped = trend_chip(ui, spark, "Rate", &rate_facts, c.short || low);
+        let (spark, moved) = match line {
+            Some(texts) => {
+                let (band, spark) = heard_band(fig, rows.controls, chipped, (place, spark));
+                (spark, heard_line(ui, band, &texts))
+            }
+            None => (chipped, None),
+        };
+        if let Some(t) = moved {
+            behind = format!("{t}\n\n{}", behind.trim_start());
+        }
         let colour = theme::pal(ui).trace_rate;
         sparkline::draw(ui, spark, place, &c.spark, &sparkline::RATE, colour);
         figure_row(
