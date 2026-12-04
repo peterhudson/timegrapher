@@ -1315,12 +1315,13 @@ fn open_ask_fields(ui: &mut egui::Ui, a: &mut OpenAsk, asks: OpenNeed, started_o
             "Position",
             Some("The position the watch was in"),
             |ui| {
+                let n = super::position::names(ui.ctx());
                 egui::ComboBox::from_id_salt("open position")
                     .width(ui.available_width())
-                    .selected_text(a.position.map_or("Choose a Position", |p| p.label()))
+                    .selected_text(a.position.map_or("Choose a Position", |p| p.label_in(n)))
                     .show_ui(ui, |ui| {
                         for p in Position::TEN {
-                            ui.selectable_value(&mut a.position, Some(p), p.label());
+                            ui.selectable_value(&mut a.position, Some(p), p.label_in(n));
                         }
                     });
             },

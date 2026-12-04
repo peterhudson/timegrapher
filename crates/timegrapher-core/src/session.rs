@@ -234,7 +234,8 @@ impl Position {
     }
 
     /// Any of Witschi's names, the common ones (DU, DD, CU, CD, CL, CR),
-    /// the pendant ones (PU, PD, PL, PR) or the words ("crown left"),
+    /// the pendant ones (PU, PD, PL, PR), the hour down ones (9D, 7:30D)
+    /// or the words ("crown left", "9 down", "3 up"),
     /// ignoring case, spaces, hyphens and underscores.
     pub fn parse(s: &str) -> Option<Position> {
         let k: String = s
@@ -246,6 +247,7 @@ impl Position {
             .iter()
             .find(|(_, names)| names.contains(&k.as_str()))
             .map(|(p, _)| *p)
+            .or_else(|| crate::position_names::parse_hour(&k))
     }
 
     /// The same names as [`Position::accepted_names`], one by one, for a

@@ -5,7 +5,24 @@
 //! the card and maps them to keys.
 
 use eframe::egui;
+pub use timegrapher_core::position_names::PositionNames as Names;
 use timegrapher_core::session::Position as Core;
+
+/// The names positions are shown in, as Settings › General › Position
+/// Names sets them (#1994): kept in the window's context each frame, so
+/// a table or chart drawn from `ui` alone shows them too.
+pub fn names(ctx: &egui::Context) -> Names {
+    ctx.data(|d| d.get_temp(names_id())).unwrap_or_default()
+}
+
+/// Set the names [`names`] gives.
+pub(crate) fn set_names(ctx: &egui::Context, names: Names) {
+    ctx.data_mut(|d| d.insert_temp(names_id(), names));
+}
+
+fn names_id() -> egui::Id {
+    egui::Id::new("position names")
+}
 
 /// A position on the Current Position card: the six standard test
 /// positions, and the four 45° stops between the upright ones.
@@ -116,6 +133,62 @@ impl Position {
             LABELS.get_or_init(|| Position::TEN.map(|p| p.core().display_label()).to_vec());
         let i = Position::TEN.iter().position(|p| *p == self).unwrap_or(0);
         &labels[i]
+    }
+
+    /// Its button code in `names` (#1994): "CU", "3H", "9D", "PU",
+    /// "7:30D". [`Position::code`] is Crown's, which ids and keys use.
+    pub fn code_in(self, names: Names) -> &'static str {
+        &self.shown(names)[0]
+    }
+
+    /// Its name in words in `names`: "Crown Up", "9 Down".
+    pub fn name_in(self, names: Names) -> &'static str {
+        &self.shown(names)[1]
+    }
+
+    /// Core's label in `names`, "9 Down (9D)"; Crown's is
+    /// [`Position::label`].
+    pub fn label_in(self, names: Names) -> &'static str {
+        &self.shown(names)[2]
+    }
+
+    /// A label [`Position::label`] gave, as shown in `names`; any other
+    /// label as it is.
+    pub fn relabel(label: &'static str, names: Names) -> &'static str {
+        Position::TEN
+            .into_iter()
+            .find(|p| p.label() == label)
+            .map_or(label, |p| p.label_in(names))
+    }
+
+    /// Its other names for a hover, "Also: Crown Up, CU, 3H, PU", or empty.
+    pub fn also_in(self, names: Names) -> &'static str {
+        &self.shown(names)[3]
+    }
+
+    /// Core's code, name, label and other names in `names`, made once each
+    /// so the strip's bands can keep them.
+    fn shown(self, names: Names) -> &'static [String; 4] {
+        static SHOWN: std::sync::OnceLock<Vec<[String; 4]>> = std::sync::OnceLock::new();
+        let shown = SHOWN.get_or_init(|| {
+            Names::ALL
+                .into_iter()
+                .flat_map(|n| {
+                    Position::TEN.map(|p| {
+                        let c = p.core();
+                        [
+                            c.short_in(n),
+                            c.words_in(n),
+                            c.label_in(n),
+                            c.also_in(n).unwrap_or_default(),
+                        ]
+                    })
+                })
+                .collect()
+        });
+        let n = Names::ALL.iter().position(|n| *n == names).unwrap_or(0);
+        let i = Position::TEN.iter().position(|p| *p == self).unwrap_or(0);
+        &shown[n * Position::TEN.len() + i]
     }
 
     /// Whether this is one of the four 45° stops, shown only at 10.

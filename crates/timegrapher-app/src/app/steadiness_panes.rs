@@ -506,7 +506,7 @@ impl TimegrapherApp {
         let of = if self.session.stretches().is_empty() {
             String::new()
         } else {
-            format!("{} ", self.bench.take.position.name())
+            format!("{} ", self.bench.take.position.name_in(self.position_names))
         };
         match self.bench.results.steady.as_ref().map(|s| s.1.heard_s) {
             Some(u) => format!("Tested over {} of {of}beats", length_text(u)),

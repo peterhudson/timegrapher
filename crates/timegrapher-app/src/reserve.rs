@@ -216,7 +216,15 @@ pub fn pane(
         ui,
         info,
         egui::Id::new("reserve info"),
-        |ui, h| info_panel(ui, &info_lines(t, watch, hours), h),
+        // In the position names chosen (#1994).
+        |ui, h| {
+            let names = crate::app::position::names(ui.ctx());
+            let lines: Vec<String> = info_lines(t, watch, hours)
+                .iter()
+                .map(|l| names.rename(l))
+                .collect();
+            info_panel(ui, &lines, h)
+        },
         |ui| {
             if !hours.is_empty() {
                 hour_area(ui, hours, t.running(), shown);

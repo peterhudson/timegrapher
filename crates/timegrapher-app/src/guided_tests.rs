@@ -94,9 +94,15 @@ fn a_full_wind_choice_says_when_and_what_it_measured() {
         measure_s: None,
         positions: vec![row("DU")],
     };
-    assert_eq!(choice_text(&f), "2026-10-27 18:58 UTC · Dial Up only");
+    assert_eq!(
+        choice_text(&f, Default::default()),
+        "2026-10-27 18:58 UTC · Dial Up only"
+    );
     f.positions = ORDER.iter().map(|p| row(p.code())).collect();
-    assert_eq!(choice_text(&f), "2026-10-27 18:58 UTC · 6 positions");
+    assert_eq!(
+        choice_text(&f, Default::default()),
+        "2026-10-27 18:58 UTC · 6 positions"
+    );
 }
 
 /// A figure that rounds to zero reads 0.0, with no sign.
@@ -486,6 +492,7 @@ fn six_positions_read_their_own_rates() {
         calibre: "ETA 2824-2".into(),
         bph: Some(28800),
         lift_angle_deg: 52.0,
+        names: Default::default(),
     };
     let full = t.kept(&about).unwrap();
     assert_eq!(full.positions.len(), 6);
@@ -553,7 +560,13 @@ fn six_positions_read_their_own_rates() {
         hours: WindHours::measured(24.0),
         lifts,
     };
-    let csv = csv_report::comparison(against([full.lift_angle_deg; 2]), &later_figs, ',').unwrap();
+    let csv = csv_report::comparison(
+        against([full.lift_angle_deg; 2]),
+        &later_figs,
+        Default::default(),
+        ',',
+    )
+    .unwrap();
     assert!(csv.starts_with("Position,Rate at Full Wind (s/d),Rate at 24.0 h (s/d)"));
     assert!(
         c.amplitude_note(WindHours::measured(24.0)).is_none(),
@@ -590,7 +603,7 @@ fn six_positions_read_their_own_rates() {
         "named as the heads name it: {note}"
     );
     assert!(
-        csv_report::comparison(against(test.lifts()), &later_figs, ',')
+        csv_report::comparison(against(test.lifts()), &later_figs, Default::default(), ',')
             .unwrap()
             .contains(&format!("\"{note}\"")),
         "{note}"
@@ -1143,6 +1156,57 @@ fn the_poise_banner_turns_the_watch_45_degrees_by_the_hour() {
     assert_eq!(Kind::Positions.code(Position::CrownLeft), "CL");
 }
 
+/// Whether `s` holds an hour code's H: a digit beside an H, "1H30", "9H".
+fn has_hour_h(s: &str) -> bool {
+    s.as_bytes()
+        .windows(2)
+        .any(|w| (w[0].is_ascii_digit() && w[1] == b'H') || (w[0] == b'H' && w[1].is_ascii_digit()))
+}
+
+/// In Hour Down a Dynamic Poise test names its stops with no H, in its
+/// titles, its turning words and its Start buttons; in Hour Up by its own
+/// names, with no "at the top"; Crown as before (Hugh on #1994).
+#[test]
+fn a_poise_test_names_its_stops_as_chosen() {
+    use crate::app::position::Names;
+    let mut t = Test::poise().timed(1.0, 2.0);
+    t.names = Names::HourDown;
+    for i in 0..t.order().len() {
+        let mut words = vec![t.step_name(i), t.step_code(i).to_string()];
+        words.push(format!("Start {} Measurement", t.step_code(i)));
+        for phase in [Phase::Settling(1.0), Phase::Measuring(1.0), Phase::Turn] {
+            let (title, detail, _) = phase_words_at(&t, i, phase);
+            words.extend([title, detail]);
+        }
+        for w in words {
+            assert!(!has_hour_h(&w), "step {i}: {w}");
+        }
+    }
+    let (_, detail, _) = phase_words_at(&t, 0, Phase::Turn);
+    assert_eq!(
+        detail,
+        "Turn the watch 45°, to 1:30 Down (1:30D), then press Start 1:30D Measurement. \
+         Until then the strip marks it Not Used."
+    );
+    t.names = Names::HourUp;
+    let (_, detail, _) = phase_words_at(&t, 0, Phase::Turn);
+    assert_eq!(
+        detail,
+        "Turn the watch 45°, to 7:30 Up (7H30), then press Start 7H30 Measurement. \
+         Until then the strip marks it Not Used."
+    );
+    for names in [Names::Crown, Names::Pendant] {
+        t.names = names;
+        let (_, detail, _) = phase_words_at(&t, 0, Phase::Turn);
+        assert_eq!(
+            detail,
+            "Turn the watch 45°, to 7:30 Up (7H30) at the top, then press Start 7H30 \
+             Measurement. Until then the strip marks it Not Used.",
+            "{names:?}"
+        );
+    }
+}
+
 /// The pane with nothing yet, its Info open or shut: each piece of text.
 fn drawn_empty(info: bool) -> Vec<String> {
     let ctx = egui::Context::default();
@@ -1346,6 +1410,7 @@ fn the_text_report_is_cores() {
         calibre: "ETA 2824-2".into(),
         bph: Some(28800),
         lift_angle_deg: 52.0,
+        names: Default::default(),
     };
     let readings = six_readings();
     let mut t = Test::new();
@@ -1359,6 +1424,7 @@ fn the_text_report_is_cores() {
         lift_angle_deg: Some(52.0),
         settle_s: Some(t.settle_s),
         measure_s: Some(t.measure_s),
+        names: Default::default(),
     };
     assert_eq!(text, text_report::positions(&header, &readings, None));
     assert!(text.contains("Date        2026-11-13 19:17\n"), "{text}");
@@ -1395,6 +1461,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
         calibre: "ETA 2824-2".into(),
         bph: Some(28800),
         lift_angle_deg: 52.0,
+        names: Default::default(),
     };
     let readings = six_readings();
     let mut t = Test::new();
@@ -1434,6 +1501,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
                 full_wind: Some((full_began(&s), s.wind_h.unwrap())),
                 settle_s: s.settle_s,
                 measure_s: s.measure_s,
+                names: about.names,
             },
             &rows,
             &[],
@@ -1449,7 +1517,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
     assert!(
         csv.ends_with(&format!(
             "\n\n{}",
-            csv_report::comparison(e, &rows, ',').unwrap()
+            csv_report::comparison(e, &rows, Default::default(), ',').unwrap()
         )),
         "{csv}"
     );
@@ -1481,6 +1549,7 @@ fn the_poise_text_report_is_cores() {
         calibre: "ETA 2824-2".into(),
         bph: Some(28800),
         lift_angle_deg: 52.0,
+        names: Default::default(),
     };
     let readings = six_readings();
     let mut t = Test::poise();
@@ -1494,6 +1563,7 @@ fn the_poise_text_report_is_cores() {
         lift_angle_deg: Some(52.0),
         settle_s: Some(t.settle_s),
         measure_s: Some(t.measure_s),
+        names: Default::default(),
     };
     assert_eq!(text, text_report::poise(&header, &readings));
     assert_ne!(text, text_report::positions(&header, &readings, None));
@@ -1509,6 +1579,7 @@ fn a_reopened_poise_take_reports_as_the_cli_does() {
         calibre: "ETA 2824-2".into(),
         bph: Some(28800),
         lift_angle_deg: 52.0,
+        names: Default::default(),
     };
     let readings = six_readings();
     let text = kept_report_text(
@@ -1527,6 +1598,7 @@ fn a_reopened_poise_take_reports_as_the_cli_does() {
         lift_angle_deg: Some(52.0),
         settle_s: None,
         measure_s: None,
+        names: Default::default(),
     };
     assert_eq!(text, text_report::poise(&header, &readings));
 }

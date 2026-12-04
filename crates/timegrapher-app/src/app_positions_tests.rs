@@ -1557,6 +1557,7 @@ fn an_opened_takes_table_can_be_saved_and_copied() {
         lift_angle_deg: Some(about.lift_angle_deg),
         settle_s: None,
         measure_s: None,
+        names: Default::default(),
     };
     assert!(!about.calibre.contains('°'), "{}", about.calibre);
     let card = guided::card_order();
@@ -2698,7 +2699,8 @@ fn the_window_draws_ended_in_settle_hovers_and_a_test_draws_none() {
     );
     assert!(
         table.iter().any(|h| h
-            == "Marked at 0 s; it ended at 13 s, within the 20 s Settle, so nothing was read."),
+            == "Marked at 0 s; it ended at 13 s, within the 20 s Settle, so nothing was read.\
+                \n\nAlso: CH"),
         "{table:?}"
     );
     let strip = hovers_over(

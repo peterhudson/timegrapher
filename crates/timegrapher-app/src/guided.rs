@@ -164,11 +164,11 @@ pub fn full_winds_in(takes: &std::path::Path, now_unix: f64) -> Vec<FullWind> {
 /// A full-wind test as the list to pick from names it: when it began and
 /// what it measured, "2026-10-27 18:58 UTC · 6 positions", or
 /// "… · Dial Up only" for a test stopped after one.
-pub fn choice_text(full: &FullWind) -> String {
+pub fn choice_text(full: &FullWind, names: crate::app::position::Names) -> String {
     let measured = match full.positions.as_slice() {
         [one] => format!(
             "{} only",
-            Position::from_name(&one.position).map_or(one.position.as_str(), |p| p.name())
+            Position::from_name(&one.position).map_or(one.position.as_str(), |p| p.name_in(names))
         ),
         all => format!("{} positions", all.len()),
     };
@@ -205,6 +205,8 @@ pub struct About {
     pub calibre: String,
     pub bph: Option<u32>,
     pub lift_angle_deg: f64,
+    /// The names the report gives positions (#1994).
+    pub names: crate::app::position::Names,
 }
 
 /// The app's order: the two horizontals, then crown down, left, up, right.
@@ -362,6 +364,8 @@ pub struct Test {
     /// read: the beats are timed again then, so a switch since reads them
     /// again ([`Self::read_on`], #2510).
     read_after_switch: Option<f64>,
+    /// The names its words give positions in (#1994), the app's choice.
+    pub names: crate::app::position::Names,
 }
 
 /// Where a finished test's figures come from (#1958): the take's sound as
@@ -417,6 +421,7 @@ impl Test {
             full: None,
             saved_read: SavedRead::NotRead,
             read_after_switch: None,
+            names: Default::default(),
         }
     }
 
@@ -463,8 +468,26 @@ impl Test {
     pub fn step_code(&self, i: usize) -> &'static str {
         match self.kind {
             Kind::Complication => complication::ORDER.get(i).map_or("", |s| s.name()),
+            // The Positions Test's in the names chosen (#1994); Dynamic
+            // Poise's too where they name the 45° stops by the hour, and
+            // by the hour at the top, as its stand is turned, otherwise.
+            Kind::Positions => self.order.get(i).map_or("", |&p| p.code_in(self.names)),
+            Kind::Poise if !self.poise_by_top() => {
+                self.order.get(i).map_or("", |&p| p.code_in(self.names))
+            }
             k => self.order.get(i).map_or("", |&p| k.code(p)),
         }
+    }
+
+    /// Whether Dynamic Poise names its stops by the hour at the top, as
+    /// before: in Crown and Pendant, which name the 45° stops so. Hour Up
+    /// and Hour Down name them in their own way, with no H in Hour Down
+    /// (Hugh on #1994).
+    pub fn poise_by_top(&self) -> bool {
+        matches!(
+            self.names,
+            crate::app::position::Names::Crown | crate::app::position::Names::Pendant
+        )
     }
 
     /// Step `i` named in words: the position, or "Complication On".
@@ -474,7 +497,7 @@ impl Test {
             _ => self
                 .order
                 .get(i)
-                .map_or(String::new(), |p| p.name().to_string()),
+                .map_or(String::new(), |p| p.name_in(self.names).to_string()),
         }
     }
 
@@ -1030,7 +1053,11 @@ fn turn_title(test: &Test, i: usize) -> String {
             )
         }
         (Some(_), Kind::Poise) => format!("Done: {}", step_title_at(test, i)),
-        (Some(p), Kind::Positions) => format!("Next: {} ({})", p.name(), p.code()),
+        (Some(p), Kind::Positions) => format!(
+            "Next: {} ({})",
+            p.name_in(test.names),
+            p.code_in(test.names)
+        ),
         (None, Kind::Positions) => "All six positions measured".to_string(),
         (None, Kind::Poise) => "All eight positions measured".to_string(),
         (None, Kind::Complication) => "All three stretches measured".to_string(),
@@ -1086,6 +1113,16 @@ fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f3
                     1.0,
                 )
             }
+            Some(p) if test.kind == Kind::Poise && !test.poise_by_top() => (
+                turn_title(test, step),
+                format!(
+                    "Turn the watch 45°, to {}, then press Start {} Measurement. Until \
+                     then the strip marks it Not Used.",
+                    p.label_in(test.names),
+                    p.code_in(test.names),
+                ),
+                1.0,
+            ),
             Some(p) if test.kind == Kind::Poise => (
                 turn_title(test, step),
                 format!(
@@ -1103,7 +1140,7 @@ fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f3
                 format!(
                     "Turn the watch to it, then press Start {} Measurement. Until then \
                      the strip marks it Not Used.",
-                    p.code()
+                    p.code_in(test.names)
                 ),
                 1.0,
             ),
@@ -1427,6 +1464,7 @@ fn table_grid(
     (!poise).then(|| crate::reserve::dim_key(ui, t.beat_error_dimmed.iter().any(|d| *d)));
     let be_hint = crate::reserve::beat_error_hint(BEAT_ERROR_HEAD_HINT);
     let slots = table_slots(&t.rows, kind);
+    let names = crate::app::position::names(ui.ctx());
     // The Dynamic Poise table says how long each stop was read, as This
     // Take's does (Peter, 2026-11-18).
     let dur = poise && !t.durations.is_empty();
@@ -1448,7 +1486,9 @@ fn table_grid(
                 tops.push(ui.cursor().top());
                 match row.and_then(|i| Some((i, t.rows.get(i)?, table_cols::row_cells(t, i)?))) {
                     Some((i, (label, ..), [d, rate, from_mean, amp, be])) => {
-                        ui.label(RichText::new(label).color(pal.text));
+                        let also = p.map_or("", |p| p.also_in(names));
+                        ui.label(RichText::new(kind.shown_row(label, names)).color(pal.text))
+                            .on_hover_text(also);
                         if let Some(w) = c.dur.filter(|_| dur) {
                             right_in(ui, w, d, false, pal.text);
                         }
@@ -1467,6 +1507,7 @@ fn table_grid(
                     None => {
                         let label = p.map_or_else(String::new, |p| kind.row_label(p.core()));
                         let short = t.short.iter().find(|s| s.0 == label).map(|s| s.1);
+                        let label = kind.shown_row(&label, names);
                         pending_row(ui, (label, &c, dur, short), status.take(), live);
                     }
                 }
@@ -1692,8 +1733,11 @@ pub(crate) fn fact_lines(
     notes: &[String],
 ) {
     let pal = theme::pal(ui);
+    // Core writes these in Crown's names; shown in the names chosen, as
+    // the rows are (#1994).
+    let names = crate::app::position::names(ui.ctx());
     if let Some(sentence) = beat_error_max {
-        ui.label(RichText::new(sentence).color(pal.text))
+        ui.label(RichText::new(names.rename(sentence)).color(pal.text))
             .on_hover_text(
                 "The largest of the positions' beat errors, from the source the Average uses, \
                  and the position it was read in",
@@ -1714,7 +1758,7 @@ pub(crate) fn fact_lines(
         );
     }
     for n in notes {
-        ui.label(RichText::new(n).color(pal.text));
+        ui.label(RichText::new(names.rename(n)).color(pal.text));
     }
 }
 
@@ -2367,7 +2411,7 @@ fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> T
         largest_difference: ix.d_rate,
         largest_amplitude: ix.d_amplitude,
         beat_error_difference: ix.d_beat_error,
-        beat_error_max: ix.beat_error_max_sentence(),
+        beat_error_max: ix.beat_error_max_sentence(Default::default()),
         dvh_rate: ix.dvh_rate,
         dvh_amplitude: ix.dvh_amplitude,
         notes,
@@ -2674,6 +2718,7 @@ fn saved_about(s: &FullWind, about: &About) -> About {
         calibre: or(&s.calibre, &about.calibre),
         bph: s.bph.or(about.bph),
         lift_angle_deg: s.lift_angle_deg.unwrap_or(about.lift_angle_deg),
+        names: about.names,
     }
 }
 
@@ -2700,6 +2745,7 @@ fn csv_head(about: &About) -> csv_report::Head {
         calibre: about.calibre.clone(),
         bph: about.bph,
         lift_angle_deg: Some(about.lift_angle_deg),
+        names: about.names,
         ..Default::default()
     }
 }
@@ -2817,6 +2863,7 @@ fn report_header(
             .then_some(about.lift_angle_deg),
         settle_s: lengths.map(|l| l.0),
         measure_s: lengths.map(|l| l.1),
+        names: about.names,
     }
 }
 
