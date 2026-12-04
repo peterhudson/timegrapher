@@ -300,7 +300,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
         } else {
             assert!(
                 hover.contains(
-                    "Beat Error from the Unlock. The Beat Error average is over the 2 \
+                    "Beat Error from the Unlock. The Beat Error figures across positions use only the 2 \
                      positions read from the unlock; Dial Down (DD), read from the drop, \
                      is left out."
                 ),
