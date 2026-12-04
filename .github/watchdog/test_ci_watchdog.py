@@ -129,6 +129,12 @@ class Plan(unittest.TestCase):
         self.assertIn("`mode`", why)
         self.assertIn("after every step had passed", why)
 
+    def test_a_lost_finish_with_a_skipped_step_is_rerun(self):
+        jobs, annotations = lost_finish()
+        jobs[0]["steps"][4]["conclusion"] = "skipped"
+        self.assertEqual(watchdog.plan(ci_run(conclusion="cancelled"), jobs, annotations, False)[0],
+                         "rerun")
+
     def test_a_job_that_timed_out_inside_a_step_is_not_rerun(self):
         jobs, annotations = lost_finish()
         # A hang: the step was still running when the limit hit.
@@ -163,6 +169,17 @@ class Plan(unittest.TestCase):
         [(path, body)] = api.posts
         self.assertEqual(path, "/issues/7/comments")
         self.assertIn("after every step had passed", body["body"])
+
+    def test_a_lost_finish_on_main_gives_up_without_a_failed_on_main_report(self):
+        jobs, annotations = lost_finish()
+        run = ci_run(event="push", head_branch="main", pull_requests=[], conclusion="cancelled",
+                     run_attempt=3)
+        api = FakeAPI(run, jobs, annotations)
+        self.assertEqual(watchdog.completed(api, 50, log=quiet), "give-up")
+        [(path, body)] = api.posts
+        self.assertEqual(path, "/issues")
+        self.assertEqual(body["title"], "CI stalled")
+        self.assertNotIn(watchdog.MAIN_FAILED_ISSUE, body["body"])
 
     def test_one_real_failure_beside_a_stall_blocks_the_rerun(self):
         jobs, annotations = macos_stall()

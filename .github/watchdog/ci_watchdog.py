@@ -3,9 +3,11 @@
 A failed or cancelled CI job is re-run only when GitHub's own annotation on it
 says the runner was never acquired or was lost, or the job hit its time limit
 after every step had passed; a job that ran and failed is never re-run. A job
-on main that failed on its own is flagged on an open "CI failed on main" issue: main's CI, unlike a pull request's, has no one
-waiting on it, and pull requests read only a cut of the corpus (ci.yml). Runs from ci-watchdog.yml with main's copy of this file and the
-workflow token: it reads no pull-request code. Standard library only.
+on main that failed on its own is flagged on an open "CI failed on main"
+issue: main's CI, unlike a pull request's, has no one waiting on it, and pull
+requests read only a cut of the corpus (ci.yml). Runs from ci-watchdog.yml
+with main's copy of this file and the workflow token: it reads no
+pull-request code. Standard library only.
 
   ci_watchdog.py completed RUN_ID   a CI run just finished
   ci_watchdog.py sweep              look for CI jobs queued too long, and
