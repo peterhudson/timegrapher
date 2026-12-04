@@ -14,6 +14,12 @@ pub const BPH_RANGE: std::ops::RangeInclusive<u32> = 12_000..=72_000;
 /// Why a beat rate outside [`BPH_RANGE`] is refused.
 pub const BPH_RANGE_TEXT: &str = "beat rate must be a whole number from 12000 to 72000 bph";
 
+/// [`BPH_RANGE_TEXT`] as a sentence of its own, first letter capitalised:
+/// the app's status bar where a typed rate is refused (Hugh 124 on #2224).
+pub fn bph_refused_text() -> String {
+    crate::reading_text::capitalised(BPH_RANGE_TEXT)
+}
+
 /// Why a beat rate `whose` gives (`the IWC 9520's`, `Grandpa's`) is
 /// not read at: it lies outside [`BPH_RANGE`], so it is set aside.
 pub fn bph_set_aside_text(whose: &str, bph: u32) -> String {

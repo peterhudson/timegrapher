@@ -1107,7 +1107,10 @@ impl TimegrapherApp {
                     .small()
                     .color(pal.text_tertiary),
             )
-            .on_hover_text(self.bph_hint());
+            .on_hover_text(format!(
+                "{} Widen the window to type a rate.",
+                self.bph_hint()
+            ));
             // Short, as the menu is the watch's: the rate set, Auto, and
             // the other standard rates one level down.
             let mut bph = self.bench.take.bph;
@@ -1292,7 +1295,7 @@ impl TimegrapherApp {
                 ui.menu_button(found, |ui| {
                     // A beat rate picked closes the menu, as a calibre does.
                     let was = bph;
-                    bph_choices(ui, &mut bph);
+                    fields::bph_choices(ui, &mut bph, true);
                     if bph != was {
                         ui.close();
                     }
@@ -1395,12 +1398,12 @@ impl TimegrapherApp {
             }
             (None, Some(_)) => {
                 "Beats per hour: Auto, found from the first seconds of beats as the nearest \
-                 standard rate. Pick a rate to set it, for a watch that beats at an unusual \
-                 rate or runs far off."
+                 standard rate. Type a rate, or pick one with ⏷, to set it, for a watch that \
+                 beats at an unusual rate or runs far off."
             }
             (None, None) => {
-                "Beats per hour: Auto finds it from the first few seconds of beats. Pick a \
-                 rate to set it."
+                "Beats per hour: Auto finds it from the first few seconds of beats. Type a \
+                 rate, or pick one with ⏷, to set it."
             }
         }
     }
@@ -1478,12 +1481,10 @@ impl TimegrapherApp {
         let shown = self.bph_shown(auto);
         let text_w = words_w(ui, &shown);
         let sp = ui.spacing();
-        // ComboBox's width leaves out its padding and ▾.
-        let chrome = 2.0 * sp.button_padding.x + sp.icon_width + sp.icon_spacing;
         let bph_w = if bph_set {
             text_w + 4.0
         } else {
-            text_w + 8.0 + chrome
+            text_w + fields::COMBO_CHROME_W
         };
         let lift_w = if both {
             ui.available_width() - bph_w - sp.item_spacing.x
@@ -1528,20 +1529,19 @@ impl TimegrapherApp {
             card_fact(ui, "", shown, &hover, ui.available_width());
             return;
         }
-        let mut bph = self.bench.take.bph;
-        egui::ComboBox::from_id_salt("bph")
-            // The rest of the row, so it ends on the card's right edge as
-            // the Calibre pop-up does (its width is the outer width).
-            .width(ui.available_width())
-            // Tall enough for every rate, as in the menus that list them.
-            .height(480.0)
-            .selected_text(shown)
-            .show_ui(ui, |ui| bph_choices(ui, &mut bph))
-            .response
-            .on_hover_text(format!("{}{saved_to}", self.bph_hint()));
-        if bph != self.bench.take.bph {
-            self.change_bph(bph);
-            self.save_card_to_watch();
+        // The rest of the row, so it ends on the card's right edge as the
+        // Calibre pop-up does.
+        let (resp, set) =
+            fields::bph_field(ui, "bph", self.bench.take.bph, &shown, ui.available_width());
+        resp.on_hover_text(format!("{}{saved_to}", self.bph_hint()));
+        match set {
+            Some(Ok(bph)) if bph != self.bench.take.bph => {
+                self.change_bph(bph);
+                self.save_card_to_watch();
+            }
+            // Refused: the box puts back its rate, the status bar says why.
+            Some(Err(why)) => self.error(why),
+            _ => {}
         }
     }
 

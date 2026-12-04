@@ -1966,11 +1966,21 @@ pub fn form(ctx: &egui::Context, f: &mut Form, cal: &mut Calibres) -> Option<For
                 .font(theme::semibold(15.0)),
         );
         ui.add_space(6.0);
-        crate::theme::scroll(egui::ScrollArea::vertical())
+        let refused = crate::theme::scroll(egui::ScrollArea::vertical())
             .max_height(420.0)
             .show(ui, |ui| {
                 ui.push_id("watch form fields", |ui| fields(ui, &mut f.watch, cal))
-            });
+                    .inner
+            })
+            .inner;
+        // A beat rate typed and refused says why under the fields, as a
+        // save that fails does; a rate taken clears it.
+        let said = timegrapher_core::input_domain::bph_refused_text();
+        match refused {
+            Some(Some(why)) => f.error = Some(why),
+            Some(None) if f.error.as_deref() == Some(said.as_str()) => f.error = None,
+            _ => {}
+        }
         if let Some(e) = &f.error {
             theme::alert_label(ui, theme::Alert::Bad, e, false);
         }
@@ -2002,7 +2012,9 @@ pub fn form(ctx: &egui::Context, f: &mut Form, cal: &mut Calibres) -> Option<For
 const FROM_CALIBRE: &str =
     "Set by the calibre: pick another calibre, or change it in Manage Calibres…";
 
-fn fields(ui: &mut egui::Ui, w: &mut Watch, cal: &mut Calibres) {
+/// The form's fields; where a beat rate was typed or picked, the words
+/// that refused it, or None where it was taken ([`bph_row`]).
+fn fields(ui: &mut egui::Ui, w: &mut Watch, cal: &mut Calibres) -> Option<Option<String>> {
     let pal = theme::pal(ui);
     theme::row(
         ui,
@@ -2038,7 +2050,7 @@ fn fields(ui: &mut egui::Ui, w: &mut Watch, cal: &mut Calibres) {
     let given = given(w.calibre.as_deref().unwrap_or_default());
     w.hold_calibre(given);
     lift_row(ui, w, given);
-    bph_row(ui, w, given);
+    let refused = bph_row(ui, w, given);
     own_fields(ui, w);
     let mut notes = w.notes.clone().unwrap_or_default();
     ui.label("Notes");
@@ -2058,6 +2070,7 @@ fn fields(ui: &mut egui::Ui, w: &mut Watch, cal: &mut Calibres) {
         .small()
         .color(pal.text_secondary),
     );
+    refused
 }
 
 /// The watch's lift angle: the calibre's (`given`) where it gives one,
@@ -2101,8 +2114,10 @@ fn lift_row(ui: &mut egui::Ui, w: &mut Watch, given: FromCalibre) {
 }
 
 /// The watch's beat rate: the calibre's (`given`) where it gives one,
-/// else set here.
-fn bph_row(ui: &mut egui::Ui, w: &mut Watch, given: FromCalibre) {
+/// else set here. Where a rate was typed or picked, the words that refused
+/// it, or None where it was taken.
+fn bph_row(ui: &mut egui::Ui, w: &mut Watch, given: FromCalibre) -> Option<Option<String>> {
+    let mut refused = None;
     theme::row(
         ui,
         "Beat Rate",
@@ -2115,21 +2130,28 @@ fn bph_row(ui: &mut egui::Ui, w: &mut Watch, given: FromCalibre) {
                 ui.label(format!("{b} bph from the calibre"))
                     .on_hover_text(FROM_CALIBRE);
             }
-            // Shown only when the calibre gives none, offering the
-            // standard rates: core's `Watch::set_bph` refusal can't apply.
+            // Shown only when the calibre gives none, so core's
+            // `Watch::set_bph` refusal can't apply: a rate typed, read as
+            // the Calibre card's is, or picked (Hugh 124 on #2224).
             None => {
-                egui::ComboBox::from_id_salt("form bph")
-                    .selected_text(w.bph.map_or("Auto".to_string(), |b| format!("{b} bph")))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut w.bph, None, "Auto");
-                        for b in timegrapher_core::beats::STANDARD_BPH {
-                            ui.selectable_value(&mut w.bph, Some(b), format!("{b} bph"));
-                        }
-                    });
+                let shown = w.bph.map_or("Auto".to_string(), |b| format!("{b} bph"));
+                match fields::bph_field(ui, "form bph", w.bph, &shown, FORM_BPH_W).1 {
+                    Some(Ok(bph)) => {
+                        w.bph = bph;
+                        refused = Some(None);
+                    }
+                    Some(Err(why)) => refused = Some(Some(why)),
+                    None => {}
+                }
             }
         },
     );
+    refused
 }
+
+/// The watch form's Beat Rate field's width: room for `Auto` and every
+/// rate it takes, and its ▾.
+const FORM_BPH_W: f32 = 140.0;
 
 /// The fields the user added, each with its label, value and kind, to
 /// remove or move up.

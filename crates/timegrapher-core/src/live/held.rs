@@ -40,12 +40,7 @@ impl LiveAnalyzer {
     /// beats; none when there is none or it doesn't stand.
     pub(super) fn back_to_held(&mut self, bph: Option<u32>) -> Option<bool> {
         let (was, _) = self.held.0.as_ref()?;
-        let stands = bph == was.cfg.analysis.bph
-            || match bph {
-                Some(b) => Some(b) == was.bph,
-                None => was.found_bph,
-            };
-        if !stands {
+        if bph != was.cfg.analysis.bph && !was.stands_at(bph) {
             return None;
         }
         let (mut was, _) = self.held.0.take()?;

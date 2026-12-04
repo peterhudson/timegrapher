@@ -2186,3 +2186,56 @@ fn the_chip_names_the_readings_beat_rate_heard() {
     seen.dedup();
     assert!(seen.len() >= 3, "{seen:?}");
 }
+
+/// An opened take read on Auto, set to the rate it already reads at and
+/// then back to Auto, keeps its beats and gives its first reading again
+/// exactly (#2452; Norm 149 on #2223, step 5 point 4): Auto found that
+/// rate, so the beats stand. A log read at a set rate still listens
+/// afresh back on Auto, as a rate set by hand does.
+#[test]
+fn an_opened_take_set_to_its_rate_and_back_to_auto_keeps_its_beats() {
+    let watch = generate(
+        &SynthConfig {
+            duration_s: 30.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let log = crate::stream::analyze_samples(
+        &watch.samples,
+        48_000,
+        &crate::stream::StreamConfig::default(),
+    );
+    let mut a = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
+    let first = a.reading_at(30.0, 10.0);
+    let beats = a.beats().len();
+    assert!(beats > 200, "{beats}");
+    assert_eq!(first.bph, Some(28_800), "{first:?}");
+    assert!(first.rate_s_per_day.is_some(), "{first:?}");
+    a.set_bph(Some(28_800));
+    assert_eq!(a.beats().len(), beats, "set to its own rate");
+    a.set_bph(None);
+    assert_eq!(a.beats().len(), beats, "back on Auto");
+    let again = a.reading_at(30.0, 10.0);
+    assert_eq!(
+        (
+            again.rate_s_per_day,
+            again.amplitude_deg,
+            again.beat_error_ms
+        ),
+        (
+            first.rate_s_per_day,
+            first.amplitude_deg,
+            first.beat_error_ms
+        )
+    );
+    assert_eq!(again.bph_set, None);
+    // Read at a set rate, the log's rate was not found by Auto.
+    let mut cfg = LiveConfig::default();
+    cfg.analysis.bph = Some(28_800);
+    let mut set = LiveAnalyzer::from_log(log, cfg);
+    assert!(set.beats().len() > 200);
+    set.set_bph(None);
+    assert!(set.beats().is_empty(), "Auto listens afresh");
+}
