@@ -14,6 +14,18 @@ use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use serde::Serialize;
 use std::sync::{Arc, LazyLock, Mutex};
 
+#[path = "beats/slide.rs"]
+mod slide;
+pub(crate) use slide::Carried;
+use slide::{Slide, SLID_QUALITY};
+
+/// A peak the tracker found: seconds, its match, and where the watch's
+/// line had it due, seconds, when it is slid ([`Slide`]).
+type Found = (f64, f32, Option<f64>, Option<f64>);
+/// A watch's line in samples ([`Slide::line_out`]): a beat of each side,
+/// the period, and its scatter.
+type Line = ([f64; 2], f64, f64);
+
 /// Standard beat rates in vibrations (beats) per hour.
 pub const STANDARD_BPH: [u32; 11] = [
     12000, 14400, 17280, 18000, 19800, 21600, 25200, 28800, 36000, 43200, 72000,
@@ -194,6 +206,15 @@ impl Beat {
     pub fn is_good(&self) -> bool {
         self.quality > JUMP_QUALITY
     }
+
+    /// Whether the track took this beat as it took a good one: good, or
+    /// good but slid off the watch's line ([`slide::SLID_QUALITY`]). What
+    /// says noise or watch (the timing scatter its lead and no-watch
+    /// verdicts read) reads every beat the track took; the rate fit and
+    /// the jump search read only good ones (Norm on #2862).
+    pub fn is_tracked(&self) -> bool {
+        self.is_good() || self.quality == SLID_QUALITY
+    }
 }
 
 /// Track one peak per beat in `x`, starting near the strongest peak of the
@@ -217,10 +238,6 @@ impl Beat {
 /// stretch that opens on silence, or falls silent, does not take the noise
 /// for the beat. Without it, as for a take's first stretch and live
 /// listening's short windows, every peak may be a beat.
-#[expect(
-    clippy::too_many_lines,
-    reason = "over the limit before it was set; split it (architecture guide, section 12)"
-)]
 pub(crate) fn track_peaks(
     x: &[f32],
     fs: f64,
@@ -228,10 +245,30 @@ pub(crate) fn track_peaks(
     gate: Option<f64>,
     level: Option<f32>,
 ) -> (Vec<(f64, f32)>, Option<f32>) {
+    let (peaks, level, _) = track_slides(x, fs, beat, gate, level, None);
+    (peaks.into_iter().map(|(t, v, ..)| (t, v)).collect(), level)
+}
+
+/// [`track_peaks`], with where the watch's line had each slid peak due
+/// and where it has each peak due, seconds ([`Slide`]); `None` for a
+/// peak on the line, or before the line was founded; `carried`, the
+/// line an earlier read left ([`Slide::carrying`]).
+#[expect(
+    clippy::too_many_lines,
+    reason = "over the limit before it was set; split it (architecture guide, section 12)"
+)]
+fn track_slides(
+    x: &[f32],
+    fs: f64,
+    beat: f64,
+    gate: Option<f64>,
+    level: Option<f32>,
+    carried: Option<Line>,
+) -> (Vec<Found>, Option<f32>, Option<Line>) {
     let n = x.len();
     let start_span = (beat * fs * 1.5) as usize;
     let Some((first, _)) = argmax(x, 0, start_span) else {
-        return (Vec::new(), level);
+        return (Vec::new(), level, None);
     };
     // Found peaks with the number of the beat each one is, and whether
     // later beats may be predicted from it (not from one found by the beat
@@ -252,6 +289,8 @@ pub(crate) fn track_peaks(
     // A slow average of the match halfway between beats, where a watch
     // is silent: the noise, measured only while the track holds.
     let mut noise: Option<f32> = None;
+    // Where the track was carried off the watch ([`Slide`]).
+    let mut slide = Slide::carrying(carried);
     let half = 0.3 * beat * fs;
     while pred + half < n as f64 {
         // With a level to judge by, a track lost (a long run missed) looks
@@ -343,6 +382,10 @@ pub(crate) fn track_peaks(
             || out.len() < 4
             || (t - pred).abs() < MAX_OFFSET * per
             || misses >= MAX_MISSES && !weak && peaked;
+        if take {
+            let steers = gate.is_none() && !weak;
+            slide.found((t, k), per, BEAT_WINDOW_S * fs, steers, rescued);
+        }
         if take && !weak {
             let anchors = out.iter().rev().filter(|o| o.3).take(3);
             // Nothing heard times nothing: in digital silence the gate's
@@ -400,12 +443,14 @@ pub(crate) fn track_peaks(
         let after = strong.get(at).copied().unwrap_or(i64::MAX / 2);
         after - before > MAX_MISSES as i64
     };
+    let line = slide.line_out();
     let peaks = out
         .into_iter()
-        .filter(|o| !(o.4 && in_silence(o.2)))
-        .map(|(t, v, ..)| (t / fs, v))
+        .zip(slide.finish())
+        .filter(|(o, _)| !(o.4 && in_silence(o.2)))
+        .map(|((t, v, ..), (slid, due))| (t / fs, v, slid.map(|d| d / fs), due.map(|d| d / fs)))
         .collect();
-    (peaks, level)
+    (peaks, level, line)
 }
 
 fn rms(x: &[f32]) -> f32 {
@@ -706,20 +751,9 @@ pub(crate) fn drop_offset(template: &[f32], fs: f64, origin: usize) -> Option<f6
 
 /// Find every beat by correlating with a given template, on sound that
 /// follows sound already tracked, whose typical beat matched the template
-/// at `level`: returns the beats
-/// and the level to carry on to the sound after. A stretch heard as
-/// silence then gives no beats, rather than the noise's peaks (#609).
-pub fn detect_after(
-    env: &[f32],
-    fs: f64,
-    bph: u32,
-    template: &[f32],
-    level: Option<f32>,
-) -> (Vec<Beat>, Option<f32>) {
-    detect_after_at(env, fs, bph, template, None, level, 0.0)
-}
-
-/// [`detect_after`] on sound that starts `off` seconds into the take, so
+/// at `level`: returns the beats and the level to carry on to the sound
+/// after. A stretch heard as silence then gives no beats, rather than the
+/// noise's peaks (#609). The sound starts `off` seconds into the take, so
 /// that each beat is put on its drop on the take's own grid of
 /// [`DROP_BLOCK_S`] ([`onto_the_drop`]), the same however the sound is
 /// cut into reads; with a co-axial's `sides`, on the sound its own side's
@@ -733,19 +767,52 @@ pub fn detect_after_at(
     level: Option<f32>,
     off: f64,
 ) -> (Vec<Beat>, Option<f32>) {
+    let (beats, level, _) = detect_carried(env, fs, bph, template, sides, level, off, None);
+    (beats, level)
+}
+
+/// [`detect_after_at`] with the watch's line `carried` from an earlier
+/// read of the take, on the take's clock ([`Carried`]), and the line this
+/// read leaves on it, for the next.
+#[expect(clippy::too_many_arguments, reason = "detect_after_at's, and the line")]
+pub(crate) fn detect_carried(
+    env: &[f32],
+    fs: f64,
+    bph: u32,
+    template: &[f32],
+    sides: Option<&crate::templates::Sides>,
+    level: Option<f32>,
+    off: f64,
+    carried: Option<Carried>,
+) -> (Vec<Beat>, Option<f32>, Option<Carried>) {
     let beat = 3600.0 / bph as f64;
     // Pass 2: correlate with the zero-mean template and track its peaks.
     let mean = template.iter().sum::<f32>() / template.len().max(1) as f32;
     let zm: Vec<f32> = template.iter().map(|v| v - mean).collect();
     let corr = correlate(env, &zm);
     let pre = PRE_S * fs;
-    let (peaks, level) = track_peaks(&corr, fs, beat, None, level);
+    // A read past a take's start goes on from where the watch was heard.
+    // The take's clock against this read's samples of the correlation.
+    let clock = off + pre / fs;
+    let into = carried.map(|c| {
+        (
+            c.phase.map(|t| (t - clock) * fs),
+            c.period * fs,
+            c.scatter * fs,
+        )
+    });
+    let (peaks, level, line) = track_slides(&corr, fs, beat, None, level, into);
+    let line = line.map(|(at, p, sd)| Carried {
+        phase: at.map(|t| t / fs + clock),
+        period: p / fs,
+        scatter: sd / fs,
+    });
     let mut q: Vec<f32> = peaks.iter().map(|p| p.1).collect();
     let typical = median_f32(&mut q).max(f32::MIN_POSITIVE);
 
     let mut beats = Vec::with_capacity(peaks.len());
     let mut index = 0i64;
-    for (k, &(t, v)) in peaks.iter().enumerate() {
+    for (k, &(t, v, ..)) in peaks.iter().enumerate() {
         if k > 0 {
             index += beats_on(t - peaks[k - 1].0, beat);
         }
@@ -756,12 +823,72 @@ pub fn detect_after_at(
         });
     }
     keep_sides_on_one_sound(&corr, fs, typical, &mut beats);
+    // A slid beat is never good ([`Slide`]), unless keeping its side on
+    // one sound moved it back onto the line, where the watch's beat is.
+    let slid: Vec<bool> = beats
+        .iter()
+        .zip(&peaks)
+        .map(|(b, p)| {
+            p.2.is_some_and(|due| (b.time - pre / fs - due).abs() >= BEAT_WINDOW_S)
+        })
+        .collect();
     match sides {
         Some(s) => crate::templates::onto_own_side(env, fs, s, &mut beats, off),
         None => onto_the_drop(env, fs, template, &mut beats, off),
     }
-    (beats, level)
+    // Moving each beat onto its drop moves the watch's beats by about the
+    // same, each side. Near where the track was off the line, one moved
+    // further from the line than the window was moved onto another sound
+    // in the noise, not the watch's drop, and is not good either.
+    let from_line: Vec<Option<f64>> = beats
+        .iter()
+        .zip(&peaks)
+        .map(|(b, p)| p.3.map(|due| b.time - pre / fs - due))
+        .collect();
+    let sides: Vec<usize> = beats.iter().map(|b| side(b.index)).collect();
+    for (b, not_watch) in beats
+        .iter_mut()
+        .zip(off_the_watch(&slid, &from_line, &sides))
+    {
+        if not_watch && b.is_good() {
+            b.quality = SLID_QUALITY;
+        }
+    }
+    (beats, level, line)
 }
+
+/// Which beats are not the watch's, of those [`detect_carried`] found:
+/// each one `slid` ([`Slide`]), and each one within [`NEAR_SLIDE`] of a
+/// slid one that moving onto its drop took further from the watch's line
+/// than the window was moved, by [`BEAT_WINDOW_S`] or more: onto another
+/// sound in the noise, not the watch's drop. Each side's move is the median
+/// of its beats not slid; `from_line` is each beat's time from the line,
+/// s, after the move, and `sides` its side.
+fn off_the_watch(slid: &[bool], from_line: &[Option<f64>], sides: &[usize]) -> Vec<bool> {
+    let moved: [Option<f64>; 2] = [0, 1].map(|s| {
+        crate::dsp::median_of(
+            (0..slid.len())
+                .filter(|&i| sides[i] == s && !slid[i])
+                .filter_map(|i| from_line[i]),
+        )
+    });
+    (0..slid.len())
+        .map(|i| {
+            let near = slid[i.saturating_sub(NEAR_SLIDE)..(i + NEAR_SLIDE + 1).min(slid.len())]
+                .contains(&true);
+            let strayed = near
+                && moved[sides[i]]
+                    .zip(from_line[i])
+                    .is_some_and(|(m, r)| (r - m).abs() >= BEAT_WINDOW_S);
+            slid[i] || strayed
+        })
+        .collect()
+}
+
+/// Beats either side of a slid one ([`Slide`]) where a beat moved onto
+/// its drop off the line is not good ([`detect_after_at`]): those the
+/// track found as it came out of the noise.
+const NEAR_SLIDE: usize = 8;
 
 /// The template's drop on its own, from this long before it ...
 const DROP_PRE_S: f64 = 0.002;

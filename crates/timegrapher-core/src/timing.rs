@@ -128,7 +128,12 @@ fn solve(beats: &[&Beat]) -> Option<[f64; 3]> {
 /// Robust fit: beats with low template correlation are left out, then
 /// beats more than 5 robust SDs from the fit, and the fit is repeated.
 fn fit_coef(beats: &[Beat]) -> Option<([f64; 3], Vec<&Beat>)> {
-    let mut sel: Vec<&Beat> = beats.iter().filter(|b| b.is_good()).collect();
+    fit_coef_of(beats, Beat::is_good)
+}
+
+/// [`fit_coef`] over the beats `keep` takes.
+fn fit_coef_of(beats: &[Beat], keep: fn(&Beat) -> bool) -> Option<([f64; 3], Vec<&Beat>)> {
+    let mut sel: Vec<&Beat> = beats.iter().filter(|b| keep(b)).collect();
     let mut coef = solve(&sel)?;
     for _ in 0..2 {
         let res: Vec<f64> = sel.iter().map(|b| residual(b, &coef)).collect();
@@ -300,9 +305,12 @@ fn fit_of(coef: &[f64; 3], sel: &[&Beat], period: f64, bph: u32) -> TimingFit {
 /// whole-take rate. The halves' difference is blind to any cycle that
 /// repeats every half window, and of the rates blind to them it has the
 /// least variance; on white timing scatter its spread is 2/sqrt(3) of
-/// the straight line's. Beat error and jitter stay the straight line's.
+/// the straight line's. Beat error stays the straight line's; the jitter
+/// is the straight line's through every beat the track took, slid ones
+/// too ([`Beat::is_tracked`]), as it says noise or watch (Norm on #2862).
 /// None when either half has no beat the fit kept.
 pub fn window_fit(beats: &[Beat], bph: u32, middle: f64) -> Option<TimingFit> {
+    let took = fit_coef_of(beats, Beat::is_tracked);
     let (coef, sel) = fit_coef(beats)?;
     // Sums of index and residual in each half, and its beats.
     let mut sums = [[0.0; 3]; 2];
@@ -319,7 +327,12 @@ pub fn window_fit(beats: &[Beat], bph: u32, middle: f64) -> Option<TimingFit> {
     let mean = |h: [f64; 3], k: usize| h[k] / h[2];
     let beats_apart = mean(late, 0) - mean(early, 0);
     let period = coef[1] + (mean(late, 1) - mean(early, 1)) / beats_apart;
-    Some(fit_of(&coef, &sel, period, bph))
+    let mut f = fit_of(&coef, &sel, period, bph);
+    if let Some((c, took)) = took {
+        let res: Vec<f64> = took.iter().map(|b| residual(b, &c)).collect();
+        f.jitter_us = robust_sd(&res) * 1e6;
+    }
+    Some(f)
 }
 
 /// Signed beat error alone, ms, for runs too short to need the rate.

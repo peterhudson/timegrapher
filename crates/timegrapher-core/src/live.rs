@@ -1686,7 +1686,7 @@ impl LiveAnalyzer {
             if any_clipped && Clipping::measure(x, fs, std::slice::from_ref(b)).beats > 0 {
                 self.clipped.push(t);
             }
-            if b.is_good() {
+            if b.is_tracked() {
                 let even = b.index.rem_euclid(2) == 0;
                 if let Some(w) = profile::snippet(env, fs, b.time, win) {
                     self.snippets.push_back((t, even, win, w.to_vec()));
