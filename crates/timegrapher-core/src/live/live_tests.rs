@@ -2269,3 +2269,34 @@ fn a_held_reading_comes_back_with_its_rates_source() {
     assert_eq!(a.beats().len(), beats, "the held reading back");
     assert_eq!(a.cfg.analysis.bph_from, Some(BphFrom::Standard));
 }
+
+/// An opened take read on Auto, set to another rate and back to Auto:
+/// the other rate starts the reading again, which leaves the log's Auto
+/// behind (`start_again`), so Auto brings back the held reading with all
+/// its beats rather than standing on the restart (Vernon 195 on #2950).
+#[test]
+fn an_opened_take_set_to_another_rate_and_back_to_auto_brings_it_back() {
+    let watch = generate(
+        &SynthConfig {
+            duration_s: 30.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let log = crate::stream::analyze_samples(
+        &watch.samples,
+        48_000,
+        &crate::stream::StreamConfig::default(),
+    );
+    let mut a = LiveAnalyzer::from_log(log, LiveConfig::default());
+    let first = a.reading_at(30.0, 10.0);
+    let beats = a.beats().len();
+    assert!(beats > 200, "{beats}");
+    a.set_bph(Some(18_000));
+    assert!(a.beats().is_empty(), "18000 starts again");
+    a.set_bph(None);
+    assert_eq!(a.beats().len(), beats, "back on Auto");
+    let again = a.reading_at(30.0, 10.0);
+    assert_eq!(again.rate_s_per_day, first.rate_s_per_day);
+}

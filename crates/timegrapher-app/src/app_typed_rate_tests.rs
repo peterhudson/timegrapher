@@ -199,8 +199,11 @@ fn read_whole(app: &mut TimegrapherApp) {
 }
 
 /// A take opened on Auto, set to its own rate typed, then Auto again:
-/// read again at each, its beats kept, and back on Auto it gives its
-/// first reading exactly (#2452; Norm 149, step 5 point 4).
+/// the app reads an opened take whole again at each rate, so back on
+/// Auto it gives its first reading exactly (Norm 149, step 5 point 4).
+/// That re-read never reaches the live round trip #2452 broke; core's
+/// `an_opened_take_set_to_its_rate_and_back_to_auto_keeps_its_beats`
+/// proves that fix (Vernon 195 on #2950).
 #[test]
 fn an_opened_take_typed_its_rate_and_back_to_auto_reads_as_before() {
     let ctx = themed();
@@ -235,4 +238,87 @@ fn a_take_at_a_typed_rate_opens_at_it() {
     let a = |r: &LiveReading| format!("{:.0}", r.amplitude_deg.unwrap());
     assert_eq!(a(&r), a(&live));
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A Calibre card too narrow for the Beat Rate field: the rate heads the
+/// Calibre menu, and a rate typed earlier heads its rates, ticked (Hugh
+/// 124 on #2224; Vernon 195 on #2950).
+#[test]
+fn a_narrow_cards_menu_heads_with_the_rate_typed() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.bph = Some(17_570);
+    app.reset_session(48000, "syn".into());
+    let at = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        app.bench.panes_view.readings_pinned = true;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(800.0, 1000.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| app.panels(ctx));
+        out.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let find = |texts: &[(String, egui::Rect)], words: &str| {
+        texts
+            .iter()
+            .find(|t| t.0 == words)
+            .map(|t| t.1)
+            .unwrap_or_else(|| panic!("{words}: {texts:?}"))
+    };
+    let click = |p: egui::Pos2| {
+        vec![
+            egui::Event::PointerMoved(p),
+            egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+    at(&mut app, vec![]);
+    let texts = at(&mut app, vec![]);
+    assert!(
+        !texts.iter().any(|t| t.0 == "17570 bph"),
+        "no Beat Rate field at 800: {texts:?}"
+    );
+    let calibre = find(&texts, "Not Set");
+    at(&mut app, click(calibre.center()));
+    at(&mut app, vec![]);
+    let texts = at(&mut app, vec![]);
+    let row = find(&texts, "Beat Rate: 17570 bph");
+    let mut texts = Vec::new();
+    for _ in 0..4 {
+        texts = at(&mut app, vec![egui::Event::PointerMoved(row.center())]);
+    }
+    let typed = find(&texts, "✓ 17570 bph");
+    let auto = find(&texts, "Auto: found from the beats");
+    assert!(typed.top() < auto.top(), "first: {typed:?} {auto:?}");
+    // One rate ticked: the one typed (the calibre list ticks Not Set).
+    let rates = |t: &&(String, egui::Rect)| t.0.ends_with(" bph") || t.0.starts_with("✓ Auto");
+    let ticked: Vec<_> = texts
+        .iter()
+        .filter(rates)
+        .filter(|t| t.0.starts_with('✓'))
+        .collect();
+    assert_eq!(ticked.len(), 1, "{ticked:?}");
 }
