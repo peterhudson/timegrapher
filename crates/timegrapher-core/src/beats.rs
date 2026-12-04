@@ -160,14 +160,24 @@ fn guess_plans(l: usize) -> (Arc<dyn RealToComplex<f64>>, Arc<dyn ComplexToReal<
 /// the slowest standard rate's beat, so a stretch of a watch holds a beat.
 pub(crate) const ONSET_BLOCK_S: f64 = 1.0;
 
-/// Where sound starts in `env`, samples: the first sample that is not an
-/// exact zero from the start of the first [`ONSET_BLOCK_S`] stretch whose
-/// loudest point reaches a quarter of the loud stretches' (the 90th
-/// percentile of the stretches' loudest points, by core's one rule,
-/// [`crate::dsp::quantile_f32`]).
-/// So digital silence or a low noise before a watch is placed is passed
-/// over, also where the silence ends inside that stretch (#2836). `None`
-/// when the envelope is all zero.
+/// How far before the first loud point [`sound_onset`] starts the read,
+/// seconds, never before the start of the stretch that point is in. A
+/// watch whose sound starts in that much of its stretch reads as it did
+/// when the read started at the stretch (Ike 72 on #2881: from 0.05 s, one
+/// corpus take's amplitude moved 13 degrees). A quieter lead this long is
+/// under one and a half beats at 36,000 bph, so the tracker's first search
+/// still holds the watch's first beat.
+pub(crate) const ONSET_LEAD_S: f64 = 0.1;
+
+/// Where sound starts in `env`, samples: [`ONSET_LEAD_S`] before the first
+/// point that reaches a quarter of the loud level (the 90th percentile of
+/// the loudest points of [`ONSET_BLOCK_S`] stretches, by core's one rule,
+/// [`crate::dsp::quantile_f32`]), but not before the stretch that point is
+/// in, nor before digital silence that opens that stretch ends (#2836).
+/// So a noise under that level before a watch is placed is passed over to
+/// near the watch's first beat, not only to the start of the stretch it
+/// ends in (#2881). A noise that reaches that level starts it.
+/// `None` when the envelope is all zero.
 pub fn sound_onset(env: &[f32], fs: f64) -> Option<usize> {
     let w = ((ONSET_BLOCK_S * fs) as usize).max(1);
     let tops: Vec<f32> = env
@@ -183,8 +193,11 @@ pub fn sound_onset(env: &[f32], fs: f64) -> Option<usize> {
     if loud <= 0.0 {
         return None;
     }
-    let block = tops.iter().position(|&t| t >= 0.25 * loud)? * w;
-    Some(block + env[block..].iter().take_while(|&&v| v == 0.0).count())
+    let first = env.iter().position(|&v| v >= 0.25 * loud)?;
+    let block = first / w * w;
+    let zeros = env[block..first].iter().take_while(|&&v| v == 0.0).count();
+    let lead = (ONSET_LEAD_S * fs) as usize;
+    Some(first.saturating_sub(lead).max(block + zeros))
 }
 
 /// One detected beat.
@@ -2217,15 +2230,39 @@ mod tests {
         let mut env = vec![0.2_f32; 1000];
         env[..250].fill(0.0);
         assert_eq!(sound_onset(&env, fs), Some(250));
-        // A low noise before the zeros' end is not zero: the stretch
-        // starts at the noise, as before.
+        // A low noise, under a quarter of the loud level, before the
+        // zeros' end is passed over to [`ONSET_LEAD_S`] (0.1 s, 10
+        // samples) before the first loud point (#2881).
         env[200..250].fill(0.01);
-        assert_eq!(sound_onset(&env, fs), Some(200));
+        assert_eq!(sound_onset(&env, fs), Some(240));
         // Zeros after a low noise, not from the file's start, are passed
         // over too (Trevor 231's mutant).
         env[..100].fill(0.01);
         env[100..250].fill(0.0);
         assert_eq!(sound_onset(&env, fs), Some(250));
+    }
+
+    /// A low noise that ends inside the first loud stretch is passed over
+    /// to [`ONSET_LEAD_S`] before the first point that reaches a quarter of
+    /// the loud level, not only to the stretch's start (#2881), and never
+    /// back into an earlier stretch. A noise as loud as that starts it.
+    #[test]
+    fn the_onset_is_just_before_the_first_loud_point() {
+        let fs = 100.0;
+        let mut env = vec![0.04_f32; 1000];
+        for k in (240..1000).step_by(12) {
+            env[k] = 0.2;
+        }
+        // The loud level is 0.2 and a quarter of it 0.05: the noise of
+        // 0.04 is under it, and the first beat at 240 reaches it. The read
+        // starts 0.1 s (10 samples) before.
+        assert_eq!(sound_onset(&env, fs), Some(230));
+        env[130] = 0.05;
+        assert_eq!(sound_onset(&env, fs), Some(120));
+        // Not back past the start of the stretch the loud point is in.
+        env[130] = 0.04;
+        env[105] = 0.05;
+        assert_eq!(sound_onset(&env, fs), Some(100));
     }
 
     /// Beats of a watch with 0.5 ms beat error and 0.1 ms of scatter, with

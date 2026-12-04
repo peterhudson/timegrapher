@@ -252,3 +252,34 @@ fn a_watch_after_a_short_digital_silence_is_heard() {
         );
     }
 }
+
+/// Trevor 231's case on #2881: a clean watch (28,800 bph, +5.0 s/d, 24 s)
+/// after half a second or so of a low noise was not heard at 16 dB (Auto
+/// guessed 72,000) and, at 30 dB, not heard or read +82.84 s/d. The read
+/// started at the start of the 1 s stretch the noise ends in; it now
+/// starts 0.1 s before the watch's first beat.
+#[test]
+fn a_watch_after_a_short_low_noise_is_heard() {
+    let own_rate = SynthConfig::default().rate_s_per_day;
+    for snr_db in [16.0, 30.0] {
+        let w = generate(
+            &SynthConfig {
+                duration_s: 24.0,
+                snr_db,
+                seed: 1,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        let noise = 0.03 * floor(&w);
+        for lead_s in [0.25, 0.5, 0.75, 1.3] {
+            let what = format!("{snr_db} dB, {lead_s} s of noise");
+            let s = analyze(&after_lead(&w, lead_s, noise), &AnalysisConfig::default()).summary;
+            assert!(s.watch_heard, "{what}: {:?}", s.caveats);
+            assert_eq!(s.bph, 28_800, "{what}");
+            let rate = s.rate_s_per_day.expect("a rate");
+            assert!((rate - own_rate).abs() < 0.1, "{what}: {rate}");
+        }
+    }
+}
