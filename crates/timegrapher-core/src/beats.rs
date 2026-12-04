@@ -35,6 +35,14 @@ pub const STANDARD_BPH: [u32; 11] = [
 pub const STANDARD_REACH_S_PER_DAY: f64 = 1000.0;
 /// The sound Auto guesses from and each lock's reach is judged on, s.
 pub const GUESS_SPAN_S: f64 = 10.0;
+/// The shortest run of exact zeros in an envelope that [`guess_bph`]
+/// leaves out of the sound it guesses over, s. Zeros carry no beat at any
+/// length, so the cut is short: 20 ms catches a dropout of 0.05 s in the
+/// sound (about 37 ms of zeros in the envelope, whose filters ring into
+/// it), and dropouts of 0.2 to 1 s still guessed 72,000 for a 28,800
+/// watch with a cut of 1 s (Norm 147 on #2926). It is not
+/// [`crate::live::silence_run`], which marks a break between watches.
+pub(crate) const GUESS_SILENCE_S: f64 = 0.02;
 /// Fractional rate slack for beat and full-oscillation rate inference.
 /// Beat error moves alternating intervals, but not their sum.
 const GUESS_RATE_SLACK: f64 = 0.004;
@@ -151,7 +159,7 @@ pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
 
 /// The sound [`guess_bph`] looks at in `env`: up to [`GUESS_SPAN_S`] from
 /// where sound starts ([`sound_onset`]) with no digital silence in it, a
-/// run of exact zeros [`crate::live::silence_run`] long or longer. Where
+/// run of exact zeros [`GUESS_SILENCE_S`] long or longer. Where
 /// one falls in the span, the stretch is taken again from its end, and
 /// the longest found is kept; the first that fills the span ends the
 /// search. A 28,800 watch with 2 s of zeros 3 s in guessed 72,000 over
@@ -159,7 +167,7 @@ pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
 /// first chunk, 47 s (#2830), as live's guess did before #2816.
 fn guess_stretch(env: &[f32], fs: f64) -> &[f32] {
     let span = (fs * GUESS_SPAN_S) as usize;
-    let run = crate::live::silence_run(fs).max(1);
+    let run = ((GUESS_SILENCE_S * fs) as usize).max(1);
     let mut a = sound_onset(env, fs).unwrap_or(0);
     let mut best = a..(a + span).min(env.len());
     while a < env.len() {
@@ -2243,7 +2251,7 @@ mod tests {
     /// A digital silence in the 10 s a rate is guessed over, a dropout,
     /// is left out: the stretch after it is guessed over, or the one
     /// before where the sound after is shorter. Over the silence a 28,800
-    /// watch guessed 72,000 (#2830).
+    /// watch guessed 72,000 (#2830), for dropouts of 0.2 s too (Norm 147).
     #[test]
     fn a_dropout_in_the_guessed_span_is_left_out() {
         let fs = 48_000.0;
@@ -2257,7 +2265,14 @@ mod tests {
                 ..Default::default()
             };
             let x = crate::synth::generate(&c, |_| 280.0, |_| 0.0).samples;
-            for (a, b) in [(3.0, 5.0), (1.0, 2.5), (8.0, 9.5), (6.0, 20.0)] {
+            for (a, b) in [
+                (3.0, 5.0),
+                (1.0, 2.5),
+                (8.0, 9.5),
+                (6.0, 20.0),
+                (3.0, 3.2),
+                (3.0, 3.5),
+            ] {
                 let mut x = x.clone();
                 x[at(a)..at(b)].fill(0.0);
                 let env = crate::dsp::envelope(&x, fs, &e);

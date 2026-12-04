@@ -1707,34 +1707,46 @@ mod tests {
         crate::synth::generate(&c, |_| 280.0, |_| 0.0)
     }
 
-    /// A watch with 2 s of digital silence 3 s in, a dropout, is read at
-    /// its own rate from the start. The 10 s its rate was guessed over
-    /// held the silence and guessed 72,000, kept for the whole first
-    /// chunk (47 s), and live's figures, read as a file's, showed
+    /// A watch with a dropout 3 s in, digital silence of 0.2 to 2 s, is
+    /// read at its own rate from the start: its beats are the same read's
+    /// without the dropout, less those in the silence, within 1%. The 10 s
+    /// its rate was guessed over held the silence and guessed 72,000, kept
+    /// for the whole first chunk (47 s), which gained or lost hundreds of
+    /// beats (Norm 147), and live's figures, read as a file's, showed
     /// "Finding the beat" for about a minute (#2830).
     #[test]
     fn a_dropout_near_the_start_does_not_set_the_files_rate() {
         let fs = 48_000.0;
         let at = |t: f64| (t * fs) as usize;
-        for (snr_db, seed) in [16.0, 17.0, 20.0]
+        for (snr_db, seed) in [14.0, 17.0, 20.0]
             .into_iter()
             .flat_map(|d| (1..=3).map(move |s| (d, s)))
         {
             let c = crate::synth::SynthConfig {
-                duration_s: 15.0,
+                duration_s: 30.0,
                 snr_db,
                 seed,
                 ..Default::default()
             };
-            let mut s = crate::synth::generate(&c, |_| 280.0, |_| 0.0).samples;
-            s[at(3.0)..at(5.0)].fill(0.0);
-            let log = analyze_samples(&s, fs as u32, &StreamConfig::default());
-            assert_eq!(log.bph, 28_800, "seed {seed}");
-            assert!(
-                log.beats.len() > 80,
-                "seed {seed}: {} beats",
-                log.beats.len()
-            );
+            let whole = crate::synth::generate(&c, |_| 280.0, |_| 0.0).samples;
+            let cfg = StreamConfig::default();
+            let clean = analyze_samples(&whole, fs as u32, &cfg).beats;
+            for len in [0.2, 0.5, 0.9, 2.0] {
+                let mut s = whole.clone();
+                s[at(3.0)..at(3.0 + len)].fill(0.0);
+                let log = analyze_samples(&s, fs as u32, &cfg);
+                let case = format!("{snr_db} dB, seed {seed}, {len} s");
+                assert_eq!(log.bph, 28_800, "{case}");
+                let want = clean
+                    .iter()
+                    .filter(|b| !(3.0..3.0 + len).contains(&b.time))
+                    .count() as f64;
+                let got = log.beats.len() as f64;
+                assert!(
+                    (got - want).abs() <= 0.01 * want,
+                    "{case}: {got} beats, want {want}"
+                );
+            }
         }
     }
 
