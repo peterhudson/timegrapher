@@ -1204,7 +1204,9 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
         // Whether a regular beat is heard, from the same stretch.
         let watch_heard = m.map_or(whole.watch_heard, |m| m.watch_heard);
         let m = m.filter(|_| heard);
-        let (beats_found, given) = measure::watch_beats(watch_heard, beats_found, bph, set.bph);
+        // The beats stay the session's, as `session` reads the take it
+        // saves; the rate follows `measure::watch_beats` (#2738).
+        let (_, given) = measure::watch_beats(watch_heard, beats_found, bph, set.bph);
         Check {
             bph_set: set.bph,
             bph_set_from: set.bph.and(set.bph_from),

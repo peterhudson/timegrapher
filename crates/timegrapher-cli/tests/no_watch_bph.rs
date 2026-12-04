@@ -200,7 +200,6 @@ fn record(c: &Case) {
     let check = &doc["check"];
     assert_eq!(check["watch_heard"], false, "{}", c.at());
     assert_eq!(check["bph"], want(c.set), "record bph, {}", c.at());
-    assert_eq!(check["beats_found"], 0, "record beats, {}", c.at());
 }
 
 /// Each surface on the noise, with no rate set (null, 0 beats) and with

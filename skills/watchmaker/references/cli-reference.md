@@ -236,8 +236,7 @@ JSON body (`record/3`): `take`, `library_watch` (null when FOLDER was
 given), `session_file`, `position`, `wind_h`,
 `seconds`, `source`, `sample_rate`, `check` (`watch_heard`,
 `timing_scatter_ms`, `timing_scatter_fraction`, `bph` (null where no
-regular beat is heard and no rate was set), `beats_found` (0 where no
-regular beat is heard), `beats_expected`, `rate_s_per_day`, `amplitude_deg`, `beat_error_ms`,
+regular beat is heard and no rate was set), `beats_found`, `beats_expected`, `rate_s_per_day`, `amplitude_deg`, `beat_error_ms`,
 `clipping`), and `input.settings.lift_from` says where the lift angle
 came from: `given`, `take` (the session file's, for a later take),
 `calibre` or `default`. When no regular beat was found or the ticks clipped, record
