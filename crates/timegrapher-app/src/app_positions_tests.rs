@@ -1511,6 +1511,32 @@ fn an_opened_takes_table_can_be_saved_and_copied() {
     in_order(&csv);
     assert!(!csv.contains("Test Began"), "{csv}");
     assert!(!csv.contains("-0.0"), "{csv}");
+    // Save as CSV… writes core's table of the six, after a byte-order
+    // mark, and Copy the same with tabs and no mark (#2851).
+    use timegrapher_core::csv_report;
+    let figures = text_report::figures(&kept);
+    let head = csv_report::Head {
+        watch: about.watch.clone(),
+        calibre: about.calibre.clone(),
+        bph: about.bph,
+        lift_angle_deg: Some(about.lift_angle_deg),
+        ..Default::default()
+    };
+    let order = csv_report::order_of(&figures);
+    assert_eq!(
+        csv,
+        csv_report::positions(&head, &figures, &kept, None, &order, ',')
+    );
+    assert_eq!(
+        app.positions_csv_file(&ctx),
+        Some(csv_report::file_text(&csv))
+    );
+    assert_eq!(
+        app.positions_export(&ctx, '\t'),
+        Some(csv_report::positions(
+            &head, &figures, &kept, None, &order, '\t'
+        ))
+    );
     let take = app
         .take_on_show()
         .and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
@@ -2082,6 +2108,17 @@ fn a_measured_position_keeps_the_beat_rate_it_was_measured_at() {
     };
     let text = copied(&app);
     assert!(text.contains("28800"), "{text}");
+    // The pane's Copy and Save as CSV… write the running test's table.
+    assert_eq!(app.positions_export(&ctx, '\t'), Some(text.clone()));
+    let csv = guided::export_text(
+        app.bench.test.guided.as_ref().unwrap(),
+        &app.guided_about(),
+        ',',
+    );
+    assert_eq!(
+        app.positions_csv_file(&ctx),
+        Some(timegrapher_core::csv_report::file_text(&csv))
+    );
     // Before Dial Down is started, a 21600 bph watch on the stand.
     feed(&mut app, 21_600, 0.0, 40.0);
     assert_eq!(
@@ -2294,7 +2331,7 @@ fn other_rate_rows(app: &TimegrapherApp, when: &str) {
     let note = "Dial Down (DD): Heard at 21600 bph, not at the test's beat rate";
     assert!(notes.iter().any(|n| n == note), "{when}: {notes:?}");
     let text = guided::export_text(test, &app.guided_about(), '\t');
-    assert!(text.contains("Beat Rate, bph\t28800"), "{when}: {text}");
+    assert!(text.contains("Beat Rate (bph)\t28800"), "{when}: {text}");
     assert!(text.contains(note), "{when}: {text}");
 }
 

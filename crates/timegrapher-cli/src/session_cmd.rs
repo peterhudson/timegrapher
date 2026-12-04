@@ -987,6 +987,11 @@ pub struct Session<'a> {
     /// `file` beside `report.html`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub text_reports: Vec<TextReport>,
+    /// The same tables as CSV (core `csv_report`, #2851), each written to
+    /// its `file` beside the text report, the file opening with a
+    /// byte-order mark that `text` leaves out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub csv_reports: Vec<TextReport>,
 }
 
 /// A plain-text report and the file it is written to.
@@ -1091,10 +1096,13 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         }
         .or(long_run),
         text_reports: Vec::new(),
+        csv_reports: Vec::new(),
     };
     let poise_trial = take_folder(paths).and_then(|folder| trial::of_take(&folder, &s.readings, o));
+    let (text_reports, csv_reports) = text_reports(&s, &base);
     let s = Session {
-        text_reports: text_reports(&s, &base),
+        text_reports,
+        csv_reports,
         poise_trial,
         ..s
     };
@@ -1258,7 +1266,10 @@ fn write_out(s: &Session, o: &Options, base: &Path) -> Result<(), String> {
     for r in &s.text_reports {
         w(r.file, &r.text)?;
     }
-    remove_stale_text_reports(&out, &s.text_reports)?;
+    for r in &s.csv_reports {
+        w(r.file, &timegrapher_core::csv_report::file_text(&r.text))?;
+    }
+    remove_stale_text_reports(&out, &[&s.text_reports[..], &s.csv_reports[..]].concat())?;
     drop(held);
     if o.json {
         println!("{json}");
@@ -1276,12 +1287,17 @@ fn write_out(s: &Session, o: &Options, base: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The plain-text reports `session` writes that this run did not, taken
-/// out of `out`, so the folder never holds a report `summary.json` doesn't
-/// list (#2417). Every other file in it is kept.
+/// The plain-text and CSV reports `session` writes that this run did not,
+/// taken out of `out`, so the folder never holds a report `summary.json`
+/// doesn't list (#2417). Every other file in it is kept.
 fn remove_stale_text_reports(out: &Path, written: &[TextReport]) -> Result<(), String> {
-    use timegrapher_core::text_report::{POISE_FILE, POSITIONS_FILE};
-    for name in [POSITIONS_FILE, POISE_FILE] {
+    use timegrapher_core::{csv_report, text_report};
+    for name in [
+        text_report::POSITIONS_FILE,
+        text_report::POISE_FILE,
+        csv_report::POSITIONS_FILE,
+        csv_report::POISE_FILE,
+    ] {
         if written.iter().any(|r| r.file == name) {
             continue;
         }
@@ -1334,11 +1350,13 @@ fn power_reserve_of(
 }
 
 /// The plain-text reports the session's readings make (core
-/// [`text_report`]): the Positions Test's where a horizontal position was
-/// read or no 45° stop was, the Dynamic Poise test's where a 45° stop was.
-/// Each is of the least wound state's readings; the Positions Test's sets
-/// them against the fullest state's when there are two.
-fn text_reports(s: &Session, base: &Path) -> Vec<TextReport> {
+/// [`text_report`]), and the same tables as CSV (core `csv_report`,
+/// #2851): the Positions Test's where a horizontal position was read or no
+/// 45° stop was, the Dynamic Poise test's where a 45° stop was. Each is of
+/// the least wound state's readings; the Positions Test's sets them
+/// against the fullest state's when there are two.
+fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) {
+    use timegrapher_core::csv_report;
     use timegrapher_core::session::Position;
     use timegrapher_core::text_report::{self, Earlier};
     // Core picks the state the report is of, and the one it is set
@@ -1366,22 +1384,38 @@ fn text_reports(s: &Session, base: &Path) -> Vec<TextReport> {
         names: s.names,
         ..Default::default()
     };
+    // The CSV gives the lift read at, as the app's does, known or not.
+    let head = csv_report::Head {
+        watch: s.watch.unwrap_or_default().to_string(),
+        calibre: s.calibre.unwrap_or_default().to_string(),
+        bph: s.bph,
+        lift_angle_deg: Some(s.lift_deg),
+        ..Default::default()
+    };
     let any = |set: &[Position]| readings.iter().any(|r| set.contains(&r.position));
-    let mut out = Vec::new();
+    let (mut text, mut csv) = (Vec::new(), Vec::new());
     if any(&[Position::CH, Position::CB]) || !any(&Position::HALF_HOURS) {
-        let text = text_report::positions(&header, &readings, earlier);
-        out.push(TextReport {
+        text.push(TextReport {
             file: text_report::POSITIONS_FILE,
-            text,
+            text: text_report::positions(&header, &readings, earlier),
+        });
+        let figures = text_report::figures(&readings);
+        csv.push(TextReport {
+            file: csv_report::POSITIONS_FILE,
+            text: csv_report::positions(&head, &figures, &readings, earlier, &Position::ALL, ','),
         });
     }
     if any(&Position::HALF_HOURS) {
-        out.push(TextReport {
+        text.push(TextReport {
             file: text_report::POISE_FILE,
             text: text_report::poise(&header, &readings),
         });
+        csv.push(TextReport {
+            file: csv_report::POISE_FILE,
+            text: csv_report::poise(&head, &readings, &Position::UPRIGHT, ','),
+        });
     }
-    out
+    (text, csv)
 }
 
 /// For a session file whose take was kept as its analysis alone: the fact,
@@ -2548,6 +2582,7 @@ mod tests {
             poise_compare: None,
             poise_trial: None,
             text_reports: Vec::new(),
+            csv_reports: Vec::new(),
         };
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["power_reserve"]["run_s"], 151_200.0);
@@ -2737,6 +2772,7 @@ mod tests {
             poise_compare: None,
             poise_trial: None,
             text_reports: Vec::new(),
+            csv_reports: Vec::new(),
         };
         let html = crate::session_report::html(&s);
         assert!(html.contains("None kept") && html.contains("timegrapher test (abc)"));

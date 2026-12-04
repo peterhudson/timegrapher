@@ -38,7 +38,7 @@ use timegrapher_core::reading_text::WindHours;
 use timegrapher_core::session::{self, FigureSes, Measurement, Reading, SourcedFigures};
 use timegrapher_core::steadiness::SeriesKind;
 use timegrapher_core::stream::BeatLog;
-use timegrapher_core::{complication, csv, poise, text_report};
+use timegrapher_core::{complication, csv_report, poise, text_report};
 pub use words::position_label;
 
 /// The file a finished test just after winding is saved to, from the
@@ -1462,9 +1462,7 @@ fn table_grid(
     // The dimming's key over the table, as the Power Reserve table's;
     // the Dynamic Poise pane's is in its Info panel (#1537).
     (!poise).then(|| crate::reserve::dim_key(ui, t.beat_error_dimmed.iter().any(|d| *d)));
-    let be_hint = crate::reserve::beat_error_hint(
-        "As a size, from the unlock, or from the drop where the unlock isn't found.",
-    );
+    let be_hint = crate::reserve::beat_error_hint(BEAT_ERROR_HEAD_HINT);
     let slots = table_slots(&t.rows, kind);
     let names = crate::app::position::names(ui.ctx());
     // The Dynamic Poise table says how long each stop was read, as This
@@ -1713,23 +1711,41 @@ fn head_row(ui: &mut egui::Ui, c: &Cols, from_word: &str, be_hint: &str) {
     ui.end_row();
 }
 
+/// The Beat Error heading's hover in the positions tables (This Test,
+/// This Take, the Complication Test): where its figures come from.
+pub(crate) const BEAT_ERROR_HEAD_HINT: &str =
+    "As a size, from the unlock, or from the drop where the unlock isn't found.";
+
 /// The facts under a Positions Test table: its largest beat error, its
 /// vertical less horizontal figures, then its notes.
 fn table_notes(ui: &mut egui::Ui, t: &Table) {
+    let dvh = [t.dvh_rate, t.dvh_amplitude];
+    fact_lines(ui, (t.beat_error_max.as_deref(), dvh), &t.notes);
+}
+
+/// The lines under a Positions Test's This Test or This Take table, each
+/// from core's values over its positions: the largest beat error line as
+/// core writes it, vertical less horizontal for rate and amplitude, then
+/// the notes.
+pub(crate) fn fact_lines(
+    ui: &mut egui::Ui,
+    (beat_error_max, [dvh_rate, dvh_amplitude]): (Option<&str>, [Option<f64>; 2]),
+    notes: &[String],
+) {
     let pal = theme::pal(ui);
-    if let Some(words) = &t.beat_error_max {
-        ui.label(RichText::new(format!("Largest beat error: {words}.")).color(pal.text))
+    if let Some(sentence) = beat_error_max {
+        ui.label(RichText::new(sentence).color(pal.text))
             .on_hover_text(
                 "The largest of the positions' beat errors, from the source the Average uses, \
                  and the position it was read in",
             );
     }
-    if t.dvh_rate.is_some() || t.dvh_amplitude.is_some() {
+    if dvh_rate.is_some() || dvh_amplitude.is_some() {
         ui.label(
             RichText::new(format!(
                 "Vertical less horizontal: {} s/d in rate, {}° in amplitude.",
-                signed(t.dvh_rate, RATE),
-                signed(t.dvh_amplitude, AMPLITUDE)
+                signed(dvh_rate, RATE),
+                signed(dvh_amplitude, AMPLITUDE)
             ))
             .color(pal.text),
         )
@@ -1738,7 +1754,7 @@ fn table_notes(ui: &mut egui::Ui, t: &Table) {
              amplitude",
         );
     }
-    for n in &t.notes {
+    for n in notes {
         ui.label(RichText::new(n).color(pal.text));
     }
 }
@@ -2135,6 +2151,8 @@ fn this_take(ui: &mut egui::Ui, f: &FreeTable, card: &str) {
         ),
     );
     free_grid(ui, f);
+    let notes: Vec<String> = f.beat_error_note.iter().cloned().collect();
+    fact_lines(ui, (f.beat_error_max.as_deref(), f.dvh), &notes);
 }
 
 /// The Info panel's lines (#1528): how the table for a take is read.
@@ -2270,8 +2288,9 @@ pub struct Table {
     pub largest_amplitude: Option<f64>,
     pub beat_error_difference: Option<f64>,
     /// The largest beat error with its ± and the position it was read in,
-    /// "0.70 ± 0.03 ms in Crown Left (CL, 6H)": core
-    /// [`session::StateIndices::beat_error_max_words`] (#2886). None
+    /// "Largest beat error: 0.70 ± 0.03 ms in Crown Left (CL, 6H).": core
+    /// [`session::StateIndices::beat_error_max_sentence`] (#2886), the
+    /// line the CSV writes too (#2851). None
     /// where core gives none (fewer than two positions of the chosen
     /// beat-error source).
     pub beat_error_max: Option<String>,
@@ -2389,7 +2408,7 @@ fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> T
         largest_difference: ix.d_rate,
         largest_amplitude: ix.d_amplitude,
         beat_error_difference: ix.d_beat_error,
-        beat_error_max: ix.beat_error_max_words(),
+        beat_error_max: ix.beat_error_max_sentence(),
         dvh_rate: ix.dvh_rate,
         dvh_amplitude: ix.dvh_amplitude,
         notes,
@@ -2442,6 +2461,15 @@ pub struct FreeTable {
     /// The upright stops marked under 10 s, each label and duration
     /// (Hugh on #1964).
     pub short: Vec<(String, f64)>,
+    /// The six's largest beat error line, with its ± and position (core
+    /// [`session::StateIndices::beat_error_max_sentence`]), their vertical
+    /// less horizontal rate and amplitude (DVH), and core's note on the
+    /// rows the Beat Error figures leave out
+    /// ([`session::StateIndices::beat_error_note`]): the lines under the
+    /// This Test table, under this one too (#2917).
+    pub beat_error_max: Option<String>,
+    pub dvh: [Option<f64>; 2],
+    pub beat_error_note: Option<String>,
 }
 
 /// A take's positions read again, as readings: each position marked long
@@ -2575,147 +2603,43 @@ pub fn saved_comparison(later: &FullWind) -> Option<Comparison> {
     )
 }
 
-/// The table as text a spreadsheet takes: a header, a row for each
-/// position, the means, then the largest difference, the vertical less
-/// horizontal figures and any conditions, one a line. Fields are split by
-/// `sep` (a comma for a CSV file, a tab for the clipboard) and quoted by
-/// core [`csv::field`]; numbers use a plain minus sign.
-/// The Dynamic Poise table has no largest difference and no vertical
-/// less horizontal.
-pub fn table_text(t: &Table, sep: char, kind: Kind) -> String {
-    let poise = kind == Kind::Poise;
-    let (mean_word, from_word) = (AVERAGE, "From Average (s/d)");
-    let num = |v: Option<f64>, d: usize| v.map_or_else(String::new, |x| fixed_text(x, d));
-    let line = |cells: &[String]| {
-        let mut l = cells
-            .iter()
-            .map(|c| csv::field(c, sep))
-            .collect::<Vec<_>>()
-            .join(&sep.to_string());
-        l.push('\n');
-        l
-    };
-    let mut out = line(&[
-        "Position".into(),
-        "Rate (s/d)".into(),
-        from_word.into(),
-        "Amplitude (°)".into(),
-        "Beat Error (ms)".into(),
-    ]);
-    for (label, rate, from_mean, amp, be) in &t.rows {
-        out += &line(&[
-            label.clone(),
-            num(*rate, 1),
-            num(*from_mean, 1),
-            num(*amp, 0),
-            num(*be, 2),
-        ]);
-    }
-    out += &line(&[
-        mean_word.into(),
-        num(t.mean_rate, 1),
-        String::new(),
-        num(t.mean_amplitude, 0),
-        num(t.mean_beat_error, 2),
-    ]);
-    if poise {
-        return out;
-    }
-    out += &line(&[
-        "Largest Difference".into(),
-        num(t.largest_difference, 1),
-        String::new(),
-        num(t.largest_amplitude, 0),
-        num(t.beat_error_difference, 2),
-    ]);
-    out.push('\n');
-    out += &line(&[
-        "Vertical less horizontal rate (s/d)".into(),
-        num(t.dvh_rate, 1),
-    ]);
-    out += &line(&[
-        "Vertical less horizontal amplitude (°)".into(),
-        num(t.dvh_amplitude, 0),
-    ]);
-    for n in &t.notes {
-        out += &line(std::slice::from_ref(n));
-    }
-    out
-}
-
-/// The comparison as [`table_text`] writes the table: a header, a row
-/// for each position, then Im and Ie.
-pub fn comparison_text(c: &Comparison, sep: char) -> String {
-    let h = format!("{:.1} h", c.hours);
-    let mut cells = vec![vec![
-        "Position".to_string(),
-        "Rate at Full Wind, s/d".into(),
-        format!("Rate at {h}, s/d"),
-        "Rate Change, s/d".into(),
-        "Amplitude at Full Wind, °".into(),
-        format!("Amplitude at {h}, °"),
-        "Amplitude Change, °".into(),
-    ]];
-    for (p, v) in &c.rows {
-        let mut row = vec![position_label(*p)];
-        for (i, x) in v.iter().enumerate() {
-            let d = if i < 3 { RATE } else { AMPLITUDE };
-            row.push(x.map_or_else(String::new, |x| fixed_text(x, d)));
-        }
-        cells.push(row);
-    }
-    cells.push(Vec::new());
-    let num = |v: Option<f64>| v.map_or_else(String::new, |x| fixed_text(x, RATE));
-    cells.push(vec![format!("{}, s/d", session::IM_NAME), num(c.im)]);
-    cells.push(vec![format!("{}, s/d", session::IE_NAME), num(c.ie)]);
-    if let Some(n) = c.amplitude_note(WindHours::measured(c.hours)) {
-        cells.push(vec![n]);
-    }
-    cells
-        .iter()
-        .map(|r| {
-            let mut l = r
-                .iter()
-                .map(|c| csv::field(c, sep))
-                .collect::<Vec<_>>()
-                .join(&sep.to_string());
-            l.push('\n');
-            l
-        })
-        .collect()
-}
-
 /// The test as text a spreadsheet takes: the watch and how it was read,
-/// the table, and in the 24 hour half both tests side by side, fields
-/// split by `sep` as [`table_text`] splits them.
+/// the table with each figure's standard error, and in the 24 hour half
+/// both tests side by side, all written by core [`csv_report`] (#2851).
+/// Fields are split by `sep`: a comma for a CSV file, a tab for the
+/// clipboard.
 pub fn export_text(test: &Test, about: &About, sep: char) -> String {
-    let mut out = String::new();
-    let mut line = |k: &str, v: String| out += &export_line(k, &v, sep);
-    about_lines(about, &mut line);
-    line("Test Began, UTC", test.began_utc());
-    if let Some((full, h)) = &test.full {
-        line("Full-Wind Test Began, UTC", full.began_utc.clone());
-        line("Hours After Full Wind", format!("{h:.1}"));
-    }
-    line("Settling, s", format!("{:.0}", test.settle_s));
-    line("Measured, s", format!("{:.0}", test.measure_s));
-    if test.kind == Kind::Complication {
-        line("Position", test.position().name().to_string());
-        out.push('\n');
-        out += &complication_text(test, sep);
-        return out;
-    }
+    let head = csv_report::Head {
+        began_utc: Some(test.began_utc()),
+        full_wind: test
+            .full
+            .as_ref()
+            .map(|(full, h)| (full.began_utc.clone(), *h)),
+        settle_s: Some(test.settle_s),
+        measure_s: Some(test.measure_s),
+        ..csv_head(about)
+    };
     let readings = test.readings_so_far();
-    out += &rows_text(readings, test.kind, sep);
-    if let Some(c) = test
-        .full
-        .as_ref()
-        .and_then(|(f, h)| comparison(f, *h, readings, test.lifts()))
-    {
-        out.push('\n');
-        out += &comparison_text(&c, sep);
+    match test.kind {
+        Kind::Complication => {
+            let mut out = csv_report::head(&head, sep);
+            out += &csv_report::line(
+                &["Position".into(), test.position().name().to_string()],
+                sep,
+            );
+            out.push('\n');
+            out += &complication_text(test, sep);
+            out
+        }
+        Kind::Poise => poise_csv(&head, readings, sep),
+        Kind::Positions => {
+            let full = test.full.as_ref().map(|(f, h)| (kept_figures(f), *h));
+            let earlier = full.as_ref().map(|f| earlier_of(f, test.lifts()));
+            let figures = text_report::figures(readings);
+            let order = csv_report::order_of(&figures);
+            csv_report::positions(&head, &figures, readings, earlier, &order, sep)
+        }
     }
-    out
 }
 
 /// An opened 24 hour half's saved results as text, as [`export_text`]
@@ -2723,27 +2647,22 @@ pub fn export_text(test: &Test, about: &About, sep: char) -> String {
 /// the results keep them, the table the pane shows, then the full-wind
 /// test against it. A line the results don't keep is left out.
 pub fn saved_export_text(s: &FullWind, about: &About, sep: char) -> String {
-    let mut out = String::new();
-    let mut line = |k: &str, v: String| out += &export_line(k, &v, sep);
-    about_lines(&saved_about(s, about), &mut line);
-    line("Test Began, UTC", s.began_utc.clone());
-    if let (Some(full), Some(h)) = (&s.against, s.wind_h) {
-        line("Full-Wind Test Began, UTC", full.began_utc.clone());
-        line("Hours After Full Wind", format!("{h:.1}"));
-    }
-    if let Some(v) = s.settle_s {
-        line("Settling, s", format!("{v:.0}"));
-    }
-    if let Some(v) = s.measure_s {
-        line("Measured, s", format!("{v:.0}"));
-    }
-    out.push('\n');
-    out += &table_text(&kept_table(s), sep, Kind::Positions);
-    if let Some(c) = saved_comparison(s) {
-        out.push('\n');
-        out += &comparison_text(&c, sep);
-    }
-    out
+    let head = csv_report::Head {
+        began_utc: Some(s.began_utc.clone()),
+        full_wind: s
+            .against
+            .as_deref()
+            .zip(s.wind_h)
+            .map(|(full, h)| (full.began_utc.clone(), h)),
+        settle_s: s.settle_s,
+        measure_s: s.measure_s,
+        ..csv_head(&saved_about(s, about))
+    };
+    let full = saved_full(s);
+    let earlier = full.as_ref().map(|f| earlier_of(f, s.lifts()));
+    let figures = kept_figures(s);
+    let order = csv_report::order_of(&figures);
+    csv_report::positions(&head, &figures, &[], earlier, &order, sep)
 }
 
 /// An opened 24 hour half's saved results as the plain-text report, as
@@ -2761,17 +2680,31 @@ pub fn saved_report_text(
     let header = report_header(&about, lift_known, take, lengths);
     let figures = kept_figures(s);
     let order: Vec<session::Position> = figures.iter().map(|f| f.0).collect();
-    let full = s
-        .against
+    let full = saved_full(s);
+    let earlier = full.as_ref().map(|f| earlier_of(f, s.lifts()));
+    text_report::positions_of(&header, &figures, earlier, &order, &[])
+}
+
+/// The full-wind test a saved 24 hour half was set against: its figures
+/// and the hours since. None for a full-wind test's results.
+fn saved_full(s: &FullWind) -> Option<(Vec<SourcedFigures>, f64)> {
+    s.against
         .as_deref()
         .zip(s.wind_h)
-        .map(|(f, h)| (kept_figures(f), h));
-    let earlier = full.as_ref().map(|(figures, hours)| text_report::Earlier {
+        .map(|(f, h)| (kept_figures(f), h))
+}
+
+/// A full-wind test's figures and the hours since it, as the earlier test
+/// a table is set against, the two read at `lifts`.
+fn earlier_of(
+    (figures, hours): &(Vec<SourcedFigures>, f64),
+    lifts: [Option<f64>; 2],
+) -> text_report::Earlier<'_> {
+    text_report::Earlier {
         figures,
         hours: WindHours::measured(*hours),
-        lifts: s.lifts(),
-    });
-    text_report::positions_of(&header, &figures, earlier, &order, &[])
+        lifts,
+    }
 }
 
 /// The watch as saved results keep it, the pane's where they keep none.
@@ -2792,38 +2725,32 @@ fn saved_about(s: &FullWind, about: &About) -> About {
 /// take keeps no test of its own, so there is no settling or start to
 /// give.
 pub fn kept_rows_text(readings: &[Reading], kind: Kind, about: &About, sep: char) -> String {
-    let mut out = String::new();
-    about_lines(about, &mut |k: &str, v: String| {
-        out += &export_line(k, &v, sep)
-    });
-    out += &rows_text(readings, kind, sep);
-    out
-}
-
-/// The watch, its calibre, beat rate and lift, a line each.
-fn about_lines(about: &About, line: &mut impl FnMut(&str, String)) {
-    line("Watch", about.watch.trim().to_string());
-    line("Calibre", about.calibre.clone());
-    line(
-        "Beat Rate, bph",
-        about.bph.map_or_else(String::new, |b| b.to_string()),
-    );
-    line("Lift Angle, °", format!("{:.0}", about.lift_angle_deg));
-}
-
-/// One `key sep value` line, each quoted by core [`csv::field`].
-fn export_line(k: &str, v: &str, sep: char) -> String {
-    format!("{}{sep}{}\n", csv::field(k, sep), csv::field(v, sep))
-}
-
-/// The table after a blank line, and for Dynamic Poise the fit in words.
-fn rows_text(readings: &[Reading], kind: Kind, sep: char) -> String {
-    let mut out = String::from("\n");
-    out += &table_text(&table(readings, kind), sep, kind);
-    if let Some(f) = poise_fit(readings).filter(|_| kind == Kind::Poise) {
-        out += &format!("\n{}\n", csv::field(&f.text, sep));
+    let head = csv_head(about);
+    if kind == Kind::Poise {
+        return poise_csv(&head, readings, sep);
     }
-    out
+    let figures = text_report::figures(readings);
+    let order = csv_report::order_of(&figures);
+    csv_report::positions(&head, &figures, readings, None, &order, sep)
+}
+
+/// The watch, its calibre, beat rate and lift, as the CSV's first lines
+/// give them.
+fn csv_head(about: &About) -> csv_report::Head {
+    csv_report::Head {
+        watch: about.watch.clone(),
+        calibre: about.calibre.clone(),
+        bph: about.bph,
+        lift_angle_deg: Some(about.lift_angle_deg),
+        ..Default::default()
+    }
+}
+
+/// A Dynamic Poise table as core [`csv_report::poise`] writes it, its
+/// rows in the order read.
+fn poise_csv(head: &csv_report::Head, readings: &[Reading], sep: char) -> String {
+    let order = csv_report::order_of(&text_report::figures(readings));
+    csv_report::poise(head, readings, &order, sep)
 }
 
 /// The Dynamic Poise table's Average rate, and its name on the picture's
@@ -2879,11 +2806,7 @@ pub fn report_text(
     match test.kind {
         Kind::Positions => {
             let full = test.full.as_ref().map(|(f, h)| (kept_figures(f), *h));
-            let earlier = full.as_ref().map(|(figures, hours)| text_report::Earlier {
-                figures,
-                hours: WindHours::measured(*hours),
-                lifts: test.lifts(),
-            });
+            let earlier = full.as_ref().map(|f| earlier_of(f, test.lifts()));
             Some(text_report::positions(&header, readings, earlier))
         }
         Kind::Poise => Some(text_report::poise(&header, readings)),
@@ -2958,26 +2881,42 @@ pub fn began_name(test: &Test) -> String {
         .to_string()
 }
 
-/// The dialog for saving a test's text report, starting in `dir`:
-/// "Test Watch Positions Test 2026-11-13 19.17.txt", the watch's name
-/// as a file name allows, the test, and when it was saved.
-pub fn text_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDialog {
+/// The name a test's text report and its CSV are saved under, before the
+/// extension: "Test Watch Positions Test 2026-11-13 19.17", the watch's
+/// name as a file name allows (left out with no watch), the test, and `stamp`, when it was saved
+/// ([`timegrapher_core::library::TAKE_NAME_TIME`]). One rule for both
+/// (Hugh on #2851).
+pub fn save_name(kind: Kind, watch: &str, stamp: &str) -> String {
+    // No watch, no name for it: "Positions Test 2026-12-02 17.26".
+    let watch = watch.trim();
+    let watch = if watch.is_empty() {
+        String::new()
+    } else {
+        timegrapher_core::library::folder_name(watch)
+    };
+    [watch, kind.name().to_string(), stamp.to_string()]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// [`save_name`] now, with `ext`: "Test Watch Positions Test 2026-11-13
+/// 19.17.txt".
+pub fn save_file_name(kind: Kind, watch: &str, ext: &str) -> String {
     let stamp = chrono::Local::now()
         .format(timegrapher_core::library::TAKE_NAME_TIME)
         .to_string();
-    let name = [
-        timegrapher_core::library::folder_name(watch.trim()),
-        kind.name().to_string(),
-        stamp,
-    ]
-    .iter()
-    .filter(|s| !s.is_empty())
-    .cloned()
-    .collect::<Vec<_>>()
-    .join(" ");
+    format!("{}.{ext}", save_name(kind, watch, &stamp))
+}
+
+/// The dialog for saving a test's text report, starting in `dir`, named
+/// by [`save_file_name`].
+pub fn text_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDialog {
     let mut d = rfd::FileDialog::new()
         .set_title(format!("Save the {} as Text", kind.name()))
-        .set_file_name(format!("{name}.txt"))
+        .set_file_name(save_file_name(kind, watch, "txt"))
         .add_filter("Text", &["txt"]);
     if dir.is_dir() {
         d = d.set_directory(dir);
@@ -2985,16 +2924,12 @@ pub fn text_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileD
     d
 }
 
-/// The dialog for saving the test as a CSV file, starting in `dir`.
-pub fn csv_dialog(dir: &std::path::Path) -> rfd::FileDialog {
-    let stamp: String = timegrapher_core::recorder::utc(std::time::SystemTime::now())
-        .chars()
-        .filter(|c| c.is_ascii_digit() || *c == 'T')
-        .take(15)
-        .collect();
+/// The dialog for saving the test as a CSV file, starting in `dir`, named
+/// as its text report is ([`save_file_name`]) with `.csv`.
+pub fn csv_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDialog {
     let mut d = rfd::FileDialog::new()
-        .set_title("Save the Positions Test as CSV")
-        .set_file_name(format!("positions-test-{stamp}Z.csv"))
+        .set_title(format!("Save the {} as CSV", kind.name()))
+        .set_file_name(save_file_name(kind, watch, "csv"))
         .add_filter("CSV", &["csv"]);
     if dir.is_dir() {
         d = d.set_directory(dir);

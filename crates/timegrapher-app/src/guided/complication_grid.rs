@@ -128,9 +128,7 @@ pub(super) fn complication_hint(q: SeriesKind) -> &'static str {
              going train lowers it."
         }
         SeriesKind::Rate => "Seconds a day gained (+) or lost (−)",
-        SeriesKind::BeatError => {
-            "As a size, from the unlock, or from the drop where the unlock isn't found."
-        }
+        SeriesKind::BeatError => BEAT_ERROR_HEAD_HINT,
     }
 }
 

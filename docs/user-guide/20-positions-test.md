@@ -31,7 +31,7 @@ menu.
 | | **Load Full-Wind Results…** | With no watch picked, loads the full-wind half from a file. | The same, without a watch. |
 | 1 | **Settle** | The seconds the watch settles after each turn before it is measured: 20 s unless set, 5 to 600 s. A field to type in, with a menu of 10, 20, 30 and 60 s. | A balance takes some seconds to steady after the watch is turned. |
 | 2 | **Each Position** | The seconds each position is measured: 60 s unless set, 20 to 3600 s, with a menu from 30 s to 5 min. | Longer gives a smaller ± (M7). |
-| 3 | **Save as CSV…** (comma-separated values, which any spreadsheet opens) | Saves the watch, its calibre, beat rate and lift angle, when the test began, its settling and measuring times, and the tables. | For a spreadsheet or a service record. |
+| 3 | **Save as CSV…** (comma-separated values, which any spreadsheet opens) | Saves the watch, its calibre, beat rate and lift angle, when the test began, its settling and measuring times, and the tables. The Standard Error columns give each figure's ±: one standard error ([M7](m7-the-plus-minus.md)). | For a spreadsheet or a service record. In a spreadsheet set to a decimal comma (German, French), use **Copy** and paste instead. |
 | | **Save as Text…** | A plain-text report, lined up to read: the watch and how it was read (its calibre, beat rate and lift angle, the lift left out where the calibre's name already gives it), the date from the take's name, the table and the notes under it. In the 24-hour half, the full-wind test beside it. | To keep, print or send. |
 | 4 | **Copy** | The same, on the clipboard, with tabs between the columns. | To paste elsewhere. |
 | | **Save Results for 24 Hours…** | After a test at full wind: saves its results for the test 24 hours later. Saving the session keeps them too. | To compare later. |
@@ -84,7 +84,7 @@ rows. Only the measured seconds in each position count.
 | Mark | Part | What it shows |
 | --- | --- | --- |
 | 9 | A position's row | Its name with both codes ("Crown Left (CL, 6H)"), its rate, its rate less the average of the positions measured (**From Average**), its amplitude and its beat error (as a size). Rate, amplitude and beat error each carry their ± (M7), "+2.1 ± 0.3", where core gives one; From Average, Average and Largest Difference carry none. The position under way reads "Settling…", then "Measuring…", then its figures so far. |
-| 10 | **Average** | The mean rate, amplitude and beat error over the positions measured: X in M8, the usual letter for it on a timegrapher. The Beat Error average is over the positions read from one source, the unlock where any is; when a position is left out, a note under the table says which: "The Beat Error average is over the 5 positions read from the unlock; Crown Down (CD, 9H), read from the drop, is left out." With fewer than two from that source there is no Beat Error average. |
+| 10 | **Average** | The mean rate, amplitude and beat error over the positions measured: X in M8, the usual letter for it on a timegrapher. The Beat Error average, the beat error's Largest Difference and the largest beat error are over the positions read from one source, the unlock where any is; when a position is left out, a note under the table says which: "The Beat Error figures across positions use only the 5 positions read from the unlock; Crown Down (CD, 9H), read from the drop, is left out." With fewer than two from that source there is no Beat Error average. |
 | 11 | **Largest Difference** | The highest less the lowest of each: D (for difference) for the rate. |
 | 12 | Vertical less horizontal | The mean of the crown positions less the mean of dial up and dial down, for rate and amplitude: DVH (difference, vertical less horizontal). |
 
@@ -133,6 +133,9 @@ Settle". The Average and Largest Difference rows follow
 once two positions have figures. A 45° stop marked in the take, such as
 1:30 Up, gets a row of its own under the Average and Largest Difference,
 past a thin line: those two rows are the six positions' figures alone.
+Under the table come the same lines as under a test's table: the
+largest beat error, vertical less horizontal, and the note on any
+position the Beat Error figures leave out.
 
 **Save as CSV…**, **Save as Text…** and **Copy** save this table too, so
 a take opened from the Watches view can be kept or sent as a test's

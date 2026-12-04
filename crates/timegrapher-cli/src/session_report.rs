@@ -1027,6 +1027,7 @@ mod tests {
             poise_compare: timegrapher_core::poise_compare::compare_states(&readings, None),
             poise_trial: None,
             text_reports: Vec::new(),
+            csv_reports: Vec::new(),
             report,
             power_reserve: None,
             readings,

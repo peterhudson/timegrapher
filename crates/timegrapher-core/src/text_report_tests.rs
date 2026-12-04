@@ -212,3 +212,38 @@ fn notes_have_no_heading_with_nothing_under_it() {
         format!("\nNotes\n{}", wrap("Beat Error from the Unlock.", "- "))
     );
 }
+
+/// Norm 138's case on #2887: three positions from the unlock and a larger
+/// figure from the drop. The report's largest beat error and Largest
+/// Difference leave the drop row out, and the note under them says the
+/// Beat Error figures across positions do, not only the average.
+#[test]
+fn the_note_covers_every_beat_error_figure_that_leaves_a_row_out() {
+    use crate::session::BeatErrorSource::{Drop as D, Unlock as U};
+    let f = |p, be, s| {
+        (
+            p,
+            Some(4.0),
+            Some(285.0),
+            Some(be),
+            Some(s),
+            crate::session::FigureSes::NONE,
+        )
+    };
+    let figures = [
+        f(Position::CH, 0.20, U),
+        f(Position::H6, 0.70, U),
+        f(Position::H3, 0.50, U),
+        f(Position::CB, 0.90, D),
+    ];
+    let text = positions_of(&Header::default(), &figures, None, &Position::ALL, &[]);
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let largest = "Largest beat error 0.70 ms in Crown Left (CL, 6H)";
+    let note = "The Beat Error figures across positions use only the 3 positions read \
+                from the unlock; Dial Down (DD), read from the drop, is left out.";
+    let at = |s: &str| flat.find(s).unwrap_or_else(|| panic!("{s} in {text}"));
+    assert!(at(largest) < at(note), "{text}");
+    // 0.70 − 0.20 from the unlock, never 0.90 − 0.20.
+    let d = text.lines().find(|l| l.starts_with("Largest Difference"));
+    assert!(d.is_some_and(|l| l.ends_with(" 0.50")), "{text}");
+}

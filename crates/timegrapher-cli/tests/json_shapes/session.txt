@@ -299,4 +299,7 @@ software.version string
 text_reports array
 text_reports[].file string
 text_reports[].text string
+csv_reports array
+csv_reports[].file string
+csv_reports[].text string
 watch null
