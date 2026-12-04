@@ -1,0 +1,5 @@
+app: head running
+took 6.7 s
+$ mkdir "%USERPROFILE%\Timegrapher Data\41mm Datejust Wimbledon\takes" & move "D:\w\Watches\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial Up" "%USERPROFILE%\Timegrapher Data\41mm Datejust Wimbledon\takes\" && dir /s /b "%USERPROFILE%\Timegrapher Data"
+Access is denied.
+
