@@ -131,25 +131,86 @@ fn the_heard_line_shows_by_the_cards_room() {
         let texts = drawn(&mut app, &ctx, w, None);
         assert!(shows(&texts, whole), "{w}: {}", all(&texts));
         let at = texts.iter().find(|t| t.0 == whole).expect("drawn").1;
+        // Under the figure, clear of it.
+        let fig = timegrapher_core::figure_text::true_minus(&readouts::rate_figure(&r).unwrap());
+        let fig = texts.iter().find(|t| t.0 == fig).expect("the figure").1;
+        assert!(at.top() >= fig.bottom() - 2.0, "{w}: {at:?} under {fig:?}");
+        assert!(!at.intersects(fig.shrink(2.0)), "{w}: {at:?} on {fig:?}");
+        assert!(
+            (at.left() - fig.left()).abs() < 1.0,
+            "{w}: under it, {at:?} {fig:?}"
+        );
         let shown = drawn(&mut app, &ctx, w, Some(at.center()));
         assert!(shows(&shown, &hover), "{w}: its hover: {}", all(&shown));
     }
-    let texts = drawn(&mut app, &ctx, 1000.0, None);
-    assert!(shows(&texts, short), "1000: {}", all(&texts));
-    assert!(!shows(&texts, whole), "1000: {}", all(&texts));
-    let texts = drawn(&mut app, &ctx, 800.0, None);
-    assert!(
-        !texts.iter().any(|t| t.0.starts_with("Heard ")),
-        "800: {}",
-        all(&texts)
-    );
-    let at = rate_figure_at(&texts, &r);
-    let shown = drawn(&mut app, &ctx, 800.0, Some(at));
-    assert!(
-        shown.iter().any(|t| t.0.starts_with(&hover)),
-        "800: the figure's hover starts with it: {}",
-        all(&shown)
-    );
+    // Narrower, the short form, at the same 11 pt: a 1100 pt window's
+    // card has 122 pt for it.
+    let texts = drawn(&mut app, &ctx, 1100.0, None);
+    assert!(shows(&texts, short), "1100: {}", all(&texts));
+    assert!(!shows(&texts, whole), "1100: {}", all(&texts));
+    // At 1000 (88.7 pt for a 93.5 pt short form) and 800 no form fits:
+    // never a smaller font, so the hover takes it, first in the
+    // figure's hover, its usual lines after it (Hugh 124's HOLD on #2941).
+    for w in [1000.0, 800.0] {
+        let texts = drawn(&mut app, &ctx, w, None);
+        assert!(
+            !texts.iter().any(|t| t.0.starts_with("Heard ")),
+            "{w}: {}",
+            all(&texts)
+        );
+        let at = rate_figure_at(&texts, &r);
+        let shown = drawn(&mut app, &ctx, w, Some(at));
+        let tip = shown
+            .iter()
+            .find(|t| t.0.starts_with(&hover))
+            .unwrap_or_else(|| panic!("{w}: the figure's hover starts with it: {}", all(&shown)));
+        let behind = app.rate_beats_behind(Some(&r));
+        assert!(!behind.is_empty());
+        assert!(
+            tip.0.starts_with(&format!("{hover}\n\n")) && tip.0.contains(behind.trim_start()),
+            "{w}: {}",
+            tip.0
+        );
+    }
+}
+
+/// The heard line is drawn only at its one size, 11 pt, at every width:
+/// never a smaller font to fit (Hugh 124 on #2941).
+#[test]
+fn the_heard_line_is_never_made_smaller() {
+    let mut app = balance(17_570, 0.0, Some(18_000), 60.0);
+    let ctx = themed();
+    let mut drawn_at = 0;
+    for w in [2560.0, 1920.0, 1400.0, 1200.0, 1100.0, 1000.0, 900.0, 800.0] {
+        let sizes = heard_sizes(&mut app, &ctx, w);
+        assert!(sizes.iter().all(|s| *s == 11.0), "{w}: {sizes:?}");
+        drawn_at += usize::from(!sizes.is_empty());
+    }
+    assert!(drawn_at >= 4, "{drawn_at}");
+}
+
+/// The font sizes the heard line is drawn at, `w` wide.
+fn heard_sizes(app: &mut TimegrapherApp, ctx: &egui::Context, w: f32) -> Vec<f32> {
+    app.bench.panes_view.readings_pinned = true;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, 800.0));
+    let mut out = None;
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| app.panels(ctx)));
+    }
+    out.expect("drawn")
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with("Heard ") => {
+                t.galley.job.sections.first().map(|s| s.format.font_id.size)
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// No heard line on Auto, where the Beat Rate box gives the rate found
@@ -263,4 +324,115 @@ fn the_heard_line_is_on_the_figures_clock() {
     let line = timegrapher_core::figure_text::true_minus(&heard_line_text(&m, 18_000));
     assert!(shows(&texts, &line), "{line}: {}", all(&texts));
     assert_eq!(heard_line_short(&m), format!("Heard {} bph", m.whole()));
+}
+
+/// A take of a 17,570 balance opened set to 18,000: the Rate figure's
+/// hover gives the beat rate heard once, in the heard line's words, not
+/// again as the whole take's "differs from the … heard"; the status bar
+/// chip keeps it (Walter 162 and Hugh 124 on #2941).
+#[test]
+fn the_rate_hover_gives_the_heard_rate_once() {
+    let base = std::env::temp_dir().join(format!("tg-heard-once-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 17_570,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&base.join("off.wav"), &audio).unwrap();
+    std::fs::write(
+        base.join("session.toml"),
+        "bph = 18000\n\n[[recording]]\nfile = 'off.wav'\nposition = 'DU'\n",
+    )
+    .unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.open_recording(&base, false);
+    let t = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll();
+    }
+    assert!(app.bench.recording.batch.is_none(), "{:?}", app.message);
+    let w = app.whole_take().expect("the whole take");
+    let heard =
+        w.m.caveats
+            .iter()
+            .find_map(|c| match c {
+                Caveat::SetRateDisagrees { heard } => Some(*heard),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the whole take hears another rate: {:?}", w.m.caveats));
+    let differs = Caveat::SetRateDisagrees { heard }
+        .long(None)
+        .expect("its words");
+    assert!(differs.contains("differs"), "{differs}");
+    let r = app.card_reading().expect("a reading");
+    let behind = app.rate_beats_behind(Some(&r));
+    assert!(!behind.is_empty());
+    let ctx = themed();
+    for w in [1920.0, 800.0] {
+        let texts = drawn(&mut app, &ctx, w, None);
+        let at = rate_figure_at(&texts, &r);
+        let shown = drawn(&mut app, &ctx, w, Some(at));
+        let tip = shown
+            .iter()
+            .find(|t| t.0.contains(behind.trim_start()))
+            .unwrap_or_else(|| panic!("{w}: a hover: {}", all(&shown)));
+        assert!(!tip.0.contains(&differs), "{w}: {}", tip.0);
+        assert!(
+            shown
+                .iter()
+                .any(|t| t.0.contains(&format!("{heard} bph Heard"))),
+            "{w}: the chip stays: {}",
+            all(&shown)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A watch running down at a set rate: the line and the chip give one
+/// beat rate heard at each Average Over, though it moves from the lock's
+/// (Norm 149 and Vernon 190 on #2941).
+#[test]
+fn a_drifting_watchs_line_and_chip_give_one_number() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.bph = Some(28_800);
+    app.reset_session(48000, "syn".into());
+    let cfg = SynthConfig {
+        duration_s: 90.0,
+        rate_s_per_day: -2174.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |t| -10.0 * t);
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in audio.samples.chunks(960) {
+        live.push(b);
+    }
+    app.poll();
+    app.refresh_trend();
+    let ctx = themed();
+    for average in [10.0, 60.0] {
+        app.bench.take.average_s = average;
+        let r = app.reading().expect("a reading");
+        let m = r.measured().expect("heard");
+        let named = r.caveats.iter().find_map(|c| match c {
+            Caveat::SetRateDisagrees { heard } => Some(f64::from(*heard)),
+            _ => None,
+        });
+        assert_eq!(named, Some(m.whole()), "{average} s: {r:?}");
+        let texts = drawn(&mut app, &ctx, 2560.0, None);
+        let line = timegrapher_core::figure_text::true_minus(&heard_line_text(&m, 28_800));
+        assert!(
+            shows(&texts, &line),
+            "{average} s: {line} in {}",
+            all(&texts)
+        );
+        let chip = format!("{} bph Heard", m.whole());
+        assert!(
+            texts.iter().any(|t| t.0.contains(&chip)),
+            "{average} s: {chip} in {}",
+            all(&texts)
+        );
+    }
 }

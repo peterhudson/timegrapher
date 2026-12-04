@@ -71,6 +71,7 @@ mod revision;
 use revision::Revision;
 mod live_usb;
 use live_usb::reading_clock;
+mod heard_line;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_menu;
 mod masks;

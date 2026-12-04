@@ -1997,7 +1997,7 @@ impl LiveAnalyzer {
         (rate_windows, wins, take): (&[WindowFit], &[&AmplitudeWindow], measure::TakeWindows),
         bph: Option<u32>,
         no_watch: Option<NoWatchReason>,
-        (end_s, average_s): (f64, f64),
+        (end_s, average_s, rate): (f64, f64, Option<f64>),
     ) -> measure::Assessment {
         // The rate's ± is scaled to the averaging time by `measure`.
         measure::assess_in(
@@ -2007,7 +2007,7 @@ impl LiveAnalyzer {
             &measure::Context {
                 watch_heard: no_watch.is_none(),
                 no_watch_reason: no_watch.unwrap_or_default(),
-                bph_heard: self.set_rate_heard(end_s, no_watch),
+                bph_heard: self.set_rate_heard(end_s, no_watch, rate),
                 lift_known: self.cfg.analysis.lift_known,
                 clock_known: self.clock_known || self.rate_clock.is_some(),
                 beats: st.hi - st.lo,

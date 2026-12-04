@@ -1,5 +1,6 @@
 //! The readouts and the status bar: the figures shown, the clocks behind them, the status line and notices, and what shows when nothing is open.
 
+use super::heard_line::{heard_band, heard_line, heard_texts};
 use super::*;
 use crate::sparkline;
 use timegrapher_core::figure_text::{figure, figure_with_pm as with_pm, true_minus};
@@ -273,95 +274,6 @@ pub(super) fn rate_pm_words(r: &LiveReading) -> Option<String> {
             fields::duration(MIN_VALUES as f64 * RATE_WINDOW_S)
         ),
     })
-}
-
-/// The heard line's texts for reading `r` (Hugh 124 and Norm 149 on
-/// #2223), each core's: the whole line, its short form and its hover.
-/// Only where a rate is set and the reading has a beat rate heard: on
-/// Auto the Beat Rate box already gives the rate found or heard.
-pub(super) fn heard_texts(r: &LiveReading) -> Option<[String; 3]> {
-    use timegrapher_core::figure_text::{heard_hover_text, heard_line_short, heard_line_text};
-    let set = r.bph_set?;
-    let m = r.measured()?;
-    Some([
-        true_minus(&heard_line_text(&m, set)),
-        heard_line_short(&m),
-        heard_hover_text(&m, set),
-    ])
-}
-
-/// The heard line's size, pt: as the sparkline's labels.
-const HEARD_PT: f32 = 11.0;
-
-/// The least size, pt, its short form is made to fit the card: one
-/// smaller, so a 1000 pt window still shows it (Hugh 124 on #2223).
-const HEARD_LEAST_PT: f32 = 10.0;
-
-/// The heard line's band and the room left for the trend. With the
-/// trend beside the figure (`place`), the controls row under the figure,
-/// `fig`'s width, and the trend as it was. With the trend under, the
-/// band is the top of the trend row, reaching into the gap above it, and
-/// the trend takes the rest; where the trend row holds a limits chip
-/// (`chipped` narrower than `spark`) there is no band, and the line goes
-/// to the hover, as at the narrowest width.
-fn heard_band(
-    fig: egui::Rect,
-    controls: egui::Rect,
-    chipped: egui::Rect,
-    (place, spark): (sparkline::Place, egui::Rect),
-) -> (Option<egui::Rect>, egui::Rect) {
-    match place {
-        sparkline::Place::Beside => (
-            Some(egui::Rect::from_x_y_ranges(
-                fig.x_range(),
-                controls.y_range(),
-            )),
-            chipped,
-        ),
-        sparkline::Place::Under if chipped.width() < spark.width() => (None, chipped),
-        sparkline::Place::Under => {
-            let top = controls.top() - theme::ROW_GAP / 2.0;
-            let band = egui::Rect::from_x_y_ranges(controls.x_range(), top..=top + HEARD_PT + 3.0);
-            let rest = egui::Rect::from_x_y_ranges(spark.x_range(), band.bottom()..=spark.bottom());
-            (Some(band), rest)
-        }
-    }
-}
-
-/// The heard line in `band`, its whole form where it fits, else its short
-/// form, made one size smaller where that fits, with its hover (Hugh 124 on #2223); with no room for either, or
-/// no band, nothing drawn and the hover returned, for the figure's own.
-fn heard_line(ui: &mut egui::Ui, band: Option<egui::Rect>, texts: &[String; 3]) -> Option<String> {
-    let [whole, short, hover] = texts;
-    let Some(band) = band else {
-        return Some(hover.clone());
-    };
-    let pal = theme::pal(ui);
-    let lay = |(t, pt): (&String, f32)| {
-        ui.painter().layout_no_wrap(
-            t.clone(),
-            egui::FontId::proportional(pt),
-            pal.text_secondary,
-        )
-    };
-    let forms = [
-        (whole, HEARD_PT),
-        (short, HEARD_PT),
-        (short, HEARD_LEAST_PT),
-    ];
-    let Some(g) = forms
-        .into_iter()
-        .map(lay)
-        .find(|g| g.size().x <= band.width())
-    else {
-        return Some(hover.clone());
-    };
-    let at = egui::pos2(band.left(), band.center().y - g.size().y / 2.0);
-    let rect = egui::Rect::from_min_size(at, g.size());
-    ui.painter().galley(at, g, pal.text_secondary);
-    ui.interact(rect, ui.id().with("heard line"), egui::Sense::hover())
-        .on_hover_text(hover.as_str());
-    None
 }
 
 /// What the Amplitude figure's ± rests on, or why there is none, for the
@@ -1123,14 +1035,23 @@ impl TimegrapherApp {
         {
             behind = format!("{n}\n\n{}", behind.trim_start());
         }
-        if whole_rate.is_some() {
-            behind += &c.whole_caveats[0];
-        }
-        let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
-        let chipped = trend_chip(ui, spark, "Rate", &rate_facts, c.short || low);
         // The beat rate heard where a rate is set, under the figure where
         // it has room, else in the figure's hover (Hugh 124 on #2223).
         let line = r.filter(|_| heard && rate.is_some()).and_then(heard_texts);
+        if let Some((w, _)) = whole_rate {
+            // Where the line or its hover gives the beat rate heard, the
+            // whole take's "differs from the … heard" isn't said again
+            // here; the status bar's chip keeps it (Walter 162, Hugh 124
+            // on #2941).
+            let mut said = caveats.to_vec();
+            if line.is_some() {
+                let named = |c: &&Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
+                said.extend(w.m.caveats.iter().filter(named).copied());
+            }
+            behind += &whole_caveats_text(&w.m.caveats, &said, Scope::Rate, lift_now);
+        }
+        let (fig, spark, place) = sparkline::lay(rows.inner, rows.figure, rows.controls);
+        let chipped = trend_chip(ui, spark, "Rate", &rate_facts, c.short || low);
         let (spark, moved) = match line {
             Some(texts) => {
                 let (band, spark) = heard_band(fig, rows.controls, chipped, (place, spark));
