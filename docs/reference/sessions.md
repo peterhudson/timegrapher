@@ -700,7 +700,9 @@ waits and Auto only guessed a rate it never locked on to (version 4,
 above), the `recording` it is about (an index into `readings`), a `title`
 and its `evidence` as text. `watch_heard` in a measurement is false when
 no regular beat was found, and its readings are then null and its
-`beats` is 0, as no beats of a watch were found (version 5, #2738);
+`beats` and `clean_fraction` are 0, as no beats of a watch were found
+(version 5, #2738; so are the `beats` and `clean_fraction` columns of
+`readings.csv`);
 `unlock_coverage` is the share of amplitude windows that found the unlock,
 `clipped_fraction` the share of clipped beats and `jitter_us` the median
 timing scatter. `calibrated` says whether the rate is corrected for the

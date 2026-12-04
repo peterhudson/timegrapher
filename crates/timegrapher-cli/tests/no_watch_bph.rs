@@ -84,11 +84,18 @@ impl Case<'_> {
 }
 
 fn session(c: &Case) {
+    let out = c.dir.join(format!("session-{:?}", c.set));
     let extra = bph_args(c.set);
     let doc = json(
         c.config,
         &c.args(
-            &["session".as_ref(), c.take.as_os_str(), "--json".as_ref()],
+            &[
+                "session".as_ref(),
+                c.take.as_os_str(),
+                "--json".as_ref(),
+                "--out".as_ref(),
+                out.as_os_str(),
+            ],
             &extra,
         ),
     );
@@ -98,6 +105,25 @@ fn session(c: &Case) {
     assert_eq!(doc["bph"], want(c.set), "session bph, {}", c.at());
     assert_eq!(doc["schema"], "timegrapher.session/5");
     assert_eq!(r["measurement"]["beats"], 0, "session beats, {}", c.at());
+    assert_eq!(
+        r["measurement"]["clean_fraction"],
+        0.0,
+        "session clean, {}",
+        c.at()
+    );
+    // readings.csv: no beats of a watch, none clean.
+    let csv = std::fs::read_to_string(out.join("readings.csv")).unwrap();
+    let mut lines = csv.lines();
+    let head: Vec<&str> = lines.next().unwrap().split(',').collect();
+    let row: Vec<&str> = lines.next().unwrap().split(',').collect();
+    let at = |k: &str| row[head.iter().position(|h| *h == k).unwrap()];
+    assert_eq!(at("beats"), "0", "readings.csv beats, {}", c.at());
+    assert_eq!(
+        at("clean_fraction"),
+        "0.000",
+        "readings.csv clean, {}",
+        c.at()
+    );
 }
 
 fn long(c: &Case) {
@@ -119,10 +145,17 @@ fn long(c: &Case) {
     assert_eq!(doc["schema"], "timegrapher.long/2");
     assert_eq!(doc["bph"], want(c.set), "long bph, {}", c.at());
     assert_eq!(doc["beats_found"], 0, "long beats_found, {}", c.at());
+    assert_eq!(doc["clean_fraction"], 0.0, "long clean, {}", c.at());
     let summary: Value =
         serde_json::from_slice(&std::fs::read(out.join("summary.json")).unwrap()).unwrap();
     assert_eq!(summary["bph"], want(c.set), "summary.json bph, {}", c.at());
     assert_eq!(summary["beats_found"], 0, "summary.json beats, {}", c.at());
+    assert_eq!(
+        summary["clean_fraction"],
+        0.0,
+        "summary.json clean, {}",
+        c.at()
+    );
     assert_eq!(rows(&out.join("beats.csv")), 0, "beats.csv, {}", c.at());
     // The HTML report's Recording row names the rate set, or none.
     let html = std::fs::read_to_string(out.join("report.html")).unwrap();
@@ -136,14 +169,14 @@ fn long(c: &Case) {
     if let Some(n) = named {
         assert!(row.contains(&n), "{row}");
     }
-    assert!(row.contains(", 0 beats"), "{row}");
+    assert!(row.contains(", 0 beats (0.0% clean)"), "{row}");
     let text = tg(
         c.config,
         &c.args(&["long".as_ref(), c.wav.as_os_str()], &extra),
     );
     let line = text.lines().find(|l| l.starts_with("Recording")).unwrap();
     assert_eq!(line.contains("bph"), c.set.is_some(), "{line}");
-    assert!(line.contains(" 0 beats"), "{line}");
+    assert!(line.contains(" 0 beats (0.0% clean)"), "{line}");
 }
 
 fn series(c: &Case) {

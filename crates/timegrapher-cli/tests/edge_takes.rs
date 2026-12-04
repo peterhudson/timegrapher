@@ -106,6 +106,21 @@ fn session_reads_as_core_does(root: &Path, t: &EdgeTake, wrong: &mut Vec<String>
         ));
         return;
     }
+    // From the take's making: 8 s of a watch is under the 10 s its
+    // verdict waits for, so no beats of a watch are counted yet (#2333,
+    // `session/5`), whatever the peaks found.
+    if t.id == "edge_short_8s" {
+        for (n, r) in readings.iter().enumerate() {
+            if r["measurement"]["beats"] != 0 {
+                wrong.push(format!(
+                    "{} #{}: beats {} from session, 0 while the verdict waits",
+                    t.id,
+                    n + 1,
+                    r["measurement"]["beats"]
+                ));
+            }
+        }
+    }
     for (n, (reading, read)) in readings.iter().zip(&core).enumerate() {
         let c = &read.measurement;
         let id = format!("{} #{}", t.id, n + 1);

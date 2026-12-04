@@ -48,15 +48,18 @@ impl Serialize for Reading {
         // `session/5`): the document counts them as `analyze/3` does, and
         // the measurement keeps its peaks for the readers that need them.
         let counted;
-        let measurement = if measurement.beats == self.watch_beats() {
-            measurement
-        } else {
-            counted = Measurement {
-                beats: self.watch_beats(),
-                ..measurement.clone()
+        let (beats, clean_fraction) = measurement.watch_counts();
+        let measurement =
+            if (beats, clean_fraction) == (measurement.beats, measurement.clean_fraction) {
+                measurement
+            } else {
+                counted = Measurement {
+                    beats,
+                    clean_fraction,
+                    ..measurement.clone()
+                };
+                &counted
             };
-            &counted
-        };
         Written {
             label,
             position,
@@ -110,7 +113,14 @@ impl Measurement {
     /// waiting for its verdict (#2333), gives its beats and `bph`; else
     /// 0, and the rate set or none.
     pub fn watch_beats(&self, bph: u32, bph_set: Option<u32>) -> (usize, Option<u32>) {
-        let heard = self.watch_heard && !self.awaiting;
-        crate::measure::watch_beats(heard, self.beats, bph, bph_set)
+        crate::measure::watch_beats(self.heard_as_watch(), self.beats, bph, bph_set)
+    }
+
+    /// The beats of a watch this measurement counts and their clean
+    /// share ([`crate::measure::watch_count`]): its own where a watch is
+    /// heard and not still waiting for its verdict, else 0 and 0. What the
+    /// session's JSON and CSV give (Norm 148 on #2943).
+    pub fn watch_counts(&self) -> (usize, f64) {
+        crate::measure::watch_count(self.heard_as_watch(), self.beats, self.clean_fraction)
     }
 }

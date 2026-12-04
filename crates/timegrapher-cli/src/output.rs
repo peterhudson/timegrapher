@@ -18,7 +18,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// `beats_expected` null where no regular beat is heard on Auto, and its
 /// `beats_found` 0 (#2738);
 /// `long/2` does the same for its `bph` and `beats_found`, with
-/// `beats.csv` empty (#2738); `profile/2` gives `input.settings.bph`
+/// `clean_fraction` 0 and `beats.csv` empty (#2738), and `session/5`'s
+/// `clean_fraction` is 0 there too; `profile/2` gives `input.settings.bph`
 /// null where no regular beat is heard on Auto (#2738); `series/2` dropped the one-word verdict, the
 /// findings' severity and advice, and `moves_with`, and `series/3` the
 /// isochronism's quadratic (`curve_centre_deg`, `curve`, `curve_explained`,

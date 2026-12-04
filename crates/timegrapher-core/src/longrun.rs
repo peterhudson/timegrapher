@@ -85,7 +85,8 @@ pub struct LongReport {
     /// The beats of a watch found: 0 where no regular beat is heard
     /// ([`crate::measure::watch_beats`]).
     pub beats_found: usize,
-    /// Share of the expected beats found with a clean match, 0..1.
+    /// Share of the expected beats found with a clean match, 0..1: 0
+    /// where no regular beat is heard ([`crate::measure::watch_count`]).
     pub clean_fraction: f64,
     pub clock: Option<ClockFit>,
     /// Pauses and resumes in the take; times here run on with each gap in.
@@ -201,8 +202,12 @@ fn analyse_read(
     if !whole.watch_heard {
         let reason = crate::measure::no_watch_reason_in(&whole.caveats).unwrap_or_default();
         r.read_no_watch(reason);
-        r.count_no_watch(log.bph, bph_set);
         r.no_watch_jitter_us = whole.jitter_us;
+    }
+    // No beats of a watch where none is heard, or none yet: the verdict
+    // still waits (#2333), as `analyze` counts them.
+    if !whole.heard_as_watch() {
+        r.count_no_watch(log.bph, bph_set);
     }
     r
 }
@@ -541,12 +546,14 @@ impl LongReport {
     }
 
     /// A run in which no regular beat is heard ([`Self::read_no_watch`])
-    /// counts no beats of a watch, and its beat rate is the one set,
+    /// counts no beats of a watch, none clean ([`crate::measure::watch_count`]),
+    /// and its beat rate is the one set,
     /// `bph_set`, or none on Auto, never the rate `bph` the noise was read
     /// at ([`crate::measure::watch_beats`], Norm on #2738).
     fn count_no_watch(&mut self, bph: u32, bph_set: Option<u32>) {
-        (self.beats_found, self.bph) =
-            crate::measure::watch_beats(false, self.beats_found, bph, bph_set);
+        (_, self.bph) = crate::measure::watch_beats(false, self.beats_found, bph, bph_set);
+        (self.beats_found, self.clean_fraction) =
+            crate::measure::watch_count(false, self.beats_found, self.clean_fraction);
     }
 
     /// Why no regular beat was heard over the run, where none was
@@ -1094,7 +1101,13 @@ mod tests {
         let duration = 600.0;
         let beats: Vec<Beat> = (0..(duration * 8.0) as i64)
             .map(|index| {
-                let bad = index % 3 != 0;
+                // One beat in three bad, so the log is heard as a watch
+                // and only its good beats count as clean (class A, Norm
+                // 148 on #2943). They are spread without a pattern: bad
+                // beats at every third place read as a watch beating at
+                // another rate (`skips_places`).
+                let bad =
+                    ((index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40).is_multiple_of(3);
                 Beat {
                     time: index as f64 / 8.0 + if bad { 0.003 } else { 0.0 },
                     index,
@@ -1120,8 +1133,9 @@ mod tests {
             snippets: Vec::new(),
         };
         let r = analyse(&log, None, &LongConfig::default());
+        assert!(r.no_watch().is_none(), "{:?}", r.caveats);
         assert!(
-            (r.clean_fraction - 1.0 / 3.0).abs() < 0.01,
+            (r.clean_fraction - 2.0 / 3.0).abs() < 0.01,
             "{}",
             r.clean_fraction
         );

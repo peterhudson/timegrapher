@@ -997,6 +997,22 @@ mod tests {
         assert!(!s.contains("not added"));
     }
 
+    /// A check on Auto that hears no watch gives no beat rate, so no
+    /// beats expected at one (`record/3`, #2738): the summary says the
+    /// beats found and never "of N expected".
+    #[test]
+    fn a_check_with_no_rate_names_no_beats_expected() {
+        let doc = json!({
+            "schema": "timegrapher.record/3",
+            "position": "DU", "seconds": 30.0,
+            "check": { "from_s": 15.0, "to_s": 30.0, "watch_heard": false,
+                "bph": null, "beats_found": 0, "beats_expected": null },
+        });
+        let s = lead(&doc).unwrap();
+        assert!(s.contains(" 0 beats were found."), "{s}");
+        assert!(!s.contains("expected"), "{s}");
+    }
+
     #[test]
     fn a_take_in_a_library_watch_names_its_new_folder() {
         let doc = json!({
