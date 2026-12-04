@@ -24,6 +24,15 @@ pub fn run(file: &Path, o: &Options) -> Result<(), String> {
     let dur = audio.samples.len() as f64 / fs;
     let a = analyze(&audio, &o.cfg);
     let bph = a.summary.bph;
+    // The rate the stretch is said to be read at: the one set, or none on
+    // Auto where no regular beat is heard (Norm on #2738), as `analyze`
+    // gives it.
+    let (_, given) = timegrapher_core::measure::watch_beats(
+        a.summary.heard_as_watch(),
+        a.summary.beats_found,
+        bph,
+        a.summary.bph_set,
+    );
     let beat = timegrapher_core::timing::beat_period_s(a.summary.overall.as_ref(), bph);
     let from = o.at_s.clamp(0.0, dur);
     let to = (from + o.span_s).min(dur);
@@ -44,7 +53,7 @@ pub fn run(file: &Path, o: &Options) -> Result<(), String> {
     }
     if o.json {
         let settings = serde_json::json!({
-            "bph": bph,
+            "bph": given,
             "lift_deg": o.cfg.amplitude.lift_deg,
             "notch_hz": o.cfg.envelope.notch_hz,
             "highpass_hz": o.cfg.envelope.highpass_hz,
@@ -59,9 +68,10 @@ pub fn run(file: &Path, o: &Options) -> Result<(), String> {
         )?;
     } else {
         println!(
-            "Stretch      {}–{} s at {bph} bph, lift angle {} deg; times in ms from the beat",
+            "Stretch      {}–{} s{}, lift angle {} deg; times in ms from the beat",
             fixed_text(from, 1),
             fixed_text(to, 1),
+            crate::long::at_bph_words(given),
             o.cfg.amplitude.lift_deg
         );
         for p in profiles.iter().flatten() {

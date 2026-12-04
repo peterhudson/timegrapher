@@ -106,7 +106,7 @@ fn takes_build_up_a_session() {
         String::from_utf8_lossy(&out.stderr)
     );
     let j = doc(&out);
-    assert_eq!(j["schema"], "timegrapher.record/2");
+    assert_eq!(j["schema"], "timegrapher.record/3");
     assert!(j.get("verdict").is_none());
     assert_eq!(j["position"], "DU");
     assert_eq!(j["check"]["watch_heard"], true);

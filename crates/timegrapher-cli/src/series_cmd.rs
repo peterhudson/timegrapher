@@ -262,9 +262,9 @@ fn walk_line(w: &timegrapher_core::walk::IsochronismWalk) -> String {
 fn print_text(r: &Report, length_s: f64, clock: Option<&ClockFit>, no_rate: Option<String>) {
     let calibrated = clock.is_some_and(ClockFit::corrects);
     println!(
-        "Recording    {} at {} bph{}",
+        "Recording    {}{}{}",
         timegrapher_core::take_length::length_text(length_s),
-        r.bph,
+        crate::long::at_bph_words(r.bph),
         if calibrated {
             ", clock corrected (tg, and a session's reference rates, read on the sound card's clock)"
         } else {
@@ -708,7 +708,7 @@ mod tests {
             beat_error_source: None,
             beat_error_sources: Default::default(),
             duration_s: 600.0,
-            bph: 28800,
+            bph: Some(28800),
             breaks: vec![],
             caveats: vec![],
             config: Config::default(),

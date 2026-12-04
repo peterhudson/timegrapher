@@ -1478,6 +1478,9 @@ fn csv(s: &Session) -> String {
     };
     for r in &s.readings {
         let m = &r.measurement;
+        // The beats of a watch and their clean share, as the JSON gives
+        // them (`measure::watch_count`, Norm 148 on #2943).
+        let (beats, clean_fraction) = m.watch_counts();
         let rf = r.reference.clone().unwrap_or_default();
         t.push_str(&format!(
             "{},{},{},{:.1},{},{:.3},{},{},{},{},{},{},{},{},{},{:.4},{},{},{}\n",
@@ -1485,8 +1488,8 @@ fn csv(s: &Session) -> String {
             r.position,
             num(r.wind_h, 1).replace('-', ""),
             m.measured_s(),
-            m.beats,
-            m.clean_fraction,
+            beats,
+            clean_fraction,
             m.calibrated,
             num(m.rate_s_per_day, 2),
             num(m.rate_window_median_s_per_day, 2),

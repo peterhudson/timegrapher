@@ -14,23 +14,33 @@ use std::path::{Path, PathBuf};
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// Current version of a document kind. `record/2` keeps every take and
-/// drops the verdict; `series/2` dropped the one-word verdict, the
+/// drops the verdict, and `record/3` gives the check's `bph` null where no
+/// regular beat is heard on Auto, its `beats_found` 0 and its
+/// `beats_expected` null where no beats are counted (#2738);
+/// `long/2` does the same for its `bph` and `beats_found`, with
+/// `clean_fraction` 0 and `beats.csv` empty (#2738), and `session/5`'s
+/// `clean_fraction` is 0 there too; `profile/2` gives `input.settings.bph`
+/// null where no regular beat is heard on Auto (#2738); `series/2` dropped the one-word verdict, the
 /// findings' severity and advice, and `moves_with`, and `series/3` the
 /// isochronism's quadratic (`curve_centre_deg`, `curve`, `curve_explained`,
 /// `turn_deg`), and `series/4` left the wind not given unless set
-/// (`wind_h` null, never full wind's); `session/2` dropped
+/// (`wind_h` null, never full wind's), and `series/5` gives `bph` null
+/// where no regular beat is heard on Auto (#2738); `session/2` dropped
 /// the tolerances, limits, verdicts and the findings' severity and advice,
 /// and `session/3` made a state of wind not given its own (`wind_h` null)
 /// instead of full wind's, and `session/4` gave `bph` null where the rate
-/// was only guessed from noise (#2566);
+/// was only guessed from noise (#2566), and `session/5` counts a reading's
+/// `measurement.beats` 0 where no watch is heard (#2738);
 /// `analyze/2`, `doctor/2` and `regress-holdout/2` dropped their grades,
 /// verdicts, named faults and advice, and `analyze/3` is core's
 /// ([`timegrapher_core::analyze_doc::VERSION`]).
 pub fn schema_version(kind: &str) -> u32 {
     match kind {
-        "record" => 2,
-        "series" => 4,
-        "session" => 4,
+        "record" => 3,
+        "long" => 2,
+        "profile" => 2,
+        "series" => 5,
+        "session" => 5,
         "analyze" => timegrapher_core::analyze_doc::VERSION,
         "doctor" => 2,
         "regress-holdout" => 2,

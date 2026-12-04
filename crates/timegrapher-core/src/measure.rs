@@ -226,6 +226,19 @@ pub fn watch_beats(
     }
 }
 
+/// The beats of a watch a reading counts and their clean share, 0..1
+/// (Norm 148 on #2943): where a watch is heard, the peaks `found` and
+/// the share `clean` of them that matched cleanly; where none is, as in
+/// [`watch_beats`], no beats of a watch, so none clean. The one rule for
+/// every surface that publishes a clean share beside its beats.
+pub fn watch_count(watch_heard: bool, found: usize, clean: f64) -> (usize, f64) {
+    if watch_heard {
+        (found, clean)
+    } else {
+        (0, 0.0)
+    }
+}
+
 /// Whether a reading gives its beat rate (Norm on #2548, Norm 68 on
 /// #2669): a rate `set` always; on Auto, where the verdict hears a watch
 /// (`watch_heard` and not `awaiting`), or where the verdict still waits
