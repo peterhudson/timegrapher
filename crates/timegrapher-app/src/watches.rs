@@ -1280,7 +1280,10 @@ pub fn takes_table(
                     pal.text_secondary,
                 );
             }
-            let r = r.on_hover_text(take_hover(t, cx, &dir, means.map(|m| m.0), reading));
+            // Its lines in the position names chosen (#1994).
+            let hover = take_hover(t, cx, &dir, means.map(|m| m.0), reading);
+            let hover = crate::app::position::names(&r.ctx).rename(&hover);
+            let r = r.on_hover_text(hover);
             if r.double_clicked() && busy.is_none() {
                 act = Some(TakeAction::Open(dir.clone()));
             } else if r.clicked() || r.secondary_clicked() {

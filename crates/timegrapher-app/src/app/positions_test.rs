@@ -300,6 +300,7 @@ impl TimegrapherApp {
             calibre: self.bench.take.calibre.clone(),
             bph: self.bench.take.bph.or_else(|| self.guided_bph()),
             lift_angle_deg: self.bench.take.lift_deg,
+            names: self.position_names,
         }
     }
 

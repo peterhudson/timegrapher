@@ -50,6 +50,8 @@ pub struct Head {
     pub full_wind: Option<(String, f64)>,
     pub settle_s: Option<f64>,
     pub measure_s: Option<f64>,
+    /// How the rows and the notes name the positions (#1994).
+    pub names: crate::position_names::PositionNames,
 }
 
 /// The lines about the watch and the test, one `name sep value` each.
@@ -125,8 +127,8 @@ pub fn positions(
     let mut out = head(h, sep);
     out.push('\n');
     let ix = session::sourced_indices_over(None, figures, order);
-    let label = Position::display_label;
-    out += &table(&ix, label, sep);
+    let label = |p: Position| p.label_in(h.names);
+    out += &table(&ix, &label, sep);
     let blank = String::new;
     out += &line(
         &[
@@ -156,7 +158,7 @@ pub fn positions(
         ],
         sep,
     );
-    let notes = ix.beat_error_max_sentence().into_iter().chain(
+    let notes = ix.beat_error_max_sentence(h.names).into_iter().chain(
         readings
             .iter()
             .flat_map(|r| text_report::conditions(&label(r.position), r.bph_set, &r.measurement)),
@@ -164,7 +166,7 @@ pub fn positions(
     for n in notes.chain(ix.beat_error_note(label)) {
         out += &line(&[n], sep);
     }
-    if let Some(c) = earlier.and_then(|e| comparison(e, figures, sep)) {
+    if let Some(c) = earlier.and_then(|e| comparison(e, figures, h.names, sep)) {
         out.push('\n');
         out += &c;
     }
@@ -181,7 +183,7 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
     out.push('\n');
     let figures = text_report::figures(readings);
     let ix = session::sourced_indices_over(None, &figures, order);
-    out += &table(&ix, Position::label, sep);
+    out += &table(&ix, &|p| p.poise_label_in(h.names), sep);
     if let Some(f) = poise::shown_fit(readings.iter().map(|r| (r.position, &r.measurement))) {
         out.push('\n');
         out += &line(&[f.text], sep);
@@ -190,7 +192,7 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
 }
 
 /// The table's head, a row for each position and the Average row.
-fn table(ix: &StateIndices, name: fn(Position) -> String, sep: char) -> String {
+fn table(ix: &StateIndices, name: &dyn Fn(Position) -> String, sep: char) -> String {
     let mut out = line(
         &[
             "Position",
@@ -229,7 +231,7 @@ fn table(ix: &StateIndices, name: fn(Position) -> String, sep: char) -> String {
 
 /// One position's row: each figure, then its standard error
 /// ([`se_cell`]); From Average after the rate's, with none.
-fn row(v: &PositionValue, mean: Option<f64>, name: fn(Position) -> String) -> Vec<String> {
+fn row(v: &PositionValue, mean: Option<f64>, name: &dyn Fn(Position) -> String) -> Vec<String> {
     let (r, a, b) = (
         base_digits::RATE,
         base_digits::AMPLITUDE,
@@ -262,7 +264,12 @@ pub fn se_cell(figure: Option<f64>, se: Option<f64>, digits: usize) -> String {
 /// [`session::comparison`]): a head, each position's rate and amplitude
 /// at full wind and now and the change, then Im, Ie and any note on the
 /// amplitudes. None when the two share no position.
-pub fn comparison(e: Earlier, later: &[SourcedFigures], sep: char) -> Option<String> {
+pub fn comparison(
+    e: Earlier,
+    later: &[SourcedFigures],
+    names: crate::position_names::PositionNames,
+    sep: char,
+) -> Option<String> {
     let c = session::comparison(e.figures, e.hours.hours, later, e.lifts)?;
     let h = format!("{:.1} h", c.hours);
     let mut out = line(
@@ -278,7 +285,7 @@ pub fn comparison(e: Earlier, later: &[SourcedFigures], sep: char) -> Option<Str
         sep,
     );
     for (p, v) in &c.rows {
-        let mut cells = vec![p.display_label()];
+        let mut cells = vec![p.label_in(names)];
         for (i, x) in v.iter().enumerate() {
             let d = if i < 3 {
                 base_digits::RATE

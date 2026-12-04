@@ -149,11 +149,16 @@ pub(super) fn cols(
             rows.iter().map(|r| r[0].clone()).chain(shorts),
         )
     });
+    let names = crate::app::position::names(ui.ctx());
     let labels = t
         .rows
         .iter()
-        .map(|r| r.0.clone())
-        .chain(kind.order().iter().map(|p| kind.row_label(p.core())))
+        .map(|r| kind.shown_row(&r.0, names))
+        .chain(
+            kind.order()
+                .iter()
+                .map(|p| kind.shown_label(p.core(), names)),
+        )
         .chain([AVERAGE.to_string(), "Largest Difference".to_string()]);
     let label = labels
         .map(|l| cell_w(ui, &l))

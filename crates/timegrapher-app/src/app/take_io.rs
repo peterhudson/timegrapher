@@ -127,6 +127,7 @@ impl TimegrapherApp {
         self.bench.test.reserve = None;
         self.bench.results.bg.reserve_live = None;
         self.bench.results.bg.reserve_live_s = 0.0;
+        self.no_beat = Default::default();
     }
 
     /// A take about to be read from its file: analysing, with nothing of
@@ -1613,7 +1614,7 @@ impl TimegrapherApp {
             Some(p) => format!(
                 "No watch settings in the file: Calibre Not Set, Lift {DEFAULT_LIFT_DEG}°, \
                  {} from the file name.",
-                p.label()
+                p.label_in(self.position_names)
             ),
             None => format!(
                 "No watch settings in the file: Calibre Not Set, Lift {DEFAULT_LIFT_DEG}°, \

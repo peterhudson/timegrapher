@@ -139,6 +139,10 @@ pub struct Settings {
     pub check_updates: bool,
     /// Keep the computer from sleeping on its own while listening.
     pub keep_awake: bool,
+    /// Settings > General > Stop With No Beat (#1934): stop listening by
+    /// itself once no beat has been heard for `no_beat_stop_min` minutes.
+    pub no_beat_stop: bool,
+    pub no_beat_stop_min: u32,
     /// Listen to the microphone as soon as the app opens.
     pub listen_at_open: bool,
     /// The microphone has been set up (Set Up the Microphone, or a listen
@@ -168,6 +172,9 @@ pub struct Settings {
     /// take is saved with listening stopped, the take's folder passed to it
     /// ([`crate::after_save`]). Empty runs nothing.
     pub after_save_command: String,
+    /// Settings > General > Position Names (#1994): how positions are
+    /// named on screen. Saved takes keep their stable codes.
+    pub position_names: timegrapher_core::position_names::PositionNames,
     /// Settings > Microphone > Hearing (#2236), kept beside the other
     /// settings.
     #[serde(flatten)]
@@ -264,6 +271,8 @@ impl Default for Settings {
             short_removed: Vec::new(),
             check_updates: true,
             keep_awake: true,
+            no_beat_stop: true,
+            no_beat_stop_min: timegrapher_core::power_reserve::NO_BEAT_STOP_DEFAULT_MIN,
             listen_at_open: true,
             mic_set_up: false,
             setup_declined: false,
@@ -274,6 +283,7 @@ impl Default for Settings {
             agc_on: Vec::new(),
             watch_list_shows: None,
             after_save_command: String::new(),
+            position_names: Default::default(),
             hearing: HearingSettings::default(),
         }
     }

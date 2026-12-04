@@ -972,7 +972,10 @@ impl TimegrapherApp {
             .session
             .position_spans(self.bench.take.position)
             .into_iter()
-            .map(|(a, b, p)| (a.max(0.0), b, p.label(), p.code()))
+            .map(|(a, b, p)| {
+                let n = self.position_names;
+                (a.max(0.0), b, p.label_in(n), p.code_in(n))
+            })
             .collect();
         let painted: Vec<(f64, f64)> = self
             .session

@@ -1997,7 +1997,7 @@ impl LiveAnalyzer {
         (rate_windows, wins, take): (&[WindowFit], &[&AmplitudeWindow], measure::TakeWindows),
         bph: Option<u32>,
         no_watch: Option<NoWatchReason>,
-        (end_s, average_s): (f64, f64),
+        (end_s, average_s, rate): (f64, f64, Option<f64>),
     ) -> measure::Assessment {
         // The rate's ± is scaled to the averaging time by `measure`.
         measure::assess_in(
@@ -2007,7 +2007,7 @@ impl LiveAnalyzer {
             &measure::Context {
                 watch_heard: no_watch.is_none(),
                 no_watch_reason: no_watch.unwrap_or_default(),
-                bph_heard: self.set_rate_heard(end_s, no_watch),
+                bph_heard: self.set_rate_heard(end_s, no_watch, rate),
                 lift_known: self.cfg.analysis.lift_known,
                 clock_known: self.clock_known || self.rate_clock.is_some(),
                 beats: st.hi - st.lo,
@@ -2121,17 +2121,7 @@ fn snr(env: &[f32], fs: f64, beats: &[Beat]) -> Option<f32> {
 /// least [`silence_run`] long, sample ranges. The signal figure is read
 /// over the rest, its peaks and its floor alike (#2816).
 fn silent_runs(env: &[f32], fs: f64) -> Vec<std::ops::Range<usize>> {
-    let run = silence_run(fs);
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < env.len() {
-        let zeros = env[i..].iter().take_while(|&&v| v == 0.0).count();
-        if zeros >= run {
-            out.push(i..i + zeros);
-        }
-        i += zeros.max(1);
-    }
-    out
+    crate::dsp::zero_runs(env, silence_run(fs)).collect()
 }
 
 /// The digital silence an envelope `env` opens on, samples: the first of

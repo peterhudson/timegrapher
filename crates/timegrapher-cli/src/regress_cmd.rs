@@ -347,6 +347,7 @@ fn left_out_note(s: &str, e: &timegrapher_core::session::RecordingEntry) -> Stri
 /// How `regress` reads a session: as its file says, without shape or cycles.
 fn session_opts() -> session_cmd::Options {
     session_cmd::Options {
+        position_names: Default::default(),
         bph: None,
         lift: None,
         calibre: None,

@@ -696,6 +696,40 @@ impl TimegrapherApp {
         }
     }
 
+    /// Settings › General › Position Names (#1994): which of four
+    /// conventions names the positions on screen and in reports. Saved
+    /// takes keep their stable codes whichever is chosen.
+    fn position_names_row(&mut self, ui: &mut egui::Ui) {
+        use super::position::Names;
+        let hints: Vec<String> = Names::ALL
+            .iter()
+            .map(|n| format!("{}.", n.example()))
+            .collect();
+        let choices: Vec<(Names, &str, &str)> = Names::ALL
+            .iter()
+            .zip(&hints)
+            .map(|(n, h)| (*n, n.title(), h.as_str()))
+            .collect();
+        let caption = format!(
+            "{}. Saved takes keep the same codes whichever is chosen.",
+            self.position_names.example()
+        );
+        let hint = "How positions are named on the card, in the tables, charts and strip, \
+                    and in reports. Every name is still understood when typed, and a \
+                    position's hover gives its other names.";
+        theme::group(ui, "Positions", None, |g| {
+            g.row(
+                "Position Names",
+                theme::Caption::Text(&caption),
+                hint,
+                |ui| {
+                    theme::segmented(ui, &mut self.position_names, &choices);
+                },
+            );
+        });
+        super::position::set_names(ui.ctx(), self.position_names);
+    }
+
     /// Settings' General section: how the app looks, listening, and
     /// whether it asks about updates, as grouped rows.
     pub(super) fn general_settings(&mut self, ui: &mut egui::Ui) {
@@ -726,6 +760,7 @@ impl TimegrapherApp {
             ui.ctx().set_theme(t);
             self.theme = t;
         }
+        self.position_names_row(ui);
         let awake = self.awake_words();
         theme::group(ui, "Listening", None, |g| {
             let hint = "Start listening to the microphone as soon as the app opens, for the \
@@ -760,6 +795,7 @@ impl TimegrapherApp {
                 hint,
                 |ui| theme::switch(ui, &mut self.keep_awake).on_hover_text(hint),
             );
+            self.no_beat_row(g);
         });
         theme::group(ui, "After Saving", None, |g| {
             let hint = "A command of your own, run each time a take is saved with listening \
@@ -795,6 +831,32 @@ impl TimegrapherApp {
                 |ui| theme::switch(ui, &mut self.check_at_start).on_hover_text(hint),
             );
         });
+    }
+
+    /// Settings > General > Listening > Stop With No Beat (#1934): its
+    /// switch, then its minutes box, dimmed while the switch is off.
+    fn no_beat_row(&mut self, g: &mut theme::Group<'_>) {
+        let (hint, caption) = no_beat_words(self.no_beat_stop, self.no_beat_stop_min);
+        let hint = hint.as_str();
+        g.row(
+            "Stop With No Beat",
+            theme::Caption::Text(&caption),
+            hint,
+            |ui| {
+                theme::switch(ui, &mut self.no_beat_stop).on_hover_text(hint);
+                let mut min = self.no_beat_stop_min;
+                ui.add_enabled(
+                    self.no_beat_stop,
+                    egui::DragValue::new(&mut min)
+                        .range(power_reserve::NO_BEAT_STOP_MIN)
+                        .speed(0.2),
+                )
+                .on_hover_text(hint)
+                .on_disabled_hover_text(hint);
+                self.no_beat_stop_min = power_reserve::no_beat_stop_min(min);
+                ui.label("min");
+            },
+        );
     }
 
     /// The input listening, with the clock kept for it in the list as
@@ -1171,4 +1233,28 @@ fn volume_control(ui: &mut egui::Ui, hearing: &mut recording::hearing::Headphone
         hearing.set_percent(pct);
     }
     ui.label(RichText::new(format!("{}%", hearing.percent())).color(pal.text_secondary));
+}
+
+/// Stop With No Beat's hover hint and caption (#1934), with it switched
+/// `on` and set to `min` minutes: the caption names the minutes used.
+pub(super) fn no_beat_words(on: bool, min: u32) -> (String, String) {
+    let range = power_reserve::NO_BEAT_STOP_MIN;
+    let hint = format!(
+        "Stop listening by itself once no beat has been heard for this long, as Stop would, \
+         so a take left running after the watch stops doesn't record hours of nothing. Never \
+         before a first beat. From {} to {} min. Positions and Power Reserve Tests keep their \
+         own rules.",
+        range.start(),
+        range.end()
+    );
+    let caption = if on {
+        format!(
+            "Listening stops by itself {} min after the last beat heard, never before the \
+             first.",
+            power_reserve::no_beat_stop_min(min)
+        )
+    } else {
+        "Off: listening goes on until you press Stop.".to_string()
+    };
+    (hint, caption)
 }

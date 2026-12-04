@@ -195,7 +195,7 @@ fn notes_have_no_heading_with_nothing_under_it() {
             ),
         ],
     );
-    assert_eq!(notes(&[], &no_be, Position::display_label), "");
+    assert_eq!(notes(&[], &no_be, &Position::display_label), "");
     let unlock = session::sourced_indices(
         None,
         &[(
@@ -208,7 +208,7 @@ fn notes_have_no_heading_with_nothing_under_it() {
         )],
     );
     assert_eq!(
-        notes(&[], &unlock, Position::display_label),
+        notes(&[], &unlock, &Position::display_label),
         format!("\nNotes\n{}", wrap("Beat Error from the Unlock.", "- "))
     );
 }

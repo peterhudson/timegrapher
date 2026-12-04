@@ -11,6 +11,7 @@ use timegrapher_core::library::fixed_text;
 use timegrapher_core::longrun;
 use timegrapher_core::longterm::LongConfig;
 use timegrapher_core::periodicity::Wheel;
+use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::session::{
     self, Finding, Manifest, Position, Reading, RecordingEntry, SessionReport,
 };
@@ -35,6 +36,8 @@ pub struct Options {
     pub init: bool,
     pub no_shape: bool,
     pub no_cycles: bool,
+    /// `--position-names` (#1994).
+    pub position_names: timegrapher_core::position_names::PositionNames,
 }
 
 #[derive(Debug)]
@@ -303,8 +306,8 @@ fn check_times(m: &Manifest) -> Result<(), String> {
 
 /// The progress line for one recording, naming its position as every other
 /// human line in the session does: "analysing du.flac: Dial Up (DU)" (#2096).
-fn analysing_line(file: &str, position: Position) -> String {
-    format!("analysing {file}: {}", position.display_label())
+fn analysing_line(file: &str, position: Position, names: PositionNames) -> String {
+    format!("analysing {file}: {}", position.label_in(names))
 }
 
 pub(crate) fn position_of(e: &RecordingEntry) -> Result<Position, String> {
@@ -583,6 +586,7 @@ fn read_take_of(
         return Ok(None);
     };
     let o = Options {
+        position_names: Default::default(),
         bph,
         lift,
         calibre,
@@ -803,9 +807,12 @@ fn read_one_inner(
     let (cfg, cal) = stream_config(c)?;
     if c.quiet {
     } else if c.tty {
-        eprint!("\r{:<70}", analysing_line(&e.file, position));
+        eprint!(
+            "\r{:<70}",
+            analysing_line(&e.file, position, c.o.position_names)
+        );
     } else {
-        eprintln!("{}", analysing_line(&e.file, position));
+        eprintln!("{}", analysing_line(&e.file, position, c.o.position_names));
     }
     // The take opened as every surface opens it.
     let settings = take::EntrySettings {
@@ -950,6 +957,10 @@ pub struct Session<'a> {
     /// so when it did not (the readings carry the caveat too).
     #[serde(skip)]
     pub lift_known: bool,
+    /// The names the text and the reports give positions (#1994); the JSON
+    /// keeps its codes.
+    #[serde(skip)]
+    pub names: timegrapher_core::position_names::PositionNames,
     pub readings: Vec<Reading>,
     /// Entries with nothing to read, and why: they are not in `readings`.
     pub left_out: Vec<LeftOut>,
@@ -1071,6 +1082,7 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         bph,
         lift_deg: o.lift(&m, cal),
         lift_known: lift_known(&ctx, cal),
+        names: o.position_names,
         poise: timegrapher_core::poise::by_state(&readings),
         poise_compare: timegrapher_core::poise_compare::compare_states(&readings, None),
         poise_trial: None,
@@ -1369,6 +1381,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
         calibre: s.calibre.map(str::to_string),
         bph: s.bph,
         lift_angle_deg: s.lift_known.then_some(s.lift_deg),
+        names: s.names,
         ..Default::default()
     };
     // The CSV gives the lift read at, as the app's does, known or not.
@@ -1377,6 +1390,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
         calibre: s.calibre.unwrap_or_default().to_string(),
         bph: s.bph,
         lift_angle_deg: Some(s.lift_deg),
+        names: s.names,
         ..Default::default()
     };
     let any = |set: &[Position]| readings.iter().any(|r| set.contains(&r.position));
@@ -1507,7 +1521,7 @@ fn print_summary(s: &Session) {
     print_states(s);
     print_poise(s);
     println!();
-    print_findings(&s.report, &s.readings);
+    print_findings(&s.report, &s.readings, s.names);
 }
 
 /// The Dynamic Poise fit of each state of wind that gives one, and the
@@ -1588,7 +1602,7 @@ fn print_readings(s: &Session) {
         if !m.watch_heard {
             println!(
                 "{:<21} {:<18} {:<62} {:>17}  {}{clock}",
-                rd.position.display_label(),
+                rd.position.label_in(s.names),
                 wind(rd.wind_h),
                 session::no_regular_beat_in(m, rd.bph_set),
                 rf,
@@ -1598,7 +1612,7 @@ fn print_readings(s: &Session) {
         }
         println!(
             "{:<21} {:<18} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  {}{clock}",
-            rd.position.display_label(),
+            rd.position.label_in(s.names),
             wind(rd.wind_h),
             signed(m.rate_s_per_day, 1),
             opt(m.amplitude_deg, 0),
@@ -1648,7 +1662,7 @@ fn print_states(s: &Session) {
         let m = &rd.measurement;
         println!(
             "States       {:<21} {}; {}",
-            rd.position.display_label(),
+            rd.position.label_in(s.names),
             twostate::describe(&m.amplitude_states, "amplitude"),
             twostate::describe(&m.rate_states, "rate")
         );
@@ -1669,13 +1683,13 @@ fn print_states(s: &Session) {
             signed(st.dvh_rate, 1),
             signed(st.dvh_amplitude, 0),
             signed(st.di, 1),
-            st.beat_error_max.map_or_else(|| "-".into(), |m| m.words())
+            st.beat_error_max.map_or_else(|| "-".into(), |m| m.words_in(s.names))
         );
     }
     for i in &r.isochronism {
         println!(
             "Isochronism  {} {} s/d from {} to {} ({} deg, beat error {} ms)",
-            i.position.display_label(),
+            i.position.label_in(s.names),
             signed(Some(i.rate_change), 1),
             wind_state(Some(i.from_wind_h)).trim_start_matches("at "),
             wind_state(Some(i.to_wind_h)).trim_start_matches("at "),
@@ -1693,13 +1707,13 @@ fn print_states(s: &Session) {
     }
 }
 
-fn print_findings(r: &SessionReport, readings: &[Reading]) {
+fn print_findings(r: &SessionReport, readings: &[Reading], names: PositionNames) {
     if r.findings.is_empty() {
         println!("Findings     none");
     } else {
         println!("Findings");
         for f in &r.findings {
-            finding_lines(f);
+            finding_lines(&f.named_in(readings, names));
         }
         // Why a cycle is sized in ms, once, not on every line (Norm on #2100).
         if let Some(note) = timegrapher_core::session::timing_swing_note(readings) {
@@ -1717,15 +1731,19 @@ mod tests {
     #[test]
     fn the_progress_line_names_the_position_as_the_table_does() {
         assert_eq!(
-            analysing_line("du.flac", Position::CH),
+            analysing_line("du.flac", Position::CH, PositionNames::Crown),
             "analysing du.flac: Dial Up (DU)"
         );
         assert_eq!(
-            analysing_line("cu.flac", Position::H3),
+            analysing_line("cu.flac", Position::H3, PositionNames::Crown),
             "analysing cu.flac: Crown Up (CU, 3H)"
         );
+        assert_eq!(
+            analysing_line("cu.flac", Position::H3, PositionNames::HourDown),
+            "analysing cu.flac: 9 Down (9D)"
+        );
         for p in Position::TEN {
-            assert!(analysing_line("x", p).ends_with(&p.display_label()));
+            assert!(analysing_line("x", p, PositionNames::Crown).ends_with(&p.display_label()));
         }
     }
 
@@ -1770,6 +1788,7 @@ mod tests {
 
     fn options(bph: Option<u32>, lift: Option<f64>, calibre: Option<&str>) -> Options {
         Options {
+            position_names: Default::default(),
             bph,
             lift,
             calibre: calibre.map(String::from),
@@ -2548,6 +2567,7 @@ mod tests {
         power_reserve::write(&base, &r).unwrap();
         assert_eq!(power_reserve_of(&base), Ok(Some(r.clone())));
         let s = Session {
+            names: Default::default(),
             schema: String::new(),
             software: serde_json::Value::Null,
             input: serde_json::Value::Null,
@@ -2737,6 +2757,7 @@ mod tests {
         assert_eq!(note["note"], analysis_take::NO_SOUND);
         assert_eq!(note["measured_by"]["version"], "test");
         let s: Session = Session {
+            names: Default::default(),
             schema: String::new(),
             software: serde_json::Value::Null,
             input: b["input"].clone(),

@@ -42,6 +42,16 @@ fn parse_lift(text: &str) -> Result<f64, String> {
             .map_err(|_| timegrapher_core::input_domain::LIFT_RANGE_TEXT.to_string())?,
     )
 }
+/// `--position-names`: crown, hour-up, hour-down or pendant (#1994).
+fn parse_position_names(
+    text: &str,
+) -> Result<timegrapher_core::position_names::PositionNames, String> {
+    use timegrapher_core::position_names::PositionNames;
+    PositionNames::parse(text).ok_or_else(|| {
+        let all: Vec<&str> = PositionNames::ALL.iter().map(|n| n.flag()).collect();
+        format!("position names must be one of {}", all.join(", "))
+    })
+}
 fn parse_escape_teeth(text: &str) -> Result<u32, String> {
     timegrapher_core::input_domain::escape_teeth(
         text.parse()
@@ -657,6 +667,12 @@ enum Command {
         /// Print the summary as JSON instead of text.
         #[arg(long)]
         json: bool,
+        /// How the text, the HTML report and the text reports name the
+        /// positions: crown (Crown Up, CU, 3H), hour-up (3 Up, 3H),
+        /// hour-down (9 Down, 9D) or pendant (Pendant Up, PU). The JSON
+        /// keeps its codes.
+        #[arg(long, value_parser = parse_position_names, default_value = "crown")]
+        position_names: timegrapher_core::position_names::PositionNames,
     },
     /// For developers: check the engine against tg on stored takes. Every
     /// reading of every session file under ROOT is measured again and
@@ -1346,6 +1362,7 @@ fn session_command(c: Command) -> Result<(), String> {
             no_cycles,
             out,
             json,
+            position_names,
         } => {
             // More than one path for --init is a usage error, exit 2; a
             // path that is not a folder is the input failing, exit 1.
@@ -1364,6 +1381,7 @@ fn session_command(c: Command) -> Result<(), String> {
                     init,
                     no_shape,
                     no_cycles,
+                    position_names,
                 },
             )
         }
@@ -2647,6 +2665,35 @@ mod rate_spread_tests {
         assert_eq!(
             rate_spread_line(Some(-3.0), Some(4.3), None),
             "Rate spread  -3.0 to 4.3 s/d (5th-95th percentile of 10 s windows)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod position_names_tests {
+    use super::*;
+    use timegrapher_core::position_names::PositionNames;
+
+    /// `session --position-names` takes the four choices, crown when not
+    /// given, and refuses any other naming them all (#1994).
+    #[test]
+    fn session_takes_the_four_names_and_refuses_another() {
+        let names = |extra: &[&str]| {
+            let argv = [&["timegrapher", "session", "take"][..], extra].concat();
+            match Cli::try_parse_from(argv).map(|c| c.command) {
+                Ok(Command::Session { position_names, .. }) => Ok(position_names),
+                Ok(_) => panic!("not session"),
+                Err(e) => Err(e.to_string()),
+            }
+        };
+        assert_eq!(names(&[]), Ok(PositionNames::Crown));
+        for n in PositionNames::ALL {
+            assert_eq!(names(&["--position-names", n.flag()]), Ok(n));
+        }
+        let refused = names(&["--position-names", "witschi"]).unwrap_err();
+        assert!(
+            refused.contains("crown, hour-up, hour-down, pendant"),
+            "{refused}"
         );
     }
 }

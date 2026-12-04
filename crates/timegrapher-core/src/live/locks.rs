@@ -58,7 +58,15 @@ impl LiveAnalyzer {
     /// Auto has just locked on: its beats from `from_s` on are read at
     /// this rate, with this template. With a rate set, the rate the
     /// pass's envelope `env` sounds like is guessed too, once per lock.
+    /// Locks follow one another: one is noted from no earlier than the
+    /// last began, which the spans between them ([`Self::spans_where`])
+    /// take for granted. A lock by the timing judges the 10 s before its
+    /// pass and could start before a lock found and let go inside them:
+    /// a watch with 2 s of zeros 3 s in, at 16 dB, was locked at 3.25 s
+    /// and by the timing from 0.25 s, and the span between them ran
+    /// backwards (#2926).
     pub(super) fn note_lock(&mut self, from_s: f64, env: &[f32]) {
+        let from_s = self.locks.0.last().map_or(from_s, |l| from_s.max(l.from_s));
         if let (Some(bph), Some(template)) = (self.bph, &self.template) {
             let guessed = self
                 .cfg
@@ -110,17 +118,24 @@ impl LiveAnalyzer {
     /// set rate is judged ([`crate::set_rate::judged`] on the reading's
     /// `no_watch` reason, none where a watch is heard) and the take's verdict no
     /// longer waits at `t` ([`measure::awaiting_verdict`] on the sound
-    /// heard, as [`Self::verdict_at`] reads it). Under (b) the lock's beat
-    /// rate heard is named. None on Auto and for an imported beat log's
+    /// heard, as [`Self::verdict_at`] reads it). Under (b) the beat rate
+    /// heard of the reading, its rate `reading_rate` on the reading's clock
+    /// read against the set rate, is named: the number the reading's
+    /// [`crate::timing::MeasuredRate`] gives (Norm 149 on #2941). None on Auto and for an imported beat log's
     /// beats, which no lock of this engine's holds.
     pub(super) fn set_rate_heard(
         &self,
         t: f64,
         no_watch: Option<measure::NoWatchReason>,
+        reading_rate: Option<f64>,
     ) -> Option<u32> {
         let set = self.cfg.analysis.bph?;
         let (lock, rate) = self.lock_and_rate_at(t)?;
-        let measured = crate::timing::MeasuredRate::of(lock.bph, rate, None).map(|m| m.bph);
+        // The verdict is the lock's; the rate it names is the reading's,
+        // on its clock, so the chip and the heard line under the Rate
+        // figure give one number however the rate moves (Norm 149 on
+        // #2941, as `off_standard_rate` keeps it, Hugh 24 on #2316).
+        let measured = crate::timing::MeasuredRate::of(set, reading_rate, None).map(|m| m.bph);
         let awaiting = measure::awaiting_verdict(self.heard_cuts().heard_s(t));
         let verdict = (
             crate::set_rate::judged(no_watch.is_none(), no_watch),

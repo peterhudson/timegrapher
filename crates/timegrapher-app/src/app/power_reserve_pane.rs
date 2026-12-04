@@ -87,14 +87,14 @@ impl TimegrapherApp {
     pub(super) fn reserve_settings(&mut self, ui: &mut egui::Ui) {
         let running = self.reserve_running();
         let pal = theme::pal(ui);
-        let p = self.bench.take.position;
+        let (p, n) = (self.bench.take.position, self.position_names);
         let words = if running {
-            format!("Runs in {} ({})", p.name(), p.code())
+            format!("Runs in {} ({})", p.name_in(n), p.code_in(n))
         } else {
             format!(
                 "Runs in {} ({}), set on the {} card",
-                p.name(),
-                p.code(),
+                p.name_in(n),
+                p.code_in(n),
                 self.bench.test.position_card_title
             )
         };
@@ -306,14 +306,15 @@ impl TimegrapherApp {
     }
 
     /// Keep listening while the window isn't drawing: save and read the
-    /// sound that has come in, and follow a Power Reserve Test to its
-    /// end. Called from [`crate::pump`]'s thread.
+    /// sound that has come in, follow a Power Reserve Test to its end,
+    /// and stop a take with no beat heard (Stop With No Beat). Called from [`crate::pump`]'s thread.
     pub(crate) fn pump(&mut self) -> usize {
         if self.bench.recording.capture.is_none() {
             return 0;
         }
         let taken = self.poll_for(super::PUMP_BUDGET);
         self.reserve_follow();
+        self.no_beat_follow();
         taken
     }
 

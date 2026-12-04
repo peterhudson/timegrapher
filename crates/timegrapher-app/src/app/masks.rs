@@ -142,9 +142,11 @@ impl TimegrapherApp {
                 return;
             }
             let font = egui::FontId::proportional(12.0);
-            let code = ui
-                .painter()
-                .layout_no_wrap(shown.code().to_string(), font, theme::ON_TEAL);
+            let code = ui.painter().layout_no_wrap(
+                shown.code_in(self.position_names).to_string(),
+                font,
+                theme::ON_TEAL,
+            );
             let w = 4.0 + 18.0 + 4.0 + 3.0 + code.size().x + 3.0 + 4.0 + 10.0 + 4.0;
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), egui::Sense::click());
             let on = self.bench.take.brush.is_some();
@@ -213,7 +215,11 @@ impl TimegrapherApp {
         let font = egui::FontId::proportional(13.0);
         let widths = Position::TEN.map(|p| {
             ui.painter()
-                .layout_no_wrap(p.code().to_string(), font.clone(), pal.text)
+                .layout_no_wrap(
+                    p.code_in(self.position_names).to_string(),
+                    font.clone(),
+                    pal.text,
+                )
                 .size()
                 .x
         });
@@ -224,7 +230,7 @@ impl TimegrapherApp {
             // The code in dark text on a teal swatch, readable in both
             // themes.
             job.append(
-                p.code(),
+                p.code_in(self.position_names),
                 0.0,
                 egui::TextFormat {
                     background: pal.positions,
@@ -232,7 +238,7 @@ impl TimegrapherApp {
                 },
             );
             job.append(
-                p.name(),
+                p.name_in(self.position_names),
                 8.0 + column - w,
                 egui::TextFormat::simple(font.clone(), pal.text),
             );
@@ -242,7 +248,7 @@ impl TimegrapherApp {
                 .add(egui::Button::new(job).frame_when_inactive(picked))
                 .on_hover_text(format!(
                     "Drag along the strip to mark a stretch {}",
-                    p.name()
+                    p.name_in(self.position_names)
                 ))
                 .clicked()
             {
