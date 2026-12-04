@@ -18,7 +18,7 @@ From `timegrapher analyze --json` (field names in
   14,400 for a modern watch, it has latched onto every other tick; give
   `--bph` explicitly.
 - **Beats found (`beats_found`)** should be close to the seconds up to the last beat
-  found × bph ÷ 3600 (a watch that stopped is not counted after it).
+  found × bph ÷ 3600 (the time after the last beat found, as after a watch stops, is not counted).
   A big shortfall means the microphone is missing ticks.
 - **Tick and Tock amplitudes** (`amplitude_even_deg`, `amplitude_odd_deg`:
   the even beats are the Tick, the odd the Tock) often differ.
