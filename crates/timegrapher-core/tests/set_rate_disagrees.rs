@@ -1,5 +1,5 @@
 //! A set beat rate said to disagree with the watch (Norm 73 and Norm 84
-//! on #2326): `set_rate::disagrees`, the one rule. A set rate disagrees
+//! on #2326): `set_rate::disagrees_with`, the one rule. A set rate disagrees
 //! where the rate guessed from the sound is neither standard rate beside
 //! it (the guess is named), or where the rate read at it is beyond
 //! `beats::STANDARD_REACH_S_PER_DAY` (the beat rate heard is named, to a
@@ -10,7 +10,7 @@ use timegrapher_core::analysis::{analyze, AnalysisConfig, Summary};
 use timegrapher_core::audio::Audio;
 use timegrapher_core::live::{LiveAnalyzer, LiveConfig};
 use timegrapher_core::measure::Caveat;
-use timegrapher_core::set_rate::{disagrees, neighbours};
+use timegrapher_core::set_rate::{disagrees_with, neighbours};
 use timegrapher_core::synth::{generate, SynthConfig};
 
 /// A synthetic balance beating `bph` at 280° for 40 s, seed 1, gaining
@@ -45,20 +45,26 @@ fn named(caveats: &[Caveat]) -> Option<u32> {
 /// Every row of Norm 73's table (#2326 issuecomment-7263990951) bar the
 /// 20,000 blind spot: sound bph, its rate s/d, the rate set, the rate
 /// named (none where the set rate agrees), and the s/d read at the set
-/// rate, which stays (Norm 73, point 4).
-const ROWS: [(u32, f64, u32, Option<u32>, f64); 12] = [
-    (17_570, 0.0, 17_570, None, 0.0),
-    (17_600, 0.0, 17_600, None, 0.0),
-    (19_000, 0.0, 19_000, None, 0.0),
-    (17_570, 0.0, 18_000, Some(17_570), -2_064.0),
-    (18_000, 0.0, 17_570, Some(18_000), 2_114.5),
-    (21_600, 0.0, 21_000, Some(21_600), 2_468.6),
-    (17_280, 0.0, 17_570, Some(17_280), -1_426.1),
-    (28_800, 0.0, 17_570, Some(28_800), -1_426.1),
-    (21_600, 0.0, 28_800, Some(21_600), -0.1),
-    (21_600, 0.0, 18_000, Some(21_600), 0.0),
-    (28_800, -2_174.0, 28_800, Some(28_075), -2_174.0),
-    (21_600, 300.0, 21_600, None, 300.0),
+/// rate, which stays (Norm 73, point 4), or none where the watch's beats
+/// skip places of the rate set: a watch beating at another rate, named
+/// with no figure (Norm 142 on #2904: 3:4, 5:3 and 5:6).
+/// A row: sound bph, its rate s/d, the rate set, the rate named, the s/d
+/// read at the set rate.
+type Row = (u32, f64, u32, Option<u32>, Option<f64>);
+
+const ROWS: [Row; 12] = [
+    (17_570, 0.0, 17_570, None, Some(0.0)),
+    (17_600, 0.0, 17_600, None, Some(0.0)),
+    (19_000, 0.0, 19_000, None, Some(0.0)),
+    (17_570, 0.0, 18_000, Some(17_570), Some(-2_064.0)),
+    (18_000, 0.0, 17_570, Some(18_000), Some(2_114.5)),
+    (21_600, 0.0, 21_000, Some(21_600), Some(2_468.6)),
+    (17_280, 0.0, 17_570, Some(17_280), Some(-1_426.1)),
+    (28_800, 0.0, 17_570, Some(28_800), None),
+    (21_600, 0.0, 28_800, Some(21_600), None),
+    (21_600, 0.0, 18_000, Some(21_600), None),
+    (28_800, -2_174.0, 28_800, Some(28_075), Some(-2_174.0)),
+    (21_600, 300.0, 21_600, None, Some(300.0)),
 ];
 
 #[test]
@@ -68,9 +74,14 @@ fn every_row_of_the_ruling() {
         .filter_map(|&(sound, rate, set, want, read)| {
             let s = at(&watch(sound, rate), set);
             let got = (s.bph_heard, named(&s.caveats));
-            let r = s.rate_s_per_day.unwrap_or(f64::NAN);
-            (got != (want, want) || (r - read).abs() > 0.06)
-                .then(|| format!("{sound} at {rate} set {set}: {got:?} {r} for {want:?} {read}"))
+            let r = s.rate_s_per_day;
+            let off = match (r, read) {
+                (Some(r), Some(read)) => (r - read).abs() > 0.06,
+                (r, read) => r.is_some() != read.is_some(),
+            };
+            (got != (want, want) || off).then(|| {
+                format!("{sound} at {rate} set {set}: {got:?} {r:?} for {want:?} {read:?}")
+            })
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -90,6 +101,17 @@ fn a_watch_typed_inside_the_gap_reads_no_watch_only() {
         .caveats
         .iter()
         .any(|c| matches!(c, Caveat::NoWatch { .. })));
+}
+
+/// The rule for a reader with a guess, whose beats hold every place.
+fn disagrees(
+    set: Option<u32>,
+    verdict: (bool, bool),
+    guessed: u32,
+    lock_rate: Option<f64>,
+    measured_bph: Option<f64>,
+) -> Option<u32> {
+    disagrees_with(set, verdict, true, Some(guessed), lock_rate, measured_bph)
 }
 
 /// The rule alone: the neighbours of a set rate, a standard rate its own;
@@ -112,9 +134,11 @@ fn the_rule() {
         disagrees(Some(17_570), (true, false), 21_600, Some(0.0), m),
         Some(21_600)
     );
+    // (b) before (a) where the beats hold every place: the rate measured,
+    // not the guess (Norm 142 on #2904, amending Norm 73; #2918).
     assert_eq!(
         disagrees(Some(18_000), (true, false), 17_280, Some(-2_064.0), m),
-        Some(17_280)
+        Some(17_570)
     );
     assert_eq!(
         disagrees(Some(18_000), (true, false), 18_000, Some(-2_064.0), m),

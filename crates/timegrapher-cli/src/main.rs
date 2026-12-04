@@ -1905,11 +1905,8 @@ pub fn beat_error_text(
 /// `analyze`'s text for a recording with no regular beat found, in core's
 /// words; None when a watch is heard. `shape` says the same (#2371).
 fn no_watch_line(s: &timegrapher_core::analysis::Summary) -> Option<String> {
-    use timegrapher_core::measure;
-    (!s.watch_heard).then(|| {
-        let reason = measure::no_watch_reason_in(&s.caveats).unwrap_or_default();
-        measure::no_watch_text(reason, s.jitter_us, s.bph_set)
-    })
+    (!s.watch_heard)
+        .then(|| timegrapher_core::measure::no_watch_said(&s.caveats, s.jitter_us, s.bph_set))
 }
 
 /// `analyze`'s line for a recording too short for its beats' regularity
