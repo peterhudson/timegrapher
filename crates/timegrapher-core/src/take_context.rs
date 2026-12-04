@@ -203,12 +203,21 @@ fn placed(
 }
 
 /// Whether two paths name one file, however each is spelt (`./a.wav`,
-/// a link): as the paths themselves when either can't be resolved.
+/// a link): as the paths themselves when either can't be resolved. An
+/// hour's WAV and the FLAC it is kept as (#503) are one file, as the
+/// take's folder may be read on either side of the keep (#2945).
 fn same_file(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
+        (Ok(x), Ok(y)) if x == y => return true,
+        (Ok(_), Ok(_)) => {}
+        _ if a == b => return true,
+        _ => {}
     }
+    let hour = |p: &Path| {
+        let h = crate::recording_order::hour_name(p);
+        Some(h.parent()?.canonicalize().ok()?.join(h.file_name()?))
+    };
+    hour(a).is_some_and(|h| hour(b) == Some(h))
 }
 
 /// The take's sound files with their places, and each one's length in
@@ -669,4 +678,59 @@ pub fn measure_entries(
         take::measure_opened(take::with_masks(o, &e.masked), m, e, s)
     };
     m.recordings.iter().map(&mut read).collect()
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::*;
+
+    /// The take's folder read once with its hour a WAV and again once
+    /// it is kept as FLAC, as an open just after a Stop can read it
+    /// (#2945): the entry still finds its hour among the take's files,
+    /// and in place.
+    #[test]
+    fn an_entry_finds_its_hour_kept_as_flac_since_the_files_were_read() {
+        let dir = std::env::temp_dir().join(format!("tg-kept-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["audio-001.wav", "audio-002.wav"] {
+            std::fs::write(dir.join(n), []).unwrap();
+        }
+        let part = |n: &str, offset_s: f64| FilePart {
+            path: dir.join(n),
+            offset_s,
+            duration_s: 1.0,
+        };
+        // The files as the take's first read listed them.
+        let parts = [part("audio-001.wav", 0.0), part("audio-002.wav", 1.0)];
+        let e = |file: &str| RecordingEntry {
+            file: file.into(),
+            ..Default::default()
+        };
+        let at = |e: &RecordingEntry| placed(&dir, e, &parts, &[48_000, 48_000], 48_000);
+        // The first hour kept as FLAC: its WAV gone, its FLAC there.
+        std::fs::remove_file(dir.join("audio-001.wav")).unwrap();
+        std::fs::write(dir.join("audio-001.flac"), []).unwrap();
+        for file in [".", "audio-001.wav", "audio-001.flac"] {
+            let p = at(&e(file)).unwrap_or_else(|err| panic!("{file}: {err}"));
+            let whole = file == ".";
+            assert_eq!(p.parts, if whole { 0..2 } else { 0..1 }, "{file}");
+            assert_eq!(p.offset_s, 0.0, "{file}");
+            assert_eq!(p.length_s, if whole { 2.0 } else { 1.0 }, "{file}");
+        }
+        let p = at(&e("audio-002.wav")).unwrap();
+        assert_eq!((p.parts, p.offset_s), (1..2, 1.0));
+        // Mid-keep, the FLAC there and the WAV not yet gone: still one.
+        std::fs::write(dir.join("audio-001.wav"), []).unwrap();
+        assert_eq!(at(&e(".")).map(|p| p.parts), Ok(0..2));
+        // One hour by name on either side of the keep, however spelt,
+        // there or not; two hours are two.
+        let hour = |n: &str| dir.join(n);
+        let dot = |n: &str| dir.join(".").join(n);
+        assert!(same_file(&hour("audio-001.wav"), &dot("audio-001.flac")));
+        assert!(same_file(&hour("audio-003.wav"), &dot("audio-003.flac")));
+        assert!(!same_file(&hour("audio-001.wav"), &hour("audio-002.wav")));
+        assert!(!same_file(&hour("audio-001.flac"), &hour("audio-002.wav")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
