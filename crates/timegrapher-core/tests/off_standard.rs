@@ -1000,11 +1000,10 @@ fn a_positions_table_off_standard_has_no_rate() {
 /// and its "lock rate" is in reach of 43,200. A guess is not a lock, so
 /// the log opens at its guess, as live's lock rule holds it, and nothing
 /// reads a watch in it. Seeded xorshift noise, as `tests/equivalence.rs`
-/// builds an empty stand, with a seed that guesses this way (the corpus's
-/// `ym42_DU_65h_excerpt_emptystand` does the same).
+/// builds an empty stand, with a seed that guesses this way.
 #[test]
 fn an_empty_stand_opens_at_its_guess() {
-    let mut x = 0x2545_f491_4f6c_dd1du64 ^ 2u64.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let mut x = 0x2545_f491_4f6c_dd1du64 ^ 29u64.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     let samples = (0..48_000 * 60)
         .map(|_| {
             x ^= x << 13;
