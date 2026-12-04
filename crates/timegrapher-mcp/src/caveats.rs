@@ -27,18 +27,17 @@ pub fn fact(c: &Value, lift_deg: Option<f64>) -> Option<String> {
 /// timing scatter of the beats, in ms and as a share of the beat period,
 /// when the measurement gives it (`jitter_us`, with the beat rate).
 pub fn no_regular_beat(m: &Value, bph: Option<f64>) -> String {
-    use timegrapher_core::measure::NoWatchReason;
-    // The reason as core reads it (scatter where none is given), in
-    // core's words for it.
-    let reason = m["caveats"]
+    use timegrapher_core::measure::Caveat;
+    // The caveats as core reads them (scatter where no reason is given,
+    // the beat rate heard where a set rate disagrees), in core's words.
+    let caveats: Vec<Caveat> = m["caveats"]
         .as_array()
         .into_iter()
         .flatten()
-        .find(|c| c["code"] == "no_watch")
-        .and_then(|c| serde_json::from_value::<NoWatchReason>(c["reason"].clone()).ok())
-        .unwrap_or_default();
-    let said = timegrapher_core::measure::no_watch_text(
-        reason,
+        .filter_map(|c| serde_json::from_value::<Caveat>(c.clone()).ok())
+        .collect();
+    let said = timegrapher_core::measure::no_watch_said(
+        &caveats,
         m["jitter_us"].as_f64(),
         bph.filter(|b| *b > 0.0).map(|b| b.round() as u32),
     );
@@ -463,6 +462,37 @@ mod tests {
             [format!(
                 "No regular beat found (timing scatter 8.6 ms, 6.9% of a beat).{tail}"
             )]
+        );
+    }
+
+    /// A watch beating at another rate than the one set: MCP says the
+    /// rate heard from the `analyze/3` document itself, as the CLI's text
+    /// does (Max 121 on #2904).
+    #[test]
+    fn a_watch_at_another_rate_is_named_from_the_document() {
+        use timegrapher_core::analysis::{analyze, AnalysisConfig};
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let audio = generate(
+            &SynthConfig {
+                bph: 21_600,
+                duration_s: 60.0,
+                snr_db: 26.0,
+                rate_s_per_day: 5.0,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        let cfg = AnalysisConfig {
+            bph: Some(28_800),
+            ..Default::default()
+        };
+        let doc =
+            timegrapher_core::analyze_doc::body(&analyze(&audio, &cfg).summary, None).unwrap();
+        assert_eq!(
+            no_regular_beat(&doc, doc["bph_set"].as_f64()),
+            "Heard at 21600 bph, not at the beat rate set. There are no rate, amplitude or \
+             beat error readings."
         );
     }
 

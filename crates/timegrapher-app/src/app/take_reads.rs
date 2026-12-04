@@ -262,7 +262,7 @@ impl TimegrapherApp {
 
     /// The whole take as kept (`Ok`), or what it is to be read from
     /// (`Err`); none while listening or with nothing to read.
-    fn whole_read(&self) -> Option<Result<Option<WholeTake>, WholeKey>> {
+    pub(super) fn whole_read(&self) -> Option<Result<Option<WholeTake>, WholeKey>> {
         let key = self.whole_key()?;
         if let Some((k, w)) = self.bench.results.whole_take.borrow().as_ref() {
             if *k == key {

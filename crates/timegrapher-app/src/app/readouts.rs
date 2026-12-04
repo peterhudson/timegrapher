@@ -1657,13 +1657,36 @@ impl TimegrapherApp {
     /// or on the take, once, in the status bar after the take's state: a
     /// chip in the cards' step-down, each one's sentence on its hover
     /// (Hugh, #1975).
-    fn shown_caveats_chip(&self, ui: &mut egui::Ui) {
-        let r = self.shown_on_cards();
-        let r = r.as_ref().filter(|r| heard(Some(r)));
+    ///
+    /// With no watch heard, the beat rate heard where it is not the one
+    /// set stays: a watch beating at another rate has no figures, but the
+    /// chip names the rate to pick (Hugh 120, Walter 153 on #2904); so
+    /// does a take opened, whose whole take names it (#2338).
+    pub(super) fn status_limits(&self) -> Vec<(String, String)> {
+        let shown = self.shown_on_cards();
+        let r = shown.as_ref().filter(|r| heard(Some(r)));
         let amplitude_empty = r.and_then(|r| r.amplitude_deg).is_none();
-        let caveats = self.shown_caveats(r);
+        let mut caveats = self.shown_caveats(r);
+        let set_rate = |c: &&Caveat| matches!(c, Caveat::SetRateDisagrees { .. });
+        if r.is_none() {
+            caveats.extend(shown.iter().flat_map(|s| &s.caveats).filter(set_rate));
+        }
+        // A take opened reads its whole take apart from the stretch the
+        // cards show, and only the whole take says what rate it beats at
+        // where none is guessed (#2338, Walter 153 on #2904).
+        if !caveats.iter().any(|c| set_rate(&c)) {
+            if let Some(Ok(Some(w))) = self.whole_read() {
+                caveats.extend(w.m.caveats.iter().filter(set_rate));
+            }
+        }
         let beats = r.map_or(0, |r| r.beats_used);
-        let limits = take_limits(&caveats, self.bench.take.lift_deg, beats, amplitude_empty);
+        take_limits(&caveats, self.bench.take.lift_deg, beats, amplitude_empty)
+    }
+
+    /// [`Self::status_limits`] as the status bar's chip, after the take's
+    /// state: each one's sentence on its hover (Hugh, #1975).
+    fn shown_caveats_chip(&self, ui: &mut egui::Ui) {
+        let limits = self.status_limits();
         if limits.is_empty() {
             return;
         }

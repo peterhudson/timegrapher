@@ -1686,7 +1686,7 @@ impl LiveAnalyzer {
             if any_clipped && Clipping::measure(x, fs, std::slice::from_ref(b)).beats > 0 {
                 self.clipped.push(t);
             }
-            if b.is_good() {
+            if b.is_tracked() {
                 let even = b.index.rem_euclid(2) == 0;
                 if let Some(w) = profile::snippet(env, fs, b.time, win) {
                     self.snippets.push_back((t, even, win, w.to_vec()));
@@ -2007,7 +2007,7 @@ impl LiveAnalyzer {
             &measure::Context {
                 watch_heard: no_watch.is_none(),
                 no_watch_reason: no_watch.unwrap_or_default(),
-                bph_heard: self.set_rate_heard(end_s, no_watch.is_none()),
+                bph_heard: self.set_rate_heard(end_s, no_watch),
                 lift_known: self.cfg.analysis.lift_known,
                 clock_known: self.clock_known || self.rate_clock.is_some(),
                 beats: st.hi - st.lo,
