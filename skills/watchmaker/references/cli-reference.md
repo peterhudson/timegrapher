@@ -428,7 +428,7 @@ JSON body:
 | --- | --- |
 | `duration_s` | The stretch read, on true time: the clock's correction and any gaps in; not the take's length, which the text's `Recording` line gives as its sound, frames ÷ sample rate on the sound card's clock, #2351 |
 | `sample_rate`, `bph`, `lift_deg` | The recording and settings; `bph` is null where no regular beat is heard and no rate was set (`long/2`) |
-| `beats_found`, `clean_fraction` | Beats, and the fraction matched well; both 0 where no regular beat is heard, and `beats.csv` then has no rows (`long/2`) |
+| `beats_found`, `clean_fraction` | Beats, and the fraction matched well; both 0 where no regular beat is heard, or while the verdict still waits (under 10 s of beats), and `beats.csv` then has no rows (`long/2`) |
 | `clock` | Null, or `{ points, rejected, span_s, ppm, rate_error_s_per_day, residual_ms, tracks_drift }`. `ppm` positive: sound card fast. `rate_error_s_per_day` is what the card adds to an uncorrected rate: negative for a fast card, whose rates read slow |
 | `overall` | As for `analyze` (rate corrected when `clock` is given), except `rate_s_per_day` and `period_s`: the time gained over the time heard, from the phase at each stretch's ends (#2093) |
 | `rate_p05`, `rate_p95` | Spread of the rate over slices of about 1/400 of the run |

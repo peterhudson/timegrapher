@@ -1288,7 +1288,8 @@ fn print_cycles(r: &LongReport, wheels: &[Wheel]) {
 }
 
 /// The beats of a watch, written as [`write_beats`] writes them: none
-/// where the report hears no regular beat, as its peaks are noise
+/// where the report hears no regular beat, or none yet while its verdict
+/// waits (`LongReport::heard_as_watch`), as its peaks are no watch's
 /// (`measure::watch_beats`, Norm on #2738), so the file has its header
 /// alone.
 fn write_watch_beats(
@@ -1297,7 +1298,7 @@ fn write_watch_beats(
     cuts: &timegrapher_core::clean::Cuts,
     rep: &LongReport,
 ) -> std::io::Result<()> {
-    if rep.no_watch().is_none() {
+    if rep.heard_as_watch() {
         return write_beats(p, log, cuts);
     }
     let mut w = BufWriter::new(File::create(p)?);

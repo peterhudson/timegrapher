@@ -642,8 +642,14 @@ impl LongReport {
     /// one rule for every grid of the take's series read beside the
     /// report ([`Self::judged`]).
     pub fn withholds(&self, kind: crate::steadiness::SeriesKind) -> bool {
-        let heard = self.no_watch().is_none() && !self.awaiting;
-        crate::measure::withholds(kind, heard, !self.rate_withheld())
+        crate::measure::withholds(kind, self.heard_as_watch(), !self.rate_withheld())
+    }
+
+    /// Whether the run hears a watch: its verdict says so and no longer
+    /// waits ([`Self::awaiting`], #2333). Where it does not, no beats of a
+    /// watch are counted or listed (Norm 148 on #2943).
+    pub fn heard_as_watch(&self) -> bool {
+        self.no_watch().is_none() && !self.awaiting
     }
 
     /// A grid of `kind`'s readings as the report's verdict leaves it

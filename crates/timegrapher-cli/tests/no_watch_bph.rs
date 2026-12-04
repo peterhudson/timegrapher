@@ -327,9 +327,13 @@ fn long_under_ten_seconds_gives_no_figures_and_no_beats() {
     ] {
         let at = format!("{} set {set:?}", wav.display());
         let extra = bph_args(set);
+        let out = dir.0.join(format!("long-{}-{set:?}", bph.is_some()));
         let mut args: Vec<&OsStr> = vec!["long".as_ref(), wav.as_os_str(), "--json".as_ref()];
         args.extend(extra.iter().map(OsStr::new));
-        let doc = json(&config, &args);
+        let mut with_out = args.clone();
+        with_out.extend(["--out".as_ref(), out.as_os_str()]);
+        let doc = json(&config, &with_out);
+        assert_eq!(rows(&out.join("beats.csv")), 0, "beats.csv, {at}");
         assert_eq!(doc["bph"], want(bph), "bph, {at}");
         assert_eq!(doc["beats_found"], 0, "beats, {at}");
         assert_eq!(doc["clean_fraction"], 0.0, "clean, {at}");
@@ -349,5 +353,41 @@ fn long_under_ten_seconds_gives_no_figures_and_no_beats() {
         args.retain(|a| *a != OsStr::new("--json"));
         let text = tg(&config, &args);
         assert!(!text.contains("s/d"), "{at}:\n{text}");
+        // What the Rate line says instead: no readings, and for the watch
+        // why (its beats span under the 10 s a verdict needs).
+        assert!(
+            text.contains(timegrapher_core::session::NO_READINGS),
+            "{at}:\n{text}"
+        );
+        if bph.is_some() {
+            assert!(
+                text.contains("under the 10 s needed to judge"),
+                "{at}:\n{text}"
+            );
+        }
+
+        // The record check of the same sound: the rate as the session of
+        // the take gives it, and no beats of a watch.
+        let folder = dir.0.join(format!("record-{}-{set:?}", bph.is_some()));
+        let mut rec: Vec<&OsStr> = vec![
+            "record".as_ref(),
+            folder.as_os_str(),
+            "--file".as_ref(),
+            wav.as_os_str(),
+            "--json".as_ref(),
+            "--seconds".as_ref(),
+            "8".as_ref(),
+            "--position".as_ref(),
+            "DU".as_ref(),
+        ];
+        rec.extend(extra.iter().map(OsStr::new));
+        let check = &json(&config, &rec)["check"];
+        assert_eq!(check["bph"], want(bph), "record bph, {at}");
+        assert_eq!(check["beats_found"], 0, "record beats, {at}");
+        assert_eq!(
+            check["beats_expected"].is_null(),
+            bph.is_none(),
+            "record beats_expected, {at}"
+        );
     }
 }

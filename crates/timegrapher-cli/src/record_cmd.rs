@@ -1203,14 +1203,17 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
         let scatter_us = m.and_then(|m| m.jitter_us).or(whole.jitter_us);
         // Whether a regular beat is heard, from the same stretch.
         let watch_heard = m.map_or(whole.watch_heard, |m| m.watch_heard);
-        // The beats of a watch and the rate given, as the session's JSON
-        // counts them for the take it saves (`measure::watch_beats`, Norm
-        // 148 on #2943); with nothing read, none, and the rate as the
-        // whole take hears it.
-        let (beats_found, given) = m.map_or_else(
-            || measure::watch_beats(watch_heard, 0, bph, set.bph),
-            |m| m.watch_beats(bph, set.bph),
-        );
+        // The beats of a watch, as the session's JSON counts them for the
+        // take it saves (`Measurement::watch_counts`), none with nothing
+        // read; and the rate as every reading gives it, from the stretch
+        // read or else the whole take: the rate set, else the rate
+        // listening locked at, even while the verdict waits, else none
+        // (`measure::rate_given`, Norm 148 on #2943).
+        let beats_found = m.map_or(0, |m| m.watch_counts().0);
+        let r = m.unwrap_or(&whole);
+        let given =
+            measure::rate_given(set.bph.is_some(), r.rate_guessed, r.watch_heard, r.awaiting)
+                .then_some(bph);
         let m = m.filter(|_| heard);
         Check {
             bph_set: set.bph,
