@@ -2372,8 +2372,8 @@ fn a_cells_pm_is_cores_rounded_up() {
 fn the_csv_is_named_as_the_text_report_is() {
     let stamp = "2026-12-02 17.26";
     assert_eq!(
-        save_name(Kind::Positions, "Dad's YM42", stamp),
-        "Dad's YM42 Positions Test 2026-12-02 17.26"
+        save_name(Kind::Positions, "Owner's Watch", stamp),
+        "Owner's Watch Positions Test 2026-12-02 17.26"
     );
     assert_eq!(
         save_name(Kind::Positions, "  ", stamp),

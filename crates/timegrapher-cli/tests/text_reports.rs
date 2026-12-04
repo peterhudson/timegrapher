@@ -415,6 +415,25 @@ fn a_session_with_two_states_sets_the_later_against_full_wind() {
     assert!(csv.contains(&format!("(Ie), s/d\",{ie}\n")), "{csv}");
 }
 
+/// The CSV gives the lift the figures were read at, known or not, as the
+/// app's Save as CSV… does (#2851); the text report leaves the lift out
+/// when the session file doesn't say it is known (Vernon 186 on #2923).
+#[test]
+fn the_csv_gives_the_lift_read_at_known_or_not() {
+    let dir = scratch("lift-unknown");
+    let mut toml = String::from("bph = 28800\nlift = 52\n\n");
+    for (i, pos) in ["DU", "DD"].iter().enumerate() {
+        let f = format!("{pos}.wav");
+        watch_wav(&dir.join(&f), 2.0, 270.0, i as u64 + 71);
+        toml += &entry(&f, pos, 0.0);
+    }
+    let doc = session(&dir, &toml);
+    let text = report(&doc, "positions-report.txt").expect("a positions report");
+    assert!(!text.contains("Lift Angle"), "{text}");
+    let csv = csv_report(&dir, &doc, "positions-report.csv").expect("a positions CSV");
+    assert!(csv.contains("\nLift Angle (°),52\n"), "{csv}");
+}
+
 /// Readings whose wind was not given are never pooled with full wind nor
 /// set against it (#1665): beside six at full wind, the report is of the
 /// full-wind readings alone, with nothing set against them.
