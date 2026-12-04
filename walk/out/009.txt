@@ -1,0 +1,10 @@
+app: head running
+took 5.5 s
+$ powershell -NoProfile -Command "$f=Get-ChildItem -LiteralPath ($env:USERPROFILE+'\Timegrapher Data\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial Up') -Filter 'Positions Test*.csv'; $t=[IO.File]::ReadAllText($f.FullName); 'degree U+00B0 count: '+([regex]::Matches($t,[string][char]0xB0)).Count; 'mojibake count: '+([regex]::Matches($t,[string][char]0xC2)).Count; $c=Get-Clipboard -Raw; 'clip first char code: '+[int]$c[0]; 'clip tabs: '+([regex]::Matches($c,\"`t\")).Count; 'clip degrees: '+([regex]::Matches($c,[string][char]0xB0)).Count; 'clip equals file with tabs: '+($c -eq $t.Replace(',',\"`t\"))"
+degree U+00B0 count: 4
+mojibake count: 0
+clip first char code: 87
+clip tabs: 34
+clip degrees: 4
+clip equals file with tabs: True
+
