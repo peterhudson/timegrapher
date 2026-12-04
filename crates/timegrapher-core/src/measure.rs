@@ -1314,7 +1314,9 @@ impl Caveat {
                 fraction * 100.0
             ),
             Caveat::BeatsMissing { fraction } => format!(
-                "{:.0}% of the beats the beat rate expects in this stretch were found.",
+                "{:.0}% of the beats the beat rate expects over all the time read were \
+                 found. Any time after a watch stops, as in a run-down, counts as beats \
+                 missing.",
                 fraction * 100.0
             ),
             Caveat::LiftUnknown => lift_unknown_long(lift_deg),
@@ -2774,7 +2776,8 @@ mod tests {
         (
             Caveat::BeatsMissing { fraction: 0.5 },
             "50% of beats found",
-            "50% of the beats the beat rate expects in this stretch were found.",
+            "50% of the beats the beat rate expects over all the time read were found. \
+             Any time after a watch stops, as in a run-down, counts as beats missing.",
         ),
         (
             Caveat::LiftUnknown,
