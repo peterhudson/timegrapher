@@ -408,7 +408,7 @@ impl TimegrapherApp {
         let screen = ctx.content_rect();
         let size = Vec2::new(
             (screen.width() - 24.0).clamp(320.0, 1100.0),
-            (screen.height() - 64.0).clamp(240.0, 760.0),
+            (screen.height() - 64.0).clamp(240.0, SETTINGS_MAX_H),
         );
         let mut done = false;
         let modal = theme::sheet(egui::Id::new("settings")).show(ctx, |ui| {
@@ -460,6 +460,9 @@ impl TimegrapherApp {
                 Tab::Microphone => {
                     theme::help(ui, "Microphone", help::MICROPHONE);
                 }
+                Tab::QuartzCorrection => {
+                    theme::help(ui, "Quartz Correction", settings_window::QUARTZ_HELP);
+                }
                 Tab::WatchesFolder => {
                     theme::help(ui, "Watches Folder", settings_window::LIBRARY_HELP);
                 }
@@ -473,66 +476,53 @@ impl TimegrapherApp {
         });
         ui.add_space(6.0);
         match tab {
-            Tab::General => {
-                crate::theme::scroll(egui::ScrollArea::vertical())
-                    .id_salt("general settings")
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        self.general_settings(ui);
-                    });
-            }
-            Tab::Microphone => {
-                crate::theme::scroll(egui::ScrollArea::vertical())
-                    .id_salt("microphone settings")
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        self.microphone_page(ui);
-                        let listening = self.listening_kept();
-                        let names = self.kept_row_names();
-                        let timing = self.clock_timing();
-                        match settings_window::quartz_section(
-                            ui,
-                            &self.kept_clocks,
-                            &names,
-                            listening.as_ref(),
-                            timing.as_ref(),
-                        ) {
-                            Some(settings_window::QuartzAct::Forget(kept)) => {
-                                self.forget_ask = Some(kept);
-                            }
-                            Some(settings_window::QuartzAct::Keep) => {
-                                self.keep_clock();
-                                self.kept_clocks = clockstore::ClockStore::load();
-                            }
-                            None => {}
-                        }
-                    });
-            }
-            Tab::WatchesFolder => {
-                crate::theme::scroll(egui::ScrollArea::vertical())
-                    .id_salt("watches folder settings")
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        let root = self.library_root();
-                        let refused = self.move_refusal();
-                        let act = settings_window::library_section(
-                            ui,
-                            root.as_deref(),
-                            &self.library,
-                            self.bench
-                                .keeping
-                                .library_moving
-                                .as_ref()
-                                .map(|(to, _)| to.as_path()),
-                            self.library_dir.is_some(),
-                            self.take_writing().as_deref(),
-                            refused,
-                        );
-                        if let Some(act) = act {
-                            self.library_action(act);
-                        }
-                    });
-            }
+            Tab::General => settings_page(ui, "general settings", |ui| {
+                self.general_settings(ui);
+            }),
+            Tab::Microphone => settings_page(ui, "microphone settings", |ui| {
+                self.microphone_page(ui);
+            }),
+            Tab::QuartzCorrection => settings_page(ui, "quartz correction settings", |ui| {
+                let listening = self.listening_kept();
+                let names = self.kept_row_names();
+                let timing = self.clock_timing();
+                match settings_window::quartz_section(
+                    ui,
+                    &self.kept_clocks,
+                    &names,
+                    listening.as_ref(),
+                    timing.as_ref(),
+                ) {
+                    Some(settings_window::QuartzAct::Forget(kept)) => {
+                        self.forget_ask = Some(kept);
+                    }
+                    Some(settings_window::QuartzAct::Keep) => {
+                        self.keep_clock();
+                        self.kept_clocks = clockstore::ClockStore::load();
+                    }
+                    None => {}
+                }
+            }),
+            Tab::WatchesFolder => settings_page(ui, "watches folder settings", |ui| {
+                let root = self.library_root();
+                let refused = self.move_refusal();
+                let act = settings_window::library_section(
+                    ui,
+                    root.as_deref(),
+                    &self.library,
+                    self.bench
+                        .keeping
+                        .library_moving
+                        .as_ref()
+                        .map(|(to, _)| to.as_path()),
+                    self.library_dir.is_some(),
+                    self.take_writing().as_deref(),
+                    refused,
+                );
+                if let Some(act) = act {
+                    self.library_action(act);
+                }
+            }),
             Tab::Calibres => {
                 let current = self.bench.take.calibre.clone();
                 let out = self.cal.contents(ui, &current, env!("CARGO_PKG_VERSION"));
@@ -543,7 +533,7 @@ impl TimegrapherApp {
     }
 
     /// Settings > Microphone's groups: the microphone, its level, then
-    /// Hearing (#2236). Quartz Correction follows.
+    /// Hearing (#2236). Quartz Correction is a page of its own (#2965).
     pub(super) fn microphone_page(&mut self, ui: &mut egui::Ui) {
         self.refresh_gain();
         let input_fault = self.bench.recording.input_fault.clone();
@@ -1174,6 +1164,32 @@ impl TimegrapherApp {
             self.session_write_failed(&e);
         }
     }
+}
+
+/// A Settings page, `salt` its scroll's name: it scrolls only on a
+/// screen too short for it (#2965). How tall its content is and how tall
+/// the room it has are kept as [`SettingsFit`], for the tests.
+fn settings_page(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let out = crate::theme::scroll(egui::ScrollArea::vertical())
+        .id_salt(salt)
+        .auto_shrink([false, true])
+        .show(ui, add);
+    let fit = SettingsFit {
+        content_h: out.content_size.y,
+        room_h: out.inner_rect.height(),
+    };
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new(SETTINGS_FIT), fit));
+}
+
+/// Where a Settings page keeps its [`SettingsFit`] in the context.
+pub(super) const SETTINGS_FIT: &str = "settings page fit";
+
+/// The last Settings page drawn: its content's height and its room's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct SettingsFit {
+    pub(super) content_h: f32,
+    pub(super) room_h: f32,
 }
 
 /// Settings > Microphone > Hearing's Output caption, and the warning in

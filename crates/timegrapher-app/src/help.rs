@@ -75,11 +75,6 @@ pub const MICROPHONE: &[&str] = &[
     "- The headphones icon on the Listen card plays the microphone on the Output set here, \
      at the Volume set here. The readings don't change.",
     "- Speakers near the microphone are heard too: use headphones.",
-    "## Quartz Correction",
-    "- Quartz Correction lists the clock error kept for each input, by the name the system \
-     gives it, with Forget beside each.",
-    "- The Rate card shows a rate read on that input corrected as True Clock.",
-    "- Each input keeps its own, so changing the microphone changes the correction used.",
 ];
 
 pub static RATE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
@@ -131,7 +126,7 @@ pub static RATE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      card's clock against the computer's while it listens."
             .into(),
         "- After 20 minutes, once the timing is known to half a part per million, Settings \
-     > Microphone > Quartz Correction offers the result with a Keep button."
+     > Quartz Correction offers the result with a Keep button."
             .into(),
         "- A busy computer delivers sound less evenly, so the offer can come later. The \
      result is only right if the computer's clock is kept by internet time."
@@ -140,7 +135,7 @@ pub static RATE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      it from a recording's clock log), the readings are put on it while listening (see \
      Reading It)."
             .into(),
-        "- Settings > Microphone > Quartz Correction lists each input's. Until then the rate \
+        "- Settings > Quartz Correction lists each input's. Until then the rate \
      is read on the card's clock alone, as tg reads it."
             .into(),
         "## Reading It".into(),

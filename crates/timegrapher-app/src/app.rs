@@ -225,6 +225,10 @@ const REFERENCE_DBFS: [f64; 2] = [
 ];
 /// The width of the Settings window's sidebar.
 const SETTINGS_SIDEBAR_W: f32 = 146.0;
+/// The Settings window's greatest height: on a screen 924 pt high or
+/// more, every page fits it without scrolling, Quartz Correction with six
+/// inputs kept included (#2965).
+const SETTINGS_MAX_H: f32 = 860.0;
 use crate::session::{self, Action, Session};
 use timegrapher_core::analysis_take;
 use timegrapher_core::recorder::{self, Recorder, SavedCopy, SessionInfo};
@@ -2641,9 +2645,23 @@ fn stacked(
         .zip(shown)
         .filter_map(|(k, on)| on.then_some(k))
         .collect();
-    let (gap, note) = (charts::STACKED_GAP, STACKED_NOTE_H);
+    let gap = charts::STACKED_GAP;
     let step_gap = charts::step_gap(ui);
     let room = ui.available_height();
+    let w = ui.available_width();
+    // The note under the plots, whole and wrapping: its room is measured
+    // at the pane's width, the tallest it can be, so the plots are sized
+    // once whatever it names (#2965).
+    let note = if chip {
+        STACKED_NOTE_H
+    } else {
+        (1..kinds.len())
+            .map(|n| {
+                let (what, remedy) = no_room_words(&kinds[..n], &kinds[n..]);
+                stacked_note_h(ui, &no_room(&what, &remedy), w)
+            })
+            .fold(STACKED_NOTE_H, f32::max)
+    };
     let fits = |n: usize| charts::stacked_h(ui, n, least) + note;
     let mut n = kinds.len();
     while n > 1 && fits(n) > room {
@@ -2657,7 +2675,6 @@ fn stacked(
     };
     let left = (!left_out.is_empty()).then(|| no_room_words(&kinds[..n], left_out));
     let h = ((room - step_gap * (n as f32 - 1.0)) / n.max(1) as f32).max(24.0);
-    let w = ui.available_width();
     for (i, &k) in kinds[..n].iter().enumerate() {
         if i > 0 {
             ui.add_space(gap);
@@ -2675,7 +2692,7 @@ fn stacked(
     if let Some((what, remedy)) = left.as_ref().filter(|_| !chip) {
         let line = no_room(what, remedy);
         let pal = theme::pal(ui);
-        ui.add(egui::Label::new(RichText::new(line).small().color(pal.text_secondary)).truncate());
+        ui.add(egui::Label::new(RichText::new(line).small().color(pal.text_secondary)).wrap());
     }
     steady::SERIES.map(|k| kinds[..n].contains(&k))
 }
@@ -2730,8 +2747,17 @@ fn no_room(what: &str, remedy: &str) -> String {
 fn no_room_short(what: &str) -> String {
     format!("{what} not shown: no room")
 }
-/// The line under stacked plots naming those with no room.
+/// The least height of the note under stacked plots naming those with
+/// no room: one line.
 const STACKED_NOTE_H: f32 = 18.0;
+
+/// The height the note under stacked plots, `line`, takes wrapped at `w`,
+/// with the space above it.
+fn stacked_note_h(ui: &egui::Ui, line: &str, w: f32) -> f32 {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let tall = ui.fonts_mut(|f| f.layout(line.to_string(), font, Color32::WHITE, w).size().y);
+    tall + ui.spacing().item_spacing.y
+}
 /// The least height of the Paper Strip under its toolbar: its lane, at
 /// least 100 pt of dots and the time axis, the amplitude scale's labels
 /// apart. The strip keeps it whatever pane is opened under it, and no
@@ -3527,3 +3553,7 @@ mod watch_line_tests;
 #[cfg(test)]
 #[path = "app_settings_tests.rs"]
 mod settings_tests;
+
+#[cfg(test)]
+#[path = "app_fit_tests.rs"]
+mod fit_tests;

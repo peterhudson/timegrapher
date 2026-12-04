@@ -277,7 +277,7 @@ fn keep_awakes_caption_follows_its_switch() {
 }
 
 /// An input that won't open says so in the Microphone row's caption,
-/// on one line, and the row below stays put.
+/// whole, wrapping (#2965), and the row below starts under it.
 #[test]
 fn an_input_that_wont_open_says_so_in_its_rows_caption() {
     let ctx = themed();
@@ -310,7 +310,23 @@ fn an_input_that_wont_open_says_so_in_its_rows_caption() {
             .map(|d| d.1.y)
             .unwrap()
     };
-    assert_eq!(y(&fine), y(&failed));
+    // The fault's bottom: its galley, painted whole.
+    let out = ctx.run(screen(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+    });
+    let bottom = out
+        .shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == m => {
+                assert!(!t.galley.elided, "cut with \"…\"");
+                Some(t.pos.y + t.galley.size().y)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(y(&failed) >= bottom, "{} < {bottom}", y(&failed));
+    assert!(y(&failed) >= y(&fine));
 }
 
 /// The panes start below the readings' cards, whatever the cards'
@@ -668,12 +684,18 @@ fn settings_moves_the_library_and_keeps_its_place() {
     assert!(drawn.contains("Move Watches…") && drawn.contains("Use the Default"));
     // The Watches folder is a category of its own in the sidebar, beside
     // every other; nothing is called Library, and the kept clocks are
-    // under Microphone, not here.
-    for name in ["General", "Microphone", "Watches Folder", "Calibres"] {
+    // on Quartz Correction's own page (#2965), not here.
+    for name in [
+        "General",
+        "Microphone",
+        "Quartz Correction",
+        "Watches Folder",
+        "Calibres",
+    ] {
         assert!(drawn.contains(name), "{name} not in the sidebar: {drawn}");
     }
     assert!(
-        !drawn.contains("Library") && !drawn.contains("Quartz Correction"),
+        !drawn.contains("Library") && !drawn.contains("None kept for"),
         "{drawn}"
     );
     assert!(!drawn.contains("Sound Card Clock"), "{drawn}");
@@ -836,7 +858,7 @@ fn settings_forgets_a_kept_clock() {
         .get("USB Mic")
         .cloned();
     assert!(app.bench.recording.clock.is_some());
-    app.open_settings(Tab::Microphone);
+    app.open_settings(Tab::QuartzCorrection);
     let listed = app.kept_clocks.as_ref().unwrap();
     assert_eq!(listed.devices.len(), 2);
     assert_eq!(
@@ -866,7 +888,7 @@ fn settings_forgets_a_kept_clock() {
         2,
         "{text:?}"
     );
-    // Under Microphone, as Quartz Correction, kept per input: the input
+    // On its own page, Quartz Correction, kept per input: the input
     // listening is marked, and a kept clock is under its own input.
     assert!(text.iter().any(|t| t == "Quartz Correction"), "{text:?}");
     app.bench.recording.clock_track = Some(ClockTrack {

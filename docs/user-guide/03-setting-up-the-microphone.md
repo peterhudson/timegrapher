@@ -90,17 +90,16 @@ Open Settings with the gear at the right of the top row, **Edit >
 Settings…** (**Timegrapher > Settings…** on a Mac), or **Ctrl+,**
 (**Cmd+,** on a Mac). Then pick **Microphone**.
 
-![Settings at Microphone while a watch is heard, marks 1 to 7](images/settings-microphone.png)
+![Settings at Microphone while a watch is heard, marks 1 to 6](images/settings-microphone.png)
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | Categories | General, Microphone, Watches Folder and Calibres. Settings opens where you left it. | To move between the settings pages. |
+| 1 | Categories | General, Microphone, Quartz Correction, Watches Folder and Calibres. Settings opens where you left it. | To move between the settings pages. |
 | 2 | **Microphone** menu and **Rescan** | Picks the input. Rescan looks for inputs again. | To choose the microphone the watch sits on. Rescan after plugging one in. |
 | 3 | **Show Every Input** | Lists every device the system offers, with its id. | When your microphone is missing from the short list. |
 | 4 | **Input Level** | The microphone's gain, where the app can set it. | To bring the peaks into the shaded band. |
 | 5 | **Peak** | The loudest sample of the last half second, against a band at −10 to −6 dBFS. Says "Clipping: lower the Input Level." at once on a clipped sample, for 3 s after the last one. | To set the level while a watch ticks. |
-| 6 | **Quartz Correction** | Times the sound card's clock against the computer's while you listen, and keeps the error it finds. | To correct every rate for the sound card's clock. See [Quartz Correction](#quartz-correction). |
-| 7 | **Done** | Closes Settings. So do Escape and a click outside. | |
+| 6 | **Done** | Closes Settings. So do Escape and a click outside. | |
 
 - **Automatic Gain** appears here too, for an input whose automatic gain
   the app can switch. Keep it off: see [Automatic Gain](#automatic-gain).
@@ -241,6 +240,16 @@ p. 11). Check that the Tick Tock Profile's Unlock mark sits on a clear
 first sound before you trust the figures (chapter 7).
 
 ## Quartz Correction
+
+Quartz Correction has a page of its own in Settings, after Microphone.
+
+![Settings at Quartz Correction while a watch is heard, marks 1 to 3](images/settings-quartz-correction.png)
+
+| Mark | Control | What it does |
+| --- | --- | --- |
+| 1 | **Quartz Correction** and its **?** | The page, and what it does. |
+| 2 | **Timing** | The input listening, timed against the computer's clock, with how much of the 20 minutes has been heard. **Keep** appears here once it is timed. |
+| 3 | A kept clock and **Forget** | Each input's kept error, when it was measured and how. Forget asks first, then removes it. |
 
 **What it is:** the sound card times the sound by its own quartz crystal.
 That crystal is usually 10 to 50 parts per million (ppm) off, which moves

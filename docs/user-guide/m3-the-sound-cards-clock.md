@@ -30,7 +30,7 @@ has, in this order:
 | 4 | **Known correction** | One set for the take, or the one kept for that input by Quartz Correction. |
 | 5 | **None** | The readings stay on the card's clock. |
 
-- **Quartz Correction** (Settings > Microphone, chapter 3) times the card
+- **Quartz Correction** (Settings > Quartz Correction, chapter 3) times the card
   against the computer's clock while you listen, and offers to keep the
   error once it is known to half a ppm, after 20 minutes or more.
 - **The correction:** a card `ppm` fast makes rates read slow by about
