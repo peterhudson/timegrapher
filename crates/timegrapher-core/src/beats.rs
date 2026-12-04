@@ -2255,6 +2255,8 @@ mod tests {
     /// is left out: the stretch after it is guessed over, or the one
     /// before where the sound after is shorter. Over the silence a 28,800
     /// watch guessed 72,000 (#2830), for dropouts of 0.2 s too (Norm 147).
+    /// Where no stretch is 10 s long, the longest is taken: zeros from
+    /// 0.3 to 11 s leave 0.3 s before and 9 s after (Vernon 187).
     #[test]
     fn a_dropout_in_the_guessed_span_is_left_out() {
         let fs = 48_000.0;
@@ -2276,6 +2278,7 @@ mod tests {
                 (3.0, 3.2),
                 (3.0, 3.5),
                 (0.3, 2.0),
+                (0.3, 11.0),
             ] {
                 let mut x = x.clone();
                 x[at(a)..at(b)].fill(0.0);
