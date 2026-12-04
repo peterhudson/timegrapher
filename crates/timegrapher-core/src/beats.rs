@@ -167,39 +167,42 @@ pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
 /// first chunk, 47 s (#2830), as live's guess did before #2816.
 fn guess_stretch(env: &[f32], fs: f64) -> &[f32] {
     let span = (fs * GUESS_SPAN_S) as usize;
-    let run = ((GUESS_SILENCE_S * fs) as usize).max(1);
-    let mut a = sound_onset(env, fs).unwrap_or(0);
-    let mut best = a..(a + span).min(env.len());
-    while a < env.len() {
-        let end = (a + span).min(env.len());
-        let Some(z) = first_silence(env, a, end, run) else {
-            // No silence in the span: it is the stretch, if the longest.
-            return if end - a > best.len() || best.start == a {
-                &env[a..end]
-            } else {
-                &env[best]
-            };
-        };
-        if z - a > best.len() || best.start == a {
+    let from = sound_onset(env, fs).unwrap_or(0);
+    let x = &env[from..];
+    let run = guess_silence_run(&x[..span.min(x.len())], fs);
+    let mut silent = crate::dsp::zero_runs(x, run).peekable();
+    let (mut a, mut best) = (0, 0..0);
+    while a < x.len() {
+        let z = silent.peek().map_or(x.len(), |r| r.start).min(a + span);
+        if z - a == span {
+            return &x[a..z];
+        }
+        if z - a > best.len() {
             best = a..z;
         }
-        a = z + env[z..].iter().take_while(|&&v| v == 0.0).count();
+        match silent.next() {
+            Some(r) => a = r.end,
+            None => break,
+        }
     }
-    &env[best]
+    &x[best]
 }
 
-/// Where the first run of at least `run` exact zeros starting in
-/// `env[a..end]` starts, if one does; the run may go on past `end`.
-fn first_silence(env: &[f32], a: usize, end: usize, run: usize) -> Option<usize> {
-    let mut i = a;
-    while i < end {
-        let zeros = env[i..].iter().take(run).take_while(|&&v| v == 0.0).count();
-        if zeros >= run {
-            return Some(i);
-        }
-        i += zeros + 1;
+/// The shortest run of exact zeros [`guess_stretch`] leaves out of `x`,
+/// the first span of sound, samples: [`GUESS_SILENCE_S`], or a second
+/// ([`crate::live::silence_run`]) where exact zero is the sound's own
+/// floor, half or more of it outside its silences of a second or more.
+/// Such sound (a noiseless envelope, a gated input) holds zeros between
+/// its beats, and a short cut would take each beat apart.
+fn guess_silence_run(x: &[f32], fs: f64) -> usize {
+    let long = crate::live::silence_run(fs);
+    let silent: usize = crate::dsp::zero_runs(x, long).map(|r| r.len()).sum();
+    let zeros = x.iter().filter(|&&v| v == 0.0).count() - silent;
+    if 2 * zeros >= x.len() - silent {
+        long
+    } else {
+        ((GUESS_SILENCE_S * fs) as usize).max(1)
     }
-    None
 }
 
 /// The forward and inverse plans of an `l`-point real FFT, made once per
@@ -2257,7 +2260,7 @@ mod tests {
         let fs = 48_000.0;
         let at = |t: f64| (t * fs) as usize;
         let e = crate::dsp::EnvelopeConfig::default();
-        for bph in [21_600, 28_800, 36_000] {
+        for bph in [18_000, 21_600, 28_800, 36_000] {
             let c = crate::synth::SynthConfig {
                 duration_s: 20.0,
                 bph,
@@ -2272,12 +2275,35 @@ mod tests {
                 (6.0, 20.0),
                 (3.0, 3.2),
                 (3.0, 3.5),
+                (0.3, 2.0),
             ] {
                 let mut x = x.clone();
                 x[at(a)..at(b)].fill(0.0);
                 let env = crate::dsp::envelope(&x, fs, &e);
                 assert_eq!(guess_bph(&env, fs), bph, "{bph} bph, zeros {a} to {b} s");
             }
+        }
+    }
+
+    /// A low noise before the watch is placed, the first 4 s at 3% of
+    /// its level, holds no beat, and the guess looks from where the watch
+    /// starts ([`sound_onset`], #476). From the start of the sound it
+    /// guessed 72,000 (Vernon 187 on #2926).
+    #[test]
+    fn the_guess_looks_from_where_the_watch_starts() {
+        let fs = 48_000.0;
+        let e = crate::dsp::EnvelopeConfig::default();
+        for bph in [18_000, 21_600, 28_800] {
+            let c = crate::synth::SynthConfig {
+                duration_s: 24.0,
+                bph,
+                snr_db: 20.0,
+                ..Default::default()
+            };
+            let mut x = crate::synth::generate(&c, |_| 280.0, |_| 0.0).samples;
+            x[..(4.0 * fs) as usize].iter_mut().for_each(|v| *v *= 0.03);
+            let env = crate::dsp::envelope(&x, fs, &e);
+            assert_eq!(guess_bph(&env, fs), bph, "{bph} bph");
         }
     }
 

@@ -58,7 +58,15 @@ impl LiveAnalyzer {
     /// Auto has just locked on: its beats from `from_s` on are read at
     /// this rate, with this template. With a rate set, the rate the
     /// pass's envelope `env` sounds like is guessed too, once per lock.
+    /// Locks follow one another: one is noted from no earlier than the
+    /// last began, which the spans between them ([`Self::spans_where`])
+    /// take for granted. A lock by the timing judges the 10 s before its
+    /// pass and could start before a lock found and let go inside them:
+    /// a watch with 2 s of zeros 3 s in, at 16 dB, was locked at 3.25 s
+    /// and by the timing from 0.25 s, and the span between them ran
+    /// backwards (#2926).
     pub(super) fn note_lock(&mut self, from_s: f64, env: &[f32]) {
+        let from_s = self.locks.0.last().map_or(from_s, |l| from_s.max(l.from_s));
         if let (Some(bph), Some(template)) = (self.bph, &self.template) {
             let guessed = self
                 .cfg

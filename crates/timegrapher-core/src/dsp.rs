@@ -163,6 +163,29 @@ const MAX_GATED: f64 = 0.04;
 /// Longest loud stretch the burst gate silences, seconds.
 const MAX_BURST_S: f64 = 0.1;
 
+/// The runs of exact zeros in `x` at least `run` samples long, sample
+/// ranges, in order: digital silence. The one scan every rule on it uses:
+/// live's silences between watches ([`crate::live::silence_run`] long)
+/// and the stretch the rate guess leaves them out of
+/// ([`crate::beats::GUESS_SILENCE_S`]).
+pub(crate) fn zero_runs(
+    x: &[f32],
+    run: usize,
+) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        while i < x.len() {
+            let zeros = x[i..].iter().take_while(|&&v| v == 0.0).count();
+            let at = i;
+            i += zeros.max(1);
+            if zeros >= run.max(1) {
+                return Some(at..at + zeros);
+            }
+        }
+        None
+    })
+}
+
 /// Centred moving average of width `w`, same length as the input.
 pub fn moving_average(x: &[f32], w: usize) -> Vec<f32> {
     if w <= 1 || x.is_empty() {
