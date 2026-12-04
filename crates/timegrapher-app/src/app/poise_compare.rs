@@ -549,7 +549,10 @@ pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
             ui.end_row();
             for p in guided::Kind::Poise.order() {
                 let label = guided::Kind::Poise.row_label(p.core());
-                ui.label(RichText::new(&label).color(pal.text));
+                let names = super::position::names(ui.ctx());
+                ui.label(
+                    RichText::new(guided::Kind::Poise.shown_label(p.core(), names)).color(pal.text),
+                );
                 for t in &tables {
                     match t.rows.iter().find(|r| r.0 == label) {
                         Some((_, rate, _, amp, _)) => {

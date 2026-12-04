@@ -129,7 +129,7 @@ pub fn free_table(
         six,
         upright,
         short,
-        beat_error_max: t.indices.beat_error_max_sentence(),
+        beat_error_max: t.indices.beat_error_max_sentence(Default::default()),
         dvh: [t.indices.dvh_rate, t.indices.dvh_amplitude],
         beat_error_note: t.indices.beat_error_note(position_label),
     }
@@ -264,11 +264,26 @@ fn free_row(
     let pal = theme::pal(ui);
     let marked = *cell != FreeCell::NotMarked;
     let color = if marked { pal.text } else { pal.text_tertiary };
-    let name = ui.label(RichText::new(label).color(color));
-    if let Some(h) = hint {
-        name.on_hover_text(h);
-    } else if let Some(h) = row_hover(cell) {
-        name.on_hover_text(h);
+    // Shown in the names chosen (#1994); the row keeps its label to match.
+    let names = crate::app::position::names(ui.ctx());
+    let shown = Kind::Positions.shown_row(label, names);
+    let name = ui.label(RichText::new(shown).color(color));
+    // Its other names after its hover, as a guided table's row gives them.
+    let also = Kind::Positions.shown_also(label, names);
+    let hover = hint
+        .map(str::to_string)
+        .or_else(|| row_hover(cell).map(|h| h.to_string()));
+    match (hover, also.is_empty()) {
+        (Some(h), true) => {
+            name.on_hover_text(h);
+        }
+        (Some(h), false) => {
+            name.on_hover_text(format!("{h}\n\n{also}"));
+        }
+        (None, false) => {
+            name.on_hover_text(also);
+        }
+        (None, true) => {}
     }
     let [d, rate, amp, be] = free_cells(duration, cell, pm);
     let d_ink = match cell {

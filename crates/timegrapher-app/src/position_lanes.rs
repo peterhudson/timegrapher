@@ -288,6 +288,18 @@ pub fn read_h(lines: &[&PositionLine]) -> f32 {
         + (n - 1.0).max(0.0) * CHART_GAP
 }
 
+/// The names positions are shown in (#1994).
+fn names(ui: &egui::Ui) -> crate::app::position::Names {
+    crate::app::position::names(ui.ctx())
+}
+
+/// A lane's code, core's stable one (DU, CU, 1H30), as shown in `names`:
+/// "9D" in Hour Down.
+fn shown_code(code: &str, names: crate::app::position::Names) -> String {
+    timegrapher_core::session::Position::parse(code)
+        .map_or_else(|| code.to_string(), |p| p.short_in(names))
+}
+
 /// The group names' and the codes' column widths, the same for every
 /// chart so their plots line up.
 fn name_widths(ui: &egui::Ui, lines: &[&PositionLine]) -> (f32, f32) {
@@ -307,7 +319,7 @@ fn name_widths(ui: &egui::Ui, lines: &[&PositionLine]) -> (f32, f32) {
     let codes = lines
         .iter()
         .flat_map(|l| &l.lanes)
-        .map(|l| wide(l.position, &small))
+        .map(|l| wide(&shown_code(l.position, names(ui)), &small))
         .fold(0.0, f32::max);
     (groups, codes)
 }
@@ -526,7 +538,7 @@ fn lane_names(
         painter.text(
             egui::pos2(left + groups_w + NAME_GAP, at),
             egui::Align2::LEFT_CENTER,
-            l.position,
+            shown_code(l.position, names(ui)),
             egui::TextStyle::Small.resolve(ui.style()),
             pal.positions,
         );
@@ -568,7 +580,11 @@ fn title_row(
     );
     if let Some(l) = hover.and_then(|h| line.lanes.iter().find(|l| l.position == h)) {
         // The name once, in the first chart's title (Hugh on #1785).
-        let words = if first { &l.hover } else { &l.figures };
+        let words = if first {
+            l.named_in(names(ui)).hover
+        } else {
+            l.figures.clone()
+        };
         painter.text(
             egui::pos2(name.right() + 8.0, y),
             egui::Align2::LEFT_CENTER,

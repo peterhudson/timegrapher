@@ -177,8 +177,11 @@ impl TimegrapherApp {
             ui,
             inner(cells[0]),
             &[
-                vec![strong(here.name(), 15.0), quiet(here.code(), 13.0)],
-                vec![strong(here.code(), 15.0)],
+                vec![
+                    strong(here.name_in(self.position_names), 15.0),
+                    quiet(here.code_in(self.position_names), 13.0),
+                ],
+                vec![strong(here.code_in(self.position_names), 15.0)],
             ],
         );
         fit(ui, inner(cells[5]), &self.watch_pieces());

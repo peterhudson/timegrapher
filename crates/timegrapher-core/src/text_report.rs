@@ -14,6 +14,7 @@
 use crate::figure_text::{base_digits, fixed_text, grouped, signed_text};
 use crate::measure::Caveat;
 use crate::poise;
+use crate::position_names::PositionNames;
 use crate::reading_text::WindHours;
 use crate::session::{self, Measurement, Position, Reading, SourcedFigures, StateIndices};
 
@@ -45,6 +46,9 @@ pub struct Header {
     pub lift_angle_deg: Option<f64>,
     pub settle_s: Option<f64>,
     pub measure_s: Option<f64>,
+    /// The names the report gives positions (#1994): the app's choice, or
+    /// `--position-names`.
+    pub names: PositionNames,
 }
 
 /// An earlier test the report's readings are set against: the full-wind
@@ -118,7 +122,8 @@ pub fn positions_of(
 ) -> String {
     let mut out = heading("Positions Test", header);
     let ix = session::sourced_indices_over(None, figures, order);
-    let mut rows = table_rows(&ix, "From Average", Position::display_label);
+    let name = |p: Position| p.label_in(header.names);
+    let mut rows = table_rows(&ix, "From Average", &name);
     rows.push(mean_row(crate::poise_picture::AVERAGE, &ix));
     rows.push(vec![
         "Largest Difference".into(),
@@ -138,12 +143,12 @@ pub fn positions_of(
             "Vertical less horizontal amplitude",
             unit(signed(ix.dvh_amplitude, base_digits::AMPLITUDE), "°"),
         ),
-        ("Largest beat error", largest_beat_error(&ix)),
+        ("Largest beat error", largest_beat_error(&ix, header.names)),
     ]);
     if let Some(e) = earlier {
-        out += &comparison(e, figures);
+        out += &comparison(e, figures, &name);
     }
-    out += &notes(readings, &ix, Position::display_label);
+    out += &notes(readings, &ix, &name);
     out
 }
 
@@ -158,14 +163,15 @@ pub fn poise(header: &Header, readings: &[Reading]) -> String {
     let mut out = heading("Dynamic Poise Test", header);
     let figures = figures(readings);
     let ix = session::sourced_indices_over(None, &figures, &Position::UPRIGHT);
-    let mut rows = table_rows(&ix, "From Average", Position::label);
+    let name = |p: Position| p.poise_label_in(header.names);
+    let mut rows = table_rows(&ix, "From Average", &name);
     rows.push(mean_row(crate::poise_picture::AVERAGE, &ix));
     out += &table(&rows, 2, 1);
     out.push('\n');
     let fit = poise::shown_fit(readings.iter().map(|r| (r.position, &r.measurement)));
     let words = fit.map_or_else(|| format!("{}.", poise::pending_text()), |f| f.sentence());
     out += &wrap(&words, "");
-    out += &notes(readings, &ix, Position::label);
+    out += &notes(readings, &ix, &name);
     out
 }
 
@@ -201,9 +207,9 @@ fn heading(title: &str, h: &Header) -> String {
 
 /// The largest beat error and the position it was read in (core
 /// [`session::largest_beat_error`], #2364); a dash when there is none.
-fn largest_beat_error(ix: &StateIndices) -> String {
+fn largest_beat_error(ix: &StateIndices, names: PositionNames) -> String {
     ix.beat_error_max
-        .map_or_else(|| MISSING.to_string(), |m| m.words())
+        .map_or_else(|| MISSING.to_string(), |m| m.words_in(names))
 }
 
 /// Seconds in each position, "20 s in each position".
@@ -229,7 +235,11 @@ fn facts<S: AsRef<str>>(lines: &[(&str, S)]) -> String {
 
 /// The header rows and a row for each position measured.
 /// `name` names each position.
-fn table_rows(ix: &StateIndices, from: &str, name: fn(Position) -> String) -> Vec<Vec<String>> {
+fn table_rows(
+    ix: &StateIndices,
+    from: &str,
+    name: &dyn Fn(Position) -> String,
+) -> Vec<Vec<String>> {
     let mut rows = vec![
         vec![
             "Position".into(),
@@ -314,7 +324,7 @@ fn table(rows: &[Vec<String>], head: usize, summary: usize) -> String {
 /// ([`session::comparison`], as the app's pane reads it): each position's
 /// rate and amplitude at full wind and now, and the change, then Im and
 /// Ie. Positions read in only one of the two are left out.
-fn comparison(e: Earlier, later: &[SourcedFigures]) -> String {
+fn comparison(e: Earlier, later: &[SourcedFigures], name: &dyn Fn(Position) -> String) -> String {
     let Some(c) = session::comparison(e.figures, e.hours.hours, later, e.lifts) else {
         return String::new();
     };
@@ -356,7 +366,7 @@ fn comparison(e: Earlier, later: &[SourcedFigures]) -> String {
     let (r, d) = (base_digits::RATE, base_digits::AMPLITUDE);
     for (p, v) in &c.rows {
         rows.push(vec![
-            p.display_label(),
+            name(*p),
             signed(v[0], r),
             signed(v[1], r),
             signed(v[2], r),
@@ -381,7 +391,7 @@ fn comparison(e: Earlier, later: &[SourcedFigures]) -> String {
 /// The notes under a table: the beat error's source, then each
 /// condition found in a position's sound, a bullet each, the position
 /// named by `name`.
-fn notes(readings: &[Reading], ix: &StateIndices, name: fn(Position) -> String) -> String {
+fn notes(readings: &[Reading], ix: &StateIndices, name: &dyn Fn(Position) -> String) -> String {
     let mut lines = ix.beat_error_lines(name);
     for r in readings {
         lines.extend(conditions(&name(r.position), r.bph_set, &r.measurement));

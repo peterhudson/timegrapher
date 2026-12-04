@@ -119,7 +119,7 @@ impl TimegrapherApp {
         let here = self.shown_position();
         let rows = CardRows::of(ui.max_rect().expand(f32::from(theme::CARD_PADDING)));
         let settle = settle_hint(self.session.settle_len());
-        let codes = position_codes(here);
+        let codes = position_codes(here, self.position_names);
         let ten = self.card_ten();
         let side = if compact {
             POSITION_PIC_COMPACT
@@ -185,9 +185,16 @@ impl TimegrapherApp {
         );
         ui.interact(pic, ui.id().with("position picture"), egui::Sense::hover())
             .on_hover_text(if self.position_editable() {
-                format!("{}. {POSITION_HINT} {settle}", here.label())
+                format!(
+                    "{}. {POSITION_HINT} {settle}",
+                    here.label_in(self.position_names)
+                )
             } else {
-                format!("{}: {} {settle}", here.label(), self.position_lock_words())
+                format!(
+                    "{}: {} {settle}",
+                    here.label_in(self.position_names),
+                    self.position_lock_words()
+                )
             });
     }
 
@@ -208,7 +215,7 @@ impl TimegrapherApp {
         let name = clip.text(
             egui::pos2(fig.left(), fig.center().y - high / 2.0),
             egui::Align2::LEFT_TOP,
-            self.shown_position().name(),
+            self.shown_position().name_in(self.position_names),
             name_font,
             pal.text,
         );
@@ -278,7 +285,7 @@ impl TimegrapherApp {
         let name = clip.text(
             egui::pos2(line.left(), name_top),
             egui::Align2::LEFT_TOP,
-            here.name(),
+            here.name_in(self.position_names),
             name_font,
             pal.text,
         );
@@ -361,7 +368,11 @@ impl TimegrapherApp {
         let x = pic.right() + 8.0;
         let room = rows.figure.right() - x;
         let wide = painter
-            .layout_no_wrap(here.code().to_string(), theme::semibold(20.0), pal.text)
+            .layout_no_wrap(
+                here.code_in(self.position_names).to_string(),
+                theme::semibold(20.0),
+                pal.text,
+            )
             .size()
             .x;
         let size = if wide > room {
@@ -372,12 +383,15 @@ impl TimegrapherApp {
         let code = painter.with_clip_rect(rows.figure).text(
             egui::pos2(x, pic.center().y),
             egui::Align2::LEFT_CENTER,
-            here.code(),
+            here.code_in(self.position_names),
             theme::semibold(size),
             pal.text,
         );
         ui.interact(code, ui.id().with("position code"), egui::Sense::hover())
-            .on_hover_text(format!("{} ({codes})", here.name()));
+            .on_hover_text(with_also(
+                format!("{} ({codes})", here.name_in(self.position_names)),
+                here.also_in(self.position_names),
+            ));
         // The six or ten in one pop-up; their keys still pick them. Where
         // the position can't be set (a take on show, a test running),
         // no pop-up: the code beside the picture says it all.
@@ -405,7 +419,12 @@ impl TimegrapherApp {
                     .selected_text("Set")
                     .show_ui(ui, |ui| {
                         for &p in offered {
-                            let key = format!("{} ({}) · key {}", p.name(), p.code(), p.key_name());
+                            let key = format!(
+                                "{} ({}) · key {}",
+                                p.name_in(self.position_names),
+                                p.code_in(self.position_names),
+                                p.key_name()
+                            );
                             ui.selectable_value(&mut picked, p, key);
                         }
                     })
@@ -499,7 +518,7 @@ impl TimegrapherApp {
             painter.text(
                 egui::pos2(r.center().x, code_y),
                 egui::Align2::CENTER_CENTER,
-                p.code(),
+                p.code_in(self.position_names),
                 egui::FontId::proportional(12.0),
                 ink,
             );
@@ -514,12 +533,13 @@ impl TimegrapherApp {
             let tip = format!(
                 "{} ({}) · key {}. {} heard, settled and not masked; the bar is full at \
                  Each Position's {} (Positions Test)",
-                p.name(),
-                position_codes(p).replace(" · ", ", "),
+                p.name_in(self.position_names),
+                position_codes(p, self.position_names).replace(" · ", ", "),
                 p.key_name(),
                 fields::duration(heard.floor()),
                 fields::duration(self.bench.test.guided_measure_s)
             );
+            let tip = with_also(tip, p.also_in(self.position_names));
             let resp = if editable {
                 resp.on_hover_text(format!("{tip}. {settle}"))
             } else {
@@ -753,9 +773,15 @@ impl TimegrapherApp {
         let mut hint = if let Some(g) = kind.guided() {
             match (g, g.order().first()) {
                 (guided::Kind::Positions, Some(first)) => {
-                    format!("Start the {name}, from {}", first.name())
+                    format!(
+                        "Start the {name}, from {}",
+                        first.name_in(self.position_names)
+                    )
                 }
-                (_, Some(first)) => format!("Start the {name}, from {}", first.label()),
+                (_, Some(first)) => format!(
+                    "Start the {name}, from {}",
+                    first.label_in(self.position_names)
+                ),
                 (_, None) => format!(
                     "Start the {name} in the position on the {} card, with the \
                      complication off",
@@ -1107,7 +1133,10 @@ impl TimegrapherApp {
                     .small()
                     .color(pal.text_tertiary),
             )
-            .on_hover_text(self.bph_hint());
+            .on_hover_text(format!(
+                "{} Widen the window to type a rate.",
+                self.bph_hint()
+            ));
             // Short, as the menu is the watch's: the rate set, Auto, and
             // the other standard rates one level down.
             let mut bph = self.bench.take.bph;
@@ -1292,7 +1321,7 @@ impl TimegrapherApp {
                 ui.menu_button(found, |ui| {
                     // A beat rate picked closes the menu, as a calibre does.
                     let was = bph;
-                    bph_choices(ui, &mut bph);
+                    fields::bph_choices(ui, &mut bph, true);
                     if bph != was {
                         ui.close();
                     }
@@ -1395,12 +1424,12 @@ impl TimegrapherApp {
             }
             (None, Some(_)) => {
                 "Beats per hour: Auto, found from the first seconds of beats as the nearest \
-                 standard rate. Pick a rate to set it, for a watch that beats at an unusual \
-                 rate or runs far off."
+                 standard rate. Type a rate, or pick one with ⏷, to set it, for a watch that \
+                 beats at an unusual rate or runs far off."
             }
             (None, None) => {
-                "Beats per hour: Auto finds it from the first few seconds of beats. Pick a \
-                 rate to set it."
+                "Beats per hour: Auto finds it from the first few seconds of beats. Type a \
+                 rate, or pick one with ⏷, to set it."
             }
         }
     }
@@ -1476,14 +1505,15 @@ impl TimegrapherApp {
         // the room it takes at the end of the row: as wide as its words.
         let bph_set = self.bph_set_by_calibre();
         let shown = self.bph_shown(auto);
-        let text_w = words_w(ui, &shown);
+        // Never narrower than the widest rate typed, so a bare "Auto"
+        // shows every digit as it is typed (Walter 164 on #2950).
+        let widest = format!("{} bph", timegrapher_core::input_domain::BPH_RANGE.end());
+        let text_w = words_w(ui, &shown).max(words_w(ui, &widest));
         let sp = ui.spacing();
-        // ComboBox's width leaves out its padding and ▾.
-        let chrome = 2.0 * sp.button_padding.x + sp.icon_width + sp.icon_spacing;
         let bph_w = if bph_set {
             text_w + 4.0
         } else {
-            text_w + 8.0 + chrome
+            text_w + fields::COMBO_CHROME_W
         };
         let lift_w = if both {
             ui.available_width() - bph_w - sp.item_spacing.x
@@ -1528,20 +1558,19 @@ impl TimegrapherApp {
             card_fact(ui, "", shown, &hover, ui.available_width());
             return;
         }
-        let mut bph = self.bench.take.bph;
-        egui::ComboBox::from_id_salt("bph")
-            // The rest of the row, so it ends on the card's right edge as
-            // the Calibre pop-up does (its width is the outer width).
-            .width(ui.available_width())
-            // Tall enough for every rate, as in the menus that list them.
-            .height(480.0)
-            .selected_text(shown)
-            .show_ui(ui, |ui| bph_choices(ui, &mut bph))
-            .response
-            .on_hover_text(format!("{}{saved_to}", self.bph_hint()));
-        if bph != self.bench.take.bph {
-            self.change_bph(bph);
-            self.save_card_to_watch();
+        // The rest of the row, so it ends on the card's right edge as the
+        // Calibre pop-up does.
+        let (resp, set) =
+            fields::bph_field(ui, "bph", self.bench.take.bph, &shown, ui.available_width());
+        resp.on_hover_text(format!("{}{saved_to}", self.bph_hint()));
+        match set {
+            Some(Ok(bph)) if bph != self.bench.take.bph => {
+                self.change_bph(bph);
+                self.save_card_to_watch();
+            }
+            // Refused: the box puts back its rate, the status bar says why.
+            Some(Err(why)) => self.error(why),
+            _ => {}
         }
     }
 
@@ -2184,13 +2213,19 @@ impl TimegrapherApp {
     /// more than one or a Positions Test has begun: start, end and the
     /// position's name.
     pub(super) fn position_bands(&self) -> Vec<(f64, f64, &'static str)> {
-        let bands = self.session.position_bands(self.bench.take.position);
+        let n = self.position_names;
+        let bands: Vec<_> = self
+            .session
+            .position_bands(self.bench.take.position)
+            .into_iter()
+            .map(|(a, b, l)| (a, b, Position::relabel(l, n)))
+            .collect();
         if bands.is_empty() && self.in_test() {
             return self
                 .session
                 .position_spans(self.bench.take.position)
                 .into_iter()
-                .map(|(a, b, p)| (a.max(0.0), b, p.label()))
+                .map(|(a, b, p)| (a.max(0.0), b, p.label_in(self.position_names)))
                 .collect();
         }
         bands
@@ -2690,11 +2725,25 @@ fn card_fact(ui: &mut egui::Ui, label: &str, value: String, why: &str, w: f32) {
 
 /// A position's codes as the card shows them: "CL · 6H", or "1H30" where
 /// the common code is Witschi's.
-fn position_codes(p: Position) -> String {
-    if p.code() == p.witschi() {
+/// The codes the card gives a position: Crown's with Witschi's beside
+/// it, "CU · 3H", as before; another choice's alone, "9D" (#1994).
+fn position_codes(p: Position, names: super::position::Names) -> String {
+    if names != super::position::Names::Crown {
+        p.code_in(names).to_string()
+    } else if p.code() == p.witschi() {
         p.code().to_string()
     } else {
         format!("{} · {}", p.code(), p.witschi())
+    }
+}
+
+/// A hover's text with a position's other names after it, where it has
+/// any (#1994).
+fn with_also(text: String, also: &str) -> String {
+    if also.is_empty() {
+        text
+    } else {
+        format!("{text}. {also}")
     }
 }
 

@@ -121,34 +121,69 @@ fn entry_framed(
     width: f32,
     frame: bool,
 ) -> bool {
+    let shown = (fmt.show)(*value);
+    let Some(v) = typed_framed(ui, id, &shown, &shown, width, frame).and_then(|t| (fmt.parse)(&t))
+    else {
+        return false;
+    };
+    let v = v.clamp(*range.start(), *range.end());
+    let changed = v != *value;
+    if changed {
+        *value = v;
+    }
+    changed
+}
+
+/// A text box showing `shown`. While it has focus the typed text is kept
+/// as is; where `start` differs from `shown` (a box whose words go round
+/// its value, `Auto 28800`), typing starts from `start`, all of it
+/// selected, so what is typed replaces it. Return or clicking away hands
+/// back the text typed, where it is neither; Escape drops it and puts
+/// `shown` back (#2518).
+fn typed_framed(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    shown: &str,
+    start: &str,
+    width: f32,
+    frame: bool,
+) -> Option<String> {
     let buf = id.with("text");
-    let mut text = ui
-        .data_mut(|d| d.get_temp::<String>(buf))
-        .unwrap_or_else(|| (fmt.show)(*value));
+    let kept = ui.data_mut(|d| d.get_temp::<String>(buf));
+    let fresh = kept.is_none();
+    let mut text = kept.unwrap_or_else(|| shown.to_string());
     let resp = ui.add(
         egui::TextEdit::singleline(&mut text)
             .id(id)
             .frame(frame)
             .desired_width(width),
     );
-    let mut changed = false;
+    let mut typed = None;
     if resp.lost_focus() {
         // Escape takes the focus too, but undoes what was typed.
         let undone = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        if let Some(v) = (fmt.parse)(&text).filter(|_| !undone) {
-            let v = v.clamp(*range.start(), *range.end());
-            if v != *value {
-                *value = v;
-                changed = true;
-            }
+        if !undone && text != start && text != shown {
+            typed = Some(text);
         }
         ui.data_mut(|d| d.remove::<String>(buf));
     } else if resp.has_focus() {
+        // The first frame with the focus: nothing typed is kept yet.
+        if fresh && start != shown {
+            text = start.to_string();
+            if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+                let all = egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(0),
+                    egui::text::CCursor::new(text.chars().count()),
+                );
+                state.cursor.set_char_range(Some(all));
+                state.store(ui.ctx(), id);
+            }
+        }
         ui.data_mut(|d| d.insert_temp(buf, text));
     } else {
         ui.data_mut(|d| d.remove::<String>(buf));
     }
-    changed
+    typed
 }
 
 /// A drop-down of common values next to an entry. Returns true if one was
@@ -193,12 +228,56 @@ pub fn combo(
     prefix: &str,
     width: f32,
 ) -> (egui::Response, bool) {
+    let (rect, arrow, mut child) = combo_frame(ui, id_salt, prefix, width);
+    let mut typed = *value;
+    let w = child.available_width();
+    let mut changed = {
+        let id = child.make_persistent_id(id_salt);
+        entry_framed(&mut child, id, &mut typed, range, fmt, w, false)
+    };
+    let mut picked = None;
+    egui::Popup::menu(&arrow)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .show(|ui| {
+            for &o in options {
+                if ui.selectable_label(o == *value, show(o)).clicked() {
+                    picked = Some(o);
+                }
+            }
+        });
+    if let Some(o) = picked {
+        typed = o;
+        changed = true;
+    }
+    let changed = changed && typed != *value;
+    if changed {
+        *value = typed;
+    }
+    (combo_hover(ui, id_salt, rect, arrow), changed)
+}
+
+/// What a typed-or-picked field adds to the width of its words: the room
+/// left of them and its ▾ ([`combo_frame`]), and the text box's margins.
+pub const COMBO_CHROME_W: f32 = 10.0 + ARROW_W + 8.0;
+
+/// The ▾'s part of a typed-or-picked field, at its right.
+const ARROW_W: f32 = 24.0;
+
+/// The frame of a field typed or picked, `width` wide and a control's
+/// height, with a ▾ inside at the right: its rect, the ▾'s response, and
+/// a row left of the ▾ for the text, `prefix` already in it.
+fn combo_frame(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    prefix: &str,
+    width: f32,
+) -> (egui::Rect, egui::Response, egui::Ui) {
     let pal = crate::theme::pal(ui);
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(width, crate::theme::CONTROL_H),
         egui::Sense::hover(),
     );
-    let arrow = egui::Rect::from_min_max(egui::pos2(rect.right() - 24.0, rect.top()), rect.max);
+    let arrow = egui::Rect::from_min_max(egui::pos2(rect.right() - ARROW_W, rect.top()), rect.max);
     let arrow_resp = ui.interact(
         arrow,
         ui.make_persistent_id((id_salt, "options")),
@@ -238,38 +317,88 @@ pub fn combo(
     if !prefix.is_empty() {
         child.label(egui::RichText::new(prefix).color(pal.text_secondary));
     }
-    let mut typed = *value;
-    let w = child.available_width();
-    let mut changed = {
-        let id = child.make_persistent_id(id_salt);
-        entry_framed(&mut child, id, &mut typed, range, fmt, w, false)
-    };
-    let mut picked = None;
-    egui::Popup::menu(&arrow_resp)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
-        .show(|ui| {
-            for &o in options {
-                if ui.selectable_label(o == *value, show(o)).clicked() {
-                    picked = Some(o);
-                }
-            }
-        });
-    if let Some(o) = picked {
-        typed = o;
-        changed = true;
-    }
-    let changed = changed && typed != *value;
-    if changed {
-        *value = typed;
-    }
-    // The hover covers the whole field, the typed number included: the
-    // space it took lies under the text field and its ▾.
+    (rect, arrow_resp, child)
+}
+
+/// The hover of a typed-or-picked field: the whole field, the typed text
+/// included, as the space it took lies under the text box and its ▾.
+fn combo_hover(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    rect: egui::Rect,
+    arrow: egui::Response,
+) -> egui::Response {
     let whole = ui.interact(
         rect,
         ui.make_persistent_id((id_salt, "hover")),
         egui::Sense::hover(),
     );
-    (whole.union(arrow_resp), changed)
+    whole.union(arrow)
+}
+
+/// The beat rate as a field like Lift (Hugh 124 on #2224): `shown` in the
+/// box (`18000 bph`, `Auto 28800`, `Auto 17571 heard`), a rate typed or
+/// picked from the ▾ (Auto, then the standard rates, the one set ticked:
+/// a typed rate off them ticks nothing). Typing starts from the rate set.
+/// Text typed is read by core's `input_domain::bph_text`, refused, never
+/// clamped. Returns the field's response, and where something was typed
+/// or picked, the rate (None for Auto), or the words that refuse it.
+pub fn bph_field(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    bph: Option<u32>,
+    shown: &str,
+    width: f32,
+) -> (egui::Response, Option<Result<Option<u32>, String>>) {
+    let (rect, arrow, mut child) = combo_frame(ui, id_salt, "", width);
+    let start = bph.map(|b| b.to_string()).unwrap_or_default();
+    let w = child.available_width();
+    let typed = typed_framed(&mut child, bph_field_id(id_salt), shown, &start, w, false);
+    let mut picked = bph;
+    egui::Popup::menu(&arrow)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .show(|ui| bph_choices(ui, &mut picked, false));
+    let set = match typed {
+        Some(t) => Some(
+            timegrapher_core::input_domain::bph_text(t.trim())
+                .map(Some)
+                .map_err(|_| timegrapher_core::input_domain::bph_refused_text()),
+        ),
+        None => (picked != bph).then_some(Ok(picked)),
+    };
+    (combo_hover(ui, id_salt, rect, arrow), set)
+}
+
+/// The text box of the [`bph_field`] named `id_salt`: one on screen at a
+/// time, so its id is its name's, wherever it is drawn.
+pub fn bph_field_id(id_salt: &str) -> egui::Id {
+    egui::Id::new(("bph field", id_salt))
+}
+
+/// The beat rate's choices: Auto, then the standard rates, the one in use
+/// ticked. With `typed_first`, a rate set off them heads the list, ticked,
+/// where the menu stands in for the field (Hugh 124 on #2224).
+pub fn bph_choices(ui: &mut egui::Ui, bph: &mut Option<u32>, typed_first: bool) {
+    use timegrapher_core::beats::STANDARD_BPH;
+    let typed = bph
+        .filter(|b| typed_first && !STANDARD_BPH.contains(b))
+        .map(|b| (Some(b), format!("{b} bph")));
+    let choices = typed
+        .into_iter()
+        .chain(std::iter::once((
+            None,
+            "Auto: found from the beats".to_string(),
+        )))
+        .chain(
+            STANDARD_BPH
+                .into_iter()
+                .map(|b| (Some(b), format!("{b} bph"))),
+        );
+    for (v, words) in choices {
+        if crate::theme::menu_item(ui, *bph == v, words).clicked() {
+            *bph = v;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -375,5 +504,115 @@ mod tests {
         assert_eq!(duration_range(45.0, 60.0), "45 s to 1 min");
         assert_eq!(plain(62.5), "62.5");
         assert_eq!(plain(10.0), "10");
+    }
+
+    /// The beat rate field typed into, `typed` then Return, from `bph`
+    /// set: what it hands back, and the text it shows after.
+    fn bph_typed(bph: Option<u32>, typed: &str) -> (Option<Result<Option<u32>, String>>, String) {
+        let ctx = egui::Context::default();
+        let id = bph_field_id("test bph");
+        let shown = bph.map_or("Auto 28800".to_string(), |b| format!("{b} bph"));
+        let mut set = None;
+        let mut frame = |events: Vec<egui::Event>| {
+            let out = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        if let Some(s) = bph_field(ui, "test bph", bph, &shown, 160.0).1 {
+                            set = Some(s);
+                        }
+                    });
+                },
+            );
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        frame(vec![]);
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame(vec![]);
+        let started = frame(vec![]);
+        // Typing starts from the rate set, all of it selected.
+        let start = bph.map(|b| b.to_string()).unwrap_or_default();
+        assert!(started.contains(&start) || start.is_empty(), "{started:?}");
+        let mut events = vec![egui::Event::Text(typed.to_string())];
+        events.extend(key(egui::Key::Enter));
+        frame(events);
+        let after = frame(vec![]);
+        (set, after.join("|"))
+    }
+
+    /// A beat rate typed is read by core's `bph_text`: refused, never
+    /// clamped, out of range or not whole, with core's words capitalised;
+    /// the box puts back the rate it had (Hugh 124 on #2224).
+    #[test]
+    fn a_typed_beat_rate_is_refused_not_clamped() {
+        let refused = "Beat rate: a whole number, 12000 to 72000 bph";
+        assert_eq!(timegrapher_core::input_domain::bph_refused_text(), refused);
+        for typed in ["11999", "72001", "17570.5", "abc"] {
+            let (set, after) = bph_typed(Some(18_000), typed);
+            assert_eq!(set, Some(Err(refused.to_string())), "{typed}");
+            assert!(after.contains("18000 bph"), "{typed}: {after}");
+        }
+        for (typed, set) in [("17570", 17_570), ("12000", 12_000), ("72000", 72_000)] {
+            assert_eq!(
+                bph_typed(Some(18_000), typed).0,
+                Some(Ok(Some(set))),
+                "{typed}"
+            );
+        }
+        // On Auto too, and a standard rate typed is that rate.
+        assert_eq!(bph_typed(None, "28800").0, Some(Ok(Some(28_800))));
+        // Nothing typed, nothing set.
+        assert_eq!(bph_typed(Some(18_000), "18000").0, None);
+    }
+
+    /// The ▾ ticks the standard rate set, and nothing for a rate typed
+    /// off them; where the menu stands in for the field, a typed rate
+    /// heads it, ticked (Hugh 124 on #2224).
+    #[test]
+    fn the_rate_menu_ticks_only_a_rate_it_lists() {
+        let items = |bph: Option<u32>, typed_first: bool| {
+            let ctx = egui::Context::default();
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mut b = bph;
+                    bph_choices(ui, &mut b, typed_first);
+                });
+            });
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let ticked = |v: &[String]| {
+            v.iter()
+                .filter(|t| t.starts_with('✓'))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ticked(&items(Some(17_570), false)), Vec::<String>::new());
+        assert!(!items(Some(17_570), false)
+            .iter()
+            .any(|t| t.contains("17570")));
+        assert_eq!(ticked(&items(Some(18_000), false)), ["✓ 18000 bph"]);
+        assert_eq!(
+            ticked(&items(None, false)),
+            ["✓ Auto: found from the beats"]
+        );
+        let first = items(Some(17_570), true);
+        assert_eq!(first[0], "✓ 17570 bph", "{first:?}");
+        assert_eq!(ticked(&first).len(), 1);
+        assert_eq!(items(Some(18_000), true)[0], "Auto: found from the beats");
     }
 }

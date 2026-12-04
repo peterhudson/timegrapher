@@ -30,9 +30,15 @@ fn watch_wav(path: &Path, rate: f64, amplitude: f64, seed: u64) {
 }
 
 fn session(dir: &Path, toml: &str) -> Value {
+    session_with(dir, toml, &[])
+}
+
+/// [`session`] with `more` arguments after `--json`.
+fn session_with(dir: &Path, toml: &str, more: &[&str]) -> Value {
     std::fs::write(dir.join("session.toml"), toml).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
         .args(["session", dir.to_str().unwrap(), "--json"])
+        .args(more)
         .env("TIMEGRAPHER_CONFIG_DIR", dir.join("config"))
         .output()
         .unwrap();
@@ -552,5 +558,31 @@ fn a_second_session_into_one_folder_leaves_no_stale_report() {
             "mine",
             "{name}"
         );
+    }
+}
+
+/// With `--position-names hour-down` the CSV `session` writes names each
+/// row in Hour Down, "9 Down (9D)", with no crown name and no H (Vernon
+/// on #1994).
+#[test]
+fn the_csv_names_positions_as_chosen() {
+    let dir = scratch("hour-down");
+    let mut toml = String::from("bph = 28800\nlift = 52\n\n");
+    for (i, pos) in ["DU", "CU"].iter().enumerate() {
+        let f = format!("{pos}.wav");
+        watch_wav(&dir.join(&f), 2.0, 270.0, i as u64 + 91);
+        toml += &entry(&f, pos, 0.0);
+    }
+    let doc = session_with(&dir, &toml, &["--position-names", "hour-down"]);
+    let csv = csv_report(&dir, &doc, "positions-report.csv").expect("a positions CSV");
+    assert!(csv.contains("\n9 Down (9D),"), "{csv}");
+    let rows: Vec<&str> = csv
+        .lines()
+        .filter_map(|l| l.split(',').next())
+        .filter(|c| c.contains(" Down (") || c.contains(" Up ("))
+        .collect();
+    assert!(!rows.is_empty(), "{csv}");
+    for r in rows {
+        assert!(!r.contains("Crown") && !r.contains('H'), "{r}: {csv}");
     }
 }

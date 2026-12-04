@@ -84,7 +84,7 @@ mod pane_view;
 mod paper_strip;
 mod picks;
 mod poise_pane;
-mod position;
+pub(crate) mod position;
 mod positions_test;
 mod power_reserve_pane;
 mod readings_strip;
@@ -903,20 +903,6 @@ struct ClockWords {
 
 /// A reading's limit in short in Title Case, for its chip: "9 s of Beats",
 /// "3% Clipped", "28800 bph Heard".
-/// The beat rate's choices: Auto, then the standard rates, the one in use ticked.
-fn bph_choices(ui: &mut egui::Ui, bph: &mut Option<u32>) {
-    let choices = std::iter::once((None, "Auto: found from the beats".to_string())).chain(
-        STANDARD_BPH
-            .into_iter()
-            .map(|b| (Some(b), format!("{b} bph"))),
-    );
-    for (v, words) in choices {
-        if theme::menu_item(ui, *bph == v, words).clicked() {
-            *bph = v;
-        }
-    }
-}
-
 fn chip_words(short: &str) -> String {
     short
         .split(' ')
@@ -1582,6 +1568,8 @@ pub struct TimegrapherApp {
     listen_at_open: bool,
     /// The command run after a take is saved ([`crate::after_save`]).
     after_save_command: String,
+    /// Settings › General › Position Names (#1994).
+    position_names: position::Names,
     /// The inputs whose automatic gain is left on (Settings > Microphone).
     agc_on: Vec<String>,
     /// The microphone has been set up, or opened once.
@@ -1732,6 +1720,7 @@ impl TimegrapherApp {
             agc_on: self.agc_on.clone(),
             watch_list_shows: self.watches_view.watch_list_shows.clone(),
             after_save_command: self.after_save_command.clone(),
+            position_names: self.position_names,
             hearing: self.bench.recording.hearing.kept(),
         }
     }
@@ -1798,6 +1787,7 @@ impl TimegrapherApp {
             agc_on,
             watch_list_shows,
             after_save_command,
+            position_names: names,
             hearing,
         } = s;
         (self.after_save_command, self.agc_on) = (after_save_command, agc_on);
@@ -1805,7 +1795,7 @@ impl TimegrapherApp {
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
         (self.mic_set_up, self.setup_declined) = (mic_set_up, setup_declined);
         (self.library_dir, self.watches_view.watch_list_shows) = (library, watch_list_shows);
-        self.watches_view.folded = folded.into_iter().collect();
+        (self.watches_view.folded, self.position_names) = (folded.into_iter().collect(), names);
         (self.check_at_start, self.keep_awake) = (check_updates, keep_awake);
         self.no_beat_stop = no_beat_stop;
         self.no_beat_stop_min = power_reserve::no_beat_stop_min(no_beat_stop_min);
@@ -1916,6 +1906,7 @@ impl TimegrapherApp {
             no_beat: Default::default(),
             listen_at_open: true,
             after_save_command: String::new(),
+            position_names: Default::default(),
             mic_set_up: false,
             setup_declined: false,
             setup_sheet: false,
@@ -2142,7 +2133,10 @@ impl TimegrapherApp {
                         for (i, f) in self.bench.test.guided_choices.iter().enumerate() {
                             let on = !self.bench.test.guided_earlier_file
                                 && self.bench.test.guided_earlier.as_ref() == Some(f);
-                            if ui.selectable_label(on, guided::choice_text(f)).clicked() {
+                            if ui
+                                .selectable_label(on, guided::choice_text(f, self.position_names))
+                                .clicked()
+                            {
                                 picked = Some(i);
                             }
                         }
@@ -3065,6 +3059,12 @@ impl TimegrapherApp {
     /// bottom and the readings and panes between, all on the window colour
     /// with the content in cards.
     fn panels(&mut self, ctx: &egui::Context) {
+        // The names positions are shown in, for what draws from `ui` alone
+        // and for the guided test's words (#1994).
+        position::set_names(ctx, self.position_names);
+        if let Some(t) = self.bench.test.guided.as_mut() {
+            t.names = self.position_names;
+        }
         self.poll_updates(ctx);
         if std::mem::take(&mut self.bench.panes_view.gutter_fresh) {
             theme::reset_time_gutter(ctx);
@@ -3434,6 +3434,10 @@ mod steady_tests;
 mod lift_tests;
 
 #[cfg(test)]
+#[path = "app_typed_rate_tests.rs"]
+mod typed_rate_tests;
+
+#[cfg(test)]
 #[path = "app_coaxial_tests.rs"]
 mod coaxial_tests;
 
@@ -3488,6 +3492,10 @@ mod keep_tests;
 #[cfg(test)]
 #[path = "app_positions_tests.rs"]
 mod positions_tests;
+
+#[cfg(test)]
+#[path = "app_position_names_tests.rs"]
+mod position_names_tests;
 
 #[cfg(test)]
 #[path = "app_complication_tests.rs"]

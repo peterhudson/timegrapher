@@ -194,14 +194,25 @@ impl LargestBeatError {
     /// The figure and where it was read, "0.45 ms in Dial Up (DU)": the
     /// words every report gives it in.
     pub fn words(self) -> String {
-        self.words_pm(None)
+        self.words_in(crate::position_names::PositionNames::Crown)
+    }
+
+    /// [`Self::words`] with its position named in `names` (#1994), "0.45
+    /// ms in 9 Down (9D)".
+    pub fn words_in(self, names: crate::position_names::PositionNames) -> String {
+        self.words_pm_in(None, names)
     }
 
     /// [`Self::words`] with the figure's ± after it where `se` gives one,
-    /// "0.45 ± 0.02 ms in Dial Up (DU)", written as every table cell
-    /// writes a ± ([`crate::figure_text::figure_with_pm`]). Its ± is
+    /// and its position named in `names` (#1994): "0.45 ± 0.02 ms in Dial
+    /// Up (DU)", written as every table cell writes a ±
+    /// ([`crate::figure_text::figure_with_pm`]). Its ± is
     /// [`StateIndices::beat_error_max_se`].
-    pub fn words_pm(self, se: Option<f64>) -> String {
+    pub fn words_pm_in(
+        self,
+        se: Option<f64>,
+        names: crate::position_names::PositionNames,
+    ) -> String {
         format!(
             "{} ms in {}",
             crate::figure_text::figure_with_pm(
@@ -210,7 +221,7 @@ impl LargestBeatError {
                 crate::figure_text::base_digits::BEAT_ERROR,
                 false
             ),
-            self.position.display_label()
+            self.position.label_in(names)
         )
     }
 }
@@ -357,18 +368,24 @@ impl StateIndices {
     }
 
     /// The largest beat error with its ± and its position, as a table
-    /// writes it under its rows ([`LargestBeatError::words_pm`]); `None`
+    /// writes it under its rows ([`LargestBeatError::words_pm_in`]); `None`
     /// where core gives no largest.
-    pub fn beat_error_max_words(&self) -> Option<String> {
+    pub fn beat_error_max_words(
+        &self,
+        names: crate::position_names::PositionNames,
+    ) -> Option<String> {
         self.beat_error_max
-            .map(|m| m.words_pm(self.beat_error_max_se()))
+            .map(|m| m.words_pm_in(self.beat_error_max_se(), names))
     }
 
     /// [`Self::beat_error_max_words`] as the sentence under a positions
     /// table and in its CSV: "Largest beat error: 0.70 ± 0.03 ms in Crown
     /// Left (CL, 6H)." (#2886, #2851).
-    pub fn beat_error_max_sentence(&self) -> Option<String> {
-        self.beat_error_max_words()
+    pub fn beat_error_max_sentence(
+        &self,
+        names: crate::position_names::PositionNames,
+    ) -> Option<String> {
+        self.beat_error_max_words(names)
             .map(|w| format!("Largest beat error: {w}."))
     }
 
@@ -996,7 +1013,7 @@ mod tests {
         );
         assert!((s.beat_error_max_se().unwrap() - 0.05).abs() < 1e-12);
         assert_eq!(
-            s.beat_error_max_words().as_deref(),
+            s.beat_error_max_words(Default::default()).as_deref(),
             Some("0.70 ± 0.05 ms in Crown Left (CL, 6H)")
         );
         // Its position has no ±: the figure stands alone, as in its cell.
@@ -1009,12 +1026,15 @@ mod tests {
         );
         assert_eq!(bare.beat_error_max_se(), None);
         assert_eq!(
-            bare.beat_error_max_words().as_deref(),
+            bare.beat_error_max_words(Default::default()).as_deref(),
             Some("0.70 ms in Crown Left (CL, 6H)")
         );
         let one = sourced_indices(Some(0.0), &[be(Position::CH, 0.2, U, Some(0.01))]);
         assert_eq!(
-            (one.beat_error_max_se(), one.beat_error_max_words()),
+            (
+                one.beat_error_max_se(),
+                one.beat_error_max_words(Default::default())
+            ),
             (None, None)
         );
     }
