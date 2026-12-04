@@ -18,6 +18,12 @@ use std::sync::{Arc, LazyLock, Mutex};
 mod slide;
 pub(crate) use slide::Carried;
 use slide::{Slide, SLID_QUALITY};
+#[path = "beats/sides.rs"]
+mod sides;
+pub use sides::{
+    side_by_timing, side_margin, timing_split, SideCall, SideCheck, SideSounds, MIN_SIDE_BEATS,
+    SIDE_BEATS, SIDE_MARGIN_MIN, SIDE_QUALITY, SIDE_SPLIT_MIN_MS, SIDE_STEADY_MS,
+};
 
 /// A peak the tracker found: seconds, its match, and where the watch's
 /// line had it due, seconds, when it is slid ([`Slide`]).
@@ -220,14 +226,24 @@ fn guess_plans(l: usize) -> (Arc<dyn RealToComplex<f64>>, Arc<dyn ComplexToReal<
 /// the slowest standard rate's beat, so a stretch of a watch holds a beat.
 pub(crate) const ONSET_BLOCK_S: f64 = 1.0;
 
-/// Where sound starts in `env`, samples: the first sample that is not an
-/// exact zero from the start of the first [`ONSET_BLOCK_S`] stretch whose
-/// loudest point reaches a quarter of the loud stretches' (the 90th
-/// percentile of the stretches' loudest points, by core's one rule,
-/// [`crate::dsp::quantile_f32`]).
-/// So digital silence or a low noise before a watch is placed is passed
-/// over, also where the silence ends inside that stretch (#2836). `None`
-/// when the envelope is all zero.
+/// How far before the first loud point [`sound_onset`] starts the read,
+/// seconds, never before the start of the stretch that point is in. A
+/// watch whose sound starts in that much of its stretch reads as it did
+/// when the read started at the stretch (Ike 72 on #2881: from 0.05 s, one
+/// corpus take's amplitude moved 13 degrees). A quieter lead this long is
+/// under one and a half beats at 36,000 bph, so the tracker's first search
+/// still holds the watch's first beat.
+pub(crate) const ONSET_LEAD_S: f64 = 0.1;
+
+/// Where sound starts in `env`, samples: [`ONSET_LEAD_S`] before the first
+/// point that reaches a quarter of the loud level (the 90th percentile of
+/// the loudest points of [`ONSET_BLOCK_S`] stretches, by core's one rule,
+/// [`crate::dsp::quantile_f32`]), but not before the stretch that point is
+/// in, nor before digital silence that opens that stretch ends (#2836).
+/// So a noise under that level before a watch is placed is passed over to
+/// near the watch's first beat, not only to the start of the stretch it
+/// ends in (#2881). A noise that reaches that level starts it.
+/// `None` when the envelope is all zero.
 pub fn sound_onset(env: &[f32], fs: f64) -> Option<usize> {
     let w = ((ONSET_BLOCK_S * fs) as usize).max(1);
     let tops: Vec<f32> = env
@@ -243,8 +259,11 @@ pub fn sound_onset(env: &[f32], fs: f64) -> Option<usize> {
     if loud <= 0.0 {
         return None;
     }
-    let block = tops.iter().position(|&t| t >= 0.25 * loud)? * w;
-    Some(block + env[block..].iter().take_while(|&&v| v == 0.0).count())
+    let first = env.iter().position(|&v| v >= 0.25 * loud)?;
+    let block = first / w * w;
+    let zeros = env[block..first].iter().take_while(|&&v| v == 0.0).count();
+    let lead = (ONSET_LEAD_S * fs) as usize;
+    Some(first.saturating_sub(lead).max(block + zeros))
 }
 
 /// One detected beat.
@@ -1287,421 +1306,6 @@ fn keep_sides_on_one_sound(corr: &[f32], fs: f64, typical: f32, beats: &mut [Bea
     }
 }
 
-/// The sound of each side of the beat over a stretch: the median envelope
-/// around the even-numbered beats and around the odd-numbered ones, each
-/// scaled to a peak of 1. Tick and Tock seldom sound the same, so after a
-/// jump in the beats (listening paused, the computer suspended) the sides
-/// are told apart by their sound rather than by counting.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SideSounds {
-    pub even: Vec<f32>,
-    pub odd: Vec<f32>,
-}
-
-/// Beats on each side a stretch needs before its sides are compared: a
-/// side check reads the first this many good beats of each side after a
-/// jump, and with fewer before it the count stands.
-pub const MIN_SIDE_BEATS: usize = 16;
-/// Good beats of each side a side check reads before a jump: at most the
-/// last this many.
-pub const SIDE_BEATS: usize = 2 * MIN_SIDE_BEATS;
-/// A beat whose sound a side check reads is better than this
-/// ([`Beat::quality`]).
-pub const SIDE_QUALITY: f32 = 0.5;
-/// A beat whose sound a side check reads comes this near, ms, the typical
-/// interval from the beat two before it (of its own side, so the beat
-/// error doesn't enter, whichever side is which). Where the watch stumbles
-/// the tracker can follow other sounds for a minute or two, beats that
-/// pass for good ones but come at the wrong times; the sides read there
-/// would be neither Tick nor Tock.
-pub const SIDE_STEADY_MS: f64 = 1.0;
-/// Intervals the typical one is the median of.
-const SIDE_STEPS: usize = 32;
-
-/// How a jump's stretch compares with the side sounds before it: the
-/// correlation of each side with the same side before, less its correlation
-/// with the other side, summed over both sides. Positive when the sides kept
-/// their names, negative when they swapped. Over 20 s of every stored take
-/// it is 0.03 or more (0.03 to 0.42); the stretch after the suspend in the
-/// crown-right Yacht-Master take reads -0.15.
-pub fn side_margin(before: &SideSounds, after: &SideSounds) -> f64 {
-    let r = |a: &[f32], b: &[f32]| pearson(a, b);
-    (r(&after.even, &before.even) + r(&after.odd, &before.odd))
-        - (r(&after.even, &before.odd) + r(&after.odd, &before.even))
-}
-
-/// Below this margin in size the sides of a stretch are not told apart.
-pub const SIDE_MARGIN_MIN: f64 = 0.02;
-
-impl SideSounds {
-    /// The median of each side's beat windows (each cut as
-    /// [`crate::profile::snippet`] cuts it), scaled to a peak of 1, or
-    /// `None` when either side has fewer than [`MIN_SIDE_BEATS`].
-    pub fn of<'a>(
-        even: impl IntoIterator<Item = &'a [f32]>,
-        odd: impl IntoIterator<Item = &'a [f32]>,
-    ) -> Option<SideSounds> {
-        fn side<'a>(v: impl IntoIterator<Item = &'a [f32]>) -> Option<Vec<f32>> {
-            let v: Vec<&[f32]> = v.into_iter().collect();
-            let len = v.iter().map(|s| s.len()).min()?;
-            if v.len() < MIN_SIDE_BEATS || len == 0 {
-                return None;
-            }
-            let mut w: Vec<f32> = (0..len)
-                .map(|i| median_f32(&mut v.iter().map(|s| s[i]).collect::<Vec<_>>()))
-                .collect();
-            let top = w.iter().copied().fold(0.0f32, f32::max);
-            if top <= 0.0 {
-                return None;
-            }
-            w.iter_mut().for_each(|x| *x /= top);
-            Some(w)
-        }
-        Some(SideSounds {
-            even: side(even)?,
-            odd: side(odd)?,
-        })
-    }
-}
-
-/// What a side check found at a jump.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SideCall {
-    /// The sides after the jump sound as they did before: the count kept
-    /// them.
-    Kept,
-    /// They sound the other way round: every beat from the jump on is
-    /// numbered one further, which swaps them back.
-    Swapped,
-    /// Too alike to tell, by their sound and by the beat error's sign:
-    /// the count stands.
-    Unsure,
-}
-
-/// A good beat's window, by the beat's time.
-type SideSnip = (f64, Vec<f32>);
-
-/// Below this size, ms, a side check does not read the sides from the
-/// sign of the beat error: about three times the split's scatter (about
-/// 0.035 ms) over the [`MIN_SIDE_BEATS`] beats of each side a side check
-/// reads after a jump, when each beat scatters by 0.1 ms.
-pub const SIDE_SPLIT_MIN_MS: f64 = 0.1;
-
-/// Half the difference between the interval from an even beat to the odd
-/// beat after it and that from an odd beat to the even beat after it, ms,
-/// from each side's beat times: the beat error's sign and size near the
-/// drop, which turns over when the sides swap. Only next beats count (a
-/// gap under one and a half times the typical one). `None` with fewer than
-/// half [`MIN_SIDE_BEATS`] intervals each way.
-pub fn timing_split(even: &[f64], odd: &[f64]) -> Option<f64> {
-    let mut all: Vec<(f64, usize)> = even
-        .iter()
-        .map(|&t| (t, 0))
-        .chain(odd.iter().map(|&t| (t, 1)))
-        .collect();
-    all.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut gaps: Vec<f64> = all
-        .windows(2)
-        .filter(|p| p[0].1 != p[1].1)
-        .map(|p| p[1].0 - p[0].0)
-        .collect();
-    if gaps.is_empty() {
-        return None;
-    }
-    let typical = crate::dsp::median(&mut gaps);
-    let mut after = [Vec::new(), Vec::new()];
-    for p in all.windows(2) {
-        let d = p[1].0 - p[0].0;
-        if p[0].1 != p[1].1 && d < 1.5 * typical {
-            after[p[0].1].push(d);
-        }
-    }
-    if after.iter().any(|v| v.len() < MIN_SIDE_BEATS / 2) {
-        return None;
-    }
-    let [mut a, mut b] = after;
-    Some(500.0 * (crate::dsp::median(&mut a) - crate::dsp::median(&mut b)))
-}
-
-/// The sides after a jump told apart by the sign of the beat error
-/// ([`timing_split`]) before and after it: kept when it is the same,
-/// swapped when it turned over, unsure when it is under
-/// [`SIDE_SPLIT_MIN_MS`] either side, or changed size by more than half.
-/// Each is the beat times of the even side, then the odd.
-pub fn side_by_timing(before: &[Vec<f64>; 2], after: &[Vec<f64>; 2]) -> SideCall {
-    let (Some(b), Some(a)) = (
-        timing_split(&before[0], &before[1]),
-        timing_split(&after[0], &after[1]),
-    ) else {
-        return SideCall::Unsure;
-    };
-    if b.abs() < SIDE_SPLIT_MIN_MS
-        || a.abs() < SIDE_SPLIT_MIN_MS
-        || (a.abs() - b.abs()).abs() > 0.5 * a.abs().max(b.abs())
-    {
-        return SideCall::Unsure;
-    }
-    if a.signum() == b.signum() {
-        SideCall::Kept
-    } else {
-        SideCall::Swapped
-    }
-}
-
-/// The one check of Tick and Tock across a jump, for a whole file and for
-/// live listening alike.
-///
-/// Counting beats names the sides only while the beats run on without a
-/// jump. Where listening stopped and started again (a pause, the computer
-/// suspended, a join between two takes, the watch handled for a new
-/// position) the count across the hole is a guess, and half the time it
-/// swaps the sides. Tick and Tock seldom sound the same, so the first
-/// [`MIN_SIDE_BEATS`] good beats of each side after the jump are compared
-/// with the last [`SIDE_BEATS`] before it ([`side_margin`]). Where they
-/// sound too alike to tell, the sign of the beat error before and after
-/// tells them ([`side_by_timing`]), when it is large enough to have one.
-/// Those are the same beats however the sound arrives, a file in chunks or
-/// listening in passes, so the answer is the same too.
-///
-/// Feed it each good beat in time order ([`SideCheck::beat`]) and each
-/// jump ([`SideCheck::jump`], which may come after beats past it were
-/// fed), and ask [`SideCheck::settle`] after feeding beats. On
-/// [`SideCall::Swapped`] the caller numbers its beats from the jump on one
-/// further.
-#[derive(Debug, Clone, Default)]
-pub struct SideCheck {
-    /// The last good beats of each side (even, odd) whose sides are known,
-    /// newest last.
-    kept: [std::collections::VecDeque<SideSnip>; 2],
-    /// A jump whose sides are still to be checked: its time, and each
-    /// side's good beats since.
-    pending: Option<(f64, [Vec<SideSnip>; 2])>,
-    /// Stretches, start and end in seconds, whose sides were never told
-    /// apart: between two jumps too close for a check.
-    unsided: Vec<(f64, f64)>,
-    /// The jumps whose sides were told apart by their sound, seconds.
-    sided: Vec<f64>,
-    /// The last two good beats' times and numbers, newest last.
-    last: [Option<(f64, i64)>; 2],
-    /// The latest intervals, seconds, to good beats from the good beat
-    /// two before.
-    steps: std::collections::VecDeque<f64>,
-    /// Whether the take's sides are named by the beat error's sign
-    /// ([`SideCheck::beat`]).
-    named: bool,
-    /// The sides were just named the other way round: [`SideCheck::settle`]
-    /// owes the caller a swap of every beat.
-    swap_owed: bool,
-}
-
-impl SideCheck {
-    /// A beat at `t` seconds, numbered `index`, of quality `quality`, with
-    /// its window as [`crate::profile::snippet`] cuts it. Beats no better
-    /// than [`SIDE_QUALITY`] are passed over, and so are beats not
-    /// [`SIDE_STEADY_MS`] near the typical interval from the beat two
-    /// before.
-    pub fn beat(&mut self, t: f64, index: i64, quality: f32, window: &[f32]) {
-        if quality <= SIDE_QUALITY {
-            return;
-        }
-        let side = index.rem_euclid(2) as usize;
-        let two_before = self.last[0];
-        self.last = [self.last[1], Some((t, index))];
-        let Some(step) = two_before.and_then(|(lt, li)| (index == li + 2).then_some(t - lt)) else {
-            return;
-        };
-        let steps = &mut self.steps;
-        steps.push_back(step);
-        if steps.len() > SIDE_STEPS {
-            steps.pop_front();
-        }
-        if steps.len() < MIN_SIDE_BEATS {
-            return;
-        }
-        let typical = crate::dsp::median(&mut steps.iter().copied().collect::<Vec<f64>>());
-        if (step - typical).abs() * 1000.0 > SIDE_STEADY_MS {
-            return;
-        }
-        let snip = (t, window.to_vec());
-        match &mut self.pending {
-            Some((_, got)) => got[side].push(snip),
-            None => {
-                let kept = &mut self.kept[side];
-                kept.push_back(snip);
-                if kept.len() > SIDE_BEATS {
-                    kept.pop_front();
-                }
-                self.name_sides();
-            }
-        }
-    }
-
-    /// Each take starts positive: once [`SIDE_BEATS`] steady beats of each
-    /// side are kept and their beat error ([`timing_split`]) has a sign
-    /// ([`SIDE_SPLIT_MIN_MS`] or more), the side that comes late is named
-    /// Tick, once. Counting names the take's first beat Tick, so this is
-    /// the first stretch with a clear sign, mostly its first 10 s. Named
-    /// the other way round, every beat so far is numbered one further.
-    /// Near no beat error the count stands.
-    fn name_sides(&mut self) {
-        if self.named || self.kept.iter().any(|k| k.len() < SIDE_BEATS) {
-            return;
-        }
-        let times = self
-            .kept
-            .each_ref()
-            .map(|k| k.iter().map(|x| x.0).collect::<Vec<f64>>());
-        let Some(split) = timing_split(&times[0], &times[1]) else {
-            return;
-        };
-        if split.abs() < SIDE_SPLIT_MIN_MS {
-            return;
-        }
-        self.named = true;
-        // A positive split is the even-to-odd half-beat longer: Tock comes
-        // late, a negative beat error.
-        if split > 0.0 {
-            self.kept.swap(0, 1);
-            for (_, index) in self.last.iter_mut().flatten() {
-                *index += 1;
-            }
-            self.swap_owed = true;
-        }
-    }
-
-    /// A jump at `t` seconds: the sides from there are checked once enough
-    /// good beats of each are heard. A check still owed from an earlier
-    /// jump moves here, and the stretch between the two is never told
-    /// apart: that stretch is returned. Without [`MIN_SIDE_BEATS`] good
-    /// beats a side before, the count stands.
-    pub fn jump(&mut self, t: f64) -> Option<(f64, f64)> {
-        match self.pending.take() {
-            Some((t0, got)) if t0 < t => {
-                self.unsided.push((t0, t));
-                let got = got.map(|g| g.into_iter().filter(|s| s.0 >= t).collect());
-                self.pending = Some((t, got));
-                Some((t0, t))
-            }
-            Some((t0, got)) => {
-                // Found after a later jump: the sound before is cut back to
-                // this one, and the stretch between can't be told apart.
-                self.unsided.push((t, t0));
-                self.kept.iter_mut().for_each(|s| s.retain(|x| x.0 < t));
-                let known = self.kept.iter().all(|s| s.len() >= MIN_SIDE_BEATS);
-                self.pending = known.then_some((t0, got));
-                Some((t, t0))
-            }
-            None => {
-                let known = self
-                    .kept
-                    .iter()
-                    .all(|s| s.iter().filter(|x| x.0 < t).count() >= MIN_SIDE_BEATS);
-                if known {
-                    let got = self.kept.each_mut().map(|s| {
-                        let k = s.partition_point(|x| x.0 < t);
-                        s.split_off(k).into()
-                    });
-                    self.pending = Some((t, got));
-                }
-                None
-            }
-        }
-    }
-
-    /// The jump whose sides are still to be checked, seconds, if any: a
-    /// swap may still come at it ([`SideCheck::settle`]).
-    pub fn pending_since(&self) -> Option<f64> {
-        self.pending.as_ref().map(|p| p.0)
-    }
-
-    /// Once the beats after a pending jump have [`MIN_SIDE_BEATS`] good
-    /// beats of each side, compare the first of them with the sides' sound
-    /// before: the jump's time and what was found. On [`SideCall::Swapped`]
-    /// the beats fed since are taken as numbered one further, as the caller
-    /// now numbers them. When the take's sides were just named the other
-    /// way round ([`SideCheck::beat`]), the time is minus infinity: every
-    /// beat is numbered one further.
-    pub fn settle(&mut self) -> Option<(f64, SideCall)> {
-        if std::mem::take(&mut self.swap_owed) {
-            return Some((f64::NEG_INFINITY, SideCall::Swapped));
-        }
-        if self
-            .pending
-            .as_ref()
-            .is_none_or(|(_, got)| got.iter().any(|g| g.len() < MIN_SIDE_BEATS))
-        {
-            return None;
-        }
-        let (t, mut got) = self.pending.take()?;
-        let [even, odd] = &self.kept;
-        let was = SideSounds::of(
-            even.iter().map(|s| s.1.as_slice()),
-            odd.iter().map(|s| s.1.as_slice()),
-        );
-        fn first(g: &[SideSnip]) -> Vec<&[f32]> {
-            g.iter()
-                .take(MIN_SIDE_BEATS)
-                .map(|s| s.1.as_slice())
-                .collect()
-        }
-        let now = SideSounds::of(first(&got[0]), first(&got[1]));
-        let by_sound = match (&was, &now) {
-            (Some(b), Some(a)) => match side_margin(b, a) {
-                m if m <= -SIDE_MARGIN_MIN => SideCall::Swapped,
-                m if m >= SIDE_MARGIN_MIN => SideCall::Kept,
-                _ => SideCall::Unsure,
-            },
-            _ => SideCall::Unsure,
-        };
-        // Sides that sound alike are told apart by their timing, when the
-        // beat error is large enough to have a sign on both sides of the
-        // jump.
-        let call = match by_sound {
-            SideCall::Unsure => {
-                let times = |s: &[SideSnip]| s.iter().map(|x| x.0).collect::<Vec<f64>>();
-                let after: [Vec<f64>; 2] = [
-                    times(&got[0][..MIN_SIDE_BEATS]),
-                    times(&got[1][..MIN_SIDE_BEATS]),
-                ];
-                let before = self
-                    .kept
-                    .each_ref()
-                    .map(|k| k.iter().map(|x| x.0).collect());
-                side_by_timing(&before, &after)
-            }
-            call => call,
-        };
-        if call != SideCall::Unsure {
-            self.sided.push(t);
-        }
-        if call == SideCall::Swapped {
-            got.swap(0, 1);
-        }
-        self.kept = got.map(|g| {
-            let skip = g.len().saturating_sub(SIDE_BEATS);
-            g.into_iter().skip(skip).collect()
-        });
-        Some((t, call))
-    }
-
-    /// The jump whose sides are still to be checked, seconds.
-    pub fn pending(&self) -> Option<f64> {
-        self.pending.as_ref().map(|p| p.0)
-    }
-
-    /// Whether Tick and Tock are told apart at `t` seconds: false from a
-    /// pending jump on, and in a stretch never told apart.
-    pub fn known_at(&self, t: f64) -> bool {
-        !self.pending().is_some_and(|p| p <= t)
-            && !self.unsided.iter().any(|&(a, b)| a <= t && t < b)
-    }
-
-    /// The jumps whose sides were told apart by their sound, seconds.
-    pub fn sided(&self) -> &[f64] {
-        &self.sided
-    }
-}
-
 /// A step in the beats' timing of more than this, on both sides, is a
 /// jump, seconds. Where listening stopped and started again the step is
 /// anywhere up to half a beat (62.5 ms at 28,800), so 4 ms misses about one
@@ -2047,27 +1651,6 @@ fn jumps_in(beats: &[Beat]) -> Vec<usize> {
     out
 }
 
-fn pearson(a: &[f32], b: &[f32]) -> f64 {
-    let n = a.len().min(b.len());
-    if n == 0 {
-        return 0.0;
-    }
-    let ma = a[..n].iter().map(|&v| v as f64).sum::<f64>() / n as f64;
-    let mb = b[..n].iter().map(|&v| v as f64).sum::<f64>() / n as f64;
-    let (mut s, mut sa, mut sb) = (0.0, 0.0, 0.0);
-    for (x, y) in a[..n].iter().zip(&b[..n]) {
-        let (x, y) = (*x as f64 - ma, *y as f64 - mb);
-        s += x * y;
-        sa += x * x;
-        sb += y * y;
-    }
-    if sa <= 0.0 || sb <= 0.0 {
-        0.0
-    } else {
-        s / (sa * sb).sqrt()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2336,15 +1919,39 @@ mod tests {
         let mut env = vec![0.2_f32; 1000];
         env[..250].fill(0.0);
         assert_eq!(sound_onset(&env, fs), Some(250));
-        // A low noise before the zeros' end is not zero: the stretch
-        // starts at the noise, as before.
+        // A low noise, under a quarter of the loud level, before the
+        // zeros' end is passed over to [`ONSET_LEAD_S`] (0.1 s, 10
+        // samples) before the first loud point (#2881).
         env[200..250].fill(0.01);
-        assert_eq!(sound_onset(&env, fs), Some(200));
+        assert_eq!(sound_onset(&env, fs), Some(240));
         // Zeros after a low noise, not from the file's start, are passed
         // over too (Trevor 231's mutant).
         env[..100].fill(0.01);
         env[100..250].fill(0.0);
         assert_eq!(sound_onset(&env, fs), Some(250));
+    }
+
+    /// A low noise that ends inside the first loud stretch is passed over
+    /// to [`ONSET_LEAD_S`] before the first point that reaches a quarter of
+    /// the loud level, not only to the stretch's start (#2881), and never
+    /// back into an earlier stretch. A noise as loud as that starts it.
+    #[test]
+    fn the_onset_is_just_before_the_first_loud_point() {
+        let fs = 100.0;
+        let mut env = vec![0.04_f32; 1000];
+        for k in (240..1000).step_by(12) {
+            env[k] = 0.2;
+        }
+        // The loud level is 0.2 and a quarter of it 0.05: the noise of
+        // 0.04 is under it, and the first beat at 240 reaches it. The read
+        // starts 0.1 s (10 samples) before.
+        assert_eq!(sound_onset(&env, fs), Some(230));
+        env[130] = 0.05;
+        assert_eq!(sound_onset(&env, fs), Some(120));
+        // Not back past the start of the stretch the loud point is in.
+        env[130] = 0.04;
+        env[105] = 0.05;
+        assert_eq!(sound_onset(&env, fs), Some(100));
     }
 
     /// Beats of a watch with 0.5 ms beat error and 0.1 ms of scatter, with
@@ -2464,55 +2071,6 @@ mod tests {
     fn rng_normal(k: i64) -> f64 {
         let mut r = crate::synth::Rng::new(1000 + k as u64);
         r.normal()
-    }
-
-    /// The side sounds of `beats`, from their windows in `env`.
-    fn side_sounds(env: &[f32], fs: f64, beats: &[Beat]) -> Option<SideSounds> {
-        let side = |even: bool| -> Vec<&[f32]> {
-            beats
-                .iter()
-                .filter(|b| (b.index.rem_euclid(2) == 0) == even)
-                .filter_map(|b| {
-                    crate::profile::snippet(env, fs, b.time, crate::amplitude::UnlockWindow::SHORT)
-                })
-                .collect()
-        };
-        SideSounds::of(side(true), side(false))
-    }
-
-    #[test]
-    fn side_sounds_tell_the_sides_apart() {
-        // Two sides of different shape: the Tick's peak sits earlier.
-        let fs = 8000.0;
-        let mut env = vec![0.0f32; (20.0 * fs) as usize];
-        let mut beats = Vec::new();
-        for k in 0..150i64 {
-            let t = 0.05 + k as f64 * 0.125;
-            let lead = if k % 2 == 0 { 0.006 } else { 0.002 };
-            for (dt, v) in [(-lead, 0.6f32), (0.0, 1.0)] {
-                let i = ((t + dt) * fs) as usize;
-                env[i] = v;
-                env[i + 1] = 0.5 * v;
-            }
-            beats.push(Beat {
-                index: k,
-                time: t,
-                quality: 1.0,
-            });
-        }
-        let before = side_sounds(&env, fs, &beats[..60]).expect("sounds");
-        let same = side_sounds(&env, fs, &beats[60..]).expect("sounds");
-        assert!(side_margin(&before, &same) > SIDE_MARGIN_MIN);
-        // Numbered one further, the sides swap and the margin turns.
-        let swapped: Vec<Beat> = beats[60..]
-            .iter()
-            .map(|b| Beat {
-                index: b.index + 1,
-                ..*b
-            })
-            .collect();
-        let other = side_sounds(&env, fs, &swapped).expect("sounds");
-        assert!(side_margin(&before, &other) < -SIDE_MARGIN_MIN);
     }
 
     #[test]

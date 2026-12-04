@@ -9,6 +9,65 @@ pub fn beat_rate_heard_text(bph: f64) -> String {
     format!("{} bph", fixed_text(bph, base_digits::BEAT_RATE_HEARD))
 }
 
+/// The beat rate heard beside the rate set, `set`, as the line under the
+/// Rate figure gives it where there is room (Hugh 124 on #2223): "Heard
+/// 17570 bph · -430 bph", the heard rate at its place and its offset
+/// from the set rate ([`crate::timing::MeasuredRate::offset_from`]),
+/// signed by [`signed_text`], so `+430`, and `0` with no sign. A screen
+/// sets the minus as a true minus ([`true_minus`]).
+pub fn heard_line_text(m: &crate::timing::MeasuredRate, set: u32) -> String {
+    format!(
+        "{} · {} bph",
+        heard_line_short(m),
+        signed_text(m.offset_from(set), base_digits::BEAT_RATE_HEARD)
+    )
+}
+
+/// [`heard_line_text`] where the card has room only for the heard rate:
+/// "Heard 17570 bph" (Hugh 124 on #2223, at a 1000 pt window).
+pub fn heard_line_short(m: &crate::timing::MeasuredRate) -> String {
+    format!("Heard {}", beat_rate_heard_text(m.bph))
+}
+
+/// What the heard line's hover says, and the Rate card's hover where
+/// the line has no room (Hugh 124 and Norm 149 on #2223): "Beat rate
+/// heard: 17570 ± 1 bph, from the same beats as the rate. 430 bph below
+/// the 18000 bph set (2.4%)." The ± by the one ± rule ([`pm_text`]), only
+/// where the rate has one; "above" for a positive offset; at an offset
+/// of 0 the second sentence is left out. The percent is
+/// `(heard / set − 1) × 100` from the unrounded heard rate, to 0.1%, and
+/// left out where it rounds to 0.0% (Norm 149, point 6).
+pub fn heard_hover_text(m: &crate::timing::MeasuredRate, set: u32) -> String {
+    let digits = base_digits::BEAT_RATE_HEARD;
+    let heard = match m.se.and_then(|se| pm_text(se, digits)) {
+        Some(pm) => format!("{} ± {pm} bph", fixed_text(m.bph, digits)),
+        None => beat_rate_heard_text(m.bph),
+    };
+    let first = format!("Beat rate heard: {heard}, from the same beats as the rate.");
+    let offset = m.offset_from(set);
+    if offset == 0.0 {
+        return first;
+    }
+    let side = if offset < 0.0 { "below" } else { "above" };
+    let share = fixed_text(
+        ((m.bph / f64::from(set) - 1.0) * 100.0).abs(),
+        HEARD_SHARE_DIGITS,
+    );
+    let share = if is_zero_text(&share) {
+        String::new()
+    } else {
+        format!(" ({share}%)")
+    };
+    format!(
+        "{first} {} bph {side} the {set} bph set{share}.",
+        fixed_text(offset.abs(), digits)
+    )
+}
+
+/// Decimals of the beat rate heard as a share of the rate set, percent
+/// ([`heard_hover_text`]; math guide section 11, Norm 149 on #2223).
+pub const HEARD_SHARE_DIGITS: usize = 1;
+
 /// A signed figure as the app shows it, to `digits` decimals: `+1.2`,
 /// `-1.2`, and a figure that rounds to zero takes no sign (`0.0`, never
 /// `-0.0` or `+0.0`). The app sets the minus as a true minus sign.
@@ -358,5 +417,70 @@ mod tests {
         assert_eq!(fixed_text(302.4, derived_digits(302.4, 2)), "302");
         assert_eq!(fixed_text(0.996, derived_digits(0.996, 2)), "1.0");
         assert_eq!(fixed_text(1.0, derived_digits(1.0, 2)), "1.0");
+    }
+
+    /// The heard line and its hover, whole, on Norm 149's rows (#2223):
+    /// 17,570 at 18,000, a typed 17,570 and 17,571, 18,000 at a typed
+    /// 17,570, and 28,800 at ±2 s/d, where the offset is 1 bph and the
+    /// percent rounds to 0.0%, so it is left out.
+    #[test]
+    fn the_heard_line_and_hover_are_whole() {
+        use crate::timing::MeasuredRate;
+        // The rate a balance at `heard` reads against `set`, s/d.
+        let at = |heard: f64, set: u32, se: Option<f64>| {
+            let rate = (heard / f64::from(set) - 1.0) * 86_400.0;
+            MeasuredRate::of(set, Some(rate), se).expect("a rate")
+        };
+        let m = at(17_570.0, 18_000, Some(0.5));
+        assert_eq!(heard_line_text(&m, 18_000), "Heard 17570 bph · -430 bph");
+        assert_eq!(heard_line_short(&m), "Heard 17570 bph");
+        assert_eq!(
+            heard_hover_text(&m, 18_000),
+            "Beat rate heard: 17570 ± 1 bph, from the same beats as the rate. \
+             430 bph below the 18000 bph set (2.4%)."
+        );
+        // Without a ±, the heard rate alone.
+        let bare = at(17_570.0, 18_000, None);
+        assert!(heard_hover_text(&bare, 18_000).starts_with("Beat rate heard: 17570 bph, from"));
+        // A ± past 1 bph: 6 s/d at 18,000 is 1.25 bph, rounded up.
+        let wide = at(17_570.0, 18_000, Some(6.0));
+        assert!(heard_hover_text(&wide, 18_000).contains("17570 ± 2 bph"));
+        // Typed 17,570 on a 17,570 balance: 0, no sign, no second sentence.
+        let on = at(17_570.0, 17_570, Some(0.5));
+        assert_eq!(heard_line_text(&on, 17_570), "Heard 17570 bph · 0 bph");
+        assert_eq!(
+            heard_hover_text(&on, 17_570),
+            "Beat rate heard: 17570 ± 1 bph, from the same beats as the rate."
+        );
+        // Typed 17,571: one below.
+        let one = at(17_570.0, 17_571, None);
+        assert_eq!(heard_line_text(&one, 17_571), "Heard 17570 bph · -1 bph");
+        // 18,000 at a typed 17,570: above, with a plus.
+        let fast = at(18_000.0, 17_570, None);
+        assert_eq!(heard_line_text(&fast, 17_570), "Heard 18000 bph · +430 bph");
+        assert!(
+            heard_hover_text(&fast, 17_570).ends_with("430 bph above the 17570 bph set (2.4%).")
+        );
+        // 28,800 at +2 and −2 s/d: ±1 bph, 0.007%, so no percent.
+        for (rate, line, words) in [
+            (
+                2.0,
+                "Heard 28801 bph · +1 bph",
+                "1 bph above the 28800 bph set.",
+            ),
+            (
+                -2.0,
+                "Heard 28799 bph · -1 bph",
+                "1 bph below the 28800 bph set.",
+            ),
+        ] {
+            let m = MeasuredRate::of(28_800, Some(rate), None).expect("a rate");
+            assert_eq!(heard_line_text(&m, 28_800), line);
+            assert!(heard_hover_text(&m, 28_800).ends_with(words), "{rate}");
+        }
+        // 28,800 at +1.2 s/d rounds to 0 bph: no second sentence.
+        let near = MeasuredRate::of(28_800, Some(1.2), None).expect("a rate");
+        assert_eq!(heard_line_text(&near, 28_800), "Heard 28800 bph · 0 bph");
+        assert!(!heard_hover_text(&near, 28_800).contains("set"));
     }
 }
