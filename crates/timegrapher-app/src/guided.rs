@@ -16,6 +16,7 @@ mod free_grid;
 mod heard;
 mod step_drawing;
 mod step_line;
+mod table_cols;
 mod words;
 use crate::app::Position;
 use crate::theme;
@@ -24,13 +25,17 @@ use free_grid::free_grid;
 #[cfg(test)]
 pub(crate) use free_grid::row_hover;
 pub use free_grid::{free_table, mark_ended_in_settle};
+pub(crate) use table_cols::poise_table_ws;
+use table_cols::{cols, live_cells, Cols};
 use timegrapher_core::clock::ClockFit;
 use timegrapher_core::figure_text::base_digits::{AMPLITUDE, BEAT_ERROR, RATE};
-use timegrapher_core::figure_text::{duration_text, fixed_text, signed_text, true_minus};
+use timegrapher_core::figure_text::{
+    duration_text, figure_with_pm, fixed_text, signed_text, true_minus,
+};
 use timegrapher_core::library::TakeTest;
 use timegrapher_core::poise_picture::AVERAGE;
 use timegrapher_core::reading_text::WindHours;
-use timegrapher_core::session::{self, Measurement, Reading, SourcedFigures};
+use timegrapher_core::session::{self, FigureSes, Measurement, Reading, SourcedFigures};
 use timegrapher_core::steadiness::SeriesKind;
 use timegrapher_core::stream::BeatLog;
 use timegrapher_core::{complication, csv, poise, text_report};
@@ -1246,6 +1251,16 @@ pub(crate) fn plain(v: Option<f64>, d: usize) -> String {
     v.map_or_else(|| "—".to_string(), |x| true_minus(&fixed_text(x, d)))
 }
 
+/// A table cell's figure at `d` decimals with its ± after it where core
+/// gives one (core `figure_with_pm`: "+10.2 ± 0.3", the ± rounded up,
+/// #1576; #2085), a dash where there is no figure. `signed` for a rate.
+pub(crate) fn with_pm(v: Option<f64>, se: Option<f64>, d: usize, signed: bool) -> String {
+    v.map_or_else(
+        || "—".to_string(),
+        |x| true_minus(&figure_with_pm(x, se, d, signed)),
+    )
+}
+
 /// A table's title, in the pane's own type.
 fn heading(ui: &mut egui::Ui, text: &str, hint: &str) {
     let pal = theme::pal(ui);
@@ -1316,7 +1331,7 @@ fn column_head_swatch(
     let pal = theme::pal(ui);
     // Never narrower than its words, so a long heading can't run into the
     // one before it.
-    let w = w.max(head_w(ui, name) + if swatch.is_some() { 12.0 } else { 0.0 });
+    let w = w.max(head_w(ui, name) + if swatch.is_some() { SWATCH_W } else { 0.0 });
     let line = Vec2::new(w, ui.spacing().interact_size.y);
     // The grid's row takes the height asked for, not what overflows it:
     // room for the unit's line (Walter's walk of #1110).
@@ -1360,6 +1375,8 @@ fn head_w(ui: &egui::Ui, text: &str) -> f32 {
 
 /// The width of a figure's column, and of the position names'.
 pub(crate) const FIGURE_W: f32 = 88.0;
+/// The room a heading's swatch takes beside its name.
+const SWATCH_W: f32 = 12.0;
 /// The gap between a table's columns.
 pub(crate) const GAP: f32 = 16.0;
 /// A figure column's width, and the gap, in the tight Dynamic Poise
@@ -1369,7 +1386,9 @@ pub(crate) const TIGHT_GAP: f32 = 10.0;
 /// A results table's width at its widths: Position and four figures.
 pub(crate) const TABLE_W: f32 = 590.0;
 /// The Dynamic Poise table's width at its widths, and tight: a Duration
-/// column more than [`TABLE_W`] (Peter, 2026-11-18).
+/// column more than [`TABLE_W`] (Peter, 2026-11-18). The pane lays the
+/// table out at these, or wider where its cells need it
+/// ([`poise_table_ws`]).
 pub(crate) const POISE_TABLE_W: f32 = TABLE_W + FIGURE_W + GAP;
 pub(crate) const TIGHT_TABLE_W: f32 = 470.0 + TIGHT_FIGURE_W + TIGHT_GAP;
 /// The comparison's figure columns, whose headings are longer.
@@ -1393,7 +1412,16 @@ fn table_grid(
     let pal = theme::pal(ui);
     let poise = kind == Kind::Poise;
     let (mean_word, from_word) = (AVERAGE, "From Average");
-    let (fw, from_w, gap) = widths(ui, poise, from_word);
+    // Tight where the pane gives the Dynamic Poise table less than its
+    // full widths, so it can stay beside its picture (Hugh, #1499); each
+    // column as wide as its cells (Hugh 119 on #2085).
+    let full = cols(ui, (t, kind), live, false);
+    let tight = poise && ui.available_width() < full.width();
+    let c = if tight {
+        cols(ui, (t, kind), live, true)
+    } else {
+        full
+    };
     // The dimming's key over the table, as the Power Reserve table's;
     // the Dynamic Poise pane's is in its Info panel (#1537).
     (!poise).then(|| crate::reserve::dim_key(ui, t.beat_error_dimmed.iter().any(|d| *d)));
@@ -1412,37 +1440,36 @@ fn table_grid(
     let mut tops = Vec::new();
     let grid = egui::Grid::new(id)
         .num_columns(5 + usize::from(dur))
-        .spacing(Vec2::new(gap, 5.0))
-        .min_col_width(LABEL_W.min(fw))
+        .spacing(Vec2::new(c.gap, 5.0))
+        .min_col_width(c.narrowest())
         .striped(true)
         .show(ui, |ui| {
-            head_row(ui, (fw, dur), from_word, &be_hint);
+            head_row(ui, &c, from_word, &be_hint);
             let mut status = status;
             for &(row, p) in &slots {
                 tops.push(ui.cursor().top());
-                match row.and_then(|i| Some((i, t.rows.get(i)?))) {
-                    Some((i, (label, rate, from_mean, amp, be))) => {
+                match row.and_then(|i| Some((i, t.rows.get(i)?, table_cols::row_cells(t, i)?))) {
+                    Some((i, (label, ..), [d, rate, from_mean, amp, be])) => {
                         ui.label(RichText::new(label).color(pal.text));
-                        if dur {
-                            let d = t.durations.get(i).copied().unwrap_or_default();
-                            right_in(ui, fw, table_duration(d), false, pal.text);
+                        if let Some(w) = c.dur.filter(|_| dur) {
+                            right_in(ui, w, d, false, pal.text);
                         }
-                        right_in(ui, fw, signed(*rate, RATE), false, pal.text);
-                        right_in(ui, from_w, signed(*from_mean, RATE), false, pal.text);
-                        right_in(ui, fw, plain(*amp, AMPLITUDE), false, pal.text);
+                        right_in(ui, c.rate, rate, false, pal.text);
+                        right_in(ui, c.from, from_mean, false, pal.text);
+                        right_in(ui, c.amp, amp, false, pal.text);
                         let be_ink = if t.beat_error_dimmed.get(i).copied().unwrap_or(false) {
                             pal.text_secondary
                         } else {
                             pal.text
                         };
-                        right_in(ui, fw, plain(*be, BEAT_ERROR), false, be_ink).on_hover_text(
+                        right_in(ui, c.be, be, false, be_ink).on_hover_text(
                             t.beat_error_hovers.get(i).map(String::as_str).unwrap_or(""),
                         );
                     }
                     None => {
                         let label = p.map_or_else(String::new, |p| kind.row_label(p.core()));
                         let short = t.short.iter().find(|s| s.0 == label).map(|s| s.1);
-                        pending_row(ui, (label, fw, dur, short), status.take(), live);
+                        pending_row(ui, (label, &c, dur, short), status.take(), live);
                     }
                 }
                 ui.end_row();
@@ -1452,17 +1479,17 @@ fn table_grid(
             // with the second (#1959), as From Average and the plots' line.
             let averaged = session::has_mean(t.rows.iter().map(|r| r.1));
             if averaged {
+                let [rate, amp, be] = table_cols::mean_cells(t);
                 ui.label(RichText::new(mean_word).strong().color(pal.text));
                 blank(ui);
-                right_in(ui, fw, signed(t.mean_rate, RATE), true, pal.text);
+                right_in(ui, c.rate, rate, true, pal.text);
                 ui.label("");
-                right_in(ui, fw, plain(t.mean_amplitude, AMPLITUDE), true, pal.text);
-                right_in(ui, fw, plain(t.mean_beat_error, BEAT_ERROR), true, pal.text)
-                    .on_hover_text(&t.beat_error_mean_hover);
+                right_in(ui, c.amp, amp, true, pal.text);
+                right_in(ui, c.be, be, true, pal.text).on_hover_text(&t.beat_error_mean_hover);
                 ui.end_row();
             }
             if averaged && !poise {
-                largest_row(ui, t, fw);
+                largest_row(ui, t, &c);
             }
         });
     if kind == Kind::Positions {
@@ -1515,7 +1542,7 @@ pub(crate) fn table_slots(rows: &[Row], kind: Kind) -> Vec<(Option<usize>, Optio
 /// Duration cell first when the table has one.
 fn pending_row(
     ui: &mut egui::Ui,
-    (label, fw, dur, short): (String, f32, bool, Option<f64>),
+    (label, c, dur, short): (String, &Cols, bool, Option<f64>),
     status: Option<String>,
     live: Option<&FreeCell>,
 ) {
@@ -1525,38 +1552,38 @@ fn pending_row(
             ui.label("");
         }
     };
-    match (status, live) {
+    match (status, live_cells(live)) {
         // Being measured, with 10 s or more: its figures
         // so far, in the colour of the words under way.
-        (Some(_), Some(FreeCell::Read(rate, amp, be))) => {
+        (Some(_), Some([rate, amp, be])) => {
             ui.label(RichText::new(label).strong().color(pal.text))
                 .on_hover_text("Being measured: its figures so far");
             blank(ui);
-            right_in(ui, fw, signed(*rate, RATE), false, pal.accent);
+            right_in(ui, c.rate, rate, false, pal.accent);
             ui.label("");
-            right_in(ui, fw, plain(*amp, AMPLITUDE), false, pal.accent);
-            right_in(ui, fw, plain(*be, BEAT_ERROR), false, pal.accent);
+            right_in(ui, c.amp, amp, false, pal.accent);
+            right_in(ui, c.be, be, false, pal.accent);
         }
         (Some(s), _) => {
             ui.label(RichText::new(label).strong().color(pal.text));
             blank(ui);
-            status_cell(ui, fw, s, pal.accent);
+            status_cell(ui, (c.rate, c.tight), s, pal.accent);
             for _ in 0..3 {
                 ui.label("");
             }
         }
         (None, _) if short.is_some() => {
             ui.label(RichText::new(label).color(pal.text));
-            if dur {
+            if let Some(w) = c.dur.filter(|_| dur) {
                 right_in(
                     ui,
-                    fw,
+                    w,
                     table_duration(short.unwrap_or_default()),
                     false,
                     pal.text,
                 );
             }
-            under_10_s_cell(ui, fw);
+            under_10_s_cell(ui, (c.rate, c.tight));
             for _ in 0..3 {
                 ui.label("");
             }
@@ -1572,13 +1599,14 @@ fn pending_row(
 }
 
 /// A Positions Test table's Largest Difference row.
-fn largest_row(ui: &mut egui::Ui, t: &Table, fw: f32) {
+fn largest_row(ui: &mut egui::Ui, t: &Table, c: &Cols) {
     let ink = theme::pal(ui).text;
+    let [rate, amp, be] = table_cols::largest_cells(t);
     largest_label(ui);
-    right_in(ui, fw, plain(t.largest_difference, RATE), true, ink);
+    right_in(ui, c.rate, rate, true, ink);
     ui.label("");
-    right_in(ui, fw, plain(t.largest_amplitude, AMPLITUDE), true, ink);
-    right_in(ui, fw, plain(t.largest_beat_error, BEAT_ERROR), true, ink);
+    right_in(ui, c.amp, amp, true, ink);
+    right_in(ui, c.be, be, true, ink);
     ui.end_row();
 }
 
@@ -1598,8 +1626,8 @@ pub(crate) fn poise_table_notes(readings: &[Reading]) -> Vec<String> {
 /// What the next row is doing, in its Rate cell: from the cell's left
 /// when the table is tight, running on into the From cell the row leaves
 /// empty, so it never reaches the position's name.
-fn status_cell(ui: &mut egui::Ui, fw: f32, s: String, ink: egui::Color32) {
-    if fw < FIGURE_W {
+fn status_cell(ui: &mut egui::Ui, (fw, tight): (f32, bool), s: String, ink: egui::Color32) {
+    if tight {
         ui.label(RichText::new(s).color(ink));
     } else {
         right_in(ui, fw, s, false, ink);
@@ -1607,50 +1635,54 @@ fn status_cell(ui: &mut egui::Ui, fw: f32, s: String, ink: egui::Color32) {
 }
 
 /// The table's headings: Position, then each figure's name and unit.
-fn head_row(ui: &mut egui::Ui, (fw, duration): (f32, bool), from_word: &str, be_hint: &str) {
+fn head_row(ui: &mut egui::Ui, c: &Cols, from_word: &str, be_hint: &str) {
     position_head(ui);
-    if duration {
+    if let Some(w) = c.dur {
         column_head(
             ui,
-            fw,
+            w,
             "Duration",
             "",
             "Time read in the position, less its settling and masked time",
         );
     }
-    for (h, unit, hint) in [
-        ("Rate", "s/d", "Seconds a day gained (+) or lost (−)"),
+    for (w, h, unit, hint) in [
         (
+            c.rate,
+            "Rate",
+            "s/d",
+            "Seconds a day gained (+) or lost (−)",
+        ),
+        (
+            c.from,
             from_word,
             "s/d",
             "This position's rate less the mean of the positions measured",
         ),
         (
+            c.amp,
             "Amplitude",
             "°",
             "The balance's swing, from the lift angle set",
         ),
-        ("Beat Error", "ms", be_hint),
+        (c.be, "Beat Error", "ms", be_hint),
     ] {
-        column_head(ui, fw, h, unit, hint);
+        column_head(ui, w, h, unit, hint);
     }
     ui.end_row();
 }
 
-/// The figure columns' width, the From column's, and the gap between
-/// columns: tight for the Dynamic Poise table when the pane gives it less
-/// than [`POISE_TABLE_W`], so it can stay beside its picture (Hugh, #1499).
-fn widths(ui: &egui::Ui, poise: bool, from_word: &str) -> (f32, f32, f32) {
-    let (fw, gap) = if poise && ui.available_width() < POISE_TABLE_W {
-        (TIGHT_FIGURE_W, TIGHT_GAP)
-    } else {
-        (FIGURE_W, GAP)
-    };
-    (fw, fw.max(head_w(ui, from_word)), gap)
-}
-
+/// The facts under a Positions Test table: its largest beat error, its
+/// vertical less horizontal figures, then its notes.
 fn table_notes(ui: &mut egui::Ui, t: &Table) {
     let pal = theme::pal(ui);
+    if let Some(words) = &t.beat_error_max {
+        ui.label(RichText::new(format!("Largest beat error: {words}.")).color(pal.text))
+            .on_hover_text(
+                "The largest of the positions' beat errors, from the source the Average uses, \
+                 and the position it was read in",
+            );
+    }
     if t.dvh_rate.is_some() || t.dvh_amplitude.is_some() {
         ui.label(
             RichText::new(format!(
@@ -2171,6 +2203,10 @@ pub type Row = (String, Option<f64>, Option<f64>, Option<f64>, Option<f64>);
 /// rate less the mean, amplitude and beat error (a size), then the means.
 pub struct Table {
     pub rows: Vec<Row>,
+    /// Each row's ±s, written after its Rate, Amplitude and Beat Error
+    /// (core [`FigureSes`], #2085); none for a saved test's results,
+    /// which keep none.
+    pub pms: Vec<FigureSes>,
     /// The stops marked under 10 s, too short to read: each label and
     /// duration, shown in its slot as the Positions table shows it.
     pub short: Vec<(String, f64)>,
@@ -2191,7 +2227,13 @@ pub struct Table {
     pub largest_difference: Option<f64>,
     /// The same for amplitude, degrees, and beat error, ms.
     pub largest_amplitude: Option<f64>,
-    pub largest_beat_error: Option<f64>,
+    pub beat_error_difference: Option<f64>,
+    /// The largest beat error with its ± and the position it was read in,
+    /// "0.70 ± 0.03 ms in Crown Left (CL, 6H)": core
+    /// [`session::StateIndices::beat_error_max_words`] (#2886). None
+    /// where core gives none (fewer than two positions of the chosen
+    /// beat-error source).
+    pub beat_error_max: Option<String>,
     /// The vertical positions' mean rate less the horizontal ones', s/d
     /// (DVH).
     pub dvh_rate: Option<f64>,
@@ -2257,6 +2299,7 @@ fn kept_figures(full: &FullWind) -> Vec<SourcedFigures> {
                 k.amplitude_deg,
                 k.beat_error_ms,
                 k.beat_error_source,
+                FigureSes::NONE,
             ))
         })
         .collect()
@@ -2286,9 +2329,10 @@ fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> T
             .collect(),
         beat_error_lines: ix.beat_error_lines(|p| kind.row_label(p)),
         beat_error_mean_hover: session::beat_error_source_label(ix.beat_error_source).into(),
+        pms: figures.iter().map(|f| f.5).collect(),
         rows: figures
             .iter()
-            .map(|&(p, rate, amp, be, _)| {
+            .map(|&(p, rate, amp, be, ..)| {
                 (
                     kind.row_label(p),
                     rate,
@@ -2303,7 +2347,8 @@ fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> T
         mean_beat_error: ix.beat_error_mean,
         largest_difference: ix.d_rate,
         largest_amplitude: ix.d_amplitude,
-        largest_beat_error: ix.d_beat_error,
+        beat_error_difference: ix.d_beat_error,
+        beat_error_max: ix.beat_error_max_words(),
         dvh_rate: ix.dvh_rate,
         dvh_amplitude: ix.dvh_amplitude,
         notes,
@@ -2336,7 +2381,8 @@ pub enum FreeCell {
 /// are core `session::positions_table`'s.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FreeTable {
-    pub rows: Vec<(String, f64, FreeCell)>,
+    /// Each position's label, duration, cell and ±s (#2085).
+    pub rows: Vec<(String, f64, FreeCell, FigureSes)>,
     /// Rate (s/d), amplitude (degrees) and beat error (ms).
     pub mean: [Option<f64>; 3],
     pub largest: [Option<f64>; 3],
@@ -2344,8 +2390,8 @@ pub struct FreeTable {
     pub read: usize,
     /// The 45° stops read in the take, after the six and outside their
     /// Average and Largest Difference (Peter, 2026-11-18, #1941): each
-    /// stop's label, code, duration and figures.
-    pub extra: Vec<(String, &'static str, f64, FreeCell)>,
+    /// stop's label, code, duration, figures and their ±s.
+    pub extra: Vec<(String, &'static str, f64, FreeCell, FigureSes)>,
     /// The six positions as readings, for the pane's exports with no test
     /// on the Bench (#1660).
     pub six: TakeReadings,
@@ -2423,9 +2469,9 @@ pub fn card_rows(t: &session::PositionsTable) -> Vec<session::PositionRow> {
 /// column's left in a tight table, as the words under way are, across the
 /// empty figure cells, so it never runs back over the Duration (Walter
 /// and Hugh on #1964). The Positions table and Dynamic Poise share it.
-pub(crate) fn under_10_s_cell(ui: &mut egui::Ui, fw: f32) {
+pub(crate) fn under_10_s_cell(ui: &mut egui::Ui, (fw, tight): (f32, bool)) {
     let ink = theme::pal(ui).text_secondary;
-    status_cell(ui, fw, UNDER_10_S.into(), ink);
+    status_cell(ui, (fw, tight), UNDER_10_S.into(), ink);
 }
 
 /// What a stop marked too short to read says in its row.
@@ -2539,7 +2585,7 @@ pub fn table_text(t: &Table, sep: char, kind: Kind) -> String {
         num(t.largest_difference, 1),
         String::new(),
         num(t.largest_amplitude, 0),
-        num(t.largest_beat_error, 2),
+        num(t.beat_error_difference, 2),
     ]);
     out.push('\n');
     out += &line(&[

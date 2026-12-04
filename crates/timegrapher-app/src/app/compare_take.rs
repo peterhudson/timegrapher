@@ -220,8 +220,9 @@ impl TimegrapherApp {
         }
     }
 
-    /// Read the take in `dir` to compare with, in the background, as the
-    /// take on show is read: its beat rate and lift.
+    /// Read the take in `dir` to compare with, in the background, with
+    /// its own beat rate, never the Bench's, and the lift on show where it
+    /// is of the same watch (core `library::beside_settings`, #2879).
     pub(super) fn read_compare_take(&mut self, dir: PathBuf) {
         let file = dir.join(take::MANIFEST);
         let m: Manifest = match std::fs::read_to_string(&file)
@@ -231,10 +232,20 @@ impl TimegrapherApp {
             Ok(m) => m,
             Err(e) => return self.error(format!("Couldn't load {}: {e}", file.display())),
         };
-        let settings = self.entry_settings(&m);
         let name = dir
             .file_name()
             .map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into());
+        // What fails here is the user's calibres file, which `e` names, not
+        // the session file (Vernon 185).
+        let watch_dir = self.open_watch().map(|e| e.dir.as_path());
+        let settings = match library::beside_settings(&dir, &m, &self.on_show(watch_dir)) {
+            Ok(s) => s,
+            Err(e) => {
+                return self.error(format!(
+                    "Couldn't read the take {name} to compare with: {e}"
+                ))
+            }
+        };
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(full_wind_of_take(&dir, &m, settings));

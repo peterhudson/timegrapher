@@ -25,7 +25,7 @@ menu.
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| | **Series** (three icons, at the left) | Turns each chart on or off: Rate, Amplitude, Beat Error. The charts sit beside the table, or above it in a narrow pane: each position a dot on a lane of its own, Horizontal then Vertical, the averages as grey dashed lines. With all three off, the table stands alone. | To see at a glance which position stands out, or to give the table the whole pane. |
+| | **Series** (three icons, at the left) | Turns each chart on or off: Rate, Amplitude, Beat Error. The charts sit beside the table, or above it in a narrow pane: each position a dot on a lane of its own, with a bar through it for its ± where it has one, Horizontal then Vertical, the averages as grey dashed lines. With all three off, the table stands alone. | To see at a glance which position stands out, or to give the table the whole pane. |
 | | **New Test** | Sets a test up on a clear Bench and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** takes its place until then. Sound not saved is asked about first. | To begin. |
 | | **Wind** | For a watch picked in the Watches view: **Full Wind**, just after winding, or **24 Hours After**, set against a full-wind test picked in **Compare With**. | To run the 24-hour half of the comparison (below). |
 | | **Load Full-Wind Results…** | With no watch picked, loads the full-wind half from a file. | The same, without a watch. |
@@ -83,10 +83,16 @@ rows. Only the measured seconds in each position count.
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 9 | A position's row | Its name with both codes ("Crown Left (CL, 6H)"), its rate, its rate less the average of the positions measured (**From Average**), its amplitude and its beat error (as a size). The position under way reads "Settling…", then "Measuring…", then its figures so far. |
+| 9 | A position's row | Its name with both codes ("Crown Left (CL, 6H)"), its rate, its rate less the average of the positions measured (**From Average**), its amplitude and its beat error (as a size). Rate, amplitude and beat error each carry their ± (M7), "+2.1 ± 0.3", where core gives one; From Average, Average and Largest Difference carry none. The position under way reads "Settling…", then "Measuring…", then its figures so far. |
 | 10 | **Average** | The mean rate, amplitude and beat error over the positions measured: X in M8, the usual letter for it on a timegrapher. The Beat Error average is over the positions read from one source, the unlock where any is; when a position is left out, a note under the table says which: "The Beat Error average is over the 5 positions read from the unlock; Crown Down (CD, 9H), read from the drop, is left out." With fewer than two from that source there is no Beat Error average. |
 | 11 | **Largest Difference** | The highest less the lowest of each: D (for difference) for the rate. |
 | 12 | Vertical less horizontal | The mean of the crown positions less the mean of dial up and dial down, for rate and amplitude: DVH (difference, vertical less horizontal). |
+
+Under the table, **Largest beat error** gives the largest of the
+positions' beat errors with its ±, and the position it was read in:
+"Largest beat error: 0.57 ± 0.01 ms in Crown Right (CR, 12H)." It is
+over the positions the Beat Error average is over, and its ± is that
+position's. A saved 24 hour half keeps no ±, so its line has none.
 
 Lines below the table name any condition found in a position's sound: no
 regular beat, clipping, under 10 s of beats, or a beat error read as a
@@ -119,7 +125,7 @@ With no guided test, the pane shows a table for the take on show or under
 way, filling in as you press the Current Position card. So a free take,
 in which you mark each position as you turn the watch, becomes a partial
 or full positions test. **Duration** is the time marked in each position,
-less the Settle at the start of each stretch and any masked time. A
+less the Settle at the start of each stretch and any masked time. Each figure carries its ± as the test's table writes it. A
 position needs 10 s before it shows figures ("Under 10 s"), and one never
 marked reads "Not marked". A position you marked but never read,
 because you moved on or stopped before its Settle ended, reads "Ended in

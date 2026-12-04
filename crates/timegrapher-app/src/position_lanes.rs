@@ -15,7 +15,7 @@ use crate::steady::series_colour;
 use crate::strength::{self, Grid, Strength};
 use crate::theme;
 use eframe::egui;
-use timegrapher_core::position_line::{kept_axis, test_lines, PositionLine};
+use timegrapher_core::position_line::{kept_axis, pm_bar, test_lines, PositionLine};
 use timegrapher_core::session::{PositionGroup, SourcedFigures};
 
 /// The height of each chart's title row, points.
@@ -372,6 +372,12 @@ fn one(
     for (l, &y) in line.lanes.iter().zip(&ys) {
         let Some(v) = l.value else { continue };
         let now = at(v, y);
+        // The ± as a bar through the dot along the value axis, as the
+        // Dynamic Poise picture draws its points' (#2085).
+        if let Some([lo, hi]) = pm_bar(line.series, l) {
+            let bar = [at(lo, y), at(hi, y)];
+            painter.line_segment(bar, egui::Stroke::new(theme::PM_BAR_W, ink));
+        }
         if let Some(w) = l.full_wind {
             let was = at(w, y);
             arrow(&painter, was, now, ink);
@@ -597,13 +603,13 @@ fn title_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use timegrapher_core::session::{Position, StateIndices};
+    use timegrapher_core::session::{FigureSes, Position, StateIndices};
     use timegrapher_core::steadiness::SeriesKind;
 
     fn state(rates: &[(Position, f64)]) -> StateIndices {
         let figures: Vec<_> = rates
             .iter()
-            .map(|&(p, r)| (p, Some(r), Some(300.0), Some(0.1), None))
+            .map(|&(p, r)| (p, Some(r), Some(300.0), Some(0.1), None, FigureSes::NONE))
             .collect();
         timegrapher_core::session::sourced_indices_over(None, &figures, &Position::TEN)
     }
@@ -615,8 +621,9 @@ mod tests {
     #[test]
     fn the_charts_list_the_positions_as_the_tables_do() {
         use timegrapher_core::session::Position as P;
-        let figure =
-            |p: P, r: f64| -> SourcedFigures { (p, Some(r), Some(280.0), Some(0.2), None) };
+        let figure = |p: P, r: f64| -> SourcedFigures {
+            (p, Some(r), Some(280.0), Some(0.2), None, FigureSes::NONE)
+        };
         // In core's own order, as a take gives them.
         let six: Vec<SourcedFigures> = P::ALL
             .iter()
@@ -651,7 +658,14 @@ mod tests {
     #[test]
     fn a_chart_keeps_its_axis_as_its_figure_moves_a_tenth() {
         let amp = |a: f64| {
-            let figures = [(Position::CH, Some(2.0), Some(a), Some(0.1), None)];
+            let figures = [(
+                Position::CH,
+                Some(2.0),
+                Some(a),
+                Some(0.1),
+                None,
+                FigureSes::NONE,
+            )];
             let s = timegrapher_core::session::sourced_indices_over(None, &figures, &Position::TEN);
             timegrapher_core::position_line::position_line(&s, None, SeriesKind::Amplitude)
         };
@@ -687,6 +701,7 @@ mod tests {
                 Some(199.0 + 0.1 * t),
                 Some(0.3 + 0.01 * t),
                 Some(timegrapher_core::session::BeatErrorSource::Unlock),
+                FigureSes::NONE,
             )];
             let s = timegrapher_core::session::sourced_indices_over(None, &figures, &Position::TEN);
             [
@@ -719,6 +734,101 @@ mod tests {
                 assert_eq!(drawn, line.axis, "{:?} at frame {k}", line.series);
             }
         }
+    }
+
+    /// A lane's ± is drawn as a bar through its dot along the value axis,
+    /// in the measure's colour, 2·pm long on the axis's scale (#2085); a
+    /// lane with none draws no bar.
+    #[test]
+    fn a_lanes_pm_is_a_bar_through_its_dot() {
+        let figures = |pm: Option<f64>| -> Vec<SourcedFigures> {
+            let ses = FigureSes {
+                rate: pm,
+                ..FigureSes::NONE
+            };
+            vec![
+                (Position::CH, Some(2.0), Some(280.0), None, None, ses),
+                (
+                    Position::CB,
+                    Some(6.0),
+                    Some(280.0),
+                    None,
+                    None,
+                    FigureSes::NONE,
+                ),
+            ]
+        };
+        // The bars in the rate's ink, and the dots' centres.
+        let drawn = |pm: Option<f64>| {
+            let lines = lines(
+                &figures(pm),
+                &[],
+                (None, None, [None; 2]),
+                [true, false, false],
+            );
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 700.0));
+            let mut out = None;
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                out = Some(ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        beside(
+                            ui,
+                            theme::scroll(egui::ScrollArea::vertical()),
+                            &lines,
+                            |_| (),
+                        );
+                    });
+                }));
+            }
+            let ink = theme::palette(ctx.style().visuals.dark_mode).trace_rate;
+            let shapes = out.unwrap().shapes;
+            let bars: Vec<[egui::Pos2; 2]> = shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::LineSegment { points, stroke }
+                        if stroke.color == ink && stroke.width == theme::PM_BAR_W =>
+                    {
+                        Some(*points)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let dots: Vec<egui::Pos2> = shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Circle(k) if k.fill == ink => Some(k.center),
+                    _ => None,
+                })
+                .collect();
+            (bars, dots, lines[0].axis)
+        };
+        let (none, dots, _) = drawn(None);
+        assert!(none.is_empty(), "no ±, no bar");
+        assert_eq!(dots.len(), 2, "{dots:?}");
+        let (one, dots, axis) = drawn(Some(0.5));
+        let (two, _, axis2) = drawn(Some(1.0));
+        assert_eq!(axis, axis2, "the same axis for both");
+        assert_eq!((one.len(), two.len()), (1, 1), "{one:?} {two:?}");
+        let [a, b] = one[0];
+        assert!(
+            (a.y - b.y).abs() < 1e-3,
+            "along the value axis: {a:?} {b:?}"
+        );
+        let mid = egui::pos2((a.x + b.x) / 2.0, a.y);
+        assert!(
+            dots.iter().any(|d| d.distance(mid) < 0.5),
+            "through a dot: {mid:?} {dots:?}"
+        );
+        // Twice the ± draws twice the bar, on the same scale.
+        let len = |[a, b]: [egui::Pos2; 2]| (b.x - a.x).abs();
+        let ratio = len(two[0]) / len(one[0]);
+        assert!((ratio - 2.0).abs() < 0.01, "{ratio}");
     }
 
     /// The lanes go Horizontal then Vertical, with a gap between the

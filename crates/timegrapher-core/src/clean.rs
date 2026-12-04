@@ -487,9 +487,9 @@ impl<'a> Cuts<'a> {
         let Some(first) = beats.get(beats.partition_point(|x| x.time < from)) else {
             return out;
         };
-        let good: Vec<Beat> = beats.iter().filter(|b| b.is_good()).copied().collect();
+        let took: Vec<Beat> = beats.iter().filter(|b| b.is_tracked()).copied().collect();
         for (s, _) in nominal_windows(lay_from(first.time, from, step), to, len, step) {
-            if self.whole(beats, s, s + len, part) && covered(&good, s, s + len, part) {
+            if self.whole(beats, s, s + len, part) && covered(&took, s, s + len, part) {
                 let lo = beats.partition_point(|x| x.time < s);
                 let hi = beats.partition_point(|x| x.time < s + len);
                 if let Some(fit) = crate::timing::window_fit(&beats[lo..hi], bph, s + len / 2.0) {
