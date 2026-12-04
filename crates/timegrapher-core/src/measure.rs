@@ -1315,7 +1315,7 @@ impl Caveat {
             ),
             Caveat::BeatsMissing { fraction } => format!(
                 "{:.0}% of the beats the beat rate expects over all the time read were \
-                 found. Time after the watch stopped, as in a run-down, counts as beats \
+                 found. Any time after a watch stops, as in a run-down, counts as beats \
                  missing.",
                 fraction * 100.0
             ),
@@ -2777,7 +2777,7 @@ mod tests {
             Caveat::BeatsMissing { fraction: 0.5 },
             "50% of beats found",
             "50% of the beats the beat rate expects over all the time read were found. \
-             Time after the watch stopped, as in a run-down, counts as beats missing.",
+             Any time after a watch stops, as in a run-down, counts as beats missing.",
         ),
         (
             Caveat::LiftUnknown,
