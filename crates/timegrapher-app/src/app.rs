@@ -3444,6 +3444,10 @@ mod listen_tests;
 mod readouts_tests;
 
 #[cfg(test)]
+#[path = "app_heard_tests.rs"]
+mod heard_tests;
+
+#[cfg(test)]
 #[path = "app_save_tests.rs"]
 mod save_tests;
 

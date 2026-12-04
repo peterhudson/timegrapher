@@ -609,9 +609,10 @@ impl MeasuredRate {
     /// How far the beat rate heard is from a rate the user set, whole
     /// bph: the heard rate at its place less the set rate, so a difference
     /// of figures keeps their place (Norm on #2223, point 4). Only against
-    /// a set rate: Auto's guess is not a target.
-    #[cfg(test)]
-    pub(crate) fn offset_from(&self, set: u32) -> f64 {
+    /// a set rate: Auto's guess is not a target. The one rule for it, so
+    /// the app's heard line and the `set_rate_disagrees` chip give the
+    /// same number (Norm 149 on #2223, point 4).
+    pub fn offset_from(&self, set: u32) -> f64 {
         self.whole() - f64::from(set)
     }
 
