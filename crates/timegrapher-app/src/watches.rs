@@ -2155,7 +2155,7 @@ fn bph_row(ui: &mut egui::Ui, w: &mut Watch, given: FromCalibre) -> Option<Optio
 
 /// The watch form's Beat Rate field's width: room for `Auto` and every
 /// rate it takes, and its ▾.
-const FORM_BPH_W: f32 = 140.0;
+pub(crate) const FORM_BPH_W: f32 = 140.0;
 
 /// The fields the user added, each with its label, value and kind, to
 /// remove or move up.
