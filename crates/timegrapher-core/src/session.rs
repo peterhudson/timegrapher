@@ -1203,6 +1203,9 @@ pub fn measure_reading(
     let read = |t: f64| t >= from_s && t < to_s && !in_mask(masked, t);
     let first_s = log.beats.iter().map(|b| b.time).find(|&t| read(t));
     let last_s = log.beats.iter().rev().map(|b| b.time).find(|&t| read(t));
+    // The beats expected are counted to one beat past the last beat heard
+    // in the stretch (#2856, Norm 148 on #2928).
+    let heard_s = crate::measure::last_heard_s(log.beats.iter().filter(|b| read(b.time)));
     let gaps_between: f64 = match (first_s, last_s) {
         (Some(a), Some(b)) => on_time
             .iter()
@@ -1211,7 +1214,7 @@ pub fn measure_reading(
             .sum(),
         _ => 0.0,
     };
-    let end_s = crate::measure::counted_to_s(last_s, to_s, log.bph);
+    let end_s = crate::measure::counted_to_s(heard_s, to_s, log.bph);
     let gaps: f64 = on_time
         .iter()
         // A pause at the counted end is in `map(end_s)`, as one at the

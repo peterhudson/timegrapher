@@ -604,7 +604,7 @@ fn analyze_read(
         rate_guessed: false,
         beats_found: beats.len(),
         beats_found_fraction: if heard.expected > 0.0 {
-            beats.len() as f64 / heard.expected
+            heard.counted as f64 / heard.expected
         } else {
             0.0
         },
@@ -663,8 +663,12 @@ struct Heard {
     awaiting: bool,
     /// The sound heard after any lead of noise.
     listened_s: f64,
-    /// The beats expected over it.
+    /// The beats expected over it, up to one beat past the last beat
+    /// heard ([`crate::measure::counted_to_s`]).
     expected: f64,
+    /// The beats found up to that end: the share found is these over
+    /// `expected`.
+    counted: usize,
     clipping: Clipping,
     usb_clock: Option<UsbClock>,
     /// The beats after any lead of noise are enough to judge and fall on
@@ -730,8 +734,11 @@ fn hear(
 ) -> Heard {
     let fs = audio.sample_rate as f64;
     let listened_s = audio.duration() - from_s;
-    let last_s = beats.last().map(|b| b.time);
-    let counted_s = (crate::measure::counted_to_s(last_s, audio.duration(), bph) - from_s).max(0.0);
+    // The beats expected, and those found, are counted to one beat past
+    // the last beat heard (#2856, Norm 148 on #2928).
+    let last_s = crate::measure::last_heard_s(beats.iter());
+    let counted_to = crate::measure::counted_to_s(last_s, audio.duration(), bph);
+    let counted_s = (counted_to - from_s).max(0.0);
     let jitter_us = crate::session::scatter_jitter_us(&fits.rate_windows);
     let assessed = crate::measure::regularity_assessed(listened_s, fits.holds_window);
     // Its beats are the whole take's, every run counted.
@@ -750,6 +757,7 @@ fn hear(
         awaiting,
         listened_s,
         expected: crate::beats::expected_beats(counted_s, bph),
+        counted: beats.iter().filter(|b| b.time <= counted_to).count(),
         clipping: Clipping::measure(&audio.samples, fs, beats),
         usb_clock: usbclock::measure(&audio.samples, audio.sample_rate),
         every_place: crate::measure::skipped_places::holds_every_place(beats, from_s),
@@ -812,7 +820,7 @@ fn assess_take(
         bph_heard,
         lift_known: cfg.lift_known,
         clock_known: heard.usb_clock.and_then(UsbClock::applied).is_some(),
-        beats: beats.len(),
+        beats: heard.counted,
         expected: heard.expected,
         clipped_fraction: heard.clipping.beat_fraction,
         span_s: beats_span(beats),

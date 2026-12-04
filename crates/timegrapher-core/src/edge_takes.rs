@@ -251,12 +251,9 @@ fn session_takes() -> Vec<EdgeTake> {
             id: "edge_watch_stops",
             summary: "120 s of the watch, then 120 s of the stand's noise: the watch ran \
                       down, as at the end of a power reserve run",
-            caveats: &[&[
-                "beats_missing",
-                "reading_windows",
-                "reading_windows",
-                "reading_windows",
-            ]],
+            // No beats missing after the watch stops (#2856, Norm 148's
+            // class A recommendation on #2928).
+            caveats: &[&["reading_windows", "reading_windows", "reading_windows"]],
             truth: Some(MADE),
             known: None,
         },

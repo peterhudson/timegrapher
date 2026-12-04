@@ -236,7 +236,6 @@ pub fn check(audio: &Audio, cfg: &DiagnoseConfig) -> SignalCheck {
     let env = envelope(x, fs, &cfg.envelope);
     let bph = read.bph;
     let beat_s = 3600.0 / bph as f64;
-    let expected = (duration_s / beat_s).floor() as usize;
     // Found after the digital silence a file opens on, if any: over it the
     // beats were misplaced off the watch's ticks (#2816).
     let (found, _) = if peak > 0.0 {
@@ -250,6 +249,11 @@ pub fn check(audio: &Audio, cfg: &DiagnoseConfig) -> SignalCheck {
         (Vec::new(), Vec::new())
     };
     let good: Vec<_> = found.iter().filter(|b| b.is_good()).copied().collect();
+    // Counted to one beat past the last beat heard, as `analyze` counts
+    // them (#2856).
+    let counted_to =
+        crate::measure::counted_to_s(crate::measure::last_heard_s(found.iter()), duration_s, bph);
+    let expected = beats::expected_beats(counted_to, bph).floor() as usize;
 
     let Levels {
         tick,

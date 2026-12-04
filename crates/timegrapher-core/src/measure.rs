@@ -240,12 +240,22 @@ pub fn rate_given(set: bool, guessed: bool, watch_heard: bool, awaiting: bool) -
 }
 
 /// Where the beats expected are counted to (#2856): one beat at `bph`
-/// past the last beat read, `last_s`, within the stretch's end `to_s`;
-/// `to_s` where none was read. A watch that stopped, as on a run-down,
-/// has no beats missing in the quiet after it. The one rule for
-/// `analyze` and a session's reading.
+/// past the last beat heard, `last_s` ([`last_heard_s`]), within the
+/// stretch's end `to_s`; `to_s` where none was heard. The time after it,
+/// as after a watch stops, is not counted. The one rule for `analyze`, a
+/// session's reading, `long`, the `record` check and `doctor`.
 pub fn counted_to_s(last_s: Option<f64>, to_s: f64, bph: u32) -> f64 {
     last_s.map_or(to_s, |t| (t + 3600.0 / f64::from(bph.max(1))).min(to_s))
+}
+
+/// When the watch was last heard among `beats` (oldest first): the last
+/// beat the track took ([`crate::beats::Beat::is_tracked`]), not a noise
+/// pick after it (Norm 148 on #2928). With [`counted_to_s`], the end the
+/// beats expected are counted to.
+pub fn last_heard_s<'a>(
+    beats: impl DoubleEndedIterator<Item = &'a crate::beats::Beat>,
+) -> Option<f64> {
+    beats.rev().find(|b| b.is_tracked()).map(|b| b.time)
 }
 
 /// Whether too few of the beats expected were found: under
