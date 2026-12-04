@@ -157,9 +157,12 @@ Work through them in this order. The reasons are in
    `no_beat_sound`, no watch was heard (an empty stand, a stopped watch,
    no contact) and every number describes noise. With `too_short`, regular
    beats were heard, but no run of them lasted 10 s: ask for a longer
-   recording. Readings that are absent (null) beside `watch_heard` false
-   mean the same. Then `caveats` (on `analyze`, on each `session` reading, and
-   on `long` and `series`): what limits the readings, each code with
+   recording. With `skips_places`, the watch beats at another rate than
+   the one read at: check the beat rate set; where `set_rate_disagrees`
+   is there too, its `heard` is the rate to read at. Readings that are
+   absent (null) beside `watch_heard` false mean the same. Then
+   `caveats` (on `analyze`, on each `session` reading, and on `long` and
+   `series`): what limits the readings, each code with
    what to do in
    [findings.md](references/findings.md#what-limits-the-readings-caveats).
    Then beats found against expected (duration ×

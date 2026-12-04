@@ -2007,7 +2007,7 @@ impl LiveAnalyzer {
             &measure::Context {
                 watch_heard: no_watch.is_none(),
                 no_watch_reason: no_watch.unwrap_or_default(),
-                bph_heard: self.set_rate_heard(end_s, no_watch.is_none()),
+                bph_heard: self.set_rate_heard(end_s, no_watch),
                 lift_known: self.cfg.analysis.lift_known,
                 clock_known: self.clock_known || self.rate_clock.is_some(),
                 beats: st.hi - st.lo,
