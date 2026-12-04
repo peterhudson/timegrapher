@@ -2456,9 +2456,15 @@ fn a_take_with_no_beat_for_ten_minutes_stops_by_itself() {
     assert!(app.session.paused(), "{:?}", app.session.state());
     let (said, error) = app.message.clone().expect("the status bar says why");
     assert!(!error, "information, not an error");
-    // The last beat's own minute, 610 s before the stop, never the stop's:
+    // The last beat's own minute, over 600 s before the stop, never the stop's:
     // either side of the push, so a minute turning over can't flake it.
+    // The last beat as read at the stop, as the app reads it: the one read
+    // straight after the ticks is a beat early (the analyzer times the
+    // take's final beat once more sound has come in), and a minute turning
+    // over in that 0.7 s named another minute (macOS CI, 4 Dec, #2947).
     use timegrapher_core::power_reserve::{ago_words, no_beat_stop_text};
+    let last = app.bench.recording.live.as_ref().unwrap().beats().last();
+    let last = last.expect("the watch heard").time;
     let silent = heard_s(&app) - last;
     let line = |at: f64| no_beat_stop_text(ago_words(at, silent).as_deref(), 10);
     assert!(said == line(before) || said == line(after), "{said}");
