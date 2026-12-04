@@ -383,3 +383,49 @@ fn long_under_ten_seconds_gives_no_figures_and_no_beats() {
         assert!(!text.contains("expected"), "{at}:\n{text}");
     }
 }
+
+/// Where the beats are counted, the record check gives the beats expected
+/// over the stretch it read, at the rate given, and its text says them
+/// (Vernon 192 on #2943): a 30 s synthetic watch at 28,800 bph.
+#[test]
+fn a_watch_heard_gives_the_beats_expected_over_the_stretch_read() {
+    let dir = Dir(std::env::temp_dir().join(format!("otg-record-expected-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let config = dir.0.join("config");
+    let watch = dir.0.join("watch.wav");
+    tg(
+        &config,
+        &[
+            "synth".as_ref(),
+            watch.as_os_str(),
+            "--duration".as_ref(),
+            "30".as_ref(),
+        ],
+    );
+    let folder = dir.0.join("record");
+    let mut rec: Vec<&OsStr> = vec![
+        "record".as_ref(),
+        folder.as_os_str(),
+        "--file".as_ref(),
+        watch.as_os_str(),
+        "--json".as_ref(),
+        "--seconds".as_ref(),
+        "30".as_ref(),
+        "--position".as_ref(),
+        "DU".as_ref(),
+    ];
+    let check = json(&config, &rec)["check"].clone();
+    assert_eq!(check["watch_heard"], true, "{check}");
+    assert_eq!(check["bph"], 28_800, "{check}");
+    let span = check["to_s"].as_f64().unwrap() - check["from_s"].as_f64().unwrap();
+    assert!(span >= 10.0, "{check}");
+    let expected = (span * 28_800.0 / 3600.0).round() as u64;
+    assert_eq!(check["beats_expected"], expected, "{check}");
+    assert!(check["beats_found"].as_u64().unwrap() > 0, "{check}");
+    rec.retain(|a| *a != OsStr::new("--json"));
+    let folder2 = dir.0.join("record-text");
+    rec[1] = folder2.as_os_str();
+    let text = tg(&config, &rec);
+    assert!(text.contains(&format!("of {expected} expected")), "{text}");
+}

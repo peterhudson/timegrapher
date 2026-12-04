@@ -2822,7 +2822,7 @@ function recordView(doc, heard, noBeat) {
     ${tile("Rate", "--rate", signed(c.rate_s_per_day, 1), "seconds per day", "a quick look; the test's report has the reading")}
     ${tile("Amplitude", "--amplitude", num(c.amplitude_deg, 0), "", "", "°")}
     ${tile("Beat Error", "--beat-error", num(abs(c.beat_error_ms), 2), "milliseconds", "from the unlock")}
-    ${tile("Beats", "", esc(c.beats_found), "", `of ${esc(c.beats_expected)} expected`)}
+    ${Number.isFinite(c.beats_expected) ? tile("Beats", "", esc(c.beats_found), "", `of ${esc(c.beats_expected)} expected`) : ""}
   </div>`;
   html += stripCards(heard && trendStrip(heard.trend));
   return html;
