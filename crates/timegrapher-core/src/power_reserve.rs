@@ -223,15 +223,23 @@ impl Heard {
     /// Whether the watch has stopped by `now_s` (audio seconds): no beat
     /// heard for [`STOP_AFTER_S`] since the last. Never before a first.
     pub fn stopped(&self, now_s: f64) -> bool {
-        self.stopped_after(now_s, STOP_AFTER_S)
+        self.stopped_after(now_s, STOP_AFTER_S, None)
     }
 
     /// [`Heard::stopped`] with the silence `after_s` (seconds) given: the
     /// one rule, which a listening take's Stop With No Beat passes its
-    /// own length to (#1934). No beat heard for `after_s` since the last;
-    /// never before a first.
-    pub fn stopped_after(&self, now_s: f64, after_s: f64) -> bool {
-        self.last_s.is_some_and(|l| now_s - l >= after_s)
+    /// own length to (#1934). No beat heard for `after_s` of sound
+    /// listened to since the last; never before a first. Listening that
+    /// last started again at `listened_from_s` (audio seconds: a Resume,
+    /// or the input back after the computer slept), later than the last
+    /// beat, counts its silence from there: the audio clock moves on by a
+    /// pause, which wasn't listened to (Norm 145 on #2942). A Power
+    /// Reserve Test never pauses.
+    pub fn stopped_after(&self, now_s: f64, after_s: f64, listened_from_s: Option<f64>) -> bool {
+        self.last_s.is_some_and(|l| {
+            let from = listened_from_s.map_or(l, |r| r.max(l));
+            now_s - from >= after_s
+        })
     }
 
     /// How a test that began at `began_s` has ended by `now_s` (audio
@@ -2301,19 +2309,27 @@ mod tests {
         let t = h.last_s.unwrap();
         let ten = f64::from(NO_BEAT_STOP_DEFAULT_MIN) * 60.0;
         assert_eq!(ten, STOP_AFTER_S);
-        assert!(!h.stopped_after(t + ten - 1.0, ten));
-        assert!(h.stopped_after(t + ten, ten));
-        assert_eq!(h.stopped_after(t + ten, ten), h.stopped(t + ten));
+        assert!(!h.stopped_after(t + ten - 1.0, ten, None));
+        assert!(h.stopped_after(t + ten, ten, None));
+        assert_eq!(h.stopped_after(t + ten, ten, None), h.stopped(t + ten));
         assert_eq!(
-            h.stopped_after(t + ten - 1.0, ten),
+            h.stopped_after(t + ten - 1.0, ten, None),
             h.stopped(t + ten - 1.0)
         );
         let hour = 3600.0;
-        assert!(!h.stopped_after(t + hour - 1.0, hour));
-        assert!(h.stopped_after(t + hour, hour));
+        assert!(!h.stopped_after(t + hour - 1.0, hour, None));
+        assert!(h.stopped_after(t + hour, hour, None));
+        // A pause of 15 min from t + 60, resumed at t + 960 of the audio
+        // clock: the silence counts from the Resume.
+        let resumed = Some(t + 960.0);
+        assert!(!h.stopped_after(t + 961.0, ten, resumed));
+        assert!(!h.stopped_after(t + 960.0 + ten - 1.0, ten, resumed));
+        assert!(h.stopped_after(t + 960.0 + ten, ten, resumed));
+        // A Resume before the last beat changes nothing.
+        assert!(h.stopped_after(t + ten, ten, Some(t - 30.0)));
         // 15 min of sound with no beat from the start: listening goes on.
-        assert!(!heard(&[], step).stopped_after(900.0, ten));
-        assert!(!heard(&[], step).stopped_after(1e6, ten));
+        assert!(!heard(&[], step).stopped_after(900.0, ten, None));
+        assert!(!heard(&[], step).stopped_after(1e6, ten, resumed));
     }
 
     /// Stop With No Beat's minutes: 10 to begin with, the Power Reserve

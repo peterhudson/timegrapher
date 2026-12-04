@@ -25,18 +25,20 @@ pub(super) struct Watch {
 
 impl Watch {
     /// The last beat heard, audio seconds, when `beats` (in time order),
-    /// with Auto locked at `lock`, have none for `after_s` by `now_s`;
+    /// with Auto locked at `lock`, have none for `after_s` of sound
+    /// listened to by `now_s`, listening last started again at
+    /// `resumed_s` ([`power_reserve::Heard::stopped_after`]);
     /// `None` while listening goes on. Each call reads only the beats
     /// after the last it read ([`power_reserve::Hearing`]).
     pub(super) fn due(
         &mut self,
         beats: &[Beat],
         lock: Option<u32>,
-        now_s: f64,
-        after_s: f64,
+        (now_s, after_s): (f64, f64),
+        resumed_s: Option<f64>,
     ) -> Option<f64> {
         let (_, heard) = self.rate.hold(&mut self.bph, lock, beats);
-        if heard.stopped_after(now_s, after_s) {
+        if heard.stopped_after(now_s, after_s, resumed_s) {
             heard.last_s
         } else {
             None
@@ -78,10 +80,12 @@ impl TimegrapherApp {
         };
         let min = power_reserve::no_beat_stop_min(self.no_beat_stop_min);
         let now = live.duration_s();
-        let Some(last) = self
-            .no_beat
-            .due(live.beats(), live.bph(), now, f64::from(min) * 60.0)
-        else {
+        let Some(last) = self.no_beat.due(
+            live.beats(),
+            live.bph(),
+            (now, f64::from(min) * 60.0),
+            self.session.resumed_s(),
+        ) else {
             return;
         };
         let since = std::time::SystemTime::now()
@@ -122,7 +126,7 @@ mod tests {
     ) -> Option<f64> {
         let mut s = from;
         while s <= to {
-            if w.due(b, lock, s, after).is_some() {
+            if w.due(b, lock, (s, after), None).is_some() {
                 return Some(s);
             }
             s += 1.0;
@@ -139,22 +143,22 @@ mod tests {
         let last = 300.0 - step;
         let ten = f64::from(power_reserve::NO_BEAT_STOP_DEFAULT_MIN) * 60.0;
         let mut w = Watch::default();
-        assert_eq!(w.due(&b, Some(18_000), 300.0, ten), None);
+        assert_eq!(w.due(&b, Some(18_000), (300.0, ten), None), None);
         assert_eq!(
-            Watch::default().due(&b, Some(18_000), last + ten - 1.0, ten),
+            Watch::default().due(&b, Some(18_000), (last + ten - 1.0, ten), None),
             None
         );
         assert_eq!(
-            Watch::default().due(&b, Some(18_000), last + ten, ten),
+            Watch::default().due(&b, Some(18_000), (last + ten, ten), None),
             Some(last)
         );
         let hour = 3600.0;
         assert_eq!(
-            Watch::default().due(&b, Some(18_000), last + ten, hour),
+            Watch::default().due(&b, Some(18_000), (last + ten, hour), None),
             None
         );
         assert_eq!(
-            Watch::default().due(&b, Some(18_000), last + hour, hour),
+            Watch::default().due(&b, Some(18_000), (last + hour, hour), None),
             Some(last)
         );
         // Read each second as the sound comes, it is due within a second
@@ -178,7 +182,7 @@ mod tests {
         let b = beats(0.0, 300.0, step);
         let last = 300.0 - step;
         let mut w = Watch::default();
-        assert_eq!(w.due(&b, Some(18_000), 300.0, 600.0), None);
+        assert_eq!(w.due(&b, Some(18_000), (300.0, 600.0), None), None);
         let at = due_from(&mut w, &b, None, 303.0, 2000.0, 600.0);
         assert!(at.is_some_and(|a| a >= last + 600.0), "{at:?}");
     }

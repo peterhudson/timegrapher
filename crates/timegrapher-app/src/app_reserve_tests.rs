@@ -2454,3 +2454,85 @@ fn a_take_with_no_beat_for_ten_minutes_stops_by_itself() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Stop With No Beat counts only sound listened to (Norm 145 on #2942):
+/// a pause longer than the setting, the audio clock moved on by it at
+/// Resume as the app does, doesn't stop the take at Resume; it stops
+/// once `after_s` of listened sound has passed since the Resume with no
+/// beat, naming the last beat from before the pause.
+#[test]
+fn a_pause_is_not_counted_as_silence() {
+    const RATE: u32 = 8_000;
+    let base = std::env::temp_dir().join(format!("tg-app-nobeat-pause-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    assert!(app.no_beat_stop && app.no_beat_stop_min == 10);
+    app.session.listen();
+    let info = app.info("", RATE, 16);
+    app.session.recorder = Some(Recorder::start(&base.join("unsaved"), info).unwrap());
+    let _tx = queued_capture(&mut app, &base);
+    app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::new(
+        RATE,
+        timegrapher_core::live::LiveConfig::default(),
+    ));
+    let push = |app: &mut TimegrapherApp, s: &[f32]| {
+        app.bench.recording.live.as_mut().unwrap().push(s);
+        app.bench.recording.audio_at = Some(Instant::now());
+        app.pump();
+    };
+    let cfg = SynthConfig {
+        sample_rate: RATE,
+        duration_s: 30.0,
+        bph: 21_600,
+        ..Default::default()
+    };
+    let chunk = RATE as usize;
+    for s in generate(&cfg, |_| 280.0, |_| 0.0).samples.chunks(chunk) {
+        push(&mut app, s);
+    }
+    let quiet = vec![0.0f32; chunk];
+    for _ in 0..60 {
+        push(&mut app, &quiet);
+    }
+    assert_eq!(app.session.state(), session::State::Listening);
+    // Paused, then Resume after 15 min, as `resumed` carries it on.
+    app.pause();
+    assert!(app.session.paused());
+    app.session.resume("").unwrap();
+    let resumed = {
+        let l = app.bench.recording.live.as_mut().unwrap();
+        l.skip(900.0);
+        l.duration_s()
+    };
+    app.session.resumed_at(resumed);
+    let _tx = queued_capture(&mut app, &base);
+    push(&mut app, &quiet);
+    assert_eq!(
+        app.session.state(),
+        session::State::Listening,
+        "not stopped at Resume"
+    );
+    let heard_s = |app: &TimegrapherApp| app.bench.recording.live.as_ref().unwrap().duration_s();
+    while heard_s(&app) < resumed + 598.0 {
+        push(&mut app, &quiet);
+    }
+    assert_eq!(
+        app.session.state(),
+        session::State::Listening,
+        "{}",
+        heard_s(&app)
+    );
+    while app.session.state() == session::State::Listening && heard_s(&app) < resumed + 605.0 {
+        push(&mut app, &quiet);
+    }
+    assert!(app.session.paused(), "stopped 10 min after Resume");
+    assert!(heard_s(&app) >= resumed + 600.0, "{}", heard_s(&app));
+    let (said, error) = app.message.clone().expect("the status bar says why");
+    assert!(!error);
+    assert!(
+        said.starts_with("Stopped listening. No beat heard since "),
+        "{said}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
