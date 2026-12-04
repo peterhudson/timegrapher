@@ -640,6 +640,7 @@ pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "- Save as CSV… and Copy write the watch's name, its calibre, beat rate and lift \
      angle, when the test began and its times, then the table."
             .into(),
+        "- The Standard Error columns give each figure's ±: one standard error.".into(),
         "- In the 24 hour half they write both tests side by side. Copy puts tabs between \
      the columns, for a spreadsheet."
             .into(),

@@ -129,7 +129,7 @@ pub fn free_table(
         six,
         upright,
         short,
-        beat_error_max: t.indices.beat_error_max_words(),
+        beat_error_max: t.indices.beat_error_max_sentence(),
         dvh: [t.indices.dvh_rate, t.indices.dvh_amplitude],
         beat_error_note: t.indices.beat_error_note(position_label),
     }

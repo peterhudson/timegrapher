@@ -52,6 +52,25 @@ fn report<'a>(doc: &'a Value, file: &str) -> Option<&'a str> {
         .and_then(|r| r["text"].as_str())
 }
 
+/// The CSV of `file` in the JSON's `csv_reports` (#2851), after checking
+/// the file `session` wrote beside the text report is the same text after
+/// a byte-order mark.
+fn csv_report<'a>(dir: &Path, doc: &'a Value, file: &str) -> Option<&'a str> {
+    let text = doc["csv_reports"]
+        .as_array()?
+        .iter()
+        .find(|r| r["file"] == file)
+        .and_then(|r| r["text"].as_str())?;
+    let on_disk = std::fs::read(dir.join("session_report").join(file)).unwrap();
+    assert_eq!(
+        &on_disk[..3],
+        [0xEF, 0xBB, 0xBF],
+        "{file}: a byte-order mark"
+    );
+    assert_eq!(&on_disk[3..], text.as_bytes(), "{file}");
+    Some(text)
+}
+
 fn entry(file: &str, position: &str, wind_h: f64) -> String {
     format!(
         "[[recording]]\nfile = \"{file}\"\nposition = \"{position}\"\nsettle_s = 5\nwind_h = {wind_h}\n\n"
@@ -182,6 +201,60 @@ fn a_positions_session_writes_its_positions_report() {
     assert!(text
         .lines()
         .all(|l| l.chars().count() <= 72 || l.starts_with('-')));
+    positions_csv_is_the_sessions_own(&dir, &doc, &order);
+}
+
+/// The Positions Test's CSV beside its text report (#2851): the watch
+/// and how it was read, the rows in the pane's order, each rate and its
+/// standard error the reading's own at the table's place, the Average the
+/// session's, and no Dynamic Poise CSV.
+fn positions_csv_is_the_sessions_own(dir: &Path, doc: &Value, order: &[&str]) {
+    use timegrapher_core::figure_text::{fixed_text, pm_text};
+    let csv = csv_report(dir, doc, "positions-report.csv").expect("a positions CSV");
+    assert!(csv_report(dir, doc, "poise-report.csv").is_none());
+    assert!(
+        csv.starts_with(
+            "Watch,Test Watch\nCalibre,\nBeat Rate (bph),28800\nLift Angle (°),52\n\n\
+             Position,Rate (s/d),Rate Standard Error (s/d),From Average (s/d),Amplitude (°),\
+             Amplitude Standard Error (°),Beat Error (ms),Beat Error Standard Error (ms)\n"
+        ),
+        "{csv}"
+    );
+    let at: Vec<usize> = order.iter().map(|p| csv.find(p).expect(p)).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{csv}");
+    let x = doc["report"]["states"][0]["x"].as_f64().unwrap();
+    assert!(
+        csv.contains(&format!("\nAverage,{},,,", fixed_text(x, 1))),
+        "{csv}"
+    );
+    for r in doc["readings"].as_array().unwrap() {
+        let m = &r["measurement"];
+        let rate = m["rate_s_per_day"].as_f64().unwrap();
+        let se = m["confidence"]["rate"]["se"].as_f64();
+        let code = match r["position"].as_str().unwrap() {
+            "CH" => "DU",
+            "CB" => "DD",
+            c => c,
+        };
+        let line = csv
+            .lines()
+            .find(|l| l.contains(&format!("{code})")))
+            .unwrap_or_else(|| panic!("{code} in {csv}"));
+        // The cells after the label, which is quoted where it holds a
+        // comma: "Crown Down (CD, 9H)".
+        let cells = match line.strip_prefix('"') {
+            Some(quoted) => quoted.split_once("\",").unwrap().1,
+            None => line.split_once(',').unwrap().1,
+        };
+        let row: Vec<&str> = cells.split(',').collect();
+        assert_eq!(row[0], fixed_text(rate, 1), "{code}: {row:?}");
+        let pm = se.and_then(|s| pm_text(s, 1)).unwrap_or_default();
+        assert_eq!(row[1], pm, "{code}: {row:?}");
+    }
+    assert!(
+        csv.contains("\nVertical less horizontal rate (s/d),"),
+        "{csv}"
+    );
 }
 
 /// A session with the four 45° stops gives the Dynamic Poise report: the
@@ -237,6 +310,18 @@ fn a_poise_session_writes_its_poise_report() {
         .all(|l| l.chars().count() <= 72 || l.starts_with('-')));
     // One Dynamic Poise test alone: no two-amplitude comparison (#2672).
     assert!(doc.get("poise_compare").is_none(), "{doc}");
+    // Its CSV (#2851): the same stops in the same order, an Average row,
+    // and the fit in core's words, quoted as one field.
+    let csv = csv_report(&dir, &doc, "poise-report.csv").expect("a poise CSV");
+    assert!(csv_report(&dir, &doc, "positions-report.csv").is_none());
+    let at: Vec<usize> = order.iter().map(|p| csv.find(p).expect(p)).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{csv}");
+    assert!(csv.contains("\nAverage,"), "{csv}");
+    assert!(
+        csv.contains(&timegrapher_core::csv::field(words, ',')),
+        "{words}\n{csv}"
+    );
+    assert!(!csv.contains("Largest Difference"), "{csv}");
 }
 
 /// Dynamic Poise tests at full wind and 24 h later, in one session, give
@@ -319,6 +404,34 @@ fn a_session_with_two_states_sets_the_later_against_full_wind() {
     assert!(ends("(Im)", &im), "{text}");
     let ie = timegrapher_core::figure_text::fixed_text(ie, 1);
     assert!(ends("(Ie)", &ie), "{text}");
+    // The CSV sets them against full wind too, with the same Im and Ie.
+    let csv = csv_report(&dir, &doc, "positions-report.csv").expect("a positions CSV");
+    assert!(
+        csv.contains("\nPosition,Rate at Full Wind (s/d),Rate at 24.0 h (s/d),"),
+        "{csv}"
+    );
+    let im = im.trim_start_matches('+');
+    assert!(csv.contains(&format!("(Im), s/d\",{im}\n")), "{csv}");
+    assert!(csv.contains(&format!("(Ie), s/d\",{ie}\n")), "{csv}");
+}
+
+/// The CSV gives the lift the figures were read at, known or not, as the
+/// app's Save as CSV… does (#2851); the text report leaves the lift out
+/// when the session file doesn't say it is known (Vernon 186 on #2923).
+#[test]
+fn the_csv_gives_the_lift_read_at_known_or_not() {
+    let dir = scratch("lift-unknown");
+    let mut toml = String::from("bph = 28800\nlift = 52\n\n");
+    for (i, pos) in ["DU", "DD"].iter().enumerate() {
+        let f = format!("{pos}.wav");
+        watch_wav(&dir.join(&f), 2.0, 270.0, i as u64 + 71);
+        toml += &entry(&f, pos, 0.0);
+    }
+    let doc = session(&dir, &toml);
+    let text = report(&doc, "positions-report.txt").expect("a positions report");
+    assert!(!text.contains("Lift Angle"), "{text}");
+    let csv = csv_report(&dir, &doc, "positions-report.csv").expect("a positions CSV");
+    assert!(csv.contains("\nLift Angle (°),52\n"), "{csv}");
 }
 
 /// Readings whose wind was not given are never pooled with full wind nor
@@ -430,6 +543,10 @@ fn a_second_session_into_one_folder_leaves_no_stale_report() {
             "{name}: the first session's {gone} is still there"
         );
         assert!(out.join(kept).exists(), "{name}");
+        // The CSV beside each goes and stays with it (#2851).
+        let csv = |txt: &str| txt.replace(".txt", ".csv");
+        assert!(!out.join(csv(gone)).exists(), "{name}: {}", csv(gone));
+        assert!(out.join(csv(kept)).exists(), "{name}: {}", csv(kept));
         assert_eq!(
             std::fs::read_to_string(out.join("notes.txt")).unwrap(),
             "mine",

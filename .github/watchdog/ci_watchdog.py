@@ -1,11 +1,13 @@
 """Re-run CI jobs that GitHub's hosted runners failed, and flag stalled CI.
 
 A failed or cancelled CI job is re-run only when GitHub's own annotation on it
-says the runner was never acquired or was lost; a job that ran and failed is
-never re-run. A job on main that failed on its own is flagged on an open
-"CI failed on main" issue: main's CI, unlike a pull request's, has no one
-waiting on it, and pull requests read only a cut of the corpus (ci.yml). Runs from ci-watchdog.yml with main's copy of this file and the
-workflow token: it reads no pull-request code. Standard library only.
+says the runner was never acquired or was lost, or the job hit its time limit
+after every step had passed; a job that ran and failed is never re-run. A job
+on main that failed on its own is flagged on an open "CI failed on main"
+issue: main's CI, unlike a pull request's, has no one waiting on it, and pull
+requests read only a cut of the corpus (ci.yml). Runs from ci-watchdog.yml
+with main's copy of this file and the workflow token: it reads no
+pull-request code. Standard library only.
 
   ci_watchdog.py completed RUN_ID   a CI run just finished
   ci_watchdog.py sweep              look for CI jobs queued too long, and
@@ -44,8 +46,10 @@ MAIN_FAILED_ISSUE = "<!-- ci-watchdog:main-failed -->"
 # GitHub's annotation on a job someone cancelled by hand.
 HAND_CANCEL = "was canceled by"
 # GitHub's annotation on a job cancelled at its timeout-minutes: a hang, never
-# a cancel for a newer run.
+# a cancel for a newer run, unless every step had passed (infra_message).
 TIME_LIMIT = "exceeded the maximum execution time"
+# Step conclusions of a job that ran to its end.
+PASSED_STEPS = {"success", "skipped"}
 # Checks that only report other jobs (ci.yml), each with the start of the
 # names of the jobs it reports: `test (ubuntu-24.04)` fails when one of
 # Linux's two test halves, `test (ubuntu-24.04 1/2)` and `2/2`, does, and
@@ -100,12 +104,24 @@ def on_main(run):
     return run.get("event") in {"push", "workflow_dispatch"} and run.get("head_branch") == "main"
 
 
-def infra_message(annotations):
-    """GitHub's message that the runner failed the job, or None."""
-    for annotation in annotations:
-        message = annotation.get("message") or ""
+def infra_message(annotations, job=None):
+    """GitHub's message that the runner failed the job, or None.
+
+    Given the job, a job cancelled at its time limit after every one of its
+    steps had passed counts too: the job finished, and GitHub lost its
+    finish (CI run 47241126048, whose `mode` job ended in 9 seconds and was
+    cancelled at its 5-minute limit). A hang leaves a step unfinished.
+    """
+    messages = [(annotation.get("message") or "").strip() for annotation in annotations]
+    for message in messages:
         if any(text in message for text in INFRA_MESSAGES):
-            return message.strip()
+            return message
+    if job is not None and job.get("conclusion") == "cancelled":
+        steps = job.get("steps") or []
+        if steps and all(step.get("conclusion") in PASSED_STEPS for step in steps):
+            for message in messages:
+                if TIME_LIMIT in message:
+                    return f"{message}, after every step had passed"
     return None
 
 
@@ -150,7 +166,7 @@ def plan(run, jobs, annotations, newer):
         return "skip", "no failed jobs"
     reasons = []
     for job in failed:
-        message = infra_message(annotations.get(job["id"], []))
+        message = infra_message(annotations.get(job["id"], []), job)
         if message is None:
             return "skip", f"{job['name']} failed on its own ({job.get('conclusion')})"
         reasons.append(f"`{job['name']}`: {message}")
@@ -170,7 +186,7 @@ def failed_on_its_own(jobs, annotations, replaced=False):
             return False
         return replaced or any(HAND_CANCEL in m for m in messages)
     return [job["name"] for job in own_failures(jobs)
-            if infra_message(annotations.get(job["id"], [])) is None
+            if infra_message(annotations.get(job["id"], []), job) is None
             and not hand_cancelled(job)]
 
 
