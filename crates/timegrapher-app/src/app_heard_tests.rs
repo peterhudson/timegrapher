@@ -101,9 +101,9 @@ fn rate_figure_at(texts: &[(String, egui::Rect)], r: &LiveReading) -> egui::Pos2
         .center()
 }
 
-/// A balance at 17,570 set to 18,000: at 2560 the whole line, at 1000
-/// its short form, and at 800 none, its hover in the Rate figure's hover
-/// (Hugh 124 on #2223). Each string whole, and the hover whole: the ±
+/// A balance at 17,570 set to 18,000: at 2560 and 1920 the whole line,
+/// at 1100 its short form, and at 1000 and 800 none, its hover in the
+/// Rate figure's hover (Hugh 124 on #2223). Each string whole, and the hover whole: the ±
 /// by the one ± rule, the percent from the unrounded heard rate.
 #[test]
 fn the_heard_line_shows_by_the_cards_room() {
