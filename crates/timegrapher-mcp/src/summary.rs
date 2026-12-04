@@ -361,8 +361,11 @@ fn take(doc: &Value) -> String {
         };
         lines.push(format!("Lift angle {l}°: {from}."));
     }
-    if let (Some(f), Some(e)) = (c["beats_found"].as_u64(), c["beats_expected"].as_u64()) {
-        lines.push(format!("{f} of {e} expected beats were found."));
+    // With no rate given, no beats are expected at one (Norm 148 on #2943).
+    match (c["beats_found"].as_u64(), c["beats_expected"].as_u64()) {
+        (Some(f), Some(e)) => lines.push(format!("{f} of {e} expected beats were found.")),
+        (Some(f), None) => lines.push(format!("{f} beats were found.")),
+        _ => {}
     }
     if let Some(n) = c["clipping"]["beats"].as_u64() {
         let pct = c["clipping"]["beat_fraction"].as_f64().unwrap_or(0.0) * 100.0;

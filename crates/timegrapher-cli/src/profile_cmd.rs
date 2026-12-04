@@ -71,7 +71,7 @@ pub fn run(file: &Path, o: &Options) -> Result<(), String> {
             "Stretch      {}–{} s{}, lift angle {} deg; times in ms from the beat",
             fixed_text(from, 1),
             fixed_text(to, 1),
-            given.map_or_else(String::new, |b| format!(" at {b} bph")),
+            crate::long::at_bph_words(given),
             o.cfg.amplitude.lift_deg
         );
         for p in profiles.iter().flatten() {

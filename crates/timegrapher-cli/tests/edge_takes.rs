@@ -123,7 +123,10 @@ fn session_reads_as_core_does(root: &Path, t: &EdgeTake, wrong: &mut Vec<String>
         same("beat error", c.beat_error_unlock_ms, "beat_error_unlock_ms");
         same("start", Some(c.start_s), "start_s");
         same("end", Some(c.end_s), "end_s");
-        same("beats", Some(c.beats as f64), "beats");
+        // The beats of a watch, as the session's JSON counts them
+        // (`session/5`, Norm 148 on #2943): 0 where none is heard.
+        let beats = c.watch_beats(read.log.bph, None).0;
+        same("beats", Some(beats as f64), "beats");
         let codes: Vec<String> = m["caveats"]
             .as_array()
             .into_iter()

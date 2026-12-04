@@ -1160,6 +1160,12 @@ pub(crate) fn bph_words(bph: Option<u32>) -> String {
     bph.map_or_else(String::new, |b| format!(", {b} bph"))
 }
 
+/// " at N bph" for the beat rate a reading gives, or nothing where it
+/// gives none, as [`bph_words`] (Norm on #2738).
+pub(crate) fn at_bph_words(bph: Option<u32>) -> String {
+    bph.map_or_else(String::new, |b| format!(" at {b} bph"))
+}
+
 /// `length_s`: the take's length ([`Read::length_s`]), its sound, not
 /// the report's span on true time (#2351). `no_rate`: what the report
 /// says in its rate's place where it gives no rate in s/d

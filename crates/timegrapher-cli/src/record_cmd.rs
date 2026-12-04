@@ -105,7 +105,8 @@ struct Check {
     #[serde(skip_serializing_if = "Option::is_none")]
     bph_set_from: Option<timegrapher_core::set_rate::BphFrom>,
     beats_found: usize,
-    beats_expected: usize,
+    /// The beats `bph` expects over the stretch read; null where `bph` is.
+    beats_expected: Option<usize>,
     rate_s_per_day: Option<f64>,
     /// The beat rate heard over the stretch read, from its rate
     /// (`bph_measured`, `bph_measured_se`; #2223).
@@ -1196,17 +1197,21 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
     // take not much longer than its settling may leave too little.
     let check = |from_s: f64, to_s: f64, bph: u32, m: Option<&session::Measurement>| {
         let heard = whole.watch_heard && m.is_some_and(|m| m.watch_heard);
-        let beats_found = m.map_or(0, |m| m.beats);
         // The scatter of the stretch read, with its breaks and masks, as
         // `session` gives it; over the whole take when that stretch gives
         // none (nothing read once settled, or too short for a window).
         let scatter_us = m.and_then(|m| m.jitter_us).or(whole.jitter_us);
         // Whether a regular beat is heard, from the same stretch.
         let watch_heard = m.map_or(whole.watch_heard, |m| m.watch_heard);
+        // The beats of a watch and the rate given, as the session's JSON
+        // counts them for the take it saves (`measure::watch_beats`, Norm
+        // 148 on #2943); with nothing read, none, and the rate as the
+        // whole take hears it.
+        let (beats_found, given) = m.map_or_else(
+            || measure::watch_beats(watch_heard, 0, bph, set.bph),
+            |m| m.watch_beats(bph, set.bph),
+        );
         let m = m.filter(|_| heard);
-        // The beats stay the session's, as `session` reads the take it
-        // saves; the rate follows `measure::watch_beats` (#2738).
-        let (_, given) = measure::watch_beats(watch_heard, beats_found, bph, set.bph);
         Check {
             bph_set: set.bph,
             bph_set_from: set.bph.and(set.bph_from),
@@ -1217,7 +1222,9 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
             timing_scatter_fraction: beats::timing_scatter_fraction(scatter_us, bph),
             bph: given,
             beats_found,
-            beats_expected: beats::expected_beats(to_s - from_s, bph).round() as usize,
+            // At the rate given: none where it would be a rate guessed
+            // from noise (Norm 148 on #2943).
+            beats_expected: given.map(|b| beats::expected_beats(to_s - from_s, b).round() as usize),
             rate_s_per_day: m.and_then(|m| m.rate_s_per_day),
             measured: m.and_then(|m| m.measured(bph)),
             amplitude_deg: m.and_then(|m| m.amplitude_deg),
@@ -1515,7 +1522,7 @@ fn print_report(r: &Report) {
             fixed_text(c.from_s, 0),
             fixed_text(c.to_s, 0),
             c.beats_found,
-            c.beats_expected,
+            c.beats_expected.map_or_else(|| "-".to_string(), |e| e.to_string()),
             c.bph.map_or_else(|| "-".to_string(), |b| b.to_string()),
             f(c.rate_s_per_day, 1, "s/d"),
             c.amplitude_deg.map_or("-".into(), |a| {
@@ -2243,7 +2250,7 @@ mod tests {
             bph: Some(28800),
             bph_set: Some(28800),
             beats_found: 8,
-            beats_expected: 8,
+            beats_expected: Some(8),
             rate_s_per_day: None,
             measured: None,
             amplitude_deg: None,

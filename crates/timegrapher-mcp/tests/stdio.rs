@@ -633,7 +633,7 @@ fn analyze_gives_the_clis_document(c: &mut Client, take: &Path) {
         "{charts}"
     );
     assert!(!charts["strip"]["amplitude"].as_array().unwrap().is_empty());
-    assert_eq!(charts["profile"]["schema"], "timegrapher.profile/1");
+    assert_eq!(charts["profile"]["schema"], "timegrapher.profile/2");
     // What limits the readings, in words for the model and for the view:
     // with no calibre given, the lift angle is assumed.
     let limits = r["_meta"]["timegrapher/limits"].as_array().unwrap();
@@ -661,7 +661,7 @@ fn sessions_checks_and_mistakes(c: &mut Client, dir: &Path, take: &Path) {
         json!({ "paths": [path(&dir.join("session"))] }),
     );
     assert!(r.get("isError").is_none(), "{r}");
-    assert_eq!(r["structuredContent"]["schema"], "timegrapher.session/4");
+    assert_eq!(r["structuredContent"]["schema"], "timegrapher.session/5");
     assert_eq!(
         r["structuredContent"]["readings"].as_array().unwrap().len(),
         3

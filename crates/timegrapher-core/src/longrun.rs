@@ -85,8 +85,7 @@ pub struct LongReport {
     /// The beats of a watch found: 0 where no regular beat is heard
     /// ([`crate::measure::watch_beats`]).
     pub beats_found: usize,
-    /// Share of the expected beats found with a clean match, 0..1: 0
-    /// where no regular beat is heard, as no beats of a watch were found.
+    /// Share of the expected beats found with a clean match, 0..1.
     pub clean_fraction: f64,
     pub clock: Option<ClockFit>,
     /// Pauses and resumes in the take; times here run on with each gap in.
@@ -179,7 +178,9 @@ pub fn analyse_with_breaks(
     breaks: &[Break],
     cfg: &LongConfig,
 ) -> LongReport {
-    // Read at the log's own rate, as at a rate set.
+    // Read at the log's own rate, which on Auto may be guessed: the
+    // caller's to withhold where no watch is heard, as `read_take` does
+    // with the rate set (Norm 148 on #2943).
     analyse_read(log, clock, clock, breaks, Some(log.bph), cfg)
 }
 
@@ -546,7 +547,6 @@ impl LongReport {
     fn count_no_watch(&mut self, bph: u32, bph_set: Option<u32>) {
         (self.beats_found, self.bph) =
             crate::measure::watch_beats(false, self.beats_found, bph, bph_set);
-        self.clean_fraction = 0.0;
     }
 
     /// Why no regular beat was heard over the run, where none was

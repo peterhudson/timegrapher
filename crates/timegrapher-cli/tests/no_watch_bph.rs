@@ -96,6 +96,8 @@ fn session(c: &Case) {
     assert_eq!(r["measurement"]["watch_heard"], false, "{}", c.at());
     assert_eq!(r["bph"], want(c.set), "session reading bph, {}", c.at());
     assert_eq!(doc["bph"], want(c.set), "session bph, {}", c.at());
+    assert_eq!(doc["schema"], "timegrapher.session/5");
+    assert_eq!(r["measurement"]["beats"], 0, "session beats, {}", c.at());
 }
 
 fn long(c: &Case) {
@@ -117,17 +119,24 @@ fn long(c: &Case) {
     assert_eq!(doc["schema"], "timegrapher.long/2");
     assert_eq!(doc["bph"], want(c.set), "long bph, {}", c.at());
     assert_eq!(doc["beats_found"], 0, "long beats_found, {}", c.at());
-    assert_eq!(
-        doc["clean_fraction"],
-        0.0,
-        "long clean_fraction, {}",
-        c.at()
-    );
     let summary: Value =
         serde_json::from_slice(&std::fs::read(out.join("summary.json")).unwrap()).unwrap();
     assert_eq!(summary["bph"], want(c.set), "summary.json bph, {}", c.at());
     assert_eq!(summary["beats_found"], 0, "summary.json beats, {}", c.at());
     assert_eq!(rows(&out.join("beats.csv")), 0, "beats.csv, {}", c.at());
+    // The HTML report's Recording row names the rate set, or none.
+    let html = std::fs::read_to_string(out.join("report.html")).unwrap();
+    let row = html
+        .split("<tr><th>Recording</th><td>")
+        .nth(1)
+        .and_then(|r| r.split("</td>").next())
+        .unwrap_or_else(|| panic!("no Recording row in report.html, {}", c.at()));
+    let named = c.set.map(|b| format!(", {b} bph"));
+    assert_eq!(row.contains("bph"), c.set.is_some(), "{row}");
+    if let Some(n) = named {
+        assert!(row.contains(&n), "{row}");
+    }
+    assert!(row.contains(", 0 beats"), "{row}");
     let text = tg(
         c.config,
         &c.args(&["long".as_ref(), c.wav.as_os_str()], &extra),
@@ -200,6 +209,20 @@ fn record(c: &Case) {
     let check = &doc["check"];
     assert_eq!(check["watch_heard"], false, "{}", c.at());
     assert_eq!(check["bph"], want(c.set), "record bph, {}", c.at());
+    assert_eq!(check["beats_found"], 0, "record beats, {}", c.at());
+    // At the rate set, the beats it expects over the stretch read; none
+    // with no rate set.
+    let span_s = check["to_s"].as_f64().unwrap() - check["from_s"].as_f64().unwrap();
+    let expected = c
+        .set
+        .map(|b| (span_s * f64::from(b) / 3600.0).round() as u64);
+    assert_eq!(
+        check["beats_expected"].as_u64(),
+        expected,
+        "record beats_expected, {}",
+        c.at()
+    );
+    assert_eq!(check["beats_expected"].is_null(), c.set.is_none());
 }
 
 /// Each surface on the noise, with no rate set (null, 0 beats) and with

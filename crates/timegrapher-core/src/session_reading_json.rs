@@ -44,6 +44,19 @@ impl Serialize for Reading {
             shape,
             reference,
         } = self;
+        // No beats of a watch where none is heard (Norm 148 on #2943,
+        // `session/5`): the document counts them as `analyze/3` does, and
+        // the measurement keeps its peaks for the readers that need them.
+        let counted;
+        let measurement = if measurement.beats == self.watch_beats() {
+            measurement
+        } else {
+            counted = Measurement {
+                beats: self.watch_beats(),
+                ..measurement.clone()
+            };
+            &counted
+        };
         Written {
             label,
             position,
@@ -65,6 +78,15 @@ impl Serialize for Reading {
 }
 
 impl Reading {
+    /// The beats of a watch this reading counts
+    /// ([`crate::measure::watch_beats`]): its measurement's beats where
+    /// a watch is heard, 0 where none is, or none yet (under 10 s, as
+    /// `analyze` counts it, #2333). What its JSON's `beats` and the
+    /// `record` check give (Norm 148 on #2943).
+    pub fn watch_beats(&self) -> usize {
+        self.measurement.watch_beats(self.bph, self.bph_set).0
+    }
+
     /// The beat rate set or heard for this reading, none where it was
     /// only guessed from noise or where the verdict hears no watch
     /// ([`crate::measure::rate_given`], Norm on #2548 and on #2669): what
@@ -78,5 +100,17 @@ impl Reading {
             m.awaiting,
         )
         .then_some(self.bph)
+    }
+}
+
+impl Measurement {
+    /// The beats of a watch this measurement counts and the beat rate it
+    /// gives, read at `bph` with `bph_set` the rate set
+    /// ([`crate::measure::watch_beats`]): a watch heard, and not still
+    /// waiting for its verdict (#2333), gives its beats and `bph`; else
+    /// 0, and the rate set or none.
+    pub fn watch_beats(&self, bph: u32, bph_set: Option<u32>) -> (usize, Option<u32>) {
+        let heard = self.watch_heard && !self.awaiting;
+        crate::measure::watch_beats(heard, self.beats, bph, bph_set)
     }
 }

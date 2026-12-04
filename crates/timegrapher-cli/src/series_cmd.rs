@@ -264,7 +264,7 @@ fn print_text(r: &Report, length_s: f64, clock: Option<&ClockFit>, no_rate: Opti
     println!(
         "Recording    {}{}{}",
         timegrapher_core::take_length::length_text(length_s),
-        r.bph.map_or_else(String::new, |b| format!(" at {b} bph")),
+        crate::long::at_bph_words(r.bph),
         if calibrated {
             ", clock corrected (tg, and a session's reference rates, read on the sound card's clock)"
         } else {
