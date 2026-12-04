@@ -290,3 +290,89 @@ fn a_dynamic_poise_table_has_the_same_columns() {
         "{text}"
     );
 }
+
+/// A reading at `p`, for a table of readings.
+fn read_at(p: Position) -> crate::session::Reading {
+    let s = crate::scenarios::steady_red(330.0, 0.0, 7);
+    let log = crate::scenarios::beat_log(&s, 7);
+    crate::session::Reading {
+        label: format!("{}.wav", p.code()),
+        position: p,
+        wind_h: None,
+        date: None,
+        notes: None,
+        duration_s: log.duration_s,
+        bph: 28_800,
+        bph_set: None,
+        bph_set_from: None,
+        measurement: session::measure(&log, None, 0.0, log.duration_s),
+        cycles: Vec::new(),
+        shape: None,
+        reference: None,
+    }
+}
+
+/// In Hour Down the CSV's position rows, its comparison and its Dynamic
+/// Poise rows read "3 Down (3D)", with no crown name and no H; Crown's
+/// as before (Vernon on #1994).
+#[test]
+fn the_csv_names_positions_as_chosen() {
+    use crate::position_names::PositionNames::{Crown, HourDown};
+    let later = six();
+    let full: Vec<SourcedFigures> = later
+        .iter()
+        .map(|f| (f.0, f.1, f.2, f.3, f.4, f.5))
+        .collect();
+    let e = Earlier {
+        figures: &full,
+        hours: WindHours::measured(24.0),
+        lifts: [Some(52.0); 2],
+    };
+    let head = Head {
+        names: HourDown,
+        ..test_head()
+    };
+    let text = positions(&head, &later, &[], Some(e), &order_of(&later), ',');
+    let poise_text = poise(
+        &head,
+        &[read_at(Position::H9), read_at(Position::H1h30)],
+        &Position::UPRIGHT,
+        ',',
+    );
+    let rows = |t: &str| -> Vec<String> {
+        t.lines()
+            .filter_map(|l| l.split(',').next())
+            .filter(|c| c.contains(" Down (") || c.contains(" Up ("))
+            .map(str::to_string)
+            .collect()
+    };
+    let (down, poise_rows) = (rows(&text), rows(&poise_text));
+    assert!(down.iter().any(|r| r == "3 Down (3D)"), "{text}");
+    // Each position twice: its table row and its comparison row.
+    assert_eq!(
+        down.iter().filter(|r| *r == "9 Down (9D)").count(),
+        2,
+        "{text}"
+    );
+    assert_eq!(
+        poise_rows,
+        ["3 Down (3D)", "7:30 Down (7:30D)"],
+        "{poise_text}"
+    );
+    for (r, t) in down.iter().chain(&poise_rows).map(|r| (r, &text)) {
+        assert!(!r.contains("Crown") && !r.contains('H'), "{r}: {t}");
+    }
+    let crown = Head {
+        names: Crown,
+        ..test_head()
+    };
+    let as_before = positions(&crown, &later, &[], Some(e), &order_of(&later), ',');
+    assert!(
+        as_before.contains("\n\"Crown Up (CU, 3H)\","),
+        "{as_before}"
+    );
+    assert!(
+        poise(&crown, &[read_at(Position::H9)], &Position::UPRIGHT, ',')
+            .contains("\nCrown Down (9H),")
+    );
+}
