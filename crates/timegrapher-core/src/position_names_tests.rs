@@ -281,3 +281,172 @@ fn the_largest_beat_error_sentence_names_its_position_as_chosen() {
     let crown = ix.beat_error_max_sentence(Crown).unwrap();
     assert!(crown.contains("Crown Right (CR, 12H)"), "{crown}");
 }
+
+/// Whether `s` holds an hour code's H: a digit then H, or H then a digit
+/// ("3H", "7H30"), read apart from the code that writes or renames them.
+fn has_h_code(s: &str) -> bool {
+    s.as_bytes()
+        .windows(2)
+        .any(|w| (w[0].is_ascii_digit() && w[1] == b'H') || (w[0] == b'H' && w[1].is_ascii_digit()))
+}
+
+/// Each hour at the top a Dynamic Poise line can name, on the half hour,
+/// is Witschi's code in Crown, Hour Up and Pendant, and in Hour Down the
+/// hour at the bottom with no H (#2940). At each of the eight stops it is
+/// the same stop's own Hour Down name (Norm on #2940: the same stop).
+#[test]
+fn an_hour_at_the_top_is_named_as_chosen() {
+    for half in 0..24 {
+        let deg = half as f64 * 15.0;
+        let code = crate::session::HOUR_CODES[half];
+        for n in [Crown, HourUp, Pendant] {
+            assert_eq!(hour_short_in(deg, n), code);
+            assert_eq!(hour_at_top_in(deg, n), format!("{code} at the top"));
+        }
+        let (short, at) = (hour_short_in(deg, HourDown), hour_at_top_in(deg, HourDown));
+        assert!(!has_h_code(&short) && !short.contains('H'), "{short}");
+        assert!(!at.contains('H') && !at.contains("at the"), "{at}");
+        assert!(at.ends_with(&format!("({short})")), "{at}");
+    }
+    for p in Position::UPRIGHT {
+        let deg = p.top_deg().unwrap();
+        assert_eq!(hour_short_in(deg, HourDown), p.short_in(HourDown), "{p:?}");
+        assert_eq!(hour_at_top_in(deg, HourDown), p.label_in(HourDown), "{p:?}");
+        assert_eq!(hour_short_in(deg, HourUp), p.short_in(HourUp), "{p:?}");
+    }
+    assert_eq!(hour_at_top_in(15.0, HourDown), "6:30 Down (6:30D)");
+    assert_eq!(
+        hour_short_in(359.0, HourDown),
+        "6D",
+        "rounds to 12H, as hour_code"
+    );
+    assert_eq!(hour_at_top_in(135.0, HourDown), "10:30 Down (10:30D)");
+}
+
+/// A four-stop fit with a clear wave and a named heavy spot: the fit's own
+/// words (poise_tests' `the_sentence_states_the_wave_then_the_heavy_spot`).
+fn clear_fit(amplitude_deg: f64) -> crate::poise::PoiseFit {
+    let pts: Vec<crate::poise::Point> =
+        [(-282.1, 0.0), (46.2, 90.0), (486.0, 180.0), (54.0, 270.0)]
+            .iter()
+            .map(|&(r, a)| crate::poise::Point {
+                angle_deg: a,
+                rate_s_per_day: r,
+                rate_se: Some(2.0),
+                amplitude_deg: Some(amplitude_deg),
+                amplitude_se: Some(1.0),
+            })
+            .collect();
+    crate::poise::fit(&pts, None).unwrap()
+}
+
+/// A fit whose stop at 7H30 has a ± that reaches the band, so its heavy
+/// spot is withheld with "At 7H30 the amplitude is …" (Norm 150 on #1994).
+fn band_fit() -> crate::poise::PoiseFit {
+    let pts: Vec<crate::poise::Point> = [
+        (0.0, 280.0, 1.0),
+        (90.0, 285.0, 1.0),
+        (225.0, 174.0, 23.5),
+        (270.0, 278.0, 1.0),
+    ]
+    .iter()
+    .map(|&(a, am, ams)| crate::poise::Point {
+        angle_deg: a,
+        rate_s_per_day: 20.0 * f64::to_radians(a).cos(),
+        rate_se: Some(0.8),
+        amplitude_deg: Some(am),
+        amplitude_se: Some(ams),
+    })
+    .collect();
+    crate::poise::fit(&pts, None).unwrap()
+}
+
+/// In Hour Down the fit's words name each hour by the hour at the bottom,
+/// as Hugh ruled on #2940, word for word.
+#[test]
+fn the_fits_words_name_hours_as_hour_down_does() {
+    let f = clear_fit(180.0);
+    assert_eq!(
+        HourDown.poise_text(&f.text),
+        "Once-round wave over 4 upright positions: 384.1 ± 1.5 s/d each way from the average, \
+         fastest at 181 ± 1° (nearest 12 Down (12D)). Twice-round terms: cos 2α +25.9 ± \
+         1.0 s/d. Amplitude 180°. Heavy spot hangs lowest in 12 Down (12D) (181 ± 1°). The \
+         heavy spot is from the fit at each position's own amplitude, so it rests on the lift \
+         angle."
+    );
+    assert_eq!(
+        HourDown.poise_text(&f.short_text),
+        "Once-round wave: 384.1 ± 1.5 s/d each way, fastest near 12 Down (12D) · at 180°"
+    );
+    assert_eq!(
+        HourDown.poise_text(&f.wave_line()),
+        "At 180°: 384.1 ± 1.5 s/d each way, fastest near 12 Down (12D)"
+    );
+    let above = clear_fit(260.0);
+    let (name, value) = above.heavy_spot_row();
+    assert_eq!(
+        (name.as_str(), HourDown.poise_text(&value).as_str()),
+        ("Heavy spot", "6 Down (6D), 1 ± 1°")
+    );
+    assert_eq!(
+        HourDown.poise_text(&band_fit().heavy_spot_line()),
+        "At 1:30 Down (1:30D) the amplitude is 174 ± 24°, so it may be near 219.5°, where \
+         poise barely moves the rate. Heavy spot not stated."
+    );
+    assert_eq!(
+        HourDown.poise_text("Fastest 12H"),
+        "Fastest 6D",
+        "the picture's fastest name"
+    );
+    assert_eq!(
+        HourDown.poise_text(
+            "Still needed: 0.5 to 1.5 times the trial, 40 ± 10° clockwise from the trial's \
+             place, seen from the back. That place hangs lowest with 4H30 at the top."
+        ),
+        "Still needed: 0.5 to 1.5 times the trial, 40 ± 10° clockwise from the trial's \
+         place, seen from the back. That place hangs lowest in 10:30 Down (10:30D).",
+        "a trial correction's place"
+    );
+}
+
+/// Every Dynamic Poise line core writes holds no H code in Hour Down, and
+/// is as it was in the other three choices (Hugh's tests on #2940).
+#[test]
+fn no_poise_line_has_an_h_in_hour_down() {
+    let fits = [clear_fit(180.0), clear_fit(260.0), band_fit()];
+    let mut lines: Vec<String> = Vec::new();
+    for f in &fits {
+        lines.extend([
+            f.text.clone(),
+            f.short_text.clone(),
+            f.heavy_text.clone(),
+            f.sentence_beside_note(),
+            f.wave_line(),
+            f.heavy_spot_row().1,
+        ]);
+    }
+    lines.extend((0..24).map(|h| crate::poise_picture::fastest_name(h as f64 * 15.0)));
+    assert!(
+        lines.iter().any(|l| has_h_code(l)),
+        "the lines do name hours"
+    );
+    for l in &lines {
+        let down = HourDown.poise_text(l);
+        assert!(!has_h_code(&down), "{down}");
+        assert!(!down.contains("at the top"), "{down}");
+        for n in [Crown, HourUp, Pendant] {
+            assert_eq!(&n.poise_text(l), l);
+        }
+    }
+}
+
+/// Only a whole hour code is renamed: not the "2H" in "12H", nor letters
+/// and figures that are not an hour, nor "at the top" without a code.
+#[test]
+fn only_a_whole_hour_code_is_renamed() {
+    let text = "12H, 12H30 and 2H; not 13H, 0H, 3HZ, A3H, 24 h, H30 or CH. The hour at the top.";
+    assert_eq!(
+        HourDown.poise_text(text),
+        "6D, 6:30D and 8D; not 13H, 0H, 3HZ, A3H, 24 h, H30 or CH. The hour at the top."
+    );
+}

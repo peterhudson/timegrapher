@@ -1522,19 +1522,24 @@ fn print_summary(s: &Session) {
 }
 
 /// The Dynamic Poise fit of each state of wind that gives one, and the
-/// two-amplitude comparison.
+/// two-amplitude comparison, with its hours named as `--position-names`
+/// chose (#2940).
 fn print_poise(s: &Session) {
     for p in &s.poise {
         println!();
-        println!("Poise {}: {}", wind_state(p.wind_h), p.fit.text);
+        println!(
+            "Poise {}: {}",
+            wind_state(p.wind_h),
+            s.names.poise_text(&p.fit.text)
+        );
     }
     if let Some(c) = &s.poise_compare {
         println!();
-        println!("Poise at two amplitudes: {}", c.text);
+        println!("Poise at two amplitudes: {}", s.names.poise_text(&c.text));
     }
     if let Some(t) = &s.poise_trial {
         println!();
-        println!("Poise trial correction: {}", t.text());
+        println!("Poise trial correction: {}", s.names.poise_text(t.text()));
     }
 }
 

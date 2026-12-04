@@ -177,7 +177,8 @@ pub fn positions(
 /// table of the upright stops in `order` with the same columns as the
 /// Positions Test's and an Average row, each stop named by the hour
 /// ([`Position::label`]), then core's words on the fit
-/// ([`poise::shown_fit`]) once there is one.
+/// ([`poise::shown_fit`]) once there is one, its hours named as `h.names`
+/// names them (#2940).
 pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> String {
     let mut out = head(h, sep);
     out.push('\n');
@@ -186,7 +187,7 @@ pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> S
     out += &table(&ix, &|p| p.poise_label_in(h.names), sep);
     if let Some(f) = poise::shown_fit(readings.iter().map(|r| (r.position, &r.measurement))) {
         out.push('\n');
-        out += &line(&[f.text], sep);
+        out += &line(&[h.names.poise_text(&f.text)], sep);
     }
     out
 }

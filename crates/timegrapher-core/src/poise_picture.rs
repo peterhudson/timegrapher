@@ -6,6 +6,7 @@
 
 use crate::figure_text::{base_digits, signed_text, true_minus};
 use crate::poise::{self, PoiseFit};
+use crate::position_names::{hour_short_in, PositionNames};
 use crate::session::{Position, Reading};
 use serde::Serialize;
 
@@ -26,9 +27,28 @@ pub fn points_key(n: usize) -> String {
     format!("Upright positions ({n})")
 }
 
+/// The plot's across axis in Hour Down, which names each stop by the
+/// hour at the bottom (Hugh on #2940).
+pub const HOUR_AXIS_DOWN: &str = "Hour at the bottom";
+
+/// The plot's across axis as `names` names the hours: [`HOUR_AXIS`], or
+/// [`HOUR_AXIS_DOWN`] in Hour Down.
+pub fn hour_axis_in(names: PositionNames) -> &'static str {
+    match names {
+        PositionNames::HourDown => HOUR_AXIS_DOWN,
+        _ => HOUR_AXIS,
+    }
+}
+
 /// The fastest hour's name over its line: "Fastest 3H".
 pub fn fastest_name(deg: f64) -> String {
-    format!("Fastest {}", poise::hour_code(deg))
+    fastest_name_in(deg, PositionNames::Crown)
+}
+
+/// [`fastest_name`] as `names` names the hours: "Fastest 3H", or
+/// "Fastest 9D" in Hour Down (#2940).
+pub fn fastest_name_in(deg: f64, names: PositionNames) -> String {
+    format!("Fastest {}", hour_short_in(deg, names))
 }
 
 /// The table's Average row's name, its rate in the cell beside it, and

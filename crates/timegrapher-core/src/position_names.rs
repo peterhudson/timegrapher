@@ -248,6 +248,110 @@ impl crate::session::Finding {
     }
 }
 
+/// An hour at the top `deg` (degrees from 12H) to the nearest half hour,
+/// in half hours from 12 (0 to 23): the one rounding
+/// [`crate::poise::hour_code`] reads too.
+pub(crate) fn top_half_hours(deg: f64) -> usize {
+    ((deg.rem_euclid(360.0) / 15.0).round() as usize) % 24
+}
+
+/// The hour at the top `deg` names, short, as the Dynamic Poise picture
+/// marks it in `names` (#2940): Witschi's "3H", or in Hour Down the hour
+/// at the bottom, "9D", which has no H.
+pub fn hour_short_in(deg: f64, names: PositionNames) -> String {
+    let top = top_half_hours(deg);
+    match names {
+        PositionNames::HourDown => format!("{}D", clock_hour((top + 12) % 24)),
+        _ => crate::session::HOUR_CODES[top].to_string(),
+    }
+}
+
+/// The hour at the top `deg` names, as the Dynamic Poise words say it in
+/// `names` (#2940): "3H at the top"; in Hour Down the hour at the bottom
+/// in full, "9 Down (9D)", and no "at the bottom" beside it, as the D says
+/// it (Hugh on #2940).
+pub fn hour_at_top_in(deg: f64, names: PositionNames) -> String {
+    match names {
+        PositionNames::HourDown => {
+            let bottom = (top_half_hours(deg) + 12) % 24;
+            format!(
+                "{} Down ({})",
+                clock_hour(bottom),
+                hour_short_in(deg, names)
+            )
+        }
+        _ => format!("{} at the top", hour_short_in(deg, names)),
+    }
+}
+
+impl PositionNames {
+    /// `text`, a Dynamic Poise line core wrote with Crown's names (the
+    /// fit's words, a comparison's, a correction's), in these names: each
+    /// position's label as [`PositionNames::rename`] gives it, and in Hour
+    /// Down each hour at the top by its hour at the bottom, with no H
+    /// (#2940, Hugh's ruling there). "Heavy spot hangs lowest with 6H at
+    /// the top" reads "Heavy spot hangs lowest in 12 Down (12D)"; "At 6H
+    /// the amplitude" reads "At 12 Down (12D) the amplitude"; "Fastest
+    /// 3H" reads "Fastest 9D". As it is in the other three.
+    pub fn poise_text(self, text: &str) -> String {
+        let text = self.rename(text);
+        if self != PositionNames::HourDown {
+            return text;
+        }
+        const AT_TOP: &str = " at the top";
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some((before, deg, after)) = next_hour_code(rest) {
+            out.push_str(before);
+            let (full, after) = match after.strip_prefix(AT_TOP) {
+                Some(a) => (true, a),
+                None => (out.ends_with("At ") || out.ends_with(" at "), after),
+            };
+            if full {
+                if let Some(head) = out.strip_suffix(" with ") {
+                    out.truncate(head.len());
+                    out.push_str(" in ");
+                }
+                out.push_str(&hour_at_top_in(deg, self));
+            } else {
+                out.push_str(&hour_short_in(deg, self));
+            }
+            rest = after;
+        }
+        out.push_str(rest);
+        out
+    }
+}
+
+/// The first of Witschi's hour codes in `text` standing alone ("3H",
+/// "10H30", not the "2H" in "12H" nor an "H" in a word): the text before
+/// it, its hour at the top in degrees, and the text after it.
+fn next_hour_code(text: &str) -> Option<(&str, f64, &str)> {
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == ':');
+    let mut from = 0;
+    while let Some(i) = text[from..].find('H').map(|i| i + from) {
+        from = i + 1;
+        let start = text[..i]
+            .rfind(|c: char| !c.is_ascii_digit())
+            .map_or(0, |j| j + 1);
+        let end = if text[i + 1..].starts_with("30") {
+            i + 3
+        } else {
+            i + 1
+        };
+        let hour: usize = match text[start..i].parse() {
+            Ok(h) if (1..=12).contains(&h) && i - start <= 2 => h,
+            _ => continue,
+        };
+        if part(text[..start].chars().next_back()) || part(text[end..].chars().next()) {
+            continue;
+        }
+        let half = (hour % 12) * 2 + usize::from(end == i + 3);
+        return Some((&text[..start], half as f64 * 15.0, &text[end..]));
+    }
+    None
+}
+
 /// Whether `label` holds `name` whole, not as part of a longer name:
 /// "Crown Up (CU, 3H)" holds "3H" and "Crown Up", not "U".
 fn holds(label: &str, name: &str) -> bool {

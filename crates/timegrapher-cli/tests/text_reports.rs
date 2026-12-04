@@ -15,9 +15,14 @@ fn scratch(name: &str) -> PathBuf {
 
 /// 40 s of a steady watch at `rate` s/d and `amplitude` degrees.
 fn watch_wav(path: &Path, rate: f64, amplitude: f64, seed: u64) {
+    watch_wav_for(path, 40.0, rate, amplitude, seed);
+}
+
+/// [`watch_wav`] for `duration_s`.
+fn watch_wav_for(path: &Path, duration_s: f64, rate: f64, amplitude: f64, seed: u64) {
     let audio = generate(
         &SynthConfig {
-            duration_s: 40.0,
+            duration_s,
             rate_s_per_day: rate,
             beat_error_ms: 0.4,
             seed,
@@ -585,4 +590,50 @@ fn the_csv_names_positions_as_chosen() {
     for r in rows {
         assert!(!r.contains("Crown") && !r.contains('H'), "{r}: {csv}");
     }
+}
+
+/// With `--position-names hour-down` a Dynamic Poise session's reports
+/// (the text, the CSV and report.html) name no hour with an H: the fit's
+/// words say the hour at the bottom, "12 Down (12D)" for 6H at the top
+/// (#2940, Hugh's ruling there). Crown's keep the hour at the top.
+#[test]
+fn a_poise_sessions_reports_name_no_h_in_hour_down() {
+    let h_code = |t: &str| {
+        t.as_bytes().windows(2).any(|w| {
+            (w[0].is_ascii_digit() && w[1] == b'H') || (w[0] == b'H' && w[1].is_ascii_digit())
+        })
+    };
+    let dir = scratch("poise-hour-down");
+    let mut toml = String::from("bph = 28800\nlift = 52\n\n");
+    let stops = ["9H", "7H30", "6H", "4H30", "3H", "1H30", "12H", "10H30"];
+    for (i, pos) in stops.iter().enumerate() {
+        let angle = 270.0 - 45.0 * i as f64;
+        // Fastest with 6H at the top, at 30 s/d each way.
+        let rate = 30.0 * f64::to_radians(angle - 180.0).cos();
+        let f = format!("{}.wav", pos.replace('H', "h"));
+        // Long enough at each stop for the wave's ±, so a fastest hour.
+        watch_wav_for(&dir.join(&f), 300.0, rate, 200.0, i as u64 + 31);
+        toml += &entry(&f, pos, 0.0);
+    }
+    let crown = session(&dir, &toml);
+    let words = crown["poise"][0]["fit"]["text"].as_str().unwrap();
+    assert!(words.contains("6H at the top"), "{words}");
+    let doc = session_with(&dir, &toml, &["--position-names", "hour-down"]);
+    assert_eq!(
+        doc["poise"][0]["fit"]["text"], words,
+        "the JSON keeps core's words as they are"
+    );
+    let text = report(&doc, "poise-report.txt").expect("a poise report");
+    let csv = csv_report(&dir, &doc, "poise-report.csv").expect("a poise CSV");
+    let html = std::fs::read_to_string(dir.join("session_report").join("report.html")).unwrap();
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (name, t) in [("text", text), ("csv", csv)] {
+        assert!(!h_code(t), "{name}: {t}");
+        assert!(!t.contains("at the top"), "{name}: {t}");
+        assert!(flat(t).contains("(nearest 12 Down (12D))"), "{name}: {t}");
+    }
+    let poise = &html[html.find("<h3>Dynamic Poise").expect("a poise section")..];
+    let poise = &poise[..poise.find("</p>").unwrap()];
+    assert!(!h_code(poise), "{poise}");
+    assert!(poise.contains("12 Down (12D)"), "{poise}");
 }

@@ -813,7 +813,8 @@ fn isochronism_section(sn: &Session) -> String {
 /// words ([`timegrapher_core::poise::PoiseFit::text`]), then the
 /// two-amplitude comparison in its own
 /// ([`timegrapher_core::poise_compare::Comparison::text`]), then the trial
-/// correction in its own ([`timegrapher_core::poise_correction::Correction::text`]).
+/// correction in its own ([`timegrapher_core::poise_correction::Correction::text`]),
+/// each with its hours named as `--position-names` chose (#2940).
 fn poise_section(sn: &Session) -> String {
     let mut body = String::new();
     for p in &sn.poise {
@@ -821,21 +822,21 @@ fn poise_section(sn: &Session) -> String {
             body,
             "<h3>Dynamic Poise, {}</h3><p>{}</p>",
             esc(&wind_words(p.wind_h)),
-            esc(&p.fit.text)
+            esc(&sn.names.poise_text(&p.fit.text))
         );
     }
     if let Some(c) = &sn.poise_compare {
         let _ = write!(
             body,
             "<h3>Dynamic Poise at two amplitudes</h3><p>{}</p>",
-            esc(&c.text)
+            esc(&sn.names.poise_text(&c.text))
         );
     }
     if let Some(t) = &sn.poise_trial {
         let _ = write!(
             body,
             "<h3>Dynamic Poise trial correction</h3><p>{}</p>",
-            esc(t.text())
+            esc(&sn.names.poise_text(t.text()))
         );
     }
     body

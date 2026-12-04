@@ -1445,3 +1445,51 @@ fn nuts_and_weights_are_named_in_the_dialog_and_the_count() {
         assert!(words.contains(&kind.words().to_string()), "{words:?}");
     }
 }
+
+/// In Hour Down the Balance view names the stop with 12 at the top by its
+/// hour at the bottom, "6D", and Record Trial…'s place by its own Hour
+/// Down name, with no H anywhere; Crown's as before (#2940).
+#[test]
+fn hour_down_names_the_balance_views_hours_with_no_h() {
+    use super::super::position::{set_names, Names};
+    let h_code = |t: &str| {
+        t.as_bytes().windows(2).any(|w| {
+            (w[0].is_ascii_digit() && w[1] == b'H') || (w[0] == b'H' && w[1].is_ascii_digit())
+        })
+    };
+    let ctx = themed();
+    set_names(&ctx, Names::HourDown);
+    let b = input(Some(screwed(4)));
+    let mut shapes = Vec::new();
+    for f in 0..2 {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::splat(440.0),
+            )),
+            time: Some(f as f64),
+            ..Default::default()
+        };
+        shapes = ctx
+            .run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::splat(400.0), egui::Sense::hover());
+                    balance_view(ui, rect, &b, Some(0.0));
+                });
+            })
+            .shapes;
+    }
+    let shown = texts(&shapes);
+    assert!(shown.iter().any(|t| t.0 == "6D"), "{shown:?}");
+    assert!(!shown.iter().any(|t| h_code(&t.0)), "{shown:?}");
+    let d = TrialDialog {
+        take: std::path::PathBuf::new(),
+        balance: screwed(4),
+        heavy_deg: 0.0,
+        back_deg: 45.0,
+        act: Act::TurnedOut,
+    };
+    assert_eq!(trial_place_in(&d, Names::HourDown), "10:30 Down (10:30D)");
+    assert_eq!(trial_place_in(&d, Names::Crown), "4H30 at the top");
+}
