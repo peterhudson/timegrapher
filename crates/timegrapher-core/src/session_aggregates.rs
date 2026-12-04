@@ -363,6 +363,14 @@ impl StateIndices {
             .map(|m| m.words_pm(self.beat_error_max_se()))
     }
 
+    /// [`Self::beat_error_max_words`] as the sentence under a positions
+    /// table and in its CSV: "Largest beat error: 0.70 ± 0.03 ms in Crown
+    /// Left (CL, 6H)." (#2886, #2851).
+    pub fn beat_error_max_sentence(&self) -> Option<String> {
+        self.beat_error_max_words()
+            .map(|w| format!("Largest beat error: {w}."))
+    }
+
     /// The one note under a positions table on its Beat Error average
     /// (Hugh on #2154 and #2349): none when it would say nothing the
     /// cells don't (every position from the chosen source, or one

@@ -895,7 +895,19 @@ CSV…** saves the watch's name, its calibre, beat rate and lift angle,
 when the test began and its settling and measuring times, then the
 table, the averages, the largest differences and those lines, as a CSV file a
 spreadsheet opens; **Copy** puts the same on the clipboard with tabs
-between the columns. **Save as Text…** saves the plain-text report core
+between the columns. Both are written by core `csv_report::positions`,
+the one writer `timegrapher session` uses for `positions-report.csv`
+(#2851). Units are in brackets in every head (`Beat Rate (bph)`,
+`Rate (s/d)`). Each Rate, Amplitude and Beat Error has a Standard Error
+column after it: the text the table writes after its "±", at the
+figure's place and rounded up (core `figure_text::pm_text`), empty where
+the table shows no ± and on the Average, Largest Difference and From
+Average cells. Under the table come the vertical less horizontal
+figures, the largest beat error line and the notes, one to a line. The
+file is named as Save as Text… names its own, with `.csv` ("Test Watch
+Positions Test 2026-12-02 17.26.csv"), and is UTF-8 opening with a
+byte-order mark, so Excel reads `°` and an accented watch name; Copy's
+text has no mark. **Save as Text…** saves the plain-text report core
 `text_report::positions` writes, the one `timegrapher session` writes as
 `positions-report.txt`: the watch, the Date (the take's start, from its
 name, or the test's own start before the take is saved), calibre, beat

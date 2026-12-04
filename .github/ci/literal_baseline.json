@@ -137,7 +137,7 @@
     },
     "crates/timegrapher-app/src/guided.rs": {
      "bounds": 13,
-     "comparisons": 1,
+     "comparisons": 0,
      "constants": 4,
      "defaults": 0
     },
@@ -276,7 +276,7 @@
    },
    "total": {
     "bounds": 99,
-    "comparisons": 85,
+    "comparisons": 84,
     "constants": 62,
     "defaults": 2
    }
