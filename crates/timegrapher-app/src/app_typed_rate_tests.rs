@@ -6,8 +6,9 @@ use super::tests::themed;
 use super::*;
 use timegrapher_core::synth::{generate, SynthConfig};
 
-/// Core's refusal, as the status bar gives it.
-const REFUSED: &str = "Beat rate must be a whole number from 12000 to 72000 bph";
+/// Core's refusal, as the status bar gives it: 48 characters or fewer,
+/// so it is never cut there (Hugh 124 on #2950).
+const REFUSED: &str = "Beat rate: a whole number, 12000 to 72000 bph";
 
 /// One frame of the bench 1920 wide, with `events`; the texts drawn.
 fn frame(app: &mut TimegrapherApp, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<String> {
@@ -84,13 +85,19 @@ fn a_refused_rate_keeps_the_rate_and_says_why() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.bench.take.bph = Some(18_000);
     app.reset_session(48000, "syn".into());
-    for typed in ["11999", "72001", "17570.5", "abc"] {
+    assert!(REFUSED.chars().count() <= 48);
+    assert_eq!(readouts::error_short(REFUSED), format!("{REFUSED}…"));
+    for typed in ["11999", "72001", "17570.5", "abc", "80000"] {
         app.message = None;
         type_rate(&mut app, &ctx, typed);
         assert_eq!(app.bench.take.bph, Some(18_000), "{typed}");
         assert_eq!(app.message, Some((REFUSED.to_string(), true)), "{typed}");
         let texts = frame(&mut app, &ctx, vec![]);
         assert!(texts.iter().any(|t| t == "18000 bph"), "{typed}: {texts:?}");
+        // The status bar shows the words whole, its "…" opening the
+        // message (Hugh 124 on #2950).
+        let shown = format!("{REFUSED}…");
+        assert!(texts.contains(&shown), "{typed}: {texts:?}");
     }
     type_rate(&mut app, &ctx, "17570");
     assert_eq!(app.bench.take.bph, Some(17_570));

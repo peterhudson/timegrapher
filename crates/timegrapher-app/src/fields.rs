@@ -554,7 +554,7 @@ mod tests {
     /// the box puts back the rate it had (Hugh 124 on #2224).
     #[test]
     fn a_typed_beat_rate_is_refused_not_clamped() {
-        let refused = "Beat rate must be a whole number from 12000 to 72000 bph";
+        let refused = "Beat rate: a whole number, 12000 to 72000 bph";
         assert_eq!(timegrapher_core::input_domain::bph_refused_text(), refused);
         for typed in ["11999", "72001", "17570.5", "abc"] {
             let (set, after) = bph_typed(Some(18_000), typed);

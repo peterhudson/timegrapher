@@ -31,6 +31,9 @@ impl LiveAnalyzer {
         was.held = Held::default();
         was.stop_reading_as_file();
         was.cfg.analysis.bph = set;
+        // Its rate's source as its rate is now: `set_bph` has already
+        // named the new one's (Norm 149 on #2950).
+        was.cfg.analysis.bph_from = crate::set_rate::BphFrom::of(set, None, None);
         let until = self.total + (HELD_S * self.fs).round() as u64;
         self.held = Held(Some((Box::new(was), until)));
     }

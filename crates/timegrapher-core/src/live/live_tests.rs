@@ -2239,3 +2239,33 @@ fn an_opened_take_set_to_its_rate_and_back_to_auto_keeps_its_beats() {
     set.set_bph(None);
     assert!(set.beats().is_empty(), "Auto listens afresh");
 }
+
+/// Live at 28,800 set, then 17,570 typed, then 28,800 again: the reading
+/// held from before comes back with its rate named standard, as it was,
+/// never the typed rate's source (Norm 149 on #2950).
+#[test]
+fn a_held_reading_comes_back_with_its_rates_source() {
+    use crate::set_rate::BphFrom;
+    let watch = generate(
+        &SynthConfig {
+            duration_s: 20.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let mut cfg = LiveConfig::default();
+    cfg.analysis.bph = Some(28_800);
+    cfg.analysis.bph_from = BphFrom::of(Some(28_800), None, None);
+    let mut a = LiveAnalyzer::new(48_000, cfg);
+    for c in watch.samples.chunks(4800) {
+        a.push(c);
+    }
+    let beats = a.beats().len();
+    assert!(beats > 100, "{beats}");
+    a.set_bph(Some(17_570));
+    assert_eq!(a.cfg.analysis.bph_from, Some(BphFrom::Typed));
+    a.set_bph(Some(28_800));
+    assert_eq!(a.beats().len(), beats, "the held reading back");
+    assert_eq!(a.cfg.analysis.bph_from, Some(BphFrom::Standard));
+}

@@ -14,10 +14,15 @@ pub const BPH_RANGE: std::ops::RangeInclusive<u32> = 12_000..=72_000;
 /// Why a beat rate outside [`BPH_RANGE`] is refused.
 pub const BPH_RANGE_TEXT: &str = "beat rate must be a whole number from 12000 to 72000 bph";
 
-/// [`BPH_RANGE_TEXT`] as a sentence of its own, first letter capitalised:
-/// the app's status bar where a typed rate is refused (Hugh 124 on #2224).
+/// Why a beat rate typed in the app is refused, short enough for its
+/// status bar to show whole (Hugh 124 on #2950): [`BPH_RANGE`]'s rule,
+/// from its ends. [`BPH_RANGE_TEXT`] stays the command line's.
 pub fn bph_refused_text() -> String {
-    crate::reading_text::capitalised(BPH_RANGE_TEXT)
+    format!(
+        "Beat rate: a whole number, {} to {} bph",
+        BPH_RANGE.start(),
+        BPH_RANGE.end()
+    )
 }
 
 /// Why a beat rate `whose` gives (`the IWC 9520's`, `Grandpa's`) is
@@ -237,6 +242,15 @@ mod tests {
         for t in ["17570.5", "17570.0", "abc", "", "-18000", "11999", "72001"] {
             assert_eq!(bph_text(t), Err(BPH_RANGE_TEXT.to_string()), "{t}");
         }
+    }
+
+    /// The app's refusal names the range's ends, short enough for the
+    /// status bar to show whole (Hugh 124 on #2950).
+    #[test]
+    fn a_typed_rate_refused_is_said_in_48_characters() {
+        let t = bph_refused_text();
+        assert_eq!(t, "Beat rate: a whole number, 12000 to 72000 bph");
+        assert!(t.chars().count() <= 48, "{t}");
     }
 
     /// The range runs from the slowest standard rate to the fastest.

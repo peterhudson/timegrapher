@@ -1479,7 +1479,10 @@ impl TimegrapherApp {
         // the room it takes at the end of the row: as wide as its words.
         let bph_set = self.bph_set_by_calibre();
         let shown = self.bph_shown(auto);
-        let text_w = words_w(ui, &shown);
+        // Never narrower than the widest rate typed, so a bare "Auto"
+        // shows every digit as it is typed (Walter 164 on #2950).
+        let widest = format!("{} bph", timegrapher_core::input_domain::BPH_RANGE.end());
+        let text_w = words_w(ui, &shown).max(words_w(ui, &widest));
         let sp = ui.spacing();
         let bph_w = if bph_set {
             text_w + 4.0
