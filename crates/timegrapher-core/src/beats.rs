@@ -1891,7 +1891,8 @@ mod tests {
     /// one mean over the 10 s, that rise outweighed the beats at short lags
     /// and every rate here guessed 72,000 at 16 dB (Norm 147 on #2937).
     /// The level is taken off over [`GUESS_LEVEL_S`], so each guesses its
-    /// own rate, as it does with no fade.
+    /// own rate, as it does with no fade; at 12 dB too, where a longer
+    /// span did not.
     #[test]
     fn a_watch_fading_in_guesses_its_own_rate() {
         let fs = 48_000.0;
@@ -1914,6 +1915,23 @@ mod tests {
                 let env = crate::dsp::envelope(&x, fs, &e);
                 assert_eq!(guess_bph(&env, fs), bph, "{bph} bph, {ramp_s} s fade");
             }
+        }
+        // In a quieter room, 12 dB, a span of 0.5 s in place of one beat
+        // of the slowest standard rate guessed 72,000 for these (Vernon
+        // 199 on #2960).
+        for bph in [14_400, 17_280, 18_000] {
+            let c = crate::synth::SynthConfig {
+                duration_s: 24.0,
+                bph,
+                snr_db: 12.0,
+                ..Default::default()
+            };
+            let mut x = crate::synth::generate(&c, |_| 280.0, |_| 0.0).samples;
+            for (i, v) in x.iter_mut().enumerate() {
+                *v *= (i as f64 / fs / 0.5).min(1.0) as f32;
+            }
+            let env = crate::dsp::envelope(&x, fs, &e);
+            assert_eq!(guess_bph(&env, fs), bph, "{bph} bph, 12 dB, 0.5 s fade");
         }
     }
 
