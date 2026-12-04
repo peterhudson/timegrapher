@@ -344,8 +344,9 @@ impl StateIndices {
     /// The ± of the largest beat error ([`Self::beat_error_max`]): the ±
     /// of its named position's figure, the mean of that position's
     /// readings ([`mean_se`]); for a position read once, the ± its row
-    /// writes (Norm 138 on #2885: the largest gets no method of its own). `None` where there is no largest, or
-    /// that position's figure has no ± ([`FigureSes`]).
+    /// writes (Norm 138 on #2885: the largest gets no method of its own).
+    /// `None` where there is no largest, or that position's figure has no
+    /// ± ([`FigureSes`]).
     pub fn beat_error_max_se(&self) -> Option<f64> {
         let max = self.beat_error_max?;
         self.positions
@@ -363,11 +364,21 @@ impl StateIndices {
             .map(|m| m.words_pm(self.beat_error_max_se()))
     }
 
-    /// The one note under a positions table on its Beat Error average
-    /// (Hugh on #2154 and #2349): none when it would say nothing the
-    /// cells don't (every position from the chosen source, or one
-    /// position read); else the rows left out of the average, or why
-    /// there is none. `name` names a row as the caller's table does.
+    /// [`Self::beat_error_max_words`] as the sentence under a positions
+    /// table and in its CSV: "Largest beat error: 0.70 ± 0.03 ms in Crown
+    /// Left (CL, 6H)." (#2886, #2851).
+    pub fn beat_error_max_sentence(&self) -> Option<String> {
+        self.beat_error_max_words()
+            .map(|w| format!("Largest beat error: {w}."))
+    }
+
+    /// The one note under a positions table on its Beat Error figures
+    /// across positions: the average, the largest difference and the
+    /// largest beat error, named as one group as the Dynamic Poise table
+    /// has only the average (Hugh on #2154, #2349 and #2887). None when
+    /// it would say nothing the cells don't (every position from the
+    /// chosen source, or one position read); else the rows those figures
+    /// leave out, or why there is no average. `name` names a row as the caller's table does.
     pub fn beat_error_note(&self, name: impl Fn(Position) -> String) -> Option<String> {
         if self.positions.len() < MEAN_LEAST_POSITIONS {
             return None;
@@ -420,7 +431,7 @@ impl StateIndices {
             .collect();
         (count > 0).then(|| {
             format!(
-                "The Beat Error average is over the {} positions read from {}; {}, {} left out.",
+                "The Beat Error figures across positions use only the {} positions read from {}; {}, {} left out.",
                 used.len(),
                 from(source),
                 // Each clause ends in its own phrase: ", and " between two
@@ -1070,7 +1081,7 @@ mod tests {
         ];
         assert_eq!(
             note(&one_out).unwrap(),
-            "The Beat Error average is over the 5 positions read from the unlock; \
+            "The Beat Error figures across positions use only the 5 positions read from the unlock; \
              Crown Down (CD, 9H), read from the drop, is left out."
         );
         let two_out = [
@@ -1081,7 +1092,7 @@ mod tests {
         ];
         assert_eq!(
             note(&two_out).unwrap(),
-            "The Beat Error average is over the 2 positions read from the unlock; \
+            "The Beat Error figures across positions use only the 2 positions read from the unlock; \
              Crown Down (CD, 9H) and Crown Up (CU, 3H), read from the drop, are left out."
         );
         let unrecorded = [
@@ -1091,7 +1102,7 @@ mod tests {
         ];
         assert_eq!(
             note(&unrecorded).unwrap(),
-            "The Beat Error average is over the 2 positions read from the unlock; \
+            "The Beat Error figures across positions use only the 2 positions read from the unlock; \
              Dial Up (DU), with no source recorded, is left out."
         );
         let both = [
@@ -1102,7 +1113,7 @@ mod tests {
         ];
         assert_eq!(
             note(&both).unwrap(),
-            "The Beat Error average is over the 2 positions read from the unlock; \
+            "The Beat Error figures across positions use only the 2 positions read from the unlock; \
              Crown Down (CD, 9H), read from the drop, and Dial Up (DU), with no source \
              recorded, are left out."
         );
@@ -1181,7 +1192,7 @@ mod tests {
         ];
         assert_eq!(
             note(&three_out).unwrap(),
-            "The Beat Error average is over the 3 positions read from the unlock; \
+            "The Beat Error figures across positions use only the 3 positions read from the unlock; \
              Crown Down (CD, 9H), Crown Left (CL, 6H) and Crown Right (CR, 12H), read \
              from the drop, are left out."
         );

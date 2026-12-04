@@ -284,9 +284,8 @@ pub fn check(audio: &Audio, cfg: &DiagnoseConfig) -> SignalCheck {
         // condition, named however well they time (#772), that leaves the
         // readings to `analyze`.
         let (title, evidence) = if !read.watch_heard {
-            let reason = crate::measure::no_watch_reason_in(&read.caveats).unwrap_or_default();
             (
-                crate::measure::no_watch_text(reason, read.jitter_us, read.bph_set),
+                crate::measure::no_watch_said(&read.caveats, read.jitter_us, read.bph_set),
                 signal.clone(),
             )
         } else {

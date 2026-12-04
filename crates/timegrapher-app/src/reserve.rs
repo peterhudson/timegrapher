@@ -962,17 +962,17 @@ fn hour_rows(hours: &[power_reserve::Hour]) -> Vec<[Cell; 6]> {
 /// as every surface says it (#1967, the end of a run-down). None for an
 /// hour with a figure, or with nothing heard.
 fn unread_row(h: &power_reserve::Hour) -> Option<[Cell; 6]> {
-    use timegrapher_core::measure::{no_watch_reason_in, no_watch_text, NO_WATCH_TITLE};
+    use timegrapher_core::measure::{no_watch_reason_in, no_watch_said, NO_WATCH_TITLE};
     let none = h.rate_s_per_day.is_none() && h.amplitude_deg.is_none();
     if !none || h.beat_error_ms.is_some() || h.read_s <= 0.0 {
         return None;
     }
     let (head, why) = match no_watch_reason_in(&h.caveats) {
-        Some(r) => (
+        Some(_) => (
             NO_WATCH_TITLE.to_string(),
             format!(
                 "{}. {}",
-                no_watch_text(r, None, h.bph).trim_end_matches('.'),
+                no_watch_said(&h.caveats, None, h.bph).trim_end_matches('.'),
                 timegrapher_core::session::NO_READINGS
             ),
         ),

@@ -513,9 +513,38 @@ impl Measurement {
     /// a guided test's position measured while listening heard another
     /// watch (#2448). It gives no readings
     /// ([`Self::heard_at_another_rate`]).
+    ///
+    /// At a rate set, the reading says where the set rate disagrees with
+    /// the beat rate heard ([`crate::set_rate::disagrees_with`], #2338): a log
+    /// keeps no guess, so only where the lock's rate
+    /// ([`crate::analysis::lock_rate_of`]) is out of reach of the rate
+    /// set, naming the beat rate heard over this reading
+    /// ([`crate::set_rate::disagrees_with`]).
     pub fn judge_lock(&mut self, bph_set: Option<u32>, log: &BeatLog) {
         if crate::analysis::lock_off_standard(bph_set, log) {
             self.read_off_standard(log.bph);
+        }
+        let no_watch = crate::measure::no_watch_reason_in(&self.caveats);
+        let heard = crate::set_rate::disagrees_with(
+            bph_set,
+            (
+                crate::set_rate::judged(self.watch_heard, no_watch),
+                self.awaiting,
+            ),
+            no_watch != Some(crate::measure::NoWatchReason::SkipsPlaces)
+                && crate::measure::skipped_places::holds_every_place(
+                    &log.beats[stretch_beats(&log.beats, self.start_s, self.end_s)],
+                    self.start_s,
+                ),
+            None,
+            crate::analysis::lock_rate_of(log),
+            self.measured(log.bph).map(|m| m.bph),
+        );
+        if let Some(heard) = heard {
+            crate::measure::add(
+                &mut self.caveats,
+                crate::measure::Caveat::SetRateDisagrees { heard },
+            );
         }
         let other = self
             .rate_s_per_day
@@ -1928,11 +1957,7 @@ pub fn no_regular_beat_in(m: &Measurement, bph_set: Option<u32>) -> String {
     if let Some(heard) = other {
         return format!("Heard at {heard} bph, not at the test's beat rate");
     }
-    crate::measure::no_watch_text(
-        crate::measure::no_watch_reason_in(&m.caveats).unwrap_or_default(),
-        m.jitter_us,
-        bph_set,
-    )
+    crate::measure::no_watch_said(&m.caveats, m.jitter_us, bph_set)
 }
 
 #[expect(

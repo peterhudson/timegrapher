@@ -855,6 +855,12 @@ positions test:
   have readings: the average rate, amplitude and beat error over the
   positions read (with "n of 6" in Duration), then the highest of each
   less the lowest.
+- **Under the table,** the lines the table under a test gives (#2917),
+  from the same core values over the six: the largest beat error with
+  its ± and position (core `StateIndices::beat_error_max_words`),
+  vertical less horizontal for rate and amplitude (DVH), and core's note
+  on any row the Beat Error figures leave out
+  (`StateIndices::beat_error_note`). The 45° stops are in none of them.
 - The figures are core `session::positions_table`'s: each position's
   stretches read together, the time between them left out as a mask is.
   While listening the table is read again every second, in the
@@ -895,7 +901,19 @@ CSV…** saves the watch's name, its calibre, beat rate and lift angle,
 when the test began and its settling and measuring times, then the
 table, the averages, the largest differences and those lines, as a CSV file a
 spreadsheet opens; **Copy** puts the same on the clipboard with tabs
-between the columns. **Save as Text…** saves the plain-text report core
+between the columns. Both are written by core `csv_report::positions`,
+the one writer `timegrapher session` uses for `positions-report.csv`
+(#2851). Units are in brackets in every head (`Beat Rate (bph)`,
+`Rate (s/d)`). Each Rate, Amplitude and Beat Error has a Standard Error
+column after it: the text the table writes after its "±", at the
+figure's place and rounded up (core `figure_text::pm_text`), empty where
+the table shows no ± and on the Average, Largest Difference and From
+Average cells. Under the table come the vertical less horizontal
+figures, the largest beat error line and the notes, one to a line. The
+file is named as Save as Text… names its own, with `.csv` ("Test Watch
+Positions Test 2026-12-02 17.26.csv"), and is UTF-8 opening with a
+byte-order mark, so Excel reads `°` and an accented watch name; Copy's
+text has no mark. **Save as Text…** saves the plain-text report core
 `text_report::positions` writes, the one `timegrapher session` writes as
 `positions-report.txt`: the watch, the Date (the take's start, from its
 name, or the test's own start before the take is saved), calibre, beat

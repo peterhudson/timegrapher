@@ -21,7 +21,7 @@ struct Lock {
     template: crate::templates::Template,
     /// With a rate set, the rate guessed from the sound it locked on in,
     /// read without the set rate ([`beats::guess_bph`]): what
-    /// [`crate::set_rate::disagrees`] judges the set rate against.
+    /// [`crate::set_rate::disagrees_with`] judges the set rate against.
     guessed: Option<u32>,
     /// The Tick and Tock check, profiles and the snippets they are cut
     /// from, as they stood when the lock was found: put back when the
@@ -103,22 +103,46 @@ impl LiveAnalyzer {
     }
 
     /// The beat rate heard that the rate set disagrees with at `t`
-    /// ([`crate::set_rate::disagrees`], Norm on #2326), as a take's
+    /// ([`crate::set_rate::disagrees_with`], Norm on #2326), as a take's
     /// reading judges it: judged once per lock, on its rate
     /// ([`Self::lock_and_rate_at`]) and the rate guessed when it locked
     /// on, so a watch running down keeps one verdict; only where the
-    /// reading hears a watch (`watch_heard`) and the take's verdict no
+    /// set rate is judged ([`crate::set_rate::judged`] on the reading's
+    /// `no_watch` reason, none where a watch is heard) and the take's verdict no
     /// longer waits at `t` ([`measure::awaiting_verdict`] on the sound
     /// heard, as [`Self::verdict_at`] reads it). Under (b) the lock's beat
     /// rate heard is named. None on Auto and for an imported beat log's
     /// beats, which no lock of this engine's holds.
-    pub(super) fn set_rate_heard(&self, t: f64, watch_heard: bool) -> Option<u32> {
+    pub(super) fn set_rate_heard(
+        &self,
+        t: f64,
+        no_watch: Option<measure::NoWatchReason>,
+    ) -> Option<u32> {
         let set = self.cfg.analysis.bph?;
         let (lock, rate) = self.lock_and_rate_at(t)?;
         let measured = crate::timing::MeasuredRate::of(lock.bph, rate, None).map(|m| m.bph);
         let awaiting = measure::awaiting_verdict(self.heard_cuts().heard_s(t));
-        let verdict = (watch_heard, awaiting);
-        crate::set_rate::disagrees(Some(set), verdict, lock.guessed?, rate, measured)
+        let verdict = (
+            crate::set_rate::judged(no_watch.is_none(), no_watch),
+            awaiting,
+        );
+        // The lock's beats so far, where the reading's own stretch can be
+        // too short to say whether they fall on every place.
+        let lock_beats = {
+            let a = self.beats.partition_point(|b| b.time < lock.from_s);
+            let z = self.beats.partition_point(|b| b.time <= t);
+            &self.beats[a..z.max(a)]
+        };
+        let every_place = no_watch != Some(measure::NoWatchReason::SkipsPlaces)
+            && measure::skipped_places::holds_every_place(lock_beats, lock.from_s);
+        crate::set_rate::disagrees_with(
+            Some(set),
+            verdict,
+            every_place,
+            lock.guessed,
+            rate,
+            measured,
+        )
     }
 
     /// Whether the lock that holds at `t` (the latest found by then) is
