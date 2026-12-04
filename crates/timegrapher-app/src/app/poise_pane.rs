@@ -333,6 +333,15 @@ impl TimegrapherApp {
             .unwrap_or_default()
     }
 
+    /// With no test on the Bench, the take's marks beyond its table: the
+    /// stop settling now and those ended within their Settle (#2966).
+    pub(super) fn poise_marks(&self, ctx: &egui::Context) -> Option<guided::FreeMarks> {
+        if self.bench.test.guided.is_some() {
+            return None;
+        }
+        self.free_table_shown(ctx).map(|t| self.free_marks(&t))
+    }
+
     /// The pane's toolbar, with the Info toggle pinned at its right.
     pub(super) fn poise_tools(&mut self, ui: &mut egui::Ui, title: &str) {
         let mut info = self.bench.panes_view.poise_info;
@@ -377,6 +386,7 @@ impl TimegrapherApp {
             });
         let kept = self.poise_kept(ui.ctx());
         let short = self.poise_short(ui.ctx());
+        let marks = self.poise_marks(ui.ctx());
         // The test set against the one on show, read as needed (#2672).
         let other = self.poise_other(ui.ctx());
         let compared = {
@@ -399,12 +409,12 @@ impl TimegrapherApp {
             let heavy = heavy_deg(guided::poise_fit(&readings).as_ref());
             (self.poise_balance_in(ui.ctx(), &readings, heavy), heavy)
         });
-        let (action, pressed) = poise_body(
+        let (action, pressed) = poise_body_marked(
             ui,
             (self.poise_test(), phase, live.as_ref()),
             (
                 kept.as_deref(),
-                &short,
+                (&short, marks.as_ref()),
                 self.bench.test.guided.is_none() && !self.running(),
             ),
             amp_now.as_deref(),
@@ -426,22 +436,50 @@ impl TimegrapherApp {
 }
 
 /// A take's stops with no test on the Bench: those read, those marked
-/// under 10 s (label, duration), and whether it is done.
+/// under 10 s (label, duration) with the take's marks (#2966), and
+/// whether it is done.
 type Kept<'a> = (
+    Option<&'a [timegrapher_core::session::Reading]>,
+    (&'a [(String, f64)], Option<&'a guided::FreeMarks>),
+    bool,
+);
+
+/// [`Kept`] as before #2966, with no marks.
+#[cfg(test)]
+type KeptUnmarked<'a> = (
     Option<&'a [timegrapher_core::session::Reading]>,
     &'a [(String, f64)],
     bool,
 );
 
-/// The pane's body under its toolbar; what a banner button asked for.
+/// [`poise_body_marked`] with no marks beyond the take's table, as before
+/// #2966.
+#[cfg(test)]
 fn poise_body(
+    ui: &mut egui::Ui,
+    test: (
+        Option<&guided::Test>,
+        Option<guided::Phase>,
+        Option<&guided::FreeCell>,
+    ),
+    (kept, short, done): KeptUnmarked<'_>,
+    amp_now: Option<&str>,
+    views: ([bool; 3], bool, Option<&BalanceIn>),
+    settings: ((f64, f64), Option<&Compared>, bool),
+) -> (Option<guided::Action>, Option<BalanceAction>) {
+    let kept = (kept, (short, None), done);
+    poise_body_marked(ui, test, kept, amp_now, views, settings)
+}
+
+/// The pane's body under its toolbar; what a banner button asked for.
+fn poise_body_marked(
     ui: &mut egui::Ui,
     (test, phase, live): (
         Option<&guided::Test>,
         Option<guided::Phase>,
         Option<&guided::FreeCell>,
     ),
-    (kept, short, done): Kept<'_>,
+    (kept, (short, marks), done): Kept<'_>,
     amp_now: Option<&str>,
     (view, info, balance): ([bool; 3], bool, Option<&BalanceIn>),
     ((settle_s, measure_s), compared, ready): ((f64, f64), Option<&Compared>, bool),
@@ -450,11 +488,16 @@ fn poise_body(
         Some(t) => t.readings_so_far(),
         None => kept.unwrap_or_default(),
     };
+    // The take's own table shows from its first upright stop marked, read
+    // or not (#2966).
+    let free = marks.filter(|_| test.is_none()).map(|m| (short, m));
+    let shown =
+        kept.is_some() || free.is_some_and(|(short, m)| !short.is_empty() || m.upright_marked());
     let fit = guided::poise_fit(readings);
     let mean = guided::poise_mean(readings);
     let bottom = ui.available_rect_before_wrap().bottom();
     let layout = test_body::Layout {
-        table_ws: guided::poise_table_ws(ui, readings, live),
+        table_ws: guided::poise_table_ws(ui, readings, live, free),
         result_min_w: PICTURE_MIN_W,
         info_beside_w: INFO_BESIDE_W,
         rule_h: PICTURE_H,
@@ -480,7 +523,7 @@ fn poise_body(
     // With every view off and the about text in the table's place, nothing
     // under it: the about text already says when the wave is fitted (Hugh
     // 113 on #2858).
-    let about_only = layout.under && test.is_none() && kept.is_none() && compared.is_none();
+    let about_only = layout.under && test.is_none() && !shown && compared.is_none();
     let picture = |ui: &mut egui::Ui| {
         if about_only {
             return;
@@ -508,7 +551,7 @@ fn poise_body(
         notes.insert(0, c.text.clone());
     }
     let info_part = |ui: &mut egui::Ui| info_panel(ui, (fit.as_ref(), &unfitted), &notes);
-    let kept_table = |ui: &mut egui::Ui| guided::poise_table(ui, readings, short);
+    let kept_table = |ui: &mut egui::Ui| guided::poise_table(ui, readings, (short, marks));
     let two_table = |ui: &mut egui::Ui| {
         if let Some(c) = compared {
             poise_compare::compare_table(ui, c.low_high(readings));
@@ -527,9 +570,7 @@ fn poise_body(
         &test_body::Parts {
             about: about_text(settle_s, measure_s, ready),
             table: compared.map(|_| &two_table as &dyn Fn(&mut egui::Ui)),
-            kept: kept
-                .is_some()
-                .then_some(&kept_table as &dyn Fn(&mut egui::Ui)),
+            kept: shown.then_some(&kept_table as &dyn Fn(&mut egui::Ui)),
             result: &picture,
             info: &info_part,
         },

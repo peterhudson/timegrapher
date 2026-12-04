@@ -437,6 +437,57 @@ impl TimegrapherApp {
         t
     }
 
+    /// The take's marks beyond the table `t` on show, for This Take and
+    /// the Dynamic Poise table with no test on the Bench (#2966): the
+    /// position settling now with the seconds left, the stretches that
+    /// ended within their Settle, and the Settle.
+    pub(super) fn free_marks(&self, t: &guided::FreeTable) -> guided::FreeMarks {
+        guided::FreeMarks {
+            settling: self.row_settle(t),
+            ended: self
+                .ended_in_settle()
+                .into_iter()
+                .map(|(a, b, p)| (a, b, p.core()))
+                .collect(),
+            settle_s: self.session.settle_len(),
+        }
+    }
+
+    /// The position the watch settles in while listening with no guided
+    /// test, and the seconds left as the cards count them
+    /// ([`Self::settle_count`]). Over, it says the settle's last second
+    /// while the position has no time in the table `t` on show and `t` was
+    /// read no later than the settle's end, so the row never says "Not
+    /// marked" while the next table is read (#2966). None stopped or
+    /// opened, and in a guided test, whose rows say their own phase.
+    fn row_settle(&self, t: &guided::FreeTable) -> Option<(core_session::Position, f64)> {
+        if !self.running() || self.bench.test.guided.is_some() {
+            return None;
+        }
+        let p = self.bench.take.position.core();
+        if let Some(left) = self.settle_count() {
+            return Some((p, left));
+        }
+        let (from, to) = *self.session.settles().last()?;
+        // The settle was of this stretch: no move since it began.
+        let ours = self.session.stretches().last().is_none_or(|s| s.0 <= from);
+        let read_to = self
+            .bench
+            .results
+            .free_table
+            .borrow()
+            .as_ref()
+            .map(|(k, _)| k.beats as f64 * FREE_TABLE_STEP_S)?;
+        let label = guided::position_label(p);
+        let timed = t
+            .rows
+            .iter()
+            .map(|r| (&r.0, r.1))
+            .chain(t.extra.iter().map(|e| (&e.0, e.2)))
+            .any(|(l, d)| *l == label && d > 0.0);
+        (ours && read_to <= to && !timed).then_some((p, 1.0))
+    }
+
     /// Whether a Positions Test table of the take on show is being read
     /// in the background.
     pub(super) fn free_table_reading(&self) -> bool {
