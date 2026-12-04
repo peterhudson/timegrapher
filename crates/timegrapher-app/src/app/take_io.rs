@@ -127,6 +127,7 @@ impl TimegrapherApp {
         self.bench.test.reserve = None;
         self.bench.results.bg.reserve_live = None;
         self.bench.results.bg.reserve_live_s = 0.0;
+        self.no_beat = Default::default();
     }
 
     /// A take about to be read from its file: analysing, with nothing of
