@@ -239,6 +239,15 @@ pub fn rate_given(set: bool, guessed: bool, watch_heard: bool, awaiting: bool) -
     set || (watch_heard && (!awaiting || !guessed))
 }
 
+/// Where the beats expected are counted to (#2856): one beat at `bph`
+/// past the last beat read, `last_s`, within the stretch's end `to_s`;
+/// `to_s` where none was read. A watch that stopped, as on a run-down,
+/// has no beats missing in the quiet after it. The one rule for
+/// `analyze` and a session's reading.
+pub fn counted_to_s(last_s: Option<f64>, to_s: f64, bph: u32) -> f64 {
+    last_s.map_or(to_s, |t| (t + 3600.0 / f64::from(bph.max(1))).min(to_s))
+}
+
 /// Whether too few of the beats expected were found: under
 /// [`confidence::MIN_BEAT_FRACTION`] of them, as `found` gives the share.
 pub fn beats_missing(found: f64) -> bool {

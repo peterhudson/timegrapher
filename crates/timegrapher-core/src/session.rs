@@ -1198,13 +1198,6 @@ pub fn measure_reading(
             })
         })
         .collect();
-    let gaps: f64 = on_time
-        .iter()
-        // A pause at the stretch's end is in `map(to_s)`, as one at its
-        // start is in `map(from_s)`.
-        .filter(|b| b.audio_s > from_s && b.audio_s <= to_s)
-        .map(|b| b.gap_s)
-        .sum();
     // The gaps `map` puts between the first and the last beat read: a
     // pause at either end of the stretch is outside them.
     let read = |t: f64| t >= from_s && t < to_s && !in_mask(masked, t);
@@ -1218,7 +1211,15 @@ pub fn measure_reading(
             .sum(),
         _ => 0.0,
     };
-    let span = map(to_s) - map(from_s) - gaps - masked_s;
+    let end_s = crate::measure::counted_to_s(last_s, to_s, log.bph);
+    let gaps: f64 = on_time
+        .iter()
+        // A pause at the counted end is in `map(end_s)`, as one at the
+        // stretch's start is in `map(from_s)`.
+        .filter(|b| b.audio_s > from_s && b.audio_s <= end_s)
+        .map(|b| b.gap_s)
+        .sum();
+    let span = map(end_s) - map(from_s) - gaps - masked_within(masked, from_s, end_s);
     let expected = crate::beats::expected_beats(span, log.bph);
     let clean = beats.iter().filter(|b| b.is_good()).count();
     let clipped = log

@@ -730,6 +730,8 @@ fn hear(
 ) -> Heard {
     let fs = audio.sample_rate as f64;
     let listened_s = audio.duration() - from_s;
+    let last_s = beats.last().map(|b| b.time);
+    let counted_s = (crate::measure::counted_to_s(last_s, audio.duration(), bph) - from_s).max(0.0);
     let jitter_us = crate::session::scatter_jitter_us(&fits.rate_windows);
     let assessed = crate::measure::regularity_assessed(listened_s, fits.holds_window);
     // Its beats are the whole take's, every run counted.
@@ -747,7 +749,7 @@ fn hear(
         no_watch,
         awaiting,
         listened_s,
-        expected: crate::beats::expected_beats(listened_s, bph),
+        expected: crate::beats::expected_beats(counted_s, bph),
         clipping: Clipping::measure(&audio.samples, fs, beats),
         usb_clock: usbclock::measure(&audio.samples, audio.sample_rate),
         every_place: crate::measure::skipped_places::holds_every_place(beats, from_s),

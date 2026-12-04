@@ -17,7 +17,8 @@ From `timegrapher analyze --json` (field names in
 - **Beat rate (`bph`)** must be one the calibre runs at. If it guessed
   14,400 for a modern watch, it has latched onto every other tick; give
   `--bph` explicitly.
-- **Beats found (`beats_found`)** should be close to duration × bph ÷ 3600.
+- **Beats found (`beats_found`)** should be close to the seconds up to the last beat
+  found × bph ÷ 3600 (a watch that stopped is not counted after it).
   A big shortfall means the microphone is missing ticks.
 - **Tick and Tock amplitudes** (`amplitude_even_deg`, `amplitude_odd_deg`:
   the even beats are the Tick, the odd the Tock) often differ.
