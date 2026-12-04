@@ -124,6 +124,11 @@ pub struct LongReport {
     /// regular beat ([`LongReport::no_rate_text`]).
     #[serde(skip)]
     pub no_watch_jitter_us: Option<f64>,
+    /// Whether the run's verdict still waits, under
+    /// [`crate::measure::SHORT_SPAN_S`] of beats (#2333,
+    /// [`LongReport::read_awaiting`]).
+    #[serde(skip)]
+    pub awaiting: bool,
 }
 
 /// Grid step for the timing series: fine enough to search the escape
@@ -203,11 +208,14 @@ fn analyse_read(
         let reason = crate::measure::no_watch_reason_in(&whole.caveats).unwrap_or_default();
         r.read_no_watch(reason);
         r.no_watch_jitter_us = whole.jitter_us;
+    } else if whole.awaiting {
+        r.read_awaiting(&whole.caveats);
     }
     // No beats of a watch where none is heard, or none yet: the verdict
-    // still waits (#2333), as `analyze` counts them.
+    // still waits (#2333), as `analyze` counts them; and the beat rate
+    // as every reading gives it (Norm 148 on #2943).
     if !whole.heard_as_watch() {
-        r.count_no_watch(log.bph, bph_set);
+        r.count_no_watch(log, &whole, bph_set);
     }
     r
 }
@@ -473,6 +481,7 @@ fn analyse_figures(
         amplitude,
         rate_components,
         no_watch_jitter_us: None,
+        awaiting: false,
     }
 }
 
@@ -517,6 +526,30 @@ impl LongReport {
     /// spread or cycle; the caveats that hang on a figure go with it,
     /// and `no_watch` says why.
     fn read_no_watch(&mut self, reason: crate::measure::NoWatchReason) {
+        self.withhold_figures();
+        crate::measure::add(
+            &mut self.caveats,
+            crate::measure::Caveat::NoWatch { reason },
+        );
+    }
+
+    /// A run whose verdict still waits, under [`crate::measure::SHORT_SPAN_S`]
+    /// of beats (#2333): no figures either way, as `analyze` gives none,
+    /// and the whole reading's `short_span` caveat says why (Norm 148 on
+    /// #2943).
+    fn read_awaiting(&mut self, whole: &[crate::measure::Caveat]) {
+        self.withhold_figures();
+        self.awaiting = true;
+        for c in whole {
+            if matches!(c, crate::measure::Caveat::ShortSpan { .. }) {
+                crate::measure::add(&mut self.caveats, *c);
+            }
+        }
+    }
+
+    /// No fit, slice, median, spread or cycle, and none of the caveats
+    /// that hang on a figure.
+    fn withhold_figures(&mut self) {
         use crate::measure::Caveat;
         self.overall = None;
         self.beat_error_unlock_ms = None;
@@ -542,16 +575,27 @@ impl LongReport {
                 Caveat::BeatErrorAsSize | Caveat::CoaxialBeatError { .. } | Caveat::CoaxialEstimate
             )
         });
-        crate::measure::add(&mut self.caveats, Caveat::NoWatch { reason });
     }
 
-    /// A run in which no regular beat is heard ([`Self::read_no_watch`])
-    /// counts no beats of a watch, none clean ([`crate::measure::watch_count`]),
-    /// and its beat rate is the one set,
-    /// `bph_set`, or none on Auto, never the rate `bph` the noise was read
-    /// at ([`crate::measure::watch_beats`], Norm on #2738).
-    fn count_no_watch(&mut self, bph: u32, bph_set: Option<u32>) {
-        (_, self.bph) = crate::measure::watch_beats(false, self.beats_found, bph, bph_set);
+    /// A run in which no watch is heard, or none yet (its whole reading
+    /// `whole`), counts no beats of a watch and none clean
+    /// ([`crate::measure::watch_count`], Norm on #2738). Its beat rate is
+    /// the one set, `bph_set`; else, while the verdict waits, the rate
+    /// listening locked at where it was not guessed; else none
+    /// ([`crate::measure::rate_given`], Norm 148 on #2943).
+    fn count_no_watch(
+        &mut self,
+        log: &BeatLog,
+        whole: &crate::session::Measurement,
+        bph_set: Option<u32>,
+    ) {
+        let given = crate::measure::rate_given(
+            bph_set.is_some(),
+            log.rate_guessed,
+            whole.watch_heard,
+            whole.awaiting,
+        );
+        self.bph = given.then_some(log.bph);
         (self.beats_found, self.clean_fraction) =
             crate::measure::watch_count(false, self.beats_found, self.clean_fraction);
     }
@@ -565,7 +609,9 @@ impl LongReport {
     /// Whether the run gives no rate in s/d: no regular beat heard, or a
     /// lock off every standard rate on Auto ([`Self::judge_lock`]).
     pub fn rate_withheld(&self) -> bool {
-        self.no_watch().is_some() || crate::measure::off_standard(&self.caveats).is_some()
+        self.awaiting
+            || self.no_watch().is_some()
+            || crate::measure::off_standard(&self.caveats).is_some()
     }
 
     /// What the report says in its rate's place where it gives none in
@@ -579,6 +625,13 @@ impl LongReport {
             let none = crate::measure::no_watch_text(reason, self.no_watch_jitter_us, bph_set);
             return Some(format!("{none}. {}", crate::session::NO_READINGS));
         }
+        if self.awaiting {
+            let why = (self.caveats.iter())
+                .find(|c| matches!(c, crate::measure::Caveat::ShortSpan { .. }))
+                .and_then(|c| c.long(None));
+            let why = why.map_or_else(String::new, |w| format!("{w} "));
+            return Some(format!("{why}{}", crate::session::NO_READINGS));
+        }
         crate::measure::off_standard(&self.caveats)
             .and_then(|o| crate::measure::Caveat::OffStandardRate(o).long(None))
     }
@@ -589,7 +642,8 @@ impl LongReport {
     /// one rule for every grid of the take's series read beside the
     /// report ([`Self::judged`]).
     pub fn withholds(&self, kind: crate::steadiness::SeriesKind) -> bool {
-        crate::measure::withholds(kind, self.no_watch().is_none(), !self.rate_withheld())
+        let heard = self.no_watch().is_none() && !self.awaiting;
+        crate::measure::withholds(kind, heard, !self.rate_withheld())
     }
 
     /// A grid of `kind`'s readings as the report's verdict leaves it

@@ -289,3 +289,65 @@ fn no_watch_gives_the_rate_set_or_none_and_no_beats_on_every_surface() {
         }
     });
 }
+
+/// `long` on a take under the 10 s its verdict waits for (#2333, Norm
+/// 148 on #2943): no beats of a watch yet, none clean, and no rate,
+/// amplitude or beat error. The beat rate is the one set, else the one
+/// listening locked at: an 8 s synthetic watch at 28,800 bph gives
+/// 28,800 on Auto and set, and 8 s of stand noise gives none on Auto.
+#[test]
+fn long_under_ten_seconds_gives_no_figures_and_no_beats() {
+    let dir = Dir(std::env::temp_dir().join(format!("otg-long-short-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let config = dir.0.join("config");
+    let watch = dir.0.join("watch.wav");
+    tg(
+        &config,
+        &[
+            "synth".as_ref(),
+            watch.as_os_str(),
+            "--duration".as_ref(),
+            "8".as_ref(),
+        ],
+    );
+    let hiss = dir.0.join("hiss.wav");
+    timegrapher_core::audio::write_wav(
+        &hiss,
+        &timegrapher_core::audio::Audio {
+            samples: timegrapher_core::edge_takes::silence(8.0, 1),
+            sample_rate: 48_000,
+        },
+    )
+    .unwrap();
+    for (wav, set, bph) in [
+        (&watch, None, Some(28_800)),
+        (&watch, Some(28_800), Some(28_800)),
+        (&hiss, None, None),
+    ] {
+        let at = format!("{} set {set:?}", wav.display());
+        let extra = bph_args(set);
+        let mut args: Vec<&OsStr> = vec!["long".as_ref(), wav.as_os_str(), "--json".as_ref()];
+        args.extend(extra.iter().map(OsStr::new));
+        let doc = json(&config, &args);
+        assert_eq!(doc["bph"], want(bph), "bph, {at}");
+        assert_eq!(doc["beats_found"], 0, "beats, {at}");
+        assert_eq!(doc["clean_fraction"], 0.0, "clean, {at}");
+        assert!(
+            doc["overall"]["rate_s_per_day"].is_null(),
+            "rate, {at}: {}",
+            doc["overall"]
+        );
+        for key in [
+            "amplitude_deg",
+            "beat_error_unlock_ms",
+            "rate_p05",
+            "rate_p95",
+        ] {
+            assert!(doc[key].is_null(), "{key}, {at}");
+        }
+        args.retain(|a| *a != OsStr::new("--json"));
+        let text = tg(&config, &args);
+        assert!(!text.contains("s/d"), "{at}:\n{text}");
+    }
+}
