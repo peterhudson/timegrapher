@@ -1425,9 +1425,7 @@ fn table_grid(
     // The dimming's key over the table, as the Power Reserve table's;
     // the Dynamic Poise pane's is in its Info panel (#1537).
     (!poise).then(|| crate::reserve::dim_key(ui, t.beat_error_dimmed.iter().any(|d| *d)));
-    let be_hint = crate::reserve::beat_error_hint(
-        "As a size, from the unlock, or from the drop where the unlock isn't found.",
-    );
+    let be_hint = crate::reserve::beat_error_hint(BEAT_ERROR_HEAD_HINT);
     let slots = table_slots(&t.rows, kind);
     // The Dynamic Poise table says how long each stop was read, as This
     // Take's does (Peter, 2026-11-18).
@@ -1672,23 +1670,41 @@ fn head_row(ui: &mut egui::Ui, c: &Cols, from_word: &str, be_hint: &str) {
     ui.end_row();
 }
 
+/// The Beat Error heading's hover in the positions tables (This Test,
+/// This Take, the Complication Test): where its figures come from.
+pub(crate) const BEAT_ERROR_HEAD_HINT: &str =
+    "As a size, from the unlock, or from the drop where the unlock isn't found.";
+
 /// The facts under a Positions Test table: its largest beat error, its
 /// vertical less horizontal figures, then its notes.
 fn table_notes(ui: &mut egui::Ui, t: &Table) {
+    let dvh = [t.dvh_rate, t.dvh_amplitude];
+    fact_lines(ui, (t.beat_error_max.as_deref(), dvh), &t.notes);
+}
+
+/// The lines under a Positions Test's This Test or This Take table, each
+/// from core's values over its positions: the largest beat error line as
+/// core writes it, vertical less horizontal for rate and amplitude, then
+/// the notes.
+pub(crate) fn fact_lines(
+    ui: &mut egui::Ui,
+    (beat_error_max, [dvh_rate, dvh_amplitude]): (Option<&str>, [Option<f64>; 2]),
+    notes: &[String],
+) {
     let pal = theme::pal(ui);
-    if let Some(sentence) = &t.beat_error_max {
+    if let Some(sentence) = beat_error_max {
         ui.label(RichText::new(sentence).color(pal.text))
             .on_hover_text(
                 "The largest of the positions' beat errors, from the source the Average uses, \
                  and the position it was read in",
             );
     }
-    if t.dvh_rate.is_some() || t.dvh_amplitude.is_some() {
+    if dvh_rate.is_some() || dvh_amplitude.is_some() {
         ui.label(
             RichText::new(format!(
                 "Vertical less horizontal: {} s/d in rate, {}° in amplitude.",
-                signed(t.dvh_rate, RATE),
-                signed(t.dvh_amplitude, AMPLITUDE)
+                signed(dvh_rate, RATE),
+                signed(dvh_amplitude, AMPLITUDE)
             ))
             .color(pal.text),
         )
@@ -1697,7 +1713,7 @@ fn table_notes(ui: &mut egui::Ui, t: &Table) {
              amplitude",
         );
     }
-    for n in &t.notes {
+    for n in notes {
         ui.label(RichText::new(n).color(pal.text));
     }
 }
@@ -2094,6 +2110,8 @@ fn this_take(ui: &mut egui::Ui, f: &FreeTable, card: &str) {
         ),
     );
     free_grid(ui, f);
+    let notes: Vec<String> = f.beat_error_note.iter().cloned().collect();
+    fact_lines(ui, (f.beat_error_max.as_deref(), f.dvh), &notes);
 }
 
 /// The Info panel's lines (#1528): how the table for a take is read.
@@ -2402,6 +2420,15 @@ pub struct FreeTable {
     /// The upright stops marked under 10 s, each label and duration
     /// (Hugh on #1964).
     pub short: Vec<(String, f64)>,
+    /// The six's largest beat error line, with its ± and position (core
+    /// [`session::StateIndices::beat_error_max_sentence`]), their vertical
+    /// less horizontal rate and amplitude (DVH), and core's note on the
+    /// rows the Beat Error figures leave out
+    /// ([`session::StateIndices::beat_error_note`]): the lines under the
+    /// This Test table, under this one too (#2917).
+    pub beat_error_max: Option<String>,
+    pub dvh: [Option<f64>; 2],
+    pub beat_error_note: Option<String>,
 }
 
 /// A take's positions read again, as readings: each position marked long

@@ -133,6 +133,9 @@ Settle". The Average and Largest Difference rows follow
 once two positions have figures. A 45° stop marked in the take, such as
 1:30 Up, gets a row of its own under the Average and Largest Difference,
 past a thin line: those two rows are the six positions' figures alone.
+Under the table come the same lines as under a test's table: the
+largest beat error, vertical less horizontal, and the note on any
+position the Beat Error figures leave out.
 
 **Save as CSV…**, **Save as Text…** and **Copy** save this table too, so
 a take opened from the Watches view can be kept or sent as a test's
