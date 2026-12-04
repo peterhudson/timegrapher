@@ -54,6 +54,8 @@ Each page says what a measure is, how it is computed, why it is done
 that way, when you'd use it, what it helps find, and what it can't tell
 you.
 
+- [What the App Does on Its Own](m0-what-the-app-does-on-its-own.md): every
+  step that moves, holds back or leaves out a figure without being asked
 - [M1. Beats](m1-beats.md)
 - [M2. Rate](m2-rate.md)
 - [M3. The Sound Card's Clock](m3-the-sound-cards-clock.md)

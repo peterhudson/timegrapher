@@ -51,6 +51,20 @@ A = 52 ÷ (2 × sin(π × 8.0 ÷ 250)) = 52 ÷ (2 × 0.1004) ≈ 259°
    and kept in that side's own figure.
 4. The reading is the **median** of its windows' amplitudes.
 
+**What is left out**, side by side, before the median. Each is a chip,
+except where said:
+
+| Left out | When | Chip |
+| --- | --- | --- |
+| A side out of range | It reads under the unlock search's reach, 100° × lift ÷ 70 (74° at 52°), or over 380°. Its edges are kept, so another lift angle can read it. | "amplitude outside 74° to 380° at a 52° lift", where it leaves no amplitude |
+| A faint unlock | The side's first sound is under 0.28 of the same side's in the 47 s around it. Left out of amplitude and beat error. | "2 faint sides left out" |
+| A drop not distinct | The drop runs into a louder sound before it, so its edge can't be placed. No amplitude; its unlock still counts. | "2 sides left out, drop not distinct" |
+| Both sides of a window | The Tick's and Tock's unlock-to-drop times differ by more than 1.4 times: one is on the wrong sound, and they can't say which. | None for the amplitude; the beat error says so (M5) |
+
+A figure from under 10% of its windows is not given; under 60% it is
+greyed, with the count. [What the App Does on Its
+Own](m0-what-the-app-does-on-its-own.md) lists every such step.
+
 ## Why This Way
 
 - **Half-height crossings on rising edges, not peaks:** an edge's time is
