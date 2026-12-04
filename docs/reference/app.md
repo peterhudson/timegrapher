@@ -855,6 +855,12 @@ positions test:
   have readings: the average rate, amplitude and beat error over the
   positions read (with "n of 6" in Duration), then the highest of each
   less the lowest.
+- **Under the table,** the lines the table under a test gives (#2917),
+  from the same core values over the six: the largest beat error with
+  its ± and position (core `StateIndices::beat_error_max_words`),
+  vertical less horizontal for rate and amplitude (DVH), and core's note
+  on any row the Beat Error figures leave out
+  (`StateIndices::beat_error_note`). The 45° stops are in none of them.
 - The figures are core `session::positions_table`'s: each position's
   stretches read together, the time between them left out as a mask is.
   While listening the table is read again every second, in the

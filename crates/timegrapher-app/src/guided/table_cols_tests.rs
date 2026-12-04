@@ -140,6 +140,9 @@ fn a_free_takes_figure_with_its_pm_keeps_to_its_column() {
         six: TakeReadings(Vec::new()),
         upright: TakeReadings(Vec::new()),
         short: Vec::new(),
+        beat_error_max: None,
+        dvh: [None; 2],
+        beat_error_note: None,
     };
     for w in [1400.0, 600.0] {
         let texts = drawn_at(w, |ui| free_grid(ui, &t));
@@ -264,4 +267,74 @@ fn an_opened_takes_row_writes_its_readings_pms() {
         assert!(texts.iter().any(|t| t.0 == cell), "{cell} in {texts:?}");
     }
     assert_held(&texts, "This Take from core's table");
+}
+
+/// The This Take table gives the lines the This Test table gives under
+/// it (#2917), from core's values over the take's positions: the
+/// largest beat error with its position's ± (from the unlock, never the
+/// larger drop row), vertical less horizontal, then the note on the row
+/// those figures leave out, under the largest.
+#[test]
+fn this_take_gives_the_lines_this_test_gives() {
+    use session::{BeatErrorSource as S, Position as P};
+    let read = |rate: f64, be: f64, s: S| {
+        let mut m = worst_reading();
+        m.rate_s_per_day = Some(rate);
+        m.beat_error_unlock_ms = (s == S::Unlock).then_some(be);
+        m.beat_error_ms = Some(be);
+        m.beat_error_source = Some(s);
+        m
+    };
+    let of = |p| match p {
+        P::CH => Some(read(2.0, 0.20, S::Unlock)),
+        P::CB => Some(read(4.0, 0.90, S::Drop)),
+        P::H6 => Some(read(-1.0, 0.70, S::Unlock)),
+        P::H3 => Some(read(0.0, 0.50, S::Unlock)),
+        _ => None,
+    };
+    let rows: Vec<session::PositionRow> = P::ALL
+        .iter()
+        .map(|&p| session::PositionRow {
+            position: p,
+            duration_s: if of(p).is_some() { 60.0 } else { 0.0 },
+            measurement: of(p),
+        })
+        .collect();
+    let figures: Vec<_> = rows
+        .iter()
+        .filter_map(|r| Some(session::sourced(r.position, r.measurement.as_ref()?)))
+        .collect();
+    let core = session::PositionsTable {
+        rows,
+        indices: session::sourced_indices(None, &figures),
+    };
+    let t = free_table(
+        &core,
+        TakeReadings(Vec::new()),
+        (TakeReadings(Vec::new()), &[]),
+    );
+    let texts = drawn_at(1400.0, |ui| this_take(ui, &t, "Current Position"));
+    let top = |s: &str| {
+        texts
+            .iter()
+            .find(|t| t.0 == s)
+            .map(|t| t.1.top())
+            .unwrap_or_else(|| panic!("{s} in {texts:?}"))
+    };
+    // Crown Left's 0.70 from the unlock, with its reading's ±; Dial
+    // Down's 0.90 from the drop is left out.
+    let pm = with_pm(Some(0.70), WORST.beat_error, BEAT_ERROR, false);
+    let largest = top(&format!(
+        "Largest beat error: {pm} ms in Crown Left (CL, 6H)."
+    ));
+    // Crown Up and Crown Left's mean rate less Dial Up and Dial Down's:
+    // −0.5 − 3.0.
+    top("Vertical less horizontal: \u{2212}3.5 s/d in rate, 0° in amplitude.");
+    let note = texts
+        .iter()
+        .find(|t| {
+            t.0.contains("Dial Down (DD), read from the drop, is left out.")
+        })
+        .unwrap_or_else(|| panic!("the note in {texts:?}"));
+    assert!(largest < note.1.top(), "{texts:?}");
 }

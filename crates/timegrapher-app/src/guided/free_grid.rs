@@ -1,5 +1,6 @@
 //! The This Take table of a free take: the six positions with their
-//! Average and Largest Difference, then any 45° stops read (#1941).
+//! Average and Largest Difference, then any 45° stops read (#1941); the
+//! lines under it are [`super::fact_lines`] (#2917).
 
 use super::*;
 
@@ -128,6 +129,9 @@ pub fn free_table(
         six,
         upright,
         short,
+        beat_error_max: t.indices.beat_error_max_words(),
+        dvh: [t.indices.dvh_rate, t.indices.dvh_amplitude],
+        beat_error_note: t.indices.beat_error_note(position_label),
     }
 }
 
