@@ -1,0 +1,236 @@
+//! Ike 78 for #2566 and #2738 (Norm 148's ruling): where no watch is
+//! heard, every surface that gives a beat rate and a beat count follows
+//! `measure::watch_beats`. The beat rate is the one set, or null with none
+//! set, and the beats of a watch count 0. The fixture is the stand's
+//! noise with no watch in it, so the expected values come from how it was
+//! made: no rate is heard and no beat of a watch is found.
+
+use serde_json::Value;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Dir(PathBuf);
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Two minutes of the stand's noise at 48 kHz with no watch, as core's
+/// edge takes make it.
+fn noise(path: &Path) {
+    let audio = timegrapher_core::audio::Audio {
+        samples: timegrapher_core::edge_takes::silence(120.0, 1),
+        sample_rate: 48_000,
+    };
+    timegrapher_core::audio::write_wav(path, &audio).unwrap();
+}
+
+/// `timegrapher ARGS` with its own settings folder; its standard output.
+fn tg(config: &Path, args: &[&OsStr]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .args(args)
+        .env("TIMEGRAPHER_CONFIG_DIR", config)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn json(config: &Path, args: &[&OsStr]) -> Value {
+    serde_json::from_str(&tg(config, args)).unwrap()
+}
+
+/// The CSV rows under the header of the file at `path`.
+fn rows(path: &Path) -> usize {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .count()
+}
+
+/// The beat rate each case sets, and what every surface should give.
+fn want(set: Option<u32>) -> Value {
+    set.map_or(Value::Null, Value::from)
+}
+
+/// The `--bph` arguments for a case.
+fn bph_args(set: Option<u32>) -> Vec<String> {
+    set.map(|b| vec!["--bph".to_string(), b.to_string()])
+        .unwrap_or_default()
+}
+
+#[derive(Clone, Copy)]
+struct Case<'a> {
+    config: &'a Path,
+    dir: &'a Path,
+    wav: &'a Path,
+    take: &'a Path,
+    set: Option<u32>,
+}
+
+impl Case<'_> {
+    fn args<'b>(&'b self, head: &[&'b OsStr], extra: &'b [String]) -> Vec<&'b OsStr> {
+        let mut a = head.to_vec();
+        a.extend(extra.iter().map(OsStr::new));
+        a
+    }
+
+    fn at(&self) -> String {
+        format!("set {:?}", self.set)
+    }
+}
+
+fn session(c: &Case) {
+    let extra = bph_args(c.set);
+    let doc = json(
+        c.config,
+        &c.args(
+            &["session".as_ref(), c.take.as_os_str(), "--json".as_ref()],
+            &extra,
+        ),
+    );
+    let r = &doc["readings"][0];
+    assert_eq!(r["measurement"]["watch_heard"], false, "{}", c.at());
+    assert_eq!(r["bph"], want(c.set), "session reading bph, {}", c.at());
+    assert_eq!(doc["bph"], want(c.set), "session bph, {}", c.at());
+}
+
+fn long(c: &Case) {
+    let out = c.dir.join(format!("long-{:?}", c.set));
+    let extra = bph_args(c.set);
+    let doc = json(
+        c.config,
+        &c.args(
+            &[
+                "long".as_ref(),
+                c.wav.as_os_str(),
+                "--json".as_ref(),
+                "--out".as_ref(),
+                out.as_os_str(),
+            ],
+            &extra,
+        ),
+    );
+    assert_eq!(doc["schema"], "timegrapher.long/2");
+    assert_eq!(doc["bph"], want(c.set), "long bph, {}", c.at());
+    assert_eq!(doc["beats_found"], 0, "long beats_found, {}", c.at());
+    assert_eq!(
+        doc["clean_fraction"],
+        0.0,
+        "long clean_fraction, {}",
+        c.at()
+    );
+    let summary: Value =
+        serde_json::from_slice(&std::fs::read(out.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(summary["bph"], want(c.set), "summary.json bph, {}", c.at());
+    assert_eq!(summary["beats_found"], 0, "summary.json beats, {}", c.at());
+    assert_eq!(rows(&out.join("beats.csv")), 0, "beats.csv, {}", c.at());
+    let text = tg(
+        c.config,
+        &c.args(&["long".as_ref(), c.wav.as_os_str()], &extra),
+    );
+    let line = text.lines().find(|l| l.starts_with("Recording")).unwrap();
+    assert_eq!(line.contains("bph"), c.set.is_some(), "{line}");
+    assert!(line.contains(" 0 beats"), "{line}");
+}
+
+fn series(c: &Case) {
+    let extra = bph_args(c.set);
+    let doc = json(
+        c.config,
+        &c.args(
+            &["series".as_ref(), c.wav.as_os_str(), "--json".as_ref()],
+            &extra,
+        ),
+    );
+    assert_eq!(doc["schema"], "timegrapher.series/5");
+    assert_eq!(doc["bph"], want(c.set), "series bph, {}", c.at());
+    let text = tg(
+        c.config,
+        &c.args(&["series".as_ref(), c.wav.as_os_str()], &extra),
+    );
+    let line = text.lines().find(|l| l.starts_with("Recording")).unwrap();
+    assert_eq!(line.contains("bph"), c.set.is_some(), "{line}");
+}
+
+fn profile(c: &Case) {
+    let extra = bph_args(c.set);
+    let doc = json(
+        c.config,
+        &c.args(
+            &["profile".as_ref(), c.wav.as_os_str(), "--json".as_ref()],
+            &extra,
+        ),
+    );
+    assert_eq!(
+        doc["input"]["settings"]["bph"],
+        want(c.set),
+        "profile bph, {}",
+        c.at()
+    );
+    let text = tg(
+        c.config,
+        &c.args(&["profile".as_ref(), c.wav.as_os_str()], &extra),
+    );
+    let line = text.lines().find(|l| l.starts_with("Stretch")).unwrap();
+    assert_eq!(line.contains("bph"), c.set.is_some(), "{line}");
+}
+
+fn record(c: &Case) {
+    let folder = c.dir.join(format!("record-{:?}", c.set));
+    let mut extra = bph_args(c.set);
+    extra.extend(["--seconds", "60", "--position", "DU"].map(String::from));
+    let doc = json(
+        c.config,
+        &c.args(
+            &[
+                "record".as_ref(),
+                folder.as_os_str(),
+                "--file".as_ref(),
+                c.wav.as_os_str(),
+                "--json".as_ref(),
+            ],
+            &extra,
+        ),
+    );
+    assert_eq!(doc["schema"], "timegrapher.record/3");
+    let check = &doc["check"];
+    assert_eq!(check["watch_heard"], false, "{}", c.at());
+    assert_eq!(check["bph"], want(c.set), "record bph, {}", c.at());
+    assert_eq!(check["beats_found"], 0, "record beats, {}", c.at());
+}
+
+/// Each surface on the noise, with no rate set (null, 0 beats) and with
+/// 28,800 set (28,800, 0 beats).
+#[test]
+fn no_watch_gives_the_rate_set_or_none_and_no_beats_on_every_surface() {
+    let dir = Dir(std::env::temp_dir().join(format!("otg-no-watch-bph-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    let config = dir.0.join("config");
+    let take = dir.0.join("take");
+    std::fs::create_dir_all(&take).unwrap();
+    let wav = take.join("DU.wav");
+    noise(&wav);
+    std::thread::scope(|s| {
+        for set in [None, Some(28_800)] {
+            let c = Case {
+                config: &config,
+                dir: &dir.0,
+                wav: &wav,
+                take: &take,
+                set,
+            };
+            let surfaces: [fn(&Case); 5] = [session, long, series, profile, record];
+            let runs: Vec<_> = surfaces
+                .into_iter()
+                .map(|f| s.spawn(move || f(&c)))
+                .collect();
+            for r in runs {
+                r.join().unwrap();
+            }
+        }
+    });
+}

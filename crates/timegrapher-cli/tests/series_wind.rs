@@ -35,7 +35,7 @@ fn series_leaves_the_wind_not_given_unless_set() {
     let out = run(&dir, &["synth", wav.to_str().unwrap(), "--duration", "40"]);
     assert!(out.status.success());
     let unset = series(&dir, &[]);
-    assert_eq!(unset["schema"], "timegrapher.series/4");
+    assert_eq!(unset["schema"], "timegrapher.series/5");
     assert!(
         unset["input"]["settings"]["wind_h"].is_null(),
         "{}",

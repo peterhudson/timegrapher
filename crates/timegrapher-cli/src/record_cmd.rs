@@ -47,6 +47,7 @@ use timegrapher_core::escapement::Escapement;
 use timegrapher_core::library::{self, Library};
 use timegrapher_core::library::{base_digits, fixed_text, signed_text};
 use timegrapher_core::live::{keep_trend_point, LiveAnalyzer, LiveConfig, NumberingSeen};
+use timegrapher_core::measure;
 use timegrapher_core::power_reserve;
 use timegrapher_core::recorder::{self, Recorder, SessionInfo};
 use timegrapher_core::session::{self, Manifest, Position};
@@ -96,7 +97,9 @@ struct Check {
     /// beat: 2% or more is no regular beat.
     timing_scatter_ms: Option<f64>,
     timing_scatter_fraction: Option<f64>,
-    bph: u32,
+    /// The beat rate read at: where no regular beat is heard, the one
+    /// set, or none on Auto ([`measure::watch_beats`], Norm on #2738).
+    bph: Option<u32>,
     bph_set: Option<u32>,
     /// Where `bph_set` came from; left out with no rate set.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1201,6 +1204,7 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
         // Whether a regular beat is heard, from the same stretch.
         let watch_heard = m.map_or(whole.watch_heard, |m| m.watch_heard);
         let m = m.filter(|_| heard);
+        let (beats_found, given) = measure::watch_beats(watch_heard, beats_found, bph, set.bph);
         Check {
             bph_set: set.bph,
             bph_set_from: set.bph.and(set.bph_from),
@@ -1209,7 +1213,7 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
             watch_heard,
             timing_scatter_ms: scatter_us.map(|j| j / 1000.0),
             timing_scatter_fraction: beats::timing_scatter_fraction(scatter_us, bph),
-            bph,
+            bph: given,
             beats_found,
             beats_expected: beats::expected_beats(to_s - from_s, bph).round() as usize,
             rate_s_per_day: m.and_then(|m| m.rate_s_per_day),
@@ -1510,7 +1514,7 @@ fn print_report(r: &Report) {
             fixed_text(c.to_s, 0),
             c.beats_found,
             c.beats_expected,
-            c.bph,
+            c.bph.map_or_else(|| "-".to_string(), |b| b.to_string()),
             f(c.rate_s_per_day, 1, "s/d"),
             c.amplitude_deg.map_or("-".into(), |a| {
                 format!("{}°", fixed_text(a, base_digits::AMPLITUDE))
@@ -2234,7 +2238,7 @@ mod tests {
             watch_heard: true,
             timing_scatter_ms: None,
             timing_scatter_fraction: None,
-            bph: 28800,
+            bph: Some(28800),
             bph_set: Some(28800),
             beats_found: 8,
             beats_expected: 8,

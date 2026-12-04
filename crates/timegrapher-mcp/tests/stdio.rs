@@ -700,7 +700,7 @@ fn recorded_position_by_position(c: &mut Client, dir: &Path) {
                     "take_id": format!("{pos}-1") }),
         );
         assert!(r.get("isError").is_none(), "{r}");
-        assert_eq!(r["structuredContent"]["schema"], "timegrapher.record/2");
+        assert_eq!(r["structuredContent"]["schema"], "timegrapher.record/3");
         // The facts in words first: the first take's lift angle is the
         // calibre's, and the next take's the one the session file now
         // keeps (#1648).

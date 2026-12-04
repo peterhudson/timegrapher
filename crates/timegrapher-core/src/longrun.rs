@@ -77,10 +77,16 @@ impl RateComponent {
 pub struct LongReport {
     pub duration_s: f64,
     pub sample_rate: u32,
-    pub bph: u32,
+    /// The beat rate the run was read at: where no regular beat is heard,
+    /// the one set, or none on Auto ([`crate::measure::watch_beats`],
+    /// Norm on #2738).
+    pub bph: Option<u32>,
     pub lift_deg: f64,
+    /// The beats of a watch found: 0 where no regular beat is heard
+    /// ([`crate::measure::watch_beats`]).
     pub beats_found: usize,
-    /// Share of the expected beats found with a clean match, 0..1.
+    /// Share of the expected beats found with a clean match, 0..1: 0
+    /// where no regular beat is heard, as no beats of a watch were found.
     pub clean_fraction: f64,
     pub clock: Option<ClockFit>,
     /// Pauses and resumes in the take; times here run on with each gap in.
@@ -173,7 +179,8 @@ pub fn analyse_with_breaks(
     breaks: &[Break],
     cfg: &LongConfig,
 ) -> LongReport {
-    analyse_read(log, clock, clock, breaks, cfg)
+    // Read at the log's own rate, as at a rate set.
+    analyse_read(log, clock, clock, breaks, Some(log.bph), cfg)
 }
 
 /// [`analyse_with_breaks`], its times put on `map` and its report saying
@@ -185,12 +192,15 @@ fn analyse_read(
     map: Option<&ClockFit>,
     read_on: Option<&ClockFit>,
     breaks: &[Break],
+    bph_set: Option<u32>,
     cfg: &LongConfig,
 ) -> LongReport {
     let mut r = analyse_figures(log, map, read_on, breaks, cfg);
     let whole = whole_reading(log, map, breaks);
     if !whole.watch_heard {
-        r.read_no_watch(crate::measure::no_watch_reason_in(&whole.caveats).unwrap_or_default());
+        let reason = crate::measure::no_watch_reason_in(&whole.caveats).unwrap_or_default();
+        r.read_no_watch(reason);
+        r.count_no_watch(log.bph, bph_set);
         r.no_watch_jitter_us = whole.jitter_us;
     }
     r
@@ -211,7 +221,7 @@ pub fn read_take(
     cfg: &LongConfig,
 ) -> LongReport {
     let map = clock.filter(|_| !on_clock);
-    let mut r = analyse_read(log, map, clock, breaks, cfg);
+    let mut r = analyse_read(log, map, clock, breaks, bph_set, cfg);
     r.judge_lock(bph_set, log, map);
     r
 }
@@ -423,7 +433,7 @@ fn analyse_figures(
     LongReport {
         duration_s: duration,
         sample_rate: log.sample_rate,
-        bph: log.bph,
+        bph: Some(log.bph),
         lift_deg: log.lift_deg,
         beats_found: beats.len(),
         clean_fraction: (bw.len() as f64 / expected.max(1.0)).min(1.0),
@@ -527,6 +537,16 @@ impl LongReport {
             )
         });
         crate::measure::add(&mut self.caveats, Caveat::NoWatch { reason });
+    }
+
+    /// A run in which no regular beat is heard ([`Self::read_no_watch`])
+    /// counts no beats of a watch, and its beat rate is the one set,
+    /// `bph_set`, or none on Auto, never the rate `bph` the noise was read
+    /// at ([`crate::measure::watch_beats`], Norm on #2738).
+    fn count_no_watch(&mut self, bph: u32, bph_set: Option<u32>) {
+        (self.beats_found, self.bph) =
+            crate::measure::watch_beats(false, self.beats_found, bph, bph_set);
+        self.clean_fraction = 0.0;
     }
 
     /// Why no regular beat was heard over the run, where none was
