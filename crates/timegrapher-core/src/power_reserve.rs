@@ -2325,8 +2325,10 @@ mod tests {
         assert!(!h.stopped_after(t + 961.0, ten, resumed));
         assert!(!h.stopped_after(t + 960.0 + ten - 1.0, ten, resumed));
         assert!(h.stopped_after(t + 960.0 + ten, ten, resumed));
-        // A Resume before the last beat changes nothing.
+        // A Resume before the last beat changes nothing: the silence still
+        // counts from the last beat, never from the Resume.
         assert!(h.stopped_after(t + ten, ten, Some(t - 30.0)));
+        assert!(!h.stopped_after(t + ten - 1.0, ten, Some(t - 300.0)));
         // 15 min of sound with no beat from the start: listening goes on.
         assert!(!heard(&[], step).stopped_after(900.0, ten, None));
         assert!(!heard(&[], step).stopped_after(1e6, ten, resumed));

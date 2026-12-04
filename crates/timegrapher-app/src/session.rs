@@ -1386,6 +1386,18 @@ mod tests {
         s
     }
 
+    /// A new session forgets the last one's Resume, so Stop With No Beat
+    /// counts a new take's silence from its own last beat (#1934).
+    #[test]
+    fn a_new_session_forgets_the_last_resume() {
+        let mut s = Session::default();
+        assert_eq!(s.resumed_s(), None);
+        s.resumed_at(3000.0);
+        assert_eq!(s.resumed_s(), Some(3000.0));
+        s.clear();
+        assert_eq!(s.resumed_s(), None);
+    }
+
     /// The settling after a move is the Positions Test pane's Settle: 20 s
     /// unless set, and whatever it is set to from the next move on.
     #[test]

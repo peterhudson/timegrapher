@@ -2444,13 +2444,27 @@ fn a_take_with_no_beat_for_ten_minutes_stops_by_itself() {
     assert_eq!(app.session.state(), session::State::Listening, "off");
     assert_eq!(app.message, None);
     app.no_beat_stop = true;
+    let wall = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+    };
+    let before = wall();
     push(&mut app, &quiet);
+    let after = wall();
     assert!(app.session.paused(), "{:?}", app.session.state());
     let (said, error) = app.message.clone().expect("the status bar says why");
     assert!(!error, "information, not an error");
-    assert!(
-        said.starts_with("Stopped listening. No beat heard since "),
-        "{said}"
+    // The last beat's own minute, 610 s before the stop, never the stop's:
+    // either side of the push, so a minute turning over can't flake it.
+    use timegrapher_core::power_reserve::{ago_words, no_beat_stop_text};
+    let silent = heard_s(&app) - last;
+    let line = |at: f64| no_beat_stop_text(ago_words(at, silent).as_deref(), 10);
+    assert!(said == line(before) || said == line(after), "{said}");
+    assert_ne!(
+        said,
+        no_beat_stop_text(ago_words(after, 0.0).as_deref(), 10)
     );
     let _ = std::fs::remove_dir_all(&base);
 }
