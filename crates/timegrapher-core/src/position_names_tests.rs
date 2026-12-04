@@ -90,6 +90,26 @@ fn the_other_names_are_each_given_once() {
     );
     assert_eq!(P::CH.also_in(Crown).as_deref(), Some("Also: CH"));
     assert_eq!(P::CB.also_in(HourUp).as_deref(), Some("Also: DD"));
+    assert_eq!(
+        P::H3.also_in(Crown).as_deref(),
+        Some("Also: 3 Up, 9 Down, Pendant Up, 9D, PU")
+    );
+}
+
+/// No name a hover gives is one its label already shows (Hugh on #1994).
+#[test]
+fn a_hover_repeats_no_name_its_label_shows() {
+    for n in PositionNames::ALL {
+        for p in P::TEN {
+            let Some(also) = p.also_in(n) else { continue };
+            let names = also.trim_start_matches("Also: ").split(", ");
+            for name in names {
+                for label in p.labels_in(n) {
+                    assert!(!holds(&label, name), "{n:?} {p:?}: {name} in {label}");
+                }
+            }
+        }
+    }
 }
 
 /// The parser takes every name each convention shows, short and in
@@ -183,4 +203,41 @@ fn a_lane_keeps_its_code_and_shows_the_names_chosen() {
     assert!(lane.hover.starts_with("9 Down (9D) "), "{}", lane.hover);
     assert_eq!(up(&shown.beat_error).name, "9 Down (9D)");
     assert_eq!(lines[0].named_in(Crown), lines[0]);
+}
+
+/// A finding names its recording's position in the names chosen; Crown's
+/// as before (Max on #1994).
+#[test]
+fn a_finding_names_its_position_as_chosen() {
+    use crate::session::{Finding, Reading};
+    let s = crate::scenarios::steady_red(330.0, 0.0, 7);
+    let log = crate::scenarios::beat_log(&s, 7);
+    let reading = Reading {
+        label: "w_1H30.wav".into(),
+        position: P::H1h30,
+        wind_h: None,
+        date: None,
+        notes: None,
+        duration_s: log.duration_s,
+        bph: 28_800,
+        bph_set: None,
+        bph_set_from: None,
+        measurement: crate::session::measure(&log, None, 0.0, log.duration_s),
+        cycles: Vec::new(),
+        shape: None,
+        reference: None,
+    };
+    let f = Finding {
+        code: "measurement_short",
+        recording: Some(0),
+        title: "15 s measured".into(),
+        evidence: "15 s measured after settling in 1:30 Up (1H30) (w_1H30.wav)".into(),
+    };
+    let down = f.named_in(std::slice::from_ref(&reading), HourDown);
+    assert_eq!(
+        down.evidence,
+        "15 s measured after settling in 7:30 Down (7:30D) (w_1H30.wav)"
+    );
+    assert_eq!(down.title, f.title);
+    assert_eq!(f.named_in(&[reading], Crown).evidence, f.evidence);
 }

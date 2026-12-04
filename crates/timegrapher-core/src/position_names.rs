@@ -174,21 +174,63 @@ impl Position {
         }
     }
 
-    /// The position's other names, once each, for a hover: "Also: Crown
-    /// Up, CU, 3H, 9D, PU" for crown up shown in another convention; none
-    /// where it has no other.
+    /// The labels the position is shown with in `names`: its label, and
+    /// upright its Dynamic Poise label too.
+    fn labels_in(self, names: PositionNames) -> Vec<String> {
+        let mut labels = vec![self.label_in(names)];
+        if self.top_deg().is_some() {
+            labels.push(self.poise_label_in(names));
+        }
+        labels
+    }
+
+    /// The position's other names, once each, for a hover: "Also: 3 Up,
+    /// 9 Down, Pendant Up, 9D, PU" for crown up in Crown; none where it
+    /// has no other. A name its label in `names` already holds, "3H" in
+    /// "Crown Up (CU, 3H)", is not given again (Hugh on #1994).
     pub fn also_in(self, names: PositionNames) -> Option<String> {
-        let shown = [self.words_in(names), self.short_in(names)];
+        let shown = self.labels_in(names);
         let mut others: Vec<String> = Vec::new();
         let words = PositionNames::ALL.map(|n| self.words_in(n));
         let shorts = PositionNames::ALL.map(|n| self.short_in(n));
         for n in words.into_iter().chain(shorts) {
-            if !shown.contains(&n) && !others.contains(&n) {
+            if !shown.iter().any(|l| holds(l, &n)) && !others.contains(&n) {
                 others.push(n);
             }
         }
         (!others.is_empty()).then(|| format!("Also: {}", others.join(", ")))
     }
+}
+
+impl crate::session::Finding {
+    /// The finding with the position of its recording named in `names`:
+    /// "… in 1:30 Down (1:30D) (w_1H30.wav)"; Crown's as before, "… in
+    /// Crown Down (9H) (…)". Other findings as they are.
+    pub fn named_in(&self, readings: &[crate::session::Reading], names: PositionNames) -> Self {
+        let mut f = self.clone();
+        if let Some(p) = self
+            .recording
+            .and_then(|i| readings.get(i))
+            .map(|r| r.position)
+        {
+            let (from, to) = (
+                format!("{} (", p.label()),
+                format!("{} (", p.poise_label_in(names)),
+            );
+            f.title = f.title.replace(&from, &to);
+            f.evidence = f.evidence.replace(&from, &to);
+        }
+        f
+    }
+}
+
+/// Whether `label` holds `name` whole, not as part of a longer name:
+/// "Crown Up (CU, 3H)" holds "3H" and "Crown Up", not "U".
+fn holds(label: &str, name: &str) -> bool {
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == ':');
+    label.match_indices(name).any(|(i, _)| {
+        !part(label[..i].chars().next_back()) && !part(label[i + name.len()..].chars().next())
+    })
 }
 
 /// The position an hour name gives, "9D", "7:30 down" or "3 up", as

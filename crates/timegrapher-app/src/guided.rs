@@ -469,10 +469,25 @@ impl Test {
         match self.kind {
             Kind::Complication => complication::ORDER.get(i).map_or("", |s| s.name()),
             // The Positions Test's in the names chosen (#1994); Dynamic
-            // Poise's by the hour at the top, as its stand is turned.
+            // Poise's too where they name the 45° stops by the hour, and
+            // by the hour at the top, as its stand is turned, otherwise.
             Kind::Positions => self.order.get(i).map_or("", |&p| p.code_in(self.names)),
+            Kind::Poise if !self.poise_by_top() => {
+                self.order.get(i).map_or("", |&p| p.code_in(self.names))
+            }
             k => self.order.get(i).map_or("", |&p| k.code(p)),
         }
+    }
+
+    /// Whether Dynamic Poise names its stops by the hour at the top, as
+    /// before: in Crown and Pendant, which name the 45° stops so. Hour Up
+    /// and Hour Down name them in their own way, with no H in Hour Down
+    /// (Hugh on #1994).
+    pub fn poise_by_top(&self) -> bool {
+        matches!(
+            self.names,
+            crate::app::position::Names::Crown | crate::app::position::Names::Pendant
+        )
     }
 
     /// Step `i` named in words: the position, or "Complication On".
@@ -1098,6 +1113,16 @@ fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f3
                     1.0,
                 )
             }
+            Some(p) if test.kind == Kind::Poise && !test.poise_by_top() => (
+                turn_title(test, step),
+                format!(
+                    "Turn the watch 45°, to {}, then press Start {} Measurement. Until \
+                     then the strip marks it Not Used.",
+                    p.label_in(test.names),
+                    p.code_in(test.names),
+                ),
+                1.0,
+            ),
             Some(p) if test.kind == Kind::Poise => (
                 turn_title(test, step),
                 format!(

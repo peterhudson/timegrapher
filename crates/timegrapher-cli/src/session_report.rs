@@ -334,6 +334,11 @@ fn indices_table(states: &[StateIndices], names: PositionNames) -> String {
         let _ = write!(s, r#"<th class="num">{}</th>"#, wind_words(st.wind_h));
     }
     s.push_str("<th>Meaning</th></tr></thead><tbody>");
+    let di = format!(
+        "{} minus {}, seconds per day (short-term analogue of COSC's D)",
+        code_shown(Position::H6, names),
+        code_shown(Position::CH, names)
+    );
     type Row<'a> = (&'a str, &'a dyn Fn(&StateIndices) -> String, &'a str);
     let rows: [Row; 11] = [
         (
@@ -371,11 +376,7 @@ fn indices_table(states: &[StateIndices], names: PositionNames) -> String {
             &|st| signed(st.dvh_rate, 1),
             "vertical mean minus horizontal mean, seconds per day",
         ),
-        (
-            "Di",
-            &|st| signed(st.di, 1),
-            "6H minus CH, seconds per day (short-term analogue of COSC's D)",
-        ),
+        ("Di", &|st| signed(st.di, 1), &di),
         (
             "Amplitude",
             &|st| opt(st.amplitude_mean, 0),
@@ -689,14 +690,23 @@ pub fn html(sn: &Session) -> String {
     page(&title, sn.owner, &body)
 }
 
+/// A position's code in a report's words: Witschi's in Crown, as before
+/// ("CH", "9H"); another choice's short name ("DU", "3D") (#1994).
+fn code_shown(p: Position, names: PositionNames) -> String {
+    match names {
+        PositionNames::Crown => p.code().to_string(),
+        n => p.short_in(n),
+    }
+}
+
 /// The facts at the top: movement, recordings, clock, sound kept, notes.
 fn facts_table(sn: &Session) -> String {
     let mut body = String::new();
-    let positions: Vec<&str> = {
+    let positions: Vec<String> = {
         let mut p: Vec<Position> = sn.readings.iter().map(|r| r.position).collect();
         p.sort();
         p.dedup();
-        p.into_iter().map(|p| p.code()).collect()
+        p.into_iter().map(|p| code_shown(p, sn.names)).collect()
     };
     let calibrated = sn
         .readings
@@ -734,7 +744,11 @@ fn findings_list(sn: &Session) -> String {
     let mut body = String::new();
     if !r.findings.is_empty() {
         body.push_str(r#"<h2>Findings</h2><ul class="findings">"#);
-        for f in &r.findings {
+        for f in r
+            .findings
+            .iter()
+            .map(|f| f.named_in(&sn.readings, sn.names))
+        {
             let _ = write!(
                 body,
                 r#"<li><strong>{}</strong><br><span class="evidence">{}</span></li>"#,
@@ -924,6 +938,18 @@ mod tests {
         session::{self, Reference},
         stream::BeatLog,
     };
+
+    /// The report's codes and its Di row follow the names chosen: Hour
+    /// Down's, and Crown's Witschi codes as before (Max on #1994).
+    #[test]
+    fn the_codes_and_the_di_row_follow_the_names_chosen() {
+        use PositionNames::{Crown, HourDown};
+        assert_eq!(code_shown(Position::H3, HourDown), "9D");
+        assert_eq!(code_shown(Position::H1h30, HourDown), "7:30D");
+        assert_eq!(code_shown(Position::H3, Crown), "3H");
+        assert!(indices_table(&[], HourDown).contains("12D minus DU, seconds per day"));
+        assert!(indices_table(&[], Crown).contains("6H minus CH, seconds per day"));
+    }
 
     fn reading(ppm: Option<f64>, position: Position) -> Reading {
         let log = BeatLog {

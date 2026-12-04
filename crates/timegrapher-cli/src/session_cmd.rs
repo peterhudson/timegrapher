@@ -11,6 +11,7 @@ use timegrapher_core::library::fixed_text;
 use timegrapher_core::longrun;
 use timegrapher_core::longterm::LongConfig;
 use timegrapher_core::periodicity::Wheel;
+use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::session::{
     self, Finding, Manifest, Position, Reading, RecordingEntry, SessionReport,
 };
@@ -305,8 +306,8 @@ fn check_times(m: &Manifest) -> Result<(), String> {
 
 /// The progress line for one recording, naming its position as every other
 /// human line in the session does: "analysing du.flac: Dial Up (DU)" (#2096).
-fn analysing_line(file: &str, position: Position) -> String {
-    format!("analysing {file}: {}", position.display_label())
+fn analysing_line(file: &str, position: Position, names: PositionNames) -> String {
+    format!("analysing {file}: {}", position.label_in(names))
 }
 
 pub(crate) fn position_of(e: &RecordingEntry) -> Result<Position, String> {
@@ -806,9 +807,12 @@ fn read_one_inner(
     let (cfg, cal) = stream_config(c)?;
     if c.quiet {
     } else if c.tty {
-        eprint!("\r{:<70}", analysing_line(&e.file, position));
+        eprint!(
+            "\r{:<70}",
+            analysing_line(&e.file, position, c.o.position_names)
+        );
     } else {
-        eprintln!("{}", analysing_line(&e.file, position));
+        eprintln!("{}", analysing_line(&e.file, position, c.o.position_names));
     }
     // The take opened as every surface opens it.
     let settings = take::EntrySettings {
@@ -1479,7 +1483,7 @@ fn print_summary(s: &Session) {
     print_states(s);
     print_poise(s);
     println!();
-    print_findings(&s.report, &s.readings);
+    print_findings(&s.report, &s.readings, s.names);
 }
 
 /// The Dynamic Poise fit of each state of wind that gives one, and the
@@ -1665,13 +1669,13 @@ fn print_states(s: &Session) {
     }
 }
 
-fn print_findings(r: &SessionReport, readings: &[Reading]) {
+fn print_findings(r: &SessionReport, readings: &[Reading], names: PositionNames) {
     if r.findings.is_empty() {
         println!("Findings     none");
     } else {
         println!("Findings");
         for f in &r.findings {
-            finding_lines(f);
+            finding_lines(&f.named_in(readings, names));
         }
         // Why a cycle is sized in ms, once, not on every line (Norm on #2100).
         if let Some(note) = timegrapher_core::session::timing_swing_note(readings) {
@@ -1689,15 +1693,19 @@ mod tests {
     #[test]
     fn the_progress_line_names_the_position_as_the_table_does() {
         assert_eq!(
-            analysing_line("du.flac", Position::CH),
+            analysing_line("du.flac", Position::CH, PositionNames::Crown),
             "analysing du.flac: Dial Up (DU)"
         );
         assert_eq!(
-            analysing_line("cu.flac", Position::H3),
+            analysing_line("cu.flac", Position::H3, PositionNames::Crown),
             "analysing cu.flac: Crown Up (CU, 3H)"
         );
+        assert_eq!(
+            analysing_line("cu.flac", Position::H3, PositionNames::HourDown),
+            "analysing cu.flac: 9 Down (9D)"
+        );
         for p in Position::TEN {
-            assert!(analysing_line("x", p).ends_with(&p.display_label()));
+            assert!(analysing_line("x", p, PositionNames::Crown).ends_with(&p.display_label()));
         }
     }
 

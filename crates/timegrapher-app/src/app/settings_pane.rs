@@ -714,11 +714,9 @@ impl TimegrapherApp {
             "{}. Saved takes keep the same codes whichever is chosen.",
             self.position_names.example()
         );
-        let hint = "How positions are named on the Current Position card, in the tables, \
-                    charts and strip, and in reports: Crown (Crown Up, CU), Hour Up as \
-                    Witschi names them (3 Up, 3H), Hour Down by the hour at the bottom \
-                    (9 Down, 9D), or Pendant (Pendant Up, PU). Every name is still \
-                    understood when typed, and each position's hover gives its other names.";
+        let hint = "How positions are named on the card, in the tables, charts and strip, \
+                    and in reports. Every name is still understood when typed, and a \
+                    position's hover gives its other names.";
         theme::group(ui, "Positions", None, |g| {
             g.row(
                 "Position Names",

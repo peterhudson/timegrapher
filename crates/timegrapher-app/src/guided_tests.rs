@@ -1139,6 +1139,57 @@ fn the_poise_banner_turns_the_watch_45_degrees_by_the_hour() {
     assert_eq!(Kind::Positions.code(Position::CrownLeft), "CL");
 }
 
+/// Whether `s` holds an hour code's H: a digit beside an H, "1H30", "9H".
+fn has_hour_h(s: &str) -> bool {
+    s.as_bytes()
+        .windows(2)
+        .any(|w| (w[0].is_ascii_digit() && w[1] == b'H') || (w[0] == b'H' && w[1].is_ascii_digit()))
+}
+
+/// In Hour Down a Dynamic Poise test names its stops with no H, in its
+/// titles, its turning words and its Start buttons; in Hour Up by its own
+/// names, with no "at the top"; Crown as before (Hugh on #1994).
+#[test]
+fn a_poise_test_names_its_stops_as_chosen() {
+    use crate::app::position::Names;
+    let mut t = Test::poise().timed(1.0, 2.0);
+    t.names = Names::HourDown;
+    for i in 0..t.order().len() {
+        let mut words = vec![t.step_name(i), t.step_code(i).to_string()];
+        words.push(format!("Start {} Measurement", t.step_code(i)));
+        for phase in [Phase::Settling(1.0), Phase::Measuring(1.0), Phase::Turn] {
+            let (title, detail, _) = phase_words_at(&t, i, phase);
+            words.extend([title, detail]);
+        }
+        for w in words {
+            assert!(!has_hour_h(&w), "step {i}: {w}");
+        }
+    }
+    let (_, detail, _) = phase_words_at(&t, 0, Phase::Turn);
+    assert_eq!(
+        detail,
+        "Turn the watch 45°, to 1:30 Down (1:30D), then press Start 1:30D Measurement. \
+         Until then the strip marks it Not Used."
+    );
+    t.names = Names::HourUp;
+    let (_, detail, _) = phase_words_at(&t, 0, Phase::Turn);
+    assert_eq!(
+        detail,
+        "Turn the watch 45°, to 7:30 Up (7H30), then press Start 7H30 Measurement. \
+         Until then the strip marks it Not Used."
+    );
+    for names in [Names::Crown, Names::Pendant] {
+        t.names = names;
+        let (_, detail, _) = phase_words_at(&t, 0, Phase::Turn);
+        assert_eq!(
+            detail,
+            "Turn the watch 45°, to 7:30 Up (7H30) at the top, then press Start 7H30 \
+             Measurement. Until then the strip marks it Not Used.",
+            "{names:?}"
+        );
+    }
+}
+
 /// The pane with nothing yet, its Info open or shut: each piece of text.
 fn drawn_empty(info: bool) -> Vec<String> {
     let ctx = egui::Context::default();
