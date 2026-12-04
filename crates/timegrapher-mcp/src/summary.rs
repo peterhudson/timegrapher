@@ -361,11 +361,10 @@ fn take(doc: &Value) -> String {
         };
         lines.push(format!("Lift angle {l}°: {from}."));
     }
-    // With no rate given, no beats are expected at one (Norm 148 on #2943).
-    match (c["beats_found"].as_u64(), c["beats_expected"].as_u64()) {
-        (Some(f), Some(e)) => lines.push(format!("{f} of {e} expected beats were found.")),
-        (Some(f), None) => lines.push(format!("{f} beats were found.")),
-        _ => {}
+    // The beats only where they are counted: none where no watch is heard
+    // or its verdict still waits (`beats_expected` null, Norm 148 on #2943).
+    if let (Some(f), Some(e)) = (c["beats_found"].as_u64(), c["beats_expected"].as_u64()) {
+        lines.push(format!("{f} of {e} expected beats were found."));
     }
     if let Some(n) = c["clipping"]["beats"].as_u64() {
         let pct = c["clipping"]["beat_fraction"].as_f64().unwrap_or(0.0) * 100.0;
@@ -997,9 +996,9 @@ mod tests {
         assert!(!s.contains("not added"));
     }
 
-    /// A check on Auto that hears no watch gives no beat rate, so no
-    /// beats expected at one (`record/3`, #2738): the summary says the
-    /// beats found and never "of N expected".
+    /// A check that counts no beats of a watch gives no beats expected
+    /// (`record/3`, #2738, Norm 148 on #2943): the summary leaves the
+    /// beats out, never "0 of N expected", which reads as every beat missed.
     #[test]
     fn a_check_with_no_rate_names_no_beats_expected() {
         let doc = json!({
@@ -1009,7 +1008,7 @@ mod tests {
                 "bph": null, "beats_found": 0, "beats_expected": null },
         });
         let s = lead(&doc).unwrap();
-        assert!(s.contains(" 0 beats were found."), "{s}");
+        assert!(!s.contains("beats were found"), "{s}");
         assert!(!s.contains("expected"), "{s}");
     }
 

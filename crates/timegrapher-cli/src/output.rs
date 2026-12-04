@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// Current version of a document kind. `record/2` keeps every take and
-/// drops the verdict, and `record/3` gives the check's `bph` and
-/// `beats_expected` null where no regular beat is heard on Auto, and its
-/// `beats_found` 0 (#2738);
+/// drops the verdict, and `record/3` gives the check's `bph` null where no
+/// regular beat is heard on Auto, its `beats_found` 0 and its
+/// `beats_expected` null where no beats are counted (#2738);
 /// `long/2` does the same for its `bph` and `beats_found`, with
 /// `clean_fraction` 0 and `beats.csv` empty (#2738), and `session/5`'s
 /// `clean_fraction` is 0 there too; `profile/2` gives `input.settings.bph`

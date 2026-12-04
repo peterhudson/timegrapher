@@ -1210,6 +1210,10 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
         // listening locked at, even while the verdict waits, else none
         // (`measure::rate_given`, Norm 148 on #2943).
         let beats_found = m.map_or(0, |m| m.watch_counts().0);
+        // Beats expected only where the beats are counted: a watch heard
+        // and no longer waiting for its verdict. Elsewhere "0 of N" would
+        // read as every beat missed (Norm 148 on #2943).
+        let counted = m.is_some_and(session::Measurement::heard_as_watch);
         let r = m.unwrap_or(&whole);
         let given =
             measure::rate_given(set.bph.is_some(), r.rate_guessed, r.watch_heard, r.awaiting)
@@ -1227,7 +1231,9 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
             beats_found,
             // At the rate given: none where it would be a rate guessed
             // from noise (Norm 148 on #2943).
-            beats_expected: given.map(|b| beats::expected_beats(to_s - from_s, b).round() as usize),
+            beats_expected: given
+                .filter(|_| counted)
+                .map(|b| beats::expected_beats(to_s - from_s, b).round() as usize),
             rate_s_per_day: m.and_then(|m| m.rate_s_per_day),
             measured: m.and_then(|m| m.measured(bph)),
             amplitude_deg: m.and_then(|m| m.amplitude_deg),
@@ -1520,21 +1526,33 @@ fn print_report(r: &Report) {
         let f = |v: Option<f64>, d: usize, u: &str| {
             v.map_or("-".to_string(), |x| format!("{} {u}", signed_text(x, d)))
         };
+        // The beats only where they are counted, and the rate only where
+        // one is given (Norm 148 on #2943).
+        let head = [
+            c.beats_expected
+                .map(|e| format!("{} beats of {e} expected", c.beats_found)),
+            c.bph.map(|b| format!("at {b} bph")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+        let head = if head.is_empty() {
+            String::new()
+        } else {
+            format!(": {head}")
+        };
         println!(
-            "Quick look   {} to {} s: {} beats of {} expected at {} bph; rate {}, amplitude {}, beat error {}",
+            "Quick look   {} to {} s{head}; rate {}, amplitude {}, beat error {}",
             fixed_text(c.from_s, 0),
             fixed_text(c.to_s, 0),
-            c.beats_found,
-            c.beats_expected.map_or_else(|| "-".to_string(), |e| e.to_string()),
-            c.bph.map_or_else(|| "-".to_string(), |b| b.to_string()),
             f(c.rate_s_per_day, 1, "s/d"),
             c.amplitude_deg.map_or("-".into(), |a| {
                 format!("{}°", fixed_text(a, base_digits::AMPLITUDE))
             }),
-            c.beat_error_ms
-                .map_or("-".into(), |b| {
-                    format!("{} ms", fixed_text(b.abs(), base_digits::BEAT_ERROR))
-                }),
+            c.beat_error_ms.map_or("-".into(), |b| {
+                format!("{} ms", fixed_text(b.abs(), base_digits::BEAT_ERROR))
+            }),
         );
         if c.rate_s_per_day.is_none() {
             println!(

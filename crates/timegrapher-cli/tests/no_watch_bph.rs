@@ -243,19 +243,9 @@ fn record(c: &Case) {
     assert_eq!(check["watch_heard"], false, "{}", c.at());
     assert_eq!(check["bph"], want(c.set), "record bph, {}", c.at());
     assert_eq!(check["beats_found"], 0, "record beats, {}", c.at());
-    // At the rate set, the beats it expects over the stretch read; none
-    // with no rate set.
-    let span_s = check["to_s"].as_f64().unwrap() - check["from_s"].as_f64().unwrap();
-    let expected = c
-        .set
-        .map(|b| (span_s * f64::from(b) / 3600.0).round() as u64);
-    assert_eq!(
-        check["beats_expected"].as_u64(),
-        expected,
-        "record beats_expected, {}",
-        c.at()
-    );
-    assert_eq!(check["beats_expected"].is_null(), c.set.is_none());
+    // No beats are counted, so none are expected, whatever the rate set
+    // (Norm 148 on #2943).
+    assert!(check["beats_expected"].is_null(), "{}: {check}", c.at());
 }
 
 /// Each surface on the noise, with no rate set (null, 0 beats) and with
@@ -384,10 +374,12 @@ fn long_under_ten_seconds_gives_no_figures_and_no_beats() {
         let check = &json(&config, &rec)["check"];
         assert_eq!(check["bph"], want(bph), "record bph, {at}");
         assert_eq!(check["beats_found"], 0, "record beats, {at}");
-        assert_eq!(
-            check["beats_expected"].is_null(),
-            bph.is_none(),
-            "record beats_expected, {at}"
-        );
+        assert!(check["beats_expected"].is_null(), "{at}: {check}");
+        // Its text names no beats: "0 of N" would read as all missed.
+        rec.retain(|a| *a != OsStr::new("--json"));
+        let folder2 = dir.0.join(format!("record-text-{}-{set:?}", bph.is_some()));
+        rec[1] = folder2.as_os_str();
+        let text = tg(&config, &rec);
+        assert!(!text.contains("expected"), "{at}:\n{text}");
     }
 }
