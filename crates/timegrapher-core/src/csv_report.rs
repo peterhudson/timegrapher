@@ -1,0 +1,320 @@
+//! The Positions Test and Dynamic Poise tables as text a spreadsheet or a
+//! shop system takes (#2851): the one writer the app's Save as CSV… and
+//! Copy, `timegrapher session` and the MCP server all emit. Lines about
+//! the watch and the test, the table the pane shows with each figure's
+//! standard error in a column of its own, the summary rows and the notes
+//! under it, then in a 24 hour half the full-wind test against it.
+//!
+//! Fields are split by `sep` (a comma for a CSV file, a tab for the
+//! clipboard) and quoted by [`crate::csv::field`]. Figures are at their
+//! place ([`base_digits`], #1470) with a plain minus sign, and a figure
+//! not read is an empty cell. A file is written with a byte-order mark
+//! ([`file_text`]) so a spreadsheet reads it as UTF-8; the clipboard's
+//! text has none.
+
+use crate::csv;
+use crate::figure_text::{base_digits, fixed_text, pm_text};
+use crate::poise;
+use crate::session::{self, Position, PositionValue, Reading, SourcedFigures, StateIndices};
+use crate::text_report::{self, Earlier};
+
+/// The file names `timegrapher session` writes the tables to, beside the
+/// plain-text reports ([`text_report::POSITIONS_FILE`]).
+pub const POSITIONS_FILE: &str = "positions-report.csv";
+pub const POISE_FILE: &str = "poise-report.csv";
+
+/// The byte-order mark a CSV file opens with: without it, Excel on
+/// Windows reads the file in the system's code page and garbles `°` and
+/// any accented watch name.
+pub const BOM: &str = "\u{feff}";
+
+/// `text` as a CSV file holds it: [`BOM`] first. The clipboard takes
+/// `text` as it is.
+pub fn file_text(text: &str) -> String {
+    format!("{BOM}{text}")
+}
+
+/// What the lines above the table say of the watch and the test. The
+/// watch, calibre, beat rate and lift lines are always written, empty
+/// where not known; the rest only when given.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Head {
+    pub watch: String,
+    pub calibre: String,
+    pub bph: Option<u32>,
+    pub lift_angle_deg: Option<f64>,
+    /// When the test began, `2026-10-08T21:04:05.123Z`.
+    pub began_utc: Option<String>,
+    /// In a 24 hour half: when the full-wind test began, and the hours
+    /// since then.
+    pub full_wind: Option<(String, f64)>,
+    pub settle_s: Option<f64>,
+    pub measure_s: Option<f64>,
+}
+
+/// The lines about the watch and the test, one `name sep value` each.
+pub fn head(h: &Head, sep: char) -> String {
+    let mut out = String::new();
+    let mut add = |k: &str, v: String| out += &line(&[k.into(), v], sep);
+    add("Watch", h.watch.trim().to_string());
+    add("Calibre", h.calibre.clone());
+    add(
+        "Beat Rate (bph)",
+        h.bph.map_or_else(String::new, |b| b.to_string()),
+    );
+    add(
+        "Lift Angle (°)",
+        h.lift_angle_deg
+            .map_or_else(String::new, |l| fixed_text(l, base_digits::AMPLITUDE)),
+    );
+    if let Some(b) = &h.began_utc {
+        add("Test Began (UTC)", b.clone());
+    }
+    if let Some((began, hours)) = &h.full_wind {
+        add("Full-Wind Test Began (UTC)", began.clone());
+        add("Hours After Full Wind", format!("{hours:.1}"));
+    }
+    if let Some(s) = h.settle_s {
+        add("Settling (s)", fixed_text(s, 0));
+    }
+    if let Some(s) = h.measure_s {
+        add("Measured (s)", fixed_text(s, 0));
+    }
+    out
+}
+
+/// One line of `cells`, each quoted by [`csv::field`], split by `sep`.
+pub fn line(cells: &[String], sep: char) -> String {
+    let mut l = cells
+        .iter()
+        .map(|c| csv::field(c, sep))
+        .collect::<Vec<_>>()
+        .join(&sep.to_string());
+    l.push('\n');
+    l
+}
+
+/// The positions of `figures` in the order they first come: a table's
+/// rows, top to bottom.
+pub fn order_of(figures: &[SourcedFigures]) -> Vec<Position> {
+    let mut out: Vec<Position> = Vec::new();
+    for f in figures {
+        if !out.contains(&f.0) {
+            out.push(f.0);
+        }
+    }
+    out
+}
+
+/// The Positions Test: the [`head`], then after a blank line the table
+/// of `figures` with a row for each position of `order` read (repeat
+/// readings of a position averaged, core
+/// [`session::sourced_indices_over`]), Average, Largest Difference, the
+/// vertical less horizontal figures and the notes: the largest beat
+/// error, each condition `readings` found in the sound and the Beat
+/// Error average's note. Then, with `earlier`, the full-wind test against
+/// it ([`comparison`]).
+pub fn positions(
+    h: &Head,
+    figures: &[SourcedFigures],
+    readings: &[Reading],
+    earlier: Option<Earlier>,
+    order: &[Position],
+    sep: char,
+) -> String {
+    let mut out = head(h, sep);
+    out.push('\n');
+    let ix = session::sourced_indices_over(None, figures, order);
+    let label = Position::display_label;
+    out += &table(&ix, label, sep);
+    let blank = String::new;
+    out += &line(
+        &[
+            "Largest Difference".into(),
+            num(ix.d_rate, base_digits::RATE),
+            blank(),
+            blank(),
+            num(ix.d_amplitude, base_digits::AMPLITUDE),
+            blank(),
+            num(ix.d_beat_error, base_digits::BEAT_ERROR),
+            blank(),
+        ],
+        sep,
+    );
+    out.push('\n');
+    out += &line(
+        &[
+            "Vertical less horizontal rate (s/d)".into(),
+            num(ix.dvh_rate, base_digits::RATE),
+        ],
+        sep,
+    );
+    out += &line(
+        &[
+            "Vertical less horizontal amplitude (°)".into(),
+            num(ix.dvh_amplitude, base_digits::AMPLITUDE),
+        ],
+        sep,
+    );
+    let notes = ix.beat_error_max_sentence().into_iter().chain(
+        readings
+            .iter()
+            .flat_map(|r| text_report::conditions(&label(r.position), r.bph_set, &r.measurement)),
+    );
+    for n in notes.chain(ix.beat_error_note(label)) {
+        out += &line(&[n], sep);
+    }
+    if let Some(c) = earlier.and_then(|e| comparison(e, figures, sep)) {
+        out.push('\n');
+        out += &c;
+    }
+    out
+}
+
+/// The Dynamic Poise test: the [`head`], then after a blank line the
+/// table of the upright stops in `order` with the same columns as the
+/// Positions Test's and an Average row, each stop named by the hour
+/// ([`Position::label`]), then core's words on the fit
+/// ([`poise::shown_fit`]) once there is one.
+pub fn poise(h: &Head, readings: &[Reading], order: &[Position], sep: char) -> String {
+    let mut out = head(h, sep);
+    out.push('\n');
+    let figures = text_report::figures(readings);
+    let ix = session::sourced_indices_over(None, &figures, order);
+    out += &table(&ix, Position::label, sep);
+    if let Some(f) = poise::shown_fit(readings.iter().map(|r| (r.position, &r.measurement))) {
+        out.push('\n');
+        out += &line(&[f.text], sep);
+    }
+    out
+}
+
+/// The table's head, a row for each position and the Average row.
+fn table(ix: &StateIndices, name: fn(Position) -> String, sep: char) -> String {
+    let mut out = line(
+        &[
+            "Position",
+            "Rate (s/d)",
+            "Rate Standard Error (s/d)",
+            "From Average (s/d)",
+            "Amplitude (°)",
+            "Amplitude Standard Error (°)",
+            "Beat Error (ms)",
+            "Beat Error Standard Error (ms)",
+        ]
+        .map(String::from),
+        sep,
+    );
+    // From Average only once there is an average (#1959).
+    let averaged = session::has_mean(ix.positions.iter().map(|v| v.rate_s_per_day));
+    for v in &ix.positions {
+        out += &line(&row(v, ix.x.filter(|_| averaged), name), sep);
+    }
+    let blank = String::new;
+    out += &line(
+        &[
+            crate::poise_picture::AVERAGE.into(),
+            num(ix.x, base_digits::RATE),
+            blank(),
+            blank(),
+            num(ix.amplitude_mean, base_digits::AMPLITUDE),
+            blank(),
+            num(ix.beat_error_mean, base_digits::BEAT_ERROR),
+            blank(),
+        ],
+        sep,
+    );
+    out
+}
+
+/// One position's row: each figure, then its standard error
+/// ([`se_cell`]); From Average after the rate's, with none.
+fn row(v: &PositionValue, mean: Option<f64>, name: fn(Position) -> String) -> Vec<String> {
+    let (r, a, b) = (
+        base_digits::RATE,
+        base_digits::AMPLITUDE,
+        base_digits::BEAT_ERROR,
+    );
+    vec![
+        name(v.position),
+        num(v.rate_s_per_day, r),
+        se_cell(v.rate_s_per_day, v.ses.rate, r),
+        num(v.rate_s_per_day.zip(mean).map(|(x, m)| x - m), r),
+        num(v.amplitude_deg, a),
+        se_cell(v.amplitude_deg, v.ses.amplitude, a),
+        num(v.beat_error_ms, b),
+        se_cell(v.beat_error_ms, v.ses.beat_error, b),
+    ]
+}
+
+/// A figure's standard error cell: the text a table writes after its
+/// "±" (core [`pm_text`], at the figure's place, rounded up; Norm on
+/// #2851), empty where the figure or its ± is not given. Never `0`.
+pub fn se_cell(figure: Option<f64>, se: Option<f64>, digits: usize) -> String {
+    figure
+        .filter(|x| x.is_finite())
+        .and(se)
+        .and_then(|s| pm_text(s, digits))
+        .unwrap_or_default()
+}
+
+/// The 24 hour half set against the full-wind test (core
+/// [`session::comparison`]): a head, each position's rate and amplitude
+/// at full wind and now and the change, then Im, Ie and any note on the
+/// amplitudes. None when the two share no position.
+pub fn comparison(e: Earlier, later: &[SourcedFigures], sep: char) -> Option<String> {
+    let c = session::comparison(e.figures, e.hours.hours, later, e.lifts)?;
+    let h = format!("{:.1} h", c.hours);
+    let mut out = line(
+        &[
+            "Position".to_string(),
+            "Rate at Full Wind (s/d)".into(),
+            format!("Rate at {h} (s/d)"),
+            "Rate Change (s/d)".into(),
+            "Amplitude at Full Wind (°)".into(),
+            format!("Amplitude at {h} (°)"),
+            "Amplitude Change (°)".into(),
+        ],
+        sep,
+    );
+    for (p, v) in &c.rows {
+        let mut cells = vec![p.display_label()];
+        for (i, x) in v.iter().enumerate() {
+            let d = if i < 3 {
+                base_digits::RATE
+            } else {
+                base_digits::AMPLITUDE
+            };
+            cells.push(num(*x, d));
+        }
+        out += &line(&cells, sep);
+    }
+    out.push('\n');
+    out += &line(
+        &[
+            format!("{}, s/d", session::IM_NAME),
+            num(c.im, base_digits::RATE),
+        ],
+        sep,
+    );
+    out += &line(
+        &[
+            format!("{}, s/d", session::IE_NAME),
+            num(c.ie, base_digits::RATE),
+        ],
+        sep,
+    );
+    if let Some(n) = c.amplitude_note(e.hours) {
+        out += &line(&[n], sep);
+    }
+    Some(out)
+}
+
+/// A figure at `digits` decimals with a plain minus, or an empty cell.
+fn num(v: Option<f64>, digits: usize) -> String {
+    v.map_or_else(String::new, |x| fixed_text(x, digits))
+}
+
+#[cfg(test)]
+#[path = "csv_report_tests.rs"]
+mod tests;

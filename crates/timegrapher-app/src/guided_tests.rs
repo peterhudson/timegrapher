@@ -510,9 +510,9 @@ fn six_positions_read_their_own_rates() {
     let lines: Vec<&str> = csv.lines().collect();
     assert_eq!(lines[0], "Watch,Test Watch");
     assert_eq!(lines[1], "Calibre,ETA 2824-2");
-    assert_eq!(lines[2], "\"Beat Rate, bph\",28800");
-    assert_eq!(lines[3], "\"Lift Angle, °\",52");
-    assert!(lines[4].starts_with("\"Test Began, UTC\",20"));
+    assert_eq!(lines[2], "Beat Rate (bph),28800");
+    assert_eq!(lines[3], "Lift Angle (°),52");
+    assert!(lines[4].starts_with("Test Began (UTC),20"));
     assert!(csv.contains("\nPosition,Rate (s/d),"));
     let later: Vec<Reading> = readings
         .iter()
@@ -546,8 +546,15 @@ fn six_positions_read_their_own_rates() {
         (c.ie.unwrap() - 3.0).abs() < 1e-9,
         "the mean of the changes"
     );
-    let csv = comparison_text(&c, ',');
-    assert!(csv.starts_with("Position,\"Rate at Full Wind, s/d\",\"Rate at 24.0 h, s/d\""));
+    let full_figs = kept_figures(&full);
+    let later_figs = text_report::figures(&later);
+    let against = |lifts| text_report::Earlier {
+        figures: &full_figs,
+        hours: WindHours::measured(24.0),
+        lifts,
+    };
+    let csv = csv_report::comparison(against([full.lift_angle_deg; 2]), &later_figs, ',').unwrap();
+    assert!(csv.starts_with("Position,Rate at Full Wind (s/d),Rate at 24.0 h (s/d)"));
     assert!(
         c.amplitude_note(WindHours::measured(24.0)).is_none(),
         "one lift"
@@ -561,10 +568,8 @@ fn six_positions_read_their_own_rates() {
     test.lift_deg = Some(full_lift + 3.0);
     assert_eq!(test.lifts(), [Some(full_lift), Some(full_lift + 3.0)]);
     let other = comparison(&full, 24.0, &later, test.lifts()).unwrap();
-    let figs = text_report::figures(&later);
-    let full_figs = kept_figures(&full);
     let lines = crate::position_lanes::lines(
-        &figs,
+        &later_figs,
         &[],
         (Some(24.0), Some(&full_figs), test.lifts()),
         [true; 3],
@@ -585,7 +590,9 @@ fn six_positions_read_their_own_rates() {
         "named as the heads name it: {note}"
     );
     assert!(
-        comparison_text(&other, ',').contains(&format!("\"{note}\"")),
+        csv_report::comparison(against(test.lifts()), &later_figs, ',')
+            .unwrap()
+            .contains(&format!("\"{note}\"")),
         "{note}"
     );
     // A 24 hour half keeps its own rows, the hours since full wind and
@@ -622,7 +629,7 @@ fn six_positions_read_their_own_rates() {
     // Its text carries the comparison and the hours since full wind.
     let csv = export_text(&half, &about, ',');
     assert!(csv.contains("Hours After Full Wind,"));
-    assert!(csv.contains("\"Rate at Full Wind, s/d\""));
+    assert!(csv.contains("Rate at Full Wind (s/d)"));
 }
 
 #[test]
@@ -866,61 +873,6 @@ fn the_table_summary_is_the_session_values() {
     assert_eq!(t.rows[0].2, Some(2.5));
 }
 
-/// The table saved and copied: a label holding the comma is quoted in
-/// the CSV and not with tabs, a missing figure is an empty field, and
-/// the minus sign is a plain one.
-#[test]
-fn the_table_is_written_for_a_spreadsheet() {
-    let t = Table {
-        pms: Vec::new(),
-        beat_error_hovers: Vec::new(),
-        beat_error_dimmed: Vec::new(),
-        beat_error_lines: Vec::new(),
-        beat_error_mean_hover: String::new(),
-        rows: vec![
-            (
-                "Dial Up (DU)".into(),
-                Some(-3.25),
-                Some(-1.0),
-                Some(281.0),
-                Some(0.4),
-            ),
-            ("Crown Up (CU, 3H)".into(), None, None, Some(250.0), None),
-        ],
-        mean_rate: Some(-2.25),
-        mean_amplitude: Some(265.5),
-        mean_beat_error: Some(0.4),
-        largest_difference: None,
-        largest_amplitude: Some(31.0),
-        beat_error_difference: None,
-        beat_error_max: None,
-        dvh_rate: None,
-        dvh_amplitude: Some(-31.0),
-        notes: vec!["Crown Up (CU, 3H): no regular beat found".into()],
-        durations: Vec::new(),
-        short: Vec::new(),
-    };
-    let csv = table_text(&t, ',', Kind::Positions);
-    let lines: Vec<&str> = csv.lines().collect();
-    assert_eq!(
-        lines[0],
-        "Position,Rate (s/d),From Average (s/d),Amplitude (°),Beat Error (ms)"
-    );
-    assert_eq!(lines[1], "Dial Up (DU),-3.2,-1.0,281,0.40");
-    assert_eq!(lines[2], "\"Crown Up (CU, 3H)\",,,250,");
-    assert_eq!(lines[3], "Average,-2.2,,266,0.40");
-    assert_eq!(lines[4], "Largest Difference,,,31,");
-    assert_eq!(lines[5], "");
-    assert_eq!(lines[7], "Vertical less horizontal amplitude (°),-31");
-    assert_eq!(lines[8], "\"Crown Up (CU, 3H): no regular beat found\"");
-    let tsv = table_text(&t, '\t', Kind::Positions);
-    assert!(tsv
-        .lines()
-        .nth(2)
-        .unwrap()
-        .starts_with("Crown Up (CU, 3H)\t\t"));
-    assert!(!csv.contains('−') && !tsv.contains('"'));
-}
 #[test]
 fn position_sources_live_in_cell_hovers_with_one_summary() {
     use session::{BeatErrorSource as S, Position as P};
@@ -1460,11 +1412,45 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
     let live = export_text(&half, &about, ',');
     let heading = |t: &str| t.split("\n\n").next().unwrap_or_default().to_string();
     assert_eq!(heading(&csv), heading(&live));
-    assert!(csv.contains("\"Settling, s\",20\n"), "{csv}");
-    let table = table_text(&kept_table(&s), ',', Kind::Positions);
-    let c = saved_comparison(&s).expect("the full-wind test against it");
+    assert!(csv.contains("Settling (s),20\n"), "{csv}");
+    // The table of the saved rows, then the full-wind test as the saved
+    // results give it, as core writes them.
+    let full = kept_figures(s.against.as_deref().unwrap());
+    let rows = kept_figures(&s);
+    let e = text_report::Earlier {
+        figures: &full,
+        hours: WindHours::measured(s.wind_h.unwrap()),
+        lifts: s.lifts(),
+    };
+    assert_eq!(
+        csv,
+        csv_report::positions(
+            &csv_report::Head {
+                watch: about.watch.clone(),
+                calibre: about.calibre.clone(),
+                bph: about.bph,
+                lift_angle_deg: Some(about.lift_angle_deg),
+                began_utc: Some(s.began_utc.clone()),
+                full_wind: Some((full_began(&s), s.wind_h.unwrap())),
+                settle_s: s.settle_s,
+                measure_s: s.measure_s,
+            },
+            &rows,
+            &[],
+            Some(e),
+            &csv_report::order_of(&rows),
+            ','
+        )
+    );
     assert!(
-        csv.ends_with(&format!("\n{table}\n{}", comparison_text(&c, ','))),
+        saved_comparison(&s).is_some(),
+        "the full-wind test against it"
+    );
+    assert!(
+        csv.ends_with(&format!(
+            "\n\n{}",
+            csv_report::comparison(e, &rows, ',').unwrap()
+        )),
         "{csv}"
     );
     let take = Some("2026-11-13 19.17");
@@ -1476,8 +1462,13 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
     let h = format!("{:.1} h", s.wind_h.unwrap());
     let against = format!("Against the Full-Wind Test, {h} after winding\n");
     assert!(text.contains(&against), "{text}");
-    assert!(csv.contains(&format!("Rate at {h}, s/d")), "{csv}");
+    assert!(csv.contains(&format!("Rate at {h} (s/d)")), "{csv}");
     assert!(text.contains("Watch       Test Watch\n"), "{text}");
+}
+
+/// When the full-wind test a saved 24 hour half was set against began.
+fn full_began(s: &FullWind) -> String {
+    s.against.as_deref().unwrap().began_utc.clone()
 }
 
 /// Save as Text… on the Dynamic Poise pane writes core's poise report
@@ -2179,9 +2170,11 @@ fn the_poise_table_names_its_stops_by_the_hour_and_its_mean_average() {
     let t = table(&readings, Kind::Poise);
     let crown_down = t.rows.iter().find(|r| r.0 == "Crown Down (9H)");
     assert!(crown_down.is_some(), "{:?}", t.rows);
-    let csv = table_text(&t, ',', Kind::Poise);
+    let csv = kept_rows_text(&readings, Kind::Poise, &About::default(), ',');
     assert!(
-        csv.starts_with("Position,Rate (s/d),From Average (s/d),Amplitude (°),"),
+        csv.contains(
+            "\nPosition,Rate (s/d),Rate Standard Error (s/d),From Average (s/d),Amplitude (°),"
+        ),
         "{csv}"
     );
     assert!(csv.contains("\nCrown Down (9H),"), "{csv}");
@@ -2311,6 +2304,45 @@ fn the_positions_table_writes_each_figures_pm() {
         }
     }
     assert_eq!(with, 18, "every figure of the six has its ±");
+    one_fact_in_the_table_and_the_csv(&t, &texts);
+}
+
+/// One fact, one place (Hugh 123 and Norm 146 on #2851): each Rate,
+/// Amplitude and Beat Error cell the table draws is the CSV's figure at
+/// the same place, the table's sign and true minus aside, and the text
+/// after its "±" is the CSV's standard error cell, empty where the table
+/// shows none. Copy (tabs) is read, so no field is quoted.
+fn one_fact_in_the_table_and_the_csv(t: &Test, texts: &[String]) {
+    let copy = export_text(t, &About::default(), '\t');
+    let readings = t.readings.as_ref().unwrap();
+    for r in readings {
+        let m = &r.measurement;
+        let se = FigureSes::of(m);
+        let label = position_label(r.position);
+        let row: Vec<&str> = copy
+            .lines()
+            .find(|l| l.starts_with(&format!("{label}\t")))
+            .unwrap_or_else(|| panic!("{label} in {copy}"))
+            .split('\t')
+            .collect();
+        for (cell, (fig, err)) in [
+            (with_pm(m.rate_s_per_day, se.rate, RATE, true), (1, 2)),
+            (
+                with_pm(m.amplitude_deg, se.amplitude, AMPLITUDE, false),
+                (4, 5),
+            ),
+            (
+                with_pm(m.beat_error(), se.beat_error, BEAT_ERROR, false),
+                (6, 7),
+            ),
+        ] {
+            assert!(texts.contains(&cell), "{cell} drawn");
+            let (figure, pm) = cell.split_once(" ± ").unwrap_or((cell.as_str(), ""));
+            let plain = figure.replace('−', "-");
+            assert_eq!(plain.trim_start_matches('+'), row[fig], "{cell}: {row:?}");
+            assert_eq!(pm, row[err], "{cell}: {row:?}");
+        }
+    }
 }
 
 /// Under the Positions Test's table, the largest beat error with its ±
@@ -2384,4 +2416,30 @@ fn a_cells_pm_is_cores_rounded_up() {
         "0.30 ± 0.02"
     );
     assert_eq!(with_pm(None, Some(0.2), RATE, true), "—");
+}
+
+/// Save as CSV… names its file as Save as Text… does, with `.csv` (Hugh
+/// 110 on #2851): the watch, the test and when it was saved; with no
+/// watch, the test and the time alone.
+#[test]
+fn the_csv_is_named_as_the_text_report_is() {
+    let stamp = "2026-12-02 17.26";
+    assert_eq!(
+        save_name(Kind::Positions, "Owner's Watch", stamp),
+        "Owner's Watch Positions Test 2026-12-02 17.26"
+    );
+    assert_eq!(
+        save_name(Kind::Positions, "  ", stamp),
+        "Positions Test 2026-12-02 17.26"
+    );
+    let (txt, csv) = (
+        save_file_name(Kind::Positions, "Test Watch", "txt"),
+        save_file_name(Kind::Positions, "Test Watch", "csv"),
+    );
+    assert!(csv.starts_with("Test Watch Positions Test 20"), "{csv}");
+    assert!(
+        csv.ends_with(".csv") && txt.ends_with(".txt"),
+        "{csv} {txt}"
+    );
+    assert!(txt.starts_with("Test Watch Positions Test 20"), "{txt}");
 }
