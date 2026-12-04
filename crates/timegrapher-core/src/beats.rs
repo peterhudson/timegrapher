@@ -49,6 +49,14 @@ pub const GUESS_SPAN_S: f64 = 10.0;
 /// watch with a cut of 1 s (Norm 147 on #2926). It is not
 /// [`crate::live::silence_run`], which marks a break between watches.
 pub(crate) const GUESS_SILENCE_S: f64 = 0.02;
+/// The span [`guess_bph`] takes the sound's level over, s, to take it
+/// off before it looks for beats: one beat of the slowest standard rate,
+/// so a beat at any standard rate is a whole number of beats of it and
+/// nothing of the beats is taken off with the level. The level of a
+/// watch set down on the stand rises over its first 0.5 to 2 s; taken
+/// off as one mean over the 10 s, that rise outweighed the beats at
+/// short lags, and a 28,800 watch at 16 dB guessed 72,000 (#2937).
+pub(crate) const GUESS_LEVEL_S: f64 = 3600.0 / STANDARD_BPH[0] as f64;
 /// Fractional rate slack for beat and full-oscillation rate inference.
 /// Beat error moves alternating intervals, but not their sum.
 const GUESS_RATE_SLACK: f64 = 0.004;
@@ -98,6 +106,10 @@ pub fn beats_on(dt_s: f64, beat_s: f64) -> i64 {
 /// are its subharmonics; otherwise keep the established single-lag choice.
 /// A candidate needs positive evidence and at least half the best score.
 ///
+/// The sound's level is taken off over [`GUESS_LEVEL_S`], not as one
+/// mean, so a watch fading in as it is set down guesses its own rate
+/// (#2937).
+///
 /// The 10 s looked at start where sound does ([`sound_onset`]), and hold
 /// no digital silence ([`guess_stretch`]): silence before a watch is
 /// placed holds no beat, and a rate with no beat energy behind it (a
@@ -111,13 +123,12 @@ pub fn guess_bph(env: &[f32], fs: f64) -> u32 {
     }
     // Smooth over 2 ms so beat error and jitter don't split the peaks.
     let smooth = crate::dsp::moving_average(&env[..n], (0.002 * fs) as usize);
-    let seg = &smooth[..];
-    let mean = seg.iter().map(|&v| v as f64).sum::<f64>() / n as f64;
+    let level = crate::dsp::moving_average(&smooth, (GUESS_LEVEL_S * fs) as usize);
     let l = (2 * n).next_power_of_two();
     let (fwd, inv) = guess_plans(l);
     let mut buf = vec![0.0f64; l];
-    for (b, &v) in buf.iter_mut().zip(seg) {
-        *b = v as f64 - mean;
+    for ((b, &v), &m) in buf.iter_mut().zip(&smooth).zip(&level) {
+        *b = v as f64 - m as f64;
     }
     let mut spec = fwd.make_output_vec();
     fwd.process(&mut buf, &mut spec).expect("fft");
@@ -1867,6 +1878,37 @@ mod tests {
                 x[at(a)..at(b)].fill(0.0);
                 let env = crate::dsp::envelope(&x, fs, &e);
                 assert_eq!(guess_bph(&env, fs), bph, "{bph} bph, zeros {a} to {b} s");
+            }
+        }
+    }
+
+    /// A watch set down on the stand fades in: its level, the noise's
+    /// with it, rises from silence over its first 0.5 to 2 s. Taken off as
+    /// one mean over the 10 s, that rise outweighed the beats at short lags
+    /// and every rate here guessed 72,000 at 16 dB (Norm 147 on #2937).
+    /// The level is taken off over [`GUESS_LEVEL_S`], so each guesses its
+    /// own rate, as it does with no fade.
+    #[test]
+    fn a_watch_fading_in_guesses_its_own_rate() {
+        let fs = 48_000.0;
+        let e = crate::dsp::EnvelopeConfig::default();
+        for bph in [18_000, 21_600, 28_800, 36_000] {
+            let c = crate::synth::SynthConfig {
+                duration_s: 24.0,
+                bph,
+                snr_db: 16.0,
+                ..Default::default()
+            };
+            let x = crate::synth::generate(&c, |_| 280.0, |_| 0.0).samples;
+            for ramp_s in [0.0, 0.5, 1.0, 2.0] {
+                let mut x = x.clone();
+                if ramp_s > 0.0 {
+                    for (i, v) in x.iter_mut().enumerate() {
+                        *v *= (i as f64 / fs / ramp_s).min(1.0) as f32;
+                    }
+                }
+                let env = crate::dsp::envelope(&x, fs, &e);
+                assert_eq!(guess_bph(&env, fs), bph, "{bph} bph, {ramp_s} s fade");
             }
         }
     }

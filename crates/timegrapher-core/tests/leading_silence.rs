@@ -283,3 +283,43 @@ fn a_watch_after_a_short_low_noise_is_heard() {
         }
     }
 }
+
+/// Norm 147's case on #2937: a watch set down on the stand while the
+/// recording runs, its level rising from silence over its first 0.5 to
+/// 2 s (28,800 bph, +5.0 s/d, 24 and 40 s, 16 and 20 dB), was not heard:
+/// Auto guessed 72,000 bph from the rise. Read whole and as a stream it
+/// is heard at its own rate, as with no fade.
+#[test]
+fn a_watch_fading_in_as_it_is_set_down_is_heard() {
+    let own_rate = SynthConfig::default().rate_s_per_day;
+    let cases = [24.0, 40.0].map(|duration_s| {
+        [16.0, 20.0].map(|snr_db| [0.5, 1.0, 2.0].map(|ramp_s| (duration_s, snr_db, ramp_s)))
+    });
+    on_every_core(
+        cases.as_flattened().as_flattened(),
+        |&(duration_s, snr_db, ramp_s)| {
+            let what = format!("{duration_s} s, {snr_db} dB, {ramp_s} s fade");
+            let mut a = generate(
+                &SynthConfig {
+                    duration_s,
+                    snr_db,
+                    seed: 1,
+                    ..Default::default()
+                },
+                |_| 280.0,
+                |_| 0.0,
+            );
+            let fs = a.sample_rate as f64;
+            for (i, v) in a.samples.iter_mut().enumerate() {
+                *v *= (i as f64 / fs / ramp_s).min(1.0) as f32;
+            }
+            let s = analyze(&a, &AnalysisConfig::default()).summary;
+            assert!(s.watch_heard, "{what}: {:?}", s.caveats);
+            assert_eq!(s.bph, 28_800, "{what}");
+            let rate = s.rate_s_per_day.expect("a rate");
+            assert!((rate - own_rate).abs() < 0.1, "{what}: {rate}");
+            let log = analyze_samples(&a.samples, a.sample_rate, &StreamConfig::default());
+            assert_eq!(log.bph, 28_800, "{what}: stream");
+        },
+    );
+}
