@@ -111,8 +111,9 @@ fn twin_listed(p: &Path, seen: &[PathBuf]) -> bool {
 
 /// [`recordings_in`], the folder `path` holding `seen` as its listing
 /// read it. A WAV the listing saw that is kept as FLAC by the time it is
-/// looked at ([`kept_file`]) is read as that FLAC, once, never left out
-/// with the FLAC not yet listed (#2945).
+/// looked at ([`kept_file`]) is read as that FLAC, never left out with
+/// the FLAC not yet listed (#2945); one whose FLAC the listing names too
+/// is left out ([`twin_listed`]), so each hour is read once.
 fn in_folder(path: &Path, listed: &[String], seen: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
     if !path.is_dir() {
         // A WAV named that is now kept as FLAC is read as its FLAC.
@@ -135,8 +136,6 @@ fn in_folder(path: &Path, listed: &[String], seen: Vec<PathBuf>) -> Result<Vec<P
         ));
     }
     files.sort_by(|a, b| natural_order(&file_name(a), &file_name(b)));
-    // An hour the listing saw both as its WAV and as its FLAC, once.
-    files.dedup();
     let mut names: Vec<String> = Vec::new();
     for entry in listed {
         let file = kept_file(&path.join(entry));

@@ -726,9 +726,11 @@ mod kept_tests {
         // One hour by name on either side of the keep, however spelt,
         // there or not; two hours are two.
         let hour = |n: &str| dir.join(n);
-        let dot = |n: &str| dir.join(".").join(n);
-        assert!(same_file(&hour("audio-001.wav"), &dot("audio-001.flac")));
-        assert!(same_file(&hour("audio-003.wav"), &dot("audio-003.flac")));
+        // The folder spelt through its parent, as a session entry
+        // `../<take>/audio-001.wav` names it.
+        let up = |n: &str| dir.join("..").join(dir.file_name().unwrap()).join(n);
+        assert!(same_file(&hour("audio-001.wav"), &up("audio-001.flac")));
+        assert!(same_file(&hour("audio-003.wav"), &up("audio-003.flac")));
         assert!(!same_file(&hour("audio-001.wav"), &hour("audio-002.wav")));
         assert!(!same_file(&hour("audio-001.flac"), &hour("audio-002.wav")));
         let _ = std::fs::remove_dir_all(&dir);
