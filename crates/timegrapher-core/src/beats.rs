@@ -54,8 +54,9 @@ pub(crate) const GUESS_SILENCE_S: f64 = 0.02;
 /// A mean over it passes nothing at that beat's frequency (3⅓ Hz) and its
 /// whole multiples, and above 3⅓ Hz at most about a fifth of a tone (the
 /// first side lobe of sin x / x), so every standard rate's beat, at 3⅓ Hz
-/// or above, keeps at least about four fifths of its fundamental (17,280
-/// and 18,000 lose the most; 12,000, 36,000 and 72,000 none). The level of a
+/// or above, keeps at least about seven eighths of its fundamental (28,800
+/// loses the most, about an eighth; 12,000, 36,000 and 72,000 lose none;
+/// where the side lobe is negative the beat is kept larger). The level of a
 /// watch set down on the stand rises over its first 0.5 to 2 s; taken
 /// off as one mean over the 10 s, that rise outweighed the beats at
 /// short lags, and a 28,800 watch at 16 dB guessed 72,000 (#2937).
