@@ -193,6 +193,9 @@ pub struct Session {
     /// Each guided test's stretch of the session, start and end seconds:
     /// a changed Settle never redraws the settling in one (#1956).
     tests: Vec<(f64, f64)>,
+    /// When listening last started again after a pause or a break, audio
+    /// seconds (Stop With No Beat counts its silence from there, #1934).
+    resumed_s: Option<f64>,
 }
 
 impl Session {
@@ -214,6 +217,13 @@ impl Session {
         self.saved_metadata = None;
         self.notes_revision = 0;
         self.tests.clear();
+        self.resumed_s = None;
+    }
+
+    /// When listening last started again after a pause or a break, audio
+    /// seconds; `None` before any in this session.
+    pub fn resumed_s(&self) -> Option<f64> {
+        self.resumed_s
     }
 
     /// A guided test runs from `from` to `to`, seconds of the session: one
@@ -348,6 +358,7 @@ impl Session {
     /// After [`Session::resume`] has moved the session's clock on to `now`:
     /// anchor the recording timeline and start any settling left waiting.
     pub fn resumed_at(&mut self, now: f64) {
+        self.resumed_s = Some(now);
         self.anchor_audio(now, true);
         if self.settle_pending {
             self.start_settle(now);
@@ -1373,6 +1384,18 @@ mod tests {
         let mut s = Session::default();
         s.set_settle_s(SETTLE_S);
         s
+    }
+
+    /// A new session forgets the last one's Resume, so Stop With No Beat
+    /// counts a new take's silence from its own last beat (#1934).
+    #[test]
+    fn a_new_session_forgets_the_last_resume() {
+        let mut s = Session::default();
+        assert_eq!(s.resumed_s(), None);
+        s.resumed_at(3000.0);
+        assert_eq!(s.resumed_s(), Some(3000.0));
+        s.clear();
+        assert_eq!(s.resumed_s(), None);
     }
 
     /// The settling after a move is the Positions Test pane's Settle: 20 s

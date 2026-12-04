@@ -195,12 +195,20 @@ impl LiveAnalyzer {
             rate: take_rate,
             amplitude: &take_amp,
         };
+        // The rate the fit reads, on the clock the reading is shown on:
+        // the figure, and the beat rate heard a set rate is said to
+        // disagree with (Norm 149 on #2941).
+        let rate = fit.map(|f| f.rate_s_per_day).map(|v| {
+            self.rate_clock.as_ref().map_or(v, |c| {
+                crate::clockstore::correct_rate(v, Self::clock_ppm(c, from, end_s))
+            })
+        });
         let assessment = self.assess_at(
             &st,
             (&rate_windows, &wins, take),
             bph,
             no_watch,
-            (end_s, average_s),
+            (end_s, average_s, rate),
         );
         let mut caveats = assessment.caveats;
         let beat_error_ms = sided(self.drop_for(fit, heard(figures.amplitude_deg), &mut caveats));
@@ -222,11 +230,7 @@ impl LiveAnalyzer {
             bph: self.bph.or(self.logged_bph).or(self
                 .guessed_bph
                 .filter(|_| watch_heard && listening.is_none())),
-            rate_s_per_day: heard(fit.map(|f| f.rate_s_per_day)).map(|v| {
-                self.rate_clock.as_ref().map_or(v, |c| {
-                    crate::clockstore::correct_rate(v, Self::clock_ppm(c, from, end_s))
-                })
-            }),
+            rate_s_per_day: heard(rate),
             beat_error_ms,
             beat_error_unlock_ms,
             beat_error_source,

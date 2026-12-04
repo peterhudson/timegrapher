@@ -51,8 +51,8 @@ pub const TABS: [(Tab, Icon, &str, &str); 4] = [
         Tab::General,
         Icon::Settings,
         "General",
-        "How the app looks, whether it asks about updates, listening when the app opens and \
-         Keep Awake",
+        "How the app looks, whether it asks about updates, listening when the app opens, \
+         Keep Awake and Stop With No Beat",
     ),
     (
         Tab::Microphone,

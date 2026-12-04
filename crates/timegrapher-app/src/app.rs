@@ -71,11 +71,13 @@ mod revision;
 use revision::Revision;
 mod live_usb;
 use live_usb::reading_clock;
+mod heard_line;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_menu;
 mod masks;
 mod menus;
 mod new_take;
+mod no_beat_stop;
 mod pane_export;
 mod pane_room;
 mod pane_view;
@@ -1570,6 +1572,12 @@ pub struct TimegrapherApp {
     check_at_start: bool,
     /// Keep the computer from sleeping on its own while listening.
     keep_awake: bool,
+    /// Stop With No Beat (#1934): stop listening by itself once no beat
+    /// has been heard for `no_beat_stop_min` minutes.
+    no_beat_stop: bool,
+    no_beat_stop_min: u32,
+    /// The beats of the take listening, read for Stop With No Beat.
+    no_beat: no_beat_stop::Watch,
     /// Listen to the microphone as soon as the app opens.
     listen_at_open: bool,
     /// The command run after a take is saved ([`crate::after_save`]).
@@ -1714,6 +1722,8 @@ impl TimegrapherApp {
             short_removed: self.cal.short_removed.clone(),
             check_updates: self.check_at_start,
             keep_awake: self.keep_awake,
+            no_beat_stop: self.no_beat_stop,
+            no_beat_stop_min: self.no_beat_stop_min,
             listen_at_open: self.listen_at_open,
             mic_set_up: self.mic_set_up,
             setup_declined: self.setup_declined,
@@ -1779,6 +1789,8 @@ impl TimegrapherApp {
             short_removed,
             check_updates,
             keep_awake,
+            no_beat_stop,
+            no_beat_stop_min,
             listen_at_open,
             mic_set_up,
             setup_declined,
@@ -1796,11 +1808,11 @@ impl TimegrapherApp {
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
         (self.mic_set_up, self.setup_declined) = (mic_set_up, setup_declined);
-        // A layout from before the panes moved starts afresh.
-        let panes = panes.filter(|_| layout >= LAYOUT);
         (self.library_dir, self.watches_view.watch_list_shows) = (library, watch_list_shows);
         (self.watches_view.folded, self.position_names) = (folded.into_iter().collect(), names);
         (self.check_at_start, self.keep_awake) = (check_updates, keep_awake);
+        self.no_beat_stop = no_beat_stop;
+        self.no_beat_stop_min = power_reserve::no_beat_stop_min(no_beat_stop_min);
         // One Average Over for every pane; a pane's own time, saved by an
         // older app, is read and left out.
         if AVERAGES.contains(&average_s) {
@@ -1832,6 +1844,20 @@ impl TimegrapherApp {
         (v.complication_series, v.scope_view) = (complication_series, scope);
         (v.poise_views, v.poise_info) = (poise_views, poise_info);
         (v.complication_info, v.show_readings) = (complication_info, show_readings);
+        self.restore_panes(panes, panes_dragged, layout);
+    }
+
+    /// The panes' layout as the settings kept it, `layout` its version,
+    /// with the rows and columns dragged by hand; one from before the
+    /// panes moved, or not whole, starts afresh in the strip's direction.
+    fn restore_panes(
+        &mut self,
+        panes: Option<egui_tiles::Tree<Pane>>,
+        panes_dragged: Vec<egui_tiles::TileId>,
+        layout: u32,
+    ) {
+        // A layout from before the panes moved starts afresh.
+        let panes = panes.filter(|_| layout >= LAYOUT);
         self.bench.panes_view.panes = match panes.map(upgraded_layout) {
             Some(p) if layout_is_whole(&p) => {
                 self.bench.panes_view.panes_dragged = panes_dragged.into_iter().collect();
@@ -1889,6 +1915,9 @@ impl TimegrapherApp {
             update_dialog: None,
             check_at_start: true,
             keep_awake: true,
+            no_beat_stop: true,
+            no_beat_stop_min: power_reserve::NO_BEAT_STOP_DEFAULT_MIN,
+            no_beat: Default::default(),
             listen_at_open: true,
             after_save_command: String::new(),
             position_names: Default::default(),
@@ -3197,6 +3226,7 @@ impl eframe::App for TimegrapherApp {
         self.close_requests(ctx);
         crate::pump::timed("Positions Test", || self.guided_tick(ctx));
         self.reserve_tick(ctx);
+        self.no_beat_follow();
         self.reserve_saved();
         self.panels(ctx);
         self.confirm_dialog(ctx);
@@ -3456,6 +3486,10 @@ mod listen_tests;
 #[cfg(test)]
 #[path = "app_readouts_tests.rs"]
 mod readouts_tests;
+
+#[cfg(test)]
+#[path = "app_heard_tests.rs"]
+mod heard_tests;
 
 #[cfg(test)]
 #[path = "app_save_tests.rs"]

@@ -306,14 +306,15 @@ impl TimegrapherApp {
     }
 
     /// Keep listening while the window isn't drawing: save and read the
-    /// sound that has come in, and follow a Power Reserve Test to its
-    /// end. Called from [`crate::pump`]'s thread.
+    /// sound that has come in, follow a Power Reserve Test to its end,
+    /// and stop a take with no beat heard (Stop With No Beat). Called from [`crate::pump`]'s thread.
     pub(crate) fn pump(&mut self) -> usize {
         if self.bench.recording.capture.is_none() {
             return 0;
         }
         let taken = self.poll_for(super::PUMP_BUDGET);
         self.reserve_follow();
+        self.no_beat_follow();
         taken
     }
 

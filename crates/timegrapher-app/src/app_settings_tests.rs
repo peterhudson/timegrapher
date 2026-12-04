@@ -1550,3 +1550,102 @@ fn the_strip_width_reads_as_typed_or_as_shown() {
         assert_eq!(parse_width(&width_label(ms)), Some(ms), "{ms}");
     }
 }
+
+/// Stop With No Beat (#1934): on at 10 min to begin with, kept across
+/// launches, the minutes kept from 10 to 60; its row's caption follows
+/// the switch and names the minutes used, each string whole.
+#[test]
+fn stop_with_no_beat_is_on_at_ten_minutes_and_kept_from_ten_to_sixty() {
+    let s = Settings::default();
+    assert!(s.no_beat_stop);
+    assert_eq!(s.no_beat_stop_min, 10);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    assert!(app.no_beat_stop);
+    assert_eq!(app.no_beat_stop_min, 10);
+    for (asked, kept) in [(5, 10), (10, 10), (25, 25), (60, 60), (90, 60)] {
+        app.apply_settings(Settings {
+            no_beat_stop: false,
+            no_beat_stop_min: asked,
+            ..Settings::default()
+        });
+        assert!(!app.settings().no_beat_stop);
+        assert_eq!(app.settings().no_beat_stop_min, kept, "{asked}");
+        let (_, caption) = super::settings_pane::no_beat_words(true, asked);
+        assert_eq!(
+            caption,
+            format!(
+                "Listening stops by itself {kept} min after the last beat heard, never before \
+                 the first."
+            )
+        );
+    }
+    let (hint, off) = super::settings_pane::no_beat_words(false, 10);
+    assert_eq!(off, "Off: listening goes on until you press Stop.");
+    assert_eq!(
+        hint,
+        "Stop listening by itself once no beat has been heard for this long, as Stop would, so \
+         a take left running after the watch stops doesn't record hours of nothing. Never \
+         before a first beat. From 10 to 60 min. Positions and Power Reserve Tests keep their \
+         own rules."
+    );
+    // Drawn in Settings > General > Listening, its caption following the
+    // switch.
+    let ctx = themed();
+    let draw = |app: &mut TimegrapherApp| {
+        let mut out = None;
+        for _ in 0..2 {
+            out = Some(ctx.run(screen(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.general_settings(ui));
+            }));
+        }
+        painted_at(&out.unwrap())
+    };
+    let says = |drawn: &[(String, egui::Pos2)], t: &str| drawn.iter().any(|(s, _)| s == t);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let on = "Listening stops by itself 10 min after the last beat heard, never before the first.";
+    let drawn = draw(&mut app);
+    assert!(says(&drawn, "Stop With No Beat"), "{drawn:?}");
+    assert!(says(&drawn, on) && !says(&drawn, &off), "{drawn:?}");
+    app.no_beat_stop = false;
+    let drawn = draw(&mut app);
+    assert!(says(&drawn, &off) && !says(&drawn, on), "{drawn:?}");
+}
+
+/// Stop With No Beat watches only a take listening to the microphone:
+/// never a Power Reserve Test or a Positions Test, set at 10 or 60
+/// (#1934); a long take's run read as a Power Reserve run is watched.
+#[test]
+fn stop_with_no_beat_leaves_the_tests_to_their_own_rules() {
+    let base = std::env::temp_dir().join(format!("tg-app-nobeat-tests-{}", std::process::id()));
+    for min in [10, 60] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.no_beat_stop_min = min;
+        app.session.listen();
+        let _tx = super::tests::queued_capture(&mut app, &base);
+        assert!(app.no_beat_applies(), "a plain take listening");
+        app.no_beat_stop = false;
+        assert!(!app.no_beat_applies(), "switched off");
+        app.no_beat_stop = true;
+        let mut long = reserve::Test::new(Position::DialUp, true, String::new(), 0.0);
+        long.results = reserve::finished_run(7).results.map(|mut r| {
+            r.source = power_reserve::Source::LongTake;
+            r
+        });
+        app.bench.test.reserve = Some(long);
+        assert!(app.no_beat_applies(), "a long take's run read as one");
+        app.bench.test.reserve = Some(reserve::Test::new(
+            Position::DialUp,
+            true,
+            String::new(),
+            0.0,
+        ));
+        assert!(!app.no_beat_applies(), "a Power Reserve Test, at {min}");
+        app.bench.test.reserve = None;
+        app.bench.test.positions_take = true;
+        assert!(!app.no_beat_applies(), "a Positions Test, at {min}");
+        app.bench.test.positions_take = false;
+        app.bench.recording.capture.as_mut().unwrap().is_file = true;
+        assert!(!app.no_beat_applies(), "a file played through");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

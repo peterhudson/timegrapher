@@ -2143,3 +2143,46 @@ fn held_reads_as_a_file_wait_for_the_stop() {
     live.push_without_waiting(&rest[..960]);
     assert_eq!(live.read_state(), (true, true), "let go, a read starts");
 }
+
+/// Where a set rate disagrees with the watch, the chip names the beat
+/// rate heard of the reading shown, on its clock, so it is the number the
+/// heard line under the Rate figure gives however the rate moves: a
+/// watch running down, read at Average Over 10 and 60 s, and the same
+/// with a clock correction (Norm 149 on #2941). The verdict stays the
+/// lock's.
+#[test]
+fn the_chip_names_the_readings_beat_rate_heard() {
+    let audio = generate(
+        &SynthConfig {
+            duration_s: 90.0,
+            rate_s_per_day: -2174.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |t| -10.0 * t,
+    );
+    let mut cfg = LiveConfig::default();
+    cfg.analysis.bph = Some(28_800);
+    let mut a = LiveAnalyzer::new(audio.sample_rate, cfg);
+    feed(&mut a, &audio.samples);
+    let named = |r: &LiveReading| {
+        r.caveats.iter().find_map(|c| match c {
+            Caveat::SetRateDisagrees { heard } => Some(f64::from(*heard)),
+            _ => None,
+        })
+    };
+    let mut seen = Vec::new();
+    for clock in [None, Some(crate::clock::ClockFit::fixed(500.0, 90.0))] {
+        a.set_rate_clock(clock.as_ref());
+        for average in [10.0, 60.0] {
+            let r = a.reading_at(88.0, average);
+            let m = r.measured().expect("a beat rate heard");
+            assert_eq!(named(&r), Some(m.whole()), "{average} s, {clock:?}: {r:?}");
+            seen.push(m.whole());
+        }
+    }
+    // The rate moves, so the readings name different rates: not the
+    // lock's one rate at each.
+    seen.dedup();
+    assert!(seen.len() >= 3, "{seen:?}");
+}
