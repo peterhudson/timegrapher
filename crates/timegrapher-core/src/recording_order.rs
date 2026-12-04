@@ -84,22 +84,29 @@ fn as_kept(p: &Path) -> PathBuf {
     }
 }
 
-/// The name an hour goes by whichever side of its keep as FLAC it is
-/// named on: a WAV's is its FLAC's, any other path its own. Names only;
-/// nothing is looked at on disk.
-pub(crate) fn hour_name(p: &Path) -> PathBuf {
-    match crate::flac::is_wav(p) {
-        true => crate::flac::flac_path(p),
-        false => p.to_path_buf(),
-    }
-}
-
 /// The file `p` is read from ([`as_kept`]) when it is there. Looked at
 /// again when it isn't: a WAV kept as FLAC meanwhile is gone only after
 /// its FLAC took its name (#2945).
 fn kept_file(p: &Path) -> Option<PathBuf> {
     let there = |k: PathBuf| k.is_file().then_some(k);
     there(as_kept(p)).or_else(|| there(as_kept(p)))
+}
+
+/// Whether the WAV `p` is kept as a FLAC that `seen` lists too, however
+/// its name is cased there: the hour is read from that FLAC as the
+/// listing spells it, and `p` is left out (#503). Only a FLAC the WAV's
+/// own name reaches ([`crate::flac::flac_path`]) counts, so on a disk
+/// that tells case apart `x.FLAC` beside `x.wav` is a file of its own.
+fn twin_listed(p: &Path, seen: &[PathBuf]) -> bool {
+    let flac = crate::flac::flac_path(p);
+    crate::flac::is_wav(p)
+        && flac.is_file()
+        && seen.iter().any(|q| {
+            q.parent() == flac.parent()
+                && (q.file_name().and_then(|n| n.to_str()))
+                    .zip(flac.file_name().and_then(|n| n.to_str()))
+                    .is_some_and(|(q, f)| q.eq_ignore_ascii_case(f))
+        })
 }
 
 /// [`recordings_in`], the folder `path` holding `seen` as its listing
@@ -112,13 +119,14 @@ fn in_folder(path: &Path, listed: &[String], seen: Vec<PathBuf>) -> Result<Vec<P
         return Ok(vec![as_kept(path)]);
     }
     let mut files: Vec<PathBuf> = seen
-        .into_iter()
+        .iter()
         .filter(|p| {
             p.extension()
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("wav") || e.eq_ignore_ascii_case("flac"))
         })
-        .filter_map(|p| kept_file(&p))
+        .filter(|p| !twin_listed(p, &seen))
+        .filter_map(|p| kept_file(p))
         .collect();
     if files.is_empty() {
         return Err(format!(
@@ -316,6 +324,24 @@ mod tests {
             as_kept(&f.0.join("audio-002.wav")),
             f.0.join("audio-002.wav")
         );
+    }
+
+    /// A WAV beside its FLAC twin cased otherwise (`x.wav`, `x.FLAC`):
+    /// on a disk that ignores case the FLAC is its twin and the hour is
+    /// read once, as the listing spells it; on one that tells case apart
+    /// they are two files, both read (Felix 60 on #2961).
+    #[test]
+    fn a_twin_cased_otherwise_is_read_once_where_the_disk_ignores_case() {
+        let f = Folder::new();
+        for n in ["x.wav", "x.FLAC"] {
+            f.file(n);
+        }
+        let ignores_case = f.0.join("x.flac").is_file();
+        let want: &[&str] = match ignores_case {
+            true => &["x.FLAC"],
+            false => &["x.FLAC", "x.wav"],
+        };
+        assert_eq!(f.names(&[]), want, "ignores case: {ignores_case}");
     }
 
     #[test]

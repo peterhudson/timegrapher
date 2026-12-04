@@ -214,7 +214,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
         _ => {}
     }
     let hour = |p: &Path| {
-        let h = crate::recording_order::hour_name(p);
+        let h = crate::flac::kept_name(p);
         Some(h.parent()?.canonicalize().ok()?.join(h.file_name()?))
     };
     hour(a).is_some_and(|h| hour(b) == Some(h))
