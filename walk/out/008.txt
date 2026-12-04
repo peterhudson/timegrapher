@@ -1,0 +1,44 @@
+app: head running
+took 6.6 s
+$ dir "%USERPROFILE%\Timegrapher Data\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial Up\*.csv" & powershell -NoProfile -Command "$f=Get-ChildItem -LiteralPath ($env:USERPROFILE+'\Timegrapher Data\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial Up') -Filter 'Positions Test*.csv'; $f.FullName; Format-Hex -LiteralPath $f.FullName | Select-Object -First 8; [IO.File]::ReadAllText($f.FullName)"
+ Volume in drive C is Windows
+ Volume Serial Number is 4CDA-EECE
+
+ Directory of C:\Users\runneradmin\Timegrapher Data\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial Up
+
+12/04/2026  01:15 AM            19,574 clock.csv
+12/04/2026  01:24 AM               386 Positions Test 2026-12-04 01.24.csv
+               2 File(s)         19,960 bytes
+               0 Dir(s)  31,795,879,936 bytes free
+C:\Users\runneradmin\Timegrapher Data\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial Up\Positions Test 2026-12-04 01.24.csv
+
+
+           Path: C:\Users\runneradmin\Timegrapher Data\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial 
+Up\Positions Test 2026-12-04 01.24.csv
+
+           00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F
+
+00000000   EF BB BF 57 61 74 63 68 2C 0A 43 61 6C 69 62 72  Ã¯Â»Â¿Watch,.Calibr
+00000010   65 2C 0A 42 65 61 74 20 52 61 74 65 20 28 62 70  e,.Beat Rate (bp
+00000020   68 29 2C 32 38 38 30 30 0A 4C 69 66 74 20 41 6E  h),28800.Lift An
+00000030   67 6C 65 20 28 C2 B0 29 2C 35 32 0A 0A 50 6F 73  gle (Ã‚Â°),52..Pos
+00000040   69 74 69 6F 6E 2C 52 61 74 65 20 28 73 2F 64 29  ition,Rate (s/d)
+00000050   2C 52 61 74 65 20 53 74 61 6E 64 61 72 64 20 45  ,Rate Standard E
+00000060   72 72 6F 72 20 28 73 2F 64 29 2C 46 72 6F 6D 20  rror (s/d),From 
+00000070   41 76 65 72 61 67 65 20 28 73 2F 64 29 2C 41 6D  Average (s/d),Am
+Watch,
+Calibre,
+Beat Rate (bph),28800
+Lift Angle (Â°),52
+
+Position,Rate (s/d),Rate Standard Error (s/d),From Average (s/d),Amplitude (Â°),Amplitude Standard Error (Â°),Beat Error (ms),Beat Error Standard Error (ms)
+Dial Up (DU),-28.7,6.9,,196,5,0.13,0.01
+Average,-28.7,,,196,,,
+Largest Difference,,,,,,,
+
+Vertical less horizontal rate (s/d),
+Vertical less horizontal amplitude (Â°),
+
+
+
+
