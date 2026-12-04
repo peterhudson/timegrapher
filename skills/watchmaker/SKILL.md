@@ -175,7 +175,7 @@ Work through them in this order. The reasons are in
    actually runs at. If not, back to set-up. If the signal is clean but
    amplitude or beat error still look wrong, `profile` shows which sounds
    the engine marked as the unlock and the drop.
-   **Too few beats** (`beats_found` well under the seconds to the last beat found × bph ÷ 3600; this
+   **Too few beats** (`beats_found` well under duration × bph ÷ 3600; this
    skill's working threshold is under 95%, the project's rule of thumb) is first a question of the beat rate, before clipping, gain
    or the watch: run `analyze` again without `--bph` and see which rate
    the program finds and whether the beats then add up. A forced wrong

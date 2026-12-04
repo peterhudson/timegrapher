@@ -133,7 +133,7 @@ One idea, one word (decided 29 Oct, R7): every entry below is a **cut** of some 
 | **Robust SD** | 1.4826 × the median distance from the median. It equals the standard deviation for normal noise and ignores a few wild values. | `dsp::robust_sd` |
 | **±** | The standard error of a reading: how far it would likely move on a repeat under the same conditions. Not accuracy. | `confidence::standard_error` |
 | **Lag-one correlation, effective readings** | How much each value resembles the next. Correlated values count as fewer independent ones in the ±. | `confidence.rs:66` |
-| **Coverage** | Beats found over beats expected, counted to one beat past the last beat found (`measure::counted_to_s`, #2856: the time after it, as after a watch stops, is not counted); unlock found over 2 s windows. | `Measurement` |
+| **Coverage** | Beats found over beats expected; unlock found over 2 s windows. | `Measurement` |
 
 ---
 

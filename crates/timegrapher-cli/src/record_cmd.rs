@@ -47,7 +47,6 @@ use timegrapher_core::escapement::Escapement;
 use timegrapher_core::library::{self, Library};
 use timegrapher_core::library::{base_digits, fixed_text, signed_text};
 use timegrapher_core::live::{keep_trend_point, LiveAnalyzer, LiveConfig, NumberingSeen};
-use timegrapher_core::measure;
 use timegrapher_core::power_reserve;
 use timegrapher_core::recorder::{self, Recorder, SessionInfo};
 use timegrapher_core::session::{self, Manifest, Position};
@@ -1192,11 +1191,7 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
     let read = take::measure_opened(opened, &m, e, &settings);
     // Readings only when the stretch read alone hears the watch too; a
     // take not much longer than its settling may leave too little.
-    // The beats expected are counted from `from_s` to `counted_to`, one
-    // beat past the last beat heard, as `session` counts them (#2856).
-    let check = |(from_s, to_s, counted_to): (f64, f64, f64),
-                 bph: u32,
-                 m: Option<&session::Measurement>| {
+    let check = |from_s: f64, to_s: f64, bph: u32, m: Option<&session::Measurement>| {
         let heard = whole.watch_heard && m.is_some_and(|m| m.watch_heard);
         let beats_found = m.map_or(0, |m| m.beats);
         // The scatter of the stretch read, with its breaks and masks, as
@@ -1216,7 +1211,7 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
             timing_scatter_fraction: beats::timing_scatter_fraction(scatter_us, bph),
             bph,
             beats_found,
-            beats_expected: beats::expected_beats(counted_to - from_s, bph).round() as usize,
+            beats_expected: beats::expected_beats(to_s - from_s, bph).round() as usize,
             rate_s_per_day: m.and_then(|m| m.rate_s_per_day),
             measured: m.and_then(|m| m.measured(bph)),
             amplitude_deg: m.and_then(|m| m.amplitude_deg),
@@ -1227,21 +1222,13 @@ fn check(dir: &Path, set: &Settings) -> Result<Check, String> {
     match read {
         Ok(r) => {
             let m = &r.measurement;
-            let read = r
-                .log
-                .beats
-                .iter()
-                .filter(|b| b.time >= m.start_s && b.time < m.end_s);
-            let counted_to = measure::counted_to_s(measure::last_heard_s(read), m.end_s, r.log.bph);
-            Ok(check((m.start_s, m.end_s, counted_to), r.log.bph, Some(m)))
+            Ok(check(m.start_s, m.end_s, r.log.bph, Some(m)))
         }
         // Nothing to read once settled: the take is kept, with no readings.
         // Its one entry names the whole take, so its settling runs to the
         // take's end and the stretch read is empty there, whichever of
         // the reader's or the session file's settling it was.
-        Err(take::EntryError::NoReading(_)) => {
-            Ok(check((whole_s, whole_s, whole_s), whole_bph, None))
-        }
+        Err(take::EntryError::NoReading(_)) => Ok(check(whole_s, whole_s, whole_bph, None)),
         Err(take::EntryError::Failed(why)) => Err(why),
     }
 }

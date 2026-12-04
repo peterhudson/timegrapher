@@ -239,25 +239,6 @@ pub fn rate_given(set: bool, guessed: bool, watch_heard: bool, awaiting: bool) -
     set || (watch_heard && (!awaiting || !guessed))
 }
 
-/// Where the beats expected are counted to (#2856): one beat at `bph`
-/// past the last beat heard, `last_s` ([`last_heard_s`]), within the
-/// stretch's end `to_s`; `to_s` where none was heard. The time after it,
-/// as after a watch stops, is not counted. The one rule for `analyze`, a
-/// session's reading, `long`, the `record` check and `doctor`.
-pub fn counted_to_s(last_s: Option<f64>, to_s: f64, bph: u32) -> f64 {
-    last_s.map_or(to_s, |t| (t + 3600.0 / f64::from(bph.max(1))).min(to_s))
-}
-
-/// When the watch was last heard among `beats` (oldest first): the last
-/// beat the track took ([`crate::beats::Beat::is_tracked`]), not a noise
-/// pick after it (Norm 148 on #2928). With [`counted_to_s`], the end the
-/// beats expected are counted to.
-pub fn last_heard_s<'a>(
-    beats: impl DoubleEndedIterator<Item = &'a crate::beats::Beat>,
-) -> Option<f64> {
-    beats.rev().find(|b| b.is_tracked()).map(|b| b.time)
-}
-
 /// Whether too few of the beats expected were found: under
 /// [`confidence::MIN_BEAT_FRACTION`] of them, as `found` gives the share.
 pub fn beats_missing(found: f64) -> bool {
@@ -1333,7 +1314,9 @@ impl Caveat {
                 fraction * 100.0
             ),
             Caveat::BeatsMissing { fraction } => format!(
-                "{:.0}% of the beats the beat rate expects in this stretch were found.",
+                "{:.0}% of the beats the beat rate expects over all the time read were \
+                 found. Time after the watch stopped, as in a run-down, counts as beats \
+                 missing.",
                 fraction * 100.0
             ),
             Caveat::LiftUnknown => lift_unknown_long(lift_deg),
@@ -2793,7 +2776,8 @@ mod tests {
         (
             Caveat::BeatsMissing { fraction: 0.5 },
             "50% of beats found",
-            "50% of the beats the beat rate expects in this stretch were found.",
+            "50% of the beats the beat rate expects over all the time read were found. \
+             Time after the watch stopped, as in a run-down, counts as beats missing.",
         ),
         (
             Caveat::LiftUnknown,
