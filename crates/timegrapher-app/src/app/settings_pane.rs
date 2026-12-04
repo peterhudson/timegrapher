@@ -696,6 +696,42 @@ impl TimegrapherApp {
         }
     }
 
+    /// Settings › General › Position Names (#1994): which of four
+    /// conventions names the positions on screen and in reports. Saved
+    /// takes keep their stable codes whichever is chosen.
+    fn position_names_row(&mut self, ui: &mut egui::Ui) {
+        use super::position::Names;
+        let hints: Vec<String> = Names::ALL
+            .iter()
+            .map(|n| format!("{}.", n.example()))
+            .collect();
+        let choices: Vec<(Names, &str, &str)> = Names::ALL
+            .iter()
+            .zip(&hints)
+            .map(|(n, h)| (*n, n.title(), h.as_str()))
+            .collect();
+        let caption = format!(
+            "{}. Saved takes keep the same codes whichever is chosen.",
+            self.position_names.example()
+        );
+        let hint = "How positions are named on the Current Position card, in the tables, \
+                    charts and strip, and in reports: Crown (Crown Up, CU), Hour Up as \
+                    Witschi names them (3 Up, 3H), Hour Down by the hour at the bottom \
+                    (9 Down, 9D), or Pendant (Pendant Up, PU). Every name is still \
+                    understood when typed, and each position's hover gives its other names.";
+        theme::group(ui, "Positions", None, |g| {
+            g.row(
+                "Position Names",
+                theme::Caption::Text(&caption),
+                hint,
+                |ui| {
+                    theme::segmented(ui, &mut self.position_names, &choices);
+                },
+            );
+        });
+        super::position::set_names(ui.ctx(), self.position_names);
+    }
+
     /// Settings' General section: how the app looks, listening, and
     /// whether it asks about updates, as grouped rows.
     pub(super) fn general_settings(&mut self, ui: &mut egui::Ui) {
@@ -726,6 +762,7 @@ impl TimegrapherApp {
             ui.ctx().set_theme(t);
             self.theme = t;
         }
+        self.position_names_row(ui);
         let awake = self.awake_words();
         theme::group(ui, "Listening", None, |g| {
             let hint = "Start listening to the microphone as soon as the app opens, for the \

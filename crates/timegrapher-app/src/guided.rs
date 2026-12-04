@@ -205,6 +205,8 @@ pub struct About {
     pub calibre: String,
     pub bph: Option<u32>,
     pub lift_angle_deg: f64,
+    /// The names the report gives positions (#1994).
+    pub names: crate::app::position::Names,
 }
 
 /// The app's order: the two horizontals, then crown down, left, up, right.
@@ -362,6 +364,8 @@ pub struct Test {
     /// read: the beats are timed again then, so a switch since reads them
     /// again ([`Self::read_on`], #2510).
     read_after_switch: Option<f64>,
+    /// The names its words give positions in (#1994), the app's choice.
+    pub names: crate::app::position::Names,
 }
 
 /// Where a finished test's figures come from (#1958): the take's sound as
@@ -417,6 +421,7 @@ impl Test {
             full: None,
             saved_read: SavedRead::NotRead,
             read_after_switch: None,
+            names: Default::default(),
         }
     }
 
@@ -463,6 +468,9 @@ impl Test {
     pub fn step_code(&self, i: usize) -> &'static str {
         match self.kind {
             Kind::Complication => complication::ORDER.get(i).map_or("", |s| s.name()),
+            // The Positions Test's in the names chosen (#1994); Dynamic
+            // Poise's by the hour at the top, as its stand is turned.
+            Kind::Positions => self.order.get(i).map_or("", |&p| p.code_in(self.names)),
             k => self.order.get(i).map_or("", |&p| k.code(p)),
         }
     }
@@ -474,7 +482,7 @@ impl Test {
             _ => self
                 .order
                 .get(i)
-                .map_or(String::new(), |p| p.name().to_string()),
+                .map_or(String::new(), |p| p.name_in(self.names).to_string()),
         }
     }
 
@@ -1030,7 +1038,11 @@ fn turn_title(test: &Test, i: usize) -> String {
             )
         }
         (Some(_), Kind::Poise) => format!("Done: {}", step_title_at(test, i)),
-        (Some(p), Kind::Positions) => format!("Next: {} ({})", p.name(), p.code()),
+        (Some(p), Kind::Positions) => format!(
+            "Next: {} ({})",
+            p.name_in(test.names),
+            p.code_in(test.names)
+        ),
         (None, Kind::Positions) => "All six positions measured".to_string(),
         (None, Kind::Poise) => "All eight positions measured".to_string(),
         (None, Kind::Complication) => "All three stretches measured".to_string(),
@@ -1103,7 +1115,7 @@ fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f3
                 format!(
                     "Turn the watch to it, then press Start {} Measurement. Until then \
                      the strip marks it Not Used.",
-                    p.code()
+                    p.code_in(test.names)
                 ),
                 1.0,
             ),
@@ -1429,6 +1441,7 @@ fn table_grid(
         "As a size, from the unlock, or from the drop where the unlock isn't found.",
     );
     let slots = table_slots(&t.rows, kind);
+    let names = crate::app::position::names(ui.ctx());
     // The Dynamic Poise table says how long each stop was read, as This
     // Take's does (Peter, 2026-11-18).
     let dur = poise && !t.durations.is_empty();
@@ -1450,7 +1463,9 @@ fn table_grid(
                 tops.push(ui.cursor().top());
                 match row.and_then(|i| Some((i, t.rows.get(i)?, table_cols::row_cells(t, i)?))) {
                     Some((i, (label, ..), [d, rate, from_mean, amp, be])) => {
-                        ui.label(RichText::new(label).color(pal.text));
+                        let also = p.map_or("", |p| p.also_in(names));
+                        ui.label(RichText::new(kind.shown_row(label, names)).color(pal.text))
+                            .on_hover_text(also);
                         if let Some(w) = c.dur.filter(|_| dur) {
                             right_in(ui, w, d, false, pal.text);
                         }
@@ -1469,6 +1484,7 @@ fn table_grid(
                     None => {
                         let label = p.map_or_else(String::new, |p| kind.row_label(p.core()));
                         let short = t.short.iter().find(|s| s.0 == label).map(|s| s.1);
+                        let label = kind.shown_row(&label, names);
                         pending_row(ui, (label, &c, dur, short), status.take(), live);
                     }
                 }
@@ -2741,6 +2757,7 @@ fn saved_about(s: &FullWind, about: &About) -> About {
         calibre: or(&s.calibre, &about.calibre),
         bph: s.bph.or(about.bph),
         lift_angle_deg: s.lift_angle_deg.unwrap_or(about.lift_angle_deg),
+        names: about.names,
     }
 }
 
@@ -2894,6 +2911,7 @@ fn report_header(
             .then_some(about.lift_angle_deg),
         settle_s: lengths.map(|l| l.0),
         measure_s: lengths.map(|l| l.1),
+        names: about.names,
     }
 }
 

@@ -1613,7 +1613,7 @@ impl TimegrapherApp {
             Some(p) => format!(
                 "No watch settings in the file: Calibre Not Set, Lift {DEFAULT_LIFT_DEG}°, \
                  {} from the file name.",
-                p.label()
+                p.label_in(self.position_names)
             ),
             None => format!(
                 "No watch settings in the file: Calibre Not Set, Lift {DEFAULT_LIFT_DEG}°, \

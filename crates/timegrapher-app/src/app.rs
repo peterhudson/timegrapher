@@ -82,7 +82,7 @@ mod pane_view;
 mod paper_strip;
 mod picks;
 mod poise_pane;
-mod position;
+pub(crate) mod position;
 mod positions_test;
 mod power_reserve_pane;
 mod readings_strip;
@@ -1574,6 +1574,8 @@ pub struct TimegrapherApp {
     listen_at_open: bool,
     /// The command run after a take is saved ([`crate::after_save`]).
     after_save_command: String,
+    /// Settings › General › Position Names (#1994).
+    position_names: position::Names,
     /// The inputs whose automatic gain is left on (Settings > Microphone).
     agc_on: Vec<String>,
     /// The microphone has been set up, or opened once.
@@ -1722,6 +1724,7 @@ impl TimegrapherApp {
             agc_on: self.agc_on.clone(),
             watch_list_shows: self.watches_view.watch_list_shows.clone(),
             after_save_command: self.after_save_command.clone(),
+            position_names: self.position_names,
             hearing: self.bench.recording.hearing.kept(),
         }
     }
@@ -1786,6 +1789,7 @@ impl TimegrapherApp {
             agc_on,
             watch_list_shows,
             after_save_command,
+            position_names: names,
             hearing,
         } = s;
         (self.after_save_command, self.agc_on) = (after_save_command, agc_on);
@@ -1795,7 +1799,7 @@ impl TimegrapherApp {
         // A layout from before the panes moved starts afresh.
         let panes = panes.filter(|_| layout >= LAYOUT);
         (self.library_dir, self.watches_view.watch_list_shows) = (library, watch_list_shows);
-        self.watches_view.folded = folded.into_iter().collect();
+        (self.watches_view.folded, self.position_names) = (folded.into_iter().collect(), names);
         (self.check_at_start, self.keep_awake) = (check_updates, keep_awake);
         // One Average Over for every pane; a pane's own time, saved by an
         // older app, is read and left out.
@@ -1887,6 +1891,7 @@ impl TimegrapherApp {
             keep_awake: true,
             listen_at_open: true,
             after_save_command: String::new(),
+            position_names: Default::default(),
             mic_set_up: false,
             setup_declined: false,
             setup_sheet: false,
@@ -3036,6 +3041,12 @@ impl TimegrapherApp {
     /// bottom and the readings and panes between, all on the window colour
     /// with the content in cards.
     fn panels(&mut self, ctx: &egui::Context) {
+        // The names positions are shown in, for what draws from `ui` alone
+        // and for the guided test's words (#1994).
+        position::set_names(ctx, self.position_names);
+        if let Some(t) = self.bench.test.guided.as_mut() {
+            t.names = self.position_names;
+        }
         self.poll_updates(ctx);
         if std::mem::take(&mut self.bench.panes_view.gutter_fresh) {
             theme::reset_time_gutter(ctx);
@@ -3454,6 +3465,10 @@ mod keep_tests;
 #[cfg(test)]
 #[path = "app_positions_tests.rs"]
 mod positions_tests;
+
+#[cfg(test)]
+#[path = "app_position_names_tests.rs"]
+mod position_names_tests;
 
 #[cfg(test)]
 #[path = "app_complication_tests.rs"]

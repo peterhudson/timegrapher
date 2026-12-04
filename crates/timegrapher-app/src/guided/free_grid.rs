@@ -260,7 +260,9 @@ fn free_row(
     let pal = theme::pal(ui);
     let marked = *cell != FreeCell::NotMarked;
     let color = if marked { pal.text } else { pal.text_tertiary };
-    let name = ui.label(RichText::new(label).color(color));
+    // Shown in the names chosen (#1994); the row keeps its label to match.
+    let shown = Kind::Positions.shown_row(label, crate::app::position::names(ui.ctx()));
+    let name = ui.label(RichText::new(shown).color(color));
     if let Some(h) = hint {
         name.on_hover_text(h);
     } else if let Some(h) = row_hover(cell) {

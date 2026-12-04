@@ -15,6 +15,7 @@
 use serde::Serialize;
 
 use crate::chart_scale;
+use crate::position_names::PositionNames;
 use crate::session::{
     group_mean, has_mean, sourced_indices_over, Position, PositionGroup, PositionValue,
     SourcedFigures, StateIndices,
@@ -383,6 +384,38 @@ pub struct StateLines {
     pub rate: PositionLine,
     pub amplitude: PositionLine,
     pub beat_error: PositionLine,
+}
+
+impl Lane {
+    /// The lane with its name and hover in `names` (#1994): "9 Down
+    /// (9D)" for crown up in Hour Down. Its `position` keeps the stable
+    /// code it is matched by.
+    pub fn named_in(&self, names: PositionNames) -> Lane {
+        let mut l = self.clone();
+        if let Some(p) = Position::parse(self.position) {
+            let name = p.label_in(names);
+            l.hover = l.hover.replacen(&l.name, &name, 1);
+            l.name = name;
+        }
+        l
+    }
+}
+
+impl StateLines {
+    /// The state's lines with every lane named in `names`
+    /// ([`Lane::named_in`]).
+    pub fn named_in(&self, names: PositionNames) -> StateLines {
+        let line = |l: &PositionLine| PositionLine {
+            lanes: l.lanes.iter().map(|x| x.named_in(names)).collect(),
+            ..l.clone()
+        };
+        StateLines {
+            rate: line(&self.rate),
+            amplitude: line(&self.amplitude),
+            beat_error: line(&self.beat_error),
+            ..self.clone()
+        }
+    }
 }
 
 /// The position lines of each state of wind, fullest first as `states`

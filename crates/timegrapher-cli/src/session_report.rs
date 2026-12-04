@@ -8,6 +8,7 @@ use std::fmt::Write;
 use timegrapher_core::chart_scale;
 use timegrapher_core::library::{fixed_text, length_text, signed_text};
 use timegrapher_core::position_line::{Lane, PositionLine, StateLines};
+use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::session::{Position, PositionGroup, Reading, ReferenceClock, StateIndices};
 use timegrapher_core::steadiness::SeriesKind;
 use timegrapher_core::twostate;
@@ -327,7 +328,7 @@ fn charts(lines: &StateLines, readings: &[&Reading], n: usize) -> String {
     )
 }
 
-fn indices_table(states: &[StateIndices]) -> String {
+fn indices_table(states: &[StateIndices], names: PositionNames) -> String {
     let mut s = String::from(r#"<table class="data"><thead><tr><th>Value</th>"#);
     for st in states {
         let _ = write!(s, r#"<th class="num">{}</th>"#, wind_words(st.wind_h));
@@ -395,7 +396,7 @@ fn indices_table(states: &[StateIndices]) -> String {
             "Largest beat error",
             &|st| {
                 st.beat_error_max
-                    .map_or_else(|| "-".into(), |m| esc(&m.words()))
+                    .map_or_else(|| "-".into(), |m| esc(&m.words_in(names)))
             },
             "largest unsigned beat error over the positions, ms, and its position",
         ),
@@ -426,7 +427,7 @@ fn readings_table(sn: &Session) -> String {
             let _ = write!(
                 s,
                 r#"<tr><th>{}</th><td>{}</td><td colspan="10">{}</td><td class="num">{}</td><td class="file">{}{clock}</td></tr>"#,
-                r.position.display_label(),
+                r.position.label_in(sn.names),
                 wind(r.wind_h),
                 esc(&timegrapher_core::session::no_regular_beat_in(m, r.bph_set)),
                 length_text(m.measured_s()),
@@ -437,7 +438,7 @@ fn readings_table(sn: &Session) -> String {
         let _ = write!(
             s,
             r#"<tr><th>{}</th><td>{}</td>{}<td class="num">{}</td>{}<td class="num">{} / {}</td>{}<td class="num">{}</td><td class="num">{}</td><td class="num">{} to {}</td><td class="num">{}</td><td class="num">{}%</td><td class="num">{}</td><td class="file">{}{clock}</td></tr>"#,
-            r.position.display_label(),
+            r.position.label_in(sn.names),
             wind(r.wind_h),
             cell(signed(m.rate_s_per_day, 1)),
             signed(m.rate_window_median_s_per_day, 1),
@@ -497,7 +498,7 @@ fn reference_table(sn: &Session) -> String {
         let _ = write!(
             s,
             r#"<tr><th>{}</th><td class="num">{} <span class="sub">{}</span><br>/ {} <span class="sub">{}</span></td><td class="num">{}</td><td class="num">{} / {}</td><td class="num">{}</td><td class="num">{} / {}</td><td class="num">{}</td><td>{}</td><td class="file">{}</td></tr>"#,
-            r.position.display_label(),
+            r.position.label_in(sn.names),
             signed(m.rate_s_per_day, 1),
             basis,
             signed(f.rate_s_per_day, 1),
@@ -561,7 +562,7 @@ fn cycles_table(sn: &Session) -> String {
         let _ = write!(
             s,
             r#"<tr><th>{}</th><td>{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td>{}</td><td class="file">{}</td></tr>"#,
-            r.position.display_label(),
+            r.position.label_in(sn.names),
             c.series,
             fixed_text(c.period_s, 2),
             c.size_text(),
@@ -601,7 +602,7 @@ fn states_lines(sn: &Session) -> String {
         let _ = write!(
             s,
             r#"<p class="states"><b>{}</b> {}; {}. <span class="file">{}</span></p>"#,
-            r.position.display_label(),
+            r.position.label_in(sn.names),
             esc(&line),
             esc(&twostate::describe(&m.rate_states, "rate")),
             esc(&r.label)
@@ -628,7 +629,7 @@ fn shape_table(sn: &Session) -> String {
                 s,
                 r#"<tr><th>{}</th><td>{side}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}%</td><td class="num">{} / {}</td></tr>"#,
                 if k == 0 {
-                    r.position.display_label()
+                    r.position.label_in(sn.names)
                 } else {
                     String::new()
                 },
@@ -677,7 +678,7 @@ pub fn html(sn: &Session) -> String {
     body.push_str(&findings_list(sn));
     body.push_str(&readings_section(sn));
     body.push_str("<h2>Characteristic values</h2>");
-    body.push_str(&indices_table(&sn.report.states));
+    body.push_str(&indices_table(&sn.report.states, sn.names));
     body.push_str(&isochronism_section(sn));
     body.push_str(&poise_section(sn));
     body.push_str(&state_charts(sn));
@@ -775,7 +776,7 @@ fn isochronism_section(sn: &Session) -> String {
             let _ = write!(
                 body,
                 r#"<tr><th>{}</th><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td></tr>"#,
-                i.position.display_label(),
+                i.position.label_in(sn.names),
                 wind_words(Some(i.from_wind_h)),
                 wind_words(Some(i.to_wind_h)),
                 signed(Some(i.rate_change), 1),
@@ -839,7 +840,7 @@ fn state_charts(sn: &Session) -> String {
             .iter()
             .filter(|rd| timegrapher_core::session::in_wind_state(rd.wind_h, st.wind_h))
             .collect();
-        body.push_str(&charts(lines, &rs, n));
+        body.push_str(&charts(&lines.named_in(sn.names), &rs, n));
     }
     body
 }
@@ -984,6 +985,7 @@ mod tests {
     fn session_of(readings: Vec<Reading>) -> Session<'static> {
         let report = session::evaluate(&readings);
         Session {
+            names: Default::default(),
             schema: "timegrapher.session/4".into(),
             software: serde_json::json!({}),
             input: serde_json::json!({}),

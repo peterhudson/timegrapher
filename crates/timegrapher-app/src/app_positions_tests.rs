@@ -1531,6 +1531,7 @@ fn an_opened_takes_table_can_be_saved_and_copied() {
         lift_angle_deg: Some(about.lift_angle_deg),
         settle_s: None,
         measure_s: None,
+        names: Default::default(),
     };
     assert!(!about.calibre.contains('°'), "{}", about.calibre);
     let card = guided::card_order();

@@ -35,6 +35,8 @@ pub struct Options {
     pub init: bool,
     pub no_shape: bool,
     pub no_cycles: bool,
+    /// `--position-names` (#1994).
+    pub position_names: timegrapher_core::position_names::PositionNames,
 }
 
 #[derive(Debug)]
@@ -583,6 +585,7 @@ fn read_take_of(
         return Ok(None);
     };
     let o = Options {
+        position_names: Default::default(),
         bph,
         lift,
         calibre,
@@ -950,6 +953,10 @@ pub struct Session<'a> {
     /// so when it did not (the readings carry the caveat too).
     #[serde(skip)]
     pub lift_known: bool,
+    /// The names the text and the reports give positions (#1994); the JSON
+    /// keeps its codes.
+    #[serde(skip)]
+    pub names: timegrapher_core::position_names::PositionNames,
     pub readings: Vec<Reading>,
     /// Entries with nothing to read, and why: they are not in `readings`.
     pub left_out: Vec<LeftOut>,
@@ -1066,6 +1073,7 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         bph,
         lift_deg: o.lift(&m, cal),
         lift_known: lift_known(&ctx, cal),
+        names: o.position_names,
         poise: timegrapher_core::poise::by_state(&readings),
         poise_compare: timegrapher_core::poise_compare::compare_states(&readings, None),
         poise_trial: None,
@@ -1351,6 +1359,7 @@ fn text_reports(s: &Session, base: &Path) -> Vec<TextReport> {
         calibre: s.calibre.map(str::to_string),
         bph: s.bph,
         lift_angle_deg: s.lift_known.then_some(s.lift_deg),
+        names: s.names,
         ..Default::default()
     };
     let any = |set: &[Position]| readings.iter().any(|r| set.contains(&r.position));
@@ -1551,7 +1560,7 @@ fn print_readings(s: &Session) {
         if !m.watch_heard {
             println!(
                 "{:<21} {:<18} {:<62} {:>17}  {}{clock}",
-                rd.position.display_label(),
+                rd.position.label_in(s.names),
                 wind(rd.wind_h),
                 session::no_regular_beat_in(m, rd.bph_set),
                 rf,
@@ -1561,7 +1570,7 @@ fn print_readings(s: &Session) {
         }
         println!(
             "{:<21} {:<18} {:>7} {:>5} {:>5} {:>5} {:>7} {:>15} {:>6} {:>5} {:>17}  {}{clock}",
-            rd.position.display_label(),
+            rd.position.label_in(s.names),
             wind(rd.wind_h),
             signed(m.rate_s_per_day, 1),
             opt(m.amplitude_deg, 0),
@@ -1611,7 +1620,7 @@ fn print_states(s: &Session) {
         let m = &rd.measurement;
         println!(
             "States       {:<21} {}; {}",
-            rd.position.display_label(),
+            rd.position.label_in(s.names),
             twostate::describe(&m.amplitude_states, "amplitude"),
             twostate::describe(&m.rate_states, "rate")
         );
@@ -1632,13 +1641,13 @@ fn print_states(s: &Session) {
             signed(st.dvh_rate, 1),
             signed(st.dvh_amplitude, 0),
             signed(st.di, 1),
-            st.beat_error_max.map_or_else(|| "-".into(), |m| m.words())
+            st.beat_error_max.map_or_else(|| "-".into(), |m| m.words_in(s.names))
         );
     }
     for i in &r.isochronism {
         println!(
             "Isochronism  {} {} s/d from {} to {} ({} deg, beat error {} ms)",
-            i.position.display_label(),
+            i.position.label_in(s.names),
             signed(Some(i.rate_change), 1),
             wind_state(Some(i.from_wind_h)).trim_start_matches("at "),
             wind_state(Some(i.to_wind_h)).trim_start_matches("at "),
@@ -1733,6 +1742,7 @@ mod tests {
 
     fn options(bph: Option<u32>, lift: Option<f64>, calibre: Option<&str>) -> Options {
         Options {
+            position_names: Default::default(),
             bph,
             lift,
             calibre: calibre.map(String::from),
@@ -2511,6 +2521,7 @@ mod tests {
         power_reserve::write(&base, &r).unwrap();
         assert_eq!(power_reserve_of(&base), Ok(Some(r.clone())));
         let s = Session {
+            names: Default::default(),
             schema: String::new(),
             software: serde_json::Value::Null,
             input: serde_json::Value::Null,
@@ -2699,6 +2710,7 @@ mod tests {
         assert_eq!(note["note"], analysis_take::NO_SOUND);
         assert_eq!(note["measured_by"]["version"], "test");
         let s: Session = Session {
+            names: Default::default(),
             schema: String::new(),
             software: serde_json::Value::Null,
             input: b["input"].clone(),

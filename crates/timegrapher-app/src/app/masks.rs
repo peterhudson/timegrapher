@@ -213,7 +213,11 @@ impl TimegrapherApp {
         let font = egui::FontId::proportional(13.0);
         let widths = Position::TEN.map(|p| {
             ui.painter()
-                .layout_no_wrap(p.code().to_string(), font.clone(), pal.text)
+                .layout_no_wrap(
+                    p.code_in(self.position_names).to_string(),
+                    font.clone(),
+                    pal.text,
+                )
                 .size()
                 .x
         });
@@ -224,7 +228,7 @@ impl TimegrapherApp {
             // The code in dark text on a teal swatch, readable in both
             // themes.
             job.append(
-                p.code(),
+                p.code_in(self.position_names),
                 0.0,
                 egui::TextFormat {
                     background: pal.positions,
@@ -232,7 +236,7 @@ impl TimegrapherApp {
                 },
             );
             job.append(
-                p.name(),
+                p.name_in(self.position_names),
                 8.0 + column - w,
                 egui::TextFormat::simple(font.clone(), pal.text),
             );
@@ -242,7 +246,7 @@ impl TimegrapherApp {
                 .add(egui::Button::new(job).frame_when_inactive(picked))
                 .on_hover_text(format!(
                     "Drag along the strip to mark a stretch {}",
-                    p.name()
+                    p.name_in(self.position_names)
                 ))
                 .clicked()
             {

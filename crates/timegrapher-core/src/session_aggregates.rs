@@ -194,7 +194,13 @@ impl LargestBeatError {
     /// The figure and where it was read, "0.45 ms in Dial Up (DU)": the
     /// words every report gives it in.
     pub fn words(self) -> String {
-        self.words_pm(None)
+        self.words_in(crate::position_names::PositionNames::Crown)
+    }
+
+    /// [`Self::words`] with its position named in `names` (#1994), "0.45
+    /// ms in 9 Down (9D)".
+    pub fn words_in(self, names: crate::position_names::PositionNames) -> String {
+        self.words_pm_in(None, names)
     }
 
     /// [`Self::words`] with the figure's ± after it where `se` gives one,
@@ -202,6 +208,15 @@ impl LargestBeatError {
     /// writes a ± ([`crate::figure_text::figure_with_pm`]). Its ± is
     /// [`StateIndices::beat_error_max_se`].
     pub fn words_pm(self, se: Option<f64>) -> String {
+        self.words_pm_in(se, crate::position_names::PositionNames::Crown)
+    }
+
+    /// [`Self::words_pm`] with its position named in `names` (#1994).
+    pub fn words_pm_in(
+        self,
+        se: Option<f64>,
+        names: crate::position_names::PositionNames,
+    ) -> String {
         format!(
             "{} ms in {}",
             crate::figure_text::figure_with_pm(
@@ -210,7 +225,7 @@ impl LargestBeatError {
                 crate::figure_text::base_digits::BEAT_ERROR,
                 false
             ),
-            self.position.display_label()
+            self.position.label_in(names)
         )
     }
 }

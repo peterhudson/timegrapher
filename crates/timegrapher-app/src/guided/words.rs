@@ -4,6 +4,7 @@
 //! Settle and Each Position fields write them (#1960).
 
 use super::{Kind, Test};
+use crate::app::position::Names;
 use timegrapher_core::figure_text::duration_text;
 use timegrapher_core::session;
 
@@ -22,6 +23,25 @@ impl Kind {
             Kind::Poise => p.label(),
             Kind::Positions | Kind::Complication => position_label(p),
         }
+    }
+
+    /// A position's row label as shown in `names` (#1994): in Crown,
+    /// [`Kind::row_label`]; another choice's own, "9 Down (9D)". Core's
+    /// labels, as its text report gives them.
+    pub fn shown_label(self, p: session::Position, names: Names) -> String {
+        match self {
+            Kind::Poise => p.poise_label_in(names),
+            Kind::Positions | Kind::Complication => p.label_in(names),
+        }
+    }
+
+    /// The row labelled `label` ([`Kind::row_label`], which matches rows)
+    /// as shown in `names`; a label of no position as it is.
+    pub fn shown_row(self, label: &str, names: Names) -> String {
+        crate::app::Position::TEN
+            .into_iter()
+            .find(|p| self.row_label(p.core()) == label)
+            .map_or_else(|| label.to_string(), |p| self.shown_label(p.core(), names))
     }
 }
 

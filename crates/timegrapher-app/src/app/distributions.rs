@@ -236,7 +236,8 @@ impl TimegrapherApp {
         let color = series_color(reading, pal);
         // The title line: the series, and the one position counted when
         // the take has positions, as the toolbar doesn't name it (#1528).
-        let only = (!self.session.stretches().is_empty()).then(|| self.bench.take.position.name());
+        let only = (!self.session.stretches().is_empty())
+            .then(|| self.bench.take.position.name_in(self.position_names));
         let title = match only {
             Some(p) => format!("{} \u{b7} {p} only", steady::title(reading)),
             None => steady::title(reading).to_string(),

@@ -486,6 +486,7 @@ fn six_positions_read_their_own_rates() {
         calibre: "ETA 2824-2".into(),
         bph: Some(28800),
         lift_angle_deg: 52.0,
+        names: Default::default(),
     };
     let full = t.kept(&about).unwrap();
     assert_eq!(full.positions.len(), 6);
@@ -1341,6 +1342,7 @@ fn the_text_report_is_cores() {
         calibre: "ETA 2824-2".into(),
         bph: Some(28800),
         lift_angle_deg: 52.0,
+        names: Default::default(),
     };
     let readings = six_readings();
     let mut t = Test::new();
@@ -1354,6 +1356,7 @@ fn the_text_report_is_cores() {
         lift_angle_deg: Some(52.0),
         settle_s: Some(t.settle_s),
         measure_s: Some(t.measure_s),
+        names: Default::default(),
     };
     assert_eq!(text, text_report::positions(&header, &readings, None));
     assert!(text.contains("Date        2026-11-13 19:17\n"), "{text}");
@@ -1390,6 +1393,7 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
         calibre: "ETA 2824-2".into(),
         bph: Some(28800),
         lift_angle_deg: 52.0,
+        names: Default::default(),
     };
     let readings = six_readings();
     let mut t = Test::new();
@@ -1437,6 +1441,7 @@ fn the_poise_text_report_is_cores() {
         calibre: "ETA 2824-2".into(),
         bph: Some(28800),
         lift_angle_deg: 52.0,
+        names: Default::default(),
     };
     let readings = six_readings();
     let mut t = Test::poise();
@@ -1450,6 +1455,7 @@ fn the_poise_text_report_is_cores() {
         lift_angle_deg: Some(52.0),
         settle_s: Some(t.settle_s),
         measure_s: Some(t.measure_s),
+        names: Default::default(),
     };
     assert_eq!(text, text_report::poise(&header, &readings));
     assert_ne!(text, text_report::positions(&header, &readings, None));
@@ -1465,6 +1471,7 @@ fn a_reopened_poise_take_reports_as_the_cli_does() {
         calibre: "ETA 2824-2".into(),
         bph: Some(28800),
         lift_angle_deg: 52.0,
+        names: Default::default(),
     };
     let readings = six_readings();
     let text = kept_report_text(
@@ -1483,6 +1490,7 @@ fn a_reopened_poise_take_reports_as_the_cli_does() {
         lift_angle_deg: Some(52.0),
         settle_s: None,
         measure_s: None,
+        names: Default::default(),
     };
     assert_eq!(text, text_report::poise(&header, &readings));
 }
