@@ -1,0 +1,23 @@
+app: head running
+took 10.6 s
+$ mkdir "D:\w\Watches\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial Up" & cd /d "D:\w\Watches\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial Up" && curl -sLo audio-001.flac https://github.com/peterhudson/timegrapher-corpus/releases/download/datejust41_3235_multipos_105min/take_part01-001.flac && curl -sLo audio-002.flac https://github.com/peterhudson/timegrapher-corpus/releases/download/datejust41_3235_multipos_105min/take_part01-002.flac && curl -sLo audio-003.flac https://github.com/peterhudson/timegrapher-corpus/releases/download/datejust41_3235_multipos_105min/take_part01-003.flac && curl -sLo audio-004.flac https://github.com/peterhudson/timegrapher-corpus/releases/download/datejust41_3235_multipos_105min/take_part01-004.flac && curl -sLo session.toml https://raw.githubusercontent.com/peterhudson/timegrapher-corpus/main/takes/datejust41_3235_multipos_105min/raw/app_session.toml.txt && curl -sLo session.json https://raw.githubusercontent.com/peterhudson/timegrapher-corpus/main/takes/datejust41_3235_multipos_105min/raw/app_session.json && curl -sLo clock.csv https://raw.githubusercontent.com/peterhudson/timegrapher-corpus/main/takes/datejust41_3235_multipos_105min/clock.csv && certutil -hashfile audio-003.flac SHA256 && dir
+SHA256 hash of audio-003.flac:
+6252526503885d50e5ce374cd8b5ab08c93c207043b43cc76f2646702bc2395f
+CertUtil: -hashfile command completed successfully.
+ Volume in drive D is Temporary Storage
+ Volume Serial Number is 32EE-BE79
+
+ Directory of D:\w\Watches\41mm Datejust Wimbledon\takes\2026-11-18 09.01 Dial Up
+
+12/04/2026  01:15 AM    <DIR>          .
+12/04/2026  01:15 AM    <DIR>          ..
+12/04/2026  01:15 AM        66,001,958 audio-001.flac
+12/04/2026  01:15 AM             6,819 audio-002.flac
+12/04/2026  01:15 AM       163,477,746 audio-003.flac
+12/04/2026  01:15 AM        55,061,522 audio-004.flac
+12/04/2026  01:15 AM            19,574 clock.csv
+12/04/2026  01:15 AM             3,603 session.json
+12/04/2026  01:15 AM             1,868 session.toml
+               7 File(s)    284,573,090 bytes
+               2 Dir(s)  157,413,982,208 bytes free
+
