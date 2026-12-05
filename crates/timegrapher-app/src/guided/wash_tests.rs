@@ -102,10 +102,10 @@ fn a_guided_tests_row_is_washed_while_it_settles_and_measures() {
 fn the_poise_tables_stop_worked_on_is_washed() {
     let stops = session::Position::UPRIGHT;
     for p in [stops[0], stops[5]] {
-        let (texts, washes) = washed(Some(p), |ui| poise_table(ui, &[], &[]));
+        let (texts, washes) = washed(Some(p), |ui| poise_table(ui, &[], (&[], None)));
         on_row_only(&texts, &washes, &shown(Kind::Poise, p));
     }
-    let (_, washes) = washed(None, |ui| poise_table(ui, &[], &[]));
+    let (_, washes) = washed(None, |ui| poise_table(ui, &[], (&[], None)));
     assert!(washes.is_empty(), "{washes:?}");
 }
 
@@ -156,6 +156,50 @@ fn this_takes_current_position_is_washed() {
     }
     let (_, washes) = washed(None, |ui| free_grid(ui, &t));
     assert!(washes.is_empty(), "{washes:?}");
+}
+
+/// A 45° stop settling, listed from its mark before core reads it
+/// (#2966), is the row washed (merging #2976 into #2984).
+#[test]
+fn a_settling_stop_listed_from_its_mark_is_washed() {
+    let cell = FreeCell::Read(Some(-12.3), Some(281.0), Some(0.30));
+    let rows = card_order()
+        .into_iter()
+        .map(|p| {
+            (
+                p.common().to_string(),
+                60.0,
+                cell.clone(),
+                FigureSes::default(),
+            )
+        })
+        .collect();
+    let t = FreeTable {
+        rows,
+        mean: [Some(-12.3), Some(281.0), Some(0.30)],
+        largest: [Some(0.0); 3],
+        read: 6,
+        extra: Vec::new(),
+        six: TakeReadings(Vec::new()),
+        upright: TakeReadings(Vec::new()),
+        short: Vec::new(),
+        beat_error_max: None,
+        dvh: [None; 2],
+        beat_error_note: None,
+    };
+    let stop = session::Position::HALF_HOURS[2];
+    let marks = FreeMarks {
+        settling: Some((stop, 7.5)),
+        ended: Vec::new(),
+        settle_s: 20.0,
+    };
+    let names = crate::app::position::Names::default();
+    let (texts, washes) = washed(Some(stop), |ui| free_grid_marked(ui, &t, &marks));
+    on_row_only(
+        &texts,
+        &washes,
+        &Kind::Positions.shown_row(&position_label(stop), names),
+    );
 }
 
 /// What is worked on: nothing unless sound comes in; a test's step only

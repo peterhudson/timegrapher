@@ -141,12 +141,15 @@ pub(super) fn cols(
         let more = tail.iter().map(|r| r[tail_i].clone());
         column_w(ui, (fw, head, 0.0), cells.chain(more))
     };
-    let dur = (poise && !t.durations.is_empty()).then(|| {
+    let dur = (poise && (!t.durations.is_empty() || t.free.is_some())).then(|| {
         let shorts = t.short.iter().map(|s| table_duration(s.1));
         column_w(
             ui,
             (fw, "Duration", 0.0),
-            rows.iter().map(|r| r[0].clone()).chain(shorts),
+            rows.iter()
+                .map(|r| r[0].clone())
+                .chain(shorts)
+                .chain(free_duration_cells(t)),
         )
     });
     let names = crate::app::position::names(ui.ctx());
@@ -181,6 +184,26 @@ pub(super) fn cols(
     }
 }
 
+/// A free take's Dynamic Poise table's other Duration words: each stop
+/// with no reading's, and the widest countdown its Settle gives, so the
+/// column never jumps as the countdown comes (#2966). None for a test's
+/// table.
+fn free_duration_cells(t: &Table) -> Vec<String> {
+    let Some(m) = t.free.as_ref() else {
+        return Vec::new();
+    };
+    let unread = Kind::Poise
+        .order()
+        .iter()
+        .map(|p| Kind::Poise.row_label(p.core()))
+        .filter(|label| !t.rows.iter().any(|r| r.0 == *label))
+        .map(|label| {
+            let short = t.short.iter().find(|s| s.0 == label).map(|s| s.1);
+            Unread::of(m, &label, short).duration()
+        });
+    unread.chain(m.widest()).collect()
+}
+
 /// The Dynamic Poise table's widths for `readings`, at full widths then
 /// tight, widest first: what the pane tries beside its picture before it
 /// puts the table under it. Each is the pane's set width, or the table's
@@ -189,8 +212,12 @@ pub(crate) fn poise_table_ws(
     ui: &egui::Ui,
     readings: &[Reading],
     live: Option<&FreeCell>,
+    free: Option<(&[(String, f64)], &FreeMarks)>,
 ) -> Vec<f32> {
-    let t = table(readings, Kind::Poise);
+    let t = match free {
+        Some(f) => free_poise_table(readings, f),
+        None => table(readings, Kind::Poise),
+    };
     [(false, POISE_TABLE_W), (true, TIGHT_TABLE_W)]
         .map(|(tight, set)| cols(ui, (&t, Kind::Poise), live, tight).width().max(set))
         .to_vec()

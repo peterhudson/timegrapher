@@ -833,13 +833,17 @@ impl TimegrapherApp {
         // Set up as the 24 hours after half with no full-wind test to set
         // it against: said here, and Start Test waits.
         let note = self.start_test_why_not();
+        let marks = free
+            .as_ref()
+            .map(|f| self.free_marks(f))
+            .unwrap_or_default();
         let action = guided::pane(
             ui,
             self.bench.test.guided.as_ref().filter(|t| ours(t)),
             phase,
             self.bench.test.guided_earlier.as_ref(),
             self.bench.test.guided_saved.as_ref(),
-            free.as_ref(),
+            free.as_ref().map(|f| (f, &marks)),
             live.as_ref(),
             self.session.settle_len(),
             self.open_watch().is_some(),

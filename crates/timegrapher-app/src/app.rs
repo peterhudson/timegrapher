@@ -3543,6 +3543,10 @@ mod replay_tests;
 mod cards_tests;
 
 #[cfg(test)]
+#[path = "app_settle_row_tests.rs"]
+mod settle_row_tests;
+
+#[cfg(test)]
 #[path = "app_watch_line_tests.rs"]
 mod watch_line_tests;
 

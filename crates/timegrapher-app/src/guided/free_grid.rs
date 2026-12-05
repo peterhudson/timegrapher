@@ -7,15 +7,27 @@ use super::*;
 /// The free take's table: Position, Duration, Rate, Amplitude and Beat
 /// Error, each reading in its own colour, then the mean and the largest
 /// difference once two positions have readings, then the 45° stops.
+#[cfg(test)]
 pub(super) fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
+    free_grid_marked(ui, t, &FreeMarks::default());
+}
+
+/// [`free_grid`] with the take's marks `m`: the position settling now
+/// counts down in its Duration cell, and a 45° stop settling is listed
+/// from its mark (#2966).
+pub(super) fn free_grid_marked(ui: &mut egui::Ui, t: &FreeTable, m: &FreeMarks) {
     let pal = theme::pal(ui);
     let (mut tops, mut extra_tops) = (Vec::new(), Vec::new());
-    let ws = free_cols(ui, t);
+    let extra = extra_rows(t, m);
+    let ws = free_cols(ui, t, &extra, m);
     let grid = egui::Grid::new("free-positions")
         .num_columns(5)
         .spacing(Vec2::new(GAP, 5.0))
         .min_col_width(LABEL_W.min(FIGURE_W))
-        .with_row_color(crate::position_lanes::row_colours(ui, washed_row(ui, t)))
+        .with_row_color(crate::position_lanes::row_colours(
+            ui,
+            washed_row(ui, t, &extra),
+        ))
         .show(ui, |ui| {
             position_head(ui);
             for (w, (h, unit, hint)) in ws.into_iter().zip([
@@ -37,7 +49,8 @@ pub(super) fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
             ui.end_row();
             for (label, duration, cell, pm) in &t.rows {
                 tops.push(ui.cursor().top());
-                free_row(ui, (label, *duration, cell, *pm), (&ws, None));
+                let left = m.left_in(Kind::Positions, label);
+                free_row(ui, (label, *duration, cell, *pm), (&ws, None, left));
             }
             tops.push(ui.cursor().top());
             if t.read >= 2 {
@@ -45,12 +58,13 @@ pub(super) fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
             }
             // The 45° stops after the six's Average and Largest
             // Difference, set apart by a rule: in neither (Hugh on #1964).
-            for (label, _, duration, cell, pm) in &t.extra {
+            for (label, _, duration, cell, pm) in &extra {
                 extra_tops.push(ui.cursor().top());
+                let left = m.left_in(Kind::Positions, label);
                 free_row(
                     ui,
                     (label, *duration, cell, *pm),
-                    (&ws, Some(FORTY_FIVE_HINT)),
+                    (&ws, Some(FORTY_FIVE_HINT), left),
                 );
             }
             extra_tops.push(ui.cursor().top());
@@ -58,8 +72,8 @@ pub(super) fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
     let x = grid.response.rect.x_range();
     let six: Vec<_> = card_order().into_iter().map(|p| p.common()).collect();
     crate::position_lanes::table_rows(ui, (x, 5.0), &six, &tops);
-    if !t.extra.is_empty() {
-        let codes: Vec<_> = t.extra.iter().map(|e| e.1).collect();
+    if !extra.is_empty() {
+        let codes: Vec<_> = extra.iter().map(|e| e.1).collect();
         crate::position_lanes::table_rows(ui, (x, 5.0), &codes, &extra_tops);
         ui.painter().hline(
             x,
@@ -72,15 +86,17 @@ pub(super) fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
 
 /// The grid row of the position being worked on now (Hugh 129 on #2967):
 /// after the header, one of the six in the card's order, or a 45° stop
-/// after the six's Average and Largest Difference where those show.
-fn washed_row(ui: &egui::Ui, t: &FreeTable) -> Option<usize> {
+/// after the six's Average and Largest Difference where those show,
+/// among the `extra` rows the grid lists, a stop settling from its mark
+/// too (#2966).
+fn washed_row(ui: &egui::Ui, t: &FreeTable, extra: &[ExtraRow]) -> Option<usize> {
     let now = crate::position_lanes::now(ui.ctx())?;
     let six = card_order().into_iter().take(t.rows.len());
     if let Some(i) = six.into_iter().position(|p| p == now) {
         return Some(1 + i);
     }
     let means = if t.read >= 2 { 2 } else { 0 };
-    let j = t.extra.iter().position(|e| e.1 == now.common())?;
+    let j = extra.iter().position(|e| e.1 == now.common())?;
     Some(1 + t.rows.len() + means + j)
 }
 
@@ -149,6 +165,34 @@ pub fn free_table(
     }
 }
 
+/// A 45° stop's row: its label, code, duration, cell and ±s.
+type ExtraRow = (String, &'static str, f64, FreeCell, FigureSes);
+
+/// The 45° stops This Take lists: those core's table read or marked, and
+/// the one the watch settles in now (marks `m`), listed from its mark with
+/// its countdown, in hour order (#2966).
+pub(super) fn extra_rows(t: &FreeTable, m: &FreeMarks) -> Vec<ExtraRow> {
+    let mut extra = t.extra.clone();
+    let Some((p, _)) = m.settling else {
+        return extra;
+    };
+    let hours = session::Position::HALF_HOURS;
+    let label = position_label(p);
+    let listed = card_order().contains(&p) || extra.iter().any(|e| e.0 == label);
+    let Some(hour) = hours.iter().position(|h| *h == p).filter(|_| !listed) else {
+        return extra;
+    };
+    let at = extra
+        .iter()
+        .filter(|e| hours.iter().position(|h| h.common() == e.1) < Some(hour))
+        .count();
+    extra.insert(
+        at,
+        (label, p.common(), 0.0, FreeCell::NotMarked, FigureSes::NONE),
+    );
+    extra
+}
+
 /// `t` with each position not marked that has a stretch in `ended` (start,
 /// end and the position's label: Session::ended_in_settle) as one that
 /// ended within its `settle_s` Settle, the first such stretch's times
@@ -193,14 +237,20 @@ fn be_swatch(ui: &egui::Ui, head: &str) -> Option<egui::Color32> {
 
 /// Each figure column's width, Duration to Beat Error: as wide as its
 /// heading and its widest cell (Hugh 119 on #2085).
-fn free_cols(ui: &egui::Ui, t: &FreeTable) -> [f32; 4] {
+fn free_cols(ui: &egui::Ui, t: &FreeTable, extra: &[ExtraRow], m: &FreeMarks) -> [f32; 4] {
     let rows: Vec<[String; 4]> = t
         .rows
         .iter()
-        .map(|r| free_cells(r.1, &r.2, r.3))
-        .chain(t.extra.iter().map(|e| free_cells(e.2, &e.3, e.4)))
+        .map(|r| free_cells(r.1, &r.2, r.3, None))
+        .chain(extra.iter().map(|e| free_cells(e.2, &e.3, e.4, None)))
         .collect();
-    let means = means_cells(t);
+    // The widest countdown the Settle gives, so the column is as wide
+    // before the countdown comes as while it runs (#2966).
+    let mut means = means_cells(t);
+    means.extend(
+        m.widest()
+            .map(|w| [w, String::new(), String::new(), String::new()]),
+    );
     let mut c = 0;
     ["Duration", "Rate", "Amplitude", "Beat Error"].map(|h| {
         let i = c;
@@ -218,8 +268,19 @@ fn free_cols(ui: &egui::Ui, t: &FreeTable) -> [f32; 4] {
 
 /// A stop's cells as its row writes them: Duration (or what the stop has
 /// in its place), then Rate, Amplitude and Beat Error with their ±s, empty
-/// where there are none.
-fn free_cells(duration: f64, cell: &FreeCell, pm: FigureSes) -> [String; 4] {
+/// where there are none. While its position settles, `left` seconds
+/// left, the Duration cell counts them down and its figures stay
+/// (#2966).
+fn free_cells(duration: f64, cell: &FreeCell, pm: FigureSes, left: Option<f64>) -> [String; 4] {
+    let mut cells = cells_of(duration, cell, pm);
+    if let Some(left) = left {
+        cells[0] = settling_cell(left).0;
+    }
+    cells
+}
+
+/// [`free_cells`] with no countdown.
+fn cells_of(duration: f64, cell: &FreeCell, pm: FigureSes) -> [String; 4] {
     let none = String::new;
     match cell {
         FreeCell::EndedInSettle(..) => [
@@ -228,7 +289,7 @@ fn free_cells(duration: f64, cell: &FreeCell, pm: FigureSes) -> [String; 4] {
             none(),
             none(),
         ],
-        FreeCell::NotMarked => ["Not marked".into(), none(), none(), none()],
+        FreeCell::NotMarked => [NOT_MARKED.into(), none(), none(), none()],
         FreeCell::Short => [table_duration(duration), UNDER_10_S.into(), none(), none()],
         FreeCell::Unread => [
             table_duration(duration),
@@ -273,10 +334,11 @@ fn means_cells(t: &FreeTable) -> Vec<[String; 4]> {
 fn free_row(
     ui: &mut egui::Ui,
     (label, duration, cell, pm): (&str, f64, &FreeCell, FigureSes),
-    (ws, hint): (&[f32; 4], Option<&str>),
+    (ws, hint, left): (&[f32; 4], Option<&str>, Option<f64>),
 ) {
     let pal = theme::pal(ui);
-    let marked = *cell != FreeCell::NotMarked;
+    // A position settling is marked, though it has no time yet (#2966).
+    let marked = *cell != FreeCell::NotMarked || left.is_some();
     let color = if marked { pal.text } else { pal.text_tertiary };
     // Shown in the names chosen (#1994); the row keeps its label to match.
     let names = crate::app::position::names(ui.ctx());
@@ -299,13 +361,16 @@ fn free_row(
         }
         (None, true) => {}
     }
-    let [d, rate, amp, be] = free_cells(duration, cell, pm);
-    let d_ink = match cell {
-        FreeCell::EndedInSettle(..) => pal.text_secondary,
-        FreeCell::NotMarked => pal.text_tertiary,
+    let [d, rate, amp, be] = free_cells(duration, cell, pm, left);
+    let d_ink = match (left, cell) {
+        (Some(_), _) | (None, FreeCell::EndedInSettle(..)) => pal.text_secondary,
+        (None, FreeCell::NotMarked) => pal.text_tertiary,
         _ => pal.text,
     };
-    right_in(ui, ws[0], d, false, d_ink);
+    let d = right_in(ui, ws[0], d, false, d_ink);
+    if let Some(left) = left {
+        d.on_hover_text(settling_cell(left).1);
+    }
     match cell {
         FreeCell::EndedInSettle(..) | FreeCell::NotMarked => empty_figures(ui),
         FreeCell::Short => {
