@@ -500,3 +500,22 @@ fn an_opened_take_passes_over_a_stop_heard_again_too_short() {
     assert!((cut - 270.0).abs() < 1e-9, "{cut}");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Clearing the Bench turns the Dial back to 12H at the top: a take at
+/// 9H opened turns it to 9H, and New Session, with no take left, back to
+/// 12H (Hugh 136's ask 1; Vernon 214).
+#[test]
+fn clearing_the_bench_turns_the_dial_back_to_twelve() {
+    let (mut app, base) =
+        crate::app::poise_tests::saved_and_opened("dial-clear", &[AppPosition::CrownDown]);
+    let ctx = egui::Context::default();
+    let _ = app.free_table(&ctx);
+    app.dial_follows(&ctx);
+    let top = |ctx: &egui::Context| DialTurn::get(ctx).top(1.0e6).rem_euclid(360.0);
+    assert!((top(&ctx) - 270.0).abs() < 1e-9, "{}", top(&ctx));
+    app.new_session();
+    assert!(app.bench.recording.live.is_none());
+    app.dial_follows(&ctx);
+    assert!(top(&ctx) < 1e-9, "{}", top(&ctx));
+    let _ = std::fs::remove_dir_all(&base);
+}
