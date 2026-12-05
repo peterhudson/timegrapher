@@ -1966,21 +1966,23 @@ fn print_summary(
     if let Some(line) = regularity_line(s) {
         println!("{line}");
     }
+    // While the verdict waits under 10 s, no beats of a watch are counted
+    // yet, whatever the peaks: the rate given, else Auto, and why
+    // (`measure::beats_not_counted_text`, Hugh 137 on #3008, #2949).
+    let rate_shown = s
+        .rate()
+        .filter(|_| measure::off_standard(&s.caveats).is_none());
+    if !s.heard_as_watch() {
+        let rate = rate_shown.map_or_else(|| "Auto".to_string(), |b| format!("{b} bph"));
+        println!("Beat rate    {rate}, {}", measure::beats_not_counted_text());
     // Off every standard rate, no standard rate is named (Hugh on #2316).
-    if measure::off_standard(&s.caveats).is_some() {
+    } else if measure::off_standard(&s.caveats).is_some() {
         println!("Beat rate    Auto, {} beats found", s.beats_found);
     } else if s.rate().is_none() {
         // Only guessed: no rate was heard, and the peaks are no watch's
         // beats (#2548, Norm on #2378).
         let (found, _) = measure::watch_beats(false, s.beats_found, s.bph, s.bph_set);
         println!("Beat rate    Auto, {found} beats found");
-    } else if !s.heard_as_watch() {
-        // The rate a lock gives while the verdict waits under 10 s, and no
-        // beats of a watch yet, as the JSON and a session reading give
-        // them (`measure::watch_beats`, #2949); no share of those
-        // expected, which would read as every beat missed.
-        let (found, _) = measure::watch_beats(false, s.beats_found, s.bph, s.bph_set);
-        println!("Beat rate    {} bph, {found} beats found", s.bph);
     } else {
         println!(
             "Beat rate    {} bph, {} beats found ({}% of those expected)",
@@ -2136,6 +2138,9 @@ fn print_conditions(
             | Caveat::OffStandardRate(_)
             | Caveat::Clipped { .. }
             | Caveat::BeatsMissing { .. } => None,
+            // While the verdict waits, the regularity line says it, from
+            // the same constant (Hugh 137 on #3008).
+            Caveat::ShortSpan { .. } if !s.heard_as_watch() => None,
             Caveat::LiftUnknown => c.short(s.lift_deg, s.beats_found).map(|w| {
                 match timegrapher_core::take::lift_default_why(calibre) {
                     Some(why) => format!("{w}; {why}"),

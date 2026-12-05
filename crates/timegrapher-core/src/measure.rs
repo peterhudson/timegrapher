@@ -27,6 +27,8 @@
 pub mod fit_span;
 mod side_caveats;
 pub mod skipped_places;
+mod waiting;
+pub use waiting::beats_not_counted_text;
 
 use side_caveats::amplitude_range_words;
 

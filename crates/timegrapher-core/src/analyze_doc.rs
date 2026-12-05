@@ -321,8 +321,9 @@ mod tests {
 
     /// A reading still waiting, under 10 s, has heard no watch yet, so the
     /// document counts no beats of one (Norm on #2378 and #2333): on 5 s
-    /// of noise and on 5 s of a clean watch alike, `beats_found` 0 and no
-    /// `bph` with no rate set; with one set, `bph` is it.
+    /// of noise and on 5 s of a clean watch alike, `beats_found` 0. The
+    /// `bph` is the rate set, else the one a lock gives (the watch's,
+    /// `measure::rate_given`, Norm 159 on #3008), else none.
     #[test]
     fn a_reading_still_waiting_counts_no_beats_of_a_watch() {
         let mut x = 0x9e37_79b9_7f4a_7c15u64;
@@ -358,7 +359,8 @@ mod tests {
                 let at = format!("{what}, set {set:?}");
                 assert_eq!(doc["beats_found"], 0, "{at}");
                 assert_eq!(doc["beats_found_fraction"], 0.0, "{at}");
-                assert_eq!(doc["bph"], json!(set), "{at}");
+                let rate = if what == "watch" { Some(28_800) } else { set };
+                assert_eq!(doc["bph"], json!(rate), "{at}");
                 assert!(doc.get("bph_heard").is_none(), "{at}");
                 assert!(doc["rate_s_per_day"].is_null(), "{at}");
             }
