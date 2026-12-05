@@ -169,7 +169,10 @@ pub fn poise(header: &Header, readings: &[Reading]) -> String {
     out += &table(&rows, 2, 1);
     out.push('\n');
     let fit = poise::shown_fit(readings.iter().map(|r| (r.position, &r.measurement)));
-    let words = fit.map_or_else(|| format!("{}.", poise::pending_text()), |f| f.sentence());
+    let words = fit.map_or_else(
+        || format!("{}.", poise::pending_text()),
+        |f| header.names.poise_text(&f.sentence()),
+    );
     out += &wrap(&words, "");
     out += &notes(readings, &ix, &name);
     out

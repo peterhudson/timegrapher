@@ -485,8 +485,7 @@ pub fn by_state(readings: &[crate::session::Reading]) -> Vec<StateFit> {
 /// Witschi's code of the hour nearest `deg` on the half hour: "12H" to
 /// "11H", and "1H30" and so on for the 45° steps between.
 pub fn hour_code(deg: f64) -> &'static str {
-    let half_hours = ((deg.rem_euclid(360.0) / 15.0).round() as usize) % 24;
-    crate::session::HOUR_CODES[half_hours]
+    crate::session::HOUR_CODES[crate::position_names::top_half_hours(deg)]
 }
 
 /// Both fits over `points`, one per upright position, taking `slope` off

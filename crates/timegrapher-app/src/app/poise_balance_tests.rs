@@ -1477,3 +1477,157 @@ fn nuts_and_weights_are_named_in_the_dialog_and_the_count() {
         assert!(words.contains(&kind.words().to_string()), "{words:?}");
     }
 }
+
+/// In Hour Down the Balance view names the stop with 12 at the top by its
+/// hour at the bottom, "6D", and Record Trial…'s place by its own Hour
+/// Down name, with no H anywhere; Crown's as before (#2940).
+#[test]
+fn hour_down_names_the_balance_views_hours_with_no_h() {
+    use super::super::position::{set_names, Names};
+    let h_code = |t: &str| {
+        t.as_bytes().windows(2).any(|w| {
+            (w[0].is_ascii_digit() && w[1] == b'H') || (w[0] == b'H' && w[1].is_ascii_digit())
+        })
+    };
+    let ctx = themed();
+    set_names(&ctx, Names::HourDown);
+    let b = input(Some(screwed(4)));
+    let mut shapes = Vec::new();
+    for f in 0..2 {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::splat(440.0),
+            )),
+            time: Some(f as f64),
+            ..Default::default()
+        };
+        shapes = ctx
+            .run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::splat(400.0), egui::Sense::hover());
+                    balance_view(ui, (rect, None), &b, Some(0.0));
+                });
+            })
+            .shapes;
+    }
+    let shown = texts(&shapes);
+    assert!(shown.iter().any(|t| t.0 == "6D"), "{shown:?}");
+    assert!(!shown.iter().any(|t| h_code(&t.0)), "{shown:?}");
+    let d = TrialDialog {
+        take: std::path::PathBuf::new(),
+        balance: screwed(4),
+        heavy_deg: 0.0,
+        back_deg: 45.0,
+        act: Act::TurnedOut,
+    };
+    assert_eq!(trial_place_in(&d, Names::HourDown), "10:30 Down (10:30D)");
+    assert_eq!(trial_place_in(&d, Names::Crown), "4H30 at the top");
+}
+
+/// A test of 8 stops at `amp`° whose heavy spot of size `u` is at `deg`.
+fn state_at(u: f64, deg: f64, amp: f64) -> State {
+    let points = (0..8)
+        .map(|i| {
+            let a = 45.0 * i as f64;
+            Point {
+                angle_deg: a,
+                rate_s_per_day: 5.0 + amplitude_factor(amp) * u * (a - deg).to_radians().cos(),
+                rate_se: Some(0.3),
+                amplitude_deg: Some(amp),
+                amplitude_se: Some(1.0),
+            }
+        })
+        .collect();
+    State {
+        wind_h: None,
+        marked: None,
+        points,
+    }
+}
+
+/// In Hour Down every place the pane shows core's words on a trial or on
+/// two tests names its hours with no H: Info's first notes, the two-test
+/// facts box's place, the Balance view's share hover and Record Trial…'s
+/// Where as the dialog draws it; Crown's as core wrote them (#2940,
+/// Vernon 203 on #2972).
+#[test]
+fn hour_down_names_the_trial_and_two_test_words_with_no_h() {
+    use super::super::position::{set_names, Names};
+    let h_code = |t: &str| {
+        t.as_bytes().windows(2).any(|w| {
+            (w[0].is_ascii_digit() && w[1] == b'H') || (w[0] == b'H' && w[1].is_ascii_digit())
+        })
+    };
+    // A trial at 4H30 and one heavy spot over two amplitudes.
+    let trial = Trial {
+        place_deg: 135.0,
+        balance: poise_correction::Balance::Rim,
+    };
+    let c = poise_correction::correct(
+        &state(20.0, 0.0),
+        &state(12.0, 0.0),
+        None,
+        &trial,
+        None,
+        None,
+    );
+    let cmp = timegrapher_core::poise_compare::compare(
+        &state_at(6.0, 135.0, 290.0),
+        &state_at(6.0, 135.0, 170.0),
+        None,
+    );
+    assert!(c.text.contains(" at the top"), "{}", c.text);
+    assert!(cmp.text.contains("with 4H30 at the top"), "{}", cmp.text);
+    // Info's first notes: the trial's answer, then the two tests'.
+    let crown = super::super::lead_notes(Names::Crown, Some(&cmp), Some(&c));
+    assert_eq!(crown.len(), 2);
+    assert_eq!(crown[0], c.text);
+    let down = super::super::lead_notes(Names::HourDown, Some(&cmp), Some(&c));
+    for n in &down {
+        assert!(!h_code(n) && !n.contains("at the top"), "{n}");
+    }
+    assert!(
+        down[1].contains("Heavy spot hangs lowest in 10:30 Down (10:30D)"),
+        "{}",
+        down[1]
+    );
+    // The two-test facts box's place.
+    let [(_, place), _] = super::super::compare_rows(&cmp, Names::HourDown);
+    assert!(place.starts_with("10:30 Down (10:30D), "), "{place}");
+    let [(_, place), _] = super::super::compare_rows(&cmp, Names::Crown);
+    assert!(place.starts_with("4H30 at the top, "), "{place}");
+    // The Balance view's share hover.
+    assert_eq!(share_words(Some(&c), Names::Crown), c.text);
+    let hover = share_words(Some(&c), Names::HourDown);
+    assert!(!h_code(&hover) && hover.contains(" Down ("), "{hover}");
+    // Record Trial…'s Where, as the dialog draws it.
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let ctx = themed();
+    set_names(&ctx, Names::HourDown);
+    let mut drawn = Vec::new();
+    for f in 0..2 {
+        app.bench.test.poise_trial.dialog = Some(TrialDialog {
+            take: std::path::PathBuf::new(),
+            balance: screwed(4),
+            heavy_deg: 0.0,
+            back_deg: 45.0,
+            act: Act::TurnedOut,
+        });
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(900.0, 900.0),
+            )),
+            time: Some(f as f64),
+            ..Default::default()
+        };
+        drawn = texts(&ctx.run(raw, |ctx| app.trial_dialog(ctx)).shapes);
+    }
+    assert!(
+        drawn.iter().any(|t| t.0 == "10:30 Down (10:30D)"),
+        "{drawn:?}"
+    );
+    assert!(!drawn.iter().any(|t| h_code(&t.0)), "{drawn:?}");
+}
