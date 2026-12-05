@@ -1065,7 +1065,7 @@ Under them one caption line, each caption centred over its picture: the
 Dial's key ("Further out = faster, s/d") and the Balance's "Seen from the
 back"; the Plot keeps its key in itself. Side by side, and one over the
 other on a narrow pane, the Dial's case and the Balance's are drawn at one
-size, the smaller each would fit, so the two 12H names share a line. Until then the space reads "Fitted
+size, the smaller each would fit, so the two 12H names share a line. Before a fit the headline reads "Fitted
 once 5 positions are measured". **Info** shows `text`, the fit in full
 with its twice-round terms, the heavy spot or why it is not stated and
 its caveats, core's note on the amplitudes that show the heavy spot,

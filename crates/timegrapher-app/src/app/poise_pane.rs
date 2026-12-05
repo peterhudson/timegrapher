@@ -569,9 +569,9 @@ fn poise_body(
     (action, pressed.get())
 }
 
-/// The facts box's rows: core's heavy spot, then, where a trial is set
+/// The heavy spot's rows: core's heavy spot, then, where a trial is set
 /// against this test, core's one line on it in a row of its own, so a
-/// long answer never runs the box past the picture (Hugh 79, Walter 96 on
+/// long answer never runs past the pane (Hugh 79, Walter 96 on
 /// #2690).
 fn facts_rows(heavy: (String, String), still: Option<&str>) -> Vec<(String, String)> {
     std::iter::once(heavy)
@@ -665,7 +665,13 @@ fn picture_block(
     // by side (Hugh 129 on #2967): the Plot keeps its key in itself.
     let captioned = views.iter().any(|v| caption(*v).is_some());
     if views.len() > 1 && w >= n * PICTURE_MIN_W + (n - 1.0) * gap {
-        let room = picture_room(ui, bottom) - CAPTION_H;
+        // The caption line and the gap under it come out of the room.
+        let line_h = if captioned {
+            CAPTION_H + ui.spacing().item_spacing.y
+        } else {
+            0.0
+        };
+        let room = picture_room(ui, bottom) - line_h;
         // The Dial and the Balance square, the Plot the rest of the width
         // and their height (Hugh on #1794).
         let d = ((w - (n - 1.0) * gap) / n).min(room).max(PICTURE_H);
@@ -697,7 +703,7 @@ fn picture_block(
         return pressed;
     }
     let captions = views.iter().filter(|v| caption(**v).is_some()).count() as f32;
-    let room = picture_room(ui, bottom) - captions * CAPTION_H;
+    let room = picture_room(ui, bottom) - captions * (CAPTION_H + ui.spacing().item_spacing.y);
     let share = room / n.max(1.0);
     let (sized, ring) = stacked(&views, w, share);
     for (view, size) in sized {
@@ -903,7 +909,7 @@ fn screen(words: &str) -> String {
 /// The title line over the picture (core's short sentence, measured
 /// facts) and, where the amplitude is near 220°, a grey chip under it;
 /// or core's words for a fit still to come, or one a take lacks. The heavy spot is in the
-/// picture's facts box, and why it isn't stated and any caveat in Info
+/// rows under it (Hugh 129 on #2967), and why it isn't stated and any caveat in Info
 /// (Hugh on #1537). The room is kept from the start, so nothing moves
 /// when they come.
 fn words(ui: &mut egui::Ui, fit: Option<&PoiseFit>, unfitted: &str) {
@@ -1621,6 +1627,9 @@ fn mean_names(painter: &egui::Painter, names: &[(egui::Rect, &str)], pal: &theme
 
 /// The room the hours' names keep round the dial's case, points.
 const LABEL_ROOM: f32 = 30.0;
+/// The gap the lugs keep from the room's top and bottom, points: a
+/// short pane's lugs set the dial's size, and never touch its edge.
+const CASE_CLEAR: f32 = 2.0;
 
 /// The outer ring's radius of the largest dial whose case fits whole in
 /// `rect`: its lugs top and bottom, and the crown with the 3H name past
@@ -1629,7 +1638,7 @@ fn dial_ring(rect: egui::Rect) -> f32 {
     let (tall, wide) = case_reach();
     (rect.height() / 2.0 - LABEL_ROOM)
         .min(rect.width() / 2.0 - LABEL_ROOM - 20.0)
-        .min(rect.height() / 2.0 / tall)
+        .min((rect.height() / 2.0 - CASE_CLEAR) / tall)
         .min((rect.width() / 2.0 - LABEL_ROOM) / wide)
 }
 
@@ -2052,12 +2061,19 @@ fn dial_grid(
             painter.line_segment(spoke, grid);
         }
         if lit == Some(deg) {
-            crate::position_lanes::lit_galley(painter, name_at, galley, pal);
+            // Out along its spoke by the lit box's margin and a little
+            // more, so the box keeps clear of the crown (Walter 171).
+            let out = (dial.at(deg, dial.outer) - dial.centre).normalized() * LIT_OUT;
+            crate::position_lanes::lit_galley(painter, name_at + out, galley, pal);
         } else {
             painter.galley(name_at, galley, ink);
         }
     }
 }
+
+/// How far a lit hour name moves out along its spoke, points: past its
+/// teal box's margin, so the box clears the crown and the lugs.
+const LIT_OUT: f32 = 5.0;
 
 /// Where an hour's name of `size` sits round the dial at `deg`.
 fn hour_name_box(dial: &Dial, deg: f64, size: Vec2) -> egui::Rect {

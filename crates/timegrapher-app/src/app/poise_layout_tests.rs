@@ -266,3 +266,41 @@ fn the_dials_lit_hour_follows_the_stop_worked_on() {
     let shapes = body(WIDE, [false, true, false], &kept, None, None);
     assert!(!texts(&shapes).iter().any(|t| t.2 == ON_TEAL));
 }
+
+/// A lit hour name's teal box keeps clear of the watch case, the crown
+/// above all, on narrow panes as on wide (Walter 171 on #2984): no edge
+/// of any case outline runs into the box.
+#[test]
+fn the_lit_hour_keeps_clear_of_the_case() {
+    let kept = eight();
+    let teals = [false, true].map(|d| theme::palette(d).positions);
+    for size in [Vec2::new(1000.0, 700.0), Vec2::new(800.0, 700.0), WIDE] {
+        for stop in Core::UPRIGHT {
+            let shapes = body(size, [false, true, false], &kept, None, Some(stop));
+            let lit = shapes
+                .iter()
+                .find_map(|s| match s {
+                    egui::Shape::Rect(r) if teals.contains(&r.fill) => Some(r.rect),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{size:?} {stop:?}: nothing lit"));
+            for s in &shapes {
+                let egui::Shape::Path(p) = s else { continue };
+                if !p.closed {
+                    continue;
+                }
+                let n = p.points.len();
+                for i in 0..n {
+                    let (a, b) = (p.points[i], p.points[(i + 1) % n]);
+                    for k in 0..=20 {
+                        let q = a + (b - a) * (k as f32 / 20.0);
+                        assert!(
+                            !lit.contains(q),
+                            "{size:?} {stop:?}: the lit box {lit:?} meets the case at {q:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
