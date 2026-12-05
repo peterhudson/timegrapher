@@ -864,6 +864,7 @@ fn a_ready_test_finds_the_picked_watchs_full_wind() {
             amplitude_deg: Some(290.0),
             beat_error_ms: Some(0.3),
             beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
+            ses: timegrapher_core::session::FigureSes::NONE,
         }],
     };
     std::fs::write(take.join(guided::RESULTS_FILE), full.to_json()).unwrap();
@@ -1084,6 +1085,7 @@ fn a_ready_tests_full_wind_search_sees_the_time_and_the_takes() {
             amplitude_deg: Some(290.0),
             beat_error_ms: Some(0.3),
             beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
+            ses: timegrapher_core::session::FigureSes::NONE,
         }],
     };
     std::fs::write(take.join(guided::RESULTS_FILE), full.to_json()).unwrap();

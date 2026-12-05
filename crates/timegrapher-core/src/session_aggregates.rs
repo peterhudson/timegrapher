@@ -34,8 +34,10 @@ pub fn sourced(position: Position, m: &Measurement) -> SourcedFigures {
 /// [`crate::confidence::MIN_NOISE_VALUES`] values to read the noise from
 /// (#1576), or readings that repeat exactly. In the JSON, each
 /// position's `rate_se_s_per_day`, `amplitude_se_deg` and
-/// `beat_error_se_ms` (#2893).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+/// `beat_error_se_ms` (#2893), and a saved test's rows keep them under
+/// the same names (none in a save from before).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FigureSes {
     #[serde(rename = "rate_se_s_per_day")]
     pub rate: Option<f64>,
