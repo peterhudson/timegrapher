@@ -791,6 +791,69 @@ fn a_new_average_over_waits_for_its_own_readings() {
     assert_eq!(over, app.heard_in_position());
 }
 
+/// A new Average Over that leaves out of a take what the old one did
+/// keeps the steadiness answer, to the bit, and reads nothing again: a
+/// watch heard from its first second to its last is heard whole at 10 s and
+/// at 1 min (#2980). The answer is put aside while the readings at the new
+/// one are read, as any new Average Over's is (Vernon on #2477).
+#[test]
+fn a_new_average_over_that_hears_the_same_keeps_the_answer() {
+    let ctx = egui::Context::default();
+    let bph = timegrapher_core::synth::SynthConfig::default().bph;
+    let mut app = heard_in_pieces_at(Some(bph), &[(true, 330.0)]);
+    let over = tested(&mut app, &ctx);
+    let before = figures(&app);
+    let key = app.heard_key();
+    app.bench.take.average_s = 60.0;
+    app.bench.results.bg.shown_pass[0] = Some(ctx.cumulative_pass_nr());
+    app.update_steady(&ctx);
+    assert!(app.bench.results.steady.is_none(), "shown on old readings");
+    assert!(app.bench.results.steady_job.is_none());
+    app.refresh_trend();
+    assert!(app.trend_current());
+    assert_eq!(app.heard_key(), key, "the same left out at 1 min");
+    for _ in 0..3 {
+        app.bench.results.bg.shown_pass[0] = Some(ctx.cumulative_pass_nr());
+        app.update_steady(&ctx);
+    }
+    assert!(
+        app.bench.results.steady_job.is_none(),
+        "read again for nothing"
+    );
+    assert_eq!(
+        app.bench.results.steady.as_ref().map(|s| s.1.heard_s),
+        Some(over),
+        "the answer kept"
+    );
+    assert_eq!(figures(&app), before);
+}
+
+/// A new Average Over that moves what is left out as unheard drops the
+/// answer and reads the tests again (Norm on #2451, #2980): here the
+/// readings at 1 min hear no watch for 100 s that those at 10 s
+/// did, as a longer Average Over can over a noisy stretch.
+#[test]
+fn a_new_average_over_that_hears_otherwise_reads_again() {
+    let ctx = egui::Context::default();
+    let bph = timegrapher_core::synth::SynthConfig::default().bph;
+    let mut app = heard_in_pieces_at(Some(bph), &[(true, 420.0)]);
+    tested(&mut app, &ctx);
+    let key = app.heard_key();
+    app.bench.take.average_s = 60.0;
+    app.update_steady(&ctx);
+    app.refresh_trend();
+    for p in &mut app.bench.results.trend {
+        p.heard &= !(100.0..200.0).contains(&p.t);
+    }
+    assert_ne!(app.heard_key(), key, "the same left out at 1 min");
+    app.bench.results.bg.shown_pass[0] = Some(ctx.cumulative_pass_nr());
+    app.update_steady(&ctx);
+    assert!(app.bench.results.steady.is_none(), "the old answer kept");
+    assert!(app.bench.results.steady_job.is_some(), "not read again");
+    let over = tested(&mut app, &ctx);
+    assert_eq!(over, app.heard_in_position());
+}
+
 /// The isochronism read alone, with only an Isochronism pane asking,
 /// counts the beats heard, and the next read steps on them (#2451).
 #[test]
