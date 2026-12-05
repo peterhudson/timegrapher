@@ -212,15 +212,11 @@ impl TimegrapherApp {
         } else if let Some(t) = self.poise_test() {
             poise_picture::rest_top_deg(t.readings_so_far())
         } else {
-            // The take's table is in table order: core takes the stops in
-            // the order heard (Norm 158).
-            let heard: Vec<_> = self
-                .session
-                .stretches()
-                .into_iter()
-                .map(|(_, p)| p.core())
-                .collect();
-            poise_picture::rest_top_deg_heard(&self.poise_kept(ctx).unwrap_or_default(), &heard)
+            // The take's table is in table order, a row a position: core
+            // takes its stretches in the order heard (Norm 158, Max 130).
+            let (heard, masked) = self.heard_as_read();
+            let read = self.poise_kept(ctx).unwrap_or_default();
+            poise_picture::rest_top_deg_heard(&read, &heard, &masked)
         };
         let mut turn = DialTurn::get(ctx);
         turn.follow(self.bench.recording.take_no, top, ctx.input(|i| i.time));

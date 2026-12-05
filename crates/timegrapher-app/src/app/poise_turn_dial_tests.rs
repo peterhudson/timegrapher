@@ -465,3 +465,38 @@ fn listening_the_dial_turns_to_the_cards_stop() {
     assert!((top - 90.0).abs() < 1e-9, "{top}");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A take of 3H, 9H, then 3H again, opened: as heard, the Dial rests at
+/// 3H. With all but 5 s of that last 3H masked, too little of it to read,
+/// it rests at 9H, the stop last read, though 3H's row is still read from
+/// its first time (Max 130: core's rule over each stretch heard).
+#[test]
+fn an_opened_take_passes_over_a_stop_heard_again_too_short() {
+    use timegrapher_core::session::Position as P;
+    let stops = [
+        AppPosition::CrownUp,
+        AppPosition::CrownDown,
+        AppPosition::CrownUp,
+    ];
+    let (mut app, base) =
+        crate::app::poise_tests::saved_and_opened_after("dial-again", &stops, 30.0, |_| {});
+    let top = |app: &TimegrapherApp| {
+        let ctx = egui::Context::default();
+        let read = app
+            .free_table(&ctx)
+            .map(|t| t.upright.0)
+            .unwrap_or_default();
+        let mut read_at: Vec<P> = read.iter().map(|r| r.position).collect();
+        read_at.sort_by(|a, b| a.top_deg().partial_cmp(&b.top_deg()).unwrap());
+        assert_eq!(read_at, [P::H3, P::H9], "{read_at:?}");
+        app.dial_follows(&ctx);
+        DialTurn::get(&ctx).top(1.0e6).rem_euclid(360.0)
+    };
+    let heard = top(&app);
+    assert!((heard - 90.0).abs() < 1e-9, "{heard}");
+    let end = app.bench.recording.live.as_ref().unwrap().duration_s();
+    app.put_masked(vec![(end - 25.0, end)]);
+    let cut = top(&app);
+    assert!((cut - 270.0).abs() < 1e-9, "{cut}");
+    let _ = std::fs::remove_dir_all(&base);
+}

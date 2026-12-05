@@ -82,23 +82,37 @@ pub fn points(readings: &[Reading]) -> Vec<(f64, f64, Option<f64>)> {
 /// dial facing you, degrees clockwise from 12H; none when no upright stop
 /// is read, and the dial keeps 12H at the top.
 pub fn rest_top_deg(readings: &[Reading]) -> Option<f64> {
-    rest_top_deg_heard(readings, &[])
+    rest_top_deg_heard(readings, &[], &[])
 }
 
-/// [`rest_top_deg`] for a take whose readings are in table order, not
-/// the order heard: of the stops `heard` in turn, the upright one last
-/// heard that `readings` reads (Norm 158: a last stop cut short, with no
-/// reading, is passed over). With nothing `heard`, as `readings` are in
-/// turn.
-pub fn rest_top_deg_heard(readings: &[Reading], heard: &[Position]) -> Option<f64> {
+/// [`rest_top_deg`] for a take whose readings are in table order, one
+/// row a position: of the stretches `heard` (position, settled start and
+/// end, seconds), the upright one last heard that was read itself, long
+/// enough past what is `masked` ([`POSITION_MIN_S`]) and its position
+/// read in `readings`. A stop cut short is passed over even where the
+/// same stop was read earlier (Norm 158, Max 130): the stop last read, as
+/// the session file's entries give it. With nothing `heard`, as
+/// `readings` are in turn.
+///
+/// [`POSITION_MIN_S`]: crate::session::POSITION_MIN_S
+pub fn rest_top_deg_heard(
+    readings: &[Reading],
+    heard: &[(Position, f64, f64)],
+    masked: &[(f64, f64)],
+) -> Option<f64> {
     if heard.is_empty() {
         return readings.iter().rev().find_map(|r| r.position.top_deg());
     }
+    let mut heard = heard.to_vec();
+    heard.sort_by(|a, b| a.1.total_cmp(&b.1));
     heard
         .iter()
         .rev()
-        .filter(|p| readings.iter().any(|r| r.position == **p))
-        .find_map(|p| p.top_deg())
+        .filter(|&&(p, a, b)| {
+            b - a - crate::session::masked_within(masked, a, b) >= crate::session::POSITION_MIN_S
+                && readings.iter().any(|r| r.position == p)
+        })
+        .find_map(|(p, _, _)| p.top_deg())
 }
 
 /// The table's Average over the upright positions of `readings`, s/d (core
@@ -514,12 +528,31 @@ mod tests {
             upright(Position::H9, 1.0, None),
             upright(Position::H7h30, 2.0, None),
         ];
-        let heard = [Position::H7h30, Position::H9];
-        assert_eq!(rest_top_deg_heard(&read, &heard), Some(270.0));
-        // Heard 9H then 3H, cut short: only 9H read.
-        let heard = [Position::H9, Position::H3, Position::CH];
-        assert_eq!(rest_top_deg_heard(&read[..1], &heard), Some(270.0));
-        assert_eq!(rest_top_deg_heard(&[], &heard), None);
-        assert_eq!(rest_top_deg_heard(&read, &[]), rest_top_deg(&read));
+        let heard = [(Position::H7h30, 0.0, 60.0), (Position::H9, 80.0, 140.0)];
+        assert_eq!(rest_top_deg_heard(&read, &heard, &[]), Some(270.0));
+        // Heard 9H, then 3H for 6 s: only 9H read.
+        let short = [(Position::H9, 0.0, 60.0), (Position::H3, 80.0, 86.0)];
+        assert_eq!(rest_top_deg_heard(&read[..1], &short, &[]), Some(270.0));
+        // Heard 3H, 9H, then 3H again cut short: 3H was read, but not
+        // that last time, so 9H (Max 130).
+        let read = [
+            upright(Position::H3, 1.0, None),
+            upright(Position::H9, 2.0, None),
+        ];
+        let again = [
+            (Position::H3, 0.0, 60.0),
+            (Position::H9, 80.0, 140.0),
+            (Position::H3, 160.0, 165.0),
+        ];
+        assert_eq!(rest_top_deg_heard(&read, &again, &[]), Some(270.0));
+        // Long enough, but masked down below the least: passed over too.
+        let long = [(Position::H9, 0.0, 60.0), (Position::H3, 80.0, 100.0)];
+        assert_eq!(rest_top_deg_heard(&read, &long, &[]), Some(90.0));
+        assert_eq!(
+            rest_top_deg_heard(&read, &long, &[(82.0, 95.0)]),
+            Some(270.0)
+        );
+        assert_eq!(rest_top_deg_heard(&[], &again, &[]), None);
+        assert_eq!(rest_top_deg_heard(&read, &[], &[]), rest_top_deg(&read));
     }
 }
