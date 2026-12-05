@@ -76,13 +76,11 @@ pub fn body(summary: &Summary, clock: Option<(f64, &str)>) -> Result<Value, Stri
     };
     let mut body = serde_json::to_value(summary).map_err(|e| e.to_string())?;
     body["overall"] = summary.escapement.overall_json(summary.overall.as_ref());
-    let (_, bph) = crate::measure::watch_beats(
-        summary.heard_as_watch(),
-        summary.beats_found,
-        summary.bph,
-        summary.bph_set,
-    );
-    body["bph"] = json!(bph);
+    // The beat rate as every reading gives it ([`Summary::rate`],
+    // `measure::rate_given`): the rate set, else the one heard, else the
+    // one listening locked at while the verdict waits under 10 s, as a
+    // session reading of the same sound gives it (#2949).
+    body["bph"] = json!(summary.rate());
     if let Some(m) = measured(summary, ppm) {
         m.write_into(&mut body);
     }

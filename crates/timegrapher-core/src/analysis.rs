@@ -224,8 +224,11 @@ impl Summary {
         if self.heard_as_watch() {
             return;
         }
-        let (found, bph) =
+        let (found, _) =
             crate::measure::watch_beats(false, self.beats_found, self.bph, self.bph_set);
+        // The rate given as every reading gives it: under 10 s a lock
+        // still gives one (`measure::rate_given`, #2949).
+        let bph = self.rate();
         self.beats_found = found;
         self.beats_found_fraction = 0.0;
         // The rate heard stays where a set rate is still judged: a watch

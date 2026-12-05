@@ -1974,6 +1974,13 @@ fn print_summary(
         // beats (#2548, Norm on #2378).
         let (found, _) = measure::watch_beats(false, s.beats_found, s.bph, s.bph_set);
         println!("Beat rate    Auto, {found} beats found");
+    } else if !s.heard_as_watch() {
+        // The rate a lock gives while the verdict waits under 10 s, and no
+        // beats of a watch yet, as the JSON and a session reading give
+        // them (`measure::watch_beats`, #2949); no share of those
+        // expected, which would read as every beat missed.
+        let (found, _) = measure::watch_beats(false, s.beats_found, s.bph, s.bph_set);
+        println!("Beat rate    {} bph, {found} beats found", s.bph);
     } else {
         println!(
             "Beat rate    {} bph, {} beats found ({}% of those expected)",

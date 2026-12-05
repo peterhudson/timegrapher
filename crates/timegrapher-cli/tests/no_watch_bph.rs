@@ -373,6 +373,7 @@ fn long_under_ten_seconds_gives_no_figures_and_no_beats() {
         }
 
         profile_short(&config, wav, &extra, &at);
+        analyze_short(&config, wav, &extra, bph, &at);
 
         // The record check of the same sound: the rate as the session of
         // the take gives it, and no beats of a watch.
@@ -467,4 +468,23 @@ fn profile_short(config: &Path, wav: &Path, extra: &[String], at: &str) {
         !text.contains("Tick") && !text.contains("Tock"),
         "profile, {at}:\n{text}"
     );
+}
+
+/// `analyze` on a take under 10 s gives one answer in its text and its
+/// JSON, as a session reading of the same sound does (#2949): the rate
+/// set, else the one listening locked at, else none, and no beats of a
+/// watch yet, with no share of those expected.
+fn analyze_short(config: &Path, wav: &Path, extra: &[String], bph: Option<u32>, at: &str) {
+    let mut args: Vec<&OsStr> = vec!["analyze".as_ref(), wav.as_os_str(), "--json".as_ref()];
+    args.extend(extra.iter().map(OsStr::new));
+    let doc = json(config, &args);
+    assert_eq!(doc["bph"], want(bph), "analyze bph, {at}");
+    assert_eq!(doc["beats_found"], 0, "analyze beats, {at}");
+    args.retain(|a| *a != OsStr::new("--json"));
+    let text = tg(config, &args);
+    if let Some(b) = bph {
+        let line = text.lines().find(|l| l.starts_with("Beat rate")).unwrap();
+        assert_eq!(line, format!("Beat rate    {b} bph, 0 beats found"), "{at}");
+    }
+    assert!(!text.contains("expected"), "analyze, {at}:\n{text}");
 }
