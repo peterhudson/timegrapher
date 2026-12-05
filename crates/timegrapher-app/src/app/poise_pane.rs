@@ -2691,6 +2691,68 @@ mod tests {
         assert_eq!(plot, "Rate along a line, the hour at the top across it");
     }
 
+    /// Eight stops of a done take at `amp`°, its one heavy spot with 4H30
+    /// at the top, as two tests far apart in amplitude agree on.
+    fn heavy_at_4h30(amp: f64) -> Vec<timegrapher_core::session::Reading> {
+        eight_stops()
+            .into_iter()
+            .map(|mut r| {
+                let deg = r.position.top_deg().expect("upright");
+                let k = timegrapher_core::poise::amplitude_factor(amp);
+                r.measurement.rate_s_per_day =
+                    Some(5.0 + 6.0 * k * (deg - 135.0).to_radians().cos());
+                r.measurement.amplitude_deg = Some(amp);
+                r
+            })
+            .collect()
+    }
+
+    /// With a second test compared, in Hour Down the pane draws core's
+    /// answer on both in Info and the heavy spot's place in the facts box
+    /// by the stop's Hour Down name, with no H anywhere (Vernon 203 on
+    /// #2972).
+    #[test]
+    fn hour_down_draws_a_two_test_comparison_with_no_h() {
+        use super::super::position::Names;
+        let this = heavy_at_4h30(290.0);
+        let other = poise_compare::Other {
+            readings: heavy_at_4h30(170.0),
+            wind_h: None,
+            marked: None,
+        };
+        let compared = poise_compare::compared(&this, (None, None), Some(other)).expect("compared");
+        assert!(
+            compared.comparison.text.contains("with 4H30 at the top"),
+            "the heavy spot is named: {}",
+            compared.comparison.text
+        );
+        let case = Case {
+            info: true,
+            compared: Some(&compared),
+            ..Case::new([true; 3], Some(&this))
+        };
+        let crown = case_texts_in(&case, Names::Crown);
+        assert!(
+            crown.iter().any(|t| t.starts_with("4H30 at the top, ")),
+            "{crown:?}"
+        );
+        let down = case_texts_in(&case, Names::HourDown);
+        let with_h: Vec<&String> = down
+            .iter()
+            .filter(|t| has_h_code(t) || t.contains("at the top"))
+            .collect();
+        assert!(with_h.is_empty(), "{with_h:?}");
+        assert!(
+            down.iter().any(|t| t.starts_with("10:30 Down (10:30D), ")),
+            "the facts box's place: {down:?}"
+        );
+        assert!(
+            down.iter()
+                .any(|t| t.contains("Heavy spot hangs lowest in 10:30 Down (10:30D)")),
+            "Info's note: {down:?}"
+        );
+    }
+
     /// Before a test, in Hour Down the about text says where the test
     /// begins and what each step names with no H; Crown's as before.
     #[test]
