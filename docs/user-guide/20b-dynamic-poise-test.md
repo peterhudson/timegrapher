@@ -154,9 +154,11 @@ open: inside the case outline, crown at 9H, **12H** marked at the top.
 Where the heavy spot is named, a filled **Heavy** sits on the rim where
 it is, and a hollow **Light** opposite. Seen from the back, left and
 right swap: a heavy spot named "9H at the top" is drawn on the crown's
-side. Where no heavy spot is named, the view says so.
+side. Where no heavy spot is named, the **Heavy spot** row over the
+pictures says so, and the drawing shows neither.
 
-Under the drawing, for the watch picked in Watches (chapter 22):
+In the pane's toolbar, after **View**, while Balance is on, for the watch
+picked in Watches (chapter 22):
 
 - **Plain Rim**, **Screws**, **Screws with Washers**, **Nuts** or
   **Turning Weights**: the kind of
