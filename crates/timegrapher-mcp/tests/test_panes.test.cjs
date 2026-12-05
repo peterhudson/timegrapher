@@ -123,3 +123,18 @@ test("a pane chart is drawn at its pixel size, so its text stays 12px", () => {
   const m = chart.match(/<svg viewBox="0 0 (\d+) (\d+)" width="(\d+)" height="(\d+)"/);
   assert.ok(m && m[1] === m[3] && m[2] === m[4], chart);
 });
+
+test("a lane's ± is drawn as a bar at core's ends, and its cell carries the ± (#2893)", () => {
+  const withPm = { ...lane("DU", "horizontal", 0.02, "0.02 ms"), pm: 0.16, bar: [0, 0.18], figure_pm: "0.02 ± 0.16" };
+  const l = { ...line("beat_error", "Beat Error", "ms", [withPm, lane("CU", "vertical", 0.3, "0.30 ms")]), axis: [0, 0.4, 0.1] };
+  const chart = context.positionLineChart(l, "s0-beat_error");
+  // A 480 px chart (860 − 380) plots from x 74 to 480 − 14: 0 at 74, 0.18 at 74 + 0.45 × 392.
+  const bars = [...chart.matchAll(/<line x1="([\d.]+)" x2="([\d.]+)" y1="[\d.]+" y2="[\d.]+" stroke="var\(--beat-error\)" stroke-width="1.5"\/>/g)];
+  assert.equal(bars.length, 1, chart);
+  assert.equal(Number(bars[0][1]), 74);
+  assert.ok(Math.abs(Number(bars[0][2]) - (74 + 0.45 * 392)) < 1e-6, bars[0][0]);
+  const sl = { ...doc.report.position_lines[0], beat_error: l };
+  const table = context.positionsPane(sl, [], "s0", false);
+  assert.ok(table.includes("<td>0.02 ± 0.16</td>"), table);
+  assert.ok(table.includes("<td>0.30</td>"), "no ±, the bare figure");
+});

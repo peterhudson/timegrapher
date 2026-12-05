@@ -1702,7 +1702,8 @@ fn print_states(s: &Session) {
             signed(st.dvh_rate, 1),
             signed(st.dvh_amplitude, 0),
             signed(st.di, 1),
-            st.beat_error_max.map_or_else(|| "-".into(), |m| m.words_in(s.names))
+            st.beat_error_max_words(s.names)
+                .unwrap_or_else(|| "-".into())
         );
     }
     for i in &r.isochronism {

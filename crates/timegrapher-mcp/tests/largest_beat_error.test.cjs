@@ -32,3 +32,12 @@ test("no largest beat error, no tile", () => {
   assert.ok(!view({ wind_h: 0, beat_error_max: null }).includes("Largest Beat Error"));
   assert.ok(!view({ wind_h: 0 }).includes("Largest Beat Error"));
 });
+
+test("the largest beat error carries its ± as core writes it (#2893)", () => {
+  const state = { wind_h: 0, beat_error_max: { position: "6H", beat_error_ms: 0.7 } };
+  const doc = { readings: [], report: { states: [state], position_lines: [] } };
+  const markup = context.sessionView(doc, null, null, { states: [{ beat_error_max: "0.05" }] });
+  assert.ok(markup.includes("[Largest Beat Error|0.70|± 0.05 ms|in Crown Left (CL, 6H)]"), markup);
+  const bare = context.sessionView(doc, null, null, { states: [{ beat_error_max: null }] });
+  assert.ok(bare.includes("[Largest Beat Error|0.70|ms|in Crown Left (CL, 6H)]"), bare);
+});

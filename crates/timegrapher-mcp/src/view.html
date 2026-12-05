@@ -748,18 +748,21 @@ function takeTiles(readings, pms) {
   }).join("");
 }
 
-function sessionView(doc, limits, reserve) {
+// `pm`: the ± texts core writes (`_meta["timegrapher/pm"]`), here each
+// state's largest beat error's, in `states[]` (#2893).
+function sessionView(doc, limits, reserve, pm) {
   const rep = doc.report || {};
   const readings = doc.readings || [];
   const title = [doc.watch, doc.calibre].filter(Boolean).join(" · ");
   let html = `<h1>Multi-Position Test</h1><p class="sub">${esc(title || "")}${title ? " · " : ""}${Number.isFinite(doc.bph) ? `${esc(doc.bph)} beats per hour` : "Auto"} · lift angle ${esc(doc.lift_deg)}°</p>`;
   const state = (rep.states || [])[0];
+  const maxPm = ((((pm || {}).states || [])[0]) || {}).beat_error_max;
   if (state) {
     html += `<div class="tiles">
       ${tile("Mean Rate", "--rate", signed(state.x, 1), "s/d", "")}
       ${tile("Largest Difference", "--rate", num(state.d_rate, 1), "s/d", "between positions")}
       ${tile("Mean Amplitude", "--amplitude", num(state.amplitude_mean, 0), "°", Number.isFinite(state.dvh_amplitude) ? `vertical minus horizontal ${signed(state.dvh_amplitude, 0)}°` : "")}
-      ${state.beat_error_max ? tile("Largest Beat Error", "--beat-error", num(state.beat_error_max.beat_error_ms, 2), "ms", `in ${esc(positionName(state.beat_error_max.position))}`) : ""}
+      ${state.beat_error_max ? tile("Largest Beat Error", "--beat-error", num(state.beat_error_max.beat_error_ms, 2), typeof maxPm === "string" ? `± ${esc(maxPm)} ms` : "ms", `in ${esc(positionName(state.beat_error_max.position))}`) : ""}
     </div>`;
   }
   if (limits && limits.length) html += limitsCard(limits);
@@ -842,7 +845,11 @@ function positionsPane(sl, readings, id, titled) {
   const lanes = (sl.rate || {}).lanes || [];
   const deaf = (code) => readings.some((r) => ((POSITIONS || {})[r.position] || [r.position])[0] === code &&
     r.measurement && r.measurement.watch_heard === false);
-  const text = (k, i) => esc((((sl[k] || {}).lanes || [])[i] || {}).figure || "–");
+  // Each figure with its ± as core writes the cell (`figure_pm`, #2893).
+  const text = (k, i) => {
+    const l = (((sl[k] || {}).lanes || [])[i] || {});
+    return esc(l.figure_pm || l.figure || "–");
+  };
   let table = `<table class="pane-rows"><thead><tr><th>Position</th>${kinds.map((k) => columnHead(sl[k].title, sl[k].unit)).join("")}</tr></thead><tbody>`;
   lanes.forEach((l, i) => {
     table += `<tr data-pos="${esc(l.position)}"><td>${esc(l.name)}</td>` +
@@ -923,6 +930,9 @@ function positionLineChart(line, id) {
         if (Math.abs(d) > 12) g += `<line x1="${x0}" x2="${x1 - 7 * Math.sign(d)}" y1="${cy}" y2="${cy}" stroke="var(--text2)" stroke-width="${CALL_OUT_W}" marker-end="url(#pl-arrow-${esc(id)})"/>`;
       }
       if (l.full_wind != null) g += `<circle class="ring" cx="${sx(l.full_wind)}" cy="${cy}" r="8"/><circle cx="${sx(l.full_wind)}" cy="${cy}" r="5" fill="var(--card)" stroke="${color}" stroke-width="1.5"/>`;
+      // The ± as a bar through the dot, its ends core's (`bar`: a beat
+      // error's stops at 0), as the app draws it (#2085, #2893).
+      if (l.bar) g += `<line x1="${sx(l.bar[0])}" x2="${sx(l.bar[1])}" y1="${cy}" y2="${cy}" stroke="${color}" stroke-width="1.5"/>`;
       if (l.value != null) g += `<circle class="ring" cx="${sx(l.value)}" cy="${cy}" r="8"/><circle cx="${sx(l.value)}" cy="${cy}" r="5" fill="${color}"/>`;
       g += `<title>${esc(l.hover)}</title></g>`;
       y += LANE_H;
@@ -2861,7 +2871,7 @@ function redraw() {
   } else if (doc.schema.startsWith("timegrapher.analyze/")) {
     html = recordingView(doc, extra, limits, noBeat, last._meta && last._meta["timegrapher/pm"]);
   } else if (doc.schema.startsWith("timegrapher.session/")) {
-    html = sessionView(doc, limits, last._meta && last._meta["timegrapher/reserve"]);
+    html = sessionView(doc, limits, last._meta && last._meta["timegrapher/reserve"], last._meta && last._meta["timegrapher/pm"]);
   } else if (doc.schema.startsWith("timegrapher.profile/")) {
     html = profileView(profileCurves(doc, extra), last._meta && last._meta["timegrapher/profile_facts"]);
   } else if (doc.schema.startsWith("timegrapher.series/")) {

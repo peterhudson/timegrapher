@@ -32,11 +32,16 @@ pub fn sourced(position: Position, m: &Measurement) -> SourcedFigures {
 /// through its dot (#2085). Each is core's one ± (`confidence.rs`), so
 /// `None` wherever that gives none: fewer than
 /// [`crate::confidence::MIN_NOISE_VALUES`] values to read the noise from
-/// (#1576), or readings that repeat exactly.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+/// (#1576), or readings that repeat exactly. In the JSON, each
+/// position's `rate_se_s_per_day`, `amplitude_se_deg` and
+/// `beat_error_se_ms` (#2893).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 pub struct FigureSes {
+    #[serde(rename = "rate_se_s_per_day")]
     pub rate: Option<f64>,
+    #[serde(rename = "amplitude_se_deg")]
     pub amplitude: Option<f64>,
+    #[serde(rename = "beat_error_se_ms")]
     pub beat_error: Option<f64>,
 }
 
@@ -159,7 +164,7 @@ pub fn sourced_indices_over(
             .map(|p| p.beat_error_ms.zip(p.beat_error_source)),
     );
     let beat_errors: Vec<_> = selected.values.iter().map(|(_, value)| *value).collect();
-    StateIndices {
+    let mut ix = StateIndices {
         wind_h,
         x: group_mean(&positions, Rate, None),
         xh,
@@ -175,11 +180,15 @@ pub fn sourced_indices_over(
         beat_error_mean: group_mean(&positions, BeatError, None),
         d_beat_error: spread(beat_errors.iter().copied()),
         beat_error_max: largest_beat_error(&positions),
+        beat_error_max_se_ms: None,
         beat_error_source: selected.beat_error_source,
         beat_error_sources: selected.beat_error_sources,
         caveats: source_caveats(&selected, figures.iter()),
         positions,
-    }
+    };
+    // The JSON's copy of the one ± ([`StateIndices::beat_error_max_se`]).
+    ix.beat_error_max_se_ms = ix.beat_error_max_se();
+    ix
 }
 
 /// The largest unsigned beat error over a state's positions, ms, and the
@@ -1037,6 +1046,62 @@ mod tests {
             ),
             (None, None)
         );
+    }
+    /// The JSON gives each position's ±s beside its figures and the
+    /// largest beat error's ± beside it, the same as
+    /// [`StateIndices::beat_error_max_se`] (#2893): never omitted, null
+    /// where core gives none.
+    #[test]
+    fn the_json_gives_each_positions_pms_and_the_largests() {
+        use BeatErrorSource::Unlock as U;
+        let be = |p, v, se| {
+            let mut r = row(p, v, U);
+            r.5 = FigureSes {
+                rate: Some(1.5),
+                amplitude: Some(2.5),
+                beat_error: se,
+            };
+            r
+        };
+        let s = sourced_indices(
+            Some(0.0),
+            &[
+                be(Position::CH, 0.2, Some(0.01)),
+                be(Position::H6, 0.7, Some(0.06)),
+                be(Position::H6, 0.7, Some(0.08)),
+                be(Position::H3, 0.5, None),
+            ],
+        );
+        let j = serde_json::to_value(&s).unwrap();
+        let at = |code: &str| {
+            j["positions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["position"] == code)
+                .cloned()
+                .unwrap()
+        };
+        let cl = at(Position::H6.code());
+        let near = |k: &str, want: f64| {
+            assert!((cl[k].as_f64().unwrap() - want).abs() < 1e-12, "{k}: {cl}");
+        };
+        near("rate_se_s_per_day", 1.5 / 2f64.sqrt());
+        near("amplitude_se_deg", 2.5 / 2f64.sqrt());
+        assert!((cl["beat_error_se_ms"].as_f64().unwrap() - 0.05).abs() < 1e-12);
+        let cr = at(Position::H3.code());
+        assert!(cr.as_object().unwrap().contains_key("beat_error_se_ms"));
+        assert_eq!(cr["beat_error_se_ms"], serde_json::Value::Null);
+        assert_eq!(
+            j["beat_error_max_se_ms"].as_f64(),
+            s.beat_error_max_se(),
+            "{j}"
+        );
+        assert!((j["beat_error_max_se_ms"].as_f64().unwrap() - 0.05).abs() < 1e-12);
+        let one = sourced_indices(Some(0.0), &[be(Position::CH, 0.2, Some(0.01))]);
+        let j = serde_json::to_value(&one).unwrap();
+        assert!(j.as_object().unwrap().contains_key("beat_error_max_se_ms"));
+        assert_eq!(j["beat_error_max_se_ms"], serde_json::Value::Null);
     }
     #[test]
     fn unknown_source_rows_never_enter_beat_error_aggregates() {

@@ -208,11 +208,12 @@ fn heading(title: &str, h: &Header) -> String {
     out
 }
 
-/// The largest beat error and the position it was read in (core
-/// [`session::largest_beat_error`], #2364); a dash when there is none.
+/// The largest beat error with its ± and the position it was read in
+/// (core [`StateIndices::beat_error_max_words`], #2364, #2893); a dash
+/// when there is none.
 fn largest_beat_error(ix: &StateIndices, names: PositionNames) -> String {
-    ix.beat_error_max
-        .map_or_else(|| MISSING.to_string(), |m| m.words_in(names))
+    ix.beat_error_max_words(names)
+        .unwrap_or_else(|| MISSING.to_string())
 }
 
 /// Seconds in each position, "20 s in each position".
@@ -259,16 +260,28 @@ fn table_rows(
             "ms".into(),
         ],
     ];
+    // Each figure with its ± where core gives one, as the app's table
+    // writes the cell (#2085, #2893).
     for v in &ix.positions {
         rows.push(vec![
             name(v.position),
-            signed(v.rate_s_per_day, base_digits::RATE),
+            with_pm(v.rate_s_per_day, v.ses.rate, base_digits::RATE, true),
             signed(
                 v.rate_s_per_day.zip(ix.x).map(|(r, m)| r - m),
                 base_digits::RATE,
             ),
-            plain(v.amplitude_deg, base_digits::AMPLITUDE),
-            plain(v.beat_error_ms, base_digits::BEAT_ERROR),
+            with_pm(
+                v.amplitude_deg,
+                v.ses.amplitude,
+                base_digits::AMPLITUDE,
+                false,
+            ),
+            with_pm(
+                v.beat_error_ms,
+                v.ses.beat_error,
+                base_digits::BEAT_ERROR,
+                false,
+            ),
         ]);
     }
     rows
@@ -492,6 +505,16 @@ pub fn wrap(text: &str, lead: &str) -> String {
 fn signed(v: Option<f64>, digits: usize) -> String {
     v.filter(|x| x.is_finite())
         .map_or_else(|| MISSING.into(), |x| signed_text(x, digits))
+}
+
+/// A figure with its ± after it where `se` gives one (core
+/// [`crate::figure_text::figure_with_pm`]: "+10.2 ± 0.3", the ± rounded
+/// up), or the dash alone.
+fn with_pm(v: Option<f64>, se: Option<f64>, digits: usize, signed: bool) -> String {
+    v.filter(|x| x.is_finite()).map_or_else(
+        || MISSING.into(),
+        |x| crate::figure_text::figure_with_pm(x, se, digits, signed),
+    )
 }
 
 fn plain(v: Option<f64>, digits: usize) -> String {
