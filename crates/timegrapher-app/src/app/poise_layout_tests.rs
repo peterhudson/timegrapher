@@ -94,7 +94,12 @@ fn at(texts: &[(String, egui::Rect, egui::Color32)], starts: &str) -> egui::Rect
     texts
         .iter()
         .find(|t| t.0.starts_with(starts))
-        .unwrap_or_else(|| panic!("{starts} in {:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>()))
+        .unwrap_or_else(|| {
+            panic!(
+                "{starts} in {:?}",
+                texts.iter().map(|t| &t.0).collect::<Vec<_>>()
+            )
+        })
         .1
 }
 
@@ -127,7 +132,10 @@ fn the_words_share_one_edge_and_the_captions_one_line() {
     let t = texts(&shapes);
     let head = at(&t, &screen(&fit.short_text));
     let heavy = at(&t, "Heavy spot");
-    assert!((head.left() - heavy.left()).abs() < 0.5, "{head:?} {heavy:?}");
+    assert!(
+        (head.left() - heavy.left()).abs() < 0.5,
+        "{head:?} {heavy:?}"
+    );
     assert!(heavy.top() > head.bottom(), "under the headline");
     let header = at(&t, "Rate");
     assert!(
@@ -135,12 +143,18 @@ fn the_words_share_one_edge_and_the_captions_one_line() {
         "{head:?} {header:?}"
     );
     let (dial, back) = (at(&t, DIAL_KEY), at(&t, poise_balance::TITLE));
-    assert!((dial.center().y - back.center().y).abs() < 0.5, "{dial:?} {back:?}");
+    assert!(
+        (dial.center().y - back.center().y).abs() < 0.5,
+        "{dial:?} {back:?}"
+    );
     assert!(dial.top() > heavy.bottom(), "under the words");
     let cases = bezels(&shapes);
     assert_eq!(cases.len(), 2, "{cases:?}");
     for (caption, (centre, _)) in [dial, back].iter().zip(&cases) {
-        assert!((caption.center().x - centre.x).abs() < 1.0, "{caption:?} {centre:?}");
+        assert!(
+            (caption.center().x - centre.x).abs() < 1.0,
+            "{caption:?} {centre:?}"
+        );
     }
     // Nothing else of the pictures says "No heavy spot named".
     assert!(!t.iter().any(|x| x.0.contains("No heavy spot named")));
@@ -175,7 +189,10 @@ fn the_balance_never_repeats_that_no_heavy_spot_is_named() {
     let input = balance(Kind::Screws);
     let shapes = body(WIDE, [false, false, true], &kept, Some(&input), None);
     let t = texts(&shapes);
-    assert!(!t.iter().any(|x| x.0.contains("No heavy spot named")), "{t:?}");
+    assert!(
+        !t.iter().any(|x| x.0.contains("No heavy spot named")),
+        "{t:?}"
+    );
     assert!(t.iter().any(|x| x.0 == poise_balance::TITLE));
 }
 

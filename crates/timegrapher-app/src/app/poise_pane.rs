@@ -613,28 +613,13 @@ fn picture_block(
     (shown, unfitted, balance): ([bool; 3], &str, Option<&BalanceIn>),
     (bottom, second): (f32, Option<&Second<'_>>),
 ) -> Option<BalanceAction> {
-    // The headline's top level with the table's header beside it (Hugh
-    // 129 on #2967).
-    ui.add_space(guided::head_text_top(ui));
-    match second {
-        Some(s) => two_words(ui, fit, s, unfitted),
-        None => words(ui, fit, unfitted),
-    }
     // Core's one line on the trial in the heavy spot's row, whatever
     // the answer (Hugh 79 on #2690); the sentence is in Info and the
     // Balance's hover.
     let still = balance
         .and_then(|b| b.correction.as_ref())
         .map(|c| c.short_text.clone());
-    // The facts rows under the words, on their left edge, in every view
-    // (Hugh 129 on #2967): with two tests core's two rows, else the
-    // heavy spot's once there is a fit; a row's room kept from the start.
-    let rows = match (second, fit) {
-        (Some(s), _) => compare_rows(s, still.as_deref()),
-        (None, Some(f)) => facts_rows(f.heavy_spot_row(), still.as_deref()),
-        (None, None) => Vec::new(),
-    };
-    facts_lines(ui, &rows);
+    words_block(ui, (fit, unfitted), second, still.as_deref());
     let hover = ui.data(|d| {
         d.get_temp::<Option<Stop>>(guided::poise_hover_ids().0)
             .flatten()
@@ -657,16 +642,16 @@ fn picture_block(
     let mut pressed = None;
     // The stop under the pointer on the plot or the dial.
     let mut under = None;
-    let mut draw = |ui: &mut egui::Ui, view: PoiseView, rect: egui::Rect, ring: Option<f32>| {
-        match (view, balance) {
-            (PoiseView::Plot, _) => under = draw_plot(ui, rect, &pic(ring)).or(under),
-            (PoiseView::Dial, _) => under = draw_dial(ui, rect, &pic(ring)).or(under),
-            (PoiseView::Balance, Some(b)) => {
-                let at = (rect, ring);
-                pressed = poise_balance::balance_view(ui, at, b, heavy).or(pressed);
-            }
-            (PoiseView::Balance, None) => {}
+    let mut draw = |ui: &mut egui::Ui, view: PoiseView, rect: egui::Rect, ring: Option<f32>| match (
+        view, balance,
+    ) {
+        (PoiseView::Plot, _) => under = draw_plot(ui, rect, &pic(ring)).or(under),
+        (PoiseView::Dial, _) => under = draw_dial(ui, rect, &pic(ring)).or(under),
+        (PoiseView::Balance, Some(b)) => {
+            let at = (rect, ring);
+            pressed = poise_balance::balance_view(ui, at, b, heavy).or(pressed);
         }
+        (PoiseView::Balance, None) => {}
     };
     let views: Vec<PoiseView> = VIEWS
         .into_iter()
@@ -714,8 +699,49 @@ fn picture_block(
     let captions = views.iter().filter(|v| caption(**v).is_some()).count() as f32;
     let room = picture_room(ui, bottom) - captions * CAPTION_H;
     let share = room / n.max(1.0);
-    // The room each picture gets, and the one ring the Dial and the
-    // Balance share in theirs.
+    let (sized, ring) = stacked(&views, w, share);
+    for (view, size) in sized {
+        if let Some(c) = caption(view) {
+            let (line, _) = ui.allocate_exact_size(Vec2::new(w, CAPTION_H), egui::Sense::hover());
+            caption_over(ui, line.center(), c);
+        }
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        draw(ui, view, rect, ring);
+    }
+    ui.data_mut(|d| d.insert_temp(picture_hover_id(), under));
+    pressed
+}
+
+/// The words over the pictures, on one left edge (Hugh 129 on #2967):
+/// the headline level with the table's header, the grey amplitude line
+/// where shown, then the facts rows, with any trial's line `still`.
+fn words_block(
+    ui: &mut egui::Ui,
+    (fit, unfitted): (Option<&PoiseFit>, &str),
+    second: Option<&Second<'_>>,
+    still: Option<&str>,
+) {
+    // The headline's top level with the table's header beside it (Hugh
+    // 129 on #2967).
+    ui.add_space(guided::head_text_top(ui));
+    match second {
+        Some(s) => two_words(ui, fit, s, unfitted),
+        None => words(ui, fit, unfitted),
+    }
+    // The facts rows under the words, on their left edge, in every view
+    // (Hugh 129 on #2967): with two tests core's two rows, else the
+    // heavy spot's once there is a fit; a row's room kept from the start.
+    let rows = match (second, fit) {
+        (Some(s), _) => compare_rows(s, still),
+        (None, Some(f)) => facts_rows(f.heavy_spot_row(), still),
+        (None, None) => Vec::new(),
+    };
+    facts_lines(ui, &rows);
+}
+
+/// One over the other, each view's room `w` wide in its `share` of the
+/// height, and the one ring the Dial and the Balance share in theirs.
+fn stacked(views: &[PoiseView], w: f32, share: f32) -> (Vec<(PoiseView, Vec2)>, Option<f32>) {
     let sized: Vec<(PoiseView, Vec2)> = views
         .iter()
         .map(|&view| {
@@ -731,21 +757,9 @@ fn picture_block(
         .collect();
     let ring = sized
         .iter()
-        .filter_map(|&(v, size)| {
-            one_ring(&[v], egui::Rect::from_min_size(egui::Pos2::ZERO, size))
-        })
+        .filter_map(|&(v, size)| one_ring(&[v], egui::Rect::from_min_size(egui::Pos2::ZERO, size)))
         .reduce(f32::min);
-    for (view, size) in sized {
-        if let Some(c) = caption(view) {
-            let (line, _) =
-                ui.allocate_exact_size(Vec2::new(w, CAPTION_H), egui::Sense::hover());
-            caption_over(ui, line.center(), c);
-        }
-        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        draw(ui, view, rect, ring);
-    }
-    ui.data_mut(|d| d.insert_temp(picture_hover_id(), under));
-    pressed
+    (sized, ring)
 }
 
 /// The caption line's height over the pictures, points.
@@ -1057,41 +1071,7 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
         small.clone(),
         pal.text_secondary,
     );
-    // The stop being worked on now: its hour lit (Hugh 129 on #2967), at
-    // both ends for 12H.
-    let lit = crate::position_lanes::now(ui.ctx()).and_then(Stop::top_deg);
-    let (n_hours, hour_step) = hours();
-    for i in 0..=n_hours {
-        let deg = i as f64 * hour_step;
-        let half = i % 2 == 1;
-        let ink = if half {
-            pal.text_tertiary
-        } else {
-            pal.text_secondary
-        };
-        let top = egui::pos2(x(deg), area.top());
-        let bottom = egui::pos2(x(deg), area.bottom());
-        if half {
-            painter.extend(egui::Shape::dashed_line(&[top, bottom], grid, 2.0, 3.0));
-        } else {
-            painter.line_segment([top, bottom], grid);
-        }
-        let at = egui::pos2(x(deg), area.bottom() + 4.0);
-        if lit == Some(deg.rem_euclid(360.0)) {
-            let galley =
-                painter.layout_no_wrap(poise::hour_code(deg).into(), small.clone(), ON_TEAL);
-            let min = egui::Align2::CENTER_TOP.anchor_size(at, galley.size()).min;
-            crate::position_lanes::lit_galley(&painter, min, galley, pal);
-        } else {
-            painter.text(
-                at,
-                egui::Align2::CENTER_TOP,
-                poise::hour_code(deg),
-                small.clone(),
-                ink,
-            );
-        }
-    }
+    plot_hours(ui, &painter, (area, &x), pal);
     painter.text(
         egui::pos2(area.center().x, rect.bottom() - 2.0 - key_h),
         egui::Align2::CENTER_BOTTOM,
@@ -1125,6 +1105,51 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
                 .total_cmp(&(x(*b) - pointer.x).abs())
         })
         .and_then(stop_at)
+}
+
+/// The plot's hours along its foot and their lines up it; the stop
+/// being worked on now lit (Hugh 129 on #2967), at both ends for 12H.
+fn plot_hours(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    (area, x): (egui::Rect, &dyn Fn(f64) -> f32),
+    pal: &theme::Palette,
+) {
+    let small = egui::FontId::proportional(11.0);
+    let grid = egui::Stroke::new(1.0_f32, pal.separator);
+    let lit = crate::position_lanes::now(ui.ctx()).and_then(Stop::top_deg);
+    let (n_hours, hour_step) = hours();
+    for i in 0..=n_hours {
+        let deg = i as f64 * hour_step;
+        let half = i % 2 == 1;
+        let ink = if half {
+            pal.text_tertiary
+        } else {
+            pal.text_secondary
+        };
+        let top = egui::pos2(x(deg), area.top());
+        let bottom = egui::pos2(x(deg), area.bottom());
+        if half {
+            painter.extend(egui::Shape::dashed_line(&[top, bottom], grid, 2.0, 3.0));
+        } else {
+            painter.line_segment([top, bottom], grid);
+        }
+        let at = egui::pos2(x(deg), area.bottom() + 4.0);
+        if lit == Some(deg.rem_euclid(360.0)) {
+            let galley =
+                painter.layout_no_wrap(poise::hour_code(deg).into(), small.clone(), ON_TEAL);
+            let min = egui::Align2::CENTER_TOP.anchor_size(at, galley.size()).min;
+            crate::position_lanes::lit_galley(painter, min, galley, pal);
+        } else {
+            painter.text(
+                at,
+                egui::Align2::CENTER_TOP,
+                poise::hour_code(deg),
+                small.clone(),
+                ink,
+            );
+        }
+    }
 }
 
 /// Where along the plot a point at `deg` is drawn: 12H is at both ends.
@@ -2420,7 +2445,13 @@ mod tests {
     fn grid_texts(dial: &Dial, bearing: f64, keep_off: &[egui::Rect]) -> Vec<String> {
         drawn_texts(|ui| {
             let numbers = Some((bearing, None));
-            dial_grid(ui.painter(), dial, theme::pal(ui), (numbers, None), keep_off);
+            dial_grid(
+                ui.painter(),
+                dial,
+                theme::pal(ui),
+                (numbers, None),
+                keep_off,
+            );
         })
     }
 

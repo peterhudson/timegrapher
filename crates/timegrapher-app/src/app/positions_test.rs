@@ -803,9 +803,10 @@ impl TimegrapherApp {
             _ => None,
         };
         let phase = self.shown_phase(phase);
-        self.note_worked_on(ui.ctx(), phase.filter(|_| {
-            self.bench.test.guided.as_ref().is_some_and(ours)
-        }));
+        self.note_worked_on(
+            ui.ctx(),
+            phase.filter(|_| self.bench.test.guided.as_ref().is_some_and(ours)),
+        );
         let free = if self.bench.test.guided.is_none() {
             self.free_table_shown(ui.ctx())
         } else {

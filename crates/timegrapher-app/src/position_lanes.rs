@@ -96,7 +96,8 @@ pub fn wash(pal: &theme::Palette) -> egui::Color32 {
 }
 
 /// The room round a lit name inside its teal, points across and down.
-const LIT_PAD: egui::Vec2 = egui::vec2(3.0, 1.0);
+const LIT_PAD_X: f32 = 3.0;
+const LIT_PAD_Y: f32 = 1.0;
 
 /// A position's name lit as the Current Position card lights its button
 /// (Hugh 129 on #2967): solid position teal behind it, [`theme::ON_TEAL`]
@@ -108,7 +109,7 @@ pub fn lit_galley(
     pal: &theme::Palette,
 ) -> egui::Rect {
     let text = egui::Rect::from_min_size(at, galley.size());
-    let back = text.expand2(LIT_PAD);
+    let back = text.expand2(egui::vec2(LIT_PAD_X, LIT_PAD_Y));
     painter.rect_filled(
         back,
         egui::CornerRadius::same(theme::CONTROL_RADIUS - 2),
@@ -657,10 +658,18 @@ fn lane_names(
         let name_at = egui::pos2(left + groups_w + NAME_GAP, at);
         if now == Some(l.position) {
             let galley = painter.layout_no_wrap(code, font, theme::ON_TEAL);
-            let min = egui::Align2::LEFT_CENTER.anchor_size(name_at, galley.size()).min;
+            let min = egui::Align2::LEFT_CENTER
+                .anchor_size(name_at, galley.size())
+                .min;
             lit_galley(painter, min, galley, pal);
         } else {
-            painter.text(name_at, egui::Align2::LEFT_CENTER, code, font, pal.positions);
+            painter.text(
+                name_at,
+                egui::Align2::LEFT_CENTER,
+                code,
+                font,
+                pal.positions,
+            );
         }
         if last != Some(l.group) {
             painter.text(

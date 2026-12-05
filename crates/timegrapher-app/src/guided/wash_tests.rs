@@ -116,7 +116,14 @@ fn this_takes_current_position_is_washed() {
     let cell = FreeCell::Read(Some(-12.3), Some(281.0), Some(0.30));
     let rows = card_order()
         .into_iter()
-        .map(|p| (p.common().to_string(), 60.0, cell.clone(), FigureSes::default()))
+        .map(|p| {
+            (
+                p.common().to_string(),
+                60.0,
+                cell.clone(),
+                FigureSes::default(),
+            )
+        })
         .collect();
     let stop = session::Position::UPRIGHT[1];
     let t = FreeTable {
@@ -141,7 +148,11 @@ fn this_takes_current_position_is_washed() {
     let names = crate::app::position::Names::default();
     for p in [card_order()[2], stop] {
         let (texts, washes) = washed(Some(p), |ui| free_grid(ui, &t));
-        on_row_only(&texts, &washes, &Kind::Positions.shown_row(p.common(), names));
+        on_row_only(
+            &texts,
+            &washes,
+            &Kind::Positions.shown_row(p.common(), names),
+        );
     }
     let (_, washes) = washed(None, |ui| free_grid(ui, &t));
     assert!(washes.is_empty(), "{washes:?}");
