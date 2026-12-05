@@ -201,10 +201,16 @@ impl TimegrapherApp {
         } else if self.running() {
             Some(self.shown_position().core())
         } else {
-            self.stretches_heard()
-                .map(|(_, p)| p.core())
-                .filter(|p| p.top_deg().is_some())
-                .last()
+            // A take in one position has no stretches: it is the card's.
+            let mut heard: Vec<Position> = self.stretches_heard().map(|(_, p)| p).collect();
+            if heard.is_empty() {
+                heard.push(self.bench.take.position);
+            }
+            heard
+                .into_iter()
+                .rev()
+                .map(Position::core)
+                .find(|p| p.top_deg().is_some())
         };
         let mut turn = DialTurn::get(ctx);
         turn.follow(stop, ctx.input(|i| i.time));

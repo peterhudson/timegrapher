@@ -120,7 +120,7 @@ fn with_twelve_at_the_top_the_case_reaches_as_before() {
 
 /// The app follows the take: opened, a take of 9H then 7H30 then lying
 /// dial up turns the dial to 7H30, its upright stop last read, not to
-/// 12H for the flat stop at its end (#1993).
+/// 12H for the flat stop at its end; a take all at 9H, to 9H (#1993).
 #[test]
 fn an_opened_take_turns_the_dial_to_its_upright_stop_last_read() {
     let stops = [
@@ -134,5 +134,13 @@ fn an_opened_take_turns_the_dial_to_its_upright_stop_last_read() {
     let turn = DialTurn::get(&ctx);
     let top = turn.top(1.0e6).rem_euclid(360.0);
     assert!((top - 225.0).abs() < 1e-9, "{top}");
+    let _ = std::fs::remove_dir_all(&base);
+    // A take in one stop, which has no change of position kept: that stop.
+    let (app, base) =
+        crate::app::poise_tests::saved_and_opened("dial-turn1", &[AppPosition::CrownDown]);
+    let ctx = egui::Context::default();
+    app.dial_follows(&ctx);
+    let top = DialTurn::get(&ctx).top(1.0e6).rem_euclid(360.0);
+    assert!((top - 270.0).abs() < 1e-9, "{top}");
     let _ = std::fs::remove_dir_all(&base);
 }

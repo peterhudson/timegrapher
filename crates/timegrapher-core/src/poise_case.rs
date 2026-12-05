@@ -337,7 +337,7 @@ mod tests {
         assert!(up[1] < -0.99 * crown[0] && up[0].abs() < 1e-9, "{up:?}");
         // 12H's point at the top turned to 1H30 lies 45° anticlockwise.
         let p = turned_point([0.0, -1.0], 45.0);
-        assert!((p[0] + p[1]).abs() < 1e-9 && p[0] < 0.0, "{p:?}");
+        assert!((p[0] - p[1]).abs() < 1e-9 && p[0] < 0.0, "{p:?}");
         assert_eq!(
             c.turned(90.0).shapes[0][0],
             turned_point(c.shapes[0][0], 90.0)
