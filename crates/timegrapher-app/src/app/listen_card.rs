@@ -1563,9 +1563,15 @@ impl TimegrapherApp {
         let lift = show_degrees(self.bench.take.lift_deg);
         let lift_w = words_w(ui, "Lift") + 4.0 + words_w(ui, &lift) + fields::COMBO_CHROME_W;
         let room = row - lift_w - ui.spacing().item_spacing.x;
-        let (how, rate) = self.bph_parts(self.auto_rate());
-        let full = self.bph_shown(self.auto_rate());
-        let short = (how.is_some() && !rate.is_empty()).then_some(rate);
+        let auto = self.auto_rate();
+        let full = self.bph_shown(auto);
+        // Only a rate heard on Auto has a short form: its "heard" says how
+        // it was come by. A bare "28800" would read as set (Hugh 132 on
+        // #2979).
+        let short = match (self.bench.take.bph, auto) {
+            (None, Some(a @ AutoRate::Heard(_))) => Some(format!("{} {}", a.figure(), a.word())),
+            _ => None,
+        };
         let forms: Vec<String> = std::iter::once(full).chain(short).collect();
         if let Some(fits) = forms.iter().find(|w| self.rate_box_w(ui, w) <= room) {
             return Some(fits.clone());

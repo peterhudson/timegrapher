@@ -363,8 +363,8 @@ fn rate_words_at(app: &TimegrapherApp, w: f32) -> Option<String> {
 
 /// Lift keeps the room for its value first, then the Beat Rate box takes
 /// its longest words that fit: `Auto 17571 heard`, else `17571 heard`,
-/// else the card's narrow form (Hugh 124 on #2952). Rates with short
-/// words read as before at every width.
+/// else the card's narrow form (Hugh 124 on #2952). Every other kind of
+/// rate has one form: shown, or the narrow form (Hugh 132 on #2979).
 #[test]
 fn the_rate_box_steps_its_words_down_beside_the_lift() {
     let app = heard_on_auto(20.0);
@@ -379,18 +379,63 @@ fn the_rate_box_steps_its_words_down_beside_the_lift() {
     assert_eq!(rate_words_at(&app, 400.0), Some(full.clone()));
     assert_eq!(rate_words_at(&app, row), Some(short.clone()));
     assert_eq!(rate_words_at(&app, 150.0), None);
-    for (bph, words) in [(None, None), (Some(18_000), Some("18000 bph"))] {
-        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-        app.bench.take.bph = bph;
-        let words = words.map(str::to_string);
-        for w in [row, 400.0] {
+    // Every other kind of rate keeps its one form at every width it
+    // shows, else the narrow form: never a bare figure (Hugh 132 on #2979).
+    let found = heard_found(28_800);
+    let kinds = [
+        (TimegrapherApp::with_devices(Vec::new(), None), "Auto"),
+        (found, "Auto 28800"),
+        (set_to(18_000), "18000 bph"),
+        (set_to(17_570), "17570 bph"),
+    ];
+    for (app, words) in kinds {
+        assert_eq!(app.bph_shown(app.auto_rate()), words);
+        for w in (150..=420).step_by(1).map(|w| w as f32) {
             let at = rate_words_at(&app, w);
-            match &words {
-                Some(t) => assert_eq!(at.as_ref(), Some(t), "{w}"),
-                None => assert_eq!(at.as_deref(), Some("Auto"), "{w}"),
-            }
+            assert!(
+                at.is_none() || at.as_deref() == Some(words),
+                "{words} at {w}: {at:?}"
+            );
+        }
+        assert_eq!(rate_words_at(&app, 400.0).as_deref(), Some(words));
+    }
+    // The heard rate's forms, in order, as the row narrows.
+    let mut seen: Vec<Option<String>> = Vec::new();
+    for w in (150..=420).rev().map(|w| w as f32) {
+        let at = rate_words_at(&app, w);
+        if seen.last() != Some(&at) {
+            seen.push(at);
         }
     }
+    assert_eq!(seen, [Some(full), Some(short), None]);
+}
+
+/// A live take on Auto locked on a standard rate `bph`.
+fn heard_found(bph: u32) -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "syn".into());
+    let audio = generate(
+        &SynthConfig {
+            bph,
+            duration_s: 20.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in audio.samples.chunks(960) {
+        live.push(b);
+    }
+    app.poll();
+    app
+}
+
+/// An app with the beat rate set to `bph`.
+fn set_to(bph: u32) -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.bph = Some(bph);
+    app
 }
 
 /// On the Bench at 1920, the Calibre card shows the lift's value and the
