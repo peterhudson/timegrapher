@@ -1130,6 +1130,47 @@ mod tests {
             "{page}"
         );
         assert!(page.contains(&esc(&c.text)));
+        // In Hour Down the printed lines and the page name the heavy spot
+        // by the hour at the bottom, 9 Down (9D) for 3H, with no H; Crown's
+        // as core wrote them (#2940, Vernon 203 on #2972).
+        assert!(c.text.contains("with 3H at the top"), "{}", c.text);
+        let lines = crate::session_cmd::poise_lines(&s);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[2].starts_with("Poise at two amplitudes: "));
+        assert!(lines[2].ends_with(&c.text), "{lines:?}");
+        let down = Session {
+            names: timegrapher_core::position_names::PositionNames::HourDown,
+            ..session_of(both.clone())
+        };
+        let lines = crate::session_cmd::poise_lines(&down);
+        let h_code = |t: &str| {
+            t.as_bytes().windows(2).any(|w| {
+                (w[0].is_ascii_digit() && w[1] == b'H') || (w[0] == b'H' && w[1].is_ascii_digit())
+            })
+        };
+        for l in &lines {
+            assert!(!h_code(l) && !l.contains("at the top"), "{l}");
+        }
+        assert!(
+            lines[0].contains("(nearest 3 Down (3D))"),
+            "a fit's line: {}",
+            lines[0]
+        );
+        assert!(
+            lines[2].contains("Heavy spot hangs lowest in 9 Down (9D)"),
+            "the comparison's line: {}",
+            lines[2]
+        );
+        let page = html(&down);
+        let two = &page[page
+            .find("<h3>Dynamic Poise at two amplitudes</h3>")
+            .unwrap()..];
+        let two = &two[..two.find("</p>").unwrap()];
+        assert!(!h_code(two), "{two}");
+        assert!(
+            two.contains("Heavy spot hangs lowest in 9 Down (9D)"),
+            "{two}"
+        );
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["poise_compare"]["outcome"]["outcome"], "agree");
         assert_eq!(v["poise_compare"]["text"], c.text.as_str());

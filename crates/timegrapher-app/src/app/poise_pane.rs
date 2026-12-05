@@ -714,12 +714,10 @@ fn about_text_in(
     ready: bool,
     names: super::position::Names,
 ) -> String {
-    let (from, turn) = match names {
-        super::position::Names::HourDown => (
-            timegrapher_core::position_names::hour_at_top_in(270.0, names),
-            "which position to turn the watch to",
-        ),
-        _ => ("9H at the top".to_string(), "which hour to turn to the top"),
+    let from = first_stop_in(names);
+    let turn = match names {
+        super::position::Names::HourDown => "which position to turn the watch to",
+        _ => "which hour to turn to the top",
     };
     let lead = if ready {
         "Start Test, on the Listen card,"
@@ -1940,14 +1938,21 @@ fn view_hints(names: super::position::Names) -> (&'static str, &'static str, Str
     }
 }
 
+/// Where a Dynamic Poise test begins, crown down, as the about text and
+/// New Test's hover name it in `names`: "9H at the top", or "3 Down
+/// (3D)" in Hour Down (core `hour_at_top_in`, #2940).
+fn first_stop_in(names: super::position::Names) -> String {
+    let crown_down = timegrapher_core::session::Position::H9
+        .top_deg()
+        .expect("crown down is upright");
+    timegrapher_core::position_names::hour_at_top_in(crown_down, names)
+}
+
 /// New Test's hover on the Dynamic Poise pane: where the test begins, in
 /// the position names chosen (#1994): "9H at the top", or "3 Down (3D)"
 /// in Hour Down, which has no H.
 fn poise_new_test_hint(names: super::position::Names) -> String {
-    let first = match names {
-        super::position::Names::HourDown => Position::CrownDown.label_in(names).to_string(),
-        _ => "9H at the top".to_string(),
-    };
+    let first = first_stop_in(names);
     format!(
         "Set a Dynamic Poise Test up on a clear Bench, then press Start Test on the Listen \
          card. It begins at {first} and turns the watch 45° at a time through the eight \

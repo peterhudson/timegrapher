@@ -327,7 +327,7 @@ impl PositionNames {
 /// "10H30", not the "2H" in "12H" nor an "H" in a word): the text before
 /// it, its hour at the top in degrees, and the text after it.
 fn next_hour_code(text: &str) -> Option<(&str, f64, &str)> {
-    let part = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == ':');
+    let part = in_a_name;
     let mut from = 0;
     while let Some(i) = text[from..].find('H').map(|i| i + from) {
         from = i + 1;
@@ -352,10 +352,17 @@ fn next_hour_code(text: &str) -> Option<(&str, f64, &str)> {
     None
 }
 
+/// Whether `c`, beside a name, would make it part of a longer one: a
+/// letter, a figure or the ':' of "7:30". What [`holds`] and
+/// [`next_hour_code`] take as a name's edge.
+fn in_a_name(c: Option<char>) -> bool {
+    c.is_some_and(|c| c.is_ascii_alphanumeric() || c == ':')
+}
+
 /// Whether `label` holds `name` whole, not as part of a longer name:
 /// "Crown Up (CU, 3H)" holds "3H" and "Crown Up", not "U".
 fn holds(label: &str, name: &str) -> bool {
-    let part = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == ':');
+    let part = in_a_name;
     label.match_indices(name).any(|(i, _)| {
         !part(label[..i].chars().next_back()) && !part(label[i + name.len()..].chars().next())
     })

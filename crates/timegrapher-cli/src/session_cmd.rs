@@ -1525,25 +1525,39 @@ fn print_summary(s: &Session) {
 }
 
 /// The Dynamic Poise fit of each state of wind that gives one, and the
-/// two-amplitude comparison, with its hours named as `--position-names`
-/// chose (#2940).
+/// two-amplitude comparison, as [`poise_lines`] gives them.
 fn print_poise(s: &Session) {
-    for p in &s.poise {
+    for line in poise_lines(s) {
         println!();
-        println!(
-            "Poise {}: {}",
-            wind_state(p.wind_h),
-            s.names.poise_text(&p.fit.text)
-        );
+        println!("{line}");
     }
+}
+
+/// The printed summary's Dynamic Poise lines: each state's fit, the
+/// two-amplitude comparison and the trial correction, with their hours
+/// named as `--position-names` chose (#2940).
+pub(crate) fn poise_lines(s: &Session) -> Vec<String> {
+    let mut lines: Vec<String> = s
+        .poise
+        .iter()
+        .map(|p| {
+            format!(
+                "Poise {}: {}",
+                wind_state(p.wind_h),
+                s.names.poise_text(&p.fit.text)
+            )
+        })
+        .collect();
     if let Some(c) = &s.poise_compare {
-        println!();
-        println!("Poise at two amplitudes: {}", s.names.poise_text(&c.text));
+        lines.push(format!(
+            "Poise at two amplitudes: {}",
+            s.names.poise_text(&c.text)
+        ));
     }
     if let Some(t) = &s.poise_trial {
-        println!();
-        println!("Poise trial correction: {}", t.text_in(s.names));
+        lines.push(format!("Poise trial correction: {}", t.text_in(s.names)));
     }
+    lines
 }
 
 /// The watch, its beat rate and lift, and the power reserve run.
