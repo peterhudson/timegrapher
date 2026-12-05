@@ -14,6 +14,10 @@ pub(super) struct Dial {
     /// The hour at the top, degrees from 12H: the stop being measured
     /// (#1993), 0 with 12H at the top.
     pub(super) top: f64,
+    /// How far round from its hour at the top each stop is drawn, core's
+    /// [`poise_picture::dial_from_top_in`]: half a turn in Hour Down, so a
+    /// stop sits at the hour that names it (#3014).
+    pub(super) from_top: f64,
 }
 
 impl Dial {
@@ -22,16 +26,19 @@ impl Dial {
         self.inner + ((r - lo) / (hi - lo)) as f32 * (self.outer - self.inner)
     }
 
-    /// The point `rad` out from the centre at `deg` round from 12H, the
-    /// dial turned so the hour at [`Dial::top`] is at the top.
+    /// The point `rad` out from the centre for the stop whose hour at the
+    /// top is `deg`, the dial turned so the hour at [`Dial::top`] is at the
+    /// top: at that hour, or [`Dial::from_top`] round from it.
     pub(super) fn at(&self, deg: f64, rad: f32) -> egui::Pos2 {
-        let a = (deg - self.top).to_radians() as f32;
+        let a = (deg + self.from_top - self.top).to_radians() as f32;
         self.centre + Vec2::new(a.sin(), -a.cos()) * rad
     }
 }
 
 /// The dial: the stop being measured at the top (#1993), else 12H, each
 /// point at its hour, further out when faster; the mean as a dotted ring.
+/// In Hour Down each stop is drawn at its hour at the bottom, so the stop
+/// being measured is marked at the bottom (#3014).
 /// The zero ring is not drawn, so the sign reads from the rings' numbers.
 /// Gives the stop under the pointer: the point nearest it in bearing, the
 /// pointer within the outer ring.
@@ -49,6 +56,7 @@ pub(super) fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> O
         outer,
         scale: rate_scale(pic),
         top,
+        from_top: poise_picture::dial_from_top_in(super::position::names(ui.ctx())),
     };
     // The slowest point's bearing once there is a wave; till then, between
     // two stops.
@@ -138,17 +146,11 @@ pub(super) fn dial_top(ui: &egui::Ui, rect: egui::Rect) -> f64 {
     let now = ctx.input(|i| i.time);
     let mut turn = DialTurn::get(ctx);
     let names = super::position::names(ctx);
-    let twelve = hour_short_in(0.0, names);
+    // Back to 12H at the top, named where it is marked (#3014).
+    let (back, back_hover) = poise_picture::dial_back_in(names);
     ui.interact(rect, ui.id().with("poise dial menu"), egui::Sense::click())
         .context_menu(|ui| {
-            if ui
-                .button(format!("Turn to {twelve} at the Top"))
-                .on_hover_text(format!(
-                    "Turn the dial back to {twelve} at the top; it turns to the stop again \
-                     when the next one is measured"
-                ))
-                .clicked()
-            {
+            if ui.button(back).on_hover_text(back_hover).clicked() {
                 turn.turn_to_twelve(now);
                 turn.put(ui.ctx());
                 ui.close();
@@ -174,8 +176,8 @@ pub(super) fn dial_under(
         return None;
     }
     // The pointer's bearing round from 12H, as [`Dial::at`] places them,
-    // the dial turned.
-    let bearing = f64::from(off.x.atan2(-off.y).to_degrees()) + dial.top;
+    // the dial turned, and each stop drawn `from_top` round (#3014).
+    let bearing = f64::from(off.x.atan2(-off.y).to_degrees()) + dial.top - dial.from_top;
     let apart = |deg: f64| {
         let d = (deg - bearing).rem_euclid(360.0);
         d.min(360.0 - d)
@@ -663,12 +665,13 @@ pub(super) fn dial_grid(
 /// teal box's margin, so the box clears the crown and the lugs.
 pub(super) const LIT_OUT: f32 = 5.0;
 
-/// Where an hour's name of `size` sits round the dial at `deg`.
+/// Where the name of the stop whose hour at the top is `deg`, of `size`,
+/// sits round the dial: beside the hour it is drawn at ([`Dial::at`]).
 pub(super) fn hour_name_box(dial: &Dial, deg: f64, size: Vec2) -> egui::Rect {
     // Past the case where it would cover the name (3H past the crown, the
     // 45° stops clear of the lugs and guards); else just out of the ring.
-    let r =
-        poise_case::label_r(deg, f64::from(dial.outer)).map_or(dial.outer + HOUR_OUT, |r| r as f32);
+    let r = poise_case::label_r(deg + dial.from_top, f64::from(dial.outer))
+        .map_or(dial.outer + HOUR_OUT, |r| r as f32);
     egui::Align2::CENTER_CENTER.anchor_size(dial.at(deg, r), size)
 }
 
