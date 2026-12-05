@@ -1585,3 +1585,51 @@ fn keep_in_a_new_watch_starts_with_the_takes_settings() {
     drop(app);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The beat rates head the title menu where the Calibre card's controls
+/// row can't hold the Beat Rate field beside the lift, measured: for a
+/// watch with no calibre, a rate heard fits the roomy row in its short
+/// form, so its rates stay on the card; a row narrower than that hides
+/// the field (Hugh 124 on #2952, Vernon 205 on #2979).
+#[test]
+fn the_title_menu_takes_the_rates_by_the_rows_room() {
+    let (mut app, base) = line_app("room", &["Seiko"], None);
+    app.pick_watch(&watch_id(&app, "Seiko"));
+    app.reset_session(48000, "syn".into());
+    let audio = generate(
+        &SynthConfig {
+            bph: 17_570,
+            duration_s: 20.0,
+            rate_s_per_day: 0.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in audio.samples.chunks(960) {
+        live.push(b);
+    }
+    app.poll();
+    assert!(app.watch_sets_here());
+    let heard = app.bph_shown(app.auto_rate());
+    assert!(heard.ends_with(" heard"), "{heard}");
+    let ctx = themed();
+    let at = |app: &TimegrapherApp, w: f32| {
+        let mut here = None;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.allocate_ui(Vec2::new(w, 30.0), |ui| {
+                    ui.set_max_width(w);
+                    here = Some(app.rates_in_title_menu(ui));
+                });
+            });
+        });
+        here.expect("drawn")
+    };
+    assert!(at(&app, 150.0), "narrow");
+    assert!(!at(&app, CALIBRE_ROOMY_W - 2.0 * 16.0), "the roomy row");
+    assert!(!at(&app, 400.0), "wide");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
