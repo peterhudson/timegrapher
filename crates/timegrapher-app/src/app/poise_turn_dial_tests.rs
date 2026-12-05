@@ -195,6 +195,52 @@ fn in_hour_down_each_stop_turned_to_is_marked_at_the_bottom() {
     }
 }
 
+/// The name at the crown, lit, as drawn with 12H at the top: its text's
+/// box. In `names`, with `lit` the stop being worked on.
+fn lit_name_at_crown(names: PositionNames, lit: Stop) -> egui::Rect {
+    let pic = eight_points();
+    let ctx = egui::Context::default();
+    DialTurn::default().put(&ctx);
+    crate::app::position::set_names(&ctx, names);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(600.0));
+    let mut out = None;
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(rect),
+            time: Some(10.0),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| {
+            crate::position_lanes::set_now(ctx, Some(lit));
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    draw_dial(ui, rect, &pic);
+                });
+        }));
+    }
+    let (texts, _) = texts_and_dots(&out.expect("drawn").shapes);
+    let name = hour_short_in(lit.top_deg().unwrap(), names);
+    texts
+        .into_iter()
+        .find(|(t, _, _)| *t == name)
+        .map(|(_, r, _)| r)
+        .unwrap_or_else(|| panic!("{name} drawn"))
+}
+
+/// In Hour Down the name at the crown, 3D, lit, sits where Crown's lit 3H
+/// does: past the crown and pushed out along the crown's spoke, never on
+/// it (Vernon 218 on #3016: placed by the hour it is drawn at, #3014).
+#[test]
+fn in_hour_down_the_lit_name_at_the_crown_sits_where_crowns_does() {
+    let down = lit_name_at_crown(PositionNames::HourDown, Stop::H9);
+    let crown = lit_name_at_crown(PositionNames::Crown, Stop::H3);
+    assert!(
+        down.center().distance(crown.center()) < 0.01,
+        "{down:?} {crown:?}"
+    );
+}
+
 /// In Hour Down, turned to 3D (9H at the top), the pointer below the
 /// middle names 3D, the stop drawn there, and above it 9D (#3014).
 #[test]

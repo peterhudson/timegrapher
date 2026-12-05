@@ -1102,7 +1102,7 @@ o'clock, at the bottom (#3014; core `poise_picture::dial_from_top_in`). The
 wave, the fastest line and the hover follow the points; the View hover
 says "at the bottom", and the menu offers Turn to 6D at the Bottom (core
 `poise_picture::dial_back_in`). The Plot is not turned. Turned, the Dial's case is drawn smaller only where the turned case
-would not fit the shared size, with room for the lit name at the top. A
+would not fit the shared size, with room for the lit name, at the top, or at the bottom in Hour Down. A
 ring's number keeps a gap from each hour's name and from the numbers
 placed before it. **Info** shows `text`, the fit in full
 with its twice-round terms, the heavy spot or why it is not stated and
