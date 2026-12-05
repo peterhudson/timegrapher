@@ -85,14 +85,24 @@ pub fn rest_top_deg(readings: &[Reading]) -> Option<f64> {
     rest_top_deg_heard(readings, &[], &[])
 }
 
+/// Whether a stretch measured for `measured_s` seconds (past its settle,
+/// less what is masked) is read for the Dial to rest at: at least
+/// [`POSITION_MIN_S`], as the app's table reads a position. The one test
+/// of "read" for the Dial's rest, on a session's readings (the MCP view)
+/// and on the app's stretches heard alike (Max 130).
+///
+/// [`POSITION_MIN_S`]: crate::session::POSITION_MIN_S
+pub fn read_for_rest(measured_s: f64) -> bool {
+    measured_s >= crate::session::POSITION_MIN_S
+}
+
 /// [`rest_top_deg`] for a take whose readings are in table order, one
 /// row a position: of the stretches `heard` (position, settled start and
 /// end, seconds), the upright one last heard that was read itself, long
 /// enough past what is `masked` ([`POSITION_MIN_S`]) and its position
-/// read in `readings`. A stop cut short is passed over even where the
-/// same stop was read earlier (Norm 158, Max 130): the stop last read, as
-/// the session file's entries give it. With nothing `heard`, as
-/// `readings` are in turn.
+/// read in `readings` ([`read_for_rest`]). A stop cut short is passed over even where the
+/// same stop was read earlier (Norm 158, Max 130). With nothing `heard`,
+/// as `readings` are in turn, each measured long enough to count.
 ///
 /// [`POSITION_MIN_S`]: crate::session::POSITION_MIN_S
 pub fn rest_top_deg_heard(
@@ -101,7 +111,11 @@ pub fn rest_top_deg_heard(
     masked: &[(f64, f64)],
 ) -> Option<f64> {
     if heard.is_empty() {
-        return readings.iter().rev().find_map(|r| r.position.top_deg());
+        return readings
+            .iter()
+            .rev()
+            .filter(|r| read_for_rest(r.measurement.measured_s()))
+            .find_map(|r| r.position.top_deg());
     }
     let mut heard = heard.to_vec();
     heard.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -109,7 +123,7 @@ pub fn rest_top_deg_heard(
         .iter()
         .rev()
         .filter(|&&(p, a, b)| {
-            b - a - crate::session::masked_within(masked, a, b) >= crate::session::POSITION_MIN_S
+            read_for_rest(b - a - crate::session::masked_within(masked, a, b))
                 && readings.iter().any(|r| r.position == p)
         })
         .find_map(|(p, _, _)| p.top_deg())
@@ -554,5 +568,32 @@ mod tests {
         );
         assert_eq!(rest_top_deg_heard(&[], &again, &[]), None);
         assert_eq!(rest_top_deg_heard(&read, &[], &[]), rest_top_deg(&read));
+    }
+
+    /// A last stretch of 25 s, 5 s left past its settle: the session file
+    /// gives it a reading of its own, but the Dial rests at the stop
+    /// before it, in the picture as in the app's stretches heard (Max 130
+    /// at df57848).
+    #[test]
+    fn a_last_stretch_measured_under_the_least_is_passed_over_alike() {
+        let mut short = upright(Position::H3, 5.0, None);
+        short.measurement.start_s = 220.0;
+        short.measurement.end_s = 225.0;
+        short.measurement.masked_s = 0.0;
+        let read = [
+            upright(Position::H3, 1.0, None),
+            upright(Position::H9, 2.0, None),
+            short,
+        ];
+        assert_eq!(rest_top_deg(&read), Some(270.0));
+        assert_eq!(picture(&read, None).top_deg, Some(270.0));
+        let heard = [
+            (Position::H3, 20.0, 40.0),
+            (Position::H9, 180.0, 200.0),
+            (Position::H3, 220.0, 225.0),
+        ];
+        assert_eq!(rest_top_deg_heard(&read, &heard, &[]), Some(270.0));
+        assert!(read_for_rest(crate::session::POSITION_MIN_S));
+        assert!(!read_for_rest(5.0));
     }
 }

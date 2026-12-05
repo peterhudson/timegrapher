@@ -1087,10 +1087,11 @@ at the top (core `Position::top_deg`; the case by `Case::turned`), easing
 there over 0.3 s the short way round, only when the stop changes. The
 words stay upright. Lying flat it stays at the stop last read; on a take
 stopped or opened, it turns to the upright stop last read of the readings
-shown, taken in the order the stops were heard, so a last stop too short
-to read is passed over (core `poise_picture::rest_top_deg_heard`; the MCP
-view's `top_deg` is core's `rest_top_deg`, the same rule on readings in
-turn). A new take on
+shown, taken in the order the stops were heard, so a last stop measured
+under 10 s past its settle is passed over (core
+`poise_picture::rest_top_deg_heard`; the MCP view's `top_deg` is core's
+`rest_top_deg`, the same rule on readings in turn; both test "read" with
+`poise_picture::read_for_rest`). A new take on
 the Bench, or a clear Bench, with none read turns it to 12H at the top; a
 right-click on the dial offers Turn to 12H at the Top. The Plot is not
 turned. Turned, the Dial's case is drawn smaller only where the turned case
