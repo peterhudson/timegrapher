@@ -12,24 +12,60 @@ fn drawn_turned(
     turn: DialTurn,
     now: f64,
 ) -> (Vec<(String, egui::Rect, f32)>, Vec<egui::Pos2>) {
+    drawn_turned_in(pic, turn, now, 600.0)
+}
+
+/// [`drawn_turned`] in a square `side` points across.
+fn drawn_turned_in(
+    pic: &Picture<'_>,
+    turn: DialTurn,
+    now: f64,
+    side: f32,
+) -> (Vec<(String, egui::Rect, f32)>, Vec<egui::Pos2>) {
+    let (shapes, _) = drawn_dial(pic, turn, (now, Vec2::splat(side)), None);
+    texts_and_dots(&shapes)
+}
+
+/// The dial drawn in a rect `size` across at the origin, with the turn
+/// `turn` kept, at time `now` and the pointer at `pointer`: every shape,
+/// and the stop under the pointer.
+fn drawn_dial(
+    pic: &Picture<'_>,
+    turn: DialTurn,
+    (now, size): (f64, Vec2),
+    pointer: Option<egui::Pos2>,
+) -> (Vec<egui::epaint::ClippedShape>, Option<Stop>) {
     let ctx = egui::Context::default();
     turn.put(&ctx);
-    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(600.0));
-    let input = egui::RawInput {
-        screen_rect: Some(rect),
-        time: Some(now),
-        ..Default::default()
-    };
-    let out = ctx.run(input, |ctx| {
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(ctx, |ui| {
-                draw_dial(ui, rect, pic);
-            });
-    });
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let mut under = None;
+    let mut out = None;
+    // A second frame, so the pointer moved in the first is hovering.
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(rect),
+            time: Some(now),
+            events: pointer.map(egui::Event::PointerMoved).into_iter().collect(),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    under = draw_dial(ui, rect, pic);
+                });
+        }));
+    }
+    (out.expect("drawn").shapes, under)
+}
+
+/// Each text drawn, its box and its angle; and each point's dot.
+fn texts_and_dots(
+    shapes: &[egui::epaint::ClippedShape],
+) -> (Vec<(String, egui::Rect, f32)>, Vec<egui::Pos2>) {
     let mut texts = Vec::new();
     let mut circles = Vec::new();
-    for c in &out.shapes {
+    for c in shapes {
         match &c.shape {
             egui::Shape::Text(t) => texts.push((
                 t.galley.text().to_string(),
@@ -70,7 +106,7 @@ fn each_stop_turned_to_is_drawn_at_the_top_with_its_words_upright() {
     let hour = |p: &Stop| hour_short_in(p.top_deg().unwrap(), PositionNames::Crown);
     for stop in Stop::UPRIGHT {
         let mut turn = DialTurn::default();
-        turn.follow(Some(stop), 0.0);
+        turn.follow(0, stop.top_deg(), 0.0);
         let (texts, dots) = drawn_turned(&pic, turn, 10.0);
         let name = hour(&stop);
         let names: Vec<&(String, egui::Rect, f32)> = texts
@@ -130,6 +166,7 @@ fn an_opened_take_turns_the_dial_to_its_upright_stop_last_read() {
     ];
     let (app, base) = crate::app::poise_tests::saved_and_opened("dial-turn", &stops);
     let ctx = egui::Context::default();
+    let _ = app.free_table(&ctx);
     app.dial_follows(&ctx);
     let turn = DialTurn::get(&ctx);
     let top = turn.top(1.0e6).rem_euclid(360.0);
@@ -139,8 +176,292 @@ fn an_opened_take_turns_the_dial_to_its_upright_stop_last_read() {
     let (app, base) =
         crate::app::poise_tests::saved_and_opened("dial-turn1", &[AppPosition::CrownDown]);
     let ctx = egui::Context::default();
+    let _ = app.free_table(&ctx);
     app.dial_follows(&ctx);
     let top = DialTurn::get(&ctx).top(1.0e6).rem_euclid(360.0);
     assert!((top - 270.0).abs() < 1e-9, "{top}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `saved` opened on `app`'s Bench as a saved take is opened.
+fn open_on(app: &mut TimegrapherApp, saved: &std::path::Path) {
+    app.start_batch(saved);
+    let t = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 300 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(app.bench.recording.live.is_some(), "{:?}", app.message);
+    // Its table read now, as the window has it once read in the
+    // background.
+    let _ = app.free_table(&egui::Context::default());
+}
+
+/// The turn follows the take on the Bench, in one window (Hugh 136): a
+/// take at 9H turns the dial to 9H; a take then opened that lay dial up
+/// throughout turns it back to 12H; and after Turn to 12H at the Top, a
+/// new take at 9H turns it to 9H again.
+#[test]
+fn the_dial_follows_the_take_on_the_bench() {
+    let (nine, nine_base) =
+        crate::app::poise_tests::saved_and_opened("dial-take9", &[AppPosition::CrownDown]);
+    let (flat, flat_base) =
+        crate::app::poise_tests::saved_and_opened("dial-takeDU", &[AppPosition::DialUp]);
+    drop((nine, flat));
+    let kept = |base: &std::path::Path| {
+        let dir = std::fs::read_dir(base.join("saved")).expect("saved");
+        dir.flatten().next().expect("one take").path()
+    };
+    let (nine_at, flat_at) = (kept(&nine_base), kept(&flat_base));
+    let ctx = egui::Context::default();
+    let top = |ctx: &egui::Context| DialTurn::get(ctx).top(1.0e6).rem_euclid(360.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    open_on(&mut app, &nine_at);
+    app.dial_follows(&ctx);
+    assert!((top(&ctx) - 270.0).abs() < 1e-9, "(a) {}", top(&ctx));
+    open_on(&mut app, &flat_at);
+    app.dial_follows(&ctx);
+    assert!(top(&ctx) < 1e-9, "(b) {}", top(&ctx));
+    open_on(&mut app, &nine_at);
+    app.dial_follows(&ctx);
+    let mut turn = DialTurn::get(&ctx);
+    turn.turn_to_twelve(0.0);
+    turn.put(&ctx);
+    assert!(top(&ctx) < 1e-9, "reset {}", top(&ctx));
+    open_on(&mut app, &nine_at);
+    app.dial_follows(&ctx);
+    assert!((top(&ctx) - 270.0).abs() < 1e-9, "(c) {}", top(&ctx));
+    let _ = std::fs::remove_dir_all(&nine_base);
+    let _ = std::fs::remove_dir_all(&flat_base);
+}
+
+/// Turned to each stop, at several sizes, a ring's number keeps the
+/// names' clear gap from every hour's name (Hugh 136: at 10H30 the outer
+/// ring's "0" sat on "6H"), and its backing never covers another number's
+/// (Walter 174: before a wave the numbers run near level and lost their
+/// minus signs).
+#[test]
+fn turned_ring_numbers_keep_clear_of_the_names_and_each_other() {
+    let names: Vec<String> = Stop::UPRIGHT
+        .iter()
+        .map(|p| hour_short_in(p.top_deg().unwrap(), PositionNames::Crown))
+        .collect();
+    let first_two = Picture {
+        points: vec![(270.0, -30.0, None), (225.0, -42.0, None)],
+        ..eight_points()
+    };
+    // And a fitted test, its numbers on the slowest bearing: at 280 pt
+    // turned to 7H30, its "10" sat a point off a name.
+    let readings = super::tests::heavy_at_4h30(170.0);
+    let fit = guided::poise_fit(&readings);
+    let fitted = Picture {
+        points: poise_picture::points(&readings),
+        fit: fit.as_ref(),
+        mean: guided::poise_mean(&readings),
+        ..eight_points()
+    };
+    let pics = [eight_points(), first_two, fitted];
+    let sides = [600.0, 420.0, 320.0, 280.0, 260.0];
+    let mut drawn = 0;
+    for (pic, side) in pics.iter().flat_map(|p| sides.map(|s| (p, s))) {
+        for stop in Stop::UPRIGHT {
+            let mut turn = DialTurn::default();
+            turn.follow(0, stop.top_deg(), 0.0);
+            let (texts, _) = drawn_turned_in(pic, turn, 10.0, side);
+            let name_boxes: Vec<egui::Rect> = texts
+                .iter()
+                .filter(|(t, _, _)| names.contains(t))
+                .map(|(_, r, _)| r.expand(NAME_CLEAR))
+                .collect();
+            let numbers: Vec<egui::Rect> = texts
+                .iter()
+                .filter(|(t, _, _)| t.replace('\u{2212}', "-").parse::<f64>().is_ok())
+                .map(|(_, r, _)| r.expand(BACKING))
+                .collect();
+            drawn += numbers.len();
+            for (i, n) in numbers.iter().enumerate() {
+                assert!(
+                    !name_boxes.iter().any(|b| b.intersects(*n)),
+                    "{stop:?}: number {n:?} by a name: {texts:?}"
+                );
+                assert!(
+                    !numbers[..i].iter().any(|m| m.intersects(*n)),
+                    "{stop:?}: numbers overlap: {texts:?}"
+                );
+            }
+        }
+    }
+    assert!(drawn > 100, "{drawn} numbers drawn");
+}
+
+/// Turned to each stop, the lit name at the top, out along its spoke in
+/// its teal box, stays inside a short pane's Dial (Walter 174: at 3H the
+/// lit "3H" past the crown was drawn above the room).
+#[test]
+fn the_lit_name_at_the_top_fits_a_short_dial() {
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(900.0, 320.0));
+    for stop in Stop::UPRIGHT {
+        let top = stop.top_deg().unwrap();
+        let outer = dial_ring_at(rect, top);
+        let dial = Dial {
+            centre: rect.center(),
+            inner: outer * 0.15,
+            outer,
+            scale: (0.0, 1.0, 1.0),
+            top,
+        };
+        let name = hour_name_box(&dial, top, Vec2::new(30.0, LABEL_H));
+        let lit_top = name.top() - crate::position_lanes::LIT_PAD_Y - LIT_OUT;
+        assert!(lit_top >= rect.top(), "{stop:?}: {lit_top} {name:?}");
+    }
+}
+
+/// A take of 9H then 3H, 22 s each, opened: 3H is too short to read, so
+/// the Dial rests at 9H, the stop last read, as core's `top_deg` for the
+/// MCP view gives (Norm 158), not at 3H, the stop last heard.
+#[test]
+fn an_opened_take_passes_over_a_last_stop_too_short_to_read() {
+    let stops = [AppPosition::CrownDown, AppPosition::CrownUp];
+    let (app, base) =
+        crate::app::poise_tests::saved_and_opened_after("dial-short", &stops, 22.0, |_| {});
+    let ctx = egui::Context::default();
+    let read = app
+        .free_table(&ctx)
+        .map(|t| t.upright.0)
+        .unwrap_or_default();
+    let read_at: Vec<_> = read.iter().map(|r| r.position).collect();
+    assert_eq!(
+        read_at,
+        [timegrapher_core::session::Position::H9],
+        "{read_at:?}"
+    );
+    app.dial_follows(&ctx);
+    let top = DialTurn::get(&ctx).top(1.0e6).rem_euclid(360.0);
+    assert!((top - 270.0).abs() < 1e-9, "{top}");
+    assert_eq!(poise_picture::rest_top_deg(&read), Some(270.0));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The turn kept after a turn to `stop` is over.
+fn turned_to(stop: Stop) -> DialTurn {
+    let mut turn = DialTurn::default();
+    turn.follow(0, stop.top_deg(), 0.0);
+    turn
+}
+
+/// Turned to 9H at the top, the pointer straight above the middle names
+/// 9H, the stop drawn there, not 12H (Vernon 214, mutant 6).
+#[test]
+fn the_pointer_names_the_stop_drawn_under_it_when_turned() {
+    let pic = eight_points();
+    let above = egui::pos2(300.0, 240.0);
+    let (_, under) = drawn_dial(
+        &pic,
+        turned_to(Stop::H9),
+        (10.0, Vec2::splat(600.0)),
+        Some(above),
+    );
+    assert_eq!(under, Some(Stop::H9));
+    let (_, under) = drawn_dial(
+        &pic,
+        DialTurn::default(),
+        (10.0, Vec2::splat(600.0)),
+        Some(above),
+    );
+    assert_eq!(under, Some(Stop::H12));
+}
+
+/// The crown's knurl lines as drawn, each line's middle.
+fn knurl_drawn(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Pos2> {
+    let knurl = poise_case::KNURL_LINE_PX as f32;
+    shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::LineSegment { points, stroke } if stroke.width == knurl => {
+                Some(points[0].lerp(points[1], 0.5))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Turned to 9H at the top (crown down), the drawn case's crown lies
+/// below the middle; with 12H at the top, right of it (Vernon 214,
+/// mutant 8).
+#[test]
+fn the_case_is_drawn_turned_with_the_dial() {
+    let pic = eight_points();
+    let size = Vec2::splat(600.0);
+    let (shapes, _) = drawn_dial(&pic, turned_to(Stop::H9), (10.0, size), None);
+    let knurl = knurl_drawn(&shapes);
+    assert!(!knurl.is_empty());
+    assert!(
+        knurl
+            .iter()
+            .all(|p| p.y > 400.0 && (p.x - 300.0).abs() < 40.0),
+        "{knurl:?}"
+    );
+    let (shapes, _) = drawn_dial(&pic, DialTurn::default(), (10.0, size), None);
+    let knurl = knurl_drawn(&shapes);
+    assert!(
+        knurl
+            .iter()
+            .all(|p| p.x > 400.0 && (p.y - 300.0).abs() < 40.0),
+        "{knurl:?}"
+    );
+}
+
+/// At each of the eight tops, in a short wide pane where the turned case
+/// is taller than the 12H ring allows, the case's outline lies inside the
+/// Dial's rect (Vernon 214, mutant 7).
+#[test]
+fn the_turned_case_fits_inside_the_dial() {
+    let pic = eight_points();
+    let size = Vec2::new(900.0, 320.0);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let line = 2.0 * poise_case::CASE_LINE_PX as f32;
+    for stop in Stop::UPRIGHT {
+        let (shapes, _) = drawn_dial(&pic, turned_to(stop), (10.0, size), None);
+        let outline: Vec<egui::Pos2> = shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Path(p) if p.closed && p.stroke.width == line => {
+                    Some(p.points.clone())
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert!(!outline.is_empty(), "{stop:?}");
+        assert!(
+            outline.iter().all(|p| rect.contains(*p)),
+            "{stop:?}: {:?}",
+            outline
+                .iter()
+                .filter(|p| !rect.contains(**p))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+/// Listening, the Dial turns to the Position card's stop: Crown Up, 3H
+/// at the top (Vernon 214, mutant 9).
+#[test]
+fn listening_the_dial_turns_to_the_cards_stop() {
+    let base = std::env::temp_dir().join(format!("tg-app-dial-live-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::new(
+        48_000,
+        timegrapher_core::live::LiveConfig::default(),
+    ));
+    let _tx = crate::app::tests::queued_capture(&mut app, &base);
+    app.set_position(AppPosition::CrownUp);
+    assert!(app.running());
+    let ctx = egui::Context::default();
+    app.dial_follows(&ctx);
+    let top = DialTurn::get(&ctx).top(1.0e6).rem_euclid(360.0);
+    assert!((top - 90.0).abs() < 1e-9, "{top}");
     let _ = std::fs::remove_dir_all(&base);
 }

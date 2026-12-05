@@ -1085,9 +1085,18 @@ measured, in a test or a free take, the whole case, its lugs, crown and
 hour names' places, the points, rings and wave turn so that stop's hour is
 at the top (core `Position::top_deg`; the case by `Case::turned`), easing
 there over 0.3 s the short way round, only when the stop changes. The
-words stay upright. Lying flat, with no take, or on a take stopped or
-opened, it stays at the stop last read, else 12H at the top; a right-click
-on the dial offers Turn to 12H at the Top. The Plot is not turned. Turned, the Dial's case is drawn smaller only where the turned case would not fit the shared size. **Info** shows `text`, the fit in full
+words stay upright. Lying flat it stays at the stop last read; on a take
+stopped or opened, it turns to the upright stop last read of the readings
+shown, taken in the order the stops were heard, so a last stop too short
+to read is passed over (core `poise_picture::rest_top_deg_heard`; the MCP
+view's `top_deg` is core's `rest_top_deg`, the same rule on readings in
+turn). A new take on
+the Bench, or a clear Bench, with none read turns it to 12H at the top; a
+right-click on the dial offers Turn to 12H at the Top. The Plot is not
+turned. Turned, the Dial's case is drawn smaller only where the turned case
+would not fit the shared size, with room for the lit name at the top. A
+ring's number keeps a gap from each hour's name and from the numbers
+placed before it. **Info** shows `text`, the fit in full
 with its twice-round terms, the heavy spot or why it is not stated and
 its caveats, core's note on the amplitudes that show the heavy spot,
 then the table's notes and the key to its grey beat errors. Copy writes the watch, the table in the pane's order

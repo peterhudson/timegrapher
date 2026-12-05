@@ -68,19 +68,13 @@ impl TimegrapherApp {
         if self.position_editable() || self.running() {
             return self.bench.take.position;
         }
-        self.stretches_heard()
-            .last()
-            .map_or(self.bench.take.position, |(_, p)| p)
-    }
-
-    /// The take's stretches begun by the moment the readings show, each
-    /// start and position, in turn.
-    pub(super) fn stretches_heard(&self) -> impl Iterator<Item = (f64, Position)> {
         let at = self.latest_s();
         self.session
             .stretches()
             .into_iter()
-            .take_while(move |&(t, _)| t <= at + 1e-6)
+            .take_while(|&(t, _)| t <= at + 1e-6)
+            .last()
+            .map_or(self.bench.take.position, |(_, p)| p)
     }
 
     /// The readings cards' height: [`theme::READINGS_CARD_H`], or taller

@@ -1,23 +1,27 @@
 //! The Dynamic Poise dial's turn (#1993, Hugh's spec): while an upright
 //! stop is measured, the whole case turns so that stop's hour is at the
 //! top, as the watch is seen in the stand with the dial facing you. The
-//! angle is core's [`Stop::top_deg`]; this only eases the picture to it,
-//! the short way round, and holds it.
+//! angle is core's [`Position::top_deg`]; this only eases the picture to
+//! it, the short way round, and holds it.
+//!
+//! [`Position::top_deg`]: timegrapher_core::session::Position::top_deg
 
-use super::Stop;
 use eframe::egui;
 
 /// How long the dial takes to turn to a new stop, seconds: core's.
 pub(super) const TURN_S: f64 = timegrapher_core::poise_picture::DIAL_TURN_S;
 
-/// The dial's turn: the stop it last turned to, and the turn under way,
-/// as the hour at the top in degrees clockwise from 12H, unwrapped so a
-/// turn always goes the short way round.
+/// The dial's turn: the take it follows, the stop it last turned to, and
+/// the turn under way, as the hour at the top in degrees clockwise from
+/// 12H, unwrapped so a turn always goes the short way round.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) struct DialTurn {
-    /// The upright stop last followed; the dial turns again only when
-    /// it changes.
-    seen: Option<Stop>,
+    /// The take on the Bench it follows (Hugh 136): a new one forgets
+    /// the stop seen, so its first stop always turns the dial.
+    take: u64,
+    /// The hour at the top of the upright stop last followed; the dial
+    /// turns again only when it changes.
+    seen: Option<f64>,
     /// The hour at the top the turn starts from and ends at, and when it
     /// started, seconds on the window's clock.
     from: f64,
@@ -26,18 +30,28 @@ pub(super) struct DialTurn {
 }
 
 impl DialTurn {
-    /// Follow `stop`, the upright stop being measured or last read, at
-    /// time `now`: a new one starts a turn to its hour at the top; the
-    /// same one, or none (lying flat, no take), leaves the dial where it
-    /// is.
-    pub(super) fn follow(&mut self, stop: Option<Stop>, now: f64) {
-        let Some((stop, deg)) = stop.and_then(|s| Some((s, s.top_deg()?))) else {
+    /// Follow `take`'s upright stop being measured or last read, `top`
+    /// as core's hour at the top ([`Position::top_deg`]), at time `now`.
+    /// A new stop starts a turn to it; the same one, or none (lying
+    /// flat), leaves the dial where it is. A new take with none read
+    /// turns it to 12H at the top.
+    ///
+    /// [`Position::top_deg`]: timegrapher_core::session::Position::top_deg
+    pub(super) fn follow(&mut self, take: u64, top: Option<f64>, now: f64) {
+        if take != self.take {
+            self.take = take;
+            self.seen = None;
+            if top.is_none() {
+                self.turn_to(0.0, now);
+            }
+        }
+        let Some(deg) = top else {
             return;
         };
-        if self.seen == Some(stop) {
+        if self.seen == Some(deg) {
             return;
         }
-        self.seen = Some(stop);
+        self.seen = Some(deg);
         self.turn_to(deg, now);
     }
 
@@ -94,6 +108,7 @@ impl DialTurn {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Stop;
     use super::*;
 
     /// Each upright stop turns the dial to its own core angle at the top,
@@ -103,7 +118,7 @@ mod tests {
         let mut turn = DialTurn::default();
         let mut now = 0.0;
         for stop in Stop::UPRIGHT {
-            turn.follow(Some(stop), now);
+            turn.follow(0, stop.top_deg(), now);
             now += TURN_S;
             let want = stop.top_deg().expect("upright");
             let got = turn.top(now).rem_euclid(360.0);
@@ -117,8 +132,8 @@ mod tests {
     #[test]
     fn a_turn_goes_the_short_way_round() {
         let mut turn = DialTurn::default();
-        turn.follow(Some(Stop::H10h30), 0.0);
-        turn.follow(Some(Stop::H1h30), 1.0);
+        turn.follow(0, Stop::H10h30.top_deg(), 0.0);
+        turn.follow(0, Stop::H1h30.top_deg(), 1.0);
         let start = turn.top(1.0);
         let end = turn.top(1.0 + TURN_S);
         assert!((end - start - 90.0).abs() < 1e-9, "{start} to {end}");
@@ -131,7 +146,7 @@ mod tests {
     #[test]
     fn a_turn_eases_over_its_time_and_then_holds() {
         let mut turn = DialTurn::default();
-        turn.follow(Some(Stop::H9), 2.0);
+        turn.follow(0, Stop::H9.top_deg(), 2.0);
         let part = turn.top(2.0 + TURN_S / 4.0);
         // 9H is 270° round, so the short way is back 90° from 12H.
         assert!(part < 0.0 && part > -90.0, "{part}");
@@ -139,6 +154,11 @@ mod tests {
         assert!((turn.top(2.0 + TURN_S) + 90.0).abs() < 1e-9);
         assert!((turn.top(60.0) + 90.0).abs() < 1e-9);
         assert!(!turn.turning(2.0 + TURN_S));
+        // Eased, not even: from 12H to 3H, a quarter of the way through
+        // the time, smoothstep's 0.15625 of the way round (Vernon 214).
+        let mut turn = DialTurn::default();
+        turn.follow(0, Stop::H3.top_deg(), 0.0);
+        assert!((turn.top(TURN_S / 4.0) - 90.0 * 0.15625).abs() < 1e-9);
     }
 
     /// The same stop again, or a flat one, never turns the dial: it turns
@@ -147,12 +167,12 @@ mod tests {
     #[test]
     fn the_dial_turns_only_when_the_stop_changes() {
         let mut turn = DialTurn::default();
-        turn.follow(Some(Stop::H3), 0.0);
+        turn.follow(0, Stop::H3.top_deg(), 0.0);
         let held = turn;
-        turn.follow(Some(Stop::H3), 5.0);
+        turn.follow(0, Stop::H3.top_deg(), 5.0);
         assert_eq!(turn, held);
-        turn.follow(Some(Stop::CH), 6.0);
-        turn.follow(None, 7.0);
+        turn.follow(0, Stop::CH.top_deg(), 6.0);
+        turn.follow(0, None, 7.0);
         assert_eq!(turn, held);
         assert!((turn.top(8.0) - 90.0).abs() < 1e-9);
     }
@@ -163,13 +183,13 @@ mod tests {
     fn twelve_is_at_the_top_till_a_stop_and_after_the_reset() {
         let mut turn = DialTurn::default();
         assert_eq!(turn.top(0.0), 0.0);
-        turn.follow(Some(Stop::H6), 0.0);
+        turn.follow(0, Stop::H6.top_deg(), 0.0);
         turn.turn_to_twelve(1.0);
         assert!(turn.top(1.0 + TURN_S).rem_euclid(360.0) < 1e-9);
         // The same stop still measured doesn't undo the reset.
-        turn.follow(Some(Stop::H6), 2.0);
+        turn.follow(0, Stop::H6.top_deg(), 2.0);
         assert!(turn.top(2.0 + TURN_S).rem_euclid(360.0) < 1e-9);
-        turn.follow(Some(Stop::H4h30), 3.0);
+        turn.follow(0, Stop::H4h30.top_deg(), 3.0);
         assert!((turn.top(3.0 + TURN_S).rem_euclid(360.0) - 135.0).abs() < 1e-9);
     }
 
@@ -178,9 +198,25 @@ mod tests {
     #[test]
     fn a_new_turn_starts_from_where_the_dial_is() {
         let mut turn = DialTurn::default();
-        turn.follow(Some(Stop::H3), 0.0);
+        turn.follow(0, Stop::H3.top_deg(), 0.0);
         let at = turn.top(TURN_S / 2.0);
-        turn.follow(Some(Stop::H4h30), TURN_S / 2.0);
+        turn.follow(0, Stop::H4h30.top_deg(), TURN_S / 2.0);
         assert!((turn.top(TURN_S / 2.0) - at).abs() < 1e-9);
+    }
+
+    /// The turn follows the take on the Bench (Hugh 136): a new take with
+    /// no upright stop read turns back to 12H at the top, and after Turn
+    /// to 12H at the Top a new take at the same stop turns again.
+    #[test]
+    fn a_new_take_forgets_the_stop_seen() {
+        let mut turn = DialTurn::default();
+        turn.follow(1, Stop::H9.top_deg(), 0.0);
+        assert!((turn.top(TURN_S) + 90.0).abs() < 1e-9);
+        turn.follow(2, None, 1.0);
+        assert!(turn.top(1.0 + TURN_S).rem_euclid(360.0) < 1e-9);
+        turn.follow(3, Stop::H9.top_deg(), 2.0);
+        turn.turn_to_twelve(3.0);
+        turn.follow(4, Stop::H9.top_deg(), 4.0);
+        assert!((turn.top(4.0 + TURN_S).rem_euclid(360.0) - 270.0).abs() < 1e-9);
     }
 }

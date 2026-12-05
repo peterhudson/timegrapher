@@ -82,7 +82,23 @@ pub fn points(readings: &[Reading]) -> Vec<(f64, f64, Option<f64>)> {
 /// dial facing you, degrees clockwise from 12H; none when no upright stop
 /// is read, and the dial keeps 12H at the top.
 pub fn rest_top_deg(readings: &[Reading]) -> Option<f64> {
-    readings.iter().rev().find_map(|r| r.position.top_deg())
+    rest_top_deg_heard(readings, &[])
+}
+
+/// [`rest_top_deg`] for a take whose readings are in table order, not
+/// the order heard: of the stops `heard` in turn, the upright one last
+/// heard that `readings` reads (Norm 158: a last stop cut short, with no
+/// reading, is passed over). With nothing `heard`, as `readings` are in
+/// turn.
+pub fn rest_top_deg_heard(readings: &[Reading], heard: &[Position]) -> Option<f64> {
+    if heard.is_empty() {
+        return readings.iter().rev().find_map(|r| r.position.top_deg());
+    }
+    heard
+        .iter()
+        .rev()
+        .filter(|p| readings.iter().any(|r| r.position == **p))
+        .find_map(|p| p.top_deg())
 }
 
 /// The table's Average over the upright positions of `readings`, s/d (core
@@ -487,5 +503,23 @@ mod tests {
         assert_eq!(picture(&read, None).top_deg, Some(225.0));
         assert_eq!(rest_top_deg(&read[..1]), Some(270.0));
         assert_eq!(rest_top_deg(&read[2..]), None);
+    }
+
+    /// Read in table order, the stop last heard is the one the Dial rests
+    /// at; one heard last but too short to read is passed over (Norm 158).
+    #[test]
+    fn at_rest_the_dial_turns_to_the_stop_last_heard_that_was_read() {
+        // Heard 7H30 then 9H; the table gives them 9H first.
+        let read = [
+            upright(Position::H9, 1.0, None),
+            upright(Position::H7h30, 2.0, None),
+        ];
+        let heard = [Position::H7h30, Position::H9];
+        assert_eq!(rest_top_deg_heard(&read, &heard), Some(270.0));
+        // Heard 9H then 3H, cut short: only 9H read.
+        let heard = [Position::H9, Position::H3, Position::CH];
+        assert_eq!(rest_top_deg_heard(&read[..1], &heard), Some(270.0));
+        assert_eq!(rest_top_deg_heard(&[], &heard), None);
+        assert_eq!(rest_top_deg_heard(&read, &[]), rest_top_deg(&read));
     }
 }

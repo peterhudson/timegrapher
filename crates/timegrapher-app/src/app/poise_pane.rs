@@ -78,6 +78,9 @@ const WAVE_GAP: f32 = 4.0;
 const LABEL_H: f32 = 14.0;
 /// How far out past the outer ring the hours' names sit, points.
 const HOUR_OUT: f32 = 14.0;
+/// The gap a ring's number keeps from an hour's name, past its backing,
+/// points (Hugh 136).
+const NAME_CLEAR: f32 = 2.0;
 
 /// The upright stops round the face, 45° apart, and the step between.
 fn hours() -> (usize, f64) {
@@ -193,28 +196,31 @@ impl TimegrapherApp {
     }
 
     /// The Dial turns to the stop being measured, the Position card's
-    /// while listening (#1993); with the take stopped or opened, to its
-    /// upright stop last read. Lying flat, or with no take on the Bench,
-    /// it stays where it is.
+    /// while listening (#1993); with the take stopped or opened, to the
+    /// upright stop last read of the readings shown, by core's rule
+    /// ([`poise_picture::rest_top_deg_heard`]). Lying flat it stays where it
+    /// is; a new take, or a clear Bench, with none read turns it to 12H at
+    /// the top (Hugh 136).
     fn dial_follows(&self, ctx: &egui::Context) {
-        let stop = if self.bench.recording.live.is_none() {
+        let top = if self.bench.recording.live.is_none() {
             None
         } else if self.running() {
-            Some(self.shown_position().core())
+            self.shown_position().core().top_deg()
+        } else if let Some(t) = self.poise_test() {
+            poise_picture::rest_top_deg(t.readings_so_far())
         } else {
-            // A take in one position has no stretches: it is the card's.
-            let mut heard: Vec<Position> = self.stretches_heard().map(|(_, p)| p).collect();
-            if heard.is_empty() {
-                heard.push(self.bench.take.position);
-            }
-            heard
+            // The take's table is in table order: core takes the stops in
+            // the order heard (Norm 158).
+            let heard: Vec<_> = self
+                .session
+                .stretches()
                 .into_iter()
-                .rev()
-                .map(Position::core)
-                .find(|p| p.top_deg().is_some())
+                .map(|(_, p)| p.core())
+                .collect();
+            poise_picture::rest_top_deg_heard(&self.poise_kept(ctx).unwrap_or_default(), &heard)
         };
         let mut turn = DialTurn::get(ctx);
-        turn.follow(stop, ctx.input(|i| i.time));
+        turn.follow(self.bench.recording.take_no, top, ctx.input(|i| i.time));
         turn.put(ctx);
     }
 
@@ -1682,26 +1688,42 @@ fn dial_ring(rect: egui::Rect) -> f32 {
 /// (#1993).
 fn dial_ring_at(rect: egui::Rect, top: f64) -> f32 {
     let (tall, wide) = case_reach(top);
+    // Turned, a name past the case can be the top or bottom: room for
+    // its lit box, out along its spoke, too (Walter 174).
+    let names_tall = names_reach(top).map(|p| p[1].abs()).fold(0.0, f64::max) as f32;
     (rect.height() / 2.0 - LABEL_ROOM)
         .min(rect.width() / 2.0 - LABEL_ROOM - 20.0)
         .min((rect.height() / 2.0 - CASE_CLEAR) / tall)
         .min((rect.width() / 2.0 - LABEL_ROOM) / wide)
+        .min((rect.height() / 2.0 - LIT_ROOM) / names_tall.max(f32::EPSILON))
+}
+
+/// The room a lit hour's name past the case needs above or below its
+/// middle, points: half its height, its box's margin, how far it is
+/// drawn out and the case's own clear gap.
+const LIT_ROOM: f32 = LABEL_H / 2.0 + crate::position_lanes::LIT_PAD_Y + LIT_OUT + CASE_CLEAR;
+
+/// The middle of each hour's name that the case moves past it, as a
+/// share of the outer ring's radius, turned so the hour at `top` is at
+/// the top (3H past the crown, the 45° stops past the lugs).
+fn names_reach(top: f64) -> impl Iterator<Item = [f64; 2]> + Clone {
+    let (n, step) = hours();
+    (0..n).filter_map(move |i| {
+        let deg = i as f64 * step;
+        let r = poise_case::label_r(deg, 1.0)?;
+        let a = deg.to_radians();
+        Some(poise_case::turned_point([r * a.sin(), -r * a.cos()], top))
+    })
 }
 
 /// How far the case reaches over the outer ring's radius, turned so the
 /// hour at `top` is at the top (#1993): up and down, and across, to the
 /// furthest of its outline, its crown's end and the hour names it moves
-/// (3H past the crown, the 45° stops past the lugs). With 12H at the top:
-/// down to its lugs' tips, and out to 3H's name.
+/// ([`names_reach`]). With 12H at the top: down to its lugs' tips, and
+/// out to 3H's name.
 fn case_reach(top: f64) -> (f32, f32) {
     let case = poise_case::case(1.0).turned(top);
-    let (n, step) = hours();
-    let names = (0..n).filter_map(|i| {
-        let deg = i as f64 * step;
-        let r = poise_case::label_r(deg, 1.0)?;
-        let a = deg.to_radians();
-        Some(poise_case::turned_point([r * a.sin(), -r * a.cos()], top))
-    });
+    let names = names_reach(top);
     let crown = poise_case::turned_point([poise_case::reach(1.0), 0.0], top);
     let far = |i: usize| {
         case.shapes
@@ -2036,9 +2058,11 @@ fn dial_grid(
             (deg, galley)
         })
         .collect();
+    // Each name with its clear gap round it: turned, a number on a
+    // level bearing would otherwise sit against one (Hugh 136).
     let mut name_boxes: Vec<egui::Rect> = names
         .iter()
-        .map(|(deg, g)| hour_name_box(dial, *deg, g.size()))
+        .map(|(deg, g)| hour_name_box(dial, *deg, g.size()).expand(NAME_CLEAR))
         .collect();
     name_boxes.extend_from_slice(keep_off);
     let (lo, hi, step) = dial.scale;
@@ -2060,9 +2084,16 @@ fn dial_grid(
         let size = painter
             .layout_no_wrap(text.clone(), small.clone(), pal.text)
             .size();
+        // Clear of the numbers placed too: turned, the bearing can run
+        // near level, and each backing would cover the next (Walter 174).
         if !clear_of(dial.at(bearing, r), size, &name_boxes) {
             continue;
         }
+        name_boxes.push(
+            egui::Align2::CENTER_CENTER
+                .anchor_size(dial.at(bearing, r), size)
+                .expand(BACKING),
+        );
         backed(
             painter,
             dial.at(bearing, r),
@@ -2122,12 +2153,12 @@ fn clear_of(at: egui::Pos2, size: Vec2, others: &[egui::Rect]) -> bool {
 /// chosen: by the hour at the top, the Dial's resting top named "12H"; in
 /// Hour Down, which has no H, by the hour at the bottom, the Dial's top
 /// named as the picture labels it, "6D" (#2940, Hugh 131). The Dial turns
-/// the stop being read to the top (#1993).
+/// the stop being read, or last read, to the top (#1993, Hugh 136).
 fn view_hints(names: super::position::Names) -> (&'static str, &'static str, String) {
     let top = hour_short_in(0.0, names);
     let dial = format!(
-        "Rate round a watch face, turned so the stop being read is at the top ({top} till \
-         one is), further out when faster"
+        "Rate round a watch face, turned so the stop being read, or last read, is at the top \
+         ({top} when none is), further out when faster"
     );
     match names {
         super::position::Names::HourDown => (
@@ -2713,8 +2744,8 @@ mod tests {
         let (field, plot, dial) = view_hints(Names::HourDown);
         assert_eq!(
             dial,
-            "Rate round a watch face, turned so the stop being read is at the top (6D till one \
-             is), further out when faster"
+            "Rate round a watch face, turned so the stop being read, or last read, is at the \
+             top (6D when none is), further out when faster"
         );
         assert_eq!(plot, "Rate along a line, the hour at the bottom across it");
         assert!(
@@ -2724,15 +2755,15 @@ mod tests {
         let (_, plot, dial) = view_hints(Names::Crown);
         assert_eq!(
             dial,
-            "Rate round a watch face, turned so the stop being read is at the top (12H till one \
-             is), further out when faster"
+            "Rate round a watch face, turned so the stop being read, or last read, is at the \
+             top (12H when none is), further out when faster"
         );
         assert_eq!(plot, "Rate along a line, the hour at the top across it");
     }
 
     /// Eight stops of a done take at `amp`°, its one heavy spot with 4H30
     /// at the top, as two tests far apart in amplitude agree on.
-    fn heavy_at_4h30(amp: f64) -> Vec<timegrapher_core::session::Reading> {
+    pub(super) fn heavy_at_4h30(amp: f64) -> Vec<timegrapher_core::session::Reading> {
         eight_stops()
             .into_iter()
             .map(|mut r| {
