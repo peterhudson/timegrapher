@@ -83,7 +83,7 @@ pub struct Calibre {
     /// repository, by path there (`<maker>/<calibre>/<file>`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<Asset>,
-    /// An escapement Timegrapher does not measure yet, from a cited
+    /// An escapement Open Timegrapher does not measure yet, from a cited
     /// source; absent for a Swiss lever (#1872).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escapement: Option<Escapement>,
@@ -141,7 +141,7 @@ pub const ESCAPEMENTS: [&str; 3] = ["co-axial", "pin lever", "detent"];
 
 impl Escapement {
     /// The short tag beside the calibre's name where it is listed, for an
-    /// escapement Timegrapher doesn't read for yet (#1872).
+    /// escapement Open Timegrapher doesn't read for yet (#1872).
     pub const TAG: &'static str = "Not supported yet";
 
     /// The short tag for a co-axial, read for in beta (#2313).
@@ -160,7 +160,7 @@ impl Escapement {
         })
     }
 
-    /// The escapement Timegrapher reads the calibre's takes for, where it
+    /// The escapement Open Timegrapher reads the calibre's takes for, where it
     /// reads for this one: the co-axial (beta, #2313). None for a pin
     /// lever or a detent, read as a Swiss lever's and said not supported.
     pub fn read_for(&self) -> Option<crate::escapement::Escapement> {
@@ -184,7 +184,7 @@ impl Escapement {
         }
         let kind = escapement_name(Some(&self.kind));
         format!(
-            "{kind} escapement: not supported yet. Timegrapher measures Swiss lever \
+            "{kind} escapement: not supported yet. Open Timegrapher measures Swiss lever \
              escapements only."
         )
     }
@@ -1644,7 +1644,7 @@ mod tests {
         assert_eq!(find("324").unwrap().balance.as_ref().unwrap().count, 4);
     }
 
-    /// A calibre with an escapement Timegrapher does not measure yet says
+    /// A calibre with an escapement Open Timegrapher does not measure yet says
     /// which one, from the fixed list, with a source that starts with its
     /// address (#1872); the Omega 2500, 3861, 8500, 8900 (#2313) and the
     /// 8806, 9900 and 9906 (#2617) are co-axial.
@@ -1706,7 +1706,7 @@ mod tests {
         };
         assert_eq!(
             detent.sentence(),
-            "Detent escapement: not supported yet. Timegrapher measures Swiss lever \
+            "Detent escapement: not supported yet. Open Timegrapher measures Swiss lever \
              escapements only."
         );
         assert_eq!(detent.tag(), Escapement::TAG);

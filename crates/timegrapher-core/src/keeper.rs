@@ -33,6 +33,13 @@ const PROFILE_MARGIN_S: f64 = 0.05;
 /// then, which can differ from the rate the whole reading settles on.
 const MAX_HELD_S: f64 = 600.0;
 
+/// What a [`Keeper`] is fed, in order: a block of sound, or a break
+/// before the next.
+enum Fed {
+    Sound(Vec<f32>),
+    Break,
+}
+
 /// Blocks of sound waiting for the Keeper's reading: enough to ride out a
 /// slow moment, few enough to hold little.
 const QUEUED_BLOCKS: usize = 256;
@@ -161,6 +168,12 @@ impl SecondReading {
         }
         self.buf.extend_from_slice(block);
         self.pos = e;
+    }
+
+    /// A break before sample `at` of the sound: the USB lines read the
+    /// sound after it as a stretch of its own ([`usbclock::Live::cut_at`]).
+    pub(crate) fn cut_at(&mut self, at: usize) {
+        self.usb.cut_at(at);
     }
 
     /// Samples read so far.
@@ -366,7 +379,7 @@ impl SecondReading {
             })
             .collect();
         let usb_clock =
-            usbclock::measure(self.usb.kept(), log.sample_rate).map(|c| StoredUsbClock {
+            usbclock::measure_parts(&self.usb.kept(), log.sample_rate).map(|c| StoredUsbClock {
                 ppm: c.ppm,
                 lines: c.lines,
                 spread_ppm: c.spread_ppm,
@@ -392,7 +405,7 @@ impl SecondReading {
 /// [`analysis_take::save`] writes. Nothing of the sound is written. The
 /// reading runs on threads of its own, so pushing only queues the block.
 pub struct Keeper {
-    tx: Option<mpsc::SyncSender<Vec<f32>>>,
+    tx: Option<mpsc::SyncSender<Fed>>,
     worker: Option<std::thread::JoinHandle<Result<Stored, AudioError>>>,
     checkpointed: Arc<Mutex<Checkpointed>>,
 }
@@ -427,7 +440,7 @@ pub struct Checkpoints {
 impl Keeper {
     /// Start keeping a take recorded as `how` says.
     pub fn start(how: KeepAs) -> Keeper {
-        let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(QUEUED_BLOCKS);
+        let (tx, rx) = mpsc::sync_channel::<Fed>(QUEUED_BLOCKS);
         let checkpointed = Arc::new(Mutex::new(Checkpointed::default()));
         let status = checkpointed.clone();
         let worker = std::thread::spawn(move || keep(&how, rx, status));
@@ -451,7 +464,17 @@ impl Keeper {
     pub fn push(&self, block: &[f32]) -> bool {
         self.tx
             .as_ref()
-            .is_some_and(|tx| tx.send(block.to_vec()).is_ok())
+            .is_some_and(|tx| tx.send(Fed::Sound(block.to_vec())).is_ok())
+    }
+
+    /// A break before the next block: sound may have been lost there, so
+    /// the USB lines read the sound after it as a stretch of its own, as
+    /// a saved take's are cut at its listed breaks (#2991). False once the
+    /// reading has stopped, as [`Keeper::push`].
+    pub fn cut(&self) -> bool {
+        self.tx
+            .as_ref()
+            .is_some_and(|tx| tx.send(Fed::Break).is_ok())
     }
 
     /// The take kept, once every block pushed is read.
@@ -520,7 +543,7 @@ fn in_step(how: &KeepAs) -> bool {
 /// one recording.
 fn keep(
     how: &KeepAs,
-    rx: mpsc::Receiver<Vec<f32>>,
+    rx: mpsc::Receiver<Fed>,
     status: Arc<Mutex<Checkpointed>>,
 ) -> Result<Stored, AudioError> {
     let cfg = &how.cfg;
@@ -538,10 +561,20 @@ fn keep(
         })
     });
     let mut swaps = 0;
+    // Where each break falls, samples fed before it.
+    let cuts = Arc::new(Mutex::new(Vec::new()));
+    let cut_at = cuts.clone();
     let feed = move |push: &mut dyn FnMut(&[f32]) -> bool| {
-        for block in rx {
-            if !push(&block) {
-                break;
+        let mut fed = 0usize;
+        for f in rx {
+            match f {
+                Fed::Sound(block) => {
+                    fed += block.len();
+                    if !push(&block) {
+                        break;
+                    }
+                }
+                Fed::Break => cut_at.lock().unwrap_or_else(|e| e.into_inner()).push(fed),
             }
         }
         Ok(())
@@ -576,6 +609,9 @@ fn keep(
         },
         in_step(how),
     )?;
+    for &at in cuts.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        second.cut_at(at);
+    }
     Ok(second.finish(
         log,
         cfg,

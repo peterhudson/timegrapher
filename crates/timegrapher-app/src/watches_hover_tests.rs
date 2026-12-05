@@ -9,7 +9,7 @@ use super::*;
 #[test]
 fn a_takes_hover_names_the_engine_that_read_it() {
     let (version, source) = timegrapher_core::library::engine();
-    let line = format!("Read by Timegrapher {version}, engine {source}");
+    let line = format!("Read by Open Timegrapher {version}, engine {source}");
     assert_eq!(engine_line(), line);
     let take = Take {
         name: "test".into(),
@@ -58,7 +58,7 @@ fn a_takes_hover_names_the_engine_that_read_it() {
         TakeReading::Read(Err("no beats".into())),
     ] {
         let h = hover(state);
-        assert!(!h.contains("Read by Timegrapher"), "{h}");
+        assert!(!h.contains("Read by Open Timegrapher"), "{h}");
     }
 }
 

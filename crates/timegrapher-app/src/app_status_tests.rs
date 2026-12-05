@@ -55,7 +55,7 @@ fn update_popup_keeps_download_in_place_and_opens_the_release() {
         vec![egui::Event::PointerMoved(pos), button(true), button(false)]
     };
     frame(vec![]);
-    let link = text_rect(&frame(vec![]), "Timegrapher 1.0.1 Available…");
+    let link = text_rect(&frame(vec![]), "Open Timegrapher 1.0.1 Available…");
     frame(click(link.center()));
     // Let the popup measure itself and settle above the status bar.
     frame(vec![]);

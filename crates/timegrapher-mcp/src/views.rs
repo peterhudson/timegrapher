@@ -506,7 +506,7 @@ pub fn resource() -> Value {
     json!({
         "uri": URI,
         "name": "charts",
-        "title": "Timegrapher Charts",
+        "title": "Open Timegrapher Charts",
         "description": "The readings drawn as the timegrapher app draws them.",
         "mimeType": MIME,
     })

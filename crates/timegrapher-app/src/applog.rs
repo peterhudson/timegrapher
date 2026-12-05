@@ -28,7 +28,7 @@ const LOGS: &str = "logs";
 /// Version, build and platform, for the log and a crash record.
 pub fn version() -> String {
     format!(
-        "Timegrapher {} on {} {}",
+        "Open Timegrapher {} on {} {}",
         env!("TIMEGRAPHER_LONG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH
@@ -237,7 +237,7 @@ mod tests {
             text.contains("index out of bounds") && text.contains("48000 Hz"),
             "{text}"
         );
-        assert!(text.starts_with("Timegrapher "), "{text}");
+        assert!(text.starts_with("Open Timegrapher "), "{text}");
         assert!(fs::read_to_string(dir.join(LOGS).join(LOG))
             .unwrap()
             .contains("microphone opened"));

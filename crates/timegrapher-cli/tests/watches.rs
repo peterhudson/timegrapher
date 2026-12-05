@@ -286,7 +286,7 @@ fn watches_prints_text_and_says_when_there_is_nothing_to_list() {
     let out = run(&["watches", "list", "--library", &empty.to_string_lossy()]);
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("not a Timegrapher library"), "{err}");
+    assert!(err.contains("not an Open Timegrapher library"), "{err}");
     assert!(!empty.join("library.toml").exists());
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(config_dir());

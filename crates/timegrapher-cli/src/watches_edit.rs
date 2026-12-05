@@ -160,7 +160,7 @@ fn open(library: Option<&Path>, to_add: bool) -> Result<Library, String> {
     let root = root(library)?;
     if !Library::is_library(&root) {
         return Err(format!(
-            "{} is not a Timegrapher library (it has no {}); the app makes one with its \
+            "{} is not an Open Timegrapher library (it has no {}); the app makes one with its \
              first watch, and --library names one elsewhere",
             root.display(),
             library::LIBRARY_FILE

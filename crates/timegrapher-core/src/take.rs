@@ -862,8 +862,8 @@ pub fn correction(
     }
 }
 
-/// The sound card's error read from the USB lines in the first of
-/// `files` ([`clock::usb_lines`]); `None` when the recording has none.
+/// The sound card's error read from the USB lines of `files`, a take's
+/// parts in order ([`clock::usb_lines`]); `None` when the recording has none.
 /// Lines that don't apply ([`UsbClock::applies`]) are given too:
 /// [`read_clock`] keeps them out of the clock and says why (#2298).
 pub fn usb(files: &[PathBuf]) -> Result<Option<UsbClock>, String> {
