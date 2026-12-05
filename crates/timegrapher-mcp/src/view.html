@@ -1041,10 +1041,13 @@ function poisePlot(pic, width) {
   return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(pic.hour_axis)}">${g}</svg>`;
 }
 
-// The dial: 12H at the top, the rate further out when faster, the scale's
-// ends at the inner and outer rings; the mean a dotted ring, the wave grey.
+// The dial: turned to core's `top_deg`, the upright stop last read at the
+// top as the watch sits in the stand facing you (#1993), else 12H; the rate
+// further out when faster, the scale's ends at the inner and outer rings;
+// the mean a dotted ring, the wave grey. The words stay upright.
 function poiseDial(pic, width) {
   const [lo, hi, step] = pic.axis;
+  const top = pic.top_deg || 0;
   const S = Math.min(width || 400, 420), c = S / 2;
   // Room round the ring for the hour names, moved out past the case.
   const far = Math.max(1, ...((POISE_CASE || {}).labels || []).map(([, f]) => f || 0));
@@ -1053,15 +1056,15 @@ function poiseDial(pic, width) {
   // outside the ring.
   const nameAt = (deg) => {
     const f = (((POISE_CASE || {}).labels || []).find(([d]) => Math.abs(d - deg) < 1e-6) || [])[1];
-    const r = f ? f * outer : outer + 16, a = (deg - 90) * Math.PI / 180;
+    const r = f ? f * outer : outer + 16, a = (deg - top - 90) * Math.PI / 180;
     return [c + r * Math.cos(a), c + r * Math.sin(a)];
   };
   const rad = (r) => inner + (r - lo) / (hi - lo) * (outer - inner);
   const xy = (deg, r) => {
-    const a = (deg - 90) * Math.PI / 180, q = rad(r);
+    const a = (deg - top - 90) * Math.PI / 180, q = rad(r);
     return [+(c + q * Math.cos(a)).toFixed(1), +(c + q * Math.sin(a)).toFixed(1)];
   };
-  let g = poiseCase(c, outer);
+  let g = poiseCase(c, outer, top);
   const n = Math.round((hi - lo) / step);
   // The ring numbers half way between two stops from the slowest hour, so
   // they keep off the spokes, the points and the mean's name there.
@@ -1111,13 +1114,19 @@ function poiseDial(pic, width) {
 // radius `outer`, fainter than the grid and drawn before it (#1762): every
 // shape outlined, then every shape's face over that so only the union's
 // outline shows, the crown's knurl, and the bezel last in the pane's colour.
-function poiseCase(c, outer) {
+// Turned round the middle so the hour at `top` is at the top, as core's
+// `poise_case::turned_point` turns it (#1993).
+function poiseCase(c, outer, top = 0) {
   if (!POISE_CASE) return "";
   const k = POISE_CASE.case;
-  const pts = (s) => s.map(([x, y]) => `${(c + x * outer).toFixed(1)},${(c + y * outer).toFixed(1)}`).join(" ");
+  const a = -top * Math.PI / 180, sn = Math.sin(a), cs = Math.cos(a);
+  const at = ([x, y]) => [c + (x * cs - y * sn) * outer, c + (x * sn + y * cs) * outer];
+  const pts = (s) => s.map((p) => at(p).map((v) => v.toFixed(1)).join(",")).join(" ");
   const shapes = k.shapes.map((s) => `<polygon points="${pts(s)}"/>`).join("");
-  const knurl = k.knurl.map(([[x1, y1], [x2, y2]]) =>
-    `<line x1="${(c + x1 * outer).toFixed(1)}" y1="${(c + y1 * outer).toFixed(1)}" x2="${(c + x2 * outer).toFixed(1)}" y2="${(c + y2 * outer).toFixed(1)}"/>`).join("");
+  const knurl = k.knurl.map(([p1, p2]) => {
+    const [x1, y1] = at(p1), [x2, y2] = at(p2);
+    return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
+  }).join("");
   return `<g class="poise-case" aria-hidden="true"><g fill="var(--case-line)" stroke="var(--case-line)" stroke-width="${2 * POISE_CASE.case_line}" stroke-linejoin="round">${shapes}</g>`
     + `<g fill="var(--case-face)">${shapes}</g><g stroke="var(--case-line)" stroke-width="${POISE_CASE.knurl_line}">${knurl}</g>`
     + `<circle cx="${c}" cy="${c}" r="${(k.bezel_r * outer).toFixed(1)}" fill="var(--card)" stroke="var(--case-line)" stroke-width="${POISE_CASE.bezel_line}"/></g>`;

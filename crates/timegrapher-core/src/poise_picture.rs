@@ -14,6 +14,10 @@ use serde::Serialize;
 pub const TITLE: &str = "Dynamic Poise";
 /// The plot's across axis: the hour at the top.
 pub const HOUR_AXIS: &str = "Hour at the top";
+/// How long a surface that turns the Dial to a new stop takes to ease
+/// it there, seconds: Hugh's spec on #1993, about 300 ms, long enough to
+/// see which way it turns, short enough not to hold the eye.
+pub const DIAL_TURN_S: f64 = 0.3;
 /// What the dial's top right says.
 pub const DIAL_KEY: &str = "Further out = faster, s/d";
 /// The key's row for the fitted wave.
@@ -71,6 +75,58 @@ pub fn points(readings: &[Reading]) -> Vec<(f64, f64, Option<f64>)> {
         .filter_map(|r| poise::point(r.position, &r.measurement))
         .map(|p| (p.angle_deg, p.rate_s_per_day, p.rate_se))
         .collect()
+}
+
+/// The hour the Dial turns to the top at rest (#1993): the upright stop
+/// last read in `readings`, as the watch is seen in the stand with the
+/// dial facing you, degrees clockwise from 12H; none when no upright stop
+/// is read, and the dial keeps 12H at the top.
+pub fn rest_top_deg(readings: &[Reading]) -> Option<f64> {
+    rest_top_deg_heard(readings, &[], &[])
+}
+
+/// Whether a stretch measured for `measured_s` seconds (past its settle,
+/// less what is masked) is read for the Dial to rest at: at least
+/// [`POSITION_MIN_S`], as the app's table reads a position. The one test
+/// of "read" for the Dial's rest, on a session's readings (the MCP view)
+/// and on the app's stretches heard alike (Max 130).
+///
+/// [`POSITION_MIN_S`]: crate::session::POSITION_MIN_S
+pub fn read_for_rest(measured_s: f64) -> bool {
+    measured_s >= crate::session::POSITION_MIN_S
+}
+
+/// [`rest_top_deg`] for a take whose readings are in table order, one
+/// row a position: of the stretches `heard` (position, settled start and
+/// end, seconds), the upright one last heard that was read itself, long
+/// enough past what is `masked` ([`POSITION_MIN_S`]) and its position
+/// read in `readings` ([`read_for_rest`]). A stop cut short is passed over even where the
+/// same stop was read earlier (Norm 158, Max 130). With nothing `heard`,
+/// as `readings` are in turn, each measured long enough to count.
+///
+/// [`POSITION_MIN_S`]: crate::session::POSITION_MIN_S
+pub fn rest_top_deg_heard(
+    readings: &[Reading],
+    heard: &[(Position, f64, f64)],
+    masked: &[(f64, f64)],
+) -> Option<f64> {
+    if heard.is_empty() {
+        return readings
+            .iter()
+            .rev()
+            .filter(|r| read_for_rest(r.measurement.measured_s()))
+            .find_map(|r| r.position.top_deg());
+    }
+    let mut heard = heard.to_vec();
+    heard.sort_by(|a, b| a.1.total_cmp(&b.1));
+    heard
+        .iter()
+        .rev()
+        .filter(|&&(p, a, b)| {
+            read_for_rest(b - a - crate::session::masked_within(masked, a, b))
+                && readings.iter().any(|r| r.position == p)
+        })
+        .find_map(|(p, _, _)| p.top_deg())
 }
 
 /// The table's Average over the upright positions of `readings`, s/d (core
@@ -234,6 +290,10 @@ pub struct Picture {
     pub title: &'static str,
     pub hour_axis: &'static str,
     pub dial_key: &'static str,
+    /// The hour the Dial turns to the top at rest: the upright stop last
+    /// read, degrees from 12H ([`rest_top_deg`], #1993); none, 12H at the
+    /// top, when no upright stop is read.
+    pub top_deg: Option<f64>,
     pub mean_title: &'static str,
     /// The measure the picture draws, as its column and chart are titled:
     /// "Rate".
@@ -298,6 +358,7 @@ pub fn picture(readings: &[Reading], fit: Option<&PoiseFit>) -> Picture {
         title: TITLE,
         hour_axis: HOUR_AXIS,
         dial_key: DIAL_KEY,
+        top_deg: rest_top_deg(readings),
         mean_title: AVERAGE,
         rate_title: crate::steadiness::SeriesKind::Rate.title(),
     }
@@ -454,5 +515,85 @@ mod tests {
         let p = picture(&[], None);
         assert!(p.points.is_empty() && p.wave.is_empty() && p.key.is_empty());
         assert!(p.mean.is_none() && p.fastest.is_none() && p.heavy.is_none());
+        assert_eq!(p.top_deg, None);
+    }
+
+    /// At rest the Dial turns to the upright stop last read, never a flat
+    /// one after it, and keeps 12H at the top with none read (#1993).
+    #[test]
+    fn at_rest_the_dial_turns_to_the_upright_stop_last_read() {
+        let read = [
+            upright(Position::H9, 1.0, None),
+            upright(Position::H7h30, 2.0, None),
+            upright(Position::CH, 3.0, None),
+        ];
+        assert_eq!(rest_top_deg(&read), Position::H7h30.top_deg());
+        assert_eq!(picture(&read, None).top_deg, Some(225.0));
+        assert_eq!(rest_top_deg(&read[..1]), Some(270.0));
+        assert_eq!(rest_top_deg(&read[2..]), None);
+    }
+
+    /// Read in table order, the stop last heard is the one the Dial rests
+    /// at; one heard last but too short to read is passed over (Norm 158).
+    #[test]
+    fn at_rest_the_dial_turns_to_the_stop_last_heard_that_was_read() {
+        // Heard 7H30 then 9H; the table gives them 9H first.
+        let read = [
+            upright(Position::H9, 1.0, None),
+            upright(Position::H7h30, 2.0, None),
+        ];
+        let heard = [(Position::H7h30, 0.0, 60.0), (Position::H9, 80.0, 140.0)];
+        assert_eq!(rest_top_deg_heard(&read, &heard, &[]), Some(270.0));
+        // Heard 9H, then 3H for 6 s: only 9H read.
+        let short = [(Position::H9, 0.0, 60.0), (Position::H3, 80.0, 86.0)];
+        assert_eq!(rest_top_deg_heard(&read[..1], &short, &[]), Some(270.0));
+        // Heard 3H, 9H, then 3H again cut short: 3H was read, but not
+        // that last time, so 9H (Max 130).
+        let read = [
+            upright(Position::H3, 1.0, None),
+            upright(Position::H9, 2.0, None),
+        ];
+        let again = [
+            (Position::H3, 0.0, 60.0),
+            (Position::H9, 80.0, 140.0),
+            (Position::H3, 160.0, 165.0),
+        ];
+        assert_eq!(rest_top_deg_heard(&read, &again, &[]), Some(270.0));
+        // Long enough, but masked down below the least: passed over too.
+        let long = [(Position::H9, 0.0, 60.0), (Position::H3, 80.0, 100.0)];
+        assert_eq!(rest_top_deg_heard(&read, &long, &[]), Some(90.0));
+        assert_eq!(
+            rest_top_deg_heard(&read, &long, &[(82.0, 95.0)]),
+            Some(270.0)
+        );
+        assert_eq!(rest_top_deg_heard(&[], &again, &[]), None);
+        assert_eq!(rest_top_deg_heard(&read, &[], &[]), rest_top_deg(&read));
+    }
+
+    /// A last stretch of 25 s, 5 s left past its settle: the session file
+    /// gives it a reading of its own, but the Dial rests at the stop
+    /// before it, in the picture as in the app's stretches heard (Max 130
+    /// at df57848).
+    #[test]
+    fn a_last_stretch_measured_under_the_least_is_passed_over_alike() {
+        let mut short = upright(Position::H3, 5.0, None);
+        short.measurement.start_s = 220.0;
+        short.measurement.end_s = 225.0;
+        short.measurement.masked_s = 0.0;
+        let read = [
+            upright(Position::H3, 1.0, None),
+            upright(Position::H9, 2.0, None),
+            short,
+        ];
+        assert_eq!(rest_top_deg(&read), Some(270.0));
+        assert_eq!(picture(&read, None).top_deg, Some(270.0));
+        let heard = [
+            (Position::H3, 20.0, 40.0),
+            (Position::H9, 180.0, 200.0),
+            (Position::H3, 220.0, 225.0),
+        ];
+        assert_eq!(rest_top_deg_heard(&read, &heard, &[]), Some(270.0));
+        assert!(read_for_rest(crate::session::POSITION_MIN_S));
+        assert!(!read_for_rest(5.0));
     }
 }

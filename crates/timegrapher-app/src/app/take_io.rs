@@ -96,6 +96,7 @@ impl TimegrapherApp {
         self.put_input_clock(None);
         self.bench.recording.live =
             Some(LiveAnalyzer::new(sample_rate, self.live_config()).with_figures_as_file());
+        self.bench.recording.take_no += 1;
         self.bench.recording.live_usb = Some(live_usb::LiveUsb::new(sample_rate));
         self.bench.recording.source_label = label;
         self.bench.panes_view.gutter_fresh = true;
@@ -444,6 +445,7 @@ impl TimegrapherApp {
         self.session.discard_recording();
         self.session.clear();
         self.bench.recording.live = None;
+        self.bench.recording.take_no += 1;
         self.restore_live_strip();
         self.put_masked(Vec::new());
         self.bench.take.opened_masks = None;
@@ -2498,6 +2500,7 @@ impl TimegrapherApp {
         );
         self.bench.take.opened_positions = Some(self.positions_now());
         self.bench.recording.live = Some(live);
+        self.bench.recording.take_no += 1;
         // The opened take's labels, not those drawn while it opened
         // (Walter's HOLD on #1239).
         self.bench.panes_view.gutter_fresh = true;

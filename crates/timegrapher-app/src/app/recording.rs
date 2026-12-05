@@ -38,6 +38,10 @@ pub(super) struct Recording {
     /// The input being opened for Listen, off the frame (#2698).
     pub(super) opening_input: Option<opening::Opening>,
     pub(super) live: Option<LiveAnalyzer>,
+    /// Counts the takes put on this bench, listened to, opened or the
+    /// Bench cleared, so what follows the take can tell a new one: the
+    /// Dynamic Poise dial's turn (#1993, Hugh 136).
+    pub(super) take_no: u64,
     pub(super) source_label: String,
     pub(super) batch: Option<Batch>,
     /// The Listen button since it last stood in for Stop: see
@@ -99,6 +103,7 @@ impl Default for Recording {
             capture: None,
             opening_input: None,
             live: None,
+            take_no: 0,
             source_label: String::new(),
             batch: None,
             listen_tap: None,

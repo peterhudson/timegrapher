@@ -17,12 +17,12 @@ settings.
 
 ## Installing
 
-The Mac disk image and the Windows zip each hold `Timegrapher.mcpb` in
+The Mac disk image and the Windows zip each hold `Open Timegrapher.mcpb` in
 their **Claude Desktop** folder. It holds both programs, so nothing else
 needs installing.
 
 1. On Windows, extract the whole zip first.
-2. Double-click `Timegrapher.mcpb`, or drag it into Claude Desktop's
+2. Double-click `Open Timegrapher.mcpb`, or drag it into Claude Desktop's
    window. Or, in Claude Desktop's settings, choose **Extensions**,
    **Advanced settings**, then **Install Extension…** and pick it.
 3. Choose **Install**. Claude Desktop says the extension isn't signed;

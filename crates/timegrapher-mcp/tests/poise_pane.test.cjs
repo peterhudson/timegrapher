@@ -150,3 +150,34 @@ test("Dial draws the watch case first, fainter than the grid, and moves the name
     context.POISE_CASE = null;
   }
 });
+
+test("Dial turns to core's top_deg: the stop last read at the top, the case with it, the words upright (#1993)", () => {
+  context.POISE_CASE = watchCase;
+  try {
+    const S = 400, outer = (S / 2 - 14) / 1.34;
+    const name = (svg, code) => {
+      const m = svg.match(new RegExp(`<text x="([\\d.]+)" y="([\\d.]+)" text-anchor="middle">${code}<`));
+      return [Number(m[1]), Number(m[2])];
+    };
+    const turned = context.poiseDial({ ...picture, top_deg: 270 }, S);
+    // 9H, crown down, at the top; 3H and its crown below the middle.
+    const [x9, y9] = name(turned, "9H");
+    assert.ok(Math.abs(x9 - S / 2) < 0.2 && y9 < S / 2 - outer, `9H at ${x9},${y9}`);
+    const [x3, y3] = name(turned, "3H");
+    assert.ok(Math.abs(x3 - S / 2) < 0.2 && Math.abs(y3 - 4 - (S / 2 + 1.34 * outer)) < 0.2, `3H at ${x3},${y3}`);
+    // The crown's shape turned with it: its end, 1.2 out, now straight down.
+    const crown = turned.match(/<polygon points="([^"]+)"\/>/g)[1];
+    const ys = [...crown.matchAll(/[\d.]+,([\d.]+)/g)].map((m) => Number(m[1]));
+    assert.ok(Math.abs(Math.max(...ys) - (S / 2 + 1.2 * outer)) < 0.2, crown);
+    // The 9H point straight above the middle.
+    assert.ok(/<circle cx="200(?:\.0)?" cy="[\d.]+" r="4.2"/.test(turned), turned);
+    // No word is turned.
+    assert.ok(!/rotate\(/.test(turned), "words upright");
+    // With none read, as before: 12H at the top.
+    assert.equal(context.poiseDial({ ...picture, top_deg: null }, S), context.poiseDial(picture, S));
+    const [, y12] = name(context.poiseDial(picture, S), "12H");
+    assert.ok(Math.abs(y12 - (S / 2 - outer - 16 + 4)) < 0.2, "12H at the top");
+  } finally {
+    context.POISE_CASE = null;
+  }
+});

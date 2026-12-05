@@ -1,9 +1,9 @@
-# Timegrapher User Guide
+# Open Timegrapher User Guide
 
-How to measure a mechanical watch with Timegrapher: every button, pane
+How to measure a mechanical watch with Open Timegrapher: every button, pane
 and function, what it does, and why you'd use it.
 
-Timegrapher states measured facts. It doesn't grade a watch or say what
+Open Timegrapher states measured facts. It doesn't grade a watch or say what
 is wrong with it. Interpreting the facts is the watchmaker's job; this
 guide explains what each fact means and where it can mislead.
 
