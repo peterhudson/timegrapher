@@ -305,3 +305,53 @@ fn the_poise_reports_words_name_hours_as_chosen() {
         "6H at the top is 12 Down: {down}"
     );
 }
+
+/// Each position's figures carry their ± in the Positions Test report as
+/// the app's table writes its cells, rounded up at the figure's place,
+/// and the largest beat error carries its position's (Norm 138 on #2885,
+/// #2893). A figure with no ± stands alone; From Average has none.
+#[test]
+fn a_positions_figures_and_the_largest_carry_their_pms() {
+    use crate::session::{BeatErrorSource::Unlock as U, FigureSes};
+    let f = |p, rate, be, ses| (p, Some(rate), Some(285.0), Some(be), Some(U), ses);
+    let pms = FigureSes {
+        rate: Some(0.31),
+        amplitude: Some(1.2),
+        beat_error: Some(0.034),
+    };
+    let figures = [
+        f(Position::CH, 4.0, 0.20, FigureSes::NONE),
+        f(Position::H6, -2.0, 0.70, pms),
+    ];
+    let text = positions_of(&Header::default(), &figures, None, &Position::ALL, &[]);
+    let row = |name: &str| {
+        text.lines()
+            .find(|l| l.starts_with(name))
+            .unwrap_or_else(|| panic!("{name} in {text}"))
+            .split("  ")
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        row("Crown Left"),
+        [
+            "Crown Left (CL, 6H)",
+            "-2.0 ± 0.4",
+            "-3.0",
+            "285 ± 2",
+            "0.70 ± 0.04"
+        ],
+        "{text}"
+    );
+    assert_eq!(
+        row("Dial Up"),
+        ["Dial Up (DU)", "+4.0", "+3.0", "285", "0.20"],
+        "{text}"
+    );
+    let largest = text.lines().find(|l| l.starts_with("Largest beat error"));
+    assert!(
+        largest.is_some_and(|l| l.ends_with("0.70 ± 0.04 ms in Crown Left (CL, 6H)")),
+        "{text}"
+    );
+}

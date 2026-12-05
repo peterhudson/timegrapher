@@ -2849,6 +2849,7 @@ mod tests {
             amplitude_deg: Some(280.0),
             beat_error_ms: Some(0.2),
             beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
+            ses: timegrapher_core::session::FigureSes::NONE,
         };
         let full = crate::guided::FullWind {
             wind_h: None,

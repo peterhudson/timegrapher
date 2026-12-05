@@ -1626,9 +1626,10 @@ pub struct PositionValue {
     pub beat_error_ms: Option<f64>,
     /// Readings averaged into this value.
     pub readings: usize,
-    /// The ± of each figure ([`FigureSes`], #2085). Not yet in the JSON:
-    /// the reports and the MCP view give no ± on these (#2893).
-    #[serde(skip)]
+    /// The ± of each figure ([`FigureSes`], #2085): in the JSON,
+    /// `rate_se_s_per_day`, `amplitude_se_deg` and `beat_error_se_ms`
+    /// beside the figures (#2893).
+    #[serde(flatten)]
     pub ses: FigureSes,
     /// Source and input counts for this aggregate's beat-error statistic.
     pub beat_error_source: Option<BeatErrorSource>,
@@ -1667,6 +1668,11 @@ pub struct StateIndices {
     /// The largest unsigned beat error over the positions, and its
     /// position ([`largest_beat_error`], #2364).
     pub beat_error_max: Option<LargestBeatError>,
+    /// The ± of `beat_error_max`, ms: its named position's
+    /// `beat_error_se_ms` ([`StateIndices::beat_error_max_se`], Norm 138
+    /// on #2885); `None` where there is no largest or that figure has no
+    /// ± (#2893). Set where the state is built; the JSON's copy.
+    pub beat_error_max_se_ms: Option<f64>,
     /// Source and input counts for this aggregate's beat-error statistic.
     pub beat_error_source: Option<BeatErrorSource>,
     pub beat_error_sources: BeatErrorSources,

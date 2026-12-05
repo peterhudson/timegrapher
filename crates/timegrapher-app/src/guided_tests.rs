@@ -48,6 +48,7 @@ fn the_full_wind_tests_offered_are_those_from_12_to_36_hours_ago() {
                 amplitude_deg: None,
                 beat_error_ms: None,
                 beat_error_source: None,
+                ses: timegrapher_core::session::FigureSes::NONE,
             }],
         };
         std::fs::write(take.join(RESULTS_FILE), f.to_json()).unwrap();
@@ -78,6 +79,7 @@ fn a_full_wind_choice_says_when_and_what_it_measured() {
         amplitude_deg: None,
         beat_error_ms: None,
         beat_error_source: None,
+        ses: timegrapher_core::session::FigureSes::NONE,
     };
     let mut f = FullWind {
         wind_h: None,
@@ -1275,6 +1277,7 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         amplitude_deg: Some(amp),
         beat_error_ms: None,
         beat_error_source: None,
+        ses: timegrapher_core::session::FigureSes::NONE,
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -1327,6 +1330,7 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
         amplitude_deg: Some(280.0),
         beat_error_ms: None,
         beat_error_source: None,
+        ses: timegrapher_core::session::FigureSes::NONE,
     };
     let full = FullWind {
         format: RESULTS_FORMAT.into(),
@@ -1532,6 +1536,51 @@ fn an_opened_24_hour_halfs_results_are_saved_as_the_pane_shows_them() {
     assert!(text.contains(&against), "{text}");
     assert!(csv.contains(&format!("Rate at {h} (s/d)")), "{csv}");
     assert!(text.contains("Watch       Test Watch\n"), "{text}");
+}
+
+/// A saved test keeps each reading's ±s, so opened again it writes the
+/// ±s it was shown with (Norm 157 on #2995): the saved rows carry the
+/// readings' own (`FigureSes::of`), under the JSON's names, and survive a
+/// save and a read; the report of the opened half gives the live one's
+/// "± " cells. A save from before has none, and reads with no ±.
+#[test]
+fn a_saved_half_keeps_its_readings_pms() {
+    let about = About {
+        watch: "Test Watch".into(),
+        bph: Some(28800),
+        lift_angle_deg: 52.0,
+        ..About::default()
+    };
+    let readings = six_readings();
+    let mut t = Test::new();
+    t.readings = Some(readings.clone());
+    let s = t.kept(&about).unwrap();
+    for (k, r) in s.positions.iter().zip(&readings) {
+        assert_eq!(k.ses, FigureSes::of(&r.measurement), "{}", k.position);
+    }
+    assert!(
+        s.positions.iter().any(|k| k.ses.amplitude.is_some()),
+        "the readings have a ± to keep: {:?}",
+        s.positions
+    );
+    let json = serde_json::to_string(&s).unwrap();
+    assert!(json.contains("\"amplitude_se_deg\":"), "{json}");
+    let back: FullWind = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.positions, s.positions);
+    let text = saved_report_text(&back, &About::default(), true, None);
+    let live = report_text(&t, &about, true, None).unwrap();
+    // The table: the block under the heading that opens with its header.
+    let table = |t: &str| {
+        t.split("\n\n")
+            .find(|b| b.starts_with("Position "))
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(table(&text).contains(" ± "), "{text}");
+    assert_eq!(table(&text), table(&live));
+    let old = r#"{"position":"DU","rate_s_per_day":1.0,"amplitude_deg":270.0,"beat_error_ms":0.8,"beat_error_source":"unlock"}"#;
+    let row: KeptRow = serde_json::from_str(old).unwrap();
+    assert_eq!(row.ses, FigureSes::NONE);
 }
 
 /// When the full-wind test a saved 24 hour half was set against began.

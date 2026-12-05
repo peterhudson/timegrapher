@@ -190,6 +190,7 @@ pub(super) fn kept_rows(table: &guided::FreeTable) -> Vec<guided::KeptRow> {
                 amplitude_deg: m.amplitude_deg,
                 beat_error_ms: m.beat_error(),
                 beat_error_source: m.beat_error_source,
+                ses: timegrapher_core::session::FigureSes::of(m),
             })
         })
         .collect()
