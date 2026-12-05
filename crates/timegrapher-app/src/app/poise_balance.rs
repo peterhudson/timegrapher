@@ -254,7 +254,12 @@ pub(super) fn balance_tools(ui: &mut egui::Ui, input: &BalanceIn) -> Option<Bala
     let mut action = None;
     let b = input.balance.as_ref()?;
     let hint = kind_hint(b.kind, input.from_calibre.as_deref());
-    theme::tool_field(ui, "Balance", &hint, |ui| {
+    // The field's name leads its own hover, so the hint without it.
+    let field = |h: &str, name: &str| {
+        let lead = format!("{name}: ");
+        h.strip_prefix(lead.as_str()).unwrap_or(h).to_string()
+    };
+    theme::tool_field(ui, "Balance", &field(&hint, "Balance"), |ui| {
         let mut kind = b.kind;
         egui::ComboBox::from_id_salt("poise balance kind")
             .selected_text(kind.words())
@@ -272,7 +277,8 @@ pub(super) fn balance_tools(ui: &mut egui::Ui, input: &BalanceIn) -> Option<Bala
     });
     if b.kind.has_screws() {
         let hint = count_hint(b.kind);
-        theme::tool_field(ui, b.kind.count_words(), &hint, |ui| {
+        let words = b.kind.count_words();
+        theme::tool_field(ui, words, &field(&hint, words), |ui| {
             let mut n = b.screws_back_deg.len();
             egui::ComboBox::from_id_salt("poise screw count")
                 .width(48.0)

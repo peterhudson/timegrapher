@@ -613,6 +613,9 @@ fn picture_block(
     (shown, unfitted, balance): ([bool; 3], &str, Option<&BalanceIn>),
     (bottom, second): (f32, Option<&Second<'_>>),
 ) -> Option<BalanceAction> {
+    // The headline's top level with the table's header beside it (Hugh
+    // 129 on #2967).
+    ui.add_space(guided::head_text_top(ui));
     match second {
         Some(s) => two_words(ui, fit, s, unfitted),
         None => words(ui, fit, unfitted),
@@ -2063,6 +2066,10 @@ fn poise_new_test_hint(names: super::position::Names) -> String {
          upright positions."
     )
 }
+
+#[cfg(test)]
+#[path = "poise_layout_tests.rs"]
+mod layout_tests;
 
 #[cfg(test)]
 #[path = "poise_hover_tests.rs"]

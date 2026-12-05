@@ -48,6 +48,31 @@ fn drawn(
     out
 }
 
+/// The balance's toolbar controls drawn in a row, a frame for each of
+/// `events` (two at least): their shapes and what a press asked for.
+fn tools(
+    input: &BalanceIn,
+    events: &[Vec<egui::Event>],
+) -> (Vec<egui::epaint::ClippedShape>, Option<BalanceAction>) {
+    let ctx = themed();
+    let mut out = (Vec::new(), None);
+    for f in 0..events.len().max(2) {
+        let raw = egui::RawInput {
+            events: events.get(f).cloned().unwrap_or_default(),
+            time: Some(f as f64),
+            ..Default::default()
+        };
+        let mut action = None;
+        let full = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                action = ui.horizontal(|ui| balance_tools(ui, input)).inner;
+            });
+        });
+        out = (full.shapes, action.or(out.1));
+    }
+    out
+}
+
 fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Pos2)> {
     shapes
         .iter()
@@ -152,15 +177,18 @@ fn heavy_with_12h_at_the_top_is_drawn_at_the_bottom() {
     assert!(text_at(&shapes, "Heavy").y > c.y + 20.0);
     assert!(text_at(&shapes, "Light").y < c.y - 20.0);
     assert!(text_at(&shapes, "12H").y < c.y);
-    assert!(texts(&shapes).iter().any(|t| t.0 == "Seen from the back"));
+    // Its title is the pane's caption over it now (Hugh 129 on #2967).
+    assert!(!texts(&shapes).iter().any(|t| t.0 == "Seen from the back"));
 }
 
+/// With no heavy spot named the drawing names none: the Heavy spot row
+/// over the pictures says so (Hugh 129 on #2967: one fact, one place).
 #[test]
 fn with_no_heavy_spot_named_the_balance_is_bare() {
     let (shapes, _, _) = drawn(&input(Some(screwed(6))), None, 400.0, &[]);
     let words: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
     assert!(
-        words.contains(&"No heavy spot named".to_string()),
+        !words.contains(&"No heavy spot named".to_string()),
         "{words:?}"
     );
     assert!(!words.iter().any(|w| w == "Heavy" || w == "Light"));
@@ -351,7 +379,9 @@ fn an_answer_with_no_share_is_in_the_row_and_its_sentence_in_the_hover() {
 }
 
 /// With no watch, the balance is a plain rim with nothing to set; with
-/// one, its kind, its screw count and Record Trial… sit under it.
+/// one, its screws are drawn, and its kind, screw count and Record Trial…
+/// are in the pane's toolbar, never under the drawing (Hugh 129 on #2967;
+/// the toolbar's own test is in poise_layout_tests.rs).
 #[test]
 fn the_controls_show_only_with_a_watch() {
     let (shapes, _, _) = drawn(&input(None), Some(0.0), 400.0, &[]);
@@ -362,9 +392,10 @@ fn the_controls_show_only_with_a_watch() {
     assert!(screws(&shapes).is_empty());
     let (shapes, _, _) = drawn(&input(Some(screwed(6))), Some(0.0), 400.0, &[]);
     let words: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
-    for w in ["Screws", "Screw Count", "6", "Record Trial…"] {
-        assert!(words.contains(&w.to_string()), "{w} in {words:?}");
+    for w in ["Screws", "Screw Count", "Record Trial…"] {
+        assert!(!words.contains(&w.to_string()), "{w} in {words:?}");
     }
+    assert_eq!(screws(&shapes).len(), 6);
 }
 
 /// Synthetic upright positions, eight 45° apart, of a heavy spot `u`
@@ -603,19 +634,20 @@ fn a_rims_level_is_clear_of_its_wedge_and_no_amount_draws_none() {
     }
 }
 
-/// Record Trial… stays whole in a narrow Balance view of screws: the
-/// controls take two rows there (Walter 96 on #2690).
+/// A narrow Balance view of screws keeps every screw inside it, with
+/// nothing under the drawing: Record Trial… is the toolbar's, which folds
+/// it whole into "…" (Walter 96 on #2690; Hugh 129 on #2967).
 #[test]
 fn the_controls_stay_inside_a_narrow_view() {
     for size in [260.0, 330.0, 420.0, 600.0] {
         let inp = input(Some(screwed(16)));
         let (shapes, _, rect) = drawn(&inp, Some(0.0), size, &[]);
-        let r = text_rect(&shapes, "Record Trial…");
-        assert!(rect.contains_rect(r), "{size}: {r:?} in {rect:?}");
+        assert!(!texts(&shapes).iter().any(|t| t.0 == "Record Trial…"));
         let screws = screws(&shapes);
+        assert_eq!(screws.len(), 16);
         assert!(
-            screws.iter().all(|s| s.0.y < r.top()),
-            "{size}: under the drawing"
+            screws.iter().all(|s| rect.contains(s.0)),
+            "{size}: inside the view"
         );
     }
 }
@@ -743,10 +775,10 @@ fn a_watch_starts_from_its_calibres_balance_until_it_keeps_its_own() {
 fn the_kind_drop_downs_hover_names_the_calibres_parts() {
     let mut inp = input(Some(Balance::new(Kind::Nuts)));
     inp.from_calibre = Some("Rolex 3135".into());
-    let (shapes, _, _) = drawn(&inp, None, 420.0, &[]);
+    let (shapes, _) = tools(&inp, &[]);
     let at = text_at(&shapes, "Nuts");
     let over = vec![egui::Event::PointerMoved(at)];
-    let (shapes, _, _) = drawn(&inp, None, 420.0, &[over, vec![], vec![], vec![]]);
+    let (shapes, _) = tools(&inp, &[over, vec![], vec![], vec![]]);
     let want = kind_hint(Kind::Nuts, Some("Rolex 3135"));
     assert!(want.contains("nuts evenly spaced"));
     let words: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
@@ -1439,7 +1471,7 @@ fn nuts_and_weights_are_named_in_the_dialog_and_the_count() {
             act: kind.acts()[0],
         };
         assert_eq!(trial_place(&d), place);
-        let (shapes, _, _) = drawn(&input(Some(b)), None, 420.0, &[]);
+        let (shapes, _) = tools(&input(Some(b)), &[]);
         let words: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
         assert!(words.contains(&count.to_string()), "{words:?}");
         assert!(words.contains(&kind.words().to_string()), "{words:?}");
