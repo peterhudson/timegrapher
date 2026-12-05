@@ -678,7 +678,7 @@ pub fn poise_turn(names: Names) -> &'static str {
 /// where it begins: "from 9H at the top: 9H, 7H30 … and 10H30", or in Hour
 /// Down "from 3 Down (3D): 3D, 1:30D … and 4:30D".
 fn poise_stops(names: Names) -> String {
-    use timegrapher_core::position_names::{hour_at_top_in, hour_short_in};
+    use timegrapher_core::position_names::hour_short_in;
     use timegrapher_core::session::Position;
     let deg = |p: Position| p.top_deg().expect("an upright stop");
     let codes: Vec<String> = Position::UPRIGHT
@@ -688,9 +688,19 @@ fn poise_stops(names: Names) -> String {
     let (last, rest) = codes.split_last().expect("eight stops");
     format!(
         "from {}: {} and {last}",
-        hour_at_top_in(deg(Position::UPRIGHT[0]), names),
+        poise_first_stop(names),
         rest.join(", ")
     )
+}
+
+/// Where a Dynamic Poise test begins, the first of the stops in the order
+/// the test turns them, as the help, the pane's about text and New Test's
+/// hover name it: "9H at the top", or "3 Down (3D)" in Hour Down (core
+/// `hour_at_top_in`, #2940).
+pub fn poise_first_stop(names: Names) -> String {
+    use timegrapher_core::session::Position;
+    let first = Position::UPRIGHT[0].top_deg().expect("an upright stop");
+    timegrapher_core::position_names::hour_at_top_in(first, names)
 }
 
 fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
@@ -1153,7 +1163,8 @@ mod tests {
         for line in dynamic_poise(Names::HourDown) {
             let b = line.as_bytes();
             assert!(
-                !b.windows(2).any(|w| w[0].is_ascii_digit() && w[1] == b'H'),
+                !b.windows(2).any(|w| w[0].is_ascii_digit() && w[1] == b'H')
+                    && !line.contains("at the top"),
                 "an H code in Hour Down: {line:?}"
             );
         }
