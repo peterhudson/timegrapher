@@ -250,6 +250,17 @@ fn lane_svg(
             esc(unit)
         );
     }
+    // The ± as a bar through the dot, its ends core's (`Lane::bar`, a
+    // beat error's stopped at 0), as the app draws it (#2085, #2893).
+    if let Some([lo, hi]) = l.bar {
+        let _ = write!(
+            s,
+            r#"<line class="pm" x1="{:.1}" x2="{:.1}" y1="{cy:.1}" y2="{cy:.1}"><title>{}</title></line>"#,
+            x(lo),
+            x(hi),
+            esc(&l.hover)
+        );
+    }
     if let Some(v) = l.value {
         let _ = write!(
             s,
@@ -396,10 +407,10 @@ fn indices_table(states: &[StateIndices], names: PositionNames) -> String {
         (
             "Largest beat error",
             &|st| {
-                st.beat_error_max
-                    .map_or_else(|| "-".into(), |m| esc(&m.words_in(names)))
+                st.beat_error_max_words(names)
+                    .map_or_else(|| "-".into(), |w| esc(&w))
             },
-            "largest unsigned beat error over the positions, ms, and its position",
+            "largest unsigned beat error over the positions, ms, with its ± where there is one, and the position it was read in",
         ),
     ];
     for (name, f, what) in rows {
@@ -904,7 +915,7 @@ svg {{ width: 100%; height: auto; display: block; }}
 .evidence {{ font-variant-numeric: tabular-nums; }}
 .grid {{ stroke: var(--rule); stroke-width: 1; }} .axis {{ stroke: var(--muted); stroke-width: 1; }}
 .tick {{ fill: var(--text2); font-size: 11px; }} .label {{ fill: var(--text2); font-size: 11px; }}
-.dot {{ fill: var(--series); }} .ref {{ fill: none; stroke: var(--ref); stroke-width: 2; }}
+.dot {{ fill: var(--series); }} .pm {{ stroke: var(--series); stroke-width: 1.5; }} .ref {{ fill: none; stroke: var(--ref); stroke-width: 2; }}
 .hollow {{ fill: var(--surface); stroke: var(--series); stroke-width: 1.5; }} .move {{ stroke: var(--text2); stroke-width: 1.2; }} .arrowhead {{ fill: var(--text2); }}
 .average {{ stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 4 3; }} .leader {{ fill: none; stroke: var(--muted); stroke-width: 1; }} .namebox {{ fill: var(--surface); }}
 .lane {{ fill: var(--text); font-size: 11px; }} .group {{ fill: var(--text2); font-size: 11px; font-weight: 600; }}
@@ -950,6 +961,75 @@ mod tests {
         assert_eq!(code_shown(Position::H3, Crown), "3H");
         assert!(indices_table(&[], HourDown).contains("12D minus DU, seconds per day"));
         assert!(indices_table(&[], Crown).contains("6H minus CH, seconds per day"));
+    }
+
+    /// A lane's ± is drawn as a bar at core's ends (`Lane::bar`: a beat
+    /// error's stopped at 0, never below the axis), and a lane with no ±
+    /// gets none (#2893).
+    #[test]
+    fn a_lanes_pm_is_a_bar_at_cores_ends() {
+        use timegrapher_core::session::{BeatErrorSource, FigureSes};
+        let fig = |p, se| {
+            (
+                p,
+                Some(1.0),
+                Some(280.0),
+                Some(0.02),
+                Some(BeatErrorSource::Unlock),
+                FigureSes {
+                    beat_error: se,
+                    ..FigureSes::NONE
+                },
+            )
+        };
+        let st = session::sourced_indices(
+            Some(0.0),
+            &[fig(Position::CH, Some(0.16)), fig(Position::H6, None)],
+        );
+        let line = timegrapher_core::position_line::position_line(&st, None, SeriesKind::BeatError);
+        let [lo, hi, _] = line.axis.unwrap();
+        let x = |v: f64| ML + (W - ML - MR) * (v - lo) / (hi - lo);
+        let svg = position_line_svg(&line, &[], "t");
+        let bars: Vec<&str> = svg.matches(r#"<line class="pm""#).collect();
+        assert_eq!(bars.len(), 1, "{svg}");
+        let want = format!(r#"<line class="pm" x1="{:.1}" x2="{:.1}""#, x(0.0), x(0.18));
+        assert!(svg.contains(&want), "{want} in {svg}");
+    }
+
+    /// The characteristic values' Largest beat error row gives the
+    /// largest with its position's ±, as core writes it, and the figure
+    /// alone where that position has none (Vernon 211 on #2995, #2893).
+    #[test]
+    fn the_largest_beat_error_row_gives_its_pm() {
+        use timegrapher_core::session::{BeatErrorSource::Unlock, FigureSes};
+        let row = |p, be, se| {
+            let ses = FigureSes {
+                beat_error: se,
+                ..FigureSes::NONE
+            };
+            (p, Some(1.0), Some(280.0), Some(be), Some(Unlock), ses)
+        };
+        let table = |se| {
+            let st = session::sourced_indices(
+                Some(0.0),
+                &[
+                    row(Position::CH, 0.2, Some(0.01)),
+                    row(Position::H6, 0.7, se),
+                ],
+            );
+            indices_table(&[st], PositionNames::Crown)
+        };
+        let cell = |t: &str| {
+            let at = t.find("<tr><th>Largest beat error</th>").unwrap();
+            let td = &t[at..];
+            let from = td.find(r#"<td class="num">"#).unwrap() + r#"<td class="num">"#.len();
+            td[from..from + td[from..].find("</td>").unwrap()].to_string()
+        };
+        assert_eq!(
+            cell(&table(Some(0.031))),
+            "0.70 ± 0.04 ms in Crown Left (CL, 6H)"
+        );
+        assert_eq!(cell(&table(None)), "0.70 ms in Crown Left (CL, 6H)");
     }
 
     fn reading(ppm: Option<f64>, position: Position) -> Reading {

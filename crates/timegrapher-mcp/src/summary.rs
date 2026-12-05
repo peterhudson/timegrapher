@@ -557,9 +557,17 @@ fn characteristic_values(s: &Value) -> String {
             position,
             beat_error_ms,
         };
+        // With its ± (`beat_error_max_se_ms`, its position's, #2893),
+        // written as core writes it under a table.
+        let se = s["beat_error_max_se_ms"].as_f64();
         parts.push(format!(
-            "- largest unsigned beat error over the positions: {} (beat_error_max)",
-            m.words()
+            "- largest unsigned beat error over the positions: {} (beat_error_max{})",
+            m.words_pm_in(se, timegrapher_core::position_names::PositionNames::Crown),
+            if se.is_some() {
+                ", beat_error_max_se_ms"
+            } else {
+                ""
+            }
         ));
     }
     format!("Characteristic values{at}:\n{}", parts.join("\n"))
@@ -747,6 +755,25 @@ mod tests {
         );
         let s = lead(&doc(Value::Null)).unwrap();
         assert!(!s.contains("beat_error_max"), "{s}");
+    }
+
+    /// The largest beat error carries its ± as core writes it, rounded
+    /// up (`beat_error_max_se_ms`, its position's, #2893), and names the
+    /// field it is read from.
+    #[test]
+    fn the_largest_beat_error_carries_its_pm() {
+        let doc = json!({
+            "schema": "timegrapher.session/1",
+            "readings": [],
+            "report": { "states": [{ "wind_h": 0.0,
+                "beat_error_max": { "position": "6H", "beat_error_ms": 0.7 },
+                "beat_error_max_se_ms": 0.031 }] },
+        });
+        let s = lead(&doc).unwrap();
+        assert!(
+            s.contains("- largest unsigned beat error over the positions: 0.70 ± 0.04 ms in Crown Left (CL, 6H) (beat_error_max, beat_error_max_se_ms)"),
+            "{s}"
+        );
     }
 
     #[test]

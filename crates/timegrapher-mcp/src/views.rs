@@ -354,7 +354,9 @@ fn pm_of(se: &Value, digits: usize) -> Value {
 /// own, and under `digits` the decimals each figure is written to
 /// (`library::figure_digits`: its fixed place, #1470): for
 /// `analyze`, the whole file's rate, amplitude and beat error and each take
-/// reading's, in the take's order; for a live reading, its amplitude's. A null ±
+/// reading's, in the take's order; for a live reading, its amplitude's;
+/// for `session`, under `states`, each state's largest beat error's
+/// (`beat_error_max_se_ms`, #2893), in the states' order. A null ±
 /// where there is no standard error; `None` for other results.
 pub fn pm_texts(doc: &Value) -> Option<Value> {
     use timegrapher_core::library::{base_digits as base, figure_digits};
@@ -395,6 +397,14 @@ pub fn pm_texts(doc: &Value) -> Option<Value> {
         );
         pm["readings"] = json!(readings);
         return Some(pm);
+    }
+    if schema.starts_with("timegrapher.session/") {
+        let states = doc["report"]["states"].as_array()?;
+        let states: Vec<Value> = states
+            .iter()
+            .map(|s| json!({ "beat_error_max": pm_of(&s["beat_error_max_se_ms"], base::BEAT_ERROR) }))
+            .collect();
+        return Some(json!({ "states": states }));
     }
     if schema.starts_with("timegrapher.live/") {
         // A live rate and beat error have no ±; its amplitude has.
@@ -1361,6 +1371,17 @@ mod tests {
         assert_eq!(
             pm_texts(&json!({ "schema": "timegrapher.session/1" })),
             None
+        );
+        // Each state's largest beat error's ±, in the states' order
+        // (#2893), rounded up at the figure's place.
+        let session = json!({ "schema": "timegrapher.session/1", "report": { "states": [
+            { "beat_error_max_se_ms": 0.031 }, { "beat_error_max_se_ms": null }, {},
+        ] } });
+        assert_eq!(
+            pm_texts(&session),
+            Some(json!({ "states": [
+                { "beat_error_max": "0.04" }, { "beat_error_max": null }, { "beat_error_max": null },
+            ] }))
         );
     }
 

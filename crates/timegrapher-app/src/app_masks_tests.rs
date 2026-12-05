@@ -497,6 +497,7 @@ fn results_loaded_from_a_file_stay_while_the_test_waits() {
             amplitude_deg: None,
             beat_error_ms: None,
             beat_error_source: None,
+            ses: timegrapher_core::session::FigureSes::NONE,
         }],
     };
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -579,6 +580,7 @@ fn full_wind_results_load_and_the_next_test_is_set_against_them() {
                 amplitude_deg: Some(290.0),
                 beat_error_ms: Some(0.3),
                 beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
+                ses: timegrapher_core::session::FigureSes::NONE,
             })
             .collect(),
     };
@@ -682,6 +684,7 @@ fn an_opened_24_hour_half_brings_back_its_results() {
             amplitude_deg: None,
             beat_error_ms: None,
             beat_error_source: None,
+            ses: timegrapher_core::session::FigureSes::NONE,
         }],
         wind_h: None,
         against: None,

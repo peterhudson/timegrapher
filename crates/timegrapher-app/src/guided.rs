@@ -108,6 +108,12 @@ pub struct KeptRow {
     /// Older saved rows retain an unknown source.
     #[serde(default)]
     pub beat_error_source: Option<session::BeatErrorSource>,
+    /// The reading's ±s, as the live table takes them
+    /// ([`FigureSes::of`]): `rate_se_s_per_day`, `amplitude_se_deg`,
+    /// `beat_error_se_ms`, so a saved test opened again writes the ±s it
+    /// was shown with (Norm 157 on #2995). None in a save from before.
+    #[serde(flatten, default)]
+    pub ses: FigureSes,
 }
 
 pub fn unix_now() -> f64 {
@@ -567,6 +573,7 @@ impl Test {
                     amplitude_deg: r.measurement.amplitude_deg,
                     beat_error_ms: r.measurement.beat_error(),
                     beat_error_source: r.measurement.beat_error_source,
+                    ses: FigureSes::of(&r.measurement),
                 })
                 .collect(),
             wind_h: self.wind_h(),
@@ -2418,7 +2425,8 @@ fn upper_order(test: Option<&Test>, saved: Option<&FullWind>) -> Vec<session::Po
     }
 }
 
-/// A saved test's figures, as core reads them.
+/// A saved test's figures, as core reads them, each with the ±s it was
+/// saved with (none in a save from before #2995).
 fn kept_figures(full: &FullWind) -> Vec<SourcedFigures> {
     full.positions
         .iter()
@@ -2429,7 +2437,7 @@ fn kept_figures(full: &FullWind) -> Vec<SourcedFigures> {
                 k.amplitude_deg,
                 k.beat_error_ms,
                 k.beat_error_source,
-                FigureSes::NONE,
+                k.ses,
             ))
         })
         .collect()

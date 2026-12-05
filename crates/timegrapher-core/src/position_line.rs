@@ -42,10 +42,12 @@ pub struct Lane {
     pub value: Option<f64>,
     /// Its standard error, drawn as a bar through the dot, `value` ±
     /// `pm` ([`crate::session::FigureSes`], #2085); `None` where core
-    /// gives none. Not yet in the JSON: the report and the MCP view draw
-    /// no bar (#2893).
-    #[serde(skip)]
+    /// gives none.
     pub pm: Option<f64>,
+    /// The bar's ends, `[lo, hi]`, as every surface draws it
+    /// ([`pm_bar`]: a beat error's stops at 0); `None` with no `pm`
+    /// (#2893).
+    pub bar: Option<[f64; 2]>,
     /// The full-wind test's figure at this position, on a later state.
     pub full_wind: Option<f64>,
     /// `value` and `full_wind` as written beside a chart's title and in a
@@ -55,6 +57,11 @@ pub struct Lane {
     /// `value` bare, as a table cell under its column's unit writes it:
     /// "+10.2", "−0.5" (the 11-04 units rule).
     pub figure: Option<String>,
+    /// `figure` with its ± after it where it has one, as the app's
+    /// Positions Test table writes the cell: "+10.2 ± 0.3" (core
+    /// [`crate::figure_text::figure_with_pm`], the ± rounded up, #1576);
+    /// the same as `figure` with no ± (#2893).
+    pub figure_pm: Option<String>,
     /// The hover: the name and this test's figure with its unit,
     /// "Crown Up (CU, 3H) +10.2 s/d", and the full-wind figure after it
     /// where there is one.
@@ -262,6 +269,19 @@ pub fn bare(kind: SeriesKind, v: f64) -> String {
     crate::figure_text::true_minus(&kind.number(v))
 }
 
+/// [`bare`] with its ± after it where `pm` gives one, as a table cell
+/// writes it: "+10.2 ± 0.3" (core
+/// [`crate::figure_text::figure_with_pm`], at the figure's place, the ±
+/// rounded up).
+pub fn bare_pm(kind: SeriesKind, v: f64, pm: Option<f64>) -> String {
+    crate::figure_text::true_minus(&crate::figure_text::figure_with_pm(
+        v,
+        pm,
+        kind.digits(),
+        kind == SeriesKind::Rate,
+    ))
+}
+
 /// The unit as it follows a chart's axis: degrees as "°".
 pub fn unit_of(kind: SeriesKind) -> &'static str {
     match kind {
@@ -318,19 +338,24 @@ pub fn position_line_over(
                 Some(t) => format!("{t}{full}"),
                 None => format!("\u{2013}{full}"),
             };
-            lanes.push(Lane {
+            let pm = figure_se(v, kind);
+            let mut lane = Lane {
                 position: v.position.common(),
                 group,
                 name,
                 value,
-                pm: figure_se(v, kind),
+                pm,
+                bar: None,
                 full_wind: earlier,
                 text,
                 full_wind_text,
                 figure: value.map(|x| bare(kind, x)),
+                figure_pm: value.map(|x| bare_pm(kind, x, pm)),
                 hover,
                 figures,
-            });
+            };
+            lane.bar = pm_bar(kind, &lane);
+            lanes.push(lane);
         }
     }
     let averages = average_lines(state, kind);
@@ -942,5 +967,55 @@ mod tests {
         let rate = position_line(&st, None, SeriesKind::Rate);
         let du = rate.lanes.iter().find(|l| l.position == "DU").unwrap();
         assert_eq!(pm_bar(SeriesKind::Rate, du), Some([-7.0, 11.0]));
+    }
+
+    /// The JSON's lanes carry what the report and the MCP view draw and
+    /// write (#2893): the ±, the bar's ends as core's [`pm_bar`] gives
+    /// them (a beat error's stopped at 0, never `value − pm`), and the
+    /// table cell with its ± rounded up; a lane with no ± has none of the
+    /// three beyond its bare figure.
+    #[test]
+    fn the_json_lanes_carry_their_pm_bar_and_cell() {
+        let mut figs = six(0.0);
+        for f in &mut figs {
+            f.3 = Some(0.02);
+            f.4 = Some(BeatErrorSource::Unlock);
+        }
+        figs[0].5 = FigureSes {
+            rate: Some(0.31),
+            amplitude: None,
+            beat_error: Some(0.16),
+        };
+        let st = sourced_indices(Some(0.0), &figs);
+        let lane = |kind, code: &str| {
+            let line = serde_json::to_value(position_line(&st, None, kind)).unwrap();
+            line["lanes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|l| l["position"] == code)
+                .cloned()
+                .unwrap()
+        };
+        let be = lane(SeriesKind::BeatError, "DU");
+        assert_eq!(be["pm"], serde_json::json!(0.16));
+        assert_eq!(be["bar"][0], serde_json::json!(0.0));
+        assert!(
+            (be["bar"][1].as_f64().unwrap() - 0.18).abs() < 1e-12,
+            "{be}"
+        );
+        assert_eq!(be["figure_pm"], "0.02 ± 0.16");
+        let rate = lane(SeriesKind::Rate, "DU");
+        assert_eq!(rate["figure_pm"], "+2.0 ± 0.4", "the ± rounded up");
+        let bar = rate["bar"].as_array().unwrap();
+        assert!((bar[0].as_f64().unwrap() - 1.69).abs() < 1e-12, "{rate}");
+        assert!((bar[1].as_f64().unwrap() - 2.31).abs() < 1e-12, "{rate}");
+        let bare = lane(SeriesKind::Rate, "DD");
+        assert_eq!(
+            (&bare["pm"], &bare["bar"]),
+            (&serde_json::Value::Null, &serde_json::Value::Null)
+        );
+        assert_eq!(bare["figure_pm"], bare["figure"]);
+        assert_eq!(bare["figure_pm"], "+4.0");
     }
 }
