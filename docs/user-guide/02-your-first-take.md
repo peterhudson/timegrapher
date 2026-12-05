@@ -90,8 +90,15 @@ this time." ([Witschi 2025](https://www.witschi.com/wp-content/uploads/firmwares
 
 - The cards read the last **10 s** of beats unless you change **Average
   Over** on the Listen card. Some movement in the last digit is normal.
+- **At 30 s the Rate can step,** with a USB microphone: the app reads
+  the sound card's clock from the recording and puts every reading on
+  it, the strip's dots already drawn included. A card 12 ppm off moves
+  the rate by about 1 s/d. The Rate figure's hover says by how much
+  ([M3](m3-the-sound-cards-clock.md)).
 - A repeated pattern, a sudden step or an unsteady strip tells you more
   than the last digit does.
+- [What the App Does on Its Own](m0-what-the-app-does-on-its-own.md)
+  lists every step that moves, holds back or leaves out a figure.
 - The **±** is the scatter between short readings. It doesn't check that
   the lift angle or the microphone are right.
 

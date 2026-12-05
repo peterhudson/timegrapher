@@ -50,9 +50,17 @@ has, in this order:
   take will be read on** once saved and opened again, so the figure you
   watch is the one the take keeps: the correction kept for the input from
   the first second, then the recording's USB lines once 30 s of sound
-  are in, read again at 1, 2, 4, 8 and 10 minutes, so the figure can
-  shift a little at those marks. Until the lines are read, the hover
-  says which clock the figure is on for now. tg and other programs that
+  are in, read again at 1, 2, 4, 8 and 10 minutes. Until the lines are
+  read, the hover says which clock the figure is on for now.
+- **What moves at those marks:** every reading goes onto the new clock,
+  the charts and the Paper Strip's dots already drawn included, so the
+  strip's slope changes. The step is the card's error less any
+  correction kept for the input: with none kept, a card 12 ppm slow
+  moves the rate by −1.0 s/d at 30 s, and the hover then says
+  "USB lines corrected the clock (card -12 ppm), moving the rate by
+  -1.0 s/d". The later reads, on more sound, move it by a little,
+  either way, or not at all. The lines replace a correction kept for the input; the
+  two are never added. tg and other programs that
   read the recording read on the card's clock; `timegrapher analyze`
   applies the same USB lines or kept correction, and prints the
   card-clock figure beside it.
@@ -84,7 +92,16 @@ has, in this order:
 
 - **Without a log, lines or a kept correction,** nothing: the readings stay
   on the card's clock, and the Rate card's ? says the input's clock isn't
-  measured.
+  measured. A line-in or built-in sound input has no USB lines.
+- **The computer's clock, through a hub, dock or Thunderbolt device.**
+  The lines are timed by whichever USB controller sends the frames, so
+  behind one with its own controller they time the card against its
+  crystal. A reading more than 100 ppm off, past an ordinary sound
+  card's crystal, is kept but not used. A chip says the lines are not
+  used, and the Rate hover says: "The USB lines read
+  the card 151 ppm off, more than a sound card's clock should be, so
+  they are not used. If the mic is plugged into a hub, dock or
+  Thunderbolt device, plug it straight into the computer."
 - **A busy computer** delivers sound less evenly, so Quartz Correction's
   offer can come later.
 - **The computer's own error.** On the stored takes, the USB lines and
