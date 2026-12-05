@@ -213,12 +213,28 @@ fn profile(c: &Case) {
         "profile bph, {}",
         c.at()
     );
+    // No Tick or Tock of noise peaks (#2944): the noise had 197 on main.
+    assert!(
+        doc["a"].is_null() && doc["b"].is_null(),
+        "{}: {doc}",
+        c.at()
+    );
     let text = tg(
         c.config,
         &c.args(&["profile".as_ref(), c.wav.as_os_str()], &extra),
     );
     let line = text.lines().find(|l| l.starts_with("Stretch")).unwrap();
     assert_eq!(line.contains("bph"), c.set.is_some(), "{line}");
+    assert!(
+        !text.contains("Tick") && !text.contains("Tock"),
+        "{}:\n{text}",
+        c.at()
+    );
+    assert!(
+        text.contains("No regular beat found"),
+        "{}:\n{text}",
+        c.at()
+    );
 }
 
 fn record(c: &Case) {
@@ -355,6 +371,12 @@ fn long_under_ten_seconds_gives_no_figures_and_no_beats() {
                 "{at}:\n{text}"
             );
         }
+
+        // No Tick or Tock either: no watch is heard yet (#2944).
+        let mut prof: Vec<&OsStr> = vec!["profile".as_ref(), wav.as_os_str(), "--json".as_ref()];
+        prof.extend(extra.iter().map(OsStr::new));
+        let p = json(&config, &prof);
+        assert!(p["a"].is_null() && p["b"].is_null(), "profile, {at}: {p}");
 
         // The record check of the same sound: the rate as the session of
         // the take gives it, and no beats of a watch.

@@ -372,7 +372,10 @@ on the wrong sound, and the amplitude follows it. `--svg` draws both
 envelopes with the marks, for a person to look at. Pick a quiet stretch
 (`--at`) away from handling noise.
 
-JSON body: `a` (the Tick) and `b` (the Tock), each with:
+JSON body: `a` (the Tick) and `b` (the Tock), each null where no beats
+are clean enough, or where no watch is heard or not yet under 10 s (the
+text then says `analyze`'s line for it: no regular beat found, or
+regularity not assessed), and otherwise with:
 
 | Field | Meaning |
 | --- | --- |
