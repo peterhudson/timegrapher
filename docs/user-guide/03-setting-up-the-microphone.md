@@ -87,7 +87,7 @@ doctor` (below) gives the same checks from the command line.
 ## Settings > Microphone
 
 Open Settings with the gear at the right of the top row, **Edit >
-Settings…** (**Timegrapher > Settings…** on a Mac), or **Ctrl+,**
+Settings…** (**Open Timegrapher > Settings…** on a Mac), or **Ctrl+,**
 (**Cmd+,** on a Mac). Then pick **Microphone**.
 
 ![Settings at Microphone while a watch is heard, marks 1 to 6](images/settings-microphone.png)

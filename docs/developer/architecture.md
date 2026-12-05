@@ -1,4 +1,4 @@
-# Timegrapher Architecture Guide
+# Open Timegrapher Architecture Guide
 
 Version 1, approved 2026-10-28. This guide says how a figure gets from the sound to the screen, and where each decision on that path lives. Every PR that changes how a figure is read, kept, cached, worded or written is built to it and checked against it. Where today's code differs, the code changes, not the guide. A case the guide doesn't cover is raised, and its answer is added here.
 
