@@ -24,7 +24,16 @@ There are two figures, timed from two sounds.
    times.
 3. The window's beat error is the drop's beat error (below), less the
    Tick's unlock-to-drop time, plus the Tock's.
-4. The reading is the **median** of its windows.
+4. **Screened:** a window gives none where either side's unlock-to-drop
+   time lies past **Tukey's far fences**, 3 interquartile ranges outside
+   the middle half of that side's times over the whole take (so far,
+   while listening): an edge marked
+   on the wrong sound. Its amplitude stays. No chip names this. A window
+   whose two sides' times differ by more than 1.4 times on a Swiss
+   lever (on a co-axial, 1.4 times off the watch's own ratio, the
+   median over the take) gives
+   none either, and its amplitude is left out too (M4).
+5. The reading is the **median** of its windows.
 
 **From the drop** (in the Beat Error card's hover):
 
@@ -34,13 +43,19 @@ There are two figures, timed from two sounds.
 
 **Which is shown:** the unlock's, where the unlock was found; else the
 drop's, with the chip **Beat Error From the Drop**. The drop's is also
-shown instead of the unlock's when the unlock's windows disagree in sign
-more than their spread allows: fewer of them fall on the median's side
-than the median and their spread predict. A faint unlock found on noise
-in part of the windows reads so, a cluster on each side of zero. A beat
-error near zero predicts only about half its windows on its side, so a
-scatter around zero is not taken for this. With fewer than 3 windows it
-is not judged.
+shown instead of the unlock's:
+
+- **When the two sides disagree:** no window gives an unlock beat
+  error, and most that found both sides were left out because the
+  sides disagree. The hover says so: "Tick's and Tock's unlock-to-drop
+  times disagree, so one side's unlock was read on the wrong sound".
+- **When the unlock's windows disagree in sign more than their spread
+  allows:** fewer of them fall on the median's side than the median and
+  their spread predict. A faint unlock found on noise in part of the
+  windows reads so, a cluster on each side of zero. A beat error near
+  zero predicts only about half its windows on its side, so a scatter
+  around zero is not taken for this. With fewer than 3 windows it is
+  not judged.
 
 **On a co-axial escapement** (beta, chapter 24): the unlock's figure
 only. There is no beat error from the drop, in the hover or as a stand-in,
@@ -54,7 +69,16 @@ and the chip says which.
 Each take starts positive: the side that comes late over the first few
 seconds is called Tick. With a beat error nearer zero than 0.1 ms, the
 first beat heard is Tick. A beat error that reads negative later has turned
-over during the take.
+over during the take. After a pause, a break or a move, the count across
+the hole is a guess, so the first 16 good beats of each side after it are
+compared by sound with the last 32 good beats of each side before it, at
+most. Where the two sides sound too alike, the sign of the beat error
+near the drop either side of the hole decides: kept if it held, swapped
+if it turned over, and unsure if it is under 0.1 ms either side or
+changed size by more than half. The beats are numbered on by one where
+the sides swapped. Until then the Beat Error card says "Waiting for Tick
+and Tock"; where they can't be told, it says "Tick and Tock Unclear", or
+the chip says **Sides Named by Count**.
 
 **As an angle (BE Angle):** when the escapement's mid point sits a few
 degrees off the balance's centre, one beat is longer and the other

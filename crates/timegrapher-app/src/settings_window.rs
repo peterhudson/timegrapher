@@ -1,11 +1,11 @@
 //! The Settings window: what isn't about the watch on show, in
 //! categories down a sidebar as the Mac's System Settings has them.
 //! General holds the app's own preferences. Microphone holds the input,
-//! its level and its Quartz Correction: each input's kept clock error with
-//! Forget beside it, from the same file `timegrapher clock list` and
-//! `clock forget` use. Watches Folder holds where the watches and their
-//! takes are kept. Calibres holds the calibre table and the user's custom
-//! calibres.
+//! its level and the output it is heard on. Quartz Correction holds each
+//! input's kept clock error with Forget beside it, from the same file
+//! `timegrapher clock list` and `clock forget` use. Watches Folder holds
+//! where the watches and their takes are kept. Calibres holds the calibre
+//! table and the user's custom calibres.
 
 use crate::theme::{self, Icon};
 use eframe::egui::{self, RichText, Vec2};
@@ -21,6 +21,7 @@ use timegrapher_core::library::{length_text, size_text};
 pub enum Tab {
     General,
     Microphone,
+    QuartzCorrection,
     WatchesFolder,
     Calibres,
 }
@@ -31,6 +32,7 @@ impl Tab {
         match self {
             Tab::General => "general",
             Tab::Microphone => "microphone",
+            Tab::QuartzCorrection => "quartz_correction",
             Tab::WatchesFolder => "watches_folder",
             Tab::Calibres => "calibres",
         }
@@ -46,7 +48,7 @@ impl Tab {
 }
 
 /// The sidebar's categories, in order, each with its icon, name and hover.
-pub const TABS: [(Tab, Icon, &str, &str); 4] = [
+pub const TABS: [(Tab, Icon, &str, &str); 5] = [
     (
         Tab::General,
         Icon::Settings,
@@ -58,8 +60,14 @@ pub const TABS: [(Tab, Icon, &str, &str); 4] = [
         Tab::Microphone,
         Icon::Microphone,
         "Microphone",
-        "The microphone to listen to, its input level, its peak and each input's Quartz \
-         Correction",
+        "The microphone to listen to, its input level and peak, and the output you hear it on",
+    ),
+    (
+        Tab::QuartzCorrection,
+        Icon::TwoClocks,
+        "Quartz Correction",
+        "Each input's quartz clock error, timed against the computer's while you listen, with \
+         Forget",
     ),
     (
         Tab::WatchesFolder,
@@ -74,6 +82,29 @@ pub const TABS: [(Tab, Icon, &str, &str); 4] = [
         "Every calibre in a table to sort and filter, your short list and your custom calibres",
     ),
 ];
+
+/// Where a sidebar row's name starts, past its icon.
+pub(crate) const SIDEBAR_NAME_X: f32 = 36.0;
+
+/// A sidebar row's names' size.
+const SIDEBAR_NAME_PT: f32 = 13.5;
+
+/// The sidebar's width: at least `least`, and wide enough for its longest
+/// name whole, with the room before it after it too (#2965).
+pub fn sidebar_w(ui: &egui::Ui, least: f32) -> f32 {
+    let font = egui::FontId::proportional(SIDEBAR_NAME_PT);
+    TABS.iter()
+        .map(|t| {
+            ui.fonts_mut(|f| {
+                f.layout_no_wrap(t.2.to_string(), font.clone(), egui::Color32::WHITE)
+                    .size()
+                    .x
+            })
+        })
+        .fold(least, |w, name| {
+            w.max(SIDEBAR_NAME_X + name + SIDEBAR_NAME_X / 2.0)
+        })
+}
 
 /// The sidebar: each category with its icon and name, the one picked in
 /// the accent colour. True when another was picked.
@@ -103,10 +134,15 @@ pub fn sidebar(ui: &mut egui::Ui, tab: &mut Tab) -> bool {
             Vec2::splat(18.0),
         );
         crate::icons::draw(ui.painter(), square, icon, ink);
-        let galley =
-            ui.painter()
-                .layout_no_wrap(name.to_string(), egui::FontId::proportional(13.5), text);
-        let at = egui::pos2(rect.left() + 36.0, rect.center().y - galley.size().y / 2.0);
+        let galley = ui.painter().layout_no_wrap(
+            name.to_string(),
+            egui::FontId::proportional(SIDEBAR_NAME_PT),
+            text,
+        );
+        let at = egui::pos2(
+            rect.left() + SIDEBAR_NAME_X,
+            rect.center().y - galley.size().y / 2.0,
+        );
         ui.painter().with_clip_rect(rect).galley(at, galley, text);
         if r.clicked() && !picked {
             *tab = t;
@@ -118,17 +154,23 @@ pub fn sidebar(ui: &mut egui::Ui, tab: &mut Tab) -> bool {
 }
 
 pub const QUARTZ_HELP: &[&str] = &[
-    "A sound card's quartz clock runs a little fast or slow, so every rate read on it is off \
-     by the same amount. While you listen, the input's clock is timed here against the \
-     computer's; after 20 minutes Keep stores that error for the input, and its rates are \
-     shown corrected as True Clock from then on. Each input keeps its own. It is only right \
-     if the computer's clock is kept by internet time.",
-    "Each input kept is listed here with its error, when it was measured and how. Forget \
-     asks first, then removes it: rates from that input are then read on its own clock again, uncorrected, \
-     until it is timed and kept afresh. Do this after changing the microphone or sound card \
-     behind an input's name.",
-    "The command line and the MCP server read the same list, so \
-     Forget here forgets it for them too.",
+    "Each input's quartz clock error, timed against the computer's clock and kept, so rates \
+     read on that input are corrected as True Clock.",
+    "## How It Is Timed",
+    "- A sound card's quartz clock runs a little fast or slow, so every rate read on it is off \
+     by the same amount.",
+    "- While you listen, the input's clock is timed here against the computer's. After 20 \
+     minutes, Keep stores that error for the input.",
+    "- It is only right if the computer's clock is kept by internet time.",
+    "## What It Changes",
+    "- Each input keeps its own, so changing the microphone changes the correction used.",
+    "## Forget",
+    "- Each input kept is listed here with its error, when it was measured and how.",
+    "- Forget asks first, then removes it: rates from that input are read on its own clock \
+     again, uncorrected, until it is timed and kept afresh.",
+    "- Do this after changing the microphone or sound card behind an input's name.",
+    "- The command line and the MCP server read the same list, so Forget here forgets it for \
+     them too.",
 ];
 
 pub const LIBRARY_HELP: &[&str] = &[
@@ -429,12 +471,12 @@ pub struct Listening {
     pub ambiguous: bool,
 }
 
-/// The Quartz Correction section: the input listening timed against the
-/// computer's clock, with Keep once it is, then each input's kept clock
-/// error, with Forget beside it, each named by `names` (in the store's
-/// order; [`ClockStore::label`] past its end); `current` is the input
-/// listening, marked. `store` is the list as last read, or why it
-/// couldn't be.
+/// The Quartz Correction page's group, under the page's own title (so
+/// none of its own): the input listening timed against the computer's
+/// clock, with Keep once it is, then each input's kept clock error, with
+/// Forget beside it, each named by `names` (in the store's order;
+/// [`ClockStore::label`] past its end); `current` is the input listening,
+/// marked. `store` is the list as last read, or why it couldn't be.
 pub fn quartz_section(
     ui: &mut egui::Ui,
     store: &Result<ClockStore, String>,
@@ -444,7 +486,7 @@ pub fn quartz_section(
 ) -> Option<QuartzAct> {
     let pal = theme::pal(ui);
     let mut act = None;
-    theme::group(ui, "Quartz Correction", Some(QUARTZ_HELP), |g| {
+    theme::group_panel(ui, |g| {
         if let Some(t) = timing {
             if timing_row(g, t) {
                 act = Some(QuartzAct::Keep);

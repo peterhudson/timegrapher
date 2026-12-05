@@ -1429,7 +1429,7 @@ is read as heard. A take whose session file names no clock log is read
 on its USB lines, else on the correction kept for the input it was
 recorded on, as `timegrapher session` reads it, and the Rate's hover
 names which; with neither, it shows no True Clock. **Settings**,
-under Microphone's **Quartz Correction**, lists each input's kept clock, its own (its error in ppm
+on its own **Quartz Correction** page (after Microphone), lists each input's kept clock, its own (its error in ppm
 and in s/d, the day it was measured, how, and over how long), with
 **Forget** beside it. The input listening is marked "(listening)", or named with "None kept" when it has none; when the only clock kept for its name can't be told to be its own, Settings says why it isn't used instead. Where kept clocks share an input's name, each row names its input as the microphone menu does, or by its id when it isn't listed, and one kept by name alone is marked "(by name)". Forget first asks, naming the input, its error and
 the day it was measured, since getting it back takes 20 minutes or more of
@@ -2139,10 +2139,14 @@ icon and name, the one picked filled in the accent colour, and the picked
 category's name heads its settings on the right. Each page is in
 groups: a group's title in small grey type above a rounded panel no wider
 than 560 points, its rows apart by hairlines, each row's name at the left
-with a one-line caption under it and its control at the right of the
+with a caption under it and its control at the right of the
 same row. A message about a setting (Keep Awake refused, an input's level
 that can't be set, the microphone reporting its automatic gain otherwise)
-takes that row's caption, in the same space, so no row grows.
+takes that row's caption, with its warning mark. A caption or message is
+shown whole, wrapping, never cut with "…" (#2965). The window is the
+screen less a margin, at most 1100 by 860 points, so on a screen 1080
+points high or more no page scrolls; on a smaller screen a page too tall
+for it scrolls.
 **General**: Appearance (Auto, Light or Dark); **Listening**, with
 **Listen When the App Opens**, on unless switched off, **Keep
 Awake**, and **Stop With No Beat** (#1934: a switch, on unless switched
@@ -2172,9 +2176,10 @@ line under the row's name, the group's width for every device, a name
 too long for it cut in the middle with "…" so its end shows, whole in its
 hover and in the menu; **Show Every Input**), **Level** (**Input Level**, **Automatic Gain** with its
 warning in the caption, and **Peak** with its shaded band), **Hearing**
-(**Output** and **Volume**, see Hearing the microphone) and **Quartz
-Correction**, each input's kept clock as a row with Forget (see True
-Clock). **Watches Folder** (below) and **Calibres** (Manage Calibres,
+(**Output** and **Volume**, see Hearing the microphone). **Quartz
+Correction**, a page of its own after Microphone (#2965): each input's
+kept clock as a row with Forget (see True Clock), under the page's title
+and its "?". **Watches Folder** (below) and **Calibres** (Manage Calibres,
 below). It opens at the
 category it was last left on, kept with the app's settings across
 restarts. **Done**, at the top right, Escape or a click outside closes it. What belongs to
