@@ -854,6 +854,113 @@ fn a_new_average_over_that_hears_otherwise_reads_again() {
     assert_eq!(over, app.heard_in_position());
 }
 
+/// Two new Average Overs before the readings are read again keep what
+/// the first put aside: the answer comes back once the readings at the
+/// last one leave out what it was read leaving out, and nothing is read
+/// again (Vernon 207 on #2982).
+#[test]
+fn two_new_average_overs_before_the_readings_keep_the_answer() {
+    let ctx = egui::Context::default();
+    let bph = timegrapher_core::synth::SynthConfig::default().bph;
+    let mut app = heard_in_pieces_at(Some(bph), &[(true, 330.0)]);
+    let over = tested(&mut app, &ctx);
+    let key = app.heard_key();
+    for average in [60.0, 120.0] {
+        app.bench.take.average_s = average;
+        app.bench.results.bg.shown_pass[0] = Some(ctx.cumulative_pass_nr());
+        app.update_steady(&ctx);
+        assert!(app.bench.results.steady.is_none(), "shown on old readings");
+    }
+    app.refresh_trend();
+    assert_eq!(app.heard_key(), key, "the same left out at 2 min");
+    for _ in 0..3 {
+        app.bench.results.bg.shown_pass[0] = Some(ctx.cumulative_pass_nr());
+        app.update_steady(&ctx);
+    }
+    assert!(
+        app.bench.results.steady_job.is_none(),
+        "read again for nothing"
+    );
+    assert_eq!(
+        app.bench.results.steady.as_ref().map(|s| s.1.heard_s),
+        Some(over),
+        "the answer kept"
+    );
+}
+
+/// The isochronism read alone, with only an Isochronism pane asking,
+/// once read: the beats heard it counted.
+fn isochronism_read(app: &mut TimegrapherApp, ctx: &egui::Context) -> f64 {
+    let start = std::time::Instant::now();
+    loop {
+        app.update_steady(ctx);
+        if let Some((_, i)) = &app.bench.results.bg.isochronism {
+            return i.heard_s;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(300),
+            "the isochronism was never read"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// The isochronism read alone is kept on a new Average Over that leaves
+/// out what the old one did, and dropped and read again on one that
+/// leaves out otherwise, as the tests' answer is (Vernon 207 on #2982).
+#[test]
+fn the_isochronism_alone_is_kept_only_where_the_same_is_left_out() {
+    let ctx = egui::Context::default();
+    let bph = timegrapher_core::synth::SynthConfig::default().bph;
+    let mut app = heard_in_pieces_at(Some(bph), &[(true, 330.0)]);
+    let over = isochronism_read(&mut app, &ctx);
+    let key = app.heard_key();
+    app.bench.take.average_s = 60.0;
+    app.update_steady(&ctx);
+    assert!(
+        app.bench.results.bg.isochronism.is_none(),
+        "shown on old readings"
+    );
+    app.refresh_trend();
+    assert_eq!(app.heard_key(), key, "the same left out at 1 min");
+    for _ in 0..3 {
+        app.update_steady(&ctx);
+    }
+    assert!(
+        app.bench.results.steady_job.is_none(),
+        "read again for nothing"
+    );
+    assert_eq!(
+        app.bench
+            .results
+            .bg
+            .isochronism
+            .as_ref()
+            .map(|i| i.1.heard_s),
+        Some(over),
+        "the isochronism kept"
+    );
+
+    let mut app = heard_in_pieces_at(Some(bph), &[(true, 420.0)]);
+    isochronism_read(&mut app, &ctx);
+    let key = app.heard_key();
+    app.bench.take.average_s = 60.0;
+    app.update_steady(&ctx);
+    app.refresh_trend();
+    for p in &mut app.bench.results.trend {
+        p.heard &= !(100.0..200.0).contains(&p.t);
+    }
+    assert_ne!(app.heard_key(), key, "the same left out at 1 min");
+    app.update_steady(&ctx);
+    assert!(
+        app.bench.results.bg.isochronism.is_none(),
+        "the old one kept"
+    );
+    assert!(app.bench.results.steady_job.is_some(), "not read again");
+    let over = isochronism_read(&mut app, &ctx);
+    assert_eq!(over, app.heard_in_position());
+}
+
 /// The isochronism read alone, with only an Isochronism pane asking,
 /// counts the beats heard, and the next read steps on them (#2451).
 #[test]
