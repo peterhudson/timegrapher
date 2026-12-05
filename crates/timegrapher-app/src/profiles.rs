@@ -1196,6 +1196,59 @@ mod tests {
         assert!(!egui_plot::PlotItem::bounds(&b).is_valid());
     }
 
+    /// Under a trace high across the top, the box goes to the bottom
+    /// corner farther from the trace's nearest point; with the two as far,
+    /// the right one, as on the Submariner plot (Hugh, #1626; Vernon 208 on
+    /// #2984, `emptiest` through its live caller).
+    #[test]
+    fn the_facts_box_takes_the_emptier_bottom_corner() {
+        let b = FactBox {
+            base: egui_plot::PlotItemBase::new("Tick facts".into()),
+            rows: vec![(String::new(), String::new()); 4],
+            plot_h: 44.0,
+            tops: Vec::new(),
+            held: egui::Id::new("held"),
+            was: None,
+            name_w: 90.0,
+            value_w: 60.0,
+            short_name_w: 80.0,
+            short_value_w: 40.0,
+            fill: Color32::WHITE,
+            name_color: Color32::GRAY,
+            value_color: Color32::BLACK,
+            keep: Some(keep_rows),
+            shed: Vec::new(),
+            flow: false,
+        };
+        let frame = egui::Rect::from_min_size(egui::pos2(50.0, 30.0), egui::vec2(800.0, 150.0));
+        let t = egui_plot::PlotTransform::new(
+            frame,
+            egui_plot::PlotBounds::from_min_max([0.0, 0.0], [1.0, 1.0]),
+            egui::Vec2b::new(false, false),
+        );
+        // High across the whole top, so neither top corner is clear; and,
+        // where `mid` says, a run at mid height over a quarter of one side.
+        let placed = |mid: Option<f64>| {
+            let mut tops: Vec<[f64; 2]> = (0..=40).map(|i| [f64::from(i) / 40.0, 0.95]).collect();
+            if let Some(from) = mid {
+                tops.extend((0..=10).map(|i| [from + f64::from(i) / 40.0, 0.5]));
+            }
+            let (rows, r) = FactBox { tops, ..b.clone() }.layout(&t);
+            assert_eq!(rows, vec![3], "{mid:?}");
+            assert!(
+                (r.bottom() - (frame.bottom() - FACT_INSET)).abs() < 1e-3,
+                "{mid:?}: a bottom corner, {r:?}"
+            );
+            r.center().x > frame.center().x
+        };
+        assert!(placed(Some(0.0)), "the trace nearer the left: bottom right");
+        assert!(
+            !placed(Some(0.75)),
+            "the trace nearer the right: bottom left"
+        );
+        assert!(placed(None), "as far: bottom right");
+    }
+
     /// An edge's line stops at the facts box's plate and goes on below
     /// it, so it never touches the box's text; a line beside the plate,
     /// or none, runs whole (Hugh, #1633).

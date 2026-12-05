@@ -34,6 +34,7 @@ once round, 7 ± 1° each way, so part of the wave may be isochronism."
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
 | 1 | **View** | **Plot**, **Dial** and **Balance**, each on or off: the rate along a line, the hour at the top across it; round a watch face turned as the watch sits in the stand, the stop being read at the top (12H till one is), further out when faster; and the balance seen from the back (below). Those on sit side by side, the Dial and the Balance square, where the pane is wide enough, else one over the other. With all off, the table and the words stand alone. Kept between runs. | Plot to read the numbers; Dial to see at a glance which side of the watch is fast; Balance to see where to correct, as the balance lies on the bench. |
+| | **Balance**, **Screw Count** and **Record Trial…** | While Balance is on, with a watch: the balance's kind, its count of screws, nuts or weights, and a trial correction (see The Balance, Seen From the Back, below). | To set the balance as it really is, and record a correction. |
 | | **New Test** | Sets the test up on a clear Bench at 9H at the top, and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** takes its place until then. | To begin. |
 | | **Wind** | With a watch picked in Watches: **Full Wind** (Start Test sets the watch's wind to now) or **Let Down** (its wind is left as it is). Kept with the take. | To test the same balance at two amplitudes. |
 | | **Compare With** | With a watch picked: **None**, or one of the watch's Dynamic Poise tests at the other wind, newest first, such as "2026-11-29 10.02 · 8 positions · 258–268°"; or **From a File…**. Kept with the take, so it opens again with the comparison. | To see whether one heavy spot explains both (below). |
@@ -88,7 +89,7 @@ With a test in **Compare With**, the pane shows both:
   each with its key: a filled point and solid line, or a hollow point and
   dashed line. "At 156–176°: 6.9 ± 0.4 s/d each way, fastest near 12H30
   at the top".
-- **The heavy spot's box**, over the pictures, gives the answer once,
+- **The heavy spot's rows**, over the pictures, give the answer once,
   in two rows:
   **Heavy spot**, its place where one heavy spot explains both waves and
   is clear of the noise, else **Not stated**; and **Two Amplitudes**,
@@ -117,7 +118,7 @@ from its saved positions.
 | 6 | The average | A dotted line in Plot, a dotted ring in Dial, named with its rate. |
 | 5 | The fitted wave | Once five positions are in, the wave the rate makes once round, in grey, with a line to its fastest hour. Until then, while a test runs, the space reads "Fitted once 5 positions are measured". A take opened again with fewer upright positions, such as a Positions Test's four, reads "Needs 5 upright positions to fit; this take has 4". |
 | 3 | The line over the picture | The wave in one line: its size each way from the average with its ±, and its fastest hour, then the amplitudes it was measured at. Where the wave isn't clear of its ± (by 2 standard errors), no fastest hour is named. Where it has no ± at all, because each position was measured too briefly, Info says how long each needs. |
-| 4 | The heavy spot | A box on the picture: the hour at the top when it hangs lowest, with its ± in degrees, or **Not stated**. In Plot it sits in the emptiest corner, clear of the wave and the points where a corner is clear, and over them where none is. Info gives it too. |
+| 4 | The heavy spot | A row over the pictures, under the line over the picture: the hour at the top when it hangs lowest, with its ± in degrees, or **Not stated**. Info gives it too. |
 
 **Measured and inferred.** The wave and its fastest hour are what the
 watch did: a fact, with its ±. The heavy spot is worked out from that
@@ -154,9 +155,11 @@ open: inside the case outline, crown at 9H, **12H** marked at the top.
 Where the heavy spot is named, a filled **Heavy** sits on the rim where
 it is, and a hollow **Light** opposite. Seen from the back, left and
 right swap: a heavy spot named "9H at the top" is drawn on the crown's
-side. Where no heavy spot is named, the view says so.
+side. Where no heavy spot is named, the **Heavy spot** row over the
+pictures says so, and the drawing shows neither.
 
-Under the drawing, for the watch picked in Watches (chapter 22):
+In the pane's toolbar, after **View**, while Balance is on, for the watch
+picked in Watches (chapter 22):
 
 - **Plain Rim**, **Screws**, **Screws with Washers**, **Nuts** or
   **Turning Weights**: the kind of
@@ -183,9 +186,9 @@ test before it, the trial, and this test give how much the trial moved
 the heavy spot, and so how much more is needed and where. On a plain rim
 the drawing marks the place and the amount still to come off; on screws,
 the one or two screws to work and which way, each with a level from
-**Very Small** to **Very Large**. The heavy spot's box ends with the short
+**Very Small** to **Very Large**. The heavy spot's rows end with the short
 answer ("Still needed: …"), and Info gives it in full with its range.
-Where no amount can be given, the box says why in a few words: "none clear
+Where no amount can be given, the row says why in a few words: "none clear
 of the noise" (the trial took the heavy spot off, as far as the test can
 tell), "trial not seen" (make a larger trial at the same place) or "can't
 say"; hold the pointer over the balance, or open Info, for the whole

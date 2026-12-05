@@ -54,7 +54,7 @@ fn eight_points() -> Picture<'static> {
             .collect(),
         fit: None,
         mean: None,
-        facts: None,
+        ring: None,
         other: None,
         this_hollow: false,
         hover: None,
