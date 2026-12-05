@@ -37,19 +37,17 @@ const ALONG: f32 = 0.38;
 /// How far out past the rim a correction's arrow runs.
 const ARROW_FROM: f32 = 22.0;
 const ARROW_TO: f32 = 34.0;
-/// Under this width the controls take two rows, so Record Trial… is never
-/// cut (Walter 96 on #2690).
-const CONTROLS_ONE_ROW_W: f32 = 420.0;
 /// A press this far from a screw picks it, points.
 const PICK_PX: f32 = 12.0;
-/// The title's row over the drawing, and the controls' under it.
+/// The title's row over the trial dialog's drawing.
 const TITLE_H: f32 = 20.0;
-pub(super) const CONTROLS_H: f32 = 30.0;
 /// The trial dialog's drawing, points square.
 const DIALOG_DRAWING: f32 = 240.0;
 
-/// What the drawing says over itself (Hugh's amendment).
-const TITLE: &str = "Seen from the back";
+/// What the drawing says over itself (Hugh's amendment): in the trial
+/// dialog, and in the pane as the Balance's caption, on one line with the
+/// Dial's (Hugh 129 on #2967).
+pub(super) const TITLE: &str = "Seen from the back";
 
 /// The trial correction for the test on show, found and read as needed.
 #[derive(Default)]
@@ -181,27 +179,44 @@ fn toward(d: Vec2) -> egui::Align2 {
     egui::Align2([side(d.x), side(d.y)])
 }
 
-/// The case from the back as large as fits in `rect`, under the title.
+/// The case from the back as large as fits in `rect`, under the title:
+/// the trial dialog's.
 fn wheel_in(rect: egui::Rect) -> Wheel {
+    let room = egui::Rect::from_min_max(rect.min + Vec2::new(0.0, TITLE_H), rect.max);
+    wheel_at(room, None)
+}
+
+/// The outer ring's radius of the largest case from the back that fits
+/// whole in `rect`, as the dial's case is sized by its ring.
+pub(super) fn ring_in(rect: egui::Rect) -> f32 {
     let unit = poise_case::case_from_back(1.0);
     let pts = || unit.shapes.iter().flatten();
     let tall = pts().map(|p| p[1].abs()).fold(0.0, f64::max) as f32;
     let wide = pts().map(|p| p[0].abs()).fold(0.0, f64::max) as f32;
-    let room = egui::Rect::from_min_max(rect.min + Vec2::new(0.0, TITLE_H), rect.max);
-    let ring = (room.height() / 2.0 / tall).min(room.width() / 2.0 / wide) * 0.98;
+    (rect.height() / 2.0 / tall).min(rect.width() / 2.0 / wide) * 0.98
+}
+
+/// The case from the back centred in `rect`, its ring `ring` where given
+/// (the one the pane's Dial shares, Hugh 129 on #2967), never larger than
+/// fits.
+fn wheel_at(rect: egui::Rect, ring: Option<f32>) -> Wheel {
+    let fits = ring_in(rect);
+    let ring = ring.map_or(fits, |r| r.min(fits));
     let case = poise_case::case_from_back(f64::from(ring.max(1.0)));
     Wheel {
-        centre: room.center(),
+        centre: rect.center(),
         rim: case.bezel_r as f32 * RIM,
         case,
     }
 }
 
-/// The Balance view in `rect`, the controls under it with a watch; what
-/// a press asked for.
+/// The Balance view in `rect`, its case's ring `ring` where the pane
+/// shares one with the Dial; what a press asked for. Its caption and its
+/// controls are the pane's, over it and in the toolbar (Hugh 129 on
+/// #2967).
 pub(super) fn balance_view(
     ui: &mut egui::Ui,
-    rect: egui::Rect,
+    (rect, ring): (egui::Rect, Option<f32>),
     input: &BalanceIn,
     heavy_deg: Option<f64>,
 ) -> Option<BalanceAction> {
@@ -215,7 +230,6 @@ pub(super) fn balance_view(
         (Some(s), Some(t)) => (&t.balance, Some((s, t.act))),
         _ => (input.balance.as_ref().unwrap_or(&plain), None),
     };
-    let drawing = drawing_in(rect, input);
     let shown = Shown {
         balance,
         heavy_deg,
@@ -223,91 +237,65 @@ pub(super) fn balance_view(
         share_text: input.correction.as_ref().map_or("", |c| c.text.as_str()),
         pick: None,
     };
-    let pressed = draw_balance(ui, drawing, &shown, "poise balance", share.is_none());
-    let action = pressed.and_then(|p| match p {
+    let wheel = wheel_at(rect, ring);
+    let drag = share.is_none();
+    let pressed = draw_balance_at(ui, (rect, wheel, false), &shown, ("poise balance", drag));
+    pressed.and_then(|p| match p {
         Pressed::Screw(i, deg) => Some(BalanceAction::Screw(i, deg)),
         Pressed::Timing(i, on) => Some(BalanceAction::Timing(i, on)),
         Pressed::At(_) => None,
-    });
-    let controls = egui::Rect::from_min_max(egui::pos2(rect.left(), drawing.bottom()), rect.max);
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(controls));
-    let one_row = |ui: &mut egui::Ui| balance_controls(ui, input);
-    let got = if controls.height() > CONTROLS_H {
-        child.horizontal_wrapped(one_row).inner
-    } else {
-        child.horizontal_centered(one_row).inner
-    };
-    got.or(action)
+    })
 }
 
-/// The drawing's room in the view's `rect`: above the controls, which
-/// take two rows on a narrow view of a balance with screws.
-fn drawing_in(rect: egui::Rect, input: &BalanceIn) -> egui::Rect {
-    let screws = input.balance.as_ref().is_some_and(|b| b.kind.has_screws());
-    let rows = if screws && rect.width() < CONTROLS_ONE_ROW_W {
-        2.0
-    } else {
-        1.0
-    };
-    egui::Rect::from_min_max(
-        rect.min,
-        egui::pos2(rect.right(), rect.bottom() - CONTROLS_H * rows),
-    )
-}
-
-/// Under the drawing: the balance's kind, its screw count, and Record
-/// Trial…, with a watch.
-fn balance_controls(ui: &mut egui::Ui, input: &BalanceIn) -> Option<BalanceAction> {
+/// The balance's controls in the pane's toolbar, after View, with a watch
+/// (Hugh 129 on #2967, option A): its kind, the count of its screws (or
+/// nuts or weights), and Record Trial…; what a press asked for.
+pub(super) fn balance_tools(ui: &mut egui::Ui, input: &BalanceIn) -> Option<BalanceAction> {
     let mut action = None;
-    let Some(b) = &input.balance else {
-        return None;
-    };
-    let mut kind = b.kind;
-    egui::ComboBox::from_id_salt("poise balance kind")
-        .selected_text(kind.words())
-        .show_ui(ui, |ui| {
-            for k in Kind::ALL {
-                ui.selectable_value(&mut kind, k, k.words())
-                    .on_hover_text(k.hint());
-            }
-        })
-        .response
-        .on_hover_text(kind_hint(b.kind, input.from_calibre.as_deref()));
-    if kind != b.kind {
-        action = Some(BalanceAction::Kind(kind));
-    }
-    if b.kind.has_screws() {
-        let mut n = b.screws_back_deg.len();
-        ui.label(
-            RichText::new(b.kind.count_words())
-                .small()
-                .color(theme::pal(ui).text_secondary),
-        );
-        egui::ComboBox::from_id_salt("poise screw count")
-            .width(48.0)
-            .selected_text(n.to_string())
+    let b = input.balance.as_ref()?;
+    let hint = kind_hint(b.kind, input.from_calibre.as_deref());
+    theme::tool_field(ui, "Balance", &hint, |ui| {
+        let mut kind = b.kind;
+        egui::ComboBox::from_id_salt("poise balance kind")
+            .selected_text(kind.words())
             .show_ui(ui, |ui| {
-                for c in balance_core::SCREW_COUNTS {
-                    ui.selectable_value(&mut n, c, c.to_string());
+                for k in Kind::ALL {
+                    ui.selectable_value(&mut kind, k, k.words())
+                        .on_hover_text(k.hint());
                 }
             })
             .response
-            .on_hover_text(count_hint(b.kind));
-        if n != b.screws_back_deg.len() {
-            action = Some(BalanceAction::Count(n));
+            .on_hover_text(&hint);
+        if kind != b.kind {
+            action = Some(BalanceAction::Kind(kind));
         }
+    });
+    if b.kind.has_screws() {
+        let hint = count_hint(b.kind);
+        theme::tool_field(ui, b.kind.count_words(), &hint, |ui| {
+            let mut n = b.screws_back_deg.len();
+            egui::ComboBox::from_id_salt("poise screw count")
+                .width(48.0)
+                .selected_text(n.to_string())
+                .show_ui(ui, |ui| {
+                    for c in balance_core::SCREW_COUNTS {
+                        ui.selectable_value(&mut n, c, c.to_string());
+                    }
+                })
+                .response
+                .on_hover_text(&hint);
+            if n != b.screws_back_deg.len() {
+                action = Some(BalanceAction::Count(n));
+            }
+        });
     }
-    let r = ui
-        .add_enabled(input.can_trial.is_ok(), egui::Button::new("Record Trial…"))
-        .on_hover_text(
-            "Record a trial correction made after this test, so the next Dynamic Poise \
-             Test of this watch is set against it",
-        );
-    let r = match &input.can_trial {
-        Err(why) => r.on_disabled_hover_text(why),
-        Ok(()) => r,
-    };
-    if r.clicked() {
+    if theme::tool_words_button(
+        ui,
+        "Record Trial…",
+        "Record a trial correction made after this test, so the next Dynamic Poise Test of \
+         this watch is set against it",
+        input.can_trial.as_ref().err().map(String::as_str),
+    ) {
         action = Some(BalanceAction::RecordTrial);
     }
     action
@@ -449,19 +437,31 @@ fn draw_balance(
     salt: &str,
     drag: bool,
 ) -> Option<Pressed> {
+    draw_balance_at(ui, (rect, wheel_in(rect), true), shown, (salt, drag))
+}
+
+/// [`draw_balance`] on `wheel` in `rect`, with the title over it where
+/// `titled` (the trial dialog's; the pane's is its caption line).
+fn draw_balance_at(
+    ui: &mut egui::Ui,
+    (rect, wheel, titled): (egui::Rect, Wheel, bool),
+    shown: &Shown<'_>,
+    (salt, drag): (&str, bool),
+) -> Option<Pressed> {
     let pal = theme::pal(ui);
     let id = ui.id().with(salt);
     let response = ui.interact(rect, id, egui::Sense::click_and_drag());
-    let wheel = wheel_in(rect);
     let painter = ui.painter_at(rect);
     let small = egui::FontId::proportional(11.0);
-    painter.text(
-        egui::pos2(rect.center().x, rect.top() + 2.0),
-        egui::Align2::CENTER_TOP,
-        TITLE,
-        small.clone(),
-        pal.text_secondary,
-    );
+    if titled {
+        painter.text(
+            egui::pos2(rect.center().x, rect.top() + 2.0),
+            egui::Align2::CENTER_TOP,
+            TITLE,
+            small.clone(),
+            pal.text_secondary,
+        );
+    }
     super::case_drawn(ui, &painter, wheel.centre, &wheel.case);
     let b = shown.balance;
     let (pressed, dragging) = pointer(ui, &response, &wheel, b, (id, drag));
@@ -568,7 +568,8 @@ fn lit_screws(shown: &Shown<'_>) -> Vec<(usize, Option<poise_correction::Level>)
 }
 
 /// Heavy filled where the heavy spot is named and Light hollow opposite,
-/// inside the rim; else that none is named.
+/// inside the rim; else nothing: the Heavy spot row over the pictures
+/// says none is named (Hugh 129 on #2967: one fact, one place).
 fn heavy_and_light(
     painter: &egui::Painter,
     wheel: &Wheel,
@@ -577,13 +578,6 @@ fn heavy_and_light(
 ) {
     let small = egui::FontId::proportional(11.0);
     let Some(h) = heavy_deg else {
-        painter.text(
-            wheel.centre + Vec2::new(0.0, wheel.rim * 0.45),
-            egui::Align2::CENTER_CENTER,
-            "No heavy spot named",
-            small,
-            pal.text_secondary,
-        );
         return;
     };
     let heavy = back_view_deg(h);

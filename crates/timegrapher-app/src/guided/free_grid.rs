@@ -15,7 +15,7 @@ pub(super) fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
         .num_columns(5)
         .spacing(Vec2::new(GAP, 5.0))
         .min_col_width(LABEL_W.min(FIGURE_W))
-        .striped(true)
+        .with_row_color(crate::position_lanes::row_colours(ui, washed_row(ui, t)))
         .show(ui, |ui| {
             position_head(ui);
             for (w, (h, unit, hint)) in ws.into_iter().zip([
@@ -68,6 +68,20 @@ pub(super) fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
         );
     }
     crate::position_lanes::note_table_w(ui, grid.response.rect.width());
+}
+
+/// The grid row of the position being worked on now (Hugh 129 on #2967):
+/// after the header, one of the six in the card's order, or a 45° stop
+/// after the six's Average and Largest Difference where those show.
+fn washed_row(ui: &egui::Ui, t: &FreeTable) -> Option<usize> {
+    let now = crate::position_lanes::now(ui.ctx())?;
+    let six = card_order().into_iter().take(t.rows.len());
+    if let Some(i) = six.into_iter().position(|p| p == now) {
+        return Some(1 + i);
+    }
+    let means = if t.read >= 2 { 2 } else { 0 };
+    let j = t.extra.iter().position(|e| e.1 == now.common())?;
+    Some(1 + t.rows.len() + means + j)
 }
 
 /// The free take's table from core's, in the Current Position card's

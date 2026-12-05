@@ -16,7 +16,7 @@ use crate::strength::{self, Grid, Strength};
 use crate::theme;
 use eframe::egui;
 use timegrapher_core::position_line::{kept_axis, pm_bar, test_lines, PositionLine};
-use timegrapher_core::session::{PositionGroup, SourcedFigures};
+use timegrapher_core::session::{Position, PositionGroup, SourcedFigures};
 
 /// The height of each chart's title row, points.
 const TITLE_H: f32 = 18.0;
@@ -43,6 +43,96 @@ const UNIT_W: f32 = 52.0;
 /// for the next frame to draw.
 pub fn hover_id() -> egui::Id {
     egui::Id::new("positions hover")
+}
+
+/// Where a pane keeps the position being worked on now, for its tables'
+/// wash and its pictures' lit names (Hugh 129 on #2967, point 5): set by
+/// the pane each frame before it draws them ([`set_now`]).
+fn now_id() -> egui::Id {
+    egui::Id::new("position worked on now")
+}
+
+/// The position being worked on now, for this frame's tables and
+/// pictures: a guided test's step while it settles or is measured, else
+/// a free take's Current Position while it listens ([`worked_on`]).
+pub fn set_now(ctx: &egui::Context, now: Option<Position>) {
+    ctx.data_mut(|d| d.insert_temp(now_id(), now));
+}
+
+/// The position [`set_now`] kept for this frame, if any.
+pub fn now(ctx: &egui::Context) -> Option<Position> {
+    ctx.data(|d| d.get_temp::<Option<Position>>(now_id()))
+        .flatten()
+}
+
+/// The position being worked on (Hugh 129's spec on #2967): with sound
+/// coming in (`listening`), a guided test's step while it settles or is
+/// measured, never between steps; with no test, the free take's Current
+/// Position (`free`). Nothing on an opened take or when not listening.
+pub fn worked_on(
+    listening: bool,
+    test: Option<(Position, Option<crate::guided::Phase>)>,
+    free: Position,
+) -> Option<Position> {
+    use crate::guided::Phase;
+    if !listening {
+        return None;
+    }
+    match test {
+        Some((p, Some(Phase::Settling(_) | Phase::Measuring(_)))) => Some(p),
+        Some(_) => None,
+        None => Some(free),
+    }
+}
+
+/// The light share of the position teal a row being worked on is washed
+/// in: at 10% the light theme's grey text keeps 4.6:1 (Hugh 129 on
+/// #2967).
+pub const WASH: f32 = 0.10;
+
+/// The wash itself: the position teal at [`WASH`].
+pub fn wash(pal: &theme::Palette) -> egui::Color32 {
+    pal.positions.gamma_multiply(WASH)
+}
+
+/// The room round a lit name inside its teal, points across and down.
+const LIT_PAD: egui::Vec2 = egui::vec2(3.0, 1.0);
+
+/// A position's name lit as the Current Position card lights its button
+/// (Hugh 129 on #2967): solid position teal behind it, [`theme::ON_TEAL`]
+/// text. Gives the teal's rect.
+pub fn lit_galley(
+    painter: &egui::Painter,
+    at: egui::Pos2,
+    galley: std::sync::Arc<egui::Galley>,
+    pal: &theme::Palette,
+) -> egui::Rect {
+    let text = egui::Rect::from_min_size(at, galley.size());
+    let back = text.expand2(LIT_PAD);
+    painter.rect_filled(
+        back,
+        egui::CornerRadius::same(theme::CONTROL_RADIUS - 2),
+        pal.positions,
+    );
+    painter.galley(at, galley, theme::ON_TEAL);
+    back
+}
+
+/// A grid's row colours: the striping every table has, but the grid row
+/// `washed` (counted from the grid's first row, its header) washed in the
+/// position teal in place of its stripe, never over it.
+pub fn row_colours(
+    ui: &egui::Ui,
+    washed: Option<usize>,
+) -> impl Fn(usize, &egui::Style) -> Option<egui::Color32> + Send + Sync + 'static {
+    let wash = wash(theme::pal(ui));
+    move |row, style| {
+        if Some(row) == washed {
+            Some(wash)
+        } else {
+            (row % 2 == 1).then_some(style.visuals.faint_bg_color)
+        }
+    }
 }
 
 /// Where a table puts the position whose row is under the pointer this
@@ -558,15 +648,20 @@ fn lane_names(
     let painter = ui.painter();
     let top = frame.top() + lane_h / 2.0;
     let mut last = None;
+    // The lane of the position being worked on now lit (Hugh 129 on #2967).
+    let now = now(ui.ctx()).map(|p| p.common());
     for (l, &y) in line.lanes.iter().zip(ys) {
         let at = top + y as f32 * lane_h;
-        painter.text(
-            egui::pos2(left + groups_w + NAME_GAP, at),
-            egui::Align2::LEFT_CENTER,
-            shown_code(l.position, names(ui)),
-            egui::TextStyle::Small.resolve(ui.style()),
-            pal.positions,
-        );
+        let code = shown_code(l.position, names(ui));
+        let font = egui::TextStyle::Small.resolve(ui.style());
+        let name_at = egui::pos2(left + groups_w + NAME_GAP, at);
+        if now == Some(l.position) {
+            let galley = painter.layout_no_wrap(code, font, theme::ON_TEAL);
+            let min = egui::Align2::LEFT_CENTER.anchor_size(name_at, galley.size()).min;
+            lit_galley(painter, min, galley, pal);
+        } else {
+            painter.text(name_at, egui::Align2::LEFT_CENTER, code, font, pal.positions);
+        }
         if last != Some(l.group) {
             painter.text(
                 egui::pos2(left, at),

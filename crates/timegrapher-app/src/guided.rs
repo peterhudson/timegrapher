@@ -1474,11 +1474,17 @@ fn table_grid(
         }
     };
     let mut tops = Vec::new();
+    // The row of the position being worked on now washed in the position
+    // teal (Hugh 129 on #2967), after the header's row.
+    let now = crate::position_lanes::now(ui.ctx());
+    let washed = now
+        .and_then(|n| slots.iter().position(|(_, p)| p.map(|p| p.core()) == Some(n)))
+        .map(|i| i + 1);
     let grid = egui::Grid::new(id)
         .num_columns(5 + usize::from(dur))
         .spacing(Vec2::new(c.gap, 5.0))
         .min_col_width(c.narrowest())
-        .striped(true)
+        .with_row_color(crate::position_lanes::row_colours(ui, washed))
         .show(ui, |ui| {
             head_row(ui, &c, from_word, &be_hint);
             let mut status = status;

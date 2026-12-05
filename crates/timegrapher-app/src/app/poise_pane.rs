@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::fact_box::{FactBox, FACT_INSET};
+use crate::theme::ON_TEAL;
 use timegrapher_core::chart_scale;
 use timegrapher_core::poise::{self, PoiseFit};
 use timegrapher_core::poise_case;
@@ -104,6 +105,10 @@ struct Picture<'a> {
     this_hollow: bool,
     /// The stop hovered in the table or the picture, ringed (#2175).
     hover: Option<Stop>,
+    /// The outer ring's radius the Dial and the Balance share, so both
+    /// cases are drawn at one size (Hugh 129 on #2967); none: as large as
+    /// fits.
+    ring: Option<f32>,
 }
 
 /// A stop of the test: core's position, upright.
@@ -224,11 +229,35 @@ impl TimegrapherApp {
         );
     }
 
-    /// The pane's toolbar: View first (Hugh's spec), New Test or Cancel
-    /// Test while none runs, the Settle and Each Position the Positions
-    /// Test shares, Save as Text… and Copy.
+    /// The balance's controls after View, while the Balance view is on
+    /// and the test on show has a watch (Hugh 129 on #2967, option A):
+    /// Balance, the count of its screws, and Record Trial….
+    fn poise_balance_tools(&mut self, ui: &mut egui::Ui) {
+        if !self.bench.panes_view.poise_views.0[2] {
+            return;
+        }
+        let readings = match self.poise_test() {
+            Some(t) => t.readings_so_far().to_vec(),
+            None => self.poise_kept(ui.ctx()).unwrap_or_default(),
+        };
+        let heavy = heavy_deg(guided::poise_fit(&readings).as_ref());
+        let input = self.poise_balance_in(ui.ctx(), &readings, heavy);
+        if input.balance.is_none() {
+            return;
+        }
+        theme::bar_gap(ui);
+        if let Some(a) = poise_balance::balance_tools(ui, &input) {
+            self.apply_balance_action(a, heavy);
+        }
+    }
+
+    /// The pane's toolbar: View first (Hugh's spec), then the balance's
+    /// controls while the Balance shows (Hugh 129 on #2967), New Test or
+    /// Cancel Test while none runs, the Settle and Each Position the
+    /// Positions Test shares, Save as Text… and Copy.
     pub(super) fn poise_settings(&mut self, ui: &mut egui::Ui) {
         self.poise_view_toggles(ui);
+        self.poise_balance_tools(ui);
         theme::bar_gap(ui);
         let running = self.guided_running();
         if !running {
@@ -358,6 +387,7 @@ impl TimegrapherApp {
             _ => None,
         };
         let phase = self.shown_phase(phase);
+        self.note_worked_on(ui.ctx(), phase);
         let live = match phase {
             Some(guided::Phase::Measuring(_)) => self.guided_live(ui.ctx()),
             _ => None,
@@ -550,16 +580,14 @@ fn facts_rows(heavy: (String, String), still: Option<&str>) -> Vec<(String, Stri
 }
 
 /// With two tests, core's two rows, the place then the answer (spec 2.3,
-/// Hugh 79 on #2721), with any trial's line, in a box of their own over
-/// the pictures: two waves leave no corner of the plot clear, and the
-/// box is wider than a narrow plot (Walter 99 on #2721).
-fn compare_facts(ui: &mut egui::Ui, s: &Second<'_>, still: Option<&str>) {
+/// Hugh 79 on #2721), with any trial's line, over the pictures: two waves
+/// leave no corner of the plot clear (Walter 99 on #2721). They take the
+/// one test's facts rows' place (Hugh 129 on #2967).
+fn compare_rows(s: &Second<'_>, still: Option<&str>) -> Vec<(String, String)> {
     let [place, answer] = s.compared.comparison.heavy_rows();
     let mut rows = facts_rows(place, still);
     rows.insert(1, answer);
-    let facts = FactBox::plain(ui, "poise facts", "compare", rows, Vec::new());
-    let (rect, _) = ui.allocate_exact_size(facts.size(), egui::Sense::hover());
-    facts.paint(ui, ui.painter(), (&[rect.min], &[]), &[]);
+    rows
 }
 
 /// The heavy spot's name, the hour at the top when it hangs lowest,
@@ -589,58 +617,53 @@ fn picture_block(
         Some(s) => two_words(ui, fit, s, unfitted),
         None => words(ui, fit, unfitted),
     }
-    let both = shown[0] && shown[1];
     // Core's one line on the trial in the heavy spot's row, whatever
     // the answer (Hugh 79 on #2690); the sentence is in Info and the
     // Balance's hover.
     let still = balance
         .and_then(|b| b.correction.as_ref())
         .map(|c| c.short_text.clone());
+    // The facts rows under the words, on their left edge, in every view
+    // (Hugh 129 on #2967): with two tests core's two rows, else the
+    // heavy spot's once there is a fit; a row's room kept from the start.
+    let rows = match (second, fit) {
+        (Some(s), _) => compare_rows(s, still.as_deref()),
+        (None, Some(f)) => facts_rows(f.heavy_spot_row(), still.as_deref()),
+        (None, None) => Vec::new(),
+    };
+    facts_lines(ui, &rows);
     let hover = ui.data(|d| {
         d.get_temp::<Option<Stop>>(guided::poise_hover_ids().0)
             .flatten()
     });
-    let pic = |ui: &egui::Ui, view: PoiseView| {
-        let name = match view {
-            PoiseView::Dial => "dial",
-            _ => "plot",
-        };
-        // With both on, the heavy spot's plate once, on the plot (Hugh
-        // on #1794); with two tests, over the pictures instead.
-        let facts = fit
-            .filter(|_| second.is_none() && !(both && view == PoiseView::Dial))
-            .map(|f| {
-                let rows = facts_rows(f.heavy_spot_row(), still.as_deref());
-                FactBox::plain(ui, "poise facts", name, rows, Vec::new())
-            });
-        Picture {
-            points: poise_picture::points(readings),
-            fit,
-            mean: mean.clone(),
-            facts,
-            other: second.map(|s| Wave {
-                points: poise_picture::points(s.readings),
-                fit: s.fit.as_ref(),
-                mean: s.mean.clone(),
-            }),
-            this_hollow: second.is_some_and(|s| s.compared.this_full),
-            hover,
-        }
+    let pic = |ring: Option<f32>| Picture {
+        points: poise_picture::points(readings),
+        fit,
+        mean: mean.clone(),
+        facts: None,
+        other: second.map(|s| Wave {
+            points: poise_picture::points(s.readings),
+            fit: s.fit.as_ref(),
+            mean: s.mean.clone(),
+        }),
+        this_hollow: second.is_some_and(|s| s.compared.this_full),
+        hover,
+        ring,
     };
-    if let Some(s) = second {
-        compare_facts(ui, s, still.as_deref());
-    }
     let heavy = heavy_deg(fit);
     let mut pressed = None;
     // The stop under the pointer on the plot or the dial.
     let mut under = None;
-    let mut draw = |ui: &mut egui::Ui, view: PoiseView, rect: egui::Rect| match (view, balance) {
-        (PoiseView::Plot, _) => under = draw_plot(ui, rect, &pic(ui, view)).or(under),
-        (PoiseView::Dial, _) => under = draw_dial(ui, rect, &pic(ui, view)).or(under),
-        (PoiseView::Balance, Some(b)) => {
-            pressed = poise_balance::balance_view(ui, rect, b, heavy).or(pressed);
+    let mut draw = |ui: &mut egui::Ui, view: PoiseView, rect: egui::Rect, ring: Option<f32>| {
+        match (view, balance) {
+            (PoiseView::Plot, _) => under = draw_plot(ui, rect, &pic(ring)).or(under),
+            (PoiseView::Dial, _) => under = draw_dial(ui, rect, &pic(ring)).or(under),
+            (PoiseView::Balance, Some(b)) => {
+                let at = (rect, ring);
+                pressed = poise_balance::balance_view(ui, at, b, heavy).or(pressed);
+            }
+            (PoiseView::Balance, None) => {}
         }
-        (PoiseView::Balance, None) => {}
     };
     let views: Vec<PoiseView> = VIEWS
         .into_iter()
@@ -648,15 +671,24 @@ fn picture_block(
         .filter_map(|(v, on)| on.then_some(v))
         .collect();
     let w = ui.available_width().max(PICTURE_MIN_W);
-    let room = picture_room(ui, bottom);
     let gap = test_body::GAP;
     let n = views.len() as f32;
+    // Each picture's caption over it, on one line where they stand side
+    // by side (Hugh 129 on #2967): the Plot keeps its key in itself.
+    let captioned = views.iter().any(|v| caption(*v).is_some());
     if views.len() > 1 && w >= n * PICTURE_MIN_W + (n - 1.0) * gap {
+        let room = picture_room(ui, bottom) - CAPTION_H;
         // The Dial and the Balance square, the Plot the rest of the width
         // and their height (Hugh on #1794).
         let d = ((w - (n - 1.0) * gap) / n).min(room).max(PICTURE_H);
         let squares = views.iter().filter(|v| **v != PoiseView::Plot).count() as f32;
         let plot_w = w - (n - 1.0) * gap - squares * d;
+        let line = captioned.then(|| {
+            ui.allocate_exact_size(Vec2::new(w, CAPTION_H), egui::Sense::hover())
+                .0
+        });
+        let square = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(d));
+        let ring = one_ring(&views, square);
         ui.horizontal_top(|ui| {
             for (i, &view) in views.iter().enumerate() {
                 if i > 0 {
@@ -667,26 +699,148 @@ fn picture_block(
                     _ => Vec2::splat(d),
                 };
                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                draw(ui, view, rect);
+                if let (Some(line), Some(c)) = (line, caption(view)) {
+                    caption_over(ui, egui::pos2(rect.center().x, line.center().y), c);
+                }
+                draw(ui, view, rect, ring);
             }
         });
         ui.data_mut(|d| d.insert_temp(picture_hover_id(), under));
         return pressed;
     }
+    let captions = views.iter().filter(|v| caption(**v).is_some()).count() as f32;
+    let room = picture_room(ui, bottom) - captions * CAPTION_H;
     let share = room / n.max(1.0);
-    for view in views {
-        // The room left in the pane, never under PICTURE_H; the dial and
-        // the balance never taller than wide, the plot half as tall.
-        let tallest = match view {
-            PoiseView::Plot => w * PLOT_ASPECT,
-            _ => w,
-        };
-        let h = share.min(tallest).max(PICTURE_H);
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
-        draw(ui, view, rect);
+    // The room each picture gets, and the one ring the Dial and the
+    // Balance share in theirs.
+    let sized: Vec<(PoiseView, Vec2)> = views
+        .iter()
+        .map(|&view| {
+            // The room left in the pane, never under PICTURE_H; the dial
+            // and the balance never taller than wide, the plot half as
+            // tall.
+            let tallest = match view {
+                PoiseView::Plot => w * PLOT_ASPECT,
+                _ => w,
+            };
+            (view, Vec2::new(w, share.min(tallest).max(PICTURE_H)))
+        })
+        .collect();
+    let ring = sized
+        .iter()
+        .filter_map(|&(v, size)| {
+            one_ring(&[v], egui::Rect::from_min_size(egui::Pos2::ZERO, size))
+        })
+        .reduce(f32::min);
+    for (view, size) in sized {
+        if let Some(c) = caption(view) {
+            let (line, _) =
+                ui.allocate_exact_size(Vec2::new(w, CAPTION_H), egui::Sense::hover());
+            caption_over(ui, line.center(), c);
+        }
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        draw(ui, view, rect, ring);
     }
     ui.data_mut(|d| d.insert_temp(picture_hover_id(), under));
     pressed
+}
+
+/// The caption line's height over the pictures, points.
+const CAPTION_H: f32 = 18.0;
+/// The captions' type size, points (Hugh 129 on #2967).
+const CAPTION_SIZE: f32 = 11.0;
+
+/// A picture's caption over it, centred on it (Hugh 129 on #2967): the
+/// Dial's key and the Balance's "Seen from the back". The Plot has none:
+/// its key is in itself.
+fn caption(view: PoiseView) -> Option<&'static str> {
+    match view {
+        PoiseView::Plot => None,
+        PoiseView::Dial => Some(DIAL_KEY),
+        PoiseView::Balance => Some(poise_balance::TITLE),
+    }
+}
+
+/// `text` centred `at`, in the captions' grey.
+fn caption_over(ui: &egui::Ui, at: egui::Pos2, text: &str) {
+    ui.painter().text(
+        at,
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(CAPTION_SIZE),
+        theme::pal(ui).text_secondary,
+    );
+}
+
+/// The one outer ring the Dial and the Balance among `views` share in a
+/// `rect` each: the smaller of the two each would fit, so both cases are
+/// drawn at one size (Hugh 129 on #2967). None with only the Plot.
+fn one_ring(views: &[PoiseView], rect: egui::Rect) -> Option<f32> {
+    views
+        .iter()
+        .filter_map(|v| match v {
+            PoiseView::Plot => None,
+            PoiseView::Dial => Some(dial_ring(rect)),
+            PoiseView::Balance => Some(poise_balance::ring_in(rect)),
+        })
+        .reduce(f32::min)
+}
+
+/// The facts rows over the pictures (Hugh 129 on #2967): each name in
+/// grey then its value, on the words' left edge, a row's room kept even
+/// with none, so nothing moves when the heavy spot comes in.
+fn facts_lines(ui: &mut egui::Ui, rows: &[(String, String)]) {
+    let pal = theme::pal(ui);
+    let font = egui::FontId::proportional(crate::fact_box::FACT_SIZE);
+    let w = ui.available_width();
+    let painter = ui.painter().clone();
+    let name_w = rows
+        .iter()
+        .map(|r| {
+            painter
+                .layout_no_wrap(r.0.clone(), font.clone(), pal.text)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    let value_x = name_w + crate::fact_box::FACT_GAP;
+    let laid: Vec<_> = rows
+        .iter()
+        .map(|(name, value)| {
+            let value = painter.layout(
+                value.clone(),
+                font.clone(),
+                pal.text,
+                (w - value_x).max(PICTURE_MIN_W / 2.0),
+            );
+            (name, value)
+        })
+        .collect();
+    let row_h = crate::fact_box::FACT_ROW;
+    let h = laid
+        .iter()
+        .map(|(_, v)| v.size().y.max(row_h))
+        .sum::<f32>()
+        .max(row_h);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
+    let mut top = rect.top();
+    for (name, value) in laid {
+        let line = value.size().y.max(row_h);
+        painter.text(
+            egui::pos2(rect.left(), top + row_h / 2.0),
+            egui::Align2::LEFT_CENTER,
+            name,
+            font.clone(),
+            pal.text_secondary,
+        );
+        let first = value.rows.first().map_or(row_h, |r| r.height());
+        painter.galley(
+            egui::pos2(rect.left() + value_x, top + (row_h - first) / 2.0),
+            value,
+            pal.text,
+        );
+        top += line;
+    }
 }
 
 /// The room above `bottom` from where the picture starts, never under
@@ -900,6 +1054,9 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
         small.clone(),
         pal.text_secondary,
     );
+    // The stop being worked on now: its hour lit (Hugh 129 on #2967), at
+    // both ends for 12H.
+    let lit = crate::position_lanes::now(ui.ctx()).and_then(Stop::top_deg);
     let (n_hours, hour_step) = hours();
     for i in 0..=n_hours {
         let deg = i as f64 * hour_step;
@@ -916,13 +1073,21 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
         } else {
             painter.line_segment([top, bottom], grid);
         }
-        painter.text(
-            egui::pos2(x(deg), area.bottom() + 4.0),
-            egui::Align2::CENTER_TOP,
-            poise::hour_code(deg),
-            small.clone(),
-            ink,
-        );
+        let at = egui::pos2(x(deg), area.bottom() + 4.0);
+        if lit == Some(deg.rem_euclid(360.0)) {
+            let galley =
+                painter.layout_no_wrap(poise::hour_code(deg).into(), small.clone(), ON_TEAL);
+            let min = egui::Align2::CENTER_TOP.anchor_size(at, galley.size()).min;
+            crate::position_lanes::lit_galley(&painter, min, galley, pal);
+        } else {
+            painter.text(
+                at,
+                egui::Align2::CENTER_TOP,
+                poise::hour_code(deg),
+                small.clone(),
+                ink,
+            );
+        }
     }
     painter.text(
         egui::pos2(area.center().x, rect.bottom() - 2.0 - key_h),
@@ -1297,16 +1462,9 @@ impl Dial {
 fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop> {
     let pal = theme::pal(ui);
     let painter = ui.painter_at(rect);
-    let small = egui::FontId::proportional(11.0);
-    let (whole, (rect, label_at)) = (rect, dial_room(&painter, rect, pic));
-    let label_room = 30.0;
-    let (tall, wide) = case_reach();
-    // The case whole inside the room: its lugs top and bottom, and the
-    // crown with the 3H name past it at the right.
-    let outer = (rect.height() / 2.0 - label_room)
-        .min(rect.width() / 2.0 - label_room - 20.0)
-        .min(rect.height() / 2.0 / tall)
-        .min((rect.width() / 2.0 - label_room) / wide);
+    let (whole, (rect, _)) = (rect, dial_room(&painter, rect, pic));
+    // The ring the Dial shares with the Balance, never larger than fits.
+    let outer = pic.ring.map_or(dial_ring(rect), |r| r.min(dial_ring(rect)));
     let dial = Dial {
         centre: rect.center(),
         inner: outer * 0.15,
@@ -1352,17 +1510,9 @@ fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
     }
     let keep_off = ring_numbers_keep_off(&dial, &all, &mean_labels);
     dial_case(ui, &painter, &dial);
-    dial_grid(&painter, &dial, pal, numbers, &keep_off);
-    // The key at the dial's top right, past the 3H name, not the pane's
-    // edge where the dial is narrower than its room (Hugh on #1794).
-    let dial_right = dial.centre.x + outer * wide + label_room;
-    painter.text(
-        egui::pos2(label_at.x.min(dial_right), label_at.y),
-        egui::Align2::RIGHT_TOP,
-        DIAL_KEY,
-        small,
-        pal.text_secondary,
-    );
+    // The stop being worked on now: its hour name lit (Hugh 129 on #2967).
+    let lit = crate::position_lanes::now(ui.ctx()).and_then(Stop::top_deg);
+    dial_grid(&painter, &dial, pal, (numbers, lit), &keep_off);
     if let Some(facts) = &pic.facts {
         facts.paint(
             ui,
@@ -1439,6 +1589,20 @@ fn mean_names(painter: &egui::Painter, names: &[(egui::Rect, &str)], pal: &theme
     for (at, name) in names {
         backed(painter, at.center(), egui::Align2::CENTER_CENTER, name, pal);
     }
+}
+
+/// The room the hours' names keep round the dial's case, points.
+const LABEL_ROOM: f32 = 30.0;
+
+/// The outer ring's radius of the largest dial whose case fits whole in
+/// `rect`: its lugs top and bottom, and the crown with the 3H name past
+/// it at the right.
+fn dial_ring(rect: egui::Rect) -> f32 {
+    let (tall, wide) = case_reach();
+    (rect.height() / 2.0 - LABEL_ROOM)
+        .min(rect.width() / 2.0 - LABEL_ROOM - 20.0)
+        .min(rect.height() / 2.0 / tall)
+        .min((rect.width() / 2.0 - LABEL_ROOM) / wide)
 }
 
 /// How far the case reaches over the outer ring's radius: down to its
@@ -1796,7 +1960,7 @@ fn dial_grid(
     painter: &egui::Painter,
     dial: &Dial,
     pal: &theme::Palette,
-    numbers: Option<(f64, Option<f32>)>,
+    (numbers, lit): (Option<(f64, Option<f32>)>, Option<f64>),
     keep_off: &[egui::Rect],
 ) {
     let small = egui::FontId::proportional(11.0);
@@ -1859,7 +2023,11 @@ fn dial_grid(
         } else {
             painter.line_segment(spoke, grid);
         }
-        painter.galley(name_at, galley, ink);
+        if lit == Some(deg) {
+            crate::position_lanes::lit_galley(painter, name_at, galley, pal);
+        } else {
+            painter.galley(name_at, galley, ink);
+        }
     }
 }
 
@@ -2030,6 +2198,7 @@ mod tests {
                         other: None,
                         this_hollow: false,
                         hover: None,
+                        ring: None,
                     };
                     draw_plot(ui, rect, &pic);
                 });
@@ -2078,6 +2247,7 @@ mod tests {
                             other: None,
                             this_hollow: false,
                             hover: None,
+                            ring: None,
                         };
                         draw_plot(ui, rect, &pic);
                     });
@@ -2243,7 +2413,7 @@ mod tests {
     fn grid_texts(dial: &Dial, bearing: f64, keep_off: &[egui::Rect]) -> Vec<String> {
         drawn_texts(|ui| {
             let numbers = Some((bearing, None));
-            dial_grid(ui.painter(), dial, theme::pal(ui), numbers, keep_off);
+            dial_grid(ui.painter(), dial, theme::pal(ui), (numbers, None), keep_off);
         })
     }
 
@@ -2259,6 +2429,7 @@ mod tests {
             other: None,
             this_hollow: false,
             hover: None,
+            ring: None,
         };
         let (lo, hi, step) = rate_scale(&pic);
         let ring = lo + step;

@@ -2189,6 +2189,23 @@ pub fn tool_word_button(
     disabled: Option<&str>,
 ) -> bool {
     note_icon(ui, icon, label);
+    word_button(ui, Some(icon), label, (hint, primary, disabled))
+}
+
+/// [`tool_word_button`] with its words alone, for a button no icon in the
+/// app means, such as the Dynamic Poise pane's Record Trial… (Hugh 129 on
+/// #2967): never one borrowed from a button that does something else.
+pub fn tool_words_button(ui: &mut Ui, label: &str, hint: &str, disabled: Option<&str>) -> bool {
+    word_button(ui, None, label, (hint, false, disabled))
+}
+
+/// A toolbar button of words, after its `icon` where it has one.
+fn word_button(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    label: &str,
+    (hint, primary, disabled): (&str, bool, Option<&str>),
+) -> bool {
     bar_item(ui, label, |ui| {
         let p = pal(ui);
         let r = ui
@@ -2208,10 +2225,11 @@ pub fn tool_word_button(
                     FontId::proportional(size)
                 };
                 let galley = ui.painter().layout_no_wrap(label.to_string(), font, ink);
-                let icon_w = 14.0;
+                // The icon and the gap after it, where there is one.
+                let icon_w = if icon.is_some() { 14.0 + 5.0 } else { 0.0 };
                 let pad = Vec2::new(8.0, 3.0);
                 let size = Vec2::new(
-                    pad.x * 2.0 + icon_w + 5.0 + galley.size().x,
+                    pad.x * 2.0 + icon_w + galley.size().x,
                     (galley.size().y + pad.y * 2.0).max(24.0),
                 );
                 let sense = if enabled {
@@ -2229,13 +2247,18 @@ pub fn tool_word_button(
                 };
                 let radius = CornerRadius::same(CONTROL_RADIUS);
                 ui.painter().rect_filled(rect, radius, fill);
-                let ir = egui::Rect::from_center_size(
-                    egui::pos2(rect.left() + pad.x + icon_w / 2.0, rect.center().y),
-                    Vec2::splat(icon_w),
-                );
-                crate::icons::draw(ui.painter(), ir, icon, ink);
+                if let Some(icon) = icon {
+                    let ir = egui::Rect::from_center_size(
+                        egui::pos2(rect.left() + pad.x + 7.0, rect.center().y),
+                        Vec2::splat(14.0),
+                    );
+                    crate::icons::draw(ui.painter(), ir, icon, ink);
+                }
                 ui.painter().galley(
-                    egui::pos2(ir.right() + 5.0, rect.center().y - galley.size().y / 2.0),
+                    egui::pos2(
+                        rect.left() + pad.x + icon_w,
+                        rect.center().y - galley.size().y / 2.0,
+                    ),
                     galley,
                     ink,
                 );

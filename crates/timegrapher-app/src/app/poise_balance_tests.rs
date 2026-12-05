@@ -40,7 +40,7 @@ fn drawn(
             egui::CentralPanel::default().show(ctx, |ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
                 at = rect;
-                action = balance_view(ui, rect, input, heavy);
+                action = balance_view(ui, (rect, None), input, heavy);
             });
         });
         out = (full.shapes, action.or(out.1), at);
@@ -107,8 +107,8 @@ fn input(balance: Option<Balance>) -> BalanceIn {
     }
 }
 
-fn centre(rect: egui::Rect, input: &BalanceIn) -> egui::Pos2 {
-    wheel_in(drawing_in(rect, input)).centre
+fn centre(rect: egui::Rect, _input: &BalanceIn) -> egui::Pos2 {
+    wheel_at(rect, None).centre
 }
 
 /// Hugh's amendment on #2672: the heavy spot named "9H at the top" hangs
@@ -524,7 +524,7 @@ fn no_name_touches_its_mark() {
     for named in (0..16).map(|i| 22.5 * f64::from(i)) {
         let inp = input(Some(screwed(12)));
         let (shapes, _, rect) = drawn(&inp, Some(named), 420.0, &[]);
-        let wheel = wheel_in(drawing_in(rect, &inp));
+        let wheel = wheel_at(rect, None);
         let heavy = back_view_deg(named);
         for (deg, name) in [(heavy, "Heavy"), (heavy + 180.0, "Light")] {
             let mark = wheel.at(deg, wheel.rim - MARK_IN);
@@ -571,7 +571,7 @@ fn a_rims_level_is_clear_of_its_wedge_and_no_amount_draws_none() {
         inp.correction = Some(correction(Outcome::Share(s), &trial));
         inp.trial = Some(trial.clone());
         let (shapes, _, rect) = drawn(&inp, Some(0.0), 420.0, &[]);
-        let wheel = wheel_in(drawing_in(rect, &inp));
+        let wheel = wheel_at(rect, None);
         let wedges: Vec<&egui::epaint::PathShape> = shapes
             .iter()
             .filter_map(|c| match &c.shape {
@@ -627,7 +627,7 @@ fn heavy_and_light_are_clear_of_the_rim_and_the_arm() {
         for named in (0..8).map(|i| 45.0 * f64::from(i)) {
             let inp = input(Some(Balance::new(Kind::PlainRim)));
             let (shapes, _, rect) = drawn(&inp, Some(named), size, &[]);
-            let wheel = wheel_in(drawing_in(rect, &inp));
+            let wheel = wheel_at(rect, None);
             let arm = back_view_deg(named) + 90.0;
             let (a, b) = (wheel.at(arm, wheel.rim), wheel.at(arm + 180.0, wheel.rim));
             for name in ["Heavy", "Light"] {
