@@ -492,14 +492,13 @@ fn poise_body(
         .iter()
         .map(|n| names.rename(n))
         .collect();
-    // Core's whole answer on the two tests, first in Info (spec 2.3).
-    if let Some(c) = compared {
-        notes.insert(0, screen(&names.poise_text(&c.comparison.text)));
-    }
-    // Core's whole answer on the trial, first under the fit (Hugh's spec).
-    if let Some(c) = balance.and_then(|b| b.correction.as_ref()) {
-        notes.insert(0, names.poise_text(&c.text));
-    }
+    let mut lead = lead_notes(
+        names,
+        compared.map(|c| &c.comparison),
+        balance.and_then(|b| b.correction.as_ref()),
+    );
+    lead.append(&mut notes);
+    let notes = lead;
     let info_part = |ui: &mut egui::Ui| info_panel(ui, (fit.as_ref(), &unfitted), &notes);
     let kept_table = |ui: &mut egui::Ui| guided::poise_table(ui, readings, short);
     let two_table = |ui: &mut egui::Ui| {
@@ -542,13 +541,40 @@ fn facts_rows(heavy: (String, String), still: Option<&str>) -> Vec<(String, Stri
         .collect()
 }
 
+/// Info's first notes, in the position names chosen (#2940): core's whole
+/// answer on the trial first, under the fit (Hugh's spec), then its whole
+/// answer on the two tests (spec 2.3).
+fn lead_notes(
+    names: super::position::Names,
+    comparison: Option<&timegrapher_core::poise_compare::Comparison>,
+    correction: Option<&timegrapher_core::poise_correction::Correction>,
+) -> Vec<String> {
+    correction
+        .map(|c| names.poise_text(&c.text))
+        .into_iter()
+        .chain(comparison.map(|c| screen(&names.poise_text(&c.text))))
+        .collect()
+}
+
+/// Core's two rows on two tests ([`Comparison::heavy_rows`]), the
+/// heavy spot's place in the position names chosen: "6H at the top, …",
+/// or "12 Down (12D), …" in Hour Down (#2940).
+///
+/// [`Comparison::heavy_rows`]: timegrapher_core::poise_compare::Comparison::heavy_rows
+fn compare_rows(
+    comparison: &timegrapher_core::poise_compare::Comparison,
+    names: super::position::Names,
+) -> [(String, String); 2] {
+    let [(name, place), answer] = comparison.heavy_rows();
+    [(name, names.poise_text(&place)), answer]
+}
+
 /// With two tests, core's two rows, the place then the answer (spec 2.3,
 /// Hugh 79 on #2721), with any trial's line, in a box of their own over
 /// the pictures: two waves leave no corner of the plot clear, and the
 /// box is wider than a narrow plot (Walter 99 on #2721).
 fn compare_facts(ui: &mut egui::Ui, s: &Second<'_>, still: Option<&str>) {
-    let [(name, place), answer] = s.compared.comparison.heavy_rows();
-    let place = (name, super::position::names(ui.ctx()).poise_text(&place));
+    let [place, answer] = compare_rows(&s.compared.comparison, super::position::names(ui.ctx()));
     let mut rows = facts_rows(place, still);
     rows.insert(1, answer);
     let facts = FactBox::plain(ui, "poise facts", "compare", rows, Vec::new());

@@ -217,12 +217,7 @@ pub(super) fn balance_view(
         _ => (input.balance.as_ref().unwrap_or(&plain), None),
     };
     let drawing = drawing_in(rect, input);
-    // The share's words with their hours as the positions are named (#2940).
-    let names = super::position::names(ui.ctx());
-    let share_text = input
-        .correction
-        .as_ref()
-        .map_or_else(String::new, |c| names.poise_text(&c.text));
+    let share_text = share_words(input.correction.as_ref(), super::position::names(ui.ctx()));
     let shown = Shown {
         balance,
         heavy_deg,
@@ -245,6 +240,12 @@ pub(super) fn balance_view(
         child.horizontal_centered(one_row).inner
     };
     got.or(action)
+}
+
+/// The share's words for the drawing's hover: core's whole answer on the
+/// trial, its hours as the positions are named (#2940); none without one.
+fn share_words(correction: Option<&Correction>, names: super::position::Names) -> String {
+    correction.map_or_else(String::new, |c| names.poise_text(&c.text))
 }
 
 /// The drawing's room in the view's `rect`: above the controls, which
