@@ -78,7 +78,7 @@ The window has one row at the top, then the cards, the panes and the status bar 
 | Caption | Inter SemiBold 13 | secondary | card titles, pane tabs, section titles |
 | Figure | Inter Display SemiBold 32, tabular figures | text | the big readings |
 | Body | Inter 13 | text | labels, menu items, button text |
-| Secondary body | Inter 13 | secondary | one-line captions under a setting |
+| Secondary body | Inter 13 | secondary | captions under a setting |
 | Unit | Inter 15 | secondary | ± and units beside a card's figure, on its baseline |
 | Small | Inter 12 | secondary or tertiary | chips, plot keys, axis labels, status bar |
 
@@ -284,7 +284,8 @@ No control appears or disappears with the state of the pane. A control that does
 ![Do: grouped rows](do-settings.png)
 
 - **Each section is a rounded group, at most 560 pt wide,** with a small grey title above it. Rows are separated by hairlines.
-- **Each row has its label at the left, with a one-line caption under it in secondary, and its control at the right of the same row.**
+- **Each row has its label at the left, with a short caption under it in secondary, and its control at the right of the same row.**
+- **A sentence is never cut with "…".** A caption, a warning in a caption's place, a hint or a note wraps, whole (#2965). Only a name or value in a fixed slot (a device, a take, a calibre, a table cell) may be cut, with its whole text in its hover. The status bar's one-line message is the other exception (#2055, #2057): it is cut to its line, and a click gives the whole message.
 - Sections are ordered by how often they're used.
 
 ![Don't: switches far from their labels](dont-settings.png)

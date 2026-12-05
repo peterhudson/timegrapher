@@ -378,9 +378,12 @@ impl TimegrapherApp {
         }
     }
 
-    /// The sheet's status line, two lines tall whatever it says: a
-    /// failure, the input opening, a warning such as clipping, the Live
-    /// dot while listening, or "Not listening.".
+    /// The sheet's status line: a failure, the input opening, a warning
+    /// such as clipping, the Live dot while listening, or "Not
+    /// listening.". A failure is said whole (#2965). Its room is at least
+    /// [`SHEET_STATUS_H`] and holds the longest failure the app words
+    /// itself, an input busy or missing, so the buttons under it stay put;
+    /// a longer reason from the system grows it.
     fn sheet_status(&self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
         let failure = match &self.message {
@@ -389,29 +392,32 @@ impl TimegrapherApp {
         };
         let listening = self.running() && self.session.mic();
         let w = ui.available_width();
+        let font = egui::FontId::proportional(13.0);
+        // The failure's width: the status line's, less its icon and the
+        // gap after it.
+        let text_w = w - 14.0 - 5.0;
+        let tall = |t: &str| {
+            ui.fonts_mut(|f| f.layout(t.to_string(), font.clone(), pal.text, text_w))
+                .size()
+                .y
+        };
+        let h =
+            tall(&recording::open_failure_words(recording::UNPLUGGED_REASON)).max(SHEET_STATUS_H);
         ui.allocate_ui_with_layout(
-            Vec2::new(w, SHEET_STATUS_H),
+            Vec2::new(w, h),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                ui.set_min_size(Vec2::new(w, SHEET_STATUS_H));
+                ui.set_min_size(Vec2::new(w, h));
                 if let Some(m) = failure {
-                    // Two lines at most, the whole of it on hover.
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
                         let (rect, _) =
                             ui.allocate_exact_size(Vec2::splat(14.0), egui::Sense::hover());
                         theme::alert_icon(ui.painter(), rect, theme::Alert::Bad, pal);
-                        let mut job = egui::text::LayoutJob::simple(
-                            m.clone(),
-                            egui::FontId::proportional(13.0),
-                            pal.text,
-                            ui.available_width(),
+                        ui.add(
+                            egui::Label::new(RichText::new(m).font(font.clone()).color(pal.text))
+                                .wrap(),
                         );
-                        job.wrap.max_rows = 2;
-                        job.wrap.overflow_character = Some('…');
-                        // Laid out here, so the label keeps the two rows.
-                        let galley = ui.fonts_mut(|f| f.layout_job(job));
-                        ui.add(egui::Label::new(galley)).on_hover_text(m);
                     });
                 } else if self.opening_input() {
                     // The main window's words, not "Not listening." (#2734).
