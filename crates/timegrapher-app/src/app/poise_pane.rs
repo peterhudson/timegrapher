@@ -331,7 +331,8 @@ impl TimegrapherApp {
         let mut info = self.bench.panes_view.poise_info;
         let hint = "Info: the fit in full, the twice-round check, and why near 220° the heavy \
                     spot is not stated";
-        theme::pane_toolbar_info(ui, title, &help::DYNAMIC_POISE, (&mut info, hint), |ui| {
+        let help = help::dynamic_poise(super::position::names(ui.ctx()));
+        theme::pane_toolbar_info(ui, title, help, (&mut info, hint), |ui| {
             self.poise_settings(ui);
             self.export_button(ui, Pane::DynamicPoise);
         });
@@ -741,10 +742,7 @@ fn about_text_in(
     names: super::position::Names,
 ) -> String {
     let from = first_stop_in(names);
-    let turn = match names {
-        super::position::Names::HourDown => "which position to turn the watch to",
-        _ => "which hour to turn to the top",
-    };
+    let turn = help::poise_turn(names);
     let lead = if ready {
         "Start Test, on the Listen card,"
     } else {
