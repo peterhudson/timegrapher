@@ -10,6 +10,7 @@ use timegrapher_core::steadiness::{ISO_BIN_DEG, ISO_MIN_BINS, ISO_MIN_READINGS};
 use timegrapher_core::take::{DEFAULT_LIFT_DEG, SETTLE_S};
 
 use crate::steady;
+use timegrapher_core::position_names::PositionNames as Names;
 
 /// Lines that state a number core or the app sets, worded once with it,
 /// for the "?" that takes plain text.
@@ -651,7 +652,58 @@ pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     ])
 });
 
-pub static DYNAMIC_POISE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+/// The Dynamic Poise pane's "?", one for each choice of Position Names
+/// (#2978): in Hour Down it names no H code, as the pane doesn't (#2940).
+static DYNAMIC_POISE: LazyLock<[Vec<&'static str>; 4]> =
+    LazyLock::new(|| Names::ALL.map(dynamic_poise_in));
+
+/// The Dynamic Poise pane's "?" in the position names chosen.
+pub fn dynamic_poise(names: Names) -> &'static [&'static str] {
+    let i = Names::ALL.iter().position(|n| *n == names).unwrap_or(0);
+    &DYNAMIC_POISE[i]
+}
+
+/// What the Dynamic Poise banner says to do at each stop, as the help
+/// and the pane's hover word it: "which hour to turn to the top", or in
+/// Hour Down, which has no H, "which position to turn the watch to"
+/// (#2940).
+pub fn poise_turn(names: Names) -> &'static str {
+    match names {
+        Names::HourDown => "which position to turn the watch to",
+        _ => "which hour to turn to the top",
+    }
+}
+
+/// The eight stops of a Dynamic Poise test as `names` names them, from
+/// where it begins: "from 9H at the top: 9H, 7H30 … and 10H30", or in Hour
+/// Down "from 3 Down (3D): 3D, 1:30D … and 4:30D".
+fn poise_stops(names: Names) -> String {
+    use timegrapher_core::position_names::hour_short_in;
+    use timegrapher_core::session::Position;
+    let deg = |p: Position| p.top_deg().expect("an upright stop");
+    let codes: Vec<String> = Position::UPRIGHT
+        .iter()
+        .map(|p| hour_short_in(deg(*p), names))
+        .collect();
+    let (last, rest) = codes.split_last().expect("eight stops");
+    format!(
+        "from {}: {} and {last}",
+        poise_first_stop(names),
+        rest.join(", ")
+    )
+}
+
+/// Where a Dynamic Poise test begins, the first of the stops in the order
+/// the test turns them, as the help, the pane's about text and New Test's
+/// hover name it: "9H at the top", or "3 Down (3D)" in Hour Down (core
+/// `hour_at_top_in`, #2940).
+pub fn poise_first_stop(names: Names) -> String {
+    use timegrapher_core::session::Position;
+    let first = Position::UPRIGHT[0].top_deg().expect("an upright stop");
+    timegrapher_core::position_names::hour_at_top_in(first, names)
+}
+
+fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
     use timegrapher_core::poise;
     worded(vec![
         "Leads the watch through the eight upright positions, 45° apart, and measures each in \
@@ -661,21 +713,29 @@ pub static DYNAMIC_POISE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "1. New Test sets the test up on a clear Bench. Start Test on the Listen card starts \
      it."
         .into(),
-        "2. Turn the watch the same way round each time, from 9H at the top: 9H, 7H30, 6H, \
-     4H30, 3H, 1H30, 12H and 10H30."
-            .into(),
+        format!(
+            "2. Turn the watch the same way round each time, {}.",
+            poise_stops(names)
+        ),
         "3. Each settles and is measured for the times under Settle and Each Position, which \
      the Positions Test shares."
             .into(),
-        "- The banner says which hour to turn to the top, and before the first is in it gives \
-     the amplitude so far."
-            .into(),
+        format!(
+            "- The banner says {}, and before the first is in it gives the amplitude so far.",
+            poise_turn(names)
+        ),
         "- The Current Position card turns to 10 for the test.".into(),
         "## What It Shows".into(),
         "- The table gives each position's rate, its difference from the average, amplitude \
      and beat error, then the Average row."
             .into(),
-        "- The picture has each rate at the hour that was at the top, with its ±.".into(),
+        format!(
+            "- The picture has each rate at the hour that was at the {}, with its ±.",
+            match names {
+                Names::HourDown => "bottom",
+                _ => "top",
+            }
+        ),
         format!(
             "- Once {} positions are in, the wave the rate makes once round is fitted to them \
      and drawn in grey with its fastest hour.",
@@ -722,7 +782,7 @@ pub static DYNAMIC_POISE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      send."
             .into(),
     ])
-});
+}
 
 pub static COMPLICATION: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     use timegrapher_core::complication::DIFFERENCE_NAME;
@@ -1040,7 +1100,13 @@ mod tests {
                 own(&steadiness(steady::View::Wavelet)),
             ),
             ("POSITIONS_TEST", own(&POSITIONS_TEST)),
-            ("DYNAMIC_POISE", own(&DYNAMIC_POISE)),
+            ("dynamic_poise(Crown)", own(dynamic_poise(Names::Crown))),
+            ("dynamic_poise(HourUp)", own(dynamic_poise(Names::HourUp))),
+            (
+                "dynamic_poise(HourDown)",
+                own(dynamic_poise(Names::HourDown)),
+            ),
+            ("dynamic_poise(Pendant)", own(dynamic_poise(Names::Pendant))),
             ("COMPLICATION", own(&COMPLICATION)),
             ("ISOCHRONISM", own(&ISOCHRONISM)),
             ("HISTOGRAMS", own(&HISTOGRAMS)),
@@ -1050,6 +1116,58 @@ mod tests {
             ("MANAGE_HELP", own(crate::calibre_ui::MANAGE_HELP)),
             ("watches::HELP", own(crate::watches::HELP)),
         ]
+    }
+
+    fn has(t: &[&str], line: &str) -> bool {
+        t.contains(&line)
+    }
+
+    /// The Dynamic Poise "?" under Crown, Hour Up and Pendant reads as it
+    /// did before it followed Position Names (#2978).
+    #[test]
+    fn the_dynamic_poise_help_is_unchanged_but_in_hour_down() {
+        for names in [Names::Crown, Names::HourUp, Names::Pendant] {
+            let t = dynamic_poise(names);
+            for line in [
+                "2. Turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
+                 6H, 4H30, 3H, 1H30, 12H and 10H30.",
+                "- The banner says which hour to turn to the top, and before the first is in \
+                 it gives the amplitude so far.",
+                "- The picture has each rate at the hour that was at the top, with its ±.",
+            ] {
+                assert!(has(t, line), "{names:?} lacks {line:?}: {t:#?}");
+            }
+        }
+    }
+
+    /// In Hour Down the Dynamic Poise "?" names its stops as the pane
+    /// does (Hugh 131 on #2978), each line checked whole.
+    #[test]
+    fn the_dynamic_poise_help_names_hour_down_stops_as_the_pane_does() {
+        let down = dynamic_poise(Names::HourDown);
+        for line in [
+            "2. Turn the watch the same way round each time, from 3 Down (3D): 3D, 1:30D, 12D, \
+             10:30D, 9D, 7:30D, 6D and 4:30D.",
+            "- The banner says which position to turn the watch to, and before the first is \
+             in it gives the amplitude so far.",
+            "- The picture has each rate at the hour that was at the bottom, with its ±.",
+        ] {
+            assert!(has(down, line), "Hour Down lacks {line:?}: {down:#?}");
+        }
+    }
+
+    /// No line of the Dynamic Poise "?" in Hour Down has an H code
+    /// (Hugh 121 on #2940: no H anywhere in Hour Down).
+    #[test]
+    fn the_dynamic_poise_help_has_no_h_code_in_hour_down() {
+        for line in dynamic_poise(Names::HourDown) {
+            let b = line.as_bytes();
+            assert!(
+                !b.windows(2).any(|w| w[0].is_ascii_digit() && w[1] == b'H')
+                    && !line.contains("at the top"),
+                "an H code in Hour Down: {line:?}"
+            );
+        }
     }
 
     /// Quartz Correction's "?" names what it gives as True Clock, the

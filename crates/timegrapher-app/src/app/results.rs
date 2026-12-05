@@ -23,11 +23,17 @@ pub(super) struct Results {
     /// in the background that will replace it.
     pub(super) steady: Option<(Revision, Steadiness)>,
     pub(super) steady_job: Option<SteadyJob>,
-    /// The Average Over the steadiness answers and the run under way were
-    /// read at: which stretches hear no watch, so what the tests leave
-    /// out, rests on it, so they are read again when it changes (Norm on
-    /// #2451). None until the panes first look.
+    /// The Average Over the steadiness panes last looked at. Which
+    /// stretches hear no watch, so what the tests leave out, rests on it
+    /// (Norm on #2451). None until the panes first look.
     pub(super) steady_average_s: Option<f64>,
+    /// What the steadiness answers and the run under way left out as
+    /// unheard, each as it was read.
+    pub(super) steady_heard: SteadyHeard,
+    /// The steadiness answers and the run under way, put aside on a new
+    /// Average Over until the readings at it are read, then kept where
+    /// they leave out what it does, else dropped (#2980).
+    pub(super) steady_parked: Option<SteadyParked>,
     /// The step the steadiness run under way is on, and when it started.
     pub(super) steady_work: (
         std::sync::Arc<std::sync::atomic::AtomicU8>,
@@ -72,6 +78,8 @@ impl Default for Results {
             steady: None,
             steady_job: None,
             steady_average_s: None,
+            steady_heard: SteadyHeard::default(),
+            steady_parked: None,
             steady_work: (Default::default(), std::time::Instant::now()),
             trend: Vec::new(),
             trend_key: TrendKey::default(),
@@ -93,4 +101,32 @@ impl Default for Results {
 pub(super) struct SteadyJob {
     pub(super) rev: Revision,
     pub(super) rx: std::sync::mpsc::Receiver<steady::Answer>,
+}
+
+/// What the steadiness tests leave out of a take that rests on the
+/// Average Over: the stretches no reading hears a watch in
+/// ([`timegrapher_core::heard_read::Heard::left_out`]) and the heard parts
+/// of the runs read ([`TimegrapherApp::heard_runs`]). Two reads with the
+/// same give the same answer, to the bit (#2980).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct HeardKey {
+    pub(super) left_out: Vec<(f64, f64)>,
+    pub(super) heard: Vec<(f64, f64)>,
+}
+
+/// The [`HeardKey`] each steadiness answer and the run under way were
+/// read on, where known.
+#[derive(Default)]
+pub(super) struct SteadyHeard {
+    pub(super) job: Option<HeardKey>,
+    pub(super) tests: Option<HeardKey>,
+    pub(super) isochronism: Option<HeardKey>,
+}
+
+/// The steadiness answers and the run under way, put aside while the
+/// readings at a new Average Over are read (#2980).
+pub(super) struct SteadyParked {
+    pub(super) job: Option<SteadyJob>,
+    pub(super) tests: Option<(Revision, Steadiness)>,
+    pub(super) isochronism: Option<(Revision, steady::IsochronismAlone)>,
 }

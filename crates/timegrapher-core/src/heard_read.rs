@@ -71,7 +71,7 @@ impl Heard<'_> {
     /// What [`heard_read`] leaves out: [`Self::unheard`], or with no
     /// reading at all the whole take, since none of it is known to hold a
     /// watch (#2183: silence is not beats), as [`Self::within`] reads it.
-    fn left_out(&self) -> Vec<(f64, f64)> {
+    pub fn left_out(&self) -> Vec<(f64, f64)> {
         if self.trend.is_empty() && self.end_s > 0.0 {
             return vec![(0.0, self.end_s)];
         }

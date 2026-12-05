@@ -350,7 +350,8 @@ impl TimegrapherApp {
         let mut info = self.bench.panes_view.poise_info;
         let hint = "Info: the fit in full, the twice-round check, and why near 220° the heavy \
                     spot is not stated";
-        theme::pane_toolbar_info(ui, title, &help::DYNAMIC_POISE, (&mut info, hint), |ui| {
+        let help = poise_help(ui.ctx());
+        theme::pane_toolbar_info(ui, title, help, (&mut info, hint), |ui| {
             self.poise_settings(ui);
             self.export_button(ui, Pane::DynamicPoise);
         });
@@ -907,11 +908,8 @@ fn about_text_in(
     ready: bool,
     names: super::position::Names,
 ) -> String {
-    let from = first_stop_in(names);
-    let turn = match names {
-        super::position::Names::HourDown => "which position to turn the watch to",
-        _ => "which hour to turn to the top",
-    };
+    let from = help::poise_first_stop(names);
+    let turn = help::poise_turn(names);
     let lead = if ready {
         "Start Test, on the Listen card,"
     } else {
@@ -2016,21 +2014,17 @@ fn view_hints(names: super::position::Names) -> (&'static str, &'static str, Str
     }
 }
 
-/// Where a Dynamic Poise test begins, crown down, as the about text and
-/// New Test's hover name it in `names`: "9H at the top", or "3 Down
-/// (3D)" in Hour Down (core `hour_at_top_in`, #2940).
-fn first_stop_in(names: super::position::Names) -> String {
-    let crown_down = timegrapher_core::session::Position::H9
-        .top_deg()
-        .expect("crown down is upright");
-    timegrapher_core::position_names::hour_at_top_in(crown_down, names)
+/// The pane's "?" text in the position names the window's context holds
+/// (#2978).
+fn poise_help(ctx: &egui::Context) -> &'static [&'static str] {
+    help::dynamic_poise(super::position::names(ctx))
 }
 
 /// New Test's hover on the Dynamic Poise pane: where the test begins, in
 /// the position names chosen (#1994): "9H at the top", or "3 Down (3D)"
 /// in Hour Down, which has no H.
 fn poise_new_test_hint(names: super::position::Names) -> String {
-    let first = first_stop_in(names);
+    let first = help::poise_first_stop(names);
     format!(
         "Set a Dynamic Poise Test up on a clear Bench, then press Start Test on the Listen \
          card. It begins at {first} and turns the watch 45° at a time through the eight \
@@ -2674,6 +2668,37 @@ mod tests {
         );
         let start = case_texts_in(&Case::new([true; 3], None), Names::HourDown);
         assert!(!start.iter().any(|t| has_h_code(t)), "{start:?}");
+    }
+
+    /// The pane's "?" follows the Position Names the window holds
+    /// (#2978): in Hour Down step 2 begins "from 3 Down (3D)", as the step
+    /// panel names the first stop; in Crown, as before.
+    #[test]
+    fn the_panes_help_follows_the_names_chosen() {
+        use super::super::position::{set_names, Names};
+        let step = |t: &[&str]| {
+            t.iter()
+                .find(|l| l.starts_with("2. "))
+                .map(|l| l.to_string())
+                .unwrap_or_default()
+        };
+        let ctx = egui::Context::default();
+        set_names(&ctx, Names::HourDown);
+        assert_eq!(
+            step(poise_help(&ctx)),
+            "2. Turn the watch the same way round each time, from 3 Down (3D): 3D, 1:30D, \
+             12D, 10:30D, 9D, 7:30D, 6D and 4:30D."
+        );
+        assert!(step(poise_help(&ctx)).starts_with(&format!(
+            "2. Turn the watch the same way round each time, from {}:",
+            super::super::position::Position::CrownDown.label_in(Names::HourDown)
+        )));
+        set_names(&ctx, Names::Crown);
+        assert_eq!(
+            step(poise_help(&ctx)),
+            "2. Turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
+             6H, 4H30, 3H, 1H30, 12H and 10H30."
+        );
     }
 
     /// The place of the text drawn that starts `starts`, if drawn.
