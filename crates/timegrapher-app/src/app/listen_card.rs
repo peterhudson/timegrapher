@@ -1327,7 +1327,7 @@ impl TimegrapherApp {
                     }
                 })
                 .response
-                .on_hover_text(how);
+                .on_hover_text(how.as_str());
             };
             self.cal
                 .picker_with(ui, &current, rate, "Not Set", Some(&mut first))
@@ -1414,22 +1414,29 @@ impl TimegrapherApp {
         })
     }
 
-    /// What the beat rate's pop-up is, for its hover.
-    fn bph_hint(&self) -> &'static str {
+    /// What the beat rate's pop-up is, for its hover. A rate heard on Auto
+    /// off every standard rate is named as the take reads it
+    /// ([`Self::read_on_auto_words`]), since the box may give it without
+    /// "Auto" (Hugh 124 on #2952, Walter 169 on #2979).
+    pub(super) fn bph_hint(&self) -> String {
+        const SET_IT: &str = "Type a rate, or pick one with ⏷, to set it.";
         let heard = self.bph_heard();
-        match (self.bench.take.bph, heard) {
-            (Some(_), _) => {
-                "Beats per hour, set here, so the readings use it rather than finding it from \
-                 the beats. Auto finds it again."
+        match (self.bench.take.bph, heard, self.auto_rate()) {
+            (Some(_), _, _) => "Beats per hour, set here, so the readings use it rather than \
+                                finding it from the beats. Auto finds it again."
+                .to_string(),
+            (None, _, Some(AutoRate::Heard(_))) => {
+                format!("{} {SET_IT}", self.read_on_auto_words().unwrap_or_default())
             }
-            (None, Some(_)) => {
-                "Beats per hour: Auto, found from the first seconds of beats as the nearest \
-                 standard rate. Type a rate, or pick one with ⏷, to set it, for a watch that \
-                 beats at an unusual rate or runs far off."
-            }
-            (None, None) => {
-                "Beats per hour: Auto finds it from the first few seconds of beats. Type a \
-                 rate, or pick one with ⏷, to set it."
+            (None, Some(_), _) => "Beats per hour: Auto, found from the first seconds of beats \
+                                   as the nearest standard rate. Type a rate, or pick one with \
+                                   ⏷, to set it, for a watch that beats at an unusual rate or \
+                                   runs far off."
+                .to_string(),
+            (None, None, _) => {
+                format!(
+                    "Beats per hour: Auto finds it from the first few seconds of beats. {SET_IT}"
+                )
             }
         }
     }

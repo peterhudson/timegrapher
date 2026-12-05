@@ -521,3 +521,23 @@ fn the_lift_keeps_its_value_beside_a_rate_heard() {
     let t = texts(&mut app, 800.0, vec![]);
     find(&t, &format!("Beat Rate: Auto, {short}"));
 }
+
+/// The Beat Rate box's hover names a rate heard off every standard rate
+/// as the take reads it, since the box may drop "Auto" (Hugh 124 on
+/// #2952); "nearest standard rate" stays for a rate found (Walter 169 on
+/// #2979).
+#[test]
+fn the_rate_boxs_hover_names_the_rate_heard() {
+    let app = heard_on_auto(20.0);
+    let hint = app.bph_hint();
+    let read = app.read_on_auto_words().expect("on Auto");
+    assert!(read.contains("17570 bph heard"), "{read}");
+    assert!(hint.starts_with(&read), "{hint}");
+    assert!(
+        hint.contains("Type a rate, or pick one with ⏷, to set it."),
+        "{hint}"
+    );
+    assert!(!hint.contains("nearest standard rate"), "{hint}");
+    let found = heard_found(28_800).bph_hint();
+    assert!(found.contains("nearest standard rate"), "{found}");
+}
