@@ -541,3 +541,89 @@ fn the_rate_boxs_hover_names_the_rate_heard() {
     let found = heard_found(28_800).bph_hint();
     assert!(found.contains("nearest standard rate"), "{found}");
 }
+
+/// Each text drawn on the Bench `w` wide, after two frames: its words,
+/// where it is drawn and the clip it is drawn in.
+fn bench_texts(app: &mut TimegrapherApp, w: f32) -> Vec<(String, egui::Rect, egui::Rect)> {
+    let ctx = themed();
+    let mut out = None;
+    for _ in 0..2 {
+        app.bench.panes_view.readings_pinned = true;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(w, 1000.0),
+            )),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| app.panels(ctx)));
+    }
+    out.expect("drawn")
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+                c.clip_rect,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A calibre that sets the beat rate, on a card too narrow for both: the
+/// lift's value is drawn whole and the rate leaves the row, as before
+/// (Vernon 205 on #2979). Wide, both show.
+#[test]
+fn a_calibres_rate_never_cuts_the_lift() {
+    for code in ["2824-2", "3861"] {
+        let c = timegrapher_core::calibres::find(code).expect("in the table");
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.set_calibre(c.calibre.clone());
+        let lift = show_degrees(app.bench.take.lift_deg);
+        let rate = format!(
+            "{} bph",
+            app.cal.bph(&app.bench.take.calibre).expect("its rate")
+        );
+        let wide = bench_texts(&mut app, 1920.0);
+        let at = |t: &[(String, egui::Rect, egui::Rect)], words: &str| {
+            t.iter()
+                .find(|x| x.0 == words)
+                .cloned()
+                .unwrap_or_else(|| panic!("{code}: {words}"))
+        };
+        let whole = at(&wide, &lift).1.width();
+        at(&wide, &rate);
+        let narrow = bench_texts(&mut app, 800.0);
+        let (_, value, clip) = at(&narrow, &lift);
+        assert!(value.width() >= whole - 0.5, "{code}: {value:?} {whole}");
+        assert!(clip.contains_rect(value), "{code}: {value:?} in {clip:?}");
+        let label = at(&narrow, "Lift").1;
+        assert!(
+            !narrow
+                .iter()
+                .any(|x| x.0 == rate && x.1.top() < label.bottom() && x.1.bottom() > label.top()),
+            "{code}: the rate in the lift's row"
+        );
+    }
+}
+
+/// The rate heard's short words are drawn whole inside their box, short
+/// of the ▾: the box has no right margin of its own (Vernon 205 on
+/// #2979).
+#[test]
+fn the_rate_heards_words_are_drawn_whole() {
+    let mut app = heard_on_auto(20.0);
+    let short = app
+        .bph_shown(app.auto_rate())
+        .trim_start_matches("Auto ")
+        .to_string();
+    let t = bench_texts(&mut app, 1920.0);
+    let (_, words, clip) = t
+        .iter()
+        .find(|x| x.0 == short)
+        .cloned()
+        .unwrap_or_else(|| panic!("{short}: {t:?}"));
+    assert!(clip.contains_rect(words), "{words:?} in {clip:?}");
+}

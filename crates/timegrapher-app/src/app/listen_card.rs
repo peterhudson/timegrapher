@@ -1037,9 +1037,7 @@ impl TimegrapherApp {
         let narrow = ui.available_width() < NARROW_TITLE_W;
         // A watch with no calibre whose Beat Rate field is hidden for
         // width: the beat rates head this menu.
-        let rates_here = self.rate_words_here(ui).is_none()
-            && self.watch_sets_here()
-            && !self.bph_set_by_calibre();
+        let rates_here = self.rates_in_title_menu(ui);
         // The take's own watch where it isn't in Watches, as the status
         // bar names it (Hugh).
         let named = self.named_watch();
@@ -1580,11 +1578,15 @@ impl TimegrapherApp {
             _ => None,
         };
         let forms: Vec<String> = std::iter::once(full).chain(short).collect();
-        if let Some(fits) = forms.iter().find(|w| self.rate_box_w(ui, w) <= room) {
-            return Some(fits.clone());
-        }
-        // A rate the calibre sets has no menu to go to: its shortest words.
-        forms.last().filter(|_| self.bph_set_by_calibre()).cloned()
+        // A rate the calibre sets that doesn't fit leaves the row, as
+        // before: never cutting the lift (Vernon 205 on #2979).
+        forms.into_iter().find(|w| self.rate_box_w(ui, w) <= room)
+    }
+
+    /// Whether the beat rates head the card title's menu: a watch with no
+    /// calibre whose Beat Rate field the controls row can't hold.
+    pub(super) fn rates_in_title_menu(&self, ui: &mut egui::Ui) -> bool {
+        self.rate_words_here(ui).is_none() && self.watch_sets_here() && !self.bph_set_by_calibre()
     }
 
     /// The room the beat rate's box takes for `words`: as wide as them,
