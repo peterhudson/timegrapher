@@ -48,6 +48,35 @@ test("a take's check with no regular beat says the server's sentence", () => {
   assert.ok(markup.includes(`<b>${NO_BEAT_TITLE}</b>${said}</div>`), markup);
 });
 
+// A take's check with no rate set gives `bph` null (record/3, #2738): its
+// heading names no beat rate, and with one set it names that one.
+test("a take's check with no regular beat and no rate set names no beat rate", () => {
+  const check = (bph) => ({ watch_heard: false, bph, timing_scatter_ms: 8.6 });
+  const none = context.recordView({ position: "DU", seconds: 60, check: check(null) }, null, said);
+  assert.ok(!none.includes("beats per hour"), none);
+  assert.ok(none.includes("60 recorded</p>"), none);
+  const set = context.recordView({ position: "DU", seconds: 60, check: check(28800) }, null, said);
+  assert.ok(set.includes("60 recorded · 28800 beats per hour</p>"), set);
+});
+
+// Beats expected are given only where beats are counted (Norm 148 on
+// #2943): with none, as while the verdict waits under 10 s, the view draws
+// no Beats tile, never "0 of  expected" (Vernon 192).
+test("a take's check with no beats expected draws no Beats tile", () => {
+  const tile = context.tile;
+  context.tile = (title, cls, value, unit, note) => `[${title}|${value}|${note}]`;
+  try {
+    const check = (expected) => ({ watch_heard: true, bph: 28800, beats_found: expected ? 238 : 0, beats_expected: expected });
+    const waiting = context.recordView({ position: "DU", seconds: 8, check: check(null) }, null, said);
+    assert.ok(!waiting.includes("expected"), waiting);
+    assert.ok(!waiting.includes("[Beats"), waiting);
+    const counted = context.recordView({ position: "DU", seconds: 30, check: check(240) }, null, said);
+    assert.ok(counted.includes("[Beats|238|of 240 expected]"), counted);
+  } finally {
+    context.tile = tile;
+  }
+});
+
 test("the sentence is escaped", () => {
   const markup = context.recordingView({ watch_heard: false }, null, null, "<img src=x>");
   assert.ok(markup.includes("&lt;img") && !markup.includes("<img"), markup);

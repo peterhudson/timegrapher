@@ -593,7 +593,9 @@ pub struct Report {
     pub beat_error_source: Option<crate::session::BeatErrorSource>,
     pub beat_error_sources: crate::session::BeatErrorSources,
     pub duration_s: f64,
-    pub bph: u32,
+    /// The beat rate read at, as the long-run report gives it: none on
+    /// Auto where no regular beat is heard ([`crate::longrun::LongReport::bph`], #2738).
+    pub bph: Option<u32>,
     /// Pauses and resumes in the take; times run on with each gap in.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub breaks: Vec<crate::breaks::Break>,
@@ -2410,7 +2412,7 @@ pub fn check(
         beat_error_source: selected_be.beat_error_source,
         beat_error_sources: selected_be.beat_error_sources,
         duration_s: long.duration_s,
-        bph: log.bph,
+        bph: long.bph,
         breaks: long.breaks.clone(),
         caveats: {
             let mut caveats = long.caveats.clone();

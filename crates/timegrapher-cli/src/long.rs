@@ -922,7 +922,7 @@ fn write_tables(
     let cuts = timegrapher_core::clean::Cuts::new(clock, breaks, &[]);
     io(
         out.join("beats.csv"),
-        write_beats(&out.join("beats.csv"), log, &cuts),
+        write_watch_beats(&out.join("beats.csv"), log, &cuts, rep),
     )?;
     io(
         out.join("amplitude.csv"),
@@ -999,7 +999,7 @@ pub(crate) fn caveat_lines(
 struct Summary<'a> {
     duration_s: f64,
     sample_rate: u32,
-    bph: u32,
+    bph: Option<u32>,
     lift_deg: f64,
     beats_found: usize,
     clean_fraction: f64,
@@ -1154,6 +1154,18 @@ pub(crate) fn lift_of(r: &LongReport) -> String {
     timegrapher_core::measure::lift_words(r.lift_deg, known)
 }
 
+/// ", N bph" for the beat rate a report gives, or nothing where it
+/// gives none: on Auto with no regular beat heard (Norm on #2738).
+pub(crate) fn bph_words(bph: Option<u32>) -> String {
+    bph.map_or_else(String::new, |b| format!(", {b} bph"))
+}
+
+/// " at N bph" for the beat rate a reading gives, or nothing where it
+/// gives none, as [`bph_words`] (Norm on #2738).
+pub(crate) fn at_bph_words(bph: Option<u32>) -> String {
+    bph.map_or_else(String::new, |b| format!(" at {b} bph"))
+}
+
 /// `length_s`: the take's length ([`Read::length_s`]), its sound, not
 /// the report's span on true time (#2351). `no_rate`: what the report
 /// says in its rate's place where it gives no rate in s/d
@@ -1166,10 +1178,10 @@ fn print_summary(
     no_rate: Option<&str>,
 ) {
     println!(
-        "Recording    {} at {} Hz, {} bph, {} beats ({}% clean)",
+        "Recording    {} at {} Hz{}, {} beats ({}% clean)",
         take_length::length_text(length_s),
         r.sample_rate,
-        r.bph,
+        bph_words(r.bph),
         r.beats_found,
         fixed_text(r.clean_fraction * 100.0, 1)
     );
@@ -1275,13 +1287,35 @@ fn print_cycles(r: &LongReport, wheels: &[Wheel]) {
     }
 }
 
+/// The beats of a watch, written as [`write_beats`] writes them: none
+/// where the report hears no regular beat, or none yet while its verdict
+/// waits (`LongReport::heard_as_watch`), as its peaks are no watch's
+/// (`measure::watch_beats`, Norm on #2738), so the file has its header
+/// alone.
+fn write_watch_beats(
+    p: &Path,
+    log: &BeatLog,
+    cuts: &timegrapher_core::clean::Cuts,
+    rep: &LongReport,
+) -> std::io::Result<()> {
+    if rep.heard_as_watch() {
+        return write_beats(p, log, cuts);
+    }
+    let mut w = BufWriter::new(File::create(p)?);
+    writeln!(w, "{BEATS_HEADER}")?;
+    w.flush()
+}
+
+/// The header of `beats.csv`.
+const BEATS_HEADER: &str = "index,time_s,true_time_s,quality";
+
 fn write_beats(
     p: &Path,
     log: &BeatLog,
     cuts: &timegrapher_core::clean::Cuts,
 ) -> std::io::Result<()> {
     let mut w = BufWriter::new(File::create(p)?);
-    writeln!(w, "index,time_s,true_time_s,quality")?;
+    writeln!(w, "{BEATS_HEADER}")?;
     for b in &log.beats {
         writeln!(
             w,

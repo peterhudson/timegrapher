@@ -44,6 +44,9 @@ const PLOT_ASPECT: f32 = 0.5;
 const INFO_BESIDE_W: f32 = 1100.0;
 /// A point's radius, and its ± bar's width.
 const DOT_R: f32 = 4.2;
+/// The ring round the hovered stop's point, as the Positions Test's
+/// (#2175).
+const RING_R: f32 = DOT_R + 3.0;
 const BAR_W: f32 = theme::PM_BAR_W;
 /// The picture's margins: left for the rate's numbers, bottom for the
 /// hours and their name, top for the fastest hour's label.
@@ -99,6 +102,23 @@ struct Picture<'a> {
     /// and whether this one is the fuller, drawn hollow and dashed.
     other: Option<Wave<'a>>,
     this_hollow: bool,
+    /// The stop hovered in the table or the picture, ringed (#2175).
+    hover: Option<Stop>,
+}
+
+/// A stop of the test: core's position, upright.
+type Stop = timegrapher_core::session::Position;
+
+/// The stop drawn at `deg` round from 12H: core's upright position whose
+/// top is there.
+fn stop_at(deg: f64) -> Option<Stop> {
+    let deg = deg.rem_euclid(360.0);
+    Stop::UPRIGHT.into_iter().find(|p| p.top_deg() == Some(deg))
+}
+
+/// Where the picture keeps the stop under the pointer this frame.
+fn picture_hover_id() -> egui::Id {
+    egui::Id::new("poise picture hover")
 }
 
 /// One wave as drawn: its points, fit and mean, and whether hollow and
@@ -494,6 +514,11 @@ fn poise_body(
             poise_compare::compare_table(ui, c.low_high(readings));
         }
     };
+    // The stop hovered: the table's row under the pointer, else the
+    // picture's (#2175), kept for the next frame's drawing.
+    let ids = guided::poise_hover_ids();
+    crate::position_lanes::no_row_hovered::<Stop>(ui, ids.1);
+    ui.data_mut(|d| d.insert_temp(picture_hover_id(), None::<Stop>));
     let action = test_body::test_body(
         ui,
         ("poise pane", &layout),
@@ -509,6 +534,8 @@ fn poise_body(
             info: &info_part,
         },
     );
+    let picture = ui.data(|d| d.get_temp::<Option<Stop>>(picture_hover_id()).flatten());
+    crate::position_lanes::keep_hovered(ui, ids, picture);
     (action, pressed.get())
 }
 
@@ -569,6 +596,10 @@ fn picture_block(
     let still = balance
         .and_then(|b| b.correction.as_ref())
         .map(|c| c.short_text.clone());
+    let hover = ui.data(|d| {
+        d.get_temp::<Option<Stop>>(guided::poise_hover_ids().0)
+            .flatten()
+    });
     let pic = |ui: &egui::Ui, view: PoiseView| {
         let name = match view {
             PoiseView::Dial => "dial",
@@ -593,6 +624,7 @@ fn picture_block(
                 mean: s.mean.clone(),
             }),
             this_hollow: second.is_some_and(|s| s.compared.this_full),
+            hover,
         }
     };
     if let Some(s) = second {
@@ -600,9 +632,11 @@ fn picture_block(
     }
     let heavy = heavy_deg(fit);
     let mut pressed = None;
+    // The stop under the pointer on the plot or the dial.
+    let mut under = None;
     let mut draw = |ui: &mut egui::Ui, view: PoiseView, rect: egui::Rect| match (view, balance) {
-        (PoiseView::Plot, _) => draw_plot(ui, rect, &pic(ui, view)),
-        (PoiseView::Dial, _) => draw_dial(ui, rect, &pic(ui, view)),
+        (PoiseView::Plot, _) => under = draw_plot(ui, rect, &pic(ui, view)).or(under),
+        (PoiseView::Dial, _) => under = draw_dial(ui, rect, &pic(ui, view)).or(under),
         (PoiseView::Balance, Some(b)) => {
             pressed = poise_balance::balance_view(ui, rect, b, heavy).or(pressed);
         }
@@ -636,6 +670,7 @@ fn picture_block(
                 draw(ui, view, rect);
             }
         });
+        ui.data_mut(|d| d.insert_temp(picture_hover_id(), under));
         return pressed;
     }
     let share = room / n.max(1.0);
@@ -650,6 +685,7 @@ fn picture_block(
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
         draw(ui, view, rect);
     }
+    ui.data_mut(|d| d.insert_temp(picture_hover_id(), under));
     pressed
 }
 
@@ -823,8 +859,9 @@ fn rate_scale(pic: &Picture<'_>) -> (f64, f64, f64) {
 
 /// The plot: x the hour at the top, 12H to 12H, a mark every 45°; y the
 /// rate. The points with their ±, then the wave and its fastest hour in
-/// grey once core has fitted it.
-fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) {
+/// grey once core has fitted it. Gives the stop under the pointer: the
+/// point nearest it along the hours.
+fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop> {
     let pal = theme::pal(ui);
     let painter = ui.painter_at(rect);
     // The key in a row under the plot where it can't sit beside the facts
@@ -907,6 +944,28 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) {
         plot_facts(ui, &painter, (area, key), facts, (wave, (&x, &y), pic));
     }
     plot_points(&painter, (&x, &y), pic, pal);
+    let pointer = ui.ctx().pointer_hover_pos()?;
+    if !rect.contains(pointer) || !ui.clip_rect().contains(pointer) {
+        return None;
+    }
+    pic.all_points()
+        .iter()
+        .flat_map(|&(deg, ..)| plot_degs(deg))
+        .min_by(|a, b| {
+            (x(*a) - pointer.x)
+                .abs()
+                .total_cmp(&(x(*b) - pointer.x).abs())
+        })
+        .and_then(stop_at)
+}
+
+/// Where along the plot a point at `deg` is drawn: 12H is at both ends.
+fn plot_degs(deg: f64) -> Vec<f64> {
+    if deg.rem_euclid(360.0) == 0.0 {
+        vec![0.0, 360.0]
+    } else {
+        vec![deg]
+    }
 }
 
 /// Each test's wave on the plot (two where one is set against this,
@@ -995,7 +1054,7 @@ fn plot_facts(
 }
 
 /// The measured points on the plot; 12H is at both ends, so its point is
-/// drawn at each.
+/// drawn at each. The hovered stop's points are ringed (#2175).
 fn plot_points(
     painter: &egui::Painter,
     (x, y): (&dyn Fn(f64) -> f32, &dyn Fn(f64) -> f32),
@@ -1004,21 +1063,25 @@ fn plot_points(
 ) {
     for (points, _, _, hollow) in pic.waves() {
         for &(deg, r, se) in points {
-            let ends: &[f64] = if deg.rem_euclid(360.0) == 0.0 {
-                &[0.0, 360.0]
-            } else {
-                &[deg]
-            };
-            for &d in ends {
-                point_drawn(
-                    painter,
-                    egui::pos2(x(d), y(r)),
-                    se.map(|e| y(r - e) - y(r)),
-                    hollow,
-                    pal,
-                );
+            for d in plot_degs(deg) {
+                let at = egui::pos2(x(d), y(r));
+                point_drawn(painter, at, se.map(|e| y(r - e) - y(r)), hollow, pal);
+                ring_hovered(painter, at, (deg, pic.hover), pal);
             }
         }
+    }
+}
+
+/// The ring round a point at `deg` where it is the hovered stop's, as
+/// the Positions Test rings its hovered position (#2175).
+fn ring_hovered(
+    painter: &egui::Painter,
+    at: egui::Pos2,
+    (deg, hover): (f64, Option<Stop>),
+    pal: &theme::Palette,
+) {
+    if hover.is_some_and(|h| stop_at(deg) == Some(h)) {
+        painter.circle_stroke(at, RING_R, egui::Stroke::new(1.5_f32, pal.text));
     }
 }
 
@@ -1229,8 +1292,9 @@ impl Dial {
 
 /// The dial: 12H at the top, each point at its hour, further out when
 /// faster; the mean as a dotted ring. The zero ring is not drawn, so the
-/// sign reads from the rings' numbers.
-fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) {
+/// sign reads from the rings' numbers. Gives the stop under the pointer:
+/// the point nearest it in bearing, the pointer within the outer ring.
+fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop> {
     let pal = theme::pal(ui);
     let painter = ui.painter_at(rect);
     let small = egui::FontId::proportional(11.0);
@@ -1336,11 +1400,38 @@ fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) {
                 painter.line_segment([a, b], egui::Stroke::new(BAR_W, pal.trace_rate));
             }
             point_drawn(&painter, p, None, hollow, pal);
+            ring_hovered(&painter, p, (deg, pic.hover), pal);
         }
     }
     if !names_under {
         mean_names(&painter, &mean_labels, pal);
     }
+    dial_under(ui, (&dial, whole), &all)
+}
+
+/// The stop under the pointer on the dial: the point of `all` nearest it
+/// in bearing, the pointer inside `whole` and the outer ring.
+fn dial_under(
+    ui: &egui::Ui,
+    (dial, whole): (&Dial, egui::Rect),
+    all: &[(f64, f64, Option<f64>)],
+) -> Option<Stop> {
+    let pointer = ui.ctx().pointer_hover_pos()?;
+    let off = pointer - dial.centre;
+    let inside = off.length() <= dial.outer + RING_R;
+    if !inside || !whole.contains(pointer) || !ui.clip_rect().contains(pointer) {
+        return None;
+    }
+    // The pointer's bearing round from 12H, as [`Dial::at`] places them.
+    let bearing = f64::from(off.x.atan2(-off.y).to_degrees());
+    let apart = |deg: f64| {
+        let d = (deg - bearing).rem_euclid(360.0);
+        d.min(360.0 - d)
+    };
+    all.iter()
+        .map(|p| p.0)
+        .min_by(|a, b| apart(*a).total_cmp(&apart(*b)))
+        .and_then(stop_at)
 }
 
 /// Each mean ring's name, on its backing, where it was placed.
@@ -1806,6 +1897,10 @@ fn poise_new_test_hint(names: super::position::Names) -> String {
 }
 
 #[cfg(test)]
+#[path = "poise_hover_tests.rs"]
+mod hover_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1934,6 +2029,7 @@ mod tests {
                         facts: Some(FactBox::plain(ui, "t", "plot", rows.clone(), Vec::new())),
                         other: None,
                         this_hollow: false,
+                        hover: None,
                     };
                     draw_plot(ui, rect, &pic);
                 });
@@ -1981,6 +2077,7 @@ mod tests {
                             facts: Some(FactBox::plain(ui, "t", "plot", rows.clone(), Vec::new())),
                             other: None,
                             this_hollow: false,
+                            hover: None,
                         };
                         draw_plot(ui, rect, &pic);
                     });
@@ -2161,17 +2258,22 @@ mod tests {
             facts: None,
             other: None,
             this_hollow: false,
+            hover: None,
         };
         let (lo, hi, step) = rate_scale(&pic);
         let ring = lo + step;
         let number = chart_scale::axis_number(ring, step);
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(600.0));
-        let before = drawn_texts(|ui| draw_dial(ui, rect, &pic));
+        let before = drawn_texts(|ui| {
+            draw_dial(ui, rect, &pic);
+        });
         assert!(before.contains(&number), "{number} in {before:?}");
         // Before a wave the numbers sit between the first two stops.
         pic.points.push((between(0.0), ring, None));
         assert_eq!(rate_scale(&pic), (lo, hi, step));
-        let after = drawn_texts(|ui| draw_dial(ui, rect, &pic));
+        let after = drawn_texts(|ui| {
+            draw_dial(ui, rect, &pic);
+        });
         assert!(!after.contains(&number), "{number} in {after:?}");
     }
 
@@ -2305,19 +2407,22 @@ mod tests {
     /// What `poise_body` is drawn with in a test: the views, a kept take's
     /// stops, a test on the Bench, a test compared, Info on, and the
     /// pane's size.
-    struct Case<'a> {
-        view: [bool; 3],
-        kept: Option<&'a [timegrapher_core::session::Reading]>,
-        test: Option<&'a guided::Test>,
-        compared: Option<&'a Compared>,
-        info: bool,
-        size: Vec2,
+    pub(super) struct Case<'a> {
+        pub(super) view: [bool; 3],
+        pub(super) kept: Option<&'a [timegrapher_core::session::Reading]>,
+        pub(super) test: Option<&'a guided::Test>,
+        pub(super) compared: Option<&'a Compared>,
+        pub(super) info: bool,
+        pub(super) size: Vec2,
     }
 
     impl<'a> Case<'a> {
         /// A 1600 x 900 pane with Info off: a kept take's `kept` stops, or
         /// the start screen.
-        fn new(view: [bool; 3], kept: Option<&'a [timegrapher_core::session::Reading]>) -> Self {
+        pub(super) fn new(
+            view: [bool; 3],
+            kept: Option<&'a [timegrapher_core::session::Reading]>,
+        ) -> Self {
             Case {
                 view,
                 kept,
@@ -2384,7 +2489,7 @@ mod tests {
     }
 
     /// Three upright stops of a take that is done.
-    fn three_stops() -> Vec<timegrapher_core::session::Reading> {
+    pub(super) fn three_stops() -> Vec<timegrapher_core::session::Reading> {
         let s = timegrapher_core::scenarios::all().remove(0);
         let log = timegrapher_core::scenarios::beat_log(&s, 7);
         let mut m = timegrapher_core::session::measure(&log, None, 0.0, log.duration_s);

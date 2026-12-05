@@ -16,13 +16,7 @@ use std::process::Command;
 
 /// The readers that do not yet give the fixture's answer, each with the
 /// issue that fixes it.
-const KNOWN: &[(&str, u32)] = &[
-    ("long: bph", 2738),
-    ("long: beats_found", 2738),
-    ("long: summary.json bph", 2738),
-    ("long: beats.csv rows", 2738),
-    ("series: bph", 2738),
-];
+const KNOWN: &[(&str, u32)] = &[];
 
 struct Dir(PathBuf);
 impl Drop for Dir {

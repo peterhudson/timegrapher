@@ -17,9 +17,7 @@ use std::process::{Child, Command, Stdio};
 /// The tools that do not yet give the fixture's answer, each with the
 /// issue that fixes it.
 const KNOWN: &[(&str, u32)] = &[
-    ("long_run: bph", 2738),
     ("long_run: reason in words", 2738),
-    ("check_steadiness: bph", 2738),
     ("check_steadiness: reason in words", 2738),
 ];
 

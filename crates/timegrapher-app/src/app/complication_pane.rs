@@ -294,7 +294,7 @@ fn complication_body(
     // The stretch hovered: the table's row under the pointer, else the
     // plots' (#1729), kept for the next frame's drawing.
     let (hover_id, table_id) = guided::complication_hover_ids();
-    ui.data_mut(|d| d.insert_temp::<Option<usize>>(table_id, None));
+    crate::position_lanes::no_row_hovered::<usize>(ui, table_id);
     let action = test_body::test_body(
         ui,
         ("complication pane", &layout),
@@ -308,18 +308,8 @@ fn complication_body(
             info: &info_panel,
         },
     );
-    let (was, table, plot) = ui.data(|d| {
-        (
-            d.get_temp::<Option<usize>>(hover_id).flatten(),
-            d.get_temp::<Option<usize>>(table_id).flatten(),
-            d.get_temp::<Option<usize>>(plots_hover_id()).flatten(),
-        )
-    });
-    let now_hover = table.or(plot);
-    if now_hover != was {
-        ui.data_mut(|d| d.insert_temp(hover_id, now_hover));
-        ui.ctx().request_repaint();
-    }
+    let plot = ui.data(|d| d.get_temp::<Option<usize>>(plots_hover_id()).flatten());
+    crate::position_lanes::keep_hovered(ui, (hover_id, table_id), plot);
     action
 }
 

@@ -361,6 +361,8 @@ fn take(doc: &Value) -> String {
         };
         lines.push(format!("Lift angle {l}°: {from}."));
     }
+    // The beats only where they are counted: none where no watch is heard
+    // or its verdict still waits (`beats_expected` null, Norm 148 on #2943).
     if let (Some(f), Some(e)) = (c["beats_found"].as_u64(), c["beats_expected"].as_u64()) {
         lines.push(format!("{f} of {e} expected beats were found."));
     }
@@ -992,6 +994,22 @@ mod tests {
              beats (2.5%) were clipped. The take was added to the test."
         );
         assert!(!s.contains("not added"));
+    }
+
+    /// A check that counts no beats of a watch gives no beats expected
+    /// (`record/3`, #2738, Norm 148 on #2943): the summary leaves the
+    /// beats out, never "0 of N expected", which reads as every beat missed.
+    #[test]
+    fn a_check_with_no_rate_names_no_beats_expected() {
+        let doc = json!({
+            "schema": "timegrapher.record/3",
+            "position": "DU", "seconds": 30.0,
+            "check": { "from_s": 15.0, "to_s": 30.0, "watch_heard": false,
+                "bph": null, "beats_found": 0, "beats_expected": null },
+        });
+        let s = lead(&doc).unwrap();
+        assert!(!s.contains("beats were found"), "{s}");
+        assert!(!s.contains("expected"), "{s}");
     }
 
     #[test]
