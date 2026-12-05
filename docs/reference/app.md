@@ -1055,8 +1055,8 @@ each stop with no reading says, as This Take does, the Settle counting
 down while it settles, "Ended in Settle", its time and "Under 10 s", or
 "Not marked" (#2966). Beside it, or under it on a narrow pane, each rate is
 drawn at its hour with its ± (one standard error) in magenta, on a line
-from 12H to 12H with a mark every 45°, or round a watch face with 12H at
-the top, further out when faster, and the average as a dotted ring,
+from 12H to 12H with a mark every 45°, or round a watch face, further out
+when faster, and the average as a dotted ring,
 named "Average" with its rate. Once five stops are in, core's `poise::fit` draws the once-round wave in grey
 with a line to its fastest hour, and the line over the picture is its
 `short_text`, with, near 219.5°, a grey chip saying why the heavy spot is
@@ -1078,8 +1078,26 @@ Under them one caption line, each caption centred over its picture: the
 Dial's key ("Further out = faster, s/d") and the Balance's "Seen from the
 back"; the Plot keeps its key in itself. Side by side, and one over the
 other on a narrow pane, the Dial's case and the Balance's are drawn at one
-size, the smaller each would fit, so the two 12H names share a line. Before a fit the headline reads "Fitted
-once 5 positions are measured". **Info** shows `text`, the fit in full
+size, the smaller each would fit, so with 12H at the top the two 12H names share a line. Before a fit the headline reads "Fitted
+once 5 positions are measured". The Dial turns as the watch sits in
+the stand with its dial facing you (#1993): while an upright stop is
+measured, in a test or a free take, the whole case, its lugs, crown and
+hour names' places, the points, rings and wave turn so that stop's hour is
+at the top (core `Position::top_deg`; the case by `Case::turned`), easing
+there over 0.3 s the short way round, only when the stop changes. The
+words stay upright. Lying flat it stays at the stop last read; on a take
+stopped or opened, it turns to the upright stop last read of the readings
+shown, taken in the order the stops were heard, so a last stop measured
+under 10 s past its settle is passed over (core
+`poise_picture::rest_top_deg_heard`; the MCP view's `top_deg` is core's
+`rest_top_deg`, the same rule on readings in turn; both test "read" with
+`poise_picture::read_for_rest`). A new take on
+the Bench, or a clear Bench, with none read turns it to 12H at the top; a
+right-click on the dial offers Turn to 12H at the Top. The Plot is not
+turned. Turned, the Dial's case is drawn smaller only where the turned case
+would not fit the shared size, with room for the lit name at the top. A
+ring's number keeps a gap from each hour's name and from the numbers
+placed before it. **Info** shows `text`, the fit in full
 with its twice-round terms, the heavy spot or why it is not stated and
 its caveats, core's note on the amplitudes that show the heavy spot,
 then the table's notes and the key to its grey beat errors. Copy writes the watch, the table in the pane's order
