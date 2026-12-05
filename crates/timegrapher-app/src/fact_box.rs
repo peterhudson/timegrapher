@@ -406,43 +406,6 @@ impl FactBox {
             });
         }
     }
-
-    /// The box's size with all its rows in one column.
-    pub(crate) fn size(&self) -> egui::Vec2 {
-        let none = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::ZERO);
-        self.rect_in(none, self.rows.len(), 1).size()
-    }
-
-    /// The box drawn by `painter` on a picture that isn't a plot, all its
-    /// rows in one column; where it went. It takes the first of `tops`
-    /// (each its top left corner) where no point of `trace` falls under
-    /// it; else the one of `bottoms` farthest from the trace of those it
-    /// keeps clear of ([`emptiest`]); else the first of `tops` anyway, on its plate: a
-    /// fact is never dropped (Hugh, #1626). The Dynamic Poise pane's
-    /// (#1537): the plot items' box, drawn the same way.
-    pub(crate) fn paint(
-        &self,
-        ui: &egui::Ui,
-        painter: &egui::Painter,
-        (tops, bottoms): (&[egui::Pos2], &[egui::Pos2]),
-        trace: &[egui::Pos2],
-    ) -> egui::Rect {
-        let size = self.size();
-        let at = |p: &egui::Pos2| egui::Rect::from_min_size(*p, size);
-        let clear = |r: &egui::Rect| covered(r, trace) == 0;
-        let clear_bottoms: Vec<egui::Rect> = bottoms.iter().map(at).filter(clear).collect();
-        let r = tops
-            .iter()
-            .map(at)
-            .find(clear)
-            .or_else(|| emptiest(&clear_bottoms, |r| *r, trace).copied())
-            .unwrap_or_else(|| fewest_under(tops.iter().chain(bottoms).map(at), trace));
-        let all: Vec<usize> = (0..self.rows.len()).collect();
-        let mut shapes = Vec::new();
-        self.rows_shapes(ui, &all, (r, 1), &mut shapes);
-        painter.extend(shapes);
-        r
-    }
 }
 
 impl egui_plot::PlotItem for FactBox {
@@ -485,25 +448,10 @@ impl egui_plot::PlotItem for FactBox {
     }
 }
 
-/// Where no place is clear: the one over the fewest of the trace's
-/// points, the first of those that tie (#1963).
-fn fewest_under(places: impl Iterator<Item = egui::Rect>, trace: &[egui::Pos2]) -> egui::Rect {
-    places
-        .min_by_key(|r| covered(r, trace))
-        .unwrap_or(egui::Rect::NOTHING)
-}
-
-/// How many of the trace's points a box at `r` would cover, with a
-/// little room round it.
-fn covered(r: &egui::Rect, trace: &[egui::Pos2]) -> usize {
-    trace.iter().filter(|p| r.expand(2.0).contains(**p)).count()
-}
-
 /// Of the bottom corners a facts box keeps clear of the trace, left to
 /// right, the emptiest: the one farthest from the nearest point of
 /// `trace` (screen points), the right one when they're as far (Hugh,
-/// #1626: on the Submariner plot, bottom right). The one rule for a
-/// plot's box and a painted one.
+/// #1626: on the Submariner plot, bottom right).
 fn emptiest<'a, T>(
     clear: &'a [T],
     rect: impl Fn(&T) -> egui::Rect,

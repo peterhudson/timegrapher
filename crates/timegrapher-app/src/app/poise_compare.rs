@@ -531,10 +531,16 @@ pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
         (guided::FIGURE_W, guided::GAP)
     };
     let mut tops = Vec::new();
+    // The stop being worked on now washed in the position teal (Hugh 129
+    // on #2967), after the two header rows.
+    let washed = crate::position_lanes::now(ui.ctx()).and_then(|n| {
+        let order = guided::Kind::Poise.order();
+        order.iter().position(|p| p.core() == n).map(|i| i + 2)
+    });
     let grid = egui::Grid::new("poise compare table")
         .num_columns(5)
         .spacing(Vec2::new(gap, 5.0))
-        .striped(true)
+        .with_row_color(crate::position_lanes::row_colours(ui, washed))
         .show(ui, |ui| {
             ui.label("");
             for h in &heads {
