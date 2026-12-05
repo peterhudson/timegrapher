@@ -322,3 +322,308 @@ fn a_narrow_cards_menu_heads_with_the_rate_typed() {
         .collect();
     assert_eq!(ticked.len(), 1, "{ticked:?}");
 }
+
+/// A balance off every standard rate heard on Auto for `seconds`: the
+/// Beat Rate box's words then read "Auto … heard".
+fn heard_on_auto(seconds: f64) -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "syn".into());
+    let audio = generate(
+        &SynthConfig {
+            bph: 17_570,
+            duration_s: seconds,
+            rate_s_per_day: 0.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in audio.samples.chunks(960) {
+        live.push(b);
+    }
+    app.poll();
+    app
+}
+
+/// The Calibre card's rate words in a controls row `w` wide.
+fn rate_words_at(app: &TimegrapherApp, w: f32) -> Option<String> {
+    let ctx = themed();
+    let mut words = None;
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.allocate_ui(Vec2::new(w, 30.0), |ui| {
+                ui.set_max_width(w);
+                words = app.rate_words_here(ui);
+            });
+        });
+    });
+    words
+}
+
+/// Lift keeps the room for its value first, then the Beat Rate box takes
+/// its longest words that fit: `Auto 17571 heard`, else `17571 heard`,
+/// else the card's narrow form (Hugh 124 on #2952). Every other kind of
+/// rate has one form: shown, or the narrow form (Hugh 132 on #2979).
+#[test]
+fn the_rate_box_steps_its_words_down_beside_the_lift() {
+    let app = heard_on_auto(20.0);
+    let full = app.bph_shown(app.auto_rate());
+    assert!(
+        full.starts_with("Auto ") && full.ends_with(" heard"),
+        "{full}"
+    );
+    let short = full.trim_start_matches("Auto ").to_string();
+    // The Calibre card's roomy controls row.
+    let row = CALIBRE_ROOMY_W - 2.0 * 16.0;
+    assert_eq!(rate_words_at(&app, 400.0), Some(full.clone()));
+    assert_eq!(rate_words_at(&app, row), Some(short.clone()));
+    assert_eq!(rate_words_at(&app, 150.0), None);
+    // Every other kind of rate keeps its one form at every width it
+    // shows, else the narrow form: never a bare figure (Hugh 132 on #2979).
+    let found = heard_found(28_800);
+    let kinds = [
+        (TimegrapherApp::with_devices(Vec::new(), None), "Auto"),
+        (found, "Auto 28800"),
+        (set_to(18_000), "18000 bph"),
+        (set_to(17_570), "17570 bph"),
+    ];
+    for (app, words) in kinds {
+        assert_eq!(app.bph_shown(app.auto_rate()), words);
+        for w in (150..=420).step_by(1).map(|w| w as f32) {
+            let at = rate_words_at(&app, w);
+            assert!(
+                at.is_none() || at.as_deref() == Some(words),
+                "{words} at {w}: {at:?}"
+            );
+        }
+        assert_eq!(rate_words_at(&app, 400.0).as_deref(), Some(words));
+    }
+    // The heard rate's forms, in order, as the row narrows.
+    let mut seen: Vec<Option<String>> = Vec::new();
+    for w in (150..=420).rev().map(|w| w as f32) {
+        let at = rate_words_at(&app, w);
+        if seen.last() != Some(&at) {
+            seen.push(at);
+        }
+    }
+    assert_eq!(seen, [Some(full), Some(short), None]);
+}
+
+/// A live take on Auto locked on a standard rate `bph`.
+fn heard_found(bph: u32) -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "syn".into());
+    let audio = generate(
+        &SynthConfig {
+            bph,
+            duration_s: 20.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let live = app.bench.recording.live.as_mut().unwrap();
+    for b in audio.samples.chunks(960) {
+        live.push(b);
+    }
+    app.poll();
+    app
+}
+
+/// An app with the beat rate set to `bph`.
+fn set_to(bph: u32) -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.bph = Some(bph);
+    app
+}
+
+/// On the Bench at 1920, the Calibre card shows the lift's value and the
+/// rate's short words side by side, neither cut; at 800 the rate heads
+/// the Calibre menu in full (Hugh 124 on #2952).
+#[test]
+fn the_lift_keeps_its_value_beside_a_rate_heard() {
+    let ctx = themed();
+    let mut app = heard_on_auto(20.0);
+    let full = app.bph_shown(app.auto_rate());
+    let short = full.trim_start_matches("Auto ").to_string();
+    let texts = |app: &mut TimegrapherApp, w: f32, events: Vec<egui::Event>| {
+        app.bench.panes_view.readings_pinned = true;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(w, 1000.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| app.panels(ctx));
+        out.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let find = |t: &[(String, egui::Rect)], words: &str| {
+        t.iter()
+            .find(|x| x.0 == words)
+            .map(|x| x.1)
+            .unwrap_or_else(|| panic!("{words}: {t:?}"))
+    };
+    texts(&mut app, 1920.0, vec![]);
+    let t = texts(&mut app, 1920.0, vec![]);
+    let lift = find(&t, "52°");
+    let rate = find(&t, &short);
+    assert!(!t.iter().any(|x| x.0 == full), "{t:?}");
+    let label = find(&t, "Lift");
+    // One row: the lift's value, then the rate's words.
+    assert!(
+        (lift.center().y - rate.center().y).abs() < 1.0,
+        "{lift:?} {rate:?}"
+    );
+    assert!(
+        label.right() < lift.left() && lift.right() < rate.left(),
+        "{label:?} {lift:?} {rate:?}"
+    );
+    // The rate's words end short of its ▾: the row starts 10 left of
+    // "Lift" and is the roomy card's, the ▾ its last 24.
+    let arrow = label.left() - 10.0 + CALIBRE_ROOMY_W - 2.0 * 16.0 - 24.0;
+    assert!(rate.right() <= arrow, "{rate:?} ends past {arrow}");
+    // At 800 the card is narrow: Lift keeps the row, the rate heads the
+    // Calibre menu.
+    texts(&mut app, 800.0, vec![]);
+    let t = texts(&mut app, 800.0, vec![]);
+    find(&t, "52°");
+    assert!(!t.iter().any(|x| x.0 == short), "{t:?}");
+    let at = find(&t, "Not Set").center();
+    let click = vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ];
+    texts(&mut app, 800.0, click);
+    texts(&mut app, 800.0, vec![]);
+    let t = texts(&mut app, 800.0, vec![]);
+    find(&t, &format!("Beat Rate: Auto, {short}"));
+}
+
+/// The Beat Rate box's hover names a rate heard off every standard rate
+/// as the take reads it, since the box may drop "Auto" (Hugh 124 on
+/// #2952); "nearest standard rate" stays for a rate found (Walter 169 on
+/// #2979).
+#[test]
+fn the_rate_boxs_hover_names_the_rate_heard() {
+    let app = heard_on_auto(20.0);
+    let hint = app.bph_hint();
+    let read = app.read_on_auto_words().expect("on Auto");
+    assert!(read.contains("17570 bph heard"), "{read}");
+    assert!(hint.starts_with(&read), "{hint}");
+    assert!(
+        hint.contains("Type a rate, or pick one with ⏷, to set it."),
+        "{hint}"
+    );
+    assert!(!hint.contains("nearest standard rate"), "{hint}");
+    let found = heard_found(28_800).bph_hint();
+    assert!(found.contains("nearest standard rate"), "{found}");
+}
+
+/// Each text drawn on the Bench `w` wide, after two frames: its words,
+/// where it is drawn and the clip it is drawn in.
+fn bench_texts(app: &mut TimegrapherApp, w: f32) -> Vec<(String, egui::Rect, egui::Rect)> {
+    let ctx = themed();
+    let mut out = None;
+    for _ in 0..2 {
+        app.bench.panes_view.readings_pinned = true;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(w, 1000.0),
+            )),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| app.panels(ctx)));
+    }
+    out.expect("drawn")
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+                c.clip_rect,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A calibre that sets the beat rate, on a card too narrow for both: the
+/// lift's value is drawn whole and the rate leaves the row, as before
+/// (Vernon 205 on #2979). Wide, both show.
+#[test]
+fn a_calibres_rate_never_cuts_the_lift() {
+    for code in ["2824-2", "3861"] {
+        let c = timegrapher_core::calibres::find(code).expect("in the table");
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.set_calibre(c.calibre.clone());
+        let lift = show_degrees(app.bench.take.lift_deg);
+        let rate = format!(
+            "{} bph",
+            app.cal.bph(&app.bench.take.calibre).expect("its rate")
+        );
+        let wide = bench_texts(&mut app, 1920.0);
+        let at = |t: &[(String, egui::Rect, egui::Rect)], words: &str| {
+            t.iter()
+                .find(|x| x.0 == words)
+                .cloned()
+                .unwrap_or_else(|| panic!("{code}: {words}"))
+        };
+        let whole = at(&wide, &lift).1.width();
+        at(&wide, &rate);
+        let narrow = bench_texts(&mut app, 800.0);
+        let (_, value, clip) = at(&narrow, &lift);
+        assert!(value.width() >= whole - 0.5, "{code}: {value:?} {whole}");
+        assert!(clip.contains_rect(value), "{code}: {value:?} in {clip:?}");
+        let label = at(&narrow, "Lift").1;
+        assert!(
+            !narrow
+                .iter()
+                .any(|x| x.0 == rate && x.1.top() < label.bottom() && x.1.bottom() > label.top()),
+            "{code}: the rate in the lift's row"
+        );
+    }
+}
+
+/// The rate heard's short words are drawn whole inside their box, short
+/// of the ▾: the box has no right margin of its own (Vernon 205 on
+/// #2979).
+#[test]
+fn the_rate_heards_words_are_drawn_whole() {
+    let mut app = heard_on_auto(20.0);
+    let short = app
+        .bph_shown(app.auto_rate())
+        .trim_start_matches("Auto ")
+        .to_string();
+    let t = bench_texts(&mut app, 1920.0);
+    let (_, words, clip) = t
+        .iter()
+        .find(|x| x.0 == short)
+        .cloned()
+        .unwrap_or_else(|| panic!("{short}: {t:?}"));
+    assert!(clip.contains_rect(words), "{words:?} in {clip:?}");
+}

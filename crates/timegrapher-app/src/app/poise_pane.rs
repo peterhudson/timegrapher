@@ -10,6 +10,7 @@ use timegrapher_core::chart_scale;
 use timegrapher_core::poise::{self, PoiseFit};
 use timegrapher_core::poise_case;
 use timegrapher_core::poise_picture;
+use timegrapher_core::position_names::hour_short_in;
 
 #[path = "poise_balance.rs"]
 mod poise_balance;
@@ -190,38 +191,30 @@ impl TimegrapherApp {
     /// View's toggles: Plot, Dial and Balance, each on or off.
     fn poise_view_toggles(&mut self, ui: &mut egui::Ui) {
         theme::keep_next(ui);
-        theme::tool_field(
-            ui,
-            "View",
-            "The rate by the hour at the top, along a line or round a watch face, and the \
-             balance seen from the back: side by side where there is room",
-            |ui| {
-                for (i, (name, hint)) in [
-                    ("Plot", "Rate along a line, the hour at the top across it"),
-                    (
-                        "Dial",
-                        "Rate round a watch face, 12H at the top, further out when faster",
-                    ),
-                    (
-                        "Balance",
-                        "The balance at rest seen from the back, with Heavy and Light where \
+        let (field, plot, dial) = view_hints(super::position::names(ui.ctx()));
+        theme::tool_field(ui, "View", field, |ui| {
+            for (i, (name, hint)) in [
+                ("Plot", plot),
+                ("Dial", dial.as_str()),
+                (
+                    "Balance",
+                    "The balance at rest seen from the back, with Heavy and Light where \
                          the heavy spot is named, and the watch's balance and screws",
-                    ),
-                ]
-                .into_iter()
-                .enumerate()
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut on = self.bench.panes_view.poise_views.0[i];
+                if theme::toggle(ui, name, &mut on)
+                    .on_hover_text(hint)
+                    .clicked()
                 {
-                    let mut on = self.bench.panes_view.poise_views.0[i];
-                    if theme::toggle(ui, name, &mut on)
-                        .on_hover_text(hint)
-                        .clicked()
-                    {
-                        self.bench.panes_view.poise_views.0[i] =
-                            !self.bench.panes_view.poise_views.0[i];
-                    }
+                    self.bench.panes_view.poise_views.0[i] =
+                        !self.bench.panes_view.poise_views.0[i];
                 }
-            },
-        );
+            }
+        });
     }
 
     /// The pane's toolbar: View first (Hugh's spec), New Test or Cancel
@@ -347,7 +340,8 @@ impl TimegrapherApp {
         let mut info = self.bench.panes_view.poise_info;
         let hint = "Info: the fit in full, the twice-round check, and why near 220° the heavy \
                     spot is not stated";
-        theme::pane_toolbar_info(ui, title, &help::DYNAMIC_POISE, (&mut info, hint), |ui| {
+        let help = poise_help(ui.ctx());
+        theme::pane_toolbar_info(ui, title, help, (&mut info, hint), |ui| {
             self.poise_settings(ui);
             self.export_button(ui, Pane::DynamicPoise);
         });
@@ -542,14 +536,13 @@ fn poise_body_marked(
         .iter()
         .map(|n| names.rename(n))
         .collect();
-    // Core's whole answer on the two tests, first in Info (spec 2.3).
-    if let Some(c) = compared {
-        notes.insert(0, screen(&c.comparison.text));
-    }
-    // Core's whole answer on the trial, first under the fit (Hugh's spec).
-    if let Some(c) = balance.and_then(|b| b.correction.as_ref()) {
-        notes.insert(0, c.text.clone());
-    }
+    let mut lead = lead_notes(
+        names,
+        compared.map(|c| &c.comparison),
+        balance.and_then(|b| b.correction.as_ref()),
+    );
+    lead.append(&mut notes);
+    let notes = lead;
     let info_part = |ui: &mut egui::Ui| info_panel(ui, (fit.as_ref(), &unfitted), &notes);
     let kept_table = |ui: &mut egui::Ui| guided::poise_table(ui, readings, (short, marks));
     let two_table = |ui: &mut egui::Ui| {
@@ -568,7 +561,7 @@ fn poise_body_marked(
         (test, phase, live, amp_now),
         info,
         &test_body::Parts {
-            about: about_text(settle_s, measure_s, ready),
+            about: about_text_in(settle_s, measure_s, ready, names),
             table: compared.map(|_| &two_table as &dyn Fn(&mut egui::Ui)),
             kept: shown.then_some(&kept_table as &dyn Fn(&mut egui::Ui)),
             result: &picture,
@@ -590,12 +583,40 @@ fn facts_rows(heavy: (String, String), still: Option<&str>) -> Vec<(String, Stri
         .collect()
 }
 
+/// Info's first notes, in the position names chosen (#2940): core's whole
+/// answer on the trial first, under the fit (Hugh's spec), then its whole
+/// answer on the two tests (spec 2.3).
+fn lead_notes(
+    names: super::position::Names,
+    comparison: Option<&timegrapher_core::poise_compare::Comparison>,
+    correction: Option<&timegrapher_core::poise_correction::Correction>,
+) -> Vec<String> {
+    correction
+        .map(|c| names.poise_text(&c.text))
+        .into_iter()
+        .chain(comparison.map(|c| screen(&names.poise_text(&c.text))))
+        .collect()
+}
+
+/// Core's two rows on two tests ([`Comparison::heavy_rows`]), the
+/// heavy spot's place in the position names chosen: "6H at the top, …",
+/// or "12 Down (12D), …" in Hour Down (#2940).
+///
+/// [`Comparison::heavy_rows`]: timegrapher_core::poise_compare::Comparison::heavy_rows
+fn compare_rows(
+    comparison: &timegrapher_core::poise_compare::Comparison,
+    names: super::position::Names,
+) -> [(String, String); 2] {
+    let [(name, place), answer] = comparison.heavy_rows();
+    [(name, names.poise_text(&place)), answer]
+}
+
 /// With two tests, core's two rows, the place then the answer (spec 2.3,
 /// Hugh 79 on #2721), with any trial's line, in a box of their own over
 /// the pictures: two waves leave no corner of the plot clear, and the
 /// box is wider than a narrow plot (Walter 99 on #2721).
 fn compare_facts(ui: &mut egui::Ui, s: &Second<'_>, still: Option<&str>) {
-    let [place, answer] = s.compared.comparison.heavy_rows();
+    let [place, answer] = compare_rows(&s.compared.comparison, super::position::names(ui.ctx()));
     let mut rows = facts_rows(place, still);
     rows.insert(1, answer);
     let facts = FactBox::plain(ui, "poise facts", "compare", rows, Vec::new());
@@ -636,7 +657,7 @@ fn picture_block(
     // Balance's hover.
     let still = balance
         .and_then(|b| b.correction.as_ref())
-        .map(|c| c.short_text.clone());
+        .map(|c| super::position::names(ui.ctx()).poise_text(&c.short_text));
     let hover = ui.data(|d| {
         d.get_temp::<Option<Stop>>(guided::poise_hover_ids().0)
             .flatten()
@@ -651,7 +672,9 @@ fn picture_block(
         let facts = fit
             .filter(|_| second.is_none() && !(both && view == PoiseView::Dial))
             .map(|f| {
-                let rows = facts_rows(f.heavy_spot_row(), still.as_deref());
+                let (row, value) = f.heavy_spot_row();
+                let value = super::position::names(ui.ctx()).poise_text(&value);
+                let rows = facts_rows((row, value), still.as_deref());
                 FactBox::plain(ui, "poise facts", name, rows, Vec::new())
             });
         Picture {
@@ -742,17 +765,34 @@ fn picture_room(ui: &egui::Ui, bottom: f32) -> f32 {
 
 /// What the pane says before a test: how the test runs, led by the
 /// button to press next: New Test, or Start Test on the Listen card once
-/// a test is set up (#2184), as the Positions Test's.
+/// a test is set up (#2184), as the Positions Test's. In Crown's names
+/// ([`about_text_in`]).
+#[cfg(test)]
 fn about_text(settle_s: f64, measure_s: f64, ready: bool) -> String {
+    about_text_in(settle_s, measure_s, ready, super::position::Names::Crown)
+}
+
+/// [`about_text`] with where the test begins and what each step names
+/// as `names` names the positions: "from 9H at the top" and "which hour
+/// to turn to the top", or in Hour Down, which has no H, "from 3 Down
+/// (3D)" and "which position to turn the watch to" (#2940).
+fn about_text_in(
+    settle_s: f64,
+    measure_s: f64,
+    ready: bool,
+    names: super::position::Names,
+) -> String {
+    let from = help::poise_first_stop(names);
+    let turn = help::poise_turn(names);
     let lead = if ready {
         "Start Test, on the Listen card,"
     } else {
         "New Test"
     };
     format!(
-        "{lead} leads you through the eight upright positions, 45° apart, from 9H at the \
-         top, turning the watch the same way round each time:\n\
-         1. It says which hour to turn to the top.\n\
+        "{lead} leads you through the eight upright positions, 45° apart, from {from}, \
+         turning the watch the same way round each time:\n\
+         1. It says {turn}.\n\
          2. It lets the watch settle {settle}.\n\
          3. It measures it for {measure} and fills in its row.\n\
          The wave is fitted once {} positions are in. After the eighth the test ends by \
@@ -770,6 +810,13 @@ fn screen(words: &str) -> String {
     timegrapher_core::figure_text::figure_minus(words)
 }
 
+/// A Dynamic Poise line of core's as the screen shows it in the position
+/// names chosen: [`screen`], with its hours named by core
+/// `PositionNames::poise_text`, so Hour Down has no H (#2940).
+fn screen_in(ui: &egui::Ui, words: &str) -> String {
+    screen(&super::position::names(ui.ctx()).poise_text(words))
+}
+
 /// The title line over the picture (core's short sentence, measured
 /// facts) and, where the amplitude is near 220°, a grey chip under it;
 /// or core's words for a fit still to come, or one a take lacks. The heavy spot is in the
@@ -785,7 +832,9 @@ fn words(ui: &mut egui::Ui, fit: Option<&PoiseFit>, unfitted: &str) {
             ui.label(RichText::new(unfitted).color(pal.text_secondary));
             return;
         };
-        ui.add(egui::Label::new(RichText::new(screen(&f.short_text)).color(pal.text)).wrap());
+        ui.add(
+            egui::Label::new(RichText::new(screen_in(ui, &f.short_text)).color(pal.text)).wrap(),
+        );
         let band = matches!(f.withheld, Some(poise::Withheld::NullBand { .. }));
         if band {
             // The chip holds the band's fact.
@@ -796,7 +845,7 @@ fn words(ui: &mut egui::Ui, fit: Option<&PoiseFit>, unfitted: &str) {
                 .show(ui, |ui| {
                     ui.add(
                         egui::Label::new(
-                            RichText::new(screen(&f.heavy_spot_line()))
+                            RichText::new(screen_in(ui, &f.heavy_spot_line()))
                                 .small()
                                 .color(pal.text),
                         )
@@ -842,7 +891,9 @@ fn two_words(ui: &mut egui::Ui, fit: Option<&PoiseFit>, second: &Second<'_>, unf
                     egui::Sense::hover(),
                 );
                 key_glyph(ui.painter(), rect, hollow, pal);
-                ui.add(egui::Label::new(RichText::new(screen(&text)).color(pal.text)).wrap());
+                ui.add(
+                    egui::Label::new(RichText::new(screen_in(ui, &text)).color(pal.text)).wrap(),
+                );
             });
         }
     });
@@ -881,7 +932,10 @@ fn info_panel(ui: &mut egui::Ui, (fit, unfitted): (Option<&PoiseFit>, &str), not
     };
     ui.label(theme::caption(poise_picture::TITLE).color(pal.text_secondary));
     match fit {
-        Some(f) => ui.add(text(&screen(&f.sentence_beside_note()), pal.text)),
+        Some(f) => {
+            let words = screen_in(ui, &f.sentence_beside_note());
+            ui.add(text(&words, pal.text))
+        }
         None => ui.add(text(unfitted, pal.text_secondary)),
     };
     ui.add_space(6.0);
@@ -941,6 +995,8 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
         small.clone(),
         pal.text_secondary,
     );
+    // The hours as the positions are named: "1H30", or "7:30D" (#2940).
+    let names = super::position::names(painter.ctx());
     let (n_hours, hour_step) = hours();
     for i in 0..=n_hours {
         let deg = i as f64 * hour_step;
@@ -960,7 +1016,7 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
         painter.text(
             egui::pos2(x(deg), area.bottom() + 4.0),
             egui::Align2::CENTER_TOP,
-            poise::hour_code(deg),
+            hour_short_in(deg, names),
             small.clone(),
             ink,
         );
@@ -968,7 +1024,7 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
     painter.text(
         egui::pos2(area.center().x, rect.bottom() - 2.0 - key_h),
         egui::Align2::CENTER_BOTTOM,
-        poise_picture::HOUR_AXIS,
+        poise_picture::hour_axis_in(names),
         small.clone(),
         pal.text_secondary,
     );
@@ -1293,7 +1349,7 @@ fn plot_wave(
             painter.text(
                 egui::pos2(x(peak), area.top() - 2.0),
                 egui::Align2::CENTER_BOTTOM,
-                poise_picture::fastest_name(peak),
+                poise_picture::fastest_name_in(peak, super::position::names(painter.ctx())),
                 small.clone(),
                 pal.text,
             );
@@ -1750,7 +1806,7 @@ fn dial_wave(
         lean(side.y, egui::Align::Min, egui::Align::Max),
     ]);
     let galley = painter.layout_no_wrap(
-        poise_picture::fastest_name(peak),
+        poise_picture::fastest_name_in(peak, super::position::names(painter.ctx())),
         egui::FontId::proportional(11.0),
         pal.text,
     );
@@ -1842,12 +1898,14 @@ fn dial_grid(
 ) {
     let small = egui::FontId::proportional(11.0);
     let grid = egui::Stroke::new(1.0_f32, pal.separator);
+    // The hours as the positions are named: "12H", or "6D" (#2940).
+    let chosen = super::position::names(painter.ctx());
     let (n_hours, hour_step) = hours();
     let names: Vec<(f64, std::sync::Arc<egui::Galley>)> = (0..n_hours)
         .map(|i| {
             let deg = i as f64 * hour_step;
             let galley =
-                painter.layout_no_wrap(poise::hour_code(deg).to_string(), small.clone(), pal.text);
+                painter.layout_no_wrap(hour_short_in(deg, chosen), small.clone(), pal.text);
             (deg, galley)
         })
         .collect();
@@ -1922,14 +1980,40 @@ fn clear_of(at: egui::Pos2, size: Vec2, others: &[egui::Rect]) -> bool {
     !others.iter().any(|o| o.intersects(label))
 }
 
+/// View's hover, then its Plot's and Dial's, in the position names
+/// chosen: by the hour at the top, the Dial's top named "12H"; in Hour
+/// Down, which has no H, by the hour at the bottom, the Dial's top named
+/// as the picture labels it, "6D" (#2940, Hugh 131).
+fn view_hints(names: super::position::Names) -> (&'static str, &'static str, String) {
+    let top = hour_short_in(0.0, names);
+    let dial = format!("Rate round a watch face, {top} at the top, further out when faster");
+    match names {
+        super::position::Names::HourDown => (
+            "The rate by the hour at the bottom, along a line or round a watch face, and the \
+             balance seen from the back: side by side where there is room",
+            "Rate along a line, the hour at the bottom across it",
+            dial,
+        ),
+        _ => (
+            "The rate by the hour at the top, along a line or round a watch face, and the \
+             balance seen from the back: side by side where there is room",
+            "Rate along a line, the hour at the top across it",
+            dial,
+        ),
+    }
+}
+
+/// The pane's "?" text in the position names the window's context holds
+/// (#2978).
+fn poise_help(ctx: &egui::Context) -> &'static [&'static str] {
+    help::dynamic_poise(super::position::names(ctx))
+}
+
 /// New Test's hover on the Dynamic Poise pane: where the test begins, in
 /// the position names chosen (#1994): "9H at the top", or "3 Down (3D)"
 /// in Hour Down, which has no H.
 fn poise_new_test_hint(names: super::position::Names) -> String {
-    let first = match names {
-        super::position::Names::HourDown => Position::CrownDown.label_in(names).to_string(),
-        _ => "9H at the top".to_string(),
-    };
+    let first = help::poise_first_stop(names);
     format!(
         "Set a Dynamic Poise Test up on a clear Bench, then press Start Test on the Listen \
          card. It begins at {first} and turns the watch 45° at a time through the eight \
@@ -2519,6 +2603,240 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The texts `poise_body` draws for `case` with the positions named
+    /// `names`, as Settings › General › Position Names sets them.
+    fn case_texts_in(case: &Case<'_>, names: super::super::position::Names) -> Vec<String> {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        super::super::position::set_names(&ctx, names);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, case.size)),
+            ..Default::default()
+        };
+        let mut out = None;
+        for _ in 0..2 {
+            out = Some(ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    poise_body(
+                        ui,
+                        (case.test, None, None),
+                        (case.kept, &[], case.kept.is_some()),
+                        None,
+                        (case.view, case.info, None),
+                        ((20.0, 60.0), case.compared, false),
+                    );
+                });
+            }));
+        }
+        out.expect("a frame")
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Eight upright stops of a done take, fastest with 6H at the top, at
+    /// an amplitude where the heavy spot is named.
+    fn eight_stops() -> Vec<timegrapher_core::session::Reading> {
+        let mut stops = three_stops();
+        let one = stops.remove(0);
+        timegrapher_core::session::Position::UPRIGHT
+            .iter()
+            .map(|&position| {
+                let mut r = one.clone();
+                r.position = position;
+                let deg = position.top_deg().expect("upright");
+                r.measurement.rate_s_per_day = Some(30.0 * (deg - 180.0).to_radians().cos());
+                r
+            })
+            .collect()
+    }
+
+    /// Whether `t` holds an hour code's H: a digit then H, or H then a
+    /// digit ("3H", "7H30").
+    fn has_h_code(t: &str) -> bool {
+        t.as_bytes().windows(2).any(|w| {
+            (w[0].is_ascii_digit() && w[1] == b'H') || (w[0] == b'H' && w[1].is_ascii_digit())
+        })
+    }
+
+    /// In Hour Down nothing the Dynamic Poise pane draws names an hour
+    /// with an H: the fit's words, the facts box, Info, the plot's axis
+    /// and hours, the dial's hours, the fastest hour's name and the
+    /// Balance view; the axis reads "Hour at the bottom" (#2940, Hugh's
+    /// ruling there). Crown's are as before.
+    #[test]
+    fn hour_down_draws_no_h_in_the_dynamic_poise_pane() {
+        use super::super::position::Names;
+        let stops = eight_stops();
+        let case = Case {
+            info: true,
+            ..Case::new([true; 3], Some(&stops))
+        };
+        let crown = case_texts_in(&case, Names::Crown);
+        assert!(crown.iter().any(|t| t == "Fastest 6H"), "{crown:?}");
+        assert!(crown.iter().any(|t| t == "Hour at the top"), "{crown:?}");
+        assert!(
+            crown.iter().any(|t| t.contains("6H at the top")),
+            "{crown:?}"
+        );
+        let down = case_texts_in(&case, Names::HourDown);
+        let with_h: Vec<&String> = down.iter().filter(|t| has_h_code(t)).collect();
+        assert!(with_h.is_empty(), "{with_h:?}");
+        assert!(!down.iter().any(|t| t.contains("at the top")), "{down:?}");
+        assert!(down.iter().any(|t| t == "Fastest 12D"), "{down:?}");
+        assert!(down.iter().any(|t| t == "Hour at the bottom"), "{down:?}");
+        assert!(
+            down.iter().any(|t| t == "4:30D"),
+            "the axis's hours: {down:?}"
+        );
+        assert!(
+            down.iter()
+                .any(|t| t.contains("fastest near 12 Down (12D)")),
+            "the fit's line: {down:?}"
+        );
+    }
+
+    /// View's hovers name the Dial's top as its picture labels it: "12H
+    /// at the top", or "6D at the top" in Hour Down, with no H; the Plot's
+    /// by the hour at the bottom in Hour Down (Hugh 131 on #2972).
+    #[test]
+    fn views_hovers_name_the_dials_top_as_drawn() {
+        use super::super::position::Names;
+        let (field, plot, dial) = view_hints(Names::HourDown);
+        assert_eq!(
+            dial,
+            "Rate round a watch face, 6D at the top, further out when faster"
+        );
+        assert_eq!(plot, "Rate along a line, the hour at the bottom across it");
+        assert!(
+            !has_h_code(field) && !field.contains("at the top"),
+            "{field}"
+        );
+        let (_, plot, dial) = view_hints(Names::Crown);
+        assert_eq!(
+            dial,
+            "Rate round a watch face, 12H at the top, further out when faster"
+        );
+        assert_eq!(plot, "Rate along a line, the hour at the top across it");
+    }
+
+    /// Eight stops of a done take at `amp`°, its one heavy spot with 4H30
+    /// at the top, as two tests far apart in amplitude agree on.
+    fn heavy_at_4h30(amp: f64) -> Vec<timegrapher_core::session::Reading> {
+        eight_stops()
+            .into_iter()
+            .map(|mut r| {
+                let deg = r.position.top_deg().expect("upright");
+                let k = timegrapher_core::poise::amplitude_factor(amp);
+                r.measurement.rate_s_per_day =
+                    Some(5.0 + 6.0 * k * (deg - 135.0).to_radians().cos());
+                r.measurement.amplitude_deg = Some(amp);
+                r
+            })
+            .collect()
+    }
+
+    /// With a second test compared, in Hour Down the pane draws core's
+    /// answer on both in Info and the heavy spot's place in the facts box
+    /// by the stop's Hour Down name, with no H anywhere (Vernon 203 on
+    /// #2972).
+    #[test]
+    fn hour_down_draws_a_two_test_comparison_with_no_h() {
+        use super::super::position::Names;
+        let this = heavy_at_4h30(290.0);
+        let other = poise_compare::Other {
+            readings: heavy_at_4h30(170.0),
+            wind_h: None,
+            marked: None,
+        };
+        let compared = poise_compare::compared(&this, (None, None), Some(other)).expect("compared");
+        assert!(
+            compared.comparison.text.contains("with 4H30 at the top"),
+            "the heavy spot is named: {}",
+            compared.comparison.text
+        );
+        let case = Case {
+            info: true,
+            compared: Some(&compared),
+            ..Case::new([true; 3], Some(&this))
+        };
+        let crown = case_texts_in(&case, Names::Crown);
+        assert!(
+            crown.iter().any(|t| t.starts_with("4H30 at the top, ")),
+            "{crown:?}"
+        );
+        let down = case_texts_in(&case, Names::HourDown);
+        let with_h: Vec<&String> = down
+            .iter()
+            .filter(|t| has_h_code(t) || t.contains("at the top"))
+            .collect();
+        assert!(with_h.is_empty(), "{with_h:?}");
+        assert!(
+            down.iter().any(|t| t.starts_with("10:30 Down (10:30D), ")),
+            "the facts box's place: {down:?}"
+        );
+        assert!(
+            down.iter()
+                .any(|t| t.contains("Heavy spot hangs lowest in 10:30 Down (10:30D)")),
+            "Info's note: {down:?}"
+        );
+    }
+
+    /// Before a test, in Hour Down the about text says where the test
+    /// begins and what each step names with no H; Crown's as before.
+    #[test]
+    fn the_about_text_names_no_h_in_hour_down() {
+        use super::super::position::Names;
+        let down = about_text_in(20.0, 60.0, false, Names::HourDown);
+        assert!(!has_h_code(&down), "{down}");
+        assert!(down.contains("from 3 Down (3D), turning"), "{down}");
+        assert!(
+            down.contains("1. It says which position to turn the watch to.\n"),
+            "{down}"
+        );
+        assert_eq!(
+            about_text_in(20.0, 60.0, false, Names::Crown),
+            about_text(20.0, 60.0, false)
+        );
+        let start = case_texts_in(&Case::new([true; 3], None), Names::HourDown);
+        assert!(!start.iter().any(|t| has_h_code(t)), "{start:?}");
+    }
+
+    /// The pane's "?" follows the Position Names the window holds
+    /// (#2978): in Hour Down step 2 begins "from 3 Down (3D)", as the step
+    /// panel names the first stop; in Crown, as before.
+    #[test]
+    fn the_panes_help_follows_the_names_chosen() {
+        use super::super::position::{set_names, Names};
+        let step = |t: &[&str]| {
+            t.iter()
+                .find(|l| l.starts_with("2. "))
+                .map(|l| l.to_string())
+                .unwrap_or_default()
+        };
+        let ctx = egui::Context::default();
+        set_names(&ctx, Names::HourDown);
+        assert_eq!(
+            step(poise_help(&ctx)),
+            "2. Turn the watch the same way round each time, from 3 Down (3D): 3D, 1:30D, \
+             12D, 10:30D, 9D, 7:30D, 6D and 4:30D."
+        );
+        assert!(step(poise_help(&ctx)).starts_with(&format!(
+            "2. Turn the watch the same way round each time, from {}:",
+            super::super::position::Position::CrownDown.label_in(Names::HourDown)
+        )));
+        set_names(&ctx, Names::Crown);
+        assert_eq!(
+            step(poise_help(&ctx)),
+            "2. Turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
+             6H, 4H30, 3H, 1H30, 12H and 10H30."
+        );
     }
 
     /// The place of the text drawn that starts `starts`, if drawn.

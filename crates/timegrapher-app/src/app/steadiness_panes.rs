@@ -176,19 +176,28 @@ impl TimegrapherApp {
     }
 
     /// Drop the steadiness answers and the run under way read before the
-    /// take's settings, clock, breaks or masks last changed, or at another
-    /// Average Over: what the tests leave out as unheard rests on it (Norm
-    /// on #2451).
+    /// take's settings, clock, breaks or masks last changed. A new Average
+    /// Over puts them aside until the readings at it are read: what the
+    /// tests leave out as unheard rests on it (Norm on #2451), so each is
+    /// kept where it left out what the new one does, and the tests are not
+    /// read again for nothing; else it is dropped (#2980).
     fn drop_stale_steady(&mut self) {
         let rev = self.bench.take.rev;
         let average = self.bench.take.average_s;
         let results = &mut self.bench.results;
-        if results.steady_average_s.is_some_and(|a| a != average) {
-            results.steady_job = None;
-            results.steady = None;
-            results.bg.isochronism = None;
+        if results.steady_average_s.is_some_and(|a| a != average) && results.steady_parked.is_none()
+        {
+            results.steady_parked = Some(results::SteadyParked {
+                job: results.steady_job.take(),
+                tests: results.steady.take(),
+                isochronism: results.bg.isochronism.take(),
+            });
         }
         results.steady_average_s = Some(average);
+        if self.bench.results.steady_parked.is_some() && self.trend_current() {
+            self.unpark_steady();
+        }
+        let results = &mut self.bench.results;
         if results.steady_job.as_ref().is_some_and(|j| j.rev != rev) {
             results.steady_job = None;
         }
@@ -200,6 +209,36 @@ impl TimegrapherApp {
         }
     }
 
+    /// Put back each steadiness answer, and the run under way, put aside
+    /// on a new Average Over that was read leaving out what the readings
+    /// at it do ([`results::HeardKey`]); the rest are dropped (#2980).
+    fn unpark_steady(&mut self) {
+        let now = Some(self.heard_key());
+        let results = &mut self.bench.results;
+        let Some(parked) = results.steady_parked.take() else {
+            return;
+        };
+        let heard = &results.steady_heard;
+        if heard.job == now {
+            results.steady_job = results.steady_job.take().or(parked.job);
+        }
+        if heard.tests == now {
+            results.steady = results.steady.take().or(parked.tests);
+        }
+        if heard.isochronism == now {
+            results.bg.isochronism = results.bg.isochronism.take().or(parked.isochronism);
+        }
+    }
+
+    /// What the steadiness tests would leave out of the take now that
+    /// rests on the Average Over ([`results::HeardKey`]).
+    pub(super) fn heard_key(&self) -> results::HeardKey {
+        results::HeardKey {
+            left_out: self.heard().left_out(),
+            heard: self.heard_runs().read,
+        }
+    }
+
     pub(super) fn update_steady(&mut self, ctx: &egui::Context) {
         self.drop_stale_steady();
         if let Some(results::SteadyJob { rev, rx }) = &self.bench.results.steady_job {
@@ -207,10 +246,14 @@ impl TimegrapherApp {
                 Ok(steady::Answer::Tests(s)) => {
                     self.bench.results.steady = Some((*rev, *s));
                     self.bench.results.steady_job = None;
+                    let h = &mut self.bench.results.steady_heard;
+                    h.tests = h.job.take();
                 }
                 Ok(steady::Answer::Isochronism(i)) => {
                     self.bench.results.bg.isochronism = Some((*rev, i));
                     self.bench.results.steady_job = None;
+                    let h = &mut self.bench.results.steady_heard;
+                    h.isochronism = h.job.take();
                 }
                 Err(TryRecvError::Disconnected) => self.bench.results.steady_job = None,
                 Err(TryRecvError::Empty) => {}
@@ -259,6 +302,7 @@ impl TimegrapherApp {
                     rev: self.bench.take.rev,
                     rx,
                 });
+                self.bench.results.steady_heard.job = Some(self.heard_key());
             }
         }
     }

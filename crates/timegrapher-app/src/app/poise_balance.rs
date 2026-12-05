@@ -14,6 +14,7 @@ use timegrapher_core::poise_balance::{StartsFrom, Tested, TrialTests};
 use timegrapher_core::poise_case;
 use timegrapher_core::poise_compare::State;
 use timegrapher_core::poise_correction::{self, back_view_deg, Correction, Outcome, Share};
+use timegrapher_core::position_names::{hour_at_top_in, hour_short_in};
 use timegrapher_core::session::Reading;
 
 /// The rim's radius over the bezel's: room outside it for the screws'
@@ -216,11 +217,12 @@ pub(super) fn balance_view(
         _ => (input.balance.as_ref().unwrap_or(&plain), None),
     };
     let drawing = drawing_in(rect, input);
+    let share_text = share_words(input.correction.as_ref(), super::position::names(ui.ctx()));
     let shown = Shown {
         balance,
         heavy_deg,
         share,
-        share_text: input.correction.as_ref().map_or("", |c| c.text.as_str()),
+        share_text: &share_text,
         pick: None,
     };
     let pressed = draw_balance(ui, drawing, &shown, "poise balance", share.is_none());
@@ -238,6 +240,12 @@ pub(super) fn balance_view(
         child.horizontal_centered(one_row).inner
     };
     got.or(action)
+}
+
+/// The share's words for the drawing's hover: core's whole answer on the
+/// trial, its hours as the positions are named (#2940); none without one.
+fn share_words(correction: Option<&Correction>, names: super::position::Names) -> String {
+    correction.map_or_else(String::new, |c| names.poise_text(&c.text))
 }
 
 /// The drawing's room in the view's `rect`: above the controls, which
@@ -469,10 +477,12 @@ fn draw_balance(
         response.clone().on_hover_text(shown.share_text);
     }
     let (_, line) = theme::case_colours(ui);
+    // The stop with 12 at the top, named as the positions are (#2940).
+    let top = hour_short_in(0.0, super::position::names(ui.ctx()));
     painter.text(
         wheel.at(0.0, wheel.case.bezel_r as f32 + NAME_GAP),
         egui::Align2::CENTER_BOTTOM,
-        "12H",
+        top,
         small.clone(),
         pal.text_secondary,
     );
@@ -1040,7 +1050,7 @@ impl TimegrapherApp {
                 d.back_deg = deg;
             }
             theme::row(ui, "Where", Some("Click the drawing to change it"), |ui| {
-                ui.label(trial_place(&d));
+                ui.label(trial_place_in(&d, super::position::names(ui.ctx())));
             });
             theme::row(ui, "What", Some("What the trial did there"), |ui| {
                 let acts: Vec<(Act, &str, &str)> = d
@@ -1114,8 +1124,19 @@ fn first_place(balance: &Balance, heavy_deg: f64) -> f64 {
 }
 
 /// Where the trial dialog's place is, in words: Heavy, a screw (or nut,
-/// or weight) by its number, or the place as a heavy spot is named.
+/// or weight) by its number, or the place as a heavy spot is named, with
+/// Crown's names ([`trial_place_in`]).
+#[cfg(test)]
 fn trial_place(d: &TrialDialog) -> String {
+    trial_place_in(d, timegrapher_core::position_names::PositionNames::Crown)
+}
+
+/// [`trial_place`] with the place's hour as `names` names it: "4H30 at
+/// the top", or "10:30 Down (10:30D)" in Hour Down (#2940).
+fn trial_place_in(
+    d: &TrialDialog,
+    names: timegrapher_core::position_names::PositionNames,
+) -> String {
     let b = &d.balance;
     if let Some(i) = b.screws_back_deg.iter().position(|&s| s == d.back_deg) {
         let part = b.kind.part().0;
@@ -1129,7 +1150,7 @@ fn trial_place(d: &TrialDialog) -> String {
         return "Heavy".into();
     }
     let named = poise_correction::from_back_view_deg(d.back_deg);
-    format!("{} at the top", timegrapher_core::poise::hour_code(named))
+    hour_at_top_in(named, names)
 }
 
 #[cfg(test)]
