@@ -52,7 +52,10 @@ fn hiss_reads_auto_and_a_watch_its_rate() {
     let noise = dir.0.join("hiss.wav");
     write_wav(&noise, &hiss(5.0)).unwrap();
     let text = tg(&["analyze".as_ref(), noise.as_os_str()]);
-    assert_eq!(line(&text, "Beat rate"), "Beat rate    Auto, 0 beats found");
+    assert_eq!(
+        line(&text, "Beat rate"),
+        "Beat rate    Auto, beats not counted under 10 s of sound"
+    );
     assert!(!text.contains("72000"), "{text}");
     let watch = dir.0.join("watch.wav");
     tg(&[

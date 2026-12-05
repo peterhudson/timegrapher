@@ -373,6 +373,7 @@ fn long_under_ten_seconds_gives_no_figures_and_no_beats() {
         }
 
         profile_short(&config, wav, &extra, &at);
+        analyze_short(&config, wav, &extra, bph, &at);
 
         // The record check of the same sound: the rate as the session of
         // the take gives it, and no beats of a watch.
@@ -467,4 +468,74 @@ fn profile_short(config: &Path, wav: &Path, extra: &[String], at: &str) {
         !text.contains("Tick") && !text.contains("Tock"),
         "profile, {at}:\n{text}"
     );
+}
+
+/// `analyze` on a take under 10 s gives one answer in its text and its
+/// JSON, as a session reading of the same sound does (#2949): the rate
+/// set, else the one listening locked at, else none, and no beats of a
+/// watch yet, with no share of those expected.
+fn analyze_short(config: &Path, wav: &Path, extra: &[String], bph: Option<u32>, at: &str) {
+    let mut args: Vec<&OsStr> = vec!["analyze".as_ref(), wav.as_os_str(), "--json".as_ref()];
+    args.extend(extra.iter().map(OsStr::new));
+    let doc = json(config, &args);
+    assert_eq!(doc["bph"], want(bph), "analyze bph, {at}");
+    assert_eq!(doc["beats_found"], 0, "analyze beats, {at}");
+    // None counted yet is no beats missing (Norm 159 on #3008).
+    assert_eq!(doc["doubts"]["beats_missing"], false, "{at}: {doc}");
+    let codes: Vec<_> = doc["caveats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["code"])
+        .collect();
+    assert!(
+        !codes.contains(&&serde_json::json!("beats_missing")),
+        "{at}: {codes:?}"
+    );
+    args.retain(|a| *a != OsStr::new("--json"));
+    let text = tg(config, &args);
+    // The whole line: the rate given, else Auto, and that counting waits
+    // (Hugh 137 on #3008).
+    let rate = bph.map_or_else(|| "Auto".to_string(), |b| format!("{b} bph"));
+    let line = text.lines().find(|l| l.starts_with("Beat rate")).unwrap();
+    assert_eq!(
+        line,
+        format!("Beat rate    {rate}, beats not counted under 10 s of sound"),
+        "{at}"
+    );
+    for words in ["expected", "s of beats", "beats found"] {
+        assert!(!text.contains(words), "analyze, {at}: {words}\n{text}");
+    }
+}
+
+/// A watch heard over 10 s or more keeps its count and its share on
+/// `analyze`'s Beat rate line (Hugh 137 on #3008): 15 s of a synthetic
+/// 28,800 bph watch holds 15 × 28,800 / 3,600 = 120 beats.
+#[test]
+fn analyze_counts_the_beats_of_a_watch_heard() {
+    let dir = Dir(std::env::temp_dir().join(format!("otg-analyze-15-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let config = dir.0.join("config");
+    let watch = dir.0.join("watch.wav");
+    tg(
+        &config,
+        &[
+            "synth".as_ref(),
+            watch.as_os_str(),
+            "--duration".as_ref(),
+            "15".as_ref(),
+        ],
+    );
+    let text = tg(&config, &["analyze".as_ref(), watch.as_os_str()]);
+    let line = text.lines().find(|l| l.starts_with("Beat rate")).unwrap();
+    let rest = line
+        .strip_prefix("Beat rate    28800 bph, ")
+        .unwrap_or_else(|| panic!("{line}"));
+    let (count, share) = rest
+        .split_once(" beats found (")
+        .unwrap_or_else(|| panic!("{line}"));
+    let count: usize = count.parse().unwrap();
+    assert!(count.abs_diff(120) <= 1, "{line}");
+    assert!(share.ends_with("% of those expected)"), "{line}");
 }

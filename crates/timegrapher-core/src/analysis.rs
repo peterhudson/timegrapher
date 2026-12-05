@@ -224,8 +224,11 @@ impl Summary {
         if self.heard_as_watch() {
             return;
         }
-        let (found, bph) =
+        let (found, _) =
             crate::measure::watch_beats(false, self.beats_found, self.bph, self.bph_set);
+        // The rate given as every reading gives it: under 10 s a lock
+        // still gives one (`measure::rate_given`, #2949).
+        let bph = self.rate();
         self.beats_found = found;
         self.beats_found_fraction = 0.0;
         // The rate heard stays where a set rate is still judged: a watch
@@ -239,7 +242,12 @@ impl Summary {
         if bph.is_none() {
             self.timing_scatter_fraction = None;
         }
-        self.doubts.beats_missing = crate::measure::beats_missing(self.beats_found_fraction);
+        // Beats missing only where the verdict says no watch (#2378): while
+        // it waits under 10 s the 0 means none counted yet, not beats the
+        // rate expects missing (Norm 159 on #3008), as a session reading
+        // gives no caveat there.
+        self.doubts.beats_missing =
+            !self.watch_heard && crate::measure::beats_missing(self.beats_found_fraction);
         self.caveats.retain(|c| match c {
             crate::measure::Caveat::BeatsMissing { .. } => false,
             crate::measure::Caveat::SetRateDisagrees { .. } => judged,
