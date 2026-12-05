@@ -172,3 +172,65 @@ fn the_poise_table_counts_down_from_the_first_mark() {
     drop(tx);
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Back in a position already read, once its settle is over by the sound
+/// but before the next table read, its row shows its total again, not
+/// the last second: core's table already gives it time (rule 3; Vernon
+/// 204, ask 1).
+#[test]
+fn back_in_a_read_position_its_total_comes_back_when_the_settle_ends() {
+    let base = std::env::temp_dir().join(format!("otg-settle-back-{}", std::process::id()));
+    let (mut app, tx) = listening(&base, 70.0);
+    app.change_position(Position::DialDown);
+    push(&mut app, 5.0);
+    app.change_position(Position::DialUp);
+    push(&mut app, 5.0);
+    let ctx = egui::Context::default();
+    let during = read_afresh(&app, &ctx);
+    let du = guided::position_label(Position::DialUp.core());
+    assert!(
+        matches!(cell(&during, &du), guided::FreeCell::Read(..)),
+        "{during:?}"
+    );
+    let m = app.free_marks(&during);
+    assert_eq!(m.settling.map(|s| s.0), Some(Position::DialUp.core()));
+    push(&mut app, 30.0);
+    assert_eq!(app.settle_count(), None, "over");
+    assert_eq!(app.free_marks(&during).settling, None);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// The Dynamic Poise table shows from the first upright stop marked
+/// whatever came of it (Vernon 204, ask 2): moved on within its Settle,
+/// the stop says "Ended in Settle"; moved on under 10 s after it, the
+/// stop gives its time and "Under 10 s".
+#[test]
+fn the_poise_table_shows_for_a_stop_ended_in_settle_or_under_10_s() {
+    let base = std::env::temp_dir().join(format!("otg-settle-ended-{}", std::process::id()));
+    let (mut app, tx) = listening(&base, 8.1);
+    app.change_position(Position::CrownUp);
+    push(&mut app, 15.0);
+    app.change_position(Position::DialUp);
+    push(&mut app, 2.0);
+    let ctx = egui::Context::default();
+    let _ = read_afresh(&app, &ctx);
+    let text = painted(&mut app, |app, ui| app.poise_pane(ui));
+    let ended = timegrapher_core::take::ended_in_settle_cell();
+    assert!(text.lines().any(|l| l == ended), "{text}");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+
+    let base = std::env::temp_dir().join(format!("otg-settle-short-{}", std::process::id()));
+    let (mut app, tx) = listening(&base, 8.1);
+    app.change_position(Position::CrownUp);
+    push(&mut app, 35.0);
+    app.change_position(Position::DialUp);
+    push(&mut app, 2.0);
+    let _ = read_afresh(&app, &ctx);
+    let text = painted(&mut app, |app, ui| app.poise_pane(ui));
+    assert!(text.lines().any(|l| l == guided::UNDER_10_S), "{text}");
+    assert!(!text.lines().any(|l| l == ended), "{text}");
+    drop(tx);
+    let _ = std::fs::remove_dir_all(base);
+}

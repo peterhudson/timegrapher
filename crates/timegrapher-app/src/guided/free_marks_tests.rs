@@ -6,15 +6,34 @@ use super::*;
 /// Every text drawn by `draw` in a pane 1400 points wide, with its rect;
 /// drawn twice, as the grids settle their widths on the second frame.
 fn drawn(draw: impl Fn(&mut egui::Ui)) -> Vec<(String, egui::Rect)> {
+    inked(draw, None)
+        .into_iter()
+        .map(|(t, r, _)| (t, r))
+        .collect()
+}
+
+/// Every text drawn by `draw` in a pane 1400 points wide, with its rect
+/// and ink, the pointer resting at `at` where given (hovers shown at
+/// once); the last of three frames, as the grids settle their widths on
+/// the second.
+fn inked(
+    draw: impl Fn(&mut egui::Ui),
+    at: Option<egui::Pos2>,
+) -> Vec<(String, egui::Rect, egui::Color32)> {
     let ctx = egui::Context::default();
     theme::install(&ctx);
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
     let mut texts = Vec::new();
-    for _ in 0..2 {
+    for _ in 0..3 {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
                 Vec2::new(1400.0, 900.0),
             )),
+            events: at.map(egui::Event::PointerMoved).into_iter().collect(),
             ..Default::default()
         };
         let out = ctx.run(input, |ctx| {
@@ -24,15 +43,40 @@ fn drawn(draw: impl Fn(&mut egui::Ui)) -> Vec<(String, egui::Rect)> {
             .shapes
             .iter()
             .filter_map(|c| match &c.shape {
-                egui::Shape::Text(s) => Some((
-                    s.galley.text().to_string(),
-                    s.galley.rect.translate(s.pos.to_vec2()),
-                )),
+                egui::Shape::Text(s) => {
+                    let ink = s
+                        .galley
+                        .job
+                        .sections
+                        .first()
+                        .map(|x| x.format.color)
+                        .filter(|c| *c != egui::Color32::PLACEHOLDER)
+                        .unwrap_or(s.fallback_color);
+                    Some((
+                        s.galley.text().to_string(),
+                        s.galley.rect.translate(s.pos.to_vec2()),
+                        ink,
+                    ))
+                }
                 _ => None,
             })
             .collect();
     }
     texts
+}
+
+/// The ink of the one text drawn saying `words`.
+fn ink_of(texts: &[(String, egui::Rect, egui::Color32)], words: &str) -> egui::Color32 {
+    let found: Vec<_> = texts.iter().filter(|t| t.0 == words).collect();
+    assert_eq!(found.len(), 1, "{words}: {texts:?}");
+    found[0].2
+}
+
+/// The palette the tables are drawn in.
+fn palette() -> &'static theme::Palette {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    theme::palette(ctx.style().visuals.dark_mode)
 }
 
 /// How many texts drawn say `words`.
@@ -289,4 +333,164 @@ fn a_poise_stops_state_is_the_first_that_holds() {
     assert!(!m.upright_marked(), "Dial Up is no Dynamic Poise stop");
     m.settling = Some((p, 3.0));
     assert!(m.upright_marked());
+}
+
+/// One reading at the first Dynamic Poise stop, +4.0 s/d and 270°.
+fn poise_stop_read() -> Vec<Reading> {
+    let s = timegrapher_core::scenarios::all().remove(0);
+    let log = timegrapher_core::scenarios::beat_log(&s, 7);
+    let mut m = timegrapher_core::session::measure(&log, None, 0.0, log.duration_s);
+    m.rate_s_per_day = Some(4.0);
+    m.amplitude_deg = Some(270.0);
+    vec![Reading {
+        label: String::new(),
+        position: Kind::Poise.order()[0].core(),
+        wind_h: None,
+        date: None,
+        notes: None,
+        duration_s: log.duration_s,
+        bph: 28_800,
+        bph_set: None,
+        bph_set_from: None,
+        measurement: m,
+        cycles: Vec::new(),
+        shape: None,
+        reference: None,
+    }]
+}
+
+/// A Dynamic Poise stop read and settling again keeps its figures, and
+/// only its Duration cell counts down, in place of its time (Vernon 204,
+/// ask 3).
+#[test]
+fn a_poise_stop_read_counts_down_as_it_settles_again() {
+    let readings = poise_stop_read();
+    let stop = readings[0].position;
+    let draw = |m: &FreeMarks| {
+        let t = free_poise_table(&readings, (&[], m));
+        drawn(|ui| table_grid(ui, ("poise", Kind::Poise), &t, None, None))
+    };
+    let before = draw(&FreeMarks {
+        settle_s: 30.0,
+        ..FreeMarks::default()
+    });
+    let again = draw(&settling(stop, 9.2));
+    let rate =
+        |texts: &[(String, egui::Rect)]| texts.iter().filter(|t| t.0.starts_with("+4.0")).count();
+    assert_eq!(rate(&before), 1, "{before:?}");
+    assert_eq!(rate(&again), 1, "{again:?}");
+    let time = table_duration(readings[0].duration_s);
+    assert_eq!(count(&before, &time), 1, "{before:?}");
+    assert_eq!(count(&again, &time), 0, "{again:?}");
+    assert_eq!(count(&again, "Settling, 10 s"), 1, "{again:?}");
+}
+
+/// The Dynamic Poise table's Duration column is as wide before the
+/// countdown as while its widest runs, so its Rate column does not move,
+/// and the pane lays the table out as wide (rule 9; Vernon 204, ask 4).
+/// With no Settle known, the column still holds each stop's words.
+#[test]
+fn the_poise_duration_column_does_not_jump_when_the_countdown_comes() {
+    let stop = Kind::Poise.order()[0].core();
+    let settle_s = 600.0;
+    let quiet = FreeMarks {
+        settle_s,
+        ..FreeMarks::default()
+    };
+    let widest = FreeMarks {
+        settle_s,
+        ..settling(stop, settle_s)
+    };
+    let grid = |m: &FreeMarks| {
+        let t = free_poise_table(&[], (&[], m));
+        drawn(|ui| table_grid(ui, ("poise", Kind::Poise), &t, None, None))
+    };
+    let words = settling_cell(settle_s).0;
+    let (a, b) = (grid(&quiet), grid(&widest));
+    assert_eq!(count(&b, &words), 1, "{b:?}");
+    assert_eq!(rect_of(&a, "Rate"), rect_of(&b, "Rate"));
+    assert!(rect_of(&b, &words).right() <= rect_of(&b, "Rate").left());
+    // Without the widest countdown counted, the column would grow.
+    let none = grid(&FreeMarks::default());
+    assert!(rect_of(&none, "Rate").left() < rect_of(&a, "Rate").left());
+    // No Settle known: the countdown under way still fits.
+    let unknown = FreeMarks {
+        settle_s: 0.0,
+        ..settling(stop, settle_s)
+    };
+    let c = grid(&unknown);
+    assert!(rect_of(&c, &words).right() <= rect_of(&c, "Rate").left());
+    assert!(rect_of(&none, "Rate").left() < rect_of(&c, "Rate").left());
+    // The pane's widths: the same before the countdown and during, and
+    // wider than with no marks. A Settle long enough that its countdown
+    // is wider than the table's least width.
+    let long = 1.0e12;
+    let ws = |m: Option<&FreeMarks>| {
+        let out = std::cell::RefCell::new(Vec::new());
+        drawn(|ui| *out.borrow_mut() = poise_table_ws(ui, &[], None, m.map(|m| (&[][..], m))));
+        out.into_inner()
+    };
+    let quiet = FreeMarks {
+        settle_s: long,
+        ..FreeMarks::default()
+    };
+    let widest = FreeMarks {
+        settle_s: long,
+        ..settling(stop, long)
+    };
+    assert_eq!(ws(Some(&quiet)), ws(Some(&widest)));
+    assert!(ws(None)[0] < ws(Some(&quiet))[0], "{:?}", ws(None));
+    // No Settle known: the stops' own words are measured.
+    let unknown = FreeMarks {
+        settle_s: 0.0,
+        ..settling(stop, long)
+    };
+    assert!(ws(None)[0] < ws(Some(&unknown))[0], "{:?}", ws(None));
+}
+
+/// Inks (rules 1 and 6; Vernon 204, ask 5): in This Take the settling
+/// row's name is in the text's ink and its countdown in the secondary;
+/// one not marked has both greyed. In Dynamic Poise a settling stop's
+/// name is in the text's ink, as is a read one's.
+#[test]
+fn a_settling_rows_name_is_not_greyed_and_its_count_is_secondary() {
+    let pal = palette();
+    let t = dial_up_read();
+    let m = settling(session::Position::CB, 12.0);
+    let texts = inked(|ui| free_grid_marked(ui, &t, &m), None);
+    let dd = position_label(session::Position::CB);
+    assert_eq!(ink_of(&texts, &dd), pal.text);
+    assert_eq!(ink_of(&texts, "Settling, 12 s"), pal.text_secondary);
+    let crown = position_label(session::Position::H9);
+    assert_eq!(ink_of(&texts, &crown), pal.text_tertiary);
+    let stop = Kind::Poise.order()[0].core();
+    let p = free_poise_table(&[], (&[], &settling(stop, 12.0)));
+    let texts = inked(
+        |ui| table_grid(ui, ("poise", Kind::Poise), &p, None, None),
+        None,
+    );
+    assert_eq!(ink_of(&texts, &Kind::Poise.row_label(stop)), pal.text);
+    assert_eq!(ink_of(&texts, "Settling, 12 s"), pal.text_secondary);
+    let other = Kind::Poise.order()[1].core();
+    assert_eq!(
+        ink_of(&texts, &Kind::Poise.row_label(other)),
+        pal.text_tertiary
+    );
+}
+
+/// Hovering This Take's countdown gives core's words on the wait, as the
+/// cards' hover does (Vernon 204, ask 6).
+#[test]
+fn the_countdowns_hover_is_cores() {
+    let t = dial_up_read();
+    let left = 12.0;
+    let m = settling(session::Position::CB, left);
+    let (words, hover) = settling_cell(left);
+    assert_eq!(hover, measure::Wait::Settling { left_s: left }.text());
+    let at = rect_of(&drawn(|ui| free_grid_marked(ui, &t, &m)), &words).center();
+    let texts = inked(|ui| free_grid_marked(ui, &t, &m), Some(at));
+    assert!(texts.iter().any(|x| x.0 == hover), "{hover}: {texts:?}");
+    // Away from it, no such hover.
+    let texts = inked(|ui| free_grid_marked(ui, &t, &m), Some(egui::Pos2::ZERO));
+    assert!(!texts.iter().any(|x| x.0 == hover), "{texts:?}");
 }
