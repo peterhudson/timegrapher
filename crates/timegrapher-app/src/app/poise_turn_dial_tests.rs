@@ -35,8 +35,20 @@ fn drawn_dial(
     (now, size): (f64, Vec2),
     pointer: Option<egui::Pos2>,
 ) -> (Vec<egui::epaint::ClippedShape>, Option<Stop>) {
+    drawn_dial_in(pic, turn, (now, size), pointer, PositionNames::Crown)
+}
+
+/// [`drawn_dial`] with the positions named in `names`.
+fn drawn_dial_in(
+    pic: &Picture<'_>,
+    turn: DialTurn,
+    (now, size): (f64, Vec2),
+    pointer: Option<egui::Pos2>,
+    names: PositionNames,
+) -> (Vec<egui::epaint::ClippedShape>, Option<Stop>) {
     let ctx = egui::Context::default();
     turn.put(&ctx);
+    crate::app::position::set_names(&ctx, names);
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
     let mut under = None;
     let mut out = None;
@@ -129,6 +141,77 @@ fn each_stop_turned_to_is_drawn_at_the_top_with_its_words_upright() {
             .count();
         assert_eq!(up, 1, "{stop:?}: {dots:?}");
     }
+}
+
+/// In Hour Down the case turns as in the other names, but each stop is
+/// drawn at the hour that names it: turned to a stop, its D name is the
+/// lowest and its dot straight below the middle, at the bottom of the
+/// watch (#3014: at 3D, "3D" beside the 3 o'clock, not the 9).
+#[test]
+fn in_hour_down_each_stop_turned_to_is_marked_at_the_bottom() {
+    let pic = eight_points();
+    let names = PositionNames::HourDown;
+    let hour = |p: &Stop| hour_short_in(p.top_deg().unwrap(), names);
+    for stop in Stop::UPRIGHT {
+        let (shapes, _) = drawn_dial_in(
+            &pic,
+            turned_to(stop),
+            (10.0, Vec2::splat(600.0)),
+            None,
+            names,
+        );
+        let (texts, dots) = texts_and_dots(&shapes);
+        let named: Vec<&(String, egui::Rect, f32)> = texts
+            .iter()
+            .filter(|(t, _, _)| Stop::UPRIGHT.iter().any(|p| hour(p) == *t))
+            .collect();
+        assert_eq!(named.len(), 8, "{texts:?}");
+        let lowest = named
+            .iter()
+            .max_by(|a, b| a.1.center().y.total_cmp(&b.1.center().y))
+            .unwrap();
+        assert_eq!(lowest.0, hour(&stop), "{stop:?}");
+        assert!((lowest.1.center().x - 300.0).abs() < 1.0, "{lowest:?}");
+        // This stop's dot is the one on the spoke straight down; its rate,
+        // the stop's index in eight_points, sets how far out it is.
+        let down: Vec<&egui::Pos2> = dots
+            .iter()
+            .filter(|d| (d.x - 300.0).abs() < 0.01 && d.y > 300.0)
+            .collect();
+        assert_eq!(down.len(), 1, "{stop:?}: {dots:?}");
+        let up: Vec<&egui::Pos2> = dots
+            .iter()
+            .filter(|d| (d.x - 300.0).abs() < 0.01 && d.y < 300.0)
+            .collect();
+        assert_eq!(up.len(), 1, "{stop:?}: {dots:?}");
+        let i = Stop::UPRIGHT.iter().position(|p| *p == stop).unwrap();
+        let opposite = (i + 4) % 8;
+        // Further out when faster: the rate rises with the index.
+        assert_eq!(
+            (down[0].y - 300.0) > (300.0 - up[0].y),
+            i > opposite,
+            "{stop:?}: {down:?} {up:?}"
+        );
+    }
+}
+
+/// In Hour Down, turned to 3D (9H at the top), the pointer below the
+/// middle names 3D, the stop drawn there, and above it 9D (#3014).
+#[test]
+fn in_hour_down_the_pointer_names_the_stop_drawn_under_it() {
+    let pic = eight_points();
+    let at = |p: egui::Pos2| {
+        drawn_dial_in(
+            &pic,
+            turned_to(Stop::H9),
+            (10.0, Vec2::splat(600.0)),
+            Some(p),
+            PositionNames::HourDown,
+        )
+        .1
+    };
+    assert_eq!(at(egui::pos2(300.0, 360.0)), Some(Stop::H9));
+    assert_eq!(at(egui::pos2(300.0, 240.0)), Some(Stop::H3));
 }
 
 /// With 12H at the top the dial is drawn at the size it was before it
@@ -309,6 +392,7 @@ fn the_lit_name_at_the_top_fits_a_short_dial() {
             outer,
             scale: (0.0, 1.0, 1.0),
             top,
+            from_top: 0.0,
         };
         let name = hour_name_box(&dial, top, Vec2::new(30.0, LABEL_H));
         let lit_top = name.top() - crate::position_lanes::LIT_PAD_Y - LIT_OUT;

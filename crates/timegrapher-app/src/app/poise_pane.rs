@@ -1496,11 +1496,14 @@ fn plot_wave(
 /// chosen: by the hour at the top, the Dial's resting top named "12H"; in
 /// Hour Down, which has no H, by the hour at the bottom, the Dial's top
 /// named as the picture labels it, "6D" (#2940, Hugh 131). The Dial turns
-/// the stop being read, or last read, to the top (#1993, Hugh 136).
+/// the stop being read, or last read, to the top (#1993, Hugh 136), and in
+/// Hour Down marks it at the bottom (#3014).
 fn view_hints(names: super::position::Names) -> (&'static str, &'static str, String) {
     let top = hour_short_in(0.0, names);
+    // Marked at the bottom in Hour Down (#3014).
+    let end = poise_picture::dial_end_in(names);
     let dial = format!(
-        "Rate round a watch face, turned so the stop being read, or last read, is at the top \
+        "Rate round a watch face, turned so the stop being read, or last read, is at the {end} \
          ({top} when none is), further out when faster"
     );
     match names {
@@ -1695,6 +1698,7 @@ mod tests {
             outer: 200.0,
             scale: (0.0, 20.0, 10.0),
             top: 0.0,
+            from_top: 0.0,
         };
         let names = [hour_name_box(&dial, 0.0, Vec2::new(22.0, 13.0))];
         let number = Vec2::new(14.0, 13.0);
@@ -1784,6 +1788,7 @@ mod tests {
             outer: 200.0,
             scale: (0.0, 20.0, 10.0),
             top: 0.0,
+            from_top: 0.0,
         };
         let texts = grid_texts(&dial, 0.0, &[]);
         let (outer, next_in) = (
@@ -1807,6 +1812,7 @@ mod tests {
             outer: 200.0,
             scale: (-20.0, 20.0, 10.0),
             top: 0.0,
+            from_top: 0.0,
         };
         let number = |v: f64| chart_scale::axis_number(v, 10.0);
         // The slowest point at 6H, -10 s/d, and two others off the bearing.
@@ -1840,6 +1846,7 @@ mod tests {
             outer: 200.0,
             scale: (0.0, 20.0, 5.0),
             top: 0.0,
+            from_top: 0.0,
         };
         let size = Vec2::new(60.0, 13.0);
         let (bearing, mean) = (180.0, 10.0);
@@ -1877,6 +1884,7 @@ mod tests {
             outer: 200.0,
             scale: (0.0, 20.0, 5.0),
             top: 0.0,
+            from_top: 0.0,
         };
         let size = Vec2::new(60.0, 13.0);
         let (bearing, mean) = (180.0, 11.2);
@@ -2079,8 +2087,9 @@ mod tests {
     }
 
     /// View's hovers name the Dial's top as its picture labels it: "12H
-    /// at the top", or "6D at the top" in Hour Down, with no H; the Plot's
-    /// by the hour at the bottom in Hour Down (Hugh 131 on #2972).
+    /// at the top", or "6D at the bottom" in Hour Down, with no H, where
+    /// the stop is marked at the bottom (#3014); the Plot's by the hour at
+    /// the bottom in Hour Down (Hugh 131 on #2972).
     #[test]
     fn views_hovers_name_the_dials_top_as_drawn() {
         use super::super::position::Names;
@@ -2088,7 +2097,7 @@ mod tests {
         assert_eq!(
             dial,
             "Rate round a watch face, turned so the stop being read, or last read, is at the \
-             top (6D when none is), further out when faster"
+             bottom (6D when none is), further out when faster"
         );
         assert_eq!(plot, "Rate along a line, the hour at the bottom across it");
         assert!(

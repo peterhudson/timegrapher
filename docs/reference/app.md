@@ -1093,8 +1093,15 @@ under 10 s past its settle is passed over (core
 `rest_top_deg`, the same rule on readings in turn; both test "read" with
 `poise_picture::read_for_rest`). A new take on
 the Bench, or a clear Bench, with none read turns it to 12H at the top; a
-right-click on the dial offers Turn to 12H at the Top. The Plot is not
-turned. Turned, the Dial's case is drawn smaller only where the turned case
+right-click on the dial offers Turn to 12H at the Top. In Hour Down,
+which names each stop by the hour at the bottom, the case turns the same
+way, but each stop's point and name are drawn at the hour that names it,
+half a turn from its hour at the top, so the stop being measured is lit at
+the bottom: at 3D the case has 9 o'clock up and 3D is lit beside the 3
+o'clock, at the bottom (#3014; core `poise_picture::dial_from_top_in`). The
+wave, the fastest line and the hover follow the points; the View hover
+says "at the bottom", and the menu offers Turn to 6D at the Bottom (core
+`poise_picture::dial_back_in`). The Plot is not turned. Turned, the Dial's case is drawn smaller only where the turned case
 would not fit the shared size, with room for the lit name at the top. A
 ring's number keeps a gap from each hour's name and from the numbers
 placed before it. **Info** shows `text`, the fit in full
