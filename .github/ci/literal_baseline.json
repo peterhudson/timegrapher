@@ -51,12 +51,6 @@
      "constants": 1,
      "defaults": 0
     },
-    "crates/timegrapher-app/src/app/poise_pane.rs": {
-     "bounds": 0,
-     "comparisons": 1,
-     "constants": 0,
-     "defaults": 0
-    },
     "crates/timegrapher-app/src/app/power_reserve_pane.rs": {
      "bounds": 0,
      "comparisons": 1,
@@ -276,7 +270,7 @@
    },
    "total": {
     "bounds": 99,
-    "comparisons": 84,
+    "comparisons": 83,
     "constants": 62,
     "defaults": 2
    }
