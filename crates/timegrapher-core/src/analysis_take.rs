@@ -445,12 +445,20 @@ pub fn measure_from(
     let fs = log.sample_rate as f64;
     let mut second = crate::keeper::SecondReading::new(log.sample_rate, shapes);
     second.all_windows(&log.amplitude_windows);
+    let mut lens = Vec::with_capacity(files.len());
     for path in files {
+        let from = second.read();
         audio::stream(path, 1 << 16, |block| {
             second.audio(block);
             second.profile_until(&log.beats, log.bph, cfg, (usize::MAX, None));
             progress(first + second.read() as f64 / fs);
         })?;
+        lens.push(second.read() - from);
+    }
+    // The USB lines are read stretch by stretch, cut where
+    // `clock::usb_lines` cuts them (#2991).
+    for at in crate::clock::usb_cuts(files, &lens, log.sample_rate) {
+        second.cut_at(at);
     }
     Ok(second.finish(log, cfg, shapes, bytes_per_frame, software))
 }

@@ -2048,6 +2048,9 @@ impl TimegrapherApp {
                     if let Some(r) = self.session.recorder.as_mut() {
                         r.lost_at(&l);
                     }
+                    // A take kept as its analysis reads its USB lines on
+                    // each side of the break apart, as a saved one (#2991).
+                    self.bench.recording.kept_live.cut();
                     live.skip(gap);
                     self.session.resumed_at(live.duration_s());
                     live.set_masked(&super::masks::engine_masks(

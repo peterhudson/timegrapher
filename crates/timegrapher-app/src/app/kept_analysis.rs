@@ -522,6 +522,17 @@ fn checkpoint_every_s() -> f64 {
     timegrapher_core::checkpoint::EVERY_S
 }
 
+impl Kept {
+    /// A break before the next block, for the reading's USB lines
+    /// ([`Keeper::cut`]). A reading that has stopped says why at the next
+    /// block.
+    pub(super) fn cut(&self) {
+        if let Some(k) = self.run.as_ref() {
+            k.cut();
+        }
+    }
+}
+
 /// Keep block `b` in `session`'s recording: its sound written, and read
 /// as it comes by `kept`'s reading when the take is kept as its analysis
 /// alone.
