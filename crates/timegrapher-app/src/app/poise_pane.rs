@@ -5,7 +5,6 @@
 //! ([`timegrapher_core::poise`]); this lays them out.
 
 use super::*;
-use crate::fact_box::{FactBox, FACT_INSET};
 use crate::theme::ON_TEAL;
 use timegrapher_core::chart_scale;
 use timegrapher_core::poise::{self, PoiseFit};
@@ -97,9 +96,6 @@ struct Picture<'a> {
     fit: Option<&'a PoiseFit>,
     /// The table's Mean and its name, drawn with the wave.
     mean: Option<(f64, String)>,
-    /// The facts box on the picture once there is a fit: the heavy spot
-    /// (Hugh on #1537).
-    facts: Option<FactBox>,
     /// The test set against this one, drawn at the same scale (#2672),
     /// and whether this one is the fuller, drawn hollow and dashed.
     other: Option<Wave<'a>>,
@@ -226,21 +222,15 @@ impl TimegrapherApp {
     /// and the test on show has a watch (Hugh 129 on #2967, option A):
     /// Balance, the count of its screws, and Record Trial….
     fn poise_balance_tools(&mut self, ui: &mut egui::Ui) {
-        if !self.bench.panes_view.poise_views.0[2] {
+        let Some((input, heavy)) = self.poise_balance_now(ui.ctx()) else {
             return;
-        }
-        let readings = match self.poise_test() {
-            Some(t) => t.readings_so_far().to_vec(),
-            None => self.poise_kept(ui.ctx()).unwrap_or_default(),
         };
-        let heavy = heavy_deg(guided::poise_fit(&readings).as_ref());
-        let input = self.poise_balance_in(ui.ctx(), &readings, heavy);
         if input.balance.is_none() {
             return;
         }
         theme::bar_gap(ui);
         if let Some(a) = poise_balance::balance_tools(ui, &input) {
-            self.apply_balance_action(a, heavy);
+            self.poise_balance_pressed(ui.ctx(), a, heavy);
         }
     }
 
@@ -414,14 +404,7 @@ impl TimegrapherApp {
         let view = self.bench.panes_view.poise_views.0;
         let settle = (self.session.settle_len(), self.bench.test.guided_measure_s);
         // The Balance view, worked out only while it shows (#1830).
-        let balance = view[2].then(|| {
-            let readings = match self.poise_test() {
-                Some(t) => t.readings_so_far().to_vec(),
-                None => kept.clone().unwrap_or_default(),
-            };
-            let heavy = heavy_deg(guided::poise_fit(&readings).as_ref());
-            (self.poise_balance_in(ui.ctx(), &readings, heavy), heavy)
-        });
+        let balance = self.poise_balance_now(ui.ctx());
         let (action, pressed) = poise_body(
             ui,
             (self.poise_test(), phase, live.as_ref()),
@@ -653,7 +636,6 @@ fn picture_block(
         points: poise_picture::points(readings),
         fit,
         mean: mean.clone(),
-        facts: None,
         other: second.map(|s| Wave {
             points: poise_picture::points(s.readings),
             fit: s.fit.as_ref(),
@@ -1105,13 +1087,9 @@ fn rate_scale(pic: &Picture<'_>) -> (f64, f64, f64) {
 fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop> {
     let pal = theme::pal(ui);
     let painter = ui.painter_at(rect);
-    // The key in a row under the plot where it can't sit beside the facts
-    // box in the plot's top (Hugh on #1964).
-    let under = key_under(&painter, rect.width() - LEFT - RIGHT, pic, pal);
-    let key_h = if under { KEY_ROW_H } else { 0.0 };
     let area = egui::Rect::from_min_max(
         rect.min + Vec2::new(LEFT, TOP),
-        rect.max - Vec2::new(RIGHT, BOTTOM + key_h),
+        rect.max - Vec2::new(RIGHT, BOTTOM),
     );
     let (lo, hi, step) = rate_scale(pic);
     let x = |deg: f64| area.left() + (deg / 360.0) as f32 * area.width();
@@ -1143,24 +1121,14 @@ fn draw_plot(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
     );
     plot_hours(ui, &painter, (area, &x), pal);
     painter.text(
-        egui::pos2(area.center().x, rect.bottom() - 2.0 - key_h),
+        egui::pos2(area.center().x, rect.bottom() - 2.0),
         egui::Align2::CENTER_BOTTOM,
         poise_picture::hour_axis_in(super::position::names(painter.ctx())),
         small.clone(),
         pal.text_secondary,
     );
-    let wave = plot_waves(&painter, area, (&x, &y), pic, pal);
-    let key = if under {
-        let row =
-            egui::Rect::from_x_y_ranges(area.x_range(), rect.bottom() - key_h..=rect.bottom());
-        key_row(&painter, row, pic, pal);
-        None
-    } else {
-        plot_key(&painter, area, pic, pal)
-    };
-    if let Some(facts) = &pic.facts {
-        plot_facts(ui, &painter, (area, key), facts, (wave, (&x, &y), pic));
-    }
+    plot_waves(&painter, area, (&x, &y), pic, pal);
+    plot_key(&painter, area, pic, pal);
     plot_points(&painter, (&x, &y), pic, pal);
     let pointer = ui.ctx().pointer_hover_pos()?;
     if !rect.contains(pointer) || !ui.clip_rect().contains(pointer) {
@@ -1233,16 +1201,14 @@ fn plot_degs(deg: f64) -> Vec<f64> {
 }
 
 /// Each test's wave on the plot (two where one is set against this,
-/// #2672), each with its own dotted Mean, named at its slowest hour; the
-/// waves' points as drawn, for what keeps clear of them.
+/// #2672), each with its own dotted Mean, named at its slowest hour.
 fn plot_waves(
     painter: &egui::Painter,
     area: egui::Rect,
     (x, y): Axes<'_>,
     pic: &Picture<'_>,
     pal: &theme::Palette,
-) -> Vec<egui::Pos2> {
-    let mut wave = Vec::new();
+) {
     // Each test's wave (two where one is set against this, #2672), each
     // with its own Mean; the fastest hour named only where there is one.
     let named = pic.other.is_none();
@@ -1258,7 +1224,7 @@ fn plot_waves(
             let dotted = egui::Stroke::new(1.0_f32, pal.text_secondary);
             painter.extend(egui::Shape::dashed_line(&line, dotted, DASH, DASH));
         }
-        wave.extend(plot_wave(painter, area, (x, y), f, (pal, hollow, named)));
+        plot_wave(painter, area, (x, y), f, (pal, hollow, named));
         if let Some((my, name)) = mean {
             // Above the line at the slowest hour, where the wave is below
             // it (Hugh, #1499).
@@ -1271,51 +1237,10 @@ fn plot_waves(
             );
         }
     }
-    wave
 }
 
 /// The plot's x of an angle and y of a rate.
 type Axes<'a> = (&'a dyn Fn(f64) -> f32, &'a dyn Fn(f64) -> f32);
-
-/// The facts box on the plot (Hugh on #1537): in its top left, or in its
-/// top right under the key where the wave or a point runs under the left
-/// (guide section 11), clear of both; none where both would cover them.
-fn plot_facts(
-    ui: &egui::Ui,
-    painter: &egui::Painter,
-    (area, key): (egui::Rect, Option<egui::Rect>),
-    facts: &FactBox,
-    (mut trace, (x, y), pic): (Vec<egui::Pos2>, Axes<'_>, &Picture<'_>),
-) {
-    // Each point by its dot's edge and a dot's width more, so the box
-    // keeps clear of the dot, not only its centre: a 12H point just left
-    // of the box read as a bullet on its first line (#1963).
-    let reach = 2.0 * DOT_R;
-    let ring = [Vec2::ZERO, Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].map(|v| v * reach);
-    for &(deg, r, se) in &pic.all_points() {
-        let e = se.unwrap_or(0.0);
-        for d in [deg, deg + 360.0 * f64::from(deg.rem_euclid(360.0) == 0.0)] {
-            trace.extend([r - e, r + e].map(|v| egui::pos2(x(d), y(v))));
-            let at = egui::pos2(x(d), y(r));
-            trace.extend(ring.map(|v| at + v));
-        }
-    }
-    let inset = Vec2::splat(FACT_INSET);
-    let size = facts.size();
-    let right = area.right() - FACT_INSET - size.x;
-    let right_top = egui::pos2(right, key.map_or(area.top(), |k| k.bottom()) + FACT_INSET);
-    let bottom = area.bottom() - FACT_INSET - size.y;
-    let bottoms = [
-        egui::pos2(area.left() + FACT_INSET, bottom),
-        egui::pos2(right, bottom),
-    ];
-    facts.paint(
-        ui,
-        painter,
-        (&[area.left_top() + inset, right_top], &bottoms),
-        &trace,
-    );
-}
 
 /// The measured points on the plot; 12H is at both ends, so its point is
 /// drawn at each. The hovered stop's points are ringed (#2175).
@@ -1426,48 +1351,6 @@ fn key_entry(painter: &egui::Painter, at: egui::Pos2, (i, t): (usize, &str), pal
     );
 }
 
-/// The height of the key's row under a plot too narrow for it beside
-/// the facts box, points.
-const KEY_ROW_H: f32 = 18.0;
-
-/// The gap between the key's entries in its row under the plot, points.
-const KEY_ROW_GAP: f32 = 16.0;
-
-/// Whether the plot's key goes in a row under it: where a plot `w` wide
-/// can't hold it beside the facts box, each in its own corner of the
-/// plot's top with room between.
-fn key_under(painter: &egui::Painter, w: f32, pic: &Picture<'_>, pal: &theme::Palette) -> bool {
-    let (Some(facts), rows) = (&pic.facts, key_rows(pic)) else {
-        return false;
-    };
-    if rows.is_empty() {
-        return false;
-    }
-    let key_w = key_text_w(painter, &rows, pal)
-        .into_iter()
-        .fold(0.0_f32, f32::max)
-        + KEY_LINE
-        + 6.0
-        + 8.0
-        + 4.0;
-    facts.size().x + 2.0 * FACT_INSET + key_w + FACT_INSET > w
-}
-
-/// The key in one row, centred in `row` under the plot.
-fn key_row(painter: &egui::Painter, row: egui::Rect, pic: &Picture<'_>, pal: &theme::Palette) {
-    let rows = key_rows(pic);
-    let widths: Vec<f32> = key_text_w(painter, &rows, pal)
-        .into_iter()
-        .map(|w| w + KEY_LINE + 6.0)
-        .collect();
-    let total = widths.iter().sum::<f32>() + KEY_ROW_GAP * (widths.len().max(1) - 1) as f32;
-    let mut x = row.center().x - total / 2.0;
-    for (i, (t, w)) in rows.iter().zip(&widths).enumerate() {
-        key_entry(painter, egui::pos2(x, row.center().y), (i, t), pal);
-        x += w + KEY_ROW_GAP;
-    }
-}
-
 /// Small text on the pane's background, so no line crosses it.
 fn backed(
     painter: &egui::Painter,
@@ -1500,9 +1383,9 @@ fn plot_wave(
     (x, y): (&dyn Fn(f64) -> f32, &dyn Fn(f64) -> f32),
     f: &PoiseFit,
     (pal, dashed, named): (&theme::Palette, bool, bool),
-) -> Vec<egui::Pos2> {
+) {
     let small = egui::FontId::proportional(11.0);
-    let mut wave: Vec<egui::Pos2> = f
+    let wave: Vec<egui::Pos2> = f
         .curve((area.width() / CURVE_PX) as usize)
         .into_iter()
         .map(|(d, r)| egui::pos2(x(d), y(r)))
@@ -1521,15 +1404,7 @@ fn plot_wave(
                 pal.text,
             );
         }
-        // The fastest hour's line is the wave's too, for what keeps
-        // clear of it.
-        let (from, to) = (area.top(), y(top));
-        let steps = ((to - from) / CURVE_PX).max(1.0) as usize;
-        wave.extend(
-            (0..=steps).map(|i| egui::pos2(x(peak), from + (to - from) * i as f32 / steps as f32)),
-        );
     }
-    wave
 }
 
 /// Where the dial puts a rate at an hour: the rate scale's ends at the
@@ -1561,7 +1436,6 @@ impl Dial {
 fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop> {
     let pal = theme::pal(ui);
     let painter = ui.painter_at(rect);
-    let (whole, (rect, _)) = (rect, dial_room(&painter, rect, pic));
     // The ring the Dial shares with the Balance, never larger than fits.
     let outer = pic.ring.map_or(dial_ring(rect), |r| r.min(dial_ring(rect)));
     let dial = Dial {
@@ -1612,14 +1486,6 @@ fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
     // The stop being worked on now: its hour name lit (Hugh 129 on #2967).
     let lit = crate::position_lanes::now(ui.ctx()).and_then(Stop::top_deg);
     dial_grid(&painter, &dial, pal, (numbers, lit), &keep_off);
-    if let Some(facts) = &pic.facts {
-        facts.paint(
-            ui,
-            &painter,
-            (&[whole.left_top() + Vec2::splat(FACT_INSET)], &[]),
-            &[],
-        );
-    }
     let named = pic.other.is_none();
     for (_, fit, mean, hollow) in pic.waves() {
         if let Some(f) = fit {
@@ -1655,7 +1521,7 @@ fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
     if !names_under {
         mean_names(&painter, &mean_labels, pal);
     }
-    dial_under(ui, (&dial, whole), &all)
+    dial_under(ui, (&dial, rect), &all)
 }
 
 /// The stop under the pointer on the dial: the point of `all` nearest it
@@ -1778,39 +1644,6 @@ fn case_drawn(ui: &egui::Ui, painter: &egui::Painter, centre: egui::Pos2, case: 
 
 /// What the dial's top right says.
 const DIAL_KEY: &str = poise_picture::DIAL_KEY;
-
-/// The room the dial takes in `rect`, under the facts box once there is
-/// one, which takes the top left corner (Hugh on #1537), and where the
-/// key's top right goes: on the box's row where both fit beside each
-/// other, else under it.
-fn dial_room(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    pic: &Picture<'_>,
-) -> (egui::Rect, egui::Pos2) {
-    let corner = rect.right_top() + Vec2::new(-4.0, 4.0);
-    let Some(size) = pic.facts.as_ref().map(FactBox::size) else {
-        return (rect, corner);
-    };
-    let key = painter
-        .layout_no_wrap(
-            DIAL_KEY.into(),
-            egui::FontId::proportional(11.0),
-            egui::Color32::WHITE,
-        )
-        .size();
-    let head = size.y + 2.0 * FACT_INSET;
-    let beside = size.x + 2.0 * FACT_INSET + 16.0 + key.x + 4.0 <= rect.width();
-    let (key_at, top) = if beside {
-        (corner, head)
-    } else {
-        (corner + Vec2::new(0.0, head), head + key.y + 4.0)
-    };
-    (
-        egui::Rect::from_min_max(rect.min + Vec2::new(0.0, top), rect.max),
-        key_at,
-    )
-}
 
 /// What a ring number must keep off besides the hours' names: each
 /// point's dot and the mean's name with its backing (Hugh, after Walter's
@@ -2312,116 +2145,6 @@ mod tests {
         }
     }
 
-    /// The plot's key never covers the heavy spot's plate: where the plot
-    /// is too narrow for both across its top, the key goes in a row under
-    /// it (Walter's walk and Hugh on #1964: five uprights read, the plate
-    /// saying "Not stated", clashed from about 1100 down to 950 px).
-    #[test]
-    fn the_key_never_covers_the_heavy_spot_plate() {
-        let rows = vec![("Heavy spot".to_string(), "Not stated".to_string())];
-        let key = poise_picture::points_key(5);
-        let mut under = 0;
-        for w in (300..=720).step_by(10) {
-            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w as f32, 300.0));
-            let ctx = egui::Context::default();
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    Vec2::splat(800.0),
-                )),
-                ..Default::default()
-            };
-            let out = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let pic = Picture {
-                        points: [270.0, 225.0, 180.0, 135.0, 90.0]
-                            .map(|d| (d, 10.0, None))
-                            .to_vec(),
-                        fit: None,
-                        mean: None,
-                        facts: Some(FactBox::plain(ui, "t", "plot", rows.clone(), Vec::new())),
-                        other: None,
-                        this_hollow: false,
-                        hover: None,
-                        ring: None,
-                    };
-                    draw_plot(ui, rect, &pic);
-                });
-            });
-            let at = |want: &str| {
-                out.shapes.iter().find_map(|c| match &c.shape {
-                    egui::Shape::Text(t) if t.galley.text() == want => {
-                        Some(t.galley.rect.translate(t.pos.to_vec2()))
-                    }
-                    _ => None,
-                })
-            };
-            let k = at(&key).unwrap_or_else(|| panic!("the key at {w}"));
-            // Its dot too, left of its words.
-            let k = k.with_min_x(k.left() - KEY_LINE - 6.0);
-            under += usize::from(k.top() > rect.bottom() - KEY_ROW_H - 1.0);
-            for name in ["Heavy spot", "Not stated"] {
-                let p = at(name).unwrap_or_else(|| panic!("{name} at {w}"));
-                assert!(!k.intersects(p), "{w}: the key {k:?} over {name} {p:?}");
-            }
-        }
-        assert!(under > 0, "a narrow plot's key is under it");
-    }
-
-    /// The facts box keeps its words a dot's width clear of every point's
-    /// dot, not only its centre: a high 12H point at the plot's left edge never sits
-    /// against "Heavy spot" like a bullet (#1963, Shane's free take).
-    #[test]
-    fn the_facts_box_keeps_clear_of_a_point_at_its_edge() {
-        let rows = vec![("Heavy spot".to_string(), "Not stated".to_string())];
-        let rates = [36.0, 20.0, 8.0, -4.0, -10.0, -6.0, 4.0, 18.0];
-        // A plot with room for the box somewhere: in a smaller one it goes
-        // where it covers the fewest points.
-        for w in (480..=960).step_by(20) {
-            for h in (260..=380).step_by(30) {
-                let rect =
-                    egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w as f32, h as f32));
-                let ctx = egui::Context::default();
-                let out = ctx.run(egui::RawInput::default(), |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        let pic = Picture {
-                            points: (0..8).map(|i| (45.0 * i as f64, rates[i], None)).collect(),
-                            fit: None,
-                            mean: None,
-                            facts: Some(FactBox::plain(ui, "t", "plot", rows.clone(), Vec::new())),
-                            other: None,
-                            this_hollow: false,
-                            hover: None,
-                            ring: None,
-                        };
-                        draw_plot(ui, rect, &pic);
-                    });
-                });
-                let shapes: Vec<&egui::Shape> = out.shapes.iter().map(|c| &c.shape).collect();
-                let Some(words) = shapes.iter().find_map(|s| match s {
-                    egui::Shape::Text(t) if t.galley.text() == "Heavy spot" => {
-                        Some(t.galley.rect.translate(t.pos.to_vec2()))
-                    }
-                    _ => None,
-                }) else {
-                    continue;
-                };
-                for s in &shapes {
-                    if let egui::Shape::Circle(c) = s {
-                        if (c.radius - DOT_R).abs() < 0.01 {
-                            let dot =
-                                egui::Rect::from_center_size(c.center, Vec2::splat(2.0 * DOT_R));
-                            assert!(
-                                !dot.intersects(words.expand(2.0 * DOT_R)),
-                                "{w}x{h}: a dot {dot:?} against Heavy spot {words:?}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     /// A backed label set past the picture's edge slides back inside it,
     /// whole: the Mean's name at 12H, the plot's last hour (#1794).
     #[test]
@@ -2475,57 +2198,6 @@ mod tests {
         assert!(clear_of(dial.at(0.0, dial.radius(10.0)), number, &names));
     }
 
-    /// The painted facts box takes the first top place clear of the
-    /// trace; with both covered, the bottom place farther from it (the
-    /// right when they're as far); with
-    /// all four covered, the first top place anyway: a fact is never
-    /// dropped (Hugh, #1626).
-    #[test]
-    fn a_painted_facts_box_keeps_clear_of_the_trace_and_is_never_dropped() {
-        let ctx = egui::Context::default();
-        let mut placed = Vec::new();
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let rows = vec![("Heavy spot".to_string(), "6H at the top, 180°".to_string())];
-                let facts = FactBox::plain(ui, "test facts", "box", rows, Vec::new());
-                let p = ui.painter();
-                let tops = [egui::pos2(10.0, 10.0), egui::pos2(300.0, 10.0)];
-                let bottoms = [egui::pos2(10.0, 300.0), egui::pos2(300.0, 300.0)];
-                let size = facts.size();
-                let mid = |at: egui::Pos2| at + size / 2.0;
-                let under_left = [mid(tops[0])];
-                let under_top = [mid(tops[0]), mid(tops[1])];
-                // Both tops covered, and a point just past the bottom
-                // right's corner: the bottom left is farther from it.
-                let near_right = [
-                    mid(tops[0]),
-                    mid(tops[1]),
-                    bottoms[1] - egui::vec2(8.0, 8.0),
-                ];
-                let under_all = [mid(tops[0]), mid(tops[1]), mid(bottoms[0]), mid(bottoms[1])];
-                for trace in [
-                    &[][..],
-                    &under_left[..],
-                    &under_top[..],
-                    &near_right[..],
-                    &under_all[..],
-                ] {
-                    placed.push(facts.paint(ui, p, (&tops, &bottoms), trace).min);
-                }
-            });
-        });
-        assert_eq!(
-            placed,
-            [
-                egui::pos2(10.0, 10.0),
-                egui::pos2(300.0, 10.0),
-                egui::pos2(300.0, 300.0),
-                egui::pos2(10.0, 300.0),
-                egui::pos2(10.0, 10.0),
-            ]
-        );
-    }
-
     /// Every text `draw` puts on a 600 pt square.
     fn drawn_texts(draw: impl FnOnce(&egui::Ui)) -> Vec<String> {
         let ctx = egui::Context::default();
@@ -2576,7 +2248,6 @@ mod tests {
             points: vec![(0.0, -10.0, None), (90.0, 10.0, None), (180.0, 0.0, None)],
             fit: None,
             mean: None,
-            facts: None,
             other: None,
             this_hollow: false,
             hover: None,
@@ -2863,7 +2534,7 @@ mod tests {
     }
 
     /// In Hour Down nothing the Dynamic Poise pane draws names an hour
-    /// with an H: the fit's words, the facts box, Info, the plot's axis
+    /// with an H: the fit's words, the Heavy spot row, Info, the plot's axis
     /// and hours, the dial's hours, the fastest hour's name and the
     /// Balance view; the axis reads "Hour at the bottom" (#2940, Hugh's
     /// ruling there). Crown's are as before.
@@ -2940,7 +2611,7 @@ mod tests {
     }
 
     /// With a second test compared, in Hour Down the pane draws core's
-    /// answer on both in Info and the heavy spot's place in the facts box
+    /// answer on both in Info and the heavy spot's place in the Heavy spot row
     /// by the stop's Hour Down name, with no H anywhere (Vernon 203 on
     /// #2972).
     #[test]
@@ -2976,7 +2647,7 @@ mod tests {
         assert!(with_h.is_empty(), "{with_h:?}");
         assert!(
             down.iter().any(|t| t.starts_with("10:30 Down (10:30D), ")),
-            "the facts box's place: {down:?}"
+            "the Heavy spot row: {down:?}"
         );
         assert!(
             down.iter()

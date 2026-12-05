@@ -304,3 +304,132 @@ fn the_lit_hour_keeps_clear_of_the_case() {
         }
     }
 }
+
+/// The stop worked on has its hour label lit under the Plot, as on the
+/// Dial: a teal box, its words in the teal's text colour, no other label
+/// lit; 12H at both ends of the plot (Vernon 208 on #2984).
+#[test]
+fn the_plots_lit_hour_follows_the_stop_worked_on() {
+    let kept = eight();
+    let teals = [false, true].map(|d| theme::palette(d).positions);
+    for stop in [Core::UPRIGHT[1], Core::UPRIGHT[6]] {
+        let shapes = body(WIDE, [true, false, false], &kept, None, Some(stop));
+        let lit: Vec<String> = texts(&shapes)
+            .into_iter()
+            .filter(|t| t.2 == ON_TEAL)
+            .map(|t| t.0)
+            .collect();
+        let name = poise::hour_code(stop.top_deg().expect("upright")).to_string();
+        // 12H is at both ends of the plot, so lit at both.
+        let ends = if name == "12H" { 2 } else { 1 };
+        assert_eq!(lit, vec![name.clone(); ends], "{stop:?}");
+        let teal = shapes
+            .iter()
+            .filter(|s| matches!(s, egui::Shape::Rect(r) if teals.contains(&r.fill)))
+            .count();
+        assert_eq!(teal, ends, "{name}");
+    }
+    let shapes = body(WIDE, [true, false, false], &kept, None, None);
+    assert!(!texts(&shapes).iter().any(|t| t.2 == ON_TEAL));
+}
+
+/// With two tests the table has two header rows: the wash is on the row
+/// of the stop worked on, not the one over it (Vernon 208 on #2984).
+#[test]
+fn the_compare_tables_wash_is_on_the_stops_row() {
+    let kept = eight();
+    let wash = [false, true].map(|d| crate::position_lanes::wash(theme::palette(d)));
+    let names = super::super::position::Names::default();
+    for stop in [Core::UPRIGHT[0], Core::UPRIGHT[3], Core::UPRIGHT[7]] {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1400.0, 900.0),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.run(raw, |ctx| {
+                crate::position_lanes::set_now(ctx, Some(stop));
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    poise_compare::compare_table(ui, [&kept, &kept]);
+                });
+            });
+            shapes = out.shapes.into_iter().map(|c| c.shape).collect();
+        }
+        let washes: Vec<egui::Rect> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Rect(r) if wash.contains(&r.fill) => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(washes.len(), 1, "{stop:?}: {washes:?}");
+        let row = guided::Kind::Poise.shown_row(&guided::Kind::Poise.row_label(stop), names);
+        let t = texts(&shapes);
+        let label = at(&t, &row);
+        assert!(
+            washes[0].contains(label.center()),
+            "{row}: {washes:?} {label:?}"
+        );
+    }
+}
+
+/// Record Trial…, a button of words alone: its text and the button's
+/// padding wide, with no room kept for an icon (Vernon 208 on #2984).
+#[test]
+fn a_words_button_keeps_no_room_for_an_icon() {
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let controls = [false, true].map(|d| theme::palette(d).control);
+    let mut shapes = Vec::new();
+    for _ in 0..2 {
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.horizontal(|ui| theme::tool_words_button(ui, "Record Trial…", "hint", None));
+            });
+        });
+        shapes = out.shapes.into_iter().map(|c| c.shape).collect::<Vec<_>>();
+    }
+    let t = texts(&shapes);
+    let words = at(&t, "Record Trial…");
+    let button = shapes
+        .iter()
+        .find_map(|s| match s {
+            egui::Shape::Rect(r)
+                if controls.contains(&r.fill) && r.rect.contains(words.center()) =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .expect("the button");
+    assert!(
+        (words.left() - button.left() - 8.0).abs() < 0.5,
+        "{words:?} {button:?}"
+    );
+    assert!(
+        (button.right() - words.right() - 8.0).abs() < 0.5,
+        "{words:?} {button:?}"
+    );
+}
+
+/// The pictures stay put when a fit comes and the Heavy spot row with
+/// it: the row's room is kept from the start (Vernon 208 on #2984).
+#[test]
+fn the_pictures_stay_put_when_the_heavy_spot_row_comes() {
+    let before = body(WIDE, [false, true, false], &three_stops(), None, None);
+    let after = body(WIDE, [false, true, false], &eight(), None, None);
+    let top = |s: &[egui::Shape]| at(&texts(s), DIAL_KEY).top();
+    assert!(!texts(&before).iter().any(|t| t.0 == "Heavy spot"));
+    assert!(texts(&after).iter().any(|t| t.0 == "Heavy spot"));
+    assert!(
+        (top(&before) - top(&after)).abs() < 0.5,
+        "{} {}",
+        top(&before),
+        top(&after)
+    );
+}

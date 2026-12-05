@@ -1631,3 +1631,134 @@ fn hour_down_names_the_trial_and_two_test_words_with_no_h() {
     );
     assert!(!drawn.iter().any(|t| h_code(&t.0)), "{drawn:?}");
 }
+
+/// A click at `p`: the pointer moved there, then pressed and let go.
+fn click(p: egui::Pos2) -> Vec<Vec<egui::Event>> {
+    let button = |pressed| egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    // Pressed and let go in one frame: the frames here are a second
+    // apart, longer than a click lasts.
+    vec![
+        vec![egui::Event::PointerMoved(p)],
+        vec![button(true), button(false)],
+    ]
+}
+
+/// Record Trial… where a trial can't be recorded yet: greyed, a press
+/// asks for nothing, and its hover says why; where one can, a press asks
+/// for the dialog (Vernon 208 on #2984).
+#[test]
+fn record_trial_in_the_toolbar_is_greyed_with_its_reason() {
+    let waits = BalanceIn {
+        can_trial: Err("Keep the test first".into()),
+        ..input(Some(screwed(6)))
+    };
+    let (shapes, _) = tools(&waits, &[]);
+    let at = text_at(&shapes, "Record Trial…");
+    let (_, pressed) = tools(&waits, &click(at));
+    assert_eq!(pressed, None, "greyed");
+    let mut hover = vec![vec![egui::Event::PointerMoved(at)]];
+    hover.extend((0..4).map(|_| Vec::new()));
+    let (shapes, _) = tools(&waits, &hover);
+    assert!(
+        texts(&shapes)
+            .iter()
+            .any(|t| t.0.contains("Keep the test first")),
+        "{:?}",
+        texts(&shapes)
+    );
+    let ready = BalanceIn {
+        can_trial: Ok(()),
+        ..input(Some(screwed(6)))
+    };
+    let (_, pressed) = tools(&ready, &click(at));
+    assert_eq!(pressed, Some(BalanceAction::RecordTrial));
+}
+
+/// A new count picked in the toolbar's Screw Count menu is what a press
+/// asks for (Vernon 208 on #2984).
+#[test]
+fn a_count_picked_in_the_toolbar_is_asked_for() {
+    let six = input(Some(screwed(6)));
+    let ctx = themed();
+    let mut frame = 0;
+    // A frame a tenth of a second on, with `events`: its texts and what
+    // a press asked for.
+    let mut run = |events: Vec<egui::Event>| {
+        frame += 1;
+        let raw = egui::RawInput {
+            events,
+            time: Some(f64::from(frame) / 10.0),
+            ..Default::default()
+        };
+        let mut action = None;
+        let full = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                action = ui.horizontal(|ui| balance_tools(ui, &six)).inner;
+            });
+        });
+        (texts(&full.shapes), action)
+    };
+    let press = |p: egui::Pos2, pressed| egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let (shown, _) = run(Vec::new());
+    let menu = shown.iter().find(|t| t.0 == "6").expect("the count").1;
+    run(vec![egui::Event::PointerMoved(menu)]);
+    run(vec![press(menu, true)]);
+    let (_, opened) = run(vec![press(menu, false)]);
+    assert_eq!(opened, None, "opening picks nothing");
+    let (shown, _) = run(Vec::new());
+    let eight = shown
+        .iter()
+        .find(|t| t.0 == "8")
+        .unwrap_or_else(|| panic!("8 in the menu: {shown:?}"))
+        .1;
+    run(vec![egui::Event::PointerMoved(eight)]);
+    run(vec![press(eight, true)]);
+    let (_, picked) = run(vec![press(eight, false)]);
+    assert_eq!(picked, Some(BalanceAction::Count(8)));
+}
+
+/// With the Balance view off, the toolbar holds none of the balance's
+/// controls, even with a watch; on, it does (Hugh 129's spec, Vernon 208
+/// on #2984).
+#[test]
+fn the_balance_controls_leave_the_toolbar_with_the_view() {
+    let (mut app, base, _) = with_library("toolbar");
+    let ctx = themed();
+    for on in [false, true] {
+        app.bench.panes_view.poise_views.0 = [true, false, on];
+        let mut shapes = Vec::new();
+        for f in 0..2 {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(2400.0, 200.0),
+                )),
+                time: Some(f64::from(f)),
+                ..Default::default()
+            };
+            shapes = ctx
+                .run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.horizontal(|ui| app.poise_settings(ui));
+                    });
+                })
+                .shapes;
+        }
+        let t: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
+        let fields = t.iter().filter(|w| *w == "Balance").count();
+        assert_eq!(t.contains(&"Record Trial…".to_string()), on, "{on}: {t:?}");
+        // View's own Balance toggle, and the field while the view is on.
+        assert_eq!(fields, 1 + usize::from(on), "{on}: {t:?}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

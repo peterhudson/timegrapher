@@ -174,3 +174,34 @@ fn the_position_worked_on_follows_the_test_or_the_card() {
     }
     assert_eq!(w(true, Some((b, None)), a), None, "another pane's test");
 }
+
+/// With nothing worked on, a table's stripes are egui's own, on the odd
+/// rows; the washed row takes the wash in place of its stripe or its
+/// plain ground, and the rest keep theirs (Vernon 208 on #2984).
+#[test]
+fn the_stripes_stay_on_the_odd_rows() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let style = ui.style().clone();
+            let stripe = Some(style.visuals.faint_bg_color);
+            let plain = position_lanes::row_colours(ui, None);
+            for row in 0..8 {
+                assert_eq!(plain(row, &style), stripe.filter(|_| row % 2 == 1), "{row}");
+            }
+            let wash = Some(position_lanes::wash(theme::pal(ui)));
+            for washed in [2, 3] {
+                let colours = position_lanes::row_colours(ui, Some(washed));
+                for row in 0..8 {
+                    let want = if row == washed {
+                        wash
+                    } else {
+                        stripe.filter(|_| row % 2 == 1)
+                    };
+                    assert_eq!(colours(row, &style), want, "{washed} {row}");
+                }
+            }
+        });
+    });
+}

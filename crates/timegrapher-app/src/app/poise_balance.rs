@@ -91,6 +91,7 @@ pub(super) struct TrialDialog {
 /// (none with no watch, drawn as a plain rim with nothing to set), the
 /// trial correction's answer, the balance its trial was made on and what
 /// it did, and whether Record Trial… can be pressed.
+#[derive(Clone)]
 pub(super) struct BalanceIn {
     pub(super) balance: Option<Balance>,
     /// The calibre the balance is shown from, by name, until the watch
@@ -99,6 +100,12 @@ pub(super) struct BalanceIn {
     pub(super) correction: Option<Correction>,
     pub(super) trial: Option<KeptTrial>,
     pub(super) can_trial: Result<(), String>,
+}
+
+/// Where a frame keeps the Balance's input it worked out
+/// ([`TimegrapherApp::poise_balance_now`]).
+fn balance_now_id() -> egui::Id {
+    egui::Id::new("poise balance now")
 }
 
 /// What a press on the view asked for.
@@ -770,6 +777,45 @@ impl TimegrapherApp {
     /// What the Balance view draws for the test on show, whose upright
     /// positions are `readings` and whose heavy spot is named
     /// `heavy_deg`.
+    /// The Balance view's input for the test on show, and its heavy spot,
+    /// worked out once a frame and only while the Balance shows (#1830):
+    /// the toolbar's controls and the pane's drawing both take it from
+    /// here (Vernon 208 on #2984).
+    pub(super) fn poise_balance_now(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> Option<(BalanceIn, Option<f64>)> {
+        if !self.bench.panes_view.poise_views.0[2] {
+            return None;
+        }
+        let pass = ctx.cumulative_pass_nr();
+        let id = balance_now_id();
+        let kept = ctx.data(|d| d.get_temp::<(u64, BalanceIn, Option<f64>)>(id));
+        if let Some((_, input, heavy)) = kept.filter(|k| k.0 == pass) {
+            return Some((input, heavy));
+        }
+        let readings = match self.poise_test() {
+            Some(t) => t.readings_so_far().to_vec(),
+            None => self.poise_kept(ctx).unwrap_or_default(),
+        };
+        let heavy = heavy_deg(guided::poise_fit(&readings).as_ref());
+        let input = self.poise_balance_in(ctx, &readings, heavy);
+        ctx.data_mut(|d| d.insert_temp(id, (pass, input.clone(), heavy)));
+        Some((input, heavy))
+    }
+
+    /// [`Self::apply_balance_action`] after a toolbar press: what the frame worked
+    /// out no longer holds, so the pane works it out again.
+    pub(super) fn poise_balance_pressed(
+        &mut self,
+        ctx: &egui::Context,
+        action: BalanceAction,
+        heavy_deg: Option<f64>,
+    ) {
+        ctx.data_mut(|d| d.remove::<(u64, BalanceIn, Option<f64>)>(balance_now_id()));
+        self.apply_balance_action(action, heavy_deg);
+    }
+
     pub(super) fn poise_balance_in(
         &mut self,
         ctx: &egui::Context,
