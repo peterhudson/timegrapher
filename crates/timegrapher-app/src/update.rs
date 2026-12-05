@@ -1,4 +1,4 @@
-//! Is a newer Timegrapher published? At start (when Settings allow) and
+//! Is a newer Open Timegrapher published? At start (when Settings allow) and
 //! from Check for Updates…, one request to GitHub on a background thread,
 //! never the UI's. Nothing downloads or installs itself: a newer release is
 //! offered with a button that opens its page in the browser.
@@ -70,10 +70,10 @@ impl Updates {
                 self.notice = None;
                 asked.then(|| {
                     if c.latest.version == c.current {
-                        format!("Timegrapher {} is up to date", c.current)
+                        format!("Open Timegrapher {} is up to date", c.current)
                     } else {
                         format!(
-                            "Timegrapher {} is up to date (the latest release is {})",
+                            "Open Timegrapher {} is up to date (the latest release is {})",
                             c.current, c.latest.version
                         )
                     }

@@ -3148,7 +3148,7 @@ impl TimegrapherApp {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.info_msg(
-                "Your watches are still being moved: Timegrapher can be closed once it is done."
+                "Your watches are still being moved: Open Timegrapher can be closed once it is done."
                     .into(),
             );
         }
@@ -3176,7 +3176,7 @@ impl TimegrapherApp {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.info_msg(
-                "Saving: Timegrapher can be closed once the sound so far is copied into its take."
+                "Saving: Open Timegrapher can be closed once the sound so far is copied into its take."
                     .into(),
             );
         }

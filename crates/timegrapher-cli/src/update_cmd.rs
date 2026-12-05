@@ -21,7 +21,7 @@ pub fn run(json: bool) -> Result<(), String> {
                 }),
             );
         }
-        println!("Timegrapher {current} is up to date: no release has been published yet.");
+        println!("Open Timegrapher {current} is up to date: no release has been published yet.");
         println!("Releases will appear at {}", update::RELEASES_PAGE);
         return Ok(());
     };
@@ -34,13 +34,13 @@ pub fn run(json: bool) -> Result<(), String> {
     }
     if check.update_available {
         println!(
-            "Timegrapher {} is available (this is {}).",
+            "Open Timegrapher {} is available (this is {}).",
             check.latest.version, check.current
         );
         println!("Download it from {}", check.latest.url);
     } else {
         println!(
-            "Timegrapher {} is up to date (latest release {}).",
+            "Open Timegrapher {} is up to date (latest release {}).",
             check.current, check.latest.version
         );
     }

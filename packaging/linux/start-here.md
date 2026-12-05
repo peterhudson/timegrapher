@@ -1,4 +1,4 @@
-# Timegrapher for Linux
+# Open Timegrapher for Linux
 
 This folder holds everything in this release, for 64-bit Intel and AMD PCs
 with a distribution from 2022 or later (Ubuntu 22.04, Debian 12, Fedora 36
@@ -6,7 +6,7 @@ or newer).
 
 | In this folder | What it is |
 |---|---|
-| **Timegrapher.AppImage** | The desktop app, in one file |
+| **Open Timegrapher.AppImage** | The desktop app, in one file |
 | **Command Line** | `timegrapher`, the command line tool, and `timegrapher-mcp`, the server that lets AI chat apps use it |
 | **User Guide** | The manual, as pages that open in your browser |
 | **Reference** | Installing, the MCP server and the command line's JSON |
@@ -14,13 +14,13 @@ or newer).
 
 ## Open the App
 
-Double-click **Timegrapher.AppImage**. If your file manager does not run
+Double-click **Open Timegrapher.AppImage**. If your file manager does not run
 it, open its **Properties**, then **Permissions**, tick *Allow executing
 file as program*, and double-click it again. From a terminal:
 
 ```sh
-chmod +x Timegrapher.AppImage
-./Timegrapher.AppImage
+chmod +x "Open Timegrapher.AppImage"
+./"Open Timegrapher.AppImage"
 ```
 
 If it says FUSE is missing, install `libfuse2` (Ubuntu 22.04:
@@ -32,7 +32,7 @@ which PipeWire and PulseAudio systems provide through their ALSA plugin.
 
 In a terminal in the **Command Line** folder, run `./timegrapher --help`.
 Keep `timegrapher-mcp` beside `timegrapher`: the server runs it. The
-AppImage carries the tool too: `./Timegrapher.AppImage cli --help`.
+AppImage carries the tool too: `./"Open Timegrapher.AppImage" cli --help`.
 
 ## Read the User Guide
 

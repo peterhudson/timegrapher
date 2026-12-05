@@ -778,7 +778,7 @@ impl TimegrapherApp {
         notice(
             ui,
             None,
-            &format!("Timegrapher {} is available", r.version),
+            &format!("Open Timegrapher {} is available", r.version),
             |ui| {
                 dismiss = ui
                     .add(egui::Button::new("Dismiss").frame_when_inactive(false))
@@ -883,7 +883,7 @@ impl TimegrapherApp {
             .file_name()
             .map_or_else(|| to.display().to_string(), |n| n.to_string_lossy().into());
         let what = format!(
-            "Timegrapher stopped while \"{name}\" was recording into its folder: the take \
+            "Open Timegrapher stopped while \"{name}\" was recording into its folder: the take \
              there holds all but its last few seconds. A copy with those seconds is \
              kept too, {}. Open the take, or delete the copy?",
             size_text(k.bytes),

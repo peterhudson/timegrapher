@@ -103,7 +103,7 @@ Every other pane starts hidden.
 | A warning icon and a caveat | An opened take's USB lines and its clock log measure its sound card differently. Click for both figures. |
 | **Closed Unexpectedly…** | The app crashed last time. Click to make a report. |
 | **Unsaved Take Found…** | Sound from an earlier session wasn't saved, or a Power Reserve Test with Analysis Only (chapter 21). Click to open, move or delete it. |
-| **Timegrapher 0.2.0 Available…** (with the version found) | A newer version is published. Click for its download page. |
+| **Open Timegrapher 0.2.0 Available…** (with the version found) | A newer version is published. Click for its download page. |
 
 - The status bar never repeats a card's figures.
 - Nothing appears above the readings, so the window never moves under
@@ -112,14 +112,14 @@ Every other pane starts hidden.
 ## The Menus
 
 On a Mac the menus are in the system's menu bar, with one more,
-**Timegrapher**, first:
+**Open Timegrapher**, first:
 
 | Item | What it does |
 | --- | --- |
-| **About Timegrapher** | Shows the version. |
+| **About Open Timegrapher** | Shows the version. |
 | **Settings…** (Cmd+,) | Opens Settings. On a Mac it is here, not in Edit. |
-| **Hide Timegrapher**, **Hide Others**, **Show All** | The usual Mac window commands. |
-| **Quit Timegrapher** (Cmd+Q) | Closes the app, asking about unsaved sound as Quit does below. On a Mac it is here, not in File. |
+| **Hide Open Timegrapher**, **Hide Others**, **Show All** | The usual Mac window commands. |
+| **Quit Open Timegrapher** (Cmd+Q) | Closes the app, asking about unsaved sound as Quit does below. On a Mac it is here, not in File. |
 
 The tables below are the menus on Windows and Linux. On a Mac, File has
 no Quit and Edit has only Remove All Masks….

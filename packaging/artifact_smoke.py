@@ -60,7 +60,7 @@ def validate_analysis(document):
 
 def validate_profile(result):
     profile = result.get("_meta", {}).get("timegrapher/charts", {}).get("profile")
-    if not isinstance(profile, dict) or profile.get("schema") != "timegrapher.profile/1":
+    if not isinstance(profile, dict) or profile.get("schema") != "timegrapher.profile/2":
         raise SmokeError("MCP omitted the CLI-backed profile document")
     settings = profile.get("input", {}).get("settings", {})
     if settings.get("bph") != 28800 or settings.get("lift_deg") != 52:

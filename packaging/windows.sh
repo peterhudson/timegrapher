@@ -26,18 +26,18 @@ if [ -z "$docs" ]; then
   "$py" "$here/docs_html.py" render "$docs" windows
 fi
 
-folder="$work/Timegrapher $version"
+folder="$work/Open Timegrapher $version"
 mkdir -p "$folder/Command Line"
 cp -R "$docs/." "$folder/"
-cp "$bin/timegrapher-app.exe" "$folder/Timegrapher.exe"
+cp "$bin/timegrapher-app.exe" "$folder/Open Timegrapher.exe"
 cp "${cli[@]}" "$folder/Command Line/"
 
 # The Claude Desktop extension (see macos.sh)
 mcpb="$root/crates/timegrapher-mcp/packaging/mcpb.sh"
 if [ -f "$bin/timegrapher-mcp.exe" ] && [ -f "$mcpb" ]; then
   mkdir "$folder/Claude Desktop"
-  bash "$mcpb" "$folder/Command Line" "$folder/Claude Desktop/Timegrapher.mcpb"
+  bash "$mcpb" "$folder/Command Line" "$folder/Claude Desktop/Open Timegrapher.mcpb"
 fi
 
 rm -f "$dist/timegrapher-$version-windows-x64.zip"
-(cd "$work" && 7z a -tzip -bso0 "$dist/timegrapher-$version-windows-x64.zip" "Timegrapher $version")
+(cd "$work" && 7z a -tzip -bso0 "$dist/timegrapher-$version-windows-x64.zip" "Open Timegrapher $version")

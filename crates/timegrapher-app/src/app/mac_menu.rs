@@ -1,5 +1,5 @@
 //! On a Mac the menus go in the menu bar at the top of the screen, as a
-//! Mac app's do ("Top of the Window", #1000, part 2): Timegrapher (About,
+//! Mac app's do ("Top of the Window", #1000, part 2): Open Timegrapher (About,
 //! Settings…, Hide, Quit), File, Edit, View, Watches and Help, with their
 //! ⌘ shortcuts. Each item runs the same [`MenuCommand`] as the window's
 //! own menus elsewhere; this file builds the items, keeps them dimmed,
@@ -249,26 +249,26 @@ impl Items {
 fn build(ctx: &egui::Context) -> muda::Result<Bar> {
     let mut items = Items::default();
     let line = PredefinedMenuItem::separator;
-    let app = Submenu::new("Timegrapher", true);
+    let app = Submenu::new("Open Timegrapher", true);
     let about = AboutMetadata {
-        name: Some("Timegrapher".into()),
+        name: Some("Open Timegrapher".into()),
         version: Some(env!("TIMEGRAPHER_LONG_VERSION").into()),
         ..Default::default()
     };
     app.append(&PredefinedMenuItem::about(
-        Some("About Timegrapher"),
+        Some("About Open Timegrapher"),
         Some(about),
     ))?;
     app.append(&line())?;
     items.plain(&app, "Settings…", MenuCommand::Settings)?;
     app.append(&line())?;
-    app.append(&PredefinedMenuItem::hide(Some("Hide Timegrapher")))?;
+    app.append(&PredefinedMenuItem::hide(Some("Hide Open Timegrapher")))?;
     app.append(&PredefinedMenuItem::hide_others(None))?;
     app.append(&PredefinedMenuItem::show_all(None))?;
     app.append(&line())?;
     // The app's own Quit, not the system's: it asks about an unsaved
     // take first, as closing the window does.
-    items.plain(&app, "Quit Timegrapher", MenuCommand::Quit)?;
+    items.plain(&app, "Quit Open Timegrapher", MenuCommand::Quit)?;
 
     let file = Submenu::new("File", true);
     items.plain(&file, "Open Recording…", MenuCommand::OpenRecording)?;

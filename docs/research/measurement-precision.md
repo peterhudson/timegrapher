@@ -1,6 +1,6 @@
 # Precision estimates and period-search assumptions
 
-Timegrapher reports short-window precision estimates and searches for periodic
+Open Timegrapher reports short-window precision estimates and searches for periodic
 variation. Both use statistical reference models. Neither is a universal error
 bound, a probability that a watch is faulty, or a substitute for checking the
 recording and measurement context. This page describes the calculations as the code
