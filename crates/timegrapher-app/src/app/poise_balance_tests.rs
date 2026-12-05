@@ -40,10 +40,35 @@ fn drawn(
             egui::CentralPanel::default().show(ctx, |ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
                 at = rect;
-                action = balance_view(ui, rect, input, heavy);
+                action = balance_view(ui, (rect, None), input, heavy);
             });
         });
         out = (full.shapes, action.or(out.1), at);
+    }
+    out
+}
+
+/// The balance's toolbar controls drawn in a row, a frame for each of
+/// `events` (two at least): their shapes and what a press asked for.
+fn tools(
+    input: &BalanceIn,
+    events: &[Vec<egui::Event>],
+) -> (Vec<egui::epaint::ClippedShape>, Option<BalanceAction>) {
+    let ctx = themed();
+    let mut out = (Vec::new(), None);
+    for f in 0..events.len().max(2) {
+        let raw = egui::RawInput {
+            events: events.get(f).cloned().unwrap_or_default(),
+            time: Some(f as f64),
+            ..Default::default()
+        };
+        let mut action = None;
+        let full = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                action = ui.horizontal(|ui| balance_tools(ui, input)).inner;
+            });
+        });
+        out = (full.shapes, action.or(out.1));
     }
     out
 }
@@ -107,8 +132,8 @@ fn input(balance: Option<Balance>) -> BalanceIn {
     }
 }
 
-fn centre(rect: egui::Rect, input: &BalanceIn) -> egui::Pos2 {
-    wheel_in(drawing_in(rect, input)).centre
+fn centre(rect: egui::Rect, _input: &BalanceIn) -> egui::Pos2 {
+    wheel_at(rect, None).centre
 }
 
 /// Hugh's amendment on #2672: the heavy spot named "9H at the top" hangs
@@ -152,15 +177,18 @@ fn heavy_with_12h_at_the_top_is_drawn_at_the_bottom() {
     assert!(text_at(&shapes, "Heavy").y > c.y + 20.0);
     assert!(text_at(&shapes, "Light").y < c.y - 20.0);
     assert!(text_at(&shapes, "12H").y < c.y);
-    assert!(texts(&shapes).iter().any(|t| t.0 == "Seen from the back"));
+    // Its title is the pane's caption over it now (Hugh 129 on #2967).
+    assert!(!texts(&shapes).iter().any(|t| t.0 == "Seen from the back"));
 }
 
+/// With no heavy spot named the drawing names none: the Heavy spot row
+/// over the pictures says so (Hugh 129 on #2967: one fact, one place).
 #[test]
 fn with_no_heavy_spot_named_the_balance_is_bare() {
     let (shapes, _, _) = drawn(&input(Some(screwed(6))), None, 400.0, &[]);
     let words: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
     assert!(
-        words.contains(&"No heavy spot named".to_string()),
+        !words.contains(&"No heavy spot named".to_string()),
         "{words:?}"
     );
     assert!(!words.iter().any(|w| w == "Heavy" || w == "Light"));
@@ -351,7 +379,9 @@ fn an_answer_with_no_share_is_in_the_row_and_its_sentence_in_the_hover() {
 }
 
 /// With no watch, the balance is a plain rim with nothing to set; with
-/// one, its kind, its screw count and Record Trial… sit under it.
+/// one, its screws are drawn, and its kind, screw count and Record Trial…
+/// are in the pane's toolbar, never under the drawing (Hugh 129 on #2967;
+/// the toolbar's own test is in poise_layout_tests.rs).
 #[test]
 fn the_controls_show_only_with_a_watch() {
     let (shapes, _, _) = drawn(&input(None), Some(0.0), 400.0, &[]);
@@ -362,9 +392,10 @@ fn the_controls_show_only_with_a_watch() {
     assert!(screws(&shapes).is_empty());
     let (shapes, _, _) = drawn(&input(Some(screwed(6))), Some(0.0), 400.0, &[]);
     let words: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
-    for w in ["Screws", "Screw Count", "6", "Record Trial…"] {
-        assert!(words.contains(&w.to_string()), "{w} in {words:?}");
+    for w in ["Screws", "Screw Count", "Record Trial…"] {
+        assert!(!words.contains(&w.to_string()), "{w} in {words:?}");
     }
+    assert_eq!(screws(&shapes).len(), 6);
 }
 
 /// Synthetic upright positions, eight 45° apart, of a heavy spot `u`
@@ -524,7 +555,7 @@ fn no_name_touches_its_mark() {
     for named in (0..16).map(|i| 22.5 * f64::from(i)) {
         let inp = input(Some(screwed(12)));
         let (shapes, _, rect) = drawn(&inp, Some(named), 420.0, &[]);
-        let wheel = wheel_in(drawing_in(rect, &inp));
+        let wheel = wheel_at(rect, None);
         let heavy = back_view_deg(named);
         for (deg, name) in [(heavy, "Heavy"), (heavy + 180.0, "Light")] {
             let mark = wheel.at(deg, wheel.rim - MARK_IN);
@@ -571,7 +602,7 @@ fn a_rims_level_is_clear_of_its_wedge_and_no_amount_draws_none() {
         inp.correction = Some(correction(Outcome::Share(s), &trial));
         inp.trial = Some(trial.clone());
         let (shapes, _, rect) = drawn(&inp, Some(0.0), 420.0, &[]);
-        let wheel = wheel_in(drawing_in(rect, &inp));
+        let wheel = wheel_at(rect, None);
         let wedges: Vec<&egui::epaint::PathShape> = shapes
             .iter()
             .filter_map(|c| match &c.shape {
@@ -603,19 +634,20 @@ fn a_rims_level_is_clear_of_its_wedge_and_no_amount_draws_none() {
     }
 }
 
-/// Record Trial… stays whole in a narrow Balance view of screws: the
-/// controls take two rows there (Walter 96 on #2690).
+/// A narrow Balance view of screws keeps every screw inside it, with
+/// nothing under the drawing: Record Trial… is the toolbar's, which folds
+/// it whole into "…" (Walter 96 on #2690; Hugh 129 on #2967).
 #[test]
 fn the_controls_stay_inside_a_narrow_view() {
     for size in [260.0, 330.0, 420.0, 600.0] {
         let inp = input(Some(screwed(16)));
         let (shapes, _, rect) = drawn(&inp, Some(0.0), size, &[]);
-        let r = text_rect(&shapes, "Record Trial…");
-        assert!(rect.contains_rect(r), "{size}: {r:?} in {rect:?}");
+        assert!(!texts(&shapes).iter().any(|t| t.0 == "Record Trial…"));
         let screws = screws(&shapes);
+        assert_eq!(screws.len(), 16);
         assert!(
-            screws.iter().all(|s| s.0.y < r.top()),
-            "{size}: under the drawing"
+            screws.iter().all(|s| rect.contains(s.0)),
+            "{size}: inside the view"
         );
     }
 }
@@ -627,7 +659,7 @@ fn heavy_and_light_are_clear_of_the_rim_and_the_arm() {
         for named in (0..8).map(|i| 45.0 * f64::from(i)) {
             let inp = input(Some(Balance::new(Kind::PlainRim)));
             let (shapes, _, rect) = drawn(&inp, Some(named), size, &[]);
-            let wheel = wheel_in(drawing_in(rect, &inp));
+            let wheel = wheel_at(rect, None);
             let arm = back_view_deg(named) + 90.0;
             let (a, b) = (wheel.at(arm, wheel.rim), wheel.at(arm + 180.0, wheel.rim));
             for name in ["Heavy", "Light"] {
@@ -743,10 +775,10 @@ fn a_watch_starts_from_its_calibres_balance_until_it_keeps_its_own() {
 fn the_kind_drop_downs_hover_names_the_calibres_parts() {
     let mut inp = input(Some(Balance::new(Kind::Nuts)));
     inp.from_calibre = Some("Rolex 3135".into());
-    let (shapes, _, _) = drawn(&inp, None, 420.0, &[]);
+    let (shapes, _) = tools(&inp, &[]);
     let at = text_at(&shapes, "Nuts");
     let over = vec![egui::Event::PointerMoved(at)];
-    let (shapes, _, _) = drawn(&inp, None, 420.0, &[over, vec![], vec![], vec![]]);
+    let (shapes, _) = tools(&inp, &[over, vec![], vec![], vec![]]);
     let want = kind_hint(Kind::Nuts, Some("Rolex 3135"));
     assert!(want.contains("nuts evenly spaced"));
     let words: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
@@ -1439,7 +1471,7 @@ fn nuts_and_weights_are_named_in_the_dialog_and_the_count() {
             act: kind.acts()[0],
         };
         assert_eq!(trial_place(&d), place);
-        let (shapes, _, _) = drawn(&input(Some(b)), None, 420.0, &[]);
+        let (shapes, _) = tools(&input(Some(b)), &[]);
         let words: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
         assert!(words.contains(&count.to_string()), "{words:?}");
         assert!(words.contains(&kind.words().to_string()), "{words:?}");
@@ -1475,7 +1507,7 @@ fn hour_down_names_the_balance_views_hours_with_no_h() {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let (rect, _) =
                         ui.allocate_exact_size(Vec2::splat(400.0), egui::Sense::hover());
-                    balance_view(ui, rect, &b, Some(0.0));
+                    balance_view(ui, (rect, None), &b, Some(0.0));
                 });
             })
             .shapes;
@@ -1598,4 +1630,224 @@ fn hour_down_names_the_trial_and_two_test_words_with_no_h() {
         "{drawn:?}"
     );
     assert!(!drawn.iter().any(|t| h_code(&t.0)), "{drawn:?}");
+}
+
+/// A click at `p`: the pointer moved there, then pressed and let go.
+fn click(p: egui::Pos2) -> Vec<Vec<egui::Event>> {
+    let button = |pressed| egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    // Pressed and let go in one frame: the frames here are a second
+    // apart, longer than a click lasts.
+    vec![
+        vec![egui::Event::PointerMoved(p)],
+        vec![button(true), button(false)],
+    ]
+}
+
+/// Record Trial… where a trial can't be recorded yet: greyed, a press
+/// asks for nothing, and its hover says why; where one can, a press asks
+/// for the dialog (Vernon 208 on #2984).
+#[test]
+fn record_trial_in_the_toolbar_is_greyed_with_its_reason() {
+    let waits = BalanceIn {
+        can_trial: Err("Keep the test first".into()),
+        ..input(Some(screwed(6)))
+    };
+    let (shapes, _) = tools(&waits, &[]);
+    let at = text_at(&shapes, "Record Trial…");
+    let (_, pressed) = tools(&waits, &click(at));
+    assert_eq!(pressed, None, "greyed");
+    let mut hover = vec![vec![egui::Event::PointerMoved(at)]];
+    hover.extend((0..4).map(|_| Vec::new()));
+    let (shapes, _) = tools(&waits, &hover);
+    assert!(
+        texts(&shapes)
+            .iter()
+            .any(|t| t.0.contains("Keep the test first")),
+        "{:?}",
+        texts(&shapes)
+    );
+    let ready = BalanceIn {
+        can_trial: Ok(()),
+        ..input(Some(screwed(6)))
+    };
+    let (_, pressed) = tools(&ready, &click(at));
+    assert_eq!(pressed, Some(BalanceAction::RecordTrial));
+}
+
+/// A new count picked in the toolbar's Screw Count menu is what a press
+/// asks for (Vernon 208 on #2984).
+#[test]
+fn a_count_picked_in_the_toolbar_is_asked_for() {
+    let six = input(Some(screwed(6)));
+    let ctx = themed();
+    let mut frame = 0;
+    // A frame a tenth of a second on, with `events`: its texts and what
+    // a press asked for.
+    let mut run = |events: Vec<egui::Event>| {
+        frame += 1;
+        let raw = egui::RawInput {
+            events,
+            time: Some(f64::from(frame) / 10.0),
+            ..Default::default()
+        };
+        let mut action = None;
+        let full = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                action = ui.horizontal(|ui| balance_tools(ui, &six)).inner;
+            });
+        });
+        (texts(&full.shapes), action)
+    };
+    let press = |p: egui::Pos2, pressed| egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let (shown, _) = run(Vec::new());
+    let menu = shown.iter().find(|t| t.0 == "6").expect("the count").1;
+    run(vec![egui::Event::PointerMoved(menu)]);
+    run(vec![press(menu, true)]);
+    let (_, opened) = run(vec![press(menu, false)]);
+    assert_eq!(opened, None, "opening picks nothing");
+    let (shown, _) = run(Vec::new());
+    let eight = shown
+        .iter()
+        .find(|t| t.0 == "8")
+        .unwrap_or_else(|| panic!("8 in the menu: {shown:?}"))
+        .1;
+    run(vec![egui::Event::PointerMoved(eight)]);
+    run(vec![press(eight, true)]);
+    let (_, picked) = run(vec![press(eight, false)]);
+    assert_eq!(picked, Some(BalanceAction::Count(8)));
+}
+
+/// With the Balance view off, the toolbar holds none of the balance's
+/// controls, even with a watch; on, it does (Hugh 129's spec, Vernon 208
+/// on #2984).
+#[test]
+fn the_balance_controls_leave_the_toolbar_with_the_view() {
+    let (mut app, base, _) = with_library("toolbar");
+    let ctx = themed();
+    for on in [false, true] {
+        app.bench.panes_view.poise_views.0 = [true, false, on];
+        let mut shapes = Vec::new();
+        for f in 0..2 {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(2400.0, 200.0),
+                )),
+                time: Some(f64::from(f)),
+                ..Default::default()
+            };
+            shapes = ctx
+                .run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.horizontal(|ui| app.poise_settings(ui));
+                    });
+                })
+                .shapes;
+        }
+        let t: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
+        let fields = t.iter().filter(|w| *w == "Balance").count();
+        assert_eq!(t.contains(&"Record Trial…".to_string()), on, "{on}: {t:?}");
+        // View's own Balance toggle, and the field while the view is on.
+        assert_eq!(fields, 1 + usize::from(on), "{on}: {t:?}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A frame of the Dynamic Poise pane's toolbar over its body, the Balance
+/// alone on, `events` in, a tenth of a second after the last: its shapes.
+fn pane_frame(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    frame: &mut u32,
+    events: Vec<egui::Event>,
+) -> Vec<egui::epaint::ClippedShape> {
+    *frame += 1;
+    app.bench.panes_view.poise_views.0 = [false, false, true];
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(1600.0, 900.0),
+        )),
+        events,
+        time: Some(f64::from(*frame) / 10.0),
+        ..Default::default()
+    };
+    ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.horizontal(|ui| app.poise_settings(ui));
+            app.poise_pane(ui);
+        });
+    })
+    .shapes
+}
+
+/// The Balance's input is worked out once a frame, never kept into the
+/// next: a count changed between two frames is drawn in the second
+/// (Vernon 208 on #2984).
+#[test]
+fn the_balance_drawn_follows_a_change_by_the_next_frame() {
+    let (mut app, base, _) = with_library("frames");
+    app.apply_balance_action(BalanceAction::Kind(Kind::Screws), None);
+    app.apply_balance_action(BalanceAction::Count(6), None);
+    let ctx = themed();
+    let mut frame = 0;
+    pane_frame(&mut app, &ctx, &mut frame, Vec::new());
+    let shapes = pane_frame(&mut app, &ctx, &mut frame, Vec::new());
+    assert_eq!(screws(&shapes).len(), 6);
+    app.apply_balance_action(BalanceAction::Count(8), None);
+    let shapes = pane_frame(&mut app, &ctx, &mut frame, Vec::new());
+    assert_eq!(screws(&shapes).len(), 8, "the next frame");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A count picked in the toolbar is drawn in the same frame: the toolbar
+/// comes before the drawing, and its press clears what the frame worked
+/// out (Vernon 208 on #2984).
+#[test]
+fn a_count_picked_in_the_toolbar_is_drawn_at_once() {
+    let (mut app, base, _) = with_library("press");
+    app.apply_balance_action(BalanceAction::Kind(Kind::Screws), None);
+    app.apply_balance_action(BalanceAction::Count(6), None);
+    let ctx = themed();
+    let mut frame = 0;
+    let press = |p: egui::Pos2, pressed| egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    pane_frame(&mut app, &ctx, &mut frame, Vec::new());
+    let shapes = pane_frame(&mut app, &ctx, &mut frame, Vec::new());
+    assert_eq!(screws(&shapes).len(), 6);
+    let menu = text_at(&shapes, "6");
+    pane_frame(
+        &mut app,
+        &ctx,
+        &mut frame,
+        vec![egui::Event::PointerMoved(menu)],
+    );
+    pane_frame(&mut app, &ctx, &mut frame, vec![press(menu, true)]);
+    pane_frame(&mut app, &ctx, &mut frame, vec![press(menu, false)]);
+    let shapes = pane_frame(&mut app, &ctx, &mut frame, Vec::new());
+    let eight = text_at(&shapes, "8");
+    pane_frame(
+        &mut app,
+        &ctx,
+        &mut frame,
+        vec![egui::Event::PointerMoved(eight)],
+    );
+    pane_frame(&mut app, &ctx, &mut frame, vec![press(eight, true)]);
+    let shapes = pane_frame(&mut app, &ctx, &mut frame, vec![press(eight, false)]);
+    assert_eq!(screws(&shapes).len(), 8, "the frame of the press");
+    let _ = std::fs::remove_dir_all(&base);
 }

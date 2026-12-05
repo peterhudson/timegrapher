@@ -743,12 +743,12 @@ fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
         ),
         "- The line over the picture states its size and fastest hour.".into(),
         "## Reading It".into(),
-        "- The heavy spot, in the box on the picture, is inferred: where the balance's heavy \
+        "- The heavy spot, in the row over the pictures, is inferred: where the balance's heavy \
      spot hangs when the wave is fastest, from each position's own amplitude."
             .into(),
         format!(
             "- Poise moves the rate least at {}° amplitude and the other way above it. So \
-     where any position may be near it, the box says the heavy spot is not stated.",
+     where any position may be near it, the row says the heavy spot is not stated.",
             timegrapher_core::figure_text::fixed_text(poise::NULL_AMPLITUDE_DEG, 1)
         ),
         "## Controls".into(),
@@ -769,7 +769,7 @@ fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
         "- Each wave has a line over the picture: filled points and a solid wave for the \
      lower amplitude, hollow and dashed for the higher."
             .into(),
-        "- The heavy spot's box, over the pictures, says whether one heavy spot fits both \
+        "- The Two Amplitudes row, over the pictures, says whether one heavy spot fits both \
      waves; Info says why, and the possible causes where it doesn't."
             .into(),
         "## The Balance".into(),

@@ -1411,6 +1411,16 @@ fn column_head_swatch(
     .on_hover_text(hint);
 }
 
+/// How far a figure column's heading text starts under its table's top:
+/// centred in its first line ([`column_head`]), for words beside the
+/// table to start level with it (Hugh 129 on #2967).
+pub(crate) fn head_text_top(ui: &egui::Ui) -> f32 {
+    let galley = ui.fonts_mut(|f| {
+        f.layout_no_wrap("Rate".into(), theme::semibold(12.5), egui::Color32::WHITE)
+    });
+    ((ui.spacing().interact_size.y - galley.size().y) / 2.0).max(0.0)
+}
+
 /// How wide a column's heading is in its own type.
 fn head_w(ui: &egui::Ui, text: &str) -> f32 {
     let font = theme::semibold(12.5);
@@ -1482,11 +1492,14 @@ fn table_grid(
         }
     };
     let mut tops = Vec::new();
+    // The row of the position being worked on now washed in the position
+    // teal (Hugh 129 on #2967), after the header's row.
+    let washed = washed_slot(ui, &slots);
     let grid = egui::Grid::new(id)
         .num_columns(5 + usize::from(dur))
         .spacing(Vec2::new(c.gap, 5.0))
         .min_col_width(c.narrowest())
-        .striped(true)
+        .with_row_color(crate::position_lanes::row_colours(ui, washed))
         .show(ui, |ui| {
             head_row(ui, &c, from_word, &be_hint);
             let mut status = status;
@@ -1567,6 +1580,16 @@ fn table_grid(
         crate::position_lanes::rows_hovered(ui, x, (&stops, tops), poise_hover_ids());
     }
     (!poise).then(|| table_notes(ui, t));
+}
+
+/// The grid row of the position being worked on now among `slots`,
+/// after the header's row (Hugh 129 on #2967).
+fn washed_slot(ui: &egui::Ui, slots: &[(Option<usize>, Option<Position>)]) -> Option<usize> {
+    let now = crate::position_lanes::now(ui.ctx())?;
+    slots
+        .iter()
+        .position(|(_, p)| p.map(|p| p.core()) == Some(now))
+        .map(|i| i + 1)
 }
 
 /// Where the Dynamic Poise pane keeps the stop hovered in its table or
@@ -2985,6 +3008,10 @@ pub fn csv_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDi
     }
     d
 }
+
+#[cfg(test)]
+#[path = "guided/wash_tests.rs"]
+mod wash_tests;
 
 #[cfg(test)]
 #[path = "guided_tests.rs"]

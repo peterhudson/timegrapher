@@ -875,6 +875,15 @@ positions test:
   While listening the table is read again every second, in the
   background, the last table staying on show until the next is ready.
 
+**The position worked on now** (#2967). While a guided test's step
+settles or is measured, or, in a free take, while listening, that
+position's row is washed in the positions teal at 10%, in place of its
+stripe: in this table, the table under a test and the Dynamic Poise
+table. Its name is lit to match, solid teal with dark text: the lane
+code on the Positions Test charts, the hour name on the Dial and the
+hour label on the Plot. Nothing is washed on an opened take, when not
+listening, or between steps. A hovered row keeps its grey outline.
+
 Under the banner, the table fills in as each position is measured, read
 with core `session::measure` as `session` does (rate on the input's
 measured clock when there is one): each position by name ("Crown Up
@@ -1060,13 +1069,16 @@ time measured at each position that would give one ("The 8 positions hold
 20 rate readings, and a ± needs 30, which 50 s measured at each position
 would give."); where a position holds fewer than its own least, it names
 the fewest too ("… as few as 2 at one position. A ± needs 3 at each
-position and 30 in all, which 50 s …"). The heavy spot is a facts box's one row on the picture,
+position and 30 in all, which 50 s …"). The heavy spot is a row under the headline,
 core's `heavy_spot_row` ("Heavy spot", "6H at the top, 180 ± 12°", or
-"Not stated"): on the plot in its top left, or its top right under the
-key where the wave or a point (its dot and a dot's width round it,
-#1963) runs under the left, else a bottom corner; where none is clear,
-the place over the fewest points; on the dial above the
-watch face, at the top left (#1537). Until then the space reads "Fitted
+"Not stated"), with any trial's **Trial** row under it: the headline, the
+grey chip and these rows start at one left edge, the headline's top level
+with the table header's text, in every view (Hugh 129's spec on #2967).
+Under them one caption line, each caption centred over its picture: the
+Dial's key ("Further out = faster, s/d") and the Balance's "Seen from the
+back"; the Plot keeps its key in itself. Side by side, and one over the
+other on a narrow pane, the Dial's case and the Balance's are drawn at one
+size, the smaller each would fit, so the two 12H names share a line. Before a fit the headline reads "Fitted
 once 5 positions are measured". **Info** shows `text`, the fit in full
 with its twice-round terms, the heavy spot or why it is not stated and
 its caveats, core's note on the amplitudes that show the heavy spot,
@@ -1101,8 +1113,8 @@ left, with Rate and Amplitude and one Average row (From Average and Beat Error
 stay in Info and Copy); over the picture one line per wave, its key (a
 filled point and solid line for the lower amplitude, a hollow point and
 dashed line for the higher) and core's `PoiseFit::wave_line`; over the
-pictures, not on them (two waves leave no corner clear), a facts box
-with core's two rows, `Comparison::heavy_rows`: **Heavy spot**
+pictures, not on them (two waves leave no corner clear), in the heavy
+spot's rows' place and on their edge, core's two rows, `Comparison::heavy_rows`: **Heavy spot**
 ("12H at the top, 6 ± 2°", or "Not stated") and **Two Amplitudes** ("one
 heavy spot fits both waves", "one heavy spot does not fit both waves", or
 "can't compare: " and why); the plot and
@@ -1119,16 +1131,19 @@ Compare With leaves out a test read with no position measured.
 **The balance seen from the back** (#2672). The Balance view draws the
 balance at rest in core's case outline mirrored (`poise_case::case_from_back`),
 crown at 9H as core's `poise_correction::crown_back_deg` puts it, "12H" at
-the top, titled "Seen from the back". Every place on it is core's
+the top, captioned "Seen from the back". Every place on it is core's
 `back_view_deg` of a bearing: the heavy spot's **Heavy** (filled) and
-**Light** (hollow, opposite), or "No heavy spot named". Under it, for the
-watch of the take on show, else the watch picked in Watches: the kind
+**Light** (hollow, opposite); with none named it draws neither, as the
+Heavy spot row says it (Hugh 129 on #2967). In the pane's toolbar after
+View, while Balance is on, for the watch of the take on show, else the
+watch picked in Watches (nothing is under the drawing): **Balance**, the kind
 (**Plain Rim**, **Screws**, **Screws with Washers**, **Nuts**, **Turning
 Weights**; each with core's `Kind::hint` as its hover), the count (core's
 `Kind::count_words`: **Screw Count**, **Nut Count** or **Weight Count**, 2
 to 24, evenly spaced when set; a kind with other parts starts at core's
 `Kind::first_count`: 16 screws, 4 nuts, 8 weights) for a kind with parts on
-the rim, and **Record Trial…**. Nuts (Rolex Microstella) and Turning Weights
+the rim, and **Record Trial…** (words, no icon). Folded into "…" on a
+narrow pane, they keep those names. Nuts (Rolex Microstella) and Turning Weights
 (Patek Philippe Gyromax) are Norm 92's ruling on #2704. Screws, nuts and
 weights are drawn on the rim, numbered by core's `Balance::numbers`
 (clockwise from 12H seen from the back), and dragged to their places; those
