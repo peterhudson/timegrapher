@@ -1,0 +1,44 @@
+# Chapter 3: Settings at Quartz Correction while a watch is heard, so the
+# input listening is being timed, with two inputs' clocks kept.
+output = "settings-quartz-correction.png"
+
+# 1 the page and its "?", 2 the input listening, timed, 3 a kept clock
+# and Forget.
+marks = [[1, 772, 194], [2, 1172, 238], [3, 1172, 330]]
+
+layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
+
+actions = [["sleep", 5], ["stand", "DU"], ["click", 571, 107], ["sleep", 12],
+           ["click", 1100, 19], ["sleep", 2], ["click", 424, 205], ["sleep", 2]]
+
+[data]
+corpus = "dd3235_DU_30min"
+file = "take_part01-001.flac"
+start = 300
+seconds = 80
+mode = "microphone"
+
+[[clock]]
+device = "USB Microphone"
+ppm = 12.5
+ppm_sd = 0.3
+span_s = 1500.0
+measured_utc = "2026-10-20T09:14:00Z"
+source = "measure"
+
+[[clock]]
+device = "Line In"
+ppm = -21.0
+ppm_sd = 0.4
+span_s = 1320.0
+measured_utc = "2026-11-02T16:40:00Z"
+source = "measure"
+
+[wait]
+exact = 1
+
+[window]
+size = [1800, 1000]
+
+[settings]
+overlays = [false, false, false]

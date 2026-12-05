@@ -167,11 +167,23 @@ impl TimegrapherApp {
 
     /// The input didn't open: why, kept for its row in Settings, and said.
     pub(super) fn input_failed(&mut self, e: &str) {
-        let m = format!("Can't open the input. {}", capture::explain_error(e));
+        let m = open_failure_words(e);
         self.bench.recording.input_fault = Some(m.clone());
         self.error(m);
     }
 }
+
+/// What the app says when an input won't open, for the system's reason
+/// `e`.
+pub(super) fn open_failure_words(e: &str) -> String {
+    format!("Can't open the input. {}", capture::explain_error(e))
+}
+
+/// The system's reason for an input unplugged while it opens, as cpal
+/// words it: the longest the app is given for an input that won't open,
+/// so Set Up the Microphone's status line keeps room for it.
+pub(super) const UNPLUGGED_REASON: &str =
+    "The requested device is no longer available. For example, it has been unplugged.";
 
 /// When live's first chunk read again took over, and why it was not
 /// ([`LiveAnalyzer::template_switch_s`],

@@ -435,6 +435,13 @@ def make(name, fig, corpus, clips, keep):
         with open(os.path.join(config, f"crash-{fig['crash']['at'].replace(':', '-')}.txt"), "w") as f:
             f.write(fig["crash"]["record"])
 
+    # Kept clocks, for Settings' Quartz Correction to list.
+    if "clock" in fig:
+        config = os.path.join(home, ".config", "timegrapher")
+        os.makedirs(config, exist_ok=True)
+        with open(os.path.join(config, "clocks.json"), "w") as f:
+            json.dump({"schema": "timegrapher.clocks/2", "devices": fig["clock"]}, f, indent=2)
+
     if "watch" in fig:
         watches_folder(home, fig, corpus)
     # The recording sits in ~/Recordings/<folder>, as a reader's would.

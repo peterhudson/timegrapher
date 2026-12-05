@@ -688,9 +688,8 @@ pub const GROUP_W: f32 = 560.0;
 /// A settings row's height, without a caption that wraps.
 pub const GROUP_ROW_H: f32 = 40.0;
 
-/// What sits under a settings row's name: its one-line caption, or a
-/// message about the setting in the caption's place, so a message never
-/// adds a line under the row.
+/// What sits under a settings row's name: its caption, or a message about
+/// the setting in the caption's place. Each is shown whole, wrapping.
 #[derive(Debug, Clone, Copy)]
 pub enum Caption<'a> {
     None,
@@ -745,15 +744,14 @@ fn name_and_caption(ui: &mut Ui, label: &str, caption: Caption, hint: &str) {
             ui.add(egui::Label::new(RichText::new(t).size(11.5).color(p.text_secondary)).wrap());
         }
         Caption::Alert(kind, t) => {
-            // As tall as a caption, one line cut short, so the row
-            // keeps its height; the row's hover says more.
+            // Whole, wrapping as a caption does, its icon level with the
+            // first line: a warning is never cut with "…" (#2965).
             ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
                 alert_icon(ui.painter(), rect.translate(Vec2::new(0.0, 1.0)), kind, p);
                 ui.add(
-                    egui::Label::new(RichText::new(t).size(11.5).color(p.text_secondary))
-                        .truncate(),
+                    egui::Label::new(RichText::new(t).size(11.5).color(p.text_secondary)).wrap(),
                 );
             });
         }

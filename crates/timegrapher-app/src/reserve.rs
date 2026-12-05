@@ -342,17 +342,33 @@ fn info_panel(ui: &mut egui::Ui, lines: &[String], max_h: f32) {
     theme::info_text(ui, id, ("Run", lines), max_h);
 }
 
-/// Before a run: one line of what to do, with a warning when the disk
-/// where the take is kept has too little room for a long run.
+/// Before a run: what to do, whole and wrapping, with a warning when the
+/// disk where the take is kept has too little room for a long run. Its
+/// room is the taller of its two forms at the pane's width, so the
+/// warning under it stays put as the words change (#2965).
 fn before_line(ui: &mut egui::Ui, free: Option<(u64, u64)>, card: &str, ready: bool) {
     let pal = theme::pal(ui);
-    let words = if ready {
-        format!("Wind fully, set the position on the {card} card, then press Start Test.")
-    } else {
-        "New Test sets a run up on a clear Bench.".to_string()
+    let set_up = format!("Wind fully, set the position on the {card} card, then press Start Test.");
+    let not_yet = "New Test sets a run up on a clear Bench.".to_string();
+    let w = ui.available_width();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let tall = |t: &str| {
+        ui.fonts_mut(|f| f.layout(t.to_string(), font.clone(), pal.text_secondary, w))
+            .size()
+            .y
     };
-    let mut line =
-        ui.add(egui::Label::new(RichText::new(words).color(pal.text_secondary)).truncate());
+    let h = tall(&set_up).max(tall(&not_yet));
+    let words = if ready { set_up } else { not_yet };
+    let mut line = ui
+        .allocate_ui_with_layout(
+            egui::vec2(w, h),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_min_size(egui::vec2(w, h));
+                ui.add(egui::Label::new(RichText::new(words).color(pal.text_secondary)).wrap())
+            },
+        )
+        .inner;
     if let Some((have, need)) = free {
         let room = format!(
             "{} free where the take is kept; a run of up to {} writes up to {} of sound.",
