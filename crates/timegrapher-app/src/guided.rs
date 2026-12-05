@@ -13,6 +13,7 @@ mod complication_grid;
 pub(crate) use complication_grid::complication_hover_ids;
 use complication_grid::{complication_grid, complication_text};
 mod free_grid;
+mod free_marks;
 mod heard;
 mod step_drawing;
 mod step_line;
@@ -21,10 +22,17 @@ mod words;
 use crate::app::Position;
 use crate::theme;
 use eframe::egui::{self, RichText, Vec2};
-use free_grid::free_grid;
+use free_grid::free_grid_marked;
 #[cfg(test)]
 pub(crate) use free_grid::row_hover;
+#[cfg(test)]
+use free_grid::{extra_rows, free_grid};
 pub use free_grid::{free_table, mark_ended_in_settle};
+pub(crate) use free_marks::poise_table;
+pub use free_marks::FreeMarks;
+use free_marks::{
+    duration_cell, free_pending_row, free_poise_table, settling_cell, Unread, NOT_MARKED,
+};
 pub(crate) use table_cols::poise_table_ws;
 use table_cols::{cols, live_cells, Cols};
 use timegrapher_core::clock::ClockFit;
@@ -1467,7 +1475,7 @@ fn table_grid(
     let names = crate::app::position::names(ui.ctx());
     // The Dynamic Poise table says how long each stop was read, as This
     // Take's does (Peter, 2026-11-18).
-    let dur = poise && !t.durations.is_empty();
+    let dur = poise && (!t.durations.is_empty() || t.free.is_some());
     let blank = |ui: &mut egui::Ui| {
         if dur {
             ui.label("");
@@ -1490,7 +1498,10 @@ fn table_grid(
                         ui.label(RichText::new(kind.shown_row(label, names)).color(pal.text))
                             .on_hover_text(also);
                         if let Some(w) = c.dur.filter(|_| dur) {
-                            right_in(ui, w, d, false, pal.text);
+                            // Back in a stop read, its settle counts down
+                            // (#2966).
+                            let left = t.free.as_ref().and_then(|m| m.left_in(kind, label));
+                            duration_cell(ui, w, (d, left));
                         }
                         right_in(ui, c.rate, rate, false, pal.text);
                         right_in(ui, c.from, from_mean, false, pal.text);
@@ -1507,8 +1518,12 @@ fn table_grid(
                     None => {
                         let label = p.map_or_else(String::new, |p| kind.row_label(p.core()));
                         let short = t.short.iter().find(|s| s.0 == label).map(|s| s.1);
+                        let free = t.free.as_ref().map(|m| Unread::of(m, &label, short));
                         let label = kind.shown_row(&label, names);
-                        pending_row(ui, (label, &c, dur, short), status.take(), live);
+                        match free {
+                            Some(u) => free_pending_row(ui, (label, &c), u),
+                            None => pending_row(ui, (label, &c, dur, short), status.take(), live),
+                        }
                     }
                 }
                 ui.end_row();
@@ -1893,7 +1908,7 @@ pub fn pane(
     phase: Option<Phase>,
     earlier: Option<&FullWind>,
     saved: Option<&FullWind>,
-    free: Option<&FreeTable>,
+    free: Option<(&FreeTable, &FreeMarks)>,
     live: Option<&FreeCell>,
     settle_s: f64,
     watch: bool,
@@ -1925,7 +1940,8 @@ pub fn pane(
         phase,
         earlier,
         saved,
-        free,
+        free: free.map(|f| f.0),
+        marks: free.map(|f| f.1),
         live,
         watch,
         note,
@@ -1948,6 +1964,8 @@ struct Body<'a> {
     earlier: Option<&'a FullWind>,
     saved: Option<&'a FullWind>,
     free: Option<&'a FreeTable>,
+    /// The take's marks beyond core's table (#2966).
+    marks: Option<&'a FreeMarks>,
     live: Option<&'a FreeCell>,
     watch: bool,
     note: Option<&'a str>,
@@ -2037,7 +2055,8 @@ impl Body<'_> {
             (None, Some(s)) => saved_test(ui, s),
             (None, None) => {
                 if let Some(f) = self.free {
-                    this_take(ui, f, self.card);
+                    let none = FreeMarks::default();
+                    this_take_marked(ui, (f, self.marks.unwrap_or(&none)), self.card);
                 }
             }
             _ => {}
@@ -2110,14 +2129,6 @@ fn saved_test(ui: &mut egui::Ui, s: &FullWind) {
     );
 }
 
-/// A Dynamic Poise table of a take's `readings` with no test on the
-/// Bench: its upright stops read again (#1619).
-pub(crate) fn poise_table(ui: &mut egui::Ui, readings: &[Reading], short: &[(String, f64)]) {
-    let mut t = table(readings, Kind::Poise);
-    t.short = short.to_vec();
-    table_grid(ui, ("poise", Kind::Poise), &t, None, None);
-}
-
 /// A test's table, filling in as each position is measured, with a word
 /// in the row under way; the banner has the seconds.
 pub(crate) fn test_table(
@@ -2165,7 +2176,14 @@ pub(crate) fn saved_read_line(ui: &mut egui::Ui, t: Option<&Test>, phase: Option
 
 /// This take's positions, as marked on the card, with what the table
 /// leaves out.
+#[cfg(test)]
 fn this_take(ui: &mut egui::Ui, f: &FreeTable, card: &str) {
+    this_take_marked(ui, (f, &FreeMarks::default()), card);
+}
+
+/// [`this_take`] with the take's marks `m`, the position settling counting
+/// down in its row (#2966).
+fn this_take_marked(ui: &mut egui::Ui, (f, m): (&FreeTable, &FreeMarks), card: &str) {
     heading(
         ui,
         "This Take",
@@ -2174,7 +2192,7 @@ fn this_take(ui: &mut egui::Ui, f: &FreeTable, card: &str) {
              the command line reads a take"
         ),
     );
-    free_grid(ui, f);
+    free_grid_marked(ui, f, m);
     let notes: Vec<String> = f.beat_error_note.iter().cloned().collect();
     fact_lines(ui, (f.beat_error_max.as_deref(), f.dvh), &notes);
 }
@@ -2329,6 +2347,11 @@ pub struct Table {
     /// Each row's time read, seconds, when the table is of readings taken
     /// here; empty for a saved test's results, which keep none.
     pub durations: Vec<f64>,
+    /// With no test on the Bench, a free take's marks: each stop with no
+    /// reading says what it has instead, settling, Ended in Settle or Not
+    /// marked, and the Duration column shows from the first mark (#2966).
+    /// None for a test and a saved test's results.
+    pub free: Option<FreeMarks>,
 }
 
 /// The table from the readings, with the figures `timegrapher session`
@@ -2438,6 +2461,7 @@ fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> T
         notes,
         durations: Vec::new(),
         short: Vec::new(),
+        free: None,
     }
 }
 

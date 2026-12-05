@@ -843,6 +843,15 @@ positions test:
   ended; on the strip that whole stretch is a settle band, live as
   reopened, whose hover says "Dial Up (DU) ended in Settle, 13 s: not
   read" (core `take::ENDED_IN_SETTLE`, #2159).
+- **The position settling** while you listen, after a move, says the
+  Settle counting down in its Duration cell, "Settling, 25 s" (core
+  `measure::Wait::Settling`, its hover the cards' sentence), from the
+  same count the Rate, Amplitude and Beat Error cards show, and then its
+  time climbing. Until the next table read gives it time it keeps
+  "Settling, 1 s", never "Not marked". A position already read keeps its
+  figures; only its Duration counts down. A 45° stop is listed from its
+  mark. Stopped or opened there is no countdown, and a guided test's row
+  keeps its own "Settling…" (#2966).
 - **Info**, pinned at the toolbar's right, opens a panel with those two
   rules, what Duration leaves out and when a position shows readings
   (#1528). It stays open or shut across launches.
@@ -1031,7 +1040,11 @@ the eight in the stand's order, each named by the hour ("Crown Down
 (9H)", core `Position::label`), with Rate, From Average, Amplitude and
 Beat Error, each but From Average with its ± as the Positions Test's
 table writes it, then an Average row; there is no Largest Difference, which is the six
-positions' figure. Beside it, or under it on a narrow pane, each rate is
+positions' figure. With no test on the Bench the table of the take's own
+stops shows from the first upright stop marked, with a Duration column;
+each stop with no reading says, as This Take does, the Settle counting
+down while it settles, "Ended in Settle", its time and "Under 10 s", or
+"Not marked" (#2966). Beside it, or under it on a narrow pane, each rate is
 drawn at its hour with its ± (one standard error) in magenta, on a line
 from 12H to 12H with a mark every 45°, or round a watch face with 12H at
 the top, further out when faster, and the average as a dotted ring,
