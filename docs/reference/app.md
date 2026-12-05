@@ -1033,8 +1033,8 @@ Beat Error, each but From Average with its ± as the Positions Test's
 table writes it, then an Average row; there is no Largest Difference, which is the six
 positions' figure. Beside it, or under it on a narrow pane, each rate is
 drawn at its hour with its ± (one standard error) in magenta, on a line
-from 12H to 12H with a mark every 45°, or round a watch face with 12H at
-the top, further out when faster, and the average as a dotted ring,
+from 12H to 12H with a mark every 45°, or round a watch face, further out
+when faster, and the average as a dotted ring,
 named "Average" with its rate. Once five stops are in, core's `poise::fit` draws the once-round wave in grey
 with a line to its fastest hour, and the line over the picture is its
 `short_text`, with, near 219.5°, a grey chip saying why the heavy spot is
@@ -1054,7 +1054,15 @@ key where the wave or a point (its dot and a dot's width round it,
 #1963) runs under the left, else a bottom corner; where none is clear,
 the place over the fewest points; on the dial above the
 watch face, at the top left (#1537). Until then the space reads "Fitted
-once 5 positions are measured". **Info** shows `text`, the fit in full
+once 5 positions are measured". The Dial turns as the watch sits in
+the stand with its dial facing you (#1993): while an upright stop is
+measured, in a test or a free take, the whole case, its lugs, crown and
+hour names' places, the points, rings and wave turn so that stop's hour is
+at the top (core `Position::top_deg`; the case by `Case::turned`), easing
+there over 0.3 s the short way round, only when the stop changes. The
+words stay upright. Lying flat, with no take, or on a take stopped or
+opened, it stays at the stop last read, else 12H at the top; a right-click
+on the dial offers Turn to 12H at the Top. The Plot is not turned. **Info** shows `text`, the fit in full
 with its twice-round terms, the heavy spot or why it is not stated and
 its caveats, core's note on the amplitudes that show the heavy spot,
 then the table's notes and the key to its grey beat errors. Copy writes the watch, the table in the pane's order

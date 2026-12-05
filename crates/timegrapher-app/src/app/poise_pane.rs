@@ -16,10 +16,13 @@ use timegrapher_core::position_names::hour_short_in;
 mod poise_balance;
 #[path = "poise_compare.rs"]
 mod poise_compare;
+#[path = "poise_turn.rs"]
+mod poise_turn;
 pub(super) use poise_balance::TrialState;
 use poise_balance::{BalanceAction, BalanceIn};
 pub(super) use poise_compare::CompareState;
 use poise_compare::Compared;
+use poise_turn::DialTurn;
 
 /// How the pane draws the rate by the hour at the top: along a line, or
 /// round a watch face.
@@ -188,6 +191,26 @@ impl TimegrapherApp {
             .filter(|t| t.kind == guided::Kind::Poise)
     }
 
+    /// The Dial turns to the stop being measured, the Position card's
+    /// while listening (#1993); with the take stopped or opened, to its
+    /// upright stop last read. Lying flat, or with no take on the Bench,
+    /// it stays where it is.
+    fn dial_follows(&self, ctx: &egui::Context) {
+        let stop = if self.bench.recording.live.is_none() {
+            None
+        } else if self.running() {
+            Some(self.shown_position().core())
+        } else {
+            self.stretches_heard()
+                .map(|(_, p)| p.core())
+                .filter(|p| p.top_deg().is_some())
+                .last()
+        };
+        let mut turn = DialTurn::get(ctx);
+        turn.follow(stop, ctx.input(|i| i.time));
+        turn.put(ctx);
+    }
+
     /// View's toggles: Plot, Dial and Balance, each on or off.
     fn poise_view_toggles(&mut self, ui: &mut egui::Ui) {
         theme::keep_next(ui);
@@ -345,6 +368,7 @@ impl TimegrapherApp {
         if self.poise_test().is_some() {
             self.bench.panes_view.results_rects[0] = Some(ui.max_rect());
         }
+        self.dial_follows(ui.ctx());
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         let phase = match (self.bench.test.guided.as_mut(), now) {
             (Some(t), Some(now)) if t.kind == guided::Kind::Poise => Some(t.tick(now)),
@@ -1333,6 +1357,9 @@ struct Dial {
     inner: f32,
     outer: f32,
     scale: (f64, f64, f64),
+    /// The hour at the top, degrees from 12H: the stop being measured
+    /// (#1993), 0 with 12H at the top.
+    top: f64,
 }
 
 impl Dial {
@@ -1341,36 +1368,26 @@ impl Dial {
         self.inner + ((r - lo) / (hi - lo)) as f32 * (self.outer - self.inner)
     }
 
-    /// The point `rad` out from the centre at `deg` round from 12H.
+    /// The point `rad` out from the centre at `deg` round from 12H, the
+    /// dial turned so the hour at [`Dial::top`] is at the top.
     fn at(&self, deg: f64, rad: f32) -> egui::Pos2 {
-        let a = deg.to_radians() as f32;
+        let a = (deg - self.top).to_radians() as f32;
         self.centre + Vec2::new(a.sin(), -a.cos()) * rad
     }
 }
 
-/// The dial: 12H at the top, each point at its hour, further out when
-/// faster; the mean as a dotted ring. The zero ring is not drawn, so the
-/// sign reads from the rings' numbers. Gives the stop under the pointer:
-/// the point nearest it in bearing, the pointer within the outer ring.
+/// The dial: the stop being measured at the top (#1993), else 12H, each
+/// point at its hour, further out when faster; the mean as a dotted ring.
+/// The zero ring is not drawn, so the sign reads from the rings' numbers.
+/// Gives the stop under the pointer: the point nearest it in bearing, the
+/// pointer within the outer ring.
 fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop> {
     let pal = theme::pal(ui);
+    let top = dial_top(ui, rect);
     let painter = ui.painter_at(rect);
     let small = egui::FontId::proportional(11.0);
     let (whole, (rect, label_at)) = (rect, dial_room(&painter, rect, pic));
-    let label_room = 30.0;
-    let (tall, wide) = case_reach();
-    // The case whole inside the room: its lugs top and bottom, and the
-    // crown with the 3H name past it at the right.
-    let outer = (rect.height() / 2.0 - label_room)
-        .min(rect.width() / 2.0 - label_room - 20.0)
-        .min(rect.height() / 2.0 / tall)
-        .min((rect.width() / 2.0 - label_room) / wide);
-    let dial = Dial {
-        centre: rect.center(),
-        inner: outer * 0.15,
-        outer,
-        scale: rate_scale(pic),
-    };
+    let (dial, dial_right) = dial_in(rect, pic, top);
     // The slowest point's bearing once there is a wave; till then, between
     // two stops.
     let all = pic.all_points();
@@ -1413,7 +1430,6 @@ fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
     dial_grid(&painter, &dial, pal, numbers, &keep_off);
     // The key at the dial's top right, past the 3H name, not the pane's
     // edge where the dial is narrower than its room (Hugh on #1794).
-    let dial_right = dial.centre.x + outer * wide + label_room;
     painter.text(
         egui::pos2(label_at.x.min(dial_right), label_at.y),
         egui::Align2::RIGHT_TOP,
@@ -1467,6 +1483,59 @@ fn draw_dial(ui: &egui::Ui, rect: egui::Rect, pic: &Picture<'_>) -> Option<Stop>
     dial_under(ui, (&dial, whole), &all)
 }
 
+/// The dial in `rect`, turned so the hour at `top` is at the top, and
+/// how far right its case and names reach: the case whole inside the
+/// room, with room round it for the hour names.
+fn dial_in(rect: egui::Rect, pic: &Picture<'_>, top: f64) -> (Dial, f32) {
+    let label_room = 30.0;
+    let (tall, wide) = case_reach(top);
+    // With 12H at the top, its lugs top and bottom, and the crown with
+    // the 3H name past it at the right.
+    let outer = (rect.height() / 2.0 - label_room)
+        .min(rect.width() / 2.0 - label_room - 20.0)
+        .min(rect.height() / 2.0 / tall)
+        .min((rect.width() / 2.0 - label_room) / wide);
+    let dial = Dial {
+        centre: rect.center(),
+        inner: outer * 0.15,
+        outer,
+        scale: rate_scale(pic),
+        top,
+    };
+    let right = dial.centre.x + outer * wide + label_room;
+    (dial, right)
+}
+
+/// The hour at the top the dial is drawn with in `rect` this frame, as
+/// it eases to the stop being measured (#1993); its menu, on a
+/// right-click, turns it back to 12H at the top.
+fn dial_top(ui: &egui::Ui, rect: egui::Rect) -> f64 {
+    let ctx = ui.ctx();
+    let now = ctx.input(|i| i.time);
+    let mut turn = DialTurn::get(ctx);
+    let names = super::position::names(ctx);
+    let twelve = hour_short_in(0.0, names);
+    ui.interact(rect, ui.id().with("poise dial menu"), egui::Sense::click())
+        .context_menu(|ui| {
+            if ui
+                .button(format!("Turn to {twelve} at the Top"))
+                .on_hover_text(format!(
+                    "Turn the dial back to {twelve} at the top; it turns to the stop again \
+                     when the next one is measured"
+                ))
+                .clicked()
+            {
+                turn.turn_to_twelve(now);
+                turn.put(ui.ctx());
+                ui.close();
+            }
+        });
+    if turn.turning(now) {
+        ctx.request_repaint();
+    }
+    turn.top(now)
+}
+
 /// The stop under the pointer on the dial: the point of `all` nearest it
 /// in bearing, the pointer inside `whole` and the outer ring.
 fn dial_under(
@@ -1480,8 +1549,9 @@ fn dial_under(
     if !inside || !whole.contains(pointer) || !ui.clip_rect().contains(pointer) {
         return None;
     }
-    // The pointer's bearing round from 12H, as [`Dial::at`] places them.
-    let bearing = f64::from(off.x.atan2(-off.y).to_degrees());
+    // The pointer's bearing round from 12H, as [`Dial::at`] places them,
+    // the dial turned.
+    let bearing = f64::from(off.x.atan2(-off.y).to_degrees()) + dial.top;
     let apart = |deg: f64| {
         let d = (deg - bearing).rem_euclid(360.0);
         d.min(360.0 - d)
@@ -1499,22 +1569,32 @@ fn mean_names(painter: &egui::Painter, names: &[(egui::Rect, &str)], pal: &theme
     }
 }
 
-/// How far the case reaches over the outer ring's radius: down to its
-/// lugs' tips, and out to the furthest hour name it moves (3H, past the
-/// crown).
-fn case_reach() -> (f32, f32) {
-    let case = poise_case::case(1.0);
-    let tall = case
-        .shapes
-        .iter()
-        .flatten()
-        .map(|p| p[1].abs())
-        .fold(0.0, f64::max);
+/// How far the case reaches over the outer ring's radius, turned so the
+/// hour at `top` is at the top (#1993): up and down, and across, to the
+/// furthest of its outline, its crown's end and the hour names it moves
+/// (3H past the crown, the 45° stops past the lugs). With 12H at the top:
+/// down to its lugs' tips, and out to 3H's name.
+fn case_reach(top: f64) -> (f32, f32) {
+    let case = poise_case::case(1.0).turned(top);
     let (n, step) = hours();
-    let wide = (0..n)
-        .filter_map(|i| poise_case::label_r(i as f64 * step, 1.0))
-        .fold(poise_case::reach(1.0), f64::max);
-    (tall as f32, wide as f32)
+    let names = (0..n).filter_map(|i| {
+        let deg = i as f64 * step;
+        let r = poise_case::label_r(deg, 1.0)?;
+        let a = deg.to_radians();
+        Some(poise_case::turned_point([r * a.sin(), -r * a.cos()], top))
+    });
+    let crown = poise_case::turned_point([poise_case::reach(1.0), 0.0], top);
+    let far = |i: usize| {
+        case.shapes
+            .iter()
+            .flatten()
+            .copied()
+            .chain(names.clone())
+            .chain([crown])
+            .map(|p| p[i].abs())
+            .fold(0.0, f64::max) as f32
+    };
+    (far(1), far(0))
 }
 
 /// The watch case behind the dial (#1762, Peter's version A), from core's
@@ -1527,7 +1607,7 @@ fn dial_case(ui: &egui::Ui, painter: &egui::Painter, dial: &Dial) {
         ui,
         painter,
         dial.centre,
-        &poise_case::case(f64::from(dial.outer)),
+        &poise_case::case(f64::from(dial.outer)).turned(dial.top),
     );
 }
 
@@ -1942,12 +2022,16 @@ fn clear_of(at: egui::Pos2, size: Vec2, others: &[egui::Rect]) -> bool {
 }
 
 /// View's hover, then its Plot's and Dial's, in the position names
-/// chosen: by the hour at the top, the Dial's top named "12H"; in Hour
-/// Down, which has no H, by the hour at the bottom, the Dial's top named
-/// as the picture labels it, "6D" (#2940, Hugh 131).
+/// chosen: by the hour at the top, the Dial's resting top named "12H"; in
+/// Hour Down, which has no H, by the hour at the bottom, the Dial's top
+/// named as the picture labels it, "6D" (#2940, Hugh 131). The Dial turns
+/// the stop being read to the top (#1993).
 fn view_hints(names: super::position::Names) -> (&'static str, &'static str, String) {
     let top = hour_short_in(0.0, names);
-    let dial = format!("Rate round a watch face, {top} at the top, further out when faster");
+    let dial = format!(
+        "Rate round a watch face, turned so the stop being read is at the top ({top} till \
+         one is), further out when faster"
+    );
     match names {
         super::position::Names::HourDown => (
             "The rate by the hour at the bottom, along a line or round a watch face, and the \
@@ -1989,6 +2073,10 @@ fn poise_new_test_hint(names: super::position::Names) -> String {
 #[cfg(test)]
 #[path = "poise_hover_tests.rs"]
 mod hover_tests;
+
+#[cfg(test)]
+#[path = "poise_turn_dial_tests.rs"]
+mod turn_dial_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2243,6 +2331,7 @@ mod tests {
             inner: 30.0,
             outer: 200.0,
             scale: (0.0, 20.0, 10.0),
+            top: 0.0,
         };
         let names = [hour_name_box(&dial, 0.0, Vec2::new(22.0, 13.0))];
         let number = Vec2::new(14.0, 13.0);
@@ -2376,6 +2465,7 @@ mod tests {
             inner: 30.0,
             outer: 200.0,
             scale: (0.0, 20.0, 10.0),
+            top: 0.0,
         };
         let texts = grid_texts(&dial, 0.0, &[]);
         let (outer, next_in) = (
@@ -2398,6 +2488,7 @@ mod tests {
             inner: 30.0,
             outer: 200.0,
             scale: (-20.0, 20.0, 10.0),
+            top: 0.0,
         };
         let number = |v: f64| chart_scale::axis_number(v, 10.0);
         // The slowest point at 6H, -10 s/d, and two others off the bearing.
@@ -2430,6 +2521,7 @@ mod tests {
             inner: 30.0,
             outer: 200.0,
             scale: (0.0, 20.0, 5.0),
+            top: 0.0,
         };
         let size = Vec2::new(60.0, 13.0);
         let (bearing, mean) = (180.0, 10.0);
@@ -2466,6 +2558,7 @@ mod tests {
             inner: 30.0,
             outer: 200.0,
             scale: (0.0, 20.0, 5.0),
+            top: 0.0,
         };
         let size = Vec2::new(60.0, 13.0);
         let (bearing, mean) = (180.0, 11.2);
@@ -2676,7 +2769,8 @@ mod tests {
         let (field, plot, dial) = view_hints(Names::HourDown);
         assert_eq!(
             dial,
-            "Rate round a watch face, 6D at the top, further out when faster"
+            "Rate round a watch face, turned so the stop being read is at the top (6D till one \
+             is), further out when faster"
         );
         assert_eq!(plot, "Rate along a line, the hour at the bottom across it");
         assert!(
@@ -2686,7 +2780,8 @@ mod tests {
         let (_, plot, dial) = view_hints(Names::Crown);
         assert_eq!(
             dial,
-            "Rate round a watch face, 12H at the top, further out when faster"
+            "Rate round a watch face, turned so the stop being read is at the top (12H till one \
+             is), further out when faster"
         );
         assert_eq!(plot, "Rate along a line, the hour at the top across it");
     }
