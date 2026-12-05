@@ -39,6 +39,10 @@ Each figure is a TOML file:
   ("2026-10-08 11.31 Dial Up", its start read as UTC), at `position`.
   The sound is hard-linked, so a step that rewrote a sound file in place
   would change the cached corpus file too; replace a file, never edit it.
+- `[[clock]]`: kept clocks, written to the app's `clocks.json` as
+  Settings' Quartz Correction lists them: `device`, `ppm`, `ppm_sd`,
+  `span_s`, `measured_utc` and `source`, as `timegrapher clock list`
+  shows each.
 - `[window]`: `size` in points, on a 1920x1080 screen.
 - `[settings]`: the app's settings, over the base ones: light, the strip
   across, the microphone already set up, no listening at launch, Keep

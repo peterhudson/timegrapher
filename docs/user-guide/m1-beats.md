@@ -40,6 +40,21 @@ Even-numbered beats are **Tick**, odd-numbered beats are **Tock**.
    whole number of beat periods between them, so a missed beat leaves a
    gap in the numbers, not a slip.
 
+**Auto's lock.** Listening on Auto, the rate guessed is kept, the
+**lock**, while the beats fit it. A pass where fewer than 3 in 4 beats at
+the locked rate are good asks a fresh guess; once guesses naming another
+rate hold for 3 s of passes, the lock is let go and the beats are found
+again at the new rate. After a pause, the lock that read the watch is
+put back. A rate set by hand is never let go.
+
+**A rate is shown only once it is heard.** On Auto, the Calibre card
+gives a beat rate where listening locked on to it, or where a watch is
+heard at it. Hiss or an empty stand reads "Auto" with no number, live,
+stopped and opened. Over a lock's first 10 s, a watch more than
+1000 s/d from every standard rate gets no rate in s/d: the Rate hover
+gives the beat rate heard, and the rate against the standard rate on
+each side.
+
 While listening, the last 4 s of sound go through the same steps every
 half second. A beat is added once it is a quarter of a second from the
 end of the sound, so each beat is measured once, with the same template.
@@ -86,4 +101,5 @@ You don't set any of this. It matters when you read:
 
 ---
 
-[Contents](README.md) · Next: [M2. Rate](m2-rate.md)
+Previous: [What the App Does on Its Own](m0-what-the-app-does-on-its-own.md) ·
+Next: [M2. Rate](m2-rate.md)

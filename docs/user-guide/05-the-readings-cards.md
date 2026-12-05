@@ -211,7 +211,7 @@ a repeat under the same conditions: its standard error.
   fewer borrows the scatter of the 30 nearest it in the take, so the
   amplitude's and beat error's ± appear after about a minute and the
   rate's after about 5 min of beats. The Rate figure's hover counts them
-  until then: "± after 5 min of beats; 12 of 30 so far".
+  until then: "± after 5 min of beats: it needs 30 rates of 10 s each, and has 12.".
 - [M7, The ± and Correlated Readings](m7-the-plus-minus.md) explains it
   in full.
 

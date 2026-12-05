@@ -1582,7 +1582,7 @@ impl TimegrapherApp {
                 hint: format!(
                     "This input's own clock runs {} ({:+.1} s/d on every rate), measured {} \
                      from {}. The Rate figure's hover gives the rate corrected for it, as True \
-                     Clock. The clock kept is under Settings > Microphone > Quartz Correction.",
+                     Clock. The clock kept is under Settings > Quartz Correction.",
                     ppm_words(c.ppm, c.ppm_sd),
                     c.rate_error_s_per_day(),
                     c.measured_utc,
