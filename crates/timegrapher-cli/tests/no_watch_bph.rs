@@ -377,6 +377,17 @@ fn long_under_ten_seconds_gives_no_figures_and_no_beats() {
         prof.extend(extra.iter().map(OsStr::new));
         let p = json(&config, &prof);
         assert!(p["a"].is_null() && p["b"].is_null(), "profile, {at}: {p}");
+        // Its text says why, as `analyze` does: no verdict yet under 10 s.
+        prof.retain(|a| *a != OsStr::new("--json"));
+        let text = tg(&config, &prof);
+        assert!(
+            text.contains("Beat regularity not assessed"),
+            "profile, {at}:\n{text}"
+        );
+        assert!(
+            !text.contains("Tick") && !text.contains("Tock"),
+            "profile, {at}:\n{text}"
+        );
 
         // The record check of the same sound: the rate as the session of
         // the take gives it, and no beats of a watch.
