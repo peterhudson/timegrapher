@@ -247,3 +247,61 @@ fn the_note_covers_every_beat_error_figure_that_leaves_a_row_out() {
     let d = text.lines().find(|l| l.starts_with("Largest Difference"));
     assert!(d.is_some_and(|l| l.ends_with(" 0.50")), "{text}");
 }
+
+/// The Dynamic Poise report's fit words name each hour as its header's
+/// names do: in Hour Down by the hour at the bottom, with no H anywhere
+/// in the report (#2940); in Crown by the hour at the top, as before.
+#[test]
+fn the_poise_reports_words_name_hours_as_chosen() {
+    use crate::position_names::PositionNames::{Crown, HourDown};
+    let s = crate::scenarios::steady_red(330.0, 0.0, 7);
+    let log = crate::scenarios::beat_log(&s, 7);
+    let readings: Vec<Reading> = Position::UPRIGHT
+        .iter()
+        .map(|&position| {
+            let mut m = session::measure(&log, None, 0.0, log.duration_s);
+            // Fastest with 6H at the top, so slowest at 12H.
+            let deg = position.top_deg().unwrap();
+            m.rate_s_per_day = Some(30.0 * (deg - 180.0).to_radians().cos());
+            Reading {
+                label: format!("{}.wav", position.code()),
+                position,
+                wind_h: None,
+                date: None,
+                notes: None,
+                duration_s: log.duration_s,
+                bph: 28_800,
+                bph_set: None,
+                bph_set_from: None,
+                measurement: m,
+                cycles: Vec::new(),
+                shape: None,
+                reference: None,
+            }
+        })
+        .collect();
+    let report = |names| {
+        let h = Header {
+            names,
+            ..Default::default()
+        };
+        poise(&h, &readings)
+    };
+    let crown = report(Crown);
+    assert!(crown.contains("6H at the top"), "{crown}");
+    let down = report(HourDown);
+    let h_code = |t: &str| {
+        t.as_bytes().windows(2).any(|w| {
+            (w[0].is_ascii_digit() && w[1] == b'H') || (w[0] == b'H' && w[1].is_ascii_digit())
+        })
+    };
+    assert!(!h_code(&down), "{down}");
+    assert!(!down.contains("at the top"), "{down}");
+    assert!(
+        down.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("(nearest 12 Down (12D))"),
+        "6H at the top is 12 Down: {down}"
+    );
+}
