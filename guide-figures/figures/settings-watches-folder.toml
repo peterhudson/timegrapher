@@ -3,11 +3,11 @@ output = "settings-watches-folder.png"
 
 # 1 Location and Show in File Manager, 2 what it holds, 3 Move Watches…,
 # 4 Choose Another….
-marks = [[1, 1150, 320], [2, 1150, 364], [3, 642, 440], [4, 780, 440]]
+marks = [[1, 1172, 268], [2, 1172, 312], [3, 664, 392], [4, 802, 392]]
 
 layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
 
-actions = [["sleep", 3], ["click", 1044, 19], ["sleep", 2], ["click", 424, 258], ["sleep", 3]]
+actions = [["sleep", 3], ["click", 1100, 19], ["sleep", 2], ["click", 424, 243], ["sleep", 3]]
 
 [wait]
 at_least = 5
