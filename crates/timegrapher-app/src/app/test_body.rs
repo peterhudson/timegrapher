@@ -98,7 +98,7 @@ pub(super) fn test_body(
         ui.vertical(|ui| {
             ui.set_width(main_w);
             if let (Some(t), Some(ph)) = (test, phase) {
-                if ph != guided::Phase::Finished {
+                if guided::shows_banner(t, ph) {
                     action = guided::banner(ui, t, ph, note);
                     ui.add_space(6.0);
                 }

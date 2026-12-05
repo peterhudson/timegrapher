@@ -200,6 +200,7 @@ impl TimegrapherApp {
     /// or not: read each position as it is measured, and keep what the
     /// strip marks.
     pub(super) fn guided_tick(&mut self, ctx: &egui::Context) {
+        self.note_take_carries_on();
         let Some(now) = self.bench.recording.live.as_ref().map(|l| l.duration_s()) else {
             return;
         };
@@ -890,17 +891,73 @@ impl TimegrapherApp {
                     self.change_position(p);
                 }
             }
+            // Ended whole: listening carries on to measure the last
+            // position again (#3012).
+            guided::Action::Redo if test.last_again().is_some() => {
+                self.bench.test.guided = Some(test);
+                return self.measure_last_again();
+            }
             guided::Action::Redo => test.redo(now),
             guided::Action::Pause => test.pause(now),
             guided::Action::Resume => test.resume(now),
             guided::Action::ClearEarlier => {}
         }
+        self.put_test_back(test, now);
+    }
+
+    /// `test` back on the Bench at `now`, the strip's not-used and
+    /// measured stretches and the mask following it.
+    fn put_test_back(&mut self, test: guided::Test, now: f64) {
         self.bench.test.guided_unused = test.unused(now);
         self.bench.test.guided_measured = test.measured(now);
         let began = test.began_s();
         self.note_test_span(began);
         self.bench.test.guided = Some(test);
         self.mask_engine();
+    }
+
+    /// Whether the take a guided test on the Bench ran in can carry on
+    /// listening, noted on the test for its banner each frame, before the
+    /// panes draw (#3012).
+    fn note_take_carries_on(&mut self) {
+        let on = self.can_resume();
+        if let Some(t) = self.bench.test.guided.as_mut() {
+            t.take_carries_on = on;
+        }
+    }
+
+    /// Restart on a test that ended whole (#3012): listening carries on
+    /// in its take, as Listen carries on a paused one, and once the input
+    /// has opened the test measures its last position again. Nothing
+    /// changes when the input doesn't open.
+    pub(super) fn measure_last_again(&mut self) {
+        if !self.can_resume() {
+            return;
+        }
+        self.resume_microphone();
+        self.when_opened(Self::last_again_opened);
+    }
+
+    /// The input opened for [`Self::measure_last_again`]: the test's last
+    /// position settles and is measured again from now.
+    fn last_again_opened(&mut self) {
+        if !self.running() {
+            return;
+        }
+        let Some(now) = self.bench.recording.live.as_ref().map(|l| l.duration_s()) else {
+            return;
+        };
+        let Some(mut test) = self.bench.test.guided.take() else {
+            return;
+        };
+        if test.measure_last_again(now) {
+            // Where the watch goes back to, noted in the take as a move.
+            let p = test.position();
+            if self.bench.take.position != p {
+                self.change_position(p);
+            }
+        }
+        self.put_test_back(test, now);
     }
 }
 

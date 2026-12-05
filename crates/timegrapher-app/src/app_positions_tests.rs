@@ -2804,3 +2804,70 @@ fn hovers_over(
     hovers.dedup();
     hovers
 }
+
+/// Ended whole, the Positions Test's Restart carries listening on in its
+/// take and measures Crown Right again once the input opens (#3012). An
+/// input that doesn't open leaves the test as it ended.
+#[test]
+fn restart_after_the_sixth_position_carries_on_and_measures_it_again() {
+    let base = std::env::temp_dir().join(format!("tg-app-guided-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let mut app = synthetic(20.0, 0.0);
+    app.session.listen();
+    let tx = queued_capture(&mut app, &base);
+    let end = app.bench.recording.live.as_ref().unwrap().duration_s();
+    let mut test = guided::Test::new().timed(0.5, 2.0);
+    let mut t = end - 18.0;
+    test.tick(t);
+    for i in 0..guided::ORDER.len() {
+        t += 2.75;
+        assert_eq!(test.tick(t), guided::Phase::Turn, "position {i}");
+        if i + 1 < guided::ORDER.len() {
+            test.advance(t);
+        }
+    }
+    app.bench.test.guided = Some(test);
+    let ctx = egui::Context::default();
+    app.guided_tick(&ctx);
+    assert!(app.session.paused(), "ended, listening stopped");
+    // The next frame, paused: the frame notes the take can carry on.
+    app.guided_tick(&ctx);
+    fn finished(a: &TimegrapherApp) -> &guided::Test {
+        a.bench.test.guided.as_ref().unwrap()
+    }
+    assert_eq!(finished(&app).last_again(), Some(5), "{:?}", app.message);
+    let now = app.bench.recording.live.as_ref().unwrap().duration_s();
+    // The input fails to open: the test stays as it ended.
+    let answer = app.resume_opening();
+    app.apply_guided_action(guided::Action::Redo, now);
+    answer.send(Err("gone".into())).unwrap();
+    app.poll();
+    assert!(!app.running());
+    assert_eq!(finished(&app).readings.as_ref().map(Vec::len), Some(6));
+    // It opens: listening carries on, and Crown Right settles again.
+    app.guided_tick(&ctx);
+    let answer = app.resume_opening();
+    app.apply_guided_action(guided::Action::Redo, now);
+    assert!(finished(&app).readings.is_some(), "waits for the input");
+    let (c, _audio) = super::tests::quiet_input(&base.join("again"));
+    answer.send(Ok(c)).unwrap();
+    app.poll();
+    assert!(app.running(), "{:?}", app.message);
+    let again = finished(&app);
+    assert!(again.readings.is_none());
+    assert_eq!((again.step, again.stretches().len()), (5, 5));
+    assert_eq!(again.readings_so_far().len(), 5, "the old Crown Right gone");
+    assert_eq!(again.position(), Position::CrownRight);
+    assert_eq!(
+        app.bench.take.position,
+        Position::CrownRight,
+        "the watch back there"
+    );
+    let at = app.bench.recording.live.as_ref().unwrap().duration_s();
+    let test = app.bench.test.guided.as_mut().unwrap();
+    assert!(matches!(test.tick(at), guided::Phase::Settling(_)));
+    app.stop();
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&base);
+}
