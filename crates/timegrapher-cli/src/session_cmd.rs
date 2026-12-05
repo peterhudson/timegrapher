@@ -1674,6 +1674,29 @@ fn print_notes(s: &Session) {
     println!();
 }
 
+/// A state of wind's line in the text output: Witschi's characteristic
+/// values, then the largest beat error with its ± where its position's
+/// figure has one (core [`StateIndices::beat_error_max_words`], #2893).
+fn state_line(st: &timegrapher_core::session::StateIndices, names: PositionNames) -> String {
+    format!(
+        "{:<21} X {} s/d (H {}, V {}); D {} s/d, {} deg; DVH {} s/d, {} deg; Di {} s/d; largest beat error {}",
+        {
+            let w = wind_state(st.wind_h);
+            w[..1].to_uppercase() + &w[1..]
+        },
+        signed(st.x, 1),
+        signed(st.xh, 1),
+        signed(st.xv, 1),
+        opt(st.d_rate, 1),
+        opt(st.d_amplitude, 0),
+        signed(st.dvh_rate, 1),
+        signed(st.dvh_amplitude, 0),
+        signed(st.di, 1),
+        st.beat_error_max_words(names)
+            .unwrap_or_else(|| "-".into())
+    )
+}
+
 /// Each reading's states, the wind states, isochronism and Im, Ie.
 fn print_states(s: &Session) {
     let r = &s.report;
@@ -1688,23 +1711,7 @@ fn print_states(s: &Session) {
     }
     println!();
     for st in &r.states {
-        println!(
-            "{:<21} X {} s/d (H {}, V {}); D {} s/d, {} deg; DVH {} s/d, {} deg; Di {} s/d; largest beat error {}",
-            {
-                let w = wind_state(st.wind_h);
-                w[..1].to_uppercase() + &w[1..]
-            },
-            signed(st.x, 1),
-            signed(st.xh, 1),
-            signed(st.xv, 1),
-            opt(st.d_rate, 1),
-            opt(st.d_amplitude, 0),
-            signed(st.dvh_rate, 1),
-            signed(st.dvh_amplitude, 0),
-            signed(st.di, 1),
-            st.beat_error_max_words(s.names)
-                .unwrap_or_else(|| "-".into())
-        );
+        println!("{}", state_line(st, s.names));
     }
     for i in &r.isochronism {
         println!(
@@ -1745,6 +1752,41 @@ fn print_findings(r: &SessionReport, readings: &[Reading], names: PositionNames)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The state line gives the largest beat error with its position's ±,
+    /// rounded up as core writes it, and the figure alone where that
+    /// position has none (Vernon 211 on #2995, #2893).
+    #[test]
+    fn the_state_line_gives_the_largests_pm() {
+        use timegrapher_core::session::{sourced_indices, BeatErrorSource::Unlock, FigureSes};
+        let row = |p, be, se| {
+            let ses = FigureSes {
+                beat_error: se,
+                ..FigureSes::NONE
+            };
+            (p, Some(1.0), Some(280.0), Some(be), Some(Unlock), ses)
+        };
+        let line = |se| {
+            let st = sourced_indices(
+                Some(0.0),
+                &[
+                    row(Position::CH, 0.2, Some(0.01)),
+                    row(Position::H6, 0.7, se),
+                ],
+            );
+            state_line(&st, PositionNames::Crown)
+        };
+        let with = line(Some(0.031));
+        assert!(
+            with.ends_with("; largest beat error 0.70 ± 0.04 ms in Crown Left (CL, 6H)"),
+            "{with}"
+        );
+        let bare = line(None);
+        assert!(
+            bare.ends_with("; largest beat error 0.70 ms in Crown Left (CL, 6H)"),
+            "{bare}"
+        );
+    }
 
     /// The progress line names the position in words with its common
     /// code, as the report's table does, never a Witschi code alone (#2096).

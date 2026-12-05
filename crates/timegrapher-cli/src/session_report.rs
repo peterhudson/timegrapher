@@ -410,7 +410,7 @@ fn indices_table(states: &[StateIndices], names: PositionNames) -> String {
                 st.beat_error_max_words(names)
                     .map_or_else(|| "-".into(), |w| esc(&w))
             },
-            "largest unsigned beat error over the positions, ms, with its ± where its position's figure has one, and its position",
+            "largest unsigned beat error over the positions, ms, with its ± where there is one, and the position it was read in",
         ),
     ];
     for (name, f, what) in rows {
@@ -994,6 +994,42 @@ mod tests {
         assert_eq!(bars.len(), 1, "{svg}");
         let want = format!(r#"<line class="pm" x1="{:.1}" x2="{:.1}""#, x(0.0), x(0.18));
         assert!(svg.contains(&want), "{want} in {svg}");
+    }
+
+    /// The characteristic values' Largest beat error row gives the
+    /// largest with its position's ±, as core writes it, and the figure
+    /// alone where that position has none (Vernon 211 on #2995, #2893).
+    #[test]
+    fn the_largest_beat_error_row_gives_its_pm() {
+        use timegrapher_core::session::{BeatErrorSource::Unlock, FigureSes};
+        let row = |p, be, se| {
+            let ses = FigureSes {
+                beat_error: se,
+                ..FigureSes::NONE
+            };
+            (p, Some(1.0), Some(280.0), Some(be), Some(Unlock), ses)
+        };
+        let table = |se| {
+            let st = session::sourced_indices(
+                Some(0.0),
+                &[
+                    row(Position::CH, 0.2, Some(0.01)),
+                    row(Position::H6, 0.7, se),
+                ],
+            );
+            indices_table(&[st], PositionNames::Crown)
+        };
+        let cell = |t: &str| {
+            let at = t.find("<tr><th>Largest beat error</th>").unwrap();
+            let td = &t[at..];
+            let from = td.find(r#"<td class="num">"#).unwrap() + r#"<td class="num">"#.len();
+            td[from..from + td[from..].find("</td>").unwrap()].to_string()
+        };
+        assert_eq!(
+            cell(&table(Some(0.031))),
+            "0.70 ± 0.04 ms in Crown Left (CL, 6H)"
+        );
+        assert_eq!(cell(&table(None)), "0.70 ms in Crown Left (CL, 6H)");
     }
 
     fn reading(ppm: Option<f64>, position: Position) -> Reading {
