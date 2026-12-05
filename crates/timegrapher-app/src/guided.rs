@@ -1101,7 +1101,7 @@ fn titles(test: &Test) -> Vec<String> {
     let n = test.order().len();
     let mut out: Vec<String> = (0..n).map(|i| step_title_at(test, i)).collect();
     out.extend((0..n).map(|i| turn_title(test, i)));
-    out.push(format!("{} done", test.kind.name()));
+    out.push(finished_title(test));
     out
 }
 
@@ -1131,6 +1131,22 @@ fn turn_title(test: &Test, i: usize) -> String {
 /// settling and measuring the position is.
 fn phase_words(test: &Test, phase: Phase) -> (String, String, f32) {
     phase_words_at(test, test.step, phase)
+}
+
+/// The finished test's title: "Positions Test done".
+fn finished_title(test: &Test) -> String {
+    format!("{} done", test.kind.name())
+}
+
+/// The finished test's line while its last step `last` can be measured
+/// again (#3012, Hugh 139).
+fn again_words(test: &Test, last: usize) -> String {
+    format!(
+        "To measure {} again, put the watch back {} and press Restart {} Measurement.",
+        test.step_name(last),
+        test.step_state(last),
+        test.step_code(last)
+    )
 }
 
 /// [`phase_words`] at step `step`.
@@ -1213,7 +1229,12 @@ fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f3
                 1.0,
             ),
         },
-        Phase::Finished => (format!("{} done", test.kind.name()), String::new(), 1.0),
+        Phase::Finished => (
+            finished_title(test),
+            test.last_again()
+                .map_or_else(String::new, |last| again_words(test, last)),
+            1.0,
+        ),
     }
 }
 

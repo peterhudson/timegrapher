@@ -1,11 +1,12 @@
 //! The step panel's line of what happens next, and the chips for each
 //! position after it: done, under way and to come.
 
-use super::{phase_words_at, theme, Kind, Phase, Test};
+use super::{again_words, phase_words_at, theme, Kind, Phase, Test};
 use eframe::egui::{self, RichText, Vec2};
 
 /// Every line of what happens next the step panel can show in `test`,
-/// at each step settling, measuring, paused and waiting to be turned.
+/// at each step settling, measuring, paused and waiting to be turned,
+/// and once finished with its last step to measure again (#3012).
 fn details(test: &Test) -> Vec<String> {
     let phases = [
         Phase::Settling(test.settle_s),
@@ -13,8 +14,10 @@ fn details(test: &Test) -> Vec<String> {
         Phase::Paused,
         Phase::Turn,
     ];
-    (0..test.order().len())
+    let n = test.order().len();
+    (0..n)
         .flat_map(|i| phases.map(|ph| phase_words_at(test, i, ph).1))
+        .chain(n.checked_sub(1).map(|last| again_words(test, last)))
         .collect()
 }
 

@@ -919,7 +919,7 @@ impl TimegrapherApp {
     /// Whether the take a guided test on the Bench ran in can carry on
     /// listening, noted on the test for its banner each frame, before the
     /// panes draw (#3012).
-    pub(super) fn note_take_carries_on(&mut self) {
+    fn note_take_carries_on(&mut self) {
         let on = self.can_resume();
         if let Some(t) = self.bench.test.guided.as_mut() {
             t.take_carries_on = on;

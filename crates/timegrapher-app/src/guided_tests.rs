@@ -2594,7 +2594,14 @@ fn a_finished_test_measures_its_last_position_again() {
     assert_eq!(t.last_again(), Some(5));
     let last = t.stretches()[5];
     assert_eq!(last, (Position::CrownRight, 520.0, 580.0));
+    // As the app leaves it, waiting to read its saved take again (#1958).
+    t.saved_read = SavedRead::Pending;
     assert!(t.measure_last_again(700.0));
+    assert_eq!(
+        t.saved_read,
+        SavedRead::NotRead,
+        "no read of the saved take while it runs"
+    );
     assert_eq!(t.last_again(), None, "running again");
     assert!(t.readings.is_none());
     assert_eq!(t.step, 5);
@@ -2658,6 +2665,10 @@ fn a_finished_test_keeps_restart_for_its_last_position_in_its_place() {
         "{done:?}"
     );
     assert_eq!(restart_x(&done, "Restart CR Measurement"), first);
+    // Never blank while it waits: what pressing it is for (Hugh 139).
+    let again = "To measure Crown Right again, put the watch back crown right and press \
+                 Restart CR Measurement.";
+    assert!(done.iter().any(|(s, _)| s == again), "{done:?}");
     // The last measured, waiting to be read: Restart is there too.
     let mut t = ended_whole(20.0, 60.0);
     t.take_carries_on = true;

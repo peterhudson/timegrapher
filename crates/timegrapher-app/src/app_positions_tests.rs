@@ -2831,7 +2831,8 @@ fn restart_after_the_sixth_position_carries_on_and_measures_it_again() {
     let ctx = egui::Context::default();
     app.guided_tick(&ctx);
     assert!(app.session.paused(), "ended, listening stopped");
-    app.note_take_carries_on();
+    // The next frame, paused: the frame notes the take can carry on.
+    app.guided_tick(&ctx);
     fn finished(a: &TimegrapherApp) -> &guided::Test {
         a.bench.test.guided.as_ref().unwrap()
     }
@@ -2845,7 +2846,7 @@ fn restart_after_the_sixth_position_carries_on_and_measures_it_again() {
     assert!(!app.running());
     assert_eq!(finished(&app).readings.as_ref().map(Vec::len), Some(6));
     // It opens: listening carries on, and Crown Right settles again.
-    app.note_take_carries_on();
+    app.guided_tick(&ctx);
     let answer = app.resume_opening();
     app.apply_guided_action(guided::Action::Redo, now);
     assert!(finished(&app).readings.is_some(), "waits for the input");
@@ -2856,6 +2857,7 @@ fn restart_after_the_sixth_position_carries_on_and_measures_it_again() {
     let again = finished(&app);
     assert!(again.readings.is_none());
     assert_eq!((again.step, again.stretches().len()), (5, 5));
+    assert_eq!(again.readings_so_far().len(), 5, "the old Crown Right gone");
     assert_eq!(again.position(), Position::CrownRight);
     assert_eq!(
         app.bench.take.position,
