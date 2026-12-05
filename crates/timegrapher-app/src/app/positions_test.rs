@@ -776,6 +776,22 @@ impl TimegrapherApp {
         self.bench.panes_view.positions_info = info;
     }
 
+    /// Keep for this frame's tables and pictures the position being
+    /// worked on now (Hugh 129 on #2967): the guided test's step while its
+    /// `phase` (in this pane's test) settles or measures, else the Current
+    /// Position of a free take while it listens.
+    pub(super) fn note_worked_on(&self, ctx: &egui::Context, phase: Option<guided::Phase>) {
+        let test = self
+            .bench
+            .test
+            .guided
+            .as_ref()
+            .map(|t| (t.position().core(), phase));
+        let free = self.bench.take.position.core();
+        let now = crate::position_lanes::worked_on(self.running(), test, free);
+        crate::position_lanes::set_now(ctx, now);
+    }
+
     pub(super) fn positions_pane(&mut self, ui: &mut egui::Ui) {
         self.bench.panes_view.results_rects[0] = Some(ui.max_rect());
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
@@ -787,6 +803,10 @@ impl TimegrapherApp {
             _ => None,
         };
         let phase = self.shown_phase(phase);
+        self.note_worked_on(
+            ui.ctx(),
+            phase.filter(|_| self.bench.test.guided.as_ref().is_some_and(ours)),
+        );
         let free = if self.bench.test.guided.is_none() {
             self.free_table_shown(ui.ctx())
         } else {
@@ -813,13 +833,17 @@ impl TimegrapherApp {
         // Set up as the 24 hours after half with no full-wind test to set
         // it against: said here, and Start Test waits.
         let note = self.start_test_why_not();
+        let marks = free
+            .as_ref()
+            .map(|f| self.free_marks(f))
+            .unwrap_or_default();
         let action = guided::pane(
             ui,
             self.bench.test.guided.as_ref().filter(|t| ours(t)),
             phase,
             self.bench.test.guided_earlier.as_ref(),
             self.bench.test.guided_saved.as_ref(),
-            free.as_ref(),
+            free.as_ref().map(|f| (f, &marks)),
             live.as_ref(),
             self.session.settle_len(),
             self.open_watch().is_some(),

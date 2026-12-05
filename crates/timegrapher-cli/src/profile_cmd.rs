@@ -46,7 +46,15 @@ pub fn run(file: &Path, o: &Options) -> Result<(), String> {
     let env = timegrapher_core::dsp::envelope(&audio.samples, fs, &o.cfg.envelope);
     let amp = &o.cfg.amplitude;
     let w = timegrapher_core::amplitude::profile_window_at(&a.amplitude_windows, to, 2.0 * beat);
-    let profiles = profile::profiles(&env, fs, &a.beats, 2.0 * beat, from, to, amp, w);
+    // No Tick or Tock where no watch is heard, or none yet under the
+    // 10 s its verdict waits for (`Summary::heard_as_watch`): the peaks
+    // found are noise, as `analyze` counts no beats of a watch there
+    // (#2944).
+    let profiles = if a.summary.heard_as_watch() {
+        profile::profiles(&env, fs, &a.beats, 2.0 * beat, from, to, amp, w)
+    } else {
+        [None, None]
+    };
     if let Some(p) = o.svg {
         std::fs::write(p, svg(&profiles, file, from, to, o.cfg.amplitude.lift_deg))
             .map_err(|e| format!("{}: {e}", p.display()))?;
@@ -77,7 +85,16 @@ pub fn run(file: &Path, o: &Options) -> Result<(), String> {
         for p in profiles.iter().flatten() {
             print_side(p);
         }
-        if profiles.iter().all(Option::is_none) {
+        // Where no watch is heard, `analyze`'s own line for it: no regular
+        // beat found, or no verdict yet under 10 s (as `shape`, #2371).
+        let unheard = (!a.summary.heard_as_watch())
+            .then(|| {
+                crate::no_watch_line(&a.summary).or_else(|| crate::regularity_line(&a.summary))
+            })
+            .flatten();
+        if let Some(line) = unheard {
+            println!("{line}");
+        } else if profiles.iter().all(Option::is_none) {
             println!("No beats clean enough for a profile in this stretch.");
         }
     }

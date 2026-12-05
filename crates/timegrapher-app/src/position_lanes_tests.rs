@@ -313,3 +313,55 @@ fn the_averages_names_never_overlap() {
         }
     }
 }
+
+/// The position worked on has its lane's code lit on every chart, and no
+/// other lane's (Hugh 129 on #2967, Vernon 208 on #2984).
+#[test]
+fn the_lane_worked_on_is_lit_in_every_chart() {
+    use timegrapher_core::session::Position;
+    let saved = halves();
+    let lit = |now: Option<Position>| {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(2000.0, 1000.0));
+        let mut out = None;
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            out = Some(ctx.run(input, |ctx| {
+                crate::position_lanes::set_now(ctx, now);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    pane(
+                        ui,
+                        None,
+                        None,
+                        None,
+                        Some(&saved),
+                        None,
+                        None,
+                        20.0,
+                        true,
+                        None,
+                        ("Current Position", false, [true; 3], false),
+                    );
+                });
+            }));
+        }
+        out.unwrap()
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.fallback_color == theme::ON_TEAL => {
+                    Some(t.galley.text().to_string())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let cu = lit(Some(Position::H3));
+    assert!(cu.len() >= 3, "a lit code on each chart: {cu:?}");
+    assert!(cu.iter().all(|c| c == "CU"), "{cu:?}");
+    assert!(lit(None).is_empty());
+}

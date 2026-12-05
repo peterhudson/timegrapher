@@ -855,9 +855,6 @@ const CAPTION_FIT_W: f32 = 118.0;
 /// it, else narrower, the beat rates then in the Calibre menu.
 const CALIBRE_ROOMY_W: f32 = 250.0;
 const CALIBRE_COMPACT_W: f32 = 126.0;
-/// The narrowest Calibre card's controls row that holds the beat rate
-/// and the lift side by side.
-const TWO_FIELDS_W: f32 = CALIBRE_ROOMY_W - 2.0 * 16.0;
 /// The Current Position card's picture, and on a compact card.
 const POSITION_PIC: f32 = 46.0;
 const POSITION_PIC_COMPACT: f32 = 40.0;
@@ -3544,6 +3541,10 @@ mod replay_tests;
 #[cfg(test)]
 #[path = "app_cards_tests.rs"]
 mod cards_tests;
+
+#[cfg(test)]
+#[path = "app_settle_row_tests.rs"]
+mod settle_row_tests;
 
 #[cfg(test)]
 #[path = "app_watch_line_tests.rs"]

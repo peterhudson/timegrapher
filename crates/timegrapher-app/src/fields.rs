@@ -152,10 +152,23 @@ fn typed_framed(
     let kept = ui.data_mut(|d| d.get_temp::<String>(buf));
     let fresh = kept.is_none();
     let mut text = kept.unwrap_or_else(|| shown.to_string());
+    // Without its own frame it sits in a field's ([`combo_frame`]), its
+    // text against the ▾'s room on the right: no right margin of its own.
+    let margin = if frame {
+        egui::Margin::symmetric(4, 2)
+    } else {
+        egui::Margin {
+            left: 4,
+            right: 0,
+            top: 2,
+            bottom: 2,
+        }
+    };
     let resp = ui.add(
         egui::TextEdit::singleline(&mut text)
             .id(id)
             .frame(frame)
+            .margin(margin)
             .desired_width(width),
     );
     let mut typed = None;
@@ -257,8 +270,9 @@ pub fn combo(
 }
 
 /// What a typed-or-picked field adds to the width of its words: the room
-/// left of them and its ▾ ([`combo_frame`]), and the text box's margins.
-pub const COMBO_CHROME_W: f32 = 10.0 + ARROW_W + 8.0;
+/// left of them and its ▾ ([`combo_frame`]), and the text box's left
+/// margin ([`typed_framed`]).
+pub const COMBO_CHROME_W: f32 = 10.0 + ARROW_W + 4.0;
 
 /// The ▾'s part of a typed-or-picked field, at its right.
 const ARROW_W: f32 = 24.0;
