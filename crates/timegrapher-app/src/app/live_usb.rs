@@ -12,6 +12,8 @@ pub(super) struct LiveUsb {
     sample_rate: u32,
     /// A measurement under way, of the first so many seconds.
     job: Option<(f64, Receiver<LiveClock>)>,
+    /// The recording's breaks already cut at.
+    cut: usize,
     /// The clock and kept correction the readings were last put on.
     applied: Option<(LiveClock, Option<f64>)>,
 }
@@ -22,6 +24,7 @@ impl LiveUsb {
             live: usbclock::Live::new(sample_rate),
             sample_rate,
             job: None,
+            cut: 0,
             applied: None,
         }
     }
@@ -29,6 +32,16 @@ impl LiveUsb {
     /// The samples after those heard so far.
     pub(super) fn push(&mut self, block: &[f32]) {
         self.live.push(block);
+    }
+
+    /// Cut the lines' sound at the recording's breaks, `breaks`, all of
+    /// them so far: at each one's frame, where the saved take is cut, so
+    /// a reading now is the one the take saved now reads (#2991).
+    pub(super) fn cut_at_breaks(&mut self, breaks: &[timegrapher_core::recorder::Break]) {
+        for b in breaks.iter().skip(self.cut) {
+            self.live.cut_at(b.frame as usize);
+        }
+        self.cut = self.cut.max(breaks.len());
     }
 
     /// Take a finished measurement in, and start the one due.
@@ -46,10 +59,17 @@ impl LiveUsb {
             self.job = None;
         }
         if let Some(over_s) = self.live.due() {
-            let (x, fs) = (self.live.samples(over_s).to_vec(), self.sample_rate);
+            let parts: Vec<Vec<f32>> = self
+                .live
+                .samples(over_s)
+                .into_iter()
+                .map(<[f32]>::to_vec)
+                .collect();
+            let fs = self.sample_rate;
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let _ = tx.send(usbclock::measure_at(&x, fs, over_s));
+                let parts: Vec<&[f32]> = parts.iter().map(Vec::as_slice).collect();
+                let _ = tx.send(usbclock::measure_at(&parts, fs, over_s));
             });
             self.job = Some((over_s, rx));
         }
@@ -76,6 +96,9 @@ impl TimegrapherApp {
         let Some(u) = self.bench.recording.live_usb.as_mut() else {
             return;
         };
+        if let Some(r) = self.session.recorder.as_ref() {
+            u.cut_at_breaks(r.breaks());
+        }
         u.follow();
         let now = (u.clock(), ppm);
         // Not measured yet changes every second it is heard; only a
@@ -233,5 +256,150 @@ mod tests {
             "{heard} then {}",
             rate(&app)
         );
+    }
+
+    /// 55 s of a watch at +1.0 s/d on a card 11.574 ppm slow, which hears
+    /// the bus's lines that much high (0.0 s/d on true time), as heard:
+    /// 7.3 ms lost at a Stop after 13 s, and 13.1 ms the input drops at a
+    /// stall after 22.5 s heard. With the samples heard before each.
+    fn heard_with_breaks() -> (Vec<f32>, usize, usize) {
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let mut watch = generate(
+            &SynthConfig {
+                rate_s_per_day: 1.0,
+                duration_s: 55.0,
+                ..Default::default()
+            },
+            |_| 280.0,
+            |_| 0.0,
+        );
+        for k in 3..=10 {
+            let f = 1000.0 * f64::from(k) * (1.0 + 11.574e-6);
+            for (i, v) in watch.samples.iter_mut().enumerate() {
+                *v += (0.004 * (2.0 * std::f64::consts::PI * f * i as f64 / 48000.0).sin()) as f32;
+            }
+        }
+        let (stop, stall) = (650 * 960, 1125 * 960);
+        let (lost_stop, lost_stall) = (350, 629);
+        let w = &watch.samples;
+        let heard = [
+            &w[..stop],
+            &w[stop + lost_stop..stall + lost_stop],
+            &w[stall + lost_stop + lost_stall..],
+        ]
+        .concat();
+        (heard, stop, stall)
+    }
+
+    /// A take whose first part is under 30 s, its listening stopped and
+    /// carried on, keeps the USB lines' clock live, through Stop and on
+    /// reopening (#2991, Norm 156's item 6): the saved take reads its lines
+    /// across both parts, each on its own, as live cut them at the break.
+    /// Before, the saved take read the first part alone, too short for any
+    /// lines, so the Stop put the readings back on the card's clock. Sound
+    /// is lost at the Stop (7.3 ms) and at a stall inside the second part
+    /// (13.1 ms, #2605), so a reading across either break loses lines:
+    /// live and saved are both cut there.
+    #[test]
+    fn a_take_stopped_after_a_short_first_part_keeps_its_usb_clock() {
+        use crate::app::tests::quiet_input;
+        use std::time::{Duration, Instant};
+        use timegrapher_core::capture::{Block, Event};
+        use timegrapher_core::measure::Caveat;
+        use timegrapher_core::recorder::Recorder;
+        let base = std::env::temp_dir().join(format!("tg-usb-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.reset_session(48000, "test".into());
+        app.session.listen();
+        app.session.recorder =
+            Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
+        let (heard, stop, stall) = heard_with_breaks();
+        let lost_stall = 629u64;
+        let blocks: Vec<&[f32]> = heard.chunks(960).collect();
+        let listen = |app: &mut TimegrapherApp, from: usize, to: usize, ms: u64| {
+            let (capture, tx) = quiet_input(&base);
+            app.bench.recording.capture = Some(capture);
+            app.bench.recording.opened_at = Instant::now();
+            for (k, b) in blocks[from..to].iter().enumerate() {
+                if from + k == stall / 960 {
+                    tx.send(Event::Lost(lost_stall)).unwrap();
+                }
+                tx.send(Event::Audio(Block {
+                    samples: b.to_vec(),
+                    at: std::time::UNIX_EPOCH + Duration::from_millis(ms + 20 * k as u64),
+                }))
+                .unwrap();
+            }
+            while app.poll_for(Duration::from_secs(60)) > 0 {}
+            tx
+        };
+        // 13 s, then Stop, and Listen again on the same input.
+        let first = listen(&mut app, 0, 650, 2000);
+        app.pause();
+        drop(first);
+        let paused = app.session.resume("test").unwrap();
+        let live = app.bench.recording.live.as_mut().unwrap();
+        live.skip(paused);
+        app.session.resumed_at(live.duration_s());
+        let second = listen(&mut app, 650, blocks.len(), 60_000);
+        let files = app.session.recorder.as_ref().unwrap().segment_paths();
+        assert_eq!(files.len(), 2, "{files:?}");
+        // Live reads the lines once 30 s of sound are in.
+        let t = Instant::now();
+        while !matches!(
+            app.bench.recording.live_usb.as_ref().unwrap().clock(),
+            LiveClock::Measured { .. }
+        ) {
+            assert!(t.elapsed() < Duration::from_secs(120), "never read");
+            app.follow_live_usb();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        app.follow_live_usb();
+        // Live cut at the frames the recorder lists; read across, lines move.
+        let listed = app.session.recorder.as_ref().unwrap().breaks();
+        let breaks: Vec<usize> = listed.iter().map(|b| b.frame as usize).collect();
+        assert_eq!(breaks, [stop, stall], "the Stop and the stall");
+        let first = &heard[..30 * 48000];
+        let cut = usbclock::measure_at(&usbclock::split_at(first, &breaks), 48000, 30.0);
+        let LiveClock::Measured { clock: lines, .. } = cut else {
+            panic!("{cut:?}");
+        };
+        assert_eq!(app.bench.recording.live_usb.as_ref().unwrap().clock(), cut);
+        assert_eq!(lines.lines, 8, "{lines:?}");
+        assert!((lines.ppm + 11.574).abs() < 0.2, "{lines:?}");
+        let across = usbclock::measure(first, 48000);
+        assert!(
+            across.is_none_or(|a| a.lines < lines.lines || (a.ppm + 11.574).abs() >= 0.2),
+            "{across:?} against {lines:?}"
+        );
+        let on_true_clock = |app: &TimegrapherApp, when: &str| {
+            let r = app.reading().expect(when);
+            let rate = r.rate_s_per_day.expect(when);
+            assert!(rate.abs() < 0.15, "{when}: {rate}");
+            assert!(
+                !r.caveats.contains(&Caveat::ClockUnknown),
+                "{when}: {:?}",
+                r.caveats
+            );
+        };
+        on_true_clock(&app, "live");
+        // Stop: the cards read the take as saved, on the same clock.
+        app.pause();
+        drop(second);
+        let t = Instant::now();
+        while app.stopped_take().is_none() {
+            assert!(t.elapsed() < Duration::from_secs(120), "never read");
+            app.poll_stop_read();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let kept = app.stopped_take().unwrap().clock.clone().expect("a clock");
+        assert!((kept.ppm + 11.574).abs() < 0.2, "{kept:?}");
+        let saved = timegrapher_core::clock::usb_lines(&files)
+            .unwrap()
+            .expect("the saved take's lines");
+        assert!((saved.ppm - kept.ppm).abs() < 1e-9, "{saved:?} {kept:?}");
+        on_true_clock(&app, "stopped");
+        let _ = std::fs::remove_dir_all(base);
     }
 }

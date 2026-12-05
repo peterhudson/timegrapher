@@ -2046,39 +2046,55 @@ fn modified_ns(m: &fs::Metadata) -> u128 {
         .map_or(0, |d| d.as_nanos())
 }
 
-/// The sound card's error from the USB lines of `files`' first, ppm fast
-/// ([`crate::clock::usb_lines`]), kept per file and its modified time, so
-/// a library read again doesn't decode its takes again.
+/// The sound card's error from the USB lines of `files`, ppm fast
+/// ([`crate::clock::usb_lines`]), kept per take's files and their
+/// modified times, so a library read again doesn't decode its takes
+/// again.
 fn usb_ppm(files: &[PathBuf]) -> Option<f64> {
     if let Some(ppm) = usb_ppm_seen(files) {
         return ppm;
     }
-    let first = files.first()?;
-    let modified = fs::metadata(first).and_then(|m| m.modified()).ok();
+    let key = usb_key(files)?;
     let ppm = crate::clock::usb_lines(files)
         .ok()
         .flatten()
         .and_then(crate::usbclock::UsbClock::applied)
         .map(|u| u.ppm);
     if let Ok(mut seen) = SEEN.lock() {
-        seen.get_or_insert_with(Default::default)
-            .insert(first.clone(), (modified, ppm));
+        seen.get_or_insert_with(Default::default).insert(key, ppm);
     }
     ppm
 }
 
-type Seen = std::collections::HashMap<PathBuf, (Option<std::time::SystemTime>, Option<f64>)>;
-/// What [`usb_ppm`] found, per first file, with that file's modified time.
+/// What [`usb_ppm`] keys a read on: every file it reads, and the
+/// `session.json` beside the first whose breaks cut the sound
+/// ([`crate::clock::usb_lines`], #2991), each with its modified time.
+type UsbKey = Vec<(PathBuf, Option<std::time::SystemTime>)>;
+
+fn usb_key(files: &[PathBuf]) -> Option<UsbKey> {
+    let first = files.first()?;
+    let record = first.parent().map(|d| d.join(take::RECORD));
+    let modified = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+    Some(
+        files
+            .iter()
+            .chain(record.as_ref())
+            .map(|p| (p.clone(), modified(p)))
+            .collect(),
+    )
+}
+
+type Seen = std::collections::HashMap<UsbKey, Option<f64>>;
+/// What [`usb_ppm`] found, per [`UsbKey`].
 static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
 
-/// What [`usb_ppm`] already found for `files`, unless their first changed
-/// since: `None` where it hasn't read them. Quick: it reads no sound.
+/// What [`usb_ppm`] already found for `files`, unless any of them, or
+/// their `session.json`, changed since: `None` where it hasn't read them.
+/// Quick: it reads no sound.
 fn usb_ppm_seen(files: &[PathBuf]) -> Option<Option<f64>> {
-    let first = files.first()?;
-    let modified = fs::metadata(first).and_then(|m| m.modified()).ok();
+    let key = usb_key(files)?;
     let seen = SEEN.lock().ok()?;
-    let (at, ppm) = seen.as_ref()?.get(first)?;
-    (*at == modified).then_some(*ppm)
+    seen.as_ref()?.get(&key).copied()
 }
 
 /// The sound files and clock log of the take whose `session.toml` is `m`,

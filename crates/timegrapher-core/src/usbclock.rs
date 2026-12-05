@@ -148,23 +148,26 @@ fn gcd(a: u32, b: u32) -> u32 {
     }
 }
 
-/// Frequency offset of the line nearest `f0`, ppm, and its height above
-/// the noise, dB.
-fn line(x: &[f32], fs: u32, f0: u32) -> Option<(f64, f64)> {
-    // Mix down to baseband with an exact table (f0 and fs are whole Hz,
-    // so the phase repeats every fs / gcd samples), summing blocks.
-    let period = (fs / gcd(fs, f0)) as usize;
-    let table: Vec<Complex<f64>> = (0..period)
-        .map(|i| {
-            let a = -2.0 * std::f64::consts::PI * f0 as f64 * i as f64 / fs as f64;
-            Complex::new(a.cos(), a.sin())
-        })
-        .collect();
-    let block = (fs as f64 / BASEBAND_HZ).round() as usize;
+/// Baseband blocks a stretch needs to be read at all: a shorter one adds
+/// nothing to a line's power, and its sound doesn't count towards
+/// [`MIN_DURATION_S`] (Norm 156 on #2991, item 5).
+const MIN_BLOCKS: usize = 8;
+
+/// Samples in one baseband block at `fs`.
+fn block_len(fs: u32) -> usize {
+    (fs as f64 / BASEBAND_HZ).round() as usize
+}
+
+/// One unbroken stretch `x` mixed down by the exact phase `table` (f0 and
+/// fs are whole Hz, so the phase repeats every fs / gcd samples), summed
+/// in blocks of `block` samples and Hann-windowed over its own length;
+/// `None` when it is under [`MIN_BLOCKS`] blocks.
+fn baseband(x: &[f32], table: &[Complex<f64>], block: usize) -> Option<Vec<Complex<f64>>> {
     let n = x.len() / block;
-    if n < 8 {
+    if n < MIN_BLOCKS {
         return None;
     }
+    let period = table.len();
     let mut z: Vec<Complex<f64>> = Vec::with_capacity(n);
     let mut k = 0usize;
     for b in 0..n {
@@ -176,24 +179,52 @@ fn line(x: &[f32], fs: u32, f0: u32) -> Option<(f64, f64)> {
                 k = 0;
             }
         }
-        // Hann window over the whole recording.
+        // Hann window over the whole stretch.
         let w = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * (b as f64 + 0.5) / n as f64).cos();
         z.push(acc * w);
     }
+    Some(z)
+}
+
+/// Frequency offset of the line nearest `f0`, ppm, and its height above
+/// the noise, dB, heard over the unbroken stretches `parts`. Each stretch
+/// keeps a phase of its own, as sound lost at a break shifts each line's
+/// phase by an unknown amount: the line's power is the sum of the
+/// stretches' powers, |S₁(ν)|² + |S₂(ν)|² + …, the most likely reading of
+/// one frequency with an unknown phase in each (Norm 156 on #2991). With
+/// one stretch it is that stretch's power.
+fn line(parts: &[&[f32]], fs: u32, f0: u32) -> Option<(f64, f64)> {
+    let period = (fs / gcd(fs, f0)) as usize;
+    let table: Vec<Complex<f64>> = (0..period)
+        .map(|i| {
+            let a = -2.0 * std::f64::consts::PI * f0 as f64 * i as f64 / fs as f64;
+            Complex::new(a.cos(), a.sin())
+        })
+        .collect();
+    let block = block_len(fs);
+    let zs: Vec<Vec<Complex<f64>>> = parts
+        .iter()
+        .filter_map(|x| baseband(x, &table, block))
+        .collect();
+    let longest = zs.iter().map(Vec::len).max()?;
     let dt = block as f64 / fs as f64;
-    let t_total = n as f64 * dt;
+    let t_total = longest as f64 * dt;
     let power = |df: f64| -> f64 {
-        let step = Complex::from_polar(1.0, -2.0 * std::f64::consts::PI * df * dt);
-        let mut rot = Complex::from_polar(1.0, -std::f64::consts::PI * df * dt);
-        let mut s = Complex::new(0.0, 0.0);
-        for &v in &z {
-            s += v * rot;
-            rot *= step;
-        }
-        s.norm_sqr()
+        zs.iter()
+            .map(|z| {
+                let step = Complex::from_polar(1.0, -2.0 * std::f64::consts::PI * df * dt);
+                let mut rot = Complex::from_polar(1.0, -std::f64::consts::PI * df * dt);
+                let mut s = Complex::new(0.0, 0.0);
+                for &v in z {
+                    s += v * rot;
+                    rot *= step;
+                }
+                s.norm_sqr()
+            })
+            .sum()
     };
-    // Coarse grid at a quarter of the resolution, then a parabola on the
-    // log power through the peak and its neighbours.
+    // Coarse grid at a quarter of the longest stretch's resolution, then a
+    // parabola on the log power through the peak and its neighbours.
     let span = f0 as f64 * SEARCH_PPM * 1e-6;
     let step = 0.25 / t_total;
     let m = (span / step).ceil() as i64;
@@ -215,18 +246,58 @@ fn line(x: &[f32], fs: u32, f0: u32) -> Option<(f64, f64)> {
     Some((-df / f0 as f64 * 1e6, snr_db))
 }
 
-/// The card's clock error from the USB lines in `x`, or `None` when fewer
-/// than two lines stand clear and agree.
+/// The card's clock error from the USB lines in `x`, one unbroken
+/// stretch of sound, or `None` when fewer than two lines stand clear and
+/// agree: [`measure_parts`] of it alone.
 pub fn measure(x: &[f32], fs: u32) -> Option<UsbClock> {
-    if (x.len() as f64) < MIN_DURATION_S * fs as f64 {
+    measure_parts(&[x], fs)
+}
+
+/// `x` cut into its unbroken stretches at the samples `cuts` (each the
+/// first sample after a break, sorted): those at 0 or past the end cut
+/// nothing.
+pub fn split_at<'a>(x: &'a [f32], cuts: &[usize]) -> Vec<&'a [f32]> {
+    let mut out = Vec::with_capacity(cuts.len() + 1);
+    let mut a = 0;
+    for &c in cuts {
+        if c > a && c < x.len() {
+            out.push(&x[a..c]);
+            a = c;
+        }
+    }
+    out.push(&x[a..]);
+    out
+}
+
+/// The card's clock error from the USB lines in `parts`, a recording's
+/// unbroken stretches of sound in order, or `None` when fewer than two
+/// lines stand clear and agree. The one reader of the lines: a saved
+/// take's ([`crate::clock::usb_lines`]), a take kept as its analysis
+/// ([`crate::keeper`]) and a live one ([`Live`]) all read them here, so
+/// they cut and count alike (Norm 156 on #2991). The first
+/// [`MAX_DURATION_S`] of sound are read, across every stretch; a stretch
+/// too short to read adds nothing, and its sound doesn't count towards
+/// the [`MIN_DURATION_S`] needed.
+pub fn measure_parts(parts: &[&[f32]], fs: u32) -> Option<UsbClock> {
+    let block = block_len(fs);
+    let mut left = (MAX_DURATION_S * fs as f64) as usize;
+    let mut read: Vec<&[f32]> = Vec::with_capacity(parts.len());
+    for &p in parts {
+        let p = &p[..p.len().min(left)];
+        left -= p.len();
+        if block > 0 && p.len() / block >= MIN_BLOCKS {
+            read.push(p);
+        }
+    }
+    let heard: usize = read.iter().map(|p| p.len()).sum();
+    if (heard as f64) < MIN_DURATION_S * fs as f64 {
         return None;
     }
-    let x = &x[..x.len().min((MAX_DURATION_S * fs as f64) as usize)];
     // Below 2 kHz sampling no line fits under the Nyquist limit.
     let top = HIGHEST_HZ.min((fs / 2).saturating_sub(1000));
     let mut ppm: Vec<f64> = (LOWEST_HZ..=top)
         .step_by(1000)
-        .filter_map(|f0| line(x, fs, f0))
+        .filter_map(|f0| line(&read, fs, f0))
         .filter(|&(_, snr)| snr >= MIN_SNR_DB)
         .map(|(p, _)| p)
         .collect();
@@ -250,7 +321,8 @@ pub fn measure(x: &[f32], fs: u32) -> Option<UsbClock> {
 /// The lengths of sound, seconds, at which a [`Live`] reading measures the
 /// USB lines: from [`MIN_DURATION_S`], doubling, to [`MAX_DURATION_S`],
 /// past which a saved take reads no more. Each measurement is the one a
-/// take saved at that length reads ([`measure`] on the same samples); the
+/// take saved at that length reads ([`measure_parts`] on the same samples,
+/// cut at the same breaks); the
 /// doubling keeps their cost, which grows with the square of the length,
 /// to about twice the last one's.
 pub const LIVE_READS_S: [f64; 6] = [MIN_DURATION_S, 60.0, 120.0, 240.0, 480.0, MAX_DURATION_S];
@@ -350,13 +422,18 @@ fn step_note(ppm: f64, kept_ppm: Option<f64>) -> Option<String> {
 /// measured at each length of [`LIVE_READS_S`] reached. [`Live::due`]
 /// says when a measurement is due, [`Live::samples`] gives its sound (to
 /// measure off the audio thread with [`measure_at`]) and [`Live::set`]
-/// takes its answer; [`Live::clock`] is the latest.
+/// takes its answer; [`Live::clock`] is the latest. [`Live::cut`] marks a
+/// break, so the sound either side is read as stretches of their own, as
+/// a saved take's is at its listed breaks (#2991).
 #[derive(Debug, Clone)]
 pub struct Live {
     fs: u32,
     keep: usize,
     x: Vec<f32>,
     heard: usize,
+    /// Where each unbroken stretch after the first starts, samples, sorted
+    /// ([`Live::cut_at`]).
+    cuts: Vec<usize>,
     clock: Option<LiveClock>,
 }
 
@@ -367,7 +444,27 @@ impl Live {
             keep: (MAX_DURATION_S * f64::from(fs)) as usize,
             x: Vec::new(),
             heard: 0,
+            cuts: Vec::new(),
             clock: None,
+        }
+    }
+
+    /// A break before the next sample pushed: sound may have been lost
+    /// there, so the sound after it is read as a stretch of its own
+    /// ([`measure_parts`]), as a saved take is cut at its listed breaks.
+    pub fn cut(&mut self) {
+        self.cut_at(self.heard);
+    }
+
+    /// A break before sample `at`, counted from the first heard: where a
+    /// saved take lists it, by its frame. Cutting at a place twice, or at
+    /// the start, changes nothing.
+    pub fn cut_at(&mut self, at: usize) {
+        if at == 0 {
+            return;
+        }
+        if let Err(i) = self.cuts.binary_search(&at) {
+            self.cuts.insert(i, at);
         }
     }
 
@@ -380,9 +477,10 @@ impl Live {
         self.heard += block.len();
     }
 
-    /// The sound kept: the first [`MAX_DURATION_S`].
-    pub fn kept(&self) -> &[f32] {
-        &self.x
+    /// The sound kept, the first [`MAX_DURATION_S`], in its unbroken
+    /// stretches.
+    pub fn kept(&self) -> Vec<&[f32]> {
+        split_at(&self.x, &self.cuts)
     }
 
     fn heard_s(&self) -> f64 {
@@ -404,10 +502,11 @@ impl Live {
             .filter(|&t| self.over_s().is_none_or(|o| t > o))
     }
 
-    /// The first `over_s` of sound kept, to measure.
-    pub fn samples(&self, over_s: f64) -> &[f32] {
+    /// The first `over_s` of sound kept, to measure, in its unbroken
+    /// stretches.
+    pub fn samples(&self, over_s: f64) -> Vec<&[f32]> {
         let n = (over_s * f64::from(self.fs)).round() as usize;
-        &self.x[..n.min(self.x.len())]
+        split_at(&self.x[..n.min(self.x.len())], &self.cuts)
     }
 
     /// A measurement's answer, kept unless a longer one is already in.
@@ -429,17 +528,18 @@ impl Live {
     /// thread of its own to measure on, and for tests.
     pub fn measure_due(&mut self) -> LiveClock {
         if let Some(t) = self.due() {
-            let c = measure_at(self.samples(t), self.fs, t);
+            let c = measure_at(&self.samples(t), self.fs, t);
             self.set(c);
         }
         self.clock()
     }
 }
 
-/// [`measure`] on `x`, the first `over_s` of a reading's sound, as a
-/// [`LiveClock`], judged by [`UsbClock::applies`] as a saved take's is.
-pub fn measure_at(x: &[f32], fs: u32, over_s: f64) -> LiveClock {
-    judged(measure(x, fs), over_s)
+/// [`measure_parts`] on `parts`, the unbroken stretches of the first
+/// `over_s` of a reading's sound, as a [`LiveClock`], judged by
+/// [`UsbClock::applies`] as a saved take's is.
+pub fn measure_at(parts: &[&[f32]], fs: u32, over_s: f64) -> LiveClock {
+    judged(measure_parts(parts, fs), over_s)
 }
 
 /// A measurement of the first `over_s` of sound as a [`LiveClock`].
@@ -530,7 +630,7 @@ mod tests {
             live.push(block);
             if let Some(t) = live.due() {
                 seen.push(t);
-                let c = measure_at(live.samples(t), fs, t);
+                let c = measure_at(&live.samples(t), fs, t);
                 let saved = measure(&x[..(t * fs as f64) as usize], fs).expect("lines");
                 assert_eq!(
                     c,
@@ -556,7 +656,7 @@ mod tests {
             live.clock(),
             LiveClock::Measured { over_s: 120.0, .. }
         ));
-        assert_eq!(live.kept().len(), n);
+        assert_eq!(live.kept(), [&x[..n]]);
     }
 
     fn at(ppm: f64) -> UsbClock {
