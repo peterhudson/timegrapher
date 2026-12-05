@@ -1129,23 +1129,49 @@ fn is_audio_name(c: &str) -> bool {
 }
 
 /// The sound card's error read from the USB lines in the first
-/// `usbclock::MAX_DURATION_S` of the first of `files`, as `analyze` reads
-/// it; `None` when the recording has none. With a clock log, pass its
-/// `ppm` to [`ClockFit::rate_from_usb`].
+/// `usbclock::MAX_DURATION_S` of the sound of `files`, a take's parts in
+/// order, as `analyze` reads one; `None` when the recording has none.
+/// Each part, and each break the take's `session.json` lists inside one,
+/// is an unbroken stretch read on its own ([`crate::usbclock::measure_parts`],
+/// Norm 156 on #2991). With a clock log, pass its `ppm` to
+/// [`ClockFit::rate_from_usb`].
 pub fn usb_lines(
     files: &[std::path::PathBuf],
 ) -> Result<Option<crate::usbclock::UsbClock>, String> {
     let Some(first) = files.first() else {
         return Ok(None);
     };
-    let named = |e: &dyn std::fmt::Display| format!("{}: {e}", first.display());
-    let info = crate::audio::info(first).map_err(|e| named(&e))?;
-    let keep = (crate::usbclock::MAX_DURATION_S * info.sample_rate as f64) as usize;
+    let named = |f: &std::path::Path, e: &dyn std::fmt::Display| format!("{}: {e}", f.display());
+    let fs = crate::audio::info(first)
+        .map_err(|e| named(first, &e))?
+        .sample_rate;
+    let keep = (crate::usbclock::MAX_DURATION_S * fs as f64) as usize;
     // Only the first `keep` samples are measured, so only they are decoded.
     let mut x: Vec<f32> = Vec::new();
-    crate::audio::stream_head(first, keep, 1 << 16, |b| x.extend_from_slice(b))
-        .map_err(|e| named(&e))?;
-    Ok(crate::usbclock::measure(&x, info.sample_rate))
+    let mut cuts: Vec<usize> = Vec::new();
+    for f in files {
+        if x.len() >= keep {
+            break;
+        }
+        cuts.push(x.len());
+        let left = keep - x.len();
+        crate::audio::stream_head(f, left, 1 << 16, |b| x.extend_from_slice(b))
+            .map_err(|e| named(f, &e))?;
+        x.truncate(keep);
+    }
+    let paths: Vec<&std::path::Path> = files.iter().map(|f| f.as_path()).collect();
+    let listed = crate::breaks::of_files(&paths, None, fs).breaks;
+    cuts.extend(
+        listed
+            .iter()
+            .map(|b| (b.audio_s * fs as f64).round() as usize),
+    );
+    cuts.sort_unstable();
+    cuts.dedup();
+    Ok(crate::usbclock::measure_parts(
+        &crate::usbclock::split_at(&x, &cuts),
+        fs,
+    ))
 }
 
 /// Parse a clock log: one entry per line, CSV or whitespace-separated,
