@@ -1,6 +1,6 @@
 # Desktop app
 
-The desktop app (**Timegrapher** in the downloads, `timegrapher-app` when
+The desktop app (**Open Timegrapher** in the downloads, `timegrapher-app` when
 built from source) is the live timegrapher screen: put the watch on the
 microphone and it shows the paper-strip trace with rate, amplitude and beat
 error, the way a bench timegrapher does. A recording, or a folder of
@@ -1055,8 +1055,8 @@ each stop with no reading says, as This Take does, the Settle counting
 down while it settles, "Ended in Settle", its time and "Under 10 s", or
 "Not marked" (#2966). Beside it, or under it on a narrow pane, each rate is
 drawn at its hour with its ± (one standard error) in magenta, on a line
-from 12H to 12H with a mark every 45°, or round a watch face with 12H at
-the top, further out when faster, and the average as a dotted ring,
+from 12H to 12H with a mark every 45°, or round a watch face, further out
+when faster, and the average as a dotted ring,
 named "Average" with its rate. Once five stops are in, core's `poise::fit` draws the once-round wave in grey
 with a line to its fastest hour, and the line over the picture is its
 `short_text`, with, near 219.5°, a grey chip saying why the heavy spot is
@@ -1078,8 +1078,26 @@ Under them one caption line, each caption centred over its picture: the
 Dial's key ("Further out = faster, s/d") and the Balance's "Seen from the
 back"; the Plot keeps its key in itself. Side by side, and one over the
 other on a narrow pane, the Dial's case and the Balance's are drawn at one
-size, the smaller each would fit, so the two 12H names share a line. Before a fit the headline reads "Fitted
-once 5 positions are measured". **Info** shows `text`, the fit in full
+size, the smaller each would fit, so with 12H at the top the two 12H names share a line. Before a fit the headline reads "Fitted
+once 5 positions are measured". The Dial turns as the watch sits in
+the stand with its dial facing you (#1993): while an upright stop is
+measured, in a test or a free take, the whole case, its lugs, crown and
+hour names' places, the points, rings and wave turn so that stop's hour is
+at the top (core `Position::top_deg`; the case by `Case::turned`), easing
+there over 0.3 s the short way round, only when the stop changes. The
+words stay upright. Lying flat it stays at the stop last read; on a take
+stopped or opened, it turns to the upright stop last read of the readings
+shown, taken in the order the stops were heard, so a last stop measured
+under 10 s past its settle is passed over (core
+`poise_picture::rest_top_deg_heard`; the MCP view's `top_deg` is core's
+`rest_top_deg`, the same rule on readings in turn; both test "read" with
+`poise_picture::read_for_rest`). A new take on
+the Bench, or a clear Bench, with none read turns it to 12H at the top; a
+right-click on the dial offers Turn to 12H at the Top. The Plot is not
+turned. Turned, the Dial's case is drawn smaller only where the turned case
+would not fit the shared size, with room for the lit name at the top. A
+ring's number keeps a gap from each hour's name and from the numbers
+placed before it. **Info** shows `text`, the fit in full
 with its twice-round terms, the heavy spot or why it is not stated and
 its caveats, core's note on the amplitudes that show the heavy spot,
 then the table's notes and the key to its grey beat errors. Copy writes the watch, the table in the pane's order
@@ -2069,7 +2087,7 @@ has drawn is reported the same way.
 ([docs/user-guide](../user-guide/README.md)) in the browser. Each download
 carries it as pages, and the app carries its own copy: inside the app on
 macOS (Contents/Resources/Documentation), in the folder beside
-Timegrapher.exe on Windows, and on Linux in the folder beside the AppImage,
+`Open Timegrapher.exe` on Windows, and on Linux in the folder beside the AppImage,
 else inside the AppImage. A build with no copy (one run from the source
 tree) opens the manual on GitHub.
 
@@ -2130,7 +2148,7 @@ holds and whether it is saved, and the latest message. It repeats
 nothing the cards show. On the right are its notices, one short word
 each for what needs you: an error, behind a red failure icon; **Closed Unexpectedly…**
 after a crash; **Unsaved Take Found…** for sound kept from an earlier
-session; **Timegrapher 0.2.0 Available…**. A click opens the whole
+session; **Open Timegrapher 0.2.0 Available…**. A click opens the whole
 message over the window with its buttons. Nothing ever appears above the
 readings, so the window never moves under the pointer.
 
@@ -2138,7 +2156,7 @@ readings, so the window never moves under the pointer.
 General; on unless switched off), the app asks GitHub once at start, on a
 background thread, whether a newer release is published
 (`timegrapher_core::update::check`). If one is, the status bar says
-**Timegrapher 0.2.0 Available…**, which opens **Download**, which opens the
+**Open Timegrapher 0.2.0 Available…**, which opens **Download**, which opens the
 release's page in the browser. Nothing installs itself. At start, a
 failed check or an up-to-date version says nothing. **Check for
 Updates…** in the Help menu makes the same check and always says what it
@@ -2461,7 +2479,7 @@ folder can't be moved while another copy has it open. The Watches view adds watc
     estimate). A pin lever or detent calibre is not measured yet: "Not
     supported yet" stands in its menu line, in the table's Lift Angle
     column and on the card in place of Lift, and its hover says
-    Timegrapher measures Swiss lever escapements only (#1872, #2331).
+    Open Timegrapher measures Swiss lever escapements only (#1872, #2331).
   - **Your additions.** Wheel periods, tooth and leaf counts and custom calibres are kept in
     `calibres.json` in the settings folder (core `calibre_store`), which
     the command line and the MCP server read too. Calibres typed in under
@@ -2770,8 +2788,8 @@ can still be changed and saved into its `session.toml`.
 
 For scripts, tests and an AI agent helping someone set up. The program
 is `timegrapher-app` when built from source, as below; in the downloads it
-is `Timegrapher.exe` on Windows, `Timegrapher.AppImage` on Linux and
-`Timegrapher.app/Contents/MacOS/timegrapher-app` on macOS.
+is `Open Timegrapher.exe` on Windows, `Open Timegrapher.AppImage` on Linux and
+`Open Timegrapher.app/Contents/MacOS/timegrapher-app` on macOS.
 
 ```sh
 timegrapher-app --devices          # sound input devices and their formats, as JSON

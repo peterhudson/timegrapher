@@ -17,9 +17,9 @@ Every download holds it, in a folder named **Command Line**, beside
 
 | System | How to run it |
 | --- | --- |
-| Mac | `/Applications/Timegrapher.app/Contents/MacOS/timegrapher`. [Installing](../reference/install.md#macos) shows how to make `timegrapher` run by name. |
+| Mac | `"/Applications/Open Timegrapher.app/Contents/MacOS/timegrapher"`. [Installing](../reference/install.md#macos) shows how to make `timegrapher` run by name. |
 | Windows | Open a terminal in the **Command Line** folder and run `.\timegrapher.exe --help`. |
-| Linux | `"Command Line/timegrapher"` in the unpacked folder, or `./Timegrapher.AppImage cli` followed by the command. |
+| Linux | `"Command Line/timegrapher"` in the unpacked folder, or `./"Open Timegrapher.AppImage" cli` followed by the command. |
 
 `timegrapher --help` lists the commands, and `timegrapher analyze --help`
 gives one command's options. `timegrapher --version` gives the version.

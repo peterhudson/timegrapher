@@ -157,6 +157,32 @@ pub fn case_from_back(ring_r: f64) -> Case {
     }
 }
 
+/// A point at (x, y), y down, turned round the middle so the hour at
+/// `top_deg` (clockwise from 12H) comes to the top: the Dynamic Poise
+/// dial turned to the stop being measured (#1993).
+pub fn turned_point(p: [f64; 2], top_deg: f64) -> [f64; 2] {
+    let (s, c) = (-top_deg).to_radians().sin_cos();
+    [p[0] * c - p[1] * s, p[0] * s + p[1] * c]
+}
+
+impl Case {
+    /// The case turned so the hour at `top_deg` is at the top, as the
+    /// dial turns to the stop being measured (#1993): every shape and
+    /// the knurl turned round the middle, the bezel as it is.
+    pub fn turned(&self, top_deg: f64) -> Case {
+        let t = |p: &[f64; 2]| turned_point(*p, top_deg);
+        Case {
+            shapes: self
+                .shapes
+                .iter()
+                .map(|s| s.iter().map(t).collect())
+                .collect(),
+            knurl: self.knurl.iter().map(|[a, b]| [t(a), t(b)]).collect(),
+            bezel_r: self.bezel_r,
+        }
+    }
+}
+
 /// How far from the middle the case reaches at `ring_r`: the crown's end.
 pub fn reach(ring_r: f64) -> f64 {
     CROWN_END * scale(ring_r)
@@ -293,6 +319,30 @@ pub fn convex_parts(p: &[[f64; 2]]) -> Vec<Vec<[f64; 2]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Turned to 9H at the top, the crown, at 3H, comes to the bottom;
+    /// turned to 3H, to the top; at 12H the case is as drawn (#1993).
+    #[test]
+    fn the_turned_case_brings_the_stops_hour_to_the_top() {
+        let c = case(1.0);
+        let crown = [reach(1.0), 0.0];
+        let at = |top: f64| turned_point(crown, top);
+        assert_eq!(c.turned(0.0), c);
+        let down = at(270.0);
+        assert!(
+            down[1] > 0.99 * crown[0] && down[0].abs() < 1e-9,
+            "{down:?}"
+        );
+        let up = at(90.0);
+        assert!(up[1] < -0.99 * crown[0] && up[0].abs() < 1e-9, "{up:?}");
+        // 12H's point at the top turned to 1H30 lies 45° anticlockwise.
+        let p = turned_point([0.0, -1.0], 45.0);
+        assert!((p[0] - p[1]).abs() < 1e-9 && p[0] < 0.0, "{p:?}");
+        assert_eq!(
+            c.turned(90.0).shapes[0][0],
+            turned_point(c.shapes[0][0], 90.0)
+        );
+    }
 
     /// Seen from the back the crown is at 9H, where `crown_back_deg` puts
     /// it: the crown's end, the case's widest point, lies that way round.

@@ -97,7 +97,7 @@ pub fn wash(pal: &theme::Palette) -> egui::Color32 {
 
 /// The room round a lit name inside its teal, points across and down.
 const LIT_PAD_X: f32 = 3.0;
-const LIT_PAD_Y: f32 = 1.0;
+pub(crate) const LIT_PAD_Y: f32 = 1.0;
 
 /// A position's name lit as the Current Position card lights its button
 /// (Hugh 129 on #2967): solid position teal behind it, [`theme::ON_TEAL`]

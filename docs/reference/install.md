@@ -1,4 +1,4 @@
-# Installing Timegrapher
+# Installing Open Timegrapher
 
 Ready-made downloads are on the
 [Releases page](https://github.com/peterhudson/timegrapher/releases).
@@ -14,7 +14,7 @@ each system, and `SHA256SUMS.txt` to check a download:
 | Linux, 64-bit ARM (Raspberry Pi 4 and 5, CM4 and other ARM boards), distributions from 2022 on | `timegrapher-<version>-linux-aarch64.zip` |
 
 The Windows and Linux zips each hold one folder,
-**Timegrapher &lt;version&gt;**, and the macOS disk image holds the same
+**Open Timegrapher &lt;version&gt;**, and the macOS disk image holds the same
 things beside a shortcut to Applications: the desktop app, a **Command Line** folder (the `timegrapher` command line tool and
 `timegrapher-mcp`, the [MCP server](mcp.md) for AI chat apps), a
 **Claude Desktop** folder with the extension (macOS and Windows), the
@@ -28,14 +28,14 @@ normally.
 
 ## macOS
 
-1. Open the `.dmg` and drag **Timegrapher.app** onto **Applications**.
-2. Open Timegrapher from Applications. macOS says *"Timegrapher" Not Opened*
+1. Open the `.dmg` and drag **Open Timegrapher.app** onto **Applications**.
+2. Start Open Timegrapher from Applications. macOS says *"Open Timegrapher" Not Opened*
    (or, on older versions, *cannot be opened because Apple cannot check it
    for malicious software*). Click **Done**.
 3. Open **System Settings**, then **Privacy & Security**. Scroll down to
-   *"Timegrapher" was blocked to protect your Mac* and click **Open Anyway**.
+   *"Open Timegrapher" was blocked to protect your Mac* and click **Open Anyway**.
    Enter your password if asked, then click **Open Anyway** again.
-4. When Timegrapher asks to use the microphone, click **Allow**. If you
+4. When Open Timegrapher asks to use the microphone, click **Allow**. If you
    clicked Don't Allow by mistake, turn it on in System Settings, Privacy &
    Security, Microphone.
 
@@ -43,29 +43,29 @@ On macOS 14 and earlier, right-clicking the app, choosing **Open** and then
 **Open** in the dialog does the same as steps 2 and 3.
 
 The command line tool is inside the app at
-`/Applications/Timegrapher.app/Contents/MacOS/timegrapher`, and in the disk
+`/Applications/Open Timegrapher.app/Contents/MacOS/timegrapher`, and in the disk
 image's **Command Line** folder. To run it from Terminal by name:
 
 ```sh
-sudo ln -s /Applications/Timegrapher.app/Contents/MacOS/timegrapher /usr/local/bin/timegrapher
+sudo ln -s "/Applications/Open Timegrapher.app/Contents/MacOS/timegrapher" /usr/local/bin/timegrapher
 timegrapher --version
 ```
 
 ## Windows
 
-Timegrapher for Windows is a standalone app: there is nothing to install.
+Open Timegrapher for Windows is a standalone app: there is nothing to install.
 It runs from its folder, and deleting the folder removes it.
 
 1. Right-click the zip, choose **Extract All…**, and extract it to a
    folder you keep, such as `Documents`. That makes
-   `Documents\Timegrapher <version>`.
-2. In that folder, double-click **Timegrapher.exe**. Windows says *Windows
+   `Documents\Open Timegrapher <version>`.
+2. In that folder, double-click **Open Timegrapher.exe**. Windows says *Windows
    protected your PC*. Click **More info**, then **Run anyway**.
-3. If Windows asks whether Timegrapher may use the microphone, allow it. If
+3. If Windows asks whether Open Timegrapher may use the microphone, allow it. If
    no input is found later, check Settings, Privacy & security, Microphone,
    and turn on *Let desktop apps access your microphone*.
 
-To pin it, right-click **Timegrapher.exe** and choose **Pin to Start**. The
+To pin it, right-click **Open Timegrapher.exe** and choose **Pin to Start**. The
 command line tool is in the **Command Line** folder: open a terminal there
 and run `.\timegrapher.exe --help`.
 
@@ -77,19 +77,19 @@ For 64-bit Intel and AMD PCs with a distribution from 2022 or later
 system: `uname -m` says `aarch64`), take the `aarch64` zip; a 32-bit
 Raspberry Pi OS can't run it. The two are used the same way. Unpack the zip (most file
 managers: right-click, **Extract Here**) and open the
-**Timegrapher &lt;version&gt;** folder. **Timegrapher.AppImage** is the
+**Open Timegrapher &lt;version&gt;** folder. **Open Timegrapher.AppImage** is the
 desktop app in one file: double-click it, or from a terminal:
 
 ```sh
 unzip timegrapher-*-linux-*.zip
-cd "Timegrapher "*/
-./Timegrapher.AppImage
+cd "Open Timegrapher "*/
+./"Open Timegrapher.AppImage"
 "Command Line/timegrapher" --version
 ```
 
 If the file manager does not run it, open its Properties, Permissions, tick
 *Allow executing file as program*, then double-click. The command line tool
-is inside the AppImage too: `./Timegrapher.AppImage cli --help`. If it says
+is inside the AppImage too: `./"Open Timegrapher.AppImage" cli --help`. If it says
 FUSE is missing, install `libfuse2` (Ubuntu 22.04:
 `sudo apt install libfuse2`; Ubuntu 24.04: `sudo apt install libfuse2t64`)
 or run it with `--appimage-extract-and-run`.
@@ -108,7 +108,7 @@ Settings and saved recordings are kept, since they live elsewhere.
 To ask whether a newer version is published:
 
 ```sh
-timegrapher update           # "Timegrapher 0.2.0 is available ..." or "up to date"
+timegrapher update           # "Open Timegrapher 0.2.0 is available ..." or "up to date"
 timegrapher update --json    # the same as JSON (schema timegrapher.update/1)
 ```
 

@@ -513,6 +513,43 @@ impl TimegrapherApp {
         matches!(row.2, guided::FreeCell::Read(..)).then_some(row.2)
     }
 
+    /// The take's own stretches (position, settled start and end) as its
+    /// table reads them, in turn, and what is masked: for the Dynamic
+    /// Poise dial's rest (core `poise_picture::rest_top_deg_heard`).
+    pub(super) fn heard_as_read(&self) -> TakeSpans {
+        let mut heard = self.free_stretches();
+        heard.sort_by(|a, b| a.1.total_cmp(&b.1));
+        self.as_read(heard).unwrap_or_default()
+    }
+
+    /// Where the take's table reads to: while listening, the last whole
+    /// step; a take on show, the end of its sound, as `timegrapher
+    /// session` reads its last position.
+    fn read_end(&self, live: &LiveAnalyzer) -> f64 {
+        let latest = self.latest_s();
+        if self.running() {
+            (latest / FREE_TABLE_STEP_S).floor() * FREE_TABLE_STEP_S
+        } else {
+            latest.max(live.duration_s())
+        }
+    }
+
+    /// `stretches` cut where the table reads to, and the take's masked
+    /// spans; none with no take.
+    fn as_read(&self, stretches: Vec<(core_session::Position, f64, f64)>) -> Option<TakeSpans> {
+        let end = self.read_end(self.bench.recording.live.as_ref()?);
+        let masked = core_session::masked_spans(
+            &self
+                .bench
+                .take
+                .masked
+                .iter()
+                .map(|&(a, b)| [a, b])
+                .collect::<Vec<_>>(),
+        );
+        Some((clipped(stretches, end), masked))
+    }
+
     /// A Positions Test table of `stretches` (position, start, end), each
     /// cut at the take's end so far: read afresh every second, in the
     /// background, while listening; for a take on show at once, or in the
@@ -524,25 +561,9 @@ impl TimegrapherApp {
         later: bool,
     ) -> Option<guided::FreeTable> {
         let live = self.bench.recording.live.as_ref()?;
-        let latest = self.latest_s();
         let running = self.running();
-        // A take on show reads to the end of its sound, as `timegrapher
-        // session` reads its last position.
-        let end = if running {
-            (latest / FREE_TABLE_STEP_S).floor() * FREE_TABLE_STEP_S
-        } else {
-            latest.max(live.duration_s())
-        };
-        let stretches = clipped(stretches, end);
-        let masked = core_session::masked_spans(
-            &self
-                .bench
-                .take
-                .masked
-                .iter()
-                .map(|&(a, b)| [a, b])
-                .collect::<Vec<_>>(),
-        );
+        let end = self.read_end(live);
+        let (stretches, masked) = self.as_read(stretches)?;
         let beats = if running {
             (end / FREE_TABLE_STEP_S) as usize
         } else {
@@ -814,6 +835,10 @@ pub(super) fn stretches_in(
         })
         .collect()
 }
+
+/// A take's stretches (position, start, end, seconds) and its masked
+/// spans.
+pub(super) type TakeSpans = (Vec<(core_session::Position, f64, f64)>, Vec<(f64, f64)>);
 
 /// `stretches`, each cut at the take's start and at `end`; one with
 /// nothing left is left out.
