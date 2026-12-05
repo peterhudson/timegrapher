@@ -227,6 +227,17 @@ impl TimegrapherApp {
         turn.put(ctx);
     }
 
+    /// The Dial following the take as the window does, then turned to
+    /// 12H at the top by its menu: for checks of the case as drawn with
+    /// 12H at the top.
+    #[cfg(test)]
+    pub(super) fn dial_at_twelve(&self, ctx: &egui::Context) {
+        self.dial_follows(ctx);
+        let mut turn = DialTurn::get(ctx);
+        turn.turn_to_twelve(ctx.input(|i| i.time));
+        turn.put(ctx);
+    }
+
     /// View's toggles: Plot, Dial and Balance, each on or off.
     fn poise_view_toggles(&mut self, ui: &mut egui::Ui) {
         theme::keep_next(ui);

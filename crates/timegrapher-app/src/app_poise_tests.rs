@@ -689,6 +689,9 @@ fn the_dial_has_its_watch_case_behind_it(app: &mut TimegrapherApp) {
         } else {
             egui::Theme::Light
         });
+        // The measured test rests turned to its last stop (#1993): its
+        // case is checked with 12H at the top, as the menu turns it.
+        app.dial_at_twelve(&ctx);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
         let mut out = None;
         for _ in 0..2 {
