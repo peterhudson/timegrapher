@@ -1725,6 +1725,28 @@ fn analysis_only_heard_with(
     PathBuf,
     std::sync::mpsc::Sender<Event>,
 ) {
+    let (mut app, base, recording, tx) = analysis_only_ready(tag, before);
+    let cfg = SynthConfig {
+        duration_s: secs,
+        ..Default::default()
+    };
+    let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    hear(&mut app, &tx, &ticks, None);
+    (app, base, recording, tx)
+}
+
+/// A Power Reserve Test with Analysis Only picked in a new library, begun
+/// with nothing heard yet: the app, its folder, the recording's folder
+/// (`before` done to it first) and the microphone.
+fn analysis_only_ready(
+    tag: &str,
+    before: fn(&Path),
+) -> (
+    TimegrapherApp,
+    PathBuf,
+    PathBuf,
+    std::sync::mpsc::Sender<Event>,
+) {
     let base = std::env::temp_dir().join(format!("tg-app-reserve-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
@@ -1750,13 +1772,23 @@ fn analysis_only_heard_with(
     assert!(app.kept_running(), "{:?}", app.message);
     assert!(!app.bench.test.reserve.as_ref().unwrap().keep_sound);
     assert!(!app.streams(), "no sound goes into the take's folder");
-    let cfg = SynthConfig {
-        duration_s: secs,
-        ..Default::default()
-    };
-    let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
-    // In the 20 ms blocks a microphone sends.
-    for (k, s) in ticks.chunks(960).enumerate() {
+    (app, base, recording, tx)
+}
+
+/// `heard` sent to `app` from the microphone `tx`, in the 20 ms blocks a
+/// microphone sends, with `lost` frames dropped before block `at` when
+/// `stall` is `Some((at, lost))`; and read.
+fn hear(
+    app: &mut TimegrapherApp,
+    tx: &std::sync::mpsc::Sender<Event>,
+    heard: &[f32],
+    stall: Option<(usize, u64)>,
+) {
+    let secs = heard.len() as f64 / 48000.0;
+    for (k, s) in heard.chunks(960).enumerate() {
+        if let Some((_, lost)) = stall.filter(|(at, _)| *at == k) {
+            tx.send(Event::Lost(lost)).unwrap();
+        }
         tx.send(Event::Audio(timegrapher_core::capture::Block {
             samples: s.to_vec(),
             at: std::time::UNIX_EPOCH + std::time::Duration::from_millis(2000 + 20 * k as u64),
@@ -1777,7 +1809,6 @@ fn analysis_only_heard_with(
         app.heard_s(),
         app.message
     );
-    (app, base, recording, tx)
 }
 
 /// The ended test's take, once written.
@@ -1850,6 +1881,51 @@ fn a_power_reserve_test_kept_as_analysis_only_never_writes_its_sound() {
     again.start_batch(&take);
     let back = again.bench.test.reserve.as_ref().expect("its results");
     assert!(!back.results.as_ref().unwrap().sound_kept);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A Power Reserve Test kept as its analysis only cuts its USB lines at a
+/// stall, as its saved take would be cut there (#2991): 7.3 ms of sound
+/// dropped 13 s in, before the 30 s the lines need, and the kept analysis
+/// still holds all 8 lines at the card's error. Read across the stall,
+/// the lines move.
+#[test]
+fn an_analysis_only_test_cuts_its_usb_lines_at_a_stall() {
+    let (mut app, base, _, tx) = analysis_only_ready("ao-usb", |_| {});
+    // A watch on a card 11.574 ppm slow, which hears the bus's lines high.
+    let mut w = generate(
+        &SynthConfig {
+            duration_s: 36.0,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    )
+    .samples;
+    for k in 3..=10 {
+        let f = 1000.0 * f64::from(k) * (1.0 + 11.574e-6);
+        for (i, v) in w.iter_mut().enumerate() {
+            *v += (0.004 * (2.0 * std::f64::consts::PI * f * i as f64 / 48000.0).sin()) as f32;
+        }
+    }
+    let (stall, lost) = (650 * 960, 350);
+    let heard = [&w[..stall], &w[stall + lost..]].concat();
+    hear(&mut app, &tx, &heard, Some((stall / 960, lost as u64)));
+    app.stop_listening();
+    let take = kept_take(&mut app);
+    let usb = analysis_take::read_header(&take)
+        .unwrap()
+        .usb_clock
+        .expect("its USB lines");
+    assert_eq!(usb.lines, 8, "{usb:?}");
+    assert!((usb.ppm + 11.574).abs() < 0.2, "{usb:?}");
+    let across = timegrapher_core::usbclock::measure(&heard, 48000);
+    assert!(
+        across.is_none_or(|a| a.lines < 8 || (a.ppm + 11.574).abs() >= 0.2),
+        "{across:?}"
+    );
+    drop(tx);
+    app.session.discard_recording();
     let _ = std::fs::remove_dir_all(&base);
 }
 

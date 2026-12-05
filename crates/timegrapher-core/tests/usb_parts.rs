@@ -242,3 +242,134 @@ fn live_saved_and_kept_read_the_same_lines_at_every_read() {
     assert_eq!(heard, x.len() - lost);
     assert_eq!(reads, [30.0, 60.0]);
 }
+
+/// The lines of a take's files as an analysis kept from them reads them.
+fn kept_from(files: &[PathBuf]) -> Option<StoredUsbClock> {
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    analysis_take::measure(
+        &paths,
+        &StreamConfig::default(),
+        &[],
+        serde_json::json!({}),
+        |_| {},
+    )
+    .unwrap()
+    .header
+    .usb_clock
+}
+
+/// A stall or a sleep inside one file, as the recorder writes it since
+/// #2605: sound lost at 12.99 s, listening carried on in the same file,
+/// and the break listed in `session.json` by its frame. The saved take
+/// and the analysis kept from it cut there and keep every line within
+/// 0.2 ppm of the card's error; read across, as with the listed break
+/// ignored, item 4 shows the lines move.
+#[test]
+fn a_break_listed_inside_one_file_cuts_its_lines_there() {
+    let x = track(45.0);
+    let unsplit = usbclock::measure(&x, FS).expect("lines");
+    let (a, lost) = (at(12.99), at(0.0073));
+    let heard = [&x[..a], &x[a + lost..]].concat();
+    let dir = scratch("in-file");
+    let (files, _) = take(&dir, &[&heard], &[a]);
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    assert_eq!(clock::usb_cuts(&paths, &[heard.len()], FS), [a]);
+    let saved = clock::usb_lines(&files).unwrap().expect("lines");
+    assert_eq!(saved.lines, unsplit.lines, "{saved:?}");
+    assert!((saved.ppm - CARD_PPM).abs() < 0.2, "{saved:?}");
+    assert_eq!(kept_from(&files), Some(stored(saved)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Sound files given on their own, with no `session.json` beside them
+/// (`timegrapher long a.wav b.wav`), are cut at each file: 7.3 ms lost
+/// between them leaves every line within 0.2 ppm.
+#[test]
+fn plain_files_with_no_session_json_are_cut_at_each_file() {
+    let x = track(45.0);
+    let unsplit = usbclock::measure(&x, FS).expect("lines");
+    let (a, lost) = (at(12.99), at(0.0073));
+    let dir = scratch("plain");
+    let (files, sound) = take(&dir, &[&x[..a], &x[a + lost..]], &[]);
+    std::fs::remove_file(dir.join("session.json")).unwrap();
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    let lens: Vec<usize> = sound.iter().map(Vec::len).collect();
+    assert_eq!(clock::usb_cuts(&paths, &lens, FS), [a]);
+    let saved = clock::usb_lines(&files).unwrap().expect("lines");
+    assert_eq!(saved.lines, unsplit.lines, "{saved:?}");
+    assert!((saved.ppm - CARD_PPM).abs() < 0.2, "{saved:?}");
+    assert_eq!(kept_from(&files), Some(stored(saved)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The cuts stop at the 600 s the lines are read over: a break or a file
+/// past them, or at the very start, cuts nothing.
+#[test]
+fn a_takes_cuts_are_those_inside_the_sound_read() {
+    let dir = scratch("cuts");
+    let keep = at(usbclock::MAX_DURATION_S);
+    let files: Vec<PathBuf> = (1..=3)
+        .map(|i| dir.join(format!("audio-{i:03}.wav")))
+        .collect();
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    // No session.json: the file starts alone, those past 600 s left out.
+    assert_eq!(
+        clock::usb_cuts(&paths, &[at(500.0), at(100.0), at(50.0)], FS),
+        [at(500.0)]
+    );
+    assert_eq!(
+        clock::usb_cuts(&paths[..1], &[keep + 10], FS),
+        Vec::<usize>::new()
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A stretch under 1 s (8 baseband blocks) adds nothing and its sound
+/// doesn't count toward the 30 s: a Stop and Listen again that heard
+/// 0.6 s more after 29.5 s gives no lines, 1.2 s more does.
+#[test]
+fn a_stretch_under_a_second_counts_for_nothing() {
+    let x = track(31.0);
+    let a = at(29.5);
+    assert_eq!(
+        usbclock::measure_parts(&[&x[..a], &x[a..at(30.1)]], FS),
+        None
+    );
+    let read = usbclock::measure_parts(&[&x[..a], &x[a..at(30.7)]], FS).expect("lines");
+    assert!((read.ppm - CARD_PPM).abs() < 0.2, "{read:?}");
+}
+
+/// The lines are read over the first 600 s of sound and no more: a file
+/// longer than that (`analyze` of one plain file passes all of it) reads
+/// as its first 600 s, and so do parts that run past it.
+#[test]
+fn the_lines_are_read_over_the_first_600_s_of_sound() {
+    const LOW: u32 = 12_000;
+    let n = 620 * LOW as usize;
+    let mut seed = 0x2991_u64;
+    let x: Vec<f32> = (0..n)
+        .map(|i| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let noise = ((seed >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 0.02;
+            let t = i as f64 / f64::from(LOW);
+            let lines: f64 = [3000.0, 4000.0, 5000.0]
+                .iter()
+                .map(|f| {
+                    0.002 * (2.0 * std::f64::consts::PI * f * (1.0 - CARD_PPM * 1e-6) * t).sin()
+                })
+                .sum();
+            noise + lines as f32
+        })
+        .collect();
+    let s = |t: f64| (t * f64::from(LOW)) as usize;
+    let whole = usbclock::measure(&x, LOW).expect("lines");
+    assert_eq!(Some(whole), usbclock::measure(&x[..s(600.0)], LOW));
+    assert!((whole.ppm - CARD_PPM).abs() < 0.2, "{whole:?}");
+    let a = s(590.0);
+    assert_eq!(
+        usbclock::measure_parts(&[&x[..a], &x[a..s(620.0)]], LOW),
+        usbclock::measure_parts(&[&x[..a], &x[a..s(600.0)]], LOW),
+    );
+}

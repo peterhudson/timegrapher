@@ -1148,30 +1148,53 @@ pub fn usb_lines(
     let keep = (crate::usbclock::MAX_DURATION_S * fs as f64) as usize;
     // Only the first `keep` samples are measured, so only they are decoded.
     let mut x: Vec<f32> = Vec::new();
-    let mut cuts: Vec<usize> = Vec::new();
+    let mut lens: Vec<usize> = Vec::new();
     for f in files {
         if x.len() >= keep {
             break;
         }
-        cuts.push(x.len());
-        let left = keep - x.len();
+        let (from, left) = (x.len(), keep - x.len());
         crate::audio::stream_head(f, left, 1 << 16, |b| x.extend_from_slice(b))
             .map_err(|e| named(f, &e))?;
         x.truncate(keep);
+        lens.push(x.len() - from);
     }
     let paths: Vec<&std::path::Path> = files.iter().map(|f| f.as_path()).collect();
-    let listed = crate::breaks::of_files(&paths, None, fs).breaks;
-    cuts.extend(
-        listed
-            .iter()
-            .map(|b| (b.audio_s * fs as f64).round() as usize),
-    );
-    cuts.sort_unstable();
-    cuts.dedup();
+    let cuts = usb_cuts(&paths, &lens, fs);
     Ok(crate::usbclock::measure_parts(
         &crate::usbclock::split_at(&x, &cuts),
         fs,
     ))
+}
+
+/// Where the sound of a saved take's `files`, decoded to `lens` samples
+/// each in order, is cut for its USB lines (#2991, Norm 156): at the
+/// start of each file after the first, and at each break the take's
+/// `session.json` lists ([`crate::breaks::of_files`]), at its audio
+/// second's sample. Only cuts inside the first
+/// [`crate::usbclock::MAX_DURATION_S`] of sound, in order. The one rule
+/// [`usb_lines`] and a take kept as its analysis from its files
+/// ([`crate::analysis_take::measure`]) cut by. The lengths are those
+/// decoded, not a header's, which a FLAC may leave out.
+pub fn usb_cuts(files: &[&std::path::Path], lens: &[usize], fs: u32) -> Vec<usize> {
+    let keep = (crate::usbclock::MAX_DURATION_S * fs as f64) as usize;
+    let starts = lens.iter().scan(0usize, |end, &n| {
+        let start = *end;
+        *end += n;
+        Some(start)
+    });
+    let listed = crate::breaks::of_files(files, None, fs).breaks;
+    let mut cuts: Vec<usize> = starts
+        .chain(
+            listed
+                .iter()
+                .map(|b| (b.audio_s * fs as f64).round() as usize),
+        )
+        .filter(|&c| c > 0 && c < keep)
+        .collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts
 }
 
 /// Parse a clock log: one entry per line, CSV or whitespace-separated,
