@@ -626,7 +626,7 @@ def stop_player(env):
 
 def app_window(env):
     """The app's window id, waiting until it is shown."""
-    return subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--name", "^Timegrapher"],
+    return subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--name", "^Open Timegrapher"],
                           env=env, capture_output=True, text=True).stdout.split()[0]
 
 

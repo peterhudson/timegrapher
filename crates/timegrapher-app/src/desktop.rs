@@ -67,7 +67,7 @@ fn entry_text(exe: &str, icon: &str) -> String {
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
-         Name=Timegrapher\n\
+         Name=Open Timegrapher\n\
          Comment=Measure a mechanical watch's rate, amplitude and beat error from a microphone\n\
          Exec={quoted} %f\n\
          Icon={icon}\n\

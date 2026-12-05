@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The macOS download: one disk image holding Timegrapher.app (one binary
+# The macOS download: one disk image holding Open Timegrapher.app (one binary
 # for Apple silicon and Intel) beside a link to Applications to drag it
 # onto, the command line tools, the Claude Desktop extension (.mcpb, where
 # the workspace has the MCP server) and the documentation.
@@ -34,7 +34,7 @@ for b in "${progs[@]}"; do
 done
 
 # The bundle
-app="$work/Timegrapher.app"
+app="$work/Open Timegrapher.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 for b in "${progs[@]}"; do cp "$work/bin/$b" "$app/Contents/MacOS/"; done
 sed "s/@VERSION@/$version/g" "$here/macos/Info.plist" > "$app/Contents/Info.plist"
@@ -57,7 +57,7 @@ cp -R "$docs" "$app/Contents/Resources/Documentation"
 codesign --force --deep --sign - "$app"
 codesign --verify --verbose "$app"
 
-folder="$work/Timegrapher $version"
+folder="$work/Open Timegrapher $version"
 mkdir -p "$folder/Command Line"
 cp -R "$docs/." "$folder/"
 cp -R "$app" "$folder/"
@@ -69,10 +69,10 @@ for b in "${progs[@]}"; do [ "$b" = timegrapher-app ] || cp "$work/bin/$b" "$fol
 mcpb="$root/crates/timegrapher-mcp/packaging/mcpb.sh"
 if [ -f "$work/bin/timegrapher-mcp" ] && [ -f "$mcpb" ]; then
   mkdir "$folder/Claude Desktop"
-  bash "$mcpb" "$folder/Command Line" "$folder/Claude Desktop/Timegrapher.mcpb"
+  bash "$mcpb" "$folder/Command Line" "$folder/Claude Desktop/Open Timegrapher.mcpb"
 fi
 
 # The disk image: the app beside a link to Applications, to drag across.
 ln -s /Applications "$folder/Applications"
-hdiutil create -volname "Timegrapher $version" -srcfolder "$folder" -ov -format UDZO \
+hdiutil create -volname "Open Timegrapher $version" -srcfolder "$folder" -ov -format UDZO \
   "$dist/timegrapher-$version-macos.dmg"

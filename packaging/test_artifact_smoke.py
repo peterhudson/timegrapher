@@ -26,7 +26,7 @@ def document():
 
 
 def profile():
-    return {"schema": "timegrapher.profile/1", "input": document()["input"],
+    return {"schema": "timegrapher.profile/2", "input": document()["input"],
             **{name: {"beats": 20, "median": [1.0], "p10": [0.5], "p90": [1.5]}
                for name in ("a", "b")}}
 

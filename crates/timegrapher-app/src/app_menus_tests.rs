@@ -19,12 +19,12 @@ fn help_shows_the_check_and_its_result_even_during_a_startup_check() {
     for (reply, expected, action) in [
         (
             Ok(compare("1.0.0", release("1.0.0"))),
-            "Timegrapher 1.0.0 is up to date",
+            "Open Timegrapher 1.0.0 is up to date",
             "Close",
         ),
         (
             Ok(compare("1.0.0", release("1.0.1"))),
-            "Timegrapher 1.0.1 is available",
+            "Open Timegrapher 1.0.1 is available",
             "Download",
         ),
         (

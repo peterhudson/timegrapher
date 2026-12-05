@@ -247,7 +247,7 @@ fn place(o: &mut Options) -> Result<Placed, String> {
         .ok_or("there is no home folder: give the library with --library")?;
     if !Library::is_library(&root) {
         return Err(format!(
-            "{} is not a Timegrapher library (it has no {}): give the session FOLDER, or the \
+            "{} is not an Open Timegrapher library (it has no {}): give the session FOLDER, or the \
              library with --library",
             root.display(),
             library::LIBRARY_FILE

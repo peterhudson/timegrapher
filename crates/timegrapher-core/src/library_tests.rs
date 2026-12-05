@@ -950,7 +950,7 @@ fn a_library_is_made_only_in_an_empty_folder_and_read_by_its_version() {
     assert!(Library::create(&root).is_err());
     assert!(Library::open(&root)
         .unwrap_err()
-        .contains("not a Timegrapher Watches folder"));
+        .contains("not an Open Timegrapher Watches folder"));
     assert!(Library::open_or_create(&root).is_err());
     fs::remove_file(root.join("something.txt")).unwrap();
     Library::open_or_create(&root).unwrap();

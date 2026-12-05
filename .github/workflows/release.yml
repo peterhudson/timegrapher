@@ -354,7 +354,7 @@ jobs:
           # Unzipped with 7-Zip above; unzip must also keep the AppImage
           # executable, as file managers do.
           mkdir unzip-check && unzip -q "$ZIP" -d unzip-check
-          app=(unzip-check/*/Timegrapher.AppImage)
+          app=(unzip-check/*/"Open Timegrapher.AppImage")
           [ -x "${app[0]}" ]
           [ -x "$(dirname "${app[0]}")/Command Line/timegrapher" ]
           APPIMAGE_EXTRACT_AND_RUN=1 "${app[0]}" cli --version
@@ -365,7 +365,7 @@ jobs:
       - name: Check the programs (macOS)
         if: matrix.platform == 'macos'
         run: |
-          app="$PKG/Timegrapher.app"
+          app="$PKG/Open Timegrapher.app"
           lipo -archs "$app/Contents/MacOS/timegrapher-app"
           codesign --verify --verbose "$app"
           "$app/Contents/MacOS/timegrapher" --version
@@ -376,7 +376,7 @@ jobs:
           "$cli/timegrapher-mcp" --version
           python3 packaging/artifact_smoke.py "$cli" --label macos-cli
           # The Claude Desktop extension is required on this platform.
-          b="$PKG/Claude Desktop/Timegrapher.mcpb"
+          b="$PKG/Claude Desktop/Open Timegrapher.mcpb"
           mkdir mcpb && unzip -q "$b" -d mcpb
           python3 -c "import json,sys; json.load(open('mcpb/manifest.json'))"
           lipo -archs mcpb/server/timegrapher-mcp
@@ -386,7 +386,7 @@ jobs:
       - name: Check the programs (Windows)
         if: matrix.platform == 'windows'
         run: |
-          "$PKG/Timegrapher.exe" --help
+          "$PKG/Open Timegrapher.exe" --help
           cli="$PKG/Command Line"
           "$cli/timegrapher.exe" --version
           "$cli/timegrapher-mcp.exe" --version
@@ -394,7 +394,7 @@ jobs:
           python packaging/windows_imports.py "$PKG" "$cli"
           python packaging/artifact_smoke.py "$cli" --label windows-cli
           # The Claude Desktop extension is required on this platform.
-          7z x -bso0 -omcpb "$PKG/Claude Desktop/Timegrapher.mcpb"
+          7z x -bso0 -omcpb "$PKG/Claude Desktop/Open Timegrapher.mcpb"
           python -c "import json; json.load(open('mcpb/manifest.json'))"
           mcpb/server/timegrapher-mcp.exe --version
           mcpb/server/timegrapher.exe --version
@@ -415,13 +415,13 @@ jobs:
             Linux)
               .github/ci/apt-install.sh xvfb imagemagick libgl1-mesa-dri libxkbcommon-x11-0
               # The unzip copy keeps the AppImage executable (above).
-              app=(unzip-check/*/Timegrapher.AppImage)
+              app=(unzip-check/*/"Open Timegrapher.AppImage")
               APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a -s "-screen 0 1920x1080x24" \
                 python3 packaging/first_frame.py "$SHOT" "$TAKE" "${app[0]}" ;;
             macOS)
-              python3 packaging/first_frame.py "$SHOT" "$TAKE" "$PKG/Timegrapher.app/Contents/MacOS/timegrapher-app" ;;
+              python3 packaging/first_frame.py "$SHOT" "$TAKE" "$PKG/Open Timegrapher.app/Contents/MacOS/timegrapher-app" ;;
             Windows)
-              python packaging/first_frame.py "$SHOT" "$TAKE" "$PKG/Timegrapher.exe" ;;
+              python packaging/first_frame.py "$SHOT" "$TAKE" "$PKG/Open Timegrapher.exe" ;;
           esac
       - name: Keep the first frame
         if: ${{ !cancelled() }}
@@ -536,5 +536,5 @@ jobs:
           gh release create "$TAG" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --draft --target "$GITHUB_SHA" \
-            --title "Timegrapher ${TAG#v}" \
+            --title "Open Timegrapher ${TAG#v}" \
             --notes-file "$body"

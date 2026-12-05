@@ -503,7 +503,7 @@ fn a_record_refused_by_the_librarys_lock_leaves_no_folder() {
         "the second record ran: {second:?}"
     );
     assert!(
-        err.contains("Another copy of Timegrapher has these watches open"),
+        err.contains("Another copy of Open Timegrapher has these watches open"),
         "{err}"
     );
     assert_eq!(

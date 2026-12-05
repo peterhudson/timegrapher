@@ -81,7 +81,7 @@ fn the_software_line_names_the_engine() {
     let (version, source) = crate::library::engine();
     assert_eq!(
         software(),
-        format!("Timegrapher {version}, engine {source}")
+        format!("Open Timegrapher {version}, engine {source}")
     );
 }
 
