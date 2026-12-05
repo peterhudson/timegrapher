@@ -30,14 +30,14 @@ if [ -z "$docs" ]; then
   python3 "$here/docs_html.py" render "$docs" linux
 fi
 
-folder="$work/Timegrapher $version"
+folder="$work/Open Timegrapher $version"
 mkdir -p "$folder/Command Line"
 cp -R "$docs/." "$folder/"
 cp "${cli[@]}" "$folder/Command Line/"
 
 # AppImage. The app finds ALSA, X11 or Wayland and OpenGL on the system at
 # run time, as every Linux desktop has them, so nothing else is bundled.
-app="$work/Timegrapher.AppDir"
+app="$work/Open Timegrapher.AppDir"
 mkdir -p "$app/usr/bin"
 cp "$bin/timegrapher-app" "${cli[@]}" "$app/usr/bin/"
 cp "$here/linux/timegrapher.desktop" "$app/"
@@ -49,9 +49,9 @@ mkdir -p "$app/usr/share"
 cp -R "$docs" "$app/usr/share/timegrapher"
 chmod +x "$app/AppRun"
 ARCH="$arch" "${APPIMAGETOOL:-appimagetool}" --no-appstream \
-  ${APPIMAGE_RUNTIME:+--runtime-file "$APPIMAGE_RUNTIME"} "$app" "$folder/Timegrapher.AppImage"
-chmod +x "$folder/Timegrapher.AppImage" "$folder/Command Line/"*
+  ${APPIMAGE_RUNTIME:+--runtime-file "$APPIMAGE_RUNTIME"} "$app" "$folder/Open Timegrapher.AppImage"
+chmod +x "$folder/Open Timegrapher.AppImage" "$folder/Command Line/"*
 
 # Info-ZIP keeps the programs' executable bits.
 rm -f "$dist/timegrapher-$version-linux-$arch.zip"
-(cd "$work" && zip -qr -X "$dist/timegrapher-$version-linux-$arch.zip" "Timegrapher $version")
+(cd "$work" && zip -qr -X "$dist/timegrapher-$version-linux-$arch.zip" "Open Timegrapher $version")

@@ -1041,7 +1041,7 @@ impl Library {
         let text = fs::read_to_string(&p).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 format!(
-                    "{} is not a Timegrapher Watches folder (it has no {LIBRARY_FILE})",
+                    "{} is not an Open Timegrapher Watches folder (it has no {LIBRARY_FILE})",
                     root.display()
                 )
             } else {
@@ -1051,7 +1051,7 @@ impl Library {
         let f: LibraryFile = toml::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
         if f.format > FORMAT {
             return Err(format!(
-                "{} was made by a newer version of Timegrapher (library format {}, this \
+                "{} was made by a newer version of Open Timegrapher (library format {}, this \
                  version reads {FORMAT})",
                 root.display(),
                 f.format
@@ -1840,7 +1840,7 @@ fn lock_outcome(
     match tried {
         Ok(()) => Ok(f),
         Err(fs::TryLockError::WouldBlock) => Err(
-            "Another copy of Timegrapher has these watches open, so this one can only read them"
+            "Another copy of Open Timegrapher has these watches open, so this one can only read them"
                 .into(),
         ),
         Err(fs::TryLockError::Error(e)) => Err(format!(
@@ -1867,7 +1867,7 @@ fn lock_outcome(
 pub fn move_library(from: &Path, to: &Path) -> Result<Option<String>, String> {
     if !Library::is_library(from) {
         return Err(format!(
-            "{} is not a Timegrapher Watches folder",
+            "{} is not an Open Timegrapher Watches folder",
             from.display()
         ));
     }

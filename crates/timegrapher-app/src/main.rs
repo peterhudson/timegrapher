@@ -248,7 +248,7 @@ fn open_window(renderer: eframe::Renderer, file: Option<PathBuf>) -> Closed {
     let options = eframe::NativeOptions {
         renderer,
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Timegrapher")
+            .with_title("Open Timegrapher")
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size([800.0, 600.0])
             .with_icon(icon())
@@ -311,7 +311,7 @@ fn window_failed(reason: &str) {
     tell(
         reason,
         &format!(
-            "Timegrapher couldn't open its window.\n\n{reason}\n\nThe window needs the \
+            "Open Timegrapher couldn't open its window.\n\n{reason}\n\nThe window needs the \
              computer's graphics to draw with OpenGL 2.0 or newer, or with Direct3D 12, \
              Metal or Vulkan. A virtual machine or remote desktop without 3D graphics, or \
              a missing graphics driver, may offer neither. The command line tool, \
@@ -325,7 +325,7 @@ fn window_broke(reason: &str) -> ExitCode {
     applog::error(&format!("The window closed with an error: {reason}"));
     tell(
         reason,
-        &format!("Timegrapher's window closed with an error.\n\n{reason}"),
+        &format!("Open Timegrapher's window closed with an error.\n\n{reason}"),
     );
     ExitCode::FAILURE
 }
@@ -342,7 +342,7 @@ fn tell(reason: &str, text: &str) {
     #[cfg(any(windows, target_os = "macos"))]
     let _ = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
-        .set_title("Timegrapher")
+        .set_title("Open Timegrapher")
         .set_description(text)
         .set_buttons(rfd::MessageButtons::Ok)
         .show();

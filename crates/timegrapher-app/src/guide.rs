@@ -32,7 +32,7 @@ const LINUX_DOCS: &str = "../share/timegrapher";
 /// Where an installed build's manual may be, best first, for the app at
 /// `exe` and, on Linux, the AppImage file at `appimage`:
 /// - macOS: the app bundle's Contents/Resources/Documentation;
-/// - Windows: the download's folder, beside Timegrapher.exe;
+/// - Windows: the download's folder, beside Open Timegrapher.exe;
 /// - Linux: the download's folder beside the AppImage, which outlives the
 ///   app, then the copy inside the AppImage, in usr/share/timegrapher.
 fn candidates(exe: &Path, appimage: Option<&Path>) -> Vec<PathBuf> {

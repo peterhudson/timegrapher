@@ -71,11 +71,11 @@ pub fn take_date(folder_name: &str) -> Option<String> {
     crate::library::named_start(folder_name).map(|s| s.replace('T', " "))
 }
 
-/// The software line: "Timegrapher 1.0.1, engine 3fa2b9c1", the build
+/// The software line: "Open Timegrapher 1.0.1, engine 3fa2b9c1", the build
 /// and the core source that read the figures ([`crate::library::engine`]).
 pub fn software() -> String {
     let (version, source) = crate::library::engine();
-    format!("Timegrapher {version}, engine {source}")
+    format!("Open Timegrapher {version}, engine {source}")
 }
 
 /// Each reading's figures, as core reads them: what the tables average.

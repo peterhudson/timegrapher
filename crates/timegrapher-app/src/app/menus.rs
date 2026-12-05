@@ -457,7 +457,7 @@ impl TimegrapherApp {
             ui,
             MenuCommand::CheckForUpdates,
             "Check for Updates…",
-            "Ask GitHub whether a newer Timegrapher is published. Nothing downloads or installs \
+            "Ask GitHub whether a newer Open Timegrapher is published. Nothing downloads or installs \
              itself.",
             "",
         );
@@ -475,7 +475,7 @@ impl TimegrapherApp {
             if ui
                 .button("Add to Applications Menu")
                 .on_hover_text(
-                    "Add Timegrapher to this computer's applications menu, with its icon, \
+                    "Add Open Timegrapher to this computer's applications menu, with its icon, \
                      so the desktop shows the icon on the window and in the task bar. It \
                      writes one entry and one icon in your home folder.",
                 )

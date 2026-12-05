@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key>
-  <string>Timegrapher</string>
+  <string>Open Timegrapher</string>
   <key>CFBundleDisplayName</key>
-  <string>Timegrapher</string>
+  <string>Open Timegrapher</string>
   <key>CFBundleIdentifier</key>
   <string>io.github.peterhudson.timegrapher</string>
   <key>CFBundleExecutable</key>
@@ -25,7 +25,7 @@
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Timegrapher listens to your watch's ticks through the microphone to measure its rate, amplitude and beat error.</string>
+  <string>Open Timegrapher listens to your watch's ticks through the microphone to measure its rate, amplitude and beat error.</string>
   <key>NSHumanReadableCopyright</key>
   <string>GPL-3.0-or-later</string>
 </dict>

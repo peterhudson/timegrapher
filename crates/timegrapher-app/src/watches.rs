@@ -1455,11 +1455,11 @@ fn fit_text(
 }
 
 /// Which engine read a take's kept reading, for its hover (#1521, Hugh):
-/// "Read by Timegrapher 1.0.1, engine 3fa2b9c1". Core reads a reading
+/// "Read by Open Timegrapher 1.0.1, engine 3fa2b9c1". Core reads a reading
 /// kept by another engine again, so a kept reading is always this one's.
 fn engine_line() -> String {
     let (version, source) = timegrapher_core::library::engine();
-    format!("Read by Timegrapher {version}, engine {source}")
+    format!("Read by Open Timegrapher {version}, engine {source}")
 }
 
 /// Why the cards' figures at Stop can differ from a take's own, on the

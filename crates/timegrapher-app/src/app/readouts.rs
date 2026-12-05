@@ -1767,7 +1767,7 @@ impl TimegrapherApp {
         if let Some(r) = self.updates.notice.clone() {
             let resp = status_item(
                 ui,
-                &format!("Timegrapher {} Available…", r.version),
+                &format!("Open Timegrapher {} Available…", r.version),
                 None,
                 "A newer release is published: click for its page",
             );
@@ -2248,7 +2248,7 @@ impl TimegrapherApp {
     /// and the File menu hold the ways in.
     fn ways_in(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
-        ui.label(RichText::new("Timegrapher").font(theme::semibold(20.0)));
+        ui.label(RichText::new("Open Timegrapher").font(theme::semibold(20.0)));
         let line = |ui: &mut egui::Ui, text: &str| {
             ui.add(egui::Label::new(RichText::new(text).color(pal.text_secondary)).wrap());
         };

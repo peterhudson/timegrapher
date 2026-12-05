@@ -809,7 +809,8 @@ impl TimegrapherApp {
             );
         });
         theme::group(ui, "Updates", None, |g| {
-            let hint = "Ask GitHub whether a newer Timegrapher is published each time the app \
+            let hint =
+                "Ask GitHub whether a newer Open Timegrapher is published each time the app \
                         starts, and say so if there is. It sends no account or identifier, and \
                         nothing installs itself. Help > Check for Updates… asks now.";
             g.row(
@@ -1029,7 +1030,7 @@ impl TimegrapherApp {
 
     /// The escapement the take on show is read for, by core's one rule
     /// (`Escapement::setting`, #2313): its session file's, else its
-    /// calibre's where Timegrapher reads for it, else the Swiss lever.
+    /// calibre's where Open Timegrapher reads for it, else the Swiss lever.
     pub(super) fn escapement(&self) -> timegrapher_core::escapement::Escapement {
         let calibre = self
             .cal

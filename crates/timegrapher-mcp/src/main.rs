@@ -53,7 +53,7 @@ fn info() -> Value {
         "capabilities": { "tools": {}, "resources": {}, "prompts": {} },
         "serverInfo": {
             "name": "timegrapher",
-            "title": "Timegrapher",
+            "title": "Open Timegrapher",
             "version": env!("CARGO_PKG_VERSION"),
         },
         "instructions": guidance::INSTRUCTIONS,
