@@ -380,6 +380,10 @@ pub struct Test {
     read_after_switch: Option<f64>,
     /// The names its words give positions in (#1994), the app's choice.
     pub names: crate::app::position::Names,
+    /// Whether the take it ran in can carry on listening, so that, ended
+    /// whole, its last position can be measured again (#3012): the app's
+    /// to say, each frame the test is drawn.
+    pub take_carries_on: bool,
 }
 
 /// Where a finished test's figures come from (#1958): the take's sound as
@@ -436,6 +440,7 @@ impl Test {
             saved_read: SavedRead::NotRead,
             read_after_switch: None,
             names: Default::default(),
+            take_carries_on: false,
         }
     }
 
@@ -701,6 +706,48 @@ impl Test {
         self.spans.truncate(self.step);
         self.done.truncate(self.step);
         self.start = Some(now);
+    }
+
+    /// Whether it ended whole: every position measured, and read.
+    fn ended_whole(&self) -> bool {
+        let n = self.order().len();
+        self.readings.is_some() && self.step >= n && self.spans.len() == n
+    }
+
+    /// The step a finished Positions Test or Dynamic Poise test can
+    /// measure again (#3012): its last, once it ended whole and its take
+    /// can carry on listening.
+    pub fn last_again(&self) -> Option<usize> {
+        let kind = matches!(self.kind, Kind::Positions | Kind::Poise);
+        (kind && self.take_carries_on && self.ended_whole()).then(|| self.order().len() - 1)
+    }
+
+    /// Ended whole, its last position measured again from `now`, in its
+    /// take carried on (#3012): that position's stretch, and the time
+    /// since the test ended, aren't used, and the test runs again from
+    /// its settle in that position, to end by itself once it is measured.
+    /// False, and nothing changed, for a test that didn't end whole.
+    pub fn measure_last_again(&mut self, now: f64) -> bool {
+        if !self.ended_whole() {
+            return false;
+        }
+        let last = self.order().len() - 1;
+        let not_used = self.kind.not_used();
+        if let Some(&(_, from, to)) = self.spans.last() {
+            self.unused.push((from, to, not_used));
+        }
+        // Since the test ended: `advance` started the step after the last.
+        if let Some(ended) = self.start.filter(|&e| now > e) {
+            self.unused.push((ended, now, not_used));
+        }
+        self.step = last;
+        self.spans.truncate(last);
+        self.done.truncate(last);
+        self.readings = None;
+        self.saved_read = SavedRead::NotRead;
+        self.paused = None;
+        self.start = Some(now);
+        true
     }
 
     /// The time the test doesn't use, up to `now`: the time before it
@@ -1054,6 +1101,7 @@ fn titles(test: &Test) -> Vec<String> {
     let n = test.order().len();
     let mut out: Vec<String> = (0..n).map(|i| step_title_at(test, i)).collect();
     out.extend((0..n).map(|i| turn_title(test, i)));
+    out.push(format!("{} done", test.kind.name()));
     out
 }
 
@@ -1219,34 +1267,31 @@ fn step_buttons(
     first_w: f32,
     restart_w: f32,
 ) -> Option<Action> {
-    let code = test.step_code(test.step);
     let name = test.step_name(test.step);
     let state = test.step_state(test.step);
     let mut action = None;
+    // An empty first slot, so Restart keeps its place.
+    let no_first = |ui: &mut egui::Ui| ui.add_space(first_w + ui.spacing().item_spacing.x);
     match phase {
-        // The sixth measured: the test ends by itself.
-        Phase::Turn if test.next_position().is_none() => {
-            ui.allocate_space(Vec2::new(0.0, 26.0));
-        }
         Phase::Turn => {
-            let (next, next_hint) = test.start_button();
-            if slot(ui, first_w, theme::primary(ui, &next))
-                .on_hover_text(next_hint)
-                .clicked()
-            {
-                action = Some(Action::Next);
+            // The last measured: no Start, as the test ends by itself once
+            // it is read; Restart stays in its slot until then (#3012).
+            if test.next_position().is_none() {
+                no_first(ui);
+            } else {
+                let (next, next_hint) = test.start_button();
+                if slot(ui, first_w, theme::primary(ui, &next))
+                    .on_hover_text(next_hint)
+                    .clicked()
+                {
+                    action = Some(Action::Next);
+                }
             }
-            if slot(
-                ui,
-                restart_w,
-                theme::secondary(ui, &format!("Restart {code} Measurement")),
-            )
-            .on_hover_text(format!(
+            let hint = format!(
                 "The {name} measurement was disturbed (a knock, a noise): put the \
-                     watch back {state} and settle and measure it again"
-            ))
-            .clicked()
-            {
+                 watch back {state} and settle and measure it again"
+            );
+            if restart(ui, restart_w, test, test.step, hint) {
                 action = Some(Action::Redo);
             }
         }
@@ -1273,24 +1318,49 @@ fn step_buttons(
             {
                 action = Some(Action::Pause);
             }
-            if slot(
-                ui,
-                restart_w,
-                theme::secondary(ui, &format!("Restart {code} Measurement")),
-            )
-            .on_hover_text(format!(
-                "Settle and measure {name} again from now, as after a knock"
-            ))
-            .clicked()
-            {
+            let hint = format!("Settle and measure {name} again from now, as after a knock");
+            if restart(ui, restart_w, test, test.step, hint) {
                 action = Some(Action::Redo);
             }
         }
-        Phase::Finished => {
-            ui.allocate_space(Vec2::new(0.0, 26.0));
-        }
+        // Ended whole, while its take can carry on: the last position
+        // can be measured again, Restart in its own slot (#3012).
+        Phase::Finished => match test.last_again() {
+            Some(last) => {
+                no_first(ui);
+                let hint = format!(
+                    "The {} measurement was disturbed (a knock, a noise): put the watch \
+                     back {}, and listening carries on in this take to settle and \
+                     measure it again",
+                    test.step_name(last),
+                    test.step_state(last)
+                );
+                if restart(ui, restart_w, test, last, hint) {
+                    action = Some(Action::Redo);
+                }
+            }
+            None => {
+                ui.allocate_space(Vec2::new(0.0, 26.0));
+            }
+        },
     }
     action
+}
+
+/// Restart for step `i` in Restart's slot, `w` wide, with its hover
+/// `hint`: whether it was pressed.
+fn restart(ui: &mut egui::Ui, w: f32, test: &Test, i: usize, hint: String) -> bool {
+    let words = format!("Restart {} Measurement", test.step_code(i));
+    slot(ui, w, theme::secondary(ui, &words))
+        .on_hover_text(hint)
+        .clicked()
+}
+
+/// Whether a pane shows the banner for `test` in `phase`: while it runs,
+/// and once finished while its last position can be measured again
+/// (#3012).
+pub(crate) fn shows_banner(test: &Test, phase: Phase) -> bool {
+    phase != Phase::Finished || test.last_again().is_some()
 }
 
 /// The figures as the pane writes them, by core's `figure_text`: signed
@@ -1947,7 +2017,7 @@ pub fn pane(
 ) -> Option<Action> {
     // When the banner comes or goes (a test starts, stops or finishes),
     // the pane starts again from its top, not where it was scrolled.
-    let banner_on = test.is_some() && phase.is_some_and(|ph| ph != Phase::Finished);
+    let banner_on = test.zip(phase).is_some_and(|(t, ph)| shows_banner(t, ph));
     let id = ui.id().with("guided banner on");
     let changed = ui.data(|d| d.get_temp::<bool>(id)) != Some(banner_on);
     ui.data_mut(|d| d.insert_temp(id, banner_on));
@@ -2072,7 +2142,7 @@ impl Body<'_> {
     fn tables(&self, ui: &mut egui::Ui) -> Option<Action> {
         let mut action = None;
         if let (Some(t), Some(ph)) = (self.test, self.phase) {
-            if ph != Phase::Finished {
+            if shows_banner(t, ph) {
                 action = banner(ui, t, ph, None);
                 ui.add_space(6.0);
             }
