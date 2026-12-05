@@ -451,8 +451,7 @@ impl egui_plot::PlotItem for FactBox {
 /// Of the bottom corners a facts box keeps clear of the trace, left to
 /// right, the emptiest: the one farthest from the nearest point of
 /// `trace` (screen points), the right one when they're as far (Hugh,
-/// #1626: on the Submariner plot, bottom right). The one rule for a
-/// plot's box and a painted one.
+/// #1626: on the Submariner plot, bottom right).
 fn emptiest<'a, T>(
     clear: &'a [T],
     rect: impl Fn(&T) -> egui::Rect,

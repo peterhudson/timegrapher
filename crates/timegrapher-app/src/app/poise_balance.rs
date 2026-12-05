@@ -774,9 +774,6 @@ impl TimegrapherApp {
         self.take_on_show().or_else(|| self.take_held())
     }
 
-    /// What the Balance view draws for the test on show, whose upright
-    /// positions are `readings` and whose heavy spot is named
-    /// `heavy_deg`.
     /// The Balance view's input for the test on show, and its heavy spot,
     /// worked out once a frame and only while the Balance shows (#1830):
     /// the toolbar's controls and the pane's drawing both take it from
@@ -804,8 +801,10 @@ impl TimegrapherApp {
         Some((input, heavy))
     }
 
-    /// [`Self::apply_balance_action`] after a toolbar press: what the frame worked
-    /// out no longer holds, so the pane works it out again.
+    /// [`Self::apply_balance_action`] after a toolbar press. The toolbar
+    /// is drawn before the pane in the same frame, so what the frame
+    /// worked out no longer holds: cleared, the pane works it out again
+    /// and draws the press at once.
     pub(super) fn poise_balance_pressed(
         &mut self,
         ctx: &egui::Context,
@@ -816,6 +815,9 @@ impl TimegrapherApp {
         self.apply_balance_action(action, heavy_deg);
     }
 
+    /// What the Balance view draws for the test on show, whose upright
+    /// positions are `readings` and whose heavy spot is named
+    /// `heavy_deg`.
     pub(super) fn poise_balance_in(
         &mut self,
         ctx: &egui::Context,

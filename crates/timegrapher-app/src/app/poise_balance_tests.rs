@@ -1762,3 +1762,92 @@ fn the_balance_controls_leave_the_toolbar_with_the_view() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A frame of the Dynamic Poise pane's toolbar over its body, the Balance
+/// alone on, `events` in, a tenth of a second after the last: its shapes.
+fn pane_frame(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    frame: &mut u32,
+    events: Vec<egui::Event>,
+) -> Vec<egui::epaint::ClippedShape> {
+    *frame += 1;
+    app.bench.panes_view.poise_views.0 = [false, false, true];
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(1600.0, 900.0),
+        )),
+        events,
+        time: Some(f64::from(*frame) / 10.0),
+        ..Default::default()
+    };
+    ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.horizontal(|ui| app.poise_settings(ui));
+            app.poise_pane(ui);
+        });
+    })
+    .shapes
+}
+
+/// The Balance's input is worked out once a frame, never kept into the
+/// next: a count changed between two frames is drawn in the second
+/// (Vernon 208 on #2984).
+#[test]
+fn the_balance_drawn_follows_a_change_by_the_next_frame() {
+    let (mut app, base, _) = with_library("frames");
+    app.apply_balance_action(BalanceAction::Kind(Kind::Screws), None);
+    app.apply_balance_action(BalanceAction::Count(6), None);
+    let ctx = themed();
+    let mut frame = 0;
+    pane_frame(&mut app, &ctx, &mut frame, Vec::new());
+    let shapes = pane_frame(&mut app, &ctx, &mut frame, Vec::new());
+    assert_eq!(screws(&shapes).len(), 6);
+    app.apply_balance_action(BalanceAction::Count(8), None);
+    let shapes = pane_frame(&mut app, &ctx, &mut frame, Vec::new());
+    assert_eq!(screws(&shapes).len(), 8, "the next frame");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A count picked in the toolbar is drawn in the same frame: the toolbar
+/// comes before the drawing, and its press clears what the frame worked
+/// out (Vernon 208 on #2984).
+#[test]
+fn a_count_picked_in_the_toolbar_is_drawn_at_once() {
+    let (mut app, base, _) = with_library("press");
+    app.apply_balance_action(BalanceAction::Kind(Kind::Screws), None);
+    app.apply_balance_action(BalanceAction::Count(6), None);
+    let ctx = themed();
+    let mut frame = 0;
+    let press = |p: egui::Pos2, pressed| egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    pane_frame(&mut app, &ctx, &mut frame, Vec::new());
+    let shapes = pane_frame(&mut app, &ctx, &mut frame, Vec::new());
+    assert_eq!(screws(&shapes).len(), 6);
+    let menu = text_at(&shapes, "6");
+    pane_frame(
+        &mut app,
+        &ctx,
+        &mut frame,
+        vec![egui::Event::PointerMoved(menu)],
+    );
+    pane_frame(&mut app, &ctx, &mut frame, vec![press(menu, true)]);
+    pane_frame(&mut app, &ctx, &mut frame, vec![press(menu, false)]);
+    let shapes = pane_frame(&mut app, &ctx, &mut frame, Vec::new());
+    let eight = text_at(&shapes, "8");
+    pane_frame(
+        &mut app,
+        &ctx,
+        &mut frame,
+        vec![egui::Event::PointerMoved(eight)],
+    );
+    pane_frame(&mut app, &ctx, &mut frame, vec![press(eight, true)]);
+    let shapes = pane_frame(&mut app, &ctx, &mut frame, vec![press(eight, false)]);
+    assert_eq!(screws(&shapes).len(), 8, "the frame of the press");
+    let _ = std::fs::remove_dir_all(&base);
+}
