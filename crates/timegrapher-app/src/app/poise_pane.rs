@@ -191,28 +191,11 @@ impl TimegrapherApp {
     /// View's toggles: Plot, Dial and Balance, each on or off.
     fn poise_view_toggles(&mut self, ui: &mut egui::Ui) {
         theme::keep_next(ui);
-        // Hour Down names each stop by the hour at the bottom, with no H
-        // (#2940).
-        let down = super::position::names(ui.ctx()) == super::position::Names::HourDown;
-        let (field, plot, dial) = if down {
-            (
-                "The rate by the hour at the bottom, along a line or round a watch face, and \
-                 the balance seen from the back: side by side where there is room",
-                "Rate along a line, the hour at the bottom across it",
-                "Rate round a watch face, the dial's 12 at the top, further out when faster",
-            )
-        } else {
-            (
-                "The rate by the hour at the top, along a line or round a watch face, and the \
-                 balance seen from the back: side by side where there is room",
-                "Rate along a line, the hour at the top across it",
-                "Rate round a watch face, 12H at the top, further out when faster",
-            )
-        };
+        let (field, plot, dial) = view_hints(super::position::names(ui.ctx()));
         theme::tool_field(ui, "View", field, |ui| {
             for (i, (name, hint)) in [
                 ("Plot", plot),
-                ("Dial", dial),
+                ("Dial", dial.as_str()),
                 (
                     "Balance",
                     "The balance at rest seen from the back, with Heavy and Light where \
@@ -1934,6 +1917,29 @@ fn clear_of(at: egui::Pos2, size: Vec2, others: &[egui::Rect]) -> bool {
     !others.iter().any(|o| o.intersects(label))
 }
 
+/// View's hover, then its Plot's and Dial's, in the position names
+/// chosen: by the hour at the top, the Dial's top named "12H"; in Hour
+/// Down, which has no H, by the hour at the bottom, the Dial's top named
+/// as the picture labels it, "6D" (#2940, Hugh 131).
+fn view_hints(names: super::position::Names) -> (&'static str, &'static str, String) {
+    let top = hour_short_in(0.0, names);
+    let dial = format!("Rate round a watch face, {top} at the top, further out when faster");
+    match names {
+        super::position::Names::HourDown => (
+            "The rate by the hour at the bottom, along a line or round a watch face, and the \
+             balance seen from the back: side by side where there is room",
+            "Rate along a line, the hour at the bottom across it",
+            dial,
+        ),
+        _ => (
+            "The rate by the hour at the top, along a line or round a watch face, and the \
+             balance seen from the back: side by side where there is room",
+            "Rate along a line, the hour at the top across it",
+            dial,
+        ),
+    }
+}
+
 /// New Test's hover on the Dynamic Poise pane: where the test begins, in
 /// the position names chosen (#1994): "9H at the top", or "3 Down (3D)"
 /// in Hour Down, which has no H.
@@ -2628,6 +2634,30 @@ mod tests {
                 .any(|t| t.contains("fastest near 12 Down (12D)")),
             "the fit's line: {down:?}"
         );
+    }
+
+    /// View's hovers name the Dial's top as its picture labels it: "12H
+    /// at the top", or "6D at the top" in Hour Down, with no H; the Plot's
+    /// by the hour at the bottom in Hour Down (Hugh 131 on #2972).
+    #[test]
+    fn views_hovers_name_the_dials_top_as_drawn() {
+        use super::super::position::Names;
+        let (field, plot, dial) = view_hints(Names::HourDown);
+        assert_eq!(
+            dial,
+            "Rate round a watch face, 6D at the top, further out when faster"
+        );
+        assert_eq!(plot, "Rate along a line, the hour at the bottom across it");
+        assert!(
+            !has_h_code(field) && !field.contains("at the top"),
+            "{field}"
+        );
+        let (_, plot, dial) = view_hints(Names::Crown);
+        assert_eq!(
+            dial,
+            "Rate round a watch face, 12H at the top, further out when faster"
+        );
+        assert_eq!(plot, "Rate along a line, the hour at the top across it");
     }
 
     /// Before a test, in Hour Down the about text says where the test

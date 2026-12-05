@@ -836,7 +836,7 @@ fn poise_section(sn: &Session) -> String {
         let _ = write!(
             body,
             "<h3>Dynamic Poise trial correction</h3><p>{}</p>",
-            esc(&sn.names.poise_text(t.text()))
+            esc(&t.text_in(sn.names))
         );
     }
     body

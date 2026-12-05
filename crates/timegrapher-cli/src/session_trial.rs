@@ -36,11 +36,15 @@ pub enum PoiseTrial {
 }
 
 impl PoiseTrial {
-    /// What the text and the HTML report say: core's words, or why none.
-    pub fn text(&self) -> &str {
+    /// What the text and the HTML report say: core's words, with the
+    /// correction's hours named as `names` names them (core
+    /// `PositionNames::poise_text`, #2940), or why none. An error is
+    /// given as it is: the folder or path it names keeps its real name,
+    /// "Poise 6H" never read as "Poise 12D" (Max 125 on #2972).
+    pub fn text_in(&self, names: timegrapher_core::position_names::PositionNames) -> String {
         match self {
-            PoiseTrial::Found { correction, .. } => &correction.text,
-            PoiseTrial::Unread { error } => error,
+            PoiseTrial::Found { correction, .. } => names.poise_text(&correction.text),
+            PoiseTrial::Unread { error } => error.clone(),
         }
     }
 }
@@ -167,4 +171,72 @@ fn kept_readings(dir: &Path, o: &Options) -> Result<Vec<Reading>, String> {
     let (m, base, selection) = open_take(std::slice::from_ref(&dir.to_path_buf()), o)?;
     let ctx = Ctx::of(&m, &selection, &base, o, true);
     Ok(read_entries(&m, &ctx, |_| {})?.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use timegrapher_core::poise::{amplitude_factor, Point};
+    use timegrapher_core::position_names::PositionNames::{Crown, HourDown};
+
+    /// A test of 8 stops whose heavy spot of size `u` is at `deg`.
+    fn state(u: f64, deg: f64) -> State {
+        let points = (0..8)
+            .map(|i| {
+                let a = 45.0 * i as f64;
+                Point {
+                    angle_deg: a,
+                    rate_s_per_day: 5.0
+                        + amplitude_factor(270.0) * u * (a - deg).to_radians().cos(),
+                    rate_se: Some(0.3),
+                    amplitude_deg: Some(270.0),
+                    amplitude_se: Some(1.0),
+                }
+            })
+            .collect();
+        State {
+            wind_h: None,
+            marked: None,
+            points,
+        }
+    }
+
+    /// The correction's words follow the names chosen; an error that
+    /// can't read a trial is given as it is, so a folder named "Poise 6H"
+    /// keeps its name in Hour Down (Max 125 on #2972).
+    #[test]
+    fn only_the_corrections_words_are_renamed() {
+        let error = "The trial kept with 2026-12-01 09.00 Poise 6H can't be read: bad".to_string();
+        let unread = PoiseTrial::Unread {
+            error: error.clone(),
+        };
+        assert_eq!(unread.text_in(HourDown), error);
+        assert_eq!(unread.text_in(Crown), error);
+        let trial = poise_correction::Trial {
+            place_deg: 0.0,
+            balance: poise_correction::Balance::Rim,
+        };
+        let c = poise_correction::correct(
+            &state(20.0, 0.0),
+            &state(12.0, 0.0),
+            None,
+            &trial,
+            None,
+            None,
+        );
+        let found = PoiseTrial::Found {
+            before: "a".into(),
+            after: None,
+            later: None,
+            correction: Box::new(c.clone()),
+        };
+        assert_eq!(found.text_in(Crown), c.text);
+        assert_eq!(found.text_in(HourDown), HourDown.poise_text(&c.text));
+        assert!(
+            c.text.contains("at the top"),
+            "the case names an hour: {}",
+            c.text
+        );
+        assert_ne!(found.text_in(HourDown), c.text);
+    }
 }

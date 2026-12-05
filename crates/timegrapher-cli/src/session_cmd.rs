@@ -1542,7 +1542,7 @@ fn print_poise(s: &Session) {
     }
     if let Some(t) = &s.poise_trial {
         println!();
-        println!("Poise trial correction: {}", s.names.poise_text(t.text()));
+        println!("Poise trial correction: {}", t.text_in(s.names));
     }
 }
 
