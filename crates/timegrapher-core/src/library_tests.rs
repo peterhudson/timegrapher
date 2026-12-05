@@ -606,6 +606,47 @@ fn a_takes_usb_lines_set_its_rate_over_its_clock_log() {
     assert_eq!(a.rate_corrected_s_per_day, Some(want));
 }
 
+/// The library row reads a take's USB lines across its parts (#2991): a
+/// take whose first part is under 30 s, its break listed, has the lines
+/// of both, and the cache keys on every part and the `session.json`
+/// whose breaks cut them, not the first part alone.
+#[test]
+fn a_takes_row_reads_the_usb_lines_of_every_part() {
+    let dir = scratch("usb-parts");
+    usb_take(&dir);
+    let whole = crate::audio::load(&dir.join("audio-001.wav")).unwrap();
+    let cut = 12 * whole.sample_rate as usize;
+    for (name, part) in [
+        ("audio-001.wav", &whole.samples[..cut]),
+        ("audio-002.wav", &whole.samples[cut..]),
+    ] {
+        let a = crate::audio::Audio {
+            samples: part.to_vec(),
+            sample_rate: whole.sample_rate,
+        };
+        crate::audio::write_wav(&dir.join(name), &a).unwrap();
+    }
+    fs::write(
+        dir.join("session.json"),
+        format!(
+            r#"{{"segments":["audio-001.wav","audio-002.wav"],"breaks":[{{"audio_s":12.0,"frame":{cut},"gap_s":0.0}}]}}"#
+        ),
+    )
+    .unwrap();
+    let files = [dir.join("audio-001.wav"), dir.join("audio-002.wav")];
+    assert_eq!(crate::clock::usb_lines(&files[..1]).unwrap(), None);
+    let ppm = usb_ppm(&files).expect("the lines of both parts");
+    assert!((ppm + 20.0).abs() < 0.5, "{ppm}");
+    assert_eq!(usb_ppm_seen(&files), Some(Some(ppm)));
+    let key: Vec<PathBuf> = usb_key(&files).unwrap().into_iter().map(|k| k.0).collect();
+    assert_eq!(
+        key,
+        [files[0].clone(), files[1].clone(), dir.join("session.json")]
+    );
+    // The first part alone is another read, with no lines.
+    assert_eq!(usb_ppm(&files[..1]), None);
+}
+
 /// The end rate a take's USB lines correct, as [`usb_take`] makes it.
 fn usb_take_rate(dir: &Path) -> f64 {
     let usb = crate::clock::usb_lines(&[dir.join("audio-001.wav")])
