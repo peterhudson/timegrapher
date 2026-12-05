@@ -1696,6 +1696,22 @@ fn an_ordinary_take_of_the_six_positions_loads_to_compare_with() {
     let shown = super::compare_take::kept_rows(&table);
     assert_eq!(shown.len(), 6);
     assert_eq!(bits(&full.positions), bits(&shown));
+    // Each row keeps the ±s the take's own table reads it with
+    // (`FigureSes::of` of that row's reading), so the Full Wind side
+    // writes them (Vernon 211 on #2995).
+    for k in &full.positions {
+        let want = core_session::Position::parse(&k.position).unwrap();
+        let r = table.six.0.iter().find(|r| r.position == want).unwrap();
+        let m = &r.measurement;
+        assert_eq!(k.ses, core_session::FigureSes::of(m), "{}", k.position);
+    }
+    assert!(
+        full.positions
+            .iter()
+            .any(|k| k.ses != core_session::FigureSes::NONE),
+        "a ± to keep: {:?}",
+        full.positions
+    );
     // Kept in the test's order, the Full Wind rows read across This
     // Take's row by row, in its order (Hugh on #1853).
     assert_ne!(guided::card_order(), {
