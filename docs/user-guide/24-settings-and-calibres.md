@@ -12,7 +12,7 @@ calibre missing from the list, or a wheel nobody has given, is yours to
 add, and every take of that calibre then uses it.
 
 Open Settings with the gear at the right of the top row, **Edit >
-Settings…** (**Timegrapher > Settings…** on a Mac) or **Ctrl+,**
+Settings…** (**Open Timegrapher > Settings…** on a Mac) or **Ctrl+,**
 (**Cmd+,**). It opens at the page you left it on. **Done**, Escape or a
 click outside closes it. The Microphone and Quartz Correction pages are in
 chapter 3.

@@ -1,4 +1,4 @@
-# Timegrapher App Structure
+# Open Timegrapher App Structure
 
 Version 1, approved 2026-10-25. This is a peer of the [Design Guide](design-guide.md). The guide says how every part of the app looks and behaves. This document says what the parts are, how they nest, and how a user moves between them. Where today's app differs, the app changes. A case that isn't covered here is raised as an issue, and its answer is added here.
 

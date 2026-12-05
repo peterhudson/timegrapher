@@ -13,7 +13,7 @@ carry it as offline pages.
 For command line, MCP and agent users, and for anyone sharing a recording
 or a problem.
 
-- [Installing Timegrapher](reference/install.md)
+- [Installing Open Timegrapher](reference/install.md)
 - [Driving the timegrapher from an AI agent](reference/agent-interface.md): the command line's JSON
 - [The timegrapher in a chat app (MCP)](reference/mcp.md)
 - [Test sessions](reference/sessions.md)

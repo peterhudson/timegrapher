@@ -1,6 +1,6 @@
 # Desktop app
 
-The desktop app (**Timegrapher** in the downloads, `timegrapher-app` when
+The desktop app (**Open Timegrapher** in the downloads, `timegrapher-app` when
 built from source) is the live timegrapher screen: put the watch on the
 microphone and it shows the paper-strip trace with rate, amplitude and beat
 error, the way a bench timegrapher does. A recording, or a folder of
@@ -2069,7 +2069,7 @@ has drawn is reported the same way.
 ([docs/user-guide](../user-guide/README.md)) in the browser. Each download
 carries it as pages, and the app carries its own copy: inside the app on
 macOS (Contents/Resources/Documentation), in the folder beside
-Timegrapher.exe on Windows, and on Linux in the folder beside the AppImage,
+`Open Timegrapher.exe` on Windows, and on Linux in the folder beside the AppImage,
 else inside the AppImage. A build with no copy (one run from the source
 tree) opens the manual on GitHub.
 
@@ -2130,7 +2130,7 @@ holds and whether it is saved, and the latest message. It repeats
 nothing the cards show. On the right are its notices, one short word
 each for what needs you: an error, behind a red failure icon; **Closed Unexpectedly…**
 after a crash; **Unsaved Take Found…** for sound kept from an earlier
-session; **Timegrapher 0.2.0 Available…**. A click opens the whole
+session; **Open Timegrapher 0.2.0 Available…**. A click opens the whole
 message over the window with its buttons. Nothing ever appears above the
 readings, so the window never moves under the pointer.
 
@@ -2138,7 +2138,7 @@ readings, so the window never moves under the pointer.
 General; on unless switched off), the app asks GitHub once at start, on a
 background thread, whether a newer release is published
 (`timegrapher_core::update::check`). If one is, the status bar says
-**Timegrapher 0.2.0 Available…**, which opens **Download**, which opens the
+**Open Timegrapher 0.2.0 Available…**, which opens **Download**, which opens the
 release's page in the browser. Nothing installs itself. At start, a
 failed check or an up-to-date version says nothing. **Check for
 Updates…** in the Help menu makes the same check and always says what it
@@ -2461,7 +2461,7 @@ folder can't be moved while another copy has it open. The Watches view adds watc
     estimate). A pin lever or detent calibre is not measured yet: "Not
     supported yet" stands in its menu line, in the table's Lift Angle
     column and on the card in place of Lift, and its hover says
-    Timegrapher measures Swiss lever escapements only (#1872, #2331).
+    Open Timegrapher measures Swiss lever escapements only (#1872, #2331).
   - **Your additions.** Wheel periods, tooth and leaf counts and custom calibres are kept in
     `calibres.json` in the settings folder (core `calibre_store`), which
     the command line and the MCP server read too. Calibres typed in under
@@ -2770,8 +2770,8 @@ can still be changed and saved into its `session.toml`.
 
 For scripts, tests and an AI agent helping someone set up. The program
 is `timegrapher-app` when built from source, as below; in the downloads it
-is `Timegrapher.exe` on Windows, `Timegrapher.AppImage` on Linux and
-`Timegrapher.app/Contents/MacOS/timegrapher-app` on macOS.
+is `Open Timegrapher.exe` on Windows, `Open Timegrapher.AppImage` on Linux and
+`Open Timegrapher.app/Contents/MacOS/timegrapher-app` on macOS.
 
 ```sh
 timegrapher-app --devices          # sound input devices and their formats, as JSON
