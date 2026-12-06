@@ -44,6 +44,47 @@ pub fn hour_axis_in(names: PositionNames) -> &'static str {
     }
 }
 
+/// How far round from a stop's hour at the top the Dial draws the stop,
+/// its point and its name, degrees, as `names` names the stops: 0, at the
+/// hour at the top; in Hour Down, which names each stop by the hour at the
+/// bottom, half a turn, at that hour, so the stop being measured is marked
+/// at the bottom of the watch (#3014).
+pub fn dial_from_top_in(names: PositionNames) -> f64 {
+    match names {
+        PositionNames::HourDown => 180.0,
+        _ => 0.0,
+    }
+}
+
+/// Which end of the turned Dial the stop being measured is marked at, as
+/// `names` names the stops: "top", or "bottom" in Hour Down (#3014).
+pub fn dial_end_in(names: PositionNames) -> &'static str {
+    match names {
+        PositionNames::HourDown => "bottom",
+        _ => "top",
+    }
+}
+
+/// The Dial's menu item that turns it back to 12H at the top, and its
+/// hover, as `names` names the stops: "Turn to 12H at the Top", or in
+/// Hour Down, where 12H at the top is 6D and marked at the bottom, "Turn
+/// to 6D at the Bottom" (#3014).
+pub fn dial_back_in(names: PositionNames) -> (String, String) {
+    let twelve = hour_short_in(0.0, names);
+    let end = dial_end_in(names);
+    let title = match names {
+        PositionNames::HourDown => "Bottom",
+        _ => "Top",
+    };
+    (
+        format!("Turn to {twelve} at the {title}"),
+        format!(
+            "Turn the dial back to {twelve} at the {end}; it turns to the stop again when the \
+             next one is measured"
+        ),
+    )
+}
+
 /// The fastest hour's name over its line: "Fastest 3H".
 pub fn fastest_name(deg: f64) -> String {
     fastest_name_in(deg, PositionNames::Crown)
@@ -394,6 +435,42 @@ fn dot_figure(rate: f64, se: Option<f64>) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// Hour Down alone draws each stop on the Dial half a turn from its
+    /// hour at the top, at the hour that names it, and marks the stop
+    /// being measured at the bottom (#3014); the other names as before.
+    #[test]
+    fn the_dial_draws_a_stop_at_the_hour_that_names_it() {
+        for names in PositionNames::ALL {
+            let (off, end) = (dial_from_top_in(names), dial_end_in(names));
+            if names == PositionNames::HourDown {
+                assert_eq!((off, end), (180.0, "bottom"));
+                // 3D, 9H at the top: drawn at 3H, the hour down.
+                let at = (Position::H9.top_deg().unwrap() + off).rem_euclid(360.0);
+                assert_eq!(hour_short_in(Position::H9.top_deg().unwrap(), names), "3D");
+                assert_eq!(at, 90.0);
+            } else {
+                assert_eq!((off, end), (0.0, "top"), "{names:?}");
+            }
+        }
+        assert_eq!(
+            dial_back_in(PositionNames::HourDown),
+            (
+                "Turn to 6D at the Bottom".to_string(),
+                "Turn the dial back to 6D at the bottom; it turns to the stop again when the \
+                 next one is measured"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            dial_back_in(PositionNames::Crown).0,
+            "Turn to 12H at the Top"
+        );
+        assert_eq!(
+            dial_back_in(PositionNames::HourUp).0,
+            "Turn to 12H at the Top"
+        );
+    }
 
     /// One stop, or a few close together, is drawn on a scale at least
     /// [`LEAST_SPAN_S_PER_DAY`] wide about them, never a tenth of a second
