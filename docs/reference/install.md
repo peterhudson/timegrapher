@@ -176,6 +176,14 @@ a personal computer.
    does not offer it.
    Publishing makes the tag, and the run that tag starts builds nothing:
    a published release already holds it.
+5. Update the website. Nobody edits it for a release: its Download links
+   and What's new page come from the latest published release. In the
+   [site repository](https://github.com/peterhudson/opentimegrapher-site),
+   open **Actions**, **Rebuild on new release**, **Run workflow** (it also
+   runs every hour by itself). When the run is green, open
+   [the Download page](https://opentimegrapher.org/download/) and check that
+   it names the new version. A red run means the site is still behind: its
+   log says which version the site links.
 
 Before any tag or **Draft a release** build, the release workflow checks the
 newest CI run for that exact commit from this repository's main push or manual
