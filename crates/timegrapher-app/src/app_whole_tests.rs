@@ -1394,3 +1394,84 @@ fn the_chip_names_the_rate_heard_where_the_set_rate_disagrees() {
         heard(&opened)
     );
 }
+
+/// A kept take listened to again once its first hour is kept in its take
+/// alone (#2040), as a guided test's last position measured again is
+/// (#3012): stopped again, its session's folder no longer holds that
+/// hour, so it isn't read from there as if the rest were all it held.
+/// The cards read the whole take as the live engine heard it (Walter 177:
+/// they said "No Beats Heard").
+#[test]
+fn a_kept_take_listened_to_again_after_its_hour_went_reads_whole() {
+    use timegrapher_core::capture::{Block, Event};
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let base = std::env::temp_dir().join(format!("tg-stop-read-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 70.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.reset_session(48000, "again".into());
+    app.session.listen();
+    let info = app.info("again", 48000, 16);
+    let mut r = Recorder::start(&base.join("live"), info).unwrap();
+    r.keep_saved_hours_in_copy();
+    app.session.recorder = Some(r);
+    let send = |tx: &std::sync::mpsc::Sender<Event>, from_s: f64, to_s: f64, at_s: f64| {
+        let (a, b) = ((from_s * 48_000.0) as usize, (to_s * 48_000.0) as usize);
+        for (k, samples) in audio.samples[a..b].chunks(960).enumerate() {
+            let us = (at_s + (k * 960) as f64 / 48_000.0) * 1e6;
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_micros(us as u64);
+            let samples = samples.to_vec();
+            tx.send(Event::Audio(Block { samples, at })).unwrap();
+        }
+    };
+    let tx = super::tests::queued_capture(&mut app, &base);
+    send(&tx, 0.0, 40.0, 3.0);
+    while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    app.save_into(&base.join("saved"));
+    app.wait_for_save();
+    app.stop();
+    app.save_again();
+    app.wait_for_save();
+    let t = std::time::Instant::now();
+    let wait_read = |app: &mut TimegrapherApp| {
+        while app.stop_read_waits().is_some() {
+            app.poll_stop_read();
+            assert!(t.elapsed().as_secs() < 120, "the Stop read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.poll_stop_read();
+    };
+    wait_read(&mut app);
+    // The first hour goes to the take alone once read.
+    while app.session.recorder.as_ref().unwrap().releasing() {
+        assert!(t.elapsed().as_secs() < 120, "let go in time");
+        app.tidy_recording();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // Listening carries on in the take, and stops again.
+    let answer = app.resume_opening();
+    let (c, tx2) = super::tests::quiet_input(&base.join("again"));
+    answer.send(Ok(c)).unwrap();
+    app.poll();
+    assert!(app.running(), "{:?}", app.message);
+    send(&tx2, 40.0, 70.0, 63.0);
+    while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+    app.stop();
+    wait_read(&mut app);
+    let read_s = app.stopped_take().map(|s| s.live.duration_s());
+    let card = app.card_reading();
+    drop((tx, tx2));
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(
+        read_s.is_none_or(|s| s > 65.0),
+        "read as if the take were {read_s:?} s"
+    );
+    let card = card.expect("a reading");
+    assert!(card.rate_s_per_day.is_some(), "{card:?}");
+}

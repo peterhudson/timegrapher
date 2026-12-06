@@ -2564,3 +2564,138 @@ fn the_csv_is_named_as_the_text_report_is() {
     );
     assert!(txt.starts_with("Test Watch Positions Test 20"), "{txt}");
 }
+
+/// A test run through all six, ended as the app ends it on the sixth
+/// (`advance` past it, then read), at 100 s a position.
+fn ended_whole(settle: f64, measure: f64) -> Test {
+    let mut t = Test::new().timed(settle, measure);
+    t.tick(0.0);
+    for i in 1..=ORDER.len() {
+        let at = 100.0 * i as f64;
+        assert_eq!(t.tick(at - 1.0), Phase::Turn, "position {i}");
+        t.advance(at);
+    }
+    t.end_unread();
+    t
+}
+
+/// Ended whole, the last position is measured again in the take carried
+/// on (#3012): its stretch and the time since the end are Not Used, it
+/// settles and measures afresh in Crown Right, and the test ends again
+/// with six, the last the new one. One stopped part way, or whose take
+/// can't carry on, offers none.
+#[test]
+fn a_finished_test_measures_its_last_position_again() {
+    let (settle, measure) = (20.0, 60.0);
+    let mut t = ended_whole(settle, measure);
+    assert_eq!(t.tick(650.0), Phase::Finished);
+    assert_eq!(t.last_again(), None, "only while the take can carry on");
+    t.take_carries_on = true;
+    assert_eq!(t.last_again(), Some(5));
+    let last = t.stretches()[5];
+    assert_eq!(last, (Position::CrownRight, 520.0, 580.0));
+    // As the app leaves it, waiting to read its saved take again (#1958).
+    t.saved_read = SavedRead::Pending;
+    assert!(t.measure_last_again(700.0));
+    assert_eq!(
+        t.saved_read,
+        SavedRead::NotRead,
+        "no read of the saved take while it runs"
+    );
+    assert_eq!(t.last_again(), None, "running again");
+    assert!(t.readings.is_none());
+    assert_eq!(t.step, 5);
+    assert_eq!(t.position(), Position::CrownRight);
+    assert_eq!(t.stretches().len(), 5);
+    let unused = t.unused(700.0);
+    for gone in [(520.0, 580.0, NOT_USED), (600.0, 700.0, NOT_USED)] {
+        assert!(unused.contains(&gone), "{gone:?} in {unused:?}");
+    }
+    assert_eq!(t.tick(710.0), Phase::Settling(10.0));
+    assert_eq!(t.tick(730.0), Phase::Measuring(10.0));
+    assert_eq!(t.tick(780.0), Phase::Turn);
+    assert_eq!(t.next_position(), None);
+    t.advance(781.0);
+    t.end_unread();
+    assert_eq!(t.tick(790.0), Phase::Finished);
+    assert_eq!(t.stretches().len(), 6);
+    assert_eq!(t.stretches()[5], (Position::CrownRight, 720.0, 780.0));
+    // Stopped part way: nothing to measure again, nothing changed.
+    let mut stopped = Test::new().timed(settle, measure);
+    stopped.tick(0.0);
+    stopped.tick(99.0);
+    stopped.stop(100.0);
+    stopped.end_unread();
+    stopped.take_carries_on = true;
+    assert_eq!(stopped.last_again(), None);
+    assert!(!stopped.measure_last_again(200.0));
+    assert!(stopped.readings.is_some());
+}
+
+/// The finished test's banner stays while its take can carry on, with
+/// Restart for the last position in Restart's own place, so it never
+/// moves from where it was as the last position was measured (#3012).
+/// Otherwise the finished test shows no banner, as before.
+#[test]
+fn a_finished_test_keeps_restart_for_its_last_position_in_its_place() {
+    let mut t = Test::new().timed(20.0, 60.0);
+    t.tick(0.0);
+    assert!(matches!(t.tick(30.0), Phase::Measuring(_)));
+    let restart_x = |found: &[(String, egui::Rect)], text: &str| {
+        found
+            .iter()
+            .find(|(s, _)| s == text)
+            .map(|(_, r)| r.left())
+            .unwrap_or_else(|| panic!("{text}: {found:?}"))
+    };
+    let first = restart_x(
+        &drawn(&t, Phase::Measuring(10.0), None),
+        "Restart DU Measurement",
+    );
+    let mut t = ended_whole(20.0, 60.0);
+    let done = drawn(&t, Phase::Finished, None);
+    assert!(
+        !done.iter().any(|(s, _)| s.starts_with("Restart")),
+        "{done:?}"
+    );
+    t.take_carries_on = true;
+    let done = drawn(&t, Phase::Finished, None);
+    assert!(
+        done.iter().any(|(s, _)| s == "Positions Test done"),
+        "{done:?}"
+    );
+    assert_eq!(restart_x(&done, "Restart CR Measurement"), first);
+    // Never blank while it waits: what pressing it is for (Hugh 139).
+    let again = "To measure Crown Right again, put the watch back crown right and press \
+                 Restart CR Measurement.";
+    assert!(done.iter().any(|(s, _)| s == again), "{done:?}");
+    // The last measured, waiting to be read: Restart is there too.
+    let mut t = ended_whole(20.0, 60.0);
+    t.take_carries_on = true;
+    assert!(t.measure_last_again(700.0));
+    assert_eq!(t.tick(781.0), Phase::Turn);
+    let turn = drawn(&t, Phase::Turn, None);
+    assert_eq!(restart_x(&turn, "Restart CR Measurement"), first);
+}
+
+/// Restart on a finished test is the Positions Test's and the Dynamic
+/// Poise test's (#3012); a Complication Test ended whole offers none.
+#[test]
+fn only_the_position_tests_measure_their_last_again() {
+    let whole = |mut t: Test| {
+        t.tick(0.0);
+        let n = t.order().len();
+        for i in 1..=n {
+            let at = 100.0 * i as f64;
+            assert_eq!(t.tick(at - 1.0), Phase::Turn);
+            t.advance(at);
+        }
+        t.end_unread();
+        t.take_carries_on = true;
+        t
+    };
+    let poise = whole(Test::poise().timed(20.0, 60.0));
+    assert_eq!(poise.last_again(), Some(POISE_ORDER.len() - 1));
+    let complication = whole(Test::complication(Position::DialUp).timed(20.0, 60.0));
+    assert_eq!(complication.last_again(), None);
+}

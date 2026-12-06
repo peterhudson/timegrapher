@@ -803,7 +803,15 @@ again from the start. **Stop Test…** on the Listen card asks first, with
 listening, keeping the positions measured so far in its table (a position
 measured while the watch waits to be turned keeps its row) and the take as
 at any Stop. Once the sixth position is measured and read, the test ends
-by itself the same way. Each banner button keeps its own place, as wide as
+by itself the same way. The banner then stays, titled "Positions Test
+done", with **Restart CR Measurement** for the last position for as long
+as the take can carry on listening: listening carries on in the same
+take, the last position's measured stretch and the time since the test
+ended are marked Not Used, and that position settles and is measured
+again, the test then ending by itself as before. A new take, a take
+opened, or anything else that ends the session takes the banner away.
+The Dynamic Poise Test does the same; the Complication Test does not.
+Each banner button keeps its own place, as wide as
 the widest it holds, so none moves as the test moves on. Only
 the measured seconds in each position count. From the moment the test
 starts, the strip, its track and the charts mark the test's

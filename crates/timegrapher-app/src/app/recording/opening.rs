@@ -74,6 +74,22 @@ impl TimegrapherApp {
         }
     }
 
+    /// An input opening for the paused session, answered when the test
+    /// sends.
+    #[cfg(test)]
+    pub(in crate::app) fn resume_opening(
+        &mut self,
+    ) -> std::sync::mpsc::Sender<Result<Capture, String>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.put_opening(Opening {
+            device: None,
+            away: crate::away::Away::on(rx),
+            open_for: OpenFor::Resume,
+            then: Vec::new(),
+        });
+        tx
+    }
+
     /// Do `then` once the input has opened or failed to: now when none is
     /// opening.
     pub(in crate::app) fn when_opened(&mut self, then: impl FnOnce(&mut Self) + Send + 'static) {
