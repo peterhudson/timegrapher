@@ -68,6 +68,14 @@ impl TimegrapherApp {
         let Some(r) = self.session.recorder.as_mut().filter(|r| r.keeps_sound()) else {
             return;
         };
+        // An hour already kept in its take alone (#2040) is no longer in
+        // the session's folder, so the folder can't be read whole: a kept
+        // take listened to again after a save, as a guided test's last
+        // position measured again is (#3012). The cards read the live
+        // engine then, as before.
+        if r.segment_paths().iter().any(|p| !p.starts_with(r.dir())) {
+            return;
+        }
         // Read from the session's folder, so none of its hours goes from
         // there until this read is done (#2779).
         let hold = Arc::new(());
