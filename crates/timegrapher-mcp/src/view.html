@@ -1476,7 +1476,10 @@ function xyChart(o) {
   const highest = Math.max(y0, ...(o.lines || []).flatMap((l) => l.pts.map((p) => p[1])).filter(Number.isFinite));
   const y1 = noted && o.noteRoom ? roomAbove(y0, highest, o.y[1], plotH) : o.y[1];
   const yt = o.yTicks(y0, y1, plotH);
-  const L = Math.max(54, Math.ceil(10 + CHAR_W * Math.max(3, ...yt.map(([, t]) => t.length))));
+  // A value axis at least `left` wide, so plots set one under another
+  // start at one x; `onLeft` is told the width it took.
+  const L = Math.max(o.left || 54, Math.ceil(10 + CHAR_W * Math.max(3, ...yt.map(([, t]) => t.length))));
+  if (o.onLeft) o.onLeft(L);
   // A named line across the plot is named in a lane right of it.
   const across = (o.hlines || []).filter((h) => h.name).map((h) => ({ ...h, ink: h.color, rank: "faint" }));
   const side = across.length ? sideWidth(across) : 0;
@@ -1973,8 +1976,9 @@ function referenceLines(doc) {
 
 function steadyNote(text) { return `<p class="empty">${esc(text)}</p>`; }
 
-// One series' plot under the chosen view.
-function steadyPlot(s, view, doc) {
+// One series' plot under the chosen view; `axis` sets the FFT's value axis
+// width (`left`) or learns it (`seen`), so the three line up.
+function steadyPlot(s, view, doc, axis) {
   const [, color, unit] = SERIES[s.series] || ["", "--text", ""];
   const time = (px) => (lo, hi, w) => linTicks(lo, hi, w, Math.max(Math.min(80, w / 4), px), (v) => v);
   const v = s.views || {};
@@ -2128,7 +2132,11 @@ function steadyPlot(s, view, doc) {
       const runs = spectrumRuns(asRate ? swing.period_s.map((t, i) => [t, swing.swing_s_per_day[i]]) : sp.period_s.map((t, i) => [t, sp.amplitude[i]]));
       const pts = runs.flat();
       if (pts.length < 2) return steadyNote("The spectrum needs a longer session.");
-      const x = [Math.min(...pts.map((q) => q[0])), Math.max(...pts.map((q) => q[0]))];
+      // One period axis for every series' plot, as Periods has: core's span
+      // of what all three draw, the rate either way (steady_views::spectrum_span, #3013).
+      const shared = doc.spectrum_span && doc.spectrum_span[fftTiming ? "timing" : "swing"];
+      const x = Array.isArray(shared) && shared[1] > shared[0] ? shared
+        : [Math.min(...pts.map((q) => q[0])), Math.max(...pts.map((q) => q[0]))];
       const yLo = Math.min(...pts.map((q) => q[1])), yHi = Math.max(...pts.map((q) => q[1]));
       // A little room above the tallest line, as in the app; the wheels'
       // names are in the lane above the plot.
@@ -2138,7 +2146,7 @@ function steadyPlot(s, view, doc) {
       const size = (v) => mapNumber(v) + u;
       const peak = pts.reduce((a, q) => (q[1] > a[1] ? q : a), pts[0]);
       return `<p class="note">${esc(spectrumSupportText(sp))}</p>` + xyChart({
-        title: "FFT", x, y,
+        title: "FFT", x, y, left: axis && axis.left, onLeft: axis && axis.seen,
         xTicks: periodTicks,
         yTicks: (p, q) => logTicks(p, q, size),
         vlines: wheelMarks(doc, x), names: showWheels || showMesh, lines: runs.map((r) => ({ pts: r, color, width: 1.5 })),
@@ -2240,7 +2248,16 @@ function steadinessCard(doc) {
   // A series' own caveats, in the server's (core's) words, under its title.
   const caveats = (s) => s.limits && s.limits.length
     ? s.limits.map((t) => `<p class="series-caveat">${esc(t)}</p>`).join("") : "";
-  const plots = drawn ? series.map((s) => `${titleLine(s)}${caveats(s)}${tested(s) ? steadyPlot(s, steadyView, doc) : `<p class="headline">${esc(s.screen_headline || "")}</p>`}`).join("") : "";
+  const plotsOf = (axis) => drawn ? series.map((s) => `${titleLine(s)}${caveats(s)}${tested(s) ? steadyPlot(s, steadyView, doc, axis) : `<p class="headline">${esc(s.screen_headline || "")}</p>`}`).join("") : "";
+  // The FFT plots are drawn once to learn each value axis' width, then
+  // again all at the widest, so they start at one x (#3013).
+  let axis = null;
+  if (steadyView === "spectrum") {
+    const seen = [];
+    plotsOf({ seen: (L) => seen.push(L) });
+    axis = { left: Math.max(0, ...seen) };
+  }
+  const plots = plotsOf(axis);
   return `<div class="card"><h2>Steadiness</h2><p class="hint">How the rate, amplitude and beat error each move over the session: what was detected in each (a cycle, two levels, level changes, a trend, or none), with the statistics behind it</p>
     ${drawn ? `<div class="seg" role="group" aria-label="View">${offered.map(([key, label]) => `<button data-steady="${key}" aria-pressed="${key === steadyView}">${esc(label)}</button>`).join("")}</div>
     <div class="seg" role="group" aria-label="Switches">${steadySwitch()}<button data-switch="info" aria-pressed="${showInfo}" title="${esc(INFO_HINT)}">Info</button></div>` : ""}${info}${plots}</div>`;
@@ -2668,6 +2685,7 @@ function seriesView(doc, extra, limits, seriesLimits) {
   if (extra) {
     (doc.series || []).forEach((s, i) => { if (extra.views && extra.views[i]) s.views = extra.views[i]; });
     if (extra.period_span) doc.period_span = extra.period_span;
+    if (extra.spectrum_span) doc.spectrum_span = extra.spectrum_span;
     if (extra.spectra) doc.spectra = extra.spectra;
     if (extra.maps) doc.time_frequency = extra.maps;
     if (extra.walk) doc.walk_view = extra.walk;
