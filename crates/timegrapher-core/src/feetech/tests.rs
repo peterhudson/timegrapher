@@ -1,0 +1,327 @@
+//! The driver against the manual's printed packets, then against a
+//! simulated bus.
+
+use super::sim::{Fault, SimBus, SimServo};
+use super::*;
+
+fn hex(s: &str) -> Vec<u8> {
+    s.split_whitespace()
+        .map(|b| u8::from_str_radix(b, 16).expect("hex byte"))
+        .collect()
+}
+
+fn bus(servos: Vec<SimServo>) -> Bus<SimBus> {
+    Bus::new(SimBus::new(servos))
+}
+
+/// The prototype stand: rotation servo on bus ID 2, tilt servo on 1.
+fn stand() -> Bus<SimBus> {
+    bus(vec![SimServo::new(1, 2048), SimServo::new(2, 1000)])
+}
+
+// The manual's examples, byte for byte (Feetech Communication Protocol
+// Manual V1.01, sections 1.3.1 to 1.3.3; the position example's frame with
+// the time word's second 00 that its length 09 counts).
+
+#[test]
+fn packets_match_the_manuals_examples() {
+    assert_eq!(packet(1, 0x01, &[]), hex("FF FF 01 02 01 FB"), "ping ID 1");
+    assert_eq!(
+        packet(1, 0x02, &[0x38, 0x02]),
+        hex("FF FF 01 04 02 38 02 BE"),
+        "read 2 bytes at 0x38"
+    );
+    assert_eq!(
+        packet(0xFE, 0x03, &[0x05, 0x01]),
+        hex("FF FF FE 04 03 05 01 F4"),
+        "write ID 1 by broadcast"
+    );
+    assert_eq!(
+        packet(1, 0x03, &hex("2A 00 08 00 00 E8 03")),
+        hex("FF FF 01 09 03 2A 00 08 00 00 E8 03 D5"),
+        "write position 2048, time 0, speed 1000"
+    );
+}
+
+#[test]
+fn checksum_keeps_the_low_byte_of_a_sum_over_255() {
+    // 0xFE + 0x04 + 0x03 + 0x05 + 0x01 = 0x10B: low byte 0x0B, inverted 0xF4.
+    assert_eq!(checksum(&[0xFE, 0x04, 0x03, 0x05, 0x01]), 0xF4);
+    assert_eq!(checksum(&[0xFF, 0x01]), 0xFF);
+}
+
+/// A stream that answers every packet with fixed bytes.
+struct Canned(VecDeque<u8>);
+use std::collections::VecDeque;
+
+impl ByteStream for Canned {
+    fn write_all(&mut self, _: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        if self.0.len() < buf.len() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        for b in buf.iter_mut() {
+            *b = self.0.pop_front().unwrap();
+        }
+        Ok(())
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_manuals_position_reply_reads_1304() {
+    let mut bus = Bus::new(Canned(hex("FF FF 01 04 00 18 05 DD").into()));
+    let a = bus.present_position(1).unwrap();
+    assert_eq!(a.value, 1304);
+    assert!(a.status.is_clear());
+}
+
+#[test]
+fn bit_15_is_the_direction_not_twos_complement() {
+    assert_eq!(signed_word(0x18, 0x05), 1304);
+    assert_eq!(signed_word(0x18, 0x85), -1304);
+    assert_eq!(signed_word(0x00, 0x80), 0);
+    assert_eq!(signed_word(0xFF, 0x7F), 32767);
+}
+
+// Against the simulated bus.
+
+#[test]
+fn ping_finds_each_servo_and_nothing_else() {
+    let mut bus = stand();
+    assert_eq!(bus.ping(1).unwrap(), Some(Status(0)));
+    assert_eq!(bus.ping(2).unwrap(), Some(Status(0)));
+    assert_eq!(bus.ping(3).unwrap(), None);
+}
+
+#[test]
+fn goal_position_moves_a_servo_with_torque_on_and_reads_back() {
+    let mut bus = stand();
+    bus.set_torque(2, Torque::On).unwrap();
+    bus.set_goal_position(2, 3071).unwrap();
+    assert_eq!(bus.present_position(2).unwrap().value, 3071);
+    assert_eq!(bus.stream_mut().position(2), Some(3071));
+    assert_eq!(
+        bus.present_position(1).unwrap().value,
+        2048,
+        "the other servo stays"
+    );
+    assert!(!bus.is_moving(2).unwrap().value);
+}
+
+#[test]
+fn goal_position_is_little_endian_at_register_42() {
+    let mut bus = stand();
+    bus.set_goal_position(1, 0x0800).unwrap();
+    assert_eq!(
+        bus.stream_mut().sent().last().unwrap(),
+        &hex("FF FF 01 05 03 2A 00 08 C4")
+    );
+}
+
+#[test]
+fn torque_off_is_a_zero_at_register_40_and_reads_back() {
+    let mut bus = stand();
+    bus.set_torque(1, Torque::On).unwrap();
+    assert_eq!(bus.torque(1).unwrap().value, Torque::On);
+    bus.set_torque(1, Torque::Off).unwrap();
+    assert_eq!(bus.torque(1).unwrap().value, Torque::Off);
+    assert_eq!(bus.stream_mut().torque_on(1), Some(false));
+    assert!(bus
+        .stream_mut()
+        .sent()
+        .contains(&hex("FF FF 01 04 03 28 00 CF")));
+}
+
+#[test]
+fn a_servo_turned_by_hand_with_torque_off_reads_where_it_was_turned() {
+    let mut bus = stand();
+    assert!(bus.stream_mut().turn_by_hand(2, 17));
+    assert_eq!(bus.present_position(2).unwrap().value, 17);
+    bus.set_torque(2, Torque::On).unwrap();
+    assert!(!bus.stream_mut().turn_by_hand(2, 500), "torque on holds");
+}
+
+#[test]
+fn goal_and_speed_past_their_ranges_are_refused_unsent() {
+    let mut bus = stand();
+    let before = bus.stream_mut().sent().len();
+    assert!(matches!(
+        bus.set_goal_position(1, 4096),
+        Err(Error::Argument(_))
+    ));
+    assert!(matches!(
+        bus.set_goal_speed(1, 0x8000),
+        Err(Error::Argument(_))
+    ));
+    assert!(matches!(bus.ping(254), Err(Error::Argument(_))));
+    assert!(matches!(bus.read(1, 56, 0), Err(Error::Argument(_))));
+    assert_eq!(bus.stream_mut().sent().len(), before);
+    bus.set_goal_position(1, MAX_POSITION).unwrap();
+}
+
+#[test]
+fn read_and_write_any_register() {
+    let mut bus = stand();
+    bus.write(1, register::GOAL_SPEED, &[0x10, 0x27]).unwrap();
+    assert_eq!(
+        bus.read_word(1, register::GOAL_SPEED).unwrap().value,
+        10_000
+    );
+    bus.set_goal_speed(1, 500).unwrap();
+    assert_eq!(
+        bus.read(1, register::GOAL_SPEED, 2).unwrap().value,
+        vec![0xF4, 0x01]
+    );
+}
+
+#[test]
+fn set_id_moves_a_servo_and_survives_a_power_cycle() {
+    let mut bus = bus(vec![SimServo::new(1, 100)]);
+    bus.set_id(1, 2).unwrap();
+    assert_eq!(bus.ping(1).unwrap(), None);
+    assert!(bus.ping(2).unwrap().is_some());
+    bus.stream_mut().power_cycle();
+    assert!(
+        bus.ping(2).unwrap().is_some(),
+        "the ID was written unlocked"
+    );
+    assert_eq!(bus.ping(1).unwrap(), None);
+    assert_eq!(
+        bus.read_byte(2, register::LOCK).unwrap().value,
+        1,
+        "locked again"
+    );
+}
+
+#[test]
+fn an_id_written_while_locked_is_lost_at_power_off() {
+    // What set_id's unlock step is for: the plain write alone doesn't keep.
+    let mut bus = bus(vec![SimServo::new(1, 100)]);
+    bus.write(1, register::ID, &[2]).unwrap();
+    assert!(bus.ping(2).unwrap().is_some());
+    bus.stream_mut().power_cycle();
+    assert!(bus.ping(1).unwrap().is_some());
+}
+
+#[test]
+fn set_id_refuses_an_id_already_on_the_bus() {
+    let mut bus = stand();
+    assert!(matches!(bus.set_id(1, 2), Err(Error::IdTaken(2))));
+    assert!(bus.ping(1).unwrap().is_some(), "nothing changed");
+    bus.set_id(1, 1).unwrap();
+}
+
+#[test]
+fn set_id_takes_the_id_write_reply_from_the_new_id_too() {
+    let mut sim = SimBus::new(vec![SimServo::new(1, 100)]);
+    // The ping of ID 2 gets no reply, so the first fault falls on the
+    // unlock's reply (harmless) and the second on the ID write's.
+    sim.queue_fault(Fault::Noise(Vec::new()));
+    sim.queue_fault(Fault::SignAs(2));
+    let mut bus = Bus::new(sim);
+    bus.set_id(1, 2).unwrap();
+    assert!(bus.ping(2).unwrap().is_some());
+}
+
+#[test]
+fn a_reply_with_a_bad_checksum_is_refused() {
+    let mut bus = stand();
+    bus.stream_mut().queue_fault(Fault::BadChecksum);
+    assert!(matches!(bus.present_position(1), Err(Error::Checksum)));
+    assert_eq!(
+        bus.present_position(1).unwrap().value,
+        2048,
+        "the next read is fine"
+    );
+}
+
+#[test]
+fn a_reply_from_another_id_is_refused() {
+    let mut bus = stand();
+    bus.stream_mut().queue_fault(Fault::SignAs(2));
+    assert!(matches!(
+        bus.present_position(1),
+        Err(Error::WrongId { asked: 1, got: 2 })
+    ));
+}
+
+#[test]
+fn a_dropped_reply_is_no_reply() {
+    let mut bus = stand();
+    bus.stream_mut().queue_fault(Fault::Drop);
+    assert!(matches!(
+        bus.set_torque(1, Torque::Off),
+        Err(Error::NoReply)
+    ));
+    bus.stream_mut().queue_fault(Fault::Drop);
+    assert_eq!(bus.ping(1).unwrap(), None);
+}
+
+#[test]
+fn stray_bytes_and_extra_ff_before_a_reply_are_skipped() {
+    let mut bus = stand();
+    bus.stream_mut()
+        .queue_fault(Fault::Noise(vec![0x00, 0xFF, 0x13, 0xFF]));
+    assert_eq!(bus.present_position(1).unwrap().value, 2048);
+    bus.stream_mut().queue_fault(Fault::Noise(vec![0xFF, 0xFF]));
+    assert_eq!(bus.present_position(1).unwrap().value, 2048);
+}
+
+#[test]
+fn a_stream_of_noise_with_no_header_is_no_header() {
+    let mut bus = stand();
+    bus.stream_mut().queue_fault(Fault::Noise(vec![0x55; 200]));
+    assert!(matches!(bus.ping(1), Err(Error::NoHeader)));
+}
+
+#[test]
+fn a_late_reply_is_cleared_before_the_next_command() {
+    let mut bus = stand();
+    // ID 2's reply to a ping is left waiting, as a late reply would be.
+    bus.stream_mut().write_all(&packet(2, 0x01, &[])).unwrap();
+    assert_eq!(bus.present_position(1).unwrap().value, 2048);
+}
+
+#[test]
+fn status_bits_come_back_with_the_value() {
+    let mut bus = stand();
+    bus.stream_mut().set_status(1, 0x20 | 0x04);
+    let a = bus.present_position(1).unwrap();
+    assert_eq!(a.value, 2048);
+    assert!(a.status.overload() && a.status.temperature());
+    assert!(!a.status.voltage() && !a.status.encoder() && !a.status.current());
+    // A torque-off still goes through on an overloaded servo.
+    assert_eq!(bus.set_torque(1, Torque::Off).unwrap(), Status(0x24));
+}
+
+#[test]
+fn a_reply_of_the_wrong_length_is_refused() {
+    // A ping's reply to a read: length 2 where 4 is due.
+    let mut bus = Bus::new(Canned(hex("FF FF 01 02 00 FC").into()));
+    assert!(matches!(
+        bus.present_position(1),
+        Err(Error::Length {
+            expected: 4,
+            got: 2
+        })
+    ));
+}
+
+#[test]
+fn a_broadcast_write_reaches_every_servo() {
+    let mut sim = SimBus::new(vec![SimServo::new(1, 0), SimServo::new(2, 0)]);
+    sim.write_all(&packet(BROADCAST_ID, 0x03, &[register::TORQUE_ENABLE, 1]))
+        .unwrap();
+    assert_eq!(sim.torque_on(1), Some(true));
+    assert_eq!(sim.torque_on(2), Some(true));
+    let mut buf = [0u8; 1];
+    assert!(
+        sim.read_exact(&mut buf).is_err(),
+        "a broadcast write gets no reply"
+    );
+}
