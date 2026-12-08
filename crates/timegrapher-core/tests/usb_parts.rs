@@ -419,3 +419,27 @@ fn a_take_is_fed_with_a_cut_at_each_listed_break_only() {
     assert_eq!(cuts, [a]);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// With the filter off, a file that ends exactly where the stretch starts
+/// is skipped unread, by the length its header gives
+/// ([`timegrapher_core::stream::heard_span`], as `session`'s excerpt
+/// read before it, Vernon 225 on #3024): its sound is not decoded, so a
+/// first file whose samples are cut short past its header still gives
+/// the second file's sound from its first sample.
+#[test]
+fn a_stretch_from_a_file_join_skips_the_file_before_it_unread() {
+    use timegrapher_core::whine::UsbWhine;
+    let x = track(4.0);
+    let half = at(2.0);
+    let dir = scratch("span-join");
+    let (files, sound) = take(&dir, &[&x[..half], &x[half..]], &[]);
+    // The first file keeps its header (2 s of frames) and loses most of
+    // its samples: reading it would give the wrong count.
+    let first = std::fs::read(&files[0]).unwrap();
+    std::fs::write(&files[0], &first[..first.len() - 2 * 10_000]).unwrap();
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    let span = timegrapher_core::stream::heard_span(&paths, (half, half + at(1.0)), UsbWhine::Off)
+        .unwrap();
+    assert_eq!(span, sound[1][..at(1.0)]);
+    let _ = std::fs::remove_dir_all(dir);
+}
