@@ -499,7 +499,7 @@ pub fn measure_shape(
 /// The analysis settings, as the header lists them.
 pub(crate) fn settings(cfg: &StreamConfig) -> serde_json::Value {
     let a = &cfg.analysis;
-    serde_json::json!({
+    let mut s = serde_json::json!({
         "bph": a.bph,
         "lift_deg": a.amplitude.lift_deg,
         "lift_known": a.lift_known,
@@ -516,7 +516,12 @@ pub(crate) fn settings(cfg: &StreamConfig) -> serde_json::Value {
         "chunk_s": cfg.chunk_s,
         "margin_s": cfg.margin_s,
         "profile_every_s": PROFILE_EVERY_S,
-    })
+    });
+    // Said only when on, so a take read without it keeps its header.
+    if !cfg.usb_whine.is_off() {
+        s["usb_whine"] = serde_json::json!(cfg.usb_whine);
+    }
+    s
 }
 
 pub(crate) fn invalid(m: String) -> io::Error {

@@ -11,7 +11,7 @@ const RING_FLOOR: f64 = 1e-200;
 
 /// How often, in samples, a filter's state is held to `RING_FLOOR`: a
 /// ring takes far longer than this to fall from it to a subnormal.
-const RING_CHECK: usize = 256;
+pub(crate) const RING_CHECK: usize = 256;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Biquad {
@@ -103,6 +103,32 @@ impl Biquad {
             }
             done += block;
         }
+    }
+
+    /// One causal output for input `x0`, the section's state `st`
+    /// (last two inputs, then last two outputs) moved on by one sample:
+    /// for a filter that runs forward only, across blocks
+    /// ([`crate::whine::Notches`]).
+    #[inline(always)]
+    pub(crate) fn causal(&self, x0: f64, st: &mut [f64; 4]) -> f64 {
+        let [x1, x2, y1, y2] = *st;
+        let y0 = self.step(x0, x1, x2, y1, y2);
+        *st = [x0, x1, y0, y1];
+        y0
+    }
+
+    /// The coefficients `[b0, b1, b2, a1, a2]`, normalised to a0 = 1.
+    #[cfg(test)]
+    pub(crate) fn coefficients(&self) -> [f64; 5] {
+        [self.b0, self.b1, self.b2, self.a1, self.a2]
+    }
+
+    /// [`floor_ring`] on a causal state ([`Self::causal`]).
+    #[inline(always)]
+    pub(crate) fn floor_causal(st: &mut [f64; 4]) {
+        let [_, _, mut y1, mut y2] = *st;
+        floor_ring(&mut y1, &mut y2);
+        (st[2], st[3]) = (y1, y2);
     }
 
     /// Filter in place forward, then backward (zero phase, squared magnitude).

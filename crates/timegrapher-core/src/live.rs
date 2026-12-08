@@ -428,6 +428,12 @@ impl LiveReading {
 pub struct LiveAnalyzer {
     fs: f64,
     cfg: LiveConfig,
+    /// The filter the beats are read through (#3015), as a saved take
+    /// of this sound is read ([`Self::with_usb_whine`]).
+    usb_whine: crate::whine::UsbWhine,
+    /// It, running: each block pushed goes through it once, here, before
+    /// anything reads it. None on a copy pushed sound already filtered.
+    whine: Option<crate::whine::Notches>,
     /// The most recent audio; `buf[0]` is sample `buf0` of the stream.
     buf: Vec<f32>,
     buf0: u64,
@@ -595,6 +601,8 @@ impl LiveAnalyzer {
             log_read_on_auto: false,
             doubt: None,
             cfg,
+            usb_whine: crate::whine::UsbWhine::Off,
+            whine: None,
             buf: Vec::new(),
             buf0: 0,
             envelope_reuse: Default::default(),
@@ -1185,7 +1193,9 @@ impl LiveAnalyzer {
         self.push_fed(samples, false)
     }
 
-    fn push_fed(&mut self, samples: &[f32], wait: bool) -> bool {
+    fn push_fed(&mut self, raw: &[f32], wait: bool) -> bool {
+        let filtered = self.whine.as_mut().map(|w| w.filtered(raw));
+        let samples = filtered.as_deref().unwrap_or(raw);
         self.push_held(samples);
         let mut ran = false;
         let mut rest = samples;
@@ -1195,7 +1205,24 @@ impl LiveAnalyzer {
             ran |= self.push_part(part);
             rest = later;
         }
-        ran | self.as_file_after_push(samples, wait)
+        // Read as a file, the sound as it came: the read filters it as
+        // a saved take's does, and judges its clipping on it.
+        ran | self.as_file_after_push(raw, wait)
+    }
+
+    /// This analyzer with its beats read through `usb_whine` (#3015),
+    /// from the first sample pushed, as a saved take with that setting
+    /// is read. Set before any sound is pushed.
+    pub fn with_usb_whine(mut self, usb_whine: crate::whine::UsbWhine) -> Self {
+        debug_assert_eq!(self.total, 0, "the filter is set before any sound");
+        self.whine = usb_whine.notches(self.fs);
+        self.usb_whine = usb_whine;
+        self
+    }
+
+    /// The filter the beats are read through.
+    pub fn usb_whine(&self) -> crate::whine::UsbWhine {
+        self.usb_whine
     }
 
     /// [`Self::push`] for a part of a block that reaches no further than

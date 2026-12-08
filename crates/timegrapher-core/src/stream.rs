@@ -29,6 +29,10 @@ pub struct StreamConfig {
     pub chunk_s: f64,
     /// Extra audio on each side of a chunk, seconds.
     pub margin_s: f64,
+    /// The filter the beats are read through (#3015): the sound is run
+    /// through it from its first sample before it is cut into chunks;
+    /// each chunk's clipping is still judged on the sound as it came.
+    pub usb_whine: crate::whine::UsbWhine,
 }
 
 /// A chunk's own stretch of the recording by default, seconds
@@ -46,6 +50,7 @@ impl Default for StreamConfig {
             analysis: AnalysisConfig::default(),
             chunk_s: CHUNK_S,
             margin_s: MARGIN_S,
+            usb_whine: crate::whine::UsbWhine::Off,
         }
     }
 }
@@ -969,6 +974,9 @@ struct Prepared {
     env: Vec<f32>,
     /// Indices into `x` of its clipped samples.
     clipped: Vec<usize>,
+    /// The same stretch as it came, where `x` was filtered
+    /// ([`StreamConfig::usb_whine`]): clipping is judged on it.
+    raw: Option<Vec<f32>>,
 }
 
 impl Prepared {
@@ -981,7 +989,9 @@ impl Prepared {
             "test: a chunk failed"
         );
         self.env = envelope(&self.x, fs, cfg);
-        self.clipped = crate::diagnose::clipped_indices(&self.x, crate::analysis::CLIP_LEVEL);
+        let raw = self.raw.take();
+        let as_came = raw.as_deref().unwrap_or(&self.x);
+        self.clipped = crate::diagnose::clipped_indices(as_came, crate::analysis::CLIP_LEVEL);
     }
 }
 
@@ -997,6 +1007,9 @@ struct Cutter {
     buf0: usize,
     next: usize,
     total: usize,
+    /// The filter `buf` was run through, and `buf` as it came, while
+    /// one is set ([`StreamConfig::usb_whine`]).
+    whine: Option<(crate::whine::Notches, Vec<f32>)>,
 }
 
 impl Cutter {
@@ -1009,6 +1022,7 @@ impl Cutter {
             buf0: 0,
             next: 0,
             total: 0,
+            whine: cfg.usb_whine.notches(fs).map(|n| (n, Vec::new())),
         }
     }
 
@@ -1020,12 +1034,20 @@ impl Cutter {
             core_b,
             env: Vec::new(),
             clipped: Vec::new(),
+            raw: (self.whine.as_ref())
+                .map(|(_, raw)| raw[from - self.buf0..to - self.buf0].to_vec()),
         }
     }
 
     fn push(&mut self, block: &[f32], out: &mut impl FnMut(Prepared)) {
         let (core, margin) = (self.core, self.margin);
-        self.buf.extend_from_slice(block);
+        match &mut self.whine {
+            Some((notches, raw)) => {
+                raw.extend_from_slice(block);
+                self.buf.extend(notches.filtered(block));
+            }
+            None => self.buf.extend_from_slice(block),
+        }
         self.total += block.len();
         while self.buf0 + self.buf.len() >= self.next + core + margin {
             let from = self.next.saturating_sub(margin);
@@ -1037,6 +1059,9 @@ impl Cutter {
             self.next += core;
             let keep_from = self.next.saturating_sub(margin);
             self.buf.drain(..keep_from - self.buf0);
+            if let Some((_, raw)) = &mut self.whine {
+                raw.drain(..keep_from - self.buf0);
+            }
             self.buf0 = keep_from;
         }
     }
@@ -1696,6 +1721,47 @@ fn held_tail(fs: f64, win: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A clipped take read through the USB whine filter (#3015) counts
+    /// the same clipped samples and clipped beats as read without it:
+    /// clipping is judged on the sound as it came, not on the filtered
+    /// sound the beats are read from (Norm on #3015, Q2 and Q5 f).
+    #[test]
+    fn the_whine_filter_leaves_clipping_as_the_sound_came() {
+        use crate::synth::{generate, SynthConfig};
+        let cfg = SynthConfig {
+            duration_s: 30.0,
+            bph: 28_800,
+            ..Default::default()
+        };
+        let mut x = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+        let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+        for (i, v) in x.iter_mut().enumerate() {
+            let whine = 0.01 * (2.0 * std::f64::consts::PI * 5000.0 * i as f64 / 48_000.0).sin();
+            *v = (*v / peak * 1.3 + whine as f32).clamp(-1.0, 1.0);
+        }
+        let read = |usb_whine| {
+            let c = StreamConfig {
+                usb_whine,
+                ..Default::default()
+            };
+            analyze_samples(&x, 48_000, &c)
+        };
+        let (off, on) = (
+            read(crate::whine::UsbWhine::Off),
+            read(crate::whine::UsbWhine::V1),
+        );
+        assert!(off.clipped_samples > 0, "the take clips");
+        assert!(!off.clipped_beats.is_empty(), "beats clip");
+        assert_eq!(on.clipped_samples, off.clipped_samples);
+        // The same beats are clipped; their times are read from the
+        // filtered sound, so they move by microseconds.
+        assert_eq!(on.clipped_beats.len(), off.clipped_beats.len());
+        for (a, b) in on.clipped_beats.iter().zip(&off.clipped_beats) {
+            assert!((a - b).abs() < 1e-4, "{a} against {b}");
+        }
+        assert_eq!(on.beats.len(), off.beats.len());
+    }
 
     /// The synth watch at 15 dB, 28,800 bph, `duration_s` long.
     fn quiet_watch(duration_s: f64) -> crate::audio::Audio {

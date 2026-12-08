@@ -335,6 +335,7 @@ impl LiveAnalyzer {
     fn stream_config(&self) -> crate::stream::StreamConfig {
         crate::stream::StreamConfig {
             analysis: self.cfg.analysis.clone(),
+            usb_whine: self.usb_whine,
             ..Default::default()
         }
     }
@@ -495,6 +496,76 @@ mod tests {
     use super::*;
     use crate::synth::{generate, SynthConfig};
     use std::sync::Arc;
+
+    /// Two parts of a take with a whine on them, joined as a saved take's
+    /// parts are read: the second from another seed, so the sound jumps
+    /// where they meet, as at a break.
+    fn whined_parts() -> Vec<f32> {
+        let part = |seed: u64| {
+            let cfg = SynthConfig {
+                duration_s: 30.0,
+                bph: 28_800,
+                seed,
+                ..Default::default()
+            };
+            generate(&cfg, |_| 280.0, |_| 0.0).samples
+        };
+        let mut x = part(1);
+        x.extend(part(2));
+        for (i, v) in x.iter_mut().enumerate() {
+            let t = i as f64 / 48_000.0;
+            *v += (1..=8)
+                .map(|k| 0.002 * (2.0 * std::f64::consts::PI * 1000.0 * k as f64 * t).sin())
+                .sum::<f64>() as f32;
+        }
+        x
+    }
+
+    /// With the USB whine filter on (#3015), live reads what a saved take
+    /// of the same two parts reads, whatever size of block the sound comes
+    /// in (Norm on #3015, Q5 d): its own held sound is the take's sound
+    /// filtered once from its first sample, and its figures, read as a
+    /// file of the sound as it came, are the saved take's to the bit.
+    #[test]
+    fn live_through_the_whine_filter_reads_as_the_saved_take() {
+        use crate::whine::{Notches, UsbWhine};
+        let x = whined_parts();
+        let saved_cfg = crate::stream::StreamConfig {
+            usb_whine: UsbWhine::V1,
+            ..Default::default()
+        };
+        let saved = format!(
+            "{:?}",
+            crate::stream::analyze_samples(&x, 48_000, &saved_cfg)
+        );
+        let off = format!(
+            "{:?}",
+            crate::stream::analyze_samples(&x, 48_000, &Default::default())
+        );
+        assert_ne!(saved, off, "the filter changes what is read");
+        let filtered = Notches::v1(48_000.0).filtered(&x);
+        for block in [128, 1024, 4800] {
+            let mut live = LiveAnalyzer::new(48_000, LiveConfig::default())
+                .with_usb_whine(UsbWhine::V1)
+                .with_figures_as_file();
+            for c in x.chunks(block) {
+                live.push(c);
+            }
+            let held = live.sound(59.0, 1.0).expect("the last second is held");
+            let want = &filtered[59 * 48_000..60 * 48_000];
+            assert!(
+                held.iter()
+                    .zip(want)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "blocks of {block}: live holds the take's sound filtered once"
+            );
+            assert_eq!(
+                format!("{:?}", live.read_heard()),
+                saved,
+                "blocks of {block}"
+            );
+        }
+    }
 
     fn watch(bph: u32) -> Vec<f32> {
         let cfg = SynthConfig {

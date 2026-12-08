@@ -273,6 +273,8 @@ impl LiveAnalyzer {
     /// through the same passes ([`Self::catch_up`]).
     fn reread(&mut self, g0: u64, g: Vec<f32>, template: crate::templates::Template) {
         let mut l = self.clone();
+        // It hears the sound this one filtered.
+        l.whine = None;
         l.stop_reading_as_file();
         let since = g0 as f64 / self.fs;
         let before = |v: &[f64]| -> Vec<f64> { v.iter().copied().filter(|&t| t < since).collect() };

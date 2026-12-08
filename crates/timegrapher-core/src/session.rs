@@ -2220,6 +2220,11 @@ pub struct Manifest {
     /// [`crate::escapement::Escapement::setting`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escapement: Option<crate::escapement::Escapement>,
+    /// The filter the beats were read through while it was recorded, and
+    /// are read through again (`"v1"`, #3015). Absent is off: a take
+    /// kept before it reads as it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usb_whine: Option<crate::whine::UsbWhine>,
     /// More wheels to name in the cycle search, as name = seconds per
     /// turn, e.g. { "third wheel" = 450.0 }.
     #[serde(default)]
