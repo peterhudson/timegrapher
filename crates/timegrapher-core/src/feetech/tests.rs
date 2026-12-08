@@ -185,17 +185,17 @@ fn set_id_moves_a_servo_and_survives_a_power_cycle() {
     bus.set_id(1, 2).unwrap();
     assert_eq!(bus.ping(1).unwrap(), None);
     assert!(bus.ping(2).unwrap().is_some());
+    assert_eq!(
+        bus.read_byte(2, register::LOCK).unwrap().value,
+        1,
+        "locked again"
+    );
     bus.stream_mut().power_cycle();
     assert!(
         bus.ping(2).unwrap().is_some(),
         "the ID was written unlocked"
     );
     assert_eq!(bus.ping(1).unwrap(), None);
-    assert_eq!(
-        bus.read_byte(2, register::LOCK).unwrap().value,
-        1,
-        "locked again"
-    );
 }
 
 #[test]
@@ -273,10 +273,127 @@ fn stray_bytes_and_extra_ff_before_a_reply_are_skipped() {
 }
 
 #[test]
-fn a_stream_of_noise_with_no_header_is_no_header() {
+fn a_lone_ff_then_another_byte_is_not_a_header() {
     let mut bus = stand();
-    bus.stream_mut().queue_fault(Fault::Noise(vec![0x55; 200]));
+    bus.stream_mut()
+        .queue_fault(Fault::Noise(vec![0xFF, 0x13, 0xFF, 0x07]));
+    assert_eq!(bus.present_position(1).unwrap().value, 2048);
+}
+
+#[test]
+fn up_to_64_noise_bytes_are_skipped_and_65_are_no_header() {
+    let mut bus = stand();
+    bus.stream_mut().queue_fault(Fault::Noise(vec![0x55; 64]));
+    assert_eq!(bus.present_position(1).unwrap().value, 2048);
+    bus.stream_mut().queue_fault(Fault::Noise(vec![0x55; 65]));
     assert!(matches!(bus.ping(1), Err(Error::NoHeader)));
+}
+
+#[test]
+fn set_id_without_the_confirming_ping_is_no_reply() {
+    let mut sim = SimBus::new(vec![SimServo::new(1, 100)]);
+    // Replies in order: unlock, ID write, re-lock, then the confirming ping.
+    for _ in 0..3 {
+        sim.queue_fault(Fault::Noise(Vec::new()));
+    }
+    sim.queue_fault(Fault::Drop);
+    let mut bus = Bus::new(sim);
+    assert!(matches!(bus.set_id(1, 2), Err(Error::NoReply)));
+}
+
+// Each register number on the wire, checksums worked by hand: the
+// simulated bus shares the constants, so only the bytes sent pin them.
+
+fn last_sent(bus: &mut Bus<SimBus>) -> Vec<u8> {
+    bus.stream_mut().sent().last().unwrap().clone()
+}
+
+#[test]
+fn goal_speed_is_register_46_on_the_wire() {
+    let mut bus = stand();
+    bus.set_goal_speed(1, 500).unwrap();
+    // 01 + 05 + 03 + 2E + F4 + 01 = 0x12C, low byte 2C, inverted D3.
+    assert_eq!(last_sent(&mut bus), hex("FF FF 01 05 03 2E F4 01 D3"));
+}
+
+#[test]
+fn present_position_is_register_56_on_the_wire() {
+    let mut bus = stand();
+    bus.present_position(1).unwrap();
+    // The manual's own read, section 1.3.2.
+    assert_eq!(last_sent(&mut bus), hex("FF FF 01 04 02 38 02 BE"));
+}
+
+#[test]
+fn moving_is_register_66_on_the_wire() {
+    let mut bus = stand();
+    bus.is_moving(1).unwrap();
+    // 01 + 04 + 02 + 42 + 01 = 0x4A, inverted B5.
+    assert_eq!(last_sent(&mut bus), hex("FF FF 01 04 02 42 01 B5"));
+}
+
+#[test]
+fn set_id_unlocks_writes_the_id_and_locks_again_on_the_wire() {
+    let mut bus = bus(vec![SimServo::new(1, 100)]);
+    bus.set_id(1, 2).unwrap();
+    let writes: Vec<Vec<u8>> = bus
+        .stream_mut()
+        .sent()
+        .iter()
+        .filter(|p| p[4] == 0x03)
+        .cloned()
+        .collect();
+    assert_eq!(
+        writes,
+        vec![
+            // 01 + 04 + 03 + 37 + 00 = 0x3F, inverted C0: lock (55) off.
+            hex("FF FF 01 04 03 37 00 C0"),
+            // 01 + 04 + 03 + 05 + 02 = 0x0F, inverted F0: ID (5) = 2.
+            hex("FF FF 01 04 03 05 02 F0"),
+            // 02 + 04 + 03 + 37 + 01 = 0x41, inverted BE: lock on at ID 2.
+            hex("FF FF 02 04 03 37 01 BE"),
+        ]
+    );
+}
+
+#[test]
+fn reads_and_writes_longer_than_a_packet_are_refused_unsent() {
+    let mut bus = stand();
+    let before = bus.stream_mut().sent().len();
+    assert!(matches!(
+        bus.write(1, 0, &[0; 253]),
+        Err(Error::Argument(_))
+    ));
+    assert!(matches!(bus.read(1, 0, 254), Err(Error::Argument(_))));
+    assert_eq!(bus.stream_mut().sent().len(), before);
+    // The largest that fit go out.
+    let write = bus.write(1, 0, &[0; 252]);
+    assert!(!matches!(write, Err(Error::Argument(_))), "{write:?}");
+    let read = bus.read(1, 0, 253);
+    assert!(!matches!(read, Err(Error::Argument(_))), "{read:?}");
+    assert_eq!(bus.stream_mut().sent().len(), before + 2);
+}
+
+#[test]
+fn each_status_bit_is_its_own_getter() {
+    type Getter = fn(Status) -> bool;
+    let getters: [(u8, Getter); 5] = [
+        (0x01, Status::voltage),
+        (0x02, Status::encoder),
+        (0x04, Status::temperature),
+        (0x08, Status::current),
+        (0x20, Status::overload),
+    ];
+    for (bit, _) in getters {
+        for (other, getter) in getters {
+            assert_eq!(
+                getter(Status(bit)),
+                bit == other,
+                "bit {bit:#04x}, getter {other:#04x}"
+            );
+        }
+        assert!(!Status(bit).is_clear());
+    }
 }
 
 #[test]

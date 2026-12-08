@@ -42,7 +42,8 @@ pub(crate) const MAX_ID: u8 = 0xFD;
 
 /// The highest raw position count: the encoder reads one turn as
 /// 0 to 4095 (Feetech ST-3215 product specification, "0→4095"; the ST
-/// table, addresses 9 and 11). A goal above it would set the direction bit.
+/// table, addresses 9 and 11). A goal above it is outside the one turn
+/// position mode reads.
 pub(crate) const MAX_POSITION: u16 = 4095;
 
 /// Bytes of noise skipped while looking for a reply's header before the
@@ -50,6 +51,14 @@ pub(crate) const MAX_POSITION: u16 = 4095;
 /// for; a stray byte or two from a line that was just opened is normal, a
 /// stream with no header in 64 bytes is not a servo talking.
 const MAX_NOISE_BYTES: usize = 64;
+
+/// The most data bytes one write carries: the length byte counts the
+/// address, the data and 2 more, and is one byte (the manual, section 1.1).
+const MAX_WRITE_BYTES: usize = 252;
+
+/// The most bytes one read asks for: the reply's length byte counts the
+/// data and 2 more.
+const MAX_READ_BYTES: u8 = 253;
 
 /// Instruction codes (the manual, section 1.3).
 mod instruction {
@@ -147,7 +156,7 @@ pub(crate) enum Error {
     /// The reply's length doesn't fit what was asked.
     Length { expected: u8, got: u8 },
     /// An argument the protocol can't carry (an ID above 253, a position
-    /// above 4095, a read of no bytes).
+    /// above 4095, a read or write of no bytes or more than a packet holds).
     Argument(&'static str),
     /// Setting a bus ID that another servo already answers to.
     IdTaken(u8),
@@ -273,8 +282,8 @@ impl<S: ByteStream> Bus<S> {
     /// `len` bytes from `address` up.
     pub(crate) fn read(&mut self, id: u8, address: u8, len: u8) -> Result<Answer<Vec<u8>>> {
         check_id(id)?;
-        if len == 0 {
-            return Err(Error::Argument("a read needs at least one byte"));
+        if len == 0 || len > MAX_READ_BYTES {
+            return Err(Error::Argument("a read is 1 to 253 bytes"));
         }
         let reply = self.transact(id, instruction::READ, &[address, len], len)?;
         Ok(Answer {
@@ -286,8 +295,8 @@ impl<S: ByteStream> Bus<S> {
     /// Write `data` from `address` up, and wait for the servo to confirm.
     pub(crate) fn write(&mut self, id: u8, address: u8, data: &[u8]) -> Result<Status> {
         check_id(id)?;
-        if data.is_empty() {
-            return Err(Error::Argument("a write needs at least one byte"));
+        if data.is_empty() || data.len() > MAX_WRITE_BYTES {
+            return Err(Error::Argument("a write is 1 to 252 bytes"));
         }
         let mut params = Vec::with_capacity(data.len() + 1);
         params.push(address);
