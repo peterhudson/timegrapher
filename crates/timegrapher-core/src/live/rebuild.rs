@@ -379,6 +379,7 @@ impl LiveAnalyzer {
         l.numbering = std::mem::take(&mut self.numbering).taken_over(l.rebuild.shift);
         // It goes on filtering where this one left off.
         l.whine = self.whine.take();
+        l.whine_finder = self.whine_finder.take();
         *self = l;
     }
 }

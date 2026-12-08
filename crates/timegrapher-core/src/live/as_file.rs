@@ -594,6 +594,45 @@ mod tests {
         assert_eq!(format!("{:?}", live.read_heard()), off);
     }
 
+    /// The off take's whine search goes on with the reading that takes
+    /// over (Norm 161 on #3028): after a rate set and set back (the held
+    /// reading back in place) and after the template's rebuild takes over,
+    /// the lines' r is still named, and named again by later blocks.
+    #[test]
+    fn the_whine_search_goes_on_with_the_reading_that_takes_over() {
+        let cfg = SynthConfig {
+            duration_s: 80.0,
+            bph: 28_800,
+            ..Default::default()
+        };
+        let mut x = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+        for (i, v) in x.iter_mut().enumerate() {
+            let t = i as f64 / 48_000.0;
+            *v += (1..=8)
+                .map(|k| 0.002 * (2.0 * std::f64::consts::PI * 1000.0 * k as f64 * t).sin())
+                .sum::<f64>() as f32;
+        }
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).finding_whine();
+        for (i, c) in x.chunks(4800).enumerate() {
+            match i {
+                300 => {
+                    live.set_bph(Some(21_600));
+                }
+                350 => {
+                    live.set_bph(None);
+                }
+                _ => {}
+            }
+            live.push(c);
+            if i == 360 {
+                assert!(live.whine_ratio().is_some(), "after the rate set back");
+            }
+        }
+        assert!(live.template_switch_s().is_some(), "the rebuild took over");
+        assert!(live.whine_ratio().is_some(), "after the rebuild");
+        assert!(live.whine_finder.is_some());
+    }
+
     /// A take kept in two files with no break between them (the recorder
     /// starts a new file each hour of unbroken sound) is one recording to
     /// the USB whine filter (Vernon 225 and Norm 160 on #3024): the saved

@@ -95,8 +95,11 @@ impl TimegrapherApp {
         self.session.discard_recording();
         self.session.clear();
         self.put_input_clock(None);
-        self.bench.recording.live =
-            Some(LiveAnalyzer::new(sample_rate, self.live_config()).with_figures_as_file());
+        self.bench.recording.live = Some(
+            LiveAnalyzer::new(sample_rate, self.live_config())
+                .with_figures_as_file()
+                .finding_whine(),
+        );
         self.bench.recording.take_no += 1;
         self.bench.recording.live_usb = Some(live_usb::LiveUsb::new(sample_rate));
         self.bench.recording.source_label = label;

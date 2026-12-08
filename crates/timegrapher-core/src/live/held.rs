@@ -53,6 +53,7 @@ impl LiveAnalyzer {
         let heard = was.set_bph(bph);
         // It goes on filtering where this one left off.
         was.whine = self.whine.take();
+        was.whine_finder = self.whine_finder.take();
         *self = *was;
         Some(heard)
     }
