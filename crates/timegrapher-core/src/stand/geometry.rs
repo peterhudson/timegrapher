@@ -285,22 +285,28 @@ impl Axis {
 
     /// A jog of `step_deg` (signed, toward dial up or clockwise when
     /// positive) from raw reading `present`. Inside the limits it stops at
-    /// a limit rather than enter the gap. From the gap it moves by the
-    /// step, so the user can bring the stand back inside. A reading in the
-    /// slack past a limit stays where it is when jogged further out, so a
-    /// jog never moves against its button.
+    /// a limit rather than enter the gap; a reading in the slack past a
+    /// limit stays where it is when jogged further out, so a jog never
+    /// moves against its button. From the gap it moves from where the
+    /// servo reads and stops at the first limit it reaches: which side of
+    /// the gap the stand is truly on can't be known, so a jog never runs
+    /// on through the limits from there. A step that is not a finite
+    /// number moves nothing.
     pub(crate) fn jog(&self, present: u16, step_deg: f64) -> Move {
-        match self.reading(present) {
-            Reading::Inside { deg } => {
-                let to_deg = (deg + step_deg)
-                    .clamp(self.limits.low_deg.min(deg), self.limits.high_deg.max(deg));
-                self.travel(present, deg, to_deg)
-            }
-            Reading::Outside { past_high_deg, .. } => {
-                let deg = self.limits.high_deg + past_high_deg;
-                self.travel(present, deg, deg + step_deg)
-            }
-        }
+        let (deg, low, high) = match self.reading(present) {
+            Reading::Inside { deg } => (
+                deg,
+                self.limits.low_deg.min(deg),
+                self.limits.high_deg.max(deg),
+            ),
+            Reading::Outside { past_high_deg, .. } => (
+                self.limits.high_deg + past_high_deg,
+                self.limits.high_deg,
+                self.limits.low_deg + DEG_PER_TURN,
+            ),
+        };
+        let step = if step_deg.is_finite() { step_deg } else { 0.0 };
+        self.travel(present, deg, (deg + step).clamp(low, high))
     }
 }
 

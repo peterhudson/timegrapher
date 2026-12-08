@@ -285,6 +285,69 @@ fn a_jog_from_past_a_limit_never_moves_against_its_button() {
     }
 }
 
+/// A jog from the gap starts where the servo reads and stops at the
+/// first limit it reaches, either way, however big the step: it never
+/// runs on through the limits (code review on #3032).
+#[test]
+fn a_jog_from_the_gap_stops_at_the_first_limit() {
+    let a = axis(Role::Rotation, Direction::Forward, 2048, -170.0, 170.0);
+    let lost = a.raw_at(175.0);
+    // From where it reads: 1° back is 174°, still in the gap.
+    let m = a.jog(lost, -1.0);
+    assert!((m.to_deg - 174.0).abs() < deg_of(1.0), "{}", m.to_deg);
+    let Reading::Outside { past_high_deg, .. } = a.reading(m.goal) else {
+        panic!("174° reads inside")
+    };
+    assert!((past_high_deg - 4.0).abs() < deg_of(1.0));
+    // A big step back stops at the high limit, 5° away.
+    let m = a.jog(lost, -400.0);
+    assert!((deg_of(f64::from(m.travel_counts)) + 5.0).abs() < deg_of(1.0));
+    assert!((a.reading(m.goal).deg() - 170.0).abs() < deg_of(1.0));
+    // Forward, it crosses the rest of the gap to the low limit, 15° on.
+    let m = a.jog(lost, 400.0);
+    assert!((deg_of(f64::from(m.travel_counts)) - 15.0).abs() < deg_of(1.0));
+    assert!((a.reading(m.goal).deg() + 170.0).abs() < deg_of(1.0));
+}
+
+/// A step that is not a finite number moves nothing, inside or from the
+/// gap (a typed "nan" parses as one).
+#[test]
+fn a_jog_by_a_step_that_is_not_a_number_moves_nothing() {
+    let a = axis(Role::Rotation, Direction::Reversed, 100, -170.0, 170.0);
+    for at in [100.0, -169.0, 175.0, 185.0] {
+        let raw = a.raw_at(at);
+        for step in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let m = a.jog(raw, step);
+            assert_eq!(m.travel_counts, 0, "{step} from {at}");
+            assert_eq!(m.goal, raw, "{step} from {at}");
+            assert!(!m.crosses_seam);
+        }
+    }
+}
+
+/// A stand reads both servos before anything else: with the rotation
+/// servo in the gap, a position its limits miss is still "outside" (jog
+/// it back), not "unreached" (change the limits).
+#[test]
+fn a_servo_in_the_gap_comes_before_a_position_out_of_reach() {
+    let s = stand((-170.0, 170.0), (-100.0, 100.0));
+    let lost = s.rotation.raw_at(175.0);
+    assert!(matches!(
+        s.plan(s.tilt.raw_at(0.0), lost, Position::H6),
+        Err(StandError::Outside {
+            role: Role::Rotation,
+            ..
+        })
+    ));
+    assert!(matches!(
+        s.plan(s.tilt.raw_at(150.0), s.rotation.raw_at(0.0), Position::H6),
+        Err(StandError::Outside {
+            role: Role::Tilt,
+            ..
+        })
+    ));
+}
+
 /// Limits must leave a gap of at least MIN_GAP_DEG and be in order.
 #[test]
 fn limits_must_leave_the_gap() {
