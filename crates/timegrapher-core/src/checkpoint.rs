@@ -614,6 +614,7 @@ mod tests {
     fn seen(to_s: f64) -> Seen<'static> {
         Seen {
             x: &[],
+            raw: &[],
             x0: 0,
             core_a: to_s,
             beats: &[],

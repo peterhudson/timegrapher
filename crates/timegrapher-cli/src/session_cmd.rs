@@ -420,26 +420,42 @@ fn init(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     Ok(())
 }
 
-/// Up to `len_s` seconds of audio from `from_s`, across segment files.
-fn excerpt(files: &[PathBuf], from_s: f64, len_s: f64) -> Result<(Vec<f32>, f64), String> {
+/// Up to `len_s` seconds of audio from `from_s`, across segment files, as
+/// the beats are read from it: through `usb_whine` run from the take's
+/// first sample (#3015), so the stretch is the sound every other reading
+/// of the take hears.
+fn excerpt(
+    files: &[PathBuf],
+    from_s: f64,
+    len_s: f64,
+    usb_whine: timegrapher_core::whine::UsbWhine,
+) -> Result<(Vec<f32>, f64), String> {
     let mut out = Vec::new();
     let mut pos = 0usize;
     let mut fs = 0.0;
+    let mut whine = None;
     for f in files {
         let info = audio::info(f).map_err(|e| format!("{}: {e}", f.display()))?;
         fs = info.sample_rate as f64;
+        if pos == 0 {
+            whine = usb_whine.notches(fs);
+        }
         let a = (from_s * fs) as usize;
         let b = ((from_s + len_s) * fs) as usize;
         if pos >= b {
             break;
         }
-        if let Some(n) = info.frames {
+        // A file before the stretch is skipped unread, unless the filter
+        // must hear it.
+        if let Some(n) = info.frames.filter(|_| whine.is_none()) {
             if pos + n as usize <= a {
                 pos += n as usize;
                 continue;
             }
         }
-        audio::stream(f, 1 << 16, |block| {
+        audio::stream(f, 1 << 16, |raw| {
+            let filtered = whine.as_mut().map(|w| w.filtered(raw));
+            let block = filtered.as_deref().unwrap_or(raw);
             let (s, e) = (pos, pos + block.len());
             if e > a && s < b {
                 out.extend_from_slice(&block[a.max(s) - s..b.min(e) - s]);
@@ -783,7 +799,7 @@ fn shape_of(
     } else if let Some((from, len)) =
         analysis_take::shape_stretch(&read.masked, read.settle_s, read.end_s)
     {
-        let (x, fs) = excerpt(&read.files, from, len)?;
+        let (x, fs) = excerpt(&read.files, from, len, c.m.usb_whine.unwrap_or_default())?;
         analysis_take::measure_shape(&x, fs, &read.log.beats, read.log.bph, from)
     } else {
         None

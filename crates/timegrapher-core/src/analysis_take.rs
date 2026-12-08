@@ -443,7 +443,8 @@ pub fn measure_from(
     let bytes_per_frame = audio::info(files[0])?.bytes_per_frame;
     let first = log.duration_s;
     let fs = log.sample_rate as f64;
-    let mut second = crate::keeper::SecondReading::new(log.sample_rate, shapes);
+    let mut second =
+        crate::keeper::SecondReading::new(log.sample_rate, shapes, cfg.analysis.usb_whine);
     second.all_windows(&log.amplitude_windows);
     let mut lens = Vec::with_capacity(files.len());
     for path in files {

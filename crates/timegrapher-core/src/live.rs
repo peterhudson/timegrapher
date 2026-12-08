@@ -1156,7 +1156,9 @@ impl LiveAnalyzer {
         self.in_held(|l| l.set_max_beats(n));
     }
 
-    /// The sound as it came in, from `from_s` for `len_s` seconds, while it
+    /// The sound as the beats are read from it (through the USB whine
+    /// filter where the take uses it, #3015), from `from_s` for `len_s`
+    /// seconds, while it
     /// is still held (the last few seconds).
     pub fn sound(&self, from_s: f64, len_s: f64) -> Option<&[f32]> {
         if from_s < 0.0 || len_s <= 0.0 {

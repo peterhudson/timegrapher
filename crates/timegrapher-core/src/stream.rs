@@ -710,8 +710,12 @@ fn analyze_fed(
 /// beats from its time on, at a pending jump's time or, when the take's
 /// sides are named the other way round, at minus infinity (all of them).
 pub(crate) struct Seen<'a> {
-    /// The chunk's sound, its margins included, from sample `x0` on.
+    /// The chunk's sound, its margins included, from sample `x0` on, as
+    /// the beats are read from it: through the USB whine filter where it
+    /// is on (#3015).
     pub x: &'a [f32],
+    /// The same sound as it came: `x` itself where nothing filters it.
+    pub raw: &'a [f32],
     pub x0: usize,
     /// Its own stretch's start, seconds.
     pub core_a: f64,
@@ -923,6 +927,7 @@ fn in_order(
             }
             seen(Seen {
                 x: &c.x,
+                raw: c.raw.as_deref().unwrap_or(&c.x),
                 x0: c.x0,
                 core_a: c.core_a,
                 beats: &st.beats,
@@ -984,8 +989,7 @@ impl Prepared {
             "test: a chunk failed"
         );
         self.env = envelope(&self.x, fs, cfg);
-        let raw = self.raw.take();
-        let as_came = raw.as_deref().unwrap_or(&self.x);
+        let as_came = self.raw.as_deref().unwrap_or(&self.x);
         self.clipped = crate::diagnose::clipped_indices(as_came, crate::analysis::CLIP_LEVEL);
     }
 }

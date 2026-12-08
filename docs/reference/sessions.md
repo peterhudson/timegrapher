@@ -212,6 +212,19 @@ analysis alone) takes that rate into its session file, and
 `session.json` gets `"bph_from_watch": true`, so the watch's rate
 stands; older builds ignore the key.
 
+`usb_whine = "v1"` (#3015) says the take's beats are read through the USB
+whine filter: narrow notches at 1 to 8 kHz, nominal 20 Hz wide, that take
+out the steady tones some USB stands add 1 kHz apart. It is run forward
+from the take's first sample, across its parts and breaks, so a reading
+live and the saved take's agree. The app writes it when the input's
+Reduce USB Whine is on as Listen starts, and keeps it for the whole take.
+Every reading of the take uses it: beats, rate, amplitude, beat error,
+the profiles, the signal figure and the shape. Its clipping and its
+USB-line clock are read on the sound as it came. Absent, or `"off"`,
+reads the sound as it came, as every take kept before it does. Older
+builds refuse a session file with the key, so a take never reads
+differently unseen.
+
 `escapement = "co-axial"` (or `"swiss lever"`) says which escapement the
 take is read for, over the calibre's: a calibre the table marks co-axial
 (the Omega 2500D, 3861, 8500, 8501 and 8900) is read as one without it.
@@ -397,7 +410,8 @@ others are named by the beat count alone), `settings` (the analysis settings tha
 `bph` as given, `lift_deg`, `lift_known`, `onset_fraction`,
 `escape_teeth`, `rate_window_s`, `amplitude_window_s`, the `envelope`'s
 `highpass_hz`, `notch_hz`, `smooth_s` and `burst_gate`, the stream's
-`chunk_s` and `margin_s`, and `profile_every_s`), the row counts `beats`,
+`chunk_s` and `margin_s`, `profile_every_s`, and `usb_whine`, only where it
+is on, #3015), the row counts `beats`,
 `windows` and `profiles`, `usb_clock` (`ppm`, `lines`, `spread_ppm`: the
 card's clock error from the USB lines in the sound's first ten minutes,
 ppm fast, or null), `signal_median` (the median signal figure, each beat's peak
