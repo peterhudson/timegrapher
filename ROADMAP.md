@@ -16,14 +16,15 @@ Version 1.2.0 is the current release
 carries the fixes graded "fix now" in testing 1.1 and a set of smaller
 features; [#2848](https://github.com/peterhudson/timegrapher/issues/2848)
 lists them. The next release is **1.3** (below). The other bugs found in
-testing are fixed through the 1.x releases:
+testing, and the findings of an outside audit, are fixed through the 1.x
+releases:
 
 - [#2130](https://github.com/peterhudson/timegrapher/issues/2130) gathers the
   bugs found in testing 1.1 and in the shakedown runs since.
 - [#2400](https://github.com/peterhudson/timegrapher/issues/2400) tracks the
   findings of an outside audit of the repository.
 
-Co-axial escapements are read in beta since 1.2
+Since 1.2, the app reads co-axial escapements as a beta
 ([#2313](https://github.com/peterhudson/timegrapher/issues/2313)): the rate
 and beat error, and an amplitude marked as an estimate.
 
@@ -41,13 +42,13 @@ order:
 | 1.5 | [#2201](https://github.com/peterhudson/timegrapher/issues/2201) Compare two takes of the same watch, for example before and after a service or a mainspring change. |
 | 1.6 | [#1513](https://github.com/peterhudson/timegrapher/issues/1513) Translations, first wave of six languages. |
 
+1.4 also carries [#2225](https://github.com/peterhudson/timegrapher/issues/2225), reading the positions against a measured reference rate, to poise and time a free-sprung balance together.
+
 Still planned, with no release yet:
 [#1861](https://github.com/peterhudson/timegrapher/issues/1861) calibre photos
 and spec sheets in the Calibres pane, and
 [#2287](https://github.com/peterhudson/timegrapher/issues/2287) the app
 fetching newer calibre data.
-
-1.4 also carries [#2225](https://github.com/peterhudson/timegrapher/issues/2225), reading the positions against a measured reference rate, to poise and time a free-sprung balance together.
 
 Later, in this order, with no version yet:
 
