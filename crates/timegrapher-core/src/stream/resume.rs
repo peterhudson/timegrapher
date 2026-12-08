@@ -198,10 +198,8 @@ mod tests {
     #[test]
     fn a_resumed_read_through_the_whine_filter_is_a_full_reads_to_the_bit() {
         let sound = synth(28_800, 2, 60.0);
-        let cfg = StreamConfig {
-            usb_whine: crate::whine::UsbWhine::V1,
-            ..Default::default()
-        };
+        let mut cfg = StreamConfig::default();
+        cfg.analysis.usb_whine = crate::whine::UsbWhine::V1;
         let used = resumed_as_full(&sound, &cfg, &[48.1, 55.0, 60.0]);
         assert_eq!(used, [55.0, 60.0]);
     }
@@ -235,7 +233,6 @@ mod tests {
             },
             chunk_s: 12.0,
             margin_s: 1.0,
-            usb_whine: Default::default(),
         }
     }
 

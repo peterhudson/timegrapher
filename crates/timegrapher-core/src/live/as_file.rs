@@ -335,7 +335,6 @@ impl LiveAnalyzer {
     fn stream_config(&self) -> crate::stream::StreamConfig {
         crate::stream::StreamConfig {
             analysis: self.cfg.analysis.clone(),
-            usb_whine: self.usb_whine,
             ..Default::default()
         }
     }
@@ -530,10 +529,8 @@ mod tests {
     fn live_through_the_whine_filter_reads_as_the_saved_take() {
         use crate::whine::{Notches, UsbWhine};
         let x = whined_parts();
-        let saved_cfg = crate::stream::StreamConfig {
-            usb_whine: UsbWhine::V1,
-            ..Default::default()
-        };
+        let mut saved_cfg = crate::stream::StreamConfig::default();
+        saved_cfg.analysis.usb_whine = UsbWhine::V1;
         let saved = format!(
             "{:?}",
             crate::stream::analyze_samples(&x, 48_000, &saved_cfg)
@@ -545,9 +542,9 @@ mod tests {
         assert_ne!(saved, off, "the filter changes what is read");
         let filtered = Notches::v1(48_000.0).filtered(&x);
         for block in [128, 1024, 4800] {
-            let mut live = LiveAnalyzer::new(48_000, LiveConfig::default())
-                .with_usb_whine(UsbWhine::V1)
-                .with_figures_as_file();
+            let mut cfg = LiveConfig::default();
+            cfg.analysis.usb_whine = UsbWhine::V1;
+            let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
             for c in x.chunks(block) {
                 live.push(c);
             }

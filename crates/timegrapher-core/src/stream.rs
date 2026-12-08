@@ -29,10 +29,6 @@ pub struct StreamConfig {
     pub chunk_s: f64,
     /// Extra audio on each side of a chunk, seconds.
     pub margin_s: f64,
-    /// The filter the beats are read through (#3015): the sound is run
-    /// through it from its first sample before it is cut into chunks;
-    /// each chunk's clipping is still judged on the sound as it came.
-    pub usb_whine: crate::whine::UsbWhine,
 }
 
 /// A chunk's own stretch of the recording by default, seconds
@@ -50,7 +46,6 @@ impl Default for StreamConfig {
             analysis: AnalysisConfig::default(),
             chunk_s: CHUNK_S,
             margin_s: MARGIN_S,
-            usb_whine: crate::whine::UsbWhine::Off,
         }
     }
 }
@@ -975,7 +970,7 @@ struct Prepared {
     /// Indices into `x` of its clipped samples.
     clipped: Vec<usize>,
     /// The same stretch as it came, where `x` was filtered
-    /// ([`StreamConfig::usb_whine`]): clipping is judged on it.
+    /// ([`AnalysisConfig::usb_whine`]): clipping is judged on it.
     raw: Option<Vec<f32>>,
 }
 
@@ -1007,8 +1002,9 @@ struct Cutter {
     buf0: usize,
     next: usize,
     total: usize,
-    /// The filter `buf` was run through, and `buf` as it came, while
-    /// one is set ([`StreamConfig::usb_whine`]).
+    /// The filter `buf` was run through from the first sample, and `buf`
+    /// as it came, while one is set ([`AnalysisConfig::usb_whine`]): the
+    /// engine's one intake, ahead of every chunk (Norm on #3015).
     whine: Option<(crate::whine::Notches, Vec<f32>)>,
 }
 
@@ -1022,7 +1018,7 @@ impl Cutter {
             buf0: 0,
             next: 0,
             total: 0,
-            whine: cfg.usb_whine.notches(fs).map(|n| (n, Vec::new())),
+            whine: (cfg.analysis.usb_whine.notches(fs)).map(|n| (n, Vec::new())),
         }
     }
 
@@ -1367,11 +1363,17 @@ pub fn rate_locked_in(
     let (from, to) = (at(from_s), at(to_s));
     let mut sound = Vec::with_capacity(to.saturating_sub(from));
     let mut pos = 0usize;
+    // The sound as the beats are read from it (#3015): filtered from the
+    // first sample of the first file, so the stretch is heard as live and
+    // the saved take's chunks hear it.
+    let mut whine = a.usb_whine.notches(fs);
     for f in files {
         if pos >= to {
             break;
         }
         audio::stream_while(f.as_ref(), 1 << 16, |b| {
+            let filtered = whine.as_mut().map(|n| n.filtered(b));
+            let b = filtered.as_deref().unwrap_or(b);
             let end = pos + b.len();
             let (lo, hi) = (from.max(pos), to.min(end));
             if lo < hi {
@@ -1741,10 +1743,8 @@ mod tests {
             *v = (*v / peak * 1.3 + whine as f32).clamp(-1.0, 1.0);
         }
         let read = |usb_whine| {
-            let c = StreamConfig {
-                usb_whine,
-                ..Default::default()
-            };
+            let mut c = StreamConfig::default();
+            c.analysis.usb_whine = usb_whine;
             analyze_samples(&x, 48_000, &c)
         };
         let (off, on) = (

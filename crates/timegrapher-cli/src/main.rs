@@ -1225,6 +1225,7 @@ fn analysis_config(r: &calibres_cmd::Resolved, notch: Vec<f64>, highpass: f64) -
     cfg.amplitude.escapement = r.escapement;
     cfg.envelope.notch_hz = notch;
     cfg.envelope.highpass_hz = highpass;
+    cfg.usb_whine = r.usb_whine;
     cfg
 }
 

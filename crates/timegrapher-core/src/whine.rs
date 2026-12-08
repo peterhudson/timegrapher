@@ -31,6 +31,15 @@ impl UsbWhine {
         *self == UsbWhine::Off
     }
 
+    /// `x`, a recording from its first sample at `fs` samples a second,
+    /// as the beats are read from it: filtered, or as it came when off.
+    pub fn heard(self, x: &[f32], fs: f64) -> std::borrow::Cow<'_, [f32]> {
+        match self.notches(fs) {
+            Some(mut n) => std::borrow::Cow::Owned(n.filtered(x)),
+            None => std::borrow::Cow::Borrowed(x),
+        }
+    }
+
     /// The filter for sound at `fs` samples a second, from its first
     /// sample; none when off.
     pub fn notches(self, fs: f64) -> Option<Notches> {
@@ -81,7 +90,7 @@ impl Notches {
     /// Filter `x`, the samples after those filtered so far, in place.
     pub fn run(&mut self, x: &mut [f32]) {
         for v in x.iter_mut() {
-            if self.at % RING_CHECK as u64 == 0 {
+            if self.at.is_multiple_of(RING_CHECK as u64) {
                 for (_, st) in &mut self.sections {
                     Biquad::floor_causal(st);
                 }

@@ -518,8 +518,8 @@ pub(crate) fn settings(cfg: &StreamConfig) -> serde_json::Value {
         "profile_every_s": PROFILE_EVERY_S,
     });
     // Said only when on, so a take read without it keeps its header.
-    if !cfg.usb_whine.is_off() {
-        s["usb_whine"] = serde_json::json!(cfg.usb_whine);
+    if !a.usb_whine.is_off() {
+        s["usb_whine"] = serde_json::json!(a.usb_whine);
     }
     s
 }

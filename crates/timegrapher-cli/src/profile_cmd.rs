@@ -43,7 +43,9 @@ pub fn run(file: &Path, o: &Options) -> Result<(), String> {
             fixed_text(to, 1)
         ));
     }
-    let env = timegrapher_core::dsp::envelope(&audio.samples, fs, &o.cfg.envelope);
+    // The sound the beats were read from (#3015).
+    let heard = o.cfg.usb_whine.heard(&audio.samples, fs);
+    let env = timegrapher_core::dsp::envelope(&heard, fs, &o.cfg.envelope);
     let amp = &o.cfg.amplitude;
     let w = timegrapher_core::amplitude::profile_window_at(&a.amplitude_windows, to, 2.0 * beat);
     // No Tick or Tock where no watch is heard, or none yet under the
@@ -60,7 +62,7 @@ pub fn run(file: &Path, o: &Options) -> Result<(), String> {
             .map_err(|e| format!("{}: {e}", p.display()))?;
     }
     if o.json {
-        let settings = serde_json::json!({
+        let mut settings = serde_json::json!({
             "bph": given,
             "lift_deg": o.cfg.amplitude.lift_deg,
             "notch_hz": o.cfg.envelope.notch_hz,
@@ -68,6 +70,9 @@ pub fn run(file: &Path, o: &Options) -> Result<(), String> {
             "from_s": from,
             "to_s": to,
         });
+        if !o.cfg.usb_whine.is_off() {
+            settings["usb_whine"] = serde_json::json!(o.cfg.usb_whine);
+        }
         let body = serde_json::json!({ "a": profiles[0], "b": profiles[1] });
         crate::output::print(
             "profile",
