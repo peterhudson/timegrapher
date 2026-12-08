@@ -1,0 +1,277 @@
+//! A bus of simulated STS servos behind [`ByteStream`], for tests and for
+//! walking stand screens without hardware (`OTG_SIM_STAND`, S3a).
+//!
+//! Each servo keeps a register file and answers the packets the manual
+//! describes: ping, read and write, replying unless the packet went to the
+//! broadcast ID (a broadcast ping answers). A packet with a bad checksum
+//! gets no reply. With torque on, a goal is reached at once; with torque
+//! off the servo stays where it is and can be turned by hand. The ID and
+//! the EPROM lock behave as the ST table says: an ID written while the lock
+//! is 1 is lost at the next power cycle.
+//!
+//! Faults to test the driver's checks can be queued: a dropped reply, a
+//! corrupted checksum, stray bytes before the header, and status bits.
+
+use std::collections::VecDeque;
+use std::io;
+
+use super::{checksum, instruction, packet, register, ByteStream, BROADCAST_ID, HEADER};
+
+/// What the next reply from the bus does wrong, once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// No reply at all.
+    Drop,
+    /// The checksum byte is off by one.
+    BadChecksum,
+    /// These bytes come before the reply.
+    Noise(Vec<u8>),
+    /// The reply comes signed with another ID.
+    SignAs(u8),
+}
+
+/// One simulated servo.
+#[derive(Clone, Debug)]
+pub(crate) struct SimServo {
+    /// The ID it answers to now.
+    id: u8,
+    /// The ID it comes back with after a power cycle.
+    saved_id: u8,
+    registers: [u8; 128],
+    /// The status byte it sends in every reply.
+    status: u8,
+}
+
+impl SimServo {
+    /// A servo as it comes from the factory with ID `id`, its shaft at raw
+    /// count `position`, torque off and the EPROM locked.
+    pub(crate) fn new(id: u8, position: u16) -> Self {
+        let mut registers = [0u8; 128];
+        registers[usize::from(register::ID)] = id;
+        registers[usize::from(register::LOCK)] = 1;
+        let mut servo = SimServo {
+            id,
+            saved_id: id,
+            registers,
+            status: 0,
+        };
+        servo.set_word(register::PRESENT_POSITION, position);
+        servo.set_word(register::GOAL_POSITION, position);
+        servo
+    }
+
+    fn word(&self, address: u8) -> u16 {
+        let a = usize::from(address);
+        u16::from_le_bytes([self.registers[a], self.registers[a + 1]])
+    }
+
+    fn set_word(&mut self, address: u8, value: u16) {
+        let a = usize::from(address);
+        self.registers[a..a + 2].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn torque_on(&self) -> bool {
+        self.registers[usize::from(register::TORQUE_ENABLE)] != 0
+    }
+
+    fn write(&mut self, address: u8, data: &[u8]) {
+        let start = usize::from(address);
+        let Some(end) = start.checked_add(data.len()).filter(|e| *e <= 128) else {
+            return;
+        };
+        self.registers[start..end].copy_from_slice(data);
+        let touched = |r: u8| (start..end).contains(&usize::from(r));
+        if touched(register::ID) {
+            self.id = self.registers[usize::from(register::ID)];
+            if self.registers[usize::from(register::LOCK)] == 0 {
+                self.saved_id = self.id;
+            }
+        }
+        if touched(register::GOAL_POSITION) || touched(register::TORQUE_ENABLE) {
+            self.follow_goal();
+        }
+    }
+
+    fn follow_goal(&mut self) {
+        if self.torque_on() {
+            let goal = self.word(register::GOAL_POSITION);
+            self.set_word(register::PRESENT_POSITION, goal);
+        }
+    }
+
+    fn read(&self, address: u8, len: u8) -> Option<Vec<u8>> {
+        let start = usize::from(address);
+        let end = start + usize::from(len);
+        self.registers.get(start..end).map(<[u8]>::to_vec)
+    }
+}
+
+/// Servos on one simulated bus.
+#[derive(Debug, Default)]
+pub(crate) struct SimBus {
+    servos: Vec<SimServo>,
+    pending: VecDeque<u8>,
+    faults: VecDeque<Fault>,
+    /// Every packet sent to the bus, in order.
+    sent: Vec<Vec<u8>>,
+}
+
+impl SimBus {
+    pub(crate) fn new(servos: Vec<SimServo>) -> Self {
+        SimBus {
+            servos,
+            ..SimBus::default()
+        }
+    }
+
+    /// Make the next reply go wrong as `fault` says.
+    pub(crate) fn queue_fault(&mut self, fault: Fault) {
+        self.faults.push_back(fault);
+    }
+
+    /// Every packet sent to the bus so far.
+    pub(crate) fn sent(&self) -> &[Vec<u8>] {
+        &self.sent
+    }
+
+    /// Set the status byte the servo now on `id` sends.
+    pub(crate) fn set_status(&mut self, id: u8, status: u8) {
+        if let Some(s) = self.servo_mut(id) {
+            s.status = status;
+        }
+    }
+
+    /// Turn the servo now on `id` by hand to raw count `position`. A servo
+    /// with torque on holds, so this returns false and nothing moves.
+    pub(crate) fn turn_by_hand(&mut self, id: u8, position: u16) -> bool {
+        match self.servo_mut(id) {
+            Some(s) if !s.torque_on() => {
+                s.set_word(register::PRESENT_POSITION, position);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Switch the bus off and on: torque off, lock back to 1, and each
+    /// servo back on the ID its EPROM kept.
+    pub(crate) fn power_cycle(&mut self) {
+        for s in &mut self.servos {
+            s.id = s.saved_id;
+            s.registers[usize::from(register::ID)] = s.saved_id;
+            s.registers[usize::from(register::LOCK)] = 1;
+            s.registers[usize::from(register::TORQUE_ENABLE)] = 0;
+            let present = s.word(register::PRESENT_POSITION);
+            s.set_word(register::GOAL_POSITION, present);
+        }
+        self.pending.clear();
+    }
+
+    /// The torque register of the servo now on `id`.
+    pub(crate) fn torque_on(&self, id: u8) -> Option<bool> {
+        self.servos
+            .iter()
+            .find(|s| s.id == id)
+            .map(SimServo::torque_on)
+    }
+
+    /// The raw count the servo now on `id` sits at.
+    pub(crate) fn position(&self, id: u8) -> Option<u16> {
+        self.servos
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.word(register::PRESENT_POSITION))
+    }
+
+    fn servo_mut(&mut self, id: u8) -> Option<&mut SimServo> {
+        self.servos.iter_mut().find(|s| s.id == id)
+    }
+
+    /// Act on one packet and queue the replies it gets.
+    fn handle(&mut self, bytes: &[u8]) {
+        let Some((id, op, params)) = parse(bytes) else {
+            return;
+        };
+        let broadcast = id == BROADCAST_ID;
+        let mut replies = Vec::new();
+        for s in self.servos.iter_mut().filter(|s| broadcast || s.id == id) {
+            let signer = s.id;
+            let data = match op {
+                instruction::PING => Some(Vec::new()),
+                instruction::READ if params.len() == 2 => s.read(params[0], params[1]),
+                instruction::WRITE if params.len() >= 2 => {
+                    s.write(params[0], &params[1..]);
+                    Some(Vec::new())
+                }
+                _ => None,
+            };
+            let answers = !broadcast || op == instruction::PING;
+            if let (Some(data), true) = (data, answers) {
+                // A status packet has the instruction packet's layout,
+                // the status byte where the instruction goes.
+                replies.push(packet(signer, s.status, &data));
+            }
+        }
+        for r in replies {
+            self.queue_reply(r);
+        }
+    }
+
+    fn queue_reply(&mut self, mut bytes: Vec<u8>) {
+        match self.faults.pop_front() {
+            Some(Fault::Drop) => return,
+            Some(Fault::BadChecksum) => {
+                let last = bytes.len() - 1;
+                bytes[last] = bytes[last].wrapping_add(1);
+            }
+            Some(Fault::Noise(noise)) => self.pending.extend(noise),
+            Some(Fault::SignAs(other)) => {
+                bytes[2] = other;
+                let last = bytes.len() - 1;
+                bytes[last] = checksum(&bytes[2..last]);
+            }
+            None => {}
+        }
+        self.pending.extend(bytes);
+    }
+}
+
+/// ID, instruction and parameters of a well-formed instruction packet.
+fn parse(bytes: &[u8]) -> Option<(u8, u8, &[u8])> {
+    let (head, rest) = bytes.split_at_checked(HEADER.len())?;
+    if head != HEADER {
+        return None;
+    }
+    let (&sum, body) = rest.split_last()?;
+    let [id, length, op, params @ ..] = body else {
+        return None;
+    };
+    if usize::from(*length) != params.len() + 2 || checksum(body) != sum {
+        return None;
+    }
+    Some((*id, *op, params))
+}
+
+impl ByteStream for SimBus {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.sent.push(bytes.to_vec());
+        self.handle(bytes);
+        Ok(())
+    }
+
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        if self.pending.len() < buf.len() {
+            self.pending.clear();
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "no reply"));
+        }
+        for b in buf.iter_mut() {
+            *b = self.pending.pop_front().expect("length checked");
+        }
+        Ok(())
+    }
+
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.pending.clear();
+        Ok(())
+    }
+}
