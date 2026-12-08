@@ -376,3 +376,47 @@ fn nothing_arrived_is_in_the_take_until_it_is_kept() {
     assert_eq!(session(&dir)["duration_s"], 1.0);
     assert_eq!(sound(&dir).len(), 8000);
 }
+
+/// A station started again starts its take afresh: nothing counted and
+/// nothing the gap rule held from the take before (Vernon 231 on #3033).
+#[test]
+fn a_new_take_on_a_station_starts_from_nothing() {
+    let parent = parent("afresh");
+    let mut st = Station::new(input("mic", 8000, false));
+    st.start(&parent, info("W", "DU"), Some(2.0)).unwrap();
+    let mut f = Feed::new(8000, 0.25);
+    feed(&mut st, &mut f, 20);
+    assert!(st.full());
+    // A block 5 s late: the gap rule holds it, and the take ends first.
+    take(&mut st, f.next(5.0)).unwrap();
+    st.stop().unwrap();
+
+    st.start(&parent, info("W", "DU"), Some(1.0)).unwrap();
+    assert!(!st.full());
+    assert_eq!(st.recorded_s(), 0.0);
+    let mut g = Feed::new(8000, -0.5);
+    g.t0 += Duration::from_secs(100);
+    while !st.full() {
+        take(&mut st, g.next(0.0)).unwrap();
+    }
+    let dir = st.stop().unwrap();
+    let x = sound(&dir);
+    assert_eq!(x.len(), 8000);
+    assert!(all_near(&x, -0.5), "only the new take's sound");
+}
+
+/// At the input's end, what the gap rule still holds is kept (Vernon 231
+/// on #3033).
+#[test]
+fn the_end_of_the_input_lets_through_what_was_held() {
+    let parent = parent("end-held");
+    let mut st = Station::new(input("mic", 8000, false));
+    st.start(&parent, info("W", "DU"), None).unwrap();
+    let mut f = Feed::new(8000, 0.25);
+    feed(&mut st, &mut f, 30);
+    take(&mut st, f.next(5.0)).unwrap();
+    let (_, ended) = take(&mut st, Event::End).unwrap();
+    assert!(ended);
+    let dir = st.stop().unwrap();
+    assert_eq!(sound(&dir).len(), 31 * 800);
+}
