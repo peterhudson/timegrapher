@@ -176,6 +176,7 @@ fn a_once_a_minute_swing_in_every_pane() {
         }]),
     );
     every_wheel_line_says_what_it_is(&named);
+    the_fft_plots_share_one_period_axis(&log);
     // Readings Over Time names its two levels only where the tests found
     // two: the levels the finder fitted, taken as found.
     let mut flips = named;
@@ -465,6 +466,85 @@ fn drawn_plot(s: &Steadiness, view: View, (w, h): (f32, f32)) -> Drawn {
         out.shapes.iter().for_each(|c| flat(&c.shape, &mut drawn));
     }
     drawn
+}
+
+/// With all three FFT plots shown, a period sits at one x on each, as
+/// on the Periods plots (#3013): each period label the plots share is
+/// drawn at the same x on all three, with the rate drawn either way. The
+/// beat error's sizes are made tiny here, so its value labels ("0.00005
+/// ms") are far wider than the others'.
+fn the_fft_plots_share_one_period_axis(log: &BeatLog) {
+    let mut s = compute(log, None);
+    for sp in &mut s.report.spectra {
+        if sp.series == "beat_error" {
+            sp.amplitude.iter_mut().for_each(|a| *a *= 1e-4);
+        }
+    }
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    for fft_timing in [false, true] {
+        let mut texts = Vec::new();
+        // A few passes, as the value axes take the width the last one drew.
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(900.0, 900.0),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let opts = Opts {
+                        fft_timing,
+                        ..Default::default()
+                    };
+                    draw(ui, Some(&s), "", View::Fft, &[true; 3], opts);
+                });
+            });
+            texts.clear();
+            fn flat(shape: &egui::Shape, into: &mut Vec<(String, egui::Rect)>) {
+                match shape {
+                    egui::Shape::Text(t) => {
+                        into.push((t.galley.text().to_string(), t.visual_bounding_rect()))
+                    }
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| flat(s, into)),
+                    _ => {}
+                }
+            }
+            out.shapes.iter().for_each(|c| flat(&c.shape, &mut texts));
+        }
+        // The period labels: those under a plot, one per plot.
+        let periods: Vec<&String> = texts
+            .iter()
+            .map(|t| &t.0)
+            .filter(|t| period_ticks::TICKS.iter().any(|k| k.label == t.as_str()))
+            .collect();
+        let mut shared = 0;
+        for label in periods
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            let xs: Vec<f32> = texts
+                .iter()
+                .filter(|t| &t.0 == label)
+                .map(|t| t.1.center().x)
+                .collect();
+            if xs.len() != 3 {
+                continue;
+            }
+            shared += 1;
+            let (lo, hi) = xs
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+            assert!(
+                hi - lo < 0.5,
+                "Timing {fft_timing}: {label} drawn at {xs:?}"
+            );
+        }
+        assert!(shared >= 2, "Timing {fft_timing}: {periods:?}");
+    }
 }
 
 /// Pointing at a wheel's name shows that line's hover and no other, in

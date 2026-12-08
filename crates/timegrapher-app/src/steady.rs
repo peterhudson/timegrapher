@@ -1044,7 +1044,7 @@ fn row(
     let id = ("steadiness", i, view);
     // The plot's width inside its value axis, for the time labels at the
     // right edge.
-    let plot_w = f64::from(ui.available_width() - 64.0);
+    let plot_w = f64::from(ui.available_width() - ROW_AXIS_W);
     let base = Plot::new(id)
         .allow_scroll(false)
         .allow_zoom(false)
@@ -1054,7 +1054,7 @@ fn row(
         .allow_double_click_reset(false)
         .show_x(false)
         .show_y(false)
-        .y_axis_min_width(64.0)
+        .y_axis_min_width(ROW_AXIS_W)
         .height(ui.available_height().max(40.0));
     let dashed = strength::dashed();
     let r = Row {
@@ -2235,6 +2235,89 @@ fn log_runs(periods: &[f64], sizes: &[f64]) -> Vec<Vec<[f64; 2]>> {
     runs
 }
 
+/// The value axis width every Steadiness row asks for, points; egui_plot
+/// widens it where a label needs more.
+const ROW_AXIS_W: f32 = 64.0;
+
+/// The FFT rows' widest value label, by pass: each row's value axis is
+/// drawn as wide as the widest of the pass before, so the rows' plots
+/// start at one x (#3013).
+#[derive(Clone, Copy, Default)]
+struct FftGutter {
+    pass: u64,
+    /// This pass's widest so far, label and egui_plot's margins.
+    widest: f32,
+    /// The widest of the last pass the FFT rows were drawn in.
+    last: f32,
+}
+
+fn fft_gutter_id() -> egui::Id {
+    egui::Id::new("fft gutter")
+}
+
+/// An FFT row's axes: periods across, and sizes up (`size` writes one) on
+/// a value axis as wide as the widest label any row drew, so the rows'
+/// plots start at one x and a period sits at one place on each (#3013).
+fn fft_axes(
+    ui: &egui::Ui,
+    plot: Plot<'static>,
+    plot_w: f64,
+    size: impl Fn(f64) -> String + 'static,
+) -> Plot<'static> {
+    let gutter = fft_gutter(ui.ctx());
+    let plot_w = plot_w + f64::from(ROW_AXIS_W - gutter);
+    let ctx = ui.ctx().clone();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    plot.y_axis_min_width(gutter)
+        .x_axis_formatter(clear_of_edge(plot_w, period_label))
+        .y_axis_formatter(move |m, r| {
+            let text = log_label(m, r, &size);
+            note_fft_label(&ctx, &font, &text);
+            text
+        })
+}
+
+/// The FFT rows' value axis width: the row builder's, or the widest
+/// label the rows drew last pass.
+fn fft_gutter(ctx: &egui::Context) -> f32 {
+    let pass = ctx.cumulative_pass_nr();
+    let g = ctx
+        .data(|d| d.get_temp::<FftGutter>(fft_gutter_id()))
+        .unwrap_or_default();
+    let widest = if g.pass == pass { g.last } else { g.widest };
+    widest.max(ROW_AXIS_W)
+}
+
+/// Note a value label an FFT row drew; a pass whose widest differs from
+/// the last draws the window again, so the rows take it at once.
+fn note_fft_label(ctx: &egui::Context, font: &egui::FontId, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let w = ctx.fonts_mut(|f| {
+        f.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+    });
+    let pass = ctx.cumulative_pass_nr();
+    let changed = ctx.data_mut(|d| {
+        let g = d.get_temp_mut_or_default::<FftGutter>(fft_gutter_id());
+        if g.pass != pass {
+            *g = FftGutter {
+                pass,
+                widest: 0.0,
+                last: g.widest,
+            };
+        }
+        // egui_plot's 4 pt either side of a value label.
+        g.widest = g.widest.max(w + 8.0);
+        g.widest > g.last + 0.5
+    });
+    if changed {
+        ctx.request_repaint();
+    }
+}
+
 /// The lowest and highest of the points on one axis (0 across, 1 up).
 fn span(pts: &[[f64; 2]], axis: usize) -> (f64, f64) {
     pts.iter()
@@ -2273,7 +2356,11 @@ fn fft_plot(ui: &mut egui::Ui, r: Row<'_>) {
     if pts.len() < 2 {
         return note(ui, "The spectrum needs a longer session.");
     }
-    let ((x_lo, x_hi), (y_lo, y_hi)) = (span(&pts, 0), span(&pts, 1));
+    // One period axis for every series' plot, as the Periods plots have:
+    // core's span of what all three draw, the rate either way (#3013).
+    let (x_lo, x_hi) = steady_views::spectrum_span(&s.report.spectra, opts.fft_timing)
+        .unwrap_or_else(|| span(&pts, 0));
+    let (y_lo, y_hi) = span(&pts, 1);
     let top = y_hi + (y_hi - y_lo).max(0.5) * 0.05;
     let (gap, unit) = if as_rate {
         (" ", "s/d")
@@ -2317,11 +2404,8 @@ fn fft_plot(ui: &mut egui::Ui, r: Row<'_>) {
         top
     };
     let grid = strength::Grid::new(period_grid(ui.available_width()), log_grid);
-    let resp = grid
-        .on(base)
+    let resp = fft_axes(ui, grid.on(base), plot_w, size)
         .height(WheelNames::plot_h(&names, ui))
-        .x_axis_formatter(clear_of_edge(plot_w, period_label))
-        .y_axis_formatter(move |m, r| log_label(m, r, size))
         .default_x_bounds(x_lo, x_hi)
         .default_y_bounds(y_lo, top)
         .show(ui, |p| {
