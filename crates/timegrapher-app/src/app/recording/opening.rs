@@ -635,6 +635,12 @@ mod tests {
                 on.then_some(UsbWhine::V2),
                 "session.toml"
             );
+            // Switched the other way mid-take: heard at once, but the take
+            // reads and is saved as Listen set it (Norm 161 on #3028).
+            app.usb_whine_on = if on { Vec::new() } else { vec!["b".into()] };
+            app.apply_whine_to_hearing();
+            assert_eq!(app.open_inputs(&[], &[]).usb_whine, want);
+            assert_eq!(app.take_manifest().usb_whine, on.then_some(UsbWhine::V2));
             app.stop();
             let _ = std::fs::remove_dir_all(dir);
         }

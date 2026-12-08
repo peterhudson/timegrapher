@@ -1251,7 +1251,8 @@ pub(super) struct SettingsFit {
 
 /// Settings > Microphone > Hearing's Output caption, and the warning in
 /// the headphones icon's hover (Hugh on #2236).
-const WHINE_WORDS: &str = "Heard at once. The readings use it from the next Listen.";
+pub(super) const WHINE_WORDS: &str =
+    "Headphones hear the reduction once Listen finds the whine. Readings use it from the next Listen.";
 const WHINE_HINT: &str = "Reduces steady high-pitched noise from some USB watch stands";
 const SPEAKERS_WORDS: &str = "Speakers near the microphone are heard too: use headphones.";
 const OUTPUT_HINT: &str = "Where you hear the microphone";

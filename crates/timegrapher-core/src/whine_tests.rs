@@ -359,3 +359,50 @@ fn a_following_canceller_waits_for_r_then_takes_the_lines_out() {
     c.filtered(&rest[..100]);
     assert!(c.running(), "a new r is not warmed again");
 }
+
+/// The warm-up summed a sample at a time (Norm 161 on #3028) gives the
+/// amplitudes the whole fit at once gave, to the bit, so every saved
+/// take's route reads as before.
+#[test]
+fn the_warm_up_summed_as_it_comes_is_the_whole_fit_to_the_bit() {
+    let x = whined(28_800, 3.0, 1.0, 20.0, 0.003, 48_000);
+    let steps: Vec<f64> = (1..=8)
+        .map(|k| f64::from(k) * 1000.0 * (1.0 + 20e-6) / FS)
+        .collect();
+    let mut sums = Sums::new(steps.len());
+    for &v in &x {
+        sums.add_at(v, &steps);
+    }
+    let lines: Vec<Line> = steps.iter().map(|s| Line::new(s * FS, FS)).collect();
+    let mut by_line = Sums::new(lines.len());
+    for &v in &x {
+        by_line.add(v, &lines);
+    }
+    let want = fit(&x, &steps);
+    for got in [sums.solve(), by_line.solve()] {
+        for (a, b) in got.iter().zip(&want) {
+            assert_eq!(a.re.to_bits(), b.re.to_bits());
+            assert_eq!(a.im.to_bits(), b.im.to_bits());
+        }
+    }
+}
+
+/// A follower warming holds no sound and fits nothing until its last
+/// warm-up sample, which then only solves the sums: no one block does
+/// work in proportion to the warm-up (Norm 161 on #3028).
+#[test]
+fn a_followers_warm_up_is_summed_as_it_comes() {
+    let x = whined(28_800, 3.0, 3.0, 20.0, 0.003, 48_000);
+    let mut c = Canceller::following(FS);
+    c.follow(1.0 + 20e-6);
+    let warm = (USB_WHINE_WARM_S * FS) as usize;
+    for (i, b) in x[..warm].chunks(480).enumerate() {
+        c.filtered(b);
+        assert!(c.gathered.is_empty(), "block {i} holds sound");
+        if (i + 1) * 480 < warm {
+            assert_eq!(c.warming.as_ref().map(|w| w.n), Some((i + 1) * 480));
+        }
+    }
+    assert!(c.running());
+    assert!(c.warming.is_none());
+}

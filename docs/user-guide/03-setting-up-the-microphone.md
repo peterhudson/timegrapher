@@ -103,9 +103,10 @@ Settings…** (**Open Timegrapher > Settings…** on a Mac), or **Ctrl+,**
 
 - **Reduce USB Whine**, under the menu, takes out the steady
   high-pitched whine some USB stands add (lines at 1 kHz and its
-  multiples). It is off by default and kept for each microphone. You hear
-  the change on headphones at once; the readings use it from the next
-  **Listen**, and the take is saved with it. Turn it on when the Tick Tock
+  multiples). It is off by default and kept for each microphone. On
+  headphones you hear the reduction once **Listen** finds the whine; the
+  readings use it from the next **Listen**, and the take is saved with
+  it. Turn it on when the Tick Tock
   Profile shows a bumpy floor before the unlock, or you hear a whine.
 - **Automatic Gain** appears here too, for an input whose automatic gain
   the app can switch. Keep it off: see [Automatic Gain](#automatic-gain).

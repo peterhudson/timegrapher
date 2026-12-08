@@ -2335,10 +2335,11 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   (`timegrapher_core::whine`, `usb_whine = "v2"`), which takes out steady
   lines at 1 kHz and its multiples on the USB frame clock, as some USB
   stands add. Off by default and kept for each input (by its device id).
-  Headphones hear the change at once, faded over 20 ms
-  (`timegrapher_core::hearing`), through lines that follow the ones the
-  take's reading found; nothing is taken out of what is heard until the
-  reading has found them. The take's readings use the switch as it stood
+  Headphones hear the change once the take's reading has found the lines,
+  faded over 20 ms (`timegrapher_core::hearing`), through lines that
+  follow the ones it found; with the switch off at Listen the reading
+  still looks for them (`LiveAnalyzer::finding_whine`), reading nothing
+  through them, so the switch can be compared on and off mid-take. The take's readings use the switch as it stood
   when Listen started, for the whole take: it is written into
   `session.toml` as `usb_whine`, and a take opened again is read through
   it. Clipping, the peak meter and the USB clock read the sound as it

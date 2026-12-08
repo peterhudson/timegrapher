@@ -67,6 +67,10 @@ pub struct Tap {
     /// The sound heard's own filter, run on every block held, with the
     /// share of it in what is heard. Only the input's callback reaches it.
     monitor: Mutex<Monitor>,
+    /// Sound went by that the monitor never saw (no ear open, or its lock
+    /// was held): its lines' phases are stale, so the next it sees is
+    /// after a cut (Vernon 228, Norm 161 on #3028).
+    missed: AtomicBool,
 }
 
 /// The filter the microphone is heard through (#3015): its own
@@ -119,6 +123,7 @@ impl Tap {
             rate: rate.max(1),
             whine: AtomicBool::new(false),
             whine_r: AtomicU64::new(0),
+            missed: AtomicBool::new(false),
             monitor: Mutex::new(Monitor {
                 canceller: crate::whine::Canceller::following(f64::from(rate.max(1))),
                 mix: 0.0,
@@ -151,6 +156,7 @@ impl Tap {
     #[cfg_attr(not(feature = "capture"), allow(dead_code))]
     pub(crate) fn push(&self, samples: &[f32]) {
         if self.open.load(Ordering::Acquire) == 0 {
+            self.missed.store(true, Ordering::Relaxed);
             return;
         }
         let on = self.whine.load(Ordering::Relaxed);
@@ -159,12 +165,20 @@ impl Tap {
         let r = f64::from_bits(self.whine_r.load(Ordering::Relaxed));
         let heard = match self.monitor.try_lock() {
             Ok(mut m) => {
+                // A gap: warmed again at the r it has before it takes
+                // anything out, heard as it came meanwhile.
+                if self.missed.swap(false, Ordering::Relaxed) {
+                    m.canceller.cut_here();
+                }
                 if r > 0.0 {
                     m.canceller.follow(r);
                 }
                 m.heard(samples, on, step)
             }
-            Err(_) => return,
+            Err(_) => {
+                self.missed.store(true, Ordering::Relaxed);
+                return;
+            }
         };
         if let Ok(mut q) = self.queue.try_lock() {
             q.extend(heard);
@@ -417,6 +431,57 @@ mod tests {
 
     /// Letting go of the ear stops it: the output plays silence at once,
     /// and the input's sound is no longer held.
+    /// Headphones off and on again mid-take (Vernon 228, Norm 161 on
+    /// #3028): the filter missed the sound between, so it warms again
+    /// before it takes anything out. What is heard is never louder than
+    /// the whine as it came, and the whine goes again after the warm-up.
+    #[test]
+    fn headphones_off_and_on_never_hear_the_whine_louder() {
+        let tap = Tap::new(48_000);
+        let line = |n: usize, from: usize| -> Vec<f32> {
+            (from..from + n)
+                .map(|i| 0.5 * (2.0 * std::f64::consts::PI * 4000.0 * i as f64 / 48_000.0).sin())
+                .map(|v| v as f32)
+                .collect()
+        };
+        let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        let raw = 0.5 / 2f32.sqrt();
+        tap.set_usb_whine_ratio(1.0);
+        tap.set_usb_whine(true);
+        let mut at = 0;
+        let ear = Ear::open(tap.clone(), 1.0);
+        let mut h = ear.heard(48_000);
+        for _ in 0..30 {
+            tap.push(&line(4800, at));
+            play(&mut h, 4800);
+            at += 4800;
+        }
+        tap.push(&line(4800, at));
+        at += 4800;
+        assert!(rms(&play(&mut h, 4800)) < 0.005, "settled");
+        drop(h);
+        drop(ear);
+        // Not heard for a stretch that is no whole number of the line's
+        // periods (12 samples).
+        for n in [4800, 4800, 4807] {
+            tap.push(&line(n, at));
+            at += n;
+        }
+        let ear = Ear::open(tap.clone(), 1.0);
+        let mut h = ear.heard(48_000);
+        let mut heard = Vec::new();
+        for _ in 0..20 {
+            tap.push(&line(4800, at));
+            heard.extend(play(&mut h, 4800));
+            at += 4800;
+        }
+        for (i, b) in heard.chunks(4800).enumerate() {
+            assert!(rms(b) <= raw * 1.01, "0.1 s block {i}: {} of {raw}", rms(b));
+        }
+        let end = rms(&heard[heard.len() - 4800..]);
+        assert!(end < 0.05 * raw, "the whine goes again: {end}");
+    }
+
     #[test]
     fn hearing_stops_when_the_ear_is_let_go() {
         let tap = Tap::new(48_000);

@@ -1492,7 +1492,9 @@ mod device {
                             / ch as f32
                     })
                     .collect();
-                // Heard as it came, before anything reads it (#2236).
+                // Heard before anything reads it (#2236): as it came, or
+                // through the USB whine filter, which only follows the r
+                // the reading found and never searches here (#3015).
                 tap.push(&samples);
                 queue.send(Block {
                     samples,

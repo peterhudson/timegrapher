@@ -2092,9 +2092,9 @@ impl TimegrapherApp {
             self.bench.recording.meter.clipped_at = Some(Instant::now());
         }
         (self.bench.recording.live_usb.iter_mut()).for_each(|u| u.push(&b.samples));
-        cap.set_usb_whine_ratio(live.whine_ratio()); // heard as read (#3015)
-                                                     // Never stalled for the figures read as a file (#1987): a sped-up
-                                                     // replay's catch up when the template is built again, or on Stop.
+        cap.set_usb_whine_ratio(live.whine_ratio());
+        // Never stalled for the figures read as a file (#1987): a sped-up
+        // replay's catch up when the template is built again, or on Stop.
         if live.push_without_waiting(&b.samples) {
             // A jump the beats' timing shows is found a second
             // or two after it: the points read since reached
@@ -2505,7 +2505,9 @@ impl TimegrapherApp {
             self.bench.take.position,
         );
         self.bench.take.opened_positions = Some(self.positions_now());
-        self.bench.recording.live = Some(live);
+        // The headphones' whine lines are found whatever the take reads
+        // through (Hugh 143 on #3028).
+        self.bench.recording.live = Some(live.finding_whine());
         self.bench.recording.take_no += 1;
         // The opened take's labels, not those drawn while it opened
         // (Walter's HOLD on #1239).

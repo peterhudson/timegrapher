@@ -30,6 +30,7 @@ impl LiveAnalyzer {
         let mut was = self.clone();
         // It hears the sound this one filtered.
         was.whine = None;
+        was.whine_finder = None;
         was.held = Held::default();
         was.stop_reading_as_file();
         was.cfg.analysis.bph = set;
