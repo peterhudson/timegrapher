@@ -1015,6 +1015,14 @@ impl LiveAnalyzer {
         self.in_held(|l| l.set_masked(spans));
     }
 
+    /// The USB frame clock against the sound card's that the USB whine
+    /// filter found in the sound read (#3015), once found: what the
+    /// microphone is heard through follows it
+    /// ([`crate::capture::Capture::set_usb_whine_ratio`]).
+    pub fn whine_ratio(&self) -> Option<f64> {
+        self.whine.as_ref().and_then(|w| w.ratio())
+    }
+
     /// Move the audio clock on by `seconds` with no audio, for a pause in
     /// listening: the beat log, template and readings are kept, the audio
     /// buffer starts afresh, and the beats after the pause carry on in time

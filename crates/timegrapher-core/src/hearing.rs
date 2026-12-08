@@ -14,7 +14,7 @@
 //! The output itself is opened by `capture::hear` (the `capture` feature).
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The most sound, in seconds, held between the microphone and the output.
@@ -60,6 +60,52 @@ pub struct Tap {
     gain: AtomicU32,
     /// The input's samples a second.
     rate: u32,
+    /// Whether the sound heard goes through the USB whine filter (#3015).
+    whine: AtomicBool,
+    /// The r the reading's filter has found, as f64 bits; 0 for none yet.
+    whine_r: AtomicU64,
+    /// The sound heard's own filter, run on every block held, with the
+    /// share of it in what is heard. Only the input's callback reaches it.
+    monitor: Mutex<Monitor>,
+}
+
+/// The filter the microphone is heard through (#3015): its own
+/// [`crate::whine::Canceller::following`], following the r the reading
+/// found, so nothing is searched in the sound's own callback, and always
+/// running while the microphone is heard, so turning it on starts no
+/// ring; what is heard fades between the sound as it came and the
+/// filtered sound over [`WHINE_FADE_S`], so a switch makes no click. It
+/// never feeds a reading.
+#[derive(Debug)]
+struct Monitor {
+    canceller: crate::whine::Canceller,
+    /// The filtered sound's share of what is heard, 0 to 1.
+    mix: f32,
+}
+
+/// How long, seconds, the sound heard takes to fade between the
+/// microphone as it came and through the USB whine filter.
+pub const WHINE_FADE_S: f64 = 0.02;
+
+impl Monitor {
+    /// `samples` as heard: each run through the filter, and faded toward
+    /// it (`on`) or away from it by one step a sample.
+    fn heard(&mut self, samples: &[f32], on: bool, step: f32) -> Vec<f32> {
+        let filtered = self.canceller.filtered(samples);
+        let target = if on { 1.0 } else { 0.0 };
+        samples
+            .iter()
+            .zip(filtered)
+            .map(|(&raw, f)| {
+                self.mix = if self.mix < target {
+                    (self.mix + step).min(target)
+                } else {
+                    (self.mix - step).max(target)
+                };
+                raw + (f - raw) * self.mix
+            })
+            .collect()
+    }
 }
 
 impl Tap {
@@ -71,7 +117,27 @@ impl Tap {
             ears: AtomicU64::new(0),
             gain: AtomicU32::new(0f32.to_bits()),
             rate: rate.max(1),
+            whine: AtomicBool::new(false),
+            whine_r: AtomicU64::new(0),
+            monitor: Mutex::new(Monitor {
+                canceller: crate::whine::Canceller::following(f64::from(rate.max(1))),
+                mix: 0.0,
+            }),
         })
+    }
+
+    /// Hear the microphone through the USB whine filter, or as it came
+    /// (#3015): faded over [`WHINE_FADE_S`] from the next block.
+    pub fn set_usb_whine(&self, on: bool) {
+        self.whine.store(on, Ordering::Relaxed);
+    }
+
+    /// The r the reading's USB whine filter found
+    /// ([`crate::live::LiveAnalyzer::whine_ratio`]): what is heard follows
+    /// the lines there from the next block. Until one is given nothing is
+    /// taken out of what is heard.
+    pub fn set_usb_whine_ratio(&self, r: f64) {
+        self.whine_r.store(r.to_bits(), Ordering::Relaxed);
     }
 
     /// The most samples held: [`HEARING_LAG_S`] of the input's sound.
@@ -87,8 +153,21 @@ impl Tap {
         if self.open.load(Ordering::Acquire) == 0 {
             return;
         }
+        let on = self.whine.load(Ordering::Relaxed);
+        let step = (1.0 / (WHINE_FADE_S * f64::from(self.rate))) as f32;
+        // Only this callback reaches the monitor, so the lock is free.
+        let r = f64::from_bits(self.whine_r.load(Ordering::Relaxed));
+        let heard = match self.monitor.try_lock() {
+            Ok(mut m) => {
+                if r > 0.0 {
+                    m.canceller.follow(r);
+                }
+                m.heard(samples, on, step)
+            }
+            Err(_) => return,
+        };
         if let Ok(mut q) = self.queue.try_lock() {
-            q.extend(samples.iter().copied());
+            q.extend(heard);
             let over = q.len().saturating_sub(self.cap());
             q.drain(..over);
         }
@@ -283,6 +362,57 @@ mod tests {
         assert_eq!(ear.volume(), 1.0);
         ear.set_volume(f32::NAN);
         assert_eq!(ear.volume(), 0.0);
+    }
+
+    /// With the USB whine filter turned on (#3015) and the reading's r
+    /// given, a whine tone heard goes, after the filter's warm-up and a
+    /// fade of [`WHINE_FADE_S`] with no step in it; off, the sound is
+    /// heard as it came again, after the same fade.
+    #[test]
+    fn the_whine_filter_fades_in_and_out_of_what_is_heard() {
+        let tap = Tap::new(48_000);
+        let ear = Ear::open(tap.clone(), 1.0);
+        let mut h = ear.heard(48_000);
+        let tone = |n: usize, from: usize| -> Vec<f32> {
+            (from..from + n)
+                .map(|i| (2.0 * std::f64::consts::PI * 4000.0 * i as f64 / 48_000.0).sin() as f32)
+                .map(|v| 0.5 * v)
+                .collect()
+        };
+        let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        // Off: as it came.
+        let x = tone(4800, 0);
+        tap.push(&x);
+        let off = play(&mut h, 4799);
+        assert_eq!(off, x[..4799].to_vec());
+        // On, given the r the reading found (the tone is its 4 kHz line):
+        // the tone goes once the filter is warmed and the fade is done.
+        tap.set_usb_whine_ratio(1.0);
+        tap.set_usb_whine(true);
+        let mut heard = off;
+        for k in 1..20 {
+            tap.push(&tone(4800, 4800 * k));
+            heard.extend(play(&mut h, 4800));
+        }
+        assert!(
+            rms(&heard[heard.len() - 4800..]) < 0.005,
+            "the tone is heard"
+        );
+        // No step: from one sample heard to the next moves no more than
+        // the tone itself can (0.5 × 2π × 4 kHz / 48 kHz ≈ 0.26).
+        let most = heard
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(most < 0.27, "a step of {most}");
+        // Off again: back to the sound as it came after the fade.
+        tap.set_usb_whine(false);
+        for k in 20..22 {
+            tap.push(&tone(4800, 4800 * k));
+            heard.extend(play(&mut h, 4800));
+        }
+        let end = &heard[heard.len() - 2400..];
+        assert!((rms(end) - 0.5 / 2f32.sqrt()).abs() < 0.01, "{}", rms(end));
     }
 
     /// Letting go of the ear stops it: the output plays silence at once,

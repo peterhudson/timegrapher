@@ -222,6 +222,13 @@ impl TimegrapherApp {
         self.put_take_breaks(None, None);
         self.bench.take.masking = false;
         self.bench.take.brush = None;
+        // Read through the input's Reduce USB Whine as Listen starts, for
+        // the whole take (Norm on #3015, Q4).
+        let key = c.device_id.clone().unwrap_or_else(|| self.whine_key());
+        self.bench.take.usb_whine = match self.usb_whine_on.contains(&key) {
+            true => timegrapher_core::whine::UsbWhine::V2,
+            false => timegrapher_core::whine::UsbWhine::Off,
+        };
         self.reset_session(
             c.sample_rate,
             format!("{label} at {} Hz, {}-bit", c.sample_rate, c.bits),
@@ -268,6 +275,7 @@ impl TimegrapherApp {
         self.bench.recording.hearing.let_go();
         self.bench.recording.capture = Some(c);
         self.apply_agc();
+        self.apply_whine_to_hearing();
     }
 
     /// The paused session carried on with `c`, just opened as `device`.
@@ -300,6 +308,7 @@ impl TimegrapherApp {
         self.bench.recording.hearing.let_go();
         self.bench.recording.capture = Some(c);
         self.apply_agc();
+        self.apply_whine_to_hearing();
     }
 }
 
@@ -593,6 +602,42 @@ mod tests {
         assert_eq!(shown, "Input A");
         app.stop();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Listen reads the take through the input's Reduce USB Whine as it
+    /// starts (#3015): the readings use it, and session.toml says so; an
+    /// input without it set is read as it came.
+    #[test]
+    fn listen_reads_through_the_inputs_usb_whine_choice() {
+        use timegrapher_core::whine::UsbWhine;
+        for (on, want) in [(true, UsbWhine::V2), (false, UsbWhine::Off)] {
+            let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+            app.bench.recording.device = Some("b".into());
+            if on {
+                app.usb_whine_on = vec!["b".into()];
+            }
+            let (tx, rx) = channel();
+            app.put_opening(Opening {
+                device: app.bench.recording.device.clone(),
+                away: Away::on(rx),
+                open_for: OpenFor::Start(clockstore::ClockStore::default()),
+                then: Vec::new(),
+            });
+            let dir = base(&format!("whine-{on}"));
+            let (c, _audio) = quiet_input(&dir);
+            tx.send(Ok(c)).unwrap();
+            app.poll();
+            assert!(app.running(), "{:?}", app.message);
+            assert_eq!(app.bench.take.usb_whine, want);
+            assert_eq!(app.open_inputs(&[], &[]).usb_whine, want);
+            assert_eq!(
+                app.take_manifest().usb_whine,
+                on.then_some(UsbWhine::V2),
+                "session.toml"
+            );
+            app.stop();
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     /// Asks that would open the input again, or set up another take, are

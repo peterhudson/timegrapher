@@ -206,6 +206,9 @@ pub struct Canceller {
     gathered: Vec<f32>,
     /// A step of r named by the blocks in a row so far, and how many.
     step: Option<(f64, usize)>,
+    /// Whether r is found from the sound ([`Canceller::new`]), or only
+    /// given ([`Canceller::following`]).
+    seeks: bool,
 }
 
 impl Canceller {
@@ -224,7 +227,46 @@ impl Canceller {
             at: 0,
             gathered: Vec::new(),
             step: None,
+            seeks: true,
         }
+    }
+
+    /// A canceller that never looks for r itself but takes it from
+    /// [`Canceller::follow`]: the one the microphone is heard through,
+    /// given the r its reading has found, so no block is searched where
+    /// the sound is played. Nothing is taken out until r is given; then
+    /// the amplitudes are fitted over [`USB_WHINE_WARM_S`] and the
+    /// subtraction ramps in.
+    pub fn following(fs: f64) -> Self {
+        Canceller {
+            seeks: false,
+            ..Self::new(fs)
+        }
+    }
+
+    /// For [`Canceller::following`]: follow the lines at `r` from the next
+    /// sample, retuned in place, each line's phase kept, where r was
+    /// already given; warmed and ramped in where it was not.
+    pub fn follow(&mut self, r: f64) {
+        match self.r {
+            Some(now) if now == r => {}
+            Some(_) => self.retune(r),
+            None => {
+                self.r = Some(r);
+                self.lines = Self::freqs(self.fs, r)
+                    .into_iter()
+                    .map(|f| Line::new(f, self.fs))
+                    .collect();
+                self.gathered.clear();
+                self.mode = Mode::Warming;
+            }
+        }
+    }
+
+    /// The r in use, the USB frame clock against the sound card's, once
+    /// found: never a clock reading ([`crate::usbclock`] is that).
+    pub fn ratio(&self) -> Option<f64> {
+        self.r
     }
 
     /// The lines' frequencies at ratio `r`, below half the sample rate.
@@ -282,7 +324,10 @@ impl Canceller {
     fn sample(&mut self, v: f32) -> f32 {
         self.at += 1;
         let x = f64::from(v);
-        self.gathered.push(v);
+        // A follower gathers only its warm-up: it searches no block.
+        if self.seeks || matches!(self.mode, Mode::Warming) {
+            self.gathered.push(v);
+        }
         let y = match self.mode {
             Mode::Seeking | Mode::Warming => {
                 for l in &mut self.lines {
@@ -387,12 +432,6 @@ impl Canceller {
         for (l, f) in self.lines.iter_mut().zip(Self::freqs(self.fs, r)) {
             l.retune(f, self.fs);
         }
-    }
-
-    /// The r in use, for the tests: never a clock reading.
-    #[cfg(test)]
-    pub(crate) fn ratio(&self) -> Option<f64> {
-        self.r
     }
 
     /// A canceller already following lines at `r`, from nothing, the

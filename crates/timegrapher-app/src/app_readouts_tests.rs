@@ -84,6 +84,20 @@ fn the_automatic_gain_choice_is_kept_per_input() {
     );
 }
 
+/// Which inputs Reduce USB Whine is on for is kept with the settings
+/// (#3015), off for every input at first.
+#[test]
+fn the_usb_whine_choice_is_kept_per_input() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.usb_whine_on = vec!["hw:2,0".into()];
+    let s = app.settings();
+    assert_eq!(s.usb_whine_on, vec!["hw:2,0".to_string()]);
+    let mut again = TimegrapherApp::with_devices(Vec::new(), None);
+    again.apply_settings(s);
+    assert_eq!(again.usb_whine_on, vec!["hw:2,0".to_string()]);
+    assert!(Settings::default().usb_whine_on.is_empty());
+}
+
 #[test]
 fn errors_read_without_codes() {
     assert_eq!(

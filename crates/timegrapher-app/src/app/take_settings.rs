@@ -27,6 +27,10 @@ pub(super) struct TakeSettings {
     /// `Escapement::setting`, #2313); None for a microphone session and a
     /// file that sets none.
     pub(super) escapement_set: Option<timegrapher_core::escapement::Escapement>,
+    /// The filter the take's beats are read through (#3015): for a
+    /// microphone take, its input's Reduce USB Whine when Listen started,
+    /// kept for the whole take; for one opened, its session file's.
+    pub(super) usb_whine: timegrapher_core::whine::UsbWhine,
     /// Stretches masked out of the readings on the strip, start and end in
     /// the session's seconds, sorted and apart. Saved with the take.
     pub(super) masked: Vec<(f64, f64)>,
@@ -100,6 +104,7 @@ impl Default for TakeSettings {
             watch: String::new(),
             calibre: String::new(),
             escapement_set: None,
+            usb_whine: Default::default(),
             masked: Vec::new(),
             opened_masks: None,
             masking: false,

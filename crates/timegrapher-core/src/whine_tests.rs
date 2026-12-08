@@ -323,3 +323,39 @@ fn r_steps_only_after_two_blocks_in_a_row() {
         assert!((r - want).abs() < 0.5, "off until {off_until} s: r {r} ppm");
     }
 }
+
+/// The canceller the headphones hear through (#3015 PR 2): it never
+/// searches, so nothing is taken out until r is given, however long the
+/// lines play; once given, it warms over [`USB_WHINE_WARM_S`] and takes the
+/// lines out; a new r is followed in place, never warmed again.
+#[test]
+fn a_following_canceller_waits_for_r_then_takes_the_lines_out() {
+    let x = whined(28_800, 3.0, 30.0, 20.0, 0.003, 48_000);
+    let mut c = Canceller::following(FS);
+    let y = c.filtered(&x[..(15.0 * FS) as usize]);
+    assert!(
+        y.iter().zip(&x).all(|(a, b)| a.to_bits() == b.to_bits()),
+        "nothing taken out before r is given"
+    );
+    assert_eq!(c.ratio(), None, "r is never searched for");
+    let r = 1.0 + 20e-6;
+    c.follow(r);
+    let rest = &x[(15.0 * FS) as usize..];
+    let y = c.filtered(rest);
+    let warm = (USB_WHINE_WARM_S * FS) as usize;
+    assert!(y[..warm]
+        .iter()
+        .zip(rest)
+        .all(|(a, b)| a.to_bits() == b.to_bits()));
+    assert!(c.running());
+    // Settled: the last seconds of the take.
+    let next = (10.0 * FS) as usize..(14.0 * FS) as usize;
+    let raw = line_level(&rest[next.clone()], 5000.0 * r);
+    let after = line_level(&y[next], 5000.0 * r);
+    assert!(after < raw * 0.1, "the line is taken out: {after} of {raw}");
+    // A moved r: retuned in place, still running, no fresh warm-up.
+    c.follow(r + 1e-6);
+    assert_eq!(c.ratio(), Some(r + 1e-6));
+    c.filtered(&rest[..100]);
+    assert!(c.running(), "a new r is not warmed again");
+}

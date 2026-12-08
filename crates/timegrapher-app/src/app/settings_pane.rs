@@ -336,6 +336,55 @@ impl TimegrapherApp {
         );
     }
 
+    /// The input Reduce USB Whine is kept for (#3015): the open input's
+    /// endpoint id, else the one picked in the menu, else the system
+    /// default's own, so the choice follows the device itself.
+    pub(super) fn whine_key(&self) -> String {
+        let rec = &self.bench.recording;
+        rec.capture
+            .as_ref()
+            .and_then(|c| c.device_id.clone())
+            .or_else(|| rec.device.clone())
+            .or_else(|| {
+                (rec.devices.iter())
+                    .find(|d| d.is_default)
+                    .map(|d| d.id.clone())
+            })
+            .unwrap_or_else(|| "default".into())
+    }
+
+    /// Whether the input is set to Reduce USB Whine.
+    pub(super) fn whine_wanted(&self) -> bool {
+        self.usb_whine_on.contains(&self.whine_key())
+    }
+
+    /// Hear the open input through the USB whine filter where it is set
+    /// to: at once, faded, whatever the take's readings use.
+    pub(super) fn apply_whine_to_hearing(&self) {
+        if let Some(c) = &self.bench.recording.capture {
+            c.set_usb_whine(self.whine_wanted());
+        }
+    }
+
+    /// The Reduce USB Whine switch, kept for the input ([`Self::whine_key`]).
+    fn whine_control(&mut self, ui: &mut egui::Ui) -> egui::Response {
+        let key = self.whine_key();
+        let mut on = self.usb_whine_on.contains(&key);
+        let r = theme::switch(ui, &mut on).on_hover_text(WHINE_HINT);
+        if r.changed() {
+            self.usb_whine_on.retain(|k| k != &key);
+            if on {
+                self.usb_whine_on.push(key);
+            }
+            applog::info(&format!(
+                "reduce USB whine {}",
+                if on { "on" } else { "off" }
+            ));
+            self.apply_whine_to_hearing();
+        }
+        r
+    }
+
     /// The Automatic Gain switch, for an input whose own automatic gain
     /// the app can reach; false (and nothing drawn) for any other.
     pub(super) fn agc_control(&mut self, ui: &mut egui::Ui) -> bool {
@@ -553,6 +602,12 @@ impl TimegrapherApp {
             g.row_under("Microphone", caption, hint, |ui| {
                 self.input_menu(ui, ui.available_width(), true);
             });
+            g.row(
+                "Reduce USB Whine",
+                theme::Caption::Text(WHINE_WORDS),
+                WHINE_HINT,
+                |ui| self.whine_control(ui),
+            );
             let hint = "List every device the system offers in the microphone menu, with its id";
             g.row(
                 "Show Every Input",
@@ -1196,6 +1251,8 @@ pub(super) struct SettingsFit {
 
 /// Settings > Microphone > Hearing's Output caption, and the warning in
 /// the headphones icon's hover (Hugh on #2236).
+const WHINE_WORDS: &str = "Heard at once. The readings use it from the next Listen.";
+const WHINE_HINT: &str = "Reduces steady high-pitched noise from some USB watch stands";
 const SPEAKERS_WORDS: &str = "Speakers near the microphone are heard too: use headphones.";
 const OUTPUT_HINT: &str = "Where you hear the microphone";
 const VOLUME_HINT: &str = "How loud you hear the microphone";
