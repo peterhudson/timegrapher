@@ -1,7 +1,7 @@
 //! A take whose session file keeps `usb_whine = "v1"` is read through the
-//! USB whine filter (#3015), and `analyze`, `session` and `long` say so in
-//! their settings; a take without it, and any other recording, is read as
-//! the sound came.
+//! USB whine filter (#3015), and `analyze`, `session`, `long` and `series`
+//! say so in their settings; a take without it, and any other recording,
+//! is read as the sound came.
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -21,11 +21,18 @@ fn tg(args: &[&std::ffi::OsStr]) -> std::process::Output {
 
 /// A 12 s take in a folder of its own, its session file with `fields`.
 fn take(name: &str, fields: &str) -> (Dir, PathBuf) {
+    take_of(name, fields, 12)
+}
+
+/// A take `seconds` long in a folder of its own, its session file with
+/// `fields`.
+fn take_of(name: &str, fields: &str, seconds: u32) -> (Dir, PathBuf) {
     let dir = std::env::temp_dir().join(format!("otg-usb-whine-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let wav = dir.join("take.wav");
-    let made = tg(&["synth".as_ref(), wav.as_os_str(), "--duration=12".as_ref()]);
+    let duration = format!("--duration={seconds}");
+    let made = tg(&["synth".as_ref(), wav.as_os_str(), duration.as_ref()]);
     assert!(made.status.success(), "{made:?}");
     let toml = format!("{fields}\n[[recording]]\nfile = \"take.wav\"\nposition = \"DU\"\n");
     std::fs::write(dir.join("session.toml"), toml).unwrap();
@@ -94,4 +101,27 @@ fn figures(mut d: serde_json::Value) -> String {
         d.as_object_mut().unwrap().remove(k);
     }
     d.to_string()
+}
+
+/// `series` reads the take through the filter too, and says so (Max 133
+/// on #3024): a take long enough for a stretch of readings.
+#[test]
+fn series_says_the_filter_a_take_is_read_through() {
+    let mut read = Vec::new();
+    for (name, fields, said) in [
+        ("on-series", "usb_whine = \"v1\"", Some("v1")),
+        ("off-series", "", None),
+    ] {
+        let (dir, wav) = take_of(name, fields, 90);
+        let d = doc(&["series".as_ref(), wav.as_os_str(), "--json".as_ref()]);
+        let s = &d["input"]["settings"];
+        assert_eq!(
+            s.get("usb_whine").and_then(|v| v.as_str()),
+            said,
+            "{name}: {s}"
+        );
+        read.push(figures(d));
+        drop(dir);
+    }
+    assert_ne!(read[0], read[1], "series reads through the filter");
 }
