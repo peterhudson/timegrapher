@@ -11,17 +11,13 @@
 //! constant says so. Nothing here comes from any other program's source.
 //!
 //! The driver works over [`ByteStream`], so it has no serial port of its
-//! own: S3a of the v1.3 plan adds the port and the controller list, and
-//! [`sim`] is a bus of simulated servos for tests and for walks without
-//! hardware.
+//! own: [`super::port`] opens the controller's serial port, and [`sim`] is
+//! a bus of simulated servos for tests and for walks without hardware.
 //!
 //! Positions here are the servo's raw counts. Which count is which angle,
-//! and which moves are allowed, is the stand geometry's business (S1); no
-//! angle and no wrap-around rule lives in this module.
-
-// The stand transport (S3a) is the first caller outside tests; until it
-// merges, only the tests use this module.
-#![cfg_attr(not(test), allow(dead_code))]
+//! and which moves are allowed, is the stand geometry's business
+//! ([`super::geometry`]); no angle and no wrap-around rule lives in this
+//! module.
 
 pub(crate) mod sim;
 #[cfg(test)]
@@ -45,6 +41,11 @@ pub(crate) const MAX_ID: u8 = 0xFD;
 /// table, addresses 9 and 11). A goal above it is outside the one turn
 /// position mode reads.
 pub(crate) const MAX_POSITION: u16 = 4095;
+
+/// The count a servo reads where it was when told [`register::CENTRE_HERE`]
+/// (the ST table, address 40: "calibrate any current position to 2048"):
+/// half a turn from the encoder's seam either way.
+pub(crate) const MID_POSITION: u16 = 2048;
 
 /// Bytes of noise skipped while looking for a reply's header before the
 /// reply counts as missing. A reply is at most 6 bytes plus the data asked
@@ -72,10 +73,13 @@ mod instruction {
 pub(crate) mod register {
     /// Servo ID, EPROM, 0 to 253. The manual (section 1.3.3) also gives 5.
     pub(crate) const ID: u8 = 5;
-    /// Torque switch: 0 off, 1 on. Feetech's ST-3215 specification also
-    /// names address 40 (writing 128 there recentres, which this driver
-    /// never sends).
+    /// Torque switch: 0 off, 1 on, and [`CENTRE_HERE`] (the ST table:
+    /// "write 128: calibrate any current position to 2048"). Feetech's
+    /// ST-3215 specification also names address 40 for that.
     pub(crate) const TORQUE_ENABLE: u8 = 40;
+    /// The value written to [`TORQUE_ENABLE`] that makes the servo read
+    /// its present position as [`super::MID_POSITION`] from then on.
+    pub(crate) const CENTRE_HERE: u8 = 128;
     /// Target position, 2 bytes. The manual (section 1.3.3) also gives 0x2A.
     pub(crate) const GOAL_POSITION: u8 = 42;
     /// Running speed, 2 bytes, in the ST table's unit (0.732 rpm at the
@@ -410,6 +414,21 @@ impl<S: ByteStream> Bus<S> {
             Some(_) => Ok(()),
             None => Err(Error::NoReply),
         }
+    }
+
+    /// Make the servo on `id` read its present position as
+    /// [`MID_POSITION`], so the encoder's seam sits half a turn from where
+    /// it stands. The EPROM lock is opened around it, as for the ID: the
+    /// ST table doesn't say whether this survives power off with the lock
+    /// on, so it is never left to chance. Gives the count read after.
+    pub(crate) fn centre_here(&mut self, id: u8) -> Result<Answer<i16>> {
+        check_id(id)?;
+        self.write(id, register::LOCK, &[0])?;
+        let centred = self.write(id, register::TORQUE_ENABLE, &[register::CENTRE_HERE]);
+        let locked = self.write(id, register::LOCK, &[1]);
+        centred?;
+        locked?;
+        self.present_position(id)
     }
 
     /// Send one packet and read its reply, which must come from `id` and

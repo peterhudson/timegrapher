@@ -49,7 +49,6 @@ pub mod dsp;
 pub mod edge_takes;
 pub mod escapement;
 pub mod excerpt;
-pub(crate) mod feetech;
 pub mod figure_text;
 pub mod filter;
 pub mod flac;
