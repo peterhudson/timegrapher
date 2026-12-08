@@ -36,10 +36,15 @@ pub(crate) const COUNTS_PER_TURN: u16 = 4096;
 pub(crate) const MIN_GAP_DEG: f64 = 10.0;
 
 /// How far past a limit a reading may lie and still count as inside,
-/// degrees: a servo parked at its limit can read a count or two beyond
-/// it. Provisional, set with [`MIN_GAP_DEG`] in S3a; less than half of
-/// it, so a reading still has only one angle.
-pub(crate) const EDGE_SLACK_DEG: f64 = 0.5;
+/// degrees: a servo parked at its limit can read a little beyond it, and
+/// with the torque off during a reading it may settle further. #3030
+/// flags a reading only when a servo moved more than 1° while measuring,
+/// so a movement that read-back accepts must never read as outside: the
+/// slack is at least that 1° (math ruling on #3032). S3a may raise it
+/// from the settle measured at a limit, never lower it below the
+/// read-back tolerance; less than half of [`MIN_GAP_DEG`], so a reading
+/// still has only one angle.
+pub(crate) const EDGE_SLACK_DEG: f64 = 1.0;
 
 // Past both limits by the slack, a reading still leaves a gap.
 const _: () = assert!(MIN_GAP_DEG > 2.0 * EDGE_SLACK_DEG);
@@ -281,11 +286,14 @@ impl Axis {
     /// A jog of `step_deg` (signed, toward dial up or clockwise when
     /// positive) from raw reading `present`. Inside the limits it stops at
     /// a limit rather than enter the gap. From the gap it moves by the
-    /// step, so the user can bring the stand back inside.
+    /// step, so the user can bring the stand back inside. A reading in the
+    /// slack past a limit stays where it is when jogged further out, so a
+    /// jog never moves against its button.
     pub(crate) fn jog(&self, present: u16, step_deg: f64) -> Move {
         match self.reading(present) {
             Reading::Inside { deg } => {
-                let to_deg = (deg + step_deg).clamp(self.limits.low_deg, self.limits.high_deg);
+                let to_deg = (deg + step_deg)
+                    .clamp(self.limits.low_deg.min(deg), self.limits.high_deg.max(deg));
                 self.travel(present, deg, to_deg)
             }
             Reading::Outside { past_high_deg, .. } => {

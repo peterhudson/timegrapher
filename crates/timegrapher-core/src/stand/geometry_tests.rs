@@ -255,6 +255,36 @@ fn a_jog_stops_at_the_limit() {
     assert!((m.to_deg - 0.1).abs() < 1e-9);
 }
 
+/// A jog never moves against its button: from a reading in the slack
+/// past a limit, a jog further out moves nothing and a jog back in moves
+/// by its step (math ruling on #3032). Clamping to the limit instead
+/// would pull it back the wrong way.
+#[test]
+fn a_jog_from_past_a_limit_never_moves_against_its_button() {
+    let a = axis(Role::Tilt, Direction::Forward, 1000, -90.0, 90.0);
+    for (past, out) in [(90.0 + 0.6, 1.0), (-90.0 - 0.6, -1.0)] {
+        let raw = a.raw_at(past);
+        let deg = a.reading(raw).deg();
+        assert!((deg - past).abs() < deg_of(1.0), "{past} reads {deg}");
+        for step in [0.1, 1.0, 15.0] {
+            let m = a.jog(raw, out * step);
+            assert_eq!(m.travel_counts, 0, "{past} jogged out by {step}");
+            assert_eq!(m.goal, raw);
+            let m = a.jog(raw, -out * step);
+            assert_eq!(
+                m.travel_counts.signum(),
+                -(out as i32),
+                "{past} back by {step}"
+            );
+            assert!(
+                (m.to_deg - (deg - out * step)).abs() < 1e-9,
+                "{past} back by {step} reaches {}",
+                m.to_deg
+            );
+        }
+    }
+}
+
 /// Limits must leave a gap of at least MIN_GAP_DEG and be in order.
 #[test]
 fn limits_must_leave_the_gap() {
