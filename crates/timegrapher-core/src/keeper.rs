@@ -53,6 +53,13 @@ pub(crate) struct SecondReading {
     margin: usize,
     step: usize,
     usb: usbclock::Live,
+    /// The USB whine filter (#3015), run from the take's first sample:
+    /// the profiles, signal and shape read its output, the USB lines the
+    /// sound as it came, as every other reading of the take does.
+    whine: Option<crate::whine::Canceller>,
+    /// Where the take's breaks fall, samples, not yet
+    /// reached: the filter starts again at each.
+    whine_cuts: std::collections::VecDeque<usize>,
     /// Each shape stretch, first and last sample, and its sound so far.
     cuts: Vec<(usize, usize, Vec<f32>)>,
     /// The sound from sample `buf0` on, back to the next stretch's margin.
@@ -90,10 +97,16 @@ struct Held {
 }
 
 impl SecondReading {
-    pub(crate) fn new(sample_rate: u32, shapes: &[Option<(f64, f64)>]) -> Self {
+    pub(crate) fn new(
+        sample_rate: u32,
+        shapes: &[Option<(f64, f64)>],
+        usb_whine: crate::whine::UsbWhine,
+    ) -> Self {
         let fs = f64::from(sample_rate);
         SecondReading {
             fs,
+            whine: usb_whine.canceller(fs),
+            whine_cuts: Default::default(),
             margin: (PROFILE_MARGIN_S * fs).round() as usize,
             step: (PROFILE_EVERY_S * fs).round() as usize,
             usb: usbclock::Live::new(sample_rate),
@@ -158,9 +171,11 @@ impl SecondReading {
     }
 
     /// The samples after those read so far.
-    pub(crate) fn audio(&mut self, block: &[f32]) {
-        let (s, e) = (self.pos, self.pos + block.len());
-        self.usb.push(block);
+    pub(crate) fn audio(&mut self, raw: &[f32]) {
+        let (s, e) = (self.pos, self.pos + raw.len());
+        self.usb.push(raw);
+        let filtered = self.filtered(raw);
+        let block = filtered.as_deref().unwrap_or(raw);
         for (a, b, v) in &mut self.cuts {
             if e > *a && s < *b {
                 v.extend_from_slice(&block[(*a).max(s) - s..(*b).min(e) - s]);
@@ -174,6 +189,43 @@ impl SecondReading {
     /// sound after it as a stretch of its own ([`usbclock::Live::cut_at`]).
     pub(crate) fn cut_at(&mut self, at: usize) {
         self.usb.cut_at(at);
+    }
+
+    /// A break before sample `at`, not yet read: the USB
+    /// whine filter starts again there
+    /// ([`crate::whine::Canceller::cut_here`]), as every reader of the
+    /// take's sound starts it ([`stream::feed_parts`]).
+    pub(crate) fn whine_cut_at(&mut self, at: usize) {
+        if self.whine.is_some() && at >= self.pos && self.whine_cuts.back().is_none_or(|&b| b < at)
+        {
+            self.whine_cuts.push_back(at);
+        }
+    }
+
+    /// `raw`, the samples after those read so far, through the USB whine
+    /// filter, which starts again at each cut it reaches; none when off.
+    fn filtered(&mut self, raw: &[f32]) -> Option<Vec<f32>> {
+        let w = self.whine.as_mut()?;
+        let mut out = Vec::with_capacity(raw.len());
+        let (mut pos, mut rest) = (self.pos, raw);
+        loop {
+            while self.whine_cuts.front().is_some_and(|&c| c <= pos) {
+                if self.whine_cuts.pop_front() == Some(pos) {
+                    w.cut_here();
+                }
+            }
+            if rest.is_empty() {
+                break;
+            }
+            let n = match self.whine_cuts.front() {
+                Some(&c) if c < pos + rest.len() => c - pos,
+                _ => rest.len(),
+            };
+            let (part, later) = rest.split_at(n);
+            out.extend(w.filtered(part));
+            (pos, rest) = (pos + n, later);
+        }
+        Some(out)
     }
 
     /// Samples read so far.
@@ -548,7 +600,7 @@ fn keep(
 ) -> Result<Stored, AudioError> {
     let cfg = &how.cfg;
     let fs = f64::from(how.sample_rate);
-    let mut second = SecondReading::new(how.sample_rate, &how.shapes);
+    let mut second = SecondReading::new(how.sample_rate, &how.shapes, cfg.analysis.usb_whine);
     let mut parts = how.checkpoints.as_ref().map(|c| {
         checkpoint::Writer::new(checkpoint::Writing {
             take: &c.take,
@@ -568,13 +620,23 @@ fn keep(
         let mut fed = 0usize;
         for f in rx {
             match f {
+                // An empty block is no sound, not a break: only
+                // [`Keeper::cut`] starts the whine filter again.
+                Fed::Sound(block) if block.is_empty() => {}
                 Fed::Sound(block) => {
                     fed += block.len();
                     if !push(&block) {
                         break;
                     }
                 }
-                Fed::Break => cut_at.lock().unwrap_or_else(|e| e.into_inner()).push(fed),
+                Fed::Break => {
+                    cut_at.lock().unwrap_or_else(|e| e.into_inner()).push(fed);
+                    // The beats' reading starts its USB whine filter again
+                    // here, as a saved take's does at its listed break.
+                    if !push(&[]) {
+                        break;
+                    }
+                }
             }
         }
         Ok(())
@@ -588,7 +650,12 @@ fn keep(
         |seen| {
             // The chunks overlap: only the sound after what was read.
             let from = second.read().saturating_sub(seen.x0).min(seen.x.len());
-            second.audio(&seen.x[from..]);
+            for &at in cuts.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+                second.whine_cut_at(at);
+            }
+            // The sound as it came: the second reading filters it itself,
+            // as a take kept from its files is read (#3015).
+            second.audio(&seen.raw[from..]);
             for &(_, t) in &seen.swaps[swaps..] {
                 second.swap_from(t, seen.beats, seen.bph, cfg);
             }
@@ -659,7 +726,7 @@ mod tests {
         let at = |w: &[AmplitudeWindow]| crate::amplitude::profile_window_at(w, 20.0, osc);
         assert!(at(&kept).long, "kept: the window before the faint one");
         assert!(!at(&wins).long, "unscreened: the faint side's wrong sound");
-        let mut r = SecondReading::new(48_000, &[]);
+        let mut r = SecondReading::new(48_000, &[], Default::default());
         r.windows_found(&[(0, wins)], &[], window_s);
         assert_eq!(at(&r.windows), at(&kept));
         assert_eq!(format!("{:?}", r.windows), format!("{kept:?}"));
@@ -705,7 +772,7 @@ mod tests {
         let (before, after) = (kept(&[]), kept(&swaps));
         assert!(before[9].even_unlock_ms.is_none(), "faint unswapped");
         assert!(after[9].odd_unlock_ms.is_some() && after[9].even_unlock_ms.is_some());
-        let mut r = SecondReading::new(48_000, &[]);
+        let mut r = SecondReading::new(48_000, &[], Default::default());
         let found = [(0, wins.clone())];
         r.windows_found(&found, &[], 2.0);
         assert_eq!(format!("{:?}", r.windows), format!("{before:?}"));
@@ -922,6 +989,219 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A take with a USB stand's lines in it, read through the USB whine
+    /// filter (#3015): kept while it is recorded, it is the same byte for
+    /// byte as kept from its files after (one route for the profiles, the
+    /// signal figure and the shape, all from the filtered sound); and its
+    /// USB-line clock, read on the sound as it came, is the same on and
+    /// off (Norm on #3024, holds 1 and 2).
+    #[test]
+    fn a_whined_take_is_kept_alike_and_keeps_its_usb_clock() {
+        let dir = scratch("whine");
+        let mut audio = generate(
+            &SynthConfig {
+                duration_s: 60.0,
+                ..Default::default()
+            },
+            |_| 270.0,
+            |_| 0.0,
+        );
+        let fs = f64::from(audio.sample_rate);
+        for (i, v) in audio.samples.iter_mut().enumerate() {
+            let t = i as f64 / fs;
+            *v += (5..=7)
+                .map(|k| {
+                    0.004
+                        * (2.0 * std::f64::consts::PI * 1000.0 * k as f64 * (1.0 + 20e-6) * t).sin()
+                })
+                .sum::<f64>() as f32;
+        }
+        // One file: a take's later files are cut for its USB lines where
+        // they start (#2991), which a recorder fed them back to back with
+        // no break between doesn't know.
+        let n = audio.samples.len();
+        let paths: Vec<PathBuf> = (audio.samples.chunks(n).enumerate())
+            .map(|(i, x)| {
+                let path = dir.join(format!("take_part01-{:03}.wav", i + 1));
+                let part = Audio {
+                    samples: x.to_vec(),
+                    sample_rate: audio.sample_rate,
+                };
+                audio::write_wav(&path, &part).unwrap();
+                path
+            })
+            .collect();
+        let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let shapes = vec![Some((20.0, 50.0))];
+        let kept = |usb_whine| {
+            let mut cfg = StreamConfig {
+                chunk_s: 11.5,
+                ..Default::default()
+            };
+            cfg.analysis.usb_whine = usb_whine;
+            let after = measure(&refs, &cfg, &shapes, software(), |_| {}).unwrap();
+            // An empty block between blocks is no break (Norm 160 on
+            // #3024): the files are the same, byte for byte.
+            for sizes in [&[4800][..], &[4800, 0][..]] {
+                let live = kept_live(&paths, &cfg, &shapes, sizes);
+                for ((name, x), (_, y)) in kept_files(&after).iter().zip(&kept_files(&live)) {
+                    assert!(x == y, "{name} differs, {usb_whine:?}, blocks {sizes:?}");
+                }
+            }
+            after
+        };
+        let (off, on) = (
+            kept(crate::whine::UsbWhine::Off),
+            kept(crate::whine::UsbWhine::V2),
+        );
+        // analysis.json's header says the filter where it is on, only.
+        assert_eq!(on.header.settings["usb_whine"], "v2");
+        assert!(off.header.settings.get("usb_whine").is_none());
+        let clock = |s: &Stored| format!("{:?}", s.header.usb_clock);
+        assert!(off.header.usb_clock.is_some(), "the lines are read");
+        assert_eq!(clock(&on), clock(&off));
+        assert_ne!(
+            format!("{:?}", on.profiles),
+            format!("{:?}", off.profiles),
+            "the profiles hear the filtered sound"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A whined take kept in two files with no break between them, read
+    /// through the USB whine filter, is kept alike while recorded and from
+    /// its files after (Vernon 225 on #3024): a file start is no break, so
+    /// the filter goes on across it both ways. Only `analysis.json`, whose
+    /// USB-line clock is cut at each file start (#2991), may differ.
+    #[test]
+    fn a_whined_take_in_two_files_is_kept_alike() {
+        let dir = scratch("whine-two");
+        let mut audio = generate(
+            &SynthConfig {
+                duration_s: 60.0,
+                ..Default::default()
+            },
+            |_| 270.0,
+            |_| 0.0,
+        );
+        let fs = f64::from(audio.sample_rate);
+        for (i, v) in audio.samples.iter_mut().enumerate() {
+            let t = i as f64 / fs;
+            *v += (5..=7)
+                .map(|k| {
+                    0.004
+                        * (2.0 * std::f64::consts::PI * 1000.0 * k as f64 * (1.0 + 20e-6) * t).sin()
+                })
+                .sum::<f64>() as f32;
+        }
+        let half = audio.samples.len() / 2;
+        let paths: Vec<PathBuf> = (audio.samples.chunks(half).enumerate())
+            .map(|(i, x)| {
+                let path = dir.join(format!("take_part01-{:03}.wav", i + 1));
+                let part = Audio {
+                    samples: x.to_vec(),
+                    sample_rate: audio.sample_rate,
+                };
+                audio::write_wav(&path, &part).unwrap();
+                path
+            })
+            .collect();
+        let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let shapes = vec![Some((20.0, 50.0))];
+        let mut cfg = StreamConfig {
+            chunk_s: 11.5,
+            ..Default::default()
+        };
+        cfg.analysis.usb_whine = crate::whine::UsbWhine::V2;
+        let after = measure(&refs, &cfg, &shapes, software(), |_| {}).unwrap();
+        let live = kept_live(&paths, &cfg, &shapes, &[4800]);
+        let (a, b) = (kept_files(&after), kept_files(&live));
+        assert_eq!(a.len(), b.len());
+        for ((name, x), (_, y)) in a.iter().zip(&b) {
+            if *name != "analysis.json" {
+                assert!(x == y, "{name} differs");
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A whined take with a break listed in its `session.json` is kept
+    /// alike while recorded, with [`Keeper::cut`] at the break, and from
+    /// its file after, both reading through the USB whine filter started
+    /// again there (Vernon 225 on #3024); kept while recorded with no cut,
+    /// it is not. Only `analysis.json` is left out: the clock lines are
+    /// kept apart from it.
+    #[test]
+    fn a_whined_take_with_a_listed_break_is_kept_alike() {
+        let dir = scratch("whine-break");
+        let mut audio = generate(
+            &SynthConfig {
+                duration_s: 60.0,
+                ..Default::default()
+            },
+            |_| 270.0,
+            |_| 0.0,
+        );
+        let fs = f64::from(audio.sample_rate);
+        for (i, v) in audio.samples.iter_mut().enumerate() {
+            let t = i as f64 / fs;
+            *v += (5..=7)
+                .map(|k| {
+                    0.004
+                        * (2.0 * std::f64::consts::PI * 1000.0 * k as f64 * (1.0 + 20e-6) * t).sin()
+                })
+                .sum::<f64>() as f32;
+        }
+        let path = dir.join("take_part01-001.wav");
+        audio::write_wav(&path, &audio).unwrap();
+        let half = 30 * audio.sample_rate as usize;
+        let json = serde_json::json!({
+            "sample_rate": audio.sample_rate,
+            "segments": ["take_part01-001.wav"],
+            "breaks": [{"audio_s": 30.0, "frame": half, "gap_s": 0.0}],
+        });
+        std::fs::write(dir.join("session.json"), json.to_string()).unwrap();
+        let sound = audio::load(&path).unwrap().samples;
+        let shapes = vec![Some((20.0, 50.0))];
+        let mut cfg = StreamConfig {
+            chunk_s: 11.5,
+            ..Default::default()
+        };
+        cfg.analysis.usb_whine = crate::whine::UsbWhine::V2;
+        let after = measure(&[path.as_path()], &cfg, &shapes, software(), |_| {}).unwrap();
+        let recorded = |cut: bool| {
+            let info = audio::info(&path).unwrap();
+            let keeper = Keeper::start(KeepAs {
+                sample_rate: info.sample_rate,
+                bytes_per_frame: info.bytes_per_frame,
+                cfg: cfg.clone(),
+                shapes: shapes.clone(),
+                software: software(),
+                checkpoints: None,
+                in_step: false,
+            });
+            for (i, b) in sound.chunks(4800).enumerate() {
+                if cut && i * 4800 == half {
+                    assert!(keeper.cut());
+                }
+                assert!(keeper.push(b));
+            }
+            keeper.finish().unwrap()
+        };
+        let but_header = |s: &Stored| {
+            kept_files(s)
+                .into_iter()
+                .filter(|(name, _)| *name != "analysis.json")
+                .collect::<Vec<_>>()
+        };
+        let want = but_header(&after);
+        for ((name, x), (_, y)) in want.iter().zip(&but_header(&recorded(true))) {
+            assert!(x == y, "{name} differs");
+        }
+        assert_ne!(want, but_header(&recorded(false)), "the cut is heard");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// A watch first heard after a lead of noise, its rate guessed from
     /// each chunk until then (28,800 in this noise), is kept while recorded
     /// as after: its first stretches wait for the rate the whole reading
@@ -962,7 +1242,7 @@ mod tests {
         let mut sound = Vec::new();
         audio::stream(&paths[0], 1 << 16, |b| sound.extend_from_slice(b)).unwrap();
         let read = |beats: &[Beat], pending: Option<f64>| {
-            let mut r = SecondReading::new(log.sample_rate, &[]);
+            let mut r = SecondReading::new(log.sample_rate, &[], Default::default());
             r.audio(&sound);
             r.profile_until(beats, log.bph, &cfg, (usize::MAX, pending));
             r
@@ -1484,7 +1764,7 @@ mod tests {
         let audio = generate(&sc, amp, |_| 0.0);
         let cfg = StreamConfig::default();
         let log = stream::analyze_samples(&audio.samples, audio.sample_rate, &cfg);
-        let mut r = SecondReading::new(audio.sample_rate, &[]);
+        let mut r = SecondReading::new(audio.sample_rate, &[], Default::default());
         r.all_windows(&log.amplitude_windows);
         r.audio(&audio.samples);
         r.profile_until(&log.beats, log.bph, &cfg, (usize::MAX, None));

@@ -67,6 +67,16 @@ version 1. `input.files[].recording` appears when the recording has a
 provenance sidecar (`take.wav.json`, written by `doctor --save`), carrying
 the device, its configuration and the mixer settings at the time.
 
+The additive `input.settings.usb_whine` field (`"v2"`, #3015) appears in the
+`analyze`, `shape`, `profile`, `session`, `long` and `series` documents (and in
+`analysis.json`'s header `settings`) only for a take whose session file
+keeps `usb_whine = "v2"`: its beats were read through a filter that takes
+out the steady whine some USB stands add at 1 to 8 kHz, each tone over a
+band 0.1 Hz wide, after the first 10 s block that shows the whine and the
+first second after each break the take lists (a pause is one; a new hourly
+file in unbroken sound is not). Clipping and the USB-line clock are read on the
+sound as it came. Absent means the sound was read as it came.
+
 The additive `bph_set` field records the rate supplied through an option, a calibre
 or a session file; `null` means automatic detection. It appears on `analyze`,
 on each `session` reading (also inside an analyzed take), on `record.check`, and

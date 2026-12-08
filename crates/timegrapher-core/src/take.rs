@@ -799,6 +799,7 @@ pub fn stream_settings(m: &Manifest, cal: Option<&Calibre>, given: Given) -> Str
         .unwrap_or(ESCAPE_TEETH);
     cfg.analysis.amplitude.escapement =
         crate::escapement::Escapement::setting(m.escapement, cal.and_then(|c| c.escapement));
+    cfg.analysis.usb_whine = m.usb_whine.unwrap_or_default();
     cfg
 }
 

@@ -29,6 +29,10 @@ pub fn settings(cfg: &AnalysisConfig, calibre: Option<&str>) -> Value {
     if !cfg.amplitude.escapement.is_swiss_lever() {
         s["escapement"] = json!(cfg.amplitude.escapement);
     }
+    // Only where it is on (#3015), so a reading without it is unchanged.
+    if !cfg.usb_whine.is_off() {
+        s["usb_whine"] = json!(cfg.usb_whine);
+    }
     s
 }
 

@@ -27,12 +27,15 @@ pub fn run(file: &Path, o: &Options) -> Result<(), String> {
     }
     let s = &a.summary;
     if o.json {
-        let settings = serde_json::json!({
+        let mut settings = serde_json::json!({
             "bph": s.bph,
             "lift_deg": o.cfg.amplitude.lift_deg,
             "notch_hz": o.cfg.envelope.notch_hz,
             "highpass_hz": o.cfg.envelope.highpass_hz,
         });
+        if !o.cfg.usb_whine.is_off() {
+            settings["usb_whine"] = serde_json::json!(o.cfg.usb_whine);
+        }
         crate::output::print(
             "shape",
             crate::output::input(&[file.to_path_buf()], settings),

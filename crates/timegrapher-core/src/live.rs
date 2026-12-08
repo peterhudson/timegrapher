@@ -428,8 +428,19 @@ impl LiveReading {
 pub struct LiveAnalyzer {
     fs: f64,
     cfg: LiveConfig,
+    /// The filter the beats are read through (#3015,
+    /// [`crate::analysis::AnalysisConfig::usb_whine`]), running from the
+    /// first sample: each block pushed goes through it once, here, before
+    /// anything reads it, as a saved take of the sound is read. None when
+    /// off, and on a copy pushed sound this one filtered.
+    whine: Option<crate::whine::Canceller>,
     /// The most recent audio; `buf[0]` is sample `buf0` of the stream.
     buf: Vec<f32>,
+    /// With the whine filter on, the same samples as `buf` as they came,
+    /// before the filter: the beats' clipping is judged on them, as a
+    /// saved take's is (Vernon 225 on #3024). None when off, where `buf`
+    /// is the sound as it came. Copies of an analyzer that filters keep it.
+    raw_held: Option<Vec<f32>>,
     buf0: u64,
     /// The last pass's high-pass runs, which the next pass's envelope
     /// reuses where they are exactly what it would work out again.
@@ -594,7 +605,10 @@ impl LiveAnalyzer {
             found_bph: false,
             log_read_on_auto: false,
             doubt: None,
+            whine: cfg.analysis.usb_whine.canceller(sample_rate as f64),
+            raw_held: (!cfg.analysis.usb_whine.is_off()).then(Vec::new),
             cfg,
+
             buf: Vec::new(),
             buf0: 0,
             envelope_reuse: Default::default(),
@@ -1011,8 +1025,17 @@ impl LiveAnalyzer {
         self.in_held(|l| l.skip(seconds));
         self.give_up_rebuild("listening paused first");
         self.stop_reading_as_file();
+        // The sound after it is after a break: the USB whine filter starts
+        // again, at the sample a saved take's reading starts it
+        // ([`crate::stream::feed_parts`]).
+        if let Some(w) = &mut self.whine {
+            w.cut_here();
+        }
         self.total += n;
         self.buf.clear();
+        if let Some(r) = &mut self.raw_held {
+            r.clear();
+        }
         self.buf0 = self.total;
         self.next_pass = self.total;
         self.settled_to = self.duration_s();
@@ -1148,7 +1171,9 @@ impl LiveAnalyzer {
         self.in_held(|l| l.set_max_beats(n));
     }
 
-    /// The sound as it came in, from `from_s` for `len_s` seconds, while it
+    /// The sound as the beats are read from it (through the USB whine
+    /// filter where the take uses it, #3015), from `from_s` for `len_s`
+    /// seconds, while it
     /// is still held (the last few seconds).
     pub fn sound(&self, from_s: f64, len_s: f64) -> Option<&[f32]> {
         if from_s < 0.0 || len_s <= 0.0 {
@@ -1185,23 +1210,39 @@ impl LiveAnalyzer {
         self.push_fed(samples, false)
     }
 
-    fn push_fed(&mut self, samples: &[f32], wait: bool) -> bool {
-        self.push_held(samples);
+    fn push_fed(&mut self, raw: &[f32], wait: bool) -> bool {
+        let filtered = self.whine.as_mut().map(|w| w.filtered(raw));
+        let samples = filtered.as_deref().unwrap_or(raw);
+        self.push_heard(samples, raw, wait)
+    }
+
+    /// [`Self::push`] for `samples` as the beats are read from them,
+    /// already through the filter where it is on, and `raw`, the same
+    /// samples as they came (`samples` itself when it is off): a copy of
+    /// an analyzer that filters is fed this way.
+    pub(super) fn push_heard(&mut self, samples: &[f32], raw: &[f32], wait: bool) -> bool {
+        self.push_held(samples, raw);
         let mut ran = false;
-        let mut rest = samples;
+        let (mut rest, mut rest_raw) = (samples, raw);
         while !rest.is_empty() {
             let due = self.next_pass.saturating_sub(self.total).max(1) as usize;
             let (part, later) = rest.split_at(due.min(rest.len()));
-            ran |= self.push_part(part);
-            rest = later;
+            let (raw_part, raw_later) = rest_raw.split_at(part.len());
+            ran |= self.push_part(part, raw_part);
+            (rest, rest_raw) = (later, raw_later);
         }
-        ran | self.as_file_after_push(samples, wait)
+        // Read as a file, the sound as it came: the read filters it as
+        // a saved take's does, and judges its clipping on it.
+        ran | self.as_file_after_push(raw, wait)
     }
 
     /// [`Self::push`] for a part of a block that reaches no further than
     /// the next pass.
-    fn push_part(&mut self, samples: &[f32]) -> bool {
+    fn push_part(&mut self, samples: &[f32], raw: &[f32]) -> bool {
         self.buf.extend_from_slice(samples);
+        if let Some(r) = &mut self.raw_held {
+            r.extend_from_slice(raw);
+        }
         self.total += samples.len() as u64;
         let keep = self.sound_kept();
         let mut ran = false;
@@ -1210,13 +1251,16 @@ impl LiveAnalyzer {
             self.next_pass = self.total + (self.cfg.update_s * self.fs).round().max(1.0) as u64;
             ran = true;
         }
-        ran |= self.rebuild_after_push(samples, ran);
+        ran |= self.rebuild_after_push(samples, raw, ran);
         // A pass reads its window and the sound just before it, which
         // tells a silence's tail (`pass_sound`).
         let keep = keep + silence_run(self.fs);
         if self.buf.len() > 2 * keep {
             let cut = self.buf.len() - keep;
             self.buf.drain(..cut);
+            if let Some(r) = &mut self.raw_held {
+                r.drain(..cut);
+            }
             self.buf0 += cut as u64;
         }
         ran
@@ -1681,8 +1725,14 @@ impl LiveAnalyzer {
     ) {
         let fs = self.fs;
         // One scan of the window finds whether anything clipped; only then
-        // is each new beat looked at on its own.
-        let any_clipped = Clipping::measure(x, fs, &[]).samples > 0;
+        // is each new beat looked at on its own. Both on the sound as it
+        // came: `x` is the tail of the sound held.
+        let held = std::mem::take(&mut self.raw_held);
+        let x_raw = match &held {
+            Some(r) if r.len() >= x.len() => &r[r.len() - x.len()..],
+            _ => x,
+        };
+        let any_clipped = Clipping::measure(x_raw, fs, &[]).samples > 0;
         let win = self.profile_window_at(to, beat);
         for b in numbered {
             let t = b.time + off;
@@ -1696,7 +1746,7 @@ impl LiveAnalyzer {
             }
             self.beats.push(Beat { time: t, ..*b });
             self.beats_gen = fresh_gen();
-            if any_clipped && Clipping::measure(x, fs, std::slice::from_ref(b)).beats > 0 {
+            if any_clipped && Clipping::measure(x_raw, fs, std::slice::from_ref(b)).beats > 0 {
                 self.clipped.push(t);
             }
             if b.is_tracked() {
@@ -1710,6 +1760,7 @@ impl LiveAnalyzer {
                 }
             }
         }
+        self.raw_held = held;
     }
 
     /// Marks the jumps among the latest good beats, and drops the oldest

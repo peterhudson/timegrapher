@@ -31,6 +31,9 @@ pub struct Resolved {
     /// The escapement read for (#2313): the session file's, else the
     /// calibre's, else the Swiss lever.
     pub escapement: timegrapher_core::escapement::Escapement,
+    /// The filter the beats are read through (#3015): the take's, as its
+    /// session file keeps it; off for any other recording.
+    pub usb_whine: timegrapher_core::whine::UsbWhine,
     pub(crate) train: crate::long::ResolvedTrain,
 }
 
@@ -90,6 +93,7 @@ pub fn resolve_for(
         lift_known: set.lift_known,
         escape_teeth: escape_teeth.unwrap_or(set.escape_teeth),
         escapement: set.amplitude.escapement,
+        usb_whine: set.usb_whine,
         train,
     })
 }
@@ -112,6 +116,7 @@ fn resolve_train(
             .or(c.and_then(|c| c.escape_teeth))
             .unwrap_or(DEFAULT_ESCAPE_TEETH),
         escapement: train.escapement(),
+        usb_whine: Default::default(),
         train,
     }
 }

@@ -10,6 +10,8 @@ pub(super) struct Rebuild {
     /// sample it starts at, gathered until it holds a file's first chunk.
     /// None before the watch is heard and once built.
     gather: Option<(u64, Vec<f32>)>,
+    /// The same sound as it came, with the whine filter on (#3015).
+    gather_raw: Vec<f32>,
     /// Whether the template has been built again since the watch was
     /// first heard (or that was given up).
     done: bool,
@@ -43,6 +45,8 @@ pub(super) struct Rebuild {
 struct Shadow {
     live: LiveAnalyzer,
     pending: Vec<f32>,
+    /// `pending` as it came, with the whine filter on; empty when off.
+    pending_raw: Vec<f32>,
     at: usize,
 }
 
@@ -129,6 +133,7 @@ impl LiveAnalyzer {
             self.rebuild.given_up = Some(why);
         }
         self.rebuild.gather = None;
+        self.rebuild.gather_raw = Vec::new();
         self.rebuild.shadow = None;
         self.rebuild.done = true;
     }
@@ -167,12 +172,24 @@ impl LiveAnalyzer {
     /// builds the template again once a chunk is gathered, and reads the
     /// sound again a little further. True when the readings may have
     /// changed.
-    pub(super) fn rebuild_after_push(&mut self, samples: &[f32], passed: bool) -> bool {
+    pub(super) fn rebuild_after_push(
+        &mut self,
+        samples: &[f32],
+        raw: &[f32],
+        passed: bool,
+    ) -> bool {
+        let keeps_raw = self.raw_held.is_some();
         if let Some((_, g)) = &mut self.rebuild.gather {
             g.extend_from_slice(samples);
+            if keeps_raw {
+                self.rebuild.gather_raw.extend_from_slice(raw);
+            }
         }
         if let Some(sh) = &mut self.rebuild.shadow {
             sh.pending.extend_from_slice(samples);
+            if keeps_raw {
+                sh.pending_raw.extend_from_slice(raw);
+            }
             self.catch_up(samples.len());
             return true;
         }
@@ -240,6 +257,9 @@ impl LiveAnalyzer {
                 return;
             }
             self.rebuild.gather = Some((g0, self.buf[from..].to_vec()));
+            if let Some(r) = &self.raw_held {
+                self.rebuild.gather_raw = r[from..].to_vec();
+            }
         }
         let chunk = (crate::stream::StreamConfig::default().chunk_s * self.fs).round() as usize;
         if self
@@ -253,6 +273,7 @@ impl LiveAnalyzer {
         let Some((g0, g)) = self.rebuild.gather.take() else {
             return;
         };
+        let g_raw = std::mem::take(&mut self.rebuild.gather_raw);
         self.rebuild.done = true;
         let a = &self.cfg.analysis;
         let env = envelope(&g[..chunk], self.fs, &a.envelope);
@@ -263,7 +284,7 @@ impl LiveAnalyzer {
             return;
         };
         drop(env);
-        self.reread(g0, g, t);
+        self.reread(g0, g, g_raw, t);
     }
 
     /// Starts reading the sound `g`, from sample `g0` to now, again with
@@ -271,8 +292,16 @@ impl LiveAnalyzer {
     /// copy of this analyzer as it was at `g0`, with the masks kept, finds
     /// the beats, amplitude windows, profiles and cuts since `g0` again
     /// through the same passes ([`Self::catch_up`]).
-    fn reread(&mut self, g0: u64, g: Vec<f32>, template: crate::templates::Template) {
+    fn reread(
+        &mut self,
+        g0: u64,
+        g: Vec<f32>,
+        g_raw: Vec<f32>,
+        template: crate::templates::Template,
+    ) {
         let mut l = self.clone();
+        // It hears the sound this one filtered.
+        l.whine = None;
         l.stop_reading_as_file();
         let since = g0 as f64 / self.fs;
         let before = |v: &[f64]| -> Vec<f64> { v.iter().copied().filter(|&t| t < since).collect() };
@@ -294,11 +323,15 @@ impl LiveAnalyzer {
         l.rebuild.rereading = true;
         l.rebuild.after_silence = self.rebuild.after_silence;
         l.buf.clear();
+        if let Some(r) = &mut l.raw_held {
+            r.clear();
+        }
         (l.buf0, l.total, l.next_pass) = (g0, g0, g0);
         l.settled_to = since;
         self.rebuild.shadow = Some(Box::new(Shadow {
             live: l,
             pending: g,
+            pending_raw: g_raw,
             at: 0,
         }));
     }
@@ -314,13 +347,18 @@ impl LiveAnalyzer {
         let to = (sh.at + CATCH_UP * n).min(sh.pending.len());
         while sh.at < to {
             let end = (sh.at + step).min(to);
-            sh.live.push(&sh.pending[sh.at..end]);
+            let heard = &sh.pending[sh.at..end];
+            let raw = sh.pending_raw.get(sh.at..end).unwrap_or(heard);
+            sh.live.push_heard(heard, raw, false);
             sh.at = end;
         }
         if sh.at < sh.pending.len() {
             // Let go of what has been read, now and then.
             if sh.at > sh.pending.len() / 2 {
                 sh.pending.drain(..sh.at);
+                if !sh.pending_raw.is_empty() {
+                    sh.pending_raw.drain(..sh.at);
+                }
                 sh.at = 0;
             }
             return;
@@ -338,6 +376,8 @@ impl LiveAnalyzer {
         l.rebuild.switch_s = Some(self.duration_s());
         l.rebuild.shift = moved(&self.beats, &l.beats);
         l.numbering = std::mem::take(&mut self.numbering).taken_over(l.rebuild.shift);
+        // It goes on filtering where this one left off.
+        l.whine = self.whine.take();
         *self = l;
     }
 }

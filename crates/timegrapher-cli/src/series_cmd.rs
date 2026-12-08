@@ -113,6 +113,7 @@ pub fn run(o: Options) -> Result<(), String> {
             "wind_h": o.check.wind_h,
             "stretch_s": o.check.stretch_s,
         });
+        let settings = crate::output::with_usb_whine(settings, stream_cfg.analysis.usb_whine);
         let mut doc = report_document(&rep, applied_clock.as_ref())?;
         // What only a chart draws, a few hundred kB on a long take, comes
         // with --views: the probability plots of the whole take's

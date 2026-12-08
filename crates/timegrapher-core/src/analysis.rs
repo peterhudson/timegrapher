@@ -27,6 +27,10 @@ pub struct AnalysisConfig {
     pub escape_teeth: u32,
     /// The lift angle comes from the calibre or the user, not a default.
     pub lift_known: bool,
+    /// The filter the beats are read through (#3015), at the engine's
+    /// intake, once, from the recording's first sample
+    /// ([`crate::whine`]).
+    pub usb_whine: crate::whine::UsbWhine,
 }
 
 impl Default for AnalysisConfig {
@@ -40,6 +44,7 @@ impl Default for AnalysisConfig {
             amplitude_window_s: crate::distribution::STRETCH_S,
             escape_teeth: crate::take::ESCAPE_TEETH,
             lift_known: false,
+            usb_whine: crate::whine::UsbWhine::Off,
         }
     }
 }
@@ -417,12 +422,16 @@ impl Analysis {
 
 pub fn analyze(audio: &Audio, cfg: &AnalysisConfig) -> Analysis {
     let fs = audio.sample_rate as f64;
-    let env = envelope(&audio.samples, fs, &cfg.envelope);
+    // The sound the beats are read from: through the USB whine filter
+    // where it is on (#3015). The stream reads `audio` and filters it
+    // itself; clipping and the USB lines are read on `audio` as it came.
+    let heard = cfg.usb_whine.heard(&audio.samples, fs);
+    let env = envelope(&heard, fs, &cfg.envelope);
     let read = analyze_guessed(audio, cfg, &env);
     // Heard only where listening would lock on at the rate read at; a
     // rate guessed from sound it never locks on is none (Norm on #2548).
-    let guessed = cfg.bph.is_none()
-        && !crate::stream::lock_heard_in(&audio.samples, fs, read.summary.bph, cfg);
+    let guessed =
+        cfg.bph.is_none() && !crate::stream::lock_heard_in(&heard, fs, read.summary.bph, cfg);
     let mut read = judge_lock(audio, cfg, &env, read);
     read.summary.rate_guessed = guessed;
     read
@@ -720,7 +729,8 @@ pub fn shape_report(
     a: &Analysis,
 ) -> crate::shape::ShapeReport {
     let fs = audio.sample_rate as f64;
-    let env = envelope(&audio.samples, fs, &cfg.envelope);
+    let heard = cfg.usb_whine.heard(&audio.samples, fs);
+    let env = envelope(&heard, fs, &cfg.envelope);
     let s = &a.summary;
     let beats: &[Beat] = if s.shape.is_some() { &a.beats } else { &[] };
     beats_shape(&env, fs, beats, s.overall.as_ref(), s.bph)

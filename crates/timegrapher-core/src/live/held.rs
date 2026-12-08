@@ -28,6 +28,8 @@ impl LiveAnalyzer {
             return;
         }
         let mut was = self.clone();
+        // It hears the sound this one filtered.
+        was.whine = None;
         was.held = Held::default();
         was.stop_reading_as_file();
         was.cfg.analysis.bph = set;
@@ -48,6 +50,8 @@ impl LiveAnalyzer {
         }
         let (mut was, _) = self.held.0.take()?;
         let heard = was.set_bph(bph);
+        // It goes on filtering where this one left off.
+        was.whine = self.whine.take();
         *self = *was;
         Some(heard)
     }
@@ -61,10 +65,10 @@ impl LiveAnalyzer {
 
     /// Sound heard: the held reading hears it too, and is let go once the
     /// change has stood for [`HELD_S`].
-    pub(super) fn push_held(&mut self, samples: &[f32]) {
+    pub(super) fn push_held(&mut self, samples: &[f32], raw: &[f32]) {
         self.let_go_held_at(self.total + samples.len() as u64);
         self.in_held(|l| {
-            l.push(samples);
+            l.push_heard(samples, raw, false);
         });
     }
 

@@ -496,6 +496,342 @@ mod tests {
     use crate::synth::{generate, SynthConfig};
     use std::sync::Arc;
 
+    /// Two parts of a take with a whine on them, joined as a saved take's
+    /// parts are read: the second from another seed, so the sound jumps
+    /// where they meet, as at a break.
+    fn whined_parts() -> Vec<f32> {
+        let part = |seed: u64| {
+            let cfg = SynthConfig {
+                duration_s: 30.0,
+                bph: 28_800,
+                seed,
+                ..Default::default()
+            };
+            generate(&cfg, |_| 280.0, |_| 0.0).samples
+        };
+        let mut x = part(1);
+        x.extend(part(2));
+        for (i, v) in x.iter_mut().enumerate() {
+            let t = i as f64 / 48_000.0;
+            *v += (1..=8)
+                .map(|k| 0.002 * (2.0 * std::f64::consts::PI * 1000.0 * k as f64 * t).sin())
+                .sum::<f64>() as f32;
+        }
+        x
+    }
+
+    /// With the USB whine filter on (#3015), live reads what a saved take
+    /// of the same two parts reads, whatever size of block the sound comes
+    /// in (Norm on #3015, Q5 d): its own held sound is the take's sound
+    /// filtered once from its first sample, and its figures, read as a
+    /// file of the sound as it came, are the saved take's to the bit.
+    #[test]
+    fn live_through_the_whine_filter_reads_as_the_saved_take() {
+        use crate::whine::{Canceller, UsbWhine};
+        let x = whined_parts();
+        let mut saved_cfg = crate::stream::StreamConfig::default();
+        saved_cfg.analysis.usb_whine = UsbWhine::V2;
+        let saved = format!(
+            "{:?}",
+            crate::stream::analyze_samples(&x, 48_000, &saved_cfg)
+        );
+        let off = format!(
+            "{:?}",
+            crate::stream::analyze_samples(&x, 48_000, &Default::default())
+        );
+        assert_ne!(saved, off, "the filter changes what is read");
+        let filtered = Canceller::new(48_000.0).filtered(&x);
+        for block in [128, 1024, 4800] {
+            let mut cfg = LiveConfig::default();
+            cfg.analysis.usb_whine = UsbWhine::V2;
+            let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
+            for c in x.chunks(block) {
+                live.push(c);
+            }
+            let held = live.sound(59.0, 1.0).expect("the last second is held");
+            let want = &filtered[59 * 48_000..60 * 48_000];
+            assert!(
+                held.iter()
+                    .zip(want)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "blocks of {block}: live holds the take's sound filtered once"
+            );
+            assert_eq!(
+                format!("{:?}", live.read_heard()),
+                saved,
+                "blocks of {block}"
+            );
+        }
+    }
+
+    /// A take kept in two files with no break between them (the recorder
+    /// starts a new file each hour of unbroken sound) is one recording to
+    /// the USB whine filter (Vernon 225 and Norm 160 on #3024): the saved
+    /// take's reading of its files, which goes on across the join, is
+    /// live's reading of its sound to the bit.
+    #[test]
+    fn live_through_the_whine_filter_reads_a_take_in_two_files_as_saved() {
+        use crate::whine::{Canceller, UsbWhine};
+        let x = whined_parts();
+        let dir = std::env::temp_dir().join(format!("otg-whine-two-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<std::path::PathBuf> = x
+            .chunks(30 * 48_000)
+            .enumerate()
+            .map(|(i, part)| {
+                let path = dir.join(format!("take_part01-{:03}.wav", i + 1));
+                let a = crate::audio::Audio {
+                    samples: part.to_vec(),
+                    sample_rate: 48_000,
+                };
+                crate::audio::write_wav(&path, &a).unwrap();
+                path
+            })
+            .collect();
+        let refs: Vec<&std::path::Path> = paths.iter().map(|p| p.as_path()).collect();
+        let sound: Vec<f32> = paths
+            .iter()
+            .flat_map(|p| crate::audio::load(p).unwrap().samples)
+            .collect();
+        let mut saved_cfg = crate::stream::StreamConfig::default();
+        saved_cfg.analysis.usb_whine = UsbWhine::V2;
+        let saved = format!(
+            "{:?}",
+            crate::stream::analyze_files(&refs, &saved_cfg, |_| {}).unwrap()
+        );
+        let filtered = Canceller::new(48_000.0).filtered(&sound);
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.usb_whine = UsbWhine::V2;
+        let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
+        for c in sound.chunks(4800) {
+            live.push(c);
+        }
+        let held = live
+            .sound(30.0, 1.0)
+            .expect("the second after the join is held");
+        assert!(
+            held.iter()
+                .zip(&filtered[30 * 48_000..31 * 48_000])
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "the filter goes on across the join"
+        );
+        assert_eq!(format!("{:?}", live.read_heard()), saved);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// [`whined_parts`] kept as one file in `dir` whose `session.json`
+    /// lists a break at 30 s, where its two parts meet: the file, and
+    /// the sound as read back from it.
+    fn take_with_a_break(dir: &std::path::Path) -> (std::path::PathBuf, Vec<f32>) {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join("take_part01-001.wav");
+        let a = crate::audio::Audio {
+            samples: whined_parts(),
+            sample_rate: 48_000,
+        };
+        crate::audio::write_wav(&path, &a).unwrap();
+        let json = serde_json::json!({
+            "sample_rate": 48_000,
+            "segments": ["take_part01-001.wav"],
+            "breaks": [{"audio_s": 30.0, "frame": 30 * 48_000, "gap_s": 0.0}],
+        });
+        std::fs::write(dir.join("session.json"), json.to_string()).unwrap();
+        let sound = crate::audio::load(&path).unwrap().samples;
+        (path, sound)
+    }
+
+    /// A saved take with a break listed in its `session.json` is read
+    /// through the USB whine filter started again there, as live started
+    /// again at a pause (Vernon 225 on #3024): live's held sound after the
+    /// pause and the saved take's beats are those of the sound cut there,
+    /// to the bit, and the stretch a lock or a shape is read on
+    /// ([`crate::stream::heard_span`]) is the sound cut there.
+    #[test]
+    fn a_saved_take_with_a_listed_break_reads_as_live_with_a_pause() {
+        use crate::whine::{Canceller, UsbWhine};
+        let dir = std::env::temp_dir().join(format!("otg-whine-break-{}", std::process::id()));
+        let (path, sound) = take_with_a_break(&dir);
+        let half = 30 * 48_000;
+        let mut c = Canceller::new(48_000.0);
+        let mut cut = c.filtered(&sound[..half]);
+        c.cut_here();
+        cut.extend(c.filtered(&sound[half..]));
+        let straight = Canceller::new(48_000.0).filtered(&sound);
+        assert_ne!(cut[half..half + 48_000], straight[half..half + 48_000]);
+        let span =
+            crate::stream::heard_span(&[&path], (29 * 48_000, 32 * 48_000), UsbWhine::V2).unwrap();
+        assert!(
+            span.iter()
+                .zip(&cut[29 * 48_000..32 * 48_000])
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "the stretch is cut at the break"
+        );
+        let mut saved_cfg = crate::stream::StreamConfig::default();
+        saved_cfg.analysis.usb_whine = UsbWhine::V2;
+        let saved = format!(
+            "{:?}",
+            crate::stream::analyze_files(&[&path], &saved_cfg, |_| {}).unwrap()
+        );
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.usb_whine = UsbWhine::V2;
+        let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
+        for b in sound[..half].chunks(4800) {
+            live.push(b);
+        }
+        live.skip(0.0);
+        for b in sound[half..].chunks(4800) {
+            live.push(b);
+        }
+        let held = live.sound(30.0, 1.0).expect("the second after the break");
+        assert!(held
+            .iter()
+            .zip(&cut[half..half + 48_000])
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+        // The saved take's beats are those of the sound cut there (it is
+        // not clipped, so the sound as it came adds nothing), not of the
+        // sound filtered straight through.
+        let read = |x: &[f32]| {
+            format!(
+                "{:?}",
+                crate::stream::analyze_samples(x, 48_000, &Default::default())
+            )
+        };
+        assert_eq!(saved, read(&cut));
+        assert_ne!(saved, read(&straight));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// With the filter on, a pause in listening is a break (Norm on
+    /// #3015, Q5 d): live starts the filter again at the sample a saved
+    /// take's reading of the two parts starts it, keeping r, so its held
+    /// sound after the pause is the two parts filtered with a cut between
+    /// them, to the bit, whatever the pause and the block size.
+    #[test]
+    fn live_through_the_whine_filter_starts_again_after_a_pause_as_a_saved_take() {
+        use crate::whine::{Canceller, UsbWhine};
+        let x = whined_parts();
+        let half = 30 * 48_000;
+        let mut c = Canceller::new(48_000.0);
+        let mut want = c.filtered(&x[..half]);
+        assert!(c.running(), "the lines are found in the first part");
+        c.cut_here();
+        want.extend(c.filtered(&x[half..]));
+        assert!(
+            want[half..half + 48_000]
+                .iter()
+                .zip(&x[half..])
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "the second part's first second is warmed on, as it came"
+        );
+        for (pause, block) in [(0.0, 1024), (2.0, 128), (2.0, 4800)] {
+            let mut cfg = LiveConfig::default();
+            cfg.analysis.usb_whine = UsbWhine::V2;
+            let mut live = LiveAnalyzer::new(48_000, cfg);
+            for b in x[..half].chunks(block) {
+                live.push(b);
+            }
+            live.skip(pause);
+            for b in x[half..].chunks(block) {
+                live.push(b);
+            }
+            let held = live
+                .sound(59.0 + pause, 1.0)
+                .expect("the last second is held");
+            assert!(
+                held.iter()
+                    .zip(&want[59 * 48_000..60 * 48_000])
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "pause {pause} s, blocks of {block}"
+            );
+        }
+    }
+
+    /// With the filter on, live goes on filtering after its template is
+    /// built again and its reading taken over, and after a beat rate
+    /// change it goes back on; and it judges its beats' clipping on the
+    /// sound as it came, as a saved take does (Vernon 225 on #3024): over
+    /// 120 s of a watch clipped at 1.3 times its peak under a whine, the
+    /// same beats clip with the filter on as off.
+    #[test]
+    fn live_through_the_whine_filter_judges_clipping_on_the_sound_as_it_came() {
+        use crate::whine::{Canceller, UsbWhine};
+        let cfg = crate::synth::SynthConfig {
+            duration_s: 120.0,
+            bph: 28_800,
+            ..Default::default()
+        };
+        let mut x = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+        let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+        for (i, v) in x.iter_mut().enumerate() {
+            let t = i as f64 / 48_000.0;
+            let whine: f64 = (1..=8)
+                .map(|k| 0.01 * (2.0 * std::f64::consts::PI * 1000.0 * k as f64 * t).sin())
+                .sum();
+            *v = (*v / peak * 1.3 + whine as f32).clamp(-1.0, 1.0);
+        }
+        let read = |usb_whine| {
+            let mut c = LiveConfig::default();
+            c.analysis.usb_whine = usb_whine;
+            let mut live = LiveAnalyzer::new(48_000, c);
+            for c in x.chunks(4_800) {
+                live.push(c);
+            }
+            live
+        };
+        let (off, on) = (read(UsbWhine::Off), read(UsbWhine::V2));
+        assert!(on.template_settled(), "the template was built again");
+        let filtered = Canceller::new(48_000.0).filtered(&x);
+        let held = on.sound(119.0, 1.0).expect("the last second is held");
+        assert!(
+            held.iter()
+                .zip(&filtered[119 * 48_000..])
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "live still filters after the reading read again took over"
+        );
+        let (a, b) = (off.clipped_beats(), on.clipped_beats());
+        assert!(a.len() > 400, "{} beats clip", a.len());
+        assert_eq!(b.len(), a.len());
+        for (a, b) in a.iter().zip(b) {
+            assert!((a - b).abs() < 1e-4, "{a} against {b}");
+        }
+    }
+
+    /// A beat rate changed and set back brings the reading from before the
+    /// change back (#1949): it goes on filtering the sound as the one it
+    /// stands in for did.
+    #[test]
+    fn the_reading_back_from_a_rate_change_goes_on_filtering() {
+        use crate::whine::{Canceller, UsbWhine};
+        let x = whined_parts();
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.usb_whine = UsbWhine::V2;
+        let mut live = LiveAnalyzer::new(48_000, cfg);
+        let s = |t: usize| t * 48_000;
+        for c in x[..s(40)].chunks(4_800) {
+            live.push(c);
+        }
+        assert!(!live.set_bph(Some(21_600)));
+        assert!(live.holds_reading());
+        for c in x[s(40)..s(50)].chunks(4_800) {
+            live.push(c);
+        }
+        assert!(live.set_bph(None), "the reading from before comes back");
+        assert!(!live.holds_reading());
+        for c in x[s(50)..].chunks(4_800) {
+            live.push(c);
+        }
+        let filtered = Canceller::new(48_000.0).filtered(&x);
+        let held = live.sound(59.0, 1.0).expect("the last second is held");
+        assert!(
+            held.iter()
+                .zip(&filtered[s(59)..])
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "the reading back filters the sound"
+        );
+    }
+
     fn watch(bph: u32) -> Vec<f32> {
         let cfg = SynthConfig {
             duration_s: 20.0,

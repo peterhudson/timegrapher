@@ -1183,13 +1183,8 @@ pub fn usb_cuts(files: &[&std::path::Path], lens: &[usize], fs: u32) -> Vec<usiz
         *end += n;
         Some(start)
     });
-    let listed = crate::breaks::of_files(files, None, fs).breaks;
     let mut cuts: Vec<usize> = starts
-        .chain(
-            listed
-                .iter()
-                .map(|b| (b.audio_s * fs as f64).round() as usize),
-        )
+        .chain(crate::breaks::listed_cuts(files, fs))
         .filter(|&c| c > 0 && c < keep)
         .collect();
     cuts.sort_unstable();

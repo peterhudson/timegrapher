@@ -420,34 +420,32 @@ fn init(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     Ok(())
 }
 
-/// Up to `len_s` seconds of audio from `from_s`, across segment files.
-fn excerpt(files: &[PathBuf], from_s: f64, len_s: f64) -> Result<(Vec<f32>, f64), String> {
-    let mut out = Vec::new();
-    let mut pos = 0usize;
+/// Up to `len_s` seconds of audio from `from_s`, across segment files, as
+/// the beats are read from it ([`timegrapher_core::stream::heard_span`],
+/// #3015): the sound every other reading of the take hears.
+fn excerpt(
+    files: &[PathBuf],
+    from_s: f64,
+    len_s: f64,
+    usb_whine: timegrapher_core::whine::UsbWhine,
+) -> Result<(Vec<f32>, f64), String> {
+    let Some(first) = files.first() else {
+        return Ok((Vec::new(), 0.0));
+    };
+    let named = |f: &Path, e: &dyn std::fmt::Display| format!("{}: {e}", f.display());
+    // Each file is opened first, so one that can't be is named itself.
     let mut fs = 0.0;
     for f in files {
-        let info = audio::info(f).map_err(|e| format!("{}: {e}", f.display()))?;
-        fs = info.sample_rate as f64;
-        let a = (from_s * fs) as usize;
-        let b = ((from_s + len_s) * fs) as usize;
-        if pos >= b {
-            break;
+        let info = audio::info(f).map_err(|e| named(f, &e))?;
+        if fs == 0.0 {
+            fs = f64::from(info.sample_rate);
         }
-        if let Some(n) = info.frames {
-            if pos + n as usize <= a {
-                pos += n as usize;
-                continue;
-            }
-        }
-        audio::stream(f, 1 << 16, |block| {
-            let (s, e) = (pos, pos + block.len());
-            if e > a && s < b {
-                out.extend_from_slice(&block[a.max(s) - s..b.min(e) - s]);
-            }
-            pos = e;
-        })
-        .map_err(|e| format!("{}: {e}", f.display()))?;
     }
+    let (a, b) = ((from_s * fs) as usize, ((from_s + len_s) * fs) as usize);
+    let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
+    let out = timegrapher_core::stream::heard_span(&paths, (a, b), usb_whine)
+        // Read as one recording: an error later on names the take's folder.
+        .map_err(|e| named(first.parent().unwrap_or(first), &e))?;
     Ok((out, fs))
 }
 
@@ -783,7 +781,7 @@ fn shape_of(
     } else if let Some((from, len)) =
         analysis_take::shape_stretch(&read.masked, read.settle_s, read.end_s)
     {
-        let (x, fs) = excerpt(&read.files, from, len)?;
+        let (x, fs) = excerpt(&read.files, from, len, c.m.usb_whine.unwrap_or_default())?;
         analysis_take::measure_shape(&x, fs, &read.log.beats, read.log.bph, from)
     } else {
         None
@@ -1054,8 +1052,9 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     let report = session::evaluate(&readings);
     let bph = readings.first().and_then(Reading::rate);
     let files: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
+    let read_with = stream_config(&ctx)?.0;
     let settings = serde_json::json!({
-        "bph": stream_config(&ctx)?.0.analysis.bph,
+        "bph": read_with.analysis.bph,
         "lift_deg": o.lift(&m, cal),
         "calibre": cal.map(|c| c.name.as_str()),
         "calibre_notes": calibre_notes,
@@ -1064,6 +1063,7 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         "cycles": cycles_on(o, &m),
         "analysis_only": kept_note(&base, &m),
     });
+    let settings = crate::output::with_usb_whine(settings, read_with.analysis.usb_whine);
     let s = Session {
         schema: format!(
             "timegrapher.session/{}",

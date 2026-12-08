@@ -582,6 +582,23 @@ pub fn of_files_on_clock(
     }
 }
 
+/// The samples at which a saved take's `files`, read as one recording,
+/// break: each break its `session.json` lists, at its audio second's
+/// sample, in order. Where the sound is cut for its USB lines
+/// ([`crate::clock::usb_cuts`], which also cuts at each file start) and
+/// where the USB whine canceller starts again
+/// ([`crate::stream::feed_parts`]).
+pub fn listed_cuts(files: &[&std::path::Path], sample_rate: u32) -> Vec<usize> {
+    let mut cuts: Vec<usize> = of_files(files, None, sample_rate)
+        .breaks
+        .iter()
+        .map(|b| (b.audio_s * sample_rate as f64).round() as usize)
+        .collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts
+}
+
 /// The listed breaks with the clock fit's breaks moved to them
 /// ([`crate::clock::ClockFit::place_breaks`]), so the clock and the breaks
 /// put each gap at the same audio second, and with every step in the

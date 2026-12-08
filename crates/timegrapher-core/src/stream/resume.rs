@@ -115,6 +115,11 @@ pub(super) fn read_samples(
         cutter.buf0 = cutter.core.saturating_sub(cutter.margin);
         cutter.total = cutter.buf0;
         let at = cutter.buf0;
+        // A filter's state as the sound before `at` left it: run over
+        // that sound again, its output let go (#3015).
+        if let Some((notches, _)) = &mut cutter.whine {
+            notches.filtered(&samples[..at]);
+        }
         let (st, total) = read((r.st.clone(), cutter), at);
         return (st, total, Some(r));
     }
@@ -184,6 +189,19 @@ mod tests {
             ..Default::default()
         };
         generate(&cfg, |t| 280.0 - 0.3 * t, |_| 0.0).samples
+    }
+
+    /// Read through the USB whine filter (#3015), a resumed read is still
+    /// a full read's to the bit: the filter takes up the state the sound
+    /// before the resume left it in, so the chunk after the first reads
+    /// the same samples.
+    #[test]
+    fn a_resumed_read_through_the_whine_filter_is_a_full_reads_to_the_bit() {
+        let sound = synth(28_800, 2, 60.0);
+        let mut cfg = StreamConfig::default();
+        cfg.analysis.usb_whine = crate::whine::UsbWhine::V2;
+        let used = resumed_as_full(&sound, &cfg, &[48.1, 55.0, 60.0]);
+        assert_eq!(used, [55.0, 60.0]);
     }
 
     /// The synthetic feed read again at asks as live makes them: before

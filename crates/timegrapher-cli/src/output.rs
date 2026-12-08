@@ -246,6 +246,29 @@ pub fn files_apart(input: &Path, outputs: &[(&str, &Path)]) -> Result<(), String
     Ok(())
 }
 
+/// [`input`] for a take read with the USB whine filter `usb_whine`, said
+/// in its settings ([`with_usb_whine`]).
+pub fn input_read(
+    files: &[PathBuf],
+    settings: Value,
+    usb_whine: timegrapher_core::whine::UsbWhine,
+) -> Value {
+    input(files, with_usb_whine(settings, usb_whine))
+}
+
+/// `settings` with `usb_whine` where the take is read through the USB
+/// whine filter (#3015); without it, as every take kept before it, where
+/// the sound is read as it came.
+pub fn with_usb_whine(
+    mut settings: serde_json::Value,
+    usb_whine: timegrapher_core::whine::UsbWhine,
+) -> serde_json::Value {
+    if !usb_whine.is_off() {
+        settings["usb_whine"] = serde_json::json!(usb_whine);
+    }
+    settings
+}
+
 #[cfg(test)]
 mod files_apart_tests {
     use super::files_apart;
