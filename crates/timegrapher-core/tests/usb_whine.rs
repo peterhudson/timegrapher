@@ -6,7 +6,7 @@
 //! as with it off, and within the shown figures of the clean watch's
 //! reading where the clean watch's is (Norm on #3015, Q5 b).
 
-use timegrapher_core::analysis::{analyze, AnalysisConfig, Summary};
+use timegrapher_core::analysis::{analyze, shape_report, AnalysisConfig, Summary};
 use timegrapher_core::audio::Audio;
 use timegrapher_core::synth::{generate, SynthConfig};
 use timegrapher_core::whine::UsbWhine;
@@ -109,4 +109,60 @@ fn a_whined_watch_reads_closer_to_its_truth_with_the_filter_on() {
             }
         }
     }
+}
+
+/// On Auto, reading a whined watch through the filter is reading the
+/// filtered sound: every figure, the shape, the rate heard and whether
+/// it was only guessed, and the shape `timegrapher shape` reads (Vernon
+/// 225 on #3024) are those of the sound the
+/// canceller gives, read with the filter off. Only what is read on the
+/// sound as it came differs: the clipping and peak, and the USB-line
+/// clock with the rate it corrects.
+#[test]
+fn a_reading_through_the_filter_is_a_reading_of_the_filtered_sound() {
+    use timegrapher_core::whine::Canceller;
+    let clean = watch(48_000);
+    let sound = whined(&clean, 0.03, 20.0);
+    let filtered = Audio {
+        samples: Canceller::new(48_000.0).filtered(&sound.samples),
+        sample_rate: 48_000,
+    };
+    let auto = |usb_whine| AnalysisConfig {
+        usb_whine,
+        ..Default::default()
+    };
+    let (read_on, read_off) = (
+        analyze(&sound, &auto(UsbWhine::V2)),
+        analyze(&filtered, &auto(UsbWhine::Off)),
+    );
+    // `timegrapher shape`'s reading too.
+    assert_eq!(
+        format!("{:?}", shape_report(&sound, &auto(UsbWhine::V2), &read_on)),
+        format!(
+            "{:?}",
+            shape_report(&filtered, &auto(UsbWhine::Off), &read_off)
+        )
+    );
+    assert_ne!(
+        format!("{:?}", shape_report(&sound, &auto(UsbWhine::V2), &read_on)),
+        format!("{:?}", shape_report(&sound, &auto(UsbWhine::Off), &read_on)),
+        "the shape of the same beats on the sound as it came differs"
+    );
+    let on = read_on.summary;
+    let mut off = read_off.summary;
+    // Read on the sound as it came, as they must be: its peak, and the
+    // USB lines with the rate they correct.
+    assert_ne!(
+        off.usb_clock, on.usb_clock,
+        "the lines are read as they came"
+    );
+    off.clipping = on.clipping;
+    off.usb_clock = on.usb_clock;
+    off.rate_corrected_s_per_day = on.rate_corrected_s_per_day;
+    assert_eq!(format!("{on:?}"), format!("{off:?}"));
+    assert_ne!(
+        format!("{on:?}"),
+        format!("{:?}", analyze(&sound, &auto(UsbWhine::Off)).summary),
+        "the whine changes the reading"
+    );
 }

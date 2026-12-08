@@ -374,14 +374,13 @@ fn the_lines_are_read_over_the_first_600_s_of_sound() {
     );
 }
 
-/// A saved take is fed to its readers part by part
+/// A saved take is fed to its readers file by file
 /// ([`timegrapher_core::stream::feed_parts`]), with an empty block at
-/// each listed break and where each later file starts: the one place the
-/// USB whine canceller starts again (Norm on #3015). Only one empty
-/// block is pushed where a listed break and a file start fall on the
-/// same sample. The sound between them is the files' sound.
+/// each listed break and nowhere else: the one place the USB whine
+/// canceller starts again (Norm 160 on #3024). The sound between them is
+/// the files' sound.
 #[test]
-fn a_take_is_fed_with_a_cut_at_each_break_and_part() {
+fn a_take_is_fed_with_a_cut_at_each_listed_break_only() {
     let x = track(20.0);
     let (a, b) = (at(4.5), at(12.0));
     let dir = scratch("feed");
@@ -400,5 +399,23 @@ fn a_take_is_fed_with_a_cut_at_each_break_and_part() {
     assert_eq!(lens, [sound[0].len(), sound[1].len()]);
     assert_eq!(fed, sound.concat());
     assert_eq!(cuts, [a, b]);
+    let _ = std::fs::remove_dir_all(dir);
+    // The same files with only the break inside the first listed: the
+    // second file's start is no break (the recorder starts a file each
+    // hour of unbroken sound), so it is not cut.
+    let dir = scratch("feed-one-break");
+    let (files, _) = take(&dir, &[&x[..b], &x[b..]], &[a]);
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    let mut cuts = Vec::new();
+    let mut fed = 0;
+    timegrapher_core::stream::feed_parts(&paths, &mut |block| {
+        if block.is_empty() {
+            cuts.push(fed);
+        }
+        fed += block.len();
+        true
+    })
+    .unwrap();
+    assert_eq!(cuts, [a]);
     let _ = std::fs::remove_dir_all(dir);
 }

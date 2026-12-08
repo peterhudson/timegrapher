@@ -141,7 +141,7 @@ fn a_line_on_a_watch_harmonic_is_still_found() {
     assert!(((r - 1.0) * 1e6 - ppm).abs() < 0.5, "found {r}");
 }
 
-/// Sound passed in blocks of any size, with a later part starting at the
+/// Sound passed in blocks of any size, with a break at the
 /// same sample, comes out the same to the bit.
 #[test]
 fn any_block_size_gives_the_same_samples() {
@@ -171,7 +171,7 @@ fn any_block_size_gives_the_same_samples() {
     assert!(whole.iter().zip(&x).any(|(a, b)| a != b));
 }
 
-/// At a later part, nothing is taken out for its first
+/// After a break, nothing is taken out for its first
 /// [`USB_WHINE_WARM_S`]; then the subtraction ramps in over
 /// [`USB_WHINE_RAMP_S`], and the lines are down 20 dB within the second
 /// after. r is kept.
@@ -228,7 +228,7 @@ fn line_level(x: &[f32], f: f64) -> f64 {
     2.0 * c.hypot(s) / x.len() as f64
 }
 
-/// A later part on another card clock (r steps by 50 ppm): r follows once
+/// The sound after a break on another card clock (r steps by 50 ppm): r follows once
 /// two blocks in a row name the new one.
 #[test]
 fn a_step_of_r_between_parts_is_followed() {

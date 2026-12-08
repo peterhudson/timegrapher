@@ -215,8 +215,9 @@ stands; older builds ignore the key.
 `usb_whine = "v2"` (#3015) says the take's beats are read through the USB
 whine filter: it finds the steady tones some USB stands add at 1 to 8 kHz,
 1 kHz apart on the sound card's clock, and takes each out over a band 0.1 Hz
-wide. Nothing is taken out until the first 10 s of sound show the tones,
-so the first 10 s of a take are read as they came; after each later part or
+wide. Nothing is taken out until a 10 s block of sound shows the tones
+(the first block accepted, the first 10 s when the whine is there from the
+start), so the sound before it is read as it came; after each later part or
 listed break the filter keeps the card's clock, fits the tones over the
 first second as it came, then takes them out again. It runs forward across
 the take's parts and breaks in the same way live and saved, so a reading

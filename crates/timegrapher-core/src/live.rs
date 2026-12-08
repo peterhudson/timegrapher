@@ -1025,7 +1025,7 @@ impl LiveAnalyzer {
         self.in_held(|l| l.skip(seconds));
         self.give_up_rebuild("listening paused first");
         self.stop_reading_as_file();
-        // The sound after it is a later part: the USB whine filter starts
+        // The sound after it is after a break: the USB whine filter starts
         // again, at the sample a saved take's reading starts it
         // ([`crate::stream::feed_parts`]).
         if let Some(w) = &mut self.whine {

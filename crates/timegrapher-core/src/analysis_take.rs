@@ -448,7 +448,7 @@ pub fn measure_from(
     second.all_windows(&log.amplitude_windows);
     let lens = crate::stream::feed_parts(files, &mut |block| {
         if block.is_empty() {
-            // A later part or break: the USB whine filter starts again.
+            // A listed break: the USB whine filter starts again.
             let at = second.read();
             second.whine_cut_at(at);
             return true;

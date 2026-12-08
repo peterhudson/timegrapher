@@ -4,9 +4,10 @@
 //! Each line is followed by a closed-loop LMS sinusoid canceller
 //! [`USB_WHINE_WIDTH_HZ`] wide, at k × 1000 × r Hz for k = 1 to
 //! [`LINE_COUNT`] below half the sample rate. r, the USB frame clock on the
-//! sound card's, is found from the sound itself, block by block
-//! ([`estimate`]): a pure function of the samples from the take's first,
-//! so a reading live and the saved take's read the same samples. It is
+//! sound card's, is found from the sound itself, in blocks of
+//! [`BLOCK_S`] counted from when the subtraction starts ([`estimate`]): a
+//! pure function of the samples, so a reading live and the saved take's
+//! read the same samples. It is
 //! never a clock reading: [`crate::usbclock`] stays that, on the sound as
 //! it came.
 //!
@@ -14,8 +15,9 @@
 //! Never filtered: the saved sound, its peak and clipping checks, and the
 //! USB-line clock, which reads the very lines this takes out.
 //!
-//! Nothing is subtracted until the lines are found: the first
-//! [`BLOCK_S`] of a take is read as it came. At each later part or break
+//! Nothing is subtracted until the lines are found: until a block of
+//! [`BLOCK_S`] shows them (the first, where the whine is there from the
+//! start), the sound is read as it came. At each listed break
 //! ([`Canceller::cut_here`]) r is kept, the lines' amplitudes are fitted
 //! again over the part's first [`USB_WHINE_WARM_S`], and the subtraction
 //! comes back in over [`USB_WHINE_RAMP_S`] (Norm 160 on #3024).
@@ -79,7 +81,7 @@ pub const USB_WHINE_WIDTH_HZ: f64 = 0.1;
 /// lines.
 pub const USB_WHINE_RAMP_S: f64 = 0.1;
 
-/// At a later part or break, the lines' amplitudes are fitted over this
+/// At a listed break, the lines' amplitudes are fitted over this
 /// long of its sound, seconds, at the r already found: the cancellers
 /// would take 7 s to settle from nothing.
 pub const USB_WHINE_WARM_S: f64 = 1.0;
@@ -243,7 +245,7 @@ impl Canceller {
         matches!(self.mode, Mode::Running { .. })
     }
 
-    /// A later part or break starts at the next sample: the sound either
+    /// A listed break comes before the next sample: the sound either
     /// side of it was not one recording, so each line's phase jumps. r is
     /// kept (a take is one input). Nothing is taken out until the lines'
     /// amplitudes are fitted again over the part's first

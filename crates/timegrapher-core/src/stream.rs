@@ -653,12 +653,13 @@ pub fn analyze_files_peak(
     Ok((log, peak))
 }
 
-/// The sound of `paths`, a take's parts in order, passed to `push` block
-/// by block as one recording, with an empty block where each part after
-/// the first starts and at each break the take lists
-/// ([`crate::breaks::listed_cuts`]): where the USB whine canceller starts
-/// again ([`crate::whine::Canceller::cut_here`]), the one rule every
-/// reader of a saved take follows. Each file is decoded to its end, but
+/// The sound of `paths`, a take's files in order, passed to `push` block
+/// by block as one recording, with an empty block at each break the take
+/// lists ([`crate::breaks::listed_cuts`]): where the USB whine canceller
+/// starts again ([`crate::whine::Canceller::cut_here`]), the one rule
+/// every reader of a take follows. A file start alone is no break: the
+/// recorder starts a new file each hour of unbroken sound, and lists a
+/// pause as a break (Vernon 225 on #3024). Each file is decoded to its end, but
 /// no further file once `push` has said no more is wanted. With the
 /// samples decoded from each file.
 pub fn feed_parts(
@@ -672,13 +673,9 @@ pub fn feed_parts(
     let cuts = crate::breaks::listed_cuts(paths, fs);
     let mut next = cuts.into_iter().filter(|&c| c > 0).peekable();
     let (mut read, mut wanted, mut lens) = (0usize, true, Vec::new());
-    for (i, path) in paths.iter().enumerate() {
+    for path in paths {
         if !wanted {
             break;
-        }
-        if i > 0 {
-            wanted = push(&[]);
-            while next.next_if(|&c| c <= read).is_some() {}
         }
         let from = read;
         audio::stream(path, 1 << 16, |block| {
@@ -1086,7 +1083,7 @@ impl Cutter {
 
     fn push(&mut self, block: &[f32], out: &mut impl FnMut(Prepared)) {
         if block.is_empty() {
-            // A later part or break ([`feed_parts`]).
+            // A listed break ([`feed_parts`]).
             if let Some((c, _)) = &mut self.whine {
                 c.cut_here();
             }
@@ -1420,7 +1417,7 @@ pub fn rate_locked_in(
     let mut sound = Vec::with_capacity(to.saturating_sub(from));
     let mut pos = 0usize;
     // The sound as the beats are read from it (#3015): filtered from the
-    // take's first sample, starting again at each later part and break,
+    // take's first sample, starting again at each listed break,
     // so the stretch is heard as live and the saved take's chunks hear it.
     let mut whine = a.usb_whine.canceller(fs);
     let paths: Vec<&Path> = files.iter().map(|f| f.as_ref()).collect();

@@ -564,7 +564,63 @@ mod tests {
         }
     }
 
-    /// With the filter on, a pause in listening is a later part (Norm on
+    /// A take kept in two files with no break between them (the recorder
+    /// starts a new file each hour of unbroken sound) is one recording to
+    /// the USB whine filter (Vernon 225 and Norm 160 on #3024): the saved
+    /// take's reading of its files, which goes on across the join, is
+    /// live's reading of its sound to the bit.
+    #[test]
+    fn live_through_the_whine_filter_reads_a_take_in_two_files_as_saved() {
+        use crate::whine::{Canceller, UsbWhine};
+        let x = whined_parts();
+        let dir = std::env::temp_dir().join(format!("otg-whine-two-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<std::path::PathBuf> = x
+            .chunks(30 * 48_000)
+            .enumerate()
+            .map(|(i, part)| {
+                let path = dir.join(format!("take_part01-{:03}.wav", i + 1));
+                let a = crate::audio::Audio {
+                    samples: part.to_vec(),
+                    sample_rate: 48_000,
+                };
+                crate::audio::write_wav(&path, &a).unwrap();
+                path
+            })
+            .collect();
+        let refs: Vec<&std::path::Path> = paths.iter().map(|p| p.as_path()).collect();
+        let sound: Vec<f32> = paths
+            .iter()
+            .flat_map(|p| crate::audio::load(p).unwrap().samples)
+            .collect();
+        let mut saved_cfg = crate::stream::StreamConfig::default();
+        saved_cfg.analysis.usb_whine = UsbWhine::V2;
+        let saved = format!(
+            "{:?}",
+            crate::stream::analyze_files(&refs, &saved_cfg, |_| {}).unwrap()
+        );
+        let filtered = Canceller::new(48_000.0).filtered(&sound);
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.usb_whine = UsbWhine::V2;
+        let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
+        for c in sound.chunks(4800) {
+            live.push(c);
+        }
+        let held = live
+            .sound(30.0, 1.0)
+            .expect("the second after the join is held");
+        assert!(
+            held.iter()
+                .zip(&filtered[30 * 48_000..31 * 48_000])
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "the filter goes on across the join"
+        );
+        assert_eq!(format!("{:?}", live.read_heard()), saved);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// With the filter on, a pause in listening is a break (Norm on
     /// #3015, Q5 d): live starts the filter again at the sample a saved
     /// take's reading of the two parts starts it, keeping r, so its held
     /// sound after the pause is the two parts filtered with a cut between

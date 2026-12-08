@@ -422,7 +422,7 @@ fn init(paths: &[PathBuf], o: &Options) -> Result<(), String> {
 
 /// Up to `len_s` seconds of audio from `from_s`, across segment files, as
 /// the beats are read from it: through `usb_whine` from the take's first
-/// sample, starting again at each later part and break
+/// sample, starting again at each listed break
 /// ([`timegrapher_core::stream::feed_parts`], #3015), so the stretch is the
 /// sound every other reading of the take hears.
 fn excerpt(
@@ -463,6 +463,10 @@ fn excerpt(
         }
         return Ok((out, fs));
     };
+    // Each file is opened first, so one that can't be is named itself.
+    for f in files {
+        audio::info(f).map_err(|e| named(f, &e))?;
+    }
     let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
     timegrapher_core::stream::feed_parts(&paths, &mut |raw| {
         if raw.is_empty() {
@@ -477,7 +481,8 @@ fn excerpt(
         pos = e;
         pos < b
     })
-    .map_err(|e| named(first, &e))?;
+    // Read as one recording: an error later on names the take's folder.
+    .map_err(|e| named(first.parent().unwrap_or(first), &e))?;
     Ok((out, fs))
 }
 
