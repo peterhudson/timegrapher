@@ -1,0 +1,469 @@
+//! A stand's geometry: which servo does what, which way it turns, where
+//! its zero is, the limits it keeps inside, and the angles of each test
+//! position. No I/O: raw servo readings come in, angles and moves go out.
+//!
+//! **Wrap-around.** A servo reads one turn only, [`COUNTS_PER_TURN`]
+//! counts, and can't tell 10° from 370°. Each servo's limits therefore
+//! span less than a full turn and leave a gap of at least [`MIN_GAP_DEG`]
+//! the stand never enters. Every raw reading then has exactly one angle
+//! inside the limits or lies in the gap, which means the stand was moved
+//! by hand or while off ([`Reading::Outside`]); from there nothing moves
+//! until the user jogs it back. A planned move runs between two angles
+//! inside the limits, so it never crosses the gap, and where an angle can
+//! be reached two ways (90° and −270°) it takes the one inside them.
+//! Every surface goes through [`Axis::reading`] and [`Axis::plan`]; none
+//! does its own modulo.
+//!
+//! **Angles** (#3030, "Angles to positions"). Rotation is degrees
+//! clockwise from the rest pose, 6D (dial toward you, 12 at the top), as
+//! you look at the dial. Tilt is degrees toward dial up from level; +90°
+//! is dial up. Each comes from a servo's raw count through its zero and
+//! direction.
+//!
+//! **Positions** come from core's [`Position`] list: an upright
+//! position's rotation is the turn that brings its hour to the top
+//! ([`Position::top_deg`]), and the Dynamic Poise stops are
+//! [`Position::UPRIGHT`]. Nothing here types a position's angle again.
+
+use crate::session::Position;
+
+/// Counts in one turn of the servo's encoder: raw readings run 0 to 4095.
+pub(crate) const COUNTS_PER_TURN: u16 = 4096;
+
+/// The smallest gap a servo's limits must leave, degrees. Provisional:
+/// "a few degrees" (#3030); S3a sets it from the encoder's noise at its
+/// seam on the reference stand.
+pub(crate) const MIN_GAP_DEG: f64 = 10.0;
+
+/// How far past a limit a reading may lie and still count as inside,
+/// degrees: a servo parked at its limit can read a count or two beyond
+/// it. Provisional, set with [`MIN_GAP_DEG`] in S3a; less than half of
+/// it, so a reading still has only one angle.
+pub(crate) const EDGE_SLACK_DEG: f64 = 0.5;
+
+// Past both limits by the slack, a reading still leaves a gap.
+const _: () = assert!(MIN_GAP_DEG > 2.0 * EDGE_SLACK_DEG);
+
+const DEG_PER_TURN: f64 = 360.0;
+
+/// The rest pose, 6D: dial toward you, 12 at the top, which is 12H in
+/// Witschi's naming. Rotation 0 and tilt 0.
+pub(crate) const REST: Position = Position::H12;
+
+/// What a servo does on the stand (#3030 terms). These are roles, not bus
+/// IDs: the prototype's rotation servo is bus ID 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// Servo 1, on the stand base: turns the watch about its dial axis.
+    Rotation,
+    /// Servo 2, carried by the rotation servo: tilts the watch between
+    /// dial up and dial down.
+    Tilt,
+}
+
+/// Which way the stand turns as the servo's count rises.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Direction {
+    /// Rising counts turn the watch clockwise (rotation) or toward dial
+    /// up (tilt).
+    Forward,
+    /// Rising counts turn it anticlockwise or toward dial down.
+    Reversed,
+}
+
+impl Direction {
+    fn sign(self) -> i32 {
+        match self {
+            Direction::Forward => 1,
+            Direction::Reversed => -1,
+        }
+    }
+
+    /// The other way: Set Up's Check flips a servo that went the other way.
+    pub(crate) fn flipped(self) -> Direction {
+        match self {
+            Direction::Forward => Direction::Reversed,
+            Direction::Reversed => Direction::Forward,
+        }
+    }
+}
+
+/// Why limits can't be used.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum LimitsError {
+    /// A limit is not a finite number.
+    NotFinite,
+    /// The low limit is not below the high one.
+    Empty,
+    /// The limits leave less than [`MIN_GAP_DEG`] of the turn free.
+    GapTooSmall { gap_deg: f64 },
+}
+
+/// The angles one servo keeps between, degrees in the stand's frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Limits {
+    low_deg: f64,
+    high_deg: f64,
+}
+
+impl Limits {
+    /// Limits from `low_deg` to `high_deg`, leaving a gap of at least
+    /// [`MIN_GAP_DEG`].
+    pub(crate) fn new(low_deg: f64, high_deg: f64) -> Result<Limits, LimitsError> {
+        if !low_deg.is_finite() || !high_deg.is_finite() {
+            return Err(LimitsError::NotFinite);
+        }
+        if low_deg >= high_deg {
+            return Err(LimitsError::Empty);
+        }
+        let gap_deg = DEG_PER_TURN - (high_deg - low_deg);
+        if gap_deg < MIN_GAP_DEG {
+            return Err(LimitsError::GapTooSmall { gap_deg });
+        }
+        Ok(Limits { low_deg, high_deg })
+    }
+
+    pub(crate) fn low_deg(self) -> f64 {
+        self.low_deg
+    }
+
+    pub(crate) fn high_deg(self) -> f64 {
+        self.high_deg
+    }
+
+    /// The one angle equal to `deg` give or take whole turns that lies
+    /// inside the limits; `None` when it falls in the gap.
+    pub(crate) fn place(self, deg: f64) -> Option<f64> {
+        let placed = self.low_deg + (deg - self.low_deg).rem_euclid(DEG_PER_TURN);
+        (placed <= self.high_deg).then_some(placed)
+    }
+}
+
+/// Where a raw reading puts a servo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Reading {
+    /// Inside the limits at this angle. It can lie up to
+    /// [`EDGE_SLACK_DEG`] past a limit.
+    Inside { deg: f64 },
+    /// In the gap: moved by hand or while off. How far past the high
+    /// limit and short of the low one, degrees, both positive, so the
+    /// user can be told which end is nearer.
+    Outside {
+        past_high_deg: f64,
+        short_of_low_deg: f64,
+    },
+}
+
+/// One servo's move, as the controller is to make it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Move {
+    /// The raw count to stop at.
+    pub(crate) goal: u16,
+    /// The angle it reaches, degrees.
+    pub(crate) to_deg: f64,
+    /// The signed travel in raw counts along the way inside the limits:
+    /// the present count plus this, taken round the turn, is `goal`.
+    pub(crate) travel_counts: i32,
+    /// Whether that travel passes the encoder's seam (4095 to 0). A
+    /// servo told only the goal count would go the other way round,
+    /// through the gap; the controller must then move by steps instead,
+    /// or have its seam put inside the gap (S3a).
+    pub(crate) crosses_seam: bool,
+}
+
+/// Why a servo won't move.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PlanError {
+    /// It reads in the gap: nothing moves until the user jogs it back.
+    Outside {
+        past_high_deg: f64,
+        short_of_low_deg: f64,
+    },
+    /// The angle asked for lies in the gap.
+    Unreachable { deg: f64 },
+}
+
+/// One servo of a stand: its role, direction, zero and limits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Axis {
+    role: Role,
+    direction: Direction,
+    zero: u16,
+    limits: Limits,
+}
+
+/// Raw counts per degree, both ways round.
+fn counts_of(deg: f64) -> f64 {
+    deg * f64::from(COUNTS_PER_TURN) / DEG_PER_TURN
+}
+
+fn deg_of(counts: f64) -> f64 {
+    counts * DEG_PER_TURN / f64::from(COUNTS_PER_TURN)
+}
+
+impl Axis {
+    /// A servo whose raw count `zero` is angle 0. `None` when `zero` is
+    /// not a count of one turn.
+    pub(crate) fn new(role: Role, direction: Direction, zero: u16, limits: Limits) -> Option<Axis> {
+        (zero < COUNTS_PER_TURN).then_some(Axis {
+            role,
+            direction,
+            zero,
+            limits,
+        })
+    }
+
+    pub(crate) fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    /// Where the raw count `raw` puts the servo: one angle inside the
+    /// limits, or the gap. Counts are taken round the turn.
+    pub(crate) fn reading(&self, raw: u16) -> Reading {
+        let turn = i32::from(COUNTS_PER_TURN);
+        let from_zero =
+            (self.direction.sign() * (i32::from(raw) - i32::from(self.zero))).rem_euclid(turn);
+        let low = self.limits.low_deg - EDGE_SLACK_DEG;
+        let deg = low + (deg_of(f64::from(from_zero)) - low).rem_euclid(DEG_PER_TURN);
+        if deg <= self.limits.high_deg + EDGE_SLACK_DEG {
+            Reading::Inside { deg }
+        } else {
+            Reading::Outside {
+                past_high_deg: deg - self.limits.high_deg,
+                short_of_low_deg: self.limits.low_deg + DEG_PER_TURN - deg,
+            }
+        }
+    }
+
+    /// The raw count at angle `deg`.
+    fn raw_at(&self, deg: f64) -> u16 {
+        let turn = i32::from(COUNTS_PER_TURN);
+        let counts = self.direction.sign() * counts_of(deg).round() as i32;
+        (i32::from(self.zero) + counts).rem_euclid(turn) as u16
+    }
+
+    /// The move from `present_deg` (read from `present`) to `to_deg`.
+    fn travel(&self, present: u16, present_deg: f64, to_deg: f64) -> Move {
+        let travel_counts = self.direction.sign()
+            * (counts_of(to_deg).round() as i32 - counts_of(present_deg).round() as i32);
+        let end = i32::from(present) + travel_counts;
+        Move {
+            goal: self.raw_at(to_deg),
+            to_deg,
+            travel_counts,
+            crosses_seam: !(0..i32::from(COUNTS_PER_TURN)).contains(&end),
+        }
+    }
+
+    /// The move from raw reading `present` to angle `deg`, which is taken
+    /// round the turn to its one place inside the limits. Nothing moves
+    /// from the gap.
+    pub(crate) fn plan(&self, present: u16, deg: f64) -> Result<Move, PlanError> {
+        let present_deg = match self.reading(present) {
+            Reading::Inside { deg } => deg,
+            Reading::Outside {
+                past_high_deg,
+                short_of_low_deg,
+            } => {
+                return Err(PlanError::Outside {
+                    past_high_deg,
+                    short_of_low_deg,
+                })
+            }
+        };
+        let to_deg = self
+            .limits
+            .place(deg)
+            .ok_or(PlanError::Unreachable { deg })?;
+        Ok(self.travel(present, present_deg, to_deg))
+    }
+
+    /// A jog of `step_deg` (signed, toward dial up or clockwise when
+    /// positive) from raw reading `present`. Inside the limits it stops at
+    /// a limit rather than enter the gap. From the gap it moves by the
+    /// step, so the user can bring the stand back inside.
+    pub(crate) fn jog(&self, present: u16, step_deg: f64) -> Move {
+        match self.reading(present) {
+            Reading::Inside { deg } => {
+                let to_deg = (deg + step_deg).clamp(self.limits.low_deg, self.limits.high_deg);
+                self.travel(present, deg, to_deg)
+            }
+            Reading::Outside { past_high_deg, .. } => {
+                let deg = self.limits.high_deg + past_high_deg;
+                self.travel(present, deg, deg + step_deg)
+            }
+        }
+    }
+}
+
+/// A stand's two angles, degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Angles {
+    pub(crate) tilt_deg: f64,
+    pub(crate) rotation_deg: f64,
+}
+
+/// The ways a stand of the reference design (#3030 variant A) can hold
+/// the watch in `p`, best first; each is taken round the turn into the
+/// limits later. Upright, the rotation that brings `p`'s hour to the top
+/// from 6D. Lying, the tilt that faces the dial up or down with rotation
+/// at 0, or at 180 with the tilt reversed: turned half round, the tilt
+/// servo hangs upside down, so the same tilt faces the other way.
+pub(crate) fn ways(p: Position) -> Vec<Angles> {
+    let rest_top = REST.top_deg().unwrap_or(0.0);
+    match p.top_deg() {
+        Some(top) => vec![Angles {
+            tilt_deg: 0.0,
+            // The hour at `top` comes to the top when the watch turns
+            // clockwise by (rest_top − top): see crate::pose::turn.
+            rotation_deg: (rest_top - top).rem_euclid(DEG_PER_TURN),
+        }],
+        None => {
+            let up = if p == Position::CH { 90.0 } else { -90.0 };
+            vec![
+                Angles {
+                    tilt_deg: up,
+                    rotation_deg: 0.0,
+                },
+                Angles {
+                    tilt_deg: -up,
+                    rotation_deg: DEG_PER_TURN / 2.0,
+                },
+            ]
+        }
+    }
+}
+
+/// A position the limits miss: which servo, and the angle it needs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Unreached {
+    pub(crate) position: Position,
+    pub(crate) role: Role,
+    pub(crate) need_deg: f64,
+    pub(crate) limits: Limits,
+}
+
+/// Why a stand won't move.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum StandError {
+    /// A servo reads in the gap: nothing moves until it is jogged back.
+    Outside {
+        role: Role,
+        past_high_deg: f64,
+        short_of_low_deg: f64,
+    },
+    /// The limits don't reach the position.
+    Unreached(Unreached),
+}
+
+/// Both servos' moves, tilt then rotation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct StandMove {
+    pub(crate) tilt: Move,
+    pub(crate) rotation: Move,
+}
+
+/// A stand set up as the reference design: its rotation and tilt servos.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Stand {
+    rotation: Axis,
+    tilt: Axis,
+}
+
+impl Stand {
+    /// `None` when the two servos' roles are not rotation and tilt.
+    pub(crate) fn new(rotation: Axis, tilt: Axis) -> Option<Stand> {
+        (rotation.role == Role::Rotation && tilt.role == Role::Tilt)
+            .then_some(Stand { rotation, tilt })
+    }
+
+    /// The first of [`ways`] both limits reach, placed inside them; or
+    /// what the best way misses.
+    pub(crate) fn angles(&self, p: Position) -> Result<Angles, Unreached> {
+        let ways = ways(p);
+        for way in &ways {
+            if let (Some(tilt_deg), Some(rotation_deg)) = (
+                self.tilt.limits.place(way.tilt_deg),
+                self.rotation.limits.place(way.rotation_deg),
+            ) {
+                return Ok(Angles {
+                    tilt_deg,
+                    rotation_deg,
+                });
+            }
+        }
+        let best = ways[0];
+        let (axis, need_deg) = if self.tilt.limits.place(best.tilt_deg).is_none() {
+            (&self.tilt, best.tilt_deg)
+        } else {
+            (&self.rotation, best.rotation_deg)
+        };
+        Err(Unreached {
+            position: p,
+            role: axis.role,
+            need_deg,
+            limits: axis.limits,
+        })
+    }
+
+    /// The positions of the Positions Test and the Dynamic Poise stops
+    /// that the limits miss, in [`Position::TEN`]'s order: Set Up names
+    /// each.
+    pub(crate) fn unreached(&self) -> Vec<Unreached> {
+        Position::TEN
+            .iter()
+            .filter_map(|&p| self.angles(p).err())
+            .collect()
+    }
+
+    /// The moves from raw readings `tilt_raw` and `rotation_raw` to `p`.
+    /// Both servos are read first: if either is in the gap, nothing
+    /// moves.
+    pub(crate) fn plan(
+        &self,
+        tilt_raw: u16,
+        rotation_raw: u16,
+        p: Position,
+    ) -> Result<StandMove, StandError> {
+        for (axis, raw) in [(&self.tilt, tilt_raw), (&self.rotation, rotation_raw)] {
+            if let Reading::Outside {
+                past_high_deg,
+                short_of_low_deg,
+            } = axis.reading(raw)
+            {
+                return Err(StandError::Outside {
+                    role: axis.role,
+                    past_high_deg,
+                    short_of_low_deg,
+                });
+            }
+        }
+        let to = self.angles(p).map_err(StandError::Unreached)?;
+        let one = |axis: &Axis, raw, deg| {
+            axis.plan(raw, deg).map_err(|e| match e {
+                PlanError::Outside {
+                    past_high_deg,
+                    short_of_low_deg,
+                } => StandError::Outside {
+                    role: axis.role,
+                    past_high_deg,
+                    short_of_low_deg,
+                },
+                PlanError::Unreachable { deg } => StandError::Unreached(Unreached {
+                    position: p,
+                    role: axis.role,
+                    need_deg: deg,
+                    limits: axis.limits,
+                }),
+            })
+        };
+        Ok(StandMove {
+            tilt: one(&self.tilt, tilt_raw, to.tilt_deg)?,
+            rotation: one(&self.rotation, rotation_raw, to.rotation_deg)?,
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "geometry_tests.rs"]
+mod tests;
