@@ -2508,9 +2508,9 @@ impl TimegrapherApp {
             self.bench.take.position,
         );
         self.bench.take.opened_positions = Some(self.positions_now());
-        // The headphones' whine lines are found whatever the take reads
-        // through (Hugh 143 on #3028).
-        self.bench.recording.live = Some(live.finding_whine());
+        // An opened take is never listened to again (only a paused
+        // Listen resumes), so it never looks for the whine (Vernon 228).
+        self.bench.recording.live = Some(live);
         self.bench.recording.take_no += 1;
         // The opened take's labels, not those drawn while it opened
         // (Walter's HOLD on #1239).

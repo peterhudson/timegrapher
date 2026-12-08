@@ -429,8 +429,6 @@ mod tests {
         assert!((rms(end) - 0.5 / 2f32.sqrt()).abs() < 0.01, "{}", rms(end));
     }
 
-    /// Letting go of the ear stops it: the output plays silence at once,
-    /// and the input's sound is no longer held.
     /// Headphones off and on again mid-take (Vernon 228, Norm 161 on
     /// #3028): the filter missed the sound between, so it warms again
     /// before it takes anything out. What is heard is never louder than
@@ -482,6 +480,8 @@ mod tests {
         assert!(end < 0.05 * raw, "the whine goes again: {end}");
     }
 
+    /// Letting go of the ear stops it: the output plays silence at once,
+    /// and the input's sound is no longer held.
     #[test]
     fn hearing_stops_when_the_ear_is_let_go() {
         let tap = Tap::new(48_000);

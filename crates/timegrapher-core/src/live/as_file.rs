@@ -633,6 +633,23 @@ mod tests {
         assert!(live.whine_finder.is_some());
     }
 
+    /// The off take's whine search starts its block again at a pause
+    /// (Vernon 228 on #3028): no block spans the break, so the first r
+    /// after a Resume is named a whole block after it.
+    #[test]
+    fn the_whine_search_starts_its_block_again_at_a_pause() {
+        let x = whined_parts();
+        let fs = 48_000;
+        let mut live = LiveAnalyzer::new(fs, LiveConfig::default()).finding_whine();
+        live.push(&x[..5 * fs as usize]);
+        live.skip(1.0);
+        let after = &x[5 * fs as usize..];
+        live.push(&after[..(9.9 * f64::from(fs)) as usize]);
+        assert_eq!(live.whine_ratio(), None, "9.9 s after the pause");
+        live.push(&after[(9.9 * f64::from(fs)) as usize..10 * fs as usize]);
+        assert!(live.whine_ratio().is_some(), "10 s after the pause");
+    }
+
     /// A take kept in two files with no break between them (the recorder
     /// starts a new file each hour of unbroken sound) is one recording to
     /// the USB whine filter (Vernon 225 and Norm 160 on #3024): the saved

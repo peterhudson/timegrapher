@@ -406,3 +406,22 @@ fn a_followers_warm_up_is_summed_as_it_comes() {
     assert!(c.running());
     assert!(c.warming.is_none());
 }
+
+/// A cut during the warm-up starts it again (Vernon 228 on #3028): the
+/// sums never span two recordings, so the lines come in only a whole
+/// [`USB_WHINE_WARM_S`] after the cut.
+#[test]
+fn a_cut_during_the_warm_up_starts_it_again() {
+    let x = whined(28_800, 3.0, 3.0, 20.0, 0.003, 48_000);
+    let mut c = Canceller::following(FS);
+    c.follow(1.0 + 20e-6);
+    let half = (0.5 * FS) as usize;
+    let warm = (USB_WHINE_WARM_S * FS) as usize;
+    c.filtered(&x[..half]);
+    c.cut_here();
+    assert!(c.warming.is_none(), "the sums start again");
+    c.filtered(&x[half..half + warm - 1]);
+    assert!(!c.running(), "still warming, a sample short of a warm-up");
+    c.filtered(&x[half + warm - 1..half + warm]);
+    assert!(c.running());
+}
