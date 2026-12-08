@@ -1,0 +1,490 @@
+use super::*;
+use crate::pose::{turn, Turn};
+
+fn limits(low: f64, high: f64) -> Limits {
+    Limits::new(low, high).unwrap()
+}
+
+fn axis(role: Role, direction: Direction, zero: u16, low: f64, high: f64) -> Axis {
+    Axis::new(role, direction, zero, limits(low, high)).unwrap()
+}
+
+/// Servos with their limits on either side of the encoder's seam, either
+/// direction, near and far from it, and the widest limits allowed.
+fn axes() -> Vec<Axis> {
+    let widest = DEG_PER_TURN - MIN_GAP_DEG;
+    let mut out = Vec::new();
+    for direction in [Direction::Forward, Direction::Reversed] {
+        for zero in [0, 7, 2048, 4000, 4095] {
+            for (low, high) in [
+                (-170.0, 170.0),
+                (-45.0, 300.0),
+                (-90.0, 90.0),
+                (-widest / 2.0, widest / 2.0),
+                (10.0, 20.0),
+                (-300.0, -30.0),
+            ] {
+                out.push(axis(Role::Rotation, direction, zero, low, high));
+            }
+        }
+    }
+    out
+}
+
+fn inside(a: &Axis, raw: u16) -> f64 {
+    match a.reading(raw) {
+        Reading::Inside { deg } => deg,
+        r => panic!("{raw} reads {r:?} on {a:?}"),
+    }
+}
+
+/// #3030 "Tests asked for": every raw count maps to one angle inside the
+/// limits or to the gap. An angle inside lies within the limits (give or
+/// take the edge slack) and leads back to the same count; the counts
+/// inside cover the limits' span, and the rest are the gap.
+#[test]
+fn every_raw_count_reads_one_angle_inside_or_the_gap() {
+    for a in axes() {
+        let l = a.limits();
+        let mut n_inside = 0;
+        for raw in 0..COUNTS_PER_TURN {
+            match a.reading(raw) {
+                Reading::Inside { deg } => {
+                    n_inside += 1;
+                    assert!(
+                        deg >= l.low_deg() - EDGE_SLACK_DEG && deg <= l.high_deg() + EDGE_SLACK_DEG,
+                        "{raw} -> {deg} on {a:?}"
+                    );
+                    assert_eq!(a.raw_at(deg), raw, "{deg} on {a:?}");
+                    // No other turn of that angle is inside too.
+                    for other in [deg - DEG_PER_TURN, deg + DEG_PER_TURN] {
+                        assert!(
+                            other < l.low_deg() - EDGE_SLACK_DEG
+                                || other > l.high_deg() + EDGE_SLACK_DEG
+                        );
+                    }
+                }
+                Reading::Outside {
+                    past_high_deg,
+                    short_of_low_deg,
+                } => {
+                    assert!(past_high_deg > EDGE_SLACK_DEG, "{raw} on {a:?}");
+                    assert!(short_of_low_deg > 0.0, "{raw} on {a:?}");
+                    let gap = DEG_PER_TURN - (l.high_deg() - l.low_deg());
+                    assert!(
+                        (past_high_deg + short_of_low_deg - gap).abs() < 1e-9,
+                        "{raw} on {a:?}"
+                    );
+                }
+            }
+        }
+        let span = counts_of(l.high_deg() - l.low_deg() + 2.0 * EDGE_SLACK_DEG);
+        assert!(
+            (f64::from(n_inside) - span).abs() <= 1.0,
+            "{n_inside} counts inside, span {span} counts, on {a:?}"
+        );
+    }
+}
+
+/// The servo's zero reads 0°, and the count rising turns the angle the
+/// way its direction says.
+#[test]
+fn the_zero_reads_zero_and_the_direction_sets_the_sign() {
+    let fwd = axis(Role::Tilt, Direction::Forward, 4000, -100.0, 100.0);
+    let rev = axis(Role::Tilt, Direction::Reversed, 4000, -100.0, 100.0);
+    assert_eq!(fwd.reading(4000), Reading::Inside { deg: 0.0 });
+    // 4000 + 1024 counts wraps to 928: a quarter turn.
+    assert_eq!(fwd.reading(928), Reading::Inside { deg: 90.0 });
+    assert_eq!(rev.reading(928), Reading::Inside { deg: -90.0 });
+    assert_eq!(rev.reading(4000 - 1024), Reading::Inside { deg: 90.0 });
+    assert_eq!(Direction::Forward.flipped(), Direction::Reversed);
+    assert_eq!(Direction::Reversed.flipped(), Direction::Forward);
+}
+
+/// #3030 "Tests asked for": a planned move never crosses the gap. From
+/// every count inside to angles all round the turn, the move ends inside
+/// the limits at the count its angle reads, and the way it travels stays
+/// inside them: it starts and ends inside, and the limits are one
+/// stretch with the gap outside it.
+#[test]
+fn no_planned_move_crosses_the_gap() {
+    let turn = i32::from(COUNTS_PER_TURN);
+    for a in axes() {
+        let l = a.limits();
+        for raw in (0..COUNTS_PER_TURN).step_by(37) {
+            let Reading::Inside { deg: from } = a.reading(raw) else {
+                continue;
+            };
+            for want in (-720..=720).step_by(15).map(f64::from) {
+                match a.plan(raw, want) {
+                    Ok(m) => {
+                        assert!(m.to_deg >= l.low_deg() && m.to_deg <= l.high_deg());
+                        let turns = (m.to_deg - want) / DEG_PER_TURN;
+                        assert!(
+                            (turns - turns.round()).abs() < 1e-9,
+                            "{want} -> {}",
+                            m.to_deg
+                        );
+                        assert!((inside(&a, m.goal) - m.to_deg).abs() < deg_of(1.0));
+                        // The travel is the change of angle in counts,
+                        // never the other way round the turn.
+                        let travel = deg_of(f64::from(a.direction.sign() * m.travel_counts));
+                        assert!(
+                            (travel - (m.to_deg - from)).abs() < deg_of(1.0),
+                            "{from} to {} travels {travel} on {a:?}",
+                            m.to_deg
+                        );
+                        assert_eq!(
+                            (i32::from(raw) + m.travel_counts).rem_euclid(turn),
+                            i32::from(m.goal)
+                        );
+                        let end = i32::from(raw) + m.travel_counts;
+                        assert_eq!(m.crosses_seam, !(0..turn).contains(&end));
+                    }
+                    Err(PlanError::Unreachable { deg }) => {
+                        assert_eq!(deg, want);
+                        assert_eq!(l.place(want), None);
+                    }
+                    Err(e) => panic!("{e:?} from {raw} on {a:?}"),
+                }
+            }
+        }
+    }
+}
+
+impl Reading {
+    fn deg(self) -> f64 {
+        match self {
+            Reading::Inside { deg } => deg,
+            Reading::Outside { .. } => f64::NAN,
+        }
+    }
+}
+
+/// The shorter way round would cross the gap: limits ±170°, from +160°
+/// to −160° the move goes 320° anticlockwise, not 40° clockwise through
+/// the gap. A planner that took the shorter way fails here.
+#[test]
+fn a_move_takes_the_long_way_round_rather_than_cross_the_gap() {
+    let a = axis(Role::Rotation, Direction::Forward, 2048, -170.0, 170.0);
+    let at_160 = a.raw_at(160.0);
+    let m = a.plan(at_160, -160.0).unwrap();
+    assert_eq!(m.to_deg, -160.0);
+    assert!(m.travel_counts < 0);
+    assert!((deg_of(f64::from(m.travel_counts)) + 320.0).abs() < deg_of(1.0));
+    // Asked as +200°, the same place: still the way inside the limits.
+    assert_eq!(a.plan(at_160, 200.0).unwrap(), m);
+}
+
+/// The encoder's seam (4095 to 0) inside the limits: the move across it
+/// is marked, so the controller doesn't send the servo the other way
+/// round through the gap.
+#[test]
+fn a_move_across_the_encoders_seam_is_marked() {
+    let a = axis(Role::Rotation, Direction::Forward, 0, -170.0, 170.0);
+    let m = a.plan(a.raw_at(-10.0), 10.0).unwrap();
+    assert!(m.crosses_seam);
+    assert_eq!(m.goal, a.raw_at(10.0));
+    assert!(m.travel_counts > 0);
+    let n = a.plan(a.raw_at(10.0), 20.0).unwrap();
+    assert!(!n.crosses_seam);
+}
+
+/// #3030 "Tests asked for": recovery from a start in the gap. Nothing is
+/// planned from there, on either servo; a jog moves it by the step, and
+/// jogging toward the nearer limit brings it back inside, after which
+/// moves plan again.
+#[test]
+fn from_the_gap_nothing_moves_until_it_is_jogged_back() {
+    let rot = axis(Role::Rotation, Direction::Reversed, 3000, -170.0, 170.0);
+    let tilt = axis(Role::Tilt, Direction::Forward, 1000, -100.0, 100.0);
+    let stand = Stand::new(rot, tilt).unwrap();
+    // 175°: 5° past the high limit, 15° short of the low one.
+    let lost = rot.raw_at(175.0);
+    let Reading::Outside {
+        past_high_deg,
+        short_of_low_deg,
+    } = rot.reading(lost)
+    else {
+        panic!("175° reads inside")
+    };
+    assert!((past_high_deg - 5.0).abs() < deg_of(1.0));
+    assert!((short_of_low_deg - 15.0).abs() < deg_of(1.0));
+    assert!(matches!(
+        rot.plan(lost, 0.0),
+        Err(PlanError::Outside { .. })
+    ));
+    let home = tilt.raw_at(0.0);
+    assert!(matches!(
+        stand.plan(home, lost, REST),
+        Err(StandError::Outside {
+            role: Role::Rotation,
+            ..
+        })
+    ));
+    // The tilt servo lost instead: the same.
+    let tilt_lost = tilt.raw_at(150.0);
+    assert!(matches!(
+        stand.plan(tilt_lost, rot.raw_at(0.0), REST),
+        Err(StandError::Outside {
+            role: Role::Tilt,
+            ..
+        })
+    ));
+    // Jog back toward the high limit, 1° at a time.
+    let mut raw = lost;
+    let mut jogs = 0;
+    while let Reading::Outside { .. } = rot.reading(raw) {
+        raw = rot.jog(raw, -1.0).goal;
+        jogs += 1;
+        assert!(jogs <= 5, "still outside after {jogs} jogs");
+    }
+    assert!(stand.plan(home, raw, Position::H9).is_ok());
+}
+
+/// A jog inside the limits stops at the limit rather than enter the gap.
+#[test]
+fn a_jog_stops_at_the_limit() {
+    let a = axis(Role::Rotation, Direction::Forward, 100, -170.0, 170.0);
+    let m = a.jog(a.raw_at(165.0), 15.0);
+    assert_eq!(m.to_deg, 170.0);
+    assert!((a.reading(m.goal).deg() - 170.0).abs() < deg_of(1.0));
+    let m = a.jog(a.raw_at(-169.0), -5.0);
+    assert_eq!(m.to_deg, -170.0);
+    let m = a.jog(a.raw_at(0.0), 0.1);
+    assert!((m.to_deg - 0.1).abs() < 1e-9);
+}
+
+/// A jog never moves against its button: from a reading in the slack
+/// past a limit, a jog further out moves nothing and a jog back in moves
+/// by its step (math ruling on #3032). Clamping to the limit instead
+/// would pull it back the wrong way.
+#[test]
+fn a_jog_from_past_a_limit_never_moves_against_its_button() {
+    let a = axis(Role::Tilt, Direction::Forward, 1000, -90.0, 90.0);
+    for (past, out) in [(90.0 + 0.6, 1.0), (-90.0 - 0.6, -1.0)] {
+        let raw = a.raw_at(past);
+        let deg = a.reading(raw).deg();
+        assert!((deg - past).abs() < deg_of(1.0), "{past} reads {deg}");
+        for step in [0.1, 1.0, 15.0] {
+            let m = a.jog(raw, out * step);
+            assert_eq!(m.travel_counts, 0, "{past} jogged out by {step}");
+            assert_eq!(m.goal, raw);
+            let m = a.jog(raw, -out * step);
+            assert_eq!(
+                m.travel_counts.signum(),
+                -(out as i32),
+                "{past} back by {step}"
+            );
+            assert!(
+                (m.to_deg - (deg - out * step)).abs() < 1e-9,
+                "{past} back by {step} reaches {}",
+                m.to_deg
+            );
+        }
+    }
+}
+
+/// A jog from the gap starts where the servo reads and stops at the
+/// first limit it reaches, either way, however big the step: it never
+/// runs on through the limits (code review on #3032).
+#[test]
+fn a_jog_from_the_gap_stops_at_the_first_limit() {
+    let a = axis(Role::Rotation, Direction::Forward, 2048, -170.0, 170.0);
+    let lost = a.raw_at(175.0);
+    // From where it reads: 1° back is 174°, still in the gap.
+    let m = a.jog(lost, -1.0);
+    assert!((m.to_deg - 174.0).abs() < deg_of(1.0), "{}", m.to_deg);
+    let Reading::Outside { past_high_deg, .. } = a.reading(m.goal) else {
+        panic!("174° reads inside")
+    };
+    assert!((past_high_deg - 4.0).abs() < deg_of(1.0));
+    // A big step back stops at the high limit, 5° away.
+    let m = a.jog(lost, -400.0);
+    assert!((deg_of(f64::from(m.travel_counts)) + 5.0).abs() < deg_of(1.0));
+    assert!((a.reading(m.goal).deg() - 170.0).abs() < deg_of(1.0));
+    // Forward, it crosses the rest of the gap to the low limit, 15° on.
+    let m = a.jog(lost, 400.0);
+    assert!((deg_of(f64::from(m.travel_counts)) - 15.0).abs() < deg_of(1.0));
+    assert!((a.reading(m.goal).deg() + 170.0).abs() < deg_of(1.0));
+}
+
+/// A step that is not a finite number moves nothing, inside or from the
+/// gap (a typed "nan" parses as one).
+#[test]
+fn a_jog_by_a_step_that_is_not_a_number_moves_nothing() {
+    let a = axis(Role::Rotation, Direction::Reversed, 100, -170.0, 170.0);
+    for at in [100.0, -169.0, 175.0, 185.0] {
+        let raw = a.raw_at(at);
+        for step in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let m = a.jog(raw, step);
+            assert_eq!(m.travel_counts, 0, "{step} from {at}");
+            assert_eq!(m.goal, raw, "{step} from {at}");
+            assert!(!m.crosses_seam);
+        }
+    }
+}
+
+/// A stand reads both servos before anything else: with the rotation
+/// servo in the gap, a position its limits miss is still "outside" (jog
+/// it back), not "unreached" (change the limits).
+#[test]
+fn a_servo_in_the_gap_comes_before_a_position_out_of_reach() {
+    let s = stand((-170.0, 170.0), (-100.0, 100.0));
+    let lost = s.rotation.raw_at(175.0);
+    assert!(matches!(
+        s.plan(s.tilt.raw_at(0.0), lost, Position::H6),
+        Err(StandError::Outside {
+            role: Role::Rotation,
+            ..
+        })
+    ));
+    assert!(matches!(
+        s.plan(s.tilt.raw_at(150.0), s.rotation.raw_at(0.0), Position::H6),
+        Err(StandError::Outside {
+            role: Role::Tilt,
+            ..
+        })
+    ));
+}
+
+/// Limits must leave a gap of at least MIN_GAP_DEG and be in order.
+#[test]
+fn limits_must_leave_the_gap() {
+    assert_eq!(Limits::new(10.0, 10.0), Err(LimitsError::Empty));
+    assert_eq!(Limits::new(20.0, 10.0), Err(LimitsError::Empty));
+    assert_eq!(Limits::new(f64::NAN, 10.0), Err(LimitsError::NotFinite));
+    assert_eq!(
+        Limits::new(-180.0, 180.0),
+        Err(LimitsError::GapTooSmall { gap_deg: 0.0 })
+    );
+    let widest = DEG_PER_TURN - MIN_GAP_DEG;
+    assert!(Limits::new(0.0, widest).is_ok());
+    assert!(Limits::new(0.0, widest + 0.1).is_err());
+    assert!(Axis::new(
+        Role::Tilt,
+        Direction::Forward,
+        COUNTS_PER_TURN,
+        limits(0.0, 10.0)
+    )
+    .is_none());
+}
+
+fn stand(rot: (f64, f64), tilt: (f64, f64)) -> Stand {
+    Stand::new(
+        axis(Role::Rotation, Direction::Forward, 1234, rot.0, rot.1),
+        axis(Role::Tilt, Direction::Reversed, 3210, tilt.0, tilt.1),
+    )
+    .unwrap()
+}
+
+/// #3030's table: 6D at rest, 3D 90° clockwise, 12D 180°, 9D 90°
+/// anticlockwise, dial up and down by tilt ±90°.
+#[test]
+fn the_positions_sit_at_the_specs_angles() {
+    let s = stand((-170.0, 180.0), (-100.0, 100.0));
+    let at = |p| s.angles(p).unwrap();
+    let a = |tilt_deg, rotation_deg| Angles {
+        tilt_deg,
+        rotation_deg,
+    };
+    assert_eq!(REST, Position::H12);
+    assert_eq!(at(Position::H12), a(0.0, 0.0)); // 6D
+    assert_eq!(at(Position::H9), a(0.0, 90.0)); // 3D
+    assert_eq!(at(Position::H6), a(0.0, 180.0)); // 12D
+    assert_eq!(at(Position::H3), a(0.0, -90.0)); // 9D
+    assert_eq!(at(Position::CH), a(90.0, 0.0));
+    assert_eq!(at(Position::CB), a(-90.0, 0.0));
+}
+
+/// The rotations come from core's position list, not a second table:
+/// from one upright position to the next, the rotation changes by the
+/// turn crate::pose gives, and the Dynamic Poise stops are 45° apart.
+#[test]
+fn rotations_follow_the_poses_turns() {
+    let s = stand((-1.0, 348.0), (-100.0, 100.0));
+    for a in Position::UPRIGHT {
+        for b in Position::UPRIGHT {
+            let d = s.angles(b).unwrap().rotation_deg - s.angles(a).unwrap().rotation_deg;
+            let want = match turn(a, b) {
+                Some(Turn::Rotate { deg }) => deg,
+                None => 0.0,
+                t => panic!("{t:?}"),
+            };
+            assert_eq!((d - want).rem_euclid(DEG_PER_TURN), 0.0, "{a:?} to {b:?}");
+        }
+    }
+    let stops: Vec<f64> = Position::UPRIGHT
+        .iter()
+        .map(|&p| s.angles(p).unwrap().rotation_deg)
+        .collect();
+    assert_eq!(stops, [90.0, 135.0, 180.0, 225.0, 270.0, 315.0, 0.0, 45.0]);
+}
+
+/// Where an angle can be reached two ways, the one inside the limits:
+/// 12D is +180° with room clockwise, −180° with room anticlockwise.
+#[test]
+fn a_position_is_taken_the_way_inside_the_limits() {
+    let cw = stand((-85.0, 265.0), (-100.0, 100.0));
+    let acw = stand((-265.0, 85.0), (-100.0, 100.0));
+    assert_eq!(cw.angles(Position::H6).unwrap().rotation_deg, 180.0);
+    assert_eq!(acw.angles(Position::H6).unwrap().rotation_deg, -180.0);
+    assert!(cw.angles(Position::H3).is_err());
+    assert_eq!(acw.angles(Position::H3).unwrap().rotation_deg, -90.0);
+}
+
+/// Lying flat with rotation 0 out of reach, turned half round with the
+/// tilt reversed: the tilt servo then hangs upside down.
+#[test]
+fn dial_up_turned_half_round_reverses_the_tilt() {
+    let s = stand((90.0, 270.0), (-100.0, 100.0));
+    let du = s.angles(Position::CH).unwrap();
+    assert_eq!((du.tilt_deg, du.rotation_deg), (-90.0, 180.0));
+    let dd = s.angles(Position::CB).unwrap();
+    assert_eq!((dd.tilt_deg, dd.rotation_deg), (90.0, 180.0));
+}
+
+/// The reach check names each position the limits miss, the servo and
+/// the angle it needs: limits stopping at ±170° miss 12D (180°).
+#[test]
+fn the_reach_check_names_what_the_limits_miss() {
+    let s = stand((-170.0, 170.0), (-100.0, 100.0));
+    let missed = s.unreached();
+    assert_eq!(missed.len(), 1, "{missed:?}");
+    assert_eq!(missed[0].position, Position::H6);
+    assert_eq!(missed[0].role, Role::Rotation);
+    assert_eq!(missed[0].need_deg, 180.0);
+    assert_eq!(missed[0].limits, limits(-170.0, 170.0));
+    assert!(matches!(
+        s.plan(s.tilt.raw_at(0.0), s.rotation.raw_at(0.0), Position::H6),
+        Err(StandError::Unreached(u)) if u == missed[0]
+    ));
+    // Tilt that can't lie flat misses both, named on the tilt servo.
+    let flat = stand((-170.0, 180.0), (-45.0, 45.0));
+    let missed = flat.unreached();
+    assert_eq!(
+        missed
+            .iter()
+            .map(|u| (u.position, u.role))
+            .collect::<Vec<_>>(),
+        [(Position::CH, Role::Tilt), (Position::CB, Role::Tilt)]
+    );
+    assert_eq!(missed[0].need_deg, 90.0);
+    // The owner's 315° of rotation from 6D reaches every stop.
+    assert!(stand((-45.0, 270.0), (-90.0, 90.0)).unreached().is_empty());
+}
+
+/// A stand move plans both servos to the position from their readings.
+#[test]
+fn a_stand_move_reaches_the_position() {
+    let s = stand((-45.0, 270.0), (-95.0, 95.0));
+    let (t0, r0) = (s.tilt.raw_at(0.0), s.rotation.raw_at(0.0));
+    for p in Position::TEN {
+        let m = s.plan(t0, r0, p).unwrap();
+        let want = s.angles(p).unwrap();
+        assert_eq!(m.tilt.to_deg, want.tilt_deg, "{p:?}");
+        assert_eq!(m.rotation.to_deg, want.rotation_deg, "{p:?}");
+        assert_eq!(s.tilt.reading(m.tilt.goal).deg(), want.tilt_deg, "{p:?}");
+    }
+    assert!(Stand::new(s.tilt, s.rotation).is_none());
+}
