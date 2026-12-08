@@ -217,14 +217,16 @@ whine filter: it finds the steady tones some USB stands add at 1 to 8 kHz,
 1 kHz apart on the sound card's clock, and takes each out over a band 0.1 Hz
 wide. Nothing is taken out until a 10 s block of sound shows the tones
 (the first block accepted, the first 10 s when the whine is there from the
-start), so the sound before it is read as it came; after each later part or
-listed break the filter keeps the card's clock, fits the tones over the
-first second as it came, then takes them out again. It runs forward across
-the take's parts and breaks in the same way live and saved, so a reading
-live and the saved take's agree. A known limit (#3025): a file's drop beat
-error can follow the sound of its first seconds, and those are read as they
-came, so on a watch whose beat error has two near-equal modes the filter
-can leave a part in the mode its whined start gives. Every reading of the take uses it:
+start), so the sound before it is read as it came; after each break the
+take lists (a pause is one; a new hourly file in unbroken sound is not)
+the filter keeps the card's clock, fits the tones over the first second as
+it came, then takes them out again. It runs forward across the take's files
+and breaks in the same way live and saved, so a reading live and the saved
+take's agree. A known limit (#3025): a reading's drop beat error can follow
+the sound of the first seconds its template is built from, and the take's
+first seconds and the first second after a break are read as they came, so
+on a watch whose beat error has two near-equal modes the filter can leave
+a reading in the mode its whined start gives. Every reading of the take uses it:
 beats, rate, amplitude, beat error, the profiles, the signal figure and
 the shape. Its clipping and its USB-line clock are read on the sound as
 it came. Absent, or `"off"`,
