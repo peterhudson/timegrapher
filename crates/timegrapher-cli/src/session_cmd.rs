@@ -1070,8 +1070,9 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
     let report = session::evaluate(&readings);
     let bph = readings.first().and_then(Reading::rate);
     let files: Vec<PathBuf> = m.recordings.iter().map(|e| base.join(&e.file)).collect();
+    let read_with = stream_config(&ctx)?.0;
     let settings = serde_json::json!({
-        "bph": stream_config(&ctx)?.0.analysis.bph,
+        "bph": read_with.analysis.bph,
         "lift_deg": o.lift(&m, cal),
         "calibre": cal.map(|c| c.name.as_str()),
         "calibre_notes": calibre_notes,
@@ -1080,6 +1081,7 @@ pub fn run(paths: &[PathBuf], o: &Options) -> Result<(), String> {
         "cycles": cycles_on(o, &m),
         "analysis_only": kept_note(&base, &m),
     });
+    let settings = crate::output::with_usb_whine(settings, read_with.analysis.usb_whine);
     let s = Session {
         schema: format!(
             "timegrapher.session/{}",

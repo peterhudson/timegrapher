@@ -564,6 +564,90 @@ mod tests {
         }
     }
 
+    /// With the filter on, live goes on filtering after its template is
+    /// built again and its reading taken over, and after a beat rate
+    /// change it goes back on; and it judges its beats' clipping on the
+    /// sound as it came, as a saved take does (Vernon 225 on #3024): over
+    /// 120 s of a watch clipped at 1.3 times its peak under a whine, the
+    /// same beats clip with the filter on as off.
+    #[test]
+    fn live_through_the_whine_filter_judges_clipping_on_the_sound_as_it_came() {
+        use crate::whine::{Notches, UsbWhine};
+        let cfg = crate::synth::SynthConfig {
+            duration_s: 120.0,
+            bph: 28_800,
+            ..Default::default()
+        };
+        let mut x = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+        let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+        for (i, v) in x.iter_mut().enumerate() {
+            let t = i as f64 / 48_000.0;
+            let whine: f64 = (1..=8)
+                .map(|k| 0.01 * (2.0 * std::f64::consts::PI * 1000.0 * k as f64 * t).sin())
+                .sum();
+            *v = (*v / peak * 1.3 + whine as f32).clamp(-1.0, 1.0);
+        }
+        let read = |usb_whine| {
+            let mut c = LiveConfig::default();
+            c.analysis.usb_whine = usb_whine;
+            let mut live = LiveAnalyzer::new(48_000, c);
+            for c in x.chunks(4_800) {
+                live.push(c);
+            }
+            live
+        };
+        let (off, on) = (read(UsbWhine::Off), read(UsbWhine::V1));
+        assert!(on.template_settled(), "the template was built again");
+        let filtered = Notches::v1(48_000.0).filtered(&x);
+        let held = on.sound(119.0, 1.0).expect("the last second is held");
+        assert!(
+            held.iter()
+                .zip(&filtered[119 * 48_000..])
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "live still filters after the reading read again took over"
+        );
+        let (a, b) = (off.clipped_beats(), on.clipped_beats());
+        assert!(a.len() > 400, "{} beats clip", a.len());
+        assert_eq!(b.len(), a.len());
+        for (a, b) in a.iter().zip(b) {
+            assert!((a - b).abs() < 1e-4, "{a} against {b}");
+        }
+    }
+
+    /// A beat rate changed and set back brings the reading from before the
+    /// change back (#1949): it goes on filtering the sound as the one it
+    /// stands in for did.
+    #[test]
+    fn the_reading_back_from_a_rate_change_goes_on_filtering() {
+        use crate::whine::{Notches, UsbWhine};
+        let x = whined_parts();
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.usb_whine = UsbWhine::V1;
+        let mut live = LiveAnalyzer::new(48_000, cfg);
+        let s = |t: usize| t * 48_000;
+        for c in x[..s(40)].chunks(4_800) {
+            live.push(c);
+        }
+        assert!(!live.set_bph(Some(21_600)));
+        assert!(live.holds_reading());
+        for c in x[s(40)..s(50)].chunks(4_800) {
+            live.push(c);
+        }
+        assert!(live.set_bph(None), "the reading from before comes back");
+        assert!(!live.holds_reading());
+        for c in x[s(50)..].chunks(4_800) {
+            live.push(c);
+        }
+        let filtered = Notches::v1(48_000.0).filtered(&x);
+        let held = live.sound(59.0, 1.0).expect("the last second is held");
+        assert!(
+            held.iter()
+                .zip(&filtered[s(59)..])
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "the reading back filters the sound"
+        );
+    }
+
     fn watch(bph: u32) -> Vec<f32> {
         let cfg = SynthConfig {
             duration_s: 20.0,

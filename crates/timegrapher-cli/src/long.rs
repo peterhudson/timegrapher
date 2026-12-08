@@ -630,6 +630,8 @@ fn read_take(
     cfg.analysis.lift_known = set.analysis.lift_known;
     cfg.analysis.escape_teeth = set.analysis.escape_teeth;
     cfg.analysis.amplitude.escapement = set.analysis.amplitude.escapement;
+    // Read through the filter its session file keeps (#3015).
+    cfg.analysis.usb_whine = set.analysis.usb_whine;
     if lift.is_none() && m.lift.is_none() {
         if let Some(note) = resolved_train.lift_default_note(None) {
             eprintln!("{note}");
@@ -861,7 +863,7 @@ pub fn run(
     });
     let summary = crate::output::to_json(
         "long",
-        crate::output::input(&files, settings),
+        crate::output::input_read(&files, settings, cfg.analysis.usb_whine),
         &Summary::from(&rep),
     )?;
     io(

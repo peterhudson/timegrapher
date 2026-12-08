@@ -216,11 +216,10 @@ stands; older builds ignore the key.
 whine filter: narrow notches at 1 to 8 kHz, nominal 20 Hz wide, that take
 out the steady tones some USB stands add 1 kHz apart. It is run forward
 from the take's first sample, across its parts and breaks, so a reading
-live and the saved take's agree. The app writes it when the input's
-Reduce USB Whine is on as Listen starts, and keeps it for the whole take.
-Every reading of the take uses it: beats, rate, amplitude, beat error,
-the profiles, the signal figure and the shape. Its clipping and its
-USB-line clock are read on the sound as it came. Absent, or `"off"`,
+live and the saved take's agree. Every reading of the take uses it:
+beats, rate, amplitude, beat error, the profiles, the signal figure and
+the shape. Its clipping and its USB-line clock are read on the sound as
+it came. Absent, or `"off"`,
 reads the sound as it came, as every take kept before it does. Older
 builds refuse a session file with the key, so a take never reads
 differently unseen.

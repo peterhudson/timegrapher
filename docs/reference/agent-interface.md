@@ -67,8 +67,10 @@ version 1. `input.files[].recording` appears when the recording has a
 provenance sidecar (`take.wav.json`, written by `doctor --save`), carrying
 the device, its configuration and the mixer settings at the time.
 
-The additive `input.settings.usb_whine` field (`"v1"`, #3015) appears only for a
-take whose session file keeps `usb_whine = "v1"`: its beats were read through
+The additive `input.settings.usb_whine` field (`"v1"`, #3015) appears in the
+`analyze`, `shape`, `profile`, `session` and `long` documents (and in
+`analysis.json`'s header `settings`) only for a take whose session file
+keeps `usb_whine = "v1"`: its beats were read through
 narrow notches at 1 to 8 kHz (nominal 20 Hz wide) that take out the steady
 whine some USB stands add. Clipping and the USB-line clock are read on the
 sound as it came. Absent means the sound was read as it came.

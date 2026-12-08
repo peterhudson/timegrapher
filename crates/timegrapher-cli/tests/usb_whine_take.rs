@@ -1,6 +1,7 @@
 //! A take whose session file keeps `usb_whine = "v1"` is read through the
-//! USB whine filter (#3015), and `analyze` says so in its settings; a take
-//! without it, and any other recording, is read as the sound came.
+//! USB whine filter (#3015), and `analyze`, `session` and `long` say so in
+//! their settings; a take without it, and any other recording, is read as
+//! the sound came.
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -46,4 +47,51 @@ fn analyze_reads_a_take_through_the_filter_its_session_file_keeps() {
     assert!(settings(&wav).get("usb_whine").is_none());
     let (_said_off, wav) = take("said-off", "usb_whine = \"off\"");
     assert!(settings(&wav).get("usb_whine").is_none());
+}
+
+/// `session` and `long` read the take through the filter too, and say so
+/// beside their readings, as `analyze` does (Max 133 on #3024): the same
+/// sound read with it on gives other figures than with it off.
+#[test]
+fn session_and_long_say_the_filter_a_take_is_read_through() {
+    let mut read = Vec::new();
+    for (name, fields, said) in [
+        ("on-reports", "usb_whine = \"v1\"", Some("v1")),
+        ("off-reports", "", None),
+    ] {
+        let (dir, wav) = take(name, fields);
+        let session = doc(&[
+            "session".as_ref(),
+            dir.0.as_os_str(),
+            "--json".as_ref(),
+            "--settle=2".as_ref(),
+        ]);
+        let long = doc(&["long".as_ref(), wav.as_os_str(), "--json".as_ref()]);
+        for (kind, d) in [("session", &session), ("long", &long)] {
+            let s = &d["input"]["settings"];
+            assert_eq!(
+                s.get("usb_whine").and_then(|v| v.as_str()),
+                said,
+                "{kind}, {name}: {s}"
+            );
+        }
+        read.push((figures(session), figures(long)));
+        drop(dir);
+    }
+    assert_ne!(read[0].0, read[1].0, "session reads through the filter");
+    assert_ne!(read[0].1, read[1].1, "long reads through the filter");
+}
+
+fn doc(args: &[&std::ffi::OsStr]) -> serde_json::Value {
+    let out = tg(args);
+    assert!(out.status.success(), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// A document without its input, paths and times: what was read.
+fn figures(mut d: serde_json::Value) -> String {
+    for k in ["input", "software", "out", "generated"] {
+        d.as_object_mut().unwrap().remove(k);
+    }
+    d.to_string()
 }
