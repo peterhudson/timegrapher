@@ -474,6 +474,18 @@ fn drawn_plot(s: &Steadiness, view: View, (w, h): (f32, f32)) -> Drawn {
 /// the first pass draws the rows at 64 pt and must ask again once a wider
 /// label shows, or the rows stay apart until the pointer moves.
 fn fft_texts(s: &Steadiness, fft_timing: bool) -> (Vec<(String, egui::Rect)>, usize) {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    fft_texts_in(&ctx, s, fft_timing, &[true; 3])
+}
+
+/// [`fft_texts`] in window `ctx`, with the series `shown`.
+fn fft_texts_in(
+    ctx: &egui::Context,
+    s: &Steadiness,
+    fft_timing: bool,
+    shown: &[bool; 3],
+) -> (Vec<(String, egui::Rect)>, usize) {
     fn flat(shape: &egui::Shape, into: &mut Vec<(String, egui::Rect)>) {
         match shape {
             egui::Shape::Text(t) => {
@@ -483,8 +495,6 @@ fn fft_texts(s: &Steadiness, fft_timing: bool) -> (Vec<(String, egui::Rect)>, us
             _ => {}
         }
     }
-    let ctx = egui::Context::default();
-    theme::install(&ctx);
     let mut texts = Vec::new();
     let mut passes = 0;
     while passes == 0 || ctx.has_requested_repaint() {
@@ -503,13 +513,40 @@ fn fft_texts(s: &Steadiness, fft_timing: bool) -> (Vec<(String, egui::Rect)>, us
                     fft_timing,
                     ..Default::default()
                 };
-                draw(ui, Some(s), "", View::Fft, &[true; 3], opts);
+                draw(ui, Some(s), "", View::Fft, shown, opts);
             });
         });
         texts.clear();
         out.shapes.iter().for_each(|c| flat(&c.shape, &mut texts));
     }
     (texts, passes)
+}
+
+/// The FFT rows' value axis follows the labels drawn last pass, both
+/// ways: with Beat Error, whose labels are the widest here, turned off,
+/// the other rows' plots start further left, so "1 min" moves left on the
+/// Rate plot.
+fn the_fft_gutter_narrows_when_its_widest_row_goes(s: &Steadiness) {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    // Where "1 min" is drawn on the `n`th plot shown.
+    let at = |texts: &[(String, egui::Rect)], n: usize| {
+        texts
+            .iter()
+            .filter(|t| t.0 == "1 min")
+            .nth(n)
+            .map(|t| t.1.center().x)
+            .expect("1 min on the Rate plot")
+    };
+    let (all, _) = fft_texts_in(&ctx, s, false, &[true; 3]);
+    let _ = fft_texts_in(&ctx, s, false, &[true, true, false]);
+    let (two, _) = fft_texts_in(&ctx, s, false, &[true, true, false]);
+    assert!(
+        at(&two, 0) < at(&all, 0) - 5.0,
+        "{} then {}",
+        at(&all, 0),
+        at(&two, 0)
+    );
 }
 
 /// A series too short for its tests draws a note in place of its FFT
@@ -542,6 +579,7 @@ fn the_fft_plots_share_one_period_axis(log: &BeatLog) {
             sp.amplitude.iter_mut().for_each(|a| *a *= 1e-4);
         }
     }
+    the_fft_gutter_narrows_when_its_widest_row_goes(&s);
     for fft_timing in [false, true] {
         let (texts, passes) = fft_texts(&s, fft_timing);
         // The period labels: those under a plot, one per plot.

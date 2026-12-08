@@ -1330,7 +1330,20 @@ mod tests {
 
     /// A series too short for its tests draws a note, not a plot, so its
     /// spectrum leaves the shared FFT axis alone (Walter on #3013).
-    fn an_unplotted_row_widens_no_fft_axis(report: &crate::steadiness::Report) {
+    fn an_unplotted_row_widens_no_fft_axis(
+        report: &crate::steadiness::Report,
+        views: super::SpectrumSpan,
+    ) {
+        // The views carry each way's span under its own name.
+        let span = |timing| {
+            super::spectrum_span(super::plotted_spectra(report), timing).map(|(a, b)| [a, b])
+        };
+        assert_eq!(views.swing, span(false));
+        assert_eq!(views.timing, span(true));
+        assert_ne!(
+            views.swing, views.timing,
+            "the rate's timing reaches under its swing"
+        );
         let names = |r: &crate::steadiness::Report| {
             super::plotted_spectra(r)
                 .map(|sp| sp.series)
@@ -2110,8 +2123,7 @@ mod tests {
         let [a0, b0] = v.period_span.expect("span");
         assert!(a0 < 60f64.log10() && 60f64.log10() < b0);
         // The FFT plots' one span, over what all three spectra draw (#3013).
-        assert_eq!(v.spectrum_span, super::SpectrumSpan::of(&report));
-        an_unplotted_row_widens_no_fft_axis(&report);
+        an_unplotted_row_widens_no_fft_axis(&report, v.spectrum_span);
 
         // Cycle: the rate folds at its own minute; the steady amplitude at
         // another series' cycle or a wheel's turn, as in the app.
