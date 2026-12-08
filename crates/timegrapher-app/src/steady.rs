@@ -1035,7 +1035,7 @@ fn row(
     };
     // Too few readings: no tests ran, so there is nothing to draw; the
     // headline says how many it needs.
-    if c.autocorrelation.is_none() {
+    if !steady_views::row_plotted(c) {
         note(ui, &c.screen_headline);
         return None;
     }
@@ -1044,7 +1044,7 @@ fn row(
     let id = ("steadiness", i, view);
     // The plot's width inside its value axis, for the time labels at the
     // right edge.
-    let plot_w = f64::from(ui.available_width() - 64.0);
+    let plot_w = f64::from(ui.available_width() - ROW_AXIS_W);
     let base = Plot::new(id)
         .allow_scroll(false)
         .allow_zoom(false)
@@ -1054,7 +1054,7 @@ fn row(
         .allow_double_click_reset(false)
         .show_x(false)
         .show_y(false)
-        .y_axis_min_width(64.0)
+        .y_axis_min_width(ROW_AXIS_W)
         .height(ui.available_height().max(40.0));
     let dashed = strength::dashed();
     let r = Row {
@@ -1149,15 +1149,10 @@ fn readings_plot(
         .x_axis_formatter(clear_of_edge(plot_w, length_text))
         .y_axis_formatter(move |m, _| {
             let text = value_text(k, m.value, m.step_size);
-            let w = ctx.fonts_mut(|f| {
-                f.layout_no_wrap(text.clone(), font.clone(), Color32::WHITE)
-                    .size()
-                    .x
-            });
-            // egui_plot's 4 pt either side of a value label.
+            let w = theme::value_label_width(&ctx, &font, &text);
             theme::note_gutter_label(
                 &ctx,
-                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w + 8.0, 1.0)),
+                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 1.0)),
             );
             text
         });
@@ -2227,12 +2222,47 @@ fn log_runs(periods: &[f64], sizes: &[f64]) -> Vec<Vec<[f64; 2]>> {
     for (&p, &a) in periods.iter().zip(sizes) {
         if a.is_nan() {
             runs.push(Vec::new());
-        } else if p > 0.0 && a > 0.0 && a.is_finite() {
+        } else if steady_views::fft_point_drawn(p, a) {
             runs.last_mut().expect("a run").push([p.log10(), a.log10()]);
         }
     }
     runs.retain(|r| !r.is_empty());
     runs
+}
+
+/// The value axis width every Steadiness row asks for, points; egui_plot
+/// widens it where a label needs more.
+const ROW_AXIS_W: f32 = 64.0;
+
+fn fft_gutter_id() -> egui::Id {
+    egui::Id::new("fft gutter")
+}
+
+/// An FFT row's axes: periods across, and sizes up (`size` writes one) on
+/// a value axis as wide as the widest label any row drew, so the rows'
+/// plots start at one x and a period sits at one place on each (#3013).
+fn fft_axes(
+    ui: &egui::Ui,
+    plot: Plot<'static>,
+    plot_w: f64,
+    size: impl Fn(f64) -> String + 'static,
+) -> Plot<'static> {
+    // The rows' 64 pt, or the widest label they drew last pass.
+    let keeps = theme::Keeps::LastPass;
+    let gutter = theme::gutter_width(ui.ctx(), fft_gutter_id(), keeps).max(ROW_AXIS_W);
+    let plot_w = plot_w + f64::from(ROW_AXIS_W - gutter);
+    let ctx = ui.ctx().clone();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    plot.y_axis_min_width(gutter)
+        .x_axis_formatter(clear_of_edge(plot_w, period_label))
+        .y_axis_formatter(move |m, r| {
+            let text = log_label(m, r, &size);
+            if !text.is_empty() {
+                let w = theme::value_label_width(&ctx, &font, &text);
+                theme::note_gutter_width(&ctx, fft_gutter_id(), keeps, w);
+            }
+            text
+        })
 }
 
 /// The lowest and highest of the points on one axis (0 across, 1 up).
@@ -2263,17 +2293,19 @@ fn fft_plot(ui: &mut egui::Ui, r: Row<'_>) {
     // Rate's spectrum is of the beat timing, in ms: drawn unless
     // asked as the swing it makes in the rate readings, peak to
     // peak in s/d, over the periods those readings can show.
-    let swing = sp.reading_swing.as_ref().filter(|_| !opts.fft_timing);
-    let as_rate = swing.is_some();
-    let (periods, sizes) = match swing {
-        Some(s) => (&s.period_s, &s.swing_s_per_day),
-        None => (&sp.period_s, &sp.amplitude),
-    };
+    let drawn = steady_views::fft_drawn(sp, opts.fft_timing);
+    let as_rate = drawn.as_swing;
+    let (periods, sizes) = (drawn.period_s, drawn.size);
     let pts = log_points(periods, sizes);
     if pts.len() < 2 {
         return note(ui, "The spectrum needs a longer session.");
     }
-    let ((x_lo, x_hi), (y_lo, y_hi)) = (span(&pts, 0), span(&pts, 1));
+    // One period axis for every series' plot, as the Periods plots have:
+    // core's span of what all three draw, the rate either way (#3013).
+    let (x_lo, x_hi) =
+        steady_views::spectrum_span(steady_views::plotted_spectra(&s.report), opts.fft_timing)
+            .unwrap_or_else(|| span(&pts, 0));
+    let (y_lo, y_hi) = span(&pts, 1);
     let top = y_hi + (y_hi - y_lo).max(0.5) * 0.05;
     let (gap, unit) = if as_rate {
         (" ", "s/d")
@@ -2317,11 +2349,8 @@ fn fft_plot(ui: &mut egui::Ui, r: Row<'_>) {
         top
     };
     let grid = strength::Grid::new(period_grid(ui.available_width()), log_grid);
-    let resp = grid
-        .on(base)
+    let resp = fft_axes(ui, grid.on(base), plot_w, size)
         .height(WheelNames::plot_h(&names, ui))
-        .x_axis_formatter(clear_of_edge(plot_w, period_label))
-        .y_axis_formatter(move |m, r| log_label(m, r, size))
         .default_x_bounds(x_lo, x_hi)
         .default_y_bounds(y_lo, top)
         .show(ui, |p| {

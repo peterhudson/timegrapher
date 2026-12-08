@@ -176,6 +176,8 @@ fn a_once_a_minute_swing_in_every_pane() {
         }]),
     );
     every_wheel_line_says_what_it_is(&named);
+    the_fft_plots_share_one_period_axis(&log);
+    a_row_without_a_plot_widens_no_fft_axis(compute(&log, None));
     // Readings Over Time names its two levels only where the tests found
     // two: the levels the finder fitted, taken as found.
     let mut flips = named;
@@ -465,6 +467,170 @@ fn drawn_plot(s: &Steadiness, view: View, (w, h): (f32, f32)) -> Drawn {
         out.shapes.iter().for_each(|c| flat(&c.shape, &mut drawn));
     }
     drawn
+}
+
+/// The texts the FFT view paints with all three series shown, in a fresh
+/// window drawn only as often as egui asks, and how many passes that took:
+/// the first pass draws the rows at 64 pt and must ask again once a wider
+/// label shows, or the rows stay apart until the pointer moves.
+fn fft_texts(s: &Steadiness, fft_timing: bool) -> (Vec<(String, egui::Rect)>, usize) {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    fft_texts_in(&ctx, s, fft_timing, &[true; 3])
+}
+
+/// [`fft_texts`] in window `ctx`, with the series `shown`.
+fn fft_texts_in(
+    ctx: &egui::Context,
+    s: &Steadiness,
+    fft_timing: bool,
+    shown: &[bool; 3],
+) -> (Vec<(String, egui::Rect)>, usize) {
+    fn flat(shape: &egui::Shape, into: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                into.push((t.galley.text().to_string(), t.visual_bounding_rect()))
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| flat(s, into)),
+            _ => {}
+        }
+    }
+    let mut texts = Vec::new();
+    let mut passes = 0;
+    while passes == 0 || ctx.has_requested_repaint() {
+        assert!(passes < 5, "Timing {fft_timing}: still asking to redraw");
+        passes += 1;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(900.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let opts = Opts {
+                    fft_timing,
+                    ..Default::default()
+                };
+                draw(ui, Some(s), "", View::Fft, shown, opts);
+            });
+        });
+        texts.clear();
+        out.shapes.iter().for_each(|c| flat(&c.shape, &mut texts));
+    }
+    (texts, passes)
+}
+
+/// The FFT rows' value axis follows the labels drawn last pass, both
+/// ways: with Beat Error, whose labels are the widest here, turned off,
+/// the other rows' plots start further left, so "1 min" moves left on the
+/// Rate plot.
+fn the_fft_gutter_narrows_when_its_widest_row_goes(s: &Steadiness) {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    // Where "1 min" is drawn on the `n`th plot shown.
+    let at = |texts: &[(String, egui::Rect)], n: usize| {
+        texts
+            .iter()
+            .filter(|t| t.0 == "1 min")
+            .nth(n)
+            .map(|t| t.1.center().x)
+            .expect("1 min on the Rate plot")
+    };
+    let (all, _) = fft_texts_in(&ctx, s, false, &[true; 3]);
+    let _ = fft_texts_in(&ctx, s, false, &[true, true, false]);
+    let (two, _) = fft_texts_in(&ctx, s, false, &[true, true, false]);
+    assert!(
+        at(&two, 0) < at(&all, 0) - 5.0,
+        "{} then {}",
+        at(&all, 0),
+        at(&two, 0)
+    );
+}
+
+/// A series too short for its tests draws a note in place of its FFT
+/// plot, so its spectrum widens no axis: the rate's plot alone, its swing
+/// from 20 s, shows no 10 s label though the others' spectra reach under
+/// it (Walter on #3013).
+fn a_row_without_a_plot_widens_no_fft_axis(mut s: Steadiness) {
+    for c in &mut s.report.series[1..] {
+        c.autocorrelation = None;
+    }
+    let reach = steady_views::spectrum_span(&s.report.spectra, false).expect("span");
+    assert!(10f64.powf(reach.0) < 10.0, "{reach:?}");
+    let (texts, _) = fft_texts(&s, false);
+    assert!(
+        texts.iter().any(|t| t.0 == "1 min") && !texts.iter().any(|t| t.0 == "10 s"),
+        "{:?}",
+        texts.iter().map(|t| &t.0).collect::<Vec<_>>()
+    );
+}
+
+/// With all three FFT plots shown, a period sits at one x on each, as
+/// on the Periods plots (#3013): each period label the plots share is
+/// drawn at the same x on all three, with the rate drawn either way. The
+/// beat error's sizes are made tiny here, so its value labels ("0.00005
+/// ms") are far wider than the others'.
+fn the_fft_plots_share_one_period_axis(log: &BeatLog) {
+    let mut s = compute(log, None);
+    for sp in &mut s.report.spectra {
+        if sp.series == "beat_error" {
+            sp.amplitude.iter_mut().for_each(|a| *a *= 1e-4);
+        }
+    }
+    the_fft_gutter_narrows_when_its_widest_row_goes(&s);
+    for fft_timing in [false, true] {
+        let (texts, passes) = fft_texts(&s, fft_timing);
+        // The period labels: those under a plot, one per plot.
+        let periods: Vec<&String> = texts
+            .iter()
+            .map(|t| &t.0)
+            .filter(|t| period_ticks::TICKS.iter().any(|k| k.label == t.as_str()))
+            .collect();
+        let mut shared = 0;
+        for label in periods
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            let xs: Vec<f32> = texts
+                .iter()
+                .filter(|t| &t.0 == label)
+                .map(|t| t.1.center().x)
+                .collect();
+            if xs.len() != 3 {
+                continue;
+            }
+            shared += 1;
+            let (lo, hi) = xs
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+            assert!(
+                hi - lo < 0.5,
+                "Timing {fft_timing}: {label} drawn at {xs:?}"
+            );
+        }
+        assert!(shared >= 2, "Timing {fft_timing}: {periods:?}");
+        assert!(
+            passes > 1,
+            "Timing {fft_timing}: never redrawn at the wider gutter"
+        );
+        // The axis is core's span for the way the rate is drawn: with
+        // Timing the rate's lines from 2 s show on all three plots, and
+        // without it none starts under the swing's span.
+        let (lo, _) =
+            steady_views::spectrum_span(steady_views::plotted_spectra(&s.report), fft_timing)
+                .expect("span");
+        let fives = texts.iter().filter(|t| t.0 == "5 s").count();
+        if fft_timing {
+            assert!(10f64.powf(lo) < 4.0, "{lo}");
+            assert_eq!(fives, 3, "Timing on: 5 s on every plot");
+        } else {
+            assert!(10f64.powf(lo) > 5.0, "{lo}");
+            assert_eq!(fives, 0, "Timing off: no 5 s");
+        }
+    }
 }
 
 /// Pointing at a wheel's name shows that line's hover and no other, in

@@ -35,6 +35,7 @@ pub const SERIES_PROJECTION: &str = "timegrapher.mcp.series_compact/1";
 const SERIES_REMOVED: &[&str] = &[
     "series[].views",
     "period_span",
+    "spectrum_span",
     "spectra",
     "time_frequency",
     "coherence[].coherence",
@@ -646,9 +647,16 @@ fn thin(points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
         .collect()
 }
 
+/// `doc`'s `key`, taken out of it; null where it has none.
+fn take_key(doc: &mut Value, key: &str) -> Value {
+    doc.as_object_mut()
+        .and_then(|o| o.remove(key))
+        .unwrap_or(Value::Null)
+}
+
 /// Takes out of a `series --views` document what only the Steadiness and
 /// Distribution charts draw (each series' `views`, the shared
-/// `period_span`, the `spectra` the FFT view draws, the time-frequency maps
+/// `period_span` and `spectrum_span`, the `spectra` the FFT view draws, the time-frequency maps
 /// and each distribution's probability-plot `points`, a few
 /// hundred kB on a long take), so the model reads the headlines and not
 /// thousands of numbers; the view puts them back. The document says so in
@@ -673,14 +681,9 @@ pub fn take_series_charts(doc: &mut Value) -> Value {
             );
         }
     }
-    let period_span = doc
-        .as_object_mut()
-        .and_then(|o| o.remove("period_span"))
-        .unwrap_or(Value::Null);
-    let mut spectra = doc
-        .as_object_mut()
-        .and_then(|o| o.remove("spectra"))
-        .unwrap_or(Value::Null);
+    let period_span = take_key(doc, "period_span");
+    let spectrum_span = take_key(doc, "spectrum_span");
+    let mut spectra = take_key(doc, "spectra");
     for s in spectra.as_array_mut().into_iter().flatten() {
         add_unit_text(s);
     }
@@ -698,11 +701,7 @@ pub fn take_series_charts(doc: &mut Value) -> Value {
     }
     // The time-frequency maps (about 1 MB on a 2 h take) go to the view;
     // the model reads each map's outline.
-    let maps = doc
-        .as_object_mut()
-        .and_then(|o| o.remove("time_frequency"))
-        .unwrap_or(Value::Null);
-    let mut maps = maps;
+    let mut maps = take_key(doc, "time_frequency");
     for m in maps.as_array_mut().into_iter().flatten() {
         add_unit_text(m);
     }
@@ -759,7 +758,8 @@ pub fn take_series_charts(doc: &mut Value) -> Value {
     }
     let walk_view = walk.as_ref().and_then(|w| walk_chart(w, doc));
     json!({
-        "views": views, "period_span": period_span, "spectra": spectra, "points": points,
+        "views": views, "period_span": period_span, "spectrum_span": spectrum_span,
+        "spectra": spectra, "points": points,
         "maps": maps, "walk": walk_view,
     })
 }
@@ -1420,6 +1420,7 @@ mod tests {
         let mut doc = json!({
             "series": [{ "series": "rate", "headline": "Rate: no cycle or level change detected", "views": { "readings": {} } }],
             "period_span": [0.5, 2.0],
+            "spectrum_span": { "swing": [1.3, 2.8], "timing": [0.3, 2.8] },
             "spectra": [{ "series": "rate", "unit": "ms", "step_s": 10.0,
                 "period_s": [600.0, 60.0], "amplitude": [0.2, 1.5] }],
             "distributions": {
@@ -1438,6 +1439,7 @@ mod tests {
             !text.contains("views")
                 && !text.contains("points")
                 && !text.contains("period_span")
+                && !text.contains("spectrum_span")
                 && !text.contains("spectra")
         );
         assert_eq!(
@@ -1446,6 +1448,10 @@ mod tests {
         );
         assert_eq!(charts["views"][0]["readings"], json!({}));
         assert_eq!(charts["period_span"], json!([0.5, 2.0]));
+        assert_eq!(
+            charts["spectrum_span"],
+            json!({ "swing": [1.3, 2.8], "timing": [0.3, 2.8] })
+        );
         assert_eq!(charts["spectra"][0]["period_s"], json!([600.0, 60.0]));
         assert_eq!(charts["points"][0], json!([[1.0, 0.0]]));
     }

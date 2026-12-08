@@ -125,12 +125,7 @@ pub fn run(o: Options) -> Result<(), String> {
         doc["wheel_lines"] = serde_json::to_value(lines).map_err(|e| e.to_string())?;
         if o.views {
             let views = steady_views::views(&log, clock, &rep, &long, &lc, o.check.rate_reading_s);
-            if let Some(series) = doc["series"].as_array_mut() {
-                for (s, v) in series.iter_mut().zip(&views.series) {
-                    s["views"] = serde_json::to_value(v).map_err(|e| e.to_string())?;
-                }
-            }
-            doc["period_span"] = serde_json::json!(views.period_span);
+            add_views(&mut doc, &views)?;
         }
         if o.maps {
             add_maps(&mut doc, &log, clock, &long, &lc, o.check.rate_reading_s)?;
@@ -140,6 +135,19 @@ pub fn run(o: Options) -> Result<(), String> {
         print_text(&rep, length_s, clock, long.no_rate_text(bph_set));
         Ok(())
     }
+}
+
+/// The Steadiness pane's views: each series' own, and the period spans
+/// its Periods and FFT plots share.
+fn add_views(doc: &mut serde_json::Value, views: &steady_views::Views) -> Result<(), String> {
+    if let Some(series) = doc["series"].as_array_mut() {
+        for (s, v) in series.iter_mut().zip(&views.series) {
+            s["views"] = serde_json::to_value(v).map_err(|e| e.to_string())?;
+        }
+    }
+    doc["period_span"] = serde_json::to_value(views.period_span).map_err(|e| e.to_string())?;
+    doc["spectrum_span"] = serde_json::to_value(views.spectrum_span).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// The time-frequency maps, coherences, Lomb-Scargle periodograms,

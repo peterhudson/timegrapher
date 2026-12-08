@@ -138,3 +138,18 @@ test("with Wheel Periods off and Mesh on, the meshes are still named (Walter on 
     context.showMesh = true;
   }
 });
+
+test("every FFT plot takes core's one period span, the rate either way, and the card's value axis width (#3013)", () => {
+  const sp = { series: "amplitude", unit: "deg", unit_text: "°", step_s: 2, period_s: [600, 60, 20], amplitude: [1, 5, 2] };
+  const doc = { spectra: [sp], spectrum_span: { swing: [1.0, 3.5], timing: [0.3, 3.5] } };
+  for (const timing of [false, true]) {
+    context.fftTiming = timing;
+    const seen = [];
+    context.steadyPlot({ series: "amplitude" }, "spectrum", doc, { left: 77, seen: (l) => seen.push(l) });
+    assert.deepEqual(context.last.x, timing ? [0.3, 3.5] : [1.0, 3.5]);
+    assert.equal(context.last.left, 77);
+  }
+  // With no span sent (an older document), the plot's own periods.
+  context.steadyPlot({ series: "amplitude" }, "spectrum", { spectra: [sp] });
+  assert.deepEqual(context.last.x, [Math.log10(20), Math.log10(600)]);
+});

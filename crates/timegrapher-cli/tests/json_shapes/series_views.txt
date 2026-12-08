@@ -319,6 +319,9 @@ spectra[].welch.amplitude array
 spectra[].welch.period_s array
 spectra[].welch.segment_s number
 spectra[].welch.segments number
+spectrum_span object
+spectrum_span.swing array
+spectrum_span.timing array
 walk object
 walk.bin_s number
 walk.points array

@@ -97,3 +97,32 @@ test("the title line and the headline show core's screen copies: a true minus on
   assert.ok(out.includes("2-second stretches"), out);
   assert.ok(!out.includes("-212.6") && !out.includes("-5.0"), "no ASCII minus on a figure");
 });
+
+test("the FFT plots are drawn at the widest value axis any of them takes, so their periods line up (#3013)", () => {
+  // A stand-in plot that takes its own width from its series, as xyChart
+  // does from its labels, and keeps what it was given.
+  const widths = { rate: 54, amplitude: 61, beat_error: 88 };
+  const calls = [];
+  context.steadyPlot = (s, view, d, axis) => {
+    calls.push([s.series, axis && axis.left]);
+    const own = Math.max((axis && axis.left) || 54, widths[s.series]);
+    if (axis && axis.seen) axis.seen(own);
+    return `<svg data-left="${own}"/>`;
+  };
+  const three = { duration_s: 1800, series: ["rate", "amplitude", "beat_error"].map((series) => ({ ...rate, series })) };
+  const switches = context.steadySwitch;
+  context.steadySwitch = () => "";
+  context.steadyView = "spectrum";
+  context.spectrumOf = () => ({});
+  const html = context.steadinessCard(three);
+  assert.deepEqual([...html.matchAll(/data-left="(\d+)"/g)].map((m) => Number(m[1])), [88, 88, 88], html);
+  assert.deepEqual(calls.slice(3), [["rate", 88], ["amplitude", 88], ["beat_error", 88]]);
+  // Another view draws each plot once, at its own width.
+  calls.length = 0;
+  context.steadyView = "readings";
+  context.steadinessCard(three);
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every((c) => !c[1]));
+  context.spectrumOf = () => null;
+  context.steadySwitch = switches;
+});

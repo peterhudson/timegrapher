@@ -1382,6 +1382,40 @@ pub fn dash(ui: &mut Ui, a: Color32, b: Color32) -> Response {
 mod tests {
     use super::*;
 
+    /// A shared gutter (#3013): a pass whose widest label outgrows the
+    /// gutter it was drawn at asks for another pass, so every plot takes
+    /// the width at once; a pass that doesn't, asks for none. The time
+    /// panes' keeps the widest ever; the FFT rows' follows the last pass.
+    #[test]
+    fn a_gutter_that_grows_redraws_and_keeps_as_it_says() {
+        for keeps in [Keeps::Widest, Keeps::LastPass] {
+            let ctx = egui::Context::default();
+            let id = egui::Id::new("gutter under test");
+            // Each pass notes one label and reports whether it asked to
+            // redraw, the width it drew at (read after its note, as a
+            // row drawn after another reads it), and the width the next
+            // pass draws at.
+            let pass = |w: f32| {
+                let _ = ctx.run(egui::RawInput::default(), |_| {});
+                let mut drawn = 0.0;
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    note_gutter_width(ctx, id, keeps, w);
+                    drawn = gutter_width(ctx, id, keeps);
+                });
+                let redraw = ctx.has_requested_repaint();
+                let _ = ctx.run(egui::RawInput::default(), |_| {});
+                (redraw, drawn, gutter_width(&ctx, id, keeps))
+            };
+            let widest = keeps == Keeps::Widest;
+            assert_eq!(pass(30.0), (true, 0.0, 30.0), "{widest}");
+            assert_eq!(pass(30.0), (false, 30.0, 30.0));
+            assert_eq!(pass(50.0), (true, 30.0, 50.0));
+            let narrower = if widest { 50.0 } else { 20.0 };
+            assert_eq!(pass(20.0), (false, 50.0, narrower));
+            assert_eq!(pass(20.0), (false, narrower, narrower));
+        }
+    }
+
     /// A gap that is the first of the "…" menu's folded controls draws no
     /// line, so the menu opens on a control, never an empty row (Walter,
     /// #1718); a gap further down still does.
@@ -1680,15 +1714,77 @@ pub fn tools_drawn(ctx: &egui::Context) -> Vec<String> {
     tools_drawn_at(ctx).into_iter().map(|(k, _)| k).collect()
 }
 
-/// The time panes' widest value label, by pass: the strip lying across
-/// and the charts share one left gutter, so their time axes line up.
+/// A gutter's widest value label, by pass: plots set one under another
+/// share one left gutter, so their across axes line up. The time panes'
+/// (the strip lying across and the charts) is one; the Steadiness FFT
+/// rows' another (#3013).
 #[derive(Clone, Copy, Default)]
 struct Gutter {
     pass: u64,
     /// This pass's widest so far.
     widest: f32,
-    /// The widest of the passes before.
+    /// The widest of the passes before, as the gutter's [`Keeps`] says.
     last: f32,
+}
+
+/// What a gutter keeps from the passes before.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Keeps {
+    /// The widest label of every pass: it only grows, so a pan or zoom
+    /// whose labels are narrower doesn't shift the axes under the pointer.
+    Widest,
+    /// The last pass's widest: it follows labels that change with a
+    /// switch (the FFT's Timing) both ways.
+    LastPass,
+}
+
+/// The widest label gutter `id` holds for this pass, label and margins,
+/// points: the passes before as `keeps` says; 0 when none was noted.
+pub fn gutter_width(ctx: &egui::Context, id: egui::Id, keeps: Keeps) -> f32 {
+    let pass = ctx.cumulative_pass_nr();
+    let g = ctx.data(|d| d.get_temp::<Gutter>(id)).unwrap_or_default();
+    match (g.pass == pass, keeps) {
+        (true, _) => g.last,
+        (false, Keeps::Widest) => g.last.max(g.widest),
+        (false, Keeps::LastPass) => g.widest,
+    }
+}
+
+/// Note a label `width` wide (margins in) drawn in gutter `id`; a pass
+/// whose widest outgrows the gutter it was drawn at draws the window
+/// again, so every plot takes it at once.
+pub fn note_gutter_width(ctx: &egui::Context, id: egui::Id, keeps: Keeps, width: f32) {
+    let pass = ctx.cumulative_pass_nr();
+    let grew = ctx.data_mut(|d| {
+        let g = d.get_temp_mut_or_default::<Gutter>(id);
+        if g.pass != pass {
+            let last = match keeps {
+                Keeps::Widest => g.last.max(g.widest),
+                Keeps::LastPass => g.widest,
+            };
+            *g = Gutter {
+                pass,
+                widest: 0.0,
+                last,
+            };
+        }
+        g.widest = g.widest.max(width);
+        g.widest > g.last + 0.5
+    });
+    if grew {
+        ctx.request_repaint();
+    }
+}
+
+/// How wide egui_plot draws value label `text` in `font`: the text and
+/// its 4 pt either side.
+pub fn value_label_width(ctx: &egui::Context, font: &egui::FontId, text: &str) -> f32 {
+    let w = ctx.fonts_mut(|f| {
+        f.layout_no_wrap(text.to_string(), font.clone(), egui::Color32::WHITE)
+            .size()
+            .x
+    });
+    w + 8.0
 }
 
 /// Note where the Paper Strip's plot runs while it lies across, `x` its
@@ -1724,16 +1820,7 @@ const GUTTER_PAD: f32 = 10.0;
 /// pick with Hugh). It only grows, so a pan or zoom whose labels are
 /// narrower doesn't shift the time axes under the pointer.
 pub fn time_gutter(ctx: &egui::Context) -> f32 {
-    let pass = ctx.cumulative_pass_nr();
-    let g = ctx
-        .data(|d| d.get_temp::<Gutter>(gutter_id()))
-        .unwrap_or_default();
-    let widest = if g.pass == pass {
-        g.last
-    } else {
-        g.last.max(g.widest)
-    };
-    (widest + GUTTER_PAD).max(GUTTER_MIN)
+    (gutter_width(ctx, gutter_id(), Keeps::Widest) + GUTTER_PAD).max(GUTTER_MIN)
 }
 
 /// The time panes' gutter fits the labels drawn from now on only: for a
@@ -1745,22 +1832,7 @@ pub fn reset_time_gutter(ctx: &egui::Context) {
 /// Note a value label drawn in the time panes' gutter, `rect` where it
 /// was drawn; a label wider than the gutter drawn draws the window again.
 pub fn note_gutter_label(ctx: &egui::Context, rect: egui::Rect) {
-    let pass = ctx.cumulative_pass_nr();
-    let grew = ctx.data_mut(|d| {
-        let g = d.get_temp_mut_or_default::<Gutter>(gutter_id());
-        if g.pass != pass {
-            *g = Gutter {
-                pass,
-                widest: 0.0,
-                last: g.last.max(g.widest),
-            };
-        }
-        g.widest = g.widest.max(rect.width());
-        g.widest > g.last + 0.5
-    });
-    if grew {
-        ctx.request_repaint();
-    }
+    note_gutter_width(ctx, gutter_id(), Keeps::Widest, rect.width());
 }
 
 fn note_drawn(ui: &Ui, title: &str, key: &str, rect: egui::Rect) {
