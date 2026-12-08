@@ -1125,6 +1125,83 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A whined take with a break listed in its `session.json` is kept
+    /// alike while recorded, with [`Keeper::cut`] at the break, and from
+    /// its file after, both reading through the USB whine filter started
+    /// again there (Vernon 225 on #3024); kept while recorded with no cut,
+    /// it is not. Only `analysis.json` is left out: the clock lines are
+    /// kept apart from it.
+    #[test]
+    fn a_whined_take_with_a_listed_break_is_kept_alike() {
+        let dir = scratch("whine-break");
+        let mut audio = generate(
+            &SynthConfig {
+                duration_s: 60.0,
+                ..Default::default()
+            },
+            |_| 270.0,
+            |_| 0.0,
+        );
+        let fs = f64::from(audio.sample_rate);
+        for (i, v) in audio.samples.iter_mut().enumerate() {
+            let t = i as f64 / fs;
+            *v += (5..=7)
+                .map(|k| {
+                    0.004
+                        * (2.0 * std::f64::consts::PI * 1000.0 * k as f64 * (1.0 + 20e-6) * t).sin()
+                })
+                .sum::<f64>() as f32;
+        }
+        let path = dir.join("take_part01-001.wav");
+        audio::write_wav(&path, &audio).unwrap();
+        let half = 30 * audio.sample_rate as usize;
+        let json = serde_json::json!({
+            "sample_rate": audio.sample_rate,
+            "segments": ["take_part01-001.wav"],
+            "breaks": [{"audio_s": 30.0, "frame": half, "gap_s": 0.0}],
+        });
+        std::fs::write(dir.join("session.json"), json.to_string()).unwrap();
+        let sound = audio::load(&path).unwrap().samples;
+        let shapes = vec![Some((20.0, 50.0))];
+        let mut cfg = StreamConfig {
+            chunk_s: 11.5,
+            ..Default::default()
+        };
+        cfg.analysis.usb_whine = crate::whine::UsbWhine::V2;
+        let after = measure(&[path.as_path()], &cfg, &shapes, software(), |_| {}).unwrap();
+        let recorded = |cut: bool| {
+            let info = audio::info(&path).unwrap();
+            let keeper = Keeper::start(KeepAs {
+                sample_rate: info.sample_rate,
+                bytes_per_frame: info.bytes_per_frame,
+                cfg: cfg.clone(),
+                shapes: shapes.clone(),
+                software: software(),
+                checkpoints: None,
+                in_step: false,
+            });
+            for (i, b) in sound.chunks(4800).enumerate() {
+                if cut && i * 4800 == half {
+                    assert!(keeper.cut());
+                }
+                assert!(keeper.push(b));
+            }
+            keeper.finish().unwrap()
+        };
+        let but_header = |s: &Stored| {
+            kept_files(s)
+                .into_iter()
+                .filter(|(name, _)| *name != "analysis.json")
+                .collect::<Vec<_>>()
+        };
+        let want = but_header(&after);
+        for ((name, x), (_, y)) in want.iter().zip(&but_header(&recorded(true))) {
+            assert!(x == y, "{name} differs");
+        }
+        assert_ne!(want, but_header(&recorded(false)), "the cut is heard");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// A watch first heard after a lead of noise, its rate guessed from
     /// each chunk until then (28,800 in this noise), is kept while recorded
     /// as after: its first stretches wait for the rate the whole reading

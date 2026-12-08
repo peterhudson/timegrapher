@@ -620,6 +620,89 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// [`whined_parts`] kept as one file in `dir` whose `session.json`
+    /// lists a break at 30 s, where its two parts meet: the file, and
+    /// the sound as read back from it.
+    fn take_with_a_break(dir: &std::path::Path) -> (std::path::PathBuf, Vec<f32>) {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join("take_part01-001.wav");
+        let a = crate::audio::Audio {
+            samples: whined_parts(),
+            sample_rate: 48_000,
+        };
+        crate::audio::write_wav(&path, &a).unwrap();
+        let json = serde_json::json!({
+            "sample_rate": 48_000,
+            "segments": ["take_part01-001.wav"],
+            "breaks": [{"audio_s": 30.0, "frame": 30 * 48_000, "gap_s": 0.0}],
+        });
+        std::fs::write(dir.join("session.json"), json.to_string()).unwrap();
+        let sound = crate::audio::load(&path).unwrap().samples;
+        (path, sound)
+    }
+
+    /// A saved take with a break listed in its `session.json` is read
+    /// through the USB whine filter started again there, as live started
+    /// again at a pause (Vernon 225 on #3024): live's held sound after the
+    /// pause and the saved take's beats are those of the sound cut there,
+    /// to the bit, and the stretch a lock or a shape is read on
+    /// ([`crate::stream::heard_span`]) is the sound cut there.
+    #[test]
+    fn a_saved_take_with_a_listed_break_reads_as_live_with_a_pause() {
+        use crate::whine::{Canceller, UsbWhine};
+        let dir = std::env::temp_dir().join(format!("otg-whine-break-{}", std::process::id()));
+        let (path, sound) = take_with_a_break(&dir);
+        let half = 30 * 48_000;
+        let mut c = Canceller::new(48_000.0);
+        let mut cut = c.filtered(&sound[..half]);
+        c.cut_here();
+        cut.extend(c.filtered(&sound[half..]));
+        let straight = Canceller::new(48_000.0).filtered(&sound);
+        assert_ne!(cut[half..half + 48_000], straight[half..half + 48_000]);
+        let span =
+            crate::stream::heard_span(&[&path], (29 * 48_000, 32 * 48_000), UsbWhine::V2).unwrap();
+        assert!(
+            span.iter()
+                .zip(&cut[29 * 48_000..32 * 48_000])
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "the stretch is cut at the break"
+        );
+        let mut saved_cfg = crate::stream::StreamConfig::default();
+        saved_cfg.analysis.usb_whine = UsbWhine::V2;
+        let saved = format!(
+            "{:?}",
+            crate::stream::analyze_files(&[&path], &saved_cfg, |_| {}).unwrap()
+        );
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.usb_whine = UsbWhine::V2;
+        let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
+        for b in sound[..half].chunks(4800) {
+            live.push(b);
+        }
+        live.skip(0.0);
+        for b in sound[half..].chunks(4800) {
+            live.push(b);
+        }
+        let held = live.sound(30.0, 1.0).expect("the second after the break");
+        assert!(held
+            .iter()
+            .zip(&cut[half..half + 48_000])
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+        // The saved take's beats are those of the sound cut there (it is
+        // not clipped, so the sound as it came adds nothing), not of the
+        // sound filtered straight through.
+        let read = |x: &[f32]| {
+            format!(
+                "{:?}",
+                crate::stream::analyze_samples(x, 48_000, &Default::default())
+            )
+        };
+        assert_eq!(saved, read(&cut));
+        assert_ne!(saved, read(&straight));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// With the filter on, a pause in listening is a break (Norm on
     /// #3015, Q5 d): live starts the filter again at the sample a saved
     /// take's reading of the two parts starts it, keeping r, so its held

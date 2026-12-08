@@ -1392,6 +1392,63 @@ pub(crate) fn lock_heard_in(samples: &[f32], fs: f64, bph: u32, a: &AnalysisConf
     w.heard(bph)
 }
 
+/// Samples `from` to `to` of the take `paths` (its files read as one
+/// recording) as its beats are read from them: through `usb_whine` from
+/// the take's first sample, starting again at each listed break
+/// ([`feed_parts`], #3015), so a stretch is the sound every other reading
+/// of the take hears. Fewer where the take ends first. With the filter
+/// off, a file before the stretch whose header gives its length is
+/// skipped unread. The one reading behind [`rate_locked_in`] and
+/// `session`'s shape excerpt.
+pub fn heard_span(
+    paths: &[&Path],
+    (from, to): (usize, usize),
+    usb_whine: crate::whine::UsbWhine,
+) -> Result<Vec<f32>, AudioError> {
+    let Some(first) = paths.first() else {
+        return Ok(Vec::new());
+    };
+    let mut sound = Vec::with_capacity(to.saturating_sub(from));
+    let mut pos = 0usize;
+    let mut take = |b: &[f32], pos: &mut usize| {
+        let end = *pos + b.len();
+        let (lo, hi) = (from.max(*pos), to.min(end));
+        if lo < hi {
+            sound.extend_from_slice(&b[lo - *pos..hi - *pos]);
+        }
+        *pos = end;
+        *pos < to
+    };
+    let fs = f64::from(audio::info(first)?.sample_rate);
+    let Some(mut whine) = usb_whine.canceller(fs) else {
+        for path in paths {
+            if pos >= to {
+                break;
+            }
+            if let Some(n) = audio::info(path)?
+                .frames
+                .filter(|&n| pos + n as usize <= from)
+            {
+                pos += n as usize;
+                continue;
+            }
+            audio::stream(path, 1 << 16, |b| {
+                take(b, &mut pos);
+            })?;
+        }
+        return Ok(sound);
+    };
+    feed_parts(paths, &mut |b| {
+        if b.is_empty() {
+            whine.cut_here();
+            return pos < to;
+        }
+        let filtered = whine.filtered(b);
+        take(&filtered, &mut pos)
+    })?;
+    Ok(sound)
+}
+
 /// The beat rate listening on Auto locks on to most often over audio
 /// seconds `from_s` to `to_s` of the recording `files` (its segments, read
 /// one after another), as [`LockWatch`] follows live's lock: a pass every
@@ -1413,31 +1470,9 @@ pub fn rate_locked_in(
     };
     let fs = audio::info(first.as_ref())?.sample_rate as f64;
     let at = |t: f64| (t.max(0.0) * fs).round() as usize;
-    let (from, to) = (at(from_s), at(to_s));
-    let mut sound = Vec::with_capacity(to.saturating_sub(from));
-    let mut pos = 0usize;
-    // The sound as the beats are read from it (#3015): filtered from the
-    // take's first sample, starting again at each listed break,
-    // so the stretch is heard as live and the saved take's chunks hear it.
-    let mut whine = a.usb_whine.canceller(fs);
+    let from = at(from_s);
     let paths: Vec<&Path> = files.iter().map(|f| f.as_ref()).collect();
-    feed_parts(&paths, &mut |b| {
-        if b.is_empty() {
-            if let Some(w) = &mut whine {
-                w.cut_here();
-            }
-            return pos < to;
-        }
-        let filtered = whine.as_mut().map(|n| n.filtered(b));
-        let b = filtered.as_deref().unwrap_or(b);
-        let end = pos + b.len();
-        let (lo, hi) = (from.max(pos), to.min(end));
-        if lo < hi {
-            sound.extend_from_slice(&b[lo - pos..hi - pos]);
-        }
-        pos = end;
-        pos < to
-    })?;
+    let sound = heard_span(&paths, (from, at(to_s)), a.usb_whine)?;
     let to = from + sound.len();
     let passes = Passes::live(fs);
     // Live's passes, run by run between those whose window reaches into

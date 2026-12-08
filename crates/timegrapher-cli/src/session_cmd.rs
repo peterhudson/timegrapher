@@ -421,10 +421,8 @@ fn init(paths: &[PathBuf], o: &Options) -> Result<(), String> {
 }
 
 /// Up to `len_s` seconds of audio from `from_s`, across segment files, as
-/// the beats are read from it: through `usb_whine` from the take's first
-/// sample, starting again at each listed break
-/// ([`timegrapher_core::stream::feed_parts`], #3015), so the stretch is the
-/// sound every other reading of the take hears.
+/// the beats are read from it ([`timegrapher_core::stream::heard_span`],
+/// #3015): the sound every other reading of the take hears.
 fn excerpt(
     files: &[PathBuf],
     from_s: f64,
@@ -435,54 +433,19 @@ fn excerpt(
         return Ok((Vec::new(), 0.0));
     };
     let named = |f: &Path, e: &dyn std::fmt::Display| format!("{}: {e}", f.display());
-    let fs = audio::info(first)
-        .map_err(|e| named(first, &e))?
-        .sample_rate as f64;
-    let (a, b) = ((from_s * fs) as usize, ((from_s + len_s) * fs) as usize);
-    let mut out = Vec::new();
-    let mut pos = 0usize;
-    let Some(mut whine) = usb_whine.canceller(fs) else {
-        for f in files {
-            if pos >= b {
-                break;
-            }
-            // A file before the stretch is skipped unread.
-            let info = audio::info(f).map_err(|e| named(f, &e))?;
-            if let Some(n) = info.frames.filter(|&n| pos + n as usize <= a) {
-                pos += n as usize;
-                continue;
-            }
-            audio::stream(f, 1 << 16, |block| {
-                let (s, e) = (pos, pos + block.len());
-                if e > a && s < b {
-                    out.extend_from_slice(&block[a.max(s) - s..b.min(e) - s]);
-                }
-                pos = e;
-            })
-            .map_err(|e| named(f, &e))?;
-        }
-        return Ok((out, fs));
-    };
     // Each file is opened first, so one that can't be is named itself.
+    let mut fs = 0.0;
     for f in files {
-        audio::info(f).map_err(|e| named(f, &e))?;
+        let info = audio::info(f).map_err(|e| named(f, &e))?;
+        if fs == 0.0 {
+            fs = f64::from(info.sample_rate);
+        }
     }
+    let (a, b) = ((from_s * fs) as usize, ((from_s + len_s) * fs) as usize);
     let paths: Vec<&Path> = files.iter().map(|f| f.as_path()).collect();
-    timegrapher_core::stream::feed_parts(&paths, &mut |raw| {
-        if raw.is_empty() {
-            whine.cut_here();
-            return pos < b;
-        }
-        let block = whine.filtered(raw);
-        let (s, e) = (pos, pos + block.len());
-        if e > a && s < b {
-            out.extend_from_slice(&block[a.max(s) - s..b.min(e) - s]);
-        }
-        pos = e;
-        pos < b
-    })
-    // Read as one recording: an error later on names the take's folder.
-    .map_err(|e| named(first.parent().unwrap_or(first), &e))?;
+    let out = timegrapher_core::stream::heard_span(&paths, (a, b), usb_whine)
+        // Read as one recording: an error later on names the take's folder.
+        .map_err(|e| named(first.parent().unwrap_or(first), &e))?;
     Ok((out, fs))
 }
 

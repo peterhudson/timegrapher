@@ -269,3 +269,57 @@ fn the_setting_is_kept_as_a_word() {
     assert!(s.usb_whine.is_off());
     assert!(toml::from_str::<S>(r#"usb_whine = "v1""#).is_err());
 }
+
+/// A watch under lines whose r, in ppm, is `ppm(t)` at `t` seconds: their
+/// phase follows it, without a jump.
+fn whined_by(seconds: f64, ppm: impl Fn(f64) -> f64) -> Vec<f32> {
+    let mut x = whined(28_800, 3.0, seconds, 0.0, 0.0, 48_000);
+    let mut turns = 0.0;
+    for (i, v) in x.iter_mut().enumerate() {
+        let t = i as f64 / FS;
+        let w: f64 = (1..=8)
+            .map(|k| 0.003 * (TAU * f64::from(k) * turns + f64::from(k) / 7.0).sin())
+            .sum();
+        *v += w as f32;
+        turns += 1000.0 * (1.0 + ppm(t) * 1e-6) / FS;
+    }
+    x
+}
+
+fn ppm_of(c: &Canceller) -> f64 {
+    (c.ratio().expect("found") - 1.0) * 1e6
+}
+
+/// r follows a slow drift inside [`STEP_PPM`] block by block (Vernon 225
+/// on #3024): lines drifting 1.5 ppm over 60 s are followed to within
+/// 0.3 ppm of where they end, not left at the first block's r.
+#[test]
+fn a_slow_drift_of_r_is_followed() {
+    let x = whined_by(60.0, |t| 20.0 + 1.5 * t / 60.0);
+    let mut c = Canceller::new(FS);
+    c.filtered(&x);
+    let r = ppm_of(&c);
+    assert!((r - 21.5).abs() < 0.3, "r {r} ppm, the lines end at 21.5");
+}
+
+/// A step of r beyond [`STEP_PPM`] is followed only once
+/// [`STEP_BLOCKS`] blocks in a row name it (Vernon 225 on #3024): lines
+/// 10 ppm off for one block leave r where it was; for two, r moves. The
+/// blocks are counted from when the subtraction starts, 10 s in.
+#[test]
+fn r_steps_only_after_two_blocks_in_a_row() {
+    for (off_until, moves) in [(30.0, false), (40.0, true)] {
+        let x = whined_by(60.0, |t| {
+            if (20.0..off_until).contains(&t) {
+                30.0
+            } else {
+                20.0
+            }
+        });
+        let mut c = Canceller::new(FS);
+        c.filtered(&x[..off_until as usize * 48_000]);
+        let r = ppm_of(&c);
+        let want = if moves { 30.0 } else { 20.0 };
+        assert!((r - want).abs() < 0.5, "off until {off_until} s: r {r} ppm");
+    }
+}
