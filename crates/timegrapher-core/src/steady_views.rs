@@ -322,9 +322,9 @@ pub struct SpectrumSpan {
 }
 
 impl SpectrumSpan {
-    /// Both spans of `spectra`.
-    pub fn of(spectra: &[crate::spectrum::AmplitudeSpectrum]) -> Self {
-        let pair = |t: bool| spectrum_span(spectra, t).map(|(a, b)| [a, b]);
+    /// Both spans of the spectra whose rows `report` plots.
+    pub fn of(report: &Report) -> Self {
+        let pair = |t: bool| spectrum_span(plotted_spectra(report), t).map(|(a, b)| [a, b]);
         SpectrumSpan {
             swing: pair(false),
             timing: pair(true),
@@ -897,26 +897,83 @@ pub fn period_span(searches: &[Option<Search>; 3]) -> Option<(f64, f64)> {
         .filter(|(a, b)| a < b)
 }
 
+/// Whether a series' Steadiness row draws a plot: only where its tests
+/// ran. With too few readings the row says so in place of a plot.
+pub fn row_plotted(c: &crate::steadiness::SeriesCheck) -> bool {
+    c.autocorrelation.is_some()
+}
+
+/// The spectra of `report` whose rows draw a plot ([`row_plotted`]): a
+/// series with too few readings for its tests has a spectrum but no FFT
+/// plot, so it widens no shared axis (Walter on #3013).
+pub fn plotted_spectra(
+    report: &Report,
+) -> impl Iterator<Item = &crate::spectrum::AmplitudeSpectrum> + '_ {
+    report.spectra.iter().filter(|sp| {
+        report
+            .series
+            .iter()
+            .zip(NAMES)
+            .any(|(c, name)| name == sp.series && row_plotted(c))
+    })
+}
+
+/// What an FFT plot of one spectrum draws ([`fft_drawn`]).
+#[derive(Debug, Clone, Copy)]
+pub struct FftDrawn<'a> {
+    /// Periods, seconds, longest first.
+    pub period_s: &'a [f64],
+    /// The size at each: the swing peak to peak in s/d where `as_swing`,
+    /// else the sine's size in the spectrum's unit; NaN where withheld.
+    pub size: &'a [f64],
+    /// The rate drawn as the swing it makes in its readings, s/d.
+    pub as_swing: bool,
+}
+
+/// What an FFT plot of `sp` draws: the rate's as the swing it makes in its
+/// readings where it has one ([`crate::spectrum::ReadingSwing`]), unless
+/// `timing` asks for the beat timing's own spectrum, in ms; every other
+/// series its own sizes. The plot and the axis it shares ([`spectrum_span`])
+/// both read it, so the axis always covers the line.
+pub fn fft_drawn(sp: &crate::spectrum::AmplitudeSpectrum, timing: bool) -> FftDrawn<'_> {
+    match sp.reading_swing.as_ref().filter(|_| !timing) {
+        Some(s) => FftDrawn {
+            period_s: &s.period_s,
+            size: &s.swing_s_per_day,
+            as_swing: true,
+        },
+        None => FftDrawn {
+            period_s: &sp.period_s,
+            size: &sp.amplitude,
+            as_swing: false,
+        },
+    }
+}
+
+/// Whether an FFT plot, on log axes, draws the point at `period_s` of
+/// `size`: both above zero and finite. A withheld size (NaN) is a gap.
+pub fn fft_point_drawn(period_s: f64, size: f64) -> bool {
+    period_s > 0.0 && size > 0.0 && size.is_finite()
+}
+
 /// The periods the FFT plots of `spectra` draw between them, log10
-/// seconds: each series' periods with a size drawn on the log axis (above
+/// seconds (pass [`plotted_spectra`], the spectra whose rows plot): each
+/// series' periods with a size drawn on the log axis (above
 /// zero; a withheld size, NaN, draws nothing), the rate's from the swing
 /// it makes in its readings where it has one, unless `timing` asks for the
 /// beat timing's own. Every plot takes this one span, so a period sits at
 /// the same place on each, as the Periods plots' [`period_span`] (#3013).
-pub fn spectrum_span(
-    spectra: &[crate::spectrum::AmplitudeSpectrum],
+pub fn spectrum_span<'a>(
+    spectra: impl IntoIterator<Item = &'a crate::spectrum::AmplitudeSpectrum>,
     timing: bool,
 ) -> Option<(f64, f64)> {
     spectra
-        .iter()
+        .into_iter()
         .flat_map(|sp| {
-            let (periods, sizes) = match sp.reading_swing.as_ref().filter(|_| !timing) {
-                Some(s) => (&s.period_s, &s.swing_s_per_day),
-                None => (&sp.period_s, &sp.amplitude),
-            };
-            periods.iter().zip(sizes)
+            let d = fft_drawn(sp, timing);
+            d.period_s.iter().zip(d.size)
         })
-        .filter(|(p, a)| **p > 0.0 && **a > 0.0 && a.is_finite())
+        .filter(|(p, a)| fft_point_drawn(**p, **a))
         .map(|(p, _)| p.log10())
         .fold(None, |r: Option<(f64, f64)>, x| {
             Some(r.map_or((x, x), |(a, b)| (a.min(x), b.max(x))))
@@ -1037,7 +1094,7 @@ pub fn views(
     Views {
         series,
         period_span: period_span(&searches).map(|(a, b)| [a, b]),
-        spectrum_span: SpectrumSpan::of(&report.spectra),
+        spectrum_span: SpectrumSpan::of(report),
     }
 }
 
@@ -1271,6 +1328,34 @@ mod tests {
         assert_eq!(super::false_alarm_level(0.001), "0.1% false-alarm level");
     }
 
+    /// A series too short for its tests draws a note, not a plot, so its
+    /// spectrum leaves the shared FFT axis alone (Walter on #3013).
+    fn an_unplotted_row_widens_no_fft_axis(report: &crate::steadiness::Report) {
+        let names = |r: &crate::steadiness::Report| {
+            super::plotted_spectra(r)
+                .map(|sp| sp.series)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(report), ["rate", "amplitude", "beat_error"]);
+        let mut short = report.clone();
+        for c in &mut short.series[1..] {
+            c.autocorrelation = None;
+        }
+        assert_eq!(names(&short), ["rate"]);
+        let rate_only = report.spectra.iter().filter(|sp| sp.series == "rate");
+        for timing in [false, true] {
+            assert_eq!(
+                super::spectrum_span(super::plotted_spectra(&short), timing),
+                super::spectrum_span(rate_only.clone(), timing)
+            );
+        }
+        assert_ne!(
+            super::SpectrumSpan::of(&short),
+            super::SpectrumSpan::of(report),
+            "the test take's other spectra reach past the rate's"
+        );
+    }
+
     /// The FFT plots share one period axis (#3013): the span is every
     /// series' drawn periods together, not any one series' own, with the
     /// rate's from its swing in readings or, with Timing, its beat timing;
@@ -1319,9 +1404,6 @@ mod tests {
         near(super::spectrum_span(&all, true), 2.0, 1200.0);
         // Not any one plot's own span.
         near(super::spectrum_span(&all[..1], false), 20.0, 600.0);
-        let both = super::SpectrumSpan::of(&all);
-        assert_eq!(both.swing, Some([10f64.log10(), 1200f64.log10()]));
-        assert_eq!(both.timing, Some([2f64.log10(), 1200f64.log10()]));
         // Nothing drawn, or one period only: no span.
         assert_eq!(super::spectrum_span(&[], false), None);
         let one = sp("amplitude", vec![60.0, 30.0], vec![1.0, f64::NAN]);
@@ -2028,7 +2110,8 @@ mod tests {
         let [a0, b0] = v.period_span.expect("span");
         assert!(a0 < 60f64.log10() && 60f64.log10() < b0);
         // The FFT plots' one span, over what all three spectra draw (#3013).
-        assert_eq!(v.spectrum_span, super::SpectrumSpan::of(&report.spectra));
+        assert_eq!(v.spectrum_span, super::SpectrumSpan::of(&report));
+        an_unplotted_row_widens_no_fft_axis(&report);
 
         // Cycle: the rate folds at its own minute; the steady amplitude at
         // another series' cycle or a wheel's turn, as in the app.
