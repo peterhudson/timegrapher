@@ -373,3 +373,32 @@ fn the_lines_are_read_over_the_first_600_s_of_sound() {
         usbclock::measure_parts(&[&x[..a], &x[a..s(600.0)]], LOW),
     );
 }
+
+/// A saved take is fed to its readers part by part
+/// ([`timegrapher_core::stream::feed_parts`]), with an empty block at
+/// each listed break and where each later file starts: the one place the
+/// USB whine canceller starts again (Norm on #3015). Only one empty
+/// block is pushed where a listed break and a file start fall on the
+/// same sample. The sound between them is the files' sound.
+#[test]
+fn a_take_is_fed_with_a_cut_at_each_break_and_part() {
+    let x = track(20.0);
+    let (a, b) = (at(4.5), at(12.0));
+    let dir = scratch("feed");
+    let (files, sound) = take(&dir, &[&x[..b], &x[b..]], &[a, b]);
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    let (mut fed, mut cuts) = (Vec::new(), Vec::new());
+    let lens = timegrapher_core::stream::feed_parts(&paths, &mut |block| {
+        if block.is_empty() {
+            cuts.push(fed.len());
+        } else {
+            fed.extend_from_slice(block);
+        }
+        true
+    })
+    .unwrap();
+    assert_eq!(lens, [sound[0].len(), sound[1].len()]);
+    assert_eq!(fed, sound.concat());
+    assert_eq!(cuts, [a, b]);
+    let _ = std::fs::remove_dir_all(dir);
+}

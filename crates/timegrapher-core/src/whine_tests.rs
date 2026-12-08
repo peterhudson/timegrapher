@@ -1,0 +1,271 @@
+//! The USB whine canceller's tests (#3015, Norm 160's (e) on #3024).
+
+use super::*;
+use crate::synth::{generate, SynthConfig};
+
+const FS: f64 = 48_000.0;
+
+fn tone(f: f64, n: usize, fs: f64, amp: f64) -> Vec<f32> {
+    (0..n)
+        .map(|i| (amp * (TAU * f * i as f64 / fs).sin()) as f32)
+        .collect()
+}
+
+fn rms(x: &[f32]) -> f64 {
+    (x.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>() / x.len() as f64).sqrt()
+}
+
+/// A synthetic watch at `bph`, `rate` s/d, `seconds` long, with the USB
+/// lines at `ppm` from their nominal, each `level` (peak), at `fs`.
+fn whined(bph: u32, rate: f64, seconds: f64, ppm: f64, level: f64, fs: u32) -> Vec<f32> {
+    let cfg = SynthConfig {
+        sample_rate: fs,
+        duration_s: seconds,
+        bph,
+        rate_s_per_day: rate,
+        ..Default::default()
+    };
+    let mut x = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    let r = 1.0 + ppm * 1e-6;
+    for (i, v) in x.iter_mut().enumerate() {
+        let t = i as f64 / f64::from(fs);
+        let w: f64 = (1..=8)
+            .map(|k| f64::from(k) * 1000.0 * r)
+            .filter(|&f| f < f64::from(fs) / 2.0)
+            .map(|f| level * (TAU * f * t + f / 7.0).sin())
+            .sum();
+        *v += w as f32;
+    }
+    x
+}
+
+/// The canceller's response at a tone `offset` Hz from its line at 1 kHz,
+/// dB, once settled (50 s in, the last 10 s measured).
+fn gain_db(fs: f64, offset: f64) -> f64 {
+    let n = (60.0 * fs) as usize;
+    let x = tone(1000.0 + offset, n, fs, 0.01);
+    let y = Canceller::at_ratio(fs, 1.0).filtered(&x);
+    let tail = n - (10.0 * fs) as usize;
+    20.0 * (rms(&y[tail..]) / rms(&x[tail..])).log10()
+}
+
+/// The response Norm 160 ruled on: −3 dB at ±0.05 Hz (the width, 0.1
+/// Hz), −0.26 dB at 0.2 Hz, nothing left at the line, at 44.1 and 48 kHz.
+#[test]
+fn each_line_is_taken_out_a_tenth_of_a_hertz_wide() {
+    for fs in [44_100.0, 48_000.0] {
+        let g = gain_db(fs, 0.0);
+        assert!(g < -100.0, "{fs}: at the line, {g} dB");
+        for (offset, want, tol) in [
+            (0.01, -14.15, 0.3),
+            (0.05, -3.01, 0.1),
+            (0.1, -0.97, 0.05),
+            (0.2, -0.26, 0.03),
+            (0.5, -0.04, 0.02),
+        ] {
+            for o in [offset, -offset] {
+                let g = gain_db(fs, o);
+                assert!((g - want).abs() < tol, "{fs} Hz at {o}: {g} dB");
+            }
+        }
+    }
+}
+
+/// From a cold start nothing is taken out for the first block, to the
+/// bit; the lines are found at r to within 0.5 ppm at 0, +20 and +100 ppm,
+/// and the lines are down 20 dB at once after it (Norm's (b) and (e)).
+#[test]
+fn the_lines_are_found_from_a_cold_start() {
+    for ppm in [0.0, 20.0, 100.0] {
+        let x = whined(28_800, 3.0, 25.0, ppm, 0.003, 48_000);
+        let mut c = Canceller::new(FS);
+        let y = c.filtered(&x);
+        let block = (BLOCK_S * FS) as usize;
+        assert!(
+            y[..block]
+                .iter()
+                .zip(&x)
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "{ppm} ppm: the first block is as it came"
+        );
+        let r = c.ratio().expect("found");
+        assert!(((r - 1.0) * 1e6 - ppm).abs() < 0.5, "{ppm} ppm: found {r}");
+        let line_left = |s: &[f32]| -> f64 {
+            // The 5 kHz line's amplitude, demodulated over 1 s.
+            let f = 5000.0 * (1.0 + ppm * 1e-6);
+            let z: Complex<f64> = s
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| f64::from(v) * Complex::from_polar(1.0, -TAU * f * i as f64 / FS))
+                .sum();
+            z.norm() / s.len() as f64
+        };
+        let s = block + (USB_WHINE_RAMP_S * FS) as usize;
+        let e = s + FS as usize;
+        let down = 20.0 * (line_left(&y[s..e]) / line_left(&x[s..e])).log10();
+        assert!(
+            down < -20.0,
+            "{ppm} ppm: the line is down {down} dB in the first second"
+        );
+    }
+}
+
+/// A watch with no whine is never taken for one, at 18,000, 21,600,
+/// 28,800 and 36,000 bph: its own lines stand level with their
+/// neighbours, and nothing is taken out.
+#[test]
+fn a_watch_alone_is_never_taken_for_the_lines() {
+    for bph in [18_000, 21_600, 28_800, 36_000] {
+        let x = whined(bph, 0.0, 30.0, 0.0, 0.0, 48_000);
+        let mut c = Canceller::new(FS);
+        let y = c.filtered(&x);
+        assert!(c.ratio().is_none(), "{bph}: found {:?}", c.ratio());
+        assert!(
+            y.iter().zip(&x).all(|(a, b)| a.to_bits() == b.to_bits()),
+            "{bph}"
+        );
+    }
+}
+
+/// A watch whose own line falls on the 8 kHz line (its rate 0.3 s/d from
+/// the card's) still has the lines found, by the other seven.
+#[test]
+fn a_line_on_a_watch_harmonic_is_still_found() {
+    let ppm = 20.0;
+    // 20 ppm is 1.728 s/d: the watch's harmonic at 8 kHz is 0.3 s/d away,
+    // 0.03 Hz, inside the canceller's width.
+    let x = whined(28_800, 1.728 + 0.3, 25.0, ppm, 0.003, 48_000);
+    let mut c = Canceller::new(FS);
+    c.filtered(&x);
+    let r = c.ratio().expect("found");
+    assert!(((r - 1.0) * 1e6 - ppm).abs() < 0.5, "found {r}");
+}
+
+/// Sound passed in blocks of any size, with a later part starting at the
+/// same sample, comes out the same to the bit.
+#[test]
+fn any_block_size_gives_the_same_samples() {
+    let x = whined(28_800, 3.0, 24.0, 20.0, 0.003, 48_000);
+    let cut = 17 * 48_000 + 123;
+    let run = |size: usize| {
+        let mut c = Canceller::new(FS);
+        let mut out = Vec::new();
+        for part in [&x[..cut], &x[cut..]] {
+            for b in part.chunks(size) {
+                out.extend(c.filtered(b));
+            }
+            c.cut_here();
+        }
+        out
+    };
+    let whole = run(x.len());
+    for size in [1, 128, 4_800, 65_536] {
+        assert!(
+            run(size)
+                .iter()
+                .zip(&whole)
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "blocks of {size}"
+        );
+    }
+    assert!(whole.iter().zip(&x).any(|(a, b)| a != b));
+}
+
+/// At a later part, nothing is taken out for its first
+/// [`USB_WHINE_WARM_S`]; then the subtraction ramps in over
+/// [`USB_WHINE_RAMP_S`], and the lines are down 20 dB within the second
+/// after. r is kept.
+#[test]
+fn a_later_part_is_warmed_then_ramped_in() {
+    let first = whined(28_800, 3.0, 15.0, 20.0, 0.003, 48_000);
+    // The second part's lines at another phase: the sound jumps.
+    let mut second = whined(28_800, 3.0, 5.0, 0.0, 0.0, 48_000);
+    let r = 1.0 + 20e-6;
+    for (i, v) in second.iter_mut().enumerate() {
+        let t = i as f64 / FS;
+        *v += (1..=8)
+            .map(|k| 0.003 * (TAU * f64::from(k) * 1000.0 * r * t + 1.0).sin())
+            .sum::<f64>() as f32;
+    }
+    let mut c = Canceller::new(FS);
+    c.filtered(&first);
+    let before = c.ratio();
+    c.cut_here();
+    let y = c.filtered(&second);
+    assert_eq!(c.ratio(), before, "r is kept");
+    let warm = (USB_WHINE_WARM_S * FS) as usize;
+    let ramp = (USB_WHINE_RAMP_S * FS) as usize;
+    assert!(y[..warm]
+        .iter()
+        .zip(&second)
+        .all(|(a, b)| a.to_bits() == b.to_bits()));
+    // The ramp: the first sample after the warm-up is as it came, the
+    // subtraction growing smoothly to the whole by its end.
+    assert_eq!(y[warm].to_bits(), second[warm].to_bits());
+    let d: Vec<f64> = (warm..warm + ramp)
+        .map(|i| f64::from(y[i] - second[i]).abs())
+        .collect();
+    assert!(
+        d[..ramp / 10].iter().all(|&v| v < 0.003),
+        "the ramp starts small"
+    );
+    // The 5 kHz line over the next second, as it came and after: the ticks
+    // stay, so the line's own level is what is measured.
+    let next = warm + ramp..warm + ramp + FS as usize;
+    let raw = line_level(&second[next.clone()], 5000.0 * r);
+    let after = line_level(&y[next], 5000.0 * r);
+    assert!(after < raw * 0.1, "the line is taken out: {after} of {raw}");
+}
+
+/// The level of a line at `f` Hz in `x`: its demodulated amplitude.
+fn line_level(x: &[f32], f: f64) -> f64 {
+    let (mut c, mut s) = (0.0, 0.0);
+    for (i, &v) in x.iter().enumerate() {
+        let w = TAU * f * i as f64 / FS;
+        c += f64::from(v) * w.cos();
+        s += f64::from(v) * w.sin();
+    }
+    2.0 * c.hypot(s) / x.len() as f64
+}
+
+/// A later part on another card clock (r steps by 50 ppm): r follows once
+/// two blocks in a row name the new one.
+#[test]
+fn a_step_of_r_between_parts_is_followed() {
+    let first = whined(28_800, 3.0, 15.0, 20.0, 0.003, 48_000);
+    let second = whined(28_800, 3.0, 30.0, 70.0, 0.003, 48_000);
+    let mut c = Canceller::new(FS);
+    c.filtered(&first);
+    c.cut_here();
+    c.filtered(&second);
+    let r = c.ratio().expect("found");
+    assert!(((r - 1.0) * 1e6 - 70.0).abs() < 0.5, "followed to {r}");
+    assert!(c.running());
+}
+
+/// Off filters nothing; v2 has a canceller, with no lines until it finds
+/// them, and none at or past half the sample rate.
+#[test]
+fn off_gives_no_filter() {
+    assert!(UsbWhine::Off.canceller(FS).is_none());
+    assert_eq!(UsbWhine::V2.canceller(FS).map(|c| c.count()), Some(0));
+    assert_eq!(Canceller::at_ratio(16_000.0, 1.0).count(), 7);
+    assert_eq!(Canceller::at_ratio(44_100.0, 1.0).count(), 8);
+}
+
+/// The setting's words in a session file.
+#[test]
+fn the_setting_is_kept_as_a_word() {
+    #[derive(Serialize, Deserialize)]
+    struct S {
+        usb_whine: UsbWhine,
+    }
+    let t = toml::to_string(&S {
+        usb_whine: UsbWhine::V2,
+    })
+    .unwrap();
+    assert_eq!(t.trim(), r#"usb_whine = "v2""#);
+    let s: S = toml::from_str(r#"usb_whine = "off""#).unwrap();
+    assert!(s.usb_whine.is_off());
+    assert!(toml::from_str::<S>(r#"usb_whine = "v1""#).is_err());
+}

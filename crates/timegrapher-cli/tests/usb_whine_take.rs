@@ -1,7 +1,7 @@
-//! A take whose session file keeps `usb_whine = "v1"` is read through the
+//! A take whose session file keeps `usb_whine = "v2"` is read through the
 //! USB whine filter (#3015), and `analyze`, `session`, `long` and `series`
 //! say so in their settings; a take without it, and any other recording,
-//! is read as the sound came.
+//! is read as the sound came. Each take here carries a whine.
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -34,9 +34,29 @@ fn take_of(name: &str, fields: &str, seconds: u32) -> (Dir, PathBuf) {
     let duration = format!("--duration={seconds}");
     let made = tg(&["synth".as_ref(), wav.as_os_str(), duration.as_ref()]);
     assert!(made.status.success(), "{made:?}");
+    whine(&wav);
     let toml = format!("{fields}\n[[recording]]\nfile = \"take.wav\"\nposition = \"DU\"\n");
     std::fs::write(dir.join("session.toml"), toml).unwrap();
     (Dir(dir), wav)
+}
+
+/// Add a USB whine to the take: lines at k kHz on a card clock 20 ppm fast,
+/// k = 1 to 8, each 0.003 of full scale, so that the filter finds them in
+/// the first 10 s block and the figures read through it differ.
+fn whine(wav: &std::path::Path) {
+    use timegrapher_core::audio;
+    let mut a = audio::load(wav).unwrap();
+    let fs = f64::from(a.sample_rate);
+    for (i, v) in a.samples.iter_mut().enumerate() {
+        let t = i as f64 / fs;
+        let lines: f64 = (1..=8)
+            .map(|k| {
+                0.003 * (std::f64::consts::TAU * f64::from(k) * 1000.0 * (1.0 + 20e-6) * t).sin()
+            })
+            .sum();
+        *v += lines as f32;
+    }
+    audio::write_wav(wav, &a).unwrap();
 }
 
 fn settings(wav: &std::path::Path) -> serde_json::Value {
@@ -48,8 +68,8 @@ fn settings(wav: &std::path::Path) -> serde_json::Value {
 
 #[test]
 fn analyze_reads_a_take_through_the_filter_its_session_file_keeps() {
-    let (_on, wav) = take("on", "usb_whine = \"v1\"");
-    assert_eq!(settings(&wav)["usb_whine"], "v1");
+    let (_on, wav) = take("on", "usb_whine = \"v2\"");
+    assert_eq!(settings(&wav)["usb_whine"], "v2");
     let (_off, wav) = take("off", "");
     assert!(settings(&wav).get("usb_whine").is_none());
     let (_said_off, wav) = take("said-off", "usb_whine = \"off\"");
@@ -63,7 +83,7 @@ fn analyze_reads_a_take_through_the_filter_its_session_file_keeps() {
 fn session_and_long_say_the_filter_a_take_is_read_through() {
     let mut read = Vec::new();
     for (name, fields, said) in [
-        ("on-reports", "usb_whine = \"v1\"", Some("v1")),
+        ("on-reports", "usb_whine = \"v2\"", Some("v2")),
         ("off-reports", "", None),
     ] {
         let (dir, wav) = take(name, fields);
@@ -109,7 +129,7 @@ fn figures(mut d: serde_json::Value) -> String {
 fn series_says_the_filter_a_take_is_read_through() {
     let mut read = Vec::new();
     for (name, fields, said) in [
-        ("on-series", "usb_whine = \"v1\"", Some("v1")),
+        ("on-series", "usb_whine = \"v2\"", Some("v2")),
         ("off-series", "", None),
     ] {
         let (dir, wav) = take_of(name, fields, 90);

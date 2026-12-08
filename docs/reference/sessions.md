@@ -212,11 +212,18 @@ analysis alone) takes that rate into its session file, and
 `session.json` gets `"bph_from_watch": true`, so the watch's rate
 stands; older builds ignore the key.
 
-`usb_whine = "v1"` (#3015) says the take's beats are read through the USB
-whine filter: narrow notches at 1 to 8 kHz, nominal 20 Hz wide, that take
-out the steady tones some USB stands add 1 kHz apart. It is run forward
-from the take's first sample, across its parts and breaks, so a reading
-live and the saved take's agree. Every reading of the take uses it:
+`usb_whine = "v2"` (#3015) says the take's beats are read through the USB
+whine filter: it finds the steady tones some USB stands add at 1 to 8 kHz,
+1 kHz apart on the sound card's clock, and takes each out over a band 0.1 Hz
+wide. Nothing is taken out until the first 10 s of sound show the tones,
+so the first 10 s of a take are read as they came; after each later part or
+listed break the filter keeps the card's clock, fits the tones over the
+first second as it came, then takes them out again. It runs forward across
+the take's parts and breaks in the same way live and saved, so a reading
+live and the saved take's agree. A known limit (#3025): a file's drop beat
+error can follow the sound of its first seconds, and those are read as they
+came, so on a watch whose beat error has two near-equal modes the filter
+can leave a part in the mode its whined start gives. Every reading of the take uses it:
 beats, rate, amplitude, beat error, the profiles, the signal figure and
 the shape. Its clipping and its USB-line clock are read on the sound as
 it came. Absent, or `"off"`,

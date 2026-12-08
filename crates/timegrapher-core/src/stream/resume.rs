@@ -199,7 +199,7 @@ mod tests {
     fn a_resumed_read_through_the_whine_filter_is_a_full_reads_to_the_bit() {
         let sound = synth(28_800, 2, 60.0);
         let mut cfg = StreamConfig::default();
-        cfg.analysis.usb_whine = crate::whine::UsbWhine::V1;
+        cfg.analysis.usb_whine = crate::whine::UsbWhine::V2;
         let used = resumed_as_full(&sound, &cfg, &[48.1, 55.0, 60.0]);
         assert_eq!(used, [55.0, 60.0]);
     }

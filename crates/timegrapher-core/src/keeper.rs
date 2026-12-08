@@ -56,7 +56,10 @@ pub(crate) struct SecondReading {
     /// The USB whine filter (#3015), run from the take's first sample:
     /// the profiles, signal and shape read its output, the USB lines the
     /// sound as it came, as every other reading of the take does.
-    whine: Option<crate::whine::Notches>,
+    whine: Option<crate::whine::Canceller>,
+    /// Where the take's later parts and breaks fall, samples, not yet
+    /// reached: the filter starts again at each.
+    whine_cuts: std::collections::VecDeque<usize>,
     /// Each shape stretch, first and last sample, and its sound so far.
     cuts: Vec<(usize, usize, Vec<f32>)>,
     /// The sound from sample `buf0` on, back to the next stretch's margin.
@@ -102,7 +105,8 @@ impl SecondReading {
         let fs = f64::from(sample_rate);
         SecondReading {
             fs,
-            whine: usb_whine.notches(fs),
+            whine: usb_whine.canceller(fs),
+            whine_cuts: Default::default(),
             margin: (PROFILE_MARGIN_S * fs).round() as usize,
             step: (PROFILE_EVERY_S * fs).round() as usize,
             usb: usbclock::Live::new(sample_rate),
@@ -170,7 +174,7 @@ impl SecondReading {
     pub(crate) fn audio(&mut self, raw: &[f32]) {
         let (s, e) = (self.pos, self.pos + raw.len());
         self.usb.push(raw);
-        let filtered = self.whine.as_mut().map(|w| w.filtered(raw));
+        let filtered = self.filtered(raw);
         let block = filtered.as_deref().unwrap_or(raw);
         for (a, b, v) in &mut self.cuts {
             if e > *a && s < *b {
@@ -185,6 +189,43 @@ impl SecondReading {
     /// sound after it as a stretch of its own ([`usbclock::Live::cut_at`]).
     pub(crate) fn cut_at(&mut self, at: usize) {
         self.usb.cut_at(at);
+    }
+
+    /// A later part or break before sample `at`, not yet read: the USB
+    /// whine filter starts again there
+    /// ([`crate::whine::Canceller::cut_here`]), as every reader of the
+    /// take's sound starts it ([`stream::feed_parts`]).
+    pub(crate) fn whine_cut_at(&mut self, at: usize) {
+        if self.whine.is_some() && at >= self.pos && self.whine_cuts.back().is_none_or(|&b| b < at)
+        {
+            self.whine_cuts.push_back(at);
+        }
+    }
+
+    /// `raw`, the samples after those read so far, through the USB whine
+    /// filter, which starts again at each cut it reaches; none when off.
+    fn filtered(&mut self, raw: &[f32]) -> Option<Vec<f32>> {
+        let w = self.whine.as_mut()?;
+        let mut out = Vec::with_capacity(raw.len());
+        let (mut pos, mut rest) = (self.pos, raw);
+        loop {
+            while self.whine_cuts.front().is_some_and(|&c| c <= pos) {
+                if self.whine_cuts.pop_front() == Some(pos) {
+                    w.cut_here();
+                }
+            }
+            if rest.is_empty() {
+                break;
+            }
+            let n = match self.whine_cuts.front() {
+                Some(&c) if c < pos + rest.len() => c - pos,
+                _ => rest.len(),
+            };
+            let (part, later) = rest.split_at(n);
+            out.extend(w.filtered(part));
+            (pos, rest) = (pos + n, later);
+        }
+        Some(out)
     }
 
     /// Samples read so far.
@@ -585,7 +626,14 @@ fn keep(
                         break;
                     }
                 }
-                Fed::Break => cut_at.lock().unwrap_or_else(|e| e.into_inner()).push(fed),
+                Fed::Break => {
+                    cut_at.lock().unwrap_or_else(|e| e.into_inner()).push(fed);
+                    // The beats' reading starts its USB whine filter again
+                    // here, as a saved take's does at its listed break.
+                    if !push(&[]) {
+                        break;
+                    }
+                }
             }
         }
         Ok(())
@@ -599,6 +647,9 @@ fn keep(
         |seen| {
             // The chunks overlap: only the sound after what was read.
             let from = second.read().saturating_sub(seen.x0).min(seen.x.len());
+            for &at in cuts.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+                second.whine_cut_at(at);
+            }
             // The sound as it came: the second reading filters it itself,
             // as a take kept from its files is read (#3015).
             second.audio(&seen.raw[from..]);
@@ -994,7 +1045,7 @@ mod tests {
         };
         let (off, on) = (
             kept(crate::whine::UsbWhine::Off),
-            kept(crate::whine::UsbWhine::V1),
+            kept(crate::whine::UsbWhine::V2),
         );
         let clock = |s: &Stored| format!("{:?}", s.header.usb_clock);
         assert!(off.header.usb_clock.is_some(), "the lines are read");

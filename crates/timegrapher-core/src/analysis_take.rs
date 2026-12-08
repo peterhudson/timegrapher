@@ -446,16 +446,18 @@ pub fn measure_from(
     let mut second =
         crate::keeper::SecondReading::new(log.sample_rate, shapes, cfg.analysis.usb_whine);
     second.all_windows(&log.amplitude_windows);
-    let mut lens = Vec::with_capacity(files.len());
-    for path in files {
-        let from = second.read();
-        audio::stream(path, 1 << 16, |block| {
-            second.audio(block);
-            second.profile_until(&log.beats, log.bph, cfg, (usize::MAX, None));
-            progress(first + second.read() as f64 / fs);
-        })?;
-        lens.push(second.read() - from);
-    }
+    let lens = crate::stream::feed_parts(files, &mut |block| {
+        if block.is_empty() {
+            // A later part or break: the USB whine filter starts again.
+            let at = second.read();
+            second.whine_cut_at(at);
+            return true;
+        }
+        second.audio(block);
+        second.profile_until(&log.beats, log.bph, cfg, (usize::MAX, None));
+        progress(first + second.read() as f64 / fs);
+        true
+    })?;
     // The USB lines are read stretch by stretch, cut where
     // `clock::usb_lines` cuts them (#2991).
     for at in crate::clock::usb_cuts(files, &lens, log.sample_rate) {

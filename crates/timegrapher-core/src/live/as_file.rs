@@ -527,10 +527,10 @@ mod tests {
     /// file of the sound as it came, are the saved take's to the bit.
     #[test]
     fn live_through_the_whine_filter_reads_as_the_saved_take() {
-        use crate::whine::{Notches, UsbWhine};
+        use crate::whine::{Canceller, UsbWhine};
         let x = whined_parts();
         let mut saved_cfg = crate::stream::StreamConfig::default();
-        saved_cfg.analysis.usb_whine = UsbWhine::V1;
+        saved_cfg.analysis.usb_whine = UsbWhine::V2;
         let saved = format!(
             "{:?}",
             crate::stream::analyze_samples(&x, 48_000, &saved_cfg)
@@ -540,10 +540,10 @@ mod tests {
             crate::stream::analyze_samples(&x, 48_000, &Default::default())
         );
         assert_ne!(saved, off, "the filter changes what is read");
-        let filtered = Notches::v1(48_000.0).filtered(&x);
+        let filtered = Canceller::new(48_000.0).filtered(&x);
         for block in [128, 1024, 4800] {
             let mut cfg = LiveConfig::default();
-            cfg.analysis.usb_whine = UsbWhine::V1;
+            cfg.analysis.usb_whine = UsbWhine::V2;
             let mut live = LiveAnalyzer::new(48_000, cfg).with_figures_as_file();
             for c in x.chunks(block) {
                 live.push(c);
@@ -564,6 +564,51 @@ mod tests {
         }
     }
 
+    /// With the filter on, a pause in listening is a later part (Norm on
+    /// #3015, Q5 d): live starts the filter again at the sample a saved
+    /// take's reading of the two parts starts it, keeping r, so its held
+    /// sound after the pause is the two parts filtered with a cut between
+    /// them, to the bit, whatever the pause and the block size.
+    #[test]
+    fn live_through_the_whine_filter_starts_again_after_a_pause_as_a_saved_take() {
+        use crate::whine::{Canceller, UsbWhine};
+        let x = whined_parts();
+        let half = 30 * 48_000;
+        let mut c = Canceller::new(48_000.0);
+        let mut want = c.filtered(&x[..half]);
+        assert!(c.running(), "the lines are found in the first part");
+        c.cut_here();
+        want.extend(c.filtered(&x[half..]));
+        assert!(
+            want[half..half + 48_000]
+                .iter()
+                .zip(&x[half..])
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "the second part's first second is warmed on, as it came"
+        );
+        for (pause, block) in [(0.0, 1024), (2.0, 128), (2.0, 4800)] {
+            let mut cfg = LiveConfig::default();
+            cfg.analysis.usb_whine = UsbWhine::V2;
+            let mut live = LiveAnalyzer::new(48_000, cfg);
+            for b in x[..half].chunks(block) {
+                live.push(b);
+            }
+            live.skip(pause);
+            for b in x[half..].chunks(block) {
+                live.push(b);
+            }
+            let held = live
+                .sound(59.0 + pause, 1.0)
+                .expect("the last second is held");
+            assert!(
+                held.iter()
+                    .zip(&want[59 * 48_000..60 * 48_000])
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "pause {pause} s, blocks of {block}"
+            );
+        }
+    }
+
     /// With the filter on, live goes on filtering after its template is
     /// built again and its reading taken over, and after a beat rate
     /// change it goes back on; and it judges its beats' clipping on the
@@ -572,7 +617,7 @@ mod tests {
     /// same beats clip with the filter on as off.
     #[test]
     fn live_through_the_whine_filter_judges_clipping_on_the_sound_as_it_came() {
-        use crate::whine::{Notches, UsbWhine};
+        use crate::whine::{Canceller, UsbWhine};
         let cfg = crate::synth::SynthConfig {
             duration_s: 120.0,
             bph: 28_800,
@@ -596,9 +641,9 @@ mod tests {
             }
             live
         };
-        let (off, on) = (read(UsbWhine::Off), read(UsbWhine::V1));
+        let (off, on) = (read(UsbWhine::Off), read(UsbWhine::V2));
         assert!(on.template_settled(), "the template was built again");
-        let filtered = Notches::v1(48_000.0).filtered(&x);
+        let filtered = Canceller::new(48_000.0).filtered(&x);
         let held = on.sound(119.0, 1.0).expect("the last second is held");
         assert!(
             held.iter()
@@ -619,10 +664,10 @@ mod tests {
     /// stands in for did.
     #[test]
     fn the_reading_back_from_a_rate_change_goes_on_filtering() {
-        use crate::whine::{Notches, UsbWhine};
+        use crate::whine::{Canceller, UsbWhine};
         let x = whined_parts();
         let mut cfg = LiveConfig::default();
-        cfg.analysis.usb_whine = UsbWhine::V1;
+        cfg.analysis.usb_whine = UsbWhine::V2;
         let mut live = LiveAnalyzer::new(48_000, cfg);
         let s = |t: usize| t * 48_000;
         for c in x[..s(40)].chunks(4_800) {
@@ -638,7 +683,7 @@ mod tests {
         for c in x[s(50)..].chunks(4_800) {
             live.push(c);
         }
-        let filtered = Notches::v1(48_000.0).filtered(&x);
+        let filtered = Canceller::new(48_000.0).filtered(&x);
         let held = live.sound(59.0, 1.0).expect("the last second is held");
         assert!(
             held.iter()

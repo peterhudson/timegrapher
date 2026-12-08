@@ -1,10 +1,10 @@
 //! The USB whine filter (#3015) on a synthetic watch with a USB stand's
 //! whine added: tones on a 1 kHz grid from 1 to 8 kHz, strongest from 4
 //! to 8 kHz as on the stand in the issue, at 48 and 44.1 kHz, with the
-//! tones on the card's clock and 12 ppm off it. With the filter on, each
-//! reading is at least as close to the synthetic watch's truth as with
-//! it off, and within the shown figures of the clean watch's reading
-//! where the clean watch's is (Norm on #3015, Q5 b).
+//! tones on the card's clock and 20 and 100 ppm off it. With the filter
+//! on, each reading is at least as close to the synthetic watch's truth
+//! as with it off, and within the shown figures of the clean watch's
+//! reading where the clean watch's is (Norm on #3015, Q5 b).
 
 use timegrapher_core::analysis::{analyze, AnalysisConfig, Summary};
 use timegrapher_core::audio::Audio;
@@ -78,10 +78,10 @@ fn a_whined_watch_reads_closer_to_its_truth_with_the_filter_on() {
     for fs in [48_000, 44_100] {
         let clean = watch(fs);
         let c = figures(&read(&clean, UsbWhine::Off));
-        for ppm in [0.0, 12.0] {
+        for ppm in [0.0, 20.0, 100.0] {
             let sound = whined(&clean, 0.03, ppm);
             let off_summary = read(&sound, UsbWhine::Off);
-            let on_summary = read(&sound, UsbWhine::V1);
+            let on_summary = read(&sound, UsbWhine::V2);
             let (off, on) = (figures(&off_summary), figures(&on_summary));
             eprintln!("{fs} Hz {ppm} ppm: clean {c:?} off {off:?} on {on:?}");
             assert_eq!(

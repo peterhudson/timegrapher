@@ -433,7 +433,7 @@ pub struct LiveAnalyzer {
     /// first sample: each block pushed goes through it once, here, before
     /// anything reads it, as a saved take of the sound is read. None when
     /// off, and on a copy pushed sound this one filtered.
-    whine: Option<crate::whine::Notches>,
+    whine: Option<crate::whine::Canceller>,
     /// The most recent audio; `buf[0]` is sample `buf0` of the stream.
     buf: Vec<f32>,
     /// With the whine filter on, the same samples as `buf` as they came,
@@ -605,7 +605,7 @@ impl LiveAnalyzer {
             found_bph: false,
             log_read_on_auto: false,
             doubt: None,
-            whine: cfg.analysis.usb_whine.notches(sample_rate as f64),
+            whine: cfg.analysis.usb_whine.canceller(sample_rate as f64),
             raw_held: (!cfg.analysis.usb_whine.is_off()).then(Vec::new),
             cfg,
 
@@ -1025,6 +1025,12 @@ impl LiveAnalyzer {
         self.in_held(|l| l.skip(seconds));
         self.give_up_rebuild("listening paused first");
         self.stop_reading_as_file();
+        // The sound after it is a later part: the USB whine filter starts
+        // again, at the sample a saved take's reading starts it
+        // ([`crate::stream::feed_parts`]).
+        if let Some(w) = &mut self.whine {
+            w.cut_here();
+        }
         self.total += n;
         self.buf.clear();
         if let Some(r) = &mut self.raw_held {

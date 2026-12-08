@@ -642,25 +642,70 @@ pub fn analyze_files_peak(
         cfg,
         prepare_threads(),
         |push| {
-            // Each file is decoded to its end, but no further file once
-            // the reading has stopped.
-            let mut wanted = true;
-            for path in paths {
-                if !wanted {
-                    break;
-                }
-                audio::stream(path, 1 << 16, |block| {
-                    if wanted {
-                        peak = block.iter().fold(peak, |m, v| m.max(v.abs()));
-                    }
-                    wanted = wanted && push(block);
-                })?;
-            }
-            Ok(())
+            feed_parts(paths, &mut |block| {
+                peak = block.iter().fold(peak, |m, v| m.max(v.abs()));
+                push(block)
+            })
+            .map(|_| ())
         },
         progress,
     )?;
     Ok((log, peak))
+}
+
+/// The sound of `paths`, a take's parts in order, passed to `push` block
+/// by block as one recording, with an empty block where each part after
+/// the first starts and at each break the take lists
+/// ([`crate::breaks::listed_cuts`]): where the USB whine canceller starts
+/// again ([`crate::whine::Canceller::cut_here`]), the one rule every
+/// reader of a saved take follows. Each file is decoded to its end, but
+/// no further file once `push` has said no more is wanted. With the
+/// samples decoded from each file.
+pub fn feed_parts(
+    paths: &[&Path],
+    push: &mut dyn FnMut(&[f32]) -> bool,
+) -> Result<Vec<usize>, AudioError> {
+    let Some(first) = paths.first() else {
+        return Ok(Vec::new());
+    };
+    let fs = audio::info(first)?.sample_rate;
+    let cuts = crate::breaks::listed_cuts(paths, fs);
+    let mut next = cuts.into_iter().filter(|&c| c > 0).peekable();
+    let (mut read, mut wanted, mut lens) = (0usize, true, Vec::new());
+    for (i, path) in paths.iter().enumerate() {
+        if !wanted {
+            break;
+        }
+        if i > 0 {
+            wanted = push(&[]);
+            while next.next_if(|&c| c <= read).is_some() {}
+        }
+        let from = read;
+        audio::stream(path, 1 << 16, |block| {
+            let mut rest = block;
+            while wanted && !rest.is_empty() {
+                while let Some(&c) = next.peek().filter(|&&c| c <= read) {
+                    if c == read {
+                        wanted = push(&[]);
+                    }
+                    next.next();
+                }
+                let n = match next.peek() {
+                    Some(&c) if c < read + rest.len() => c - read,
+                    _ => rest.len(),
+                };
+                let (part, later) = rest.split_at(n);
+                wanted = wanted && push(part);
+                read += n;
+                rest = later;
+            }
+            if !wanted {
+                read += rest.len();
+            }
+        })?;
+        lens.push(read - from);
+    }
+    Ok(lens)
 }
 
 /// Analyse a recording held in memory into a beat log, chunk by chunk
@@ -1009,7 +1054,7 @@ struct Cutter {
     /// The filter `buf` was run through from the first sample, and `buf`
     /// as it came, while one is set ([`AnalysisConfig::usb_whine`]): the
     /// engine's one intake, ahead of every chunk (Norm on #3015).
-    whine: Option<(crate::whine::Notches, Vec<f32>)>,
+    whine: Option<(crate::whine::Canceller, Vec<f32>)>,
 }
 
 impl Cutter {
@@ -1022,7 +1067,7 @@ impl Cutter {
             buf0: 0,
             next: 0,
             total: 0,
-            whine: (cfg.analysis.usb_whine.notches(fs)).map(|n| (n, Vec::new())),
+            whine: (cfg.analysis.usb_whine.canceller(fs)).map(|n| (n, Vec::new())),
         }
     }
 
@@ -1040,6 +1085,13 @@ impl Cutter {
     }
 
     fn push(&mut self, block: &[f32], out: &mut impl FnMut(Prepared)) {
+        if block.is_empty() {
+            // A later part or break ([`feed_parts`]).
+            if let Some((c, _)) = &mut self.whine {
+                c.cut_here();
+            }
+            return;
+        }
         let (core, margin) = (self.core, self.margin);
         match &mut self.whine {
             Some((notches, raw)) => {
@@ -1368,25 +1420,27 @@ pub fn rate_locked_in(
     let mut sound = Vec::with_capacity(to.saturating_sub(from));
     let mut pos = 0usize;
     // The sound as the beats are read from it (#3015): filtered from the
-    // first sample of the first file, so the stretch is heard as live and
-    // the saved take's chunks hear it.
-    let mut whine = a.usb_whine.notches(fs);
-    for f in files {
-        if pos >= to {
-            break;
-        }
-        audio::stream_while(f.as_ref(), 1 << 16, |b| {
-            let filtered = whine.as_mut().map(|n| n.filtered(b));
-            let b = filtered.as_deref().unwrap_or(b);
-            let end = pos + b.len();
-            let (lo, hi) = (from.max(pos), to.min(end));
-            if lo < hi {
-                sound.extend_from_slice(&b[lo - pos..hi - pos]);
+    // take's first sample, starting again at each later part and break,
+    // so the stretch is heard as live and the saved take's chunks hear it.
+    let mut whine = a.usb_whine.canceller(fs);
+    let paths: Vec<&Path> = files.iter().map(|f| f.as_ref()).collect();
+    feed_parts(&paths, &mut |b| {
+        if b.is_empty() {
+            if let Some(w) = &mut whine {
+                w.cut_here();
             }
-            pos = end;
-            pos < to
-        })?;
-    }
+            return pos < to;
+        }
+        let filtered = whine.as_mut().map(|n| n.filtered(b));
+        let b = filtered.as_deref().unwrap_or(b);
+        let end = pos + b.len();
+        let (lo, hi) = (from.max(pos), to.min(end));
+        if lo < hi {
+            sound.extend_from_slice(&b[lo - pos..hi - pos]);
+        }
+        pos = end;
+        pos < to
+    })?;
     let to = from + sound.len();
     let passes = Passes::live(fs);
     // Live's passes, run by run between those whose window reaches into
@@ -1753,7 +1807,7 @@ mod tests {
         };
         let (off, on) = (
             read(crate::whine::UsbWhine::Off),
-            read(crate::whine::UsbWhine::V1),
+            read(crate::whine::UsbWhine::V2),
         );
         assert!(off.clipped_samples > 0, "the take clips");
         assert!(!off.clipped_beats.is_empty(), "beats clip");
