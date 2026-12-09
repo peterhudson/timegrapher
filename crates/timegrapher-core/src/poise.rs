@@ -44,8 +44,44 @@ pub const MIN_POSITIONS: usize = 3;
 pub const NULL_AMPLITUDE_DEG: f64 = 219.5;
 
 /// The positions measured before a pane shows the wave: three fix it,
-/// and five leave two to check its shape (Hugh's spec, 2026-11-12).
+/// and five leave two to check its shape (Hugh's spec, 2026-11-12). They
+/// are counted as distinct upright angles ([`covers`]).
 pub const MIN_SHOWN: usize = 5;
+
+/// The widest gap round the dial between neighbouring stops, degrees,
+/// with which a pane still shows the wave (the math ruling on #3062,
+/// Q6b). Stops bunched on one side let the fit trade the wave's size
+/// against its mean, and with any stop lacking a ± the fit gives no ± to
+/// warn of it. Any five of the eight 45° stops leave a gap of at most
+/// 180°, so this holds back no Dynamic Poise Test of named stops.
+pub const MAX_STOP_GAP_DEG: f64 = 180.0;
+
+/// Whether `points` cover the dial enough for a pane to show their wave:
+/// at least [`MIN_SHOWN`] distinct upright angles, and no gap round the
+/// dial between neighbouring stops wider than [`MAX_STOP_GAP_DEG`]. Stops
+/// within the stand's read-back (`stand::turn::READBACK_DEG`, 1°) of
+/// each other count as one angle. Only points [`fit`] uses count: a
+/// finite angle and rate. The fit itself takes any angles unchanged.
+pub fn covers(points: &[Point]) -> bool {
+    let mut at: Vec<f64> = points
+        .iter()
+        .filter(|p| p.angle_deg.is_finite() && p.rate_s_per_day.is_finite())
+        .map(|p| p.angle_deg.rem_euclid(360.0))
+        .collect();
+    at.sort_by(f64::total_cmp);
+    let Some(&first) = at.first() else {
+        return false;
+    };
+    // Each stop's gap to the next round the dial, the last wrapping to
+    // the first; a gap wider than the read-back starts a new angle.
+    let next = at.iter().skip(1).copied().chain([first + 360.0]);
+    let gaps: Vec<f64> = at.iter().zip(next).map(|(a, b)| b - a).collect();
+    let distinct = gaps
+        .iter()
+        .filter(|&&g| g > crate::stand::turn::READBACK_DEG)
+        .count();
+    distinct >= MIN_SHOWN && gaps.iter().all(|&g| g <= MAX_STOP_GAP_DEG)
+}
 
 /// What a pane says until [`MIN_SHOWN`] positions are in.
 pub fn pending_text() -> String {
@@ -416,8 +452,8 @@ pub fn point(position: crate::session::Position, m: &crate::session::Measurement
     })
 }
 
-/// The fit a test shows over its upright readings ([`fit`]), once
-/// [`MIN_SHOWN`] of them are in; before that, None, and a pane says
+/// The fit a test shows over its upright readings ([`fit`]), once they
+/// cover the dial ([`covers`]); before that, None, and a pane says
 /// [`pending_text`] in its place. The app's Dynamic Poise pane and the
 /// CLI's and MCP's session report read this one (#1473, #1474).
 pub fn shown_fit<'a>(
@@ -427,7 +463,7 @@ pub fn shown_fit<'a>(
         .into_iter()
         .filter_map(|(p, m)| Some((point(p, m)?, m)))
         .unzip();
-    if points.len() < MIN_SHOWN {
+    if !covers(&points) {
         return None;
     }
     let mut f = fit(&points, None)?;
