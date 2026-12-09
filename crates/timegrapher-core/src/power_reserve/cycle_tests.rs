@@ -130,6 +130,8 @@ fn one_position_never_turns() {
     let c = Cycle::start(&[Position::H6], SETTLE, EACH, 0.0).unwrap();
     let h = heard(&beats(&[(0.0, 500.0)]), BEAT_S);
     assert_eq!(c.next(&h, 500.0, BEAT_S), Next::Stay);
+    // Its silence is still a hold (Vernon 247 on #3066).
+    assert_eq!(c.next(&h, 500.0 + PAUSE_S, BEAT_S), Next::Held);
     assert!(Cycle::start(&[], SETTLE, EACH, 0.0).is_none());
 }
 
