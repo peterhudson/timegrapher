@@ -39,7 +39,7 @@ pub(crate) const SIM_TILT_ID: u8 = 1;
 pub(crate) const SIM_ROTATION_ID: u8 = 2;
 
 /// How a controller is known, kept with a stand's settings.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ControllerKey {
     /// The board's USB serial number.

@@ -76,7 +76,7 @@ fn faults(s: Status) -> Vec<&'static str> {
 /// settings folder or no file yet. A file that can't be read gives no
 /// stands and why, so commands that only need the bus (list, read,
 /// release) still work; the rest refuse with [`unreadable`].
-fn load_store() -> (Option<PathBuf>, StandStore, Option<String>) {
+pub(super) fn load_store() -> (Option<PathBuf>, StandStore, Option<String>) {
     let p = store::path();
     let (s, err) = match &p {
         Some(p) => match StandStore::load_from(p) {
