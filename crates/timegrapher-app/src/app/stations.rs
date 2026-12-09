@@ -616,6 +616,54 @@ mod tests {
         assert_eq!(app.station_title(2), "Station 3");
     }
 
+    /// The inputs listed with the bench's microphone gone: the bench moves
+    /// to the first no other station has, never to one another station
+    /// has (Vernon 234).
+    #[test]
+    fn listing_never_gives_the_bench_a_microphone_another_station_has() {
+        let mut app = three();
+        app.bench.recording.device = Some("coreaudio:gone".into());
+        app.stations.push(Station {
+            mic: Some("coreaudio:a".into()),
+            ..Station::named(2)
+        });
+        let devices = app.bench.recording.devices.clone();
+        app.inputs_listed(devices);
+        assert_eq!(app.bench.recording.device.as_deref(), Some("coreaudio:b"));
+    }
+
+    /// A station with no microphone has Reduce USB Whine greyed: clicked,
+    /// it is off and nothing is kept (Vernon 234).
+    #[test]
+    fn reduce_usb_whine_is_greyed_without_a_microphone() {
+        let ctx = themed();
+        let mut app = three();
+        let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput { events, ..screen() };
+            let mut r = None;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    r = Some(app.whine_control(ui, None));
+                });
+            });
+            r.unwrap()
+        };
+        let r = frame(&mut app, vec![]);
+        assert!(!r.enabled(), "greyed");
+        let at = r.rect.center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for e in [egui::Event::PointerMoved(at), press(true), press(false)] {
+            frame(&mut app, vec![e]);
+        }
+        frame(&mut app, vec![]);
+        assert!(app.usb_whine_on.is_empty(), "{:?}", app.usb_whine_on);
+    }
+
     /// A station's microphone kept but not in its menu is still named:
     /// listed only under Show Every Input, by name and id; gone, as not
     /// connected; before the inputs are listed, by its ALSA name; the
