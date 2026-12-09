@@ -1076,10 +1076,7 @@ fn save_again_after_move_watches_saves_where_the_take_went() {
     let tx = queued_capture(&mut app, &base);
     assert!(app.running());
     app.move_library(root.clone(), base.join("refused"));
-    assert!(
-        app.bench.keeping.library_moving.is_none(),
-        "refused while recording"
-    );
+    assert!(app.library_moving.is_none(), "refused while recording");
     // Said under Move Watches…, not in the status bar (#2640).
     assert!(app
         .move_refusal()
@@ -1095,7 +1092,7 @@ fn save_again_after_move_watches_saves_where_the_take_went() {
     app.move_library(root.clone(), to.clone());
     let ctx = egui::Context::default();
     let t = Instant::now();
-    while app.bench.keeping.library_moving.is_some() && t.elapsed().as_secs() < 30 {
+    while app.library_moving.is_some() && t.elapsed().as_secs() < 30 {
         app.poll_library_move(&ctx);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }

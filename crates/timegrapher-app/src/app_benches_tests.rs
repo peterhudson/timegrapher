@@ -267,3 +267,46 @@ fn quitting_keeps_a_bench_not_on_shows_sound() {
     let _ = std::fs::remove_dir_all(&b);
     assert_eq!(there, [false, true]);
 }
+
+/// A move of the Watches folder holds every bench's writes, a bench not on
+/// show's as well, and the takes every bench holds are kept out of the
+/// WAV-to-FLAC keep at start-up (Felix 35 on #3040, #2718).
+#[test]
+fn library_wide_holds_cover_a_bench_not_on_show() {
+    let mut app = two_benches();
+    let to = std::env::temp_dir().join("otg-benches-moving-to");
+    let (_tx, rx) = std::sync::mpsc::channel();
+    app.library_moving = Some((to.clone(), rx));
+    let inside = to.join("Unsorted").join("takes").join("t");
+    let held = [0, 1].map(|i| app.with_bench(i, |a| a.moving_holds(&inside)).unwrap());
+    assert_eq!(held, [true, true], "both benches wait for the move");
+    let take = std::env::temp_dir()
+        .join("otg-benches-held")
+        .join("2026-12-09 08.00");
+    app.with_bench(1, |a| {
+        let m = a.bench.session.metadata_snapshot(a.save_metadata());
+        a.bench.session.mark_saved(1.0, take.clone(), m);
+    });
+    assert_eq!(app.takes_in_use(), [take]);
+}
+
+/// Each bench keeps the watch it was picked for: a bench not on show saves
+/// into its own watch, never the one the Watches view picks for the bench
+/// on show (Felix 35 on #3040).
+#[test]
+fn each_bench_keeps_its_own_watch() {
+    let mut app = two_benches();
+    app.watches_view.watch_open = Some("a".into());
+    app.show_bench(1);
+    assert_eq!(app.watches_view.watch_open, None, "the new bench has none");
+    app.watches_view.watch_open = Some("b".into());
+    app.show_bench(0);
+    assert_eq!(app.watches_view.watch_open.as_deref(), Some("a"));
+    let hidden = app.with_bench(1, |a| a.watches_view.picked()).unwrap();
+    assert_eq!(hidden.watch.as_deref(), Some("b"));
+    assert_eq!(
+        app.watches_view.watch_open.as_deref(),
+        Some("a"),
+        "put back"
+    );
+}

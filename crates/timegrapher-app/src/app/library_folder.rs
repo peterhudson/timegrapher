@@ -154,7 +154,7 @@ impl TimegrapherApp {
         let count = done.clone();
         let open = Arc::new(Mutex::new(self.takes_in_use()));
         let on_show = open.clone();
-        self.bench.keeping.wav_keep = Some(WavKeep {
+        self.wav_keep = Some(WavKeep {
             done,
             of: dirs.len(),
             rx,
@@ -178,7 +178,7 @@ impl TimegrapherApp {
     /// for its takes' sizes, and any take it couldn't convert logged and
     /// said.
     pub(super) fn poll_wav_keep(&mut self) {
-        let Some(k) = &self.bench.keeping.wav_keep else {
+        let Some(k) = &self.wav_keep else {
             return;
         };
         if let Ok(mut o) = k.open.lock() {
@@ -194,7 +194,7 @@ impl TimegrapherApp {
                 vec!["the conversion stopped before it finished".to_string()],
             ),
         };
-        self.bench.keeping.wav_keep = None;
+        self.wav_keep = None;
         let unit = if hours == 1 { "hour" } else { "hours" };
         applog::info(&format!("Kept {hours} saved {unit} as FLAC"));
         for e in &failed {
@@ -285,7 +285,7 @@ impl TimegrapherApp {
             i.events
                 .iter()
                 .any(|e| matches!(e, egui::Event::WindowFocused(true)))
-        }) && self.bench.keeping.library_moving.is_none();
+        }) && self.library_moving.is_none();
         if back {
             self.scan_library();
         }
@@ -308,7 +308,7 @@ impl TimegrapherApp {
     /// [`Self::read_clocks_later`], leaving out the take in `writing`.
     /// No scan while the folder is moved, as on focus (#2664).
     fn read_clocks_but(&mut self, writing: Option<PathBuf>, ctx: &egui::Context) {
-        let moving = self.bench.keeping.library_moving.is_some();
+        let moving = self.library_moving.is_some();
         let x = &mut self.watches_view.take_readings;
         x.poll();
         let Ok(Some(l)) = &mut self.library else {
@@ -399,7 +399,7 @@ impl TimegrapherApp {
         std::thread::spawn(move || {
             let _ = tx.send(library::move_library(&from, &dest));
         });
-        self.bench.keeping.library_moving = Some((to, rx));
+        self.library_moving = Some((to, rx));
     }
 
     /// Why Move Watches… was refused, while the cause lasts: once it has
@@ -424,7 +424,7 @@ impl TimegrapherApp {
     /// can't: its takes being converted where they are now, then
     /// [`Self::move_refused`].
     fn bench_move_wait(&self, root: &Path) -> Option<&'static str> {
-        if self.bench.keeping.wav_keep.is_some() {
+        if self.wav_keep.is_some() {
             return Some(WAV_KEEP_WAIT);
         }
         self.move_refused(root)
@@ -483,7 +483,7 @@ impl TimegrapherApp {
     /// lost (#2718); one landing in the new folder mid-copy would be
     /// counted against the copy, or left among its files (#2728).
     pub(super) fn moving_holds(&self, path: &Path) -> bool {
-        let Some((to, _)) = &self.bench.keeping.library_moving else {
+        let Some((to, _)) = &self.library_moving else {
             return false;
         };
         path.starts_with(to) || self.library_root().is_some_and(|r| path.starts_with(r))
@@ -515,7 +515,7 @@ impl TimegrapherApp {
     /// written; not while it is moved, as on focus (#2664, #2718). The
     /// move's end reads it again either way.
     pub(super) fn scan_library(&mut self) {
-        if self.bench.keeping.library_moving.is_some() {
+        if self.library_moving.is_some() {
             return;
         }
         if let Ok(Some(l)) = &mut self.library {
@@ -525,7 +525,7 @@ impl TimegrapherApp {
 
     /// The move's outcome, once it is done.
     pub(super) fn poll_library_move(&mut self, ctx: &egui::Context) {
-        let Some((to, rx)) = &self.bench.keeping.library_moving else {
+        let Some((to, rx)) = &self.library_moving else {
             return;
         };
         let to = to.clone();
@@ -534,7 +534,7 @@ impl TimegrapherApp {
             Ok(Ok(left)) => {
                 // The whole library is at `to` either way, so it is used
                 // there, and so is every take open from it (#1646).
-                self.bench.keeping.library_moving = None;
+                self.library_moving = None;
                 if let Some(from) = self.library_root() {
                     self.paths_moved(&from, &to);
                 }
@@ -545,12 +545,12 @@ impl TimegrapherApp {
                 }
             }
             Ok(Err(e)) => {
-                self.bench.keeping.library_moving = None;
+                self.library_moving = None;
                 self.read_library();
                 self.error(format!("Your watches couldn't be moved: {e}"));
             }
             Err(TryRecvError::Disconnected) => {
-                self.bench.keeping.library_moving = None;
+                self.library_moving = None;
                 self.read_library();
                 self.error("Moving your watches stopped without finishing.".into());
             }
@@ -559,7 +559,7 @@ impl TimegrapherApp {
         // the end is drawn at once. This runs after the panes drew this
         // frame, so without asking, the frame showing it waits for input
         // (#2668).
-        if self.bench.keeping.library_moving.is_none() {
+        if self.library_moving.is_none() {
             self.watches_view.take_readings.hold(false);
             ctx.request_repaint();
         }
@@ -663,14 +663,14 @@ mod tests {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         let (tx, rx) = mpsc::channel();
         drop(tx);
-        app.bench.keeping.wav_keep = Some(WavKeep {
+        app.wav_keep = Some(WavKeep {
             done: Arc::new(AtomicUsize::new(0)),
             of: 2,
             rx,
             open: Arc::default(),
         });
         app.poll_wav_keep();
-        assert!(app.bench.keeping.wav_keep.is_none());
+        assert!(app.wav_keep.is_none());
         let (m, bad) = app.message.clone().expect("said");
         assert!(bad && m.contains("stopped before it finished"), "{m}");
     }
@@ -682,7 +682,7 @@ mod tests {
     fn a_take_saved_into_while_the_keep_works_is_left_alone() {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         let (_tx, rx) = mpsc::channel();
-        app.bench.keeping.wav_keep = Some(WavKeep {
+        app.wav_keep = Some(WavKeep {
             done: Arc::new(AtomicUsize::new(0)),
             of: 2,
             rx,
@@ -694,7 +694,7 @@ mod tests {
             takes.join("2026-10-20 15.00"),
         );
         let open = |app: &TimegrapherApp, d: &Path| {
-            let k = app.bench.keeping.wav_keep.as_ref().unwrap();
+            let k = app.wav_keep.as_ref().unwrap();
             WavKeep::is_open(&k.open, d)
         };
         assert!(!open(&app, &held));
@@ -712,7 +712,7 @@ mod tests {
     fn the_window_draws_again_while_it_works() {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         let (_tx, rx) = mpsc::channel();
-        app.bench.keeping.wav_keep = Some(WavKeep {
+        app.wav_keep = Some(WavKeep {
             done: Arc::new(AtomicUsize::new(0)),
             of: 2,
             rx,
@@ -759,7 +759,7 @@ mod tests {
         assert_eq!(app.move_refusal(), waits);
         let to = base.join("Elsewhere");
         app.move_library(root.clone(), to.clone());
-        assert!(app.bench.keeping.library_moving.is_none());
+        assert!(app.library_moving.is_none());
         assert_eq!(app.move_refusal(), waits);
         assert!(root.is_dir() && !to.exists());
         // Played from outside the Watches folder, it doesn't hold it.
@@ -803,7 +803,7 @@ mod tests {
             assert!(!app.picking(), "no folder asked for");
             assert_eq!(app.move_refusal(), waits);
             app.move_library(root.clone(), to.clone());
-            assert!(app.bench.keeping.library_moving.is_none());
+            assert!(app.library_moving.is_none());
             assert_eq!(app.move_refusal(), waits);
             assert!(root.is_dir() && !to.exists());
             drop(held);
@@ -862,12 +862,12 @@ mod tests {
         let to = base.join("Elsewhere").join("Timegrapher Data");
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         app.move_library(root.clone(), to.clone());
-        assert!(app.bench.keeping.library_moving.is_some());
+        assert!(app.library_moving.is_some());
         let third = takes.join("2026-10-20 16.00");
         app.watches_view.take_readings.want(&third, &at, &ctx);
         assert_eq!(app.watches_view.take_readings.of(&third), None, "held");
         let t = std::time::Instant::now();
-        while app.bench.keeping.library_moving.is_some() && t.elapsed().as_secs() < 30 {
+        while app.library_moving.is_some() && t.elapsed().as_secs() < 30 {
             app.poll_library_move(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
@@ -926,7 +926,7 @@ mod tests {
         if let Ok(Some(l)) = &mut app.library {
             l.unlock();
         }
-        app.bench.keeping.library_moving = Some((root.clone(), rx));
+        app.library_moving = Some((root.clone(), rx));
         let listed = |app: &TimegrapherApp| match &app.library {
             Ok(Some(l)) => (l.unsorted.takes.len(), l.clocks_unread().len()),
             _ => unreachable!(),
@@ -953,7 +953,7 @@ mod tests {
         assert!(wake(out) > Duration::from_millis(100), "a look later");
         tx.send(Ok(None)).unwrap();
         let out = ctx.run(egui::RawInput::default(), |ctx| app.poll_library_move(ctx));
-        assert!(app.bench.keeping.library_moving.is_none());
+        assert!(app.library_moving.is_none());
         assert_eq!(wake(out), Duration::ZERO, "drawn again at once");
         assert_eq!(listed(&app).0, 2, "read again");
         let _ = ctx.run(back, |ctx| app.reread_library_on_focus(ctx));
@@ -1020,7 +1020,7 @@ mod tests {
         if let Ok(Some(l)) = &mut app.library {
             l.unlock();
         }
-        app.bench.keeping.library_moving = Some((root.clone(), rx));
+        app.library_moving = Some((root.clone(), rx));
         let said = |app: &mut TimegrapherApp| {
             let m = app.message.take().map(|(m, _)| m);
             assert_eq!(m.as_deref(), Some(MOVING_NOW));
@@ -1053,7 +1053,7 @@ mod tests {
         tx.send(Ok(None)).unwrap();
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.poll_library_move(ctx));
-        assert!(app.bench.keeping.library_moving.is_none());
+        assert!(app.library_moving.is_none());
         app.save_marks();
         assert!(!app.marks_unsaved());
         assert_ne!(std::fs::read(&file).unwrap(), before, "saved now");
@@ -1082,7 +1082,7 @@ mod tests {
         if let Ok(Some(l)) = &mut app.library {
             l.unlock();
         }
-        app.bench.keeping.library_moving = Some((to.clone(), rx));
+        app.library_moving = Some((to.clone(), rx));
         let source = |files: Vec<PathBuf>, kept: Option<PathBuf>| Source {
             files,
             total_s: 60.0,
@@ -1171,11 +1171,11 @@ mod tests {
         };
         let to = base.join("Other Disk").join("Timegrapher Data");
         app.move_library(root.clone(), to.clone());
-        assert!(app.bench.keeping.library_moving.is_some());
+        assert!(app.library_moving.is_some());
         frame(&mut app);
         assert!(!app.report.previewed(), "nothing read while it moves");
         let t = std::time::Instant::now();
-        while app.bench.keeping.library_moving.is_some() && t.elapsed().as_secs() < 30 {
+        while app.library_moving.is_some() && t.elapsed().as_secs() < 30 {
             frame(&mut app);
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -1221,7 +1221,7 @@ mod tests {
         if let Ok(Some(l)) = &mut app.library {
             l.unlock();
         }
-        app.bench.keeping.library_moving = Some((to.clone(), rx));
+        app.library_moving = Some((to.clone(), rx));
         let app = Mutex::new(app);
         let save_at = |path: &Path| {
             app.lock()
@@ -1288,7 +1288,7 @@ mod tests {
         // Once the move ends, the same save goes ahead.
         tx.send(Err("stopped".into())).unwrap();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.poll_library_move(ctx));
-        assert!(app.bench.keeping.library_moving.is_none());
+        assert!(app.library_moving.is_none());
         app.start_export(Pane::Charts, svg.clone());
         app.pane_drawn_for_export(&ctx, rect, Vec::new(), Color32::WHITE);
         assert!(svg.is_file(), "saved once the move ended");

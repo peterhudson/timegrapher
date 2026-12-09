@@ -476,9 +476,9 @@ fn focus_mid_move_looks_at_nothing(
     back: &egui::RawInput,
 ) {
     let (_tx, rx) = std::sync::mpsc::channel();
-    app.bench.keeping.library_moving = Some((root.to_path_buf(), rx));
+    app.library_moving = Some((root.to_path_buf(), rx));
     let _ = ctx.run(back.clone(), |ctx| app.reread_library_on_focus(ctx));
-    app.bench.keeping.library_moving = None;
+    app.library_moving = None;
     let r = app.bench.session.recorder.as_ref().unwrap();
     let (text, _, _) = app.recording_state(r, &theme::LIGHT);
     assert_eq!(text, "Saved", "not looked at mid-move");

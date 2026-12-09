@@ -34,6 +34,11 @@ pub(super) struct Bench {
     pub(super) session: Session,
     /// The beats of the take listening, read for Stop With No Beat.
     pub(super) no_beat: no_beat_stop::Watch,
+    /// For a bench not on show, what the Watches view had picked when it
+    /// was last on show: the watch its take is of, which its saves go
+    /// into. The bench on show's is the Watches view's own
+    /// (`WatchesView::picked`); this is put there when it shows.
+    pub(super) picked: watches_view::Picked,
     /// The station this bench listens for, in the app's list of stations
     /// (#1862, #3030).
     pub(super) station: usize,
@@ -43,6 +48,22 @@ impl Bench {
     /// Whether this bench is listening to an input or playing a recording.
     pub(super) fn running(&self) -> bool {
         self.recording.capture.is_some()
+    }
+
+    /// The take this bench shows, opened from disk and read whole
+    /// ([`TimegrapherApp::take_on_show`]).
+    pub(super) fn take_on_show(&self) -> Option<PathBuf> {
+        (matches!(
+            self.session.state(),
+            session::State::Analysing | session::State::Analysed
+        ) && !self.keeping.opened_path.is_empty())
+        .then(|| PathBuf::from(&self.keeping.opened_path))
+    }
+
+    /// The take this bench's session saved into
+    /// ([`TimegrapherApp::take_held`]).
+    pub(super) fn take_held(&self) -> Option<PathBuf> {
+        self.session.saved_to().map(Path::to_path_buf)
     }
 
     /// A bench listening to the first of `devices`, or reading `file`.
@@ -70,6 +91,10 @@ impl Bench {
             },
             session: Session::default(),
             no_beat: Default::default(),
+            picked: watches_view::Picked {
+                watch: None,
+                unsorted: false,
+            },
             station: 0,
         }
     }
@@ -101,10 +126,21 @@ impl TimegrapherApp {
             return Some(f(self));
         }
         let h = self.hidden_index(i);
-        std::mem::swap(&mut self.bench, &mut self.hidden[h]);
+        self.swap_bench(h);
         let r = f(self);
-        std::mem::swap(&mut self.bench, &mut self.hidden[h]);
+        self.swap_bench(h);
         Some(r)
+    }
+
+    /// Swap `hidden[h]` with the bench on show, and with it what the
+    /// Watches view has picked, which is the bench on show's: each bench's
+    /// saves go into the watch it was picked for, never the one another
+    /// bench has picked (Felix 35 on #3040).
+    fn swap_bench(&mut self, h: usize) {
+        std::mem::swap(&mut self.bench, &mut self.hidden[h]);
+        let was = self.watches_view.picked();
+        self.watches_view.pick_again(self.bench.picked.clone());
+        self.hidden[h].picked = was;
     }
 
     /// The first answer `f` gives for any bench, the one on show first.
@@ -118,7 +154,7 @@ impl TimegrapherApp {
     }
 
     /// Every bench, the one on show first.
-    fn benches(&self) -> impl Iterator<Item = &Bench> {
+    pub(super) fn benches(&self) -> impl Iterator<Item = &Bench> {
         std::iter::once(&self.bench).chain(&self.hidden)
     }
 
@@ -202,8 +238,8 @@ impl TimegrapherApp {
             return;
         }
         let h = self.hidden_index(i);
-        let mut was = self.hidden.remove(h);
-        std::mem::swap(&mut self.bench, &mut was);
+        self.swap_bench(h);
+        let was = self.hidden.remove(h);
         let back = match self.shown_at < i {
             true => self.shown_at,
             false => self.shown_at - 1,

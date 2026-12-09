@@ -192,7 +192,7 @@ fn the_watches_folder_waits_while_a_take_in_it_is_read() {
     app.bench.keeping.move_refused = false;
     let to = base.join("Elsewhere");
     app.move_library(root.clone(), to.clone());
-    assert!(app.bench.keeping.library_moving.is_none());
+    assert!(app.library_moving.is_none());
     assert_eq!(app.move_refusal(), waits);
     assert!(root.is_dir() && !to.exists());
     // A take read outside the Watches folder doesn't hold it.
@@ -2073,11 +2073,11 @@ fn wav_library(tag: &str) -> (PathBuf, PathBuf, PathBuf, Vec<f32>) {
 /// Poll the keeping of saved WAVs until it ends, for at most 30 s.
 fn wav_keep_ends(app: &mut TimegrapherApp) {
     let until = Instant::now() + std::time::Duration::from_secs(30);
-    while app.bench.keeping.wav_keep.is_some() && Instant::now() < until {
+    while app.wav_keep.is_some() && Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(20));
         app.poll_wav_keep();
     }
-    assert!(app.bench.keeping.wav_keep.is_none(), "ended within 30 s");
+    assert!(app.wav_keep.is_none(), "ended within 30 s");
 }
 
 /// At start-up a saved take whose hour is still a WAV (saved before hours
@@ -2090,13 +2090,7 @@ fn saved_wav_hours_are_kept_as_flac_at_start_up() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     app.keep_saved_wavs();
-    let words = app
-        .bench
-        .keeping
-        .wav_keep
-        .as_ref()
-        .expect("one take to keep")
-        .words();
+    let words = app.wav_keep.as_ref().expect("one take to keep").words();
     assert!(words.starts_with("Keeping saved takes as FLAC:"), "{words}");
     assert!(words.ends_with("of 1"), "{words}");
     // The library doesn't move while its takes are being converted in
@@ -2126,7 +2120,7 @@ fn saved_wav_hours_are_kept_as_flac_at_start_up() {
     assert!(lib.watches[0].takes[0].bytes >= flac);
     // Nothing is left to do on the next start.
     app.keep_saved_wavs();
-    assert!(app.bench.keeping.wav_keep.is_none());
+    assert!(app.wav_keep.is_none());
     drop(app);
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -2172,7 +2166,7 @@ fn the_take_saved_into_keeps_its_wavs_for_another_time() {
     app.bench.session.mark_saved(5.0, take.clone(), metadata);
     assert_eq!(app.take_on_show(), None);
     app.keep_saved_wavs();
-    assert!(app.bench.keeping.wav_keep.is_some(), "one take to keep");
+    assert!(app.wav_keep.is_some(), "one take to keep");
     wav_keep_ends(&mut app);
     assert!(take.join("audio-001.wav").is_file());
     assert!(!take.join("audio-001.flac").exists());
@@ -2199,7 +2193,7 @@ fn a_library_another_copy_has_keeps_its_wavs() {
     let lib = app.library.as_ref().unwrap().as_ref().unwrap();
     assert!(lib.read_only.is_some(), "another copy has it");
     app.keep_saved_wavs();
-    assert!(app.bench.keeping.wav_keep.is_none());
+    assert!(app.wav_keep.is_none());
     assert!(take.join("audio-001.wav").is_file());
     assert!(!take.join("audio-001.flac").exists());
     drop((app, other));
@@ -2216,7 +2210,7 @@ fn an_hour_that_cant_be_kept_as_flac_stays_a_wav_and_is_named() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     app.keep_saved_wavs();
-    assert!(app.bench.keeping.wav_keep.is_some());
+    assert!(app.wav_keep.is_some());
     wav_keep_ends(&mut app);
     let (m, bad) = app.message.clone().expect("the failure said");
     assert!(bad && m.contains("audio-001.wav"), "{m}");

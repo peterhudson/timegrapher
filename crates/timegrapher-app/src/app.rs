@@ -1621,6 +1621,13 @@ pub struct TimegrapherApp {
     /// one on show left out (#1862): they record and follow their tests
     /// but draw nothing (#1830).
     hidden: Vec<bench::Bench>,
+    /// Saved hours still WAVs being kept as FLAC, from start-up (#503):
+    /// the library's, whichever bench shows.
+    wav_keep: Option<library_folder::WavKeep>,
+    /// A move of the Watches folder under way: where to, and its outcome
+    /// when done. The library's, so every bench's writes wait for it
+    /// (#2718).
+    library_moving: Option<(PathBuf, LibraryMove)>,
     /// Where the bench on show sits among them all, in tab order.
     shown_at: usize,
 }
@@ -1909,6 +1916,8 @@ impl TimegrapherApp {
         let mut app = TimegrapherApp {
             bench: bench::Bench::new(devices, file.as_ref()),
             hidden: Vec::new(),
+            wav_keep: None,
+            library_moving: None,
             shown_at: 0,
             report: ReportDialog::default(),
             updates: Default::default(),
@@ -3062,9 +3071,7 @@ impl TimegrapherApp {
         // Closing the window while the library is being moved is refused,
         // and the app stays open: stopping a copy part way would leave half
         // a library behind.
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.bench.keeping.library_moving.is_some()
-        {
+        if ctx.input(|i| i.viewport().close_requested()) && self.library_moving.is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.info_msg(
                 "Your watches are still being moved: Open Timegrapher can be closed once it is done."
@@ -3075,7 +3082,7 @@ impl TimegrapherApp {
         // which saves the last seconds, then close once that is written.
         // Nothing is unsaved, so nothing is asked.
         if ctx.input(|i| i.viewport().close_requested())
-            && self.bench.keeping.library_moving.is_none()
+            && self.library_moving.is_none()
             && self.streams()
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -3091,7 +3098,7 @@ impl TimegrapherApp {
         // take would be left half copied.
         if ctx.input(|i| i.viewport().close_requested())
             && self.bench.keeping.saving.is_some()
-            && self.bench.keeping.library_moving.is_none()
+            && self.library_moving.is_none()
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.info_msg(

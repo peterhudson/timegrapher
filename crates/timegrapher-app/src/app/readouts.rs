@@ -2032,7 +2032,7 @@ impl TimegrapherApp {
                     .text(RichText::new(batch_words(frac, duration_s.is_some())).small()),
             );
         }
-        if let Some(k) = &self.bench.keeping.wav_keep {
+        if let Some(k) = &self.wav_keep {
             // Its count moves and its end comes with no input to wake the
             // window (Walter's walk of #1120).
             ui.ctx()
