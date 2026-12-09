@@ -247,6 +247,16 @@ impl Controller {
     /// write, not taken from the end of a move: a servo can settle a count
     /// or two after its torque goes off (Vernon 232, Norm 164 on #3034).
     fn recentre(&mut self, id: u8, axis: &Axis) -> Result<Axis> {
+        let (raw, mid) = self.recentre_here(id)?;
+        Ok(axis.recentred(raw, mid))
+    }
+
+    /// Recentre the servo on `id` where it stands: it reads the middle
+    /// count after, and every count it reads shifts by the same amount.
+    /// Gives the count read just before and the count read after. Set Up
+    /// uses it before Limits are known, when a jog would pass the seam
+    /// (the seam goes half a turn from where the servo stands).
+    pub(crate) fn recentre_here(&mut self, id: u8) -> Result<(u16, u16)> {
         if !self.touched.contains(&id) {
             self.touched.push(id);
         }
@@ -256,7 +266,7 @@ impl Controller {
             .ok()
             .filter(|v| *v <= MAX_POSITION)
             .ok_or(ControlError::BadReading { id, value })?;
-        Ok(axis.recentred(raw, mid))
+        Ok((raw, mid))
     }
 }
 

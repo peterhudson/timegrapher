@@ -811,6 +811,70 @@ impl Bench {
         }
     }
 
+    /// Recentre the servo on `id` where it stands, and move what the
+    /// store keeps of it by the same counts ([`StandSettings::shift`]), so
+    /// every angle stays where it was. Its seam goes half a turn from
+    /// where it stands. Moves nothing.
+    pub(super) fn recentre(&mut self, id: u8) -> Result<(), String> {
+        self.need_store()?;
+        let (raw, mid) = self.ctl.recentre_here(id).map_err(control)?;
+        self.shift_kept(id, i32::from(mid) - i32::from(raw))
+    }
+
+    /// Move the kept zero and taught counts of the servo on `id` by
+    /// `shift` counts, in the store and here.
+    fn shift_kept(&mut self, id: u8, shift: i32) -> Result<(), String> {
+        let key = self.info.key.clone();
+        if let Some(p) = self.store.clone() {
+            StandStore::update_at(&p, |st| {
+                for s in st.stands.iter_mut().filter(|s| s.controller == key) {
+                    s.shift(id, shift);
+                }
+                Ok(())
+            })?;
+            self.reload(&p);
+        }
+        Ok(())
+    }
+
+    /// Set Up's free step: turn the servo on `id` by `travel_counts` along
+    /// its raw counts (at most [`MAX_UNSET_JOG_DEG`]), whatever limits it
+    /// keeps, and switch its torque off. Where that way passes the seam,
+    /// the servo is recentred first ([`Bench::recentre`]), so the step
+    /// never crosses it. Gives the counts it turned, signed.
+    pub(super) fn free_step(&mut self, id: u8, travel_counts: i32) -> Result<i32, String> {
+        if f64::from(travel_counts.abs()) > geometry::counts_of(MAX_UNSET_JOG_DEG).round() {
+            return Err(format!(
+                "a step is at most {MAX_UNSET_JOG_DEG}° while Set Up runs"
+            ));
+        }
+        self.need_store()?;
+        self.found(&[id], false)?;
+        let mut present = self.read_one(id)?;
+        let mut mv = geometry::raw_move(present, travel_counts);
+        if mv.crosses_seam {
+            self.recentre(id)?;
+            present = self.read_one(id)?;
+            mv = geometry::raw_move(present, travel_counts);
+        }
+        let row = self.make(id, present, &mv)?;
+        Ok(i32::from(row.to_raw) - i32::from(present))
+    }
+
+    /// Put the seam of the servo on `id`, now set up, in the middle of
+    /// its gap ([`Controller::centre_seam`]): it ends at the middle of its
+    /// limits. Its zero and taught counts move with the recentring.
+    pub(super) fn centre(&mut self, id: u8) -> Result<(), String> {
+        let axis = match self.axis(id) {
+            (_, Some(a)) => a,
+            _ => return Err(format!("servo on bus ID {id} isn't set up")),
+        };
+        let centred = self.ctl.centre_seam(id, &axis).map_err(control)?;
+        let turn = i32::from(geometry::COUNTS_PER_TURN);
+        let shift = (i32::from(centred.zero()) - i32::from(axis.zero())).rem_euclid(turn);
+        self.shift_kept(id, shift)
+    }
+
     /// The stand set up on this controller, or the one with a servo on
     /// `id` when several are.
     fn stand_for(&self, id: Option<u8>) -> Result<&StandSettings, String> {

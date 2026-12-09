@@ -25,7 +25,7 @@ pub(crate) struct Stands {
     pub(super) found: Option<Found>,
     /// Before any look, the stands the stations keep whose controller is
     /// plugged in, by listing the ports; `None` until listed.
-    connected: Option<Vec<FoundStand>>,
+    pub(super) connected: Option<Vec<FoundStand>>,
     /// A look running.
     finding: Option<Receiver<Found>>,
     /// The stand wiggling, and its answer to come.

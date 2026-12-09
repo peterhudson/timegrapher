@@ -1,6 +1,18 @@
-//! Set Up, variant A (#3030, S7a): tell which servo does what (Motors),
-//! then jog the stand until it matches the drawn rest pose and keep that
-//! as both servos' zeros (Match). Check and Limits follow in S7b.
+//! Set Up, variant A (#3030, S7a and S7b): tell which servo does what
+//! (Motors), jog the stand until it matches the drawn rest pose and keep
+//! that as both servos' zeros (Match), confirm which way each servo turns
+//! (Check), then keep the limits each servo's cables allow (Limits).
+//! **Copy From Another Stand** takes the roles and directions of a stand
+//! already set up, and its limits for the Limits step; Match and Check
+//! still run, because each servo horn sits at its own angle.
+//!
+//! **After Match**, Check and Limits jog freely: whatever limits a servo
+//! kept before, along its raw counts, and from rest the angle is kept
+//! count by count, so an end past half a turn reads as what it is (190°,
+//! not −170°). A step whose way passes the encoder's seam recentres that
+//! servo first; the store's zero moves with it, so no angle moves.
+//! **Finish** keeps the limits, puts each servo's seam in the middle of
+//! its gap, and brings the stand back to rest.
 //!
 //! Every move goes through the stand's [`Bench`], so it starts from where
 //! the servo is, ends with its torque off, keeps inside the limits of a
@@ -11,8 +23,10 @@
 //! Up hasn't checked yet is taken as [`Direction::Forward`]; Check (S7b)
 //! flips it if the stand went the other way.
 //!
-//! The store is written at two points: the roles once Motors is answered,
-//! and the zeros once the stand matches. Nothing else here writes it.
+//! The store is written when Motors is answered (the roles, or a copy's
+//! roles and directions), when the stand matches (the zeros), when Check
+//! flips a direction, when a free step recentres a servo, and at Finish
+//! (the limits, and the zeros the seam's centring moves).
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -159,6 +173,9 @@ pub struct SetUp {
     bench: Bench,
     id: StandId,
     store: PathBuf,
+    /// After Match: each servo's raw counts from its zero, rotation then
+    /// tilt, counted through every free step (so past half a turn too).
+    from_zero: Option<[i32; 2]>,
 }
 
 impl SetUp {
@@ -181,7 +198,12 @@ impl SetUp {
 
     fn on(mut bench: Bench, id: StandId, store: PathBuf) -> SetUp {
         bench.reload(&store);
-        SetUp { bench, id, store }
+        SetUp {
+            bench,
+            id,
+            store,
+            from_zero: None,
+        }
     }
 
     /// The two servos' bus IDs, lower first: Motors moves them in turn.
@@ -242,12 +264,22 @@ impl SetUp {
                     for t in &mut new.taught {
                         std::mem::swap(&mut t.tilt, &mut t.rotation);
                     }
+                    // A direction and limits are in the role's frame, so
+                    // they don't carry to the other role; the zero and the
+                    // taught counts are where the servo is, and do
+                    // (Vernon 241 on #3047).
+                    for servo in [&mut new.rotation, &mut new.tilt] {
+                        servo.direction = None;
+                        servo.limits_deg = None;
+                    }
                 }
             }
             s.set(new);
             Ok(())
         })?;
         self.bench.reload(&self.store);
+        // The stand matches again before Check and Limits.
+        self.from_zero = None;
         Ok(())
     }
 
@@ -261,6 +293,9 @@ impl SetUp {
     /// it (see the module's header). Whether it moved: a servo at a limit
     /// doesn't.
     pub fn jog(&mut self, role: Role, step_deg: f64) -> Result<bool, String> {
+        if self.from_zero.is_some() {
+            return self.free_jog(role, step_deg);
+        }
         let s = self.roles_kept()?;
         let servo = match role {
             Role::Rotation => &s.rotation,
@@ -312,6 +347,7 @@ impl SetUp {
     /// Match: the stand is at the rest pose, so keep where each servo
     /// reads as its zero. A servo whose direction isn't checked yet is
     /// kept as [`Direction::Forward`], the way its jogs were labelled.
+    /// From here jogs are free (see the module's header).
     pub fn matched(&mut self) -> Result<(), String> {
         let s = self.roles_kept()?;
         let rotation = self.bench.raw(s.rotation.bus_id)?;
@@ -328,9 +364,13 @@ impl SetUp {
             Ok(())
         })?;
         self.bench.reload(&self.store);
+        self.from_zero = Some([0, 0]);
         Ok(())
     }
 }
+
+mod check;
+pub use check::*;
 
 #[cfg(test)]
 #[path = "setup_tests.rs"]

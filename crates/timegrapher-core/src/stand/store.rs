@@ -175,6 +175,32 @@ impl StandSettings {
         });
     }
 
+    /// The servo on `bus_id` was recentred: every count it reads moved by
+    /// `shift`. Its zero and the counts taught for it move with them, so
+    /// every angle and taught position stays where it was (Norm 164 on
+    /// #3034). A servo not of this stand changes nothing.
+    pub(crate) fn shift(&mut self, bus_id: u8, shift: i32) {
+        let turn = i32::from(COUNTS_PER_TURN);
+        let moved = |c: u16| (i32::from(c) + shift).rem_euclid(turn) as u16;
+        let tilt = if self.tilt.bus_id == bus_id {
+            true
+        } else if self.rotation.bus_id == bus_id {
+            false
+        } else {
+            return;
+        };
+        let servo = if tilt {
+            &mut self.tilt
+        } else {
+            &mut self.rotation
+        };
+        servo.zero = servo.zero.map(moved);
+        for t in &mut self.taught {
+            let c = if tilt { &mut t.tilt } else { &mut t.rotation };
+            *c = moved(*c);
+        }
+    }
+
     fn validate(&self) -> Result<(), String> {
         self.rotation.validate("rotation")?;
         self.tilt.validate("tilt")?;
