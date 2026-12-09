@@ -550,4 +550,21 @@ mod tests {
         let other = side_sounds(&env, fs, &swapped).expect("sounds");
         assert!(side_margin(&before, &other) < -SIDE_MARGIN_MIN);
     }
+
+    /// The beat a take's sides are named at (#3041): steady beats at
+    /// 28,800 bph whose even-to-odd half-beat is 0.5 ms longer, so the
+    /// sides are named the other way round once they are. The steadiness
+    /// check keeps beats from the 18th on (beat 17, after 16 steps), so
+    /// the 16th kept beat of each side is beat 48: the swap is owed there
+    /// and not one beat before. Named at 12 a side it would come at 40.
+    #[test]
+    fn the_sides_are_named_at_min_side_beats_steady_beats_a_side() {
+        let mut check = SideCheck::default();
+        let named_at = (0..80i64).find(|&k| {
+            let t = k as f64 * 0.125 + if k % 2 == 1 { 0.0005 } else { 0.0 };
+            check.beat(t, k, 1.0, &[1.0, 0.5]);
+            matches!(check.settle(), Some((_, SideCall::Swapped)))
+        });
+        assert_eq!(named_at, Some(17 + 2 * MIN_SIDE_BEATS as i64 - 1));
+    }
 }
