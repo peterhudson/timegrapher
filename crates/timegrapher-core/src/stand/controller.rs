@@ -13,6 +13,8 @@
 //! address 40, "calibrate any current position to 2048"), after which no
 //! move crosses it. Set Up does that once a servo's limits are known.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::feetech::{self, Bus, Torque, MAX_POSITION};
@@ -46,6 +48,9 @@ pub(crate) enum ControlError {
     },
     /// After recentring, the seam still isn't in the gap.
     SeamNotInGap { id: u8 },
+    /// The move was stopped part way ([`Controller::stop_on`]): the
+    /// servo's torque is off where it stood.
+    Stopped { id: u8 },
 }
 
 impl std::fmt::Display for ControlError {
@@ -70,6 +75,9 @@ impl std::fmt::Display for ControlError {
                 f,
                 "servo on bus ID {id}: recentring didn't put its encoder's seam in the gap"
             ),
+            ControlError::Stopped { id } => {
+                write!(f, "servo on bus ID {id} was stopped before it arrived")
+            }
         }
     }
 }
@@ -90,6 +98,8 @@ pub(crate) struct Controller {
     /// Servos this controller has sent a command to: the ones whose
     /// torque goes off on [`Controller::release`] and on drop.
     touched: Vec<u8>,
+    /// Set to stop a move part way ([`Controller::stop_on`]).
+    stop: Option<Arc<AtomicBool>>,
 }
 
 impl Controller {
@@ -97,7 +107,21 @@ impl Controller {
         Controller {
             bus: Bus::new(stream),
             touched: Vec::new(),
+            stop: None,
         }
+    }
+
+    /// From now on, a move stops where the servo is, its torque off, once
+    /// `stop` is set: a test's Stop, or the app quitting, while the stand
+    /// turns the watch. Each move is refused while it stays set.
+    pub(crate) fn stop_on(&mut self, stop: Arc<AtomicBool>) {
+        self.stop = Some(stop);
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop
+            .as_ref()
+            .is_some_and(|s| s.load(Ordering::Relaxed))
     }
 
     /// Open the controller `info` lists.
@@ -183,6 +207,9 @@ impl Controller {
     }
 
     fn drive(&mut self, id: u8, goal: u16) -> Result<u16> {
+        if self.stopped() {
+            return Err(ControlError::Stopped { id });
+        }
         let present = self.read(id)?;
         self.bus.set_goal_position(id, present)?;
         self.bus.set_torque(id, Torque::On)?;
@@ -198,6 +225,9 @@ impl Controller {
                 return Ok(now);
             }
             last = Some(now);
+            if self.stopped() {
+                return Err(ControlError::Stopped { id });
+            }
             if started.elapsed() > MOVE_TIMEOUT {
                 return Err(ControlError::NotArrived { id });
             }
