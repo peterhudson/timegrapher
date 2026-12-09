@@ -75,15 +75,24 @@ impl TestMarks {
     }
 
     /// The marks with the stop of each of `measured`, kept only where one
-    /// is not a named position ([`TestMarks::stops`]).
+    /// is not a named position ([`TestMarks::stops`]); refused where
+    /// there is not one stop for each, as [`TestMarks::read`] would refuse
+    /// the file and lose every mark with it.
     #[cfg_attr(not(test), allow(dead_code))] // My List saves and reads them (#3062 A1)
-    pub(crate) fn with_stops(mut self, stops: Vec<crate::stop::Stop>) -> Self {
+    pub(crate) fn with_stops(mut self, stops: Vec<crate::stop::Stop>) -> Result<Self, String> {
+        if stops.len() != self.measured.len() {
+            return Err(format!(
+                "{FILE}: {} stops for {} measured",
+                stops.len(),
+                self.measured.len()
+            ));
+        }
         self.stops = if stops.iter().all(|s| s.position().is_some()) {
             Vec::new()
         } else {
             stops
         };
-        self
+        Ok(self)
     }
 
     /// The stop each of `measured` was, where the file keeps them; none

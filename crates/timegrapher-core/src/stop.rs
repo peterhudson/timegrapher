@@ -92,15 +92,22 @@ impl Stop {
         )
     }
 
-    /// Typed angles named `name`, refused without a name or with an angle
-    /// that is not a number.
+    /// Typed angles named `name`, refused without a name, with a name
+    /// [`Stop::parse`] reads as a position or a dial stop (it would sit
+    /// beside that position's row under the same name, Hugh 151 on
+    /// #3067), or with an angle that is not a number.
     pub(crate) fn typed(name: &str, tilt_deg: f64, rotation_deg: f64) -> Result<Stop, String> {
         let name = name.trim();
         if name.is_empty() {
             return Err("A typed stop needs a name".into());
         }
+        if Stop::parse(name).is_some() {
+            return Err(format!(
+                "\u{201c}{name}\u{201d} names a position: give the typed angles another name"
+            ));
+        }
         if !(tilt_deg.is_finite() && rotation_deg.is_finite()) {
-            return Err(format!("{name}: its angles must be numbers"));
+            return Err(format!("{name}: tilt and rotation must be numbers"));
         }
         Ok(Stop::Typed {
             name: name.into(),

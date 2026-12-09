@@ -1,4 +1,4 @@
-use super::table::{largest_difference_name, stop_table, StopTable, MEAN};
+use super::table::{largest_difference_name, stop_table, StopTable};
 use super::*;
 use crate::session::{positions_table, HOUR_CODES, POSITION_MIN_S};
 use crate::stream::BeatLog;
@@ -160,8 +160,19 @@ fn typed_angles_are_never_a_named_position() {
     );
     assert_eq!(
         Stop::typed("Wrist Out", f64::NAN, 0.0),
-        Err("Wrist Out: its angles must be numbers".into())
+        Err("Wrist Out: tilt and rotation must be numbers".into())
     );
+    // A position's or a dial stop's name is refused: it would sit beside
+    // that position's row under the same name.
+    assert_eq!(
+        Stop::typed("Crown Up", 0.0, 0.0),
+        Err("\u{201c}Crown Up\u{201d} names a position: give the typed angles another name".into())
+    );
+    assert_eq!(
+        Stop::typed("12h45", 22.5, 0.0),
+        Err("\u{201c}12h45\u{201d} names a position: give the typed angles another name".into())
+    );
+    assert!(Stop::typed("CU", 0.0, 0.0).is_err());
 }
 
 /// The new names are taken as `parse_hour` takes "7:30D"; the old ones
@@ -233,27 +244,32 @@ fn test_marks_keep_stops_only_beyond_the_positions() {
     std::fs::create_dir_all(&dir).unwrap();
     let measured = vec![(10.0, 70.0), (90.0, 150.0)];
     let plain = TestMarks::new(Test::Positions, Vec::new(), measured.clone());
-    let named = plain.clone().with_stops(vec![
-        Stop::Position(Position::CH),
-        Stop::Position(Position::CB),
-    ]);
+    let named = plain
+        .clone()
+        .with_stops(vec![
+            Stop::Position(Position::CH),
+            Stop::Position(Position::CB),
+        ])
+        .unwrap();
     assert_eq!(named.to_json(), plain.to_json());
     assert_eq!(named.stops(), None);
     let list = vec![
         Stop::Position(Position::CH),
         Stop::typed("Wrist Out", 30.0, 90.0).unwrap(),
     ];
-    let typed = plain.clone().with_stops(list.clone());
+    let typed = plain.clone().with_stops(list.clone()).unwrap();
     assert!(typed.to_json().contains(r#""name": "Wrist Out""#));
     std::fs::write(dir.join(crate::test_marks::FILE), typed.to_json()).unwrap();
     let back = TestMarks::read(&dir).unwrap().unwrap();
     assert_eq!(back.stops(), Some(list.as_slice()));
-    let short = TestMarks::new(Test::Positions, Vec::new(), vec![(10.0, 70.0)]).with_stops(list);
+    // Not one stop for each measured: refused when kept, and when read.
+    let one = TestMarks::new(Test::Positions, Vec::new(), vec![(10.0, 70.0)]);
+    let refused = "test-marks.json: 2 stops for 1 measured";
+    assert_eq!(one.with_stops(list), Err(refused.into()));
+    let mut short = typed;
+    short.measured.truncate(1);
     std::fs::write(dir.join(crate::test_marks::FILE), short.to_json()).unwrap();
-    assert_eq!(
-        TestMarks::read(&dir),
-        Err("test-marks.json: 2 stops for 1 measured".into())
-    );
+    assert_eq!(TestMarks::read(&dir), Err(refused.into()));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -312,7 +328,7 @@ fn rate(t: &StopTable, i: usize) -> f64 {
 }
 
 /// A list of the six reads as today's Positions Test table on the same
-/// stretches: the same Mean, largest difference and group figures.
+/// stretches: the same Average, largest difference and group figures.
 #[test]
 fn a_list_of_the_six_reads_as_the_positions_table() {
     let t = table(&Position::ALL.map(Stop::Position));
@@ -361,7 +377,7 @@ fn a_list_of_the_six_reads_as_the_positions_table() {
 
 /// A repeated stop is its own row; typed angles where a named position
 /// would be leave out the figures of that position's group, never taken
-/// for it; Mean and largest difference are over every stop read, named
+/// for it; Average and largest difference are over every stop read, named
 /// with their count.
 #[test]
 fn a_list_is_read_stop_by_stop() {
@@ -397,7 +413,8 @@ fn a_list_is_read_stop_by_stop() {
         largest_difference_name(t.rate.stops),
         "Largest Difference over 6 stops"
     );
-    assert_eq!(MEAN, "Mean");
+    // The mean row is every table's Average row (Hugh 151 on #3067).
+    assert_eq!(crate::position_line::AVERAGE, "Average");
     // No DD, and CR's place is held by CH again: neither group is whole.
     let g = t.groups;
     assert_eq!([g.xh, g.xv, g.dh_rate, g.dv_rate, g.dvh_rate], [None; 5]);
@@ -413,7 +430,7 @@ fn a_list_is_read_stop_by_stop() {
 fn a_group_shows_only_with_all_its_positions() {
     let list = [
         Stop::Position(Position::CH),
-        Stop::typed("Face Down", 180.0, 0.0).unwrap(),
+        Stop::typed("Wrist on Desk", 180.0, 0.0).unwrap(),
         Stop::Position(Position::H9),
         Stop::Position(Position::H6),
         Stop::Position(Position::H3),
@@ -436,4 +453,52 @@ fn a_group_shows_only_with_all_its_positions() {
     assert_eq!(short.rate.stops, 1);
     assert_eq!(short.rate.mean, None);
     assert_eq!(short.rate.largest_difference, None);
+}
+
+/// In a lock off every standard rate, a list judged reads every row off
+/// and its figures again, exactly as the judged Positions Test table of
+/// the same take (#2253, Norm 178 on #3067); a set rate is never read off.
+#[test]
+fn a_list_off_standard_is_judged_as_the_positions_table() {
+    let cfg = crate::synth::SynthConfig {
+        bph: 17_570,
+        duration_s: 60.0,
+        ..Default::default()
+    };
+    let audio = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0);
+    let log = crate::stream::analyze_samples(
+        &audio.samples,
+        audio.sample_rate,
+        &crate::stream::StreamConfig::default(),
+    );
+    let list = Position::ALL.map(Stop::Position);
+    let stretches = [(0, 0.0, 30.0), (3, 30.0, 60.0)];
+    let named = [(Position::CH, 0.0, 30.0), (Position::H6, 30.0, 60.0)];
+    let mut t = stop_table(&list, (&log, None, &[], &[]), &stretches, 10.0);
+    let mut today = positions_table(&log, None, &[], &[], &named, 10.0);
+    assert!(t.rate.largest_difference.is_some(), "read at the guess");
+    t.judge_lock(Some(log.bph), &log);
+    assert!(
+        t.rate.largest_difference.is_some(),
+        "a set rate is never read off"
+    );
+    t.judge_lock(None, &log);
+    today.judge_lock(None, &log);
+    for (i, p) in [(0, Position::CH), (3, Position::H6)] {
+        let (m, want) = (
+            t.rows[i].measurement.as_ref().unwrap(),
+            today.rows.iter().find(|r| r.position == p).unwrap(),
+        );
+        let want = want.measurement.as_ref().unwrap();
+        assert_eq!(m.rate_s_per_day, None, "{p:?}");
+        assert_eq!(m.amplitude_deg, want.amplitude_deg, "{p:?}");
+        assert_eq!(m.caveats.len(), want.caveats.len(), "{p:?}");
+    }
+    let ix = &today.indices;
+    assert_eq!((t.rate.mean, t.rate.largest_difference), (ix.x, ix.d_rate));
+    assert_eq!((t.rate.mean, t.rate.stops), (None, 0));
+    assert_eq!(t.amplitude.mean, ix.amplitude_mean);
+    assert!(t.amplitude.mean.is_some());
+    assert_eq!(t.groups.di, ix.di);
+    assert_eq!(t.groups.di, None);
 }

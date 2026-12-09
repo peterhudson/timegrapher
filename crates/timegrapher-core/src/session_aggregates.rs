@@ -583,9 +583,24 @@ impl PositionsTable {
 /// [`Measurement::judge_lock`] judges a reading, the verdict taken once;
 /// true where they were read off.
 pub fn judge_rows_lock(rows: &mut [PositionRow], bph_set: Option<u32>, log: &BeatLog) -> bool {
+    judge_readings_lock(
+        rows.iter_mut().filter_map(|r| r.measurement.as_mut()),
+        bph_set,
+        log,
+    )
+}
+
+/// Each of `readings`, of `log`'s beats, judged as [`judge_rows_lock`]
+/// judges a table's rows: the one rule a Positions Test row and a stop
+/// list's row are judged by (#2253, Norm 178 on #3067).
+pub(crate) fn judge_readings_lock<'a>(
+    readings: impl Iterator<Item = &'a mut Measurement>,
+    bph_set: Option<u32>,
+    log: &BeatLog,
+) -> bool {
     let off = crate::analysis::lock_off_standard(bph_set, log);
     if off {
-        for m in rows.iter_mut().filter_map(|r| r.measurement.as_mut()) {
+        for m in readings {
             m.read_off_standard(log.bph);
         }
     }
