@@ -28,13 +28,28 @@ impl TimegrapherApp {
     }
 
     /// The stations as the settings keep them, each a bench listens for
-    /// with the microphone picked on it.
+    /// with the microphone picked on it and its bench's panes (#1862,
+    /// M7). The first station's panes are never in it: they are kept in
+    /// the keys builds before per-bench layouts read ([`Self::first_panes`]).
     pub(super) fn stations_kept(&self) -> Vec<Station> {
         let mut kept = self.stations.clone();
         for (i, s) in kept.iter_mut().enumerate() {
             s.mic = self.station_mic(i).map(str::to_string);
+            if let Some(b) = self.bench_of_station(i) {
+                s.panes = Some(b.panes_view.kept());
+            }
         }
+        kept[0].panes = None;
         kept
+    }
+
+    /// The first station's bench's panes as the settings keep them, or
+    /// the bench on show's while the first station has no bench.
+    pub(super) fn first_panes(&self) -> PaneSettings {
+        self.bench_of_station(0)
+            .unwrap_or(&self.bench)
+            .panes_view
+            .kept()
     }
 
     /// The first station, written in the keys builds before Stations

@@ -820,7 +820,10 @@ fn an_opened_take_starts_with_the_rate_line_and_guides_off() {
     assert!(app.strip_rate_line().is_none(), "nothing to draw them from");
     app.bench.panes_view.rate_guides = true;
     assert_eq!(
-        (app.settings().rate_line, app.settings().rate_guides),
+        (
+            app.settings().view.rate_line,
+            app.settings().view.rate_guides
+        ),
         (true, true)
     );
     // A second fit of the same take keeps the live choices.

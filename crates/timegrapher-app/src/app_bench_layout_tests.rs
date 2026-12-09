@@ -1,0 +1,102 @@
+//! Each bench's own pane layout (#1862, M7): a bench new to its station
+//! starts from a copy of the bench on show's; each station's bench keeps
+//! its own, saved and put back with the settings.
+
+use super::*;
+
+/// The panes on show laid out and switched apart from the starting ones:
+/// the profile hidden, Follow on, the charts drawing rate and amplitude.
+fn laid_out(v: &mut pane_view::PaneView) {
+    set_pane_visible(&mut v.panes.tiles, Pane::Sound, false);
+    v.follow = true;
+    v.chart_series = [true, true, false];
+}
+
+/// A bench for a station that never had one is laid out as the bench on
+/// show was when it was added, and is its own from then: a change to
+/// either leaves the other as it was.
+#[test]
+fn a_new_bench_starts_from_a_copy_of_the_layout_on_show() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    laid_out(&mut app.bench.panes_view);
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    let shown = app.bench.panes_view.kept();
+    let new = app.with_bench(1, |a| a.bench.panes_view.kept()).unwrap();
+    // As the shown one comes back from the settings.
+    assert_eq!(new, pane_view::PaneView::from_kept(shown).kept());
+    assert!(new.follow);
+    assert_eq!(new.chart_series, [true, true, false]);
+    assert!(!pane_visible(&new.panes.unwrap().tiles, Pane::Sound));
+
+    // Its own from then on.
+    app.with_bench(1, |a| {
+        set_pane_visible(&mut a.bench.panes_view.panes.tiles, Pane::Sound, true);
+        a.bench.panes_view.follow = false;
+    });
+    assert!(!pane_visible(
+        &app.bench.panes_view.panes.tiles,
+        Pane::Sound
+    ));
+    assert!(app.bench.panes_view.follow);
+}
+
+/// Each station's bench keeps its own layout through the settings: the
+/// next run puts the first station's on the bench and the second
+/// station's on its bench when one is opened for it, not a copy of the
+/// bench on show's.
+#[test]
+fn each_bench_layout_is_kept_and_put_back() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    app.with_bench(1, |a| laid_out(&mut a.bench.panes_view));
+    // Each as it comes back from the settings.
+    let back_as = |v: PaneSettings| pane_view::PaneView::from_kept(v).kept();
+    let first = back_as(app.bench.panes_view.kept());
+    let second = back_as(app.with_bench(1, |a| a.bench.panes_view.kept()).unwrap());
+    assert_ne!(first, second);
+
+    // Through the settings file, as the next run reads it.
+    let json = serde_json::to_string(&app.settings()).unwrap();
+    let mut next = TimegrapherApp::with_devices(Vec::new(), None);
+    next.apply_settings(serde_json::from_str(&json).unwrap());
+    assert_eq!(next.bench.panes_view.kept(), first);
+    assert_eq!(next.add_bench(1), Some(1));
+    let back = next.with_bench(1, |a| a.bench.panes_view.kept()).unwrap();
+    assert_eq!(back, second);
+    assert!(!pane_visible(&back.panes.unwrap().tiles, Pane::Sound));
+}
+
+/// The first station's layout stays in the keys builds before per-bench
+/// layouts read, never in the station itself; another station's goes in
+/// its own entry.
+#[test]
+fn the_first_station_layout_stays_where_older_builds_read_it() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    laid_out(&mut app.bench.panes_view);
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    let v = serde_json::to_value(app.settings()).unwrap();
+    assert_eq!(v["follow"], serde_json::json!(true));
+    assert!(v["panes"].is_object());
+    assert!(v["stations"][0].get("panes").is_none());
+    assert_eq!(v["stations"][1]["panes"]["follow"], serde_json::json!(true));
+}
+
+/// A station's layout this build can't read is none: the rest of the
+/// settings stand, and its next bench starts from the bench on show's.
+#[test]
+fn a_station_layout_that_cannot_be_read_costs_nothing_else() {
+    let s = Settings {
+        stations: vec![Station::named(1), Station::named(2)],
+        keep_awake: false,
+        ..Default::default()
+    };
+    let mut v = serde_json::to_value(&s).unwrap();
+    v["stations"][1]["panes"] = serde_json::json!({ "panes": 42 });
+    let back: Settings = serde_json::from_value(v).unwrap();
+    assert_eq!(back.stations.len(), 2);
+    assert_eq!(back.stations[1].panes, None);
+    assert!(!back.keep_awake);
+}

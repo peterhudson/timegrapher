@@ -15,7 +15,7 @@ use crate::profiles;
 use crate::report::{self, ReportDialog};
 use crate::reserve;
 use crate::scope;
-use crate::settings::{HearingSettings, Settings, Station, RATE_ONLY};
+use crate::settings::{HearingSettings, PaneSettings, Settings, Station, RATE_ONLY};
 use crate::settings_window::{self, Tab};
 use crate::steady::{self, Steadiness};
 use crate::strip::{self, Anchor, StripInput, StripView};
@@ -1674,55 +1674,12 @@ impl TimegrapherApp {
         Settings {
             device: first.mic,
             average_s: self.bench.take.average_s,
-            strip: self.live_view(),
-            rate_line: self.live_rate_marks()[0],
-            rate_guides: self.live_rate_marks()[1],
-            overlays: self.bench.panes_view.overlays,
-            follow: self.bench.panes_view.follow,
-            chart_series: self.bench.panes_view.chart_series,
-            dist_series: self.bench.panes_view.dist_series,
-            reserve_series: self.bench.panes_view.reserve_series,
-            positions_series: self.bench.panes_view.positions_series,
-            complication_series: self.bench.panes_view.complication_series,
-            hist_cumulative: self.bench.panes_view.hist_cumulative,
-            reserve_info: self.bench.panes_view.reserve_info,
-            positions_info: self.bench.panes_view.positions_info,
-            hist_readings: self.bench.panes_view.hist_readings,
-            iso_view: self.bench.panes_view.iso_view,
-            sound: self.bench.panes_view.sound_opts,
+            view: self.first_panes(),
             folded: self.watches_view.folded.iter().cloned().collect(),
             theme: self.theme,
-            steady_series: RATE_ONLY,
-            steady_shown: self
-                .bench
-                .panes_view
-                .steady_series
-                .iter()
-                .map(|(v, s)| (*v, *s))
-                .collect(),
-            periods_db: self.bench.panes_view.periods_db,
-            fft_timing: self.bench.panes_view.fft_timing,
-            maps_db: self.bench.panes_view.maps_db.unset,
-            maps_db_set: self.bench.panes_view.maps_db.saved(),
-            marks: self.bench.panes_view.show_marks.saved(),
-            steady_info: self.bench.panes_view.steady_info.unset,
-            steady_info_set: self.bench.panes_view.steady_info.saved(),
             positions_settle_s: self.bench.session.settle_len(),
             ten_positions: self.bench.test.ten_positions,
-            poise_views: self.bench.panes_view.poise_views,
-            poise_info: self.bench.panes_view.poise_info,
-            complication_info: self.bench.panes_view.complication_info,
             positions_measure_s: self.bench.test.guided_measure_s,
-            scope: self.bench.panes_view.scope_view,
-            panes: Some(self.bench.panes_view.panes.clone()),
-            panes_dragged: self
-                .bench
-                .panes_view
-                .panes_dragged
-                .iter()
-                .copied()
-                .collect(),
-            layout: LAYOUT,
             // Drop legacy entries only after their user-catalogue save succeeds.
             custom_calibres: self.cal.pending_legacy().to_vec(),
             recent_calibres: self.cal.recent.clone(),
@@ -1736,8 +1693,6 @@ impl TimegrapherApp {
             mic_set_up: first.mic_set_up,
             setup_declined: first.setup_declined,
             stations,
-            show_readings: self.bench.panes_view.show_readings,
-            readings_pinned: self.bench.panes_view.readings_pinned,
             library: self.library_dir.clone(),
             settings_section: self.settings_last.key().into(),
             agc_on: self.agc_on.clone(),
@@ -1749,51 +1704,20 @@ impl TimegrapherApp {
         }
     }
 
-    /// Put back the views and choices from the last time. A pane layout
-    /// from another version of the app, missing a pane or holding one twice,
-    /// is set aside for the starting one.
+    /// Put back the views and choices from the last time. The bench
+    /// listens for the first station, so its panes go back as that
+    /// station's bench had them ([`pane_view::PaneView::restore`]).
     pub fn apply_settings(&mut self, s: Settings) {
         let Settings {
             device,
             stations,
             average_s,
-            mut strip,
-            rate_line,
-            rate_guides,
-            overlays,
-            follow,
-            chart_series,
-            dist_series,
-            reserve_series,
-            positions_series,
-            complication_series,
-            hist_cumulative,
-            reserve_info,
-            positions_info,
-            hist_readings,
-            iso_view,
-            sound,
+            view,
             folded,
             theme,
-            steady_series,
-            steady_shown,
-            periods_db,
-            fft_timing,
-            maps_db,
-            maps_db_set,
-            marks,
-            steady_info,
-            steady_info_set,
             positions_settle_s,
             positions_measure_s,
             ten_positions,
-            poise_views,
-            poise_info,
-            complication_info,
-            scope,
-            panes,
-            panes_dragged,
-            layout,
             custom_calibres,
             recent_calibres,
             short_added,
@@ -1805,8 +1729,6 @@ impl TimegrapherApp {
             listen_at_open,
             mic_set_up,
             setup_declined,
-            show_readings,
-            readings_pinned,
             library,
             settings_section,
             agc_on,
@@ -1832,51 +1754,9 @@ impl TimegrapherApp {
         }
         self.restore_calibres(custom_calibres, recent_calibres, short_added, short_removed);
         self.restore_stations(stations, (device, mic_set_up, setup_declined), hearing);
-        strip.set_half_width(strip.half_width_ms);
-        strip.set_span(strip.span_s);
-        // One left on is kept: a pane with none shown would be empty.
-        let on = |s: [bool; 3]| if s.contains(&true) { s } else { RATE_ONLY };
-        (self.bench.panes_view.sound_opts, self.theme) = (sound, theme);
+        self.theme = theme;
         self.set_positions_times(positions_settle_s, positions_measure_s);
-        let v = &mut self.bench.panes_view;
-        (v.strip, v.readings_pinned) = (strip, readings_pinned);
-        (v.rate_line, v.rate_guides) = (rate_line, rate_guides);
-        (v.overlays, v.follow) = (overlays, follow);
-        (v.chart_series, v.dist_series) = (on(chart_series), on(dist_series));
-        // A test pane's charts may all be off: its table and words stand
-        // alone (#1852).
-        (v.reserve_series, v.positions_series) = (reserve_series, positions_series);
-        (v.hist_cumulative, v.reserve_info) = (hist_cumulative, reserve_info);
-        (v.positions_info, v.hist_readings) = (positions_info, hist_readings);
-        (v.iso_view, v.periods_db, v.fft_timing) = (iso_view, periods_db, fft_timing);
-        v.maps_db = steady::PerPane::new(maps_db_set, maps_db);
-        v.show_marks = steady::MarkSwitches::new(marks);
-        v.steady_info = steady::PerPane::new(steady_info_set, steady_info);
-        v.steady_series = steady_series_from(steady_shown, steady_series);
-        (v.complication_series, v.scope_view) = (complication_series, scope);
-        (v.poise_views, v.poise_info) = (poise_views, poise_info);
-        (v.complication_info, v.show_readings) = (complication_info, show_readings);
-        self.restore_panes(panes, panes_dragged, layout);
-    }
-
-    /// The panes' layout as the settings kept it, `layout` its version,
-    /// with the rows and columns dragged by hand; one from before the
-    /// panes moved, or not whole, starts afresh in the strip's direction.
-    fn restore_panes(
-        &mut self,
-        panes: Option<egui_tiles::Tree<Pane>>,
-        panes_dragged: Vec<egui_tiles::TileId>,
-        layout: u32,
-    ) {
-        // A layout from before the panes moved starts afresh.
-        let panes = panes.filter(|_| layout >= LAYOUT);
-        self.bench.panes_view.panes = match panes.map(upgraded_layout) {
-            Some(p) if layout_is_whole(&p) => {
-                self.bench.panes_view.panes_dragged = panes_dragged.into_iter().collect();
-                p
-            }
-            _ => default_layout(self.bench.panes_view.strip.horizontal),
-        };
+        self.bench.panes_view.restore(view);
     }
 
     /// The calibres typed in by an older version moved to the user
@@ -3411,6 +3291,10 @@ mod capture_tests;
 #[cfg(test)]
 #[path = "app_benches_tests.rs"]
 mod benches_tests;
+
+#[cfg(test)]
+#[path = "app_bench_layout_tests.rs"]
+mod bench_layout_tests;
 
 #[cfg(test)]
 #[path = "app_listen_tests.rs"]
