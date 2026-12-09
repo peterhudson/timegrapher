@@ -21,9 +21,12 @@ use serde::Serialize;
 
 use super::controller::{ControlError, Controller};
 use super::feetech::{Status, MAX_ID};
-use super::geometry::{self, Axis, Move, PlanError, Reading, Role, StandError};
+use super::geometry::{
+    self, Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
+};
 use super::port::{self, ControllerInfo, ControllerKey};
 use super::store::{self, StandSettings, StandStore};
+use super::turn::{self, Ids, Leg, Refused};
 use crate::session::Position;
 
 /// The bus IDs read, released or searched when none are given: 0 to this.
@@ -485,40 +488,41 @@ fn outside(id: u8, axis: &Axis, raw: u16, past_high_deg: f64, short_of_low_deg: 
     )
 }
 
-fn control(e: ControlError) -> String {
-    e.to_string()
-}
-
-/// The move of a set-up servo, reading `raw`, to `deg`; with no angle
-/// given, staying where it reads, which must still be inside its limits:
-/// if either servo is in its gap, nothing moves.
-fn plan_angle(axis: &Axis, raw: u16, deg: Option<f64>, id: u8) -> Result<Move, String> {
-    let role = axis.role();
-    let deg = match deg {
-        Some(d) if !d.is_finite() => return Err("an angle is a number of degrees".into()),
-        Some(d) => d,
-        None => {
-            return match axis.reading(raw) {
-                Reading::Inside { .. } => Ok(geometry::raw_move(raw, 0)),
-                Reading::Outside {
-                    past_high_deg,
-                    short_of_low_deg,
-                } => Err(outside(id, axis, raw, past_high_deg, short_of_low_deg)),
-            }
-        }
-    };
-    axis.plan(raw, deg).map_err(|e| match e {
+/// The refusal of a servo, set up as `axis` and reading `raw`, that
+/// can't make its move.
+fn plan_refusal(id: u8, axis: &Axis, raw: u16, e: PlanError) -> String {
+    match e {
         PlanError::Outside {
             past_high_deg,
             short_of_low_deg,
         } => outside(id, axis, raw, past_high_deg, short_of_low_deg),
         PlanError::Unreachable { deg } => format!(
             "{deg:.1}° is outside the {} servo's limits, {:.1}° to {:.1}°",
-            role_name(role),
+            role_name(axis.role()),
             axis.limits().low_deg(),
             axis.limits().high_deg()
         ),
-    })
+    }
+}
+
+/// A move of [`turn::ordered_move`] as `move` reports it.
+fn leg_row(stand: &Stand, ids: Ids, l: &Leg) -> MoveRow {
+    MoveRow {
+        bus_id: ids.of(l.role),
+        role: Some(role_name(l.role)),
+        from_raw: l.from_raw,
+        goal_raw: l.mv.goal,
+        to_raw: l.to_raw,
+        angle_deg: match stand.axis(l.role).reading(l.to_raw) {
+            Reading::Inside { deg } => Some(deg),
+            Reading::Outside { .. } => None,
+        },
+        moved: l.driven,
+    }
+}
+
+fn control(e: ControlError) -> String {
+    e.to_string()
 }
 
 /// One controller, opened, with the stands the store keeps for it.
@@ -746,26 +750,29 @@ impl Bench {
 
     /// Move the stand set up on this controller (the one with a servo on
     /// `id`, when several are) to `target`, one servo after the other, and
-    /// switch the torque off. Both servos are read and both moves planned
-    /// before either moves, so a refusal moves nothing. Toward a position
-    /// lying flat the rotation servo goes first, and away from one the tilt
-    /// servo (Norm 166 on #3030): whichever move takes the tilt further
-    /// from 0 goes last.
+    /// switch the torque off. A move of one angle keeps the other servo at
+    /// the angle it reads. The moves are [`turn::ordered_move`]'s, as a
+    /// test's turns are: the rotation turns only with the tilt at 0, and
+    /// every move is planned before any is made, so a refusal moves
+    /// nothing.
     pub fn move_to(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {
         self.need_store()?;
         let s = self.stand_for(id)?.clone();
         let stand = s.stand().expect("stand_for gives a stand set up");
-        let (tilt_id, rot_id) = (s.tilt.bus_id, s.rotation.bus_id);
-        let tilt_axis = s.tilt.axis(Role::Tilt).expect("set up");
-        let rot_axis = s.rotation.axis(Role::Rotation).expect("set up");
-        self.found(&[tilt_id, rot_id], false)?;
-        let tilt_raw = self.read_one(tilt_id)?;
-        let rot_raw = self.read_one(rot_id)?;
-        let id_of = |role| match role {
-            Role::Tilt => tilt_id,
-            Role::Rotation => rot_id,
+        let ids = Ids {
+            tilt: s.tilt.bus_id,
+            rotation: s.rotation.bus_id,
         };
-        let (position, tilt_mv, rot_mv) = match target {
+        self.found(&[ids.tilt, ids.rotation], false)?;
+        let raws = [self.read_one(ids.tilt)?, self.read_one(ids.rotation)?];
+        let raw_of = |role| match role {
+            Role::Tilt => raws[0],
+            Role::Rotation => raws[1],
+        };
+        let refusal = |role: Role, e: PlanError| {
+            plan_refusal(ids.of(role), stand.axis(role), raw_of(role), e)
+        };
+        let (position, to) = match target {
             Target::Position(name) => {
                 let p = Position::parse(name).ok_or_else(|| {
                     format!(
@@ -773,19 +780,8 @@ impl Bench {
                         Position::accepted_names()
                     )
                 })?;
-                let m = stand.plan(tilt_raw, rot_raw, p).map_err(|e| match e {
-                    StandError::Outside {
-                        role,
-                        past_high_deg,
-                        short_of_low_deg,
-                    } => {
-                        let (axis, raw) = match role {
-                            Role::Tilt => (&tilt_axis, tilt_raw),
-                            Role::Rotation => (&rot_axis, rot_raw),
-                        };
-                        outside(id_of(role), axis, raw, past_high_deg, short_of_low_deg)
-                    }
-                    StandError::Unreached(u) => format!(
+                let unreached = |u: Unreached| {
+                    format!(
                         "the stand's limits don't reach {}: its {} servo needs {:.1}°, outside \
                          its limits {:.1}° to {:.1}°",
                         p.code(),
@@ -793,45 +789,64 @@ impl Bench {
                         u.need_deg,
                         u.limits.low_deg(),
                         u.limits.high_deg()
+                    )
+                };
+                stand.plan(raws[0], raws[1], p).map_err(|e| match e {
+                    StandError::Outside {
+                        role,
+                        past_high_deg,
+                        short_of_low_deg,
+                    } => refusal(
+                        role,
+                        PlanError::Outside {
+                            past_high_deg,
+                            short_of_low_deg,
+                        },
                     ),
+                    StandError::Unreached(u) => unreached(u),
                 })?;
-                (Some(p), m.tilt, m.rotation)
+                (Some(p), stand.angles(p).map_err(unreached)?)
             }
             Target::Angles {
                 tilt_deg,
                 rotation_deg,
-            } => (
-                None,
-                plan_angle(&tilt_axis, tilt_raw, tilt_deg, tilt_id)?,
-                plan_angle(&rot_axis, rot_raw, rotation_deg, rot_id)?,
-            ),
-        };
-        for (sid, axis, raw, mv) in [
-            (tilt_id, &tilt_axis, tilt_raw, &tilt_mv),
-            (rot_id, &rot_axis, rot_raw, &rot_mv),
-        ] {
-            if mv.crosses_seam {
-                return Err(seam_refusal(sid, Some(axis), raw, 0.0));
+            } => {
+                // An angle left out: where the servo reads, which must be
+                // inside its limits (if either is in its gap, nothing moves).
+                let angle = |role: Role, deg: Option<f64>| match deg {
+                    Some(d) if d.is_finite() => Ok(d),
+                    Some(_) => Err("an angle is a number of degrees".to_string()),
+                    None => match stand.axis(role).reading(raw_of(role)) {
+                        Reading::Inside { deg } => Ok(deg),
+                        Reading::Outside {
+                            past_high_deg,
+                            short_of_low_deg,
+                        } => Err(refusal(
+                            role,
+                            PlanError::Outside {
+                                past_high_deg,
+                                short_of_low_deg,
+                            },
+                        )),
+                    },
+                };
+                (
+                    None,
+                    Angles {
+                        tilt_deg: angle(Role::Tilt, tilt_deg)?,
+                        rotation_deg: angle(Role::Rotation, rotation_deg)?,
+                    },
+                )
             }
-        }
-        let from_tilt = match tilt_axis.reading(tilt_raw) {
-            Reading::Inside { deg } => deg,
-            Reading::Outside { .. } => 0.0,
         };
-        let to_tilt = if tilt_mv.travel_counts == 0 {
-            from_tilt
-        } else {
-            tilt_mv.to_deg
-        };
-        let rotation_first = to_tilt.abs() > from_tilt.abs();
-        let mut moves = Vec::new();
-        if rotation_first {
-            moves.push(self.make(rot_id, rot_raw, &rot_mv)?);
-            moves.push(self.make(tilt_id, tilt_raw, &tilt_mv)?);
-        } else {
-            moves.push(self.make(tilt_id, tilt_raw, &tilt_mv)?);
-            moves.push(self.make(rot_id, rot_raw, &rot_mv)?);
-        }
+        let legs = turn::ordered_move(&mut self.ctl, &stand, ids, to).map_err(|e| match e {
+            Refused::Plan(role, e) => refusal(role, e),
+            Refused::Seam(role) => {
+                seam_refusal(ids.of(role), Some(stand.axis(role)), raw_of(role), 0.0)
+            }
+            Refused::Control(e) => control(e),
+        })?;
+        let moves = legs.iter().map(|l| leg_row(&stand, ids, l)).collect();
         Ok(self.moved(position, 0, moves))
     }
 
