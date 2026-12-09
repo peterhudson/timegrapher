@@ -1,0 +1,16 @@
+action string
+controller string
+from number
+input object
+input.controller null
+schema string
+software object
+software.arch string
+software.build_date string
+software.git_dirty bool
+software.git_hash string
+software.name string
+software.os string
+software.version string
+store_updated bool
+to number
