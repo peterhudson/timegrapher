@@ -89,30 +89,44 @@ impl TimegrapherApp {
             .map(|j| self.station_title(j))
     }
 
-    /// How station `station`'s menu names its microphone among `choices`:
-    /// a microphone kept but not offered there is still named, by the
-    /// device's name and id when it is listed only under Show Every
-    /// Input, else by its ALSA name and "(not connected)" once the inputs
-    /// are listed (Walter 180). "Choose a Microphone" only for none.
-    pub(super) fn station_mic_label(
-        &self,
-        choices: &[capture::InputChoice],
-        station: usize,
-    ) -> String {
-        let Some(id) = self.station_mic(station) else {
-            return "Choose a Microphone".to_string();
-        };
-        if let Some(c) = choices.iter().find(|c| c.id == id) {
-            return c.label.clone();
-        }
+    /// The bench's microphone, as its menu names it.
+    pub(super) fn picked_label(&self) -> String {
+        self.mic_label(self.bench.station)
+    }
+
+    /// How station `station`'s menu names its microphone, one rule for
+    /// every station: as the menu offers it; a microphone listed only
+    /// under Show Every Input by its name and id; before the inputs are
+    /// listed, the one kept by its ALSA name where its id is one (Core
+    /// Audio's and WASAPI's are not). Listed and gone, the bench's asks
+    /// for another ("Choose a Microphone"), as Rescan moves it; another
+    /// station keeps its choice, "(not connected)" (Walter 180). None:
+    /// the bench listens to the System Default.
+    pub(super) fn mic_label(&self, station: usize) -> String {
+        let bench = station == self.bench.station;
         let rec = &self.bench.recording;
+        let listed = rec.devices_listed;
+        let Some(id) = self.station_mic(station) else {
+            return match bench && !listed {
+                true => "System Default".to_string(),
+                false => "Choose a Microphone".to_string(),
+            };
+        };
+        if let Some(c) = self.input_choices().into_iter().find(|c| c.id == id) {
+            return c.label;
+        }
         if let Some(d) = rec.devices.iter().find(|d| d.id == id) {
             return format!("{} ({})", d.name, d.id);
         }
-        let name = id.strip_prefix("alsa:").unwrap_or("The Microphone Kept");
-        match rec.devices_listed {
-            true => format!("{name} (not connected)"),
-            false => name.to_string(),
+        let name = match (id.strip_prefix("alsa:"), bench) {
+            (Some(name), _) => name,
+            (None, true) => "The Microphone Used Last",
+            (None, false) => "The Microphone Kept",
+        };
+        match (listed, bench) {
+            (false, _) => name.to_string(),
+            (true, true) => "Choose a Microphone".to_string(),
+            (true, false) => format!("{name} (not connected)"),
         }
     }
 
@@ -152,6 +166,110 @@ impl TimegrapherApp {
         self.stations.remove(i);
         if i < self.bench.station {
             self.bench.station -= 1;
+        }
+    }
+
+    /// The bench's microphone menu ([`Self::station_menu`]).
+    pub(super) fn device_menu(&mut self, ui: &mut egui::Ui, w: f32, middle: bool) {
+        self.station_menu(ui, w, middle, self.bench.station);
+    }
+
+    /// Station `station`'s microphone menu with Rescan after it, `w` wide;
+    /// a name too long for it cut in the middle where `middle`, else at
+    /// its end. A microphone another station has is greyed, with which.
+    pub(super) fn station_menu(&mut self, ui: &mut egui::Ui, w: f32, middle: bool, station: usize) {
+        let choices = self.input_choices();
+        let listed = self.bench.recording.devices_listed;
+        let bench = station == self.bench.station;
+        let sel = self.mic_label(station);
+        let held: Vec<Option<String>> = (choices.iter())
+            .map(|c| self.mic_held_by(&c.id, station))
+            .collect();
+        let before = self.station_mic(station).map(str::to_string);
+        let mut pick = before.clone();
+        let salt = match bench {
+            true => "device".to_string(),
+            false => format!("device {station}"),
+        };
+        let about = match bench {
+            true => {
+                "The microphone to listen to. Show Every Input, below, lists every \
+                     device the system offers."
+            }
+            false => "The microphone this station's watch sits on.",
+        };
+        let mut opened = false;
+        let row = egui::vec2(w, ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(
+            row,
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                // Kept to the pane's width, the name cut short to fit: a
+                // combo box in a row is otherwise as wide as its words, and a
+                // long name (as macOS gives) widens the whole pane past its
+                // card. Rescan is laid first, from the right, so the box takes
+                // what is left of the row.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                if ui
+                    .add(egui::Button::new("Rescan").wrap_mode(egui::TextWrapMode::Extend))
+                    .on_hover_text("Look for microphones again, after plugging one in")
+                    .clicked()
+                {
+                    self.rescan();
+                }
+                let full = sel.clone();
+                let box_w = ui.available_width().max(60.0);
+                // Cut in the middle where it can't show whole: similar
+                // devices often differ only at the end.
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let shown = if !middle {
+                    sel.clone()
+                } else {
+                    theme::middle_cut(
+                        ui,
+                        &sel,
+                        &font,
+                        box_w - 2.0 * ui.spacing().icon_width - 12.0,
+                    )
+                };
+                egui::ComboBox::from_id_salt(salt)
+                    .selected_text(shown)
+                    .width(box_w)
+                    .show_ui(ui, |ui| {
+                        opened = true;
+                        if !listed {
+                            ui.weak("Looking for microphones…");
+                        }
+                        for (c, held) in choices.iter().zip(&held) {
+                            let r = ui.add_enabled_ui(held.is_none(), |ui| {
+                                ui.selectable_value(&mut pick, Some(c.id.clone()), &c.label)
+                            });
+                            let r = match held {
+                                Some(by) => r
+                                    .inner
+                                    .on_disabled_hover_text(format!("{by} has this microphone")),
+                                None => r.inner,
+                            };
+                            if !c.detail.is_empty() {
+                                r.on_hover_text(&c.detail);
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(format!("{full}\n\n{about}"));
+            },
+        );
+        // Only a pick in the menu is written: Rescan in the row may have
+        // moved the bench's own meanwhile (#2733, Vernon 234).
+        if pick != before {
+            match bench {
+                true => self.bench.recording.device = pick,
+                false => self.stations[station].mic = pick,
+            }
+        }
+        if opened && !listed {
+            self.ensure_devices();
+            ui.ctx().request_repaint();
         }
     }
 
@@ -500,33 +618,49 @@ mod tests {
 
     /// A station's microphone kept but not in its menu is still named:
     /// listed only under Show Every Input, by name and id; gone, as not
-    /// connected; before the inputs are listed, by its ALSA name
-    /// (Walter 180).
+    /// connected; before the inputs are listed, by its ALSA name; the
+    /// bench's, gone, asks for another (Walter 180, Vernon 234).
     #[test]
     fn a_kept_microphone_not_in_the_menu_is_still_named() {
+        let device = |id: &str, name: &str| InputDevice {
+            id: id.into(),
+            name: name.into(),
+            manufacturer: None,
+            is_default: false,
+            default_config: None,
+            supported: Vec::new(),
+        };
         let mut app = three();
         app.add_station();
-        let choices = capture::choices(&app.bench.recording.devices);
-        assert_eq!(app.station_mic_label(&choices, 1), "B Mic");
+        assert_eq!(app.mic_label(1), "B Mic");
         app.stations[1].mic = None;
-        assert_eq!(app.station_mic_label(&choices, 1), "Choose a Microphone");
-        // Listed, but not offered in the short menu.
-        app.stations[1].mic = Some("coreaudio:c".into());
-        assert_eq!(app.station_mic_label(&[], 1), "C Mic (coreaudio:c)");
+        assert_eq!(app.mic_label(1), "Choose a Microphone");
         // Unplugged.
         app.stations[1].mic = Some("alsa:hw:CARD=Gone,DEV=0".into());
-        assert_eq!(
-            app.station_mic_label(&choices, 1),
-            "hw:CARD=Gone,DEV=0 (not connected)"
-        );
+        assert_eq!(app.mic_label(1), "hw:CARD=Gone,DEV=0 (not connected)");
         app.stations[1].mic = Some("coreaudio:gone".into());
-        assert_eq!(
-            app.station_mic_label(&choices, 1),
-            "The Microphone Kept (not connected)"
-        );
+        assert_eq!(app.mic_label(1), "The Microphone Kept (not connected)");
+        // The bench's, gone, asks for another; before listing, named.
+        app.bench.recording.device = Some("coreaudio:gone".into());
+        assert_eq!(app.mic_label(0), "Choose a Microphone");
         app.bench.recording.devices_listed = false;
+        assert_eq!(app.mic_label(0), "The Microphone Used Last");
         app.stations[1].mic = Some("alsa:hw:CARD=Gone,DEV=0".into());
-        assert_eq!(app.station_mic_label(&choices, 1), "hw:CARD=Gone,DEV=0");
+        assert_eq!(app.mic_label(1), "hw:CARD=Gone,DEV=0");
+        // Listed, but offered only under Show Every Input.
+        let mut app = TimegrapherApp::with_devices(
+            vec![
+                device("alsa:default", "Default"),
+                device("alsa:hw:CARD=A,DEV=0", "A Mic"),
+                device("alsa:pulse", "PulseAudio Sound Server"),
+            ],
+            None,
+        );
+        app.bench.recording.devices_listed = true;
+        app.add_station();
+        app.stations[1].mic = Some("alsa:pulse".into());
+        assert!(!app.input_choices().iter().any(|c| c.id == "alsa:pulse"));
+        assert_eq!(app.mic_label(1), "PulseAudio Sound Server (alsa:pulse)");
     }
 
     /// The page: the bench's station, Add Station adding a group of its

@@ -687,7 +687,7 @@ fn settings_moves_the_library_and_keeps_its_place() {
     // on Quartz Correction's own page (#2965), not here.
     for name in [
         "General",
-        "Microphone",
+        "Stations",
         "Quartz Correction",
         "Watches Folder",
         "Calibres",
