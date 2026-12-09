@@ -2207,9 +2207,7 @@ impl TimegrapherApp {
         let bench = station == self.bench.station;
         let sel = match bench {
             true => self.picked_label(),
-            false => (choices.iter())
-                .find(|c| Some(c.id.as_str()) == self.station_mic(station))
-                .map_or_else(|| "Choose a Microphone".to_string(), |c| c.label.clone()),
+            false => self.station_mic_label(&choices, station),
         };
         let held: Vec<Option<String>> = (choices.iter())
             .map(|c| self.mic_held_by(&c.id, station))

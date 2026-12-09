@@ -89,6 +89,33 @@ impl TimegrapherApp {
             .map(|j| self.station_title(j))
     }
 
+    /// How station `station`'s menu names its microphone among `choices`:
+    /// a microphone kept but not offered there is still named, by the
+    /// device's name and id when it is listed only under Show Every
+    /// Input, else by its ALSA name and "(not connected)" once the inputs
+    /// are listed (Walter 180). "Choose a Microphone" only for none.
+    pub(super) fn station_mic_label(
+        &self,
+        choices: &[capture::InputChoice],
+        station: usize,
+    ) -> String {
+        let Some(id) = self.station_mic(station) else {
+            return "Choose a Microphone".to_string();
+        };
+        if let Some(c) = choices.iter().find(|c| c.id == id) {
+            return c.label.clone();
+        }
+        let rec = &self.bench.recording;
+        if let Some(d) = rec.devices.iter().find(|d| d.id == id) {
+            return format!("{} ({})", d.name, d.id);
+        }
+        let name = id.strip_prefix("alsa:").unwrap_or("The Microphone Kept");
+        match rec.devices_listed {
+            true => format!("{name} (not connected)"),
+            false => name.to_string(),
+        }
+    }
+
     /// The first microphone listed that no station but `station` has.
     pub(super) fn first_free_mic(&self, station: usize) -> Option<String> {
         capture::choices(&self.bench.recording.devices)
@@ -469,6 +496,37 @@ mod tests {
         app.add_station();
         assert_eq!(app.station_title(1), "Station 2");
         assert_eq!(app.station_title(2), "Station 3");
+    }
+
+    /// A station's microphone kept but not in its menu is still named:
+    /// listed only under Show Every Input, by name and id; gone, as not
+    /// connected; before the inputs are listed, by its ALSA name
+    /// (Walter 180).
+    #[test]
+    fn a_kept_microphone_not_in_the_menu_is_still_named() {
+        let mut app = three();
+        app.add_station();
+        let choices = capture::choices(&app.bench.recording.devices);
+        assert_eq!(app.station_mic_label(&choices, 1), "B Mic");
+        app.stations[1].mic = None;
+        assert_eq!(app.station_mic_label(&choices, 1), "Choose a Microphone");
+        // Listed, but not offered in the short menu.
+        app.stations[1].mic = Some("coreaudio:c".into());
+        assert_eq!(app.station_mic_label(&[], 1), "C Mic (coreaudio:c)");
+        // Unplugged.
+        app.stations[1].mic = Some("alsa:hw:CARD=Gone,DEV=0".into());
+        assert_eq!(
+            app.station_mic_label(&choices, 1),
+            "hw:CARD=Gone,DEV=0 (not connected)"
+        );
+        app.stations[1].mic = Some("coreaudio:gone".into());
+        assert_eq!(
+            app.station_mic_label(&choices, 1),
+            "The Microphone Kept (not connected)"
+        );
+        app.bench.recording.devices_listed = false;
+        app.stations[1].mic = Some("alsa:hw:CARD=Gone,DEV=0".into());
+        assert_eq!(app.station_mic_label(&choices, 1), "hw:CARD=Gone,DEV=0");
     }
 
     /// The page: the bench's station, Add Station adding a group of its

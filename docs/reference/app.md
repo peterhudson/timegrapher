@@ -2227,7 +2227,10 @@ the station is called by its number), **Microphone** (the menu and
 every device, a name too long for it cut in the middle with "…" so its
 end shows, whole in its hover and in the menu; a microphone another
 station has is greyed, its hover naming that station, so one microphone
-serves one station) and **Reduce USB Whine**, kept for that station's
+serves one station; a microphone a station keeps that the menu doesn't
+offer is still named: by name and id when it is listed only under Show
+Every Input, else "(not connected)" after it once the inputs are listed)
+and **Reduce USB Whine**, kept for that station's
 microphone (greyed until one is chosen). The station the bench listens
 for has **Show Every Input** too; every other has **Remove Station**,
 which forgets its name and microphone choice and touches nothing
