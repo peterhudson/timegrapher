@@ -302,6 +302,7 @@ impl LiveAnalyzer {
         let mut l = self.clone();
         // It hears the sound this one filtered.
         l.whine = None;
+        l.whine_finder = None;
         l.stop_reading_as_file();
         let since = g0 as f64 / self.fs;
         let before = |v: &[f64]| -> Vec<f64> { v.iter().copied().filter(|&t| t < since).collect() };
@@ -378,6 +379,7 @@ impl LiveAnalyzer {
         l.numbering = std::mem::take(&mut self.numbering).taken_over(l.rebuild.shift);
         // It goes on filtering where this one left off.
         l.whine = self.whine.take();
+        l.whine_finder = self.whine_finder.take();
         *self = l;
     }
 }

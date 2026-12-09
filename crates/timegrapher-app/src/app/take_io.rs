@@ -37,6 +37,7 @@ impl TimegrapherApp {
             lift_deg: self.bench.take.lift_deg,
             lift_known: self.lift_known(),
             escapement: self.escapement(),
+            usb_whine: self.bench.take.usb_whine,
             average_s: self.bench.take.average_s,
             masked: self.bench.take.masked.clone(),
             changes: stretches.iter().map(|s| s.0).collect(),
@@ -94,8 +95,11 @@ impl TimegrapherApp {
         self.session.discard_recording();
         self.session.clear();
         self.put_input_clock(None);
-        self.bench.recording.live =
-            Some(LiveAnalyzer::new(sample_rate, self.live_config()).with_figures_as_file());
+        self.bench.recording.live = Some(
+            LiveAnalyzer::new(sample_rate, self.live_config())
+                .with_figures_as_file()
+                .finding_whine(),
+        );
         self.bench.recording.take_no += 1;
         self.bench.recording.live_usb = Some(live_usb::LiveUsb::new(sample_rate));
         self.bench.recording.source_label = label;
@@ -1275,6 +1279,7 @@ impl TimegrapherApp {
             lift: Some(self.bench.take.lift_deg),
             lift_known: Some(self.lift_known()),
             escapement: self.bench.take.escapement_set,
+            usb_whine: (!self.bench.take.usb_whine.is_off()).then_some(self.bench.take.usb_whine),
             ..Default::default()
         };
         if let Some(w) = self.cal.custom_wheels(&self.bench.take.calibre) {
@@ -1386,6 +1391,8 @@ impl TimegrapherApp {
         }
         // The file's own escapement, outranking the calibre's (#2313).
         self.bench.take.escapement_set = m.escapement;
+        // Read through the filter it was recorded with (#3015).
+        self.bench.take.usb_whine = m.usb_whine.unwrap_or_default();
         if m.lift.is_some() {
             // The lift by core's one rule, as `session` reads it (#2232):
             // a supplied lift stands, an assumed one gives way to the
@@ -1602,6 +1609,8 @@ impl TimegrapherApp {
     /// was never saved starts from the watch it was heard with (#2376).
     fn fresh_setup(&mut self, path: &Path, files: &[PathBuf]) {
         self.bench.take.opened_masks = Some(Vec::new());
+        // No session file: read as the sound came (#3015).
+        self.bench.take.usb_whine = Default::default();
         self.keep_mic_setup();
         if let Some(r) = timegrapher_core::recorder::recorded_setup(path) {
             return self.put_recorded(r, path);
@@ -2085,8 +2094,8 @@ impl TimegrapherApp {
         if l.clipped_fraction > 0.0 {
             self.bench.recording.meter.clipped_at = Some(Instant::now());
         }
-        let usb = &mut self.bench.recording.live_usb;
-        usb.iter_mut().for_each(|u| u.push(&b.samples));
+        (self.bench.recording.live_usb.iter_mut()).for_each(|u| u.push(&b.samples));
+        cap.set_usb_whine_ratio(live.whine_ratio());
         // Never stalled for the figures read as a file (#1987): a sped-up
         // replay's catch up when the template is built again, or on Stop.
         if live.push_without_waiting(&b.samples) {
@@ -2499,6 +2508,8 @@ impl TimegrapherApp {
             self.bench.take.position,
         );
         self.bench.take.opened_positions = Some(self.positions_now());
+        // An opened take is never listened to again (only a paused
+        // Listen resumes), so it never looks for the whine (Vernon 228).
         self.bench.recording.live = Some(live);
         self.bench.recording.take_no += 1;
         // The opened take's labels, not those drawn while it opened
@@ -2641,6 +2652,8 @@ pub(super) struct OpenInputs {
     pub(super) lift_known: bool,
     /// The escapement read for (#2313).
     pub(super) escapement: timegrapher_core::escapement::Escapement,
+    /// The filter the beats are read through (#3015).
+    pub(super) usb_whine: timegrapher_core::whine::UsbWhine,
     pub(super) average_s: f64,
     pub(super) masked: Vec<(f64, f64)>,
     /// Where each position began, and the settling before each one's
@@ -2656,6 +2669,7 @@ fn config_for(i: &OpenInputs) -> LiveConfig {
     c.analysis.amplitude.lift_deg = i.lift_deg;
     c.analysis.lift_known = i.lift_known;
     c.analysis.amplitude.escapement = i.escapement;
+    c.analysis.usb_whine = i.usb_whine;
     c.profile_s = profile_span_s(i.average_s);
     // Every beat of as long as the strip can show, a power reserve
     // run's limit, rather than the engine's day: a take listened to

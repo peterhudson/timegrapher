@@ -1574,6 +1574,8 @@ pub struct TimegrapherApp {
     position_names: position::Names,
     /// The inputs whose automatic gain is left on (Settings > Microphone).
     agc_on: Vec<String>,
+    /// The inputs read and heard through the USB whine filter (#3015).
+    usb_whine_on: Vec<String>,
     /// The microphone has been set up, or opened once.
     mic_set_up: bool,
     /// Not Now was pressed on Set Up the Microphone: it doesn't come back
@@ -1720,6 +1722,7 @@ impl TimegrapherApp {
             library: self.library_dir.clone(),
             settings_section: self.settings_last.key().into(),
             agc_on: self.agc_on.clone(),
+            usb_whine_on: self.usb_whine_on.clone(),
             watch_list_shows: self.watches_view.watch_list_shows.clone(),
             after_save_command: self.after_save_command.clone(),
             position_names: self.position_names,
@@ -1787,12 +1790,14 @@ impl TimegrapherApp {
             library,
             settings_section,
             agc_on,
+            usb_whine_on,
             watch_list_shows,
             after_save_command,
             position_names: names,
             hearing,
         } = s;
         (self.after_save_command, self.agc_on) = (after_save_command, agc_on);
+        self.usb_whine_on = usb_whine_on;
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
         (self.mic_set_up, self.setup_declined) = (mic_set_up, setup_declined);
@@ -1928,6 +1933,7 @@ impl TimegrapherApp {
             // As the settings first are.
             theme: egui::ThemePreference::System,
             agc_on: Vec::new(),
+            usb_whine_on: Vec::new(),
             message: None,
         };
         if let Some(f) = file {

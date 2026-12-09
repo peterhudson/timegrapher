@@ -323,3 +323,108 @@ fn r_steps_only_after_two_blocks_in_a_row() {
         assert!((r - want).abs() < 0.5, "off until {off_until} s: r {r} ppm");
     }
 }
+
+/// The canceller the headphones hear through (#3015 PR 2): it never
+/// searches, so nothing is taken out until r is given, however long the
+/// lines play; once given, it warms over [`USB_WHINE_WARM_S`] and takes the
+/// lines out; a new r is followed in place, never warmed again.
+#[test]
+fn a_following_canceller_waits_for_r_then_takes_the_lines_out() {
+    let x = whined(28_800, 3.0, 30.0, 20.0, 0.003, 48_000);
+    let mut c = Canceller::following(FS);
+    let y = c.filtered(&x[..(15.0 * FS) as usize]);
+    assert!(
+        y.iter().zip(&x).all(|(a, b)| a.to_bits() == b.to_bits()),
+        "nothing taken out before r is given"
+    );
+    assert_eq!(c.ratio(), None, "r is never searched for");
+    let r = 1.0 + 20e-6;
+    c.follow(r);
+    let rest = &x[(15.0 * FS) as usize..];
+    let y = c.filtered(rest);
+    let warm = (USB_WHINE_WARM_S * FS) as usize;
+    assert!(y[..warm]
+        .iter()
+        .zip(rest)
+        .all(|(a, b)| a.to_bits() == b.to_bits()));
+    assert!(c.running());
+    // Settled: the last seconds of the take.
+    let next = (10.0 * FS) as usize..(14.0 * FS) as usize;
+    let raw = line_level(&rest[next.clone()], 5000.0 * r);
+    let after = line_level(&y[next], 5000.0 * r);
+    assert!(after < raw * 0.1, "the line is taken out: {after} of {raw}");
+    // A moved r: retuned in place, still running, no fresh warm-up.
+    c.follow(r + 1e-6);
+    assert_eq!(c.ratio(), Some(r + 1e-6));
+    c.filtered(&rest[..100]);
+    assert!(c.running(), "a new r is not warmed again");
+}
+
+/// The warm-up summed a sample at a time (Norm 161 on #3028) agrees with
+/// the whole fit at once, within 1e-12 of the largest amplitude: the
+/// same sums in the same order, though a platform's maths library can
+/// differ in the last bit between the two (2 ULP on macOS, Norm 161).
+/// The routes agree with each other to the bit: their parity tests.
+#[test]
+fn the_warm_up_summed_as_it_comes_agrees_with_the_whole_fit() {
+    let x = whined(28_800, 3.0, 1.0, 20.0, 0.003, 48_000);
+    let steps: Vec<f64> = (1..=8)
+        .map(|k| f64::from(k) * 1000.0 * (1.0 + 20e-6) / FS)
+        .collect();
+    let mut sums = Sums::new(steps.len());
+    for &v in &x {
+        sums.add_at(v, &steps);
+    }
+    let lines: Vec<Line> = steps.iter().map(|s| Line::new(s * FS, FS)).collect();
+    let mut by_line = Sums::new(lines.len());
+    for &v in &x {
+        by_line.add(v, &lines);
+    }
+    let want = fit(&x, &steps);
+    let most = want.iter().map(|a| a.norm()).fold(0.0, f64::max);
+    for got in [sums.solve(), by_line.solve()] {
+        for (a, b) in got.iter().zip(&want) {
+            assert!((a.re - b.re).abs() <= 1e-12 * most, "{a} for {b}");
+            assert!((a.im - b.im).abs() <= 1e-12 * most, "{a} for {b}");
+        }
+    }
+}
+
+/// A follower warming holds no sound and fits nothing until its last
+/// warm-up sample, which then only solves the sums: no one block does
+/// work in proportion to the warm-up (Norm 161 on #3028).
+#[test]
+fn a_followers_warm_up_is_summed_as_it_comes() {
+    let x = whined(28_800, 3.0, 3.0, 20.0, 0.003, 48_000);
+    let mut c = Canceller::following(FS);
+    c.follow(1.0 + 20e-6);
+    let warm = (USB_WHINE_WARM_S * FS) as usize;
+    for (i, b) in x[..warm].chunks(480).enumerate() {
+        c.filtered(b);
+        assert!(c.gathered.is_empty(), "block {i} holds sound");
+        if (i + 1) * 480 < warm {
+            assert_eq!(c.warming.as_ref().map(|w| w.n), Some((i + 1) * 480));
+        }
+    }
+    assert!(c.running());
+    assert!(c.warming.is_none());
+}
+
+/// A cut during the warm-up starts it again (Vernon 228 on #3028): the
+/// sums never span two recordings, so the lines come in only a whole
+/// [`USB_WHINE_WARM_S`] after the cut.
+#[test]
+fn a_cut_during_the_warm_up_starts_it_again() {
+    let x = whined(28_800, 3.0, 3.0, 20.0, 0.003, 48_000);
+    let mut c = Canceller::following(FS);
+    c.follow(1.0 + 20e-6);
+    let half = (0.5 * FS) as usize;
+    let warm = (USB_WHINE_WARM_S * FS) as usize;
+    c.filtered(&x[..half]);
+    c.cut_here();
+    assert!(c.warming.is_none(), "the sums start again");
+    c.filtered(&x[half..half + warm - 1]);
+    assert!(!c.running(), "still warming, a sample short of a warm-up");
+    c.filtered(&x[half + warm - 1..half + warm]);
+    assert!(c.running());
+}

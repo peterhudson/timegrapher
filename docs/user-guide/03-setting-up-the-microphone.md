@@ -101,6 +101,13 @@ Settings…** (**Open Timegrapher > Settings…** on a Mac), or **Ctrl+,**
 | 5 | **Peak** | The loudest sample of the last half second, against a band at −10 to −6 dBFS. Says "Clipping: lower the Input Level." at once on a clipped sample, for 3 s after the last one. | To set the level while a watch ticks. |
 | 6 | **Done** | Closes Settings. So do Escape and a click outside. | |
 
+- **Reduce USB Whine**, under the menu, takes out the steady
+  high-pitched whine some USB stands add (lines at 1 kHz and its
+  multiples). It is off by default and kept for each microphone. On
+  headphones you hear the reduction once **Listen** finds the whine; the
+  readings use it from the next **Listen**, and the take is saved with
+  it. Turn it on when the Tick Tock
+  Profile shows a bumpy floor before the unlock, or you hear a whine.
 - **Automatic Gain** appears here too, for an input whose automatic gain
   the app can switch. Keep it off: see [Automatic Gain](#automatic-gain).
   It isn't in this picture: the virtual microphone used for it has none.

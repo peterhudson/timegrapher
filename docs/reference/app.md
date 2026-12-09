@@ -2222,7 +2222,7 @@ Check for Updates at Start. **Microphone**:
 the **Microphone** group (the microphone menu and **Rescan** on their own
 line under the row's name, the group's width for every device, a name
 too long for it cut in the middle with "…" so its end shows, whole in its
-hover and in the menu; **Show Every Input**), **Level** (**Input Level**, **Automatic Gain** with its
+hover and in the menu; **Reduce USB Whine**; **Show Every Input**), **Level** (**Input Level**, **Automatic Gain** with its
 warning in the caption, and **Peak** with its shaded band), **Hearing**
 (**Output** and **Volume**, see Hearing the microphone). **Quartz
 Correction**, a page of its own after Microphone (#2965): each input's
@@ -2330,6 +2330,20 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   `capture::hear`): at most 0.2 s of sound waits between microphone and
   output, the oldest let go first. An output that can't open says why on
   the status line, and the icon goes off.
+- **Reduce USB Whine** (#3015). In Settings, in the Microphone group,
+  under the menu: reads the sound through the USB whine canceller
+  (`timegrapher_core::whine`, `usb_whine = "v2"`), which takes out steady
+  lines at 1 kHz and its multiples on the USB frame clock, as some USB
+  stands add. Off by default and kept for each input (by its device id).
+  Headphones hear the change once the take's reading has found the lines,
+  faded over 20 ms (`timegrapher_core::hearing`), through lines that
+  follow the ones it found; with the switch off at Listen the reading
+  still looks for them (`LiveAnalyzer::finding_whine`), reading nothing
+  through them, so the switch can be compared on and off mid-take. The take's readings use the switch as it stood
+  when Listen started, for the whole take: it is written into
+  `session.toml` as `usb_whine`, and a take opened again is read through
+  it. Clipping, the peak meter and the USB clock read the sound as it
+  came.
 - **Automatic Gain.** In Settings under Microphone, for an input whose
   own automatic gain the app can reach: the sound card's mixer switch on
   Linux, on a Mac a USB microphone's switch, set over USB

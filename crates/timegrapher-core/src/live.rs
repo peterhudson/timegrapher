@@ -434,6 +434,9 @@ pub struct LiveAnalyzer {
     /// anything reads it, as a saved take of the sound is read. None when
     /// off, and on a copy pushed sound this one filtered.
     whine: Option<crate::whine::Canceller>,
+    /// With the filter off, the lines looked for anyway, for what is heard
+    /// ([`Self::finding_whine`]); never touches what is read.
+    whine_finder: Option<crate::whine::Finder>,
     /// The most recent audio; `buf[0]` is sample `buf0` of the stream.
     buf: Vec<f32>,
     /// With the whine filter on, the same samples as `buf` as they came,
@@ -606,6 +609,7 @@ impl LiveAnalyzer {
             log_read_on_auto: false,
             doubt: None,
             whine: cfg.analysis.usb_whine.canceller(sample_rate as f64),
+            whine_finder: None,
             raw_held: (!cfg.analysis.usb_whine.is_off()).then(Vec::new),
             cfg,
 
@@ -1015,6 +1019,29 @@ impl LiveAnalyzer {
         self.in_held(|l| l.set_masked(spans));
     }
 
+    /// The USB frame clock against the sound card's that the USB whine
+    /// filter found in the sound read (#3015), once found: what the
+    /// microphone is heard through follows it
+    /// ([`crate::capture::Capture::set_usb_whine_ratio`]).
+    pub fn whine_ratio(&self) -> Option<f64> {
+        match (&self.whine, &self.whine_finder) {
+            (Some(w), _) => w.ratio(),
+            (None, Some(f)) => f.ratio(),
+            (None, None) => None,
+        }
+    }
+
+    /// This analyzer, its sound searched for the USB whine's lines even
+    /// with the filter off, so [`Self::whine_ratio`] names them for the
+    /// headphones (Hugh 143 on #3028): the readings are as without it.
+    #[must_use]
+    pub fn finding_whine(mut self) -> Self {
+        if self.whine.is_none() {
+            self.whine_finder = Some(crate::whine::Finder::new(self.fs));
+        }
+        self
+    }
+
     /// Move the audio clock on by `seconds` with no audio, for a pause in
     /// listening: the beat log, template and readings are kept, the audio
     /// buffer starts afresh, and the beats after the pause carry on in time
@@ -1030,6 +1057,9 @@ impl LiveAnalyzer {
         // ([`crate::stream::feed_parts`]).
         if let Some(w) = &mut self.whine {
             w.cut_here();
+        }
+        if let Some(f) = &mut self.whine_finder {
+            f.cut_here();
         }
         self.total += n;
         self.buf.clear();
@@ -1212,6 +1242,9 @@ impl LiveAnalyzer {
 
     fn push_fed(&mut self, raw: &[f32], wait: bool) -> bool {
         let filtered = self.whine.as_mut().map(|w| w.filtered(raw));
+        if let Some(f) = &mut self.whine_finder {
+            f.push(raw);
+        }
         let samples = filtered.as_deref().unwrap_or(raw);
         self.push_heard(samples, raw, wait)
     }

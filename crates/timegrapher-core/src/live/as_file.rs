@@ -564,6 +564,92 @@ mod tests {
         }
     }
 
+    /// With the filter off, a live reading set to find the whine anyway
+    /// (Hugh 143 on #3028) names the lines' r for the headphones once a
+    /// block shows them, and reads what the saved take read as it came
+    /// does, to the bit; one not set to finds none.
+    #[test]
+    fn live_with_the_filter_off_finds_the_whine_for_the_headphones_only() {
+        let x = whined_parts();
+        let off = format!(
+            "{:?}",
+            crate::stream::analyze_samples(&x, 48_000, &Default::default())
+        );
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default())
+            .with_figures_as_file()
+            .finding_whine();
+        let mut plain = LiveAnalyzer::new(48_000, LiveConfig::default());
+        let mut found_at = None;
+        for (i, c) in x.chunks(4800).enumerate() {
+            live.push(c);
+            plain.push(c);
+            if found_at.is_none() && live.whine_ratio().is_some() {
+                found_at = Some((i + 1) * 4800);
+            }
+        }
+        assert_eq!(found_at, Some(480_000), "found with the first block");
+        let r = live.whine_ratio().expect("found");
+        assert!((r - 1.0).abs() < 1e-6, "r {r}");
+        assert_eq!(plain.whine_ratio(), None);
+        assert_eq!(format!("{:?}", live.read_heard()), off);
+    }
+
+    /// The off take's whine search goes on with the reading that takes
+    /// over (Norm 161 on #3028): after a rate set and set back (the held
+    /// reading back in place) and after the template's rebuild takes over,
+    /// the lines' r is still named, and named again by later blocks.
+    #[test]
+    fn the_whine_search_goes_on_with_the_reading_that_takes_over() {
+        let cfg = SynthConfig {
+            duration_s: 80.0,
+            bph: 28_800,
+            ..Default::default()
+        };
+        let mut x = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+        for (i, v) in x.iter_mut().enumerate() {
+            let t = i as f64 / 48_000.0;
+            *v += (1..=8)
+                .map(|k| 0.002 * (2.0 * std::f64::consts::PI * 1000.0 * k as f64 * t).sin())
+                .sum::<f64>() as f32;
+        }
+        let mut live = LiveAnalyzer::new(48_000, LiveConfig::default()).finding_whine();
+        for (i, c) in x.chunks(4800).enumerate() {
+            match i {
+                300 => {
+                    live.set_bph(Some(21_600));
+                }
+                350 => {
+                    live.set_bph(None);
+                }
+                _ => {}
+            }
+            live.push(c);
+            if i == 360 {
+                assert!(live.whine_ratio().is_some(), "after the rate set back");
+            }
+        }
+        assert!(live.template_switch_s().is_some(), "the rebuild took over");
+        assert!(live.whine_ratio().is_some(), "after the rebuild");
+        assert!(live.whine_finder.is_some());
+    }
+
+    /// The off take's whine search starts its block again at a pause
+    /// (Vernon 228 on #3028): no block spans the break, so the first r
+    /// after a Resume is named a whole block after it.
+    #[test]
+    fn the_whine_search_starts_its_block_again_at_a_pause() {
+        let x = whined_parts();
+        let fs = 48_000;
+        let mut live = LiveAnalyzer::new(fs, LiveConfig::default()).finding_whine();
+        live.push(&x[..5 * fs as usize]);
+        live.skip(1.0);
+        let after = &x[5 * fs as usize..];
+        live.push(&after[..(9.9 * f64::from(fs)) as usize]);
+        assert_eq!(live.whine_ratio(), None, "9.9 s after the pause");
+        live.push(&after[(9.9 * f64::from(fs)) as usize..10 * fs as usize]);
+        assert!(live.whine_ratio().is_some(), "10 s after the pause");
+    }
+
     /// A take kept in two files with no break between them (the recorder
     /// starts a new file each hour of unbroken sound) is one recording to
     /// the USB whine filter (Vernon 225 and Norm 160 on #3024): the saved
