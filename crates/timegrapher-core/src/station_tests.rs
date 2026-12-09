@@ -4,6 +4,7 @@
 
 use super::*;
 use std::fs;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn input(label: &str, rate: u32, is_file: bool) -> Input {
@@ -419,4 +420,219 @@ fn the_end_of_the_input_lets_through_what_was_held() {
     assert!(ended);
     let dir = st.stop().unwrap();
     assert_eq!(sound(&dir).len(), 31 * 800);
+}
+
+/// A queue of `n` tenths of a second from `f`, as a live input's queue
+/// holds them, and its sending side, which a test drops to end it.
+fn queued(f: &mut Feed, n: usize) -> (Receiver<Event>, std::sync::mpsc::SyncSender<Event>) {
+    let (tx, rx) = std::sync::mpsc::sync_channel(n.max(1) + 4);
+    for _ in 0..n {
+        tx.send(f.next(0.0)).unwrap();
+    }
+    (rx, tx)
+}
+
+/// A feed whose sound began `ago_s` before now, as an input's sound that
+/// waited in its queue arrives.
+fn feed_from(rate: u32, level: f32, ago_s: f64) -> Feed {
+    let mut f = Feed::new(rate, level);
+    f.t0 = SystemTime::now() - Duration::from_secs_f64(ago_s);
+    f
+}
+
+/// A turn takes everything queued, keeps it in the take, and says how far
+/// behind the station is: how long its last block waited to be taken.
+#[test]
+fn a_turn_keeps_what_is_queued_and_says_how_far_behind_it_is() {
+    let parent = parent("drain-all");
+    let mut st = Station::new(input("mic", 8000, false));
+    st.start(&parent, info("W", "DU"), None).unwrap();
+    // Ten blocks that arrived 30 s to 29 s ago.
+    let mut f = feed_from(8000, 0.25, 30.0);
+    let (rx, _tx) = queued(&mut f, 10);
+    let d = st.drain(&rx, Budget::default()).unwrap();
+    assert!(!d.cut && !d.ended && !d.gone);
+    let kept: usize = d
+        .heard
+        .iter()
+        .map(|h| match h {
+            Heard::Sound(b) => b.samples.len(),
+            Heard::Break(_) => 0,
+        })
+        .sum();
+    assert_eq!(kept, 8000);
+    assert_eq!(st.recorded_s(), 1.0);
+    let load = st.load();
+    // The last block arrived 29 s ago, the first 29.9 s ago.
+    assert!((29.0..29.5).contains(&load.behind_s), "{load:?}");
+    assert!((29.9..30.4).contains(&load.most_behind_s), "{load:?}");
+    assert_eq!(
+        (load.dropped_frames, load.glitches, load.turns_cut),
+        (0, 0, 0)
+    );
+    // Nothing queued: a turn takes nothing and isn't cut.
+    let d = st.drain(&rx, Budget::default()).unwrap();
+    assert!(d.heard.is_empty() && !d.cut);
+    assert_eq!(sound(&st.stop().unwrap()).len(), 8000);
+}
+
+/// A turn takes no more than its budget, says it was cut, and the next
+/// turn takes up where it stopped. A budget always takes one event.
+#[test]
+fn a_turn_stops_at_its_budget_and_the_next_carries_on() {
+    let parent = parent("drain-budget");
+    let mut st = Station::new(input("mic", 8000, false));
+    st.start(&parent, info("W", "DU"), None).unwrap();
+    let mut f = feed_from(8000, 0.25, 10.0);
+    let (rx, _tx) = queued(&mut f, 10);
+    let three = Budget {
+        events: 3,
+        time: Duration::from_secs(60),
+    };
+    let d = st.drain(&rx, three).unwrap();
+    assert!(d.cut);
+    assert_eq!(d.heard.len(), 3);
+    assert_eq!(st.load().turns_cut, 1);
+    // No time at all still takes one.
+    let none = Budget {
+        events: 100,
+        time: Duration::ZERO,
+    };
+    let d = st.drain(&rx, none).unwrap();
+    assert!(d.cut);
+    assert_eq!(d.heard.len(), 1);
+    let d = st.drain(&rx, Budget::default()).unwrap();
+    assert!(!d.cut);
+    assert_eq!(d.heard.len(), 6);
+    assert_eq!(st.load().turns_cut, 2);
+    assert_eq!(sound(&st.stop().unwrap()).len(), 8000);
+}
+
+/// One station far behind takes no more than its turn, and the station
+/// beside it is taken from in the same round: each keeps only its own
+/// sound.
+#[test]
+fn a_station_behind_never_holds_up_the_others() {
+    let parent = parent("drain-each");
+    let mut a = Station::new(input("mic A", 8000, false));
+    let mut b = Station::new(input("mic B", 8000, false));
+    a.start(&parent, info("Alpha", "DU"), None).unwrap();
+    b.start(&parent, info("Beta", "DU"), None).unwrap();
+    let (rx_a, _ta) = queued(&mut feed_from(8000, 0.25, 30.0), 200);
+    let (rx_b, _tb) = queued(&mut feed_from(8000, -0.5, 1.0), 5);
+    // One round: a turn at A, then one at B.
+    let da = a.drain(&rx_a, Budget::default()).unwrap();
+    let db = b.drain(&rx_b, Budget::default()).unwrap();
+    assert!(da.cut && !db.cut);
+    assert_eq!((da.heard.len(), db.heard.len()), (TURN_EVENTS, 5));
+    // A catches up over the next rounds.
+    for _ in 0..4 {
+        a.drain(&rx_a, Budget::default()).unwrap();
+        b.drain(&rx_b, Budget::default()).unwrap();
+    }
+    assert_eq!((a.recorded_s(), b.recorded_s()), (20.0, 0.5));
+    // Cut in the first four rounds: the fourth took its last 50 and
+    // stopped at its budget without looking for more.
+    assert_eq!(a.load().turns_cut, 4, "{:?}", a.load());
+    assert_eq!(b.load().turns_cut, 0);
+    let (xa, xb) = (sound(&a.stop().unwrap()), sound(&b.stop().unwrap()));
+    assert!(all_near(&xa, 0.25) && all_near(&xb, -0.5));
+}
+
+/// What the input dropped and its glitches are counted, and each is a
+/// break in the take.
+#[test]
+fn a_turn_counts_dropped_sound_and_glitches() {
+    let parent = parent("drain-lost");
+    let mut st = Station::new(input("mic", 8000, false));
+    st.start(&parent, info("W", "DU"), None).unwrap();
+    let mut f = feed_from(8000, 0.25, 60.0);
+    let (tx, rx) = std::sync::mpsc::sync_channel(128);
+    for _ in 0..30 {
+        tx.send(f.next(0.0)).unwrap();
+    }
+    tx.send(Event::Lost(4000)).unwrap();
+    f.sent += 4000;
+    for _ in 0..30 {
+        tx.send(f.next(0.0)).unwrap();
+    }
+    tx.send(Event::Glitch).unwrap();
+    for _ in 0..30 {
+        tx.send(f.next(0.0)).unwrap();
+    }
+    let breaks: usize = (0..4)
+        .flat_map(|_| st.drain(&rx, Budget::default()).unwrap().heard)
+        .filter(|h| matches!(h, Heard::Break(_)))
+        .count();
+    let load = st.load();
+    assert_eq!((load.dropped_frames, load.glitches), (4000, 1));
+    assert_eq!(breaks, 2);
+    let dir = st.stop().unwrap();
+    assert_eq!(session(&dir)["breaks"].as_array().map(Vec::len), Some(2));
+}
+
+/// An input that ends lets through what the gap rule held; an input whose
+/// sending side went with no end says it is gone; a full take stops the
+/// turn.
+#[test]
+fn a_turn_stops_at_the_end_of_the_input_or_the_take() {
+    let parent = parent("drain-end");
+    let mut st = Station::new(input("mic", 8000, false));
+    st.start(&parent, info("W", "DU"), None).unwrap();
+    let mut f = feed_from(8000, 0.25, 20.0);
+    let (rx, tx) = queued(&mut f, 5);
+    tx.send(Event::End).unwrap();
+    tx.send(f.next(0.0)).unwrap();
+    let d = st.drain(&rx, Budget::default()).unwrap();
+    assert!(d.ended && !d.gone && !d.cut);
+    assert_eq!(st.recorded_s(), 0.5, "nothing after the end");
+    // The block after the end is left queued; the input then goes.
+    drop(tx);
+    let d = st.drain(&rx, Budget::default()).unwrap();
+    assert!(d.gone && !d.ended);
+    st.stop().unwrap();
+
+    st.start(&parent, info("W", "DU"), Some(0.3)).unwrap();
+    assert_eq!(st.load(), Load::default(), "a new take counts afresh");
+    let (rx, _tx) = queued(&mut f, 10);
+    let d = st.drain(&rx, Budget::default()).unwrap();
+    assert!(!d.cut && st.full());
+    assert_eq!(d.heard.len(), 3);
+    assert_eq!(rx.try_iter().count(), 7, "left queued once full");
+    st.stop().unwrap();
+}
+
+/// A block stamped after now (the wall clock set back since it arrived)
+/// reads as not behind, never as a negative backlog.
+#[test]
+fn a_clock_set_back_reads_as_not_behind() {
+    let mut load = Load::default();
+    let now = SystemTime::now();
+    load.taken(now + Duration::from_secs(5), now);
+    assert_eq!(load.behind_s, 0.0);
+    load.taken(now - Duration::from_secs(2), now);
+    assert_eq!((load.behind_s, load.most_behind_s), (2.0, 2.0));
+    load.taken(now, now);
+    assert_eq!((load.behind_s, load.most_behind_s), (0.0, 2.0));
+}
+
+/// An input gone under a station (no end sent) leaves nothing the gap
+/// rule held out of the take.
+#[test]
+fn an_input_gone_keeps_what_the_gap_rule_held() {
+    let parent = parent("drain-gone");
+    let mut st = Station::new(input("mic", 8000, false));
+    st.start(&parent, info("W", "DU"), None).unwrap();
+    let mut f = feed_from(8000, 0.25, 60.0);
+    let (rx, tx) = queued(&mut f, 30);
+    // A block 5 s late: the gap rule holds it until it knows the gap.
+    tx.send(f.next(5.0)).unwrap();
+    let d = st.drain(&rx, Budget::default()).unwrap();
+    assert!(!d.gone);
+    assert_eq!(st.recorded_s(), 3.0);
+    drop(tx);
+    let d = st.drain(&rx, Budget::default()).unwrap();
+    assert!(d.gone && !d.ended && !d.cut);
+    assert_eq!(st.recorded_s(), 3.1);
+    assert_eq!(sound(&st.stop().unwrap()).len(), 31 * 800);
 }

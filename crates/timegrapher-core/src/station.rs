@@ -12,6 +12,11 @@
 //! `timegrapher record` records through one. The desktop app's benches
 //! move onto stations in #1862's step M6; until then pausing and
 //! relabelling a take are called by tests alone.
+//!
+//! Several stations are taken from in turns, one [`Station::drain`] each:
+//! a turn takes at most a [`Budget`] from one station's input, so one
+//! station that has fallen behind never holds up the others, and how far
+//! behind each one is shows in its [`Load`] (#1862 acceptance 3).
 
 // Pause, resume, relabel and dir have no caller outside the tests until
 // the app's benches move onto stations (#1862, step M6).
@@ -22,6 +27,8 @@ use crate::capture::{Block, Event};
 use crate::recorder::{Recorder, SessionInfo};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Who a station listens to: one input, told from every other by its
 /// endpoint id where it has one (#2406).
@@ -60,6 +67,83 @@ pub struct Arrived {
     pub ended: bool,
 }
 
+/// The most one turn at a station takes from its input
+/// ([`Station::drain`]): `events` events, and no more once `time` has
+/// passed (one event is always taken, so a turn never takes nothing).
+#[derive(Debug, Clone, Copy)]
+pub struct Budget {
+    pub events: usize,
+    pub time: Duration,
+}
+
+/// The events one turn takes at most ([`Budget::default`]): 5 s of sound in
+/// the 0.1 s reads a live input is asked for ([`crate::capture::LIVE_READ_S`]),
+/// half a second in 10 ms blocks. Turns come many times a second, so a
+/// station that keeps up takes everything queued in each, and one that
+/// fell behind catches up over a few.
+pub const TURN_EVENTS: usize = 50;
+
+/// The seconds of work one turn takes at most ([`Budget::default`]): with
+/// several stations taken from on one thread, ten that are all behind
+/// hold it for a fifth of a second at most.
+pub const TURN_S: f64 = 0.02;
+
+impl Default for Budget {
+    /// One turn: [`TURN_EVENTS`] events, [`TURN_S`] of work.
+    fn default() -> Budget {
+        Budget {
+            events: TURN_EVENTS,
+            time: Duration::from_secs_f64(TURN_S),
+        }
+    }
+}
+
+/// What one turn took ([`Station::drain`]).
+#[derive(Debug, Default)]
+pub struct Drained {
+    /// What was kept in the take, in order, for the caller's readings.
+    pub heard: Vec<Heard>,
+    /// The input ended ([`Event::End`]), and the gap rule let everything
+    /// it held through.
+    pub ended: bool,
+    /// The input is gone: its sending side was dropped with no
+    /// [`Event::End`] (a live input closed under it). What the gap rule
+    /// held is let through as at an end, so nothing heard is lost; the
+    /// caller says the input went in its own words.
+    pub gone: bool,
+    /// The turn stopped at its [`Budget`]: more may be queued.
+    pub cut: bool,
+}
+
+/// How a station is keeping up with its input, since its take started
+/// ([`Station::load`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Load {
+    /// Seconds between the last block arriving from the input and its
+    /// turn taking it: how far behind the station is. Nothing queued
+    /// after that block arrived earlier than it, so this is the backlog to
+    /// within one block.
+    pub behind_s: f64,
+    /// The most [`Load::behind_s`] has been.
+    pub most_behind_s: f64,
+    /// The frames the input dropped because its queue was full
+    /// ([`Event::Lost`]).
+    pub dropped_frames: u64,
+    /// The glitches the input told of ([`Event::Glitch`]).
+    pub glitches: u64,
+    /// Turns that stopped at their [`Budget`] with more perhaps queued.
+    pub turns_cut: u64,
+}
+
+impl Load {
+    /// Note a block that arrived `at` taken `now`. A wall clock set back
+    /// between the two reads as not behind.
+    fn taken(&mut self, at: SystemTime, now: SystemTime) {
+        self.behind_s = now.duration_since(at).map_or(0.0, |d| d.as_secs_f64());
+        self.most_behind_s = self.most_behind_s.max(self.behind_s);
+    }
+}
+
 /// One input and its take.
 pub struct Station {
     input: Input,
@@ -69,6 +153,7 @@ pub struct Station {
     want: Option<u64>,
     /// The frames written to the take.
     got: u64,
+    load: Load,
 }
 
 impl Station {
@@ -80,6 +165,7 @@ impl Station {
             gaps,
             want: None,
             got: 0,
+            load: Load::default(),
         }
     }
 
@@ -112,6 +198,7 @@ impl Station {
         self.gaps = GapWatch::new(self.input.sample_rate);
         self.want = want.map(|w| w as u64);
         self.got = 0;
+        self.load = Load::default();
         Ok(self.take.insert(rec).dir())
     }
 
@@ -178,6 +265,58 @@ impl Station {
             .map_err(|e| format!("{}: {e}", rec.dir().display()))?;
         self.got += n as u64;
         Ok(Some(Heard::Sound(b)))
+    }
+
+    /// How this station is keeping up with its input.
+    pub fn load(&self) -> Load {
+        self.load
+    }
+
+    /// One turn: take what the input `rx` has queued, at most `budget`,
+    /// through the gap rule ([`Station::arrive`]) into the take
+    /// ([`Station::keep`]), noting in [`Station::load`] how far behind the
+    /// station is and what the input dropped. Stops once the take is full
+    /// or the input ends. An input's error is given back as it says it.
+    pub fn drain(&mut self, rx: &Receiver<Event>, budget: Budget) -> Result<Drained, String> {
+        let started = Instant::now();
+        let mut out = Drained::default();
+        let mut taken = 0;
+        while !self.full() {
+            if taken >= budget.events || (taken > 0 && started.elapsed() >= budget.time) {
+                out.cut = true;
+                self.load.turns_cut += 1;
+                break;
+            }
+            let event = match rx.try_recv() {
+                Ok(e) => e,
+                Err(TryRecvError::Empty) => break,
+                // Gone: what the gap rule holds is let through, as at an
+                // end.
+                Err(TryRecvError::Disconnected) => {
+                    out.gone = true;
+                    Event::End
+                }
+            };
+            taken += 1;
+            match &event {
+                Event::Audio(b) => self.load.taken(b.at, SystemTime::now()),
+                Event::Lost(n) => self.load.dropped_frames += n,
+                Event::Glitch => self.load.glitches += 1,
+                _ => {}
+            }
+            let arrived = self.arrive(event)?;
+            for live in arrived.lives {
+                match self.keep(live)? {
+                    Some(h) => out.heard.push(h),
+                    None => break,
+                }
+            }
+            if arrived.ended {
+                out.ended = !out.gone;
+                break;
+            }
+        }
+        Ok(out)
     }
 
     /// Pause listening ([`Recorder::pause`]): the sound after
