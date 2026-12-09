@@ -346,7 +346,7 @@ fn unsaved_sound_opens_with_the_calibre_it_was_heard_with() {
     let r = Recorder::start(&scratch, app.info("test", 8000, 16)).unwrap();
     let dir = r.dir().to_path_buf();
     assert_eq!(recorded_setup(&dir).unwrap().calibre, None);
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     // One that changes neither lift nor beat rate is written too.
     app.set_calibre("Bench Calibre".into());
     let heard = recorded_setup(&dir).unwrap().calibre;

@@ -750,7 +750,8 @@ fn listened_and_saved(
 fn saved(app: &mut TimegrapherApp, base: &Path) -> PathBuf {
     app.save_into(&base.join("saved"));
     app.wait_for_save();
-    app.session
+    app.bench
+        .session
         .saved_to()
         .expect("the take is saved")
         .to_path_buf()
@@ -813,9 +814,9 @@ fn listened_moved(
     let fs = audio.sample_rate as usize;
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(audio.sample_rate, "test".into());
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("test", audio.sample_rate, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
     let tx = super::tests::queued_capture(&mut app, base);
     let from = (from_s * fs as f64) as usize;
     let block = fs / 50;
@@ -1537,7 +1538,7 @@ fn a_stopped_takes_whole_take_and_sparklines_are_its_saved_takes() {
         samples: vec![0.0; 48_000],
         at: std::time::SystemTime::now(),
     };
-    let r = more.session.recorder.as_mut().expect("the recorder");
+    let r = more.bench.session.recorder.as_mut().expect("the recorder");
     r.write(&block).expect("written");
     assert!(more.stopped_take().is_none(), "a read of less sound holds");
     let _ = std::fs::remove_dir_all(&base);

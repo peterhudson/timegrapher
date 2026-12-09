@@ -289,7 +289,8 @@ impl TimegrapherApp {
     /// two overlap: what is shaded as settling is not read, and what is
     /// culled is shaded (Hugh).
     pub(super) fn strip_settles(&self) -> Vec<(f64, f64, &'static str)> {
-        let mut settling = super::masks::settlings(&self.session, &self.bench.test.guided_unused);
+        let mut settling =
+            super::masks::settlings(&self.bench.session, &self.bench.test.guided_unused);
         // A test's take opened: its marks say what each stretch was, so
         // the gaps the session file leaves between its entries are
         // settling only where the test settled (#1957).
@@ -723,7 +724,7 @@ impl TimegrapherApp {
             self.bench.results.trend.first().map_or(from, |p| p.t),
             self.bench.results.trend.last().map_or(end, |p| p.t),
         );
-        let quiet = super::masks::settlings(&self.session, &self.bench.test.guided_unused);
+        let quiet = super::masks::settlings(&self.bench.session, &self.bench.test.guided_unused);
         if spacing <= 2.0 * step && widest_hole(&kept, from, end, around, &quiet) <= 2.0 * step {
             return (kept, spacing);
         }
@@ -755,7 +756,7 @@ impl TimegrapherApp {
         let mut pts = Vec::new();
         let mut t = key.from as f64 * step;
         while t <= (key.to as f64 * step).min(live.duration_s()) + 1e-9 {
-            if t > 0.0 && self.session.replay_reading_allowed(t) {
+            if t > 0.0 && self.bench.session.replay_reading_allowed(t) {
                 pts.push(TrendPoint::of(t, &live.reading_at(t, seconds)));
             }
             t += step;
@@ -917,7 +918,7 @@ impl TimegrapherApp {
             return None;
         }
         if self.bench.recording.input != Input::File {
-            let r = self.session.recorder.as_ref()?;
+            let r = self.bench.session.recorder.as_ref()?;
             let breaks: Vec<Break> = r
                 .breaks()
                 .iter()
@@ -969,6 +970,7 @@ impl TimegrapherApp {
     /// the Position Brush.
     fn strip_tracks(&self) -> (StripTrack, Vec<(f64, f64)>) {
         let track: StripTrack = self
+            .bench
             .session
             .position_spans(self.bench.take.position)
             .into_iter()
@@ -978,6 +980,7 @@ impl TimegrapherApp {
             })
             .collect();
         let painted: Vec<(f64, f64)> = self
+            .bench
             .session
             .painted_spans(self.bench.take.position)
             .into_iter()

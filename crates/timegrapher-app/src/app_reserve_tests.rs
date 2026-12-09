@@ -554,7 +554,7 @@ fn a_power_reserve_test_holds_its_position_and_keeps_its_take_with_its_run() {
     app.use_library(Some(root.clone()));
     app.pick_watch(&pepsi);
     // 20 s of sound kept, as a run would keep it (no device is opened).
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -562,7 +562,7 @@ fn a_power_reserve_test_holds_its_position_and_keeps_its_take_with_its_run() {
         at: std::time::SystemTime::now(),
     })
     .unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     app.bench.take.position = Position::CrownLeft;
     let mut t = reserve::Test::new(
         Position::CrownLeft,
@@ -592,7 +592,7 @@ fn a_power_reserve_test_holds_its_position_and_keeps_its_take_with_its_run() {
     assert!(app.bench.test.reserve.as_ref().unwrap().saving);
     app.wait_for_save();
     app.reserve_saved();
-    let saved = app.session.saved_to().unwrap().to_path_buf();
+    let saved = app.bench.session.saved_to().unwrap().to_path_buf();
     assert_eq!(
         app.bench.test.reserve.as_ref().unwrap().saved.as_ref(),
         Some(&saved)
@@ -674,7 +674,7 @@ fn a_power_reserve_test_kept_as_analysis_only_lets_its_sound_go() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     app.pick_watch(&pepsi);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     let start = std::time::SystemTime::now();
@@ -689,7 +689,7 @@ fn a_power_reserve_test_kept_as_analysis_only_lets_its_sound_go() {
         at: start + std::time::Duration::from_secs(at),
     };
     r.write(&block(20, 0)).unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let _tx = super::tests::queued_capture(&mut app, &base);
     app.bench.take.position = Position::CrownLeft;
     app.bench.test.reserve = Some(crown_left_test());
@@ -697,11 +697,13 @@ fn a_power_reserve_test_kept_as_analysis_only_lets_its_sound_go() {
     app.stream_tick();
     app.wait_for_save();
     let take = app
+        .bench
         .session
         .saved_to()
         .expect("recording into its folder")
         .to_path_buf();
-    app.session
+    app.bench
+        .session
         .recorder
         .as_mut()
         .unwrap()
@@ -710,7 +712,7 @@ fn a_power_reserve_test_kept_as_analysis_only_lets_its_sound_go() {
     // The next save into its folder still being written at the Stop.
     app.stream_tick();
     slow_save(&mut app);
-    let rec = app.session.recorder.as_mut().unwrap();
+    let rec = app.bench.session.recorder.as_mut().unwrap();
     rec.write(&block(2, 26)).unwrap();
     app.stop_listening();
     // As the frames run: the end save written, then the sound let go.
@@ -727,7 +729,7 @@ fn a_power_reserve_test_kept_as_analysis_only_lets_its_sound_go() {
         "keeping its analysis only, {:?}",
         app.message
     );
-    assert_eq!(app.session.saved_to(), Some(take.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(take.as_path()));
     assert!(!app.running());
     assert!(
         app.repaint_every().is_some(),
@@ -751,7 +753,7 @@ fn a_power_reserve_test_kept_as_analysis_only_lets_its_sound_go() {
         "{left:?} {:?}",
         app.message
     );
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -1215,7 +1217,7 @@ fn the_window_draws_again_only_while_work_is_under_way() {
                     dest: PathBuf::new(),
                     parent: PathBuf::new(),
                     secs: 0.0,
-                    metadata: a.session.metadata_snapshot(a.save_metadata()),
+                    metadata: a.bench.session.metadata_snapshot(a.save_metadata()),
                     rescan: false,
                     streamed: Streamed::No,
                 })
@@ -1294,7 +1296,7 @@ fn a_power_reserve_test_whose_recording_fails_keeps_its_run_so_far() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     app.pick_watch(&reverso);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     let block = |s: usize| timegrapher_core::capture::Block {
@@ -1302,7 +1304,7 @@ fn a_power_reserve_test_whose_recording_fails_keeps_its_run_so_far() {
         at: std::time::SystemTime::now(),
     };
     r.write(&block(20)).unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let _tx = super::tests::queued_capture(&mut app, &base);
     app.bench.take.position = Position::CrownLeft;
     app.bench.test.reserve = Some(crown_left_test());
@@ -1310,16 +1312,17 @@ fn a_power_reserve_test_whose_recording_fails_keeps_its_run_so_far() {
     app.stream_tick();
     app.wait_for_save();
     let take = app
+        .bench
         .session
         .saved_to()
         .expect("recording into its folder")
         .to_path_buf();
-    let rec = app.session.recorder.as_mut().unwrap();
+    let rec = app.bench.session.recorder.as_mut().unwrap();
     rec.write(&block(6)).unwrap();
     app.stream_tick();
     app.wait_for_save();
     // The third fails, as on a full disk, and is promised again.
-    let rec = app.session.recorder.as_mut().unwrap();
+    let rec = app.bench.session.recorder.as_mut().unwrap();
     rec.write(&block(6)).unwrap();
     app.stream_tick();
     let mut s = app
@@ -1386,11 +1389,12 @@ fn a_save_failing_after_the_recording_failed_promises_no_retry() {
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let r = Recorder::start(&base.join("unsaved"), info).unwrap();
-    app.session.recorder = Some(r);
-    app.session
+    app.bench.session.recorder = Some(r);
+    app.bench
+        .session
         .recording_failed(0.0, "No space left on device (os error 28)".into());
     app.save_failed(Streamed::Yes, &base.join("take"), "No space left".into());
     assert!(app.bench.keeping.stream_wait.is_none());
@@ -1688,12 +1692,12 @@ fn analysis_only_run(tag: &str, end: fn(&mut TimegrapherApp)) -> (PathBuf, PathB
     let (mut app, base, recording, tx) = analysis_only_heard(tag);
     end(&mut app);
     let take = kept_take(&mut app);
-    assert_eq!(app.session.saved_to(), Some(take.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(take.as_path()));
     assert_eq!(app.unsaved_s(), 0.0);
     // A quit that can't ask leaves no recording behind (Walter's find): it
     // has no sound to offer back. A failed one stays for recovery.
-    let failed = app.session.recording_fault().is_some();
-    app.session.keep_recording();
+    let failed = app.bench.session.recording_fault().is_some();
+    app.bench.session.keep_recording();
     assert_eq!(recording.exists(), failed);
     drop(tx);
     (base, recording, take)
@@ -1759,11 +1763,11 @@ fn analysis_only_ready(
     app.use_library(Some(root.clone()));
     app.pick_watch(&pepsi);
     app.reset_session(48000, "test".into());
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let r = Recorder::start(&base.join("unsaved"), info).unwrap();
     let recording = r.dir().to_path_buf();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     before(&recording);
     let tx = queued_capture(&mut app, &base);
     app.bench.take.position = Position::CrownLeft;
@@ -1925,7 +1929,7 @@ fn an_analysis_only_test_cuts_its_usb_lines_at_a_stall() {
         "{across:?}"
     );
     drop(tx);
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -1978,7 +1982,7 @@ fn an_analysis_only_take_written_again_leaves_a_new_session_alone() {
         "{:?}",
         app.message
     );
-    assert!(app.session.saved_to().is_none());
+    assert!(app.bench.session.saved_to().is_none());
     // Its recording holds its analysis kept as it went, so New Session
     // leaves it, and the write lets it go once the take is in place.
     let parts = recording.join(timegrapher_core::checkpoint::DIR);
@@ -1990,7 +1994,7 @@ fn an_analysis_only_take_written_again_leaves_a_new_session_alone() {
     let info = app.info("", 48000, 16);
     let r = Recorder::start(&base.join("next"), info).unwrap();
     let next = r.dir().to_path_buf();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     std::fs::remove_file(&takes).unwrap();
     std::fs::create_dir(&takes).unwrap();
     app.kept_write_now();
@@ -2011,13 +2015,13 @@ fn an_analysis_only_take_written_again_leaves_a_new_session_alone() {
         .join(analysis_take::HEADER)
         .is_file());
     assert!(
-        app.session.saved_to().is_none(),
+        app.bench.session.saved_to().is_none(),
         "the new session isn't saved"
     );
     assert!(next.is_dir(), "the new session's recording stays");
     assert!(!recording.exists(), "the test's own recording goes");
     drop(tx);
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -2031,18 +2035,18 @@ fn a_recording_holding_its_analysis_parts_is_never_discarded() {
     let info = app.info("", 48000, 16);
     let r = Recorder::start(&base.join("unsaved"), info).unwrap();
     let recording = r.dir().to_path_buf();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let parts = recording.join(timegrapher_core::checkpoint::DIR);
     std::fs::create_dir_all(&parts).unwrap();
     std::fs::write(parts.join(timegrapher_core::checkpoint::HEADER), b"{}").unwrap();
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     assert!(timegrapher_core::checkpoint::exists(&recording));
     // Without its parts, it goes as before.
     let info = app.info("", 48000, 16);
     let r = Recorder::start(&base.join("other"), info).unwrap();
     let other = r.dir().to_path_buf();
-    app.session.recorder = Some(r);
-    app.session.discard_recording();
+    app.bench.session.recorder = Some(r);
+    app.bench.session.discard_recording();
     assert!(!other.exists());
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -2057,7 +2061,11 @@ fn new_session_waits_while_an_analysis_only_take_is_written() {
     assert!(app.kept_writing());
     app.new_session();
     assert_eq!(
-        app.session.recorder.as_ref().map(|r| r.dir().to_path_buf()),
+        app.bench
+            .session
+            .recorder
+            .as_ref()
+            .map(|r| r.dir().to_path_buf()),
         Some(recording.clone()),
         "the session is still the test's"
     );
@@ -2336,7 +2344,7 @@ fn reserve_heard(
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     app.pick_watch(&reverso);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -2344,7 +2352,7 @@ fn reserve_heard(
         at: std::time::SystemTime::now(),
     })
     .unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let tx = queued_capture(&mut app, &base);
     app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::new(
         48_000,
@@ -2479,9 +2487,9 @@ fn a_take_with_no_beat_for_ten_minutes_stops_by_itself() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     assert!(app.no_beat_stop, "on to begin with");
     app.no_beat_stop = false;
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", RATE, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("unsaved"), info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base.join("unsaved"), info).unwrap());
     let _tx = queued_capture(&mut app, &base);
     app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::new(
         RATE,
@@ -2517,7 +2525,7 @@ fn a_take_with_no_beat_for_ten_minutes_stops_by_itself() {
     while heard_s(&app) < last + 610.0 {
         push(&mut app, &quiet);
     }
-    assert_eq!(app.session.state(), session::State::Listening, "off");
+    assert_eq!(app.bench.session.state(), session::State::Listening, "off");
     assert_eq!(app.message, None);
     app.no_beat_stop = true;
     let wall = || {
@@ -2529,7 +2537,11 @@ fn a_take_with_no_beat_for_ten_minutes_stops_by_itself() {
     let before = wall();
     push(&mut app, &quiet);
     let after = wall();
-    assert!(app.session.paused(), "{:?}", app.session.state());
+    assert!(
+        app.bench.session.paused(),
+        "{:?}",
+        app.bench.session.state()
+    );
     let (said, error) = app.message.clone().expect("the status bar says why");
     assert!(!error, "information, not an error");
     // The last beat's own minute, over 600 s before the stop, never the stop's:
@@ -2564,9 +2576,9 @@ fn a_pause_is_not_counted_as_silence() {
     std::fs::create_dir_all(&base).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     assert!(app.no_beat_stop && app.no_beat_stop_min == 10);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", RATE, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("unsaved"), info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base.join("unsaved"), info).unwrap());
     let _tx = queued_capture(&mut app, &base);
     app.bench.recording.live = Some(timegrapher_core::live::LiveAnalyzer::new(
         RATE,
@@ -2591,21 +2603,21 @@ fn a_pause_is_not_counted_as_silence() {
     for _ in 0..60 {
         push(&mut app, &quiet);
     }
-    assert_eq!(app.session.state(), session::State::Listening);
+    assert_eq!(app.bench.session.state(), session::State::Listening);
     // Paused, then Resume after 15 min, as `resumed` carries it on.
     app.pause();
-    assert!(app.session.paused());
-    app.session.resume("").unwrap();
+    assert!(app.bench.session.paused());
+    app.bench.session.resume("").unwrap();
     let resumed = {
         let l = app.bench.recording.live.as_mut().unwrap();
         l.skip(900.0);
         l.duration_s()
     };
-    app.session.resumed_at(resumed);
+    app.bench.session.resumed_at(resumed);
     let _tx = queued_capture(&mut app, &base);
     push(&mut app, &quiet);
     assert_eq!(
-        app.session.state(),
+        app.bench.session.state(),
         session::State::Listening,
         "not stopped at Resume"
     );
@@ -2614,15 +2626,16 @@ fn a_pause_is_not_counted_as_silence() {
         push(&mut app, &quiet);
     }
     assert_eq!(
-        app.session.state(),
+        app.bench.session.state(),
         session::State::Listening,
         "{}",
         heard_s(&app)
     );
-    while app.session.state() == session::State::Listening && heard_s(&app) < resumed + 605.0 {
+    while app.bench.session.state() == session::State::Listening && heard_s(&app) < resumed + 605.0
+    {
         push(&mut app, &quiet);
     }
-    assert!(app.session.paused(), "stopped 10 min after Resume");
+    assert!(app.bench.session.paused(), "stopped 10 min after Resume");
     assert!(heard_s(&app) >= resumed + 600.0, "{}", heard_s(&app));
     let (said, error) = app.message.clone().expect("the status bar says why");
     assert!(!error);

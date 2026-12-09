@@ -46,7 +46,7 @@ impl TimegrapherApp {
     pub(super) fn position_editable(&self) -> bool {
         // A Positions Test finished, while listening goes on, sets nothing.
         let testing = (self.running() && self.guided_running()) || self.reserve_running();
-        let listening = self.running() && self.session.mic();
+        let listening = self.running() && self.bench.session.mic();
         !testing && (listening || self.bench.recording.live.is_none())
     }
 
@@ -69,7 +69,8 @@ impl TimegrapherApp {
             return self.bench.take.position;
         }
         let at = self.latest_s();
-        self.session
+        self.bench
+            .session
             .stretches()
             .into_iter()
             .take_while(|&(t, _)| t <= at + 1e-6)
@@ -118,7 +119,7 @@ impl TimegrapherApp {
         let pal = theme::pal(ui);
         let here = self.shown_position();
         let rows = CardRows::of(ui.max_rect().expand(f32::from(theme::CARD_PADDING)));
-        let settle = settle_hint(self.session.settle_len());
+        let settle = settle_hint(self.bench.session.settle_len());
         let codes = position_codes(here, self.position_names);
         let ten = self.card_ten();
         let side = if compact {
@@ -609,7 +610,7 @@ impl TimegrapherApp {
             && if mic {
                 quick
             } else {
-                !self.session.mic() || quick
+                !self.bench.session.mic() || quick
             };
         ListenIcons {
             save,
@@ -650,7 +651,7 @@ impl TimegrapherApp {
 
     /// Whether the take on show is listening, stopped or opened.
     pub(super) fn state_words(&self) -> &'static str {
-        match self.session.state() {
+        match self.bench.session.state() {
             session::State::Idle if self.ready_test().is_some() => "Ready",
             session::State::Idle => "Not Started",
             session::State::Listening => "Listening",
@@ -701,7 +702,7 @@ impl TimegrapherApp {
             {
                 self.bench.test.stop_test_ask = true;
             }
-        } else if self.running() && self.session.mic() {
+        } else if self.running() && self.bench.session.mic() {
             let mut hint = STOP_HINT.to_string();
             if let Some(h) = length_hint {
                 hint += h;
@@ -911,13 +912,13 @@ impl TimegrapherApp {
     /// saved yet goes there, as File > Save puts it.
     pub(super) fn saves_into_unsorted(&self) -> bool {
         self.bench.recording.quick_listen
-            && self.session.saved_to().is_none()
+            && self.bench.session.saved_to().is_none()
             && self.watch_takes_dir().is_some()
     }
 
     pub(super) fn save_menu(&mut self, ui: &mut egui::Ui, size: f32) {
         let pal = theme::pal(ui);
-        let can = self.session.allows(Action::Save) && !self.saving_asked();
+        let can = self.bench.session.allows(Action::Save) && !self.saving_asked();
         // A take recording into its folder: the icon says where, and there
         // is no Save Again.
         let recording_in = self.streams().then(|| self.kept_place());
@@ -943,7 +944,7 @@ impl TimegrapherApp {
                 false,
                 recording_in.is_some(),
             );
-            let saved = self.session.saved_to().is_some();
+            let saved = self.bench.session.saved_to().is_some();
             egui::Popup::menu(&button)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
                 .show(|ui| {
@@ -1017,7 +1018,7 @@ impl TimegrapherApp {
         }
         if folder {
             // Save Again into the folder saved to before; else ask where.
-            if self.session.saved_to().is_some() {
+            if self.bench.session.saved_to().is_some() {
                 self.save_again();
             } else {
                 self.save_recording();
@@ -1247,7 +1248,8 @@ impl TimegrapherApp {
         // A recording opened from outside the Watches folder stays, as it
         // was measured, to be kept in the watch picked (#1966).
         let keeps = id.is_some() && self.shown_outside_watches();
-        if !keeps && (self.bench.recording.live.is_some() || self.session.recorder.is_some()) {
+        if !keeps && (self.bench.recording.live.is_some() || self.bench.session.recorder.is_some())
+        {
             if !asked && self.line_pick_asks() {
                 self.confirm = Some(Confirm::PickWatch(id));
                 return;
@@ -1905,7 +1907,7 @@ impl TimegrapherApp {
     /// What a new take starts from: an empty session and the open watch's
     /// details. Opens no input, so tests can check it.
     pub(super) fn take_setup(&mut self) {
-        if self.bench.recording.live.is_some() || self.session.recorder.is_some() {
+        if self.bench.recording.live.is_some() || self.bench.session.recorder.is_some() {
             self.new_session();
         }
         if let Some(w) = self.open_watch().map(|e| e.watch.clone()) {
@@ -1966,7 +1968,7 @@ impl TimegrapherApp {
         }
         let (Ok(Some(l)), Some(take), Some(id)) = (
             &mut self.library,
-            self.session.saved_to(),
+            self.bench.session.saved_to(),
             self.watches_view.watch_open.as_deref(),
         ) else {
             return;
@@ -2140,7 +2142,7 @@ impl TimegrapherApp {
         self.set_position(pos);
         // A 45° stop turns the card to 10, so it has a button for it.
         self.bench.test.ten_positions |= pos.is_half_hour();
-        if let Some(r) = self.session.recorder.as_mut() {
+        if let Some(r) = self.bench.session.recorder.as_mut() {
             // note appends in memory before writing session.json, so the
             // change is kept and written next time even if this write
             // fails; the last good file stays as it was (#1639).
@@ -2149,7 +2151,7 @@ impl TimegrapherApp {
                 timegrapher_core::recorder::MOVED_TO,
                 pos.code()
             ));
-            self.session.note_metadata_change();
+            self.bench.session.note_metadata_change();
             if let Err(e) = noted {
                 self.session_write_failed(&e);
             }
@@ -2165,11 +2167,11 @@ impl TimegrapherApp {
         let old = self.bench.take.position;
         applog::info(&format!("position {} to {}", old.code(), pos.code()));
         self.bench.take.position = pos;
-        let going = self.session.allows(Action::Move);
+        let going = self.bench.session.allows(Action::Move);
         if let (Some(l), true) = (self.bench.recording.live.as_mut(), going) {
             l.new_stretch();
             let at = l.duration_s();
-            let _ = self.session.move_to(at, old, pos);
+            let _ = self.bench.session.move_to(at, old, pos);
             self.bench.take.rev.breaks += 1;
         }
     }
@@ -2189,7 +2191,8 @@ impl TimegrapherApp {
             return None;
         }
         let t = self.latest_s();
-        self.session
+        self.bench
+            .session
             .settles()
             .into_iter()
             .find(|s| t >= s.0 && t < s.1)
@@ -2199,7 +2202,7 @@ impl TimegrapherApp {
     /// The stretches in the position the watch is in now, which the
     /// profile, the distributions and the steadiness tests are made over.
     pub(super) fn current_spans(&self) -> Vec<(f64, f64)> {
-        self.session.current_spans(self.bench.take.position)
+        self.bench.session.current_spans(self.bench.take.position)
     }
 
     /// The seconds heard so far in position `p`, settled and not masked,
@@ -2219,7 +2222,8 @@ impl TimegrapherApp {
                 .map(|&(a, b)| [a, b])
                 .collect::<Vec<_>>(),
         );
-        self.session
+        self.bench
+            .session
             .settled_spans(self.bench.take.position, p)
             .into_iter()
             .map(|(a, b)| (a.max(0.0), b.min(end)))
@@ -2233,7 +2237,7 @@ impl TimegrapherApp {
     /// in now. Many readings read [`Session::in_position_test`] once.
     #[cfg(test)]
     pub(super) fn in_position(&self, t: f64) -> bool {
-        self.session.in_position(t, self.bench.take.position)
+        self.bench.session.in_position(t, self.bench.take.position)
     }
 
     /// The stretches to mark on the strip and the charts, once there is
@@ -2242,6 +2246,7 @@ impl TimegrapherApp {
     pub(super) fn position_bands(&self) -> Vec<(f64, f64, &'static str)> {
         let n = self.position_names;
         let bands: Vec<_> = self
+            .bench
             .session
             .position_bands(self.bench.take.position)
             .into_iter()
@@ -2249,6 +2254,7 @@ impl TimegrapherApp {
             .collect();
         if bands.is_empty() && self.in_test() {
             return self
+                .bench
                 .session
                 .position_spans(self.bench.take.position)
                 .into_iter()

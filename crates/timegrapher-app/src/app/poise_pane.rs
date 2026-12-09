@@ -459,7 +459,10 @@ impl TimegrapherApp {
         };
         let info = self.bench.panes_view.poise_info;
         let view = self.bench.panes_view.poise_views.0;
-        let settle = (self.session.settle_len(), self.bench.test.guided_measure_s);
+        let settle = (
+            self.bench.session.settle_len(),
+            self.bench.test.guided_measure_s,
+        );
         // The Balance view, worked out only while it shows (#1830).
         let balance = self.poise_balance_now(ui.ctx());
         let (action, pressed) = poise_body_marked(

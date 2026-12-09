@@ -357,8 +357,8 @@ fn replay_restores_saved_history_and_a_position_change_preserves_it() {
     ];
     let settles = [(30.0, 40.0), (60.0, 70.0)];
     let breaks = [30.0, 40.0, 60.0, 70.0];
-    assert_eq!(app.session.stretches(), positions);
-    assert_eq!(app.session.settles(), settles);
+    assert_eq!(app.bench.session.stretches(), positions);
+    assert_eq!(app.bench.session.settles(), settles);
     assert_eq!(app.bench.recording.live.as_ref().unwrap().breaks(), breaks);
     assert_eq!(
         (
@@ -370,17 +370,17 @@ fn replay_restores_saved_history_and_a_position_change_preserves_it() {
     );
     app.change_position(Position::DialDown);
     assert_eq!(app.bench.take.position, Position::DialDown);
-    assert_eq!(app.session.stretches(), positions);
-    assert_eq!(app.session.settles(), settles);
+    assert_eq!(app.bench.session.stretches(), positions);
+    assert_eq!(app.bench.session.settles(), settles);
     assert_eq!(app.bench.recording.live.as_ref().unwrap().breaks(), breaks);
     app.stop();
-    assert!(app.session.has_replay_context());
+    assert!(app.bench.session.has_replay_context());
     // A segment alone does not match the folder's '.' entries.
     app.start_replay_at(&dir.join("audio-001.wav"), 100.0);
     assert_eq!(drain_replay_source(&app), 4500);
-    assert!(!app.session.has_replay_context());
-    assert!(app.session.stretches().is_empty());
-    assert!(app.session.settles().is_empty());
+    assert!(!app.bench.session.has_replay_context());
+    assert!(app.bench.session.stretches().is_empty());
+    assert!(app.bench.session.settles().is_empty());
     assert!(app
         .bench
         .recording
@@ -391,15 +391,15 @@ fn replay_restores_saved_history_and_a_position_change_preserves_it() {
         .is_empty());
     app.change_position(Position::DialDown);
     assert!(
-        !app.session.stretches().is_empty(),
+        !app.bench.session.stretches().is_empty(),
         "plain replay keeps manual moves"
     );
     app.start_replay_at(&path, 100.0);
     assert_eq!(drain_replay_source(&app), 9000);
-    assert_eq!(app.session.stretches(), positions);
+    assert_eq!(app.bench.session.stretches(), positions);
     assert_eq!(app.bench.recording.live.as_ref().unwrap().breaks(), breaks);
     app.new_session();
-    assert!(!app.session.has_replay_context());
+    assert!(!app.bench.session.has_replay_context());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -412,8 +412,8 @@ fn replay_uses_the_same_matching_file_manifest_as_whole_take_analysis() {
     let mut replay = TimegrapherApp::with_devices(Vec::new(), None);
     replay.start_replay_at(&path, 100.0);
     assert_eq!(drain_replay_source(&replay), 9000);
-    assert_eq!(replay.session.stretches(), positions);
-    assert_eq!(replay.session.settles(), settles);
+    assert_eq!(replay.bench.session.stretches(), positions);
+    assert_eq!(replay.bench.session.settles(), settles);
     assert_eq!(replay.bench.take.watch, batch.bench.take.watch);
     assert_eq!(
         (replay.bench.take.lift_deg, replay.bench.take.bph),
@@ -428,8 +428,8 @@ fn replay_poll_does_not_publish_readings_inside_saved_settling() {
     let base = std::env::temp_dir().join(format!("tg-replay-settle-poll-{}", std::process::id()));
     std::fs::create_dir_all(&base).unwrap();
     let mut app = synthetic(12.0, 0.0);
-    app.session.replay();
-    app.session.load(
+    app.bench.session.replay();
+    app.bench.session.load(
         &[(0.0, Position::DialUp), (8.0, Position::DialDown)],
         &[(8.0, 14.0)],
     );
@@ -438,7 +438,7 @@ fn replay_poll_does_not_publish_readings_inside_saved_settling() {
         .live
         .as_mut()
         .unwrap()
-        .set_breaks(app.session.replay_breaks().unwrap());
+        .set_breaks(app.bench.session.replay_breaks().unwrap());
     app.clear_trends();
     let tx = queued_capture(&mut app, &base);
     app.bench.recording.capture.as_mut().unwrap().is_file = true;
@@ -498,8 +498,8 @@ fn replay_readouts_and_rebuilt_trends_respect_imported_settling() {
         snippets: Vec::new(),
     };
     app.bench.recording.live = Some(LiveAnalyzer::from_log(log, app.live_config()));
-    app.session.replay();
-    app.session.load(
+    app.bench.session.replay();
+    app.bench.session.load(
         &[(0.0, Position::DialUp), (30.0, Position::DialDown)],
         &[(30.0, 40.0)],
     );
@@ -508,7 +508,7 @@ fn replay_readouts_and_rebuilt_trends_respect_imported_settling() {
         .live
         .as_mut()
         .unwrap()
-        .set_breaks(app.session.replay_breaks().unwrap());
+        .set_breaks(app.bench.session.replay_breaks().unwrap());
     app.rebuild_trend();
     assert!(!app.bench.results.trend.is_empty());
     assert!(app

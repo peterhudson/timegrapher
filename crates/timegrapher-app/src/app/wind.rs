@@ -153,9 +153,10 @@ impl TimegrapherApp {
     /// it; so does a watch or take other than the Start's. Called once per
     /// take, before its recording is let go.
     pub(super) fn take_thrown_away(&mut self) {
-        let kept = self.session.saved_to().is_some()
+        let kept = self.bench.session.saved_to().is_some()
             || self.bench.keeping.analysis_kept_to.is_some()
             || self
+                .bench
                 .session
                 .recorder
                 .as_ref()
@@ -181,12 +182,12 @@ impl TimegrapherApp {
 
     /// The take's recording folder; none without one.
     fn recording_dir(&self) -> Option<PathBuf> {
-        Some(self.session.recorder.as_ref()?.dir().to_path_buf())
+        Some(self.bench.session.recorder.as_ref()?.dir().to_path_buf())
     }
 
     /// When the take's recording began, Unix seconds; none without one.
     pub(super) fn recording_began_unix(&self) -> Option<f64> {
-        let r = self.session.recorder.as_ref()?;
+        let r = self.bench.session.recorder.as_ref()?;
         full_wind::unix_of_utc(r.started_utc())
     }
 
@@ -255,9 +256,10 @@ impl TimegrapherApp {
     /// Why the wind of `take` can't be written now, from the card or from
     /// Set Wind (Felix on #1947): the session's own saved take, whose next
     /// save would undo it, or a take being kept, recorded or read, whose
-    /// session file is about to be replaced.
-    pub(super) fn take_wind_refused(&self, take: &Path) -> Option<String> {
-        if self.take_held().as_deref() == Some(take) {
+    /// session file is about to be replaced. On any bench (#1862).
+    pub(super) fn take_wind_refused(&mut self, take: &Path) -> Option<String> {
+        let held = |a: &mut Self| (a.take_held().as_deref() == Some(take)).then_some(());
+        if self.any_bench(held).is_some() {
             return Some(crate::take_wind::HELD.into());
         }
         self.take_busy(take, true)
@@ -339,7 +341,7 @@ impl TimegrapherApp {
     /// The take begun, saved already: its session file given the wind as
     /// its next save would write it, and its row read again.
     fn resave_take_wind(&mut self) {
-        if let Some(take) = self.session.saved_to().map(Path::to_path_buf) {
+        if let Some(take) = self.bench.session.saved_to().map(Path::to_path_buf) {
             self.write_take_wind(&take, self.entry_wind_h());
         }
     }

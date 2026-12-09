@@ -14,7 +14,7 @@ fn pause_and_stop_keep_sound_already_queued() {
         let (mut app, base) =
             save_failure_fixture(if stop { "stop-queued" } else { "pause-queued" });
         let tx = queued_capture(&mut app, &base);
-        let saved = |a: &TimegrapherApp| a.session.recorder.as_ref().unwrap().duration_s();
+        let saved = |a: &TimegrapherApp| a.bench.session.recorder.as_ref().unwrap().duration_s();
         let before = saved(&app);
         // 10 s in 20 ms blocks, all queued before the input closes.
         for k in 0..500u64 {
@@ -43,13 +43,13 @@ fn pause_and_stop_keep_sound_already_queued() {
 fn pause_reports_an_input_failure_already_queued() {
     let (mut app, base) = save_failure_fixture("pause-queued-error");
     let tx = queued_capture(&mut app, &base);
-    let before = app.session.recorder.as_ref().unwrap().duration_s();
+    let before = app.bench.session.recorder.as_ref().unwrap().duration_s();
     for k in 0..50u64 {
         tx.send(block(2000 + 20 * k)).unwrap();
     }
     tx.send(Event::Error("device unplugged".into())).unwrap();
     app.pause();
-    let after = app.session.recorder.as_ref().unwrap().duration_s();
+    let after = app.bench.session.recorder.as_ref().unwrap().duration_s();
     let fault = app.bench.recording.input_fault.clone();
     drop(app);
     drop(tx);
@@ -69,7 +69,7 @@ fn listening_carries_on_without_frames() {
     let (mut app, base) = save_failure_fixture("no-frames");
     let tx = queued_capture(&mut app, &base);
     let before = app.heard_s();
-    let saved_before = app.session.recorder.as_ref().unwrap().duration_s();
+    let saved_before = app.bench.session.recorder.as_ref().unwrap().duration_s();
     let shell = crate::pump::Shell::new(app);
     // 10 s of sound in the 20 ms blocks a microphone sends: several
     // passes of the listening thread, and quick enough in a debug build
@@ -87,7 +87,7 @@ fn listening_carries_on_without_frames() {
             let a = shell.app();
             (
                 a.heard_s(),
-                a.session.recorder.as_ref().unwrap().duration_s(),
+                a.bench.session.recorder.as_ref().unwrap().duration_s(),
             )
         };
         if heard - before >= 10.0 - 1e-6 && saved - saved_before >= 10.0 - 1e-6 {
@@ -167,11 +167,18 @@ fn a_backlog_is_taken_in_slices() {
 #[test]
 fn new_session_keeps_a_close_error() {
     let (mut app, base) = save_failure_fixture("new-session-close");
-    let scratch = app.session.recorder.as_ref().unwrap().dir().to_path_buf();
+    let scratch = app
+        .bench
+        .session
+        .recorder
+        .as_ref()
+        .unwrap()
+        .dir()
+        .to_path_buf();
     std::fs::remove_file(scratch.join("session.json")).unwrap();
     std::fs::create_dir(scratch.join("session.json")).unwrap();
     let tx = queued_capture(&mut app, &base);
-    assert!(app.running() && app.session.mic());
+    assert!(app.running() && app.bench.session.mic());
     app.new_session();
     assert!(!app.running());
     let (m, error) = app.message.clone().expect("the close error is shown");
@@ -187,7 +194,7 @@ fn new_session_keeps_a_close_error() {
 #[test]
 fn a_sleep_becomes_a_break() {
     let (app, heard, base) = stalled("slept", 3_600_000);
-    let breaks = app.session.recorder.as_ref().unwrap().breaks();
+    let breaks = app.bench.session.recorder.as_ref().unwrap().breaks();
     assert_eq!(breaks.len(), 1);
     assert!(
         (breaks[0].gap_s - 3600.0).abs() < 0.05,
@@ -206,7 +213,7 @@ fn a_sleep_becomes_a_break() {
 #[test]
 fn a_short_stall_is_a_break_by_cores_rule() {
     let (app, heard, base) = stalled("stall", 1000);
-    let breaks = app.session.recorder.as_ref().unwrap().breaks();
+    let breaks = app.bench.session.recorder.as_ref().unwrap().breaks();
     assert_eq!(breaks.len(), 1);
     assert!((breaks[0].gap_s - 1.0).abs() < 0.05, "{}", breaks[0].gap_s);
     assert!((app.heard_s() - heard - 11.0).abs() < 0.05);
@@ -219,14 +226,14 @@ fn a_short_stall_is_a_break_by_cores_rule() {
 #[test]
 fn sound_the_input_dropped_is_a_break() {
     let (mut app, base, tx, heard) = listened("dropped");
-    let saved = app.session.recorder.as_ref().unwrap().duration_s();
+    let saved = app.bench.session.recorder.as_ref().unwrap().duration_s();
     // 30 ms dropped, so the next block arrives 30 ms after the last
     // one's end.
     tx.send(Event::Lost(1_440)).unwrap();
     send_after(&tx, 30, 500);
     while app.poll_for(Duration::from_secs(60)) > 0 {}
     assert!(app.running());
-    let breaks = app.session.recorder.as_ref().unwrap().breaks();
+    let breaks = app.bench.session.recorder.as_ref().unwrap().breaks();
     assert_eq!(breaks.len(), 1, "{breaks:?}");
     assert!((breaks[0].gap_s - 0.03).abs() < 1e-9, "{}", breaks[0].gap_s);
     assert!(
@@ -249,14 +256,14 @@ fn sound_the_input_dropped_is_a_break() {
 #[test]
 fn a_glitch_is_a_break_not_a_stop() {
     let (mut app, base, tx, heard) = listened("glitch");
-    let saved = app.session.recorder.as_ref().unwrap().duration_s();
+    let saved = app.bench.session.recorder.as_ref().unwrap().duration_s();
     tx.send(Event::Glitch).unwrap();
     tx.send(Event::Glitch).unwrap();
     send_after(&tx, 0, 500);
     while app.poll_for(Duration::from_secs(60)) > 0 {}
     assert!(app.running());
     assert!(app.bench.recording.input_fault.is_none());
-    let breaks = app.session.recorder.as_ref().unwrap().breaks();
+    let breaks = app.bench.session.recorder.as_ref().unwrap().breaks();
     assert_eq!(breaks.len(), 1, "{breaks:?}");
     assert_eq!(breaks[0].gap_s, 0.0);
     assert!((breaks[0].audio_s - saved).abs() < 1e-9, "{breaks:?}");
@@ -276,7 +283,7 @@ fn a_glitch_is_a_break_not_a_stop() {
 #[test]
 fn a_starved_input_lists_the_sound_it_lost_in_the_same_file() {
     let (mut app, base, tx, heard) = listened("starved");
-    let files = |a: &TimegrapherApp| a.session.recorder.as_ref().unwrap().segment_paths();
+    let files = |a: &TimegrapherApp| a.bench.session.recorder.as_ref().unwrap().segment_paths();
     let before = files(&app);
     let mut late = 0;
     for k in 0..3u64 {
@@ -289,7 +296,14 @@ fn a_starved_input_lists_the_sound_it_lost_in_the_same_file() {
     }
     while app.poll_for(Duration::from_secs(60)) > 0 {}
     assert!(app.running());
-    let breaks = app.session.recorder.as_ref().unwrap().breaks().to_vec();
+    let breaks = app
+        .bench
+        .session
+        .recorder
+        .as_ref()
+        .unwrap()
+        .breaks()
+        .to_vec();
     assert_eq!(breaks.len(), 3, "{breaks:?}");
     for b in &breaks {
         assert!((b.gap_s - 0.011).abs() < 1e-6, "{breaks:?}");
@@ -376,7 +390,7 @@ fn a_pause_keeps_the_sound_held_after_a_jump() {
     send_after(&tx, 1000, 25);
     while app.poll_for(Duration::from_secs(60)) > 0 {}
     app.pause();
-    let breaks = app.session.recorder.as_ref().unwrap().breaks();
+    let breaks = app.bench.session.recorder.as_ref().unwrap().breaks();
     assert_eq!(breaks.len(), 1);
     assert!((breaks[0].gap_s - 1.0).abs() < 0.05, "{}", breaks[0].gap_s);
     assert!(
@@ -411,7 +425,14 @@ fn listened(name: &str) -> (TimegrapherApp, PathBuf, Sender<Event>, f64) {
     // Everything queued, however long it takes.
     while app.poll_for(Duration::from_secs(60)) > 0 {}
     let heard = app.heard_s();
-    assert!(app.session.recorder.as_ref().unwrap().breaks().is_empty());
+    assert!(app
+        .bench
+        .session
+        .recorder
+        .as_ref()
+        .unwrap()
+        .breaks()
+        .is_empty());
     (app, base, tx, heard)
 }
 
@@ -431,7 +452,7 @@ fn send_after(tx: &Sender<Event>, gap_ms: u64, n: u64) {
 fn a_fast_feed_keeps_all_its_sound() {
     let (mut app, base) = save_failure_fixture("fast-feed");
     let tx = queued_capture(&mut app, &base);
-    let saved = |a: &TimegrapherApp| a.session.recorder.as_ref().unwrap().duration_s();
+    let saved = |a: &TimegrapherApp| a.bench.session.recorder.as_ref().unwrap().duration_s();
     let (heard_before, saved_before) = (app.heard_s(), saved(&app));
     let watch = generate(
         &SynthConfig {
@@ -670,8 +691,11 @@ fn numbered_after_a_break(name: &str) -> (TimegrapherApp, PathBuf, Sender<Event>
         .unwrap();
     }
     while app.poll_for(Duration::from_secs(60)) > 0 {}
-    assert_eq!(app.session.recorder.as_ref().unwrap().breaks().len(), 1);
-    assert!(app.session.mic());
+    assert_eq!(
+        app.bench.session.recorder.as_ref().unwrap().breaks().len(),
+        1
+    );
+    assert!(app.bench.session.mic());
     (app, base, tx, heard + 1.0)
 }
 
@@ -788,7 +812,7 @@ fn stop_reads_the_charts_run_again_to_the_end_of_the_sound() {
         "pushed to {pushed:.1} s of {heard:.1} s"
     );
     let mut settled = live.trend(average_s);
-    settled.retain(|p| app.session.replay_reading_allowed(p.t));
+    settled.retain(|p| app.bench.session.replay_reading_allowed(p.t));
     let run = &app.bench.results.trend;
     assert_eq!(run, &settled, "the settled engine's run, point for point");
     let last = run.last().expect("a run");

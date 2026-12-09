@@ -18,8 +18,8 @@ fn listening(
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "settle-row".into());
     let tx = queued_capture(&mut app, base);
-    app.session.set_settle_s(30.0);
-    app.session.listen();
+    app.bench.session.set_settle_s(30.0);
+    app.bench.session.listen();
     push(&mut app, secs);
     (app, tx)
 }
