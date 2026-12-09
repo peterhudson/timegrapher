@@ -32,6 +32,23 @@ pub fn hold(kind: &str, key: &[u8]) -> Result<fs::File, String> {
         .map_err(|e| format!("{}: {e}", l.display()))
 }
 
+/// [`hold`] for the store file `p`, creating its folder: keyed by the
+/// folder's full path and the file's name, so the folder holds only its
+/// own files and two names for one folder take one lock. The clock store
+/// and the stand store each read, change and write their file under it.
+pub(crate) fn file(kind: &str, p: &Path) -> Result<fs::File, String> {
+    let dir = match p.parent().filter(|d| !d.as_os_str().is_empty()) {
+        Some(d) => d,
+        None => Path::new("."),
+    };
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dir = fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut key = dir.as_os_str().as_encoded_bytes().to_vec();
+    key.push(0);
+    key.extend_from_slice(p.file_name().unwrap_or_default().as_encoded_bytes());
+    hold(kind, &key)
+}
+
 /// [`hold`] for the folder `dir`, which must be there: keyed by its full
 /// path, so two names for one folder take one lock.
 pub fn folder(kind: &str, dir: &Path) -> Result<fs::File, String> {

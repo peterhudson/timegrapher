@@ -1,0 +1,289 @@
+//! Stand controllers: the USB serial boards that drive a stand's servos
+//! (the URT-2 on the reference stand, #3030), listed and opened at the
+//! servo bus rate. With `OTG_SIM_STAND` set, simulated controllers are
+//! listed too, so stand screens and tests run without hardware.
+//!
+//! A controller is known by its USB serial number, or by its port path
+//! when it reports none (#3030, "Identity"): the serial number follows
+//! the board into another USB port, the path doesn't.
+
+use std::collections::HashMap;
+use std::io;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use super::feetech::sim::{SimBus, SimServo};
+use super::feetech::{ByteStream, MID_POSITION};
+
+/// The servo bus rate, bits per second: the ST table's factory setting
+/// (address 6, baud rate code 0 = 1000000).
+pub(crate) const BUS_BAUD: u32 = 1_000_000;
+
+/// How long a reply may take before it counts as missing. A reply of a
+/// few bytes takes well under a millisecond at [`BUS_BAUD`]; the rest is
+/// the USB adapter's latency, which on some systems is 16 ms a packet.
+pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_millis(100);
+
+/// The environment variable that lists simulated controllers: a count,
+/// 1 to [`MAX_SIM_CONTROLLERS`]; any other value that isn't empty gives one.
+pub(crate) const SIM_ENV: &str = "OTG_SIM_STAND";
+
+/// The most simulated controllers [`SIM_ENV`] asks for.
+pub(crate) const MAX_SIM_CONTROLLERS: usize = 8;
+
+/// The bus IDs of a simulated controller's servos: tilt, then rotation.
+/// The rotation servo is on bus ID 2, as on the prototype (#3030).
+pub(crate) const SIM_TILT_ID: u8 = 1;
+pub(crate) const SIM_ROTATION_ID: u8 = 2;
+
+/// How a controller is known, kept with a stand's settings.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ControllerKey {
+    /// The board's USB serial number.
+    Serial(String),
+    /// The port path, for a board that reports no serial number.
+    Port(String),
+    /// A simulated controller, by its number from 1.
+    Sim(usize),
+}
+
+/// A controller found on this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ControllerInfo {
+    /// The port to open: a path, a COM name, or `sim:N`.
+    pub(crate) port: String,
+    pub(crate) key: ControllerKey,
+    /// The USB product name, where the board gives one.
+    pub(crate) product: Option<String>,
+    /// USB vendor and product IDs.
+    pub(crate) usb_ids: Option<(u16, u16)>,
+}
+
+/// Why a controller couldn't be listed or opened.
+#[derive(Debug)]
+pub(crate) enum PortError {
+    /// The system's list of serial ports failed.
+    List(String),
+    /// The port didn't open.
+    Open { port: String, why: String },
+    /// No simulated controller of that number (`OTG_SIM_STAND` unset or
+    /// smaller).
+    NoSim(usize),
+}
+
+impl std::fmt::Display for PortError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PortError::List(why) => write!(f, "couldn't list serial ports: {why}"),
+            PortError::Open { port, why } => write!(f, "couldn't open {port}: {why}"),
+            PortError::NoSim(n) => write!(f, "no simulated stand controller {n} ({SIM_ENV})"),
+        }
+    }
+}
+
+impl std::error::Error for PortError {}
+
+/// The USB serial ports on this computer, then the simulated controllers
+/// `OTG_SIM_STAND` asks for. Ports that aren't USB (a built-in COM port,
+/// Bluetooth) are left out: a stand controller is a USB board.
+pub(crate) fn list() -> Result<Vec<ControllerInfo>, PortError> {
+    let ports = serialport::available_ports().map_err(|e| PortError::List(e.to_string()))?;
+    let mut out = usb_controllers(ports);
+    out.extend(sim_controllers(sim_count(
+        std::env::var(SIM_ENV).ok().as_deref(),
+    )));
+    Ok(out)
+}
+
+/// The USB ports among `ports`, each known by its serial number or, when
+/// it reports none, its path. One board listed twice under one serial
+/// number (macOS lists `/dev/cu.*` and `/dev/tty.*` for each) is one
+/// controller, opened by its `cu.` name: the `tty.` one waits for a
+/// modem line a USB board never raises.
+fn usb_controllers(ports: Vec<serialport::SerialPortInfo>) -> Vec<ControllerInfo> {
+    let mut out: Vec<ControllerInfo> = Vec::new();
+    for c in usb_ports(ports) {
+        match out.iter_mut().find(|o| o.key == c.key) {
+            Some(o) => {
+                if c.port.contains("/cu.") && !o.port.contains("/cu.") {
+                    *o = c;
+                }
+            }
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+fn usb_ports(ports: Vec<serialport::SerialPortInfo>) -> Vec<ControllerInfo> {
+    ports
+        .into_iter()
+        .filter_map(|p| match p.port_type {
+            serialport::SerialPortType::UsbPort(usb) => {
+                let serial = usb
+                    .serial_number
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let key = match serial {
+                    Some(s) => ControllerKey::Serial(s),
+                    None => ControllerKey::Port(p.port_name.clone()),
+                };
+                Some(ControllerInfo {
+                    port: p.port_name,
+                    key,
+                    product: usb.product.filter(|s| !s.trim().is_empty()),
+                    usb_ids: Some((usb.vid, usb.pid)),
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// How many simulated controllers the value of `OTG_SIM_STAND` asks for.
+fn sim_count(value: Option<&str>) -> usize {
+    match value.map(str::trim) {
+        None | Some("") => 0,
+        Some(v) => v
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=MAX_SIM_CONTROLLERS).contains(n))
+            .unwrap_or(1),
+    }
+}
+
+fn sim_controllers(count: usize) -> Vec<ControllerInfo> {
+    (1..=count)
+        .map(|n| ControllerInfo {
+            port: format!("sim:{n}"),
+            key: ControllerKey::Sim(n),
+            product: Some(format!("Simulated Stand Controller {n}")),
+            usb_ids: None,
+        })
+        .collect()
+}
+
+/// A byte stream to a controller's servos, which can move to another
+/// thread.
+pub(crate) type Stream = Box<dyn ByteStream + Send>;
+
+impl<T: ByteStream + ?Sized> ByteStream for Box<T> {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        (**self).write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        (**self).read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        (**self).clear_input()
+    }
+}
+
+/// Open `info`'s port at [`BUS_BAUD`]. A simulated controller is opened
+/// only while `OTG_SIM_STAND` still lists it.
+pub(crate) fn open(info: &ControllerInfo) -> Result<Stream, PortError> {
+    open_with(info, sim_count(std::env::var(SIM_ENV).ok().as_deref()))
+}
+
+/// [`open`] with `sims` simulated controllers listed.
+fn open_with(info: &ControllerInfo, sims: usize) -> Result<Stream, PortError> {
+    match info.key {
+        ControllerKey::Sim(n) => {
+            if n == 0 || n > sims {
+                return Err(PortError::NoSim(n));
+            }
+            Ok(Box::new(sim_stream(n)))
+        }
+        _ => {
+            let port = serialport::new(&info.port, BUS_BAUD)
+                .timeout(REPLY_TIMEOUT)
+                .open()
+                .map_err(|e| PortError::Open {
+                    port: info.port.clone(),
+                    why: e.to_string(),
+                })?;
+            Ok(Box::new(SerialStream(port)))
+        }
+    }
+}
+
+/// A serial port as the servo driver's byte stream.
+struct SerialStream(Box<dyn serialport::SerialPort>);
+
+impl ByteStream for SerialStream {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        io::Write::write_all(&mut self.0, bytes)?;
+        io::Write::flush(&mut self.0)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        io::Read::read_exact(&mut self.0, buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.0
+            .clear(serialport::ClearBuffer::Input)
+            .map_err(io::Error::other)
+    }
+}
+
+/// Simulated controller `n`'s bus, one per process, so a stand moved
+/// through one opening is still there at the next.
+fn sim_bus(n: usize) -> Arc<Mutex<SimBus>> {
+    static BUSES: OnceLock<Mutex<HashMap<usize, Arc<Mutex<SimBus>>>>> = OnceLock::new();
+    let mut buses = BUSES
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    buses
+        .entry(n)
+        .or_insert_with(|| {
+            Arc::new(Mutex::new(SimBus::new(vec![
+                SimServo::new(SIM_TILT_ID, MID_POSITION),
+                SimServo::new(SIM_ROTATION_ID, MID_POSITION),
+            ])))
+        })
+        .clone()
+}
+
+/// A stream to simulated controller `n`'s bus.
+pub(crate) fn sim_stream(n: usize) -> SharedSim {
+    SharedSim(sim_bus(n))
+}
+
+/// A simulated bus shared between openings, and with a test that looks
+/// at the servos or turns them by hand.
+#[derive(Clone)]
+pub(crate) struct SharedSim(pub(crate) Arc<Mutex<SimBus>>);
+
+impl SharedSim {
+    /// A stream to a bus of its own, not the process's simulated
+    /// controllers: for tests.
+    pub(crate) fn new(bus: SimBus) -> Self {
+        SharedSim(Arc::new(Mutex::new(bus)))
+    }
+
+    /// The bus, to look at or change.
+    pub(crate) fn bus(&self) -> std::sync::MutexGuard<'_, SimBus> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl ByteStream for SharedSim {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.bus().write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.bus().read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.bus().clear_input()
+    }
+}
+
+#[cfg(test)]
+#[path = "port_tests.rs"]
+mod tests;

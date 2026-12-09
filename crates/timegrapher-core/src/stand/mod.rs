@@ -2,15 +2,28 @@
 //! microphone through the test positions with two servos, a rotation
 //! servo on the stand base and a tilt servo carried by it.
 //!
-//! [`geometry`] holds the one mapping between a servo's raw reading and
-//! the stand's angles, the limits and the gap between them, and the moves
-//! that stay inside the limits. No I/O happens here.
+//! - [`geometry`]: the one mapping between a servo's raw reading and the
+//!   stand's angles, the limits and the gap between them, and the moves
+//!   that stay inside the limits. No I/O.
+//! - [`feetech`]: the Feetech STS servo protocol over a byte stream, and
+//!   a simulated bus.
+//! - [`port`]: the controllers on this computer (USB serial boards), and
+//!   simulated ones with `OTG_SIM_STAND`.
+//! - [`controller`]: one controller's servos, driven so that every move
+//!   ends with the torque off and none crosses the encoder's seam.
+//! - [`store`]: the stands set up on this computer, kept in the settings
+//!   folder.
 
-// The steps of the v1.3 stand series add the callers: S3a (controller and
-// stand store), S3b (`timegrapher stand`) and S9a (the stand turns the
-// watch in a test). Until they land, nothing outside this module's tests
-// calls it, so its items are `pub(crate)` and dead code is allowed here.
-// S3a and S3b make items `pub` as they call them and drop this allow.
+// The steps of the v1.3 stand series add the callers outside this
+// module: S3b (`timegrapher stand`), S5 and S7 (the app's stand rows and
+// Set Up) and S9a (the stand turns the watch in a test). Until they land,
+// only this module's tests call it, so its items are `pub(crate)` and
+// dead code is allowed here. S3b makes items `pub` as it calls them and
+// drops this allow.
 #![cfg_attr(not(test), allow(dead_code))]
 
+pub(crate) mod controller;
+pub(crate) mod feetech;
 pub(crate) mod geometry;
+pub(crate) mod port;
+pub(crate) mod store;
