@@ -1,0 +1,888 @@
+//! The reference stand drawn to scale for Set Up's Match step (#3030,
+//! S7a): the owner's measured model (Hugh 145, rev 4, on #3030), posed by
+//! the stand's two angles, shaded and drawn with a depth buffer into an
+//! image. egui draws no 3D, so the image is made on a thread of its own,
+//! with the cables' simulation ([`super::stand_cables`]); the sheet shows
+//! the last image while the next is made, so drawing never holds up the
+//! window (the owner, 9 Dec: "we'll want to make sure it doesn't cause the
+//! app to lag").
+//!
+//! **Frame.** Millimetres, right-handed. +X to the user's right, +Y away
+//! from the user, +Z up; origin on the desk under the riser. The parts
+//! are written here as the model's table lists them, at the build pose
+//! 3D, with Y toward the user, and turned to +Y away once ([`flip`]).
+//! **Pose.** The angles come from core (`stand::setup::rest_pose`), never
+//! a table here: rotation r is a right-hand turn of r about +Y through
+//! the rotation axis; tilt t a right-hand turn of −t about the tilt axis
+//! (+X at 3D). Level 1 parts turn with the rotation, level 2 with both.
+
+use eframe::egui::{self, Color32, Vec2};
+use std::sync::mpsc::{self, Receiver, Sender};
+
+use super::stand_cables::{CableMesh, Cables};
+
+pub(crate) type V3 = [f64; 3];
+
+/// The model's numbers (Hugh 145 rev 4 on #3030), mm.
+pub(crate) mod dims {
+    /// Rubber feet under the U.
+    pub const FEET: f64 = 2.0;
+    /// The U tube's radius.
+    pub const U_R: f64 = 7.5;
+    /// The U's legs: x ±LEG_X from the tips (y LEG_TIP toward the user).
+    pub const LEG_X: f64 = 48.5;
+    pub const LEG_TIP: f64 = 83.5;
+    /// The U's corner radius, at the tube's centre line.
+    pub const CORNER: f64 = 20.0;
+    /// The riser's radius, and its length above the back tube with the
+    /// owner's 44 mm spacer (54 without).
+    pub const RISER_R: f64 = 7.0;
+    pub const RISER_L: f64 = 98.0;
+    /// Bracket seating and tolerances, calibrated to the owner's 110.13.
+    pub const FIT: f64 = 2.4;
+    /// The rotation axis above bracket A's top: h = R + 2 + S1_OUT.
+    pub const S1_OUT: f64 = 34.73;
+    /// The tilt axis, from the rotation servo toward the user.
+    pub const J2: f64 = 61.0;
+    /// The silver tube's axis, toward the user.
+    pub const TUBE_Y: f64 = 98.9;
+    /// The cradle's axis, along X.
+    pub const CRADLE_X: f64 = -66.0;
+    /// The cradle above and below the tube's centre line.
+    pub const CRADLE_TOP: f64 = 52.0;
+    pub const CRADLE_BOTTOM: f64 = 46.0;
+    /// The cradle's flat, from its axis.
+    pub const FLAT: f64 = 14.0;
+
+    /// Bracket A's seat: the riser's top.
+    pub fn r() -> f64 {
+        FEET + 15.0 + RISER_L + FIT
+    }
+
+    /// The rotation axis's height.
+    pub fn h() -> f64 {
+        r() + 2.0 + S1_OUT
+    }
+}
+
+/// Colours as the model's preview has them, 0 to 1.
+pub(crate) mod ink {
+    pub type Rgb = [f32; 3];
+    pub const BLACK: Rgb = [0.12, 0.12, 0.13];
+    pub const BRACKET: Rgb = [0.2, 0.205, 0.22];
+    pub const SERVO: Rgb = [0.085, 0.085, 0.095];
+    pub const ALUMINIUM: Rgb = [0.74, 0.75, 0.77];
+    pub const HORN: Rgb = [0.70, 0.71, 0.74];
+    pub const BRASS: Rgb = [0.79, 0.62, 0.27];
+    pub const CRADLE: Rgb = [0.115, 0.115, 0.125];
+    pub const PICKUP: Rgb = [0.55, 0.56, 0.59];
+    pub const CLAMP: Rgb = [0.07, 0.07, 0.08];
+    pub const STEEL: Rgb = [0.83, 0.84, 0.86];
+    pub const DIAL: Rgb = [0.2, 0.22, 0.25];
+    pub const HAND: Rgb = [0.95, 0.95, 0.95];
+    pub const LABEL: Rgb = [0.85, 0.62, 0.12];
+    pub const CASE: Rgb = [0.24, 0.25, 0.27];
+    pub const CABLE: Rgb = [0.16, 0.16, 0.18];
+    pub const TAUT: Rgb = [0.95, 0.55, 0.1];
+}
+
+/// One triangle of a part.
+#[derive(Clone, Copy)]
+pub(crate) struct Tri {
+    pub p: [V3; 3],
+    pub ink: ink::Rgb,
+}
+
+/// The stand's triangles by level: 0 fixed, 1 turns with the rotation, 2
+/// with the rotation and the tilt.
+pub(crate) struct Model {
+    levels: [Vec<Tri>; 3],
+}
+
+/// Triangles being built.
+#[derive(Default)]
+struct Mesh(Vec<Tri>);
+
+/// The point on axis `k` (0 X, 1 Y, 2 Z) at `a`, with (`c1`+`u`, `c2`+`v`)
+/// on the next two axes round.
+fn on_axis(k: usize, a: f64, c1: f64, c2: f64, u: f64, v: f64) -> V3 {
+    let mut p = [0.0; 3];
+    p[k] = a;
+    p[(k + 1) % 3] = c1 + u;
+    p[(k + 2) % 3] = c2 + v;
+    p
+}
+
+impl Mesh {
+    fn tri(&mut self, a: V3, b: V3, c: V3, ink: ink::Rgb) {
+        self.0.push(Tri { p: [a, b, c], ink });
+    }
+
+    fn quad(&mut self, a: V3, b: V3, c: V3, d: V3, ink: ink::Rgb) {
+        self.tri(a, b, c, ink);
+        self.tri(a, c, d, ink);
+    }
+
+    fn cuboid(&mut self, x: [f64; 2], y: [f64; 2], z: [f64; 2], ink: ink::Rgb) {
+        let v = |i: usize| [x[i & 1], y[(i >> 1) & 1], z[(i >> 2) & 1]];
+        for f in [
+            [0, 1, 3, 2],
+            [4, 6, 7, 5],
+            [0, 4, 5, 1],
+            [2, 3, 7, 6],
+            [0, 2, 6, 4],
+            [1, 5, 7, 3],
+        ] {
+            self.quad(v(f[0]), v(f[1]), v(f[2]), v(f[3]), ink);
+        }
+    }
+
+    /// A solid of revolution about axis `k` through (`c1`, `c2`): the
+    /// profile is (along the axis, radius) pairs.
+    fn lathe(&mut self, k: usize, c1: f64, c2: f64, profile: &[[f64; 2]], ink: ink::Rgb, n: usize) {
+        let ring = |a: f64, r: f64, i: usize| {
+            let t = i as f64 / n as f64 * std::f64::consts::TAU;
+            on_axis(k, a, c1, c2, r * t.cos(), r * t.sin())
+        };
+        for w in profile.windows(2) {
+            let ([a0, r0], [a1, r1]) = (w[0], w[1]);
+            if r0 <= 0.0 && r1 <= 0.0 {
+                continue;
+            }
+            for i in 0..n {
+                let (p, q) = (ring(a0, r0, i), ring(a0, r0, i + 1));
+                let (s, t) = (ring(a1, r1, i + 1), ring(a1, r1, i));
+                self.quad(p, q, s, t, ink);
+            }
+        }
+    }
+
+    fn cylinder(&mut self, k: usize, c: [f64; 2], a: [f64; 2], r: f64, ink: ink::Rgb, n: usize) {
+        let profile = [[a[0], 0.0], [a[0], r], [a[1], r], [a[1], 0.0]];
+        self.lathe(k, c[0], c[1], &profile, ink, n);
+    }
+
+    /// The polygon `poly` (offsets on the next two axes round) swept
+    /// along axis `k` from `a0` to `a1`, ends closed.
+    fn extrude(&mut self, k: usize, c: [f64; 2], poly: &[[f64; 2]], a: [f64; 2], ink: ink::Rgb) {
+        let n = poly.len();
+        let at = |s: f64, q: [f64; 2]| on_axis(k, s, c[0], c[1], q[0], q[1]);
+        let mid = poly.iter().fold([0.0, 0.0], |m, q| {
+            [m[0] + q[0] / n as f64, m[1] + q[1] / n as f64]
+        });
+        for i in 0..n {
+            let (q0, q1) = (poly[i], poly[(i + 1) % n]);
+            self.quad(at(a[0], q0), at(a[0], q1), at(a[1], q1), at(a[1], q0), ink);
+            for s in a {
+                self.tri(at(s, mid), at(s, q0), at(s, q1), ink);
+            }
+        }
+    }
+
+    /// A round tube of radius `r` along `path`.
+    fn sweep(&mut self, path: &[V3], r: f64, ink: ink::Rgb, n: usize) {
+        for t in tube(path, r, n) {
+            self.tri(t[0], t[1], t[2], ink);
+        }
+    }
+}
+
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn unit(a: V3) -> V3 {
+    let l = dot(a, a).sqrt();
+    if l > 1e-12 {
+        [a[0] / l, a[1] / l, a[2] / l]
+    } else {
+        a
+    }
+}
+
+/// A tube of radius `r` round `path`, its ends capped: the cables' and
+/// the U's shape.
+pub(crate) fn tube(path: &[V3], r: f64, n: usize) -> Vec<[V3; 3]> {
+    let mut rings: Vec<Vec<V3>> = Vec::with_capacity(path.len());
+    let mut u: Option<V3> = None;
+    for i in 0..path.len() {
+        let (a, b) = (path[i.saturating_sub(1)], path[(i + 1).min(path.len() - 1)]);
+        let t = unit(sub(b, a));
+        let up = *u.get_or_insert(if t[2].abs() < 0.9 {
+            [0.0, 0.0, 1.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        });
+        let d = dot(up, t);
+        let w0 = unit([up[0] - d * t[0], up[1] - d * t[1], up[2] - d * t[2]]);
+        u = Some(w0);
+        let w1 = cross(t, w0);
+        let ring = (0..n)
+            .map(|j| {
+                let th = j as f64 / n as f64 * std::f64::consts::TAU;
+                let (c, s) = (th.cos() * r, th.sin() * r);
+                let p = path[i];
+                [
+                    p[0] + w0[0] * c + w1[0] * s,
+                    p[1] + w0[1] * c + w1[1] * s,
+                    p[2] + w0[2] * c + w1[2] * s,
+                ]
+            })
+            .collect();
+        rings.push(ring);
+    }
+    let mut out = Vec::new();
+    for w in rings.windows(2) {
+        for j in 0..n {
+            let k = (j + 1) % n;
+            out.push([w[0][j], w[0][k], w[1][k]]);
+            out.push([w[0][j], w[1][k], w[1][j]]);
+        }
+    }
+    for (ring, p) in [
+        (&rings[0], path[0]),
+        (&rings[rings.len() - 1], path[path.len() - 1]),
+    ] {
+        for j in 0..n {
+            out.push([p, ring[j], ring[(j + 1) % n]]);
+        }
+    }
+    out
+}
+
+/// The U tube's centre line, as the model's table gives it.
+fn u_path() -> Vec<V3> {
+    use dims::*;
+    let z = U_R + FEET;
+    let mut p = Vec::new();
+    let mut y = LEG_TIP;
+    while y > CORNER {
+        p.push([-LEG_X, y, z]);
+        y -= 8.0;
+    }
+    p.push([-LEG_X, CORNER, z]);
+    let corner_x = LEG_X - CORNER;
+    for i in 1..=10 {
+        let a = std::f64::consts::PI - f64::from(i) / 10.0 * std::f64::consts::FRAC_PI_2;
+        p.push([-corner_x + CORNER * a.cos(), CORNER - CORNER * a.sin(), z]);
+    }
+    let mut x = -CORNER;
+    while x < corner_x {
+        p.push([x, 0.0, z]);
+        x += 10.0;
+    }
+    for i in 0..=10 {
+        let a = -std::f64::consts::FRAC_PI_2 + f64::from(i) / 10.0 * std::f64::consts::FRAC_PI_2;
+        p.push([corner_x + CORNER * a.cos(), CORNER + CORNER * a.sin(), z]);
+    }
+    let mut y = 28.0;
+    while y <= LEG_TIP {
+        p.push([LEG_X, y, z]);
+        y += 8.0;
+    }
+    p.push([LEG_X, LEG_TIP, z]);
+    p
+}
+
+/// The fixed parts: the U, the controller's case, the riser, bracket A
+/// and the rotation servo.
+fn level0() -> Mesh {
+    use dims::*;
+    let (rt, h) = (r(), h());
+    let mut m = Mesh::default();
+    m.sweep(&u_path(), U_R, ink::BLACK, 24);
+    // The controller's case, on the desk behind the U.
+    m.cuboid([-27.25, 27.25], [-54.0, -8.5], [0.0, 22.0], ink::CASE);
+    m.cylinder(2, [0.0, 0.0], [FEET + 15.0, rt], RISER_R, ink::BLACK, 40);
+    m.cuboid([-10.25, 10.25], [-18.1, 18.1], [rt, rt + 2.0], ink::BRACKET);
+    for y in [[-18.1, -16.1], [16.1, 18.1]] {
+        m.cuboid([-10.25, 10.25], y, [rt + 2.0, rt + 15.9], ink::BRACKET);
+    }
+    m.cuboid(
+        [-12.37, 12.37],
+        [-16.0, 16.0],
+        [rt + 2.0, rt + 47.23],
+        ink::SERVO,
+    );
+    m.cuboid(
+        [-12.6, 12.6],
+        [-16.2, -12.0],
+        [rt + 9.0, rt + 25.0],
+        ink::LABEL,
+    );
+    m.cylinder(1, [h, 0.0], [-20.1, -16.0], 3.0, ink::SERVO, 20);
+    m
+}
+
+/// The parts the rotation turns: its rudder plate, bracket B and the tilt
+/// servo.
+fn level1() -> Mesh {
+    use dims::*;
+    let h = h();
+    let mut m = Mesh::default();
+    m.cylinder(1, [h, 0.0], [16.0, 21.77], 4.5, ink::HORN, 24);
+    m.cylinder(1, [h, 0.0], [21.77, 24.27], 9.98, ink::HORN, 12);
+    m.cuboid(
+        [-18.1, 18.1],
+        [24.27, 26.27],
+        [h - 10.25, h + 10.25],
+        ink::BRACKET,
+    );
+    for x in [[-18.1, -16.1], [16.1, 18.1]] {
+        m.cuboid(x, [26.27, 40.17], [h - 10.25, h + 10.25], ink::BRACKET);
+    }
+    m.cuboid(
+        [-16.0, 16.0],
+        [26.27, 71.5],
+        [h - 12.37, h + 12.37],
+        ink::SERVO,
+    );
+    m.cuboid(
+        [-16.2, 16.2],
+        [33.8, 51.8],
+        [h + 12.37, h + 12.6],
+        ink::LABEL,
+    );
+    m
+}
+
+/// The parts the tilt turns too: its rudder plates, bracket C, the silver
+/// tube and cap, the cradle, the pickup, the clamp and the watch.
+fn level2() -> Mesh {
+    use dims::*;
+    let h = h();
+    let (y, ty, cx) = (J2, TUBE_Y, CRADLE_X);
+    let fy = ty + FLAT;
+    let mut m = Mesh::default();
+    m.cylinder(0, [y, h], [16.1, 18.6], 9.98, ink::HORN, 12);
+    m.cylinder(0, [y, h], [-18.6, -16.1], 9.98, ink::HORN, 24);
+    for x0 in [18.6, -20.6] {
+        m.cuboid(
+            [x0, x0 + 2.0],
+            [y, y + 25.9],
+            [h - 10.5, h + 10.5],
+            ink::BRACKET,
+        );
+        m.cylinder(0, [y, h], [x0, x0 + 2.0], 10.5, ink::BRACKET, 24);
+    }
+    m.cuboid(
+        [-20.6, 20.6],
+        [y + 23.9, y + 25.9],
+        [h - 10.5, h + 10.5],
+        ink::BRACKET,
+    );
+    m.cylinder(1, [h, 0.0], [y + 18.8, y + 23.9], 5.0, ink::HORN, 6);
+    m.cylinder(0, [ty, h], [-45.0, 14.0], 12.0, ink::ALUMINIUM, 40);
+    let cap = [
+        [14.0, 0.0],
+        [14.0, 12.8],
+        [16.0, 12.8],
+        [16.0, 8.6],
+        [23.0, 8.6],
+        [23.0, 7.2],
+        [28.0, 7.2],
+        [31.5, 5.0],
+        [33.0, 2.6],
+        [33.0, 0.0],
+    ];
+    m.lathe(0, ty, h, &cap, ink::BRASS, 24);
+    let flat: Vec<[f64; 2]> = (0..64)
+        .map(|i| {
+            let th = f64::from(i) / 64.0 * std::f64::consts::TAU;
+            [21.0 * th.cos(), FLAT.min(21.0 * th.sin())]
+        })
+        .collect();
+    m.extrude(
+        2,
+        [cx, ty],
+        &flat,
+        [h - CRADLE_BOTTOM, h + CRADLE_TOP],
+        ink::CRADLE,
+    );
+    let pz = h + CRADLE_TOP - 3.0;
+    m.cuboid(
+        [cx - 7.5, cx + 7.5],
+        [fy, fy + 9.0],
+        [pz - 2.0, pz],
+        ink::PICKUP,
+    );
+    for x in [[cx - 7.5, cx - 3.5], [cx + 3.5, cx + 7.5]] {
+        m.cuboid(x, [fy + 9.0, fy + 16.0], [pz - 2.0, pz], ink::PICKUP);
+    }
+    let wz = pz - 2.0 - 20.0;
+    m.cuboid(
+        [cx - 8.0, cx + 8.0],
+        [fy, fy + 15.0],
+        [wz - 55.0, wz - 20.0],
+        ink::CLAMP,
+    );
+    watch(&mut m, cx, fy, wz);
+    m
+}
+
+/// The illustrative watch on the cradle's flat, crown down into the clamp
+/// at 3D, 12 toward +X (so 12 is up at 6D). No brand.
+fn watch(m: &mut Mesh, cx: f64, fy: f64, wz: f64) {
+    let case = [
+        [fy, 0.0],
+        [fy, 18.5],
+        [fy + 2.9, 20.0],
+        [fy + 9.4, 20.0],
+        [fy + 10.4, 19.0],
+        [fy + 12.4, 18.6],
+        [fy + 12.4, 16.8],
+        [fy + 11.5, 16.6],
+        [fy + 11.5, 0.0],
+    ];
+    m.lathe(1, wz, cx, &case, ink::STEEL, 48);
+    m.cylinder(1, [wz, cx], [fy + 11.4, fy + 11.6], 16.6, ink::DIAL, 48);
+    let dy = [fy + 11.6, fy + 11.9];
+    // Hour marks at 12 (+X), 3 (down), 6 and 9; then the two hands.
+    m.cuboid([cx + 12.8, cx + 16.3], dy, [wz - 1.0, wz + 1.0], ink::HAND);
+    m.cuboid([cx - 0.9, cx + 0.9], dy, [wz - 15.3, wz - 12.8], ink::HAND);
+    m.cuboid([cx - 15.3, cx - 12.8], dy, [wz - 0.9, wz + 0.9], ink::HAND);
+    m.cuboid([cx - 0.9, cx + 0.9], dy, [wz + 12.8, wz + 15.3], ink::HAND);
+    let hy = [fy + 11.8, fy + 12.1];
+    m.cuboid([cx - 0.5, cx + 10.5], hy, [wz - 0.6, wz + 0.6], ink::HAND);
+    m.cuboid([cx - 0.6, cx + 0.6], hy, [wz - 9.0, wz + 0.5], ink::HAND);
+    // The crown.
+    m.cylinder(
+        2,
+        [cx, fy + 6.2],
+        [wz - 22.0, wz - 20.0],
+        2.5,
+        ink::STEEL,
+        16,
+    );
+}
+
+/// A point written with Y toward the user, in the model's frame (+Y away).
+pub(crate) fn flip(p: V3) -> V3 {
+    [p[0], -p[1], p[2]]
+}
+
+impl Model {
+    /// The reference stand, with the owner's spacer (riser 98).
+    pub(crate) fn reference() -> Model {
+        let levels = [level0(), level1(), level2()].map(|m| {
+            (m.0.into_iter())
+                .map(|t| Tri {
+                    p: t.p.map(flip),
+                    ink: t.ink,
+                })
+                .collect()
+        });
+        Model { levels }
+    }
+
+    /// Every triangle at `pose`, in world mm.
+    pub(crate) fn posed(&self, pose: Pose) -> Vec<Tri> {
+        (self.levels.iter().enumerate())
+            .flat_map(|(lv, tris)| {
+                tris.iter().map(move |t| Tri {
+                    p: t.p.map(|v| pose.place(v, lv)),
+                    ink: t.ink,
+                })
+            })
+            .collect()
+    }
+}
+
+/// The stand's two angles, degrees, as core gives them: rotation
+/// clockwise from 6D as you look at the dial, tilt + toward dial up at 3D.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pose {
+    pub rotation_deg: f64,
+    pub tilt_deg: f64,
+}
+
+impl Pose {
+    /// Where the level-`lv` point `p` (built at 3D) lies at this pose.
+    pub(crate) fn place(self, p: V3, lv: usize) -> V3 {
+        let h = dims::h();
+        let mut p = p;
+        if lv >= 2 {
+            // −tilt about +X through the tilt axis (0, −J2, h).
+            let a = (-self.tilt_deg).to_radians();
+            let (s, c) = a.sin_cos();
+            let (y, z) = (p[1] + dims::J2, p[2] - h);
+            p = [p[0], -dims::J2 + y * c - z * s, h + y * s + z * c];
+        }
+        if lv >= 1 {
+            // A right-hand turn about +Y through (0, 0, h); the parts are
+            // built at 3D, a quarter turn on from 6D.
+            let a = (self.rotation_deg - 90.0).to_radians();
+            let (s, c) = a.sin_cos();
+            let (x, z) = (p[0], p[2] - h);
+            p = [x * c + z * s, p[1], h - x * s + z * c];
+        }
+        p
+    }
+}
+
+/// Where the eye is: turned `yaw_deg` round from the front, `pitch_deg`
+/// above the desk, looking at the stand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct View {
+    pub yaw_deg: f64,
+    pub pitch_deg: f64,
+}
+
+/// From the front, a little to the right and above, as the user sits at
+/// the stand matching it: the dial and the servo stack both show (the
+/// model's spec asks for front-right, yaw ~52°, pitch ~22°; nearer the
+/// front the dial's 12 reads plainly).
+pub(crate) const FRONT_RIGHT: View = View {
+    yaw_deg: YAW,
+    pitch_deg: PITCH,
+};
+const YAW: f64 = 30.0;
+const PITCH: f64 = 16.0;
+
+/// The eye's distance from what it looks at, mm, and the lens's zoom (as
+/// a fraction of the image's smaller side): the preview's.
+const EYE_MM: f64 = 560.0;
+const ZOOM: f64 = 1.9;
+
+/// The light, toward the user's right, the front and above.
+const LIGHT: V3 = [0.45, -0.75, 0.95];
+
+/// A camera: eye, its axes, and the image it fills.
+struct Camera {
+    eye: V3,
+    fwd: V3,
+    right: V3,
+    up: V3,
+    focal: f64,
+    size: [usize; 2],
+}
+
+impl Camera {
+    fn new(view: View, size: [usize; 2]) -> Camera {
+        let h = dims::h();
+        // What the eye looks at: in front of the riser, at the servos.
+        let target = [-15.0, -45.0, h - 60.0];
+        let (yaw, pitch) = (view.yaw_deg.to_radians(), view.pitch_deg.to_radians());
+        let eye = [
+            target[0] + EYE_MM * pitch.cos() * yaw.sin(),
+            target[1] - EYE_MM * pitch.cos() * yaw.cos(),
+            target[2] + EYE_MM * pitch.sin(),
+        ];
+        let fwd = unit(sub(target, eye));
+        let right = unit([fwd[1], -fwd[0], 0.0]);
+        let up = cross(right, fwd);
+        Camera {
+            eye,
+            fwd,
+            right,
+            up,
+            focal: size[0].min(size[1]) as f64 * ZOOM,
+            size,
+        }
+    }
+
+    /// The pixel `p` falls on, and its inverse depth; `None` behind the eye.
+    fn project(&self, p: V3) -> Option<[f64; 3]> {
+        let d = sub(p, self.eye);
+        let z = dot(d, self.fwd);
+        (z > 1.0).then(|| {
+            let (w, h) = (self.size[0] as f64, self.size[1] as f64);
+            [
+                w / 2.0 + self.focal * dot(d, self.right) / z,
+                h * 0.52 - self.focal * dot(d, self.up) / z,
+                1.0 / z,
+            ]
+        })
+    }
+}
+
+/// What a pixel holds, for the desk's shadow.
+#[derive(Clone, Copy, PartialEq)]
+enum Held {
+    Nothing,
+    Desk,
+    Shadow,
+    Part,
+}
+
+/// An image being drawn with a depth buffer.
+struct Canvas {
+    w: usize,
+    h: usize,
+    px: Vec<Color32>,
+    depth: Vec<f64>,
+    held: Vec<Held>,
+}
+
+/// What [`Canvas::fill`] does with the pixels a triangle covers.
+#[derive(Clone, Copy)]
+enum Fill {
+    Desk(Color32),
+    Shadow,
+    Part(Color32),
+}
+
+impl Canvas {
+    fn new(size: [usize; 2], bg: Color32) -> Canvas {
+        let n = size[0] * size[1];
+        Canvas {
+            w: size[0],
+            h: size[1],
+            px: vec![bg; n],
+            depth: vec![0.0; n],
+            held: vec![Held::Nothing; n],
+        }
+    }
+
+    /// Fill the projected triangle `t` (pixels, inverse depth).
+    fn fill(&mut self, t: [[f64; 3]; 3], how: Fill) {
+        let [a, b, c] = t;
+        let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if area.abs() < 1e-9 {
+            return;
+        }
+        let lo = |i: usize| a[i].min(b[i]).min(c[i]).floor().max(0.0) as usize;
+        let hi =
+            |i: usize, n: usize| (a[i].max(b[i]).max(c[i]).ceil().max(0.0) as usize).min(n - 1);
+        let (x0, x1, y0, y1) = (lo(0), hi(0, self.w), lo(1), hi(1, self.h));
+        for y in y0..=y1 {
+            let py = y as f64 + 0.5;
+            for x in x0..=x1 {
+                let px = x as f64 + 0.5;
+                let w0 = ((b[0] - px) * (c[1] - py) - (b[1] - py) * (c[0] - px)) / area;
+                let w1 = ((c[0] - px) * (a[1] - py) - (c[1] - py) * (a[0] - px)) / area;
+                let w2 = 1.0 - w0 - w1;
+                if w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6 {
+                    continue;
+                }
+                self.put(y * self.w + x, w0 * a[2] + w1 * b[2] + w2 * c[2], how);
+            }
+        }
+    }
+
+    fn put(&mut self, k: usize, iz: f64, how: Fill) {
+        match how {
+            Fill::Shadow => {
+                if self.held[k] == Held::Desk {
+                    self.px[k] = scale(self.px[k], 0.55);
+                    self.held[k] = Held::Shadow;
+                }
+            }
+            Fill::Desk(c) | Fill::Part(c) => {
+                if iz > self.depth[k] {
+                    self.depth[k] = iz;
+                    self.px[k] = c;
+                    self.held[k] = match how {
+                        Fill::Desk(_) => Held::Desk,
+                        _ => Held::Part,
+                    };
+                }
+            }
+        }
+    }
+}
+
+fn scale(c: Color32, k: f32) -> Color32 {
+    let f = |v: u8| (f32::from(v) * k).round() as u8;
+    Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
+}
+
+/// The colour of a face of ink `ink` with normal `n` seen from `view`:
+/// lit from [`LIGHT`], with a little shine.
+fn shade(ink: ink::Rgb, n: V3, view: V3) -> Color32 {
+    let light = unit(LIGHT);
+    let lam = dot(n, light).max(0.0);
+    let half = unit([light[0] + view[0], light[1] + view[1], light[2] + view[2]]);
+    let shine = dot(n, half).max(0.0).powi(24) * 0.35;
+    let k = 0.34 + 0.7 * lam;
+    let ch = |v: f32| ((f64::from(v) * k + shine).min(1.0) * 255.0).round() as u8;
+    Color32::from_rgb(ch(ink[0]), ch(ink[1]), ch(ink[2]))
+}
+
+/// The colours of the picture's ground: the window behind, and the desk.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Ground {
+    pub bg: Color32,
+    pub desk: Color32,
+}
+
+/// Draw `tris` (world mm) from `view` into an image `size` pixels wide
+/// and high: the desk, the parts' shadows on it, then the parts.
+pub(crate) fn draw(tris: &[Tri], view: View, size: [usize; 2], ground: Ground) -> egui::ColorImage {
+    let cam = Camera::new(view, size);
+    let mut cv = Canvas::new(size, ground.bg);
+    const DESK: f64 = 1500.0;
+    const TILES: usize = 12;
+    let side = 2.0 * DESK / TILES as f64;
+    for i in 0..TILES {
+        for j in 0..TILES {
+            let (x0, y0) = (
+                -DESK + side * i as f64 - 30.0,
+                -DESK + side * j as f64 - 40.0,
+            );
+            let q = [
+                [x0, y0],
+                [x0 + side, y0],
+                [x0 + side, y0 + side],
+                [x0, y0 + side],
+            ]
+            .map(|[x, y]| cam.project([x, y, 0.0]));
+            if let [Some(a), Some(b), Some(c), Some(d)] = q {
+                cv.fill([a, b, c], Fill::Desk(ground.desk));
+                cv.fill([a, c, d], Fill::Desk(ground.desk));
+            }
+        }
+    }
+    let light = unit(LIGHT);
+    for t in tris {
+        let on_desk = t.p.map(|p| {
+            let k = p[2] / light[2];
+            cam.project([p[0] - light[0] * k, p[1] - light[1] * k, 0.0])
+        });
+        if let [Some(a), Some(b), Some(c)] = on_desk {
+            cv.fill([a, b, c], Fill::Shadow);
+        }
+    }
+    for t in tris {
+        let [a, b, c] = t.p;
+        let n = cross(sub(b, a), sub(c, a));
+        if dot(n, n) < 1e-18 {
+            continue;
+        }
+        let to_eye = unit(sub(cam.eye, a));
+        let mut n = unit(n);
+        if dot(n, to_eye) < 0.0 {
+            n = n.map(|v| -v);
+        }
+        let colour = shade(t.ink, n, to_eye);
+        if let [Some(a), Some(b), Some(c)] = t.p.map(|p| cam.project(p)) {
+            cv.fill([a, b, c], Fill::Part(colour));
+        }
+    }
+    egui::ColorImage::new(size, cv.px)
+}
+
+/// What the drawing thread is asked to draw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ask {
+    pose: Pose,
+    view: View,
+    size: [usize; 2],
+    ground: Ground,
+}
+
+/// The stand drawn on its own thread: the sheet asks for a pose, a view
+/// and a size, and paints the last image made until the next comes.
+pub(crate) struct StandDrawing {
+    asks: Sender<Ask>,
+    images: Receiver<(Ask, egui::ColorImage)>,
+    asked: Option<Ask>,
+    shown: Option<(Ask, egui::TextureHandle)>,
+    /// The view, turned by dragging.
+    pub(crate) view: View,
+}
+
+impl StandDrawing {
+    /// Start the drawing thread; it ends when this is dropped. `ctx` is
+    /// asked to repaint when an image is ready.
+    pub(crate) fn new(ctx: &egui::Context) -> StandDrawing {
+        let (asks, asked) = mpsc::channel::<Ask>();
+        let (made, images) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::Builder::new()
+            .name("stand drawing".into())
+            .spawn(move || {
+                let model = Model::reference();
+                let mut cables = Cables::new();
+                while let Ok(mut ask) = asked.recv() {
+                    // Only the latest ask matters: a drag sends many.
+                    while let Ok(later) = asked.try_recv() {
+                        ask = later;
+                    }
+                    let mut tris = model.posed(ask.pose);
+                    tris.extend(cables.at(ask.pose).iter().flat_map(CableMesh::tris));
+                    let image = draw(&tris, ask.view, ask.size, ask.ground);
+                    if made.send((ask, image)).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
+            })
+            .ok();
+        StandDrawing {
+            asks,
+            images,
+            asked: None,
+            shown: None,
+            view: FRONT_RIGHT,
+        }
+    }
+
+    /// The stand at `pose`, `size` points, in `ui`; dragging turns the
+    /// view, a double click turns it back.
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, pose: Pose, size: Vec2) -> egui::Response {
+        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        if resp.dragged() {
+            let d = resp.drag_delta();
+            self.view.yaw_deg += f64::from(d.x) * 0.4;
+            self.view.pitch_deg = (self.view.pitch_deg + f64::from(d.y) * 0.3).clamp(-5.0, 80.0);
+        }
+        if resp.double_clicked() {
+            self.view = FRONT_RIGHT;
+        }
+        let ppp = ui.ctx().pixels_per_point();
+        let px = |v: f32| ((v * ppp).round() as usize).max(2);
+        let pal = crate::theme::pal(ui);
+        let ask = Ask {
+            pose,
+            view: self.view,
+            size: [px(rect.width()), px(rect.height())],
+            ground: Ground {
+                bg: pal.card,
+                desk: pal.control,
+            },
+        };
+        if self.asked != Some(ask) && self.asks.send(ask).is_ok() {
+            self.asked = Some(ask);
+        }
+        while let Ok((made, image)) = self.images.try_recv() {
+            let opts = egui::TextureOptions::LINEAR;
+            match &mut self.shown {
+                Some((a, tex)) => {
+                    tex.set(image, opts);
+                    *a = made;
+                }
+                None => {
+                    let tex = ui.ctx().load_texture("stand drawing", image, opts);
+                    self.shown = Some((made, tex));
+                }
+            }
+        }
+        match &self.shown {
+            Some((_, tex)) => {
+                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                ui.painter().image(tex.id(), rect, uv, Color32::WHITE);
+            }
+            None => {
+                ui.painter().rect_filled(rect, 6.0, pal.card);
+            }
+        }
+        resp
+    }
+}
+
+#[cfg(test)]
+#[path = "stand_drawing_tests.rs"]
+mod tests;

@@ -1,0 +1,272 @@
+//! Set Up's Motors and Match steps on a simulated controller: the roles
+//! come from what the user saw, jogs go the way the user sees them, a
+//! held jog stops when let go and at a limit, and Match keeps where each
+//! servo reads as its zero.
+
+use std::fs;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use super::*;
+use crate::stand::controller::Controller;
+use crate::stand::feetech::sim::{SimBus, SimServo};
+use crate::stand::geometry::Direction;
+use crate::stand::port::{ControllerInfo, ControllerKey, SharedSim};
+use crate::stand::store;
+
+const LOW: u8 = 1;
+const HIGH: u8 = 2;
+
+fn key() -> ControllerKey {
+    ControllerKey::Sim(1)
+}
+
+fn id() -> StandId {
+    StandId::new(key(), LOW, HIGH)
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("otg-setup-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    d.join(store::STORE_FILE)
+}
+
+/// A Set Up of a simulated stand with servos on bus IDs 1 and 2 at
+/// `counts`, keeping its settings in `store`.
+fn set_up(counts: [u16; 2], store: &std::path::Path) -> (SharedSim, SetUp) {
+    let bus = SharedSim::new(SimBus::new(vec![
+        SimServo::new(LOW, counts[0]),
+        SimServo::new(HIGH, counts[1]),
+    ]));
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let bench = Bench::over(info, Controller::new(Box::new(bus.clone())), store);
+    (bus, SetUp::on(bench, id(), store.to_path_buf()))
+}
+
+fn position(bus: &SharedSim, id: u8) -> u16 {
+    bus.bus().position(id).expect("servo on the bus")
+}
+
+fn torque_off(bus: &SharedSim) -> bool {
+    let b = bus.bus();
+    [LOW, HIGH].iter().all(|&i| b.torque_on(i) == Some(false))
+}
+
+const PROTOTYPE: Roles = Roles {
+    rotation: HIGH,
+    tilt: LOW,
+};
+
+#[test]
+fn the_roles_come_from_what_each_servo_did() {
+    use Did::*;
+    assert_eq!(roles([(LOW, Tilted), (HIGH, Turned)]), Ok(PROTOTYPE));
+    assert_eq!(
+        roles([(LOW, Turned), (HIGH, Tilted)]),
+        Ok(Roles {
+            rotation: LOW,
+            tilt: HIGH
+        })
+    );
+    assert_eq!(
+        roles([(LOW, Tilted), (HIGH, Tilted)]),
+        Err(RolesFault::Same)
+    );
+    assert_eq!(
+        roles([(LOW, Turned), (HIGH, Turned)]),
+        Err(RolesFault::Same)
+    );
+    assert_eq!(
+        roles([(LOW, Tilted), (HIGH, Nothing)]),
+        Err(RolesFault::NothingMoved(HIGH))
+    );
+    assert_eq!(
+        roles([(LOW, Nothing), (HIGH, Nothing)]),
+        Err(RolesFault::NothingMoved(LOW))
+    );
+}
+
+#[test]
+fn motors_turns_one_servo_each_way_and_back_with_the_torque_off() {
+    let p = scratch("show");
+    let (bus, mut s) = set_up([2048, 1000], &p);
+    s.show(HIGH).unwrap();
+    assert_eq!(position(&bus, HIGH), 1000, "back where it started");
+    assert_eq!(position(&bus, LOW), 2048, "the other servo never moved");
+    assert!(torque_off(&bus));
+    // It went both ways: four goals, up then back, down then back.
+    let goals: Vec<u16> = (bus.bus().sent().iter())
+        .filter(|p| p[4] == 0x03 && p[2] == HIGH && p[5] == 42)
+        .map(|p| u16::from_le_bytes([p[6], p[7]]))
+        .filter(|g| *g != 1000)
+        .collect();
+    assert!(goals.iter().any(|g| *g > 1000) && goals.iter().any(|g| *g < 1000));
+    assert!(s.show(7).is_err(), "only this stand's servos");
+}
+
+#[test]
+fn a_jog_waits_for_the_roles_then_goes_the_way_the_user_sees() {
+    let p = scratch("jog");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    assert!(s.jog(Role::Rotation, 5.0).is_err(), "Motors first");
+    assert_eq!(position(&bus, HIGH), 2048, "nothing moved");
+    s.keep_roles(PROTOTYPE).unwrap();
+    assert_eq!(s.kept_roles(), Some(PROTOTYPE));
+    // Not checked yet: rising counts are clockwise.
+    assert!(s.jog(Role::Rotation, 5.0).unwrap());
+    assert_eq!(position(&bus, HIGH), 2048 + 57);
+    assert_eq!(position(&bus, LOW), 2048, "the tilt servo never moved");
+    // A servo Check found reversed jogs down its counts for the same
+    // button.
+    StandStore::update_at(&p, |st| {
+        st.stands[0].tilt.direction = Some(Direction::Reversed);
+        Ok(())
+    })
+    .unwrap();
+    s.bench.reload(&p);
+    assert!(s.jog(Role::Tilt, 1.0).unwrap());
+    assert_eq!(position(&bus, LOW), 2048 - 11);
+    assert!(torque_off(&bus));
+}
+
+#[test]
+fn roles_kept_again_keep_each_servos_settings_and_taught_counts() {
+    let p = scratch("swap");
+    let (_bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    StandStore::update_at(&p, |st| {
+        st.stands[0].tilt.zero = Some(100);
+        st.stands[0].teach(crate::session::Position::H12, 11, 22);
+        Ok(())
+    })
+    .unwrap();
+    let swapped = Roles {
+        rotation: LOW,
+        tilt: HIGH,
+    };
+    s.keep_roles(swapped).unwrap();
+    let kept = StandStore::load_from(&p).unwrap().stands;
+    assert_eq!(kept.len(), 1, "one stand, by its identity");
+    assert_eq!(kept[0].rotation.bus_id, LOW);
+    assert_eq!(
+        kept[0].rotation.zero,
+        Some(100),
+        "the zero stays with its servo"
+    );
+    assert_eq!(kept[0].tilt.zero, None);
+    assert_eq!(
+        (kept[0].taught[0].tilt, kept[0].taught[0].rotation),
+        (22, 11)
+    );
+    assert!(s
+        .keep_roles(Roles {
+            rotation: LOW,
+            tilt: 9
+        })
+        .is_err());
+}
+
+#[test]
+fn match_keeps_where_each_servo_reads_as_its_zero() {
+    let p = scratch("match");
+    let (bus, mut s) = set_up([300, 3900], &p);
+    assert!(s.matched().is_err(), "Motors first");
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.jog(Role::Rotation, 15.0).unwrap();
+    s.matched().unwrap();
+    let kept = &StandStore::load_from(&p).unwrap().stands[0];
+    assert_eq!(kept.rotation.zero, Some(position(&bus, HIGH)));
+    assert_eq!(kept.tilt.zero, Some(300));
+    assert_eq!(kept.rotation.direction, Some(Direction::Forward));
+    assert_eq!(kept.tilt.direction, Some(Direction::Forward));
+    // A direction already checked stays.
+    StandStore::update_at(&p, |st| {
+        st.stands[0].tilt.direction = Some(Direction::Reversed);
+        Ok(())
+    })
+    .unwrap();
+    s.matched().unwrap();
+    let kept = &StandStore::load_from(&p).unwrap().stands[0];
+    assert_eq!(kept.tilt.direction, Some(Direction::Reversed));
+}
+
+#[test]
+fn a_short_press_makes_one_step() {
+    let p = scratch("press");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    let stop = AtomicBool::new(true);
+    s.hold(Role::Rotation, -1.0, Speed::Fast, &stop).unwrap();
+    assert_eq!(position(&bus, HIGH), 2048 - 11);
+}
+
+#[test]
+fn a_held_jog_moves_on_until_let_go() {
+    let p = scratch("hold");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let later = Arc::clone(&stop);
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(HOLD_DELAY + HOLD_TICK * 3);
+        later.store(true, Ordering::Relaxed);
+    });
+    s.hold(Role::Rotation, 0.1, Speed::Fast, &stop).unwrap();
+    let_go.join().unwrap();
+    let moved = position(&bus, HIGH) - 2048;
+    // One 0.1° step, then ticks of 4° until let go: a few ticks at most.
+    let tick = crate::stand::geometry::counts_of(Speed::Fast.tick_deg()).round() as u16;
+    assert!(moved > tick, "kept moving after the first step: {moved}");
+    assert!(moved < 10 * tick, "stopped when let go: {moved}");
+    assert!(torque_off(&bus));
+}
+
+#[test]
+fn a_held_jog_stops_at_a_limit() {
+    let p = scratch("limit");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    // Rotation set up with its high limit 2° away.
+    StandStore::update_at(&p, |st| {
+        let r = &mut st.stands[0].rotation;
+        r.direction = Some(Direction::Forward);
+        r.zero = Some(2048);
+        r.limits_deg = Some([-150.0, 2.0]);
+        Ok(())
+    })
+    .unwrap();
+    s.bench.reload(&p);
+    let stop = AtomicBool::new(false);
+    s.hold(Role::Rotation, 1.0, Speed::Fast, &stop).unwrap();
+    let at = position(&bus, HIGH);
+    assert_eq!(at, 2048 + 23, "stopped at the limit, never past it");
+}
+
+#[test]
+fn a_held_jog_that_would_pass_the_seam_is_refused() {
+    let p = scratch("seam");
+    let (bus, mut s) = set_up([2048, 4090], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    let stop = AtomicBool::new(false);
+    assert!(s.hold(Role::Rotation, 1.0, Speed::Fast, &stop).is_err());
+    assert!(position(&bus, HIGH) <= 4095);
+    assert!(torque_off(&bus));
+}
+
+#[test]
+fn the_drawn_pose_is_the_rest_pose() {
+    let p = rest_pose();
+    assert_eq!((p.tilt_deg, p.rotation_deg), (0.0, 0.0));
+}
+
+#[test]
+fn the_speeds_rise_and_each_tick_stays_inside_one_step() {
+    let ticks: Vec<f64> = Speed::ALL.iter().map(|s| s.tick_deg()).collect();
+    assert!(ticks.windows(2).all(|w| w[0] < w[1]));
+    assert!(ticks.iter().all(|t| *t > 0.0 && *t <= JOG_STEPS_DEG[3]));
+}

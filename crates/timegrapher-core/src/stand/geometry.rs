@@ -63,7 +63,7 @@ pub(crate) const REST: Position = Position::H12;
 /// What a servo does on the stand (#3030 terms). These are roles, not bus
 /// IDs: the prototype's rotation servo is bus ID 2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Role {
+pub enum Role {
     /// Servo 1, on the stand base: turns the watch about its dial axis.
     Rotation,
     /// Servo 2, carried by the rotation servo: tilts the watch about its
@@ -83,7 +83,7 @@ pub(crate) enum Direction {
 }
 
 impl Direction {
-    fn sign(self) -> i32 {
+    pub(crate) fn sign(self) -> i32 {
         match self {
             Direction::Forward => 1,
             Direction::Reversed => -1,

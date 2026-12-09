@@ -11,6 +11,7 @@
 //! keep are connected. One stand moves at a time, and a station listening
 //! isn't wiggled.
 
+use super::stand_setup::StandSetup;
 use super::*;
 use std::sync::mpsc::{self, Receiver};
 use timegrapher_core::stand::pairing::{self, Found, FoundStand, StandId, WiggleFault};
@@ -21,7 +22,7 @@ pub(crate) struct Stands {
     /// [`pairing::connected`], another in tests.
     lister: fn(&[StandId]) -> Vec<FoundStand>,
     /// What the last look found; `None` before the first.
-    found: Option<Found>,
+    pub(super) found: Option<Found>,
     /// Before any look, the stands the stations keep whose controller is
     /// plugged in, by listing the ports; `None` until listed.
     connected: Option<Vec<FoundStand>>,
@@ -31,6 +32,8 @@ pub(crate) struct Stands {
     wiggling: Option<(StandId, Receiver<Result<(), WiggleFault>>)>,
     /// The stand whose last wiggle failed, and why.
     fault: Option<(StandId, WiggleFault)>,
+    /// The Set Up sheet open, if one is: it holds its stand's controller.
+    pub(super) setup: Option<StandSetup>,
 }
 
 impl Default for Stands {
@@ -42,6 +45,7 @@ impl Default for Stands {
             finding: None,
             wiggling: None,
             fault: None,
+            setup: None,
         }
     }
 }
@@ -54,6 +58,9 @@ const STAND_HINT: &str =
      has is greyed out.";
 
 const WIGGLE_HINT: &str = "Turn this stand a few degrees and back, to see which one it is";
+
+const SET_UP_HINT: &str =
+    "Tell the app which servo does what and where the stand's rest pose is, step by step";
 
 const LOOK_HINT: &str = "Look for motorised stands, after plugging a stand's controller in.";
 
@@ -190,6 +197,8 @@ impl TimegrapherApp {
             Some("Not while this station listens")
         } else if self.stands.wiggling.is_some() {
             Some("Wait for the other stand to stop")
+        } else if self.stands.setup.is_some() {
+            Some("Wait for Set Up to close")
         } else if self.stands.finding.is_some() {
             // A look opens every controller, and a port opens for one at a
             // time (Vernon 239).
@@ -254,6 +263,8 @@ impl TimegrapherApp {
             Some("Looking for stands now")
         } else if self.stands.wiggling.is_some() {
             Some("Wait for the stand to stop")
+        } else if self.stands.setup.is_some() {
+            Some("Wait for Set Up to close")
         } else {
             None
         }
@@ -329,7 +340,8 @@ impl TimegrapherApp {
             (Some((f, e)), Some(id)) if f == id => e.detail.clone(),
             _ => WIGGLE_HINT.into(),
         };
-        let mut wiggle = false;
+        let set_up_off = self.set_up_refused(i);
+        let (mut wiggle, mut set_up) = (false, None);
         g.row_under("Stand", caption, STAND_HINT, |ui| {
             ui.horizontal(|ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
@@ -357,6 +369,14 @@ impl TimegrapherApp {
                     .on_hover_text(wiggle_hint)
                     .on_disabled_hover_text(wiggle_off)
                     .clicked();
+                if ui
+                    .add_enabled(set_up_off.is_none(), egui::Button::new("Set Up…"))
+                    .on_hover_text(SET_UP_HINT)
+                    .on_disabled_hover_text(set_up_off.unwrap_or(SET_UP_HINT))
+                    .clicked()
+                {
+                    set_up = Some(ui.ctx().clone());
+                }
             });
         });
         if pick != self.stations[i].stand {
@@ -369,6 +389,9 @@ impl TimegrapherApp {
         }
         if wiggle {
             self.wiggle_stand(i);
+        }
+        if let Some(ctx) = set_up {
+            self.set_up_stand(&ctx, i);
         }
     }
 }

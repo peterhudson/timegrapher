@@ -363,6 +363,13 @@ pub struct Moved {
     label: Option<String>,
 }
 
+impl Moved {
+    /// Whether any servo moved: a jog at a limit moves nothing.
+    pub(crate) fn any_moved(&self) -> bool {
+        self.moves.iter().any(|m| m.moved)
+    }
+}
+
 impl fmt::Display for Moved {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.controller)?;
@@ -560,6 +567,36 @@ impl Bench {
         })
     }
 
+    /// A bench on the controller `info` reached through `ctl`, with the
+    /// stands the store file `store` keeps for it: Set Up's own tests
+    /// drive one over a simulated bus.
+    #[cfg(test)]
+    pub(super) fn over(info: ControllerInfo, ctl: Controller, store: &std::path::Path) -> Bench {
+        let mut b = Bench {
+            info,
+            ctl,
+            stands: Vec::new(),
+            store: None,
+            store_error: None,
+        };
+        b.reload(store);
+        b
+    }
+
+    /// Read the stands kept for this controller again from the store file
+    /// `store`, after Set Up changed them.
+    pub(super) fn reload(&mut self, store: &std::path::Path) {
+        let (stands, store_error) = match StandStore::load_from(store) {
+            Ok(s) => (s.stands, None),
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        self.stands = (stands.into_iter())
+            .filter(|s| s.controller == self.info.key)
+            .collect();
+        self.store = Some(store.to_path_buf());
+        self.store_error = store_error;
+    }
+
     /// Refused when the store can't be read: the command needs it.
     fn need_store(&self) -> Result<(), String> {
         match &self.store_error {
@@ -616,6 +653,11 @@ impl Bench {
 
     fn read_one(&mut self, id: u8) -> Result<u16, String> {
         self.ctl.read(id).map_err(control)
+    }
+
+    /// The raw count the servo on `id` reads. Moves nothing.
+    pub(super) fn raw(&mut self, id: u8) -> Result<u16, String> {
+        self.read_one(id)
     }
 
     /// Read the servos on `ids` (see [`Bench::found`] for none). Moves
@@ -725,6 +767,28 @@ impl Bench {
         let (present, mv) = self.plan_jog(id, step_deg)?;
         let row = self.make(id, present, &mv)?;
         Ok(self.moved(None, 0, vec![row]))
+    }
+
+    /// Turn the servo on `id` [`WIGGLE_DEG`] one way and back, then the
+    /// other way and back (Set Up's Motors step, #3030: "moving now, a few
+    /// degrees each way"), ending on the count it started on with its
+    /// torque off. Each way is a jog, so it keeps inside the limits of a
+    /// servo set up, and is refused where it would pass the seam.
+    pub fn sway(&mut self, id: u8) -> Result<Moved, String> {
+        let mut rows = Vec::new();
+        for step in [WIGGLE_DEG, -WIGGLE_DEG] {
+            let (start, out) = self.plan_jog(id, step)?;
+            let row = self.make(id, start, &out)?;
+            let end = row.to_raw;
+            rows.push(row);
+            let back = geometry::raw_move(end, i32::from(start) - i32::from(end));
+            if back.crosses_seam {
+                let (_, axis) = self.axis(id);
+                return Err(seam_refusal(id, axis.as_ref(), end, 0.0));
+            }
+            rows.push(self.make(id, end, &back)?);
+        }
+        Ok(self.moved(None, 0, rows))
     }
 
     /// The stand set up on this controller, or the one with a servo on
