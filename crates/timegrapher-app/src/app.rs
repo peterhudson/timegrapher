@@ -3153,14 +3153,7 @@ impl eframe::App for TimegrapherApp {
         }
 
         crate::pump::timed("poll", || self.poll());
-        // With no listening thread, the frames take in the other benches'
-        // sound too.
-        if self.pump_fault.is_some() {
-            let shown = self.shown_at;
-            for i in (0..self.bench_count()).filter(|&i| i != shown) {
-                self.pump_bench(i);
-            }
-        }
+        self.tend_hidden_benches();
         self.tend_hearing();
 
         self.export_tick(ctx);

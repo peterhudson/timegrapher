@@ -256,6 +256,32 @@ impl TimegrapherApp {
         self.with_bench(i, Self::pump)
     }
 
+    /// The other benches' part of a frame of the window: what the frame
+    /// does for the bench on show beside drawing it ([`Self::poll`]), so
+    /// their saves, reads of a take whole, asks waiting on a save, a test's
+    /// take written and a take kept or added finish whichever bench shows
+    /// (#1862). Their sound comes in on the listening thread; with none
+    /// (it didn't start), here too.
+    pub(super) fn tend_hidden_benches(&mut self) {
+        let shown = self.shown_at;
+        let pumps = self.pump_fault.is_some();
+        for i in (0..self.bench_count()).filter(|&i| i != shown) {
+            self.with_bench(i, |a| {
+                if pumps {
+                    a.pump();
+                }
+                a.take_opened();
+                a.follow_live_usb();
+                a.poll_test_read();
+                a.poll_stop_read();
+                a.run_after_save();
+                a.reserve_saved();
+                a.poll_take_keep();
+                a.poll_take_add();
+            });
+        }
+    }
+
     /// Whether any bench wants the computer held awake now
     /// ([`Self::wants_awake`]).
     pub(crate) fn any_wants_awake(&mut self) -> bool {

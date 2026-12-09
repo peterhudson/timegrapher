@@ -310,3 +310,49 @@ fn each_bench_keeps_its_own_watch() {
         "put back"
     );
 }
+
+/// A stopped bench not on show, saved into a take: its paths follow a
+/// move of the Watches folder, and a Delete of that take lets go of it,
+/// as for the bench on show (Felix 35 on #3040).
+#[test]
+fn a_stopped_bench_not_on_show_follows_its_take() {
+    let mut app = two_benches();
+    let root = std::env::temp_dir().join("otg-benches-follow");
+    let (from, to) = (root.join("Old"), root.join("New"));
+    let rest = Path::new("Unsorted").join("takes").join("2026-12-09 08.00");
+    app.with_bench(1, |a| {
+        let m = a.bench.session.metadata_snapshot(a.save_metadata());
+        a.bench.session.mark_saved(1.0, from.join(&rest), m);
+    });
+    app.paths_moved(&from, &to);
+    let held = |a: &mut TimegrapherApp| a.with_bench(1, |a| a.take_held()).unwrap();
+    assert_eq!(
+        held(&mut app),
+        Some(to.join(&rest)),
+        "moved with the folder"
+    );
+    app.answer_take_ask(watches::Ask::Delete {
+        take: to.join(&rest),
+        bytes: 0,
+    });
+    assert_eq!(held(&mut app), None, "let go of before the delete");
+}
+
+/// What waits on a save on a bench not on show (its Stop's read, an ask)
+/// goes ahead on the window's frames, as the bench on show's does, and
+/// on that bench alone.
+#[test]
+fn a_bench_not_on_show_goes_on_with_what_waits_on_its_save() {
+    let mut app = two_benches();
+    app.with_bench(1, |a| {
+        a.bench
+            .keeping
+            .after_save
+            .push(Box::new(|a: &mut TimegrapherApp| {
+                a.bench.take.watch = "asked".into()
+            }));
+    });
+    app.tend_hidden_benches();
+    let watches = [0, 1].map(|i| app.with_bench(i, |a| a.bench.take.watch.clone()).unwrap());
+    assert_eq!(watches, [String::new(), "asked".to_string()]);
+}

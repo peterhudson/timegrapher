@@ -718,6 +718,15 @@ impl TimegrapherApp {
     /// A take moved: the recording opened from it follows, and so does
     /// Save Again.
     pub(super) fn take_moved(&mut self, from: &Path, to: &Path) {
+        self.report.paths_moved(from, to);
+        for i in 0..self.bench_count() {
+            self.with_bench(i, |a| a.bench_take_moved(from, to));
+        }
+    }
+
+    /// The bench's part of [`Self::take_moved`], for every bench (Felix 35
+    /// on #3040): its paths follow, and the watch its take is of.
+    fn bench_take_moved(&mut self, from: &Path, to: &Path) {
         // The take on show: opened, or the one the session saved (a Quick
         // Listen kept, then filed: #1978).
         let opened = Path::new(&self.bench.keeping.opened_path).starts_with(from)
@@ -726,7 +735,7 @@ impl TimegrapherApp {
                 .session
                 .saved_to()
                 .is_some_and(|s| s.starts_with(from));
-        self.paths_moved(from, to);
+        self.bench_paths_moved(from, to);
         if opened {
             // The take on show is the watch's it went to now: the Bench's
             // card and the status line name that one (#1280).
@@ -750,6 +759,14 @@ impl TimegrapherApp {
     /// and the path typed, and the sound Report a Problem reads (#2764).
     pub(super) fn paths_moved(&mut self, from: &Path, to: &Path) {
         self.report.paths_moved(from, to);
+        for i in 0..self.bench_count() {
+            self.with_bench(i, |a| a.bench_paths_moved(from, to));
+        }
+    }
+
+    /// The bench's part of [`Self::paths_moved`], for every bench, a
+    /// stopped one not on show too (Felix 35 on #3040).
+    fn bench_paths_moved(&mut self, from: &Path, to: &Path) {
         let saved = self.bench.session.saved_to().map(Path::to_path_buf);
         if let Some((take, rest)) = saved
             .as_ref()
@@ -813,14 +830,19 @@ impl TimegrapherApp {
             watches::Ask::Delete { take, .. } | watches::Ask::Keep { take, .. } => Some(take),
             _ => None,
         };
-        let saved_into = changed.is_some_and(|take| {
-            self.bench
-                .session
-                .saved_to()
-                .is_some_and(|p| p.starts_with(take))
-        });
-        if saved_into && !self.running() {
-            self.new_session();
+        // Every bench's, a stopped one not on show too (Felix 35 on #3040).
+        for i in 0..self.bench_count() {
+            self.with_bench(i, |a| {
+                let saved_into = changed.is_some_and(|take| {
+                    a.bench
+                        .session
+                        .saved_to()
+                        .is_some_and(|p| p.starts_with(take))
+                });
+                if saved_into && !a.running() {
+                    a.new_session();
+                }
+            });
         }
         let busy = match &ask {
             watches::Ask::Delete { take, .. } => self.take_busy(take, false),
