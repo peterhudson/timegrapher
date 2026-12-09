@@ -14,6 +14,8 @@
 //! - [`store`]: the stands set up on this computer, kept in the settings
 //!   folder.
 //! - [`bench`]: what `timegrapher stand` does with them.
+//! - [`setup`]: Set Up's Motors and Match steps: which servo does what,
+//!   jogs, and the rest pose kept as both zeros.
 //! - [`turn`]: a station's stand turning the watch through a guided
 //!   test, and the read-back that flags a reading it moved during.
 
@@ -32,5 +34,6 @@ pub(crate) mod feetech;
 pub(crate) mod geometry;
 pub mod pairing;
 pub(crate) mod port;
+pub mod setup;
 pub(crate) mod store;
 pub(crate) mod turn;

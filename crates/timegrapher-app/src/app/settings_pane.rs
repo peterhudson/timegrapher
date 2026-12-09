@@ -464,6 +464,9 @@ impl TimegrapherApp {
         }
         self.poll_library_move(ctx);
         let Some(mut tab) = self.settings_tab else {
+            // Set Up shows over Settings: closed with it, it lets its
+            // stand go.
+            self.stands.setup = None;
             return;
         };
         let screen = ctx.content_rect();
@@ -508,6 +511,7 @@ impl TimegrapherApp {
         self.settings_tab = (!done && !modal.should_close()).then_some(tab);
         self.forget_dialog(ctx);
         self.library_move_dialog(ctx);
+        self.stand_setup_dialog(ctx);
     }
 
     /// The category picked in Settings, under its name.
