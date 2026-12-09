@@ -246,6 +246,7 @@ fn a_move_across_a_seam_not_yet_in_the_gap_moves_neither() {
     };
     let e = b.move_to(to, None).unwrap_err();
     assert!(e.contains("isn't in the gap between its limits yet"), "{e}");
+    assert!(e.contains("bus ID 2"), "the rotation servo: {e}");
     assert!(writes(&bus).is_empty());
 }
 
@@ -405,12 +406,14 @@ fn with_its_settings_unreadable_a_stand_still_releases_and_reads_but_moves_nothi
     for e in [
         b.jog(TILT, 1.0).unwrap_err(),
         b.move_to(Target::Position("6D"), None).unwrap_err(),
-        b.set_bus_id(TILT, 7).unwrap_err(),
         b.wiggle(Some(TILT), 1).unwrap_err(),
     ] {
         assert!(e.contains("can't read the stands' settings"), "{e}");
         assert!(e.contains("stand release"), "{e}");
     }
+    let e = b.set_bus_id(TILT, 7).unwrap_err();
+    assert!(e.contains("couldn't be checked or kept in step"), "{e}");
+    assert!(!e.contains("move"), "a bus ID change moves nothing: {e}");
     assert_eq!(writes(&bus).len(), before, "nothing written to a servo");
 }
 
@@ -593,4 +596,96 @@ fn from_the_gap_below_a_move_names_the_high_limit_when_low_is_past_the_seam() {
             .map(f64::round),
         Some(150.0)
     );
+}
+
+/// Every goal sent, as (bus ID, goal count), in order: the goal written
+/// as present before torque on, then the goal itself.
+fn goals(bus: &SharedSim) -> Vec<(u8, u16)> {
+    bus.bus()
+        .sent()
+        .iter()
+        .filter(|p| p[4] == 0x03 && p[5] == register::GOAL_POSITION)
+        .map(|p| (p[2], u16::from_le_bytes([p[6], p[7]])))
+        .collect()
+}
+
+#[test]
+fn from_one_lying_way_to_the_other_the_tilt_comes_level_first() {
+    // Norm 169: a tilt that reaches one side only (-5° to +95°) takes DD
+    // the 9D way (tilt +90, rotation -90). From DU (tilt +90, rotation
+    // +90), the rotation must turn only with the tilt level.
+    let mut s = stand();
+    s.tilt = servo(TILT, 2048, -5.0, 95.0);
+    s.rotation = servo(ROTATION, 2048, -170.0, 170.0);
+    let bus = sim(&[(TILT, count(90.0)), (ROTATION, count(90.0))]);
+    let mut b = bench(&bus, vec![s], None);
+    let m = b.move_to(Target::Position("DD"), None).unwrap();
+    let made: Vec<(u8, u16)> = m.moves.iter().map(|r| (r.bus_id, r.goal_raw)).collect();
+    assert_eq!(
+        made,
+        vec![(TILT, 2048), (ROTATION, count(-90.0)), (TILT, count(90.0))]
+    );
+    // On the bus: no rotation goal before the tilt has gone to 2048.
+    let sent = goals(&bus);
+    let first_rot = sent.iter().position(|&(id, _)| id == ROTATION).unwrap();
+    assert!(sent[..first_rot].contains(&(TILT, 2048)), "{sent:?}");
+    assert!(
+        sent[..first_rot]
+            .iter()
+            .all(|&(id, g)| id == TILT && (g == 2048 || g == count(90.0))),
+        "{sent:?}"
+    );
+    assert_eq!(bus.bus().position(TILT), Some(count(90.0)));
+    assert_eq!(bus.bus().position(ROTATION), Some(count(-90.0)));
+}
+
+#[test]
+fn between_two_tilted_angles_the_rotation_turns_level() {
+    let bus = sim(&[(TILT, count(30.0)), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    let to = Target::Angles {
+        tilt_deg: Some(40.0),
+        rotation_deg: Some(60.0),
+    };
+    let m = b.move_to(to, None).unwrap();
+    let made: Vec<(u8, u16)> = m.moves.iter().map(|r| (r.bus_id, r.goal_raw)).collect();
+    assert_eq!(
+        made,
+        vec![(TILT, 2048), (ROTATION, count(60.0)), (TILT, count(40.0))]
+    );
+}
+
+#[test]
+fn a_move_whose_last_tilt_is_out_of_reach_moves_nothing_first() {
+    // Vernon 237 (O4): the level tilt and the rotation could be made, but
+    // the tilt's own angle can't; every leg is planned before any is made.
+    let bus = sim(&[(TILT, count(30.0)), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    let to = Target::Angles {
+        tilt_deg: Some(120.0),
+        rotation_deg: Some(45.0),
+    };
+    let e = b.move_to(to, None).unwrap_err();
+    assert!(e.contains("outside the tilt servo's limits"), "{e}");
+    assert!(writes(&bus).is_empty(), "a refusal sends nothing");
+}
+
+#[test]
+fn a_move_reports_the_legs_it_did_not_drive_as_not_moved() {
+    // Vernon 237 (O9): 6D to 3D turns the rotation; the tilt, already at
+    // 0, is there both times.
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    let m = b.move_to(Target::Position("3D"), None).unwrap();
+    let moved: Vec<(u8, bool)> = m.moves.iter().map(|r| (r.bus_id, r.moved)).collect();
+    assert_eq!(moved, vec![(TILT, false), (ROTATION, true), (TILT, false)]);
+    // The text leaves the legs not driven out when another servo moved.
+    let text = m.to_string();
+    assert!(!text.contains("Bus ID 1"), "{text}");
+    assert!(text.contains("Bus ID 2"), "{text}");
+    // With nothing driven at all, every leg says so.
+    let m = b.move_to(Target::Position("3D"), None).unwrap();
+    assert!(m.moves.iter().all(|r| !r.moved));
+    let text = m.to_string();
+    assert!(text.contains("nothing to move"), "{text}");
 }

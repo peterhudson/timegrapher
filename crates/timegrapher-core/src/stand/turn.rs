@@ -183,63 +183,30 @@ impl Turner {
         })
     }
 
-    /// The moves to `p`, made in order: tilt to 0 if the rotation must
-    /// turn, then the rotation, then the tilt.
+    /// The moves to `p`, made in order by [`ordered_move`].
     fn legs(&mut self, p: Position) -> Result<Angles, TurnError> {
         let tilt = self.controller.read(self.tilt_id)?;
         let rotation = self.controller.read(self.rotation_id)?;
-        // Both read inside, and the limits reach `p` and the level tilt
-        // the rotation turns at, before anything moves.
-        let planned = self.stand.plan(tilt, rotation, p)?;
+        // Both read inside, and the limits reach `p`, before anything moves.
+        self.stand.plan(tilt, rotation, p)?;
         let to = self.stand.angles(p).map_err(StandError::Unreached)?;
-        let rotates = !there(&planned.rotation);
-        if rotates {
-            let axis = self.stand.axis(Role::Tilt);
-            if axis.limits().place(0.0).is_none() {
-                return Err(TurnError::Stand(StandError::Unreached(Unreached {
-                    position: p,
-                    role: Role::Tilt,
-                    need_deg: 0.0,
-                    limits: axis.limits(),
-                })));
+        let ids = Ids {
+            tilt: self.tilt_id,
+            rotation: self.rotation_id,
+        };
+        ordered_move(&mut self.controller, &self.stand, ids, to).map_err(|e| match e {
+            Refused::Plan(role, e) => {
+                TurnError::Stand(stand_error(e, role, p, self.stand.axis(role)))
             }
-            self.go(Role::Tilt, 0.0, p)?;
-            self.go(Role::Rotation, to.rotation_deg, p)?;
-        }
-        self.go(Role::Tilt, to.tilt_deg, p)?;
+            Refused::Seam(role) => {
+                TurnError::Control(ControlError::CrossesSeam { id: ids.of(role) })
+            }
+            Refused::Control(e) => TurnError::Control(e),
+        })?;
         Ok(Angles {
             tilt_deg: self.angle(Role::Tilt)?,
             rotation_deg: self.angle(Role::Rotation)?,
         })
-    }
-
-    /// Move the servo playing `role` to `deg` from where it reads now, on
-    /// the way to `p`; a servo already there ([`there`]) isn't driven.
-    fn go(&mut self, role: Role, deg: f64, p: Position) -> Result<(), TurnError> {
-        let axis = *self.stand.axis(role);
-        let present = self.controller.read(self.id(role))?;
-        let mv = axis.plan(present, deg).map_err(|e| {
-            TurnError::Stand(match e {
-                PlanError::Outside {
-                    past_high_deg,
-                    short_of_low_deg,
-                } => StandError::Outside {
-                    role,
-                    past_high_deg,
-                    short_of_low_deg,
-                },
-                PlanError::Unreachable { deg } => StandError::Unreached(Unreached {
-                    position: p,
-                    role,
-                    need_deg: deg,
-                    limits: axis.limits(),
-                }),
-            })
-        })?;
-        if !there(&mv) {
-            self.controller.run(self.id(role), &mv)?;
-        }
-        Ok(())
     }
 
     /// The angle the servo playing `role` reads now.
@@ -298,6 +265,150 @@ impl Turner {
         self.reading = None;
         self.controller.release().map_err(TurnError::from)
     }
+}
+
+/// A [`PlanError`] of the servo playing `role` on the way to `p`, as a
+/// [`StandError`].
+fn stand_error(e: PlanError, role: Role, p: Position, axis: &Axis) -> StandError {
+    match e {
+        PlanError::Outside {
+            past_high_deg,
+            short_of_low_deg,
+        } => StandError::Outside {
+            role,
+            past_high_deg,
+            short_of_low_deg,
+        },
+        PlanError::Unreachable { deg } => StandError::Unreached(Unreached {
+            position: p,
+            role,
+            need_deg: deg,
+            limits: axis.limits(),
+        }),
+    }
+}
+
+/// A stand's two bus IDs.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ids {
+    pub(crate) tilt: u8,
+    pub(crate) rotation: u8,
+}
+
+impl Ids {
+    pub(crate) fn of(self, role: Role) -> u8 {
+        match role {
+            Role::Tilt => self.tilt,
+            Role::Rotation => self.rotation,
+        }
+    }
+}
+
+/// One move of an [`ordered_move`], as made.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Leg {
+    pub(crate) role: Role,
+    /// The count read before it.
+    pub(crate) from_raw: u16,
+    pub(crate) mv: Move,
+    /// The count read when it stopped; `from_raw` when not driven.
+    pub(crate) to_raw: u16,
+    /// False when the servo was already [`there`] and nothing was sent.
+    pub(crate) driven: bool,
+}
+
+/// Why an [`ordered_move`] moved nothing, or stopped.
+#[derive(Debug)]
+pub(crate) enum Refused {
+    /// The servo playing this role reads in the gap, or can't reach its
+    /// angle (or, when the rotation must turn, tilt 0). Nothing moved.
+    Plan(Role, PlanError),
+    /// Its way crosses the encoder's seam: the seam isn't in its gap yet.
+    /// Nothing moved.
+    Seam(Role),
+    /// Driving a servo failed.
+    Control(ControlError),
+}
+
+impl From<ControlError> for Refused {
+    fn from(e: ControlError) -> Self {
+        Refused::Control(e)
+    }
+}
+
+/// Move a stand set up as `stand` to the angles `to`, in the one order
+/// a stand moves (math ruling on #3030, Norm 166; Norm 169 on #3039): the
+/// rotation turns only with the tilt at 0. If the rotation must turn,
+/// the tilt goes to 0 first, then the rotation, then the tilt to `to`;
+/// otherwise the tilt alone. Both servos are read and every move is
+/// planned before anything moves; a servo in its gap, an angle its
+/// limits miss, or a way across the seam refuses the lot. A servo within
+/// [`READBACK_DEG`] of where it is to go isn't driven. Each move waits
+/// for its servo to stop and switches its torque off. Turner and
+/// `timegrapher stand move` both move this way.
+pub(crate) fn ordered_move(
+    ctl: &mut Controller,
+    stand: &Stand,
+    ids: Ids,
+    to: Angles,
+) -> Result<Vec<Leg>, Refused> {
+    let tilt_axis = stand.axis(Role::Tilt);
+    let rot_axis = stand.axis(Role::Rotation);
+    let tilt_raw = ctl.read(ids.tilt)?;
+    let rot_raw = ctl.read(ids.rotation)?;
+    let plan = |axis: &Axis, raw: u16, deg: f64| {
+        let mv = axis
+            .plan(raw, deg)
+            .map_err(|e| Refused::Plan(axis.role(), e))?;
+        if mv.crosses_seam {
+            return Err(Refused::Seam(axis.role()));
+        }
+        Ok(mv)
+    };
+    // Both are checked for the gap first, whichever moves.
+    for (axis, raw) in [(tilt_axis, tilt_raw), (rot_axis, rot_raw)] {
+        if let Reading::Outside {
+            past_high_deg,
+            short_of_low_deg,
+        } = axis.reading(raw)
+        {
+            return Err(Refused::Plan(
+                axis.role(),
+                PlanError::Outside {
+                    past_high_deg,
+                    short_of_low_deg,
+                },
+            ));
+        }
+    }
+    let rot_mv = plan(rot_axis, rot_raw, to.rotation_deg)?;
+    let mut steps: Vec<(Role, f64)> = Vec::new();
+    if there(&rot_mv) {
+        plan(tilt_axis, tilt_raw, to.tilt_deg)?;
+    } else {
+        let level = plan(tilt_axis, tilt_raw, 0.0)?;
+        plan(tilt_axis, level.goal, to.tilt_deg)?;
+        steps.push((Role::Tilt, 0.0));
+        steps.push((Role::Rotation, to.rotation_deg));
+    }
+    steps.push((Role::Tilt, to.tilt_deg));
+    let mut legs = Vec::new();
+    for (role, deg) in steps {
+        let axis = stand.axis(role);
+        let id = ids.of(role);
+        let from_raw = ctl.read(id)?;
+        let mv = plan(axis, from_raw, deg)?;
+        let driven = !there(&mv);
+        let to_raw = if driven { ctl.run(id, &mv)? } else { from_raw };
+        legs.push(Leg {
+            role,
+            from_raw,
+            mv,
+            to_raw,
+            driven,
+        });
+    }
+    Ok(legs)
 }
 
 /// Whether a servo planned to make `mv` is already where it is to go:

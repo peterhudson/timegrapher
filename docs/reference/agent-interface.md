@@ -805,10 +805,11 @@ holding with its torque on: `release` switches it off.
 - `move`: a stand set up, to a position (`DU`, `DD`, `12D`, `3D`, `6D`,
   `9D`, a poise stop such as `1H30`, or Witschi's names) or to `--tilt`
   and `--rotation` angles in degrees (0 at rest, 6D: dial toward you, 12
-  at the top). Both servos are read and both moves planned before either
-  moves. Toward a lying position the rotation servo moves first, and away
-  from one the tilt servo: whichever move takes the tilt further from 0
-  goes last. `--id` names a servo of the stand when several on one
+  at the top). An angle left out stays where that servo reads. Both servos
+  are read and every move planned before any is made. The rotation turns
+  only with the tilt at 0, as in a test's turns: when it must turn, the
+  tilt goes to 0, then the rotation, then the tilt to its angle; when it
+  needn't, the tilt alone. A servo within 1° of its angle isn't driven. `--id` names a servo of the stand when several on one
   controller are set up.
 - `release`: torque off on the IDs given, else every servo answering on
   0 to 20 (0 to 253 with `--all-ids`).
@@ -832,8 +833,9 @@ the store's lock, replacing the file whole. Set Up in the app (#3030)
 makes a stand's entries; until then its servos can only be jogged and wiggled. When the file
 can't be read (cut short, or written by a newer version), `list`, `read`
 and `release` still work, without roles or angles, and add `store_error`
-(why); `jog`, `move`, `set-bus-id` and `wiggle` are refused, since they
-can't tell a servo's limits.
+(why); `jog`, `move` and `wiggle` are refused, since they can't tell a
+servo's limits, and `set-bus-id` too, since it couldn't check or update a
+stand kept with the servo.
 
 `--json` prints `timegrapher.stand/1` with `action` (`list`, `read`,
 `jog`, `move`, `release`, `set-bus-id` or `wiggle`) and `input.controller`
@@ -855,7 +857,9 @@ can't tell a servo's limits.
   be read.
 - `jog`, `move` and `wiggle`: `controller`, `position` (the position's
   code for a `move` to one, else null), `wiggles` (0 but for a wiggle)
-  and `moves` in the order made (a wiggle's last there and back), each
+  and `moves` in the order made (a jog's one; a move's tilt, rotation
+  and tilt when the rotation turns, else its tilt; a wiggle's last there
+  and back), each
   `bus_id`, `role`, `from_raw`, `goal_raw`, `to_raw` (read when it
   stopped), `angle_deg` (null when not set up) and `moved` (false when it
   was already there and nothing was sent).

@@ -196,4 +196,12 @@ fn an_unreadable_stands_file_still_lets_release_list_and_read_work() {
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("can't read the stands' settings"), "{err}");
+    let out = f.run("1", &["set-bus-id", "1", "3"]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("kept in step"), "{err}");
+    assert!(
+        !err.contains("move"),
+        "a bus ID change moves nothing: {err}"
+    );
 }
