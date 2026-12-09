@@ -2331,7 +2331,7 @@ impl TimegrapherApp {
                 }
             }
             if let Some(CaptureFailure::Input(error)) = failure {
-                // Settings > Microphone says why listening stopped.
+                // Settings > Stations says why listening stopped.
                 self.bench.recording.input_fault = Some(error.clone());
                 // A close error during stop is a recording fault in its own
                 // right, even when the input failure triggered the stop.

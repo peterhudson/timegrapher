@@ -15,7 +15,7 @@ use crate::profiles;
 use crate::report::{self, ReportDialog};
 use crate::reserve;
 use crate::scope;
-use crate::settings::{HearingSettings, Settings, RATE_ONLY};
+use crate::settings::{HearingSettings, Settings, Station, RATE_ONLY};
 use crate::settings_window::{self, Tab};
 use crate::steady::{self, Steadiness};
 use crate::strip::{self, Anchor, StripInput, StripView};
@@ -97,6 +97,7 @@ mod redraw;
 mod scope_panes;
 mod session_marks;
 mod settings_pane;
+mod stations;
 mod steadiness_panes;
 mod take_add;
 mod take_io;
@@ -680,7 +681,7 @@ const CLIPPING_WORDS: &str = "Clipping: lower the Input Level.";
 const AGC_WARNING: &str = "Keep this off. It raises the level between ticks and lowers it on \
      each one, so the sound the readings come from keeps changing.";
 
-/// The Automatic Gain switch's hover, in Settings > Microphone.
+/// The Automatic Gain switch's hover, in Settings > Stations.
 const AGC_HINT: &str = "The microphone's own automatic gain, which raises its level between \
      ticks and lowers it on each one. Off, the level stays where Input Level puts it, as a \
      timegrapher needs. A stand turns it back on each time it is plugged in, so the app sets \
@@ -1572,16 +1573,15 @@ pub struct TimegrapherApp {
     after_save_command: String,
     /// Settings › General › Position Names (#1994).
     position_names: position::Names,
-    /// The inputs whose automatic gain is left on (Settings > Microphone).
+    /// The inputs whose automatic gain is left on (Settings > Stations).
     agc_on: Vec<String>,
     /// The inputs read and heard through the USB whine filter (#3015).
     usb_whine_on: Vec<String>,
-    /// The microphone has been set up, or opened once.
-    mic_set_up: bool,
-    /// Not Now was pressed on Set Up the Microphone: it doesn't come back
-    /// by itself, though the app still doesn't listen at launch until a
-    /// microphone is set up.
-    setup_declined: bool,
+    /// Settings › Stations (#1862, #3030): each station's name, its
+    /// microphone as kept and whether it is set up; never empty. The
+    /// bench's own station has its microphone picked on the bench
+    /// ([`stations`]).
+    stations: Vec<Station>,
     /// Set Up the Microphone is open (the first launch).
     setup_sheet: bool,
     /// Set Up the Microphone has tried listening once.
@@ -1646,15 +1646,18 @@ impl TimegrapherApp {
     /// instead.
     fn at_launch(&mut self) {
         if self.bench.recording.input != Input::File {
-            self.bench.recording.listen_pending = self.mic_set_up && self.listen_at_open;
-            self.setup_sheet = !self.mic_set_up && !self.setup_declined;
+            let station = self.station();
+            let (set_up, declined) = (station.mic_set_up, station.setup_declined);
+            self.bench.recording.listen_pending = set_up && self.listen_at_open;
+            self.setup_sheet = !set_up && !declined;
         }
     }
 
     /// The views and choices kept from the last time the app ran.
     pub fn settings(&self) -> Settings {
+        let (first, stations) = self.stations_written();
         Settings {
-            device: self.bench.recording.device.clone(),
+            device: first.mic,
             average_s: self.bench.take.average_s,
             strip: self.live_view(),
             rate_line: self.live_rate_marks()[0],
@@ -1715,8 +1718,9 @@ impl TimegrapherApp {
             no_beat_stop: self.no_beat_stop,
             no_beat_stop_min: self.no_beat_stop_min,
             listen_at_open: self.listen_at_open,
-            mic_set_up: self.mic_set_up,
-            setup_declined: self.setup_declined,
+            mic_set_up: first.mic_set_up,
+            setup_declined: first.setup_declined,
+            stations,
             show_readings: self.bench.panes_view.show_readings,
             readings_pinned: self.bench.panes_view.readings_pinned,
             library: self.library_dir.clone(),
@@ -1736,6 +1740,7 @@ impl TimegrapherApp {
     pub fn apply_settings(&mut self, s: Settings) {
         let Settings {
             device,
+            stations,
             average_s,
             mut strip,
             rate_line,
@@ -1800,7 +1805,6 @@ impl TimegrapherApp {
         self.usb_whine_on = usb_whine_on;
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
-        (self.mic_set_up, self.setup_declined) = (mic_set_up, setup_declined);
         (self.library_dir, self.watches_view.watch_list_shows) = (library, watch_list_shows);
         (self.watches_view.folded, self.position_names) = (folded.into_iter().collect(), names);
         (self.check_at_start, self.keep_awake) = (check_updates, keep_awake);
@@ -1812,7 +1816,7 @@ impl TimegrapherApp {
             self.set_average(average_s);
         }
         self.restore_calibres(custom_calibres, recent_calibres, short_added, short_removed);
-        self.restore_microphone(device, hearing);
+        self.restore_stations(stations, (device, mic_set_up, setup_declined), hearing);
         strip.set_half_width(strip.half_width_ms);
         strip.set_span(strip.span_s);
         // One left on is kept: a pane with none shown would be empty.
@@ -1914,8 +1918,7 @@ impl TimegrapherApp {
             listen_at_open: true,
             after_save_command: String::new(),
             position_names: Default::default(),
-            mic_set_up: false,
-            setup_declined: false,
+            stations: vec![Station::default()],
             setup_sheet: false,
             setup_tried: false,
             awake_fault: None,
@@ -2165,100 +2168,6 @@ impl TimegrapherApp {
         }
         if from_file {
             self.load_earlier();
-        }
-    }
-
-    /// The microphone picked, as its menu names it.
-    fn picked_label(&self) -> String {
-        let listed = self.bench.recording.devices_listed;
-        self.input_choices()
-            .iter()
-            .find(|c| Some(&c.id) == self.bench.recording.device.as_ref())
-            .map_or_else(
-                || match (&self.bench.recording.device, listed) {
-                    // Not listed yet: name the one kept from last time, when
-                    // its id is a name (ALSA's are; Core Audio's and
-                    // WASAPI's are not).
-                    (Some(d), false) => match d.strip_prefix("alsa:") {
-                        Some(name) => name.into(),
-                        None => "The Microphone Used Last".to_string(),
-                    },
-                    (None, false) => "System Default".to_string(),
-                    _ => "Choose a Microphone".to_string(),
-                },
-                |c| c.label.clone(),
-            )
-    }
-
-    /// The microphone menu with Rescan after it, `w` wide; a name too long
-    /// for it cut in the middle where `middle`, else at its end.
-    fn device_menu(&mut self, ui: &mut egui::Ui, w: f32, middle: bool) {
-        let choices = self.input_choices();
-        let listed = self.bench.recording.devices_listed;
-        let sel = self.picked_label();
-        let mut opened = false;
-        let row = egui::vec2(w, ui.spacing().interact_size.y);
-        ui.allocate_ui_with_layout(
-            row,
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                // Kept to the pane's width, the name cut short to fit: a
-                // combo box in a row is otherwise as wide as its words, and a
-                // long name (as macOS gives) widens the whole pane past its
-                // card. Rescan is laid first, from the right, so the box takes
-                // what is left of the row.
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                if ui
-                    .add(egui::Button::new("Rescan").wrap_mode(egui::TextWrapMode::Extend))
-                    .on_hover_text("Look for microphones again, after plugging one in")
-                    .clicked()
-                {
-                    self.rescan();
-                }
-                let full = sel.clone();
-                let box_w = ui.available_width().max(60.0);
-                // Cut in the middle where it can't show whole: similar
-                // devices often differ only at the end.
-                let font = egui::TextStyle::Button.resolve(ui.style());
-                let shown = if !middle {
-                    sel.clone()
-                } else {
-                    theme::middle_cut(
-                        ui,
-                        &sel,
-                        &font,
-                        box_w - 2.0 * ui.spacing().icon_width - 12.0,
-                    )
-                };
-                egui::ComboBox::from_id_salt("device")
-                    .selected_text(shown)
-                    .width(box_w)
-                    .show_ui(ui, |ui| {
-                        opened = true;
-                        if !listed {
-                            ui.weak("Looking for microphones…");
-                        }
-                        for c in &choices {
-                            let r = ui.selectable_value(
-                                &mut self.bench.recording.device,
-                                Some(c.id.clone()),
-                                &c.label,
-                            );
-                            if !c.detail.is_empty() {
-                                r.on_hover_text(&c.detail);
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text(format!(
-                        "{full}\n\nThe microphone to listen to. Show Every Input, below, lists \
-                     every device the system offers."
-                    ));
-            },
-        );
-        if opened && !listed {
-            self.ensure_devices();
-            ui.ctx().request_repaint();
         }
     }
 
@@ -3207,7 +3116,7 @@ impl eframe::App for TimegrapherApp {
         }
         // A microphone that opened is one set up.
         if self.running() && self.session.mic() && !self.setup_sheet {
-            self.mic_set_up = true;
+            self.station_mut().mic_set_up = true;
         }
         // What the readings rest on: a calibre's lift angle and a measured
         // clock.

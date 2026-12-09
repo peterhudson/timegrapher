@@ -1,7 +1,8 @@
 //! The Settings window: what isn't about the watch on show, in
 //! categories down a sidebar as the Mac's System Settings has them.
-//! General holds the app's own preferences. Microphone holds the input,
-//! its level and the output it is heard on. Quartz Correction holds each
+//! General holds the app's own preferences. Stations holds each
+//! station's name and microphone (#1862, #3030), the level of the one
+//! listening and the output it is heard on. Quartz Correction holds each
 //! input's kept clock error with Forget beside it, from the same file
 //! `timegrapher clock list` and `clock forget` use. Watches Folder holds
 //! where the watches and their takes are kept. Calibres holds the calibre
@@ -20,7 +21,7 @@ use timegrapher_core::library::{length_text, size_text};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     General,
-    Microphone,
+    Stations,
     QuartzCorrection,
     WatchesFolder,
     Calibres,
@@ -31,15 +32,19 @@ impl Tab {
     pub fn key(self) -> &'static str {
         match self {
             Tab::General => "general",
-            Tab::Microphone => "microphone",
+            Tab::Stations => "stations",
             Tab::QuartzCorrection => "quartz_correction",
             Tab::WatchesFolder => "watches_folder",
             Tab::Calibres => "calibres",
         }
     }
 
-    /// The category kept as `key`; General for one unknown.
+    /// The category kept as `key`; General for one unknown. Stations was
+    /// Microphone before it held several (#1862).
     pub fn from_key(key: &str) -> Tab {
+        if key == "microphone" {
+            return Tab::Stations;
+        }
         TABS.iter()
             .map(|t| t.0)
             .find(|t| t.key() == key)
@@ -57,10 +62,11 @@ pub const TABS: [(Tab, Icon, &str, &str); 5] = [
          Keep Awake and Stop With No Beat",
     ),
     (
-        Tab::Microphone,
+        Tab::Stations,
         Icon::Microphone,
-        "Microphone",
-        "The microphone to listen to, its input level and peak, and the output you hear it on",
+        "Stations",
+        "Each station's name and microphone, Add Station, the input level and peak of the \
+         one listening, and the output you hear it on",
     ),
     (
         Tab::QuartzCorrection,

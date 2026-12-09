@@ -175,7 +175,7 @@ fn return_in_the_sheets_microphone_menu_stays_in_the_menu() {
     run(&mut app, key(egui::Key::Enter));
     run(&mut app, vec![]);
     assert!(app.setup_sheet, "Return in the menu shut the sheet");
-    assert!(!app.mic_set_up, "Return in the menu pressed Done");
+    assert!(!app.station().mic_set_up, "Return in the menu pressed Done");
     // Escape closes only the menu; then Return, with nothing open, is Done.
     run(&mut app, key(egui::Key::Escape));
     let out = run(&mut app, vec![]);
@@ -184,7 +184,7 @@ fn return_in_the_sheets_microphone_menu_stays_in_the_menu() {
     run(&mut app, vec![]);
     run(&mut app, key(egui::Key::Enter));
     assert!(
-        !app.setup_sheet && app.mic_set_up,
+        !app.setup_sheet && app.station().mic_set_up,
         "Return with nothing open is Done"
     );
     assert!(!app.running(), "the sheet opened an input");
@@ -286,7 +286,7 @@ fn an_input_that_wont_open_says_so_in_its_rows_caption() {
         let mut out = None;
         for _ in 0..2 {
             out = Some(ctx.run(screen(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+                egui::CentralPanel::default().show(ctx, |ui| app.stations_page(ui));
             }));
         }
         painted_at(&out.unwrap())
@@ -312,7 +312,7 @@ fn an_input_that_wont_open_says_so_in_its_rows_caption() {
     };
     // The fault's bottom: its galley, painted whole.
     let out = ctx.run(screen(), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+        egui::CentralPanel::default().show(ctx, |ui| app.stations_page(ui));
     });
     let bottom = out
         .shapes
@@ -687,7 +687,7 @@ fn settings_moves_the_library_and_keeps_its_place() {
     // on Quartz Correction's own page (#2965), not here.
     for name in [
         "General",
-        "Microphone",
+        "Stations",
         "Quartz Correction",
         "Watches Folder",
         "Calibres",

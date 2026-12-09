@@ -1,6 +1,6 @@
 //! Hearing the microphone on headphones, as on a bench timegrapher
 //! (#2236): the Listen card's headphones icon switches it, and Settings >
-//! Microphone > Hearing picks the output and the volume. Core holds the
+//! Stations > Hearing picks the output and the volume. Core holds the
 //! sound path ([`timegrapher_core::hearing`], `capture::hear`); the app
 //! only starts it, stops it and sets its volume. Nothing here changes what
 //! is measured.
@@ -488,7 +488,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Settings > Microphone > Hearing: its rows and captions, the Output
+    /// Settings > Stations > Hearing: its rows and captions, the Output
     /// menu showing the system's own by its name, and the volume as set.
     #[test]
     fn settings_hearing_names_the_output_and_the_volume() {
@@ -608,7 +608,7 @@ mod tests {
     }
 
     /// A long output name, longer than the menu is wide, is drawn whole
-    /// in Settings > Microphone at 800, never cut with "…" (Hugh 115 on
+    /// in Settings > Stations at 800, never cut with "…" (Hugh 115 on
     /// #2863).
     #[test]
     fn a_long_output_name_is_drawn_whole_at_800() {

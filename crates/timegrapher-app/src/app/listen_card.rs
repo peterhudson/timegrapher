@@ -618,7 +618,7 @@ impl TimegrapherApp {
     }
 
     /// The headphones icon: a click hears the microphone on the output
-    /// and at the volume set in Settings > Microphone > Hearing, or
+    /// and at the volume set in Settings > Stations > Hearing, or
     /// stops it (#2236).
     fn headphones(&mut self, ui_b: &mut egui::Ui) {
         let pal = theme::pal(ui_b);

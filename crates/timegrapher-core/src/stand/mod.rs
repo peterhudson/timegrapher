@@ -14,6 +14,8 @@
 //! - [`store`]: the stands set up on this computer, kept in the settings
 //!   folder.
 //! - [`bench`]: what `timegrapher stand` does with them.
+//! - [`turn`]: a station's stand turning the watch through a guided
+//!   test, and the read-back that flags a reading it moved during.
 
 // The steps of the v1.3 stand series add the callers outside this
 // module. S3b's `timegrapher stand` calls [`bench`], the one public part;
@@ -30,3 +32,4 @@ pub(crate) mod feetech;
 pub(crate) mod geometry;
 pub(crate) mod port;
 pub(crate) mod store;
+pub(crate) mod turn;

@@ -56,7 +56,7 @@ fn whole(g: &egui::Galley) -> bool {
 }
 
 /// An app whose input has an automatic gain switch the app can reach,
-/// left on: Settings > Microphone shows the Automatic Gain row and its
+/// left on: Settings > Stations shows the Automatic Gain row and its
 /// warning.
 fn with_agc() -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -91,7 +91,7 @@ fn the_automatic_gain_warning_is_shown_whole() {
     let ctx = themed();
     for screen in [(2560.0, 1440.0), (1000.0, 800.0), (800.0, 600.0)] {
         let mut app = with_agc();
-        let out = settings_at(&mut app, &ctx, Tab::Microphone, screen);
+        let out = settings_at(&mut app, &ctx, Tab::Stations, screen);
         let (_, g) = galley_of(&out, AGC_WARNING);
         assert!(whole(&g), "cut at {screen:?}");
         assert!(g.rows.len() > 1, "on one line at {screen:?}: {g:?}");
@@ -108,7 +108,7 @@ fn no_settings_page_scrolls_on_a_1080_screen() {
     for screen in [(2560.0, 1440.0), (1920.0, 1080.0)] {
         for tab in [
             Tab::General,
-            Tab::Microphone,
+            Tab::Stations,
             Tab::QuartzCorrection,
             Tab::WatchesFolder,
         ] {
@@ -149,14 +149,14 @@ fn quartz_correction_is_a_page_after_microphone() {
         names,
         [
             "General",
-            "Microphone",
+            "Stations",
             "Quartz Correction",
             "Watches Folder",
             "Calibres"
         ]
     );
     assert_eq!(Tab::from_key("quartz_correction"), Tab::QuartzCorrection);
-    assert_eq!(Tab::from_key("microphone"), Tab::Microphone);
+    assert_eq!(Tab::from_key("microphone"), Tab::Stations);
     for t in settings_window::TABS {
         assert_eq!(Tab::from_key(t.0.key()), t.0);
     }
@@ -166,7 +166,7 @@ fn quartz_correction_is_a_page_after_microphone() {
     let ctx = themed();
     let mut app = with_agc();
     six_kept(&mut app);
-    let out = settings_at(&mut app, &ctx, Tab::Microphone, (1920.0, 1080.0));
+    let out = settings_at(&mut app, &ctx, Tab::Stations, (1920.0, 1080.0));
     let text = painted_text(&out);
     for group in ["Level", "Hearing"] {
         assert!(text.lines().any(|l| l == group), "{group}: {text}");

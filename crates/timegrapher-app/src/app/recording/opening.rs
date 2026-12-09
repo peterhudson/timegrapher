@@ -820,11 +820,11 @@ mod tests {
         assert!(ran.load(Ordering::SeqCst), "what waited went ahead");
     }
 
-    /// A pick in Settings > Microphone while an input opens is opened.
+    /// A pick in Settings > Stations while an input opens is opened.
     #[test]
     fn a_pick_in_settings_while_one_opens_is_opened() {
         rescan_while_a_opens(|app, ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+            egui::CentralPanel::default().show(ctx, |ui| app.stations_page(ui));
         });
     }
 
@@ -866,7 +866,7 @@ mod tests {
         let fault = "Can't open the input. An earlier input failed.";
         app.bench.recording.input_fault = Some(fault.into());
         let row = |app: &mut TimegrapherApp, ctx: &egui::Context| {
-            egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+            egui::CentralPanel::default().show(ctx, |ui| app.stations_page(ui));
         };
         let page = drawn(&mut app, row);
         assert!(
@@ -1176,7 +1176,7 @@ mod tests {
         );
         app.forget_ask = Some(twin);
         // Open as Settings is, without reading the store from disk again.
-        app.settings_tab = Some(crate::settings_window::Tab::Microphone);
+        app.settings_tab = Some(crate::settings_window::Tab::Stations);
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));
@@ -1331,7 +1331,7 @@ mod tests {
             ["USB Audio (wasapi:1)", "USB Audio (wasapi:2)", "Solo Mic"]
         );
         app.forget_ask = Some(b.clone());
-        app.settings_tab = Some(crate::settings_window::Tab::Microphone);
+        app.settings_tab = Some(crate::settings_window::Tab::Stations);
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.settings_window(ctx));

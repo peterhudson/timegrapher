@@ -1,5 +1,5 @@
 //! The input's level meter, level control and automatic gain switch, as
-//! last read: one owner for what Settings > Microphone and the meter show
+//! last read: one owner for what Settings > Stations and the meter show
 //! (#1988).
 //!
 //! The level is read, and set, through the desktop's sound server where it
@@ -108,7 +108,7 @@ mod tests {
     use std::sync::mpsc::channel;
     use std::time::Duration;
 
-    /// Settings > Microphone draws on while the level is read, however
+    /// Settings > Stations draws on while the level is read, however
     /// long a stuck sound server holds the read; the read isn't asked
     /// again while it is under way, and its answer shows once it comes
     /// (#2736).
@@ -130,7 +130,7 @@ mod tests {
             let mut out = None;
             for _ in 0..3 {
                 out = Some(ctx.run(crate::app::tests::screen(), |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+                    egui::CentralPanel::default().show(ctx, |ui| app.stations_page(ui));
                 }));
             }
             crate::app::tests::painted_text(&out.unwrap())
@@ -207,7 +207,7 @@ mod tests {
         let ctx = crate::app::tests::themed();
         for _ in 0..3 {
             let _ = ctx.run(crate::app::tests::screen(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+                egui::CentralPanel::default().show(ctx, |ui| app.stations_page(ui));
             });
         }
         let meter = &app.bench.recording.meter;
@@ -241,7 +241,7 @@ mod tests {
                 ..crate::app::tests::screen()
             };
             ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+                egui::CentralPanel::default().show(ctx, |ui| app.stations_page(ui));
             })
         };
         let out = frame(&mut app, Vec::new());
@@ -302,7 +302,7 @@ mod tests {
                 ..crate::app::tests::screen()
             };
             ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+                egui::CentralPanel::default().show(ctx, |ui| app.stations_page(ui));
             })
         };
         let out = frame(&mut app, Vec::new());
