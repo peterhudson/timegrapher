@@ -17,10 +17,13 @@ pub struct SideSounds {
 
 /// Beats on each side a stretch needs before its sides are compared: a
 /// side check reads the first this many good beats of each side after a
-/// jump, and with fewer before it the count stands.
+/// jump, and with fewer before it the count stands. A take's sides are
+/// named once this many steady beats of each side are heard
+/// ([`SideCheck`], #3041).
 pub const MIN_SIDE_BEATS: usize = 16;
 /// Good beats of each side a side check reads before a jump: at most the
-/// last this many.
+/// last this many. Naming a take's sides waits for [`MIN_SIDE_BEATS`],
+/// not this many (#3041).
 pub const SIDE_BEATS: usize = 2 * MIN_SIDE_BEATS;
 /// A beat whose sound a side check reads is better than this
 /// ([`Beat::quality`]).
@@ -99,9 +102,12 @@ pub enum SideCall {
 type SideSnip = (f64, Vec<f32>);
 
 /// Below this size, ms, a side check does not read the sides from the
-/// sign of the beat error: about three times the split's scatter (about
-/// 0.035 ms) over the [`MIN_SIDE_BEATS`] beats of each side a side check
-/// reads after a jump, when each beat scatters by 0.1 ms.
+/// sign of the beat error. Over [`MIN_SIDE_BEATS`] beats of each side the
+/// split scatters by 0.024 to 0.127 ms on real takes (Norm's ruling on
+/// #3041, seven corpus takes restarted every 2 s): on the Swiss lever
+/// takes no start named the sides the wrong way at this size; on the
+/// co-axial 3861 take 6 of 270 did, 5 of them where the split itself
+/// turns over for a while.
 pub const SIDE_SPLIT_MIN_MS: f64 = 0.1;
 
 /// Half the difference between the interval from an even beat to the odd
@@ -253,15 +259,18 @@ impl SideCheck {
         }
     }
 
-    /// Each take starts positive: once [`SIDE_BEATS`] steady beats of each
-    /// side are kept and their beat error ([`timing_split`]) has a sign
-    /// ([`SIDE_SPLIT_MIN_MS`] or more), the side that comes late is named
-    /// Tick, once. Counting names the take's first beat Tick, so this is
-    /// the first stretch with a clear sign, mostly its first 10 s. Named
-    /// the other way round, every beat so far is numbered one further.
-    /// Near no beat error the count stands.
+    /// Each take starts positive: once [`MIN_SIDE_BEATS`] steady beats of
+    /// each side are kept and their beat error ([`timing_split`]) has a
+    /// sign ([`SIDE_SPLIT_MIN_MS`] or more), the side that comes late is
+    /// named Tick, once. Counting names the take's first beat Tick, so this
+    /// is the first stretch with a clear sign, within the first 10 s from
+    /// 18,000 bph up (about 12.5 s at 14,400). Waiting for [`SIDE_BEATS`]
+    /// left a read of a take's first 10 to 20 s with Tick by count, which
+    /// a fast feed's early read showed (#3041). Named the other way round,
+    /// every beat so far is numbered one further. Near no beat error the
+    /// count stands.
     fn name_sides(&mut self) {
-        if self.named || self.kept.iter().any(|k| k.len() < SIDE_BEATS) {
+        if self.named || self.kept.iter().any(|k| k.len() < MIN_SIDE_BEATS) {
             return;
         }
         let times = self
