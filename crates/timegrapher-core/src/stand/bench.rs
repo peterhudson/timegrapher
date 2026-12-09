@@ -830,8 +830,19 @@ impl Bench {
     /// where it stands. Moves nothing.
     pub(super) fn recentre(&mut self, id: u8) -> Result<(), String> {
         self.need_store()?;
-        let (raw, mid) = self.ctl.recentre_here(id).map_err(control)?;
-        self.shift_kept(id, i32::from(mid) - i32::from(raw))
+        match self.ctl.recentre_here(id) {
+            Ok((raw, mid)) => self.shift_kept(id, i32::from(mid) - i32::from(raw)),
+            // The servo may have recentred without its answer coming back:
+            // its counts can't be trusted, so they are dropped (Felix 38).
+            Err(e) => {
+                self.update_kept(|s| s.forget(id))?;
+                Err(format!(
+                    "{}, so the stand's rest and limits are no longer kept: set it up again \
+                     from Match",
+                    control(e)
+                ))
+            }
+        }
     }
 
     /// Move the kept zero and taught counts of the servo on `id` by

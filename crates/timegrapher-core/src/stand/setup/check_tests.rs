@@ -510,6 +510,34 @@ impl ByteStream for Failing {
     }
 }
 
+/// [`matched`] over a bus that fails once `left` runs out: `usize::MAX`
+/// until the test sets it.
+fn failing_matched(
+    counts: [u16; 2],
+    store: &std::path::Path,
+) -> (SharedSim, Arc<AtomicUsize>, SetUp) {
+    let bus = SharedSim::new(SimBus::new(vec![
+        SimServo::new(LOW, counts[0]),
+        SimServo::new(HIGH, counts[1]),
+    ]));
+    let left = Arc::new(AtomicUsize::new(usize::MAX));
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let stream = Failing {
+        bus: bus.clone(),
+        left: left.clone(),
+    };
+    let bench = Bench::over(info, Controller::new(Box::new(stream)), store);
+    let mut s = SetUp::on(bench, id(), store.to_path_buf());
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    (bus, left, s)
+}
+
 /// The shaft count the kept rotation zero names: the zero plus the
 /// servo's reading offset.
 fn zero_shaft(bus: &SharedSim, store: &std::path::Path) -> u16 {
@@ -526,25 +554,7 @@ fn a_finish_that_fails_part_way_keeps_the_zero_true_to_the_servo() {
     let (mut failed, mut forgotten) = (0, 0);
     for after in 0..80 {
         let p = scratch(&format!("fails-{after}"));
-        let bus = SharedSim::new(SimBus::new(vec![
-            SimServo::new(LOW, 2048),
-            SimServo::new(HIGH, 300),
-        ]));
-        let left = Arc::new(AtomicUsize::new(usize::MAX));
-        let info = ControllerInfo {
-            port: "sim:1".into(),
-            key: key(),
-            product: None,
-            usb_ids: None,
-        };
-        let stream = Failing {
-            bus: bus.clone(),
-            left: left.clone(),
-        };
-        let bench = Bench::over(info, Controller::new(Box::new(stream)), &p);
-        let mut s = SetUp::on(bench, id(), p.clone());
-        s.keep_roles(PROTOTYPE).unwrap();
-        s.matched().unwrap();
+        let (bus, left, mut s) = failing_matched([2048, 300], &p);
         let before = zero_shaft(&bus, &p);
         left.store(after, Ordering::Relaxed);
         if s.finish(ROOMY, PositionNames::Crown).is_err() {
@@ -653,4 +663,59 @@ fn from_outside_its_limits_only_the_way_back_jogs() {
     );
     assert_eq!(position(&bus, HIGH), hand, "nothing moved");
     assert_eq!(s.jog(Role::Rotation, 15.0), Ok(true));
+}
+
+#[test]
+fn finish_refuses_a_servo_wound_past_its_limits_by_more_than_the_gap() {
+    // ±255° reads inside −135..+180 mod a turn, but is wound past an end
+    // (Vernon 245): refused, nothing kept, nothing moved.
+    for way in [15.0, -15.0] {
+        let p = scratch(&format!("wound-{way}"));
+        let (bus, mut s) = matched([2048, 2048], &p);
+        for _ in 0..17 {
+            s.jog(Role::Rotation, way).unwrap();
+        }
+        let now = s.angles().unwrap()[0];
+        assert!((now.abs() - 255.0).abs() < 1.0, "wound to {now}");
+        let at = position(&bus, HIGH);
+        assert_eq!(
+            s.finish(ROOMY, PositionNames::Crown),
+            Err(
+                "the rotation servo is outside these limits now. Press Set Here again, or jog \
+                 it back between them"
+                    .to_string()
+            )
+        );
+        assert_eq!(kept(&p).rotation.limits_deg, None);
+        assert_eq!(position(&bus, HIGH), at, "nothing moved");
+    }
+}
+
+#[test]
+fn a_free_jog_that_fails_while_it_recentres_keeps_the_zero_true_or_forgets_it() {
+    // The rotation 195 counts short of its seam: the second 15° jog
+    // recentres it, and the servo stops answering after each packet in
+    // turn (Felix 38).
+    let (mut failed, mut forgotten) = (0, 0);
+    for after in 0..60 {
+        let p = scratch(&format!("jog-fails-{after}"));
+        let (bus, left, mut s) = failing_matched([2048, 3900], &p);
+        s.jog(Role::Rotation, 15.0).unwrap();
+        let before = zero_shaft(&bus, &p);
+        left.store(after, Ordering::Relaxed);
+        if s.jog(Role::Rotation, 15.0).is_err() {
+            failed += 1;
+        }
+        if kept(&p).rotation.zero.is_some() {
+            assert_eq!(
+                zero_shaft(&bus, &p),
+                before,
+                "failing after {after} packets"
+            );
+        } else {
+            forgotten += 1;
+            assert_eq!(s.angles(), None, "back to Match");
+        }
+    }
+    assert!(failed > 0 && forgotten > 0, "{forgotten} of {failed}");
 }

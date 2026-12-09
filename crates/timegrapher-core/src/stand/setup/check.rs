@@ -7,7 +7,7 @@ use crate::position_names::PositionNames;
 use crate::stand::bench::{back_toward_high, Target, MAX_UNSET_JOG_DEG};
 use crate::stand::geometry::{
     counts_of, Axis, Direction, Limits, LimitsError, Reading, Stand, Unreached, COUNTS_PER_TURN,
-    MIN_GAP_DEG, REST,
+    EDGE_SLACK_DEG, MIN_GAP_DEG, REST,
 };
 use crate::stand::store::{StandId, StandSettings, StandStore};
 
@@ -295,7 +295,14 @@ impl SetUp {
             if left == 0 {
                 break;
             }
-            self.bench.free_step(id, left.clamp(-most, most))?;
+            if let Err(e) = self.bench.free_step(id, left.clamp(-most, most)) {
+                // A zero forgotten on the way leaves nothing to count from:
+                // Set Up goes back to Match.
+                if self.read_zero(role).is_none() {
+                    self.from_zero = None;
+                }
+                return Err(e);
+            }
             if self.read_from_zero(role, id)? == at {
                 break;
             }
@@ -311,6 +318,15 @@ impl SetUp {
             tilt: s.tilt.bus_id,
         }
         .of(role))
+    }
+
+    /// The kept zero of the servo that plays `role`, if any.
+    fn read_zero(&self, role: Role) -> Option<u16> {
+        let s = self.roles_kept().ok()?;
+        match role {
+            Role::Rotation => s.rotation.zero,
+            Role::Tilt => s.tilt.zero,
+        }
     }
 
     /// Read the servo on `id`, that plays `role`, and bring its count from
@@ -347,7 +363,9 @@ impl SetUp {
             return Err(format!("a jog step is at most {MAX_UNSET_JOG_DEG}°"));
         }
         let sign = self.direction(role)?.sign();
-        let at = self.from_zero.map_or(0, |z| z[Self::slot(role)]);
+        let id = self.bus_id(role)?;
+        // From where the servo reads now, its last settle counted (Norm 173).
+        let at = self.read_from_zero(role, id)?;
         let reach = counts_of(FREE_REACH_DEG).round() as i32;
         let goal = (at + sign * counts_of(step_deg).round() as i32).clamp(-reach, reach);
         if goal == at {
@@ -375,7 +393,8 @@ impl SetUp {
 
     /// Turn the servo that plays `role` back to rest, its zero.
     fn back(&mut self, role: Role) -> Result<(), String> {
-        let at = self.from_zero.map_or(0, |z| z[Self::slot(role)]);
+        let id = self.bus_id(role)?;
+        let at = self.read_from_zero(role, id)?;
         self.free_counts(role, -at)
     }
 
@@ -423,8 +442,23 @@ impl SetUp {
         names: PositionNames,
     ) -> Result<Vec<String>, String> {
         let missed = reach(&limits, names)?;
+        // After Match each servo's angle is known through the turns: one
+        // wound past a limit by more than the gap reads inside it mod a
+        // turn, so the wound angle is what is checked (Vernon 245).
+        if self.from_zero.is_some() {
+            for role in CHECKS {
+                let id = self.bus_id(role)?;
+                self.read_from_zero(role, id)?;
+            }
+        }
+        let wound = self.angles();
         let s = self.roles_kept()?;
         for role in CHECKS {
+            let [low, high] = limits.of(role);
+            let outside_wound = wound.is_some_and(|a| {
+                let deg = a[Self::slot(role)];
+                deg < low - EDGE_SLACK_DEG || deg > high + EDGE_SLACK_DEG
+            });
             let servo = match role {
                 Role::Rotation => &s.rotation,
                 Role::Tilt => &s.tilt,
@@ -435,7 +469,7 @@ impl SetUp {
                 .axis(role)
                 .ok_or("match the stand to the drawing first (Match)")?;
             let raw = self.bench.raw(servo.bus_id)?;
-            if let Reading::Outside { .. } = axis.reading(raw) {
+            if outside_wound || matches!(axis.reading(raw), Reading::Outside { .. }) {
                 return Err(format!(
                     "the {} servo is outside these limits now. Press Set Here again, or jog it \
                      back between them",
