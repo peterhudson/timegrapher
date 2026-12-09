@@ -2230,7 +2230,22 @@ station has is greyed, its hover naming that station, so one microphone
 serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
 Every Input, else "(not connected)" after it once the inputs are listed)
-and **Reduce USB Whine**, kept for that station's
+**Stand** (#3030: a menu of the motorised stands found, **No Stand**
+first, each named "Stand A", "Stand B" in the order of their
+controllers and servos, its hover saying which controller and bus IDs;
+a stand another station has is greyed, so one stand serves one
+station; why a controller gave no stand, such as only one servo
+answering, is said under the stands; then **Wiggle**, which turns the
+station's stand a few degrees and back so you see which it is, only for
+a stand connected, one stand at a time and never while that station
+listens; and **Rescan**, which looks again. The stands are looked for
+when the page first opens, off the screen's thread, and nothing moves
+but a Wiggle pressed. The caption says "Not set up yet.", "Set up.",
+"Wiggling…", why a wiggle failed, or that the stand kept isn't found,
+naming its controller. A station keeps its stand by its controller's
+USB serial number, or its port where the board reports none, and its
+two servos' bus IDs, so a board with a serial number keeps its station
+in another USB port), and **Reduce USB Whine**, kept for that station's
 microphone (greyed until one is chosen). The station the bench listens
 for has **Show Every Input** too; every other has **Remove Station**,
 which forgets its name and microphone choice and touches nothing
@@ -2246,7 +2261,7 @@ a microphone to whichever station has it. Settings kept before Stations
 make Station 1 from the microphone and its set-up as kept, and the
 first station is still written there for those builds; the list of
 stations is written beside it unless there is one station alone, called
-by its number. Then **Level**
+by its number and with no stand. Then **Level**
 (**Input Level**, **Automatic Gain** with its warning in the caption, and
 **Peak** with its shaded band), for the station listening, titled "Level:
 Station 1" once there are several; **Hearing** (**Output** and

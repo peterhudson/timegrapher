@@ -10,6 +10,7 @@ use crate::steady;
 use crate::strip::StripView;
 use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
+use timegrapher_core::stand::pairing::StandId;
 
 /// Where the settings sit in eframe's storage.
 const KEY: &str = "timegrapher-settings";
@@ -207,6 +208,10 @@ pub struct Station {
     /// Not Now was pressed on Set Up the Microphone: it isn't shown at
     /// launch again, and this doesn't count as set up.
     pub setup_declined: bool,
+    /// Its motorised stand (#3030), by its controller and servos, so it
+    /// is found again in another USB port; `None` without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stand: Option<StandId>,
 }
 
 impl Default for Station {
@@ -223,6 +228,7 @@ impl Station {
             mic: None,
             mic_set_up: false,
             setup_declined: false,
+            stand: None,
         }
     }
 }

@@ -30,6 +30,7 @@ pub mod bench;
 pub(crate) mod controller;
 pub(crate) mod feetech;
 pub(crate) mod geometry;
+pub mod pairing;
 pub(crate) mod port;
 pub(crate) mod store;
 pub(crate) mod turn;

@@ -112,9 +112,10 @@ pub(crate) struct StandSettings {
 }
 
 /// Who a stand is: its controller and its two servos' bus IDs, lower ID
-/// first.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct StandId {
+/// first. A station keeps its stand by this (#3030, Identity), so a board
+/// with a USB serial number keeps its pairing in another port.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct StandId {
     pub(crate) controller: ControllerKey,
     pub(crate) bus_ids: [u8; 2],
 }
