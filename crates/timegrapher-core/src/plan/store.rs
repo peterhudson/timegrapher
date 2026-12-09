@@ -148,9 +148,23 @@ fn json_bytes<T: Serialize>(v: &T) -> Result<Vec<u8>, String> {
     Ok((serde_json::to_string_pretty(v).map_err(|e| e.to_string())? + "\n").into_bytes())
 }
 
-/// The file of the run `id` in the watch folder `watch_dir`.
-pub(crate) fn run_path(watch_dir: &Path, id: &str) -> PathBuf {
-    watch_dir.join(RUNS).join(format!("{id}.json"))
+/// Whether `id` is a run's id as [`new_run_id`] makes them: 16 hex
+/// digits. A take's `plan_run` comes from a file a user can edit, so an
+/// id is checked before it is made into a path (Felix 41 on #3068).
+pub(crate) fn is_run_id(id: &str) -> bool {
+    id.len() == 16
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The file of the run `id` in the watch folder `watch_dir`; refused for
+/// an id that isn't one ([`is_run_id`]), so no path leaves `plan-runs/`.
+pub(crate) fn run_path(watch_dir: &Path, id: &str) -> Result<PathBuf, String> {
+    if !is_run_id(id) {
+        return Err(format!("\"{id}\" is not a plan run's id"));
+    }
+    Ok(watch_dir.join(RUNS).join(format!("{id}.json")))
 }
 
 /// A new id for a run: random, as a watch's.
@@ -163,7 +177,7 @@ pub(crate) fn new_run_id() -> String {
 /// written over. Gives the file's path.
 pub(crate) fn create_run(watch_dir: &Path, run: &Run) -> Result<PathBuf, String> {
     run.check()?;
-    let p = run_path(watch_dir, &run.id);
+    let p = run_path(watch_dir, &run.id)?;
     let failed = |e: std::io::Error| format!("{}: {e}", p.display());
     fs::create_dir_all(watch_dir.join(RUNS)).map_err(failed)?;
     let bytes = json_bytes(run)?;

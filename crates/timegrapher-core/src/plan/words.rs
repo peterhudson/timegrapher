@@ -127,7 +127,9 @@ pub(crate) fn status_bar(run: &Run, watch: &str, i: usize) -> String {
 }
 
 /// A step row's state, at its right: "Done 10:41 · 1:12:30", "12:05 of
-/// 2:00:00", "Due 09:12 Fri, 24 h after winding", "After step 3".
+/// 2:00:00", "3:12:05 so far", "Stopped 10:41 · 41:00", "Due 09:12 Fri,
+/// 24 h after winding", "After step 3", "Never starts: after a Run
+/// Down", "Not run".
 pub(crate) fn row_state(state: RowState) -> String {
     row_state_in(state, &Local)
 }
@@ -152,12 +154,21 @@ where
         RowState::Now {
             elapsed_s,
             length_s: None,
-        } => length_text(elapsed_s),
+        } => format!("{} so far", length_text(elapsed_s)),
+        RowState::Stopped {
+            stopped_unix,
+            length_s,
+        } => format!(
+            "Stopped {} · {}",
+            clock(stopped_unix, "%H:%M", tz),
+            length_text(length_s)
+        ),
         RowState::Due { at_unix } => {
             format!("Due {}, 24 h after winding", clock(at_unix, "%H:%M %a", tz))
         }
         RowState::After(n) => format!("After step {n}"),
         RowState::NeverStarts => "Never starts: after a Run Down".into(),
+        RowState::NotRun => "Not run".into(),
     }
 }
 

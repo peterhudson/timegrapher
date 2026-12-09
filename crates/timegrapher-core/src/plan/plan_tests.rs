@@ -11,6 +11,9 @@ use crate::position_names::PositionNames;
 
 const H: f64 = 3600.0;
 
+/// A run id as `store::new_run_id` makes them.
+const RUN_ID: &str = "0123456789abcdef";
+
 fn scratch(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("otg-plans-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
@@ -49,7 +52,7 @@ fn utc(h: f64) -> String {
 
 fn run_of(plan: &Plan, wound_h: Option<f64>) -> Run {
     let wound = wound_h.map(utc);
-    Run::new("r1".into(), "w1", plan, &utc(0.0), wound.as_deref()).unwrap()
+    Run::new(RUN_ID.into(), "w1", plan, &utc(0.0), wound.as_deref()).unwrap()
 }
 
 fn at(h: f64) -> f64 {
@@ -201,7 +204,7 @@ fn a_step_begins_once_and_ends_once() {
     assert_eq!(
         run.link(0),
         PlanLink {
-            run: "r1".into(),
+            run: RUN_ID.into(),
             step: 1
         }
     );
@@ -221,7 +224,7 @@ fn each_row_says_where_its_step_stands() {
         rows,
         [
             Some("Done 10:15 · 1:15:00".to_string()),
-            Some("15:00".into()),
+            Some("15:00 so far".into()),
             Some("After step 2".into()),
             Some("Due 07:30 Thu, 24 h after winding".into()),
             Some("After step 4".into()),
@@ -468,6 +471,7 @@ fn a_run_is_kept_new_in_its_watch_and_changed_whole() {
     run.id = store::new_run_id();
     let p = store::create_run(&d, &run).unwrap();
     assert_eq!(p, d.join("plan-runs").join(format!("{}.json", run.id)));
+    assert!(store::is_run_id(&run.id), "{}", run.id);
     // Made new: a second run of the same id is refused, the first kept.
     assert!(store::create_run(&d, &run).is_err());
     assert_eq!(store::load_run(&p).unwrap(), run);
@@ -494,11 +498,15 @@ fn a_run_is_kept_new_in_its_watch_and_changed_whole() {
 #[test]
 fn a_run_needs_one_record_per_step_and_readable_times() {
     let plan = morning();
-    assert!(Run::new("r".into(), "w", &plan, "yesterday", None).is_err());
-    assert!(Run::new("r".into(), "w", &plan, &utc(0.0), Some("earlier")).is_err());
+    assert!(Run::new(RUN_ID.into(), "w", &plan, "yesterday", None).is_err());
+    assert!(Run::new(RUN_ID.into(), "w", &plan, &utc(0.0), Some("earlier")).is_err());
     let mut run = run_of(&plan, None);
     run.steps.pop();
     assert!(run.check().is_err());
+    // Wound after the start: refused; at the start or before, kept.
+    assert!(Run::new(RUN_ID.into(), "w", &plan, &utc(0.0), Some(&utc(0.1))).is_err());
+    assert!(Run::new(RUN_ID.into(), "w", &plan, &utc(0.0), Some(&utc(0.0))).is_ok());
+    assert_eq!(day_after_unix(at(-1.5)), at(22.5));
 }
 
 #[test]
@@ -536,5 +544,77 @@ fn the_local_clock_words_are_the_same_strings_and_the_store_sits_in_settings() {
     assert_eq!(words::row_state(RowState::After(2)), "After step 2");
     if let Some(p) = store::path() {
         assert_eq!(p.file_name().and_then(|n| n.to_str()), Some("plans.json"));
+    }
+}
+
+#[test]
+fn a_stopped_run_stops_counting_and_its_later_steps_read_not_run() {
+    let plan = morning();
+    let mut run = run_of(&plan, None);
+    ran(&mut run, &[1.0]);
+    // Stop Plan… at 10:41 during step 2, begun at 10:00.
+    run.begin(1, &utc(1.0)).unwrap();
+    run.stopped = Some(utc(1.0 + 41.0 / 60.0));
+    let rows: Vec<_> = (0..5)
+        .map(|i| row_state(&run, i, at(30.0)).map(words::row_state_utc))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            Some("Done 10:00 · 1:00:00".to_string()),
+            Some("Stopped 10:41 · 41:00".into()),
+            Some("Not run".into()),
+            Some("Not run".into()),
+            Some("Not run".into()),
+        ]
+    );
+}
+
+#[test]
+fn a_due_time_already_past_reads_after_the_step_before() {
+    let plan = morning();
+    let mut run = run_of(&plan, None);
+    ran(&mut run, &[1.0, 2.0]);
+    // Step 3 holds until 24 h after winding, then runs on to 25 h.
+    run.begin(2, &utc(2.0)).unwrap();
+    assert_eq!(
+        row_state(&run, 3, at(23.0))
+            .map(words::row_state_utc)
+            .as_deref(),
+        Some("Due 09:00 Thu, 24 h after winding")
+    );
+    for h in [24.0, 25.0] {
+        assert_eq!(row_state(&run, 3, at(h)), Some(RowState::After(3)), "{h}");
+    }
+    assert_eq!(words::row_state_utc(RowState::After(3)), "After step 3");
+    assert_eq!(
+        words::row_state_utc(RowState::Now {
+            elapsed_s: 3.0 * H + 12.0 * 60.0 + 5.0,
+            length_s: None
+        }),
+        "3:12:05 so far"
+    );
+}
+
+#[test]
+fn a_run_id_that_isnt_one_never_becomes_a_path() {
+    let d = std::path::Path::new("watch");
+    assert_eq!(
+        store::run_path(d, RUN_ID).unwrap(),
+        d.join("plan-runs").join("0123456789abcdef.json")
+    );
+    for bad in [
+        "../../x",
+        "0123456789ABCDEF",
+        "0123456789abcde",
+        "0123456789abcdef0",
+        "",
+        "0123456789abcdeg",
+    ] {
+        assert!(store::run_path(d, bad).is_err(), "{bad}");
+        assert!(
+            Run::new(bad.into(), "w", &morning(), &utc(0.0), None).is_err(),
+            "{bad}"
+        );
     }
 }

@@ -38,6 +38,13 @@ use serde::{Deserialize, Serialize};
 /// #3062, Q5): 24.0 h, timed from the wind.
 pub(crate) const DUE_AFTER_WIND_H: f64 = 24.0;
 
+/// Unix seconds [`DUE_AFTER_WIND_H`] after the wind at `wound_unix`: the
+/// one rule for when a 24 Hours After step falls due and a hold until
+/// 24 h after winding ends.
+pub(crate) fn day_after_unix(wound_unix: f64) -> f64 {
+    wound_unix + DUE_AFTER_WIND_H * 3600.0
+}
+
 /// The Dynamic Poise step's stop counts, the first the default: 8 stops
 /// 45° apart, 12 at 30°, 16 at 22.5° (#3062 spec, pick 3A).
 pub(crate) const POISE_STOPS: [u8; 3] = [8, 12, 16];
@@ -100,7 +107,7 @@ impl Step {
                 wind: Wind::DayAfter
             }
         )
-        .then_some(wound_unix + DUE_AFTER_WIND_H * 3600.0)
+        .then_some(day_after_unix(wound_unix))
     }
 
     /// When a Hold a Position step begun at `began_unix` ends, Unix
@@ -111,7 +118,7 @@ impl Step {
         match self {
             Step::HoldAPosition { for_s: Some(s), .. } => Some(began_unix + s),
             Step::HoldAPosition { for_s: None, .. } => {
-                Some((wound_unix + DUE_AFTER_WIND_H * 3600.0).max(began_unix))
+                Some(day_after_unix(wound_unix).max(began_unix))
             }
             _ => None,
         }
@@ -336,6 +343,9 @@ impl Run {
                 store::RUN_SCHEMA
             ));
         }
+        if !store::is_run_id(&self.id) {
+            return Err(format!("\"{}\" is not a plan run's id", self.id));
+        }
         self.plan.check()?;
         if self.steps.len() != self.plan.steps.len() {
             return Err("one record is needed for each step".into());
@@ -350,6 +360,11 @@ impl Run {
             );
         for t in times {
             unix_of_utc(t).ok_or_else(|| format!("\"{t}\" is not a UTC time"))?;
+        }
+        // Wound after the start, no step's take would have hours since
+        // full wind (Norm 179 on #3068).
+        if unix_of_utc(&self.wound) > unix_of_utc(&self.started) {
+            return Err("wound after the plan started".into());
         }
         Ok(())
     }
@@ -398,34 +413,48 @@ pub(crate) enum RowState {
         elapsed_s: f64,
         length_s: Option<f64>,
     },
-    /// Due at `at_unix`, 24 h after winding.
+    /// Was running when Stop Plan ended the run at `stopped_unix`, after
+    /// `length_s`.
+    Stopped { stopped_unix: f64, length_s: f64 },
+    /// Due at `at_unix`, 24 h after winding, still to come.
     Due { at_unix: f64 },
     /// Starts after step `0` (numbered from 1) ends.
     After(usize),
     /// Comes after a Run Down: never starts.
     NeverStarts,
+    /// Never began: Stop Plan ended the run first.
+    NotRun,
 }
 
 /// Step `i`'s [`RowState`] in `run` at `now_unix`; none for a first step
-/// not yet begun (the runner starts it at once).
+/// not yet begun (the runner starts it at once). After Stop Plan nothing
+/// counts on: the running step reads stopped, the rest not run (Hugh 152
+/// on #3068). A due time already past reads as after the step before,
+/// which is when it starts.
 pub(crate) fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
     let (step, rec) = (run.plan.steps.get(i)?, run.steps.get(i)?);
     let began = rec.began.as_deref().and_then(unix_of_utc);
     let ended = rec.ended.as_deref().and_then(unix_of_utc);
+    let stopped = run.stopped.as_deref().and_then(unix_of_utc);
     let wound = run.wound_unix();
-    match (began, ended) {
-        (Some(b), Some(e)) => Some(RowState::Done {
+    match (began, ended, stopped) {
+        (Some(b), Some(e), _) => Some(RowState::Done {
             ended_unix: e,
             length_s: e - b,
         }),
-        (Some(b), None) => Some(RowState::Now {
+        (Some(b), None, Some(s)) => Some(RowState::Stopped {
+            stopped_unix: s,
+            length_s: (s - b).max(0.0),
+        }),
+        (Some(b), None, None) => Some(RowState::Now {
             elapsed_s: (now_unix - b).max(0.0),
             length_s: step.hold_ends_unix(b, wound).map(|e| e - b),
         }),
+        (None, _, Some(_)) => Some(RowState::NotRun),
         _ if run.plan.never_starts(i) => Some(RowState::NeverStarts),
         _ => match step.due_unix(wound) {
-            Some(at_unix) => Some(RowState::Due { at_unix }),
-            None => i.checked_sub(1).map(|_| RowState::After(i)),
+            Some(at_unix) if at_unix > now_unix => Some(RowState::Due { at_unix }),
+            _ => i.checked_sub(1).map(|_| RowState::After(i)),
         },
     }
 }
