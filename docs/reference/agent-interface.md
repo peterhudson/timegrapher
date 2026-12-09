@@ -833,8 +833,9 @@ the store's lock, replacing the file whole. Set Up in the app (#3030)
 makes a stand's entries; until then its servos can only be jogged and wiggled. When the file
 can't be read (cut short, or written by a newer version), `list`, `read`
 and `release` still work, without roles or angles, and add `store_error`
-(why); `jog`, `move`, `set-bus-id` and `wiggle` are refused, since they
-can't tell a servo's limits.
+(why); `jog`, `move` and `wiggle` are refused, since they can't tell a
+servo's limits, and `set-bus-id` too, since it couldn't check or update a
+stand kept with the servo.
 
 `--json` prints `timegrapher.stand/1` with `action` (`list`, `read`,
 `jog`, `move`, `release`, `set-bus-id` or `wiggle`) and `input.controller`

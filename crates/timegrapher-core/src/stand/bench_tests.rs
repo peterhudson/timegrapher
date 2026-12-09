@@ -246,6 +246,7 @@ fn a_move_across_a_seam_not_yet_in_the_gap_moves_neither() {
     };
     let e = b.move_to(to, None).unwrap_err();
     assert!(e.contains("isn't in the gap between its limits yet"), "{e}");
+    assert!(e.contains("bus ID 2"), "the rotation servo: {e}");
     assert!(writes(&bus).is_empty());
 }
 
@@ -405,12 +406,14 @@ fn with_its_settings_unreadable_a_stand_still_releases_and_reads_but_moves_nothi
     for e in [
         b.jog(TILT, 1.0).unwrap_err(),
         b.move_to(Target::Position("6D"), None).unwrap_err(),
-        b.set_bus_id(TILT, 7).unwrap_err(),
         b.wiggle(Some(TILT), 1).unwrap_err(),
     ] {
         assert!(e.contains("can't read the stands' settings"), "{e}");
         assert!(e.contains("stand release"), "{e}");
     }
+    let e = b.set_bus_id(TILT, 7).unwrap_err();
+    assert!(e.contains("couldn't be checked or kept in step"), "{e}");
+    assert!(!e.contains("move"), "a bus ID change moves nothing: {e}");
     assert_eq!(writes(&bus).len(), before, "nothing written to a servo");
 }
 
@@ -650,4 +653,34 @@ fn between_two_tilted_angles_the_rotation_turns_level() {
         made,
         vec![(TILT, 2048), (ROTATION, count(60.0)), (TILT, count(40.0))]
     );
+}
+
+#[test]
+fn a_move_whose_last_tilt_is_out_of_reach_moves_nothing_first() {
+    // Vernon 237 (O4): the level tilt and the rotation could be made, but
+    // the tilt's own angle can't; every leg is planned before any is made.
+    let bus = sim(&[(TILT, count(30.0)), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    let to = Target::Angles {
+        tilt_deg: Some(120.0),
+        rotation_deg: Some(45.0),
+    };
+    let e = b.move_to(to, None).unwrap_err();
+    assert!(e.contains("outside the tilt servo's limits"), "{e}");
+    assert!(writes(&bus).is_empty(), "a refusal sends nothing");
+}
+
+#[test]
+fn a_move_reports_the_legs_it_did_not_drive_as_not_moved() {
+    // Vernon 237 (O9): 6D to 3D turns the rotation; the tilt, already at
+    // 0, is there both times.
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    let m = b.move_to(Target::Position("3D"), None).unwrap();
+    let moved: Vec<(u8, bool)> = m.moves.iter().map(|r| (r.bus_id, r.moved)).collect();
+    assert_eq!(moved, vec![(TILT, false), (ROTATION, true), (TILT, false)]);
+    // The text leaves the legs not driven out when another servo moved.
+    let text = m.to_string();
+    assert!(!text.contains("Bus ID 1"), "{text}");
+    assert!(text.contains("Bus ID 2"), "{text}");
 }

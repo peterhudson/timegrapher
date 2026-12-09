@@ -377,7 +377,10 @@ impl fmt::Display for Moved {
                 if self.wiggles == 1 { "" } else { "s" }
             )?;
         }
-        for m in &self.moves {
+        // A leg not driven is left out of the text when another servo
+        // moved; the JSON keeps every leg.
+        let any_moved = self.moves.iter().any(|m| m.moved);
+        for m in self.moves.iter().filter(|m| m.moved || !any_moved) {
             write!(f, "\n{m}")?;
         }
         Ok(())
@@ -867,7 +870,12 @@ impl Bench {
         if to > MAX_ID {
             return Err(format!("a bus ID is 0 to {MAX_ID}, not {to}"));
         }
-        self.need_store()?;
+        if let Some(e) = &self.store_error {
+            return Err(format!(
+                "can't read the stands' settings, so a stand kept with this servo couldn't be \
+                 checked or kept in step with its new bus ID: {e}. Nothing was changed."
+            ));
+        }
         if id != to
             && self
                 .stands
