@@ -1618,8 +1618,10 @@ pub struct TimegrapherApp {
     /// The bench: the take on show, recorded, read, tested, drawn and kept.
     bench: bench::Bench,
     /// The other benches, each its own station's, in tab order with the
-    /// one on show left out (#1862): they record and follow their tests
-    /// but draw nothing (#1830).
+    /// one on show left out (#1862): they record, follow a Power Reserve
+    /// Test and Stop With No Beat, and finish their saves and reads, but
+    /// draw nothing (#1830). A Positions Test's steps go on only while
+    /// its bench shows.
     hidden: Vec<bench::Bench>,
     /// Saved hours still WAVs being kept as FLAC, from start-up (#503):
     /// the library's, whichever bench shows.
@@ -1957,7 +1959,7 @@ impl TimegrapherApp {
     }
 
     pub(crate) fn running(&self) -> bool {
-        self.bench.recording.capture.is_some()
+        self.bench.running()
     }
 
     /// Whether to hold the computer awake now: listening to the
@@ -3162,7 +3164,6 @@ impl eframe::App for TimegrapherApp {
         crate::pump::timed("Positions Test", || self.guided_tick(ctx));
         self.reserve_tick(ctx);
         self.no_beat_follow();
-        self.reserve_saved();
         self.panels(ctx);
         self.confirm_dialog(ctx);
         self.remove_masks_dialog(ctx);
@@ -3174,8 +3175,6 @@ impl eframe::App for TimegrapherApp {
         self.setup_sheet_dialog(ctx);
         self.take_ask_dialog(ctx);
         self.take_note_dialog(ctx);
-        self.poll_take_keep();
-        self.poll_take_add();
         self.reread_library_on_focus(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
@@ -3203,35 +3202,6 @@ impl eframe::App for TimegrapherApp {
             self.with_bench(i, |a| a.bench_exit(false));
         }
         self.bench_exit(self.may_close);
-    }
-}
-
-impl TimegrapherApp {
-    /// The bench's part of quitting: its last seconds and any save asked
-    /// for written, then its unsaved sound kept for the next start unless
-    /// the user `answered` the ask about it at Close.
-    fn bench_exit(&mut self, answered: bool) {
-        // A take recording into its folder takes its last seconds too.
-        let streamed = self.streams();
-        self.stop();
-        // A save being written finishes first: quitting part way would
-        // leave half a take, and the sound it copies is let go below.
-        self.wait_for_save();
-        // Asks waiting on it are let go, but a Stop's save is made below.
-        let asked = !std::mem::take(&mut self.bench.keeping.after_save).is_empty();
-        if (streamed || asked) && self.kept_take() {
-            self.save_again();
-            self.wait_for_save();
-        }
-        // Sound the user hasn't been asked about is kept for the next start to
-        // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
-        // quit without the window's close being asked first, uncancellable.
-        if !answered && self.unsaved_s() > 5.0 && !self.quick_unsaved() {
-            self.bench.session.keep_recording();
-        } else {
-            self.take_thrown_away();
-            self.bench.session.discard_recording();
-        }
     }
 }
 

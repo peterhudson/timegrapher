@@ -256,12 +256,31 @@ impl TimegrapherApp {
         self.with_bench(i, Self::pump)
     }
 
-    /// The other benches' part of a frame of the window: what the frame
-    /// does for the bench on show beside drawing it ([`Self::poll`]), so
-    /// their saves, reads of a take whole, asks waiting on a save, a test's
-    /// take written and a take kept or added finish whichever bench shows
-    /// (#1862). Their sound comes in on the listening thread; with none
-    /// (it didn't start), here too.
+    /// A bench's part of a frame of the window, beside drawing it: the
+    /// one list for every bench. The bench on show takes in its sound here
+    /// too (`take_sound`, [`Self::poll`]); the others are tended by
+    /// [`Self::tend_hidden_benches`]. Its saves, reads of a take whole,
+    /// asks waiting on a save, a test's take written and a take kept or
+    /// added go ahead whichever bench shows (#1862).
+    pub(super) fn bench_frame(&mut self, take_sound: bool) {
+        self.take_opened();
+        if take_sound {
+            self.poll_for(FRAME_BUDGET);
+        }
+        self.follow_live_usb();
+        self.poll_test_read();
+        self.poll_stop_read();
+        // Asks waiting on a save go ahead on the window's frame, never on
+        // the listening thread, which takes the sound in too.
+        self.run_after_save();
+        self.reserve_saved();
+        self.poll_take_keep();
+        self.poll_take_add();
+    }
+
+    /// Each bench not on show's part of a frame ([`Self::bench_frame`]).
+    /// Their sound comes in on the listening thread; with none (it didn't
+    /// start), here, as the thread would take it ([`Self::pump`]).
     pub(super) fn tend_hidden_benches(&mut self) {
         let shown = self.shown_at;
         let pumps = self.pump_fault.is_some();
@@ -270,15 +289,35 @@ impl TimegrapherApp {
                 if pumps {
                     a.pump();
                 }
-                a.take_opened();
-                a.follow_live_usb();
-                a.poll_test_read();
-                a.poll_stop_read();
-                a.run_after_save();
-                a.reserve_saved();
-                a.poll_take_keep();
-                a.poll_take_add();
+                a.bench_frame(false);
             });
+        }
+    }
+
+    /// The bench's part of quitting: its last seconds and any save asked
+    /// for written, then its unsaved sound kept for the next start unless
+    /// the user `answered` the ask about it at Close.
+    pub(super) fn bench_exit(&mut self, answered: bool) {
+        // A take recording into its folder takes its last seconds too.
+        let streamed = self.streams();
+        self.stop();
+        // A save being written finishes first: quitting part way would
+        // leave half a take, and the sound it copies is let go below.
+        self.wait_for_save();
+        // Asks waiting on it are let go, but a Stop's save is made below.
+        let asked = !std::mem::take(&mut self.bench.keeping.after_save).is_empty();
+        if (streamed || asked) && self.kept_take() {
+            self.save_again();
+            self.wait_for_save();
+        }
+        // Sound the user hasn't been asked about is kept for the next start to
+        // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
+        // quit without the window's close being asked first, uncancellable.
+        if !answered && self.unsaved_s() > 5.0 && !self.quick_unsaved() {
+            self.bench.session.keep_recording();
+        } else {
+            self.take_thrown_away();
+            self.bench.session.discard_recording();
         }
     }
 

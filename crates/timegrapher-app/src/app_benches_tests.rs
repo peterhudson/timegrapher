@@ -356,3 +356,127 @@ fn a_bench_not_on_show_goes_on_with_what_waits_on_its_save() {
     let watches = [0, 1].map(|i| app.with_bench(i, |a| a.bench.take.watch.clone()).unwrap());
     assert_eq!(watches, [String::new(), "asked".to_string()]);
 }
+
+/// With Keep Awake on, a bench not on show listening to its microphone
+/// holds the computer awake while the bench on show stands idle (#1830:
+/// a hidden bench records).
+#[test]
+fn a_bench_not_on_show_listening_keeps_the_computer_awake() {
+    let b = base("awake");
+    let mut app = two_benches();
+    app.keep_awake = true;
+    assert!(!app.any_wants_awake(), "nothing listens yet");
+    let _tx = listening(&mut app, 1, &b);
+    let (shown, any) = (app.wants_awake(), app.any_wants_awake());
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(!shown && any, "shown {shown}, any {any}");
+}
+
+/// With no listening thread (it didn't start), the frames take in a bench
+/// not on show's sound.
+#[test]
+fn without_the_listening_thread_the_frames_record_a_bench_not_on_show() {
+    let b = base("no-thread");
+    let mut app = two_benches();
+    app.pump_fault = Some("refused".into());
+    let tx = listening(&mut app, 1, &b);
+    for k in 0..250u64 {
+        tx.send(Event::Audio(capture::Block {
+            samples: vec![0.0; 960],
+            at: std::time::UNIX_EPOCH + Duration::from_millis(2000 + 20 * k),
+        }))
+        .unwrap();
+    }
+    for _ in 0..1000 {
+        app.tend_hidden_benches();
+        if recorded(&mut app)[1] >= 5.0 - 1e-6 {
+            break;
+        }
+    }
+    let saved = recorded(&mut app);
+    drop(app);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!((saved[1] - 5.0).abs() < 1e-6, "{saved:?}");
+}
+
+/// Set Wind… on a take a bench not on show saved into is refused, as on
+/// the bench on show: its next save would undo it.
+#[test]
+fn set_wind_is_refused_on_a_take_a_bench_not_on_show_holds() {
+    let mut app = two_benches();
+    let take = std::env::temp_dir()
+        .join("otg-benches-wind")
+        .join("2026-12-09 08.00");
+    assert_eq!(app.take_wind_refused(&take), None);
+    app.with_bench(1, |a| {
+        let m = a.bench.session.metadata_snapshot(a.save_metadata());
+        a.bench.session.mark_saved(1.0, take.clone(), m);
+    });
+    assert_eq!(
+        app.take_wind_refused(&take).as_deref(),
+        Some(crate::take_wind::HELD)
+    );
+}
+
+/// A microphone picked for a station whose bench isn't on show goes to
+/// that bench, and is kept for the station ([`TimegrapherApp::station_mic_mut`],
+/// which the station's menu writes its pick through).
+#[test]
+fn a_mic_picked_for_a_bench_not_on_show_is_its_own() {
+    let mut app = two_benches();
+    *app.station_mic_mut(1) = Some("coreaudio:e".into());
+    let device = app.with_bench(1, |a| a.bench.recording.device.clone());
+    assert_eq!(device, Some(Some("coreaudio:e".into())));
+    assert_eq!(app.stations_kept()[1].mic.as_deref(), Some("coreaudio:e"));
+    assert_eq!(
+        app.bench.recording.device, None,
+        "the bench on show keeps its own"
+    );
+}
+
+/// A take moved to another watch (Keep in a Watch…) that a stopped bench
+/// not on show saved into: that bench's next save goes where it is now.
+#[test]
+fn a_take_moved_follows_on_a_bench_not_on_show() {
+    let mut app = two_benches();
+    let root = std::env::temp_dir().join("otg-benches-take-moved");
+    let (from, to) = (root.join("Unsorted/takes/t"), root.join("W/takes/t"));
+    app.with_bench(1, |a| {
+        let m = a.bench.session.metadata_snapshot(a.save_metadata());
+        a.bench.session.mark_saved(1.0, from.clone(), m);
+    });
+    app.take_moved(&from, &to);
+    assert_eq!(app.with_bench(1, |a| a.take_held()), Some(Some(to)));
+}
+
+/// A bench stopped while not on show reads its take whole on the window's
+/// frames ([`TimegrapherApp::bench_frame`]), as the bench on show does.
+#[test]
+fn a_bench_not_on_show_reads_its_stopped_take_whole() {
+    let b = base("stop-read");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 1, &b);
+    send_watch(&tx, 28800, 20.0);
+    while app.pump_bench(1).unwrap() > 0 {}
+    app.with_bench(1, TimegrapherApp::stop);
+    let t = Instant::now();
+    while app
+        .with_bench(1, |a| a.stop_read_waits().is_some())
+        .unwrap()
+    {
+        app.tend_hidden_benches();
+        assert!(
+            t.elapsed().as_secs() < 120,
+            "the Stop read is still under way"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.tend_hidden_benches();
+    let read = app.with_bench(1, |a| a.stopped_take().is_some()).unwrap();
+    drop(app);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(read, "the take stopped is read whole");
+}

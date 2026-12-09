@@ -2030,15 +2030,8 @@ impl TimegrapherApp {
 
     /// Take in whatever audio has arrived.
     pub(super) fn poll(&mut self) {
-        self.take_opened();
-        self.poll_for(FRAME_BUDGET);
-        self.follow_live_usb();
+        self.bench_frame(true);
         self.poll_wav_keep();
-        self.poll_test_read();
-        self.poll_stop_read();
-        // Asks waiting on a save go ahead on the window's frame, never on
-        // the listening thread, which polls too.
-        self.run_after_save();
     }
 
     /// One block of a capture, or a break core's gap rule found before the
