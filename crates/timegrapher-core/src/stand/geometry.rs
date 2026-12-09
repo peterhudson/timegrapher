@@ -187,6 +187,13 @@ pub(crate) struct Move {
     pub(crate) crosses_seam: bool,
 }
 
+impl Move {
+    /// How far the move turns the servo, degrees, either way.
+    pub(crate) fn travel_deg(&self) -> f64 {
+        deg_of(f64::from(self.travel_counts)).abs()
+    }
+}
+
 /// Why a servo won't move.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PlanError {

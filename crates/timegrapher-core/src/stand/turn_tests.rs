@@ -402,3 +402,22 @@ fn a_failed_turn_leaves_no_position_to_read() {
     assert!(t.turn_to(Position::H6).is_err());
     assert!(matches!(t.begin_reading(), Err(TurnError::NoReading)));
 }
+
+/// The edge of "already there": 11 counts (0.97°) off is there and not
+/// driven; 12 counts (1.05°), past `READBACK_DEG`, is driven back
+/// (Vernon 236 on #3038).
+#[test]
+fn already_there_ends_at_a_degree() {
+    for (by, driven) in [(11u16, false), (12, true)] {
+        let (mut t, w, _) = wide();
+        t.turn_to(Position::H3).unwrap();
+        let goal = w.bus.bus().position(ROTATION).unwrap();
+        assert!(w.bus.bus().turn_by_hand(ROTATION, goal + by));
+        w.turned();
+        t.turn_to(Position::H3).unwrap();
+        let turned = w.turned();
+        assert_eq!(!turned.is_empty(), driven, "{by}: {turned:?}");
+        let end = w.bus.bus().position(ROTATION).unwrap();
+        assert_eq!(end, if driven { goal } else { goal + by }, "{by}");
+    }
+}

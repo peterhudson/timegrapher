@@ -24,8 +24,7 @@ use crate::session::Position;
 
 use super::controller::{ControlError, Controller};
 use super::geometry::{
-    Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached, COUNTS_PER_TURN,
-    EDGE_SLACK_DEG,
+    Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached, EDGE_SLACK_DEG,
 };
 
 /// How far a servo may move while a reading is taken before the reading
@@ -307,7 +306,7 @@ impl Turner {
 /// Norm 164 on #3034), so an exact count would make a Redo at dial up
 /// tilt the watch to level and back (Vernon 236 on #3038).
 fn there(mv: &Move) -> bool {
-    f64::from(mv.travel_counts).abs() * 360.0 / f64::from(COUNTS_PER_TURN) <= READBACK_DEG
+    mv.travel_deg() <= READBACK_DEG
 }
 
 /// How far a servo set up as `axis` moved from raw count `from` to `to`,
