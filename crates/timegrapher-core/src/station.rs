@@ -69,7 +69,8 @@ pub struct Arrived {
 
 /// The most one turn at a station takes from its input
 /// ([`Station::drain`]): `events` events, and no more once `time` has
-/// passed (one event is always taken, so a turn never takes nothing).
+/// passed. One event is always taken, whatever the budget, so a turn
+/// never takes nothing while something is queued.
 #[derive(Debug, Clone, Copy)]
 pub struct Budget {
     pub events: usize,
@@ -113,6 +114,10 @@ pub struct Drained {
     pub gone: bool,
     /// The turn stopped at its [`Budget`]: more may be queued.
     pub cut: bool,
+    /// A live input failed, as its error says ([`Event::Error`]). As when
+    /// it is gone, what the gap rule held is let through first, and the
+    /// turn stops there. A file's error is given back as `Err` instead.
+    pub failed: Option<String>,
 }
 
 /// How a station is keeping up with its input, since its take started
@@ -276,13 +281,14 @@ impl Station {
     /// through the gap rule ([`Station::arrive`]) into the take
     /// ([`Station::keep`]), noting in [`Station::load`] how far behind the
     /// station is and what the input dropped. Stops once the take is full
-    /// or the input ends. An input's error is given back as it says it.
+    /// or the input ends, goes or fails ([`Drained::failed`]). A file's
+    /// error is given back as it says it.
     pub fn drain(&mut self, rx: &Receiver<Event>, budget: Budget) -> Result<Drained, String> {
         let started = Instant::now();
         let mut out = Drained::default();
         let mut taken = 0;
         while !self.full() {
-            if taken >= budget.events || (taken > 0 && started.elapsed() >= budget.time) {
+            if taken > 0 && (taken >= budget.events || started.elapsed() >= budget.time) {
                 out.cut = true;
                 self.load.turns_cut += 1;
                 break;
@@ -296,6 +302,15 @@ impl Station {
                     out.gone = true;
                     Event::End
                 }
+            };
+            // A live input's error: what the gap rule holds is let
+            // through, as at an end, and the error goes back with it.
+            let event = match event {
+                Event::Error(e) if !self.input.is_file => {
+                    out.failed = Some(e);
+                    Event::End
+                }
+                event => event,
             };
             taken += 1;
             match &event {
@@ -312,7 +327,7 @@ impl Station {
                 }
             }
             if arrived.ended {
-                out.ended = !out.gone;
+                out.ended = !out.gone && out.failed.is_none();
                 break;
             }
         }

@@ -339,7 +339,12 @@ fn several_stations_keep_up_with_their_inputs() {
         let round = Instant::now();
         for b in benches.iter_mut() {
             let d = b.turn();
-            assert!(!d.gone && !d.ended, "{}: the input went", b.dir.display());
+            assert!(
+                !d.gone && !d.ended && d.failed.is_none(),
+                "{}: the input went: {:?}",
+                b.dir.display(),
+                d.failed
+            );
             let Some(live) = b.live.as_mut() else {
                 continue;
             };

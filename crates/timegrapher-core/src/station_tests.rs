@@ -493,18 +493,25 @@ fn a_turn_stops_at_its_budget_and_the_next_carries_on() {
     assert!(d.cut);
     assert_eq!(d.heard.len(), 3);
     assert_eq!(st.load().turns_cut, 1);
-    // No time at all still takes one.
-    let none = Budget {
-        events: 100,
-        time: Duration::ZERO,
-    };
-    let d = st.drain(&rx, none).unwrap();
-    assert!(d.cut);
-    assert_eq!(d.heard.len(), 1);
+    // No time at all, or no events, still takes one.
+    for none in [
+        Budget {
+            events: 100,
+            time: Duration::ZERO,
+        },
+        Budget {
+            events: 0,
+            time: Duration::from_secs(60),
+        },
+    ] {
+        let d = st.drain(&rx, none).unwrap();
+        assert!(d.cut);
+        assert_eq!(d.heard.len(), 1);
+    }
     let d = st.drain(&rx, Budget::default()).unwrap();
     assert!(!d.cut);
-    assert_eq!(d.heard.len(), 6);
-    assert_eq!(st.load().turns_cut, 2);
+    assert_eq!(d.heard.len(), 5);
+    assert_eq!(st.load().turns_cut, 3);
     assert_eq!(sound(&st.stop().unwrap()).len(), 8000);
 }
 
@@ -635,4 +642,42 @@ fn an_input_gone_keeps_what_the_gap_rule_held() {
     assert!(d.gone && !d.ended && !d.cut);
     assert_eq!(st.recorded_s(), 3.1);
     assert_eq!(sound(&st.stop().unwrap()).len(), 31 * 800);
+}
+
+/// A live input that fails in the middle of a turn: the turn gives back
+/// what it kept, what the gap rule held is kept too, and the error comes
+/// with them (Vernon 233 on #3035). A file's error is given back alone.
+#[test]
+fn a_live_input_that_fails_keeps_what_it_heard() {
+    let parent = parent("drain-failed");
+    let mut st = Station::new(input("mic", 8000, false));
+    st.start(&parent, info("W", "DU"), None).unwrap();
+    let mut f = feed_from(8000, 0.25, 60.0);
+    let (rx, tx) = queued(&mut f, 30);
+    // A block 5 s late: the gap rule holds it until it knows the gap.
+    tx.send(f.next(5.0)).unwrap();
+    tx.send(Event::Error("input disconnected".into())).unwrap();
+    tx.send(f.next(5.0)).unwrap();
+    let d = st.drain(&rx, Budget::default()).unwrap();
+    assert_eq!(d.failed.as_deref(), Some("input disconnected"));
+    assert!(!d.ended && !d.gone && !d.cut);
+    let sounds = d
+        .heard
+        .iter()
+        .filter(|h| matches!(h, Heard::Sound(_)))
+        .count();
+    assert_eq!(sounds, 31);
+    assert_eq!(st.recorded_s(), 3.1);
+    assert_eq!(rx.try_iter().count(), 1, "nothing taken after the error");
+    assert_eq!(sound(&st.stop().unwrap()).len(), 31 * 800);
+
+    let mut file = Station::new(input("file", 8000, true));
+    file.start(&parent, info("W", "DU"), None).unwrap();
+    let (rx, tx) = queued(&mut f, 2);
+    tx.send(Event::Error("unreadable".into())).unwrap();
+    assert_eq!(
+        file.drain(&rx, Budget::default()).unwrap_err(),
+        "unreadable"
+    );
+    file.stop().unwrap();
 }
