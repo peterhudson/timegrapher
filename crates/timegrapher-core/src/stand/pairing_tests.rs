@@ -64,7 +64,7 @@ fn two_servos_answering_are_one_stand_and_others_say_why_not() {
     assert!(found.stands.iter().all(|s| !s.set_up));
     assert_eq!(
         found.stands[1].detail,
-        "controller with USB serial number B, servos on bus IDs 1 and 2"
+        "Controller with USB serial number B, servos on bus IDs 1 and 2"
     );
     assert_eq!(
         found.notes,
@@ -109,7 +109,7 @@ fn no_servo_and_too_many_servos_say_so() {
         found.notes,
         [
             "No servo answers on a.",
-            "3 servos answer on b; the app pairs a controller with two."
+            "3 servos answer on b; a stand has two."
         ]
     );
 }
@@ -170,4 +170,40 @@ fn a_wiggle_turns_the_rotation_servo_or_the_higher_bus_id() {
     // A stand with the same IDs on another controller isn't this one.
     let elsewhere = [kept_on(serial("B"), 1, 2, false)];
     assert_eq!(wiggle_servo(&id, &elsewhere), 2);
+}
+
+/// A kept stand this build can't read is none, not an error, and one
+/// with its bus IDs the other way round reads as the stand it is.
+#[test]
+fn a_kept_stand_reads_leniently() {
+    let read = |text: &str| StandId::from_kept(serde_json::from_str(text).unwrap());
+    assert_eq!(read(r#"{"controller":{"usb":"X"},"bus_ids":[1,2]}"#), None);
+    assert_eq!(read(r#"{"controller":{"sim":1},"bus_ids":[1,2,3]}"#), None);
+    assert_eq!(read(r#""stand""#), None);
+    assert_eq!(
+        read(r#"{"controller":{"serial":"5A7C"},"bus_ids":[2,1]}"#),
+        Some(StandId::new(serial("5A7C"), 1, 2))
+    );
+}
+
+/// Before any look, the stands the stations keep are found by listing the
+/// ports alone: those whose controller is plugged in, wherever, as kept
+/// stands, set up as the stands' settings say.
+#[test]
+fn kept_stands_are_connected_by_their_controller_alone() {
+    let infos = [info("/dev/ttyACM4", serial("A"))];
+    let a = StandId::new(serial("A"), 1, 2);
+    let b = StandId::new(serial("B"), 1, 2);
+    let kept = [kept_on(serial("A"), 2, 1, true)];
+    let got = kept_connected(&infos, &[a.clone(), b], &kept);
+    assert_eq!(
+        got,
+        [FoundStand {
+            id: a.clone(),
+            name: "Kept Stand".into(),
+            detail: "Controller with USB serial number A, servos on bus IDs 1 and 2".into(),
+            set_up: true,
+        }]
+    );
+    assert!(!kept_connected(&infos, &[a], &[])[0].set_up);
 }

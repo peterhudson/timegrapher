@@ -1,27 +1,34 @@
 //! A station's Stand row in Settings › Stations (#3030, S5): pick the
-//! station's motorised stand from a menu, Wiggle it to see which it is,
-//! and Rescan after plugging a controller in. Core finds the stands and
-//! moves them ([`timegrapher_core::stand::pairing`]); both take a moment,
-//! so each runs on a thread of its own and the row shows it running.
+//! station's motorised stand from a menu and Wiggle it to see which it
+//! is; Look for Stands, beside Add Station, finds the stands. Core finds
+//! the stands and moves them ([`timegrapher_core::stand::pairing`]); both
+//! take a moment, so each runs on a thread of its own and the page shows
+//! it running.
 //!
-//! One stand moves at a time, and nothing moves on its own: a Wiggle is
-//! only ever the user's press. A station listening isn't wiggled.
+//! No port is opened and nothing moves on its own: a look is only ever a
+//! press of Look for Stands, and a Wiggle a press of Wiggle. Until a look,
+//! the page only lists the ports, to say whether the stands the stations
+//! keep are connected. One stand moves at a time, and a station listening
+//! isn't wiggled.
 
 use super::*;
 use std::sync::mpsc::{self, Receiver};
-use timegrapher_core::stand::pairing::{self, Found, FoundStand, StandId};
+use timegrapher_core::stand::pairing::{self, Found, FoundStand, StandId, WiggleFault};
 
 /// The stands found, and the look or wiggle running.
 #[derive(Default)]
 pub(crate) struct Stands {
     /// What the last look found; `None` before the first.
     found: Option<Found>,
+    /// Before any look, the stands the stations keep whose controller is
+    /// plugged in, by listing the ports; `None` until listed.
+    connected: Option<Vec<FoundStand>>,
     /// A look running.
     finding: Option<Receiver<Found>>,
     /// The stand wiggling, and its answer to come.
-    wiggling: Option<(StandId, Receiver<Result<(), String>>)>,
+    wiggling: Option<(StandId, Receiver<Result<(), WiggleFault>>)>,
     /// The stand whose last wiggle failed, and why.
-    fault: Option<(StandId, String)>,
+    fault: Option<(StandId, WiggleFault)>,
 }
 
 /// The width of the Stand menu.
@@ -33,16 +40,13 @@ const STAND_HINT: &str =
 
 const WIGGLE_HINT: &str = "Turn this stand a few degrees and back, to see which one it is";
 
-const LOOK_HINT: &str =
-    "Look for motorised stands, after plugging a stand's controller in. A station's Stand row \
-     shows once one is found.";
-
-const RESCAN_HINT: &str = "Look for stands again, after plugging a controller in";
+const LOOK_HINT: &str = "Look for motorised stands, after plugging a stand's controller in.";
 
 impl TimegrapherApp {
-    /// Look for stands, unless a look is running.
+    /// Look for stands, unless a look is running or a stand is wiggling:
+    /// a look opens every controller, and a port opens for one at a time.
     pub(super) fn look_for_stands(&mut self) {
-        if self.stands.finding.is_some() {
+        if self.stands.finding.is_some() || self.stands.wiggling.is_some() {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -53,8 +57,18 @@ impl TimegrapherApp {
     }
 
     /// Take in a look or wiggle that has finished; keep drawing while one
-    /// runs.
+    /// runs. The first time, list which kept stands are connected: that
+    /// opens no port.
     pub(super) fn poll_stands(&mut self, ctx: &egui::Context) {
+        if self.stands.connected.is_none() {
+            let kept: Vec<StandId> = (self.stations.iter())
+                .filter_map(|s| s.stand.clone())
+                .collect();
+            self.stands.connected = Some(match kept.is_empty() {
+                true => Vec::new(),
+                false => pairing::connected(&kept),
+            });
+        }
         if let Some(rx) = &self.stands.finding {
             match rx.try_recv() {
                 Ok(found) => self.stands_found(found),
@@ -65,7 +79,10 @@ impl TimegrapherApp {
         if let Some((id, rx)) = &self.stands.wiggling {
             let answer = match rx.try_recv() {
                 Ok(a) => Some(a),
-                Err(TryRecvError::Disconnected) => Some(Err("the wiggle stopped".into())),
+                Err(TryRecvError::Disconnected) => Some(Err(WiggleFault {
+                    words: "the wiggle stopped",
+                    detail: "The wiggle's thread ended without an answer".into(),
+                })),
                 Err(TryRecvError::Empty) => None,
             };
             match answer {
@@ -80,7 +97,7 @@ impl TimegrapherApp {
 
     /// A look found `found`.
     pub(super) fn stands_found(&mut self, found: Found) {
-        for note in &found.notes {
+        for note in found.notes.iter().chain(&found.faults) {
             applog::info(&format!("stands: {note}"));
         }
         self.stands.found = Some(found);
@@ -88,13 +105,13 @@ impl TimegrapherApp {
     }
 
     /// Stand `id`'s wiggle ended with `answer`.
-    fn wiggled(&mut self, id: StandId, answer: Result<(), String>) {
+    fn wiggled(&mut self, id: StandId, answer: Result<(), WiggleFault>) {
         self.stands.wiggling = None;
         self.stands.fault = match answer {
             Ok(()) => None,
             Err(e) => {
-                applog::info(&format!("stand wiggle failed: {e}"));
-                Some((id, format!("Couldn't wiggle: {e}.")))
+                applog::info(&format!("stand wiggle failed: {}", e.detail));
+                Some((id, e))
             }
         };
     }
@@ -116,14 +133,21 @@ impl TimegrapherApp {
         self.stands.wiggling = Some((id, rx));
     }
 
-    /// The stand found as `id`, if the last look found it.
+    /// The stand `id`, if it is connected: as the last look found it, or
+    /// before any look, as the ports listed say.
     fn found_stand(&self, id: &StandId) -> Option<&FoundStand> {
-        self.stands
-            .found
-            .as_ref()?
-            .stands
-            .iter()
-            .find(|s| s.id == *id)
+        let stands = match (&self.stands.found, &self.stands.connected) {
+            (Some(f), _) => &f.stands,
+            (None, Some(c)) => c,
+            (None, None) => return None,
+        };
+        stands.iter().find(|s| s.id == *id)
+    }
+
+    /// Whether the page knows which stands are connected: after a look,
+    /// or once the ports are listed.
+    fn stands_known(&self) -> bool {
+        self.stands.found.is_some() || self.stands.connected.is_some()
     }
 
     /// The station, other than `except`, that has stand `id`: its name as
@@ -151,6 +175,10 @@ impl TimegrapherApp {
             Some("Not while this station listens")
         } else if self.stands.wiggling.is_some() {
             Some("Wait for the other stand to stop")
+        } else if self.stands.finding.is_some() {
+            // A look opens every controller, and a port opens for one at a
+            // time (Vernon 239).
+            Some("Wait for the look for stands to finish")
         } else {
             None
         }
@@ -158,14 +186,13 @@ impl TimegrapherApp {
 
     /// How station `i`'s Stand menu names its stand.
     fn stand_label(&self, i: usize) -> String {
-        match (&self.stations[i].stand, &self.stands.found) {
-            (None, _) => "No Stand".into(),
-            (Some(id), _) if self.found_stand(id).is_some() => self
-                .found_stand(id)
-                .map(|s| s.name.clone())
-                .unwrap_or_default(),
-            (Some(_), None) => "The Stand Kept".into(),
-            (Some(_), Some(_)) => "The Stand Kept (not connected)".into(),
+        let Some(id) = &self.stations[i].stand else {
+            return "No Stand".into();
+        };
+        match self.found_stand(id) {
+            Some(s) => s.name.clone(),
+            None if self.stands_known() => "Kept Stand (not connected)".into(),
+            None => "Kept Stand".into(),
         }
     }
 
@@ -176,7 +203,8 @@ impl TimegrapherApp {
         };
         if let Some((f, e)) = &self.stands.fault {
             if f == id {
-                return (e.clone(), true);
+                let words = e.words.trim_end_matches('.');
+                return (format!("Couldn't wiggle: {words}."), true);
             }
         }
         if self.stands.wiggling.as_ref().is_some_and(|(w, _)| w == id) {
@@ -188,7 +216,7 @@ impl TimegrapherApp {
         match self.found_stand(id) {
             Some(s) if !s.set_up => ("Not set up yet.".into(), false),
             Some(_) => ("Set up.".into(), false),
-            None => (format!("Not found: {}.", id.detail()), true),
+            None => (format!("Not connected: {}.", id.detail()), true),
         }
     }
 
@@ -204,30 +232,58 @@ impl TimegrapherApp {
                 .is_some_and(|f| !f.stands.is_empty())
     }
 
-    /// Look for Stands, beside Add Station while no Stand row shows. The
-    /// first time the page is drawn it looks by itself (nothing moves).
+    /// Look for Stands, beside Add Station: the one place a look starts.
     pub(super) fn look_for_stands_button(&mut self, ui: &mut egui::Ui) {
-        if self.stands.found.is_none() {
-            self.look_for_stands();
-        }
-        if self.stands_shown() {
-            return;
-        }
         let finding = self.stands.finding.is_some();
         let words = match finding {
             true => "Looking for Stands…",
             false => "Look for Stands",
         };
+        let wiggling = self.stands.wiggling.is_some();
         if ui
-            .add_enabled(!finding, theme::secondary(ui, words))
+            .add_enabled(!finding && !wiggling, theme::secondary(ui, words))
             .on_hover_text(LOOK_HINT)
+            .on_disabled_hover_text(match wiggling {
+                true => "Wait for the stand to stop",
+                false => LOOK_HINT,
+            })
             .clicked()
         {
             self.look_for_stands();
         }
     }
 
-    /// Station `i`'s Stand row: the menu, Wiggle and Rescan.
+    /// What the last look found, in lines under Add Station and Look for
+    /// Stands: "No stand found." when it found none, then why for each
+    /// controller that gave none. Nothing before a look, or while one runs.
+    pub(super) fn look_said(&self) -> Vec<String> {
+        let Some(found) = self
+            .stands
+            .found
+            .as_ref()
+            .filter(|_| self.stands.finding.is_none())
+        else {
+            return Vec::new();
+        };
+        let none = found
+            .stands
+            .is_empty()
+            .then(|| "No stand found.".to_string());
+        none.into_iter()
+            .chain(found.notes.iter().cloned())
+            .collect()
+    }
+
+    /// The lines of [`Self::look_said`], as a caption.
+    pub(super) fn look_caption(&self, ui: &mut egui::Ui) {
+        let p = theme::pal(ui);
+        for line in self.look_said() {
+            let text = egui::RichText::new(line).size(11.5).color(p.text_secondary);
+            ui.add(egui::Label::new(text).wrap());
+        }
+    }
+
+    /// Station `i`'s Stand row: the menu and Wiggle.
     pub(super) fn stand_row(&mut self, g: &mut theme::Group<'_>, i: usize) {
         let (caption, warn) = self.stand_caption(i);
         let caption = match warn {
@@ -238,15 +294,18 @@ impl TimegrapherApp {
             .flat_map(|f| f.stands.iter())
             .map(|s| (s.clone(), self.stand_held_by(&s.id, i)))
             .collect();
-        let notes = (self.stands.found.as_ref()).map_or_else(Vec::new, |f| f.notes.clone());
         let label = self.stand_label(i);
         let mut pick = self.stations[i].stand.clone();
         let (movable, wiggle_off) = match self.wiggle_refused(i) {
             Some(why) => (false, why),
             None => (true, ""),
         };
+        // Why the last wiggle failed, whole, where its caption is short.
+        let wiggle_hint = match (&self.stands.fault, &self.stations[i].stand) {
+            (Some((f, e)), Some(id)) if f == id => e.detail.clone(),
+            _ => WIGGLE_HINT.into(),
+        };
         let mut wiggle = false;
-        let mut rescan = false;
         g.row_under("Stand", caption, STAND_HINT, |ui| {
             ui.horizontal(|ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
@@ -266,20 +325,13 @@ impl TimegrapherApp {
                                 None => r.inner.on_hover_text(&s.detail),
                             };
                         }
-                        for n in &notes {
-                            ui.weak(n);
-                        }
                     })
                     .response
                     .on_hover_text(STAND_HINT);
                 wiggle = ui
                     .add_enabled(movable, egui::Button::new("Wiggle"))
-                    .on_hover_text(WIGGLE_HINT)
+                    .on_hover_text(wiggle_hint)
                     .on_disabled_hover_text(wiggle_off)
-                    .clicked();
-                rescan = ui
-                    .add_enabled(self.stands.finding.is_none(), egui::Button::new("Rescan"))
-                    .on_hover_text(RESCAN_HINT)
                     .clicked();
             });
         });
@@ -293,9 +345,6 @@ impl TimegrapherApp {
         }
         if wiggle {
             self.wiggle_stand(i);
-        }
-        if rescan {
-            self.look_for_stands();
         }
     }
 }

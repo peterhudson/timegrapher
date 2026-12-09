@@ -304,6 +304,7 @@ impl TimegrapherApp {
             }
             self.look_for_stands_button(ui);
         });
+        self.look_caption(ui);
         ui.add_space(6.0);
         self.level_group(ui);
         self.hearing_group(ui);

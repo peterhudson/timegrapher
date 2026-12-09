@@ -210,8 +210,19 @@ pub struct Station {
     pub setup_declined: bool,
     /// Its motorised stand (#3030), by its controller and servos, so it
     /// is found again in another USB port; `None` without one.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Read leniently ([`StandId::from_kept`]): a stand this build can't
+    /// read is none, and never costs the rest of the settings.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "kept_stand"
+    )]
     pub stand: Option<StandId>,
+}
+
+/// A station's kept stand, `None` where this build can't read it.
+fn kept_stand<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<StandId>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(StandId::from_kept(value))
 }
 
 impl Default for Station {
