@@ -2272,6 +2272,10 @@ pub struct Manifest {
     /// readings take the positions from `recording`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recorded: Vec<RecordedPosition>,
+    /// The Test Plan run this take is a step of, and which step (#3062):
+    /// the Takes list groups a run's takes by it. Absent: no plan made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_run: Option<crate::plan::PlanLink>,
 }
 
 /// One stretch in one position as recorded, before any painting.

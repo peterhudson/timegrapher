@@ -376,7 +376,7 @@ impl Watch {
 }
 
 /// 16 hex digits from the time, the process and a counter, hashed.
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNT: AtomicU64 = AtomicU64::new(0);
