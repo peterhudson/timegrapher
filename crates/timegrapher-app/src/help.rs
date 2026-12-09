@@ -55,8 +55,16 @@ pub fn line(i: usize, text: &str) -> Line<'_> {
     Line::Paragraph(text)
 }
 
-pub const MICROPHONE: &[&str] = &[
-    "Which microphone the app listens on, how loud it is set and how loud the beats arrive.",
+pub const STATIONS: &[&str] = &[
+    "Each station's name and microphone, Add Station, and the level of the station listening.",
+    "## Stations",
+    "- A station is one microphone and the watch on it.",
+    "- Add Station adds another, with a microphone no station has yet. Each microphone \
+     serves one station: another station's is greyed out in the menu.",
+    "- A station's name is yours to change. Empty, it is called by its number.",
+    "- Remove Station forgets its name and microphone choice. Nothing recorded is touched.",
+    "- For now only the first station listens. The others are kept until the app listens to \
+     several at once.",
     "## Finding Microphones",
     "- The app looks for microphones only when the microphone menu opens, Rescan is pressed \
      or listening starts.",
@@ -153,7 +161,7 @@ pub static RATE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
 pub const CLIPPING: &str = "The loudest part of each tick reaches the top of the input's \
      range and is cut flat. That moves where the drop seems to be, so the amplitude and \
      the beat error read wrong; the rate comes from when the beats arrive, which clipping \
-     doesn't change. Input Level is in Settings > Microphone.";
+     doesn't change. Input Level is in Settings > Stations.";
 
 pub const AMPLITUDE: &[&str] = &[
     "How far the balance swings each way from rest, in degrees, averaged over the ticks and \
@@ -247,7 +255,7 @@ pub const LISTEN: &[&str] = &[
      Listening goes on, and it is saved into that watch as it goes.",
     "- Save: keeps what is on show in one of your watches or in a folder.",
     "- Headphones: hear the microphone, on the output and at the volume set in Settings > \
-     Microphone > Hearing.",
+     Stations > Hearing.",
     "- Average: how many seconds of beats each reading is worked out over. Longer is \
      steadier, shorter follows changes sooner.",
 ];
@@ -1067,7 +1075,7 @@ mod tests {
     pub(crate) fn every_help_text() -> Vec<(&'static str, Vec<String>)> {
         let own = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         vec![
-            ("MICROPHONE", own(MICROPHONE)),
+            ("STATIONS", own(STATIONS)),
             ("RATE", own(&RATE)),
             ("AMPLITUDE", own(AMPLITUDE)),
             ("BEAT_ERROR", own(BEAT_ERROR)),

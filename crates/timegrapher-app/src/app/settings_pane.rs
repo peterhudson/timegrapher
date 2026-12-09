@@ -366,9 +366,21 @@ impl TimegrapherApp {
         }
     }
 
-    /// The Reduce USB Whine switch, kept for the input ([`Self::whine_key`]).
-    fn whine_control(&mut self, ui: &mut egui::Ui) -> egui::Response {
-        let key = self.whine_key();
+    /// The Reduce USB Whine switch, kept for the input `key`: the bench's
+    /// ([`Self::whine_key`]) or another station's microphone. Off and
+    /// greyed for a station with none chosen.
+    pub(super) fn whine_control(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: Option<String>,
+    ) -> egui::Response {
+        let Some(key) = key else {
+            let mut off = false;
+            return ui
+                .add_enabled_ui(false, |ui| theme::switch(ui, &mut off))
+                .inner
+                .on_disabled_hover_text("Choose this station's microphone first");
+        };
         let mut on = self.usb_whine_on.contains(&key);
         let r = theme::switch(ui, &mut on).on_hover_text(WHINE_HINT);
         if r.changed() {
@@ -507,8 +519,8 @@ impl TimegrapherApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new(name).strong().size(16.0));
             match tab {
-                Tab::Microphone => {
-                    theme::help(ui, "Microphone", help::MICROPHONE);
+                Tab::Stations => {
+                    theme::help(ui, "Stations", help::STATIONS);
                 }
                 Tab::QuartzCorrection => {
                     theme::help(ui, "Quartz Correction", settings_window::QUARTZ_HELP);
@@ -529,8 +541,8 @@ impl TimegrapherApp {
             Tab::General => settings_page(ui, "general settings", |ui| {
                 self.general_settings(ui);
             }),
-            Tab::Microphone => settings_page(ui, "microphone settings", |ui| {
-                self.microphone_page(ui);
+            Tab::Stations => settings_page(ui, "stations settings", |ui| {
+                self.stations_page(ui);
             }),
             Tab::QuartzCorrection => settings_page(ui, "quartz correction settings", |ui| {
                 let listening = self.listening_kept();
@@ -582,85 +594,7 @@ impl TimegrapherApp {
         }
     }
 
-    /// Settings > Microphone's groups: the microphone, its level, then
-    /// Hearing (#2236). Quartz Correction is a page of its own (#2965).
-    pub(super) fn microphone_page(&mut self, ui: &mut egui::Ui) {
-        self.refresh_gain();
-        let input_fault = self.bench.recording.input_fault.clone();
-        let opening = self.opening_input();
-        theme::group(ui, "Microphone", None, |g| {
-            let hint = "The microphone to listen to. Show Every Input lists every device the \
-                        system offers.";
-            // The menu on its own line, the group's width, whatever the
-            // device: a long name moves nothing.
-            // An earlier failure isn't this opening's (#2733).
-            let caption = match &input_fault {
-                _ if opening => theme::Caption::Text(recording::opening::OPENING_TEXT),
-                Some(f) => theme::Caption::Alert(theme::Alert::Warning, f),
-                None => theme::Caption::Text("The input the watch sits on."),
-            };
-            g.row_under("Microphone", caption, hint, |ui| {
-                self.input_menu(ui, ui.available_width(), true);
-            });
-            g.row(
-                "Reduce USB Whine",
-                theme::Caption::Text(WHINE_WORDS),
-                WHINE_HINT,
-                |ui| self.whine_control(ui),
-            );
-            let hint = "List every device the system offers in the microphone menu, with its id";
-            g.row(
-                "Show Every Input",
-                theme::Caption::Text("Lists every device the system offers, with its id."),
-                hint,
-                |ui| theme::switch(ui, &mut self.bench.recording.all_inputs).on_hover_text(hint),
-            );
-        });
-        let gain_error = self.bench.recording.meter.gain_error.clone();
-        let agc = self.agc_message();
-        let clipping = self.running() && self.clipping();
-        theme::group(ui, "Level", None, |g| {
-            g.row(
-                "Input Level",
-                match &gain_error {
-                    Some(e) => theme::Caption::Alert(theme::Alert::Bad, e),
-                    None => theme::Caption::Text("Set it so the peaks sit in the shaded band."),
-                },
-                LEVEL_HINT,
-                |ui| {
-                    self.level_control(ui, 240.0);
-                },
-            );
-            if self.bench.recording.meter.agc_read.is_some() {
-                g.row(
-                    "Automatic Gain",
-                    theme::Caption::Alert(
-                        theme::Alert::Warning,
-                        agc.as_deref().unwrap_or(AGC_WARNING),
-                    ),
-                    AGC_HINT,
-                    |ui| {
-                        self.agc_control(ui);
-                    },
-                );
-            }
-            g.row(
-                "Peak",
-                if clipping {
-                    theme::Caption::Alert(theme::Alert::Warning, CLIPPING_WORDS)
-                } else {
-                    theme::Caption::Text(BAND_WORDS)
-                },
-                PEAK_HINT,
-                |ui| {
-                    self.peak_control(ui, 240.0);
-                },
-            );
-        });
-        self.hearing_group(ui);
-    }
-
-    /// Settings > Microphone > Hearing (Hugh on #2236): the output the
+    /// Settings > Stations > Hearing (Hugh on #2236): the output the
     /// microphone is heard on, and how loud. The Listen card's headphones
     /// icon switches it.
     pub(super) fn hearing_group(&mut self, ui: &mut egui::Ui) {
@@ -1249,11 +1183,11 @@ pub(super) struct SettingsFit {
     pub(super) room_h: f32,
 }
 
-/// Settings > Microphone > Hearing's Output caption, and the warning in
+/// Settings > Stations > Hearing's Output caption, and the warning in
 /// the headphones icon's hover (Hugh on #2236).
 pub(super) const WHINE_WORDS: &str =
     "Headphones hear the reduction once Listen finds the whine. Readings use it from the next Listen.";
-const WHINE_HINT: &str = "Reduces steady high-pitched noise from some USB watch stands";
+pub(super) const WHINE_HINT: &str = "Reduces steady high-pitched noise from some USB watch stands";
 const SPEAKERS_WORDS: &str = "Speakers near the microphone are heard too: use headphones.";
 const OUTPUT_HINT: &str = "Where you hear the microphone";
 const VOLUME_HINT: &str = "How loud you hear the microphone";

@@ -1517,7 +1517,7 @@ fn the_maps_show_one_map_at_a_time_and_share_it() {
     );
 }
 
-/// Settings > Microphone puts the menu on its own line under its name, the
+/// Settings > Stations puts the menu on its own line under its name, the
 /// group's width, for every device: a long name shows whole where it fits,
 /// and one too long is cut in the middle, keeping its end.
 #[test]
@@ -1535,7 +1535,7 @@ fn the_microphone_menu_has_its_own_line_and_cuts_a_name_in_the_middle() {
                 ..Default::default()
             };
             let out = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.microphone_page(ui));
+                egui::CentralPanel::default().show(ctx, |ui| app.stations_page(ui));
             });
             all = out
                 .shapes

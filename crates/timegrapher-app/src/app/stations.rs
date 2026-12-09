@@ -1,0 +1,837 @@
+//! Settings › Stations (#1862 PR 5, rebuilt per #3030): a station is one
+//! microphone and the watch on it, with a name of its own. Each station's
+//! microphone, its name and whether it has been set up are the station's;
+//! the clocks kept, Automatic Gain and Reduce USB Whine stay kept by input,
+//! so they follow the microphone to whichever station has it. The bench
+//! listens for one station; the others are kept for their own benches
+//! (#1862 PR 6 on).
+
+use super::settings_pane::{WHINE_HINT, WHINE_WORDS};
+use super::*;
+
+impl TimegrapherApp {
+    /// The station the bench listens for.
+    pub(super) fn station(&self) -> &Station {
+        &self.stations[self.bench.station]
+    }
+
+    /// The station the bench listens for, to change.
+    pub(super) fn station_mut(&mut self) -> &mut Station {
+        let i = self.bench.station;
+        &mut self.stations[i]
+    }
+
+    /// Station `i`'s microphone: for the bench's station, the one picked
+    /// on the bench.
+    pub(super) fn station_mic(&self, i: usize) -> Option<&str> {
+        match i == self.bench.station {
+            true => self.bench.recording.device.as_deref(),
+            false => self.stations[i].mic.as_deref(),
+        }
+    }
+
+    /// The stations as the settings keep them, the bench's with the
+    /// microphone picked on it.
+    pub(super) fn stations_kept(&self) -> Vec<Station> {
+        let mut kept = self.stations.clone();
+        kept[self.bench.station].mic = self.bench.recording.device.clone();
+        kept
+    }
+
+    /// The first station, written in the keys builds before Stations
+    /// read, and the stations to write beside them: none while there is
+    /// one station called by its number, which those keys hold whole.
+    pub(super) fn stations_written(&self) -> (Station, Vec<Station>) {
+        let kept = self.stations_kept();
+        let first = kept[0].clone();
+        match kept.as_slice() {
+            [only] if only.name == Station::default().name => (first, Vec::new()),
+            _ => (first, kept),
+        }
+    }
+
+    /// Put back the stations `kept`, and how the microphone was heard
+    /// (#2236). For settings kept before Stations (none), the first is
+    /// made from the microphone and its set-up as they kept them,
+    /// `legacy`. The bench listens for the first.
+    pub(super) fn restore_stations(
+        &mut self,
+        kept: Vec<Station>,
+        (mic, mic_set_up, setup_declined): (Option<String>, bool, bool),
+        hearing: HearingSettings,
+    ) {
+        self.stations = match kept.is_empty() {
+            true => vec![Station {
+                mic,
+                mic_set_up,
+                setup_declined,
+                ..Station::default()
+            }],
+            false => kept,
+        };
+        self.bench.station = 0;
+        self.restore_microphone(self.stations[0].mic.clone(), hearing);
+    }
+
+    /// Station `i`'s name as shown: "Station 2" while it is left empty.
+    pub(super) fn station_title(&self, i: usize) -> String {
+        match self.stations[i].name.trim() {
+            "" => Station::named(i + 1).name,
+            name => name.to_string(),
+        }
+    }
+
+    /// The station, other than `except`, whose microphone is `id`: its
+    /// name as shown. One microphone serves one station.
+    pub(super) fn mic_held_by(&self, id: &str, except: usize) -> Option<String> {
+        (0..self.stations.len())
+            .find(|&j| j != except && self.station_mic(j) == Some(id))
+            .map(|j| self.station_title(j))
+    }
+
+    /// The bench's microphone, as its menu names it.
+    pub(super) fn picked_label(&self) -> String {
+        self.mic_label(self.bench.station)
+    }
+
+    /// How station `station`'s menu names its microphone, one rule for
+    /// every station: as the menu offers it; a microphone listed only
+    /// under Show Every Input by its name and id; before the inputs are
+    /// listed, the one kept by its ALSA name where its id is one (Core
+    /// Audio's and WASAPI's are not). Listed and gone, the bench's asks
+    /// for another ("Choose a Microphone"), as Rescan moves it; another
+    /// station keeps its choice, "(not connected)" (Walter 180). None:
+    /// the bench listens to the System Default.
+    pub(super) fn mic_label(&self, station: usize) -> String {
+        let bench = station == self.bench.station;
+        let rec = &self.bench.recording;
+        let listed = rec.devices_listed;
+        let Some(id) = self.station_mic(station) else {
+            return match bench && !listed {
+                true => "System Default".to_string(),
+                false => "Choose a Microphone".to_string(),
+            };
+        };
+        if let Some(c) = self.input_choices().into_iter().find(|c| c.id == id) {
+            return c.label;
+        }
+        if let Some(d) = rec.devices.iter().find(|d| d.id == id) {
+            return format!("{} ({})", d.name, d.id);
+        }
+        let name = match (id.strip_prefix("alsa:"), bench) {
+            (Some(name), _) => name,
+            (None, true) => "The Microphone Used Last",
+            (None, false) => "The Microphone Kept",
+        };
+        match (listed, bench) {
+            (false, _) => name.to_string(),
+            (true, true) => "Choose a Microphone".to_string(),
+            (true, false) => format!("{name} (not connected)"),
+        }
+    }
+
+    /// The first microphone listed that no station but `station` has.
+    pub(super) fn first_free_mic(&self, station: usize) -> Option<String> {
+        capture::choices(&self.bench.recording.devices)
+            .into_iter()
+            .map(|c| c.id)
+            .find(|id| self.mic_held_by(id, station).is_none())
+    }
+
+    /// Add Station: a new station named "Station N" by the first number
+    /// no station is shown as, on the first microphone listed that no station
+    /// has, none when every one is taken or none are listed yet.
+    pub(super) fn add_station(&mut self) {
+        let n = (1..)
+            .find(|n| {
+                let name = Station::named(*n).name;
+                !(0..self.stations.len()).any(|j| self.station_title(j) == name)
+            })
+            .unwrap_or(1);
+        let new = self.stations.len();
+        let mic = self.first_free_mic(new);
+        self.stations.push(Station {
+            mic,
+            ..Station::named(n)
+        });
+        applog::info(&format!("station added: {}", self.station_title(new)));
+    }
+
+    /// Remove station `i`, unless it is the bench's or the only one.
+    pub(super) fn remove_station(&mut self, i: usize) {
+        if i == self.bench.station || self.stations.len() < 2 {
+            return;
+        }
+        applog::info(&format!("station removed: {}", self.station_title(i)));
+        self.stations.remove(i);
+        if i < self.bench.station {
+            self.bench.station -= 1;
+        }
+    }
+
+    /// The bench's microphone menu ([`Self::station_menu`]).
+    pub(super) fn device_menu(&mut self, ui: &mut egui::Ui, w: f32, middle: bool) {
+        self.station_menu(ui, w, middle, self.bench.station);
+    }
+
+    /// Station `station`'s microphone menu with Rescan after it, `w` wide;
+    /// a name too long for it cut in the middle where `middle`, else at
+    /// its end. A microphone another station has is greyed, with which.
+    pub(super) fn station_menu(&mut self, ui: &mut egui::Ui, w: f32, middle: bool, station: usize) {
+        let choices = self.input_choices();
+        let listed = self.bench.recording.devices_listed;
+        let bench = station == self.bench.station;
+        let sel = self.mic_label(station);
+        let held: Vec<Option<String>> = (choices.iter())
+            .map(|c| self.mic_held_by(&c.id, station))
+            .collect();
+        let before = self.station_mic(station).map(str::to_string);
+        let mut pick = before.clone();
+        let salt = match bench {
+            true => "device".to_string(),
+            false => format!("device {station}"),
+        };
+        let about = match bench {
+            true => {
+                "The microphone to listen to. Show Every Input, below, lists every \
+                     device the system offers."
+            }
+            false => "The microphone this station's watch sits on.",
+        };
+        let mut opened = false;
+        let row = egui::vec2(w, ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(
+            row,
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                // Kept to the pane's width, the name cut short to fit: a
+                // combo box in a row is otherwise as wide as its words, and a
+                // long name (as macOS gives) widens the whole pane past its
+                // card. Rescan is laid first, from the right, so the box takes
+                // what is left of the row.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                if ui
+                    .add(egui::Button::new("Rescan").wrap_mode(egui::TextWrapMode::Extend))
+                    .on_hover_text("Look for microphones again, after plugging one in")
+                    .clicked()
+                {
+                    self.rescan();
+                }
+                let full = sel.clone();
+                let box_w = ui.available_width().max(60.0);
+                // Cut in the middle where it can't show whole: similar
+                // devices often differ only at the end.
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let shown = if !middle {
+                    sel.clone()
+                } else {
+                    theme::middle_cut(
+                        ui,
+                        &sel,
+                        &font,
+                        box_w - 2.0 * ui.spacing().icon_width - 12.0,
+                    )
+                };
+                egui::ComboBox::from_id_salt(salt)
+                    .selected_text(shown)
+                    .width(box_w)
+                    .show_ui(ui, |ui| {
+                        opened = true;
+                        if !listed {
+                            ui.weak("Looking for microphones…");
+                        }
+                        for (c, held) in choices.iter().zip(&held) {
+                            let r = ui.add_enabled_ui(held.is_none(), |ui| {
+                                ui.selectable_value(&mut pick, Some(c.id.clone()), &c.label)
+                            });
+                            let r = match held {
+                                Some(by) => r
+                                    .inner
+                                    .on_disabled_hover_text(format!("{by} has this microphone")),
+                                None => r.inner,
+                            };
+                            if !c.detail.is_empty() {
+                                r.on_hover_text(&c.detail);
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(format!("{full}\n\n{about}"));
+            },
+        );
+        // Only a pick in the menu is written: Rescan in the row may have
+        // moved the bench's own meanwhile (#2733, Vernon 234).
+        if pick != before {
+            match bench {
+                true => self.bench.recording.device = pick,
+                false => self.stations[station].mic = pick,
+            }
+        }
+        if opened && !listed {
+            self.ensure_devices();
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Settings › Stations: each station's group, Add Station, then the
+    /// level of the one listening and Hearing (#2236). Quartz Correction is
+    /// a page of its own (#2965).
+    pub(super) fn stations_page(&mut self, ui: &mut egui::Ui) {
+        self.refresh_gain();
+        let mut remove = None;
+        for i in 0..self.stations.len() {
+            if i == self.bench.station {
+                self.bench_station_group(ui);
+            } else if self.other_station_group(ui, i) {
+                remove = Some(i);
+            }
+        }
+        if let Some(i) = remove {
+            self.remove_station(i);
+        }
+        ui.add_space(2.0);
+        if ui
+            .add(theme::secondary(ui, "Add Station"))
+            .on_hover_text(ADD_STATION_HINT)
+            .clicked()
+        {
+            self.add_station();
+        }
+        ui.add_space(6.0);
+        self.level_group(ui);
+        self.hearing_group(ui);
+    }
+
+    /// Station `i`'s Name row.
+    fn station_name_row(&mut self, g: &mut theme::Group<'_>, i: usize) {
+        let hint = Station::named(i + 1).name;
+        g.row("Name", theme::Caption::None, NAME_HINT, |ui| {
+            // The row lays its control in the width it took last frame:
+            // the box asks for its own.
+            ui.set_min_width(STATION_NAME_W);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.stations[i].name)
+                    .hint_text(hint)
+                    .desired_width(STATION_NAME_W),
+            )
+            .on_hover_text(NAME_HINT)
+        });
+    }
+
+    /// The bench's station: its name, the microphone listened to, Reduce
+    /// USB Whine and Show Every Input.
+    fn bench_station_group(&mut self, ui: &mut egui::Ui) {
+        let input_fault = self.bench.recording.input_fault.clone();
+        let opening = self.opening_input();
+        let i = self.bench.station;
+        theme::group(ui, &self.station_title(i), None, |g| {
+            self.station_name_row(g, i);
+            let hint = "The microphone to listen to. Show Every Input lists every device the \
+                        system offers.";
+            // The menu on its own line, the group's width, whatever the
+            // device: a long name moves nothing.
+            // An earlier failure isn't this opening's (#2733).
+            let caption = match &input_fault {
+                _ if opening => theme::Caption::Text(recording::opening::OPENING_TEXT),
+                Some(f) => theme::Caption::Alert(theme::Alert::Warning, f),
+                None => theme::Caption::Text("The input the watch sits on."),
+            };
+            g.row_under("Microphone", caption, hint, |ui| {
+                self.input_menu(ui, ui.available_width(), true);
+            });
+            let key = Some(self.whine_key());
+            g.row(
+                "Reduce USB Whine",
+                theme::Caption::Text(WHINE_WORDS),
+                WHINE_HINT,
+                |ui| self.whine_control(ui, key),
+            );
+            let hint = "List every device the system offers in the microphone menu, with its id";
+            g.row(
+                "Show Every Input",
+                theme::Caption::Text("Lists every device the system offers, with its id."),
+                hint,
+                |ui| theme::switch(ui, &mut self.bench.recording.all_inputs).on_hover_text(hint),
+            );
+        });
+    }
+
+    /// Another station `i`: its name, its microphone, Reduce USB Whine for
+    /// that microphone, and Remove Station. True when Remove is pressed.
+    fn other_station_group(&mut self, ui: &mut egui::Ui, i: usize) -> bool {
+        let mut remove = false;
+        // Until several benches listen (#1862 PR 6 on), only the bench's
+        // station does: said under each other one (Hugh 144).
+        let later = format!(
+            "Kept for later. For now only {} listens.",
+            self.station_title(self.bench.station)
+        );
+        theme::group(ui, &self.station_title(i), None, |g| {
+            self.station_name_row(g, i);
+            g.row_under(
+                "Microphone",
+                theme::Caption::Text(&later),
+                OTHER_MIC_HINT,
+                |ui| self.station_menu(ui, ui.available_width(), true, i),
+            );
+            let key = self.stations[i].mic.clone();
+            g.row(
+                "Reduce USB Whine",
+                theme::Caption::Text(WHINE_WORDS),
+                WHINE_HINT,
+                |ui| self.whine_control(ui, key),
+            );
+            g.whole(|ui| {
+                remove = ui
+                    .add(theme::secondary(ui, "Remove Station"))
+                    .on_hover_text(REMOVE_HINT)
+                    .clicked();
+            });
+        });
+        remove
+    }
+
+    /// The level of the input listening: Input Level, Automatic Gain where
+    /// the input has it, and Peak. Named for its station once there are
+    /// several.
+    fn level_group(&mut self, ui: &mut egui::Ui) {
+        let gain_error = self.bench.recording.meter.gain_error.clone();
+        let agc = self.agc_message();
+        let clipping = self.running() && self.clipping();
+        let title = match self.stations.len() {
+            1 => "Level".to_string(),
+            _ => format!("Level: {}", self.station_title(self.bench.station)),
+        };
+        theme::group(ui, &title, None, |g| {
+            g.row(
+                "Input Level",
+                match &gain_error {
+                    Some(e) => theme::Caption::Alert(theme::Alert::Bad, e),
+                    None => theme::Caption::Text("Set it so the peaks sit in the shaded band."),
+                },
+                LEVEL_HINT,
+                |ui| {
+                    self.level_control(ui, LEVEL_W);
+                },
+            );
+            if self.bench.recording.meter.agc_read.is_some() {
+                g.row(
+                    "Automatic Gain",
+                    theme::Caption::Alert(
+                        theme::Alert::Warning,
+                        agc.as_deref().unwrap_or(AGC_WARNING),
+                    ),
+                    AGC_HINT,
+                    |ui| {
+                        self.agc_control(ui);
+                    },
+                );
+            }
+            g.row(
+                "Peak",
+                if clipping {
+                    theme::Caption::Alert(theme::Alert::Warning, CLIPPING_WORDS)
+                } else {
+                    theme::Caption::Text(BAND_WORDS)
+                },
+                PEAK_HINT,
+                |ui| {
+                    self.peak_control(ui, LEVEL_W);
+                },
+            );
+        });
+    }
+}
+
+/// The width of the Input Level slider and the Peak meter.
+const LEVEL_W: f32 = 240.0;
+
+/// The width of a station's Name box.
+const STATION_NAME_W: f32 = 240.0;
+
+const NAME_HINT: &str = "What this station is called. Empty, it is called by its number.";
+
+const OTHER_MIC_HINT: &str =
+    "The microphone this station's watch sits on. A microphone another station has is \
+     greyed out.";
+
+const ADD_STATION_HINT: &str =
+    "Add a station for another watch, on the first microphone no station has yet";
+
+const REMOVE_HINT: &str = "Forget this station's name and microphone choice. Nothing recorded is \
+                           touched.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::{painted_text, screen, themed};
+
+    /// Three inputs, a, b and c, listed.
+    fn three() -> TimegrapherApp {
+        let device = |id: &str, name: &str| InputDevice {
+            id: id.into(),
+            name: name.into(),
+            manufacturer: None,
+            is_default: false,
+            default_config: None,
+            supported: Vec::new(),
+        };
+        let mut app = TimegrapherApp::with_devices(
+            vec![
+                device("coreaudio:a", "A Mic"),
+                device("coreaudio:b", "B Mic"),
+                device("coreaudio:c", "C Mic"),
+            ],
+            None,
+        );
+        app.bench.recording.devices_listed = true;
+        app
+    }
+
+    /// Settings kept before Stations make the first station from the
+    /// microphone and its set-up as they kept them, and the app opens
+    /// listening on it; kept again, the stations are written with the
+    /// first's microphone where those builds read it.
+    #[test]
+    fn settings_kept_before_stations_make_the_first_station() {
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        let o = v.as_object_mut().unwrap();
+        o.remove("stations");
+        o.insert("device".into(), "coreaudio:b".into());
+        o.insert("mic_set_up".into(), true.into());
+        let older: Settings = serde_json::from_value(v).unwrap();
+        let mut app = three();
+        app.apply_settings(older);
+        app.at_launch();
+        assert_eq!(app.stations.len(), 1);
+        assert_eq!(app.station_title(0), "Station 1");
+        assert_eq!(app.bench.recording.device.as_deref(), Some("coreaudio:b"));
+        assert!(app.station().mic_set_up && !app.setup_sheet);
+        assert!(app.bench.recording.listen_pending);
+        // One station by its number: the older keys hold it whole.
+        let kept = app.settings();
+        assert!(kept.stations.is_empty(), "{:?}", kept.stations);
+        assert_eq!(kept.device.as_deref(), Some("coreaudio:b"));
+        assert!(kept.mic_set_up);
+        // Named, it is written as a station too, and comes back so.
+        app.stations[0].name = "Bench".into();
+        let kept = app.settings();
+        assert_eq!(kept.stations.len(), 1);
+        assert_eq!(kept.stations[0].mic.as_deref(), Some("coreaudio:b"));
+        assert!(kept.stations[0].mic_set_up);
+        let mut back = three();
+        back.apply_settings(kept);
+        assert_eq!(back.station_title(0), "Bench");
+        assert_eq!(back.bench.recording.device.as_deref(), Some("coreaudio:b"));
+    }
+
+    /// Two stations kept come back as they were, each with its own name,
+    /// microphone and set-up; the bench listens for the first, and what
+    /// builds before Stations read is the first's.
+    #[test]
+    fn stations_kept_come_back_each_its_own() {
+        let mut app = three();
+        app.bench.recording.device = Some("coreaudio:a".into());
+        app.station_mut().mic_set_up = true;
+        app.add_station();
+        app.stations[1].name = "Bench Two".into();
+        app.stations[1].setup_declined = true;
+        let kept = app.settings();
+        let mut back = three();
+        back.apply_settings(kept.clone());
+        assert_eq!(back.stations, app.stations_kept());
+        assert_eq!(back.station_title(1), "Bench Two");
+        assert_eq!(back.stations[1].mic.as_deref(), Some("coreaudio:b"));
+        assert_eq!(back.bench.station, 0);
+        assert_eq!(back.bench.recording.device.as_deref(), Some("coreaudio:a"));
+        assert_eq!(
+            (kept.device.as_deref(), kept.mic_set_up, kept.setup_declined),
+            (Some("coreaudio:a"), true, false)
+        );
+        // Legacy fields don't override the stations once there are some.
+        let mut other = kept;
+        other.device = Some("coreaudio:c".into());
+        let mut back = three();
+        back.apply_settings(other);
+        assert_eq!(back.bench.recording.device.as_deref(), Some("coreaudio:a"));
+    }
+
+    /// Add Station names the next free number and takes the first
+    /// microphone no station has, none when all are taken; one microphone
+    /// serves one station. Remove takes any station but the bench's.
+    #[test]
+    fn add_station_takes_a_free_microphone_and_the_next_name() {
+        let mut app = three();
+        app.bench.recording.device = Some("coreaudio:a".into());
+        for _ in 0..3 {
+            app.add_station();
+        }
+        let names: Vec<String> = (0..4).map(|i| app.station_title(i)).collect();
+        assert_eq!(names, ["Station 1", "Station 2", "Station 3", "Station 4"]);
+        let mics: Vec<Option<&str>> = (0..4).map(|i| app.station_mic(i)).collect();
+        assert_eq!(
+            mics,
+            [
+                Some("coreaudio:a"),
+                Some("coreaudio:b"),
+                Some("coreaudio:c"),
+                None
+            ]
+        );
+        assert_eq!(
+            app.mic_held_by("coreaudio:b", 0).as_deref(),
+            Some("Station 2")
+        );
+        assert_eq!(app.mic_held_by("coreaudio:b", 1), None, "its own");
+        assert_eq!(
+            app.mic_held_by("coreaudio:a", 1).as_deref(),
+            Some("Station 1")
+        );
+        // The bench's station and the last one stay.
+        app.remove_station(0);
+        assert_eq!(app.stations.len(), 4);
+        app.remove_station(1);
+        assert_eq!(app.stations.len(), 3);
+        assert_eq!(app.first_free_mic(0).as_deref(), Some("coreaudio:a"));
+        assert_eq!(app.first_free_mic(2).as_deref(), Some("coreaudio:b"));
+        app.add_station();
+        assert_eq!(app.station_title(3), "Station 2", "the free number again");
+        assert_eq!(app.station_mic(3), Some("coreaudio:b"));
+        // A station before the bench's removed: the bench keeps its own.
+        app.bench.station = 2;
+        app.bench.recording.device = app.stations[2].mic.take();
+        app.remove_station(0);
+        assert_eq!(app.bench.station, 1);
+        assert_eq!(app.station_title(1), "Station 4");
+        // An empty name reads as its number.
+        app.stations[0].name = "  ".into();
+        assert_eq!(app.station_title(0), "Station 1");
+        // A station shown by its number keeps that number from Add
+        // Station (Hugh 144): cleared, Station 2 is still "Station 2".
+        let mut app = three();
+        app.add_station();
+        app.stations[1].name = String::new();
+        app.add_station();
+        assert_eq!(app.station_title(1), "Station 2");
+        assert_eq!(app.station_title(2), "Station 3");
+    }
+
+    /// The inputs listed with the bench's microphone gone: the bench moves
+    /// to the first no other station has, never to one another station
+    /// has (Vernon 234).
+    #[test]
+    fn listing_never_gives_the_bench_a_microphone_another_station_has() {
+        let mut app = three();
+        app.bench.recording.device = Some("coreaudio:gone".into());
+        app.stations.push(Station {
+            mic: Some("coreaudio:a".into()),
+            ..Station::named(2)
+        });
+        let devices = app.bench.recording.devices.clone();
+        app.inputs_listed(devices);
+        assert_eq!(app.bench.recording.device.as_deref(), Some("coreaudio:b"));
+    }
+
+    /// A station with no microphone has Reduce USB Whine greyed: clicked,
+    /// it is off and nothing is kept (Vernon 234).
+    #[test]
+    fn reduce_usb_whine_is_greyed_without_a_microphone() {
+        let ctx = themed();
+        let mut app = three();
+        let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput { events, ..screen() };
+            let mut r = None;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    r = Some(app.whine_control(ui, None));
+                });
+            });
+            r.unwrap()
+        };
+        let r = frame(&mut app, vec![]);
+        assert!(!r.enabled(), "greyed");
+        let at = r.rect.center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for e in [egui::Event::PointerMoved(at), press(true), press(false)] {
+            frame(&mut app, vec![e]);
+        }
+        frame(&mut app, vec![]);
+        assert!(app.usb_whine_on.is_empty(), "{:?}", app.usb_whine_on);
+    }
+
+    /// A station's microphone kept but not in its menu is still named:
+    /// listed only under Show Every Input, by name and id; gone, as not
+    /// connected; before the inputs are listed, by its ALSA name; the
+    /// bench's, gone, asks for another (Walter 180, Vernon 234).
+    #[test]
+    fn a_kept_microphone_not_in_the_menu_is_still_named() {
+        let device = |id: &str, name: &str| InputDevice {
+            id: id.into(),
+            name: name.into(),
+            manufacturer: None,
+            is_default: false,
+            default_config: None,
+            supported: Vec::new(),
+        };
+        let mut app = three();
+        app.add_station();
+        assert_eq!(app.mic_label(1), "B Mic");
+        app.stations[1].mic = None;
+        assert_eq!(app.mic_label(1), "Choose a Microphone");
+        // Unplugged.
+        app.stations[1].mic = Some("alsa:hw:CARD=Gone,DEV=0".into());
+        assert_eq!(app.mic_label(1), "hw:CARD=Gone,DEV=0 (not connected)");
+        app.stations[1].mic = Some("coreaudio:gone".into());
+        assert_eq!(app.mic_label(1), "The Microphone Kept (not connected)");
+        // The bench's, gone, asks for another; before listing, named.
+        app.bench.recording.device = Some("coreaudio:gone".into());
+        assert_eq!(app.mic_label(0), "Choose a Microphone");
+        app.bench.recording.devices_listed = false;
+        assert_eq!(app.mic_label(0), "The Microphone Used Last");
+        app.stations[1].mic = Some("alsa:hw:CARD=Gone,DEV=0".into());
+        assert_eq!(app.mic_label(1), "hw:CARD=Gone,DEV=0");
+        // Listed, but offered only under Show Every Input.
+        let mut app = TimegrapherApp::with_devices(
+            vec![
+                device("alsa:default", "Default"),
+                device("alsa:hw:CARD=A,DEV=0", "A Mic"),
+                device("alsa:pulse", "PulseAudio Sound Server"),
+            ],
+            None,
+        );
+        app.bench.recording.devices_listed = true;
+        app.add_station();
+        app.stations[1].mic = Some("alsa:pulse".into());
+        assert!(!app.input_choices().iter().any(|c| c.id == "alsa:pulse"));
+        assert_eq!(app.mic_label(1), "PulseAudio Sound Server (alsa:pulse)");
+    }
+
+    /// The page: the bench's station, Add Station adding a group of its
+    /// own with Remove Station, the level named for the station listening
+    /// once there are several, and Remove taking the group away.
+    #[test]
+    fn the_stations_page_adds_and_removes_a_station() {
+        let ctx = themed();
+        let mut app = three();
+        app.bench.recording.device = Some("coreaudio:a".into());
+        app.settings_tab = Some(Tab::Stations);
+        let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput { events, ..screen() };
+            ctx.run(input, |ctx| app.settings_window(ctx))
+        };
+        let click = |out: &egui::FullOutput, words: &str| {
+            let at = out
+                .shapes
+                .iter()
+                .find_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == words => {
+                        Some(t.pos + Vec2::new(4.0, 4.0))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no {words}: {}", painted_text(out)));
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            vec![
+                vec![egui::Event::PointerMoved(at)],
+                vec![press(true)],
+                vec![press(false)],
+            ]
+        };
+        let mut out = frame(&mut app, vec![]);
+        for _ in 0..2 {
+            out = frame(&mut app, vec![]);
+        }
+        let text = painted_text(&out);
+        assert!(text.lines().any(|l| l == "Station 1"), "{text}");
+        assert!(text.lines().any(|l| l == "Level"), "{text}");
+        assert!(!text.contains("Remove Station"), "{text}");
+        for e in click(&out, "Add Station") {
+            out = frame(&mut app, e);
+        }
+        for _ in 0..2 {
+            out = frame(&mut app, vec![]);
+        }
+        assert_eq!(app.stations.len(), 2);
+        let text = painted_text(&out);
+        assert!(text.lines().any(|l| l == "Station 2"), "{text}");
+        assert!(text.lines().any(|l| l == "Level: Station 1"), "{text}");
+        assert!(
+            text.lines()
+                .any(|l| l == "Kept for later. For now only Station 1 listens."),
+            "{text}"
+        );
+        assert!(text.lines().any(|l| l == "B Mic"), "{text}");
+        for e in click(&out, "Remove Station") {
+            frame(&mut app, e);
+        }
+        out = frame(&mut app, vec![]);
+        assert_eq!(app.stations.len(), 1);
+        let text = painted_text(&out);
+        assert!(!text.lines().any(|l| l == "Station 2"), "{text}");
+    }
+
+    /// A station's microphone menu greys the microphone another station
+    /// has: picking it changes nothing, while a free one is taken.
+    #[test]
+    fn a_microphone_another_station_has_cant_be_picked() {
+        let ctx = themed();
+        let mut app = three();
+        app.bench.recording.device = Some("coreaudio:a".into());
+        app.add_station();
+        app.settings_tab = Some(Tab::Stations);
+        let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput { events, ..screen() };
+            ctx.run(input, |ctx| {
+                app.settings_window(ctx);
+                theme::popups_above_dialogs(ctx);
+            })
+        };
+        // The last place `words` is painted: in an open menu, its item.
+        let last = |out: &egui::FullOutput, words: &str| {
+            (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == words => {
+                        Some(t.pos + Vec2::new(4.0, 4.0))
+                    }
+                    _ => None,
+                })
+                .next_back()
+                .unwrap_or_else(|| panic!("no {words}: {}", painted_text(out)))
+        };
+        let click = |app: &mut TimegrapherApp, at: egui::Pos2| {
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(app, vec![egui::Event::PointerMoved(at)]);
+            frame(app, vec![press(true)]);
+            frame(app, vec![press(false)]);
+            frame(app, vec![]);
+            frame(app, vec![])
+        };
+        let mut out = frame(&mut app, vec![]);
+        for _ in 0..2 {
+            out = frame(&mut app, vec![]);
+        }
+        // Station 2's menu shows B Mic; open it and pick A Mic, Station 1's.
+        let out = click(&mut app, last(&out, "B Mic"));
+        let out = click(&mut app, last(&out, "A Mic"));
+        assert_eq!(app.station_mic(1), Some("coreaudio:b"), "took Station 1's");
+        assert_eq!(app.station_mic(0), Some("coreaudio:a"));
+        let out = click(&mut app, last(&out, "B Mic"));
+        click(&mut app, last(&out, "C Mic"));
+        assert_eq!(app.station_mic(1), Some("coreaudio:c"), "the free one");
+    }
+}

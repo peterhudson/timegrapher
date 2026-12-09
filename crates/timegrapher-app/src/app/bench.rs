@@ -21,6 +21,9 @@ pub(super) struct Bench {
     /// The recording on this bench: the input and its meter, listening,
     /// the live analyser, the file read and the input's clock.
     pub(super) recording: recording::Recording,
+    /// The station this bench listens for, in the app's list of stations
+    /// (#1862, #3030).
+    pub(super) station: usize,
 }
 
 impl Bench {
@@ -47,6 +50,7 @@ impl Bench {
                     .unwrap_or_default(),
                 ..Default::default()
             },
+            station: 0,
         }
     }
 }

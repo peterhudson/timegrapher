@@ -352,7 +352,7 @@ fn input_only_failure_keeps_the_existing_resume_and_save_contract() {
     std::fs::remove_dir_all(base).unwrap();
 }
 
-/// Sound that stops while listening says so in Settings > Microphone,
+/// Sound that stops while listening says so in Settings > Stations,
 /// as an input that won't open does.
 #[test]
 fn sound_that_stops_while_listening_says_so_in_the_microphone_row() {
