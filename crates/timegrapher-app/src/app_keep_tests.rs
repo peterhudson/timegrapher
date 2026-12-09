@@ -2672,7 +2672,7 @@ fn keep_analysis_only_keeps_no_sound() {
         app.start_take_keep(take.clone());
         let t = Instant::now();
         while app.bench.keeping.take_keep.is_some() && t.elapsed().as_secs() < 120 {
-            app.poll_take_keep();
+            app.poll();
             std::thread::sleep(Duration::from_millis(20));
         }
     };
