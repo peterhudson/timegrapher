@@ -222,6 +222,13 @@ impl TimegrapherApp {
         self.put_take_breaks(None, None);
         self.bench.take.masking = false;
         self.bench.take.brush = None;
+        // Read through the input's Reduce USB Whine as Listen starts, for
+        // the whole take (Norm on #3015, Q4).
+        let key = c.device_id.clone().unwrap_or_else(|| self.whine_key());
+        self.bench.take.usb_whine = match self.usb_whine_on.contains(&key) {
+            true => timegrapher_core::whine::UsbWhine::V2,
+            false => timegrapher_core::whine::UsbWhine::Off,
+        };
         self.reset_session(
             c.sample_rate,
             format!("{label} at {} Hz, {}-bit", c.sample_rate, c.bits),
@@ -268,6 +275,7 @@ impl TimegrapherApp {
         self.bench.recording.hearing.let_go();
         self.bench.recording.capture = Some(c);
         self.apply_agc();
+        self.apply_whine_to_hearing();
     }
 
     /// The paused session carried on with `c`, just opened as `device`.
@@ -300,6 +308,7 @@ impl TimegrapherApp {
         self.bench.recording.hearing.let_go();
         self.bench.recording.capture = Some(c);
         self.apply_agc();
+        self.apply_whine_to_hearing();
     }
 }
 
@@ -591,6 +600,98 @@ mod tests {
         assert!(app.running(), "{:?}", app.message);
         let shown = &app.bench.recording.clock_track.as_ref().unwrap().shown;
         assert_eq!(shown, "Input A");
+        app.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Listen reads the take through the input's Reduce USB Whine as it
+    /// starts (#3015): the readings use it, and session.toml says so; an
+    /// input without it set is read as it came.
+    #[test]
+    fn listen_reads_through_the_inputs_usb_whine_choice() {
+        use timegrapher_core::whine::UsbWhine;
+        for (on, want) in [(true, UsbWhine::V2), (false, UsbWhine::Off)] {
+            let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+            app.bench.recording.device = Some("b".into());
+            if on {
+                app.usb_whine_on = vec!["b".into()];
+            }
+            let (tx, rx) = channel();
+            app.put_opening(Opening {
+                device: app.bench.recording.device.clone(),
+                away: Away::on(rx),
+                open_for: OpenFor::Start(clockstore::ClockStore::default()),
+                then: Vec::new(),
+            });
+            let dir = base(&format!("whine-{on}"));
+            let (c, _audio) = quiet_input(&dir);
+            tx.send(Ok(c)).unwrap();
+            app.poll();
+            assert!(app.running(), "{:?}", app.message);
+            assert_eq!(app.bench.take.usb_whine, want);
+            assert_eq!(app.open_inputs(&[], &[]).usb_whine, want);
+            assert_eq!(
+                app.take_manifest().usb_whine,
+                on.then_some(UsbWhine::V2),
+                "session.toml"
+            );
+            // Switched the other way mid-take: heard at once, but the take
+            // reads and is saved as Listen set it (Norm 161 on #3028).
+            app.usb_whine_on = if on { Vec::new() } else { vec!["b".into()] };
+            app.apply_whine_to_hearing();
+            assert_eq!(app.open_inputs(&[], &[]).usb_whine, want);
+            assert_eq!(app.take_manifest().usb_whine, on.then_some(UsbWhine::V2));
+            app.stop();
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// Listen with Reduce USB Whine off still finds the whine for the
+    /// headphones (Walter 179, Hugh 143 on #3028): after the first 10 s
+    /// block that shows the lines, the reading names their r, so the
+    /// switch turned on mid-take is heard; the take reads as it came.
+    #[test]
+    fn listen_with_the_switch_off_finds_the_whine_for_the_headphones() {
+        use timegrapher_core::capture::{Block, Event};
+        use timegrapher_core::synth::{generate, SynthConfig};
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        let (tx, rx) = channel();
+        app.put_opening(Opening {
+            device: None,
+            away: Away::on(rx),
+            open_for: OpenFor::Start(clockstore::ClockStore::default()),
+            then: Vec::new(),
+        });
+        let dir = base("whine-found");
+        let (c, audio) = quiet_input(&dir);
+        tx.send(Ok(c)).unwrap();
+        app.poll();
+        assert!(app.running(), "{:?}", app.message);
+        assert!(app.bench.take.usb_whine.is_off());
+        let cfg = SynthConfig {
+            duration_s: 12.0,
+            bph: 28_800,
+            ..Default::default()
+        };
+        let mut x = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+        for (i, v) in x.iter_mut().enumerate() {
+            let t = i as f64 / 48_000.0;
+            *v += (1..=8)
+                .map(|k| 0.002 * (std::f64::consts::TAU * 1000.0 * k as f64 * t).sin())
+                .sum::<f64>() as f32;
+        }
+        let live = |app: &TimegrapherApp| app.bench.recording.live.as_ref().unwrap().whine_ratio();
+        for (k, samples) in x.chunks(4800).enumerate() {
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(100 * k as u64);
+            let samples = samples.to_vec();
+            audio.send(Event::Audio(Block { samples, at })).unwrap();
+            while app.poll_for(std::time::Duration::from_secs(60)) > 0 {}
+            if k < 99 {
+                assert_eq!(live(&app), None, "block {k}");
+            }
+        }
+        let r = live(&app).expect("found after the first 10 s");
+        assert!((r - 1.0).abs() < 1e-6, "r {r}");
         app.stop();
         let _ = std::fs::remove_dir_all(dir);
     }

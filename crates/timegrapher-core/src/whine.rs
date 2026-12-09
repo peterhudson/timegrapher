@@ -202,10 +202,16 @@ pub struct Canceller {
     mode: Mode,
     /// Samples taken in so far.
     at: u64,
-    /// The sound as it came since the block, or the warm-up, began.
+    /// The sound as it came since the block began.
     gathered: Vec<f32>,
+    /// The warm-up's least-squares sums, taken a sample at a time as it
+    /// comes so no one block does the whole fit (Norm 161 on #3028).
+    warming: Option<Sums>,
     /// A step of r named by the blocks in a row so far, and how many.
     step: Option<(f64, usize)>,
+    /// Whether r is found from the sound ([`Canceller::new`]), or only
+    /// given ([`Canceller::following`]).
+    seeks: bool,
 }
 
 impl Canceller {
@@ -223,8 +229,47 @@ impl Canceller {
             mode: Mode::Seeking,
             at: 0,
             gathered: Vec::new(),
+            warming: None,
             step: None,
+            seeks: true,
         }
+    }
+
+    /// A canceller that never looks for r itself but takes it from
+    /// [`Canceller::follow`]: the one the microphone is heard through,
+    /// given the r its reading has found, so no block is searched where
+    /// the sound is played. Nothing is taken out until r is given; then
+    /// the amplitudes are fitted over [`USB_WHINE_WARM_S`] and the
+    /// subtraction ramps in.
+    pub fn following(fs: f64) -> Self {
+        Canceller {
+            seeks: false,
+            ..Self::new(fs)
+        }
+    }
+
+    /// For [`Canceller::following`]: follow the lines at `r` from the next
+    /// sample, retuned in place, each line's phase kept, where r was
+    /// already given; warmed and ramped in where it was not.
+    pub fn follow(&mut self, r: f64) {
+        match self.r {
+            Some(now) if now == r => {}
+            Some(_) => self.retune(r),
+            None => {
+                self.r = Some(r);
+                self.lines = Self::freqs(self.fs, r)
+                    .into_iter()
+                    .map(|f| Line::new(f, self.fs))
+                    .collect();
+                self.warm_again();
+            }
+        }
+    }
+
+    /// The r in use, the USB frame clock against the sound card's, once
+    /// found: never a clock reading ([`crate::usbclock`] is that).
+    pub fn ratio(&self) -> Option<f64> {
+        self.r
     }
 
     /// The lines' frequencies at ratio `r`, below half the sample rate.
@@ -253,13 +298,13 @@ impl Canceller {
     /// found, the block being gathered starts again here. A cut where
     /// nothing has come since the last is that one.
     pub fn cut_here(&mut self) {
-        if self.gathered.is_empty() && !self.running() {
+        if self.gathered.is_empty() && self.warming.is_none() && !self.running() {
             return;
         }
         self.gathered.clear();
         self.step = None;
         if self.r.is_some() {
-            self.mode = Mode::Warming;
+            self.warm_again();
         } else {
             self.mode = Mode::Seeking;
         }
@@ -282,7 +327,13 @@ impl Canceller {
     fn sample(&mut self, v: f32) -> f32 {
         self.at += 1;
         let x = f64::from(v);
-        self.gathered.push(v);
+        // The warm-up is summed as it comes; a follower searches no block.
+        if matches!(self.mode, Mode::Warming) {
+            let n = self.lines.len();
+            (self.warming.get_or_insert_with(|| Sums::new(n))).add(v, &self.lines);
+        } else if self.seeks {
+            self.gathered.push(v);
+        }
         let y = match self.mode {
             Mode::Seeking | Mode::Warming => {
                 for l in &mut self.lines {
@@ -330,7 +381,10 @@ impl Canceller {
                     None => self.gathered.clear(),
                 }
             }
-            Mode::Warming if self.gathered.len() == self.warm => self.warm_on_gathered(),
+            Mode::Warming if self.warming.as_ref().is_some_and(|w| w.n == self.warm) => {
+                let sums = self.warming.take().expect("summed");
+                self.warm_on(sums);
+            }
             _ => {}
         }
     }
@@ -339,9 +393,20 @@ impl Canceller {
     /// squares at the r in use, their phases set to run on from the next
     /// sample; then the subtraction ramps in.
     fn warm_on_gathered(&mut self) {
-        let n = self.gathered.len();
         let steps: Vec<f64> = self.lines.iter().map(|l| l.step).collect();
-        let a = fit(&self.gathered, &steps);
+        let mut sums = Sums::new(steps.len());
+        for &v in &self.gathered {
+            sums.add_at(v, &steps);
+        }
+        self.warm_on(sums);
+    }
+
+    /// The lines' amplitudes from the least-squares `sums` of the sound
+    /// just before the next sample, their phases set to run on from it;
+    /// then the subtraction ramps in.
+    fn warm_on(&mut self, sums: Sums) {
+        let n = sums.n;
+        let a = sums.solve();
         for (l, a) in self.lines.iter_mut().zip(a) {
             // The fit's phase is 0 at the first sample gathered; the next
             // sample is `n` steps on.
@@ -379,6 +444,14 @@ impl Canceller {
         }
         self.step = None;
         self.retune(new);
+        self.warm_again();
+    }
+
+    /// Fit the lines' amplitudes again, from the next sample, over
+    /// [`USB_WHINE_WARM_S`], nothing taken out meanwhile.
+    fn warm_again(&mut self) {
+        self.gathered.clear();
+        self.warming = None;
         self.mode = Mode::Warming;
     }
 
@@ -387,12 +460,6 @@ impl Canceller {
         for (l, f) in self.lines.iter_mut().zip(Self::freqs(self.fs, r)) {
             l.retune(f, self.fs);
         }
-    }
-
-    /// The r in use, for the tests: never a clock reading.
-    #[cfg(test)]
-    pub(crate) fn ratio(&self) -> Option<f64> {
-        self.r
     }
 
     /// A canceller already following lines at `r`, from nothing, the
@@ -413,8 +480,60 @@ impl Canceller {
     }
 }
 
+/// The lines' r looked for in sound read with the filter off, for what is
+/// heard to follow it (Hugh 143 on #3028): each [`BLOCK_S`] block as it
+/// came names r where [`estimate`] finds the lines, the latest kept.
+/// Nothing is taken out of anything.
+#[derive(Debug, Clone)]
+pub struct Finder {
+    fs: f64,
+    block: usize,
+    gathered: Vec<f32>,
+    r: Option<f64>,
+}
+
+impl Finder {
+    pub fn new(fs: f64) -> Self {
+        Finder {
+            fs,
+            block: (BLOCK_S * fs).round() as usize,
+            gathered: Vec::new(),
+            r: None,
+        }
+    }
+
+    /// Take in `x`, sound as it came, looking for the lines in each block
+    /// as it fills.
+    pub fn push(&mut self, mut x: &[f32]) {
+        while !x.is_empty() {
+            let n = (self.block - self.gathered.len()).min(x.len());
+            self.gathered.extend_from_slice(&x[..n]);
+            x = &x[n..];
+            if self.gathered.len() == self.block {
+                if let Some(r) = estimate(&self.gathered, self.fs) {
+                    self.r = Some(r);
+                }
+                self.gathered.clear();
+            }
+        }
+    }
+
+    /// A break: the block being gathered starts again; r is kept.
+    pub fn cut_here(&mut self) {
+        self.gathered.clear();
+    }
+
+    /// The r the latest block that named one found.
+    pub fn ratio(&self) -> Option<f64> {
+        self.r
+    }
+}
+
 /// The amplitudes `a_k` that best fit `x` as Σ 2 Re(a_k e^{j2π s_k n}),
-/// n from 0, by least squares, for lines of `steps` cycles a sample.
+/// n from 0, by least squares, for lines of `steps` cycles a sample, the
+/// whole fit at once: the fit as it was before [`Sums`], kept for the
+/// test that the sums give it to the bit.
+#[cfg(test)]
 fn fit(x: &[f32], steps: &[f64]) -> Vec<Complex<f64>> {
     let m = 2 * steps.len();
     let mut ata = vec![0.0f64; m * m];
@@ -439,10 +558,83 @@ fn fit(x: &[f32], steps: &[f64]) -> Vec<Complex<f64>> {
         }
     }
     let c = solve(ata, atb, m);
-    // c_cos cos θ + c_sin sin θ = 2 Re(a e^{jθ}) where a = (c_cos − j c_sin) / 2.
     (0..steps.len())
         .map(|k| Complex::new(c[2 * k] / 2.0, -c[2 * k + 1] / 2.0))
         .collect()
+}
+
+/// The least-squares sums `AᵀA` and `Aᵀx` of a fit of lines to sound,
+/// taken a sample at a time, its n from 0 at the first: the same sums in
+/// the same order however the sound comes.
+#[derive(Debug, Clone)]
+struct Sums {
+    m: usize,
+    ata: Vec<f64>,
+    atb: Vec<f64>,
+    row: Vec<f64>,
+    /// Samples summed so far.
+    n: usize,
+}
+
+impl Sums {
+    fn new(lines: usize) -> Self {
+        let m = 2 * lines;
+        Sums {
+            m,
+            ata: vec![0.0; m * m],
+            atb: vec![0.0; m],
+            row: vec![0.0; m],
+            n: 0,
+        }
+    }
+
+    /// The next sample `v`, for `lines`.
+    fn add(&mut self, v: f32, lines: &[Line]) {
+        for (k, l) in lines.iter().enumerate() {
+            self.set_row(k, l.step);
+        }
+        self.sum_row(v);
+    }
+
+    /// The next sample `v`, for lines of `steps` cycles a sample.
+    fn add_at(&mut self, v: f32, steps: &[f64]) {
+        for (k, &s) in steps.iter().enumerate() {
+            self.set_row(k, s);
+        }
+        self.sum_row(v);
+    }
+
+    fn set_row(&mut self, k: usize, s: f64) {
+        let (sin, cos) = (TAU * (self.n as f64 * s).fract()).sin_cos();
+        self.row[2 * k] = cos;
+        self.row[2 * k + 1] = sin;
+    }
+
+    fn sum_row(&mut self, v: f32) {
+        let m = self.m;
+        for i in 0..m {
+            self.atb[i] += self.row[i] * f64::from(v);
+            for j in i..m {
+                self.ata[i * m + j] += self.row[i] * self.row[j];
+            }
+        }
+        self.n += 1;
+    }
+
+    /// The amplitudes `a_k` the sums name.
+    fn solve(mut self) -> Vec<Complex<f64>> {
+        let m = self.m;
+        for i in 0..m {
+            for j in 0..i {
+                self.ata[i * m + j] = self.ata[j * m + i];
+            }
+        }
+        let c = solve(self.ata, self.atb, m);
+        // c_cos cos θ + c_sin sin θ = 2 Re(a e^{jθ}) where a = (c_cos − j c_sin) / 2.
+        (0..m / 2)
+            .map(|k| Complex::new(c[2 * k] / 2.0, -c[2 * k + 1] / 2.0))
+            .collect()
+    }
 }
 
 /// `a x = b`, `a` being `m` × `m`, by Gaussian elimination with partial

@@ -293,6 +293,22 @@ impl Capture {
         }
         Ok(Ear::open(self.tap.clone(), volume))
     }
+
+    /// Hear the microphone through the USB whine filter, or as it came
+    /// (#3015, [`crate::hearing::Tap::set_usb_whine`]). Only what is heard:
+    /// the readings take the take's own setting.
+    pub fn set_usb_whine(&self, on: bool) {
+        self.tap.set_usb_whine(on);
+    }
+
+    /// The r the reading's USB whine filter found, for what is heard to
+    /// follow ([`crate::hearing::Tap::set_usb_whine_ratio`]); none yet
+    /// changes nothing.
+    pub fn set_usb_whine_ratio(&self, r: Option<f64>) {
+        if let Some(r) = r {
+            self.tap.set_usb_whine_ratio(r);
+        }
+    }
 }
 
 impl Drop for Capture {
@@ -1476,7 +1492,9 @@ mod device {
                             / ch as f32
                     })
                     .collect();
-                // Heard as it came, before anything reads it (#2236).
+                // Heard before anything reads it (#2236): as it came, or
+                // through the USB whine filter, which only follows the r
+                // the reading found and never searches here (#3015).
                 tap.push(&samples);
                 queue.send(Block {
                     samples,

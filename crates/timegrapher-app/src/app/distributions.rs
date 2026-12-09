@@ -1160,6 +1160,7 @@ mod source_tests {
             lift_deg: 52.0,
             lift_known: true,
             escapement: Default::default(),
+            usb_whine: Default::default(),
             average_s: 10.0,
             masked: vec![mask],
             changes: Vec::new(),
