@@ -92,19 +92,29 @@ impl Stop {
         )
     }
 
-    /// Typed angles named `name`, refused without a name, with a name
-    /// [`Stop::parse`] reads as a position or a dial stop (it would sit
-    /// beside that position's row under the same name, Hugh 151 on
-    /// #3067), or with an angle that is not a number.
+    /// Typed angles named `name` as the user enters them, refused
+    /// without a name, with a name [`Stop::parse`] reads as a position or
+    /// a dial stop (it would sit beside that position's row under the
+    /// same name, Hugh 151 on #3067), or with an angle that is not a
+    /// number.
     pub(crate) fn typed(name: &str, tilt_deg: f64, rotation_deg: f64) -> Result<Stop, String> {
+        if Stop::parse(name.trim()).is_some() {
+            return Err(format!(
+                "\u{201c}{}\u{201d} names a position: give the typed angles another name",
+                name.trim()
+            ));
+        }
+        Stop::kept_typed(name, tilt_deg, rotation_deg)
+    }
+
+    /// Typed angles as a file keeps them: refused without a name or with
+    /// an angle that is not a number, but not for a name a later release
+    /// reads as a position, so a take kept before still opens with every
+    /// mark (Felix 40 on #3067).
+    fn kept_typed(name: &str, tilt_deg: f64, rotation_deg: f64) -> Result<Stop, String> {
         let name = name.trim();
         if name.is_empty() {
             return Err("A typed stop needs a name".into());
-        }
-        if Stop::parse(name).is_some() {
-            return Err(format!(
-                "\u{201c}{name}\u{201d} names a position: give the typed angles another name"
-            ));
         }
         if !(tilt_deg.is_finite() && rotation_deg.is_finite()) {
             return Err(format!("{name}: tilt and rotation must be numbers"));
@@ -328,7 +338,7 @@ impl<'de> Deserialize<'de> for Stop {
                 name,
                 tilt_deg,
                 rotation_deg,
-            }) => Stop::typed(&name, tilt_deg, rotation_deg).map_err(D::Error::custom),
+            }) => Stop::kept_typed(&name, tilt_deg, rotation_deg).map_err(D::Error::custom),
         }
     }
 }

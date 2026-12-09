@@ -232,6 +232,17 @@ fn stops_are_stored_and_read_back() {
     assert!(refused(r#"{"dial_deg":10.0}"#).contains("not on a quarter hour"));
     assert!(refused(r#"{"dial_deg":22.5,"code":"12H30"}"#).contains("is not 22.5°'s 12H45"));
     assert!(refused(r#"{"name":"","tilt_deg":1.0,"rotation_deg":2.0}"#).contains("needs a name"));
+    // A name entry now refuses still reads back from a file, so a take
+    // kept under it keeps every mark (Felix 40 on #3067).
+    let kept = r#"{"name":"Crown Up","tilt_deg":30.0,"rotation_deg":90.0}"#;
+    assert_eq!(
+        serde_json::from_str::<Stop>(kept).unwrap(),
+        Stop::Typed {
+            name: "Crown Up".into(),
+            tilt_deg: 30.0,
+            rotation_deg: 90.0
+        }
+    );
 }
 
 /// Test marks keep the stops only where one is not a named position, so
@@ -266,10 +277,19 @@ fn test_marks_keep_stops_only_beyond_the_positions() {
     let one = TestMarks::new(Test::Positions, Vec::new(), vec![(10.0, 70.0)]);
     let refused = "test-marks.json: 2 stops for 1 measured";
     assert_eq!(one.with_stops(list), Err(refused.into()));
-    let mut short = typed;
+    let mut short = typed.clone();
     short.measured.truncate(1);
     std::fs::write(dir.join(crate::test_marks::FILE), short.to_json()).unwrap();
     assert_eq!(TestMarks::read(&dir), Err(refused.into()));
+    // A hand-written file with a typed stop under a position's name reads
+    // back, every mark with it.
+    let text = typed
+        .to_json()
+        .replace(r#""name": "Wrist Out""#, r#""name": "Crown Up""#);
+    std::fs::write(dir.join(crate::test_marks::FILE), text).unwrap();
+    let back = TestMarks::read(&dir).unwrap().unwrap();
+    assert_eq!(back.stops().unwrap()[1].label_in(Crown), "Crown Up");
+    assert_eq!(back.stops().unwrap()[1].position(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
