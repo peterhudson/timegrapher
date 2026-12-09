@@ -48,8 +48,15 @@ pub const RATE_ONLY: [bool; 3] = [true, false, false];
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// The microphone last listened to, used again when it is plugged in.
+    /// The first station's microphone, as builds before Settings ›
+    /// Stations keep it: read when `stations` is empty, and written so
+    /// those builds still find it.
     pub device: Option<String>,
+    /// Settings › Stations (#1862, #3030): each station's name, its
+    /// microphone and whether that microphone has been set up. Empty in
+    /// settings kept before Stations: then the first station is made
+    /// from `device`, `mic_set_up` and `setup_declined`.
+    pub stations: Vec<Station>,
     pub average_s: f64,
     pub strip: StripView,
     pub rate_line: bool,
@@ -145,11 +152,11 @@ pub struct Settings {
     pub no_beat_stop_min: u32,
     /// Listen to the microphone as soon as the app opens.
     pub listen_at_open: bool,
-    /// The microphone has been set up (Set Up the Microphone, or a listen
-    /// that opened it): until then the app asks at launch.
+    /// The first station's [`Station::mic_set_up`], as builds before
+    /// Stations keep it.
     pub mic_set_up: bool,
-    /// Not Now was pressed on Set Up the Microphone: it isn't shown at
-    /// launch again, and this doesn't count as set up.
+    /// The first station's [`Station::setup_declined`], as builds before
+    /// Stations keep it.
     pub setup_declined: bool,
     /// The readings' cards across the top shown.
     pub show_readings: bool,
@@ -165,7 +172,7 @@ pub struct Settings {
     /// ("default" for the system default). Every other input with the
     /// switch has it turned off each time the app opens it.
     pub agc_on: Vec<String>,
-    /// Settings > Microphone > Reduce USB Whine (#3015): the inputs heard
+    /// Settings > Stations > Reduce USB Whine (#3015): the inputs heard
     /// and read through the USB whine filter, by the endpoint id of the
     /// device opened (the system default's own when it is picked).
     pub usb_whine_on: Vec<String>,
@@ -179,13 +186,48 @@ pub struct Settings {
     /// Settings > General > Position Names (#1994): how positions are
     /// named on screen. Saved takes keep their stable codes.
     pub position_names: timegrapher_core::position_names::PositionNames,
-    /// Settings > Microphone > Hearing (#2236), kept beside the other
+    /// Settings > Stations > Hearing (#2236), kept beside the other
     /// settings.
     #[serde(flatten)]
     pub hearing: HearingSettings,
 }
 
-/// Settings > Microphone > Hearing as the settings keep it (#2236): the
+/// One station as the settings keep it (#1862, #3030): a microphone and
+/// the watch on it, with its own name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Station {
+    /// The name the user gave it, "Station 1" until then.
+    pub name: String,
+    /// Its microphone, by input id; `None` before one is chosen.
+    pub mic: Option<String>,
+    /// Its microphone has been set up (Set Up the Microphone, or a listen
+    /// that opened it): until then the app asks at launch.
+    pub mic_set_up: bool,
+    /// Not Now was pressed on Set Up the Microphone: it isn't shown at
+    /// launch again, and this doesn't count as set up.
+    pub setup_declined: bool,
+}
+
+impl Default for Station {
+    fn default() -> Self {
+        Station::named(1)
+    }
+}
+
+impl Station {
+    /// A station with no microphone yet, named "Station `n`".
+    pub fn named(n: usize) -> Station {
+        Station {
+            name: format!("Station {n}"),
+            mic: None,
+            mic_set_up: false,
+            setup_declined: false,
+        }
+    }
+}
+
+/// Settings > Stations > Hearing as the settings keep it (#2236): the
 /// output the microphone is heard on, by id (`None` is the system's own),
 /// and how loud, 0 to 1. Whether it is heard is not kept: the headphones
 /// icon is off each time the app starts.
@@ -225,6 +267,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             device: None,
+            stations: Vec::new(),
             average_s: timegrapher_core::live::DEFAULT_AVERAGE_S,
             strip: StripView {
                 half_width_ms: 10.0,

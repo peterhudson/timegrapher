@@ -54,7 +54,7 @@ pub(super) struct Recording {
     /// The input's level meter, level control and automatic gain switch.
     pub(super) meter: input_meter::InputMeter,
     /// The microphone heard on headphones: the Listen card's icon, and
-    /// Settings > Microphone > Hearing (#2236).
+    /// Settings > Stations > Hearing (#2236).
     pub(super) hearing: hearing::Headphones,
     /// The stored clock error of the input this session listens to, if one
     /// was measured (`timegrapher clock measure --save`).
@@ -164,9 +164,8 @@ impl TimegrapherApp {
             .as_ref()
             .is_some_and(|d| self.bench.recording.devices.iter().any(|x| &x.id == d));
         if !there {
-            self.bench.recording.device = capture::choices(&self.bench.recording.devices)
-                .first()
-                .map(|c| c.id.clone());
+            // The first no other station has (#1862).
+            self.bench.recording.device = self.first_free_mic(self.bench.station);
         }
     }
 

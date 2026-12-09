@@ -1433,7 +1433,7 @@ with a bar always showing when the pane is too short for every row.
 
 **True Clock.** While it listens, the app times the microphone's clock
 against the computer's. After 20 minutes of listening, once the timing is
-known to half a ppm, Settings, under Microphone's **Quartz
+known to half a ppm, Settings, under **Quartz
 Correction**, shows the error it timed (with how much has been heard
 until then) with a **Keep** button if no error is kept for that input yet, or if the one kept
 is more than 2 ppm from it; then the line also gives how far apart they
@@ -1495,7 +1495,7 @@ says so once, for the Amplitude and Beat Error it limits, in a chip,
 moves the drop and so the amplitude and the beat error; the rate is
 unaffected. The chip follows the readings: it shows while the beats
 being averaged clip and goes when they no longer do. The peak meter, in
-Settings under Microphone, says "clipping" on any clipped sample at once; the
+Settings under Stations, says "clipping" on any clipped sample at once; the
 chip counts the beats in the readings. Even a watch driven several times
 past full scale is still read, with the chip, rather than taken for
 silence: when most of the beats found clip, the flattened peaks no
@@ -2138,7 +2138,7 @@ last time, or System Default. Analysing a recording never touches an
 input. Once the microphone is set up, the app starts listening as it
 opens (see Sessions, below), unless Listen When the App Opens is off.
 
-**Level meter.** In Settings under Microphone, and on the Set Up the
+**Level meter.** In Settings under Stations, and on the Set Up the
 Microphone sheet, while listening to a microphone: a bar to
 the loudest sample of the last half second, grey, over a grey band between
 plain reference marks at −10 and −6 dBFS, and the peak in
@@ -2218,14 +2218,36 @@ is in `TIMEGRAPHER_TAKE`; the app doesn't wait for it and logs what it
 exits with, a failure included, only there, and it may outlive the app; on
 Windows, read the folder from `%TIMEGRAPHER_TAKE%` where its name may hold
 `%`, which `cmd` expands even in quotes); **Updates**, with
-Check for Updates at Start. **Microphone**:
-the **Microphone** group (the microphone menu and **Rescan** on their own
-line under the row's name, the group's width for every device, a name
-too long for it cut in the middle with "…" so its end shows, whole in its
-hover and in the menu; **Reduce USB Whine**; **Show Every Input**), **Level** (**Input Level**, **Automatic Gain** with its
-warning in the caption, and **Peak** with its shaded band), **Hearing**
-(**Output** and **Volume**, see Hearing the microphone). **Quartz
-Correction**, a page of its own after Microphone (#2965): each input's
+Check for Updates at Start. **Stations** (#1862, #3030; Microphone
+before it held several, and a page kept as Microphone opens here): a
+station is one microphone and the watch on it. A group for each station,
+titled with its name: **Name** (a box, "Station 1" until changed; empty,
+the station is called by its number), **Microphone** (the menu and
+**Rescan** on their own line under the row's name, the group's width for
+every device, a name too long for it cut in the middle with "…" so its
+end shows, whole in its hover and in the menu; a microphone another
+station has is greyed, its hover naming that station, so one microphone
+serves one station) and **Reduce USB Whine**, kept for that station's
+microphone (greyed until one is chosen). The station the bench listens
+for has **Show Every Input** too; every other has **Remove Station**,
+which forgets its name and microphone choice and touches nothing
+recorded. Then **Add Station**: a station named "Station N" by the first
+number no station has, on the first microphone listed that no station
+has, none when every one is taken or none are listed yet. Until bench
+tabs (#1862), only the bench's station listens; the others are kept with
+the settings. Each station keeps its own name, microphone and whether
+its microphone is set up (Set Up the Microphone, below); Automatic Gain,
+Reduce USB Whine and the kept clocks stay kept by input, so they follow
+a microphone to whichever station has it. Settings kept before Stations
+make Station 1 from the microphone and its set-up as kept, and the
+first station is still written there for those builds; the list of
+stations is written beside it unless there is one station alone, called
+by its number. Then **Level**
+(**Input Level**, **Automatic Gain** with its warning in the caption, and
+**Peak** with its shaded band), for the station listening, titled "Level:
+Station 1" once there are several; **Hearing** (**Output** and
+**Volume**, see Hearing the microphone). **Quartz
+Correction**, a page of its own after Stations (#2965): each input's
 kept clock as a row with Forget (see True Clock), under the page's title
 and its "?". **Watches Folder** (below) and **Calibres** (Manage Calibres,
 below). It opens at the
@@ -2276,7 +2298,7 @@ Default**. Only one copy of the app at a time can change your watches: a
 second copy opens them to read only and says so in Settings, and the
 folder can't be moved while another copy has it open. The Watches view adds watches to it and saves takes into them.
 
-- **Input.** The microphone, chosen in Settings under Microphone or on
+- **Input.** The microphone, chosen in Settings under Stations or on
   the Set Up the Microphone sheet, or a WAV or FLAC file
   opened from the File menu. On Linux the menu offers each microphone once:
   **System default (via PipeWire)**, which is whatever input the
@@ -2294,7 +2316,7 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   or a folder on the window analyses it. The app asks the device for 48 kHz in as few
   channels as it offers, mixed to mono, and takes 16-bit samples when the
   device has them.
-- **Input level.** In Settings under Microphone: the microphone's gain and a peak meter
+- **Input level.** In Settings under Stations: the microphone's gain and a peak meter
   with marks at the −10 dBFS target and the −6 dBFS limit. On Linux, for
   the system default the level is the sound server's input volume
   (`wpctl`, or `pactl` on PulseAudio), which the server writes back onto
@@ -2330,7 +2352,7 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   `capture::hear`): at most 0.2 s of sound waits between microphone and
   output, the oldest let go first. An output that can't open says why on
   the status line, and the icon goes off.
-- **Reduce USB Whine** (#3015). In Settings, in the Microphone group,
+- **Reduce USB Whine** (#3015). In Settings, in each station's group,
   under the menu: reads the sound through the USB whine canceller
   (`timegrapher_core::whine`, `usb_whine = "v2"`), which takes out steady
   lines at 1 kHz and its multiples on the USB frame clock, as some USB
@@ -2344,7 +2366,7 @@ folder can't be moved while another copy has it open. The Watches view adds watc
   `session.toml` as `usb_whine`, and a take opened again is read through
   it. Clipping, the peak meter and the USB clock read the sound as it
   came.
-- **Automatic Gain.** In Settings under Microphone, for an input whose
+- **Automatic Gain.** In Settings under Stations, for an input whose
   own automatic gain the app can reach: the sound card's mixer switch on
   Linux, on a Mac a USB microphone's switch, set over USB
   (`timegrapher_core::mixer::usb_agc`) since macOS shows no such setting,
@@ -2598,7 +2620,7 @@ it. At the bottom are two notes and **Not Now** and **Done**; Return
 presses Done and Escape presses Not Now. Choosing another microphone
 listens to that one instead. Done keeps Quick Listen running and counts
 the microphone as set up. Not Now stops listening and closes the sheet,
-which then doesn't come back by itself (Settings > Microphone sets it
+which then doesn't come back by itself (Settings > Stations sets it
 up later); it doesn't count as set up, so the app still doesn't listen
 by itself at launch. Once the microphone is set up (by Done, or by any
 listening that opened it with the sheet closed), every launch starts

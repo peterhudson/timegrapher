@@ -364,13 +364,13 @@ impl TimegrapherApp {
         }
         if done {
             self.setup_sheet = false;
-            self.mic_set_up = true;
+            self.station_mut().mic_set_up = true;
             if !self.running() {
                 self.quick_listen(true);
             }
         } else if later {
             self.setup_sheet = false;
-            self.setup_declined = true;
+            self.station_mut().setup_declined = true;
             self.message = None;
             if self.running() && self.session.mic() {
                 self.stop_listening();
@@ -1129,7 +1129,7 @@ fn setup_sheet_buttons(ui: &mut egui::Ui) -> (bool, bool) {
                 .add(theme::secondary(ui, "Not Now").min_size(narrow))
                 .on_hover_text(
                     "Stop listening and close this. Set up the microphone later in \
-                     Settings > Microphone.",
+                     Settings > Stations.",
                 )
                 .clicked();
             // Return presses Done, the default, unless the microphone
@@ -1140,7 +1140,7 @@ fn setup_sheet_buttons(ui: &mut egui::Ui) -> (bool, bool) {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for line in [
                     "From now on the app listens as soon as it opens.",
-                    "Change these in Settings > Microphone.",
+                    "Change these in Settings > Stations.",
                 ] {
                     ui.add(
                         egui::Label::new(
