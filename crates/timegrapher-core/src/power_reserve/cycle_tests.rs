@@ -116,6 +116,12 @@ fn beats_back_after_a_hold_turn_on_to_the_next_position() {
     c.turned(60.0, 63.0);
     let h = heard(&beats(&[(0.0, 10.0), (50.0, 70.0)]), BEAT_S);
     assert_eq!(c.next(&h, 70.0, BEAT_S), Next::Stay);
+    // A second hold, in this visit, ends the same way: the latest pause
+    // counts, not the first (Vernon 247 on #3066).
+    let back = 110.0 + 7.0 * BEAT_S;
+    let h = heard(&beats(&[(0.0, 10.0), (50.0, 70.0), (110.0, back)]), BEAT_S);
+    assert_eq!(h.pauses.len(), 2);
+    assert_eq!(c.next(&h, back, BEAT_S), Next::Turn(Position::H9));
 }
 
 /// A cycle of one position never turns: today's Power Reserve Test.
