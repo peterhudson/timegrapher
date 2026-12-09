@@ -27,7 +27,9 @@ impl Drive for Fake {
         self.log.lock().unwrap().push(format!("turn {}", p.code()));
         if let Some(stop) = &self.slow {
             let began = Instant::now();
-            while !stop.load(Ordering::Relaxed) && began.elapsed() < Duration::from_secs(5) {
+            // Long enough to outlast Stop Test keeping the take: a stop is
+            // what ends it, not the time.
+            while !stop.load(Ordering::Relaxed) && began.elapsed() < Duration::from_secs(120) {
                 std::thread::sleep(Duration::from_millis(1));
             }
             self.log.lock().unwrap().push("stopped".into());
@@ -336,8 +338,13 @@ fn stop_test_stops_a_move_part_way() {
         std::thread::sleep(Duration::from_millis(1));
     }
     app.stop_test();
-    // Quitting waits for the stand's thread: the move has stopped.
-    app.bench.test.stand = None;
+    // Stop Test alone stops the move: wait on the log, the stand still
+    // held (Vernon 244 on #3052).
+    let began = Instant::now();
+    while log.lock().unwrap().len() < 2 {
+        assert!(began.elapsed() < Duration::from_secs(2), "the move went on");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let first = format!("turn {}", guided::ORDER[0].core().code());
     assert_eq!(*log.lock().unwrap(), [first.as_str(), "stopped"]);
     let _ = std::fs::remove_dir_all(&dir);
@@ -374,4 +381,39 @@ fn with_no_stand_the_user_turns_the_watch() {
     let t = app.bench.test.guided.as_mut().unwrap();
     assert!(!t.stand_moving);
     assert!(matches!(t.tick(10.0), guided::Phase::Settling(_)));
+}
+
+/// Through the app's own wiring: a Positions Test started on a station
+/// whose stand's controller isn't plugged in opens the stand as it
+/// begins, and the frames follow it, leaving the test paused before it
+/// begins with the stand's reason (Vernon 244 on #3052).
+#[test]
+fn a_test_on_a_station_whose_stand_isnt_plugged_in_waits_paused() {
+    let dir = std::env::temp_dir().join(format!("otg-stand-turn-wired-{}", std::process::id()));
+    let mut app = synthetic(20.0, 0.0);
+    let _tx = queued_capture(&mut app, &dir);
+    let station = app.bench.station;
+    // No OTG_SIM_STAND here: no simulated controller is listed.
+    app.stations[station].stand =
+        Some(serde_json::from_str(r#"{"controller":{"sim":99},"bus_ids":[1,2]}"#).unwrap());
+    app.start_guided(None);
+    assert!(app.bench.test.stand.is_some(), "{:?}", app.message);
+    let began = Instant::now();
+    while app.bench.test.stand.is_some() {
+        assert!(began.elapsed() < Duration::from_secs(5), "never followed");
+        app.poll();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert_eq!(t.tick(100.0), guided::Phase::Paused);
+    assert_eq!(t.began_s(), None);
+    let (_, detail, _) = guided::phase_words(t, guided::Phase::Paused);
+    assert!(
+        detail.starts_with(
+            "The stand can't turn the watch for this test. Its controller isn't connected ("
+        ),
+        "{detail}"
+    );
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(&dir);
 }

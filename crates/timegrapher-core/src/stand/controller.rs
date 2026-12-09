@@ -36,6 +36,11 @@ pub(crate) const MOVE_TIMEOUT: Duration = Duration::from_secs(30);
 /// turns before it is driven.
 pub(crate) const LEFT_COUNTS: u16 = 3;
 
+/// How many times a servo is asked to forget its turns before a move
+/// gives up: a lost reply or packet mustn't end it, as the correction it
+/// writes back is kept only while the controller is open.
+const FORGET_TRIES: u32 = 3;
+
 /// What went wrong driving a stand.
 #[derive(Debug)]
 pub(crate) enum ControlError {
@@ -276,7 +281,16 @@ impl Controller {
                 c
             }
         };
-        self.bus.forget_turns(id, correction)?;
+        // Each try is safe ([`Bus::forget_turns`]): one lost reply
+        // doesn't end it, as the correction kept here is lost with this
+        // controller (Vernon 244 on #3052).
+        let mut tries = 1;
+        while let Err(e) = self.bus.forget_turns(id, correction) {
+            if tries == FORGET_TRIES {
+                return Err(e.into());
+            }
+            tries += 1;
+        }
         self.kept.retain(|k| k.0 != id);
         let present = self.read(id)?;
         self.leave(id, present);

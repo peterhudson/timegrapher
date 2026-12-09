@@ -14,6 +14,8 @@ const TILT: u8 = 1;
 const ROTATION: u8 = 2;
 
 /// The prototype's bus: tilt on ID 1 at 2048, rotation on ID 2 at `rot`.
+use crate::stand::feetech::sim::Fault;
+
 fn sim(rot: u16) -> SharedSim {
     SharedSim::new(SimBus::new(vec![
         SimServo::new(TILT, 2048),
@@ -131,10 +133,12 @@ fn failing(bus: &SharedSim, fail_at: usize) -> Controller {
 
 #[test]
 fn a_failure_after_the_torque_went_on_still_switches_it_off() {
-    // Packets: read present (1), goal there (2), torque on (3), the new
-    // goal (4): the fourth fails.
+    // Packets: read present (1); a fresh controller forgets the turns
+    // first (#3056): read the correction (2), unlock (3), recentre (4),
+    // write it back (5), lock (6), read present again (7); then goal
+    // there (8), torque on (9), the new goal (10): the tenth fails.
     let bus = sim(1000);
-    let mut c = failing(&bus, 4);
+    let mut c = failing(&bus, 10);
     assert!(matches!(
         c.run(ROTATION, &to(1500)),
         Err(ControlError::Bus(_))
@@ -465,20 +469,59 @@ fn turned_across_after_a_recentre() -> (SharedSim, Controller) {
     (bus, fresh)
 }
 
-/// The recentre's reply lost while a servo forgets its turns: the move
-/// fails, and the next one puts the old correction back, so the reading
-/// is the one from before, to the count, and the move goes where its
-/// zero says (Norm 174 on #3052).
-#[test]
-fn a_lost_reply_while_forgetting_keeps_the_frame() {
-    use crate::stand::feetech::sim::Fault;
-    let (bus, mut c) = turned_across_after_a_recentre();
-    // Replies: the present read, the correction read, the unlock, then
-    // the recentre's, lost.
-    for _ in 0..3 {
+/// Queue `faults` on the sim's next replies, after `skip` good ones.
+fn faults_after(bus: &SharedSim, skip: usize, faults: &[Fault]) {
+    for _ in 0..skip {
         bus.bus().queue_fault(Fault::Noise(vec![]));
     }
-    bus.bus().queue_fault(Fault::Drop);
+    for f in faults {
+        bus.bus().queue_fault(f.clone());
+    }
+}
+
+/// One try at forgetting the turns, its write-back lost on the way:
+/// the unlock, the recentre, the write-back unheard, the lock; `tries`
+/// times.
+fn write_back_lost(tries: usize) -> Vec<Fault> {
+    let one = [
+        Fault::Noise(vec![]),
+        Fault::Noise(vec![]),
+        Fault::Unheard,
+        Fault::Noise(vec![]),
+    ];
+    (0..tries).flat_map(|_| one.clone()).collect()
+}
+
+/// One try, the recentre's reply lost: the unlock, the recentre's reply
+/// dropped, the write-back, the lock; `tries` times.
+fn recentre_reply_lost(tries: usize) -> Vec<Fault> {
+    let one = [
+        Fault::Noise(vec![]),
+        Fault::Drop,
+        Fault::Noise(vec![]),
+        Fault::Noise(vec![]),
+    ];
+    (0..tries).flat_map(|_| one.clone()).collect()
+}
+
+/// The recentre's reply lost on every try while a servo forgets its
+/// turns: the move fails, but the old correction was written back each
+/// time, so the reading is the one from before, to the count, and the
+/// next move goes where its zero says (Norm 174 on #3052).
+#[test]
+fn a_lost_reply_while_forgetting_keeps_the_frame() {
+    let (bus, mut c) = turned_across_after_a_recentre();
+    // One try on the bus itself: written back though the recentre's
+    // reply was lost.
+    let mut raw = Bus::new(bus.clone());
+    let correction = raw.position_correction(ROTATION).unwrap();
+    faults_after(&bus, 1, &[Fault::Drop]);
+    assert!(raw.forget_turns(ROTATION, correction).is_err());
+    assert_eq!(bus.bus().position(ROTATION), Some(3000), "one try");
+    // That try cleared the turn: cross the seam again.
+    assert!(bus.bus().turn_by_hand_across(ROTATION, 3000, -1));
+    // The present read and the correction read, then three tries.
+    faults_after(&bus, 2, &recentre_reply_lost(3));
     assert!(c.run(ROTATION, &to(3100)).is_err());
     assert_eq!(
         bus.bus().position(ROTATION),
@@ -490,18 +533,28 @@ fn a_lost_reply_while_forgetting_keeps_the_frame() {
     assert_eq!(bus.bus().longest_way(ROTATION), Some(100), "the frame kept");
 }
 
-/// The write-back lost on the way: the next try writes the correction
-/// kept from before, not the recentre's it would read then.
+/// One write-back lost in a test: the forget is tried again at once, so
+/// the move goes on, and a controller opened after this one closes (the
+/// next test) finds the old frame (Vernon 244 on #3052).
+#[test]
+fn a_write_back_lost_once_is_tried_again_before_the_controller_closes() {
+    let (bus, mut c) = turned_across_after_a_recentre();
+    faults_after(&bus, 2, &write_back_lost(1));
+    c.run(ROTATION, &to(3100)).unwrap();
+    assert_eq!(bus.bus().longest_way(ROTATION), Some(100), "the frame kept");
+    drop(c);
+    assert!(bus.bus().turn_by_hand(ROTATION, 3000));
+    let mut next = controller(&bus);
+    next.run(ROTATION, &to(2900)).unwrap();
+    assert_eq!(bus.bus().longest_way(ROTATION), Some(100), "still kept");
+}
+
+/// The write-back lost on every try: the next move writes the
+/// correction kept from before, not the recentre's it would read then.
 #[test]
 fn a_lost_write_back_keeps_the_frame() {
-    use crate::stand::feetech::sim::Fault;
     let (bus, mut c) = turned_across_after_a_recentre();
-    // The present read, the correction read, the unlock, the recentre,
-    // then the write-back, unheard.
-    for _ in 0..4 {
-        bus.bus().queue_fault(Fault::Noise(vec![]));
-    }
-    bus.bus().queue_fault(Fault::Unheard);
+    faults_after(&bus, 2, &write_back_lost(3));
     assert!(c.run(ROTATION, &to(3100)).is_err());
     assert_ne!(
         bus.bus().position(ROTATION),
@@ -517,16 +570,12 @@ fn a_lost_write_back_keeps_the_frame() {
     );
 }
 
-/// With the write-back lost, a Set Up recentre puts the old frame back
-/// before it moves the zero.
+/// With the write-back lost on every try, a Set Up recentre puts the
+/// old frame back before it moves the zero.
 #[test]
 fn a_recentre_after_an_unfinished_forget_keeps_the_frame() {
-    use crate::stand::feetech::sim::Fault;
     let (bus, mut c) = turned_across_after_a_recentre();
-    for _ in 0..4 {
-        bus.bus().queue_fault(Fault::Noise(vec![]));
-    }
-    bus.bus().queue_fault(Fault::Unheard);
+    faults_after(&bus, 2, &write_back_lost(3));
     assert!(c.run(ROTATION, &to(3100)).is_err());
     let axis = Axis::new(
         Role::Rotation,
