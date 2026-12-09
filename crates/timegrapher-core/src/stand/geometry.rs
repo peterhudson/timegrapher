@@ -204,7 +204,7 @@ pub(crate) struct Axis {
 }
 
 /// Raw counts per degree, both ways round.
-fn counts_of(deg: f64) -> f64 {
+pub(crate) fn counts_of(deg: f64) -> f64 {
     deg * f64::from(COUNTS_PER_TURN) / DEG_PER_TURN
 }
 
@@ -348,6 +348,30 @@ impl Axis {
         let step = if step_deg.is_finite() { step_deg } else { 0.0 };
         self.travel(present, deg, (deg + step).clamp(low, high))
     }
+}
+
+/// A servo that isn't set up yet: no zero, direction or limits, so no
+/// angle and no gap. A move of `travel_counts` from raw reading `present`
+/// along the counts as they are, for `timegrapher stand` to jog such a
+/// servo; `to_deg` is the goal count as degrees of the turn from count 0.
+/// It crosses the seam when it would run past count 4095 or below 0.
+pub(crate) fn raw_move(present: u16, travel_counts: i32) -> Move {
+    let turn = i32::from(COUNTS_PER_TURN);
+    let end = i32::from(present) + travel_counts;
+    let goal = end.rem_euclid(turn) as u16;
+    Move {
+        goal,
+        to_deg: deg_of(f64::from(goal)),
+        travel_counts,
+        crosses_seam: !(0..turn).contains(&end),
+    }
+}
+
+/// [`raw_move`] by `step_deg` (signed, rising counts when positive). A step
+/// that is not a finite number moves nothing.
+pub(crate) fn raw_jog(present: u16, step_deg: f64) -> Move {
+    let step = if step_deg.is_finite() { step_deg } else { 0.0 };
+    raw_move(present, counts_of(step).round() as i32)
 }
 
 /// A stand's two angles, degrees.

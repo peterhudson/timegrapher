@@ -5,7 +5,7 @@ complete and current; check them when this file and the program disagree.
 
 Commands: `update`, `devices`, `doctor`, `calibres`, `watches`, `record`,
 `analyze`, `shape`, `profile`, `long`, `series`, `session`, `clock`,
-`train`, `report`, `regress`, `synth`. `session` (the
+`train`, `report`, `stand`, `regress`, `synth`. `session` (the
 multi-position report) is documented in the repository's
 `docs/reference/sessions.md`, `series` in `docs/reference/series.md`. How to read what
 `doctor`, `session` and `series` measure, and what to do about it, is in
@@ -531,6 +531,29 @@ and `bug` without. `--json` prints the manifest.
 this build, and marks each command `Same`, `Moved` (with each value then and
 now) or `Not run`. `--json` gives `timegrapher.replay/1`. Reference: the
 repository's `docs/reference/reports.md`.
+
+## stand
+
+A motorised stand: a USB controller board driving a rotation servo (turns
+the watch about its dial axis) and a tilt servo. Full contract in
+`docs/reference/agent-interface.md`, `stand`.
+
+```
+timegrapher stand list                       controllers on this computer; serial_number null = the board reports none (known by its port)
+timegrapher stand read                       each servo's raw count, torque, faults, role and angle; moves nothing
+timegrapher stand jog --id 2 5               one servo 5° (negative the other way), then torque off
+timegrapher stand move 3D                    a stand set up, to a position; or --tilt DEG --rotation DEG
+timegrapher stand release                    torque off on every servo answering
+timegrapher stand set-bus-id 1 2             servo on bus ID 1 now answers to 2 (one servo connected at a time)
+timegrapher stand wiggle --id 2 --times 3    a few degrees and back, to see or hear which servo it is
+```
+
+Every move ends with the torque off. Ask the person before any action
+that moves a stand: a watch is on it. A refused move moves nothing and
+says what to do; from the gap between a servo's limits, jog it back the
+way the message names. A servo not yet set up moves only by small jogs
+and wiggles. `OTG_SIM_STAND=1` adds a simulated controller (`sim:1`) for
+trying commands without hardware.
 
 ## synth
 
