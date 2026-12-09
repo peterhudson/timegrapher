@@ -1729,7 +1729,7 @@ pub struct SessionReport {
     pub position_lines: Vec<crate::position_line::StateLines>,
 }
 
-fn spread(v: impl Iterator<Item = f64>) -> Option<f64> {
+pub(crate) fn spread(v: impl Iterator<Item = f64>) -> Option<f64> {
     let w: Vec<f64> = v.filter(|x| x.is_finite()).collect();
     if w.len() < 2 {
         return None;
@@ -1763,6 +1763,7 @@ pub use session_aggregates::{
     FigureSes, LargestBeatError, LiftGap, PositionGroup, PositionRow, PositionsTable,
     SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S,
 };
+pub(crate) use session_aggregates::{every_stop, read_row};
 
 fn largest(v: impl Iterator<Item = f64>) -> Option<f64> {
     v.max_by(|a, b| a.abs().total_cmp(&b.abs()))

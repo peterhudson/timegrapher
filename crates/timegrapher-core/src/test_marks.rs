@@ -54,6 +54,13 @@ pub struct TestMarks {
     pub marks: Vec<Marked>,
     /// What it measured, oldest first: as the session file's entries list.
     pub measured: Vec<(f64, f64)>,
+    /// The stop each of `measured` was, in its order (#3062), where the
+    /// test measured a dial stop or typed angles. Left out, as every take
+    /// before kept it and as a take of named positions still does: then
+    /// the session file's positions are the stops, so older releases
+    /// still open it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) stops: Vec<crate::stop::Stop>,
 }
 
 impl TestMarks {
@@ -63,7 +70,27 @@ impl TestMarks {
             test,
             marks,
             measured,
+            stops: Vec::new(),
         }
+    }
+
+    /// The marks with the stop of each of `measured`, kept only where one
+    /// is not a named position ([`TestMarks::stops`]).
+    #[cfg_attr(not(test), allow(dead_code))] // My List saves and reads them (#3062 A1)
+    pub(crate) fn with_stops(mut self, stops: Vec<crate::stop::Stop>) -> Self {
+        self.stops = if stops.iter().all(|s| s.position().is_some()) {
+            Vec::new()
+        } else {
+            stops
+        };
+        self
+    }
+
+    /// The stop each of `measured` was, where the file keeps them; none
+    /// where the session file's positions are the stops.
+    #[cfg_attr(not(test), allow(dead_code))] // My List saves and reads them (#3062 A1)
+    pub(crate) fn stops(&self) -> Option<&[crate::stop::Stop]> {
+        (!self.stops.is_empty()).then_some(self.stops.as_slice())
     }
 
     /// The file's text.
@@ -84,6 +111,13 @@ impl TestMarks {
         let marks: TestMarks = serde_json::from_str(&text).map_err(|e| format!("{FILE}: {e}"))?;
         if marks.format != FORMAT {
             return Err(format!("{FILE}: format {} is not {FORMAT}", marks.format));
+        }
+        if !marks.stops.is_empty() && marks.stops.len() != marks.measured.len() {
+            return Err(format!(
+                "{FILE}: {} stops for {} measured",
+                marks.stops.len(),
+                marks.measured.len()
+            ));
         }
         Ok(Some(marks))
     }

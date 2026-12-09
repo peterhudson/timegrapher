@@ -116,16 +116,42 @@ fn bottom_half_hours(p: Position) -> Option<usize> {
 }
 
 /// An hour in half hours from 12 as the clock face reads it: "9", "7:30",
-/// "12".
+/// "12". The quarter-hour rule [`clock_quarter`] on the half hours, so
+/// the two never drift.
 fn clock_hour(half_hours: usize) -> String {
-    let h = match half_hours / 2 {
+    clock_quarter(half_hours * 2)
+}
+
+/// Quarter hours on the dial (0 to 47, from 12): the one grid every stop
+/// at the top is named on (Hugh 151 on #3062), 7.5° apart.
+pub(crate) const QUARTERS: usize = 48;
+
+/// An hour in quarter hours from 12 as the clock face reads it: "9",
+/// "7:30", "12:45", "12".
+pub(crate) fn clock_quarter(quarters: usize) -> String {
+    let q = quarters % QUARTERS;
+    let h = match q / 4 {
         0 => 12,
         h => h,
     };
-    if half_hours.is_multiple_of(2) {
-        h.to_string()
-    } else {
-        format!("{h}:30")
+    match q % 4 {
+        0 => h.to_string(),
+        m => format!("{h}:{:02}", m * 15),
+    }
+}
+
+/// The hour at the top in quarter hours from 12 as Witschi's codes write
+/// it: "12H", "1H30", "12H45". On the half hours, exactly
+/// [`crate::session::HOUR_CODES`].
+pub(crate) fn quarter_code(quarters: usize) -> String {
+    let q = quarters % QUARTERS;
+    let h = match q / 4 {
+        0 => 12,
+        h => h,
+    };
+    match q % 4 {
+        0 => format!("{h}H"),
+        m => format!("{h}H{:02}", m * 15),
     }
 }
 
@@ -213,17 +239,25 @@ impl Position {
     /// has no other. A name its label in `names` already holds, "3H" in
     /// "Crown Up (CU, 3H)", is not given again (Hugh on #1994).
     pub fn also_in(self, names: PositionNames) -> Option<String> {
-        let shown = self.labels_in(names);
-        let mut others: Vec<String> = Vec::new();
-        let words = PositionNames::ALL.map(|n| self.words_in(n));
-        let shorts = PositionNames::ALL.map(|n| self.short_in(n));
-        for n in words.into_iter().chain(shorts) {
-            if !shown.iter().any(|l| holds(l, &n)) && !others.contains(&n) {
-                others.push(n);
-            }
-        }
-        (!others.is_empty()).then(|| format!("Also: {}", others.join(", ")))
+        also(
+            &self.labels_in(names),
+            PositionNames::ALL.map(|n| self.words_in(n)),
+            PositionNames::ALL.map(|n| self.short_in(n)),
+        )
     }
+}
+
+/// The hover's "Also: …": each of `words` then `shorts` (one per choice)
+/// once, never one a label in `shown` already holds; none where nothing
+/// is left. The one rule for a position's and a dial stop's hover.
+pub(crate) fn also(shown: &[String], words: [String; 4], shorts: [String; 4]) -> Option<String> {
+    let mut others: Vec<String> = Vec::new();
+    for n in words.into_iter().chain(shorts) {
+        if !shown.iter().any(|l| holds(l, &n)) && !others.contains(&n) {
+            others.push(n);
+        }
+    }
+    (!others.is_empty()).then(|| format!("Also: {}", others.join(", ")))
 }
 
 impl crate::session::Finding {

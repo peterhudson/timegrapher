@@ -1,0 +1,439 @@
+use super::table::{largest_difference_name, stop_table, StopTable, MEAN};
+use super::*;
+use crate::session::{positions_table, HOUR_CODES, POSITION_MIN_S};
+use crate::stream::BeatLog;
+use crate::test_marks::{Test, TestMarks};
+use PositionNames::{Crown, HourDown, HourUp, Pendant};
+
+/// Hugh 151's new stops of 16 and of 12, then eight other quarter hours a
+/// dial angle can give, by quarter hours from 12 at the top: the label in
+/// Crown, Hour Up and Pendant, and the label in Hour Down.
+const NEW: [(usize, &str, &str); 24] = [
+    // 16 stops: 22.5° apart.
+    (3, "12:45 Up (12H45)", "6:45 Down (6:45D)"),
+    (9, "2:15 Up (2H15)", "8:15 Down (8:15D)"),
+    (15, "3:45 Up (3H45)", "9:45 Down (9:45D)"),
+    (21, "5:15 Up (5H15)", "11:15 Down (11:15D)"),
+    (27, "6:45 Up (6H45)", "12:45 Down (12:45D)"),
+    (33, "8:15 Up (8H15)", "2:15 Down (2:15D)"),
+    (39, "9:45 Up (9H45)", "3:45 Down (3:45D)"),
+    (45, "11:15 Up (11H15)", "5:15 Down (5:15D)"),
+    // 12 stops: 30° apart.
+    (4, "1 Up (1H)", "7 Down (7D)"),
+    (8, "2 Up (2H)", "8 Down (8D)"),
+    (16, "4 Up (4H)", "10 Down (10D)"),
+    (20, "5 Up (5H)", "11 Down (11D)"),
+    (28, "7 Up (7H)", "1 Down (1D)"),
+    (32, "8 Up (8H)", "2 Down (2D)"),
+    (40, "10 Up (10H)", "4 Down (4D)"),
+    (44, "11 Up (11H)", "5 Down (5D)"),
+    // Other quarter hours, on and off the half hours:
+    (1, "12:15 Up (12H15)", "6:15 Down (6:15D)"),
+    (2, "12:30 Up (12H30)", "6:30 Down (6:30D)"),
+    (5, "1:15 Up (1H15)", "7:15 Down (7:15D)"),
+    (7, "1:45 Up (1H45)", "7:45 Down (7:45D)"),
+    (10, "2:30 Up (2H30)", "8:30 Down (8:30D)"),
+    (11, "2:45 Up (2H45)", "8:45 Down (8:45D)"),
+    (13, "3:15 Up (3H15)", "9:15 Down (9:15D)"),
+    (14, "3:30 Up (3H30)", "9:30 Down (9:30D)"),
+];
+
+/// On the half hours the quarter-hour code is exactly Witschi's
+/// [`HOUR_CODES`], so the two can't drift (Hugh 151).
+#[test]
+fn the_quarter_code_on_each_half_hour_is_the_hour_code() {
+    for (half, code) in HOUR_CODES.iter().enumerate() {
+        assert_eq!(position_names::quarter_code(half * 2), *code, "{half}");
+    }
+}
+
+/// Each new stop is named as Hugh 151's table does, in all four choices,
+/// whole strings; Hour Down has no H.
+#[test]
+fn each_new_stop_is_named_in_all_four_choices() {
+    for (q, up, down) in NEW {
+        let s = Stop::Dial { quarters: q };
+        for n in [Crown, HourUp, Pendant] {
+            assert_eq!(s.label_in(n), up, "{q} {n:?}");
+            assert_eq!(s.poise_label_in(n), up, "{q} {n:?}");
+        }
+        assert_eq!(s.label_in(HourDown), down, "{q}");
+        assert!(!s.label_in(HourDown).contains('H'), "{q}");
+    }
+    let s = Stop::Dial { quarters: 3 };
+    assert_eq!(s.short_in(Crown), "12H45");
+    assert_eq!(s.short_in(HourDown), "6:45D");
+    assert_eq!(s.words_in(HourUp), "12:45 Up");
+    assert_eq!(s.code().as_deref(), Some("12H45"));
+}
+
+/// The hover gives the other choices' names once each, never one the
+/// label already holds.
+#[test]
+fn a_dial_stops_hover_names_the_other_choices_once() {
+    let s = Stop::Dial { quarters: 3 };
+    assert_eq!(s.also_in(Crown).as_deref(), Some("Also: 6:45 Down, 6:45D"));
+    assert_eq!(s.also_in(HourUp).as_deref(), Some("Also: 6:45 Down, 6:45D"));
+    assert_eq!(
+        s.also_in(HourDown).as_deref(),
+        Some("Also: 12:45 Up, 12H45")
+    );
+    // A named stop's hover is its position's.
+    assert_eq!(
+        Stop::Position(Position::H3).also_in(Crown),
+        Position::H3.also_in(Crown)
+    );
+}
+
+/// 8 stops are today's eight, in order; 12 and 16 go round the same way
+/// from 9H, a stop on a 45° multiple being its named position.
+#[test]
+fn the_poise_stops_go_round_from_9h() {
+    let eight = Stop::poise(8).unwrap();
+    assert_eq!(eight, Position::UPRIGHT.map(Stop::Position).to_vec());
+    let shorts = |n| -> Vec<String> {
+        Stop::poise(n)
+            .unwrap()
+            .iter()
+            .map(|s| s.short_in(HourUp))
+            .collect()
+    };
+    assert_eq!(
+        shorts(12),
+        ["9H", "8H", "7H", "6H", "5H", "4H", "3H", "2H", "1H", "12H", "11H", "10H"]
+    );
+    assert_eq!(
+        shorts(16),
+        [
+            "9H", "8H15", "7H30", "6H45", "6H", "5H15", "4H30", "3H45", "3H", "2H15", "1H30",
+            "12H45", "12H", "11H15", "10H30", "9H45"
+        ]
+    );
+    // Every 45° stop of 16 is the named position, as an 8-stop take's.
+    let sixteen = Stop::poise(16).unwrap();
+    for p in Position::UPRIGHT {
+        assert!(sixteen.contains(&Stop::Position(p)), "{p:?}");
+    }
+    assert_eq!(Stop::poise(10), None);
+    assert_eq!(POISE_STOPS[0], 8);
+}
+
+/// An angle on the quarter-hour grid is a stop; a multiple of 45° is the
+/// named position; off the grid, none.
+#[test]
+fn a_dial_angle_is_named_on_the_quarter_hours_only() {
+    assert_eq!(Stop::dial(90.0), Some(Stop::Position(Position::H3)));
+    assert_eq!(Stop::dial(-90.0), Some(Stop::Position(Position::H9)));
+    assert_eq!(Stop::dial(22.5), Some(Stop::Dial { quarters: 3 }));
+    assert_eq!(Stop::dial(30.0), Some(Stop::Dial { quarters: 4 }));
+    assert_eq!(Stop::dial(382.5), Some(Stop::Dial { quarters: 3 }));
+    assert_eq!(Stop::dial(10.0), None);
+    assert_eq!(Stop::dial(22.6), None);
+    assert_eq!(Stop::Dial { quarters: 3 }.top_deg(), Some(22.5));
+    assert_eq!(Stop::Position(Position::CH).top_deg(), None);
+}
+
+/// Typed angles are never a named position, even on one's angles (no
+/// snapping, Norm 175 Q6a), and need a name and numbers.
+#[test]
+fn typed_angles_are_never_a_named_position() {
+    let s = Stop::typed(" Wrist Out ", 0.0, 0.0).unwrap();
+    assert_eq!(s.position(), None);
+    assert_eq!(s.top_deg(), None);
+    assert_eq!(s.code(), None);
+    assert_eq!(s.label_in(Crown), "Wrist Out");
+    assert_eq!(s.label_in(HourDown), "Wrist Out");
+    assert_eq!(s.also_in(Crown), None);
+    assert_eq!(
+        Stop::typed("Wrist Out", 30.0, 90.0).unwrap().kind_line(),
+        "Typed: tilt 30°, rotation 90°"
+    );
+    assert_eq!(
+        Stop::typed("Wrist Out", -22.5, 180.0).unwrap().kind_line(),
+        "Typed: tilt -22.5°, rotation 180°"
+    );
+    assert_eq!(Stop::Position(Position::CH).kind_line(), "Position");
+    assert_eq!(Stop::Dial { quarters: 3 }.kind_line(), "Position");
+    assert_eq!(
+        Stop::typed("  ", 0.0, 0.0),
+        Err("A typed stop needs a name".into())
+    );
+    assert_eq!(
+        Stop::typed("Wrist Out", f64::NAN, 0.0),
+        Err("Wrist Out: its angles must be numbers".into())
+    );
+}
+
+/// The new names are taken as `parse_hour` takes "7:30D"; the old ones
+/// are still the positions.
+#[test]
+fn the_new_names_are_parsed() {
+    let q3 = Some(Stop::Dial { quarters: 3 });
+    for s in [
+        "12h45",
+        "12H45",
+        "12:45up",
+        "12:45 Up",
+        "6:45d",
+        "6:45 down",
+    ] {
+        assert_eq!(Stop::parse(s), q3, "{s}");
+    }
+    for s in ["1H", "1 up", "7D", "7 down"] {
+        assert_eq!(Stop::parse(s), Some(Stop::Dial { quarters: 4 }), "{s}");
+    }
+    assert_eq!(Stop::parse("CU"), Some(Stop::Position(Position::H3)));
+    assert_eq!(Stop::parse("7:30D"), Some(Stop::Position(Position::H1h30)));
+    assert_eq!(Stop::parse("1H30"), Some(Stop::Position(Position::H1h30)));
+    for s in ["13h", "12h50", "wrist out", ""] {
+        assert_eq!(Stop::parse(s), None, "{s}");
+    }
+}
+
+/// A position is stored as today; a dial stop as its angle with its
+/// code; typed angles with their name. Each reads back the same; a bad
+/// one is refused, saying why.
+#[test]
+fn stops_are_stored_and_read_back() {
+    let cases = [
+        (Stop::Position(Position::H3), r#""3H""#),
+        (Stop::Position(Position::CH), r#""CH""#),
+        (
+            Stop::Dial { quarters: 3 },
+            r#"{"dial_deg":22.5,"code":"12H45"}"#,
+        ),
+        (
+            Stop::typed("Wrist Out", 30.0, 90.0).unwrap(),
+            r#"{"name":"Wrist Out","tilt_deg":30.0,"rotation_deg":90.0}"#,
+        ),
+    ];
+    for (stop, json) in cases {
+        assert_eq!(serde_json::to_string(&stop).unwrap(), json);
+        assert_eq!(serde_json::from_str::<Stop>(json).unwrap(), stop, "{json}");
+    }
+    // The angle is the identity: one on a named position reads as it.
+    assert_eq!(
+        serde_json::from_str::<Stop>(r#"{"dial_deg":90.0}"#).unwrap(),
+        Stop::Position(Position::H3)
+    );
+    let refused = |json: &str| serde_json::from_str::<Stop>(json).unwrap_err().to_string();
+    assert!(refused(r#""12H45""#).contains("names no position"));
+    assert!(refused(r#"{"dial_deg":10.0}"#).contains("not on a quarter hour"));
+    assert!(refused(r#"{"dial_deg":22.5,"code":"12H30"}"#).contains("is not 22.5°'s 12H45"));
+    assert!(refused(r#"{"name":"","tilt_deg":1.0,"rotation_deg":2.0}"#).contains("needs a name"));
+}
+
+/// Test marks keep the stops only where one is not a named position, so
+/// a take of named positions is written as before; a count that doesn't
+/// match what was measured is refused.
+#[test]
+fn test_marks_keep_stops_only_beyond_the_positions() {
+    let dir = std::env::temp_dir().join(format!("otg-stop-marks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let measured = vec![(10.0, 70.0), (90.0, 150.0)];
+    let plain = TestMarks::new(Test::Positions, Vec::new(), measured.clone());
+    let named = plain.clone().with_stops(vec![
+        Stop::Position(Position::CH),
+        Stop::Position(Position::CB),
+    ]);
+    assert_eq!(named.to_json(), plain.to_json());
+    assert_eq!(named.stops(), None);
+    let list = vec![
+        Stop::Position(Position::CH),
+        Stop::typed("Wrist Out", 30.0, 90.0).unwrap(),
+    ];
+    let typed = plain.clone().with_stops(list.clone());
+    assert!(typed.to_json().contains(r#""name": "Wrist Out""#));
+    std::fs::write(dir.join(crate::test_marks::FILE), typed.to_json()).unwrap();
+    let back = TestMarks::read(&dir).unwrap().unwrap();
+    assert_eq!(back.stops(), Some(list.as_slice()));
+    let short = TestMarks::new(Test::Positions, Vec::new(), vec![(10.0, 70.0)]).with_stops(list);
+    std::fs::write(dir.join(crate::test_marks::FILE), short.to_json()).unwrap();
+    assert_eq!(
+        TestMarks::read(&dir),
+        Err("test-marks.json: 2 stops for 1 measured".into())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Six stretches of 19 s, 22 s apart, the k-th at +4k s/d.
+const STRETCHES: [(f64, f64); 6] = [
+    (2.0, 21.0),
+    (24.0, 43.0),
+    (46.0, 65.0),
+    (68.0, 87.0),
+    (90.0, 109.0),
+    (112.0, 131.0),
+];
+
+fn six_rates_log() -> &'static BeatLog {
+    static LOG: std::sync::OnceLock<BeatLog> = std::sync::OnceLock::new();
+    LOG.get_or_init(|| {
+        let cfg = crate::synth::SynthConfig {
+            duration_s: 134.0,
+            rate_s_per_day: 5.0,
+            snr_db: 26.0,
+            ..Default::default()
+        };
+        let path = std::env::temp_dir().join(format!("otg-stop-table-{}.wav", std::process::id()));
+        let step = |t: f64| 4.0 * (t / 22.0).floor().min(5.0);
+        crate::audio::write_wav(&path, &crate::synth::generate(&cfg, |_| 280.0, step)).unwrap();
+        let log =
+            crate::stream::analyze_file(&path, &crate::stream::StreamConfig::default(), |_| {})
+                .unwrap();
+        std::fs::remove_file(&path).ok();
+        log
+    })
+}
+
+fn table(list: &[Stop]) -> StopTable {
+    let stretches: Vec<(usize, f64, f64)> = STRETCHES
+        .iter()
+        .enumerate()
+        .take(list.len())
+        .map(|(i, &(a, b))| (i, a, b))
+        .collect();
+    stop_table(
+        list,
+        (six_rates_log(), None, &[], &[]),
+        &stretches,
+        POSITION_MIN_S,
+    )
+}
+
+fn rate(t: &StopTable, i: usize) -> f64 {
+    t.rows[i]
+        .measurement
+        .as_ref()
+        .unwrap()
+        .rate_s_per_day
+        .unwrap()
+}
+
+/// A list of the six reads as today's Positions Test table on the same
+/// stretches: the same Mean, largest difference and group figures.
+#[test]
+fn a_list_of_the_six_reads_as_the_positions_table() {
+    let t = table(&Position::ALL.map(Stop::Position));
+    let stretches: Vec<(Position, f64, f64)> = Position::ALL
+        .iter()
+        .zip(STRETCHES)
+        .map(|(&p, (a, b))| (p, a, b))
+        .collect();
+    let log = six_rates_log();
+    let today = positions_table(log, None, &[], &[], &stretches, POSITION_MIN_S);
+    let ix = &today.indices;
+    assert_eq!(t.rate.mean, ix.x);
+    assert_eq!(t.rate.largest_difference, ix.d_rate);
+    assert_eq!(t.amplitude.mean, ix.amplitude_mean);
+    assert_eq!(t.amplitude.largest_difference, ix.d_amplitude);
+    assert_eq!(t.beat_error.mean, ix.beat_error_mean);
+    assert_eq!(t.beat_error.largest_difference, ix.d_beat_error);
+    assert_eq!(t.beat_error_source, ix.beat_error_source);
+    assert_eq!(t.rate.stops, 6);
+    let g = t.groups;
+    assert!(g.xh.is_some() && g.xv.is_some() && g.di.is_some());
+    assert_eq!(
+        [
+            g.xh,
+            g.xv,
+            g.dh_rate,
+            g.dv_rate,
+            g.dvh_rate,
+            g.dvh_amplitude,
+            g.di
+        ],
+        [
+            ix.xh,
+            ix.xv,
+            ix.dh_rate,
+            ix.dv_rate,
+            ix.dvh_rate,
+            ix.dvh_amplitude,
+            ix.di
+        ]
+    );
+    // The rows climb 4 s/d a stretch, so the difference is about 20.
+    let d = t.rate.largest_difference.unwrap();
+    assert!((d - 20.0).abs() < 4.0, "{d}");
+}
+
+/// A repeated stop is its own row; typed angles where a named position
+/// would be leave out the figures of that position's group, never taken
+/// for it; Mean and largest difference are over every stop read, named
+/// with their count.
+#[test]
+fn a_list_is_read_stop_by_stop() {
+    let wrist = Stop::typed("Wrist", 0.0, 0.0).unwrap();
+    let list = [
+        Stop::Position(Position::CH),
+        wrist.clone(),
+        Stop::Position(Position::H9),
+        Stop::Position(Position::H6),
+        Stop::Position(Position::H3),
+        Stop::Position(Position::CH),
+    ];
+    let t = table(&list);
+    assert_eq!(t.rows.len(), 6);
+    assert_eq!(t.rows[1].stop, wrist);
+    // DU twice: two rows, each its own stretch's rate (+5 then +25 s/d).
+    let (first, again) = (rate(&t, 0), rate(&t, 5));
+    assert!(
+        (first - 5.0).abs() < 3.0 && (again - 25.0).abs() < 3.0,
+        "{first} {again}"
+    );
+    let rates: Vec<f64> = (0..6).map(|i| rate(&t, i)).collect();
+    let mean = rates.iter().sum::<f64>() / 6.0;
+    assert!((t.rate.mean.unwrap() - mean).abs() < 1e-9);
+    let (lo, hi) = rates
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &r| {
+            (l.min(r), h.max(r))
+        });
+    assert!((t.rate.largest_difference.unwrap() - (hi - lo)).abs() < 1e-9);
+    assert_eq!(t.rate.stops, 6);
+    assert_eq!(
+        largest_difference_name(t.rate.stops),
+        "Largest Difference over 6 stops"
+    );
+    assert_eq!(MEAN, "Mean");
+    // No DD, and CR's place is held by CH again: neither group is whole.
+    let g = t.groups;
+    assert_eq!([g.xh, g.xv, g.dh_rate, g.dv_rate, g.dvh_rate], [None; 5]);
+    // Di is CL − DU, both in the list; DU's two rows averaged, as today.
+    let di = g.di.unwrap();
+    let cl = rate(&t, 3);
+    assert!((di - (cl - (first + again) / 2.0)).abs() < 1e-9, "{di}");
+}
+
+/// The vertical figures need all four crown positions; a typed stop on
+/// DD's angles never stands in for DD.
+#[test]
+fn a_group_shows_only_with_all_its_positions() {
+    let list = [
+        Stop::Position(Position::CH),
+        Stop::typed("Face Down", 180.0, 0.0).unwrap(),
+        Stop::Position(Position::H9),
+        Stop::Position(Position::H6),
+        Stop::Position(Position::H3),
+        Stop::Position(Position::H12),
+    ];
+    let t = table(&list);
+    let g = t.groups;
+    assert!(g.xv.is_some() && g.dv_rate.is_some());
+    assert_eq!([g.xh, g.dh_rate, g.dvh_rate, g.dvh_amplitude], [None; 4]);
+    assert!(g.di.is_some());
+    // Too short to read: no row reading, and it counts in no figure.
+    let short = stop_table(
+        &list[..2],
+        (six_rates_log(), None, &[], &[]),
+        &[(0, 2.0, 21.0), (1, 24.0, 30.0)],
+        POSITION_MIN_S,
+    );
+    assert!(short.rows[1].measurement.is_none());
+    assert_eq!(short.rows[1].duration_s, 6.0);
+    assert_eq!(short.rate.stops, 1);
+    assert_eq!(short.rate.mean, None);
+    assert_eq!(short.rate.largest_difference, None);
+}
