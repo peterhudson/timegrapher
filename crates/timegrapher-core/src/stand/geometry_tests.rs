@@ -379,7 +379,7 @@ fn stand(rot: (f64, f64), tilt: (f64, f64)) -> Stand {
 }
 
 /// #3030's table: 6D at rest, 3D 90° clockwise, 12D 180°, 9D 90°
-/// anticlockwise, dial up and down by tilt ±90°.
+/// anticlockwise, dial up and down from 3D by tilt ±90°.
 #[test]
 fn the_positions_sit_at_the_specs_angles() {
     let s = stand((-170.0, 180.0), (-100.0, 100.0));
@@ -393,8 +393,8 @@ fn the_positions_sit_at_the_specs_angles() {
     assert_eq!(at(Position::H9), a(0.0, 90.0)); // 3D
     assert_eq!(at(Position::H6), a(0.0, 180.0)); // 12D
     assert_eq!(at(Position::H3), a(0.0, -90.0)); // 9D
-    assert_eq!(at(Position::CH), a(90.0, 0.0));
-    assert_eq!(at(Position::CB), a(-90.0, 0.0));
+    assert_eq!(at(Position::CH), a(90.0, 90.0));
+    assert_eq!(at(Position::CB), a(-90.0, 90.0));
 }
 
 /// The rotations come from core's position list, not a second table:
@@ -433,15 +433,107 @@ fn a_position_is_taken_the_way_inside_the_limits() {
     assert_eq!(acw.angles(Position::H3).unwrap().rotation_deg, -90.0);
 }
 
-/// Lying flat with rotation 0 out of reach, turned half round with the
-/// tilt reversed: the tilt servo then hangs upside down.
+/// Lying flat with 3D (rotation +90°) out of reach, from 9D (−90°) with
+/// the tilt reversed: turned half round, the same tilt faces the other
+/// way.
 #[test]
-fn dial_up_turned_half_round_reverses_the_tilt() {
-    let s = stand((90.0, 270.0), (-100.0, 100.0));
+fn dial_up_from_9d_reverses_the_tilt() {
+    let s = stand((-180.0, 45.0), (-100.0, 100.0));
     let du = s.angles(Position::CH).unwrap();
-    assert_eq!((du.tilt_deg, du.rotation_deg), (-90.0, 180.0));
+    assert_eq!((du.tilt_deg, du.rotation_deg), (-90.0, -90.0));
     let dd = s.angles(Position::CB).unwrap();
-    assert_eq!((dd.tilt_deg, dd.rotation_deg), (90.0, 180.0));
+    assert_eq!((dd.tilt_deg, dd.rotation_deg), (90.0, -90.0));
+}
+
+/// A turn of `deg` degrees about the unit vector `axis`, right-handed
+/// (Rodrigues).
+fn turned(v: [f64; 3], axis: [f64; 3], deg: f64) -> [f64; 3] {
+    let (s, c) = deg.to_radians().sin_cos();
+    let [x, y, z] = axis;
+    let dot = x * v[0] + y * v[1] + z * v[2];
+    let cross = [
+        y * v[2] - z * v[1],
+        z * v[0] - x * v[2],
+        x * v[1] - y * v[0],
+    ];
+    std::array::from_fn(|i| v[i] * c + cross[i] * s + axis[i] * dot * (1.0 - c))
+}
+
+/// Where the stand at `a` puts a direction fixed in the watch, given at
+/// rest (6D). Frame: +X to the user's right, +Y away from the user, +Z
+/// up; at 6D the dial faces −Y with 12 at +Z and the crown (3) at +X.
+/// The tilt turns first, about the watch's 12–6 line (+Z at rest), its +
+/// the way that faces the dial up at 3D; the rotation servo carries it
+/// and turns clockwise as you look at the dial, about +Y.
+fn posed(a: Angles, v: [f64; 3]) -> [f64; 3] {
+    let tilted = turned(v, [0.0, 0.0, -1.0], a.tilt_deg);
+    turned(tilted, [0.0, 1.0, 0.0], a.rotation_deg)
+}
+
+fn near(a: [f64; 3], b: [f64; 3]) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9)
+}
+
+/// A rigid-body check of every way `ways` gives (math ruling on #3030):
+/// with the crown toward the clamp, each upright faces the user with its
+/// own hour at the top, DU faces the dial up and DD down. It fails on
+/// the old lying ways (rotation 0, which face the dial sideways) and on
+/// a 9D way whose tilt is not reversed.
+#[test]
+fn the_lying_ways_face_the_dial_up_and_down() {
+    const DIAL: [f64; 3] = [0.0, -1.0, 0.0];
+    const UP: [f64; 3] = [0.0, 0.0, 1.0];
+    // At rest: 6D faces the user, crown at the right, 12 at the top.
+    assert!(near(posed(ways(REST)[0], DIAL), DIAL));
+    assert!(near(posed(ways(REST)[0], [1.0, 0.0, 0.0]), [1.0, 0.0, 0.0]));
+    for p in Position::TEN {
+        let all = ways(p);
+        assert!(!all.is_empty(), "{p:?}");
+        for way in all {
+            let dial = posed(way, DIAL);
+            match p.top_deg() {
+                Some(top) => {
+                    assert!(near(dial, DIAL), "{p:?} at {way:?} faces {dial:?}");
+                    // The hour `top` clockwise of 12 as you look at the
+                    // dial, at rest: toward +X from +Z.
+                    let (s, c) = top.to_radians().sin_cos();
+                    let hour = posed(way, [s, 0.0, c]);
+                    assert!(near(hour, UP), "{p:?} at {way:?} puts its hour at {hour:?}");
+                }
+                None => {
+                    let want = if p == Position::CH {
+                        UP
+                    } else {
+                        [0.0, 0.0, -1.0]
+                    };
+                    assert!(near(dial, want), "{p:?} at {way:?} faces {dial:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Tilt to one side of level reaches both lying positions: from 3D with
+/// tilt up to +90°, from 3D and 9D with tilt down to −90°.
+#[test]
+fn one_side_of_tilt_reaches_both_lying_positions() {
+    let rot = (-135.0, 180.0);
+    let a = |s: &Stand, p| {
+        let x = s.angles(p).unwrap();
+        (x.tilt_deg, x.rotation_deg)
+    };
+    let up_side = stand(rot, (-5.0, 95.0));
+    assert_eq!(a(&up_side, Position::CH), (90.0, 90.0));
+    assert_eq!(a(&up_side, Position::CB), (90.0, -90.0));
+    assert!(up_side.unreached().is_empty(), "{:?}", up_side.unreached());
+    let down_side = stand(rot, (-95.0, 5.0));
+    assert_eq!(a(&down_side, Position::CH), (-90.0, -90.0));
+    assert_eq!(a(&down_side, Position::CB), (-90.0, 90.0));
+    assert!(
+        down_side.unreached().is_empty(),
+        "{:?}",
+        down_side.unreached()
+    );
 }
 
 /// The reach check names each position the limits miss, the servo and
