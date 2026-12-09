@@ -422,6 +422,16 @@ fn the_end_of_the_input_lets_through_what_was_held() {
     assert_eq!(sound(&dir).len(), 31 * 800);
 }
 
+/// A turn as [`Budget::default`] takes, but with a time limit no test
+/// reaches, so a loaded machine never cuts a turn a test counts
+/// (Vernon 233 on #3035). The time limit is tested on its own.
+fn turn() -> Budget {
+    Budget {
+        events: TURN_EVENTS,
+        time: Duration::from_secs(60),
+    }
+}
+
 /// A queue of `n` tenths of a second from `f`, as a live input's queue
 /// holds them, and its sending side, which a test drops to end it.
 fn queued(f: &mut Feed, n: usize) -> (Receiver<Event>, std::sync::mpsc::SyncSender<Event>) {
@@ -450,7 +460,7 @@ fn a_turn_keeps_what_is_queued_and_says_how_far_behind_it_is() {
     // Ten blocks that arrived 30 s to 29 s ago.
     let mut f = feed_from(8000, 0.25, 30.0);
     let (rx, _tx) = queued(&mut f, 10);
-    let d = st.drain(&rx, Budget::default()).unwrap();
+    let d = st.drain(&rx, turn()).unwrap();
     assert!(!d.cut && !d.ended && !d.gone);
     let kept: usize = d
         .heard
@@ -471,7 +481,7 @@ fn a_turn_keeps_what_is_queued_and_says_how_far_behind_it_is() {
         (0, 0, 0)
     );
     // Nothing queued: a turn takes nothing and isn't cut.
-    let d = st.drain(&rx, Budget::default()).unwrap();
+    let d = st.drain(&rx, turn()).unwrap();
     assert!(d.heard.is_empty() && !d.cut);
     assert_eq!(sound(&st.stop().unwrap()).len(), 8000);
 }
@@ -493,6 +503,9 @@ fn a_turn_stops_at_its_budget_and_the_next_carries_on() {
     assert!(d.cut);
     assert_eq!(d.heard.len(), 3);
     assert_eq!(st.load().turns_cut, 1);
+    // The default turn is the one the tests take, but for its time.
+    let d = Budget::default();
+    assert_eq!((d.events, d.time.as_secs_f64()), (TURN_EVENTS, TURN_S));
     // No time at all, or no events, still takes one.
     for none in [
         Budget {
@@ -508,7 +521,7 @@ fn a_turn_stops_at_its_budget_and_the_next_carries_on() {
         assert!(d.cut);
         assert_eq!(d.heard.len(), 1);
     }
-    let d = st.drain(&rx, Budget::default()).unwrap();
+    let d = st.drain(&rx, turn()).unwrap();
     assert!(!d.cut);
     assert_eq!(d.heard.len(), 5);
     assert_eq!(st.load().turns_cut, 3);
@@ -528,14 +541,14 @@ fn a_station_behind_never_holds_up_the_others() {
     let (rx_a, _ta) = queued(&mut feed_from(8000, 0.25, 30.0), 200);
     let (rx_b, _tb) = queued(&mut feed_from(8000, -0.5, 1.0), 5);
     // One round: a turn at A, then one at B.
-    let da = a.drain(&rx_a, Budget::default()).unwrap();
-    let db = b.drain(&rx_b, Budget::default()).unwrap();
+    let da = a.drain(&rx_a, turn()).unwrap();
+    let db = b.drain(&rx_b, turn()).unwrap();
     assert!(da.cut && !db.cut);
     assert_eq!((da.heard.len(), db.heard.len()), (TURN_EVENTS, 5));
     // A catches up over the next rounds.
     for _ in 0..4 {
-        a.drain(&rx_a, Budget::default()).unwrap();
-        b.drain(&rx_b, Budget::default()).unwrap();
+        a.drain(&rx_a, turn()).unwrap();
+        b.drain(&rx_b, turn()).unwrap();
     }
     assert_eq!((a.recorded_s(), b.recorded_s()), (20.0, 0.5));
     // Cut in the first four rounds: the fourth took its last 50 and
@@ -568,7 +581,7 @@ fn a_turn_counts_dropped_sound_and_glitches() {
         tx.send(f.next(0.0)).unwrap();
     }
     let breaks: usize = (0..4)
-        .flat_map(|_| st.drain(&rx, Budget::default()).unwrap().heard)
+        .flat_map(|_| st.drain(&rx, turn()).unwrap().heard)
         .filter(|h| matches!(h, Heard::Break(_)))
         .count();
     let load = st.load();
@@ -590,19 +603,19 @@ fn a_turn_stops_at_the_end_of_the_input_or_the_take() {
     let (rx, tx) = queued(&mut f, 5);
     tx.send(Event::End).unwrap();
     tx.send(f.next(0.0)).unwrap();
-    let d = st.drain(&rx, Budget::default()).unwrap();
+    let d = st.drain(&rx, turn()).unwrap();
     assert!(d.ended && !d.gone && !d.cut);
     assert_eq!(st.recorded_s(), 0.5, "nothing after the end");
     // The block after the end is left queued; the input then goes.
     drop(tx);
-    let d = st.drain(&rx, Budget::default()).unwrap();
+    let d = st.drain(&rx, turn()).unwrap();
     assert!(d.gone && !d.ended);
     st.stop().unwrap();
 
     st.start(&parent, info("W", "DU"), Some(0.3)).unwrap();
     assert_eq!(st.load(), Load::default(), "a new take counts afresh");
     let (rx, _tx) = queued(&mut f, 10);
-    let d = st.drain(&rx, Budget::default()).unwrap();
+    let d = st.drain(&rx, turn()).unwrap();
     assert!(!d.cut && st.full());
     assert_eq!(d.heard.len(), 3);
     assert_eq!(rx.try_iter().count(), 7, "left queued once full");
@@ -634,11 +647,11 @@ fn an_input_gone_keeps_what_the_gap_rule_held() {
     let (rx, tx) = queued(&mut f, 30);
     // A block 5 s late: the gap rule holds it until it knows the gap.
     tx.send(f.next(5.0)).unwrap();
-    let d = st.drain(&rx, Budget::default()).unwrap();
+    let d = st.drain(&rx, turn()).unwrap();
     assert!(!d.gone);
     assert_eq!(st.recorded_s(), 3.0);
     drop(tx);
-    let d = st.drain(&rx, Budget::default()).unwrap();
+    let d = st.drain(&rx, turn()).unwrap();
     assert!(d.gone && !d.ended && !d.cut);
     assert_eq!(st.recorded_s(), 3.1);
     assert_eq!(sound(&st.stop().unwrap()).len(), 31 * 800);
@@ -658,7 +671,7 @@ fn a_live_input_that_fails_keeps_what_it_heard() {
     tx.send(f.next(5.0)).unwrap();
     tx.send(Event::Error("input disconnected".into())).unwrap();
     tx.send(f.next(5.0)).unwrap();
-    let d = st.drain(&rx, Budget::default()).unwrap();
+    let d = st.drain(&rx, turn()).unwrap();
     assert_eq!(d.failed.as_deref(), Some("input disconnected"));
     assert!(!d.ended && !d.gone && !d.cut);
     let sounds = d
@@ -675,9 +688,6 @@ fn a_live_input_that_fails_keeps_what_it_heard() {
     file.start(&parent, info("W", "DU"), None).unwrap();
     let (rx, tx) = queued(&mut f, 2);
     tx.send(Event::Error("unreadable".into())).unwrap();
-    assert_eq!(
-        file.drain(&rx, Budget::default()).unwrap_err(),
-        "unreadable"
-    );
+    assert_eq!(file.drain(&rx, turn()).unwrap_err(), "unreadable");
     file.stop().unwrap();
 }
