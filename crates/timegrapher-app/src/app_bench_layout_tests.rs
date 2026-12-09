@@ -100,3 +100,49 @@ fn a_station_layout_that_cannot_be_read_costs_nothing_else() {
     assert_eq!(back.stations[1].panes, None);
     assert!(!back.keep_awake);
 }
+
+/// Saved while another station's bench is on show, the keys older builds
+/// read still hold the first station's bench's layout, and the other
+/// station's is its own; the next run puts the first station's on the
+/// bench (Vernon 243 on #3050).
+#[test]
+fn saved_with_another_bench_on_show_each_keeps_its_own() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    app.with_bench(1, |a| laid_out(&mut a.bench.panes_view));
+    app.show_bench(1);
+    assert_eq!(app.bench.station, 1);
+    let kept = app.settings();
+    assert!(!kept.view.follow);
+    assert!(pane_visible(
+        &kept.view.panes.clone().unwrap().tiles,
+        Pane::Sound
+    ));
+    let second = kept.stations[1].panes.clone().unwrap();
+    assert!(second.follow);
+    assert!(!pane_visible(&second.panes.unwrap().tiles, Pane::Sound));
+
+    let json = serde_json::to_string(&kept).unwrap();
+    let mut next = TimegrapherApp::with_devices(Vec::new(), None);
+    next.apply_settings(serde_json::from_str(&json).unwrap());
+    assert_eq!(next.bench.station, 0);
+    assert!(!next.bench.panes_view.follow);
+    assert!(pane_visible(
+        &next.bench.panes_view.panes.tiles,
+        Pane::Sound
+    ));
+}
+
+/// A pane of several plots kept with every plot off comes back with Rate
+/// on: a pane with none shown would be empty.
+#[test]
+fn a_chart_pane_kept_with_nothing_on_comes_back_with_rate() {
+    let kept = PaneSettings {
+        chart_series: [false; 3],
+        dist_series: [false; 3],
+        ..Default::default()
+    };
+    let v = pane_view::PaneView::from_kept(kept);
+    assert_eq!((v.chart_series, v.dist_series), (RATE_ONLY, RATE_ONLY));
+}
