@@ -145,6 +145,7 @@ fn wiggle_is_one_stand_at_a_time_and_never_while_listening() {
     assert_eq!(moving, Some(sim_stand(1)), "the other kept moving alone");
     // No look while a stand moves, and no wiggle while a look runs: each
     // opens the port, which opens for one at a time (Vernon 239).
+    assert_eq!(app.look_refused(), Some("Wait for the stand to stop"));
     app.look_for_stands();
     assert!(app.stands.finding.is_none(), "looked while a stand moved");
     app.stands.wiggling = None;
@@ -152,7 +153,7 @@ fn wiggle_is_one_stand_at_a_time_and_never_while_listening() {
     app.stands.finding = Some(found_rx);
     assert_eq!(
         app.wiggle_refused(1),
-        Some("Wait for the look for stands to finish")
+        Some("Wait for Look for Stands to finish")
     );
     app.wiggle_stand(1);
     assert!(app.stands.wiggling.is_none(), "wiggled while a look ran");
@@ -312,6 +313,25 @@ fn the_page_looks_only_when_asked() {
     assert!(app.stands.finding.is_none() && app.stands.found.is_none());
     assert_eq!(app.stands.connected, Some(Vec::new()), "listed");
     assert!(text.contains("Kept Stand (not connected)"), "{text}");
+    // Its controller plugged in, as the ports list it: kept, connected.
+    let mut plugged = TimegrapherApp::with_devices(Vec::new(), None);
+    plugged.bench.recording.devices_listed = true;
+    plugged.stations[0].stand = Some(sim_stand(1));
+    plugged.settings_tab = Some(Tab::Stations);
+    plugged.stands.lister = |ids| {
+        (ids.iter())
+            .map(|id| FoundStand {
+                id: id.clone(),
+                name: "Kept Stand".into(),
+                detail: String::new(),
+                set_up: false,
+            })
+            .collect()
+    };
+    let text = draw(&ctx, &mut plugged);
+    assert!(text.lines().any(|l| l == "Kept Stand"), "{text}");
+    assert!(!text.contains("not connected"), "{text}");
+    assert_eq!(plugged.wiggle_refused(0), None);
     click_last(&mut app, &ctx, "Look for Stands");
     assert!(
         app.stands.finding.is_some() || app.stands.found.is_some(),

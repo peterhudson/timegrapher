@@ -16,8 +16,10 @@ use std::sync::mpsc::{self, Receiver};
 use timegrapher_core::stand::pairing::{self, Found, FoundStand, StandId, WiggleFault};
 
 /// The stands found, and the look or wiggle running.
-#[derive(Default)]
 pub(crate) struct Stands {
+    /// Which kept stands are connected, by listing the ports:
+    /// [`pairing::connected`], another in tests.
+    lister: fn(&[StandId]) -> Vec<FoundStand>,
     /// What the last look found; `None` before the first.
     found: Option<Found>,
     /// Before any look, the stands the stations keep whose controller is
@@ -29,6 +31,19 @@ pub(crate) struct Stands {
     wiggling: Option<(StandId, Receiver<Result<(), WiggleFault>>)>,
     /// The stand whose last wiggle failed, and why.
     fault: Option<(StandId, WiggleFault)>,
+}
+
+impl Default for Stands {
+    fn default() -> Stands {
+        Stands {
+            lister: pairing::connected,
+            found: None,
+            connected: None,
+            finding: None,
+            wiggling: None,
+            fault: None,
+        }
+    }
 }
 
 /// The width of the Stand menu.
@@ -46,7 +61,7 @@ impl TimegrapherApp {
     /// Look for stands, unless a look is running or a stand is wiggling:
     /// a look opens every controller, and a port opens for one at a time.
     pub(super) fn look_for_stands(&mut self) {
-        if self.stands.finding.is_some() || self.stands.wiggling.is_some() {
+        if self.look_refused().is_some() {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -66,7 +81,7 @@ impl TimegrapherApp {
                 .collect();
             self.stands.connected = Some(match kept.is_empty() {
                 true => Vec::new(),
-                false => pairing::connected(&kept),
+                false => (self.stands.lister)(&kept),
             });
         }
         if let Some(rx) = &self.stands.finding {
@@ -178,7 +193,7 @@ impl TimegrapherApp {
         } else if self.stands.finding.is_some() {
             // A look opens every controller, and a port opens for one at a
             // time (Vernon 239).
-            Some("Wait for the look for stands to finish")
+            Some("Wait for Look for Stands to finish")
         } else {
             None
         }
@@ -232,6 +247,18 @@ impl TimegrapherApp {
                 .is_some_and(|f| !f.stands.is_empty())
     }
 
+    /// Why Look for Stands can't start a look now, if it can't: one look
+    /// at a time, and none while a stand moves (its port is open).
+    pub(super) fn look_refused(&self) -> Option<&'static str> {
+        if self.stands.finding.is_some() {
+            Some("Looking for stands now")
+        } else if self.stands.wiggling.is_some() {
+            Some("Wait for the stand to stop")
+        } else {
+            None
+        }
+    }
+
     /// Look for Stands, beside Add Station: the one place a look starts.
     pub(super) fn look_for_stands_button(&mut self, ui: &mut egui::Ui) {
         let finding = self.stands.finding.is_some();
@@ -239,14 +266,11 @@ impl TimegrapherApp {
             true => "Looking for Stands…",
             false => "Look for Stands",
         };
-        let wiggling = self.stands.wiggling.is_some();
+        let refused = self.look_refused();
         if ui
-            .add_enabled(!finding && !wiggling, theme::secondary(ui, words))
+            .add_enabled(refused.is_none(), theme::secondary(ui, words))
             .on_hover_text(LOOK_HINT)
-            .on_disabled_hover_text(match wiggling {
-                true => "Wait for the stand to stop",
-                false => LOOK_HINT,
-            })
+            .on_disabled_hover_text(refused.unwrap_or(LOOK_HINT))
             .clicked()
         {
             self.look_for_stands();
