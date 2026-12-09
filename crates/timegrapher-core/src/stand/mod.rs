@@ -13,6 +13,8 @@
 //!   ends with the torque off and none crosses the encoder's seam.
 //! - [`store`]: the stands set up on this computer, kept in the settings
 //!   folder.
+//! - [`turn`]: a station's stand turning the watch through a guided
+//!   test, and the read-back that flags a reading it moved during.
 
 // The steps of the v1.3 stand series add the callers outside this
 // module: S3b (`timegrapher stand`), S5 and S7 (the app's stand rows and
@@ -27,3 +29,4 @@ pub(crate) mod feetech;
 pub(crate) mod geometry;
 pub(crate) mod port;
 pub(crate) mod store;
+pub(crate) mod turn;
