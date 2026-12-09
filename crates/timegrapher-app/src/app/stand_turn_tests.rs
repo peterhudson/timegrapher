@@ -250,16 +250,27 @@ fn a_stand_that_fails_leaves_the_test_to_the_hand() {
     assert_eq!(t.step, 0);
     assert!(!t.stand_moving);
     let (_, detail, _) = guided::phase_words(t, phase);
-    assert!(
-        detail.starts_with(
-            "The stand stopped: The stand's tilt servo is outside its limits. Turn the watch by \
-             hand from here."
-        ),
-        "{detail}"
+    let by_hand = format!(
+        "Turn the watch to it, then press Start {} Measurement. Until then the strip marks it \
+         Not Used.",
+        t.step_code(1)
     );
-    // By hand from here: nothing more is asked of the stand.
+    assert_eq!(
+        detail,
+        format!(
+            "The stand can't turn the watch for this test. The stand's tilt servo is outside its \
+             limits. {by_hand}"
+        )
+    );
+    // By hand from here: nothing more is asked of the stand, and once
+    // Start is pressed the panel reads as a test with no stand (Hugh 148).
     app.apply_guided_action(guided::Action::Next, 103.0);
-    assert_eq!(test_of(&app).step, 1);
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert_eq!(t.step, 1);
+    assert_eq!(t.stand_fault, None);
+    let phase = t.tick(103.1);
+    let (_, detail, _) = guided::phase_words(t, phase);
+    assert_eq!(detail, "Letting the watch settle, 1 s");
 }
 
 /// A stand that can't be opened: the test, not begun, waits paused for
@@ -273,12 +284,25 @@ fn a_stand_that_cant_open_leaves_the_test_paused_before_it_begins() {
     app.bench.test.guided = Some(guided::Test::new().timed(0.5, 2.0));
     let stop = Arc::new(AtomicBool::new(false));
     app.test_stand_turns(TestStand::with(stop, || {
-        Err("controller 1 isn't connected".into())
+        Err(
+            "its controller isn't connected (simulated controller 1, servos on bus IDs 1 and 2)"
+                .into(),
+        )
     }));
     follow_until(&mut app, 100.0, |a| a.bench.test.stand.is_none());
     let t = app.bench.test.guided.as_mut().unwrap();
     assert_eq!(t.tick(100.0), guided::Phase::Paused);
     assert_eq!(t.began_s(), None);
+    let (_, detail, _) = guided::phase_words(t, guided::Phase::Paused);
+    assert_eq!(
+        detail,
+        format!(
+            "The stand can't turn the watch for this test. Its controller isn't connected \
+             (simulated controller 1, servos on bus IDs 1 and 2). Put the watch in {} by hand, \
+             then press Resume. Until then the strip marks the time Before Test.",
+            t.step_name(0)
+        )
+    );
     t.resume(110.0);
     assert!(matches!(t.tick(110.0), guided::Phase::Settling(_)));
     assert_eq!(t.began_s(), Some(110.0));
@@ -325,9 +349,13 @@ fn listening_stopped_stops_the_stand() {
     follow_until(&mut app, 100.0, |a| !moving(a));
     app.bench.recording.capture = None;
     follow_until(&mut app, 100.5, |a| a.bench.test.stand.is_none());
-    assert_eq!(
-        test_of(&app).stand_fault.as_deref(),
-        Some(LISTENING_STOPPED)
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert_eq!(t.stand_fault.as_deref(), Some(LISTENING_STOPPED));
+    let phase = t.tick(100.5);
+    let (_, detail, _) = guided::phase_words(t, phase);
+    assert!(
+        detail.starts_with("The stand can't turn the watch for this test. Listening stopped. "),
+        "{detail}"
     );
 }
 

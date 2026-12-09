@@ -197,7 +197,7 @@ impl Turner {
         let infos = port::list().map_err(|e| e.to_string())?;
         let info = (infos.iter())
             .find(|i| i.key == id.controller)
-            .ok_or_else(|| format!("{} isn't connected", id.detail()))?;
+            .ok_or_else(|| format!("its controller isn't connected ({})", id.detail()))?;
         let (_, store, unreadable) = load_store();
         if let Some(e) = unreadable {
             return Err(format!("the stands' settings can't be read: {e}"));

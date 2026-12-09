@@ -691,6 +691,7 @@ impl Test {
 
     /// Settle and measure this position again, from `now`.
     pub fn resume(&mut self, now: f64) {
+        self.stand_fault = None;
         if let Some(p) = self.paused.take() {
             // Before the test began, the time is Before Test's.
             if now > p && self.began.is_some() {
@@ -713,6 +714,8 @@ impl Test {
     /// On to the next position, from `now`. Returns it, or None after the
     /// last, when the readings are to be made.
     pub fn advance(&mut self, now: f64) -> Option<Position> {
+        // Turned by hand from here: no stand's reason stays (Hugh 148).
+        self.stand_fault = None;
         self.close_step(now, false);
         self.step += 1;
         self.start = Some(now);
@@ -1218,14 +1221,18 @@ fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f3
     }
 }
 
-/// What the step panel says once the stand has stopped turning the
-/// watch, `why` core's words for it.
+/// What the step panel says once the stand can't turn the watch, `why`
+/// core's words for it, as a sentence of its own (Hugh 148): the words
+/// after it say what to do by hand.
 fn fault_words(why: &str) -> String {
     let mut c = why.chars();
-    let why: String = c
+    let mut why: String = c
         .next()
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect());
-    format!("The stand stopped: {why}. Turn the watch by hand from here.")
+    if !why.ends_with('.') {
+        why.push('.');
+    }
+    format!("The stand can't turn the watch for this test. {why}")
 }
 
 /// What the step panel says while the stand turns the watch at step
@@ -1262,6 +1269,18 @@ fn step_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f32
             step_title_at(test, step),
             format!("Measuring, {done:.0} s of {}", duration_text(measure)),
             ((settle + done) / (settle + measure)) as f32,
+        ),
+        // Before the test began (a stand that couldn't turn the watch to
+        // its first position): nothing measured yet, and the time is
+        // Before Test's (Hugh 148).
+        Phase::Paused if test.began.is_none() => (
+            step_title_at(test, step),
+            format!(
+                "Put the watch in {} by hand, then press Resume. Until then the strip \
+                 marks the time {BEFORE_TEST}.",
+                test.step_name(step)
+            ),
+            0.0,
         ),
         Phase::Paused => (
             step_title_at(test, step),
@@ -1421,9 +1440,12 @@ fn step_buttons(
         }
         Phase::Paused => {
             if slot(ui, first_w, theme::primary(ui, "Resume"))
-                .on_hover_text(format!(
-                    "Settle and measure {name} again from now, with the watch {state}"
-                ))
+                .on_hover_text(match test.began_s() {
+                    Some(_) => {
+                        format!("Settle and measure {name} again from now, with the watch {state}")
+                    }
+                    None => format!("Settle and measure {name} from now, with the watch {state}"),
+                })
                 .clicked()
             {
                 action = Some(Action::Resume);
