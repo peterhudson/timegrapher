@@ -57,12 +57,40 @@ pub const MIN_SHOWN: usize = 5;
 pub const MAX_STOP_GAP_DEG: f64 = 180.0;
 
 /// Whether `points` cover the dial enough for a pane to show their wave:
-/// at least [`MIN_SHOWN`] distinct upright angles, and no gap round the
-/// dial between neighbouring stops wider than [`MAX_STOP_GAP_DEG`]. Stops
-/// within the stand's read-back (`stand::turn::READBACK_DEG`, 1°) of
-/// each other count as one angle. Only points [`fit`] uses count: a
-/// finite angle and rate. The fit itself takes any angles unchanged.
+/// at least [`MIN_SHOWN`] distinct upright angles ([`angles`]), and no
+/// gap round the dial between neighbouring stops wider than
+/// [`MAX_STOP_GAP_DEG`]. The fit itself takes any angles unchanged.
 pub fn covers(points: &[Point]) -> bool {
+    let gaps = gaps(points);
+    distinct(&gaps) >= MIN_SHOWN && gaps.iter().all(|&g| g <= MAX_STOP_GAP_DEG)
+}
+
+/// How many distinct upright angles `points` hold: stops within the
+/// stand's read-back (`stand::turn::READBACK_DEG`, 1°) of each other
+/// count as one, so a stop read twice is one angle (math ruling on #3062,
+/// Q6b). Only points [`fit`] uses count: a finite angle and rate. The
+/// count every surface sets against [`MIN_SHOWN`].
+pub fn angles(points: &[Point]) -> usize {
+    distinct(&gaps(points))
+}
+
+/// The distinct upright angles of [`reading_points`]' readings
+/// ([`angles`]): what a pane says a take has.
+pub fn reading_angles(readings: &[crate::session::Reading]) -> usize {
+    angles(&reading_points(readings))
+}
+
+/// The upright readings' [`Point`]s ([`point`]), lying ones left out.
+fn reading_points(readings: &[crate::session::Reading]) -> Vec<Point> {
+    readings
+        .iter()
+        .filter_map(|r| point(r.position, &r.measurement))
+        .collect()
+}
+
+/// Each stop's gap to the next round the dial, degrees, the last
+/// wrapping to the first; empty with no stop.
+fn gaps(points: &[Point]) -> Vec<f64> {
     let mut at: Vec<f64> = points
         .iter()
         .filter(|p| p.angle_deg.is_finite() && p.rate_s_per_day.is_finite())
@@ -70,17 +98,18 @@ pub fn covers(points: &[Point]) -> bool {
         .collect();
     at.sort_by(f64::total_cmp);
     let Some(&first) = at.first() else {
-        return false;
+        return Vec::new();
     };
-    // Each stop's gap to the next round the dial, the last wrapping to
-    // the first; a gap wider than the read-back starts a new angle.
     let next = at.iter().skip(1).copied().chain([first + 360.0]);
-    let gaps: Vec<f64> = at.iter().zip(next).map(|(a, b)| b - a).collect();
-    let distinct = gaps
-        .iter()
+    at.iter().zip(next).map(|(a, b)| b - a).collect()
+}
+
+/// The angles [`gaps`] holds: a gap wider than the read-back starts a
+/// new one.
+fn distinct(gaps: &[f64]) -> usize {
+    gaps.iter()
         .filter(|&&g| g > crate::stand::turn::READBACK_DEG)
-        .count();
-    distinct >= MIN_SHOWN && gaps.iter().all(|&g| g <= MAX_STOP_GAP_DEG)
+        .count()
 }
 
 /// What a pane says until [`MIN_SHOWN`] positions are in.

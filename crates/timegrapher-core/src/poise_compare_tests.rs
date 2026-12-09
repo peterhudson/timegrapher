@@ -1288,3 +1288,60 @@ fn a_non_finite_amplitude_is_no_amplitude_in_either_order() {
     nan_full.points[0].amplitude_deg = Some(f64::NAN);
     assert!(is_fuller(&nan_full, &inf_low) && !is_fuller(&inf_low, &nan_full));
 }
+
+/// A stop read twice is one angle (math ruling on #3062, Q6b; Norm 176
+/// on #3065): a state with 12H twice and 3H, 6H and 9H once has four
+/// upright angles from five readings, so it shows no wave and is not
+/// compared, and the words and the pane's count say 4.
+#[test]
+fn a_stop_read_twice_is_one_angle_and_gets_no_comparison() {
+    use crate::session::Position as P;
+    let order = [
+        P::H12,
+        P::H1h30,
+        P::H3,
+        P::H4h30,
+        P::H6,
+        P::H7h30,
+        P::H9,
+        P::H10h30,
+    ];
+    let mut rng = Rng::new(29);
+    let (full, low) = states(&mut rng, &BASE);
+    let mut readings: Vec<_> = order
+        .iter()
+        .zip(&full.points)
+        .map(|(pos, p)| reading(*pos, Some(0.0), p))
+        .collect();
+    let twice = [P::H12, P::H12, P::H3, P::H6, P::H9];
+    let short: Vec<_> = twice
+        .iter()
+        .zip(&low.points)
+        .map(|(pos, p)| reading(*pos, Some(24.0), p))
+        .collect();
+    assert_eq!(poise::reading_angles(&short), 4);
+    assert_eq!(
+        poise::unfitted_text(poise::reading_angles(&short), true),
+        "Needs 5 upright positions to fit; this take has 4"
+    );
+    assert!(poise::shown_fit(short.iter().map(|r| (r.position, &r.measurement))).is_none());
+    readings.extend(short);
+    let c = compare_states(&readings, None).unwrap();
+    assert_eq!(
+        c.outcome,
+        Outcome::CantTell {
+            why: CantTell::NoFit {
+                wind_h: Some(24.0),
+                marked: None,
+                lacks: Lacks::Positions
+            }
+        }
+    );
+    assert_eq!((c.full.positions, c.low.positions), (8, 4));
+    assert!(
+        c.text
+            .contains("has 4 upright positions, and a comparison needs 5"),
+        "{}",
+        c.text
+    );
+}
