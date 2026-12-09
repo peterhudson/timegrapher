@@ -729,12 +729,12 @@ impl TimegrapherApp {
     fn bench_take_moved(&mut self, from: &Path, to: &Path) {
         // The take on show: opened, or the one the session saved (a Quick
         // Listen kept, then filed: #1978).
-        let opened = Path::new(&self.bench.keeping.opened_path).starts_with(from)
-            || self
-                .bench
-                .session
-                .saved_to()
-                .is_some_and(|s| s.starts_with(from));
+        let saved_here = self
+            .bench
+            .session
+            .saved_to()
+            .is_some_and(|s| s.starts_with(from));
+        let opened = Path::new(&self.bench.keeping.opened_path).starts_with(from) || saved_here;
         self.bench_paths_moved(from, to);
         if opened {
             // The take on show is the watch's it went to now: the Bench's
@@ -748,6 +748,10 @@ impl TimegrapherApp {
             if let Some((id, name)) = went {
                 self.watches_view.watch_open = Some(id);
                 self.watches_view.unsorted_open = false;
+                // The take as saved names that watch now (#3043).
+                if saved_here {
+                    self.bench.session.watch_moved(&name);
+                }
                 self.bench.take.watch = name;
             }
         }
