@@ -69,7 +69,17 @@ fn the_goal_is_set_where_the_servo_stands_before_the_torque_goes_on() {
     let w = writes(&bus, ROTATION);
     let goal = |c: u16| (register::GOAL_POSITION, c.to_le_bytes().to_vec());
     let torque = |v: u8| (register::TORQUE_ENABLE, vec![v]);
-    assert_eq!(w, vec![goal(700), torque(1), goal(900), torque(0)]);
+    // First, as it may have been turned across the seam, it forgets its
+    // turns (#3056), its correction (0) written back.
+    let lock = |v: u8| (register::LOCK, vec![v]);
+    let forget = [
+        lock(0),
+        torque(register::CENTRE_HERE),
+        (register::POSITION_CORRECTION, vec![0, 0]),
+        lock(1),
+    ];
+    assert_eq!(w[..4], forget);
+    assert_eq!(w[4..], [goal(700), torque(1), goal(900), torque(0)]);
 }
 
 #[test]
@@ -343,4 +353,94 @@ fn a_servo_that_starts_late_is_not_taken_for_arrived() {
     assert_eq!(c.run(ROTATION, &to(1500)).unwrap(), 1500);
     assert_eq!(bus.bus().position(ROTATION), Some(1500));
     assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+}
+
+/// A servo turned by hand across the encoder's seam while limp keeps
+/// that turn (bench, #3056): driven at once, even to where it stands, it
+/// would go most of a turn the long way. The controller has it forget
+/// its turns first, keeping its frame to the count.
+#[test]
+fn a_hand_turn_across_the_seam_never_spins_the_servo() {
+    let bus = sim(4092);
+    // Up through 4095 to 0, by hand.
+    assert!(bus.bus().turn_by_hand_across(ROTATION, 175, 1));
+    let mut c = controller(&bus);
+    assert_eq!(c.run(ROTATION, &to(200)).unwrap(), 200);
+    let b = bus.bus();
+    assert!(
+        b.longest_way(ROTATION).unwrap() <= 25,
+        "{:?}",
+        b.longest_way(ROTATION)
+    );
+    assert_eq!(b.torque_on(ROTATION), Some(false));
+}
+
+/// Without that, the simulated servo spins as the real one did: the
+/// check above would catch a controller that drove it straight away.
+#[test]
+fn the_simulated_servo_spins_after_a_hand_turn_across_the_seam() {
+    let bus = sim(4092);
+    assert!(bus.bus().turn_by_hand_across(ROTATION, 175, 1));
+    let mut raw = Bus::new(bus.clone());
+    raw.set_goal_position(ROTATION, 175).unwrap();
+    let b = bus.bus();
+    assert_eq!(b.longest_way(ROTATION), Some(4096));
+    // A goal write switched the torque on by itself.
+    assert_eq!(b.torque_on(ROTATION), Some(true));
+}
+
+/// Forgetting the turns keeps the frame: the reading after is the
+/// reading before, to the count, with any correction already there.
+#[test]
+fn forgetting_the_turns_keeps_the_reading() {
+    let bus = sim(1234);
+    let mut c = controller(&bus);
+    // A correction already there, from an earlier recentre.
+    let axis = Axis::new(
+        Role::Rotation,
+        Direction::Forward,
+        2048,
+        Limits::new(-90.0, 90.0).unwrap(),
+    )
+    .unwrap();
+    c.recentre(ROTATION, &axis).unwrap();
+    assert!(bus.bus().turn_by_hand_across(ROTATION, 3000, -1));
+    let mut raw = Bus::new(bus.clone());
+    raw.forget_turns(ROTATION).unwrap();
+    assert_eq!(bus.bus().position(ROTATION), Some(3000));
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+    raw.set_goal_position(ROTATION, 3000).unwrap();
+    assert_eq!(bus.bus().longest_way(ROTATION), Some(0));
+}
+
+/// A servo this controller left where it reads (within a settle) isn't
+/// made to forget anything: no EPROM write per move in a test.
+#[test]
+fn a_servo_left_untouched_is_driven_without_an_eprom_write() {
+    let bus = sim(1000);
+    let mut c = controller(&bus);
+    c.run(ROTATION, &to(1500)).unwrap();
+    // Settled two counts after its torque went off.
+    assert!(bus.bus().turn_by_hand(ROTATION, 1502));
+    let before = writes(&bus, ROTATION).len();
+    c.run(ROTATION, &to(1800)).unwrap();
+    let after = &writes(&bus, ROTATION)[before..];
+    assert!(after.iter().all(|w| w.0 != register::LOCK), "{after:?}");
+}
+
+/// Nudged by hand across the seam, three counts from where the
+/// controller left it: in plain counts that is far, so it forgets its
+/// turns first and goes the short way.
+#[test]
+fn a_nudge_across_the_seam_is_forgotten_first() {
+    let bus = sim(4090);
+    let mut c = controller(&bus);
+    c.run(ROTATION, &to(4094)).unwrap();
+    assert!(bus.bus().turn_by_hand_across(ROTATION, 1, 1));
+    let before = writes(&bus, ROTATION).len();
+    c.run(ROTATION, &to(10)).unwrap();
+    assert!(writes(&bus, ROTATION)[before..]
+        .iter()
+        .any(|w| w.0 == register::LOCK));
+    assert!(bus.bus().longest_way(ROTATION).unwrap() <= 10);
 }

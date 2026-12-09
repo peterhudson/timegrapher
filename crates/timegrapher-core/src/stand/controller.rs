@@ -29,6 +29,13 @@ pub(crate) const ARRIVAL_POLL: Duration = Duration::from_millis(20);
 /// at the servo's own speed. Set Up's slow jog speeds (S7a) must fit in it.
 pub(crate) const MOVE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How far, in counts, a servo may read from where this controller left
+/// it and still be taken as untouched since, its turn count known
+/// (#3056): a servo settles a count or two after its torque goes off
+/// (Vernon 232, Norm 164 on #3034). Further, it is made to forget its
+/// turns before it is driven.
+pub(crate) const LEFT_COUNTS: u16 = 3;
+
 /// What went wrong driving a stand.
 #[derive(Debug)]
 pub(crate) enum ControlError {
@@ -100,6 +107,9 @@ pub(crate) struct Controller {
     touched: Vec<u8>,
     /// Set to stop a move part way ([`Controller::stop_on`]).
     stop: Option<Arc<AtomicBool>>,
+    /// Where this controller last left each servo it drove or recentred,
+    /// with its turns known: the count read then.
+    left: Vec<(u8, u16)>,
 }
 
 impl Controller {
@@ -108,6 +118,7 @@ impl Controller {
             bus: Bus::new(stream),
             touched: Vec::new(),
             stop: None,
+            left: Vec::new(),
         }
     }
 
@@ -203,6 +214,7 @@ impl Controller {
         let off = self.bus.set_torque(id, Torque::Off);
         let end = moved?;
         off?;
+        self.leave(id, end);
         Ok(end)
     }
 
@@ -210,7 +222,7 @@ impl Controller {
         if self.stopped() {
             return Err(ControlError::Stopped { id });
         }
-        let present = self.read(id)?;
+        let present = self.turns_known(id)?;
         self.bus.set_goal_position(id, present)?;
         self.bus.set_torque(id, Torque::On)?;
         self.bus.set_goal_position(id, goal)?;
@@ -232,6 +244,31 @@ impl Controller {
                 return Err(ControlError::NotArrived { id });
             }
             std::thread::sleep(ARRIVAL_POLL);
+        }
+    }
+
+    /// The count the servo on `id` reads, once its own turn count is
+    /// sure to match it (#3056): unless it reads where this controller
+    /// left it (within [`LEFT_COUNTS`], in plain counts, so a nudge across
+    /// the seam counts as moved), it may have been turned by hand across
+    /// the seam while limp, so it forgets its turns first.
+    fn turns_known(&mut self, id: u8) -> Result<u16> {
+        let present = self.read(id)?;
+        let left = self.left.iter().find(|l| l.0 == id).map(|l| l.1);
+        if left.is_some_and(|l| present.abs_diff(l) <= LEFT_COUNTS) {
+            return Ok(present);
+        }
+        self.bus.forget_turns(id)?;
+        let present = self.read(id)?;
+        self.leave(id, present);
+        Ok(present)
+    }
+
+    /// Note that the servo on `id` was left reading `raw`, its turns known.
+    fn leave(&mut self, id: u8, raw: u16) {
+        match self.left.iter_mut().find(|l| l.0 == id) {
+            Some(l) => l.1 = raw,
+            None => self.left.push((id, raw)),
         }
     }
 
@@ -286,6 +323,8 @@ impl Controller {
             .ok()
             .filter(|v| *v <= MAX_POSITION)
             .ok_or(ControlError::BadReading { id, value })?;
+        // A recentre clears the servo's turn count too (#3056).
+        self.leave(id, mid);
         Ok(axis.recentred(raw, mid))
     }
 }
