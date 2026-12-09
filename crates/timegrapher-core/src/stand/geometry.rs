@@ -16,9 +16,14 @@
 //!
 //! **Angles** (#3030, "Angles to positions"). Rotation is degrees
 //! clockwise from the rest pose, 6D (dial toward you, 12 at the top), as
-//! you look at the dial. Tilt is degrees toward dial up from level; +90°
-//! is dial up. Each comes from a servo's raw count through its zero and
-//! direction.
+//! you look at the dial. Tilt is degrees about the tilt axis, 0 with the
+//! dial facing along the rotation axis; + is the way that turns the dial
+//! up when the stand is at 3D. The watch sits crown toward the clamp
+//! (#3030 variant A), so the tilt axis runs along the watch's 12–6 line:
+//! a tilt faces the dial up or down only where that line is level, at 3D
+//! and 9D (at 9D + turns it down). At 6D the same + turns the dial to
+//! face the user's left. Each comes from a servo's raw count through its
+//! zero and direction.
 //!
 //! **Positions** come from core's [`Position`] list: an upright
 //! position's rotation is the turn that brings its hour to the top
@@ -61,8 +66,8 @@ pub(crate) const REST: Position = Position::H12;
 pub(crate) enum Role {
     /// Servo 1, on the stand base: turns the watch about its dial axis.
     Rotation,
-    /// Servo 2, carried by the rotation servo: tilts the watch between
-    /// dial up and dial down.
+    /// Servo 2, carried by the rotation servo: tilts the watch about its
+    /// 12–6 line, between dial up and dial down from 3D or 9D.
     Tilt,
 }
 
@@ -70,8 +75,8 @@ pub(crate) enum Role {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Direction {
-    /// Rising counts turn the watch clockwise (rotation) or toward dial
-    /// up (tilt).
+    /// Rising counts turn the watch clockwise (rotation) or the tilt's +
+    /// way (toward dial up at 3D).
     Forward,
     /// Rising counts turn it anticlockwise or toward dial down.
     Reversed,
@@ -374,7 +379,10 @@ pub(crate) fn raw_jog(present: u16, step_deg: f64) -> Move {
     raw_move(present, counts_of(step).round() as i32)
 }
 
-/// A stand's two angles, degrees.
+/// A stand's two angles, degrees. Rotation is clockwise from 6D as you
+/// look at the dial. Tilt + turns the dial up at 3D, down at 9D, and to
+/// face the user's left at 6D: the tilt axis runs along the watch's 12–6
+/// line, the watch sitting crown toward the clamp.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Angles {
     pub(crate) tilt_deg: f64,
@@ -384,9 +392,10 @@ pub(crate) struct Angles {
 /// The ways a stand of the reference design (#3030 variant A) can hold
 /// the watch in `p`, best first; each is taken round the turn into the
 /// limits later. Upright, the rotation that brings `p`'s hour to the top
-/// from 6D. Lying, the tilt that faces the dial up or down with rotation
-/// at 0, or at 180 with the tilt reversed: turned half round, the tilt
-/// servo hangs upside down, so the same tilt faces the other way.
+/// from 6D. Lying, the watch is laid from an upright where its 12–6 line,
+/// the tilt axis, is level: from 3D by tilting + for dial up or − for
+/// dial down, else from 9D with the tilt reversed, since turned half
+/// round the same tilt faces the other way (math ruling on #3030).
 pub(crate) fn ways(p: Position) -> Vec<Angles> {
     let rest_top = REST.top_deg().unwrap_or(0.0);
     match p.top_deg() {
@@ -398,16 +407,12 @@ pub(crate) fn ways(p: Position) -> Vec<Angles> {
         }],
         None => {
             let up = if p == Position::CH { 90.0 } else { -90.0 };
-            vec![
-                Angles {
-                    tilt_deg: up,
-                    rotation_deg: 0.0,
-                },
-                Angles {
-                    tilt_deg: -up,
-                    rotation_deg: DEG_PER_TURN / 2.0,
-                },
-            ]
+            // 3D is 9H (9 at the top), 9D is 3H; both upright, tilt 0.
+            let lay = |from: Position, tilt_deg: f64| Angles {
+                tilt_deg,
+                ..ways(from)[0]
+            };
+            vec![lay(Position::H9, up), lay(Position::H3, -up)]
         }
     }
 }
