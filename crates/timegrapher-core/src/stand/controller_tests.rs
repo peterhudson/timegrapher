@@ -425,8 +425,9 @@ fn a_servo_left_untouched_is_driven_without_an_eprom_write() {
     let bus = sim(1000);
     let mut c = controller(&bus);
     c.run(ROTATION, &to(1500)).unwrap();
-    // Settled two counts after its torque went off.
-    assert!(bus.bus().turn_by_hand(ROTATION, 1502));
+    // Settled three counts after its torque went off: LEFT_COUNTS, the
+    // most a settle is taken to be (Norm 164).
+    assert!(bus.bus().turn_by_hand(ROTATION, 1500 + LEFT_COUNTS));
     let before = writes(&bus, ROTATION).len();
     c.run(ROTATION, &to(1800)).unwrap();
     let after = &writes(&bus, ROTATION)[before..];
@@ -587,4 +588,38 @@ fn a_recentre_after_an_unfinished_forget_keeps_the_frame() {
     let moved = c.recentre(ROTATION, &axis).unwrap();
     // The zero moves by the shift from the old frame's 3000 to the middle.
     assert_eq!(moved, axis.recentred(3000, 2048));
+}
+
+/// A servo left near the middle (a rest pose with the seam centred in
+/// its gap), turned by hand, whose forget didn't finish: the recentre
+/// makes it read 2048, within a settle of where it was left, yet the
+/// next move still writes
+/// the kept correction back first and moves the short way (Vernon 244
+/// on #3052).
+#[test]
+fn an_unfinished_forget_near_the_middle_is_still_finished() {
+    let (bus, mut c) = turned_across_after_a_recentre();
+    // A first move, forgotten cleanly, leaves it at 2049.
+    c.run(ROTATION, &to(2049)).unwrap();
+    let mut raw = Bus::new(bus.clone());
+    let frame = raw.position_correction(ROTATION).unwrap();
+    // Turned by hand across the seam to 2100: it must forget.
+    assert!(bus.bus().turn_by_hand_across(ROTATION, 2100, -1));
+    // The forget never finishes: the recentre lands (2048, a count
+    // from where it was left), the write-back never does.
+    faults_after(&bus, 2, &write_back_lost(3));
+    assert!(c.run(ROTATION, &to(2149)).is_err());
+    assert_eq!(
+        bus.bus().position(ROTATION),
+        Some(2048),
+        "the recentre's frame"
+    );
+    // The next move writes the old correction back first.
+    c.run(ROTATION, &to(2149)).unwrap();
+    assert_eq!(
+        raw.position_correction(ROTATION).unwrap(),
+        frame,
+        "the old frame"
+    );
+    assert_eq!(bus.bus().position(ROTATION), Some(2149));
 }

@@ -417,3 +417,29 @@ fn a_test_on_a_station_whose_stand_isnt_plugged_in_waits_paused() {
     app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The stand fails part way and the user presses Stop Test instead of
+/// Start: the finished test's words carry no stand reason (Vernon 244 on
+/// #3052).
+#[test]
+fn a_test_stopped_after_its_stand_failed_reads_as_finished() {
+    let log = Log::default();
+    let mut stand = fake(&log);
+    stand.fail_at = Some(guided::ORDER[1].core());
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "fails-stop");
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    for t in [100.0, 100.25, 101.0, 102.6] {
+        app.follow_stand_at(Some(t));
+    }
+    follow_until(&mut app, 102.6, |a| a.bench.test.stand.is_none());
+    assert!(test_of(&app).stand_fault.is_some());
+    app.stop_test();
+    let t = app.bench.test.guided.as_mut().unwrap();
+    let phase = t.tick(104.0);
+    assert_eq!(phase, guided::Phase::Finished);
+    let (_, detail, _) = guided::phase_words(t, phase);
+    assert!(!detail.contains("stand"), "{detail}");
+    t.stand_fault = None;
+    assert_eq!(detail, guided::phase_words(t, phase).1);
+}
