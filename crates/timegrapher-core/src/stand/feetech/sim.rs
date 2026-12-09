@@ -217,6 +217,13 @@ impl SimBus {
             .map(SimServo::torque_on)
     }
 
+    /// The counts the reading of the servo now on `id` is shifted by from
+    /// its shaft's own count: the shaft is at the reading plus this.
+    #[cfg(test)]
+    pub(crate) fn offset(&self, id: u8) -> Option<u16> {
+        self.servos.iter().find(|s| s.id == id).map(|s| s.offset)
+    }
+
     /// The raw count the servo now on `id` sits at.
     pub(crate) fn position(&self, id: u8) -> Option<u16> {
         self.servos

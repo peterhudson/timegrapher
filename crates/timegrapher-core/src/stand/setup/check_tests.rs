@@ -2,11 +2,15 @@
 //! outside-limits check, on a simulated controller (S7b).
 
 use std::fs;
+use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use super::*;
 use crate::session::Position;
 use crate::stand::controller::Controller;
 use crate::stand::feetech::sim::{SimBus, SimServo};
+use crate::stand::feetech::ByteStream;
 use crate::stand::geometry::{counts_of, Direction, Reading};
 use crate::stand::port::{ControllerInfo, ControllerKey, SharedSim};
 use crate::stand::store;
@@ -278,6 +282,16 @@ fn the_reach_check_names_what_the_limits_miss() {
         ]
     );
     assert!(reach(&ROOMY, PositionNames::Crown).unwrap().is_empty());
+    // Limits that leave out rest are refused: Finish ends there.
+    let no_rest = StandLimits {
+        tilt: [10.0, 95.0],
+        ..ROOMY
+    };
+    assert_eq!(
+        reach(&no_rest, PositionNames::HourDown),
+        Err("Tilt: the limits must include rest, 6D (0°).".to_string())
+    );
+    assert_eq!(rest_name(PositionNames::Crown), "CR");
 }
 
 #[test]
@@ -403,26 +417,40 @@ fn a_stand_outside_its_limits_is_asked_back() {
     };
     s.finish(limits, PositionNames::Crown).unwrap();
     assert_eq!(s.outside("Stand B").unwrap(), None, "at rest, inside");
-    // Turned by hand while off, to 150°: in the gap.
+    // Turned by hand while off, to −120°: 30° short of its low limit, so
+    // back up the angles, the + way.
+    let at = |deg: f64, zero: u16| {
+        (i32::from(zero) + counts_of(deg).round() as i32).rem_euclid(4096) as u16
+    };
     let zero = kept(&p).rotation.zero.unwrap();
-    let hand = (i32::from(zero) + counts_of(150.0).round() as i32).rem_euclid(4096) as u16;
-    assert!(bus.bus().turn_by_hand(HIGH, hand));
+    assert!(bus.bus().turn_by_hand(HIGH, at(-120.0, zero)));
     assert_eq!(
         s.outside("Stand B").unwrap().as_deref(),
         Some(
-            "Stand B is outside its limits, probably turned by hand while off. Jog it back \
-             between them."
+            "Stand B is outside its limits, probably turned by hand while off. Press Clockwise \
+             to bring the rotation back between them."
         )
     );
-    // A jog from the gap stops at the first limit: inside again.
-    s.jog(Role::Rotation, -15.0).unwrap();
+    // A jog the way it names, from the gap, stops at the first limit:
+    // inside again.
+    s.jog(Role::Rotation, 15.0).unwrap();
     for _ in 0..10 {
         if s.outside("Stand B").unwrap().is_none() {
             break;
         }
-        s.jog(Role::Rotation, -15.0).unwrap();
+        s.jog(Role::Rotation, 15.0).unwrap();
     }
     assert_eq!(s.outside("Stand B").unwrap(), None);
+    // The tilt 25° past its high limit: back down, the − way.
+    let zero = kept(&p).tilt.zero.unwrap();
+    assert!(bus.bus().turn_by_hand(LOW, at(120.0, zero)));
+    assert_eq!(
+        s.outside("Stand B").unwrap().as_deref(),
+        Some(
+            "Stand B is outside its limits, probably turned by hand while off. Press Dial Right \
+             to bring the tilt back between them."
+        )
+    );
 }
 
 #[test]
@@ -453,4 +481,176 @@ fn the_check_poses_turn_one_servo_45_degrees_from_rest() {
             rotation_deg: 0.0
         }
     );
+}
+
+/// A bus that answers until `left` more packets have been sent, then
+/// never again: a servo that stops answering part way through.
+struct Failing {
+    bus: SharedSim,
+    left: Arc<AtomicUsize>,
+}
+
+impl ByteStream for Failing {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let left = self.left.load(Ordering::Relaxed);
+        if left == 0 {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.left.store(left - 1, Ordering::Relaxed);
+        self.bus.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        match self.left.load(Ordering::Relaxed) {
+            0 => Err(io::ErrorKind::TimedOut.into()),
+            _ => self.bus.read_exact(buf),
+        }
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.bus.clear_input()
+    }
+}
+
+/// The shaft count the kept rotation zero names: the zero plus the
+/// servo's reading offset.
+fn zero_shaft(bus: &SharedSim, store: &std::path::Path) -> u16 {
+    let zero = kept(store).rotation.zero.unwrap();
+    let offset = bus.bus().offset(HIGH).unwrap();
+    (zero + offset) % 4096
+}
+
+#[test]
+fn a_finish_that_fails_part_way_keeps_the_zero_true_to_the_servo() {
+    // The rotation's seam lies inside its limits until Finish centres it,
+    // which recentres it twice; the servo stops answering after each
+    // packet in turn (Felix 38).
+    let (mut failed, mut forgotten) = (0, 0);
+    for after in 0..80 {
+        let p = scratch(&format!("fails-{after}"));
+        let bus = SharedSim::new(SimBus::new(vec![
+            SimServo::new(LOW, 2048),
+            SimServo::new(HIGH, 300),
+        ]));
+        let left = Arc::new(AtomicUsize::new(usize::MAX));
+        let info = ControllerInfo {
+            port: "sim:1".into(),
+            key: key(),
+            product: None,
+            usb_ids: None,
+        };
+        let stream = Failing {
+            bus: bus.clone(),
+            left: left.clone(),
+        };
+        let bench = Bench::over(info, Controller::new(Box::new(stream)), &p);
+        let mut s = SetUp::on(bench, id(), p.clone());
+        s.keep_roles(PROTOTYPE).unwrap();
+        s.matched().unwrap();
+        let before = zero_shaft(&bus, &p);
+        left.store(after, Ordering::Relaxed);
+        if s.finish(ROOMY, PositionNames::Crown).is_err() {
+            failed += 1;
+        }
+        // Either the zero still names the same shaft count, or it is
+        // forgotten, with the limits, and the stand must be matched again.
+        if kept(&p).rotation.zero.is_some() {
+            assert_eq!(
+                zero_shaft(&bus, &p),
+                before,
+                "failing after {after} packets"
+            );
+        } else {
+            forgotten += 1;
+            assert_eq!(kept(&p).rotation.limits_deg, None);
+        }
+    }
+    assert!(failed > 40, "most of the runs fail part way: {failed}");
+    assert!(
+        forgotten > 0 && forgotten < failed,
+        "{forgotten} of {failed}"
+    );
+}
+
+/// How far `now`, an angle of the rotation from rest, lies from what the
+/// servo reads from its kept zero, over a whole turn.
+fn off_reading(now: f64, bus: &SharedSim, store: &std::path::Path) -> f64 {
+    let zero = i32::from(kept(store).rotation.zero.unwrap());
+    let raw = i32::from(position(bus, HIGH));
+    let read = f64::from(raw - zero) * 360.0 / 4096.0;
+    ((now - read) + 180.0).rem_euclid(360.0) - 180.0
+}
+
+#[test]
+fn the_angle_from_rest_follows_the_servo_as_it_settles() {
+    // Each jog, the servo settles 2 counts on once its torque is off
+    // (Norm 173): the angle is read, not summed from what was asked.
+    let p = scratch("settles");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    for _ in 0..12 {
+        s.jog(Role::Rotation, 15.0).unwrap();
+        let settled = position(&bus, HIGH) + 2;
+        assert!(bus.bus().turn_by_hand(HIGH, settled));
+    }
+    // The next jog reads where it settled before it moves on.
+    s.jog(Role::Rotation, 0.1).unwrap();
+    let now = s.angles().unwrap()[0];
+    let off = off_reading(now, &bus, &p);
+    assert!(off.abs() < 0.1, "Now {now} is {off}° off the servo");
+    assert!(now > 182.0, "past half a turn, settles counted: {now}");
+    // Set Here, then Finish: the limit holds where the servo is.
+    let here = StandLimits {
+        rotation: [-135.0, now],
+        ..ROOMY
+    };
+    s.finish(here, PositionNames::Crown).unwrap();
+    assert_eq!(kept(&p).rotation.limits_deg, Some([-135.0, now]));
+}
+
+#[test]
+fn a_step_that_ends_at_the_seam_and_reads_across_it_counts_one_more() {
+    // The rotation 171 counts short of 4095: a 15° step ends on it, and
+    // the servo settles over the seam to read 0 (Norm 173).
+    let p = scratch("seam-end");
+    let (bus, mut s) = matched([2048, 4095 - 171], &p);
+    s.jog(Role::Rotation, 15.0).unwrap();
+    assert_eq!(position(&bus, HIGH), 4095);
+    assert!(bus.bus().turn_by_hand(HIGH, 0));
+    s.jog(Role::Rotation, 15.0).unwrap();
+    let now = s.angles().unwrap()[0];
+    let off = off_reading(now, &bus, &p);
+    assert!(off.abs() < 0.1, "Now {now} is {off}° off the servo");
+    assert!((now - 30.0).abs() < 0.5, "two steps on, not a turn: {now}");
+}
+
+#[test]
+fn from_outside_its_limits_only_the_way_back_jogs() {
+    let p = scratch("way-back");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    let limits = StandLimits {
+        rotation: [-90.0, 90.0],
+        tilt: [-95.0, 95.0],
+    };
+    s.finish(limits, PositionNames::Crown).unwrap();
+    drop(s);
+    // Turned by hand while off to −120°, then Set Up opens on it again.
+    let zero = i32::from(kept(&p).rotation.zero.unwrap());
+    let hand = (zero + counts_of(-120.0).round() as i32).rem_euclid(4096) as u16;
+    assert!(bus.bus().turn_by_hand(HIGH, hand));
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
+    let mut s = SetUp::on(bench, id(), p.clone());
+    assert_eq!(
+        s.jog(Role::Rotation, -15.0),
+        Err(
+            "that way takes the rotation further from its limits: press Clockwise to bring it \
+             back between them"
+                .to_string()
+        )
+    );
+    assert_eq!(position(&bus, HIGH), hand, "nothing moved");
+    assert_eq!(s.jog(Role::Rotation, 15.0), Ok(true));
 }

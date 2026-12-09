@@ -25,8 +25,8 @@ use std::sync::Arc;
 use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup::{
-    self, Copied, Did, Role, Roles, RolesFault, Seen, SetUp, Speed, StandLimits, CHECKS,
-    JOG_STEPS_DEG,
+    self, Copied, Did, Role, Roles, RolesFault, Seen, SetUp, Speed, StandLimits, ANTICLOCKWISE,
+    CHECKS, CLOCKWISE, DIAL_LEFT, DIAL_RIGHT, JOG_STEPS_DEG,
 };
 
 #[path = "stand_checks.rs"]
@@ -173,7 +173,10 @@ const MATCH_WORDS: &str = "Jog the stand until it looks like the drawing: the si
      upright, the cradle level below it, the crown in the clamp, the dial toward you with 12 at \
      the top.";
 
-const MATCHED_WORDS: &str = "The stand's rest pose, 6D, is kept. Check and Limits come next.";
+/// The words once It Matches keeps the zeros.
+fn matched_words(rest: &str) -> String {
+    format!("The stand's rest pose, {rest}, is kept. Check and Limits come next.")
+}
 
 const CHECK_HINT: &str = "Turn each servo 45° from rest in turn, to see it goes the way the \
      drawing shows";
@@ -365,7 +368,7 @@ impl StandSetup {
     /// Why the last ask was refused, shown under the step.
     fn refusal(&mut self, e: &str) {
         applog::info(&format!("stand set up: {e}"));
-        self.fault = Some(format!("{}.", capital(e)));
+        self.fault = Some(format!("{}.", capital(e.trim_end_matches('.'))));
     }
 
     /// The thread finished `was`: on to what comes next.
@@ -506,11 +509,11 @@ const JOGS: [(Role, &str, [JogWay; 2]); 2] = [
         "Rotation",
         [
             (
-                "Anticlockwise",
+                ANTICLOCKWISE,
                 "Turn the watch anticlockwise as you look at the dial (←)",
             ),
             (
-                "Clockwise",
+                CLOCKWISE,
                 "Turn the watch clockwise as you look at the dial (→)",
             ),
         ],
@@ -520,11 +523,11 @@ const JOGS: [(Role, &str, [JogWay; 2]); 2] = [
         "Tilt",
         [
             (
-                "Dial Right",
+                DIAL_RIGHT,
                 "Tilt the dial to face your right (↓). From 3D this tilts it dial down.",
             ),
             (
-                "Dial Left",
+                DIAL_LEFT,
                 "Tilt the dial to face your left (↑). From 3D this tilts it dial up.",
             ),
         ],
@@ -610,11 +613,11 @@ impl TimegrapherApp {
             match s.step {
                 Step::Outside => outside_step(ui, s),
                 Step::Motors(n) => motors(ui, s, n, &copies),
-                Step::Match => match_step(ui, s),
-                Step::Matched => matched(ui, s),
+                Step::Match => match_step(ui, s, names),
+                Step::Matched => matched(ui, s, names),
                 Step::Check(n) => check_step(ui, s, n),
                 Step::Limits => limits_step(ui, s, names),
-                Step::Finished => finished_step(ui, s),
+                Step::Finished => finished_step(ui, s, names),
             }
             if let Some(f) = &s.fault {
                 let words = RichText::new(f)
@@ -780,7 +783,8 @@ fn copy_menu(ui: &mut egui::Ui, s: &mut StandSetup, copies: &[(StandId, String)]
 }
 
 /// Match: the drawing, the jog controls and It Matches.
-fn match_step(ui: &mut egui::Ui, s: &mut StandSetup) {
+fn match_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
+    let rest_name = setup::rest_name(names);
     let pal = theme::pal(ui);
     let words = RichText::new(MATCH_WORDS)
         .size(12.5)
@@ -793,14 +797,16 @@ fn match_step(ui: &mut egui::Ui, s: &mut StandSetup) {
     };
     let drawing = s.drawing.get_or_insert_with(|| StandDrawing::new(ui.ctx()));
     let size = Vec2::new(SETUP_W, s.drawing_h);
-    drawing.show(ui, pose, size).on_hover_text(
-        "The stand at rest, 6D. Drag to turn the view; double-click to turn it back.",
-    );
+    drawing.show(ui, pose, size).on_hover_text(format!(
+        "The stand at rest, {rest_name}. Drag to turn the view; double-click to turn it back."
+    ));
     jog_controls(ui, s);
     let idle = s.busy.is_none();
     if ui
         .add_enabled(idle, theme::primary(ui, "It Matches"))
-        .on_hover_text("Keep where both servos are now as the stand's rest pose, 6D")
+        .on_hover_text(format!(
+            "Keep where both servos are now as the stand's rest pose, {rest_name}"
+        ))
         .clicked()
     {
         s.ask(Ask::Match, Busy::Matching);
@@ -917,8 +923,8 @@ fn jog_keys(ui: &mut egui::Ui, s: &mut StandSetup) {
 }
 
 /// After It Matches: Check starts on a press, so nothing moves on its own.
-fn matched(ui: &mut egui::Ui, s: &mut StandSetup) {
-    ui.label(MATCHED_WORDS);
+fn matched(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
+    ui.label(matched_words(&setup::rest_name(names)));
     let idle = s.busy.is_none();
     if ui
         .add_enabled(idle, theme::primary(ui, "Check"))

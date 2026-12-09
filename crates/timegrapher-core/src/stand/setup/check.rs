@@ -4,15 +4,36 @@
 
 use super::*;
 use crate::position_names::PositionNames;
-use crate::stand::bench::{Target, MAX_UNSET_JOG_DEG};
+use crate::stand::bench::{back_toward_high, Target, MAX_UNSET_JOG_DEG};
 use crate::stand::geometry::{
-    counts_of, Axis, Direction, Limits, LimitsError, Reading, Stand, Unreached, MIN_GAP_DEG, REST,
+    counts_of, Axis, Direction, Limits, LimitsError, Reading, Stand, Unreached, COUNTS_PER_TURN,
+    MIN_GAP_DEG, REST,
 };
 use crate::stand::store::{StandId, StandSettings, StandStore};
 
 /// How far each Check move turns its servo from rest, degrees (#3030, Set
 /// Up step 3: "tilt 45° ..., rotation 45° clockwise").
 pub const CHECK_DEG: f64 = 45.0;
+
+/// The jog buttons' names, as the sheet shows them: for each servo of
+/// [`CHECKS`], its − way then its + way (#3030, Jog; Norm 166: at rest
+/// the tilt's + turns the dial to face your left).
+pub const JOG_NAMES: [[&str; 2]; 2] = [[ANTICLOCKWISE, CLOCKWISE], [DIAL_RIGHT, DIAL_LEFT]];
+
+/// The rotation's − way's button.
+pub const ANTICLOCKWISE: &str = "Anticlockwise";
+/// The rotation's + way's button.
+pub const CLOCKWISE: &str = "Clockwise";
+/// The tilt's − way's button.
+pub const DIAL_RIGHT: &str = "Dial Right";
+/// The tilt's + way's button.
+pub const DIAL_LEFT: &str = "Dial Left";
+
+/// The rest pose's name, as the user names positions: 6D in Hour Up
+/// names.
+pub fn rest_name(names: PositionNames) -> String {
+    REST.short_in(names)
+}
 
 /// The servos Check moves, in turn: the rotation first, 45° clockwise as
 /// you look at the dial; then the tilt, 45° its + way, which at rest turns
@@ -157,9 +178,60 @@ fn unreached_words(u: &Unreached, names: PositionNames) -> String {
 /// the limits can't be kept.
 pub fn reach(limits: &StandLimits, names: PositionNames) -> Result<Vec<String>, String> {
     let stand = limits_stand(limits)?;
+    // Finish ends at rest, so limits that leave it out are refused before
+    // anything is kept (Walter 187).
+    for role in CHECKS {
+        let [low, high] = limits.of(role);
+        if ![-360.0, 0.0, 360.0]
+            .iter()
+            .any(|r| (low..=high).contains(r))
+        {
+            return Err(format!(
+                "{}: the limits must include rest, {} (0°).",
+                role_words(role),
+                rest_name(names)
+            ));
+        }
+    }
     Ok((stand.unreached().iter())
         .map(|u| unreached_words(u, names))
         .collect())
+}
+
+/// The button that brings a servo, set up as `axis` and reading `raw`,
+/// back between its limits, if it stands outside them: back toward the
+/// low limit is the + way, toward the high one the − way
+/// ([`back_toward_high`] picks which).
+fn way_back(axis: &Axis, raw: u16) -> Option<&'static str> {
+    let Reading::Outside {
+        past_high_deg,
+        short_of_low_deg,
+    } = axis.reading(raw)
+    else {
+        return None;
+    };
+    let high = back_toward_high(axis, raw, past_high_deg, short_of_low_deg);
+    let k = CHECKS.iter().position(|r| *r == axis.role()).unwrap_or(0);
+    Some(JOG_NAMES[k][usize::from(!high)])
+}
+
+/// Whether a jog of `step_deg` on a servo set up as `axis` and reading
+/// `raw` is refused, and why: from outside its limits only the way back
+/// [`way_back`] names is taken, never on into the gap (Walter 187).
+pub(super) fn jog_from_gap(axis: &Axis, raw: u16, step_deg: f64) -> Result<(), String> {
+    let Some(button) = way_back(axis, raw) else {
+        return Ok(());
+    };
+    let k = CHECKS.iter().position(|r| *r == axis.role()).unwrap_or(0);
+    let plus = JOG_NAMES[k][1] == button;
+    match (step_deg > 0.0) == plus {
+        true => Ok(()),
+        false => Err(format!(
+            "that way takes the {} further from its limits: press {button} to bring it back \
+             between them",
+            role_words(axis.role()).to_lowercase()
+        )),
+    }
 }
 
 /// Raw counts as degrees.
@@ -208,34 +280,64 @@ impl SetUp {
     }
 
     /// Turn the servo that plays `role` by `counts` raw counts, in steps a
-    /// free jog may take, counting each into `from_zero`.
+    /// free jog may take. `from_zero` follows what the servo reads, not
+    /// what each step was asked (Norm 173).
     fn free_counts(&mut self, role: Role, counts: i32) -> Result<(), String> {
-        let s = self.roles_kept()?;
-        let id = Roles {
-            rotation: s.rotation.bus_id,
-            tilt: s.tilt.bus_id,
-        }
-        .of(role);
+        let id = self.bus_id(role)?;
+        let goal = self.read_from_zero(role, id)? + counts;
         let most = counts_of(MAX_UNSET_JOG_DEG).round() as i32;
-        let mut left = counts;
-        // A servo can stop a count or two from its goal; the next step
-        // takes it on. Bounded, so a servo that keeps missing can't hold
-        // the sheet.
+        // A servo can stop a count or two from its goal, or settle once
+        // its torque goes off; the next step takes it on. Bounded, so a
+        // servo that keeps missing can't hold the sheet.
         for _ in 0..MAX_FREE_STEPS {
+            let at = self.from_zero.map_or(0, |z| z[Self::slot(role)]);
+            let left = goal - at;
             if left == 0 {
                 break;
             }
-            let step = left.clamp(-most, most);
-            let turned = self.bench.free_step(id, step)?;
-            if let Some(z) = &mut self.from_zero {
-                z[Self::slot(role)] += turned;
-            }
-            if turned == 0 {
+            self.bench.free_step(id, left.clamp(-most, most))?;
+            if self.read_from_zero(role, id)? == at {
                 break;
             }
-            left -= turned;
         }
         Ok(())
+    }
+
+    /// The bus ID of the servo that plays `role`.
+    fn bus_id(&self, role: Role) -> Result<u8, String> {
+        let s = self.roles_kept()?;
+        Ok(Roles {
+            rotation: s.rotation.bus_id,
+            tilt: s.tilt.bus_id,
+        }
+        .of(role))
+    }
+
+    /// Read the servo on `id`, that plays `role`, and bring its count from
+    /// its kept zero up to date: the reading from the zero, unwrapped to
+    /// the turn nearest the count before. A step is far under half a turn,
+    /// so the nearest turn is the one it is on, even for a step that ends
+    /// at the seam and reads across it. Gives the count.
+    fn read_from_zero(&mut self, role: Role, id: u8) -> Result<i32, String> {
+        let s = self.roles_kept()?;
+        let servo = match role {
+            Role::Rotation => &s.rotation,
+            Role::Tilt => &s.tilt,
+        };
+        let zero = servo
+            .zero
+            .ok_or("match the stand to the drawing first (Match)")?;
+        let raw = self.bench.raw(id)?;
+        let turn = i32::from(COUNTS_PER_TURN);
+        let half = turn / 2;
+        let read = (i32::from(raw) - i32::from(zero)).rem_euclid(turn);
+        let z = self
+            .from_zero
+            .as_mut()
+            .ok_or("match the stand first (Match)")?;
+        let at = &mut z[Self::slot(role)];
+        *at += (read - *at + half).rem_euclid(turn) - half;
+        Ok(*at)
     }
 
     /// A jog after Match (see the module's header): `step_deg` the way the
@@ -335,7 +437,8 @@ impl SetUp {
             let raw = self.bench.raw(servo.bus_id)?;
             if let Reading::Outside { .. } = axis.reading(raw) {
                 return Err(format!(
-                    "the {} servo is outside these limits now: jog it back between them",
+                    "the {} servo is outside these limits now. Press Set Here again, or jog it \
+                     back between them",
                     role_words(role).to_lowercase()
                 ));
             }
@@ -425,10 +528,11 @@ impl SetUp {
                 continue;
             };
             let raw = self.bench.raw(servo.bus_id)?;
-            if let Reading::Outside { .. } = axis.reading(raw) {
+            if let Some(button) = way_back(&axis, raw) {
                 return Ok(Some(format!(
-                    "{name} is outside its limits, probably turned by hand while off. Jog it \
-                     back between them."
+                    "{name} is outside its limits, probably turned by hand while off. Press \
+                     {button} to bring the {} back between them.",
+                    role_words(role).to_lowercase()
                 )));
             }
         }

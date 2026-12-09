@@ -150,7 +150,7 @@ fn typed_limits_take_signs_and_degrees() {
 fn a_stand_outside_its_limits_is_jogged_back_before_motors() {
     let (mut s, asked, answer) = StandSetup::new("t".into());
     let words = "Stand A is outside its limits, probably turned by hand while off. \
-                 Jog it back between them.";
+                 Press Clockwise to bring the rotation back between them.";
     answer
         .send(Answer::Outside(Ok(Some(words.into()))))
         .unwrap();
@@ -210,7 +210,15 @@ fn finish_marks_the_stand_set_up_and_says_what_its_limits_miss() {
         .send(Answer::Finished(Ok(vec![missed.into()])))
         .unwrap();
     app.stands.setup = Some(s);
+    // Rest named as the user names positions (Hugh 149).
+    app.position_names = PositionNames::Crown;
     let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
+    // The first frame sizes the sheet; the next paints it.
+    let out = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
+    spot(
+        &out,
+        "The limits are kept and the stand is back at rest, CR. It is set up.",
+    );
     let s = app.stands.setup.as_ref().expect("still open");
     assert_eq!(
         (s.step, s.missed.clone()),

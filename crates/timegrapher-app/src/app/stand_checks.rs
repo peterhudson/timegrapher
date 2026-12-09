@@ -26,7 +26,8 @@ impl From<StandLimits> for Ends {
 fn typed(deg: f64) -> String {
     // Adding 0.0 turns a -0.0 into 0.0.
     let tenths = (deg * 10.0).round() / 10.0 + 0.0;
-    format!("{tenths}")
+    // Written with the minus sign, as Now writes it (Walter 187).
+    format!("{tenths}").replace('-', "−")
 }
 
 /// A typed angle: "-135", "−135.0", "+180°".
@@ -81,17 +82,27 @@ const SEENS: [(Seen, &str, &str); 3] = [
     ),
 ];
 
-const LIMITS_WORDS: &str = "Jog each servo to each end its cables allow and press Set Here, \
-     or type the angles. Angles are from rest, 6D: rotation clockwise, tilt toward Dial Left.";
+/// Limits' words, rest named as the user names positions (Hugh 149).
+fn limits_words(rest: &str) -> String {
+    format!(
+        "Jog each servo to each end its cables allow and press Set Here, or type the angles. \
+         Angles are from rest, {rest}: rotation clockwise, tilt toward Dial Left."
+    )
+}
 
 /// A limit's field: wide enough for "−135.3".
 const LIMIT_W: f32 = 58.0;
 
 const SET_HERE_HINT: &str = "Take where this servo is now as this limit";
 
-const FINISH_HINT: &str = "Keep these limits and turn the stand back to rest, 6D";
+fn finish_hint(rest: &str) -> String {
+    format!("Keep these limits and turn the stand back to rest, {rest}")
+}
 
-const FINISHED_WORDS: &str = "The limits are kept and the stand is back at rest, 6D. It is set up.";
+/// The words after Finish.
+pub(super) fn finished_words(rest: &str) -> String {
+    format!("The limits are kept and the stand is back at rest, {rest}. It is set up.")
+}
 
 const BACK_WORDS: &str = "It is back between its limits.";
 
@@ -144,7 +155,8 @@ pub(super) fn check_step(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
 /// what the limits miss; Finish.
 pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
     let pal = theme::pal(ui);
-    let words = RichText::new(LIMITS_WORDS)
+    let rest = setup::rest_name(names);
+    let words = RichText::new(limits_words(&rest))
         .size(12.5)
         .color(pal.text_secondary);
     ui.add(egui::Label::new(words).wrap());
@@ -176,9 +188,15 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
                         s.ends.set(k, end, deg);
                     }
                 }
-                let now = s.angles.map_or_else(String::new, |a| angle_words(a[k]));
-                ui.label(RichText::new(now).color(pal.text_secondary))
-                    .on_hover_text("Where this servo is now, from rest");
+                // Labelled as Low and High are (Hugh 149).
+                ui.horizontal(|ui| {
+                    if let Some(a) = s.angles {
+                        ui.label(RichText::new("Now").color(pal.text_secondary));
+                        ui.label(angle_words(a[k]));
+                    }
+                })
+                .response
+                .on_hover_text("Where this servo is now, from rest");
                 ui.end_row();
             }
         });
@@ -202,7 +220,7 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
     let ok = limits.filter(|l| reach(l, names).is_ok());
     if ui
         .add_enabled(idle && ok.is_some(), theme::primary(ui, "Finish"))
-        .on_hover_text(FINISH_HINT)
+        .on_hover_text(finish_hint(&rest))
         .clicked()
     {
         if let Some(l) = ok {
@@ -212,8 +230,9 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
 }
 
 /// After Finish: set up, and anything the limits miss.
-pub(super) fn finished_step(ui: &mut egui::Ui, s: &StandSetup) {
-    ui.add(egui::Label::new(FINISHED_WORDS).wrap());
+pub(super) fn finished_step(ui: &mut egui::Ui, s: &StandSetup, names: PositionNames) {
+    let rest = setup::rest_name(names);
+    ui.add(egui::Label::new(finished_words(&rest)).wrap());
     let pal = theme::pal(ui);
     for line in &s.missed {
         let words = RichText::new(line).size(12.0).color(pal.text_secondary);

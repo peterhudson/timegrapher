@@ -213,6 +213,18 @@ impl Controller {
     /// given back as it is, and nothing is written. A servo that reads in
     /// the gap is refused before anything is written.
     pub(crate) fn centre_seam(&mut self, id: u8, axis: &Axis) -> Result<Axis> {
+        self.centre_seam_kept(id, axis, |_| {})
+    }
+
+    /// [`Controller::centre_seam`], telling `reached` the axis after each
+    /// recentring: a caller that keeps the zero can keep it true to the
+    /// servo even when a later step fails (Felix 38).
+    pub(crate) fn centre_seam_kept(
+        &mut self,
+        id: u8,
+        axis: &Axis,
+        mut reached: impl FnMut(&Axis),
+    ) -> Result<Axis> {
         if axis.seam_in_gap() {
             return Ok(*axis);
         }
@@ -229,12 +241,14 @@ impl Controller {
             });
         }
         let here = self.recentre(id, axis)?;
+        reached(&here);
         let present = self.read(id)?;
         let mv = here
             .plan(present, here.limits().middle_deg())
             .map_err(|e| plan_error(id, e))?;
         self.run(id, &mv)?;
         let centred = self.recentre(id, &here)?;
+        reached(&centred);
         if centred.seam_in_gap() {
             Ok(centred)
         } else {

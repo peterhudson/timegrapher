@@ -305,7 +305,11 @@ impl SetUp {
         // its counts, which its direction (as checked, or as taken until
         // Check) turns into the user's way.
         let step = match servo.axis(role) {
-            Some(_) => step_deg,
+            Some(axis) => {
+                let raw = self.bench.raw(servo.bus_id)?;
+                check::jog_from_gap(&axis, raw, step_deg)?;
+                step_deg
+            }
             None => {
                 let d = servo.direction.unwrap_or(Direction::Forward);
                 step_deg * f64::from(d.sign())

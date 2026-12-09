@@ -175,6 +175,21 @@ impl StandSettings {
         });
     }
 
+    /// The servo on `bus_id` may have been recentred by a step whose
+    /// answer never came, so its counts can't be trusted: its zero and
+    /// limits are forgotten, and every taught position with them, so the
+    /// stand counts as not set up until Set Up matches it again (Felix
+    /// 38). A servo not of this stand changes nothing.
+    pub(crate) fn forget(&mut self, bus_id: u8) {
+        for servo in [&mut self.tilt, &mut self.rotation] {
+            if servo.bus_id == bus_id {
+                servo.zero = None;
+                servo.limits_deg = None;
+                self.taught.clear();
+            }
+        }
+    }
+
     /// The servo on `bus_id` was recentred: every count it reads moved by
     /// `shift`. Its zero and the counts taught for it move with them, so
     /// every angle and taught position stays where it was (Norm 164 on
