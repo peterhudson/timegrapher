@@ -413,3 +413,47 @@ fn with_its_settings_unreadable_a_stand_still_releases_and_reads_but_moves_nothi
     }
     assert_eq!(writes(&bus).len(), before, "nothing written to a servo");
 }
+
+#[test]
+fn a_move_of_one_angle_with_the_other_servo_in_the_gap_moves_neither() {
+    // Tilt at 120°, 25° into its gap; rotation at 0.
+    let bus = sim(&[(TILT, count(120.0)), (ROTATION, count(0.0))]);
+    let mut b = bench(&bus, vec![stand()], None);
+    let e = b
+        .move_to(
+            Target::Angles {
+                tilt_deg: None,
+                rotation_deg: Some(90.0),
+            },
+            None,
+        )
+        .unwrap_err();
+    assert!(e.contains("outside its limits"), "{e}");
+    assert!(writes(&bus).is_empty());
+    // Rotation at 170°, in its gap; tilt at 0.
+    let bus = sim(&[(TILT, count(0.0)), (ROTATION, count(170.0))]);
+    let mut b = bench(&bus, vec![stand()], None);
+    let e = b
+        .move_to(
+            Target::Angles {
+                tilt_deg: Some(30.0),
+                rotation_deg: None,
+            },
+            None,
+        )
+        .unwrap_err();
+    assert!(e.contains("outside its limits"), "{e}");
+    assert!(writes(&bus).is_empty());
+}
+
+#[test]
+fn a_move_to_a_position_names_it_as_the_text_does() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    let m = b.move_to(Target::Position("3D"), None).unwrap();
+    let text = m.to_string();
+    assert!(
+        text.contains(&format!("To {}:", Position::H9.display_label())),
+        "{text}"
+    );
+}

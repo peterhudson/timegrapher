@@ -794,8 +794,8 @@ do from where the servo reads (from the gap: jog back the other way,
 toward the limit it names). An interrupted command can leave a servo
 holding with its torque on: `release` switches it off.
 
-- `read`: each servo answering on the IDs given (`--id`, repeatable),
-  else on 0 to 20, or 0 to 253 with `--all-ids` (about 25 s on a real
+- `read`: the servos on the IDs given (`--id`, repeatable; every one
+  given must answer, or the read is refused), else each answering on 0 to 20, or 0 to 253 with `--all-ids` (about 25 s on a real
   bus). Its raw count, torque, fault bits, and for a servo in a stand its
   role and angle, or how far into the gap it reads.
 - `jog`: one servo by DEG (negative the other way). Set up: positive is

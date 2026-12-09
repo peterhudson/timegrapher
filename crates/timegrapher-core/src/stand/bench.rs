@@ -355,12 +355,15 @@ pub struct Moved {
     wiggles: u32,
     /// Each move in the order made. A wiggle lists its last there and back.
     moves: Vec<MoveRow>,
+    /// The position as the text names it ("Crown Down (CD, 9H)").
+    #[serde(skip)]
+    label: Option<String>,
 }
 
 impl fmt::Display for Moved {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.controller)?;
-        if let Some(p) = self.position {
+        if let Some(p) = &self.label {
             write!(f, "\nTo {p}:")?;
         }
         if self.wiggles > 0 {
@@ -477,6 +480,38 @@ fn outside(id: u8, role: Role, past_high_deg: f64, short_of_low_deg: f64) -> Str
 
 fn control(e: ControlError) -> String {
     e.to_string()
+}
+
+/// The move of a set-up servo, reading `raw`, to `deg`; with no angle
+/// given, staying where it reads, which must still be inside its limits:
+/// if either servo is in its gap, nothing moves.
+fn plan_angle(axis: &Axis, raw: u16, deg: Option<f64>, id: u8) -> Result<Move, String> {
+    let role = axis.role();
+    let deg = match deg {
+        Some(d) if !d.is_finite() => return Err("an angle is a number of degrees".into()),
+        Some(d) => d,
+        None => {
+            return match axis.reading(raw) {
+                Reading::Inside { .. } => Ok(geometry::raw_move(raw, 0)),
+                Reading::Outside {
+                    past_high_deg,
+                    short_of_low_deg,
+                } => Err(outside(id, role, past_high_deg, short_of_low_deg)),
+            }
+        }
+    };
+    axis.plan(raw, deg).map_err(|e| match e {
+        PlanError::Outside {
+            past_high_deg,
+            short_of_low_deg,
+        } => outside(id, role, past_high_deg, short_of_low_deg),
+        PlanError::Unreachable { deg } => format!(
+            "{deg:.1}° is outside the {} servo's limits, {:.1}° to {:.1}°",
+            role_name(role),
+            axis.limits().low_deg(),
+            axis.limits().high_deg()
+        ),
+    })
 }
 
 /// One controller, opened, with the stands the store keeps for it.
@@ -640,6 +675,7 @@ impl Bench {
             position: position.map(Position::code),
             wiggles,
             moves,
+            label: position.map(Position::display_label),
         }
     }
 
@@ -751,36 +787,11 @@ impl Bench {
             Target::Angles {
                 tilt_deg,
                 rotation_deg,
-            } => {
-                let one = |axis: &Axis, raw: u16, deg: Option<f64>| -> Result<Move, String> {
-                    let role = axis.role();
-                    let deg = match deg {
-                        Some(d) if !d.is_finite() => {
-                            return Err("an angle is a number of degrees".into())
-                        }
-                        Some(d) => d,
-                        // Stay: a move of no count from where it reads.
-                        None => return Ok(geometry::raw_move(raw, 0)),
-                    };
-                    axis.plan(raw, deg).map_err(|e| match e {
-                        PlanError::Outside {
-                            past_high_deg,
-                            short_of_low_deg,
-                        } => outside(id_of(role), role, past_high_deg, short_of_low_deg),
-                        PlanError::Unreachable { deg } => format!(
-                            "{deg:.1}° is outside the {} servo's limits, {:.1}° to {:.1}°",
-                            role_name(role),
-                            axis.limits().low_deg(),
-                            axis.limits().high_deg()
-                        ),
-                    })
-                };
-                (
-                    None,
-                    one(&tilt_axis, tilt_raw, tilt_deg)?,
-                    one(&rot_axis, rot_raw, rotation_deg)?,
-                )
-            }
+            } => (
+                None,
+                plan_angle(&tilt_axis, tilt_raw, tilt_deg, tilt_id)?,
+                plan_angle(&rot_axis, rot_raw, rotation_deg, rot_id)?,
+            ),
         };
         for (sid, axis, raw, mv) in [
             (tilt_id, &tilt_axis, tilt_raw, &tilt_mv),
@@ -897,6 +908,12 @@ impl Bench {
             Some(i) => i,
             None => match self.stands.as_slice() {
                 [one] => one.rotation.bus_id,
+                [] => {
+                    return Err(format!(
+                        "say which servo to wiggle with --id: no stand is kept for {}",
+                        self.info.port
+                    ))
+                }
                 _ => {
                     return Err(format!(
                         "say which servo to wiggle with --id: {} stands are kept for {}",

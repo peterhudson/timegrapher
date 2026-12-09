@@ -587,15 +587,20 @@ fn watches_keep_their_fields() {
 fn stand_keeps_its_fields() {
     let config = scratch("stand");
     let servo = |id: u8, zero: u16, low: f64, high: f64| serde_json::json!({"bus_id": id, "direction": "forward", "zero": zero, "limits_deg": [low, high]});
-    let store = serde_json::json!({
-        "schema": "timegrapher.stands/1",
-        "stands": [{
-            "controller": {"sim": 1},
-            "rotation": servo(2, 2048, -150.0, 150.0),
-            "tilt": servo(1, 0, -95.0, 95.0),
-        }],
-    });
-    std::fs::write(config.join("stands.json"), store.to_string()).unwrap();
+    // The tilt's zero at count 0 puts the simulated tilt (count 2048) in
+    // its gap, so `read` shows `outside`; `move` needs it back inside.
+    let store = |tilt_zero: u16| {
+        let store = serde_json::json!({
+            "schema": "timegrapher.stands/1",
+            "stands": [{
+                "controller": {"sim": 1},
+                "rotation": servo(2, 2048, -150.0, 150.0),
+                "tilt": servo(1, tilt_zero, -95.0, 95.0),
+            }],
+        });
+        std::fs::write(config.join("stands.json"), store.to_string()).unwrap();
+    };
+    store(0);
     let stand = |args: &[&str]| -> Value {
         let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
             .arg("stand")
@@ -614,6 +619,7 @@ fn stand_keeps_its_fields() {
     };
     check("stand_list", &stand(&["list"]));
     check("stand_read", &stand(&["read"]));
+    store(2048);
     check("stand_move", &stand(&["move", "--rotation", "30"]));
     check("stand_release", &stand(&["release"]));
     check("stand_set_bus_id", &stand(&["set-bus-id", "2", "3"]));
