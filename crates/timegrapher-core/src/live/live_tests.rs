@@ -245,7 +245,16 @@ fn each_take_starts_positive_live_and_from_the_file() {
 /// seconds on (the file's, then live's) each average gives one with a
 /// positive sign, so the sides are named by then on both paths.
 fn starts_positive_from_the_first_seconds(bph: u32, be: f64, named_by: [f64; 2]) {
-    let audio = generate(
+    starts_positive_after(0.0, bph, be, named_by);
+}
+
+/// [`starts_positive_from_the_first_seconds`] for the watch after
+/// `lead_s` of a low noise, half the watch's own noise floor, as an open
+/// microphone hears before the watch is set on the stand (Norm on #3045):
+/// `named_by` counts from the recording's start, and before it nothing is
+/// checked; from it, every beat error given is positive.
+fn starts_positive_after(lead_s: f64, bph: u32, be: f64, named_by: [f64; 2]) {
+    let watch = generate(
         &SynthConfig {
             duration_s: 20.0,
             bph,
@@ -256,15 +265,30 @@ fn starts_positive_from_the_first_seconds(bph: u32, be: f64, named_by: [f64; 2])
         |_| 280.0,
         |_| 0.0,
     );
-    let fs = audio.sample_rate as usize;
+    let fs = watch.sample_rate as usize;
+    let mut size: Vec<f32> = watch.samples.iter().map(|s| s.abs()).collect();
+    size.sort_by(f32::total_cmp);
+    let noise = 0.5 * size[size.len() / 2] / 0.6745;
+    let mut rng = crate::synth::Rng::new(7);
+    let mut samples: Vec<f32> = (0..(lead_s * fs as f64) as usize)
+        .map(|_| noise * rng.normal() as f32)
+        .collect();
+    samples.extend_from_slice(&watch.samples);
+    let audio = crate::audio::Audio {
+        samples,
+        sample_rate: watch.sample_rate,
+    };
     let check = |path: usize, t: usize, a: &LiveAnalyzer| {
         let named = t as f64 >= named_by[path];
         for avg in AVERAGES {
             let got = a.reading(avg).beat_error_ms;
             let ok = match got {
                 Some(v) if named => (v - be.abs()).abs() < 0.05,
-                Some(v) => (v.abs() - be.abs()).abs() < 0.05,
-                None => !named,
+                Some(v) => lead_s > 0.0 || (v.abs() - be.abs()).abs() < 0.05,
+                // After the lead, live may still be finding the watch, and
+                // an average reaching back past the jump has nothing: only
+                // the file's reading at the app's average must be there.
+                None => !named || (lead_s > 0.0 && (path == 1 || avg != DEFAULT_AVERAGE_S)),
             };
             let path = ["file", "live"][path];
             assert!(ok, "{bph} bph, {be} ms, {path} at {t} s, {avg} s: {got:?}");
@@ -310,6 +334,17 @@ fn each_take_starts_positive_from_its_first_readings() {
 fn a_slow_watch_starts_positive_once_its_sides_are_named() {
     for be in [0.4, -0.4] {
         starts_positive_from_the_first_seconds(14_400, be, [14.0, 14.0]);
+    }
+}
+
+/// A low noise before the watch, long enough for the track to take 16
+/// steady beats of each side in it (49 s, Norm's case on #3045), names
+/// no sides: they are named on the watch, so it reads positive from its
+/// first readings, listened to and as a saved take alike.
+#[test]
+fn a_noise_before_the_watch_names_no_sides() {
+    for be in [0.4, -0.4] {
+        starts_positive_after(49.0, 21_600, be, [49.0 + 12.0; 2]);
     }
 }
 

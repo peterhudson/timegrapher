@@ -1,6 +1,5 @@
 //! Naming the sides of the beat across a jump.
 
-#[cfg(any(test, doc))]
 use super::Beat;
 use crate::dsp::median_f32;
 
@@ -215,6 +214,10 @@ pub struct SideCheck {
     /// The sides were just named the other way round: [`SideCheck::settle`]
     /// owes the caller a swap of every beat.
     swap_owed: bool,
+    /// Every beat the track took ([`Beat::is_tracked`]) since the oldest
+    /// one kept, before the sides are named: whether the kept beats are a
+    /// watch's is judged on them, as a reading judges it.
+    tracked: std::collections::VecDeque<Beat>,
 }
 
 impl SideCheck {
@@ -224,6 +227,18 @@ impl SideCheck {
     /// [`SIDE_STEADY_MS`] near the typical interval from the beat two
     /// before.
     pub fn beat(&mut self, t: f64, index: i64, quality: f32, window: &[f32]) {
+        let b = Beat {
+            index,
+            time: t,
+            quality,
+        };
+        if !self.named && b.is_tracked() {
+            self.tracked.push_back(b);
+            let from = self.kept_from().unwrap_or(t);
+            while self.tracked.front().is_some_and(|b| b.time < from) {
+                self.tracked.pop_front();
+            }
+        }
         if quality <= SIDE_QUALITY {
             return;
         }
@@ -266,11 +281,16 @@ impl SideCheck {
     /// is the first stretch with a clear sign, within the first 10 s from
     /// 18,000 bph up (about 12.5 s at 14,400). Waiting for [`SIDE_BEATS`]
     /// left a read of a take's first 10 to 20 s with Tick by count, which
-    /// a fast feed's early read showed (#3041). Named the other way round,
+    /// a fast feed's early read showed (#3041). Only kept beats heard as a
+    /// watch name them ([`Self::kept_are_a_watch`]), never a low noise
+    /// before it (#3045). Named the other way round,
     /// every beat so far is numbered one further. Near no beat error the
     /// count stands.
     fn name_sides(&mut self) {
         if self.named || self.kept.iter().any(|k| k.len() < MIN_SIDE_BEATS) {
+            return;
+        }
+        if !self.kept_are_a_watch() {
             return;
         }
         let times = self
@@ -284,6 +304,7 @@ impl SideCheck {
             return;
         }
         self.named = true;
+        self.tracked.clear();
         // A positive split is the even-to-odd half-beat longer: Tock comes
         // late, a negative beat error.
         if split > 0.0 {
@@ -293,6 +314,34 @@ impl SideCheck {
             }
             self.swap_owed = true;
         }
+    }
+
+    /// The time of the oldest beat kept on either side, if any.
+    fn kept_from(&self) -> Option<f64> {
+        (self.kept.iter())
+            .filter_map(|k| k.front().map(|x| x.0))
+            .reduce(f64::min)
+    }
+
+    /// Whether the beats the track took over the kept beats' stretch are
+    /// a watch's, by the one no-watch rule a reading uses
+    /// ([`crate::beats::watch_heard`]): their timing scatter under
+    /// [`crate::beats::NO_WATCH_JITTER_FRACTION`] of a beat, the beat
+    /// period being half the typical step. Steady beats the track takes in
+    /// a low noise before the watch can fill the kept count; named on
+    /// them, the watch's sign would be a coin toss (Norm on #3045).
+    fn kept_are_a_watch(&self) -> bool {
+        let from = self.kept_from().unwrap_or(f64::INFINITY);
+        let typical = crate::dsp::median(&mut self.steps.iter().copied().collect::<Vec<f64>>());
+        let bph = crate::timing::vph_of_period(0.5 * typical).round() as u32;
+        let beats: Vec<Beat> = self
+            .tracked
+            .iter()
+            .filter(|b| b.time >= from)
+            .copied()
+            .collect();
+        let jitter = crate::timing::fit(&beats, bph).map(|f| f.jitter_us);
+        crate::beats::watch_heard(jitter, bph)
     }
 
     /// A jump at `t` seconds: the sides from there are checked once enough
