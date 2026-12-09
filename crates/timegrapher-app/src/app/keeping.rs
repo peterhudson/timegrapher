@@ -27,15 +27,11 @@ pub(super) struct Keeping {
     pub(super) take_keep: Option<(PathBuf, AnalysisSave)>,
     /// A take being copied into a watch by Keep in a Watch… (#1970).
     pub(super) take_add: Option<take_add::TakeAdd>,
-    /// Saved hours still WAVs being kept as FLAC, from start-up (#503).
-    pub(super) wav_keep: Option<library_folder::WavKeep>,
     /// Where Move Library… is asking to move it to.
     pub(super) library_move_ask: Option<PathBuf>,
     /// Move Watches… was refused: why is shown under its button in
     /// Settings until the cause has passed (#2640).
     pub(super) move_refused: bool,
-    /// A move under way: where to, and its outcome when done.
-    pub(super) library_moving: Option<(PathBuf, LibraryMove)>,
     /// Where the last Save put the session, if it has been saved.
     /// The folder Save offers first.
     pub(super) save_dir: String,
@@ -83,10 +79,8 @@ impl Default for Keeping {
             keep_back: None,
             take_keep: None,
             take_add: None,
-            wav_keep: None,
             library_move_ask: None,
             move_refused: false,
-            library_moving: None,
             save_dir: home.join("Timegrapher recordings").display().to_string(),
             open_ask: None,
             opened_path: String::new(),

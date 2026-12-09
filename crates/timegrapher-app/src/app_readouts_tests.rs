@@ -707,8 +707,8 @@ fn noise_while_settling_is_still_no_watch() {
     for b in x.chunks(960) {
         live.push(b);
     }
-    app.session.set_settle_s(30.0);
-    app.session.start_settle(0.0);
+    app.bench.session.set_settle_s(30.0);
+    app.bench.session.start_settle(0.0);
     app.bench.results.trend.clear();
     assert!(app.settling_left().is_some());
     assert!(app.no_watch_yet(), "noise is no watch, settling or not");
@@ -1470,8 +1470,8 @@ fn a_watch_heard_while_it_settles_is_no_missing_watch() {
     let _ = std::fs::create_dir_all(&base);
     // Listening, as the watch settles live.
     let _tx = super::tests::queued_capture(&mut app, &base);
-    app.session.set_settle_s(30.0);
-    app.session.start_settle(0.0);
+    app.bench.session.set_settle_s(30.0);
+    app.bench.session.start_settle(0.0);
     // Nothing read while settling: no reading kept as heard.
     app.bench.results.trend.clear();
     assert!(app.settling_left().is_some());
@@ -1881,14 +1881,14 @@ fn every_reading_card_counts_the_settle_down_and_the_signal_stays() {
         });
     };
     push(&mut app, before);
-    app.session.set_settle_s(20.0);
+    app.bench.session.set_settle_s(20.0);
     app.bench
         .recording
         .live
         .as_mut()
         .expect("live")
         .new_stretch();
-    app.session.start_settle(30.0);
+    app.bench.session.start_settle(30.0);
     push(&mut app, during);
     let left = app.settle_count().expect("settling");
     assert!(app.reading().is_none(), "nothing is read while settling");
@@ -2235,7 +2235,7 @@ fn a_tests_opening_settle_counts_down_on_every_card() {
     test.tick(2.0);
     app.bench.test.guided = Some(test);
     let now = app.latest_s();
-    assert!(app.session.settling_left(now).is_none(), "no move");
+    assert!(app.bench.session.settling_left(now).is_none(), "no move");
     let left = app.test_settle_left(now).expect("settling");
     assert!((left - (22.0 - now)).abs() < 1e-9, "{left} at {now}");
     let left = app.settle_count().expect("counted by the sound, #2152");
@@ -3198,12 +3198,12 @@ fn quick_listens_card_keeps_its_width_through_stop() {
     app.bench.recording.quick_listen = true;
     for w in [800.0, 1000.0] {
         let (l0, r0, _) = listen_card_at(&mut app, w);
-        let listening = app.session.state();
-        app.session.analysed();
+        let listening = app.bench.session.state();
+        app.bench.session.analysed();
         app.bench.recording.input = Input::Microphone;
         let (l1, r1, _) = listen_card_at(&mut app, w);
-        assert_ne!(listening, app.session.state());
+        assert_ne!(listening, app.bench.session.state());
         assert_eq!((l0, r0), (l1, r1), "at {w}");
-        app.session.listen();
+        app.bench.session.listen();
     }
 }

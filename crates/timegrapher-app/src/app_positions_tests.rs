@@ -12,11 +12,11 @@ use timegrapher_core::text_report;
 #[test]
 fn the_settle_hint_names_the_settle_in_use() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    assert_eq!(app.session.settle_len(), guided::SETTLE_S);
-    let hint = settle_hint(app.session.settle_len());
+    assert_eq!(app.bench.session.settle_len(), guided::SETTLE_S);
+    let hint = settle_hint(app.bench.session.settle_len());
     assert!(hint.starts_with("For the first 20 seconds"), "{hint}");
-    app.session.set_settle_s(30.0);
-    let hint = settle_hint(app.session.settle_len());
+    app.bench.session.set_settle_s(30.0);
+    let hint = settle_hint(app.bench.session.settle_len());
     assert!(hint.starts_with("For the first 30 seconds"), "{hint}");
 }
 
@@ -34,7 +34,7 @@ fn a_take_saved_twice_across_a_move_keeps_everything() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.bench.take.bph = Some(28800);
     app.reset_session(48000, "test".into());
-    app.session.listen();
+    app.bench.session.listen();
     let audio = generate(
         &SynthConfig {
             duration_s: 90.0,
@@ -52,7 +52,8 @@ fn a_take_saved_twice_across_a_move_keeps_everything() {
             // between the second and third blocks.
             at: began + std::time::Duration::from_secs([30, 60, 150][i]),
         };
-        app.session
+        app.bench
+            .session
             .recorder
             .as_mut()
             .unwrap()
@@ -65,7 +66,7 @@ fn a_take_saved_twice_across_a_move_keeps_everything() {
         }
     };
     let info = app.info("test", 48000, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
     feed(&mut app, 0);
     app.save_into(&base.join("saved"));
     app.wait_for_save();
@@ -77,37 +78,44 @@ fn a_take_saved_twice_across_a_move_keeps_everything() {
     // lifecycle as pause()/resume_microphone(), without opening a mic.
     let paused_at = app.bench.recording.live.as_ref().unwrap().duration_s();
     assert_eq!(paused_at, 60.0);
-    assert_eq!(app.session.recorder.as_ref().unwrap().duration_s(), 60.0);
-    app.session.pause(paused_at).unwrap().unwrap();
-    app.session.set_settle_s(SETTLE_S);
+    assert_eq!(
+        app.bench.session.recorder.as_ref().unwrap().duration_s(),
+        60.0
+    );
+    app.bench.session.pause(paused_at).unwrap().unwrap();
+    app.bench.session.set_settle_s(SETTLE_S);
     app.change_position(Position::DialDown);
     assert!(
-        app.session.settles().is_empty(),
+        app.bench.session.settles().is_empty(),
         "settling waits for Resume"
     );
-    app.session.resume("test").unwrap();
+    app.bench.session.resume("test").unwrap();
     // Inject a deterministic elapsed pause instead of waiting for the
     // wall-clock duration returned by resume().
     let live = app.bench.recording.live.as_mut().unwrap();
     live.skip(60.0);
-    app.session.resumed_at(live.duration_s());
-    assert_eq!(app.session.settles(), [(120.0, 120.0 + SETTLE_S)]);
+    app.bench.session.resumed_at(live.duration_s());
+    assert_eq!(app.bench.session.settles(), [(120.0, 120.0 + SETTLE_S)]);
     for t in [60.0, 90.0, 120.0] {
-        assert_eq!(app.session.audio_of(t), Some(60.0));
+        assert_eq!(app.bench.session.audio_of(t), Some(60.0));
     }
     feed(&mut app, 2);
     assert_eq!(
         app.bench.recording.live.as_ref().unwrap().duration_s(),
         150.0
     );
-    assert_eq!(app.session.recorder.as_ref().unwrap().duration_s(), 90.0);
-    assert_eq!(app.session.audio_of(120.0 + SETTLE_S), Some(70.0));
-    assert_eq!(app.session.audio_of(150.0), Some(90.0));
+    assert_eq!(
+        app.bench.session.recorder.as_ref().unwrap().duration_s(),
+        90.0
+    );
+    assert_eq!(app.bench.session.audio_of(120.0 + SETTLE_S), Some(70.0));
+    assert_eq!(app.bench.session.audio_of(150.0), Some(90.0));
     assert!((app.unsaved_s() - 60.0).abs() < 0.1, "{}", app.unsaved_s());
     app.save_into(&base.join("saved"));
     app.wait_for_save();
     assert_eq!(app.unsaved_s(), 0.0);
     let saved = app
+        .bench
         .session
         .saved_to()
         .map(Path::to_path_buf)
@@ -151,7 +159,7 @@ fn a_take_saved_twice_across_a_move_keeps_everything() {
         live.duration_s()
     );
     assert_eq!(
-        again.session.stretches(),
+        again.bench.session.stretches(),
         [(0.0, Position::DialUp), (60.0, Position::DialDown)]
     );
     let _ = std::fs::remove_dir_all(&base);
@@ -168,8 +176,8 @@ fn a_recovered_take_opens_with_the_positions_it_was_moved_through() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.bench.take.bph = Some(28800);
     app.reset_session(48000, "test".into());
-    app.session.set_settle_s(SETTLE_S);
-    app.session.listen();
+    app.bench.session.set_settle_s(SETTLE_S);
+    app.bench.session.listen();
     let audio = generate(
         &SynthConfig {
             duration_s: 90.0,
@@ -181,7 +189,7 @@ fn a_recovered_take_opens_with_the_positions_it_was_moved_through() {
     let third = audio.samples.len() / 3;
     let began = std::time::SystemTime::now();
     let info = app.info("test", 48000, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
     for (i, to) in [Some(Position::DialDown), Some(Position::CrownUp), None]
         .into_iter()
         .enumerate()
@@ -190,7 +198,8 @@ fn a_recovered_take_opens_with_the_positions_it_was_moved_through() {
             samples: audio.samples[i * third..(i + 1) * third].to_vec(),
             at: began + std::time::Duration::from_secs(30 * (i as u64 + 1)),
         };
-        app.session
+        app.bench
+            .session
             .recorder
             .as_mut()
             .unwrap()
@@ -203,18 +212,32 @@ fn a_recovered_take_opens_with_the_positions_it_was_moved_through() {
             app.change_position(p);
         }
     }
-    let kept = app.session.recorder.as_ref().unwrap().dir().to_path_buf();
-    app.session.recorder.as_mut().unwrap().flush().unwrap();
+    let kept = app
+        .bench
+        .session
+        .recorder
+        .as_ref()
+        .unwrap()
+        .dir()
+        .to_path_buf();
+    app.bench
+        .session
+        .recorder
+        .as_mut()
+        .unwrap()
+        .flush()
+        .unwrap();
     app.save_into(&base.join("saved"));
     app.wait_for_save();
     let saved = app
+        .bench
         .session
         .saved_to()
         .map(Path::to_path_buf)
         .expect("saved");
     let open = |path: &Path| {
         let mut again = TimegrapherApp::with_devices(Vec::new(), None);
-        again.session.set_settle_s(SETTLE_S);
+        again.bench.session.set_settle_s(SETTLE_S);
         again.start_batch(path);
         let t = Instant::now();
         while again.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
@@ -231,9 +254,12 @@ fn a_recovered_take_opens_with_the_positions_it_was_moved_through() {
         (30.0, Position::DialDown),
         (60.0, Position::CrownUp),
     ];
-    assert_eq!(from_copy.session.stretches(), moved);
-    assert_eq!(recovered.session.stretches(), moved);
-    assert_eq!(recovered.session.settles(), from_copy.session.settles());
+    assert_eq!(from_copy.bench.session.stretches(), moved);
+    assert_eq!(recovered.bench.session.stretches(), moved);
+    assert_eq!(
+        recovered.bench.session.settles(),
+        from_copy.bench.session.settles()
+    );
     assert_eq!(recovered.bench.take.position, from_copy.bench.take.position);
     assert_eq!(recovered.bench.take.position, Position::CrownUp);
     drop(app);
@@ -267,7 +293,7 @@ fn a_positions_test_is_marked_from_its_first_position() {
     assert!(app.bench.take.masked.is_empty());
     // A move's settling before the test began is culled though the strip
     // shades it as the time before the test; the rest of that time is not.
-    app.session.load(
+    app.bench.session.load(
         &[(0.0, Position::DialDown), (1.0, Position::DialUp)],
         &[(1.0, 3.0)],
     );
@@ -290,7 +316,7 @@ fn a_positions_test_is_marked_from_its_first_position() {
     assert!(app.bench.take.masked.is_empty());
     // A move's settling overlapping the test's merges with it, one band
     // and one mask.
-    app.session.load(
+    app.bench.session.load(
         &[
             (0.0, Position::DialDown),
             (1.0, Position::DialUp),
@@ -327,13 +353,13 @@ fn a_positions_test_is_marked_from_its_first_position() {
 fn a_handled_opening_is_not_a_position_the_whole_reading_names() {
     for (opening, want) in [(5.0, "the whole take"), (20.5, "all of Dial Down")] {
         let mut app = synthetic(opening, 0.0);
-        app.session.listen();
-        app.session.set_state(session::State::Paused {
+        app.bench.session.listen();
+        app.bench.session.set_state(session::State::Paused {
             since: Instant::now(),
         });
         let moved = app.bench.recording.live.as_ref().unwrap().duration_s();
         app.set_position(Position::DialDown);
-        app.session.start_settle(moved);
+        app.bench.session.start_settle(moved);
         let cfg = SynthConfig {
             duration_s: 40.0,
             ..Default::default()
@@ -343,7 +369,7 @@ fn a_handled_opening_is_not_a_position_the_whole_reading_names() {
         for b in audio.samples.chunks(960) {
             live.push(b);
         }
-        assert_eq!(app.session.stretches().len(), 2, "opening {opening}");
+        assert_eq!(app.bench.session.stretches().len(), 2, "opening {opening}");
         assert_eq!(app.whole_named(), want, "opening {opening}");
     }
 }
@@ -353,8 +379,8 @@ fn each_position_counts_its_own_seconds() {
     // Dial Up just past the Settle, a position and not the watch being
     // handled (#1980).
     let mut app = synthetic(20.5, 0.0);
-    app.session.listen();
-    app.session.set_state(session::State::Paused {
+    app.bench.session.listen();
+    app.bench.session.set_state(session::State::Paused {
         since: Instant::now(),
     });
     // One position so far: every second is Dial Up's.
@@ -372,7 +398,7 @@ fn each_position_counts_its_own_seconds() {
     let moved = app.bench.recording.live.as_ref().unwrap().duration_s();
     app.set_position(Position::DialDown);
     // Paused, the settling starts at Resume: here, at once.
-    app.session.start_settle(moved);
+    app.bench.session.start_settle(moved);
     let live = app.bench.recording.live.as_mut().unwrap();
     for b in audio.samples.chunks(960) {
         live.push(b);
@@ -384,7 +410,7 @@ fn each_position_counts_its_own_seconds() {
         "Dial Up keeps its {du} s of {moved}"
     );
     // Dial Down's time to the latest beat, less its settling.
-    let want = app.latest_s() - moved - app.session.settle_len();
+    let want = app.latest_s() - moved - app.bench.session.settle_len();
     assert!((dd - want).abs() < 1.0, "Dial Down {dd} s, not {want}");
     // A mask comes off the position it lies in.
     app.bench.take.masked.push((moved + 25.0, moved + 30.0));
@@ -398,15 +424,15 @@ fn each_position_counts_its_own_seconds() {
 #[test]
 fn the_distributions_take_the_windows_of_the_position_now() {
     let mut app = synthetic(20.0, 0.0);
-    app.session.listen();
-    app.session.set_state(session::State::Paused {
+    app.bench.session.listen();
+    app.bench.session.set_state(session::State::Paused {
         since: Instant::now(),
     });
     let before = app.position_windows().len();
     assert!(before > 0, "Dial Up's own windows");
     let moved = app.bench.recording.live.as_ref().unwrap().duration_s();
     app.set_position(Position::DialDown);
-    app.session.start_settle(moved);
+    app.bench.session.start_settle(moved);
     let cfg = SynthConfig {
         duration_s: 40.0,
         ..Default::default()
@@ -418,7 +444,7 @@ fn the_distributions_take_the_windows_of_the_position_now() {
     }
     let wins = app.position_windows();
     assert!(wins.len() > 5, "{} windows", wins.len());
-    let settled = moved + app.session.settle_len();
+    let settled = moved + app.bench.session.settle_len();
     for w in &wins {
         let mid = 0.5 * (w.start_s + w.end_s);
         assert!(
@@ -446,8 +472,8 @@ fn short_named_by_the_hour(t: &guided::FreeTable) {
 )]
 fn the_positions_table_reads_a_free_take() {
     let mut app = synthetic(40.0, 0.0);
-    app.session.listen();
-    app.session.set_state(session::State::Paused {
+    app.bench.session.listen();
+    app.bench.session.set_state(session::State::Paused {
         since: Instant::now(),
     });
     let cfg = SynthConfig {
@@ -458,9 +484,9 @@ fn the_positions_table_reads_a_free_take() {
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     // Moved while listening, so the settling starts at once.
     let moved = |app: &mut TimegrapherApp, p: Position| {
-        app.session.set_state(session::State::Listening);
+        app.bench.session.set_state(session::State::Listening);
         app.set_position(p);
-        app.session.set_state(session::State::Paused {
+        app.bench.session.set_state(session::State::Paused {
             since: Instant::now(),
         });
     };
@@ -481,7 +507,7 @@ fn the_positions_table_reads_a_free_take() {
     assert!((dd_rate.unwrap() - 60.0).abs() < 5.0, "{dd_rate:?}");
     // Dial Down's settling is left out of its duration.
     assert!(
-        (dd.1 - (40.0 - app.session.settle_len())).abs() < 1.0,
+        (dd.1 - (40.0 - app.bench.session.settle_len())).abs() < 1.0,
         "{}",
         dd.1
     );
@@ -563,7 +589,7 @@ fn the_positions_table_reads_a_free_take() {
     moved(&mut app, Position::CrownUp);
     let audio = generate(
         &SynthConfig {
-            duration_s: app.session.settle_len() + 5.0,
+            duration_s: app.bench.session.settle_len() + 5.0,
             ..Default::default()
         },
         |_| 280.0,
@@ -618,8 +644,8 @@ fn the_positions_table_reads_again_every_second_in_the_background_while_listenin
     let base = std::env::temp_dir().join(format!("tg-free-table-{}", std::process::id()));
     std::fs::create_dir_all(&base).unwrap();
     let mut app = synthetic(20.0, 0.0);
-    app.session.listen();
-    app.session.set_state(session::State::Paused {
+    app.bench.session.listen();
+    app.bench.session.set_state(session::State::Paused {
         since: Instant::now(),
     });
     let feed = |app: &mut TimegrapherApp, s: f64| {
@@ -679,7 +705,7 @@ fn new_test_over_a_listen_leaves_no_table_being_read() {
     let base = std::env::temp_dir().join(format!("tg-free-table-new-{}", std::process::id()));
     std::fs::create_dir_all(&base).unwrap();
     let mut app = synthetic(20.0, 0.0);
-    app.session.listen();
+    app.bench.session.listen();
     let feed = |app: &mut TimegrapherApp, s: f64| {
         let cfg = SynthConfig {
             duration_s: s,
@@ -771,7 +797,7 @@ fn a_positions_tests_stop_keeps_its_rows_and_stops_listening() {
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let mut app = synthetic(20.0, 0.0);
-    app.session.listen();
+    app.bench.session.listen();
     let tx = queued_capture(&mut app, &base);
     let start = app.bench.recording.live.as_ref().unwrap().duration_s();
     let mut test = guided::Test::new().timed(1.0, 5.0);
@@ -780,14 +806,14 @@ fn a_positions_tests_stop_keeps_its_rows_and_stops_listening() {
     assert!(app.guided_running());
     assert!(app.test_listening());
     app.stop_test();
-    assert!(app.session.paused(), "listening stopped");
+    assert!(app.bench.session.paused(), "listening stopped");
     let kept = app.bench.test.guided.as_ref().expect("the table stays");
     assert!(kept.readings.is_some(), "finished");
     assert!(!app.guided_running());
     assert!(app.bench.recording.capture.is_none());
     // A finished test sets nothing while listening goes on.
     let _tx2 = queued_capture(&mut app, &base);
-    app.session.listen();
+    app.bench.session.listen();
     assert!(app.running() && app.position_editable());
     drop(tx);
     let _ = std::fs::remove_dir_all(&base);
@@ -1166,7 +1192,7 @@ fn a_positions_test_ends_by_itself_after_the_sixth_position() {
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let mut app = synthetic(20.0, 0.0);
-    app.session.listen();
+    app.bench.session.listen();
     let tx = queued_capture(&mut app, &base);
     let end = app.bench.recording.live.as_ref().unwrap().duration_s();
     let mut test = guided::Test::new().timed(0.5, 2.0);
@@ -1185,7 +1211,7 @@ fn a_positions_test_ends_by_itself_after_the_sixth_position() {
     let ctx = egui::Context::default();
     app.guided_tick(&ctx);
     assert!(!app.guided_running(), "ended");
-    assert!(app.session.paused(), "listening stopped");
+    assert!(app.bench.session.paused(), "listening stopped");
     let kept = app.bench.test.guided.as_ref().expect("the table stays");
     assert_eq!(kept.readings.as_ref().map(|r| r.len()), Some(6));
     assert_eq!(kept.lift_deg, Some(53.0), "read at the lift in use (#1884)");
@@ -1203,8 +1229,8 @@ fn a_settle_changed_after_a_test_leaves_the_test_alone() {
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let mut app = synthetic(20.0, 0.0);
-    app.session.listen();
-    app.session.set_settle_s(0.5);
+    app.bench.session.listen();
+    app.bench.session.set_settle_s(0.5);
     let tx = queued_capture(&mut app, &base);
     let end = app.bench.recording.live.as_ref().unwrap().duration_s();
     let mut test = guided::Test::new().timed(0.5, 2.0);
@@ -1215,7 +1241,7 @@ fn a_settle_changed_after_a_test_leaves_the_test_alone() {
         assert_eq!(test.tick(t), guided::Phase::Turn, "position {i}");
         if i + 1 < guided::ORDER.len() {
             let (old, new) = (guided::ORDER[i], guided::ORDER[i + 1]);
-            app.session.move_to(t, old, new).unwrap();
+            app.bench.session.move_to(t, old, new).unwrap();
             test.advance(t);
         }
     }
@@ -1224,21 +1250,21 @@ fn a_settle_changed_after_a_test_leaves_the_test_alone() {
     let ctx = egui::Context::default();
     app.guided_tick(&ctx);
     assert!(!app.guided_running(), "ended");
-    let settles = app.session.settles();
+    let settles = app.bench.session.settles();
     assert_eq!(settles.len(), 5, "{settles:?}");
     // Kept: what it would save now is what was saved.
     let info = app.info("test", 48000, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
-    let snap = app.session.metadata_snapshot(app.save_metadata());
-    app.session.mark_saved(end, base.clone(), snap);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    let snap = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(end, base.clone(), snap);
     assert!(!app.metadata_unsaved());
     let watch = std::mem::replace(&mut app.bench.take.watch, "Another".into());
     assert!(app.metadata_unsaved(), "an edit does show as unsaved");
     app.bench.take.watch = watch;
     for s in [30.0, 10.0, 30.0] {
-        app.session.resettle(s);
+        app.bench.session.resettle(s);
         app.positions_moved(app.bench.take.position);
-        assert_eq!(app.session.settles(), settles, "Settle {s}");
+        assert_eq!(app.bench.session.settles(), settles, "Settle {s}");
         assert!(
             !app.metadata_unsaved(),
             "Settle {s}: the kept take is still saved"
@@ -1258,16 +1284,20 @@ fn the_strip_and_the_test_read_one_settle() {
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let mut app = synthetic(20.0, 0.0);
-    app.session.listen();
+    app.bench.session.listen();
     let tx = queued_capture(&mut app, &base);
-    app.session
+    app.bench
+        .session
         .move_to(10.0, Position::DialUp, Position::DialDown)
         .unwrap();
-    assert_eq!(app.session.settles(), [(10.0, 10.0 + guided::SETTLE_S)]);
+    assert_eq!(
+        app.bench.session.settles(),
+        [(10.0, 10.0 + guided::SETTLE_S)]
+    );
     for s in [30.0, 12.0] {
-        app.session.resettle(s);
-        assert_eq!(app.session.settle_len(), s);
-        assert_eq!(app.session.settles(), [(10.0, 10.0 + s)], "the strip");
+        app.bench.session.resettle(s);
+        assert_eq!(app.bench.session.settle_len(), s);
+        assert_eq!(app.bench.session.settles(), [(10.0, 10.0 + s)], "the strip");
         assert_eq!(app.settings().positions_settle_s, s, "saved");
     }
     app.start_guided(None);
@@ -1276,7 +1306,11 @@ fn the_strip_and_the_test_read_one_settle() {
     // Saved and loaded again, as at the next launch: the session has it.
     let mut again = TimegrapherApp::with_devices(Vec::new(), None);
     again.apply_settings(app.settings());
-    assert_eq!(again.session.settle_len(), 12.0, "loaded from Settings");
+    assert_eq!(
+        again.bench.session.settle_len(),
+        12.0,
+        "loaded from Settings"
+    );
     drop(tx);
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -1291,7 +1325,7 @@ fn a_positions_test_keeps_the_lift_it_was_read_at() {
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let mut app = synthetic(20.0, 0.0);
-    app.session.listen();
+    app.bench.session.listen();
     let tx = queued_capture(&mut app, &base);
     let end = app.bench.recording.live.as_ref().unwrap().duration_s();
     let mut test = guided::Test::new().timed(0.5, 2.0);
@@ -1347,8 +1381,8 @@ fn a_new_position_marks_a_stretch_and_keeps_the_strip() {
     // Dial Up just past the Settle, a position and not the watch being
     // handled (#1980).
     let mut app = synthetic(20.5, 0.0);
-    app.session.listen();
-    app.session.set_state(session::State::Paused {
+    app.bench.session.listen();
+    app.bench.session.set_state(session::State::Paused {
         since: Instant::now(),
     });
     let feed = |app: &mut TimegrapherApp, rate: f64| {
@@ -1378,7 +1412,7 @@ fn a_new_position_marks_a_stretch_and_keeps_the_strip() {
     feed(&mut app, 0.0);
     let live = app.bench.recording.live.as_ref().unwrap();
     assert!(live.beats().len() > 2 * first);
-    assert_eq!(app.session.stretches().len(), 3);
+    assert_eq!(app.bench.session.stretches().len(), 3);
     let bands = app.position_bands();
     assert_eq!(
         bands.iter().map(|b| b.2).collect::<Vec<_>>(),
@@ -1631,7 +1665,8 @@ fn an_ordinary_take_of_the_six_positions_loads_to_compare_with() {
     let (mut app, base) =
         super::poise_tests::saved_and_opened_after("compare1851", &stops, 62.0, |app| {
             let end = app.latest_s();
-            app.session
+            app.bench
+                .session
                 .paint(85.0, 100.0, Position::CrownUp, app.bench.take.position, end);
         });
     let saved =
@@ -1665,7 +1700,12 @@ fn an_ordinary_take_of_the_six_positions_loads_to_compare_with() {
     // The first position is held twice: its two stretches are one row,
     // longer than any position held once.
     let first = core_session::Position::parse(stops[0].code()).unwrap();
-    let held = |p| app.session.settled_spans(app.bench.take.position, p).len();
+    let held = |p| {
+        app.bench
+            .session
+            .settled_spans(app.bench.take.position, p)
+            .len()
+    };
     assert_eq!(held(stops[0]), 2, "two stretches in {}", stops[0].code());
     assert_eq!(held(Position::CrownUp), 2, "painted and recorded");
     let long = |r: &core_session::Reading| r.duration_s;
@@ -1830,7 +1870,7 @@ fn silent_test(
 ) -> (TimegrapherApp, std::sync::mpsc::Sender<Event>) {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "silence".into());
-    app.session.listen();
+    app.bench.session.listen();
     let tx = queued_capture(&mut app, base);
     let live = app.bench.recording.live.as_mut().unwrap();
     for b in vec![0.0; 5 * 48000].chunks(960) {
@@ -1876,7 +1916,7 @@ fn a_positions_test_stopped_before_the_beat_is_found_stays_ended() {
         assert!(app.guided_running(), "{case}: under way");
         app.stop_test();
         assert!(!app.guided_running(), "{case}: ended");
-        assert!(app.session.paused(), "{case}: listening stopped");
+        assert!(app.bench.session.paused(), "{case}: listening stopped");
         app.guided_tick(&ctx);
         let test = app.bench.test.guided.as_mut().expect("the table stays");
         assert_eq!(
@@ -1974,7 +2014,7 @@ fn a_45_degree_stop_gets_its_own_row_outside_the_average() {
 fn quick_listening(base: &std::path::Path, dir: &str, secs: usize) -> TimegrapherApp {
     let mut app = synthetic(5.0, 0.0);
     let _ = queued_capture(&mut app, base);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("Quick", 48000, 16);
     let mut r = Recorder::start(&base.join(dir), info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -1982,7 +2022,7 @@ fn quick_listening(base: &std::path::Path, dir: &str, secs: usize) -> Timegraphe
         at: std::time::SystemTime::now(),
     })
     .unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     app.bench.recording.quick_listen = true;
     assert!(app.running() && app.quick_unsaved() && app.open_watch().is_none());
     app
@@ -2014,7 +2054,10 @@ fn a_new_test_over_a_quick_listen_asks_first() {
         }
         assert_eq!(app.confirm, Some(Confirm::NewTake(kind)), "{kind:?}");
         assert!(app.running(), "{kind:?}: still listening");
-        assert!(app.session.recorder.is_some(), "{kind:?}: nothing let go");
+        assert!(
+            app.bench.session.recorder.is_some(),
+            "{kind:?}: nothing let go"
+        );
         assert_eq!(app.ready_test(), None, "{kind:?}");
         // Don't Save: the listening stops and the test is set up.
         app.confirm = None;
@@ -2033,8 +2076,8 @@ fn a_new_test_over_a_quick_listen_asks_first() {
     assert_eq!(app.ready_test(), Some(NewTake::Positions));
     // Nor is sound already saved.
     let mut app = quick_listening(&base, "saved", 30);
-    let snap = app.session.metadata_snapshot(app.save_metadata());
-    app.session.mark_saved(30.0, base.join("kept"), snap);
+    let snap = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(30.0, base.join("kept"), snap);
     assert!(!app.quick_unsaved());
     app.new_take(NewTake::Poise, false);
     assert_eq!(app.confirm, None);
@@ -2073,7 +2116,7 @@ fn save_on_new_tests_question_waits_for_the_folder() {
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.confirm_dialog(ctx));
     }
     assert_eq!(app.confirm, Some(Confirm::NewTake(NewTake::Positions)));
-    assert!(app.running() && app.session.recorder.is_some());
+    assert!(app.running() && app.bench.session.recorder.is_some());
     assert_eq!(app.ready_test(), None);
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -2179,14 +2222,14 @@ fn a_kept_test_keeps_the_beat_rate_its_position_was_measured_at() {
     std::fs::create_dir_all(&base).unwrap();
     let mut app = synthetic(0.0, 0.0);
     assert_eq!(app.bench.take.bph, None, "on Auto");
-    app.session.listen();
-    app.session.recorder =
+    app.bench.session.listen();
+    app.bench.session.recorder =
         Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
     let tx = queued_capture(&mut app, &base);
     app.bench.test.guided = Some(guided::Test::new().timed(2.0, 20.0));
     app.bench.test.guided_measure_s = 20.0;
-    app.session.set_settle_s(2.0);
-    app.session.set_state(session::State::Listening);
+    app.bench.session.set_settle_s(2.0);
+    app.bench.session.set_state(session::State::Listening);
     let ctx = egui::Context::default();
     let mut frames = 0u64;
     let mut feed = |app: &mut TimegrapherApp, bph: u32, rate: f64, secs: f64| {
@@ -2243,7 +2286,7 @@ fn a_kept_test_keeps_the_beat_rate_its_position_was_measured_at() {
     let row = du(&app);
     assert_eq!(row.bph, 28_800, "read again from the saved take");
     assert!((rate_of(&row) - 30.0).abs() < 5.0, "{}", rate_of(&row));
-    let dir = app.session.saved_to().expect("saved").to_path_buf();
+    let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
     let (m, _) = read_manifest(&dir).unwrap().unwrap();
     assert_eq!(m.bph, Some(28_800), "the session file's rate");
     let on_disk: guided::FullWind =
@@ -2368,14 +2411,14 @@ fn a_kept_position_heard_at_another_rate_gives_no_figures() {
     std::fs::create_dir_all(&base).unwrap();
     let mut app = synthetic(0.0, 0.0);
     assert_eq!(app.bench.take.bph, None, "on Auto");
-    app.session.listen();
-    app.session.recorder =
+    app.bench.session.listen();
+    app.bench.session.recorder =
         Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
     let tx = queued_capture(&mut app, &base);
     app.bench.test.guided = Some(guided::Test::new().timed(2.0, 20.0));
     app.bench.test.guided_measure_s = 20.0;
-    app.session.set_settle_s(2.0);
-    app.session.set_state(session::State::Listening);
+    app.bench.session.set_settle_s(2.0);
+    app.bench.session.set_state(session::State::Listening);
     let ctx = egui::Context::default();
     let mut frames = 0u64;
     let mut feed = |app: &mut TimegrapherApp, bph: u32, rate: f64, secs: f64| {
@@ -2428,7 +2471,7 @@ fn a_kept_position_heard_at_another_rate_gives_no_figures() {
     let test = app.bench.test.guided.as_ref().unwrap();
     assert_eq!(test.saved_read, guided::SavedRead::Read, "read again");
     other_rate_rows(&app, "read again from the saved take");
-    let dir = app.session.saved_to().expect("saved").to_path_buf();
+    let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
     let on_disk: guided::FullWind =
         serde_json::from_str(&std::fs::read_to_string(dir.join(guided::RESULTS_FILE)).unwrap())
             .unwrap();
@@ -2489,7 +2532,7 @@ fn a_position_left_within_its_settle_ended_in_settle_live_and_reopened() {
             .into_iter()
             .map(|(a, b, _)| (a, b))
             .collect();
-        let (a, b, _) = app.session.position_spans(app.bench.take.position)[0];
+        let (a, b, _) = app.bench.session.position_spans(app.bench.take.position)[0];
         let (a, b) = (a.max(0.0), b);
         let s = crate::strip::settle_band(a, b, &settles).expect("a settle band");
         let said = crate::strip::band_hover(a, b, s, "Dial Up (DU)", &ended);
@@ -2506,6 +2549,7 @@ fn a_position_left_within_its_settle_ended_in_settle_live_and_reopened() {
     app.save_into(&base.join("saved"));
     app.wait_for_save();
     let saved = app
+        .bench
         .session
         .saved_to()
         .map(Path::to_path_buf)
@@ -2540,8 +2584,8 @@ fn moved_on_at_13_s(base: &Path) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.bench.take.bph = Some(28800);
     app.reset_session(48000, "test".into());
-    app.session.set_settle_s(20.0);
-    app.session.listen();
+    app.bench.session.set_settle_s(20.0);
+    app.bench.session.listen();
     let audio = generate(
         &SynthConfig {
             duration_s: 53.0,
@@ -2553,7 +2597,7 @@ fn moved_on_at_13_s(base: &Path) -> TimegrapherApp {
     let moved = 13 * 48000;
     let began = std::time::SystemTime::now();
     let info = app.info("test", 48000, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
     // Three blocks, so the clock log has the three entries it needs.
     let half = moved + 20 * 48000;
     let parts = [
@@ -2566,7 +2610,7 @@ fn moved_on_at_13_s(base: &Path) -> TimegrapherApp {
             samples: part.to_vec(),
             at: began + std::time::Duration::from_secs(at),
         };
-        let r = app.session.recorder.as_mut().unwrap();
+        let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&block).unwrap();
         for samples in block.samples.chunks(960) {
             app.bench.recording.live.as_mut().unwrap().push(samples);
@@ -2575,14 +2619,20 @@ fn moved_on_at_13_s(base: &Path) -> TimegrapherApp {
             app.change_position(Position::DialDown);
         }
     }
-    app.session.recorder.as_mut().unwrap().flush().unwrap();
+    app.bench
+        .session
+        .recorder
+        .as_mut()
+        .unwrap()
+        .flush()
+        .unwrap();
     app
 }
 
 /// The take at `saved` opened again, Settle 20 s.
 fn opened_at_settle_20(saved: &Path) -> TimegrapherApp {
     let mut again = TimegrapherApp::with_devices(Vec::new(), None);
-    again.session.set_settle_s(20.0);
+    again.bench.session.set_settle_s(20.0);
     again.start_batch(saved);
     let t0 = Instant::now();
     while again.bench.recording.batch.is_some() && t0.elapsed().as_secs() < 120 {
@@ -2814,7 +2864,7 @@ fn restart_after_the_sixth_position_carries_on_and_measures_it_again() {
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let mut app = synthetic(20.0, 0.0);
-    app.session.listen();
+    app.bench.session.listen();
     let tx = queued_capture(&mut app, &base);
     let end = app.bench.recording.live.as_ref().unwrap().duration_s();
     let mut test = guided::Test::new().timed(0.5, 2.0);
@@ -2830,7 +2880,7 @@ fn restart_after_the_sixth_position_carries_on_and_measures_it_again() {
     app.bench.test.guided = Some(test);
     let ctx = egui::Context::default();
     app.guided_tick(&ctx);
-    assert!(app.session.paused(), "ended, listening stopped");
+    assert!(app.bench.session.paused(), "ended, listening stopped");
     // The next frame, paused: the frame notes the take can carry on.
     app.guided_tick(&ctx);
     fn finished(a: &TimegrapherApp) -> &guided::Test {

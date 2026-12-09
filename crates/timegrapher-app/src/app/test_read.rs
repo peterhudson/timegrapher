@@ -179,7 +179,10 @@ impl TimegrapherApp {
     /// results: where the take is now, which may have moved while it was
     /// read (Desmond on #2067).
     pub(super) fn results_dir(&self, read: PathBuf) -> PathBuf {
-        self.session.saved_to().map_or(read, Path::to_path_buf)
+        self.bench
+            .session
+            .saved_to()
+            .map_or(read, Path::to_path_buf)
     }
 
     /// The test's results written into the take saved in `dir` again, each
@@ -193,9 +196,9 @@ impl TimegrapherApp {
         });
         match written {
             // The take as saved holds these results now (#2106).
-            Ok(()) if self.session.saved_to() == Some(dir) => {
+            Ok(()) if self.bench.session.saved_to() == Some(dir) => {
                 let kept = self.save_metadata().full_wind;
-                self.session.results_saved(kept);
+                self.bench.session.results_saved(kept);
             }
             Ok(()) => {}
             Err(e) => self.error(e),
@@ -267,7 +270,10 @@ impl TimegrapherApp {
             .as_ref()
             .map_or(0.0, |l| l.duration_s());
         let audio = |a: f64, b: f64| -> Option<(f64, f64)> {
-            let (a, b) = (self.session.audio_of(a)?, self.session.audio_of(b)?);
+            let (a, b) = (
+                self.bench.session.audio_of(a)?,
+                self.bench.session.audio_of(b)?,
+            );
             (b > a).then_some((a, b))
         };
         let marks: Vec<Marked> = t

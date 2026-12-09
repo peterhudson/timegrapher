@@ -236,7 +236,7 @@ impl TimegrapherApp {
         self.bench.recording.opened_at = Instant::now();
         self.bench.recording.audio_at = None;
         self.bench.recording.gaps = None;
-        self.session.listen();
+        self.bench.session.listen();
         let input = clockstore::InputId {
             id: c.device_id.clone(),
             name: c.label.clone(),
@@ -264,7 +264,7 @@ impl TimegrapherApp {
                 if let Err(e) = r.on_endpoint(c.device_id.clone(), twin) {
                     self.session_write_failed(&e);
                 }
-                self.session.recorder = Some(r);
+                self.bench.session.recorder = Some(r);
             }
             Err(e) => self.error(format!(
                 "Can't keep the sound for saving later: {e}. The readings still work."
@@ -288,13 +288,13 @@ impl TimegrapherApp {
         if let Some(why) = self.resume_refusal(&input, &shown, c.sample_rate) {
             return self.error(why);
         }
-        let paused = match self.session.resume(&c.label) {
+        let paused = match self.bench.session.resume(&c.label) {
             Ok(p) => p,
             Err(e) => return self.error(e.to_string()),
         };
         if let Some(l) = self.bench.recording.live.as_mut() {
             l.skip(paused);
-            self.session.resumed_at(l.duration_s());
+            self.bench.session.resumed_at(l.duration_s());
         }
         // A settling begun at Resume is left out, too.
         self.mask_engine();
@@ -364,7 +364,11 @@ mod tests {
         tx.send(Ok(c)).unwrap();
         app.poll();
         assert!(!app.opening_input());
-        assert!(app.running() && app.session.mic(), "{:?}", app.message);
+        assert!(
+            app.running() && app.bench.session.mic(),
+            "{:?}",
+            app.message
+        );
         assert_eq!(app.message, None, "the opening line goes once open");
         app.stop();
         let _ = std::fs::remove_dir_all(dir);
@@ -550,9 +554,9 @@ mod tests {
         let dir = base("keep");
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.reset_session(48000, "test".into());
-        app.session.listen();
+        app.bench.session.listen();
         let info = app.info("test", 48000, 16);
-        app.session.recorder = Some(Recorder::start(&dir.join("live"), info).unwrap());
+        app.bench.session.recorder = Some(Recorder::start(&dir.join("live"), info).unwrap());
         assert!(app.can_save_analysis());
         let (tx, rx) = channel();
         app.put_opening(Opening {
@@ -980,6 +984,7 @@ mod tests {
             let track = app.bench.recording.clock_track.as_ref().unwrap();
             assert_eq!(track.id.as_deref(), Some(id));
             let rec = app
+                .bench
                 .session
                 .recorder
                 .as_ref()
@@ -1007,6 +1012,7 @@ mod tests {
         store_one.set(kept(1.0, Some("alsa:hw:A")));
         let app = twin_opened_alone(store_one, "alsa:hw:A", &dir);
         let rec = app
+            .bench
             .session
             .recorder
             .as_ref()

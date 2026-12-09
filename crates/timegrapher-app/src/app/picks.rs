@@ -26,7 +26,8 @@ impl TimegrapherApp {
     /// Where a save or load dialog starts: the folder the session was
     /// saved in, else the save folder.
     pub(super) fn save_start(&self) -> PathBuf {
-        self.session
+        self.bench
+            .session
             .saved_to()
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| PathBuf::from(&self.bench.keeping.save_dir))

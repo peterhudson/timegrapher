@@ -90,7 +90,7 @@ fn a_new_test_after_one_is_a_new_take() {
     let _ = std::fs::remove_dir_all(&base);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "test".into());
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -98,8 +98,8 @@ fn a_new_test_after_one_is_a_new_take() {
         at: std::time::SystemTime::now(),
     })
     .unwrap();
-    app.session.recorder = Some(r);
-    app.session.set_state(session::State::Paused {
+    app.bench.session.recorder = Some(r);
+    app.bench.session.set_state(session::State::Paused {
         since: Instant::now(),
     });
     app.bench.test.guided = Some(guided::Test::new());
@@ -331,7 +331,7 @@ fn positions_painted_on_a_take_are_saved_to_it() {
         "Dial Up again after it"
     );
     assert_eq!(
-        app.session.stretches(),
+        app.bench.session.stretches(),
         [
             (0.0, Position::DialUp),
             (10.0, Position::CrownUp),
@@ -384,17 +384,20 @@ fn positions_painted_on_a_take_are_saved_to_it() {
         .collect();
     assert_eq!(read, [true, false, false]);
     let mut again = reopened(&base.join("take.wav"));
-    assert_eq!(again.session.stretches(), app.session.stretches());
-    assert_eq!(again.session.settles(), app.session.settles());
     assert_eq!(
-        again.session.painted_spans(again.bench.take.position),
+        again.bench.session.stretches(),
+        app.bench.session.stretches()
+    );
+    assert_eq!(again.bench.session.settles(), app.bench.session.settles());
+    assert_eq!(
+        again.bench.session.painted_spans(again.bench.take.position),
         [(10.0, 40.0, Position::CrownUp)]
     );
     assert!(!again.marks_unsaved());
     // Remove Painting, opened again: Dial Up throughout, as recorded,
     // and saved so, with nothing kept under it.
     again.remove_painting(20.0);
-    assert_eq!(again.session.stretches(), [(0.0, Position::DialUp)]);
+    assert_eq!(again.bench.session.stretches(), [(0.0, Position::DialUp)]);
     assert!(again.marks_unsaved());
     again.save_marks();
     let text = std::fs::read_to_string(base.join(MANIFEST)).unwrap();
@@ -413,16 +416,19 @@ fn the_position_brush_paints_and_moves_changes() {
     app.bench.take.brush = Some(Position::CrownLeft);
     app.paint_position(20.0, 30.0);
     app.move_position_change(20.0, 15.0);
-    assert_eq!(app.session.stretches()[1], (15.0, Position::CrownLeft));
+    assert_eq!(
+        app.bench.session.stretches()[1],
+        (15.0, Position::CrownLeft)
+    );
     assert!(
-        app.session.settles().is_empty(),
+        app.bench.session.settles().is_empty(),
         "painting starts no settling"
     );
     let latest = app.latest_s();
     app.paint_position(40.0, latest - 0.5);
     assert_eq!(app.bench.take.position, Position::CrownLeft, "to the end");
     assert_eq!(
-        app.session.stretches().last(),
+        app.bench.session.stretches().last(),
         Some(&(40.0, Position::CrownLeft))
     );
     // Esc puts it down.
@@ -613,7 +619,7 @@ fn full_wind_results_load_and_the_next_test_is_set_against_them() {
     assert_eq!(app.bench.test.guided_earlier, read);
     // Loaded, the next test runs against them.
     app.reset_session(48000, "test".into());
-    app.session.listen();
+    app.bench.session.listen();
     let _tx = queued_capture(&mut app, &base);
     app.start_guided(app.bench.test.guided_earlier.clone());
     let test = app.bench.test.guided.as_ref().expect("the test runs");
@@ -870,11 +876,12 @@ fn masked_stretches_are_saved_with_the_take() {
     let base = std::env::temp_dir().join(format!("tg-app-masked-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("test", 100, 16);
-    app.session.recorder = Some(Recorder::start(&base, info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base, info).unwrap());
     let write = |app: &mut TimegrapherApp, s: usize, at: u64| {
-        app.session
+        app.bench
+            .session
             .recorder
             .as_mut()
             .unwrap()
@@ -885,9 +892,9 @@ fn masked_stretches_are_saved_with_the_take() {
             .unwrap();
     };
     write(&mut app, 60, 60);
-    app.session.pause(60.0).unwrap().unwrap();
-    app.session.resume("test").unwrap();
-    app.session.resumed_at(120.0);
+    app.bench.session.pause(60.0).unwrap().unwrap();
+    app.bench.session.resume("test").unwrap();
+    app.bench.session.resumed_at(120.0);
     write(&mut app, 10, 130);
     let before = app.save_metadata();
     app.set_masked(vec![(125.0, 128.0), (10.0, 20.0)]);
@@ -908,7 +915,7 @@ fn masked_stretches_are_saved_with_the_take() {
     assert!(!toml::to_string_pretty(&app.take_manifest())
         .unwrap()
         .contains("masked"));
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -1066,7 +1073,7 @@ fn a_settling_is_left_out_of_an_opened_takes_readings() {
     )
     .unwrap();
     let mut app = opened_recording(&base, "take.wav", 20.0);
-    assert_eq!(app.session.settles(), [(10.0, 14.0)]);
+    assert_eq!(app.bench.session.settles(), [(10.0, 14.0)]);
     assert!(app
         .strip_settles()
         .iter()

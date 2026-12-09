@@ -45,6 +45,7 @@ impl TimegrapherApp {
             || self.opening_input()
             || self.reading_level()
             || self
+                .bench
                 .session
                 .recorder
                 .as_ref()

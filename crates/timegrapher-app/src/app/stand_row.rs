@@ -174,9 +174,9 @@ impl TimegrapherApp {
     }
 
     /// Whether station `i` is listening, so its stand isn't moved (#3030,
-    /// Pairing). Only the bench's station listens until several benches do.
-    fn station_listening(&self, i: usize) -> bool {
-        i == self.bench.station && self.running()
+    /// Pairing): its bench is, shown or not (#1862).
+    pub(super) fn station_listening(&self, i: usize) -> bool {
+        self.bench_of_station(i).is_some_and(bench::Bench::running)
     }
 
     /// Why station `i`'s stand can't be wiggled now, if it can't: one

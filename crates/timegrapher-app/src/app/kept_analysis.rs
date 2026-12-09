@@ -90,7 +90,7 @@ impl TimegrapherApp {
         // shape on the minute after settling.
         let cfg = self.entry_settings(&manifest).stream;
         let shapes = analysis_take::shape_stretches(&manifest, f64::INFINITY);
-        let Some(r) = self.session.recorder.as_mut() else {
+        let Some(r) = self.bench.session.recorder.as_mut() else {
             return false;
         };
         // Its session file goes in as it starts, saying it has no sound,
@@ -180,13 +180,15 @@ impl TimegrapherApp {
             return;
         };
         let prepared = self.kept_companions();
-        let metadata = self.session.metadata_snapshot(self.save_metadata());
+        let metadata = self.bench.session.metadata_snapshot(self.save_metadata());
         let total_s = self
+            .bench
             .session
             .recorder
             .as_ref()
             .map_or(0.0, |r| r.duration_s());
         let Some(recording) = self
+            .bench
             .session
             .recorder
             .as_ref()
@@ -244,6 +246,7 @@ impl TimegrapherApp {
         required.extend(kept.iter().map(|(n, b)| (*n, b.as_slice())));
         let calibre = self.bench.take.calibre.clone();
         let r = self
+            .bench
             .session
             .recorder
             .as_mut()
@@ -327,7 +330,8 @@ impl TimegrapherApp {
 impl TimegrapherApp {
     /// Whether `dir` is the folder the session records into now.
     fn is_recording(&self, dir: &Path) -> bool {
-        self.session
+        self.bench
+            .session
             .recorder
             .as_ref()
             .is_some_and(|r| r.dir() == dir)
@@ -346,7 +350,9 @@ impl TimegrapherApp {
             }
             return;
         }
-        self.session.mark_saved(u.total_s, dir.clone(), u.metadata);
+        self.bench
+            .session
+            .mark_saved(u.total_s, dir.clone(), u.metadata);
         if let Err(e) = timegrapher_core::checkpoint::remove(&u.recording) {
             applog::warn(&format!("the analysis kept as it went stays: {e}"));
         }
@@ -402,7 +408,7 @@ impl TimegrapherApp {
             companions: Vec::new(),
             dest: dest.to_path_buf(),
             total_s: 0.0,
-            metadata: self.session.metadata_snapshot(self.save_metadata()),
+            metadata: self.bench.session.metadata_snapshot(self.save_metadata()),
         };
         self.bench.recording.kept_live.unwritten = Some((u, Instant::now()));
     }
@@ -464,7 +470,7 @@ impl TimegrapherApp {
             p.file_name()
                 .map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into())
         };
-        if let Some(to) = self.session.saved_to() {
+        if let Some(to) = self.bench.session.saved_to() {
             return Some(file_name(to));
         }
         if !self.opened_recording() {
@@ -574,13 +580,13 @@ impl TimegrapherApp {
     /// Whether the session can be kept as its analysis alone now: a
     /// microphone session with sound, not listening.
     pub(super) fn can_save_analysis(&self) -> bool {
-        self.session.allows(Action::Save)
+        self.bench.session.allows(Action::Save)
             && !self.running()
             // The session on show goes once the next one's input opens
             // (#2726, Felix 136).
             && !self.opening_input()
             && self.bench.keeping.analysis_save.is_none()
-            && self.session.recorder.is_some()
+            && self.bench.session.recorder.is_some()
     }
 
     /// Keep the session as its analysis alone, in a new folder inside one
@@ -627,7 +633,7 @@ impl TimegrapherApp {
             Err(e) => return self.error(e),
         };
         self.note_settings();
-        let Some(r) = self.session.recorder.as_mut() else {
+        let Some(r) = self.bench.session.recorder.as_mut() else {
             return;
         };
         let total_s = r.duration_s();

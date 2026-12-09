@@ -393,7 +393,7 @@ mod tests {
             "{text}"
         );
         app.bench.recording.input = Input::File;
-        app.session.analysed();
+        app.bench.session.analysed();
         assert!(!app.listen_icons().headphones);
         for n in 0..3 {
             let text = card(&mut app, button(n), false);
@@ -424,7 +424,7 @@ mod tests {
         let text = card(&mut app, button(1), false);
         assert!(text.contains(later), "{text}");
         // Listening: heard, the icon (now second, after Stop) picked.
-        app.session.listen();
+        app.bench.session.listen();
         let _tx = queued_capture(&mut app, &base);
         let text = card(&mut app, button(1), false);
         assert!(app.bench.recording.hearing.playing());
@@ -470,7 +470,7 @@ mod tests {
     fn an_output_that_wont_open_says_so_and_turns_the_icon_off() {
         let base = std::env::temp_dir().join(format!("tg-app-hearing-no-{}", std::process::id()));
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-        app.session.listen();
+        app.bench.session.listen();
         let _tx = queued_capture(&mut app, &base);
         REFUSE.with(|r| *r.borrow_mut() = Some("no sound output found".into()));
         card(&mut app, button(1), true);

@@ -62,10 +62,16 @@ impl TimegrapherApp {
     /// the cards then read the live engine as before.
     pub(in crate::app) fn start_stop_read(&mut self) {
         self.bench.results.bg.stop_read = None;
-        if !self.session.paused() {
+        if !self.bench.session.paused() {
             return;
         }
-        let Some(r) = self.session.recorder.as_mut().filter(|r| r.keeps_sound()) else {
+        let Some(r) = self
+            .bench
+            .session
+            .recorder
+            .as_mut()
+            .filter(|r| r.keeps_sound())
+        else {
             return;
         };
         // An hour already kept in its take alone (#2040) is no longer in
@@ -112,7 +118,7 @@ impl TimegrapherApp {
                 }
                 drop(hold);
             });
-        let label = match self.session.saved_to() {
+        let label = match self.bench.session.saved_to() {
             Some(p) => capture_label(p),
             None => "the take".to_string(),
         };
@@ -130,9 +136,10 @@ impl TimegrapherApp {
     /// Whether the read of the take just stopped still holds: the take
     /// paused with the sound it read.
     fn stop_read_holds(&self) -> bool {
-        self.session.paused()
+        self.bench.session.paused()
             && self.bench.results.bg.stop_read.as_ref().is_some_and(|s| {
-                self.session
+                self.bench
+                    .session
                     .recorder
                     .as_ref()
                     .is_some_and(|r| r.duration_s() == s.duration_s)
@@ -164,7 +171,7 @@ impl TimegrapherApp {
             // A setting, a mask or a position changed while stopped, as an
             // opened take's engine takes it.
             t.retune(now);
-            t.keep_for(self.session.saved_copy(), length_s, beat_cache::dir());
+            t.keep_for(self.bench.session.saved_copy(), length_s, beat_cache::dir());
             return;
         }
         let done = match s.rx.try_recv() {
@@ -214,7 +221,7 @@ impl TimegrapherApp {
         let Some(s) = self.bench.results.bg.stop_read.as_mut() else {
             return false;
         };
-        let (length_s, saved) = (s.duration_s, self.session.saved_copy());
+        let (length_s, saved) = (s.duration_s, self.bench.session.saved_copy());
         let t = s.read.as_mut();
         match t.and_then(|t| t.keep_for(saved, length_s, Some(cache.into()))) {
             Some(keeping) => keeping.join().is_ok(),

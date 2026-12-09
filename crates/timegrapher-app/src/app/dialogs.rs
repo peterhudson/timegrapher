@@ -31,7 +31,11 @@ impl TimegrapherApp {
         let mut choice = None;
         let metadata = self.metadata_unsaved();
         let masks = self.marks_unsaved();
-        let fault = self.session.recording_fault().map(|f| f.description());
+        let fault = self
+            .bench
+            .session
+            .recording_fault()
+            .map(|f| f.description());
         theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
             ui.set_width(360.0);
             ui.label(RichText::new(confirm_title(&what)).font(theme::semibold(15.0)));
@@ -351,7 +355,7 @@ impl TimegrapherApp {
         match sheet_pick(
             self.bench.recording.device != before,
             self.running(),
-            self.session.mic(),
+            self.bench.session.mic(),
         ) {
             SheetPick::Keep => {}
             // Another microphone chosen: listen to that one instead.
@@ -372,7 +376,7 @@ impl TimegrapherApp {
             self.setup_sheet = false;
             self.station_mut().setup_declined = true;
             self.message = None;
-            if self.running() && self.session.mic() {
+            if self.running() && self.bench.session.mic() {
                 self.stop_listening();
             }
         }
@@ -390,7 +394,7 @@ impl TimegrapherApp {
             Some((m, true)) => Some(m.clone()),
             _ => self.bench.recording.meter.gain_error.clone(),
         };
-        let listening = self.running() && self.session.mic();
+        let listening = self.running() && self.bench.session.mic();
         let w = ui.available_width();
         let font = egui::FontId::proportional(13.0);
         // The failure's width: the status line's, less its icon and the
@@ -1039,7 +1043,11 @@ impl TimegrapherApp {
             // The sheet says it.
             return;
         }
-        let fault = self.session.recording_fault().map(|f| f.description());
+        let fault = self
+            .bench
+            .session
+            .recording_fault()
+            .map(|f| f.description());
         let m = match (&fault, &self.message) {
             (Some(fault), Some((message, true))) => {
                 let fault = plain_error(fault);

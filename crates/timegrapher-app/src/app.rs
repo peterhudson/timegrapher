@@ -1566,8 +1566,6 @@ pub struct TimegrapherApp {
     /// has been heard for `no_beat_stop_min` minutes.
     no_beat_stop: bool,
     no_beat_stop_min: u32,
-    /// The beats of the take listening, read for Stop With No Beat.
-    no_beat: no_beat_stop::Watch,
     /// Listen to the microphone as soon as the app opens.
     listen_at_open: bool,
     /// The command run after a take is saved ([`crate::after_save`]).
@@ -1596,8 +1594,6 @@ pub struct TimegrapherApp {
     /// Why the listening thread didn't start, if it didn't: then sound is
     /// only taken while the window draws.
     pub(crate) pump_fault: Option<String>,
-    /// Listening, paused, the positions and settling, the kept sound and what of it is saved.
-    session: Session,
     /// The user's calibres, the short list and the recent picks.
     cal: calibre_ui::Calibres,
     /// The Settings window, open at a section, and the kept clocks as read
@@ -1625,6 +1621,21 @@ pub struct TimegrapherApp {
     watches_view: watches_view::WatchesView,
     /// The bench: the take on show, recorded, read, tested, drawn and kept.
     bench: bench::Bench,
+    /// The other benches, each its own station's, in tab order with the
+    /// one on show left out (#1862): they record, follow a Power Reserve
+    /// Test and Stop With No Beat, and finish their saves and reads, but
+    /// draw nothing (#1830). A Positions Test's steps go on only while
+    /// its bench shows.
+    hidden: Vec<bench::Bench>,
+    /// Saved hours still WAVs being kept as FLAC, from start-up (#503):
+    /// the library's, whichever bench shows.
+    wav_keep: Option<library_folder::WavKeep>,
+    /// A move of the Watches folder under way: where to, and its outcome
+    /// when done. The library's, so every bench's writes wait for it
+    /// (#2718).
+    library_moving: Option<(PathBuf, LibraryMove)>,
+    /// Where the bench on show sits among them all, in tab order.
+    shown_at: usize,
 }
 
 impl TimegrapherApp {
@@ -1696,7 +1707,7 @@ impl TimegrapherApp {
             marks: self.bench.panes_view.show_marks.saved(),
             steady_info: self.bench.panes_view.steady_info.unset,
             steady_info_set: self.bench.panes_view.steady_info.saved(),
-            positions_settle_s: self.session.settle_len(),
+            positions_settle_s: self.bench.session.settle_len(),
             ten_positions: self.bench.test.ten_positions,
             poise_views: self.bench.panes_view.poise_views,
             poise_info: self.bench.panes_view.poise_info,
@@ -1898,7 +1909,7 @@ impl TimegrapherApp {
     /// The Positions Test's settle and measure times, each kept in its
     /// range.
     fn set_positions_times(&mut self, settle_s: f64, measure_s: f64) {
-        self.session.set_settle_s(
+        self.bench.session.set_settle_s(
             settle_s.clamp(*guided::SETTLE_RANGE.start(), *guided::SETTLE_RANGE.end()),
         );
         self.bench.test.guided_measure_s =
@@ -1910,7 +1921,10 @@ impl TimegrapherApp {
     fn with_devices(devices: Vec<InputDevice>, file: Option<PathBuf>) -> Self {
         let mut app = TimegrapherApp {
             bench: bench::Bench::new(devices, file.as_ref()),
-            session: Session::default(),
+            hidden: Vec::new(),
+            wav_keep: None,
+            library_moving: None,
+            shown_at: 0,
             report: ReportDialog::default(),
             updates: Default::default(),
             update_dialog: None,
@@ -1918,7 +1932,6 @@ impl TimegrapherApp {
             keep_awake: true,
             no_beat_stop: true,
             no_beat_stop_min: power_reserve::NO_BEAT_STOP_DEFAULT_MIN,
-            no_beat: Default::default(),
             listen_at_open: true,
             after_save_command: String::new(),
             position_names: Default::default(),
@@ -1951,13 +1964,13 @@ impl TimegrapherApp {
     }
 
     pub(crate) fn running(&self) -> bool {
-        self.bench.recording.capture.is_some()
+        self.bench.running()
     }
 
     /// Whether to hold the computer awake now: listening to the
     /// microphone, while the app asks to stay awake (`asks_awake`).
     pub(crate) fn wants_awake(&self) -> bool {
-        self.asks_awake() && self.running() && self.session.mic()
+        self.asks_awake() && self.running() && self.bench.session.mic()
     }
 
     /// Seconds of sound heard so far in this session, for the log.
@@ -1985,7 +1998,7 @@ impl TimegrapherApp {
     /// `points`, read here or off the window's thread.
     fn put_trend(&mut self, mut points: Vec<TrendPoint>) {
         self.bench.results.strip_points = None;
-        points.retain(|p| self.session.replay_reading_allowed(p.t));
+        points.retain(|p| self.bench.session.replay_reading_allowed(p.t));
         self.bench.results.trend = points;
         self.bench.results.trend_key = self.trend_now();
     }
@@ -2071,7 +2084,8 @@ impl TimegrapherApp {
         } else {
             live.reading(average)
         };
-        self.session
+        self.bench
+            .session
             .replay_reading_allowed(reading.time_s)
             .then_some(reading)
     }
@@ -2085,7 +2099,8 @@ impl TimegrapherApp {
             return None;
         }
         let reading = live.reading_at(t, self.bench.take.average_s);
-        self.session
+        self.bench
+            .session
             .replay_reading_allowed(reading.time_s)
             .then_some(reading)
     }
@@ -3063,9 +3078,7 @@ impl TimegrapherApp {
         // Closing the window while the library is being moved is refused,
         // and the app stays open: stopping a copy part way would leave half
         // a library behind.
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.bench.keeping.library_moving.is_some()
-        {
+        if ctx.input(|i| i.viewport().close_requested()) && self.library_moving.is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.info_msg(
                 "Your watches are still being moved: Open Timegrapher can be closed once it is done."
@@ -3076,7 +3089,7 @@ impl TimegrapherApp {
         // which saves the last seconds, then close once that is written.
         // Nothing is unsaved, so nothing is asked.
         if ctx.input(|i| i.viewport().close_requested())
-            && self.bench.keeping.library_moving.is_none()
+            && self.library_moving.is_none()
             && self.streams()
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -3092,7 +3105,7 @@ impl TimegrapherApp {
         // take would be left half copied.
         if ctx.input(|i| i.viewport().close_requested())
             && self.bench.keeping.saving.is_some()
-            && self.bench.keeping.library_moving.is_none()
+            && self.library_moving.is_none()
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.info_msg(
@@ -3120,7 +3133,7 @@ impl eframe::App for TimegrapherApp {
             self.quick_listen(false);
         }
         // A microphone that opened is one set up.
-        if self.running() && self.session.mic() && !self.setup_sheet {
+        if self.running() && self.bench.session.mic() && !self.setup_sheet {
             self.station_mut().mic_set_up = true;
         }
         // What the readings rest on: a calibre's lift angle and a measured
@@ -3147,6 +3160,7 @@ impl eframe::App for TimegrapherApp {
         }
 
         crate::pump::timed("poll", || self.poll());
+        self.tend_hidden_benches();
         self.tend_hearing();
 
         self.export_tick(ctx);
@@ -3155,7 +3169,6 @@ impl eframe::App for TimegrapherApp {
         crate::pump::timed("Positions Test", || self.guided_tick(ctx));
         self.reserve_tick(ctx);
         self.no_beat_follow();
-        self.reserve_saved();
         self.panels(ctx);
         self.confirm_dialog(ctx);
         self.remove_masks_dialog(ctx);
@@ -3167,8 +3180,6 @@ impl eframe::App for TimegrapherApp {
         self.setup_sheet_dialog(ctx);
         self.take_ask_dialog(ctx);
         self.take_note_dialog(ctx);
-        self.poll_take_keep();
-        self.poll_take_add();
         self.reread_library_on_focus(ctx);
         self.report_ui(ctx);
         self.report_save_asked();
@@ -3189,27 +3200,13 @@ impl eframe::App for TimegrapherApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // A take recording into its folder takes its last seconds too.
-        let streamed = self.streams();
-        self.stop();
-        // A save being written finishes first: quitting part way would
-        // leave half a take, and the sound it copies is let go below.
-        self.wait_for_save();
-        // Asks waiting on it are let go, but a Stop's save is made below.
-        let asked = !std::mem::take(&mut self.bench.keeping.after_save).is_empty();
-        if (streamed || asked) && self.kept_take() {
-            self.save_again();
-            self.wait_for_save();
+        // Benches not on show were never asked about at Close: each keeps
+        // its unsaved sound for the next start to offer back (#1862).
+        let shown = self.shown_at;
+        for i in (0..self.bench_count()).filter(|&i| i != shown) {
+            self.with_bench(i, |a| a.bench_exit(false));
         }
-        // Sound the user hasn't been asked about is kept for the next start to
-        // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
-        // quit without the window's close being asked first, uncancellable.
-        if !self.may_close && self.unsaved_s() > 5.0 && !self.quick_unsaved() {
-            self.session.keep_recording();
-        } else {
-            self.take_thrown_away();
-            self.session.discard_recording();
-        }
+        self.bench_exit(self.may_close);
     }
 }
 
@@ -3410,6 +3407,10 @@ mod reserve_tests;
 #[cfg(test)]
 #[path = "app_capture_tests.rs"]
 mod capture_tests;
+
+#[cfg(test)]
+#[path = "app_benches_tests.rs"]
+mod benches_tests;
 
 #[cfg(test)]
 #[path = "app_listen_tests.rs"]

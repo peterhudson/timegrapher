@@ -256,7 +256,11 @@ impl TimegrapherApp {
     /// take reads more than one, as its row counts them (a stretch that is
     /// the watch being handled is not one, #1980).
     pub(super) fn whole_named(&self) -> String {
-        let read = self.session.positions_read(self.bench.take.position).len();
+        let read = self
+            .bench
+            .session
+            .positions_read(self.bench.take.position)
+            .len();
         crate::watches::whole_named(Some(self.bench.take.position.core()), read)
     }
 
@@ -286,7 +290,7 @@ impl TimegrapherApp {
             .unwrap_or_else(|| self.last_heard_s().min(live.duration_s()));
         // The stopped take read as saved is in the saved sound's time.
         let in_take = |t: f64| match stopped {
-            Some(_) => self.session.audio_of(t).unwrap_or(t),
+            Some(_) => self.bench.session.audio_of(t).unwrap_or(t),
             None => t,
         };
         let spans: Vec<(f64, f64)> = self
@@ -420,7 +424,8 @@ impl TimegrapherApp {
                 .map_or(0.0, |l| l.duration_s());
             self.latest_s().max(sound)
         });
-        self.session
+        self.bench
+            .session
             .ended_in_settle(self.bench.take.position, stopped)
     }
 
@@ -433,7 +438,7 @@ impl TimegrapherApp {
             .into_iter()
             .map(|(a, b, p)| (a, b, guided::position_label(p.core())))
             .collect();
-        guided::mark_ended_in_settle(&mut t, &ended, self.session.settle_len());
+        guided::mark_ended_in_settle(&mut t, &ended, self.bench.session.settle_len());
         t
     }
 
@@ -449,7 +454,7 @@ impl TimegrapherApp {
                 .into_iter()
                 .map(|(a, b, p)| (a, b, p.core()))
                 .collect(),
-            settle_s: self.session.settle_len(),
+            settle_s: self.bench.session.settle_len(),
         }
     }
 
@@ -468,9 +473,14 @@ impl TimegrapherApp {
         if let Some(left) = self.settle_count() {
             return Some((p, left));
         }
-        let (from, to) = *self.session.settles().last()?;
+        let (from, to) = *self.bench.session.settles().last()?;
         // The settle was of this stretch: no move since it began.
-        let ours = self.session.stretches().last().is_none_or(|s| s.0 <= from);
+        let ours = self
+            .bench
+            .session
+            .stretches()
+            .last()
+            .is_none_or(|s| s.0 <= from);
         let read_to = self
             .bench
             .results
@@ -496,7 +506,7 @@ impl TimegrapherApp {
 
     /// Each position's settled stretches, in the table's order.
     fn free_stretches(&self) -> Vec<(core_session::Position, f64, f64)> {
-        stretches_in(&self.session, self.bench.take.position)
+        stretches_in(&self.bench.session, self.bench.take.position)
     }
 
     /// The guided test's figures for the position being measured, so far:

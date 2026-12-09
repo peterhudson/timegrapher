@@ -242,7 +242,7 @@ impl TimegrapherApp {
         self.start_microphone();
         // Once the input has opened, off the frame (#2698).
         self.when_opened(|a| {
-            if a.running() && a.session.recorder.is_some() {
+            if a.running() && a.bench.session.recorder.is_some() {
                 a.begin_reserve();
             }
         });
@@ -253,7 +253,7 @@ impl TimegrapherApp {
     /// take opened over listening's own.
     pub(super) fn reserve_session(&mut self) {
         let pos = self.bench.take.position;
-        if self.bench.recording.live.is_some() || self.session.recorder.is_some() {
+        if self.bench.recording.live.is_some() || self.bench.session.recorder.is_some() {
             self.new_session();
         }
         self.bench.take.position = pos;
@@ -271,6 +271,7 @@ impl TimegrapherApp {
         let wind_h = self.take_wind_h();
         let pos = self.bench.take.position;
         let started = self
+            .bench
             .session
             .recorder
             .as_ref()
@@ -499,6 +500,7 @@ impl TimegrapherApp {
             self.bench.take.take_breaks.clone(),
         );
         let codes: Vec<&'static str> = self
+            .bench
             .session
             .stretches()
             .iter()
@@ -699,7 +701,7 @@ impl TimegrapherApp {
         if self.kept_running() {
             return self.save_reserve();
         }
-        if let Some(take) = self.session.saved_to().map(Path::to_path_buf) {
+        if let Some(take) = self.bench.session.saved_to().map(Path::to_path_buf) {
             self.write_reserve_into(take);
         }
     }
@@ -767,7 +769,7 @@ impl TimegrapherApp {
         let name = library::power_reserve_take_name(&started);
         // Its folder is made as it is named, so no other take started
         // this minute is given it (#1862).
-        if let Some(r) = self.session.recorder.as_mut() {
+        if let Some(r) = self.bench.session.recorder.as_mut() {
             if let Err(e) = r.claim_first_copy(&takes, &name) {
                 return self.error(format!("The test's take couldn't be kept: {e}"));
             }
@@ -791,7 +793,7 @@ impl TimegrapherApp {
                 return None;
             }
         };
-        let r = self.session.recorder.as_ref()?;
+        let r = self.bench.session.recorder.as_ref()?;
         let started = watches::local_minute(r.started_utc())
             .unwrap_or_else(|| r.started_utc().replace(':', "."));
         Some((takes, started))
@@ -808,7 +810,7 @@ impl TimegrapherApp {
         };
         t.saving = false;
         let keep_sound = t.keep_sound;
-        let Some(saved) = self.session.saved_to().map(Path::to_path_buf) else {
+        let Some(saved) = self.bench.session.saved_to().map(Path::to_path_buf) else {
             return;
         };
         if let Some(t) = self.bench.test.reserve.as_mut() {
