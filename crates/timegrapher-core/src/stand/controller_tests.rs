@@ -1,0 +1,346 @@
+//! Driving a simulated stand: torque off after every move and on every
+//! failure, no jolt back to an old goal, no move across the seam, and the
+//! seam put in the gap.
+
+use std::io;
+
+use super::*;
+use crate::stand::feetech::sim::{SimBus, SimServo};
+use crate::stand::feetech::{register, ByteStream, Torque};
+use crate::stand::geometry::{Direction, Limits, Reading, Role};
+use crate::stand::port::SharedSim;
+
+const TILT: u8 = 1;
+const ROTATION: u8 = 2;
+
+/// The prototype's bus: tilt on ID 1 at 2048, rotation on ID 2 at `rot`.
+fn sim(rot: u16) -> SharedSim {
+    SharedSim::new(SimBus::new(vec![
+        SimServo::new(TILT, 2048),
+        SimServo::new(ROTATION, rot),
+    ]))
+}
+
+fn controller(bus: &SharedSim) -> Controller {
+    Controller::new(Box::new(bus.clone()))
+}
+
+/// A move to `goal` the long way inside limits doesn't matter here: one
+/// that doesn't cross the seam.
+fn to(goal: u16) -> Move {
+    Move {
+        goal,
+        to_deg: 0.0,
+        travel_counts: 0,
+        crosses_seam: false,
+    }
+}
+
+/// The writes sent to `id`, as (address, data).
+fn writes(bus: &SharedSim, id: u8) -> Vec<(u8, Vec<u8>)> {
+    bus.bus()
+        .sent()
+        .iter()
+        .filter(|p| p[2] == id && p[4] == 0x03)
+        .map(|p| (p[5], p[6..p.len() - 1].to_vec()))
+        .collect()
+}
+
+#[test]
+fn a_move_reaches_its_goal_and_ends_with_the_torque_off() {
+    let bus = sim(1000);
+    let mut c = controller(&bus);
+    assert_eq!(c.run(ROTATION, &to(1500)).unwrap(), 1500);
+    assert_eq!(bus.bus().position(ROTATION), Some(1500));
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+    // The other servo was never driven.
+    assert!(writes(&bus, TILT).is_empty());
+}
+
+#[test]
+fn the_goal_is_set_where_the_servo_stands_before_the_torque_goes_on() {
+    // Turned by hand while off, the servo still holds its old goal (2048);
+    // switching the torque on first would drive it back there (Vernon
+    // 229 on #3031).
+    let bus = sim(2048);
+    assert!(bus.bus().turn_by_hand(ROTATION, 700));
+    let mut c = controller(&bus);
+    c.run(ROTATION, &to(900)).unwrap();
+    let w = writes(&bus, ROTATION);
+    let goal = |c: u16| (register::GOAL_POSITION, c.to_le_bytes().to_vec());
+    let torque = |v: u8| (register::TORQUE_ENABLE, vec![v]);
+    assert_eq!(w, vec![goal(700), torque(1), goal(900), torque(0)]);
+}
+
+#[test]
+fn a_move_across_the_seam_is_refused_and_nothing_is_sent() {
+    let bus = sim(100);
+    let mut c = controller(&bus);
+    let mv = Move {
+        crosses_seam: true,
+        ..to(4000)
+    };
+    assert!(matches!(
+        c.run(ROTATION, &mv),
+        Err(ControlError::CrossesSeam { id: ROTATION })
+    ));
+    assert!(bus.bus().sent().is_empty());
+    assert_eq!(bus.bus().position(ROTATION), Some(100));
+}
+
+/// A stream that fails the write numbered `fail_at` (from 1), once.
+struct FailOnce {
+    inner: SharedSim,
+    writes: usize,
+    fail_at: usize,
+}
+
+impl ByteStream for FailOnce {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.writes += 1;
+        if self.writes == self.fail_at {
+            return Err(io::Error::other("unplugged"));
+        }
+        self.inner.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+}
+
+fn failing(bus: &SharedSim, fail_at: usize) -> Controller {
+    Controller::new(Box::new(FailOnce {
+        inner: bus.clone(),
+        writes: 0,
+        fail_at,
+    }))
+}
+
+#[test]
+fn a_failure_after_the_torque_went_on_still_switches_it_off() {
+    // Packets: read present (1), goal there (2), torque on (3), the new
+    // goal (4): the fourth fails.
+    let bus = sim(1000);
+    let mut c = failing(&bus, 4);
+    assert!(matches!(
+        c.run(ROTATION, &to(1500)),
+        Err(ControlError::Bus(_))
+    ));
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+    assert_eq!(bus.bus().position(ROTATION), Some(1000));
+}
+
+#[test]
+fn dropping_the_controller_switches_off_a_torque_left_on() {
+    // The torque-off at the end of the move fails: the move reports it,
+    // and the servo is still holding until the controller goes. Which
+    // packet that is: count a move's packets on a bus of its own.
+    let probe_bus = sim(1000);
+    let mut probe = controller(&probe_bus);
+    probe.run(ROTATION, &to(1500)).unwrap();
+    let packets = probe_bus.bus().sent().len();
+    drop(probe);
+    let bus = sim(1000);
+    let mut c = failing(&bus, packets);
+    assert!(matches!(
+        c.run(ROTATION, &to(1500)),
+        Err(ControlError::Bus(_))
+    ));
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(true));
+    drop(c);
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+}
+
+#[test]
+fn release_switches_off_every_servo_driven_even_when_one_fails() {
+    let bus = sim(1000);
+    let mut c = controller(&bus);
+    c.run(TILT, &to(2100)).unwrap();
+    c.run(ROTATION, &to(1100)).unwrap();
+    let mut other = crate::stand::feetech::Bus::new(bus.clone());
+    other.set_torque(TILT, Torque::On).unwrap();
+    other.set_torque(ROTATION, Torque::On).unwrap();
+    bus.bus()
+        .queue_fault(crate::stand::feetech::sim::Fault::Drop);
+    assert!(c.release().is_err());
+    // The first servo's reply was lost (its torque went off all the
+    // same); the second was still asked.
+    assert_eq!(bus.bus().torque_on(TILT), Some(false));
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+}
+
+#[test]
+fn reading_and_scanning_move_nothing() {
+    let bus = sim(1234);
+    let mut c = controller(&bus);
+    assert_eq!(c.read(ROTATION).unwrap(), 1234);
+    assert_eq!(c.scan(0..=5).unwrap(), vec![TILT, ROTATION]);
+    assert!(bus.bus().sent().iter().all(|p| p[4] != 0x03));
+}
+
+#[test]
+fn a_reading_past_one_turn_is_refused() {
+    let bus = sim(1000);
+    assert!(bus.bus().turn_by_hand(ROTATION, 5000));
+    let mut c = controller(&bus);
+    assert!(matches!(
+        c.read(ROTATION),
+        Err(ControlError::BadReading {
+            id: ROTATION,
+            value: 5000
+        })
+    ));
+}
+
+/// A rotation servo whose zero is at count `zero`, limits ±150° (the gap
+/// is 60° about 180°).
+fn rotation(direction: Direction, zero: u16) -> Axis {
+    Axis::new(
+        Role::Rotation,
+        direction,
+        zero,
+        Limits::new(-150.0, 150.0).unwrap(),
+    )
+    .unwrap()
+}
+
+fn deg(axis: &Axis, raw: u16) -> f64 {
+    match axis.reading(raw) {
+        Reading::Inside { deg } => deg,
+        r => panic!("{raw} reads {r:?}"),
+    }
+}
+
+#[test]
+fn centring_puts_the_seam_in_the_gap_and_keeps_every_angle() {
+    for direction in [Direction::Forward, Direction::Reversed] {
+        // Zero at 100: the seam (count 0) is 8.8° from rest, inside the
+        // limits. The stand stands at +60°.
+        let axis = rotation(direction, 100);
+        assert!(!axis.seam_in_gap());
+        let start = match direction {
+            Direction::Forward => 100 + 683,
+            Direction::Reversed => 4096 + 100 - 683,
+        };
+        let bus = sim(start);
+        let mut c = controller(&bus);
+        let centred = c.centre_seam(ROTATION, &axis).unwrap();
+        assert!(centred.seam_in_gap(), "{direction:?}");
+        // It now stands at the middle of the limits, read through the
+        // new zero, torque off.
+        let now = bus.bus().position(ROTATION).unwrap();
+        assert!(deg(&centred, now).abs() < 0.1, "{direction:?}");
+        assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+        // Every count is half a turn from the gap's middle (180°) at
+        // most: a move anywhere inside the limits now stays off the seam.
+        for d in [-150.0, -90.0, 0.0, 90.0, 150.0] {
+            let mv = centred.plan(now, d).unwrap();
+            assert!(!mv.crosses_seam, "{direction:?} to {d}");
+        }
+        // And it is kept through power off.
+        bus.bus().power_cycle();
+        let after = bus.bus().position(ROTATION).unwrap();
+        assert!(deg(&centred, after).abs() < 0.1, "{direction:?}");
+    }
+}
+
+#[test]
+fn a_seam_already_in_the_gap_is_left_alone() {
+    let axis = rotation(Direction::Forward, 2048);
+    assert!(axis.seam_in_gap());
+    let bus = sim(2048);
+    let mut c = controller(&bus);
+    assert_eq!(c.centre_seam(ROTATION, &axis).unwrap(), axis);
+    assert!(bus.bus().sent().is_empty());
+}
+
+#[test]
+fn centring_from_the_gap_moves_nothing() {
+    // Zero at 100, limits ±150°: count 100 + 2048 is 180°, in the gap.
+    let axis = rotation(Direction::Forward, 100);
+    let bus = sim(2148);
+    let mut c = controller(&bus);
+    match c.centre_seam(ROTATION, &axis) {
+        Err(ControlError::Outside {
+            id: ROTATION,
+            past_high_deg,
+            short_of_low_deg,
+        }) => {
+            assert!((past_high_deg - 30.0).abs() < 0.1, "{past_high_deg}");
+            assert!((short_of_low_deg - 30.0).abs() < 0.1, "{short_of_low_deg}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(bus.bus().sent().iter().all(|p| p[4] != 0x03));
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+}
+
+#[test]
+fn a_controller_not_listed_does_not_open() {
+    let info = ControllerInfo {
+        port: "sim:99".into(),
+        key: crate::stand::port::ControllerKey::Sim(99),
+        product: None,
+        usb_ids: None,
+    };
+    assert!(matches!(Controller::open(&info), Err(PortError::NoSim(99))));
+}
+
+/// A stream whose servo starts late: the move's goal (the second goal
+/// write) reaches the bus only after one poll has gone by, and until
+/// then the servo answers "not moving" where it stood, as a real servo
+/// can on the first poll after a goal (Vernon 232 on #3034).
+struct StartsLate {
+    inner: SharedSim,
+    goals: usize,
+    held: Option<Vec<u8>>,
+    since: usize,
+}
+
+impl ByteStream for StartsLate {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if self.held.is_some() && self.since == 2 {
+            // One poll (moving flag, position) has been answered: the
+            // servo starts now.
+            let goal = self.held.take().unwrap();
+            self.inner.write_all(&goal)?;
+            self.inner.clear_input()?;
+        }
+        self.since += 1;
+        let goal_write = bytes[4] == 0x03 && bytes[5] == register::GOAL_POSITION;
+        if goal_write {
+            self.goals += 1;
+            if self.goals == 2 {
+                // Answered as a write is, with no data, but nothing moves.
+                self.held = Some(bytes.to_vec());
+                self.since = 0;
+                let ping = crate::stand::feetech::packet(bytes[2], 0x01, &[]);
+                return self.inner.write_all(&ping);
+            }
+        }
+        self.inner.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+}
+
+#[test]
+fn a_servo_that_starts_late_is_not_taken_for_arrived() {
+    let bus = sim(1000);
+    let mut c = Controller::new(Box::new(StartsLate {
+        inner: bus.clone(),
+        goals: 0,
+        held: None,
+        since: 0,
+    }));
+    assert_eq!(c.run(ROTATION, &to(1500)).unwrap(), 1500);
+    assert_eq!(bus.bus().position(ROTATION), Some(1500));
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+}

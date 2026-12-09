@@ -1,0 +1,261 @@
+//! One stand controller's servos, driven safely: every move starts from
+//! where the servo is, ends with its torque off, and never crosses the
+//! encoder's seam; whatever goes wrong, and when the controller is
+//! dropped, the torque goes off where the stand is (#3030, "What never
+//! happens").
+//!
+//! **The seam.** A servo in position mode goes to a goal count the short
+//! way along 0 to 4095, never across 4095 to 0. So a move whose way
+//! inside the limits crosses that seam can't be sent as a goal: it would
+//! go round the other way, through the gap. [`Controller::run`] refuses
+//! such a move, and [`Controller::centre_seam`] puts the seam in the
+//! middle of the gap with the servo's own recentring (the ST table,
+//! address 40, "calibrate any current position to 2048"), after which no
+//! move crosses it. Set Up does that once a servo's limits are known.
+
+use std::time::{Duration, Instant};
+
+use super::feetech::{self, Bus, Torque, MAX_POSITION};
+use super::geometry::{Axis, Move, PlanError, Reading};
+use super::port::{self, ControllerInfo, PortError, Stream};
+
+/// How often a moving servo is asked whether it has arrived.
+pub(crate) const ARRIVAL_POLL: Duration = Duration::from_millis(20);
+
+/// How long a move may take before its torque goes off and it is called
+/// failed. A guard, not a measurement: well over a move of most of a turn
+/// at the servo's own speed. Set Up's slow jog speeds (S7a) must fit in it.
+pub(crate) const MOVE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// What went wrong driving a stand.
+#[derive(Debug)]
+pub(crate) enum ControlError {
+    /// Talking to the servo failed.
+    Bus(feetech::Error),
+    /// The servo read a count outside one turn.
+    BadReading { id: u8, value: i16 },
+    /// The move's way inside the limits crosses the encoder's seam.
+    CrossesSeam { id: u8 },
+    /// The servo hadn't stopped within [`MOVE_TIMEOUT`].
+    NotArrived { id: u8 },
+    /// The servo reads in the gap: nothing moves until it is jogged back.
+    Outside {
+        id: u8,
+        past_high_deg: f64,
+        short_of_low_deg: f64,
+    },
+    /// After recentring, the seam still isn't in the gap.
+    SeamNotInGap { id: u8 },
+}
+
+impl std::fmt::Display for ControlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ControlError::Bus(e) => write!(f, "{e}"),
+            ControlError::BadReading { id, value } => {
+                write!(f, "servo on bus ID {id} read {value}, outside one turn")
+            }
+            ControlError::CrossesSeam { id } => write!(
+                f,
+                "servo on bus ID {id} would pass its encoder's seam: set up its limits first"
+            ),
+            ControlError::NotArrived { id } => {
+                write!(f, "servo on bus ID {id} didn't stop moving in time")
+            }
+            ControlError::Outside { id, .. } => write!(
+                f,
+                "servo on bus ID {id} is outside its limits: jog it back between them"
+            ),
+            ControlError::SeamNotInGap { id } => write!(
+                f,
+                "servo on bus ID {id}: recentring didn't put its encoder's seam in the gap"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ControlError {}
+
+impl From<feetech::Error> for ControlError {
+    fn from(e: feetech::Error) -> Self {
+        ControlError::Bus(e)
+    }
+}
+
+pub(crate) type Result<T> = std::result::Result<T, ControlError>;
+
+/// One controller and the servos on its bus.
+pub(crate) struct Controller {
+    bus: Bus<Stream>,
+    /// Servos this controller has sent a command to: the ones whose
+    /// torque goes off on [`Controller::release`] and on drop.
+    touched: Vec<u8>,
+}
+
+impl Controller {
+    pub(crate) fn new(stream: Stream) -> Self {
+        Controller {
+            bus: Bus::new(stream),
+            touched: Vec::new(),
+        }
+    }
+
+    /// Open the controller `info` lists.
+    pub(crate) fn open(info: &ControllerInfo) -> std::result::Result<Self, PortError> {
+        port::open(info).map(Controller::new)
+    }
+
+    /// The bus IDs in `ids` a servo answers to. Moves nothing.
+    pub(crate) fn scan(&mut self, ids: impl IntoIterator<Item = u8>) -> Result<Vec<u8>> {
+        let mut found = Vec::new();
+        for id in ids {
+            if self.bus.ping(id)?.is_some() {
+                found.push(id);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The raw count the servo on `id` reads, 0 to 4095. Moves nothing.
+    pub(crate) fn read(&mut self, id: u8) -> Result<u16> {
+        let value = self.bus.present_position(id)?.value;
+        u16::try_from(value)
+            .ok()
+            .filter(|v| *v <= MAX_POSITION)
+            .ok_or(ControlError::BadReading { id, value })
+    }
+
+    /// Switch the torque off on every servo this controller has driven:
+    /// each is tried even when one fails, and the first failure is given.
+    pub(crate) fn release(&mut self) -> Result<()> {
+        let mut first = None;
+        for id in self.touched.clone() {
+            if let Err(e) = self.bus.set_torque(id, Torque::Off) {
+                first.get_or_insert(e);
+            }
+        }
+        first.map_or(Ok(()), |e| Err(e.into()))
+    }
+
+    /// Make the move `mv` on the servo on `id`, wait for it to stop, and
+    /// switch its torque off: torque off while measuring (#3030). The
+    /// goal is first set to where the servo is, so switching the torque
+    /// on doesn't drive it back to an old goal after a hand move. A move
+    /// that crosses the seam is refused. Gives the count read at the end.
+    pub(crate) fn run(&mut self, id: u8, mv: &Move) -> Result<u16> {
+        if mv.crosses_seam {
+            return Err(ControlError::CrossesSeam { id });
+        }
+        if !self.touched.contains(&id) {
+            self.touched.push(id);
+        }
+        let moved = self.drive(id, mv.goal);
+        let off = self.bus.set_torque(id, Torque::Off);
+        let end = moved?;
+        off?;
+        Ok(end)
+    }
+
+    fn drive(&mut self, id: u8, goal: u16) -> Result<u16> {
+        let present = self.read(id)?;
+        self.bus.set_goal_position(id, present)?;
+        self.bus.set_torque(id, Torque::On)?;
+        self.bus.set_goal_position(id, goal)?;
+        let started = Instant::now();
+        let mut last = None;
+        loop {
+            // Stopped means: not moving, and the same count twice running,
+            // so a flag read before the servo starts isn't taken for arrival.
+            let moving = self.bus.is_moving(id)?.value;
+            let now = self.read(id)?;
+            if !moving && last == Some(now) {
+                return Ok(now);
+            }
+            last = Some(now);
+            if started.elapsed() > MOVE_TIMEOUT {
+                return Err(ControlError::NotArrived { id });
+            }
+            std::thread::sleep(ARRIVAL_POLL);
+        }
+    }
+
+    /// Put the seam of the servo on `id`, set up as `axis`, in the middle
+    /// of its gap: recentre where it stands (the seam goes half a turn
+    /// away, so not on the way to the limits' middle), move to the
+    /// middle of the limits, and recentre there. Gives the axis with its
+    /// zero moved to match; an axis whose seam is already in the gap is
+    /// given back as it is, and nothing is written. A servo that reads in
+    /// the gap is refused before anything is written.
+    pub(crate) fn centre_seam(&mut self, id: u8, axis: &Axis) -> Result<Axis> {
+        if axis.seam_in_gap() {
+            return Ok(*axis);
+        }
+        let raw = self.read(id)?;
+        if let Reading::Outside {
+            past_high_deg,
+            short_of_low_deg,
+        } = axis.reading(raw)
+        {
+            return Err(ControlError::Outside {
+                id,
+                past_high_deg,
+                short_of_low_deg,
+            });
+        }
+        let here = self.recentre(id, axis)?;
+        let present = self.read(id)?;
+        let mv = here
+            .plan(present, here.limits().middle_deg())
+            .map_err(|e| plan_error(id, e))?;
+        self.run(id, &mv)?;
+        let centred = self.recentre(id, &here)?;
+        if centred.seam_in_gap() {
+            Ok(centred)
+        } else {
+            Err(ControlError::SeamNotInGap { id })
+        }
+    }
+
+    /// Recentre the servo on `id` where it stands, and give `axis` with
+    /// its zero moved by the same shift. The count is read just before the
+    /// write, not taken from the end of a move: a servo can settle a count
+    /// or two after its torque goes off (Vernon 232, Norm 164 on #3034).
+    fn recentre(&mut self, id: u8, axis: &Axis) -> Result<Axis> {
+        if !self.touched.contains(&id) {
+            self.touched.push(id);
+        }
+        let raw = self.read(id)?;
+        let value = self.bus.centre_here(id)?.value;
+        let mid = u16::try_from(value)
+            .ok()
+            .filter(|v| *v <= MAX_POSITION)
+            .ok_or(ControlError::BadReading { id, value })?;
+        Ok(axis.recentred(raw, mid))
+    }
+}
+
+fn plan_error(id: u8, e: PlanError) -> ControlError {
+    match e {
+        PlanError::Outside {
+            past_high_deg,
+            short_of_low_deg,
+        } => ControlError::Outside {
+            id,
+            past_high_deg,
+            short_of_low_deg,
+        },
+        // The limits' middle always lies inside them.
+        PlanError::Unreachable { .. } => ControlError::SeamNotInGap { id },
+    }
+}
+
+impl Drop for Controller {
+    /// Torque off where the stand is, however the controller goes away.
+    fn drop(&mut self) {
+        let _ = self.release();
+    }
+}
+
+#[cfg(test)]
+#[path = "controller_tests.rs"]
+mod tests;

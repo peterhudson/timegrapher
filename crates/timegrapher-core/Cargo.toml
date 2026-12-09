@@ -28,6 +28,10 @@ toml_edit = "0.22"
 # Stored and deflated entries only: what a report bundle is written as, or
 # becomes when someone unpacks it and zips it again.
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
+# A stand controller's USB serial port (`stand::port`). Without its
+# default libudev feature: on Linux it lists ports and their USB serial
+# numbers from sysfs, so no system library is needed to build.
+serialport = { version = "4.10", default-features = false }
 cpal = { version = "0.18.2", optional = true }
 ureq = { version = "3", optional = true, features = ["platform-verifier"] }
 

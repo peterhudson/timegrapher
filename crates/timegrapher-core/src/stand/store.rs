@@ -1,0 +1,313 @@
+//! The stands set up on this computer: for each, which controller and
+//! which two servos it is, and what Set Up learnt about it (#3030): each
+//! servo's role, direction, zero and limits, and the positions taught by
+//! hand on a stand built differently.
+//!
+//! The store is one file, `stands.json` in the settings folder (beside
+//! `clocks.json`), read whole and replaced whole: a change is read,
+//! made and written under the store's lock, and written to a new file
+//! that then moves over the old one, so a reader never sees half of it
+//! and two changes at once both keep.
+//!
+//! **Identity.** A stand is its controller ([`ControllerKey`]: the USB
+//! serial number, or the port path when the board has none) and the bus
+//! IDs of its two servos, whichever role each has: telling the roles
+//! apart is Set Up's first step, and doesn't make it another stand.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::feetech::MAX_ID;
+use super::geometry::{Axis, Direction, Limits, Role, Stand, COUNTS_PER_TURN};
+use super::port::ControllerKey;
+use crate::session::Position;
+
+/// The store's schema name.
+pub(crate) const SCHEMA: &str = "timegrapher.stands/1";
+
+/// The store's file name in the settings folder.
+pub(crate) const STORE_FILE: &str = "stands.json";
+
+/// What Set Up knows of one servo. Everything but the bus ID is filled
+/// in step by step, so each may be missing until Set Up gets there.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ServoSettings {
+    pub(crate) bus_id: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) direction: Option<Direction>,
+    /// The raw count at angle 0, the rest pose (Match).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) zero: Option<u16>,
+    /// Low and high limits, degrees in the stand's frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) limits_deg: Option<[f64; 2]>,
+}
+
+impl ServoSettings {
+    /// A servo known only by its bus ID.
+    pub(crate) fn new(bus_id: u8) -> Self {
+        ServoSettings {
+            bus_id,
+            direction: None,
+            zero: None,
+            limits_deg: None,
+        }
+    }
+
+    /// The servo's geometry as `role`, once Set Up has given it a
+    /// direction, a zero and limits.
+    pub(crate) fn axis(&self, role: Role) -> Option<Axis> {
+        let [low, high] = self.limits_deg?;
+        let limits = Limits::new(low, high).ok()?;
+        Axis::new(role, self.direction?, self.zero?, limits)
+    }
+
+    /// Take `axis`'s direction, zero and limits (after Set Up, or after
+    /// the seam was centred and the zero moved).
+    pub(crate) fn set_axis(&mut self, axis: &Axis) {
+        self.direction = Some(axis.direction());
+        self.zero = Some(axis.zero());
+        self.limits_deg = Some([axis.limits().low_deg(), axis.limits().high_deg()]);
+    }
+
+    fn validate(&self, role: &str) -> Result<(), String> {
+        if self.bus_id > MAX_ID {
+            return Err(format!(
+                "{role} servo: bus ID {} is over {MAX_ID}",
+                self.bus_id
+            ));
+        }
+        if self.zero.is_some_and(|z| z >= COUNTS_PER_TURN) {
+            return Err(format!("{role} servo: zero is not a count of one turn"));
+        }
+        if let Some([low, high]) = self.limits_deg {
+            Limits::new(low, high).map_err(|e| format!("{role} servo: limits {e:?}"))?;
+        }
+        Ok(())
+    }
+}
+
+/// A position taught by hand (#3030 variant B): both servos' raw counts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Taught {
+    /// Witschi's code for the position ([`Position::code`]).
+    pub(crate) position: String,
+    pub(crate) tilt: u16,
+    pub(crate) rotation: u16,
+}
+
+/// One stand's settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StandSettings {
+    pub(crate) controller: ControllerKey,
+    pub(crate) rotation: ServoSettings,
+    pub(crate) tilt: ServoSettings,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) taught: Vec<Taught>,
+}
+
+/// Who a stand is: its controller and its two servos' bus IDs, lower ID
+/// first.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct StandId {
+    pub(crate) controller: ControllerKey,
+    pub(crate) bus_ids: [u8; 2],
+}
+
+impl StandId {
+    pub(crate) fn new(controller: ControllerKey, a: u8, b: u8) -> Self {
+        StandId {
+            controller,
+            bus_ids: [a.min(b), a.max(b)],
+        }
+    }
+}
+
+impl StandSettings {
+    /// A stand known only by its controller and its servos' bus IDs.
+    pub(crate) fn new(controller: ControllerKey, rotation_id: u8, tilt_id: u8) -> Self {
+        StandSettings {
+            controller,
+            rotation: ServoSettings::new(rotation_id),
+            tilt: ServoSettings::new(tilt_id),
+            taught: Vec::new(),
+        }
+    }
+
+    pub(crate) fn id(&self) -> StandId {
+        StandId::new(
+            self.controller.clone(),
+            self.rotation.bus_id,
+            self.tilt.bus_id,
+        )
+    }
+
+    /// The stand's geometry (variant A), once both servos are set up.
+    pub(crate) fn stand(&self) -> Option<Stand> {
+        Stand::new(
+            self.rotation.axis(Role::Rotation)?,
+            self.tilt.axis(Role::Tilt)?,
+        )
+    }
+
+    /// The counts taught for `p`, if any.
+    pub(crate) fn taught(&self, p: Position) -> Option<&Taught> {
+        self.taught
+            .iter()
+            .find(|t| Position::parse(&t.position) == Some(p))
+    }
+
+    /// Keep `tilt` and `rotation` as the counts for `p`, over any taught
+    /// before.
+    pub(crate) fn teach(&mut self, p: Position, tilt: u16, rotation: u16) {
+        self.taught
+            .retain(|t| Position::parse(&t.position) != Some(p));
+        self.taught.push(Taught {
+            position: p.code().to_string(),
+            tilt,
+            rotation,
+        });
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        self.rotation.validate("rotation")?;
+        self.tilt.validate("tilt")?;
+        if self.rotation.bus_id == self.tilt.bus_id {
+            return Err(format!(
+                "rotation and tilt servos share bus ID {}",
+                self.rotation.bus_id
+            ));
+        }
+        let mut seen = Vec::new();
+        for t in &self.taught {
+            let p = Position::parse(&t.position)
+                .ok_or_else(|| format!("taught position \"{}\" is not a position", t.position))?;
+            if seen.contains(&p) {
+                return Err(format!("position {} taught twice", p.code()));
+            }
+            if t.tilt >= COUNTS_PER_TURN || t.rotation >= COUNTS_PER_TURN {
+                return Err(format!(
+                    "position {}: a count is outside one turn",
+                    p.code()
+                ));
+            }
+            seen.push(p);
+        }
+        Ok(())
+    }
+}
+
+/// Every stand set up on this computer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StandStore {
+    pub(crate) schema: String,
+    #[serde(default)]
+    pub(crate) stands: Vec<StandSettings>,
+}
+
+impl Default for StandStore {
+    fn default() -> Self {
+        StandStore {
+            schema: SCHEMA.to_string(),
+            stands: Vec::new(),
+        }
+    }
+}
+
+/// Where the user's store lives: the settings folder core's clock store
+/// uses ([`crate::clockstore::config_dir`]).
+pub(crate) fn path() -> Option<PathBuf> {
+    crate::clockstore::config_dir().map(|d| d.join(STORE_FILE))
+}
+
+/// The lock held while the store file `p` is read, changed and written,
+/// creating its folder: [`crate::temp_lock::file`], as the clock store's.
+fn lock(p: &Path) -> Result<fs::File, String> {
+    crate::temp_lock::file("stands", p)
+}
+
+impl StandStore {
+    /// The store file `p`; empty if it does not exist.
+    pub(crate) fn load_from(p: &Path) -> Result<StandStore, String> {
+        match fs::read_to_string(p) {
+            Ok(text) => {
+                let store: StandStore =
+                    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
+                store
+                    .validate()
+                    .map_err(|e| format!("{}: {e}", p.display()))?;
+                Ok(store)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(StandStore::default()),
+            Err(e) => Err(format!("{}: {e}", p.display())),
+        }
+    }
+
+    /// Change the store file `p` under its lock: read, changed by
+    /// `change`, checked and written back whole. An error from `change` or
+    /// the check leaves the file as it was. Gives `change`'s result and the
+    /// store as written. The callers (S3b's `timegrapher stand`, the app)
+    /// pass [`path`].
+    pub(crate) fn update_at<T>(
+        p: &Path,
+        change: impl FnOnce(&mut StandStore) -> Result<T, String>,
+    ) -> Result<(T, StandStore), String> {
+        let _lock = lock(p)?;
+        let mut s = StandStore::load_from(p)?;
+        let t = change(&mut s)?;
+        s.validate()?;
+        let text = serde_json::to_string_pretty(&s).map_err(|e| e.to_string())? + "\n";
+        crate::library::write_atomic(p, text.as_bytes())?;
+        Ok((t, s))
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.schema != SCHEMA {
+            return Err(format!("schema \"{}\", expected \"{SCHEMA}\"", self.schema));
+        }
+        // A servo belongs to one stand: two stands on one controller (one
+        // board, four servos) share no bus ID (Vernon 232 on #3034).
+        let mut taken: Vec<(&ControllerKey, u8)> = Vec::new();
+        for s in &self.stands {
+            s.validate()?;
+            for id in [s.rotation.bus_id, s.tilt.bus_id] {
+                if taken.contains(&(&s.controller, id)) {
+                    return Err(format!("two stands on one controller share bus ID {id}"));
+                }
+                taken.push((&s.controller, id));
+            }
+        }
+        Ok(())
+    }
+
+    /// The stand `id`, if it is set up.
+    pub(crate) fn get(&self, id: &StandId) -> Option<&StandSettings> {
+        self.stands.iter().find(|s| s.id() == *id)
+    }
+
+    /// Keep `settings`, over the stand of the same identity if there is one.
+    pub(crate) fn set(&mut self, settings: StandSettings) {
+        let id = settings.id();
+        match self.stands.iter_mut().find(|s| s.id() == id) {
+            Some(s) => *s = settings,
+            None => self.stands.push(settings),
+        }
+    }
+
+    /// Forget the stand `id`; whether there was one.
+    pub(crate) fn remove(&mut self, id: &StandId) -> bool {
+        let before = self.stands.len();
+        self.stands.retain(|s| s.id() != *id);
+        self.stands.len() != before
+    }
+}
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

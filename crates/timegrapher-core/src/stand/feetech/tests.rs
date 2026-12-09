@@ -442,3 +442,61 @@ fn a_broadcast_write_reaches_every_servo() {
         "a broadcast write gets no reply"
     );
 }
+
+// Recentring (the ST table, address 40: "write 128: calibrate any current
+// position to 2048").
+
+#[test]
+fn centre_here_reads_the_middle_count_where_the_servo_stands() {
+    let mut bus = stand();
+    let a = bus.centre_here(2).unwrap();
+    assert_eq!(a.value, 2048);
+    assert_eq!(bus.present_position(2).unwrap().value, 2048);
+    // The other servo is untouched.
+    assert_eq!(bus.present_position(1).unwrap().value, 2048);
+    // Nothing moved: switching the torque on holds it there.
+    bus.set_torque(2, Torque::On).unwrap();
+    assert_eq!(bus.present_position(2).unwrap().value, 2048);
+}
+
+#[test]
+fn centre_here_opens_the_eprom_lock_around_the_write_and_closes_it() {
+    let mut bus = stand();
+    bus.centre_here(2).unwrap();
+    let sent = bus.stream_mut().sent().to_vec();
+    let writes: Vec<&[u8]> = sent
+        .iter()
+        .filter(|p| p[4] == instruction::WRITE)
+        .map(|p| &p[5..p.len() - 1])
+        .collect();
+    assert_eq!(
+        writes,
+        vec![
+            &[register::LOCK, 0][..],
+            &[register::TORQUE_ENABLE, register::CENTRE_HERE][..],
+            &[register::LOCK, 1][..],
+        ]
+    );
+}
+
+#[test]
+fn a_centred_reading_survives_a_power_cycle() {
+    let mut bus = stand();
+    bus.stream_mut().turn_by_hand(2, 300);
+    bus.centre_here(2).unwrap();
+    bus.stream_mut().turn_by_hand(2, 2148);
+    bus.stream_mut().power_cycle();
+    assert_eq!(bus.present_position(2).unwrap().value, 2148);
+}
+
+#[test]
+fn the_simulated_servo_loses_a_centring_written_with_the_lock_on() {
+    // What the driver's unlock guards against: the shift is an EPROM
+    // value, lost at power off unless the lock was open.
+    let mut bus = stand();
+    bus.write(2, register::TORQUE_ENABLE, &[register::CENTRE_HERE])
+        .unwrap();
+    assert_eq!(bus.present_position(2).unwrap().value, 2048);
+    bus.stream_mut().power_cycle();
+    assert_eq!(bus.present_position(2).unwrap().value, 1000);
+}

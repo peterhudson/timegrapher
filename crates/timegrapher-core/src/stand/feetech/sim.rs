@@ -9,13 +9,23 @@
 //! the EPROM lock behave as the ST table says: an ID written while the lock
 //! is 1 is lost at the next power cycle.
 //!
+//! Writing 128 to the torque switch recentres as the ST table says, and
+//! the shift survives a power cycle only if the EPROM lock was 0 (the
+//! table doesn't say; the driver unlocks around it either way).
+//!
 //! Faults to test the driver's checks can be queued: a dropped reply, a
 //! corrupted checksum, stray bytes before the header, and status bits.
 
 use std::collections::VecDeque;
 use std::io;
 
-use super::{checksum, instruction, packet, register, ByteStream, BROADCAST_ID, HEADER};
+use super::{
+    checksum, instruction, packet, register, ByteStream, BROADCAST_ID, HEADER, MAX_POSITION,
+    MID_POSITION,
+};
+
+/// Counts in one turn.
+const COUNTS: u16 = MAX_POSITION + 1;
 
 /// What the next reply from the bus does wrong, once.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +50,10 @@ pub(crate) struct SimServo {
     registers: [u8; 128],
     /// The status byte it sends in every reply.
     status: u8,
+    /// Counts the reading is shifted by from the shaft's own count, and
+    /// what its EPROM kept of that through a power cycle.
+    offset: u16,
+    saved_offset: u16,
 }
 
 impl SimServo {
@@ -54,6 +68,8 @@ impl SimServo {
             saved_id: id,
             registers,
             status: 0,
+            offset: 0,
+            saved_offset: 0,
         };
         servo.set_word(register::PRESENT_POSITION, position);
         servo.set_word(register::GOAL_POSITION, position);
@@ -79,6 +95,10 @@ impl SimServo {
         let Some(end) = start.checked_add(data.len()).filter(|e| *e <= 128) else {
             return;
         };
+        if start == usize::from(register::TORQUE_ENABLE) && data[0] == register::CENTRE_HERE {
+            self.centre_here();
+            return;
+        }
         self.registers[start..end].copy_from_slice(data);
         let touched = |r: u8| (start..end).contains(&usize::from(r));
         if touched(register::ID) {
@@ -90,6 +110,22 @@ impl SimServo {
         if touched(register::GOAL_POSITION) || touched(register::TORQUE_ENABLE) {
             self.follow_goal();
         }
+    }
+
+    /// The ST table's "calibrate any current position to 2048": the
+    /// reading shifts so the shaft reads [`MID_POSITION`] where it is,
+    /// the goal with it so nothing moves, and the torque goes off. The
+    /// shift is kept through a power cycle only if the EPROM lock was 0.
+    fn centre_here(&mut self) {
+        let present = self.word(register::PRESENT_POSITION);
+        let shift = (present + COUNTS - MID_POSITION) % COUNTS;
+        self.offset = (self.offset + shift) % COUNTS;
+        if self.registers[usize::from(register::LOCK)] == 0 {
+            self.saved_offset = self.offset;
+        }
+        self.registers[usize::from(register::TORQUE_ENABLE)] = 0;
+        self.set_word(register::PRESENT_POSITION, MID_POSITION);
+        self.set_word(register::GOAL_POSITION, MID_POSITION);
     }
 
     fn follow_goal(&mut self) {
@@ -157,6 +193,12 @@ impl SimBus {
     /// servo back on the ID its EPROM kept.
     pub(crate) fn power_cycle(&mut self) {
         for s in &mut self.servos {
+            // An offset the EPROM didn't keep is lost: the reading goes
+            // back to what the shaft's own count gives.
+            let present = s.word(register::PRESENT_POSITION);
+            let lost = (s.offset + COUNTS - s.saved_offset) % COUNTS;
+            s.set_word(register::PRESENT_POSITION, (present + lost) % COUNTS);
+            s.offset = s.saved_offset;
             s.id = s.saved_id;
             s.registers[usize::from(register::ID)] = s.saved_id;
             s.registers[usize::from(register::LOCK)] = 1;

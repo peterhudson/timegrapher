@@ -72,7 +72,8 @@ pub(crate) enum Role {
 }
 
 /// Which way the stand turns as the servo's count rises.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Direction {
     /// Rising counts turn the watch clockwise (rotation) or the tilt's +
     /// way (toward dial up at 3D).
@@ -139,6 +140,11 @@ impl Limits {
 
     pub(crate) fn high_deg(self) -> f64 {
         self.high_deg
+    }
+
+    /// Halfway between the limits: half a turn from the middle of the gap.
+    pub(crate) fn middle_deg(self) -> f64 {
+        (self.low_deg + self.high_deg) / 2.0
     }
 
     /// The one angle equal to `deg` give or take whole turns that lies
@@ -225,6 +231,40 @@ impl Axis {
 
     pub(crate) fn limits(&self) -> Limits {
         self.limits
+    }
+
+    pub(crate) fn role(&self) -> Role {
+        self.role
+    }
+
+    pub(crate) fn direction(&self) -> Direction {
+        self.direction
+    }
+
+    /// The raw count at angle 0.
+    pub(crate) fn zero(&self) -> u16 {
+        self.zero
+    }
+
+    /// Whether the encoder's seam (4095 to 0) lies in the gap. Then no
+    /// planned move or jog crosses it, and a goal count alone moves the
+    /// servo the way the plan means.
+    pub(crate) fn seam_in_gap(&self) -> bool {
+        let outside = |raw| matches!(self.reading(raw), Reading::Outside { .. });
+        outside(0) && outside(COUNTS_PER_TURN - 1)
+    }
+
+    /// The same servo after it was told to read `mid` where it read
+    /// `raw` (the servo's own recentring): every count shifts by the same
+    /// amount, so its zero moves with them and every angle stays where it
+    /// was.
+    pub(crate) fn recentred(&self, raw: u16, mid: u16) -> Axis {
+        let turn = i32::from(COUNTS_PER_TURN);
+        let shift = i32::from(mid) - i32::from(raw);
+        Axis {
+            zero: (i32::from(self.zero) + shift).rem_euclid(turn) as u16,
+            ..*self
+        }
     }
 
     /// Where the raw count `raw` puts the servo: one angle inside the

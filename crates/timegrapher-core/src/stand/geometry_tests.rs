@@ -580,3 +580,76 @@ fn a_stand_move_reaches_the_position() {
     }
     assert!(Stand::new(s.tilt, s.rotation).is_none());
 }
+
+/// After the servo's own recentring, every count shifts by one amount
+/// and the recentred axis reads each shifted count at the same angle.
+#[test]
+fn recentring_moves_the_zero_with_the_counts() {
+    for a in axes() {
+        for (raw, mid) in [
+            (0, 2048),
+            (783, 2048),
+            (4095, 2048),
+            (2048, 2048),
+            (3000, 0),
+        ] {
+            let r = a.recentred(raw, mid);
+            let shift = i32::from(mid) - i32::from(raw);
+            assert_eq!(r.role(), a.role());
+            assert_eq!(r.direction(), a.direction());
+            assert_eq!(r.limits(), a.limits());
+            for c in (0..COUNTS_PER_TURN).step_by(37) {
+                let moved = (i32::from(c) + shift).rem_euclid(4096) as u16;
+                assert_eq!(r.reading(moved), a.reading(c), "{a:?} {raw}->{mid} at {c}");
+            }
+        }
+    }
+}
+
+/// The seam lies in the gap exactly when no planned move or jog from a
+/// count inside the limits crosses it.
+#[test]
+fn a_seam_in_the_gap_is_never_crossed() {
+    for a in axes() {
+        let mut crossed = false;
+        for c in (0..COUNTS_PER_TURN).step_by(11) {
+            if !matches!(a.reading(c), Reading::Inside { .. }) {
+                continue;
+            }
+            for to in [
+                a.limits().low_deg(),
+                a.limits().middle_deg(),
+                a.limits().high_deg(),
+            ] {
+                crossed |= a.plan(c, to).unwrap().crosses_seam;
+            }
+            for step in [-400.0, 400.0] {
+                crossed |= a.jog(c, step).crosses_seam;
+            }
+        }
+        assert_eq!(a.seam_in_gap(), !crossed, "{a:?}");
+    }
+}
+
+#[test]
+fn the_middle_of_the_limits_is_half_a_turn_from_the_middle_of_the_gap() {
+    for (low, high) in [(-150.0, 150.0), (-45.0, 270.0), (10.0, 20.0)] {
+        let l = limits(low, high);
+        let gap_middle = high + (DEG_PER_TURN - (high - low)) / 2.0;
+        assert_eq!(gap_middle - l.middle_deg(), DEG_PER_TURN / 2.0);
+    }
+}
+
+/// A seam on the gap's very edge is not in the gap: count 4095 reads just
+/// inside the slack past the high limit and count 0 outside, so a jog
+/// that stops in the slack would cross it (Vernon 232 on #3034).
+#[test]
+fn a_seam_on_the_edge_of_the_gap_is_not_in_it() {
+    let a = axis(Role::Rotation, Direction::Forward, 0, -300.0, -1.05);
+    assert!(matches!(
+        a.reading(COUNTS_PER_TURN - 1),
+        Reading::Inside { .. }
+    ));
+    assert!(matches!(a.reading(0), Reading::Outside { .. }));
+    assert!(!a.seam_in_gap());
+}
