@@ -360,11 +360,13 @@ fn a_following_canceller_waits_for_r_then_takes_the_lines_out() {
     assert!(c.running(), "a new r is not warmed again");
 }
 
-/// The warm-up summed a sample at a time (Norm 161 on #3028) gives the
-/// amplitudes the whole fit at once gave, to the bit, so every saved
-/// take's route reads as before.
+/// The warm-up summed a sample at a time (Norm 161 on #3028) agrees with
+/// the whole fit at once, within 1e-12 of the largest amplitude: the
+/// same sums in the same order, though a platform's maths library can
+/// differ in the last bit between the two (2 ULP on macOS, Norm 161).
+/// The routes agree with each other to the bit: their parity tests.
 #[test]
-fn the_warm_up_summed_as_it_comes_is_the_whole_fit_to_the_bit() {
+fn the_warm_up_summed_as_it_comes_agrees_with_the_whole_fit() {
     let x = whined(28_800, 3.0, 1.0, 20.0, 0.003, 48_000);
     let steps: Vec<f64> = (1..=8)
         .map(|k| f64::from(k) * 1000.0 * (1.0 + 20e-6) / FS)
@@ -379,10 +381,11 @@ fn the_warm_up_summed_as_it_comes_is_the_whole_fit_to_the_bit() {
         by_line.add(v, &lines);
     }
     let want = fit(&x, &steps);
+    let most = want.iter().map(|a| a.norm()).fold(0.0, f64::max);
     for got in [sums.solve(), by_line.solve()] {
         for (a, b) in got.iter().zip(&want) {
-            assert_eq!(a.re.to_bits(), b.re.to_bits());
-            assert_eq!(a.im.to_bits(), b.im.to_bits());
+            assert!((a.re - b.re).abs() <= 1e-12 * most, "{a} for {b}");
+            assert!((a.im - b.im).abs() <= 1e-12 * most, "{a} for {b}");
         }
     }
 }
