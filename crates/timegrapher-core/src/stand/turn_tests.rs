@@ -359,3 +359,46 @@ fn release_switches_both_torques_off_where_the_stand_is() {
     assert_eq!(w.bus.bus().position(ROTATION), at);
     assert!(matches!(t.end_reading(), Err(TurnError::NoReading)));
 }
+
+/// A servo settles a count or two after its torque goes off (Vernon 232,
+/// Norm 164 on #3034). Settled 2 counts (0.18°) at dial up, measuring
+/// again there drives nothing, and dial down from there is a tilt alone:
+/// not tilt to level, a 0.18° rotation, and back (Vernon 236 on #3038).
+#[test]
+fn a_servo_settled_a_count_or_two_is_already_there() {
+    let (mut t, w, _) = wide();
+    t.turn_to(Position::CH).unwrap();
+    for id in [TILT, ROTATION] {
+        let at = w.bus.bus().position(id).unwrap();
+        assert!(w.bus.bus().turn_by_hand(id, at + 2));
+    }
+    w.turned();
+    let sent = w.packets();
+    t.turn_to(Position::CH).unwrap();
+    let after = w.bus.bus().sent()[sent..].to_vec();
+    assert!(after.iter().all(|p| p[4] != 0x03), "only reads: {after:?}");
+    let rotation = w.bus.bus().position(ROTATION);
+    t.turn_to(Position::CB).unwrap();
+    assert_eq!(w.bus.bus().position(ROTATION), rotation, "a tilt alone");
+    let turned = w.turned();
+    assert!(
+        !turned.is_empty() && turned.iter().all(|t| t.0 == TILT),
+        "{turned:?}"
+    );
+}
+
+/// A turn that fails leaves the stand at no position: no reading starts
+/// labelled with the last position while the watch is somewhere else
+/// (Vernon 236 on #3038).
+#[test]
+fn a_failed_turn_leaves_no_position_to_read() {
+    let (mut t, w, stand) = wide();
+    t.turn_to(Position::H3).unwrap();
+    let rot = stand.axis(Role::Rotation);
+    let gap = (0..COUNTS_PER_TURN)
+        .find(|&raw| matches!(rot.reading(raw), Reading::Outside { .. }))
+        .unwrap();
+    assert!(w.bus.bus().turn_by_hand(ROTATION, gap));
+    assert!(t.turn_to(Position::H6).is_err());
+    assert!(matches!(t.begin_reading(), Err(TurnError::NoReading)));
+}

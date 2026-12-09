@@ -11,7 +11,9 @@
 //! first, then tilts; leaving them it tilts back to 0 first. Every tilt a
 //! test makes then happens at 3D or 9D, about a level axis, and every pose on the
 //! way is one the upright positions already pass. A turn between dial up
-//! and dial down at the same rotation is a tilt alone.
+//! and dial down at the same rotation is a tilt alone. A servo within
+//! [`READBACK_DEG`] of where it is to go counts as there and isn't
+//! driven, so measuring again in place moves nothing.
 //!
 //! What this doesn't do yet: a stand taught position by position (#3030
 //! variant B, S8) has no [`Stand`]; S8 gives it a turn. Whether a move
@@ -22,7 +24,8 @@ use crate::session::Position;
 
 use super::controller::{ControlError, Controller};
 use super::geometry::{
-    Angles, Axis, PlanError, Reading, Role, Stand, StandError, Unreached, EDGE_SLACK_DEG,
+    Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached, COUNTS_PER_TURN,
+    EDGE_SLACK_DEG,
 };
 
 /// How far a servo may move while a reading is taken before the reading
@@ -190,7 +193,7 @@ impl Turner {
         // the rotation turns at, before anything moves.
         let planned = self.stand.plan(tilt, rotation, p)?;
         let to = self.stand.angles(p).map_err(StandError::Unreached)?;
-        let rotates = planned.rotation.travel_counts != 0;
+        let rotates = !there(&planned.rotation);
         if rotates {
             let axis = self.stand.axis(Role::Tilt);
             if axis.limits().place(0.0).is_none() {
@@ -212,7 +215,7 @@ impl Turner {
     }
 
     /// Move the servo playing `role` to `deg` from where it reads now, on
-    /// the way to `p`; a servo already there isn't driven.
+    /// the way to `p`; a servo already there ([`there`]) isn't driven.
     fn go(&mut self, role: Role, deg: f64, p: Position) -> Result<(), TurnError> {
         let axis = *self.stand.axis(role);
         let present = self.controller.read(self.id(role))?;
@@ -234,7 +237,7 @@ impl Turner {
                 }),
             })
         })?;
-        if mv.travel_counts != 0 {
+        if !there(&mv) {
             self.controller.run(self.id(role), &mv)?;
         }
         Ok(())
@@ -296,6 +299,15 @@ impl Turner {
         self.reading = None;
         self.controller.release().map_err(TurnError::from)
     }
+}
+
+/// Whether a servo planned to make `mv` is already where it is to go:
+/// within [`READBACK_DEG`], the drift a reading accepts unflagged. A
+/// servo settles a count or two after its torque goes off (Vernon 232,
+/// Norm 164 on #3034), so an exact count would make a Redo at dial up
+/// tilt the watch to level and back (Vernon 236 on #3038).
+fn there(mv: &Move) -> bool {
+    f64::from(mv.travel_counts).abs() * 360.0 / f64::from(COUNTS_PER_TURN) <= READBACK_DEG
 }
 
 /// How far a servo set up as `axis` moved from raw count `from` to `to`,
