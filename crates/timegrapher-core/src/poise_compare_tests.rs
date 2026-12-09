@@ -1325,6 +1325,18 @@ fn a_stop_read_twice_is_one_angle_and_gets_no_comparison() {
         "Needs 5 upright positions to fit; this take has 4"
     );
     assert!(poise::shown_fit(short.iter().map(|r| (r.position, &r.measurement))).is_none());
+    // Two such states, neither covering the dial, are no poise test:
+    // no comparison at all.
+    let both: Vec<_> = [Some(0.0), Some(24.0)]
+        .into_iter()
+        .flat_map(|w| {
+            short.iter().map(move |r| crate::session::Reading {
+                wind_h: w,
+                ..r.clone()
+            })
+        })
+        .collect();
+    assert!(compare_states(&both, None).is_none());
     readings.extend(short);
     let c = compare_states(&readings, None).unwrap();
     assert_eq!(

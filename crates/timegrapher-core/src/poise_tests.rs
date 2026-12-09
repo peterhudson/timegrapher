@@ -939,8 +939,15 @@ fn the_wave_shows_from_five_angles_with_no_gap_over_180() {
     assert!(!shows(&[359.6, 0.3, 90.0, 180.0, 270.0]));
     // 1.5° apart is past the read-back: two angles.
     assert!(shows(&[0.0, 1.5, 90.0, 180.0, 270.0]));
-    // Angles past a turn are the same stops.
+    // Angles past a turn, or below 0°, are the same stops, mixed with
+    // ones within a turn too.
     assert!(shows(&[360.0, 405.0, 450.0, 495.0, 540.0]));
+    assert!(shows(&[0.0, 45.0, 90.0, 495.0, 540.0]));
+    assert!(shows(&[-45.0, 0.0, 45.0, 90.0, 135.0]));
+    // Exactly the read-back apart is one angle, as the stand counts a
+    // stop within it as there.
+    assert_eq!(angles(&at_angles(&[0.0, 1.0, 90.0, 180.0, 270.0])), 4);
+    assert_eq!(angles(&at_angles(&[0.0, 1.5, 90.0, 180.0, 270.0])), 5);
     // A stop with no rate is not in the fit, so not in the count.
     let mut no_rate = at_angles(&[0.0, 45.0, 90.0, 135.0, 180.0]);
     no_rate[2].rate_s_per_day = f64::NAN;
