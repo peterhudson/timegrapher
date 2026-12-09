@@ -227,18 +227,9 @@ pub(crate) fn path() -> Option<PathBuf> {
 }
 
 /// The lock held while the store file `p` is read, changed and written,
-/// creating its folder; keyed by the file's full path.
+/// creating its folder: [`crate::temp_lock::file`], as the clock store's.
 fn lock(p: &Path) -> Result<fs::File, String> {
-    let dir = match p.parent().filter(|d| !d.as_os_str().is_empty()) {
-        Some(d) => d,
-        None => Path::new("."),
-    };
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let dir = fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut key = dir.as_os_str().as_encoded_bytes().to_vec();
-    key.push(0);
-    key.extend_from_slice(p.file_name().unwrap_or_default().as_encoded_bytes());
-    crate::temp_lock::hold("stands", &key)
+    crate::temp_lock::file("stands", p)
 }
 
 impl StandStore {

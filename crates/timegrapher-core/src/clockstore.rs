@@ -202,16 +202,7 @@ fn user_path() -> Result<PathBuf, String> {
 /// takes no lock: the store is replaced whole, so it reads the store
 /// before a change or after it.
 fn lock(p: &Path) -> Result<fs::File, String> {
-    let dir = match p.parent().filter(|d| !d.as_os_str().is_empty()) {
-        Some(d) => d,
-        None => Path::new("."),
-    };
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let dir = fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut key = dir.as_os_str().as_encoded_bytes().to_vec();
-    key.push(0);
-    key.extend_from_slice(p.file_name().unwrap_or_default().as_encoded_bytes());
-    crate::temp_lock::hold("clocks", &key)
+    crate::temp_lock::file("clocks", p)
 }
 
 /// A recording's provenance sidecar: its own name with `.json` added.
