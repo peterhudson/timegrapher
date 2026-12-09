@@ -919,6 +919,89 @@ fn quick_listen_keeps_its_take_in_unsorted_until_filed() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// A take kept at Stop, then moved to another watch while stopped: the
+/// Bench names that watch, and the take is still saved, so the status bar
+/// says "Saved" and Listen asks nothing; an edit made after still shows
+/// as unsaved (#3043).
+#[test]
+fn a_saved_take_moved_to_another_watch_is_still_saved() {
+    let base = std::env::temp_dir().join(format!("tg-app-3043-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("Timegrapher Data");
+    let mut lib = library::Library::create(&root).unwrap();
+    lib.add(&library::Watch::new("YM42")).unwrap();
+    lib.add(&library::Watch::new("Other")).unwrap();
+    let id = |name: &str| lib.find(name).unwrap().watch.id.clone();
+    let (ym42, other) = (id("YM42"), id("Other"));
+    drop(lib);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(root.clone()));
+    app.pick_watch(&ym42);
+    // 20 s of sound as a run would keep it (no device is opened).
+    app.bench.session.listen();
+    let info = app.info("", 48000, 16);
+    let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
+    r.write(&timegrapher_core::capture::Block {
+        samples: vec![0.0; 48000 * 20],
+        at: std::time::SystemTime::now(),
+    })
+    .unwrap();
+    app.bench.session.recorder = Some(r);
+    // Stopped as a run's Stop leaves it (no device to release here).
+    app.bench.session.pause(20.0).unwrap().unwrap();
+    app.stop_listening();
+    app.wait_for_save();
+    app.poll();
+    assert!(app.bench.session.paused() && !app.streams());
+    let state = |app: &TimegrapherApp| {
+        let r = app.bench.session.recorder.as_ref().expect("the recorder");
+        app.recording_state(r, &theme::LIGHT).0
+    };
+    let kept = app
+        .bench
+        .session
+        .saved_to()
+        .expect("kept at Stop")
+        .to_path_buf();
+    assert_eq!(state(&app), "Saved");
+    assert!(!app.needs_save_confirmation());
+
+    app.watches_view.take_readings.wait();
+    app.move_take(&kept, &other);
+    app.poll();
+    let moved = root
+        .join("Other")
+        .join(library::TAKES)
+        .join(file_name(&kept));
+    assert_eq!(app.bench.session.saved_to(), Some(moved.as_path()));
+    assert_eq!(app.bench.take.watch, "Other");
+    let m: Manifest =
+        toml::from_str(&std::fs::read_to_string(moved.join(MANIFEST)).unwrap()).unwrap();
+    assert_eq!(m.watch.as_deref(), Some("Other"));
+    assert_eq!(state(&app), "Saved", "{:?}", app.message);
+    assert!(
+        !app.metadata_unsaved(),
+        "nothing was changed after the move"
+    );
+    assert!(!app.needs_save_confirmation(), "Listen asks nothing");
+
+    // An edit after the move still shows as unsaved.
+    app.bench.take.calibre = "Another".into();
+    assert_eq!(state(&app), "Settings not saved");
+    assert!(app.needs_save_confirmation());
+    // Moved back with that edit unsaved: the move saves only the watch,
+    // so the edit still shows.
+    app.watches_view.take_readings.wait();
+    app.move_take(&moved, &ym42);
+    app.poll();
+    assert_eq!(app.bench.take.watch, "YM42");
+    assert_eq!(state(&app), "Settings not saved");
+    app.bench.take.calibre = String::new();
+    assert_eq!(state(&app), "Saved");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// A take of the watch picked is saved into it at Stop; New Take asks
 /// before unsaved sound goes; Keep in a Watch… saves a Quick Listen
 /// take into the watch picked from its menu.

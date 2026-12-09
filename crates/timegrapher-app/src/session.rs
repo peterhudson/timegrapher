@@ -1099,6 +1099,15 @@ impl Session {
         }
     }
 
+    /// The saved take moved into the watch `name`: its session file names
+    /// that watch now, so the Bench's watch following it is no edit
+    /// (#3043). Every other input keeps its saved value.
+    pub fn watch_moved(&mut self, name: &str) {
+        if let Some(saved) = &mut self.saved_metadata {
+            saved.key.watch = name.to_string();
+        }
+    }
+
     /// Kept sound not in the last saved copy, seconds.
     pub fn unsaved_s(&self) -> f64 {
         match &self.recorder {
