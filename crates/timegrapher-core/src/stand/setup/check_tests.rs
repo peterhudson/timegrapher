@@ -719,3 +719,23 @@ fn a_free_jog_that_fails_while_it_recentres_keeps_the_zero_true_or_forgets_it() 
     }
     assert!(failed > 0 && forgotten > 0, "{forgotten} of {failed}");
 }
+
+#[test]
+fn roles_swapped_after_match_go_back_to_matching_jogs() {
+    // Something Else, then Motors with the roles the other way round: the
+    // sheet is at Match again, so a jog moves the servo, not a free jog
+    // with no direction (Vernon 245).
+    let p = scratch("swap-jogs");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    assert!(s.angles().is_some());
+    s.keep_roles(Roles {
+        rotation: LOW,
+        tilt: HIGH,
+    })
+    .unwrap();
+    assert_eq!(s.angles(), None, "not matched until It Matches again");
+    assert_eq!(s.jog(Role::Rotation, 5.0), Ok(true));
+    assert_eq!(position(&bus, LOW), 2048 + 57);
+    s.matched().unwrap();
+    assert!(s.angles().is_some());
+}
