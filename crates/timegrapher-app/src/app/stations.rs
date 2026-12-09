@@ -98,13 +98,13 @@ impl TimegrapherApp {
     }
 
     /// Add Station: a new station named "Station N" by the first number
-    /// no station has, on the first microphone listed that no station
+    /// no station is shown as, on the first microphone listed that no station
     /// has, none when every one is taken or none are listed yet.
     pub(super) fn add_station(&mut self) {
         let n = (1..)
             .find(|n| {
                 let name = Station::named(*n).name;
-                !self.stations.iter().any(|s| s.name.trim() == name)
+                !(0..self.stations.len()).any(|j| self.station_title(j) == name)
             })
             .unwrap_or(1);
         let new = self.stations.len();
@@ -215,11 +215,17 @@ impl TimegrapherApp {
     /// that microphone, and Remove Station. True when Remove is pressed.
     fn other_station_group(&mut self, ui: &mut egui::Ui, i: usize) -> bool {
         let mut remove = false;
+        // Until several benches listen (#1862 PR 6 on), only the bench's
+        // station does: said under each other one (Hugh 144).
+        let later = format!(
+            "Kept for later. For now only {} listens.",
+            self.station_title(self.bench.station)
+        );
         theme::group(ui, &self.station_title(i), None, |g| {
             self.station_name_row(g, i);
             g.row_under(
                 "Microphone",
-                theme::Caption::Text("The input this station's watch sits on."),
+                theme::Caption::Text(&later),
                 OTHER_MIC_HINT,
                 |ui| self.station_menu(ui, ui.available_width(), true, i),
             );
@@ -305,10 +311,10 @@ const OTHER_MIC_HINT: &str =
      greyed out.";
 
 const ADD_STATION_HINT: &str =
-    "Add a station: another microphone, with its own name, for another watch";
+    "Add a station for another watch, on the first microphone no station has yet";
 
-const REMOVE_HINT: &str =
-    "Remove this station: its name and microphone choice. Nothing recorded is touched.";
+const REMOVE_HINT: &str = "Forget this station's name and microphone choice. Nothing recorded is \
+                           touched.";
 
 #[cfg(test)]
 mod tests {
@@ -455,6 +461,14 @@ mod tests {
         // An empty name reads as its number.
         app.stations[0].name = "  ".into();
         assert_eq!(app.station_title(0), "Station 1");
+        // A station shown by its number keeps that number from Add
+        // Station (Hugh 144): cleared, Station 2 is still "Station 2".
+        let mut app = three();
+        app.add_station();
+        app.stations[1].name = String::new();
+        app.add_station();
+        assert_eq!(app.station_title(1), "Station 2");
+        assert_eq!(app.station_title(2), "Station 3");
     }
 
     /// The page: the bench's station, Add Station adding a group of its
@@ -511,6 +525,11 @@ mod tests {
         let text = painted_text(&out);
         assert!(text.lines().any(|l| l == "Station 2"), "{text}");
         assert!(text.lines().any(|l| l == "Level: Station 1"), "{text}");
+        assert!(
+            text.lines()
+                .any(|l| l == "Kept for later. For now only Station 1 listens."),
+            "{text}"
+        );
         assert!(text.lines().any(|l| l == "B Mic"), "{text}");
         for e in click(&out, "Remove Station") {
             frame(&mut app, e);

@@ -2232,10 +2232,11 @@ microphone (greyed until one is chosen). The station the bench listens
 for has **Show Every Input** too; every other has **Remove Station**,
 which forgets its name and microphone choice and touches nothing
 recorded. Then **Add Station**: a station named "Station N" by the first
-number no station has, on the first microphone listed that no station
+number no station is shown as, on the first microphone listed that no station
 has, none when every one is taken or none are listed yet. Until bench
 tabs (#1862), only the bench's station listens; the others are kept with
-the settings. Each station keeps its own name, microphone and whether
+the settings, and each other station's Microphone caption says so ("Kept
+for later. For now only Station 1 listens."). Each station keeps its own name, microphone and whether
 its microphone is set up (Set Up the Microphone, below); Automatic Gain,
 Reduce USB Whine and the kept clocks stay kept by input, so they follow
 a microphone to whichever station has it. Settings kept before Stations
