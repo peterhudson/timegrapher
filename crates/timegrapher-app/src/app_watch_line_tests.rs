@@ -270,7 +270,7 @@ fn a_watch_picked_or_added_over_a_quick_listen_keeps_it_listening() {
     // A Quick Listen listening, with 30 s of sound not saved.
     let listen = |app: &mut TimegrapherApp, dir: &str| {
         assert!(app.quick_listen_ready(true));
-        app.session.listen();
+        app.bench.session.listen();
         let tx = super::tests::queued_capture(app, &base);
         let info = app.info("Quick", 48000, 16);
         let mut r = Recorder::start(&base.join(dir), info).unwrap();
@@ -279,14 +279,14 @@ fn a_watch_picked_or_added_over_a_quick_listen_keeps_it_listening() {
             at: std::time::SystemTime::now(),
         })
         .unwrap();
-        app.session.recorder = Some(r);
+        app.bench.session.recorder = Some(r);
         assert!(app.running() && app.quick_unsaved() && app.line_pick_asks());
         tx
     };
     let kept_in = |app: &TimegrapherApp, name: &str| {
         assert_eq!(app.confirm, None, "nothing asked");
         assert!(app.running(), "listening goes on");
-        assert!(app.session.recorder.is_some(), "its sound is kept");
+        assert!(app.bench.session.recorder.is_some(), "its sound is kept");
         assert!(!app.bench.recording.quick_listen);
         assert_eq!(app.bench.take.watch, name);
         assert_eq!(
@@ -617,8 +617,8 @@ fn the_status_bar_names_no_watch_quick_listen_however_it_was_reached() {
     assert_eq!(app.status_words(), "New Take · Pepsi · Not Started");
     // A take on show, put away by picking No Watch on the line.
     app.reset_session(48000, "test".into());
-    app.session.listen();
-    app.session.set_state(session::State::Paused {
+    app.bench.session.listen();
+    app.bench.session.set_state(session::State::Paused {
         since: Instant::now(),
     });
     app.line_pick(None, true);
@@ -631,7 +631,7 @@ fn the_watch_line_asks_before_putting_away_unsaved_sound() {
     let (mut app, base) = line_app("ask", &["Pepsi"], None);
     let pepsi = watch_id(&app, "Pepsi");
     app.bench.recording.quick_listen = true;
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -639,8 +639,8 @@ fn the_watch_line_asks_before_putting_away_unsaved_sound() {
         at: std::time::SystemTime::now(),
     })
     .unwrap();
-    app.session.recorder = Some(r);
-    app.session.set_state(session::State::Listening);
+    app.bench.session.recorder = Some(r);
+    app.bench.session.set_state(session::State::Listening);
     // Stopped as the Listen card's Stop does.
     app.stop_listening();
     app.wait_for_save();
@@ -653,14 +653,14 @@ fn the_watch_line_asks_before_putting_away_unsaved_sound() {
         let _ = ctx.run(screen(), |ctx| app.confirm_dialog(ctx));
     }
     assert_eq!(app.confirm, Some(Confirm::PickWatch(Some(pepsi.clone()))));
-    assert!(app.open_watch().is_none() && app.session.recorder.is_some());
+    assert!(app.open_watch().is_none() && app.bench.session.recorder.is_some());
     // Cancel: nothing changes.
     app.confirm = None;
-    assert!(app.open_watch().is_none() && app.session.recorder.is_some());
+    assert!(app.open_watch().is_none() && app.bench.session.recorder.is_some());
     // Don't Save.
     app.line_pick(Some(pepsi), true);
     assert!(
-        app.session.recorder.is_none(),
+        app.bench.session.recorder.is_none(),
         "the sound went, as answered"
     );
     assert_eq!(app.open_watch().unwrap().watch.name, "Pepsi");
@@ -834,7 +834,7 @@ fn a_take_of_a_watch_asks_about_quick_listens_sound() {
     drop(lib);
     let mut app = synthetic(5.0, 0.0);
     app.use_library(Some(root.clone()));
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("Quick", 48000, 16);
     let mut r = Recorder::start(&base.join("scratch"), info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -842,8 +842,8 @@ fn a_take_of_a_watch_asks_about_quick_listens_sound() {
         at: std::time::SystemTime::now(),
     })
     .unwrap();
-    app.session.recorder = Some(r);
-    app.session.set_state(session::State::Paused {
+    app.bench.session.recorder = Some(r);
+    app.bench.session.set_state(session::State::Paused {
         since: Instant::now(),
     });
     app.bench.recording.quick_listen = true;
@@ -872,10 +872,10 @@ fn a_take_of_a_watch_asks_about_quick_listens_sound() {
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.confirm_dialog(ctx));
     }
     assert_eq!(app.confirm, Some(Confirm::NewTake(NewTake::Listen)));
-    assert!(app.session.recorder.is_some(), "nothing let go yet");
+    assert!(app.bench.session.recorder.is_some(), "nothing let go yet");
     app.confirm = None;
     app.start_reserve();
-    assert!(app.session.recorder.is_some() && app.bench.test.reserve.is_none());
+    assert!(app.bench.session.recorder.is_some() && app.bench.test.reserve.is_none());
     // Start Test asks the same question.
     assert_eq!(app.confirm, Some(Confirm::ReserveStart));
     for _ in 0..2 {
@@ -897,7 +897,7 @@ fn quick_listen_sound_goes_without_asking() {
     let base = std::env::temp_dir().join(format!("tg-app-quick-go-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let mut app = synthetic(5.0, 0.0);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("Quick", 48000, 16);
     let mut r = Recorder::start(&base, info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -905,8 +905,8 @@ fn quick_listen_sound_goes_without_asking() {
         at: std::time::SystemTime::now(),
     })
     .unwrap();
-    app.session.recorder = Some(r);
-    app.session.set_state(session::State::Paused {
+    app.bench.session.recorder = Some(r);
+    app.bench.session.set_state(session::State::Paused {
         since: Instant::now(),
     });
     app.bench.recording.quick_listen = true;
@@ -1096,10 +1096,11 @@ fn the_cards_keep_their_height_whatever_they_show() {
     assert!(reading.reading().is_some());
     let mut settling = synthetic(60.0, 0.0);
     settling
+        .bench
         .session
         .load(&[(0.0, Position::DialUp), (55.0, Position::DialDown)], &[]);
     settling.bench.take.position = Position::DialDown;
-    settling.session.start_settle(55.0);
+    settling.bench.session.start_settle(55.0);
     let mut masked = synthetic(60.0, 0.0);
     masked.mask(5.0, 30.0);
     let noise = noisy_app();
@@ -1253,7 +1254,7 @@ fn a_refused_pick_is_not_still_said_once_a_pick_works() {
     app.bench.keeping.opened_path.clear();
     let said = |app: &TimegrapherApp| app.message.as_ref().map(|(m, _)| m.clone());
     for unsorted in [false, true] {
-        app.session.listen();
+        app.bench.session.listen();
         let _tx = super::tests::queued_capture(&mut app, &base);
         assert!(app.running());
         let (pick, words): (&dyn Fn(&mut TimegrapherApp), _) = if unsorted {
@@ -1276,7 +1277,7 @@ fn a_refused_pick_is_not_still_said_once_a_pick_works() {
     // Either refusal goes once the other pick works: Unsorted Takes
     // refused, then a watch picked, and the other way round (Trevor).
     for watch_after in [true, false] {
-        app.session.listen();
+        app.bench.session.listen();
         let _tx = super::tests::queued_capture(&mut app, &base);
         if watch_after {
             app.pick_unsorted();
@@ -1380,8 +1381,8 @@ fn a_take_is_recording_only_while_its_microphone_runs() {
         .join("Pepsi")
         .join(library::TAKES)
         .join("2026-11-19 05.40");
-    let metadata = app.session.metadata_snapshot(app.save_metadata());
-    app.session.mark_saved(1.0, dir.clone(), metadata);
+    let metadata = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(1.0, dir.clone(), metadata);
     let take = library::Take {
         name: "2026-11-19 05.40".into(),
         bytes: 96_000,
@@ -1409,12 +1410,12 @@ fn a_take_is_recording_only_while_its_microphone_runs() {
     assert_eq!(app.watches_view.take_readings.of(&dir), None);
 
     app.stop();
-    assert!(app.session.paused());
+    assert!(app.bench.session.paused());
     assert_eq!(app.take_held(), Some(dir.clone()));
     assert_eq!(app.take_writing(), None);
     app.want_take_readings(&e, &ctx);
     assert!(app.watches_view.take_readings.of(&dir).is_some());
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(base);
 }
 

@@ -131,7 +131,7 @@ impl TimegrapherApp {
     /// when on, is hearing it: the one rule for `tend_hearing` and the
     /// icon's hover (Hugh 115 on #2863).
     pub(super) fn mic_heard_now(&self) -> bool {
-        self.running() && self.session.mic()
+        self.running() && self.bench.session.mic()
     }
 
     /// Keep the microphone heard while the headphones icon is on and a

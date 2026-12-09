@@ -16,7 +16,7 @@ impl TimegrapherApp {
             .map(|m| m.1)
             .chain(self.bench.test.guided_unused.iter().map(|u| u.1))
             .fold(began, f64::max);
-        self.session.note_test(began, end);
+        self.bench.session.note_test(began, end);
     }
 
     /// Begin the Positions Test, listening first if need be, with the
@@ -101,8 +101,10 @@ impl TimegrapherApp {
             (_, Some(full)) => guided::Test::after(full),
             (_, None) => guided::Test::new(),
         };
-        self.bench.test.guided =
-            Some(test.timed(self.session.settle_len(), self.bench.test.guided_measure_s));
+        self.bench.test.guided = Some(test.timed(
+            self.bench.session.settle_len(),
+            self.bench.test.guided_measure_s,
+        ));
         self.bench.test.positions_take = true;
         self.bench.test.guided_unused.clear();
         self.bench.test.guided_measured.clear();
@@ -358,7 +360,8 @@ impl TimegrapherApp {
     /// Where the test's files are offered first: beside the saved take,
     /// or the folder Save offers.
     pub(super) fn guided_dir(&self) -> PathBuf {
-        self.session
+        self.bench
+            .session
             .saved_to()
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| PathBuf::from(&self.bench.keeping.save_dir))
@@ -495,12 +498,12 @@ impl TimegrapherApp {
         };
         theme::tool_field(ui, "Settle", settle_hint, |ui| {
             ui.add_enabled_ui(!running, |ui| {
-                let mut v = self.session.settle_len();
+                let mut v = self.bench.session.settle_len();
                 let a = fields::entry(ui, "settle", &mut v, guided::SETTLE_RANGE, &DURATION, 48.0);
                 let b = fields::presets(ui, "settle-presets", &mut v, &SETTLES, fields::duration);
                 if a || b {
                     // Every settle band redraws, and the table with it.
-                    self.session.resettle(v);
+                    self.bench.session.resettle(v);
                     self.positions_moved(self.bench.take.position);
                 }
             })
@@ -736,6 +739,7 @@ impl TimegrapherApp {
         // as opened; before it is saved, the test's own start, named the
         // same way.
         let saved = self
+            .bench
             .session
             .saved_to()
             .map(Path::to_path_buf)
@@ -846,7 +850,7 @@ impl TimegrapherApp {
             self.bench.test.guided_saved.as_ref(),
             free.as_ref().map(|f| (f, &marks)),
             live.as_ref(),
-            self.session.settle_len(),
+            self.bench.session.settle_len(),
             self.open_watch().is_some(),
             note.as_deref(),
             (

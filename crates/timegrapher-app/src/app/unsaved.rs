@@ -96,7 +96,13 @@ impl TimegrapherApp {
     /// whole, once that copy is kept as FLAC (#2040): listening does it as
     /// it writes, this does it after a Stop.
     pub(super) fn tidy_recording(&mut self) {
-        let Some(r) = self.session.recorder.as_mut().filter(|r| r.releasing()) else {
+        let Some(r) = self
+            .bench
+            .session
+            .recorder
+            .as_mut()
+            .filter(|r| r.releasing())
+        else {
             return;
         };
         if let Err(e) = r.tidy() {
@@ -113,7 +119,7 @@ impl TimegrapherApp {
             return false;
         }
         // The status bar says so too, not "Saved" beside it (#2052).
-        if let Some(r) = self.session.recorder.as_mut() {
+        if let Some(r) = self.bench.session.recorder.as_mut() {
             r.look_at_saved_copy();
         }
         self.error(format!("This sound can't be saved\n{HOURS_GONE}"));
@@ -129,7 +135,7 @@ impl TimegrapherApp {
     pub(super) fn stream_tick(&mut self) {
         if self.bench.keeping.saving.is_some()
             || !self.streams()
-            || self.session.unsaved_s() < STREAM_EVERY_S
+            || self.bench.session.unsaved_s() < STREAM_EVERY_S
         {
             return;
         }
@@ -138,6 +144,7 @@ impl TimegrapherApp {
                 return;
             }
             let gone = self
+                .bench
                 .session
                 .recorder
                 .as_ref()
@@ -176,7 +183,8 @@ impl TimegrapherApp {
     /// removed) means the take can't be carried on whole, so Listen
     /// starts a new one rather than resuming.
     pub(super) fn saved_hours_reachable(&self) -> bool {
-        self.session
+        self.bench
+            .session
             .recorder
             .as_ref()
             .is_none_or(Recorder::hours_reachable)
@@ -240,7 +248,7 @@ impl TimegrapherApp {
         let entries = first.map_or_else(Vec::new, |f| {
             r.stretches(
                 &f,
-                self.session.settle_len(),
+                self.bench.session.settle_len(),
                 length_s.unwrap_or(f64::INFINITY),
             )
         });

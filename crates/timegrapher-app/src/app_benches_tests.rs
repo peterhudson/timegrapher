@@ -1,0 +1,269 @@
+//! Several benches (#1862, M6): each station's bench records, locks on to
+//! its own watch's beat and guards its own take, whether it shows or not.
+
+use super::tests::quiet_input;
+use super::*;
+use std::sync::mpsc::Sender;
+use timegrapher_core::synth::{generate, SynthConfig};
+
+/// An app with a second station and a bench for it, not shown.
+fn two_benches() -> TimegrapherApp {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    app
+}
+
+/// Bench `i` listening, its take recorded under `base`, to what the
+/// returned sender sends.
+fn listening(app: &mut TimegrapherApp, i: usize, base: &Path) -> Sender<Event> {
+    app.with_bench(i, |a| {
+        a.reset_session(48000, "test".into());
+        a.bench.session.listen();
+        a.bench.session.recorder =
+            Some(Recorder::start(&base.join("live"), a.info("test", 48000, 16)).unwrap());
+        let (capture, tx) = quiet_input(base);
+        a.bench.recording.capture = Some(capture);
+        a.bench.recording.opened_at = Instant::now();
+        tx
+    })
+    .unwrap()
+}
+
+/// `seconds` of a watch beating `bph`, sent as a microphone sends it.
+fn send_watch(tx: &Sender<Event>, bph: u32, seconds: f64) {
+    let cfg = SynthConfig {
+        duration_s: seconds,
+        bph,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    for (k, b) in audio.samples.chunks(960).enumerate() {
+        let at = std::time::UNIX_EPOCH + Duration::from_millis(1000 + 20 * k as u64);
+        tx.send(Event::Audio(capture::Block {
+            samples: b.to_vec(),
+            at,
+        }))
+        .unwrap();
+    }
+}
+
+/// Each bench's seconds recorded, in tab order.
+fn recorded(app: &mut TimegrapherApp) -> Vec<f64> {
+    (0..app.bench_count())
+        .map(|i| {
+            app.with_bench(i, |a| {
+                a.bench
+                    .session
+                    .recorder
+                    .as_ref()
+                    .map_or(0.0, Recorder::duration_s)
+            })
+            .unwrap()
+        })
+        .collect()
+}
+
+fn base(name: &str) -> PathBuf {
+    let b = std::env::temp_dir().join(format!("otg-app-benches-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&b);
+    b
+}
+
+/// Two stations heard at once, each its own watch: each bench locks on to
+/// its own beat rate, the one not on show as well as the one on show
+/// (Peter, 2 Dec: with several mics, only the recording mic's watch is
+/// locked).
+#[test]
+fn each_bench_locks_on_to_its_own_watch() {
+    let b = base("lock");
+    let mut app = two_benches();
+    let (b0, b1) = (b.join("0"), b.join("1"));
+    let tx0 = listening(&mut app, 0, &b0);
+    let tx1 = listening(&mut app, 1, &b1);
+    send_watch(&tx0, 21600, 20.0);
+    send_watch(&tx1, 28800, 20.0);
+    for i in 0..app.bench_count() {
+        while app.pump_bench(i).unwrap() > 0 {}
+    }
+    let locked: Vec<_> = (0..2)
+        .map(|i| app.with_bench(i, |a| a.bench.take.locked_bph).unwrap())
+        .collect();
+    let saved = recorded(&mut app);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert_eq!(locked, [Some(21600), Some(28800)]);
+    assert!(saved.iter().all(|s| (s - 20.0).abs() < 1e-6), "{saved:?}");
+}
+
+/// A bench not on show keeps recording with no frames drawn: the
+/// listening thread takes in every bench's sound, not only the one on
+/// show's (#1830: a hidden bench runs its recorder).
+#[test]
+fn a_bench_not_on_show_records_without_frames() {
+    let b = base("hidden");
+    let mut app = two_benches();
+    let tx = listening(&mut app, 1, &b);
+    let shell = crate::pump::Shell::new(app);
+    for k in 0..250u64 {
+        tx.send(Event::Audio(capture::Block {
+            samples: vec![0.0; 960],
+            at: std::time::UNIX_EPOCH + Duration::from_millis(2000 + 20 * k),
+        }))
+        .unwrap();
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let saved = loop {
+        let saved = recorded(&mut shell.app());
+        if saved[1] >= 5.0 - 1e-6 || Instant::now() > deadline {
+            break saved;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    drop(shell);
+    drop(tx);
+    let _ = std::fs::remove_dir_all(&b);
+    assert!((saved[1] - 5.0).abs() < 1e-6, "{saved:?}");
+    assert_eq!(saved[0], 0.0, "the bench on show heard nothing");
+}
+
+/// A take recorded on a bench not on show can't be deleted, moved or kept
+/// as its analysis from the Watches view, and the Watches folder holding
+/// it can't be moved, as for the bench on show (#1862).
+#[test]
+fn a_take_recorded_on_a_bench_not_on_show_is_busy() {
+    let b = base("busy");
+    let take = b.join("Takes").join("2026-12-09 08.00");
+    let mut app = two_benches();
+    let _tx = listening(&mut app, 1, &b);
+    let quiet = (app.take_busy(&take, false), app.move_wait(&b));
+    // Saved into its take as it goes, as a kept take is.
+    app.with_bench(1, |a| {
+        let m = a.bench.session.metadata_snapshot(a.save_metadata());
+        a.bench.session.mark_saved(1.0, take.clone(), m);
+    });
+    let busy = [false, true].map(|keep| app.take_busy(&take, keep));
+    let moving = app.move_wait(&b);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert_eq!(quiet, (None, None), "nothing saved into it yet");
+    assert_eq!(
+        busy,
+        [0, 1].map(|_| Some(crate::take_note::RECORDING.to_string()))
+    );
+    assert!(
+        moving.is_some_and(|m| m.contains("being recorded")),
+        "{moving:?}"
+    );
+}
+
+/// Benches keep their tab order however they are shown, and each keeps
+/// its own station and take.
+#[test]
+fn benches_keep_their_order_and_their_own_takes() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.add_station();
+    app.add_station();
+    assert_eq!(app.add_bench(1), Some(1));
+    assert_eq!(app.add_bench(2), Some(2));
+    assert_eq!(app.add_bench(2), None, "one bench a station");
+    assert_eq!(app.add_bench(3), None, "no such station");
+    app.with_bench(1, |a| a.bench.take.watch = "One".into());
+    app.with_bench(2, |a| a.bench.take.watch = "Two".into());
+    let order = |a: &mut TimegrapherApp| -> Vec<(usize, String)> {
+        (0..a.bench_count())
+            .map(|i| {
+                a.with_bench(i, |a| (a.bench.station, a.bench.take.watch.clone()))
+                    .unwrap()
+            })
+            .collect()
+    };
+    let first = order(&mut app);
+    for shown in [2, 0, 1, 2, 1, 0] {
+        app.show_bench(shown);
+        assert_eq!(app.bench.station, shown);
+        assert_eq!(order(&mut app), first, "shown {shown}");
+    }
+    assert_eq!(first[2], (2, "Two".to_string()));
+}
+
+/// A new bench is read with the Settle, Measure, Ten Positions and Average
+/// Over set now, listens on its station's own microphone, and a station a
+/// bench listens for can't be removed; one before it moves the benches
+/// after it down.
+#[test]
+fn a_new_bench_listens_on_its_station_with_the_settings_set_now() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.set_positions_times(30.0, 90.0);
+    app.bench.test.ten_positions = true;
+    app.set_average(AVERAGES[0]);
+    app.add_station();
+    app.add_station();
+    app.stations[2].mic = Some("coreaudio:c".into());
+    assert_eq!(app.add_bench(2), Some(1));
+    let got = app
+        .with_bench(1, |a| {
+            (
+                a.bench.session.settle_len(),
+                a.bench.test.guided_measure_s,
+                a.bench.test.ten_positions,
+                a.bench.take.average_s,
+                a.bench.recording.device.clone(),
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        got,
+        (30.0, 90.0, true, AVERAGES[0], Some("coreaudio:c".into()))
+    );
+    // Picked on the bench, kept for the station.
+    app.with_bench(1, |a| a.bench.recording.device = Some("coreaudio:d".into()));
+    assert_eq!(app.stations_kept()[2].mic.as_deref(), Some("coreaudio:d"));
+    app.remove_station(2);
+    assert_eq!(app.stations.len(), 3, "its bench listens");
+    app.remove_station(1);
+    assert_eq!(app.stations.len(), 2);
+    assert_eq!(app.with_bench(1, |a| a.bench.station), Some(1));
+    assert_eq!(app.station_mic(1), Some("coreaudio:d"));
+}
+
+/// Quitting keeps a bench not on show's unsaved sound for the next start
+/// to offer back, even when the bench on show's was let go at Close: that
+/// answer was about the bench on show (#1862).
+#[test]
+fn quitting_keeps_a_bench_not_on_shows_sound() {
+    let b = base("quit");
+    let mut app = two_benches();
+    let (b0, b1) = (b.join("0"), b.join("1"));
+    let tx0 = listening(&mut app, 0, &b0);
+    let tx1 = listening(&mut app, 1, &b1);
+    for tx in [&tx0, &tx1] {
+        for k in 0..500u64 {
+            tx.send(Event::Audio(capture::Block {
+                samples: vec![0.0; 960],
+                at: std::time::UNIX_EPOCH + Duration::from_millis(2000 + 20 * k),
+            }))
+            .unwrap();
+        }
+    }
+    let dirs: Vec<PathBuf> = (0..2)
+        .map(|i| {
+            app.with_bench(i, |a| {
+                a.bench
+                    .session
+                    .recorder
+                    .as_ref()
+                    .unwrap()
+                    .dir()
+                    .to_path_buf()
+            })
+            .unwrap()
+        })
+        .collect();
+    app.may_close = true;
+    eframe::App::on_exit(&mut app, None);
+    let there: Vec<bool> = dirs.iter().map(|d| d.exists()).collect();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert_eq!(there, [false, true]);
+}

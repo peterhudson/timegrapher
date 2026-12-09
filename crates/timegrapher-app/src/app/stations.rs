@@ -21,20 +21,19 @@ impl TimegrapherApp {
         &mut self.stations[i]
     }
 
-    /// Station `i`'s microphone: for the bench's station, the one picked
-    /// on the bench.
+    /// Station `i`'s microphone: for a station a bench listens for, the
+    /// one picked on that bench.
     pub(super) fn station_mic(&self, i: usize) -> Option<&str> {
-        match i == self.bench.station {
-            true => self.bench.recording.device.as_deref(),
-            false => self.stations[i].mic.as_deref(),
-        }
+        self.mic_of_station(i)
     }
 
-    /// The stations as the settings keep them, the bench's with the
-    /// microphone picked on it.
+    /// The stations as the settings keep them, each a bench listens for
+    /// with the microphone picked on it.
     pub(super) fn stations_kept(&self) -> Vec<Station> {
         let mut kept = self.stations.clone();
-        kept[self.bench.station].mic = self.bench.recording.device.clone();
+        for (i, s) in kept.iter_mut().enumerate() {
+            s.mic = self.station_mic(i).map(str::to_string);
+        }
         kept
     }
 
@@ -157,16 +156,15 @@ impl TimegrapherApp {
         applog::info(&format!("station added: {}", self.station_title(new)));
     }
 
-    /// Remove station `i`, unless it is the bench's or the only one.
+    /// Remove station `i`, unless a bench listens for it or it is the
+    /// only one.
     pub(super) fn remove_station(&mut self, i: usize) {
-        if i == self.bench.station || self.stations.len() < 2 {
+        if self.station_has_bench(i) || self.stations.len() < 2 {
             return;
         }
         applog::info(&format!("station removed: {}", self.station_title(i)));
         self.stations.remove(i);
-        if i < self.bench.station {
-            self.bench.station -= 1;
-        }
+        self.station_removed(i);
     }
 
     /// The bench's microphone menu ([`Self::station_menu`]).
@@ -262,10 +260,7 @@ impl TimegrapherApp {
         // Only a pick in the menu is written: Rescan in the row may have
         // moved the bench's own meanwhile (#2733, Vernon 234).
         if pick != before {
-            match bench {
-                true => self.bench.recording.device = pick,
-                false => self.stations[station].mic = pick,
-            }
+            *self.station_mic_mut(station) = pick;
         }
         if opened && !listed {
             self.ensure_devices();

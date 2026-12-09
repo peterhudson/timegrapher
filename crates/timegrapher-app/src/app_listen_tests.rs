@@ -24,7 +24,7 @@ fn a_quick_listen_heard_is_kept_in_a_watch_and_goes_on() {
     app.use_library(Some(root.clone()));
     assert!(app.quick_listen_ready(true));
     assert!(app.bench.take.calibre.is_empty());
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -32,9 +32,9 @@ fn a_quick_listen_heard_is_kept_in_a_watch_and_goes_on() {
         at: std::time::SystemTime::now(),
     })
     .unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let _tx = queued_capture(&mut app, &base);
-    assert!(app.running() && app.session.allows(Action::Save));
+    assert!(app.running() && app.bench.session.allows(Action::Save));
     let ctx = egui::Context::default();
     theme::install(&ctx);
     let mut time = 0.0;
@@ -96,7 +96,7 @@ fn a_quick_listen_heard_is_kept_in_a_watch_and_goes_on() {
         Some("Pepsi")
     );
     assert_eq!(app.bench.take.calibre, c.calibre);
-    assert!(app.session.saved_to().is_none());
+    assert!(app.bench.session.saved_to().is_none());
     assert!(std::fs::read_dir(&takes).map_or(0, |d| d.count()) == 0);
     // Stop saves it into Pepsi, as a take of Pepsi.
     app.bench.recording.capture = None;
@@ -104,6 +104,7 @@ fn a_quick_listen_heard_is_kept_in_a_watch_and_goes_on() {
     app.wait_for_save();
     assert_eq!(std::fs::read_dir(&takes).map_or(0, |d| d.count()), 1);
     assert!(app
+        .bench
         .session
         .saved_to()
         .is_some_and(|p| p.starts_with(&takes)));
@@ -151,7 +152,7 @@ fn a_quick_listen_heard_is_kept_in_a_watch_from_the_watch_line() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     assert!(app.quick_listen_ready(true));
-    app.session.listen();
+    app.bench.session.listen();
     let _tx = queued_capture(&mut app, &base);
     assert!(app.running() && app.bench.recording.quick_listen);
     let ctx = theme_ctx();
@@ -262,7 +263,7 @@ fn a_watchs_take_heard_keeps_its_watch() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     app.pick_watch(&pepsi);
-    app.session.listen();
+    app.bench.session.listen();
     let _tx = queued_capture(&mut app, &base);
     assert!(app.running() && !app.bench.recording.quick_listen);
     app.line_pick(Some(diver.clone()), false);
@@ -302,7 +303,7 @@ fn a_second_tap_on_stop_starts_nothing() {
     // on Listen then says so, and never opens a folder in the real home.
     app.library = Err("none in this test".into());
     let _tx = queued_capture(&mut app, &base);
-    assert!(app.running() && app.session.mic());
+    assert!(app.running() && app.bench.session.mic());
     let ctx = egui::Context::default();
     theme::install(&ctx);
     let mut time = 0.0;
@@ -373,7 +374,7 @@ fn a_kept_quick_listen_records_into_its_take() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     assert!(app.quick_listen_ready(true));
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     let start = std::time::SystemTime::now();
@@ -387,7 +388,7 @@ fn a_kept_quick_listen_records_into_its_take() {
         heard += s;
     };
     hear(&mut r, 3);
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let _tx = queued_capture(&mut app, &base);
     // Not kept yet: nothing is saved as it goes.
     assert!(!app.streams());
@@ -397,7 +398,7 @@ fn a_kept_quick_listen_records_into_its_take() {
     assert!(app.saves_into_unsorted());
     app.save_again();
     app.wait_for_save();
-    let take = app.session.saved_to().expect("kept").to_path_buf();
+    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
     let wav = take.join("audio-001.wav");
     let samples = |p: &std::path::Path| timegrapher_core::audio::load(p).unwrap().samples.len();
     assert_eq!(samples(&wav), 3 * 48000);
@@ -407,11 +408,11 @@ fn a_kept_quick_listen_records_into_its_take() {
     );
     assert_eq!(app.kept_place(), "Unsorted Takes");
     // Under STREAM_EVERY_S more: not yet.
-    hear(app.session.recorder.as_mut().unwrap(), 4);
+    hear(app.bench.session.recorder.as_mut().unwrap(), 4);
     app.stream_tick();
     assert!(app.bench.keeping.saving.is_none());
     // Past it: the sound since is added, saying nothing.
-    hear(app.session.recorder.as_mut().unwrap(), 2);
+    hear(app.bench.session.recorder.as_mut().unwrap(), 2);
     app.message = None;
     app.stream_tick();
     assert!(
@@ -421,20 +422,20 @@ fn a_kept_quick_listen_records_into_its_take() {
     app.wait_for_save();
     assert!(app.message.is_none(), "{:?}", app.message);
     assert_eq!(samples(&wav), 9 * 48000);
-    assert_eq!(app.session.saved_to(), Some(take.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(take.as_path()));
     assert!(app.unsaved_s() < 1.0);
     // Nothing to save again: File > Save is dimmed, saying where it saves.
     assert!(!app.menu_enabled(menus::MenuCommand::Save));
     // The status bar: saved, its hover saying where to.
     {
         let pal = theme::LIGHT;
-        let r = app.session.recorder.as_ref().unwrap();
+        let r = app.bench.session.recorder.as_ref().unwrap();
         let (text, _, hover) = app.recording_state(r, &pal);
         assert_eq!(text, "Saved");
         assert!(hover.starts_with("Saving to Unsorted Takes:"), "{hover}");
     }
     // Stop adds the last of it, with no question.
-    hear(app.session.recorder.as_mut().unwrap(), 2);
+    hear(app.bench.session.recorder.as_mut().unwrap(), 2);
     app.stop_listening();
     assert!(app.confirm.is_none());
     app.wait_for_save();
@@ -446,7 +447,7 @@ fn a_kept_quick_listen_records_into_its_take() {
     // #2052: the take deleted outside the app, the status bar drops
     // "Saved" once the window is back in front, and says Save keeps it.
     let state = |app: &TimegrapherApp| {
-        let r = app.session.recorder.as_ref().unwrap();
+        let r = app.bench.session.recorder.as_ref().unwrap();
         let (text, _, hover) = app.recording_state(r, &theme::LIGHT);
         (text, hover)
     };
@@ -478,7 +479,7 @@ fn focus_mid_move_looks_at_nothing(
     app.bench.keeping.library_moving = Some((root.to_path_buf(), rx));
     let _ = ctx.run(back.clone(), |ctx| app.reread_library_on_focus(ctx));
     app.bench.keeping.library_moving = None;
-    let r = app.session.recorder.as_ref().unwrap();
+    let r = app.bench.session.recorder.as_ref().unwrap();
     let (text, _, _) = app.recording_state(r, &theme::LIGHT);
     assert_eq!(text, "Saved", "not looked at mid-move");
 }
@@ -499,21 +500,22 @@ fn a_kept_quick_listen_stopped_keeps_its_sound_in_its_take_alone() {
         v.sort();
         v
     };
-    app.session
+    app.bench
+        .session
         .recorder
         .as_mut()
         .unwrap()
         .keep_saved_hours_in_copy();
     app.save_again();
     app.wait_for_save();
-    let take = app.session.saved_to().expect("kept").to_path_buf();
-    let r = app.session.recorder.as_mut().unwrap();
+    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
+    let r = app.bench.session.recorder.as_mut().unwrap();
     r.write(&silence(2, 3)).unwrap();
     let scratch = r.dir().to_path_buf();
     app.stop_listening();
     app.wait_for_save();
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while app.session.recorder.as_ref().unwrap().releasing() {
+    while app.bench.session.recorder.as_ref().unwrap().releasing() {
         assert!(std::time::Instant::now() < until, "let go in time");
         app.tidy_recording();
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -548,7 +550,7 @@ fn a_kept_quick_listen_stopped_keeps_its_sound_in_its_take_alone() {
         let short = super::readouts::error_short(why);
         assert_eq!(short, "This sound can't be saved…");
         // A refusal showing never has "Saved" beside it (Walter 11, #2052).
-        let r = app.session.recorder.as_ref().unwrap();
+        let r = app.bench.session.recorder.as_ref().unwrap();
         let (text, _, hover) = app.recording_state(r, &theme::LIGHT);
         assert_eq!(text, "Can't be saved");
         let reason = "Its earlier part was kept only in its take, and the take no longer \
@@ -586,20 +588,20 @@ fn a_kept_quick_listen_stopped_keeps_its_sound_in_its_take_alone() {
 #[test]
 fn sound_left_with_its_earlier_hours_gone_says_only_its_last_part_is_here() {
     let (mut app, base, _capture) = listening("partial-left");
-    let r = app.session.recorder.as_mut().unwrap();
+    let r = app.bench.session.recorder.as_mut().unwrap();
     r.keep_saved_hours_in_copy();
     r.pause().unwrap();
     app.save_again();
     app.wait_for_save();
-    let take = app.session.saved_to().expect("kept").to_path_buf();
+    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while app.session.recorder.as_ref().unwrap().releasing() {
+    while app.bench.session.recorder.as_ref().unwrap().releasing() {
         assert!(std::time::Instant::now() < until, "let go in time");
         app.tidy_recording();
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     // Carried on: 2 s more in the next hour, then the app stops.
-    let r = app.session.recorder.as_mut().unwrap();
+    let r = app.bench.session.recorder.as_mut().unwrap();
     r.resume("test");
     r.write(&silence(2, 10)).unwrap();
     r.flush().unwrap();
@@ -684,11 +686,11 @@ fn listening(name: &str) -> (TimegrapherApp, PathBuf, std::sync::mpsc::Sender<Ev
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     assert!(app.quick_listen_ready(true));
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     r.write(&silence(3, 0)).unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let capture = queued_capture(&mut app, &base);
     (app, base, capture)
 }
@@ -724,8 +726,8 @@ fn held_save(name: &str) -> HeldSave {
     let (mut app, base, capture) = listening(name);
     app.save_again();
     app.wait_for_save();
-    let take = app.session.saved_to().expect("kept").to_path_buf();
-    let rec = app.session.recorder.as_mut().unwrap();
+    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
+    let rec = app.bench.session.recorder.as_mut().unwrap();
     rec.write(&silence(6, 3)).unwrap();
     app.stream_tick();
     assert_eq!(
@@ -733,7 +735,7 @@ fn held_save(name: &str) -> HeldSave {
         Some(Streamed::Yes)
     );
     let go = hold_save(&mut app);
-    let rec = app.session.recorder.as_mut().unwrap();
+    let rec = app.bench.session.recorder.as_mut().unwrap();
     rec.write(&silence(2, 9)).unwrap();
     HeldSave {
         app,
@@ -876,7 +878,7 @@ fn a_stop_during_a_takes_first_save_saves_the_rest_after_it() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     assert!(app.quick_listen_ready(true));
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     let start = std::time::SystemTime::now();
@@ -885,7 +887,7 @@ fn a_stop_during_a_takes_first_save_saves_the_rest_after_it() {
         at: start + std::time::Duration::from_secs(at),
     };
     r.write(&block(3, 0)).unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let _tx = queued_capture(&mut app, &base);
     // Kept in Unsorted Takes: the user's own save, held part way.
     app.save_again();
@@ -894,7 +896,7 @@ fn a_stop_during_a_takes_first_save_saves_the_rest_after_it() {
         Some(Streamed::No)
     );
     let go = hold_save(&mut app);
-    let rec = app.session.recorder.as_mut().unwrap();
+    let rec = app.bench.session.recorder.as_mut().unwrap();
     rec.write(&block(2, 3)).unwrap();
     app.stop_listening();
     assert_eq!(
@@ -914,7 +916,7 @@ fn a_stop_during_a_takes_first_save_saves_the_rest_after_it() {
     app.wait_for_save();
     assert!(app.unsaved_s() < 1.0, "{}", app.unsaved_s());
     assert!(!app.needs_save_confirmation());
-    let take = app.session.saved_to().expect("kept").to_path_buf();
+    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
     let flac = take.join("audio-001.flac");
     let kept = if flac.exists() {
         flac
@@ -945,7 +947,7 @@ fn a_kept_quick_listen_picked_into_a_watch_is_filed_under_it() {
     );
     h.release();
     h.app.run_after_save();
-    let filed = h.app.session.saved_to().expect("kept").to_path_buf();
+    let filed = h.app.bench.session.saved_to().expect("kept").to_path_buf();
     let watch_takes = takes_of(&h.app, "Alpha");
     assert_eq!(filed.parent(), Some(watch_takes.as_path()), "{filed:?}");
     assert!(!h.take.exists());
@@ -954,7 +956,7 @@ fn a_kept_quick_listen_picked_into_a_watch_is_filed_under_it() {
     h.take = filed.clone();
     h.app.save_again();
     h.app.wait_for_save();
-    assert_eq!(h.app.session.saved_to(), Some(filed.as_path()));
+    assert_eq!(h.app.bench.session.saved_to(), Some(filed.as_path()));
     assert_eq!(std::fs::read_dir(&watch_takes).unwrap().count(), 1);
     assert_eq!(h.take_s(), 11.0);
 }
@@ -968,7 +970,11 @@ fn a_quick_listen_picked_into_a_watch_during_its_first_save_is_filed_under_it() 
     let alpha = add_watch(&mut app, "Alpha");
     app.save_again();
     let go = hold_save(&mut app);
-    assert_eq!(app.session.saved_to(), None, "the first copy still written");
+    assert_eq!(
+        app.bench.session.saved_to(),
+        None,
+        "the first copy still written"
+    );
     app.line_pick(Some(alpha), false);
     assert_eq!(
         app.bench.keeping.after_save.len(),
@@ -978,7 +984,7 @@ fn a_quick_listen_picked_into_a_watch_during_its_first_save_is_filed_under_it() 
     go.send(()).unwrap();
     app.wait_for_save();
     app.run_after_save();
-    let filed = app.session.saved_to().expect("kept").to_path_buf();
+    let filed = app.bench.session.saved_to().expect("kept").to_path_buf();
     assert_eq!(filed.parent(), Some(takes_of(&app, "Alpha").as_path()));
     let unsorted = match &app.library {
         Ok(Some(l)) => l.unsorted_dir().unwrap(),
@@ -1014,7 +1020,7 @@ fn two_watches_picked_during_a_save_file_the_take_under_the_last() {
         "{:?}",
         h.app.message
     );
-    let filed = h.app.session.saved_to().expect("kept").to_path_buf();
+    let filed = h.app.bench.session.saved_to().expect("kept").to_path_buf();
     assert_eq!(filed.parent(), Some(takes_of(&h.app, "Beta").as_path()));
     assert_eq!(h.app.bench.take.watch, "Beta");
     assert!(
@@ -1031,7 +1037,7 @@ fn two_watches_picked_during_a_save_file_the_take_under_the_last() {
     h.app.keep_in_watch(&alpha);
     h.app.wait_for_save();
     h.app.run_after_save();
-    assert_eq!(h.app.session.saved_to(), Some(filed.as_path()));
+    assert_eq!(h.app.bench.session.saved_to(), Some(filed.as_path()));
 }
 
 /// Quitting with a Stop waiting on a save into the take still saves the
@@ -1112,7 +1118,7 @@ fn a_watchs_take_records_into_its_folder_as_it_goes() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     app.pick_watch(&pepsi);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -1120,17 +1126,14 @@ fn a_watchs_take_records_into_its_folder_as_it_goes() {
         at: std::time::SystemTime::now(),
     })
     .unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let _tx = queued_capture(&mut app, &base);
     assert!(app.streams() && !app.bench.recording.quick_listen);
     assert_eq!(app.kept_place(), "Pepsi");
     app.stream_tick();
     app.wait_for_save();
-    let take = app
-        .session
-        .saved_to()
-        .expect("saved as it goes")
-        .to_path_buf();
+    let take = app.bench.session.saved_to().expect("saved as it goes");
+    let take = take.to_path_buf();
     assert!(take.starts_with(&takes), "{}", take.display());
     let wav = take.join("audio-001.wav");
     assert_eq!(
@@ -1141,11 +1144,13 @@ fn a_watchs_take_records_into_its_folder_as_it_goes() {
     assert!(!app.needs_save_confirmation());
     // Walter's walk of #1201: after a crash, the next start knows the
     // sound left behind is a copy of this take, not sound never saved.
-    let scratch = app.session.recorder.as_ref().unwrap().dir().to_path_buf();
+    let scratch = app.bench.session.recorder.as_ref().unwrap().dir();
+    let scratch = scratch.to_path_buf();
     let note = timegrapher_core::recorder::STREAMED_TO;
     assert!(scratch.join(note).is_file());
     // A second save, with the note there: it isn't copied into the take.
-    app.session
+    app.bench
+        .session
         .recorder
         .as_mut()
         .unwrap()
@@ -1156,7 +1161,7 @@ fn a_watchs_take_records_into_its_folder_as_it_goes() {
         .unwrap();
     app.stream_tick();
     app.wait_for_save();
-    assert_eq!(app.session.saved_to(), Some(take.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(take.as_path()));
     assert!(!take.join(note).exists(), "the note stays out of the take");
     let left = base.join("after a crash");
     let copy = left.join(scratch.file_name().unwrap());
@@ -1221,7 +1226,7 @@ fn a_power_reserve_test_records_into_its_folder_as_it_goes() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     app.pick_watch(&pepsi);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -1230,7 +1235,7 @@ fn a_power_reserve_test_records_into_its_folder_as_it_goes() {
     })
     .unwrap();
     let started = r.started_utc().to_string();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let _tx = queued_capture(&mut app, &base);
     app.bench.test.reserve = Some(reserve::Test::new(
         app.bench.take.position,
@@ -1242,6 +1247,7 @@ fn a_power_reserve_test_records_into_its_folder_as_it_goes() {
     app.stream_tick();
     app.wait_for_save();
     let take = app
+        .bench
         .session
         .saved_to()
         .expect("saved as it goes")
@@ -1257,7 +1263,7 @@ fn a_power_reserve_test_records_into_its_folder_as_it_goes() {
     // Its end saves into the same folder, and nothing more streams.
     app.end_reserve();
     app.wait_for_save();
-    assert_eq!(app.session.saved_to(), Some(take.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(take.as_path()));
     assert!(!app.streams());
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -1272,7 +1278,7 @@ fn just_open_it_called_off_leaves_the_watch_of_the_take_heard() {
     // A take of Alpha's, still heard, 13 s of it not saved.
     app.watches_view.watch_open = Some(alpha.clone());
     app.bench.recording.quick_listen = false;
-    let r = app.session.recorder.as_mut().unwrap();
+    let r = app.bench.session.recorder.as_mut().unwrap();
     r.write(&silence(10, 3)).unwrap();
     assert!(app.needs_save_confirmation(), "{}", app.unsaved_s());
     let outside = base.join("outside").join("plain.wav");
@@ -1338,7 +1344,7 @@ fn the_command_set_runs_once_listening_stops_not_on_saves_as_it_goes() {
     app.save_again();
     app.wait_for_save();
     assert!(app.running());
-    let rec = app.session.recorder.as_mut().unwrap();
+    let rec = app.bench.session.recorder.as_mut().unwrap();
     rec.write(&silence(6, 3)).unwrap();
     app.stream_tick();
     assert_eq!(
@@ -1350,7 +1356,7 @@ fn the_command_set_runs_once_listening_stops_not_on_saves_as_it_goes() {
     app.run_after_save();
     app.wait_for_save();
     assert!(!app.running());
-    let take = app.session.saved_to().expect("kept").to_path_buf();
+    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
     let began = std::time::Instant::now();
     while !log.exists() && began.elapsed() < std::time::Duration::from_secs(20) {
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1385,17 +1391,17 @@ fn recording_into_its_take(
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     assert!(app.quick_listen_ready(true));
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     r.keep_saved_hours_in_copy();
     before(&mut r);
     r.write(&silence(3, 0)).unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let tx = queued_capture(&mut app, &base);
     app.save_again();
     app.wait_for_save();
-    let take = app.session.saved_to().expect("kept").to_path_buf();
+    let take = app.bench.session.saved_to().expect("kept").to_path_buf();
     assert!(app.streams());
     app.message = None;
     (app, base, take, tx)
@@ -1403,7 +1409,7 @@ fn recording_into_its_take(
 
 /// The status bar's words and hover now.
 fn status_now(app: &TimegrapherApp) -> (String, String) {
-    let r = app.session.recorder.as_ref().unwrap();
+    let r = app.bench.session.recorder.as_ref().unwrap();
     let (text, _, hover) = app.recording_state(r, &theme::LIGHT);
     (text, hover)
 }
@@ -1438,7 +1444,7 @@ fn a_take_deleted_while_recorded_into_is_put_back_by_its_next_write() {
         "Save is dimmed"
     );
     // The next write puts the whole take back: "Saved", and so it is.
-    let r = app.session.recorder.as_mut().unwrap();
+    let r = app.bench.session.recorder.as_mut().unwrap();
     r.write(&silence(6, 3)).unwrap();
     app.stream_tick();
     app.wait_for_save();
@@ -1454,7 +1460,7 @@ fn a_take_deleted_while_recorded_into_is_put_back_by_its_next_write() {
     std::fs::remove_dir_all(&take).unwrap();
     window_back(&mut app);
     assert_eq!(status_now(&app).0, "Not saved");
-    let r = app.session.recorder.as_mut().unwrap();
+    let r = app.bench.session.recorder.as_mut().unwrap();
     r.write(&silence(6, 9)).unwrap();
     app.stream_tick();
     assert!(app.bench.keeping.saving.is_none(), "a minute's wait first");
@@ -1484,9 +1490,9 @@ fn a_take_deleted_with_its_hours_while_recorded_into_cant_be_saved() {
         r.resume("test");
     });
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while app.session.recorder.as_ref().unwrap().releasing() {
+    while app.bench.session.recorder.as_ref().unwrap().releasing() {
         assert!(std::time::Instant::now() < until, "let go in time");
-        let r = app.session.recorder.as_mut().unwrap();
+        let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&silence(1, 200)).unwrap();
         app.stream_tick();
         app.wait_for_save();
@@ -1496,7 +1502,7 @@ fn a_take_deleted_with_its_hours_while_recorded_into_cant_be_saved() {
     assert!(app.saved_hours_reachable());
     let aside = base.join("aside");
     std::fs::rename(&take, &aside).unwrap();
-    let r = app.session.recorder.as_mut().unwrap();
+    let r = app.bench.session.recorder.as_mut().unwrap();
     r.write(&silence(6, 300)).unwrap();
     app.message = None;
     app.stream_tick();
@@ -1549,9 +1555,9 @@ fn deleting_an_earlier_take_leaves_the_one_saved_last_saved() {
         r.resume("test");
     });
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while app.session.recorder.as_ref().unwrap().releasing() {
+    while app.bench.session.recorder.as_ref().unwrap().releasing() {
         assert!(std::time::Instant::now() < until, "let go in time");
-        let r = app.session.recorder.as_mut().unwrap();
+        let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&silence(1, 200)).unwrap();
         app.stream_tick();
         app.wait_for_save();
@@ -1563,14 +1569,14 @@ fn deleting_an_earlier_take_leaves_the_one_saved_last_saved() {
     std::fs::create_dir_all(&other).unwrap();
     app.save_into(&other);
     app.wait_for_save();
-    let second = app.session.saved_to().unwrap().to_path_buf();
+    let second = app.bench.session.saved_to().unwrap().to_path_buf();
     assert!(second.starts_with(&other));
     std::fs::remove_dir_all(&first).unwrap();
     window_back(&mut app);
     assert!(app.saved_hours_reachable());
     assert_eq!(status_now(&app).0, "Saved");
     // Saved again there, with nothing refused.
-    let r = app.session.recorder.as_mut().unwrap();
+    let r = app.bench.session.recorder.as_mut().unwrap();
     r.write(&silence(2, 300)).unwrap();
     app.message = None;
     app.save_again();
@@ -1581,7 +1587,7 @@ fn deleting_an_earlier_take_leaves_the_one_saved_last_saved() {
         "{:?}",
         app.message
     );
-    assert_eq!(app.session.saved_to(), Some(second.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(second.as_path()));
     assert_eq!(status_now(&app).0, "Saved");
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -1596,7 +1602,7 @@ fn a_click_on_stop_behind_settings_only_closes_settings() {
     let (mut app, base) = save_failure_fixture("stop-behind-settings");
     app.library = Err("none in this test".into());
     let _tx = queued_capture(&mut app, &base);
-    assert!(app.running() && app.session.mic());
+    assert!(app.running() && app.bench.session.mic());
     app.open_settings(crate::settings_window::Tab::General);
     let ctx = egui::Context::default();
     theme::install(&ctx);

@@ -294,6 +294,7 @@ impl TimegrapherApp {
             b = latest;
         }
         let now = self
+            .bench
             .session
             .paint(a, b, pos, self.bench.take.position, latest);
         self.positions_moved(now);
@@ -304,6 +305,7 @@ impl TimegrapherApp {
     pub(super) fn remove_painting(&mut self, t: f64) {
         let latest = self.latest_s().max(0.0);
         if let Some(now) = self
+            .bench
             .session
             .remove_painting(t, self.bench.take.position, latest)
         {
@@ -315,6 +317,7 @@ impl TimegrapherApp {
     pub(super) fn move_position_change(&mut self, was: f64, now: f64) {
         let latest = self.latest_s().max(0.0);
         let at = self
+            .bench
             .session
             .move_change(was, tenth(now), self.bench.take.position, latest);
         self.positions_moved(at);
@@ -328,12 +331,12 @@ impl TimegrapherApp {
         self.bench.take.position = now;
         if let Some(live) = self.bench.recording.live.as_mut() {
             let heard = live.duration_s();
-            let stretches = self.session.stretches();
+            let stretches = self.bench.session.stretches();
             let mut breaks: Vec<f64> = stretches
                 .iter()
                 .skip(1)
                 .map(|s| s.0)
-                .chain(self.session.settles().iter().map(|s| s.1))
+                .chain(self.bench.session.settles().iter().map(|s| s.1))
                 .filter(|&t| t <= heard)
                 .collect();
             breaks.sort_by(f64::total_cmp);
@@ -352,7 +355,7 @@ impl TimegrapherApp {
     pub(super) fn engine_masked(&self) -> Vec<(f64, f64)> {
         engine_masks(
             &self.bench.take.masked,
-            &self.session,
+            &self.bench.session,
             &self.bench.test.guided_unused,
         )
     }

@@ -290,7 +290,7 @@ impl TimegrapherApp {
             self.scan_library();
         }
         // Nor "Saved" for a take deleted meanwhile (#2052).
-        if let (true, Some(r)) = (back, self.session.recorder.as_mut()) {
+        if let (true, Some(r)) = (back, self.bench.session.recorder.as_mut()) {
             r.look_at_saved_copy();
         }
         self.read_clocks_later(ctx);
@@ -413,10 +413,17 @@ impl TimegrapherApp {
         why
     }
 
-    /// Why the library at `root` can't be moved now, if it can't: its
-    /// takes being converted where they are now, then
+    /// Why the library at `root` can't be moved now, if it can't, for
+    /// any bench ([`Self::bench_move_wait`]): one recording into it while
+    /// another shows holds it up as much (#1862).
+    pub(super) fn move_wait(&mut self, root: &Path) -> Option<&'static str> {
+        self.any_bench(|a| a.bench_move_wait(root))
+    }
+
+    /// Why the library at `root` can't be moved now for the bench, if it
+    /// can't: its takes being converted where they are now, then
     /// [`Self::move_refused`].
-    pub(super) fn move_wait(&self, root: &Path) -> Option<&'static str> {
+    fn bench_move_wait(&self, root: &Path) -> Option<&'static str> {
         if self.bench.keeping.wav_keep.is_some() {
             return Some(WAV_KEEP_WAIT);
         }
@@ -431,8 +438,12 @@ impl TimegrapherApp {
     /// (#2576, #2644, #2645), or for the Dynamic Poise test (#2721), or
     /// while a report is saved into it or from a take in it (#2754).
     fn move_refused(&self, root: &Path) -> Option<&'static str> {
-        let recording =
-            self.running() && self.session.saved_to().is_some_and(|p| p.starts_with(root));
+        let recording = self.running()
+            && self
+                .bench
+                .session
+                .saved_to()
+                .is_some_and(|p| p.starts_with(root));
         // A test's take written as its analysis alone, results waiting to
         // be written again a minute on, or a finished test's take read
         // again to write its results, is a save too (#2718).
@@ -687,8 +698,8 @@ mod tests {
             WavKeep::is_open(&k.open, d)
         };
         assert!(!open(&app, &held));
-        let metadata = app.session.metadata_snapshot(app.save_metadata());
-        app.session.mark_saved(5.0, held.clone(), metadata);
+        let metadata = app.bench.session.metadata_snapshot(app.save_metadata());
+        app.bench.session.mark_saved(5.0, held.clone(), metadata);
         app.poll_wav_keep();
         assert!(open(&app, &held));
         assert!(!open(&app, &other));

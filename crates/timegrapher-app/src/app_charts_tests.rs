@@ -973,7 +973,7 @@ fn joined_readings_over_time_says_whose_time_it_is() {
             titled,
             joined,
             "joined {joined}: {:?}",
-            app.session.stretches()
+            app.bench.session.stretches()
         );
     }
 }

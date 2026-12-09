@@ -721,7 +721,7 @@ impl TimegrapherApp {
         let (title, text) = wait_words(measure::Wait::Settling { left_s });
         (
             title,
-            format!("{text}\n\n{}", settle_hint(self.session.settle_len())),
+            format!("{text}\n\n{}", settle_hint(self.bench.session.settle_len())),
         )
     }
 
@@ -729,7 +729,8 @@ impl TimegrapherApp {
     /// session keeps them, or a guided test's opening settle in its first
     /// position, which no move starts (Walter on #2036).
     pub(super) fn settle_left_at(&self, at: f64) -> Option<f64> {
-        self.session
+        self.bench
+            .session
             .settling_left(at)
             .or_else(|| self.test_settle_left(at))
     }
@@ -1130,7 +1131,9 @@ impl TimegrapherApp {
         let mut out: Vec<TrendPoint> = kept
             .seconds
             .iter()
-            .filter(|(s, _)| self.session.replay_reading_allowed(*s as f64) && (*s as f64) < end)
+            .filter(|(s, _)| {
+                self.bench.session.replay_reading_allowed(*s as f64) && (*s as f64) < end
+            })
             .map(|(_, p)| *p)
             .collect();
         ctx.data_mut(|d| d.insert_temp(id, kept));
@@ -1506,7 +1509,7 @@ impl TimegrapherApp {
     /// offered to keep. None while not listening.
     pub(super) fn clock_timing(&self) -> Option<settings_window::Timing> {
         let t = self.bench.recording.clock_track.as_ref()?;
-        if !(self.running() && self.session.mic()) {
+        if !(self.running() && self.bench.session.mic()) {
             return None;
         }
         let words = self.clock_words(self.clock_measured(), self.bench.recording.clock.as_ref());
@@ -1794,10 +1797,10 @@ impl TimegrapherApp {
             );
             popover(&resp, &mut |ui| self.crash_notice(ui));
         }
-        let error =
-            self.session.recording_fault().is_some() || matches!(self.message, Some((_, true)));
+        let error = self.bench.session.recording_fault().is_some()
+            || matches!(self.message, Some((_, true)));
         if error && !self.setup_sheet {
-            let short = match (self.session.recording_fault(), &self.message) {
+            let short = match (self.bench.session.recording_fault(), &self.message) {
                 (Some(_), _) => "Recording Stopped…".to_string(),
                 (None, Some((m, _))) => error_short(m),
                 _ => String::new(),
@@ -1932,7 +1935,7 @@ impl TimegrapherApp {
         pal: &theme::Palette,
     ) -> (String, Color32, String) {
         let since = self.unsaved_s();
-        if let Some(fault) = self.session.recording_fault() {
+        if let Some(fault) = self.bench.session.recording_fault() {
             (
                 "Recording stopped; recovery files retained".to_string(),
                 pal.text,
@@ -1948,7 +1951,7 @@ impl TimegrapherApp {
                 format!("Saving to {}: {RECORDING_IN_HINT}.", self.kept_place()),
             )
         } else {
-            match self.session.saved_to() {
+            match self.bench.session.saved_to() {
                 Some(p) => (
                     if since >= 1.0 {
                         format!("The last {} not saved", length_text(since))
@@ -2050,13 +2053,13 @@ impl TimegrapherApp {
             .on_hover_text(TAKES_READING_HINT);
         }
         // A take opened, its painting or masks changed: Save keeps them.
-        if self.session.recorder.is_none() && self.marks_unsaved() {
+        if self.bench.session.recorder.is_none() && self.marks_unsaved() {
             ui.label(RichText::new("Changes not saved").color(pal.text_secondary))
                 .on_hover_text(SAVE_MARKS_HINT);
         }
-        if let Some(r) = &self.session.recorder {
+        if let Some(r) = &self.bench.session.recorder {
             let (text, color, hint) = self.recording_state(r, pal);
-            let failed = self.session.recording_fault().is_some();
+            let failed = self.bench.session.recording_fault().is_some();
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 if failed {
@@ -2241,7 +2244,7 @@ impl TimegrapherApp {
     /// screen offers a recording instead of showing the session's figures
     /// as if they were one. The session is kept.
     pub(super) fn mic_session_set_aside(&self) -> bool {
-        self.bench.recording.input == Input::File && self.session.mic() && !self.running()
+        self.bench.recording.input == Input::File && self.bench.session.mic() && !self.running()
     }
 
     /// Before anything is open: where to start, since the Watches view

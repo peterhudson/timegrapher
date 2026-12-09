@@ -536,7 +536,7 @@ impl TimegrapherApp {
                 // The take on show is read again with its new watch's
                 // settings: opened, or the session's own, stopped (#1978).
                 let shown = self.take_on_show().as_deref() == Some(to.as_path())
-                    || (!self.running() && self.session.saved_to() == Some(to.as_path()));
+                    || (!self.running() && self.bench.session.saved_to() == Some(to.as_path()));
                 if read_again && shown {
                     // Opened as Open opens it, so the status line names it
                     // (Walter on #1999).
@@ -649,12 +649,20 @@ impl TimegrapherApp {
     }
 
     /// Why `take` can't be moved or deleted now (or, with `keep`, kept
-    /// as its analysis), if it can't: it is being recorded or read, or
-    /// its analysis is being kept. A stopped session saved into it is let
-    /// go of first, by [`Self::answer_take_ask`].
-    pub(super) fn take_busy(&self, take: &Path, keep: bool) -> Option<String> {
+    /// as its analysis), if it can't, for any bench
+    /// ([`Self::bench_take_busy`]): a take recorded on a bench not on
+    /// show is as busy (#1862).
+    pub(super) fn take_busy(&mut self, take: &Path, keep: bool) -> Option<String> {
+        self.any_bench(|a| a.bench_take_busy(take, keep))
+    }
+
+    /// Why `take` can't be moved or deleted now (or, with `keep`, kept
+    /// as its analysis) for the bench, if it can't: it is being recorded
+    /// or read, or its analysis is being kept. A stopped session saved
+    /// into it is let go of first, by [`Self::answer_take_ask`].
+    fn bench_take_busy(&self, take: &Path, keep: bool) -> Option<String> {
         let inside = |p: &Path| p.starts_with(take);
-        if self.running() && self.session.saved_to().is_some_and(inside) {
+        if self.running() && self.bench.session.saved_to().is_some_and(inside) {
             return Some(crate::take_note::RECORDING.into());
         }
         if self.playing_in(take) {
@@ -713,7 +721,11 @@ impl TimegrapherApp {
         // The take on show: opened, or the one the session saved (a Quick
         // Listen kept, then filed: #1978).
         let opened = Path::new(&self.bench.keeping.opened_path).starts_with(from)
-            || self.session.saved_to().is_some_and(|s| s.starts_with(from));
+            || self
+                .bench
+                .session
+                .saved_to()
+                .is_some_and(|s| s.starts_with(from));
         self.paths_moved(from, to);
         if opened {
             // The take on show is the watch's it went to now: the Bench's
@@ -738,18 +750,18 @@ impl TimegrapherApp {
     /// and the path typed, and the sound Report a Problem reads (#2764).
     pub(super) fn paths_moved(&mut self, from: &Path, to: &Path) {
         self.report.paths_moved(from, to);
-        let saved = self.session.saved_to().map(Path::to_path_buf);
+        let saved = self.bench.session.saved_to().map(Path::to_path_buf);
         if let Some((take, rest)) = saved
             .as_ref()
             .and_then(|t| Some((t, t.strip_prefix(from).ok()?)))
         {
             // Its next save goes into the take where it is now.
             let now = to.join(rest);
-            if let Some(r) = self.session.recorder.as_mut() {
+            if let Some(r) = self.bench.session.recorder.as_mut() {
                 r.copy_moved(take, &now);
             }
         }
-        self.session.saved_moved(from, to);
+        self.bench.session.saved_moved(from, to);
         if let Ok(rest) = Path::new(&self.bench.keeping.opened_path).strip_prefix(from) {
             self.bench.keeping.opened_path = to.join(rest).display().to_string();
         }
@@ -801,8 +813,12 @@ impl TimegrapherApp {
             watches::Ask::Delete { take, .. } | watches::Ask::Keep { take, .. } => Some(take),
             _ => None,
         };
-        let saved_into = changed
-            .is_some_and(|take| self.session.saved_to().is_some_and(|p| p.starts_with(take)));
+        let saved_into = changed.is_some_and(|take| {
+            self.bench
+                .session
+                .saved_to()
+                .is_some_and(|p| p.starts_with(take))
+        });
         if saved_into && !self.running() {
             self.new_session();
         }
@@ -1075,7 +1091,7 @@ impl TimegrapherApp {
         let watch_take = self.watches_view.watch_open.is_some()
             && self.bench.recording.live.is_some()
             && !self.needs_save_confirmation()
-            && self.session.unsaved_s() < 0.5;
+            && self.bench.session.unsaved_s() < 0.5;
         self.watches_view.watch_open = None;
         self.watches_view.unsorted_open = true;
         // Its takes show, not the list left over from before.
@@ -1379,7 +1395,7 @@ impl TimegrapherApp {
     /// The take opened whole (or being opened), if one is on show.
     pub(super) fn take_on_show(&self) -> Option<PathBuf> {
         (matches!(
-            self.session.state(),
+            self.bench.session.state(),
             session::State::Analysing | session::State::Analysed
         ) && !self.bench.keeping.opened_path.is_empty())
         .then(|| PathBuf::from(&self.bench.keeping.opened_path))
@@ -1390,7 +1406,7 @@ impl TimegrapherApp {
     /// opened isn't: each write to it edits its file in place (Felix on
     /// #1947).
     pub(super) fn take_held(&self) -> Option<PathBuf> {
-        self.session.saved_to().map(Path::to_path_buf)
+        self.bench.session.saved_to().map(Path::to_path_buf)
     }
 
     /// The takes the Bench has in use, whose files nothing else may
@@ -1409,7 +1425,7 @@ impl TimegrapherApp {
     /// it is none (Trevor on #2032).
     pub(super) fn take_writing(&self) -> Option<PathBuf> {
         self.take_held()
-            .filter(|_| self.running() && self.session.mic())
+            .filter(|_| self.running() && self.bench.session.mic())
     }
 
     /// Ask for each of `e`'s takes' own reading, as `timegrapher watches`
@@ -1536,7 +1552,7 @@ impl TimegrapherApp {
         if self.saving_busy() {
             return false;
         }
-        if self.bench.recording.live.is_some() || self.session.recorder.is_some() {
+        if self.bench.recording.live.is_some() || self.bench.session.recorder.is_some() {
             self.new_session();
         }
         if self.watches_view.quick_defaults {

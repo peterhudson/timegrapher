@@ -1565,8 +1565,6 @@ pub struct TimegrapherApp {
     /// has been heard for `no_beat_stop_min` minutes.
     no_beat_stop: bool,
     no_beat_stop_min: u32,
-    /// The beats of the take listening, read for Stop With No Beat.
-    no_beat: no_beat_stop::Watch,
     /// Listen to the microphone as soon as the app opens.
     listen_at_open: bool,
     /// The command run after a take is saved ([`crate::after_save`]).
@@ -1592,8 +1590,6 @@ pub struct TimegrapherApp {
     /// Why the listening thread didn't start, if it didn't: then sound is
     /// only taken while the window draws.
     pub(crate) pump_fault: Option<String>,
-    /// Listening, paused, the positions and settling, the kept sound and what of it is saved.
-    session: Session,
     /// The user's calibres, the short list and the recent picks.
     cal: calibre_ui::Calibres,
     /// The Settings window, open at a section, and the kept clocks as read
@@ -1621,6 +1617,12 @@ pub struct TimegrapherApp {
     watches_view: watches_view::WatchesView,
     /// The bench: the take on show, recorded, read, tested, drawn and kept.
     bench: bench::Bench,
+    /// The other benches, each its own station's, in tab order with the
+    /// one on show left out (#1862): they record and follow their tests
+    /// but draw nothing (#1830).
+    hidden: Vec<bench::Bench>,
+    /// Where the bench on show sits among them all, in tab order.
+    shown_at: usize,
 }
 
 impl TimegrapherApp {
@@ -1692,7 +1694,7 @@ impl TimegrapherApp {
             marks: self.bench.panes_view.show_marks.saved(),
             steady_info: self.bench.panes_view.steady_info.unset,
             steady_info_set: self.bench.panes_view.steady_info.saved(),
-            positions_settle_s: self.session.settle_len(),
+            positions_settle_s: self.bench.session.settle_len(),
             ten_positions: self.bench.test.ten_positions,
             poise_views: self.bench.panes_view.poise_views,
             poise_info: self.bench.panes_view.poise_info,
@@ -1894,7 +1896,7 @@ impl TimegrapherApp {
     /// The Positions Test's settle and measure times, each kept in its
     /// range.
     fn set_positions_times(&mut self, settle_s: f64, measure_s: f64) {
-        self.session.set_settle_s(
+        self.bench.session.set_settle_s(
             settle_s.clamp(*guided::SETTLE_RANGE.start(), *guided::SETTLE_RANGE.end()),
         );
         self.bench.test.guided_measure_s =
@@ -1906,7 +1908,8 @@ impl TimegrapherApp {
     fn with_devices(devices: Vec<InputDevice>, file: Option<PathBuf>) -> Self {
         let mut app = TimegrapherApp {
             bench: bench::Bench::new(devices, file.as_ref()),
-            session: Session::default(),
+            hidden: Vec::new(),
+            shown_at: 0,
             report: ReportDialog::default(),
             updates: Default::default(),
             update_dialog: None,
@@ -1914,7 +1917,6 @@ impl TimegrapherApp {
             keep_awake: true,
             no_beat_stop: true,
             no_beat_stop_min: power_reserve::NO_BEAT_STOP_DEFAULT_MIN,
-            no_beat: Default::default(),
             listen_at_open: true,
             after_save_command: String::new(),
             position_names: Default::default(),
@@ -1952,7 +1954,7 @@ impl TimegrapherApp {
     /// Whether to hold the computer awake now: listening to the
     /// microphone, while the app asks to stay awake (`asks_awake`).
     pub(crate) fn wants_awake(&self) -> bool {
-        self.asks_awake() && self.running() && self.session.mic()
+        self.asks_awake() && self.running() && self.bench.session.mic()
     }
 
     /// Seconds of sound heard so far in this session, for the log.
@@ -1980,7 +1982,7 @@ impl TimegrapherApp {
     /// `points`, read here or off the window's thread.
     fn put_trend(&mut self, mut points: Vec<TrendPoint>) {
         self.bench.results.strip_points = None;
-        points.retain(|p| self.session.replay_reading_allowed(p.t));
+        points.retain(|p| self.bench.session.replay_reading_allowed(p.t));
         self.bench.results.trend = points;
         self.bench.results.trend_key = self.trend_now();
     }
@@ -2066,7 +2068,8 @@ impl TimegrapherApp {
         } else {
             live.reading(average)
         };
-        self.session
+        self.bench
+            .session
             .replay_reading_allowed(reading.time_s)
             .then_some(reading)
     }
@@ -2080,7 +2083,8 @@ impl TimegrapherApp {
             return None;
         }
         let reading = live.reading_at(t, self.bench.take.average_s);
-        self.session
+        self.bench
+            .session
             .replay_reading_allowed(reading.time_s)
             .then_some(reading)
     }
@@ -3115,7 +3119,7 @@ impl eframe::App for TimegrapherApp {
             self.quick_listen(false);
         }
         // A microphone that opened is one set up.
-        if self.running() && self.session.mic() && !self.setup_sheet {
+        if self.running() && self.bench.session.mic() && !self.setup_sheet {
             self.station_mut().mic_set_up = true;
         }
         // What the readings rest on: a calibre's lift angle and a measured
@@ -3142,6 +3146,14 @@ impl eframe::App for TimegrapherApp {
         }
 
         crate::pump::timed("poll", || self.poll());
+        // With no listening thread, the frames take in the other benches'
+        // sound too.
+        if self.pump_fault.is_some() {
+            let shown = self.shown_at;
+            for i in (0..self.bench_count()).filter(|&i| i != shown) {
+                self.pump_bench(i);
+            }
+        }
         self.tend_hearing();
 
         self.export_tick(ctx);
@@ -3184,6 +3196,21 @@ impl eframe::App for TimegrapherApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Benches not on show were never asked about at Close: each keeps
+        // its unsaved sound for the next start to offer back (#1862).
+        let shown = self.shown_at;
+        for i in (0..self.bench_count()).filter(|&i| i != shown) {
+            self.with_bench(i, |a| a.bench_exit(false));
+        }
+        self.bench_exit(self.may_close);
+    }
+}
+
+impl TimegrapherApp {
+    /// The bench's part of quitting: its last seconds and any save asked
+    /// for written, then its unsaved sound kept for the next start unless
+    /// the user `answered` the ask about it at Close.
+    fn bench_exit(&mut self, answered: bool) {
         // A take recording into its folder takes its last seconds too.
         let streamed = self.streams();
         self.stop();
@@ -3199,11 +3226,11 @@ impl eframe::App for TimegrapherApp {
         // Sound the user hasn't been asked about is kept for the next start to
         // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
         // quit without the window's close being asked first, uncancellable.
-        if !self.may_close && self.unsaved_s() > 5.0 && !self.quick_unsaved() {
-            self.session.keep_recording();
+        if !answered && self.unsaved_s() > 5.0 && !self.quick_unsaved() {
+            self.bench.session.keep_recording();
         } else {
             self.take_thrown_away();
-            self.session.discard_recording();
+            self.bench.session.discard_recording();
         }
     }
 }
@@ -3405,6 +3432,10 @@ mod reserve_tests;
 #[cfg(test)]
 #[path = "app_capture_tests.rs"]
 mod capture_tests;
+
+#[cfg(test)]
+#[path = "app_benches_tests.rs"]
+mod benches_tests;
 
 #[cfg(test)]
 #[path = "app_listen_tests.rs"]

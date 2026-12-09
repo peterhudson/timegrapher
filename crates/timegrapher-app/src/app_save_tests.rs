@@ -13,23 +13,24 @@ use timegrapher_core::synth::{generate, SynthConfig};
 #[test]
 fn a_move_settles_before_it_is_read() {
     let mut app = synthetic(60.0, 0.0);
-    app.session.set_settle_s(SETTLE_S);
-    app.session
+    app.bench.session.set_settle_s(SETTLE_S);
+    app.bench
+        .session
         .load(&[(0.0, Position::DialUp), (30.0, Position::DialDown)], &[]);
     app.bench.take.position = Position::DialDown;
-    app.session.start_settle(30.0);
-    assert_eq!(app.session.settles(), [(30.0, 30.0 + SETTLE_S)]);
+    app.bench.session.start_settle(30.0);
+    assert_eq!(app.bench.session.settles(), [(30.0, 30.0 + SETTLE_S)]);
     assert!(!app.in_position(35.0) && app.in_position(45.0));
     assert_eq!(app.current_spans(), [(30.0 + SETTLE_S, f64::INFINITY)]);
-    assert!(app.session.settling_left(35.0).is_some() && app.reading_at_time(35.0).is_none());
-    assert!(app.session.settling_left(50.0).is_none() && app.reading_at_time(50.0).is_some());
+    assert!(app.bench.session.settling_left(35.0).is_some() && app.reading_at_time(35.0).is_none());
+    assert!(app.bench.session.settling_left(50.0).is_none() && app.reading_at_time(50.0).is_some());
     // Moved again 4 s in: the first settling ends there.
-    app.session.start_settle(34.0);
+    app.bench.session.start_settle(34.0);
     assert_eq!(
-        app.session.settles(),
+        app.bench.session.settles(),
         [(30.0, 34.0), (34.0, 34.0 + SETTLE_S)]
     );
-    assert_eq!(app.session.settle_to(), Some(34.0 + SETTLE_S));
+    assert_eq!(app.bench.session.settle_to(), Some(34.0 + SETTLE_S));
 }
 
 /// The folder a take was saved into opens the take inside it; with two
@@ -208,13 +209,14 @@ fn queue_segment_open_failure(
     base: &Path,
 ) -> std::sync::mpsc::Sender<Event> {
     let now = app.bench.recording.live.as_ref().unwrap().duration_s();
-    app.session.pause(now).unwrap().unwrap();
-    app.session.resume("test").unwrap();
-    app.session.resumed_at(now);
+    app.bench.session.pause(now).unwrap().unwrap();
+    app.bench.session.resume("test").unwrap();
+    app.bench.session.resumed_at(now);
     // A real, deterministic failure before writing the next segment.
     // This does not simulate a mid-sample write or a full disk.
     std::fs::create_dir(
-        app.session
+        app.bench
+            .session
             .recorder
             .as_ref()
             .unwrap()
@@ -245,9 +247,16 @@ fn recording_failure_stops_capture_and_retains_scratch_with_or_without_input_err
         });
         app.save_into(&base.join("saved"));
         app.wait_for_save();
-        let saved = app.session.saved_to().unwrap().to_path_buf();
+        let saved = app.bench.session.saved_to().unwrap().to_path_buf();
         let saved_bytes = saved_file_bytes(&saved);
-        let scratch = app.session.recorder.as_ref().unwrap().dir().to_path_buf();
+        let scratch = app
+            .bench
+            .session
+            .recorder
+            .as_ref()
+            .unwrap()
+            .dir()
+            .to_path_buf();
         let tx = queue_segment_open_failure(&mut app, &base);
         let before = app.bench.recording.live.as_ref().unwrap().duration_s();
         if input_error {
@@ -256,16 +265,19 @@ fn recording_failure_stops_capture_and_retains_scratch_with_or_without_input_err
         }
         app.poll();
         assert!(!app.running());
-        assert!(app.session.paused());
-        assert!(app.session.recorder.is_some());
+        assert!(app.bench.session.paused());
+        assert!(app.bench.session.recorder.is_some());
         assert!(!app.can_resume());
-        assert!(!app.session.allows(Action::Save));
+        assert!(!app.bench.session.allows(Action::Save));
         assert_eq!(
             app.bench.recording.live.as_ref().unwrap().duration_s(),
             before
         );
-        assert_eq!(app.session.recorder.as_ref().unwrap().duration_s(), 1.0);
-        let fault = app.session.recording_fault().unwrap();
+        assert_eq!(
+            app.bench.session.recorder.as_ref().unwrap().duration_s(),
+            1.0
+        );
+        let fault = app.bench.session.recording_fault().unwrap();
         assert_eq!(fault.recovery_dir, scratch);
         assert!(!fault.reason.contains("queued input failure"));
         assert!(fault.marker_error.is_none());
@@ -306,7 +318,7 @@ fn recording_failure_stops_capture_and_retains_scratch_with_or_without_input_err
         assert_eq!(saved_file_bytes(&saved), saved_bytes);
         app.info_msg("Another notice".into());
         assert!(
-            app.session.recording_fault().is_some(),
+            app.bench.session.recording_fault().is_some(),
             "ordinary messages cannot dismiss the fault"
         );
         app.poll();
@@ -328,8 +340,8 @@ fn recording_failure_stops_capture_and_retains_scratch_with_or_without_input_err
             "{json}"
         );
         assert_eq!(saved_file_bytes(&saved), saved_bytes);
-        assert!(app.session.recorder.is_none());
-        assert!(app.session.recording_fault().is_none());
+        assert!(app.bench.session.recorder.is_none());
+        assert!(app.bench.session.recording_fault().is_none());
         std::fs::remove_dir_all(base).unwrap();
     }
 }
@@ -342,11 +354,17 @@ fn input_only_failure_keeps_the_existing_resume_and_save_contract() {
     app.poll();
     assert!(!app.running());
     assert!(app.can_resume());
-    assert!(app.session.allows(Action::Save));
-    assert!(app.session.recording_fault().is_none());
+    assert!(app.bench.session.allows(Action::Save));
+    assert!(app.bench.session.recording_fault().is_none());
     app.save_into(&base.join("saved"));
     app.wait_for_save();
-    assert!(app.session.saved_to().unwrap().join(MANIFEST).is_file());
+    assert!(app
+        .bench
+        .session
+        .saved_to()
+        .unwrap()
+        .join(MANIFEST)
+        .is_file());
     app.new_session();
     drop(tx);
     std::fs::remove_dir_all(base).unwrap();
@@ -378,7 +396,14 @@ fn pause_and_input_stop_close_failures_retain_scratch_and_report_marker_failure(
         } else {
             "pause-close"
         });
-        let scratch = app.session.recorder.as_ref().unwrap().dir().to_path_buf();
+        let scratch = app
+            .bench
+            .session
+            .recorder
+            .as_ref()
+            .unwrap()
+            .dir()
+            .to_path_buf();
         std::fs::remove_file(scratch.join("session.json")).unwrap();
         std::fs::create_dir(scratch.join("session.json")).unwrap();
         std::fs::create_dir(scratch.join("RECORDING-ERROR.txt")).unwrap();
@@ -391,8 +416,8 @@ fn pause_and_input_stop_close_failures_retain_scratch_and_report_marker_failure(
         }
         assert!(!app.running());
         assert!(!app.can_resume());
-        assert!(!app.session.allows(Action::Save));
-        let fault = app.session.recording_fault().unwrap();
+        assert!(!app.bench.session.allows(Action::Save));
+        let fault = app.bench.session.recording_fault().unwrap();
         assert!(fault.reason.contains("Couldn't close"));
         assert!(fault.marker_error.is_some());
         assert!(fault
@@ -415,7 +440,7 @@ fn persisted_lift_context_only_edit_stays_dirty_until_successful_save() {
     let (mut app, base) = save_failure_fixture("lift-context");
     app.save_into(&base.join("saved"));
     app.wait_for_save();
-    let dest = app.session.saved_to().unwrap().to_path_buf();
+    let dest = app.bench.session.saved_to().unwrap().to_path_buf();
     let old = std::fs::read(dest.join(MANIFEST)).unwrap();
     let explicit: Manifest = toml::from_str("lift = 52\nlift_known = true").unwrap();
     app.apply_manifest(&explicit, &[], None);
@@ -438,7 +463,7 @@ fn persisted_lift_context_only_edit_stays_dirty_until_successful_save() {
     let m: Manifest =
         toml::from_str(&std::fs::read_to_string(dest.join(MANIFEST)).unwrap()).unwrap();
     assert_eq!(m.lift_known, Some(true));
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     std::fs::remove_dir_all(base).unwrap();
 }
 
@@ -457,7 +482,7 @@ fn save_copies_in_the_background_while_listening_carries_on() {
         "the copy is written on its own thread"
     );
     assert_eq!(
-        app.session.saved_to(),
+        app.bench.session.saved_to(),
         None,
         "not saved until it is written"
     );
@@ -465,12 +490,12 @@ fn save_copies_in_the_background_while_listening_carries_on() {
     app.save_again();
     app.new_session();
     assert!(
-        app.session.recorder.is_some(),
+        app.bench.session.recorder.is_some(),
         "the sound being copied is kept"
     );
     assert!(app.bench.keeping.saving.is_some());
     app.wait_for_save();
-    let dest = app.session.saved_to().unwrap().to_path_buf();
+    let dest = app.bench.session.saved_to().unwrap().to_path_buf();
     let audio = timegrapher_core::audio::load(&dest.join("audio-001.wav")).unwrap();
     assert_eq!(audio.samples.len(), 2 * 48000);
     assert_eq!(app.unsaved_s(), 1.0);
@@ -479,10 +504,10 @@ fn save_copies_in_the_background_while_listening_carries_on() {
     assert_eq!(app.bench.keeping.after_save.len(), 1);
     app.run_after_save();
     app.wait_for_save();
-    assert_eq!(app.session.saved_to(), Some(dest.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(dest.as_path()));
     let audio = timegrapher_core::audio::load(&dest.join("audio-001.wav")).unwrap();
     assert_eq!(audio.samples.len(), 3 * 48000);
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     std::fs::remove_dir_all(base).unwrap();
 }
 
@@ -493,7 +518,7 @@ fn a_save_from_the_question_carries_on_once_it_is_written() {
     let (mut app, base) = save_failure_fixture("confirm-wait");
     app.save_into(&base.join("saved"));
     app.wait_for_save();
-    let dest = app.session.saved_to().unwrap().to_path_buf();
+    let dest = app.bench.session.saved_to().unwrap().to_path_buf();
     for second in 2..=8 {
         append_save_test_second(&mut app, second);
     }
@@ -505,11 +530,14 @@ fn a_save_from_the_question_carries_on_once_it_is_written() {
     theme::install(&ctx);
     let _ = ctx.run(Default::default(), |ctx| app.confirm_dialog(ctx));
     assert!(app.confirm.is_some(), "still waiting for the save");
-    assert!(app.session.recorder.is_some());
+    assert!(app.bench.session.recorder.is_some());
     app.wait_for_save();
     let _ = ctx.run(Default::default(), |ctx| app.confirm_dialog(ctx));
     assert!(app.confirm.is_none());
-    assert!(app.session.recorder.is_none(), "the new session started");
+    assert!(
+        app.bench.session.recorder.is_none(),
+        "the new session started"
+    );
     let audio = timegrapher_core::audio::load(&dest.join("audio-001.wav")).unwrap();
     assert_eq!(audio.samples.len(), 8 * 48000);
     std::fs::remove_dir_all(base).unwrap();
@@ -521,7 +549,8 @@ fn saved_metadata_edits_warn_without_new_sound_and_reverts_are_clean() {
     app.bench.take.watch = "original".into();
     app.save_into(&base.join("saved"));
     app.wait_for_save();
-    app.session
+    app.bench
+        .session
         .pause(app.bench.recording.live.as_ref().unwrap().duration_s())
         .unwrap()
         .unwrap();
@@ -533,7 +562,7 @@ fn saved_metadata_edits_warn_without_new_sound_and_reverts_are_clean() {
     assert_eq!(app.unsaved_s(), 0.0);
     app.open_recording(&base.join("other.wav"), true);
     assert!(matches!(app.confirm, Some(Confirm::Open { .. })));
-    assert!(app.session.recorder.is_some());
+    assert!(app.bench.session.recorder.is_some());
     app.confirm = None;
     app.bench.take.watch = original.watch.clone();
     assert!(!app.needs_save_confirmation());
@@ -561,7 +590,7 @@ fn saved_metadata_edits_warn_without_new_sound_and_reverts_are_clean() {
     app.wait_for_save();
     // Says why, should Save Again ever fail here (#1169).
     assert!(!app.needs_save_confirmation(), "{:?}", app.message);
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     std::fs::remove_dir_all(base).unwrap();
 }
 
@@ -580,7 +609,7 @@ fn short_audio_tail_does_not_become_an_unsaved_metadata_warning() {
     );
     assert!(!app.metadata_unsaved());
     assert!(!app.needs_save_confirmation());
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     std::fs::remove_dir_all(base).unwrap();
 }
 
@@ -590,8 +619,9 @@ fn failed_metadata_only_save_retains_dirty_state_and_the_saved_bytes() {
     let parent = base.join("saved");
     app.save_into(&parent);
     app.wait_for_save();
-    let dest = app.session.saved_to().unwrap().to_path_buf();
-    app.session
+    let dest = app.bench.session.saved_to().unwrap().to_path_buf();
+    app.bench
+        .session
         .pause(app.bench.recording.live.as_ref().unwrap().duration_s())
         .unwrap()
         .unwrap();
@@ -609,7 +639,7 @@ fn failed_metadata_only_save_retains_dirty_state_and_the_saved_bytes() {
         "the confirmation must not continue after failure"
     );
     assert_eq!(app.unsaved_s(), 0.0);
-    assert_eq!(app.session.saved_to(), Some(dest.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(dest.as_path()));
     assert_eq!(saved_file_bytes(&dest), before);
     std::fs::remove_dir(dest.join(MANIFEST)).unwrap();
     std::fs::write(dest.join(MANIFEST), previous).unwrap();
@@ -622,7 +652,7 @@ fn failed_metadata_only_save_retains_dirty_state_and_the_saved_bytes() {
     let info: serde_json::Value =
         serde_json::from_slice(&std::fs::read(dest.join("session.json")).unwrap()).unwrap();
     assert_eq!(info["watch"], "Updated watch");
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     std::fs::remove_dir_all(base).unwrap();
 }
 
@@ -636,7 +666,7 @@ fn completed_guided_metadata_is_unsaved_until_the_required_file_succeeds() {
     test.readings = Some(Vec::new());
     app.bench.test.guided = Some(test);
     assert!(app.metadata_unsaved());
-    let dest = app.session.saved_to().unwrap().to_path_buf();
+    let dest = app.bench.session.saved_to().unwrap().to_path_buf();
     std::fs::create_dir(dest.join(guided::RESULTS_FILE)).unwrap();
     app.save_again();
     app.wait_for_save();
@@ -646,7 +676,7 @@ fn completed_guided_metadata_is_unsaved_until_the_required_file_succeeds() {
     app.wait_for_save();
     assert!(!app.metadata_unsaved());
     assert!(dest.join(guided::RESULTS_FILE).is_file());
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     std::fs::remove_dir_all(base).unwrap();
 }
 
@@ -656,7 +686,7 @@ fn successful_save_keeps_the_callers_path_for_messages_and_save_again() {
     let parent = base.join("saved").join("..").join("saved");
     app.save_into(&parent);
     app.wait_for_save();
-    let dest = app.session.saved_to().unwrap();
+    let dest = app.bench.session.saved_to().unwrap();
     assert_eq!(dest.parent().unwrap().as_os_str(), parent.as_os_str());
     assert_eq!(
         app.message.as_ref(),
@@ -667,7 +697,7 @@ fn successful_save_keeps_the_callers_path_for_messages_and_save_again() {
     );
     assert_eq!(app.bench.keeping.save_dir, parent.display().to_string());
     assert!(dest.join(MANIFEST).is_file());
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     std::fs::remove_dir_all(base).unwrap();
 }
 
@@ -678,6 +708,7 @@ fn failed_required_manifest_does_not_report_or_mark_a_successful_save() {
     // Prepare the destination name without marking an app save. A directory
     // at the required file path deterministically rejects the file write.
     let dest = app
+        .bench
         .session
         .recorder
         .as_mut()
@@ -692,18 +723,18 @@ fn failed_required_manifest_does_not_report_or_mark_a_successful_save() {
         .message
         .as_ref()
         .is_some_and(|(m, error)| *error && m.contains(MANIFEST)));
-    assert_eq!(app.session.saved_to(), None);
+    assert_eq!(app.bench.session.saved_to(), None);
     assert_eq!(app.unsaved_s(), 1.0);
     assert_eq!(saved_file_bytes(&dest), before);
     std::fs::remove_dir(dest.join(MANIFEST)).unwrap();
     app.save_into(&parent);
     app.wait_for_save();
-    assert_eq!(app.session.saved_to(), Some(dest.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(dest.as_path()));
     assert_eq!(app.unsaved_s(), 0.0);
     let manifest: Manifest =
         toml::from_str(&std::fs::read_to_string(dest.join(MANIFEST)).unwrap()).unwrap();
     assert_eq!(manifest.recordings.len(), 1);
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     assert_eq!(
         timegrapher_core::audio::load(&dest.join("audio-001.wav"))
             .unwrap()
@@ -720,7 +751,7 @@ fn failed_required_guided_result_preserves_the_previous_save_and_unsaved_sound()
     let parent = base.join("saved");
     app.save_into(&parent);
     app.wait_for_save();
-    let dest = app.session.saved_to().unwrap().to_path_buf();
+    let dest = app.bench.session.saved_to().unwrap().to_path_buf();
     let before = saved_file_bytes(&dest);
     append_save_test_second(&mut app, 2);
     // Only the finished-state marker is needed here: this test covers
@@ -735,7 +766,7 @@ fn failed_required_guided_result_preserves_the_previous_save_and_unsaved_sound()
         .message
         .as_ref()
         .is_some_and(|(m, error)| *error && m.contains(guided::RESULTS_FILE)));
-    assert_eq!(app.session.saved_to(), Some(dest.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(dest.as_path()));
     assert_eq!(app.unsaved_s(), 1.0);
     assert_eq!(saved_file_bytes(&dest), before);
     std::fs::remove_dir(dest.join(guided::RESULTS_FILE)).unwrap();
@@ -754,7 +785,7 @@ fn failed_required_guided_result_preserves_the_previous_save_and_unsaved_sound()
         std::fs::read(dest.join(guided::RESULTS_FILE)).unwrap(),
         kept
     );
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     assert_eq!(
         timegrapher_core::audio::load(&dest.join("audio-001.wav"))
             .unwrap()
@@ -774,7 +805,7 @@ fn failed_required_guided_result_preserves_the_previous_save_and_unsaved_sound()
 fn sessions_keep_save_and_discard_their_sound() {
     let base = std::env::temp_dir().join(format!("tg-app-save-{}", std::process::id()));
     let mut app = synthetic(12.0, 20.0);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("test", 48000, 16);
     let mut r = Recorder::start(&base.join("kept"), info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -783,11 +814,12 @@ fn sessions_keep_save_and_discard_their_sound() {
     })
     .unwrap();
     let kept = r.dir().to_path_buf();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     assert!(app.unsaved_s() > 5.0, "unsaved sound to ask about");
     app.save_into(&base.join("saved"));
     app.wait_for_save();
     let saved = app
+        .bench
         .session
         .saved_to()
         .map(Path::to_path_buf)
@@ -795,13 +827,15 @@ fn sessions_keep_save_and_discard_their_sound() {
     assert!(saved.join("audio-001.wav").is_file());
     assert_eq!(app.unsaved_s(), 0.0);
     // Paused, a session can carry on; a new session forgets it.
-    app.session.set_state(session::State::Paused {
+    app.bench.session.set_state(session::State::Paused {
         since: Instant::now(),
     });
     assert!(app.can_resume());
     app.new_session();
     assert!(
-        app.bench.recording.live.is_none() && app.session.recorder.is_none() && !app.can_resume()
+        app.bench.recording.live.is_none()
+            && app.bench.session.recorder.is_none()
+            && !app.can_resume()
     );
     assert!(!kept.exists(), "the unsaved copy is thrown away");
     assert!(
@@ -819,7 +853,7 @@ fn opening_a_recording_asks_before_unsaved_sound_goes() {
     let base = std::env::temp_dir().join(format!("tg-app-open-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let mut app = synthetic(5.0, 0.0);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("test", 48000, 16);
     let mut r = Recorder::start(&base, info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -827,8 +861,8 @@ fn opening_a_recording_asks_before_unsaved_sound_goes() {
         at: std::time::SystemTime::now(),
     })
     .unwrap();
-    app.session.recorder = Some(r);
-    app.session.set_state(session::State::Paused {
+    app.bench.session.recorder = Some(r);
+    app.bench.session.set_state(session::State::Paused {
         since: Instant::now(),
     });
     app.bench.recording.input = Input::File;
@@ -836,7 +870,7 @@ fn opening_a_recording_asks_before_unsaved_sound_goes() {
     let elsewhere = base.join("other.wav");
     app.open_recording(&elsewhere, true);
     assert!(matches!(app.confirm, Some(Confirm::Open { .. })));
-    assert!(app.session.recorder.is_some() && app.unsaved_s() > 19.0);
+    assert!(app.bench.session.recorder.is_some() && app.unsaved_s() > 19.0);
     app.bench.recording.input = Input::Microphone;
     assert!(!app.mic_session_set_aside());
     let _ = std::fs::remove_dir_all(&base);
@@ -946,7 +980,7 @@ fn the_question_before_throwing_work_away_says_what_is_lost() {
     let dir = std::env::temp_dir().join(format!("tg-app-confirm-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("Pepsi", 48000, 16);
     let mut r = Recorder::start(&dir, info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -954,7 +988,7 @@ fn the_question_before_throwing_work_away_says_what_is_lost() {
         at: std::time::SystemTime::now(),
     })
     .unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let twenty = length_text(20.0);
     assert_eq!(
         app.confirm_text(None, false, false),
@@ -975,14 +1009,16 @@ fn the_question_before_throwing_work_away_says_what_is_lost() {
         "The disk is full."
     );
     // All the sound saved: only the settings are lost.
-    let metadata = app.session.metadata_snapshot(app.save_metadata());
-    app.session.mark_saved(20.0, dir.join("saved"), metadata);
+    let metadata = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench
+        .session
+        .mark_saved(20.0, dir.join("saved"), metadata);
     assert_eq!(
         app.confirm_text(None, false, true),
         "Changes to this session's settings or position history haven't been saved and \
          will be thrown away."
     );
-    app.session.recorder = None;
+    app.bench.session.recorder = None;
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1000,7 +1036,7 @@ fn the_command_set_runs_on_the_saved_take() {
     app.save_into(&base.join("saved"));
     assert!(!out.exists(), "nothing runs before the take is written");
     app.wait_for_save();
-    let dest = app.session.saved_to().unwrap().to_path_buf();
+    let dest = app.bench.session.saved_to().unwrap().to_path_buf();
     let began = std::time::Instant::now();
     while !out.exists() && began.elapsed() < std::time::Duration::from_secs(20) {
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1018,7 +1054,7 @@ fn the_command_set_runs_on_the_saved_take() {
     app.wait_for_save();
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert!(!out.exists(), "an empty command runs nothing");
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     std::fs::remove_dir_all(base).unwrap();
 }
 
@@ -1033,7 +1069,7 @@ fn save_again_after_move_watches_saves_where_the_take_went() {
     app.use_library(Some(root.clone()));
     app.save_into(&root.join("takes"));
     app.wait_for_save();
-    let saved = app.session.saved_to().unwrap().to_path_buf();
+    let saved = app.bench.session.saved_to().unwrap().to_path_buf();
     assert!(saved.starts_with(&root), "{}", saved.display());
     // Still recording into it: the move is refused where it starts, not
     // only where it was asked for (Vernon on #1667).
@@ -1050,7 +1086,8 @@ fn save_again_after_move_watches_saves_where_the_take_went() {
         .is_some_and(|m| m.contains("can't move while a take is being recorded")));
     drop(tx);
     app.bench.recording.capture = None;
-    app.session
+    app.bench
+        .session
         .pause(app.bench.recording.live.as_ref().unwrap().duration_s())
         .unwrap()
         .unwrap();
@@ -1064,7 +1101,7 @@ fn save_again_after_move_watches_saves_where_the_take_went() {
     }
     assert!(!root.exists() && library::Library::is_library(&to));
     let now = to.join(saved.strip_prefix(&root).unwrap());
-    assert_eq!(app.session.saved_to(), Some(now.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(now.as_path()));
     app.bench.take.watch = "Saved again".into();
     app.save_again();
     app.wait_for_save();
@@ -1072,7 +1109,7 @@ fn save_again_after_move_watches_saves_where_the_take_went() {
     assert!(!root.exists(), "the old Watches folder came back");
     let manifest = std::fs::read_to_string(now.join(MANIFEST)).unwrap();
     assert!(manifest.contains("Saved again"), "{manifest}");
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     std::fs::remove_dir_all(base).unwrap();
 }
 
@@ -1095,7 +1132,7 @@ fn refused_first_save(tag: &str) -> (TimegrapherApp, PathBuf, PathBuf, String) {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root));
     app.pick_watch(&pepsi);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -1105,13 +1142,13 @@ fn refused_first_save(tag: &str) -> (TimegrapherApp, PathBuf, PathBuf, String) {
     .unwrap();
     let minute = watches::local_minute(r.started_utc()).unwrap();
     std::fs::write(r.dir().join(MANIFEST), "").unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     (app, base, takes, minute)
 }
 
 /// Let the refused save of [`refused_first_save`] go ahead.
 fn allow_save(app: &mut TimegrapherApp) {
-    let r = app.session.recorder.as_ref().unwrap();
+    let r = app.bench.session.recorder.as_ref().unwrap();
     std::fs::remove_file(r.dir().join(MANIFEST)).unwrap();
     app.message = None;
 }
@@ -1133,7 +1170,7 @@ fn a_take_saved_into_a_watch_holds_its_folder_before_its_first_save() {
     allow_save(&mut app);
     app.save_again();
     app.wait_for_save();
-    assert_eq!(app.session.saved_to(), Some(held.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(held.as_path()));
     assert!(held.join(MANIFEST).is_file());
     assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0);
     let _ = std::fs::remove_dir_all(&base);
@@ -1146,6 +1183,7 @@ fn a_take_saved_into_a_watch_holds_its_folder_before_its_first_save() {
 fn a_power_reserve_take_holds_its_folder_before_its_first_save() {
     let (mut app, base, takes, minute) = refused_first_save("reserve");
     let started = app
+        .bench
         .session
         .recorder
         .as_ref()
@@ -1168,7 +1206,7 @@ fn a_power_reserve_take_holds_its_folder_before_its_first_save() {
     allow_save(&mut app);
     app.save_reserve();
     app.wait_for_save();
-    assert_eq!(app.session.saved_to(), Some(held.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(held.as_path()));
     assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0);
     let _ = std::fs::remove_dir_all(&base);
 }

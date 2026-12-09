@@ -93,7 +93,7 @@ fn the_watches_pane_adds_a_watch_and_saves_its_takes_into_it() {
 
     // Save… with the watch picked saves into it, named by its start.
     let scratch = base.join("unsaved");
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("Pepsi", 48000, 16);
     let mut r = Recorder::start(&scratch, info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -102,8 +102,8 @@ fn the_watches_pane_adds_a_watch_and_saves_its_takes_into_it() {
     })
     .unwrap();
     let started = watches::local_minute(r.started_utc()).unwrap();
-    app.session.recorder = Some(r);
-    app.session.set_state(session::State::Paused {
+    app.bench.session.recorder = Some(r);
+    app.bench.session.set_state(session::State::Paused {
         since: Instant::now(),
     });
     app.save_again();
@@ -117,7 +117,7 @@ fn the_watches_pane_adds_a_watch_and_saves_its_takes_into_it() {
     let name = saved[0].file_name().unwrap().to_string_lossy().into_owned();
     assert!(name.starts_with(&started), "{name}");
     assert!(saved[0].join(MANIFEST).is_file());
-    assert_eq!(app.session.saved_to(), Some(saved[0].as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(saved[0].as_path()));
     let drawn = pane(&ctx, &mut app);
     // Its row says when it started, as its folder's name does.
     let row = watches::started_words(&app.open_group().unwrap().takes[0]);
@@ -152,7 +152,7 @@ fn the_watches_pane_adds_a_watch_and_saves_its_takes_into_it() {
 /// to while a file in it is open): the app says to wait.
 #[test]
 fn a_take_being_read_for_the_list_waits_to_be_moved() {
-    let app = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let take = std::env::temp_dir().join("Takes").join("2026-10-20 14.32");
     assert_eq!(app.take_busy(&take, false), None);
     app.watches_view.take_readings.set_now(Some(take.clone()));
@@ -783,7 +783,7 @@ fn quick_listen_keeps_its_take_in_unsorted_until_filed() {
     };
     // A session with 20 s of sound not yet saved, paused.
     let record = |app: &mut TimegrapherApp, scratch: &Path| {
-        app.session.listen();
+        app.bench.session.listen();
         let info = app.info("", 48000, 16);
         let mut r = Recorder::start(scratch, info).unwrap();
         r.write(&timegrapher_core::capture::Block {
@@ -791,8 +791,8 @@ fn quick_listen_keeps_its_take_in_unsorted_until_filed() {
             at: std::time::SystemTime::now(),
         })
         .unwrap();
-        app.session.recorder = Some(r);
-        app.session.set_state(session::State::Paused {
+        app.bench.session.recorder = Some(r);
+        app.bench.session.set_state(session::State::Paused {
             since: Instant::now(),
         });
     };
@@ -806,7 +806,10 @@ fn quick_listen_keeps_its_take_in_unsorted_until_filed() {
     // Answered (no input is opened here: the test touches no device).
     app.confirm = None;
     assert!(app.quick_listen_ready(true));
-    assert!(app.session.recorder.is_none(), "the unsaved session went");
+    assert!(
+        app.bench.session.recorder.is_none(),
+        "the unsaved session went"
+    );
     assert!(
         app.bench.recording.quick_listen
             && app.watches_view.unsorted_open
@@ -846,7 +849,7 @@ fn quick_listen_keeps_its_take_in_unsorted_until_filed() {
         .map(|e| e.unwrap().path())
         .collect();
     assert_eq!(saved.len(), 1, "{saved:?}");
-    assert_eq!(app.session.saved_to(), Some(saved[0].as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(saved[0].as_path()));
     assert!(!app.saves_into_unsorted());
     assert!(!app.needs_save_confirmation());
     app.stop_listening();
@@ -876,7 +879,7 @@ fn quick_listen_keeps_its_take_in_unsorted_until_filed() {
         .message
         .as_ref()
         .is_some_and(|(m, _)| m.contains("Filed") && m.contains("Pepsi")));
-    assert_eq!(app.session.saved_to(), Some(filed.as_path()));
+    assert_eq!(app.bench.session.saved_to(), Some(filed.as_path()));
     // The Bench and Watches go with it to Pepsi (#1978): Unsorted is left
     // empty, and Pepsi shows the take.
     assert_eq!(app.bench.take.watch, "Pepsi");
@@ -894,7 +897,7 @@ fn quick_listen_keeps_its_take_in_unsorted_until_filed() {
         bytes: 0,
     });
     assert!(!filed.exists(), "{:?}", app.message);
-    assert_eq!(app.session.saved_to(), None);
+    assert_eq!(app.bench.session.saved_to(), None);
 
     // Unsorted Takes shows its takes at once, not a list left over.
     app.watches_view.list_for = Some(watches_view::Picked::UNSORTED);
@@ -934,7 +937,7 @@ fn a_watchs_take_is_kept_at_stop_and_quick_listen_is_kept_in_a_watch() {
     app.use_library(Some(root.clone()));
     // 20 s of sound as a run would keep it (no device is opened).
     let record = |app: &mut TimegrapherApp, scratch: &Path| {
-        app.session.listen();
+        app.bench.session.listen();
         let info = app.info("", 48000, 16);
         let mut r = Recorder::start(scratch, info).unwrap();
         r.write(&timegrapher_core::capture::Block {
@@ -942,7 +945,7 @@ fn a_watchs_take_is_kept_at_stop_and_quick_listen_is_kept_in_a_watch() {
             at: std::time::SystemTime::now(),
         })
         .unwrap();
-        app.session.recorder = Some(r);
+        app.bench.session.recorder = Some(r);
     };
     app.pick_watch(&pepsi);
     record(&mut app, &base.join("unsaved-1"));
@@ -961,7 +964,7 @@ fn a_watchs_take_is_kept_at_stop_and_quick_listen_is_kept_in_a_watch() {
     assert_eq!(count(), 1);
     assert!(!app.needs_save_confirmation() && app.quick_unsaved());
     assert!(
-        app.session.recorder.is_some(),
+        app.bench.session.recorder.is_some(),
         "until something replaces it"
     );
     // Keep in a Watch… saves it into Pepsi, as a take of Pepsi.
@@ -999,7 +1002,7 @@ fn a_take_kept_in_a_watch_takes_the_watchs_calibre() {
     app.use_library(Some(root.clone()));
     assert!(app.quick_listen_ready(true));
     assert!(app.bench.take.calibre.is_empty() && app.bench.take.bph.is_none());
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("", 48000, 16);
     let mut r = Recorder::start(&base.join("unsaved"), info).unwrap();
     r.write(&timegrapher_core::capture::Block {
@@ -1007,7 +1010,7 @@ fn a_take_kept_in_a_watch_takes_the_watchs_calibre() {
         at: std::time::SystemTime::now(),
     })
     .unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     app.stop_listening();
     app.wait_for_save();
     app.keep_in_watch(&id);
@@ -1334,7 +1337,7 @@ fn a_quick_listen_kept_then_filed_takes_the_bench_to_its_watch() {
     }
     app.save_into(&unsorted);
     app.wait_for_save();
-    let kept = app.session.saved_to().expect("kept").to_path_buf();
+    let kept = app.bench.session.saved_to().expect("kept").to_path_buf();
     assert!(app.take_on_show().is_none(), "the session's own take");
     app.watches_view.take_readings.wait();
     app.move_take(&kept, &id);
@@ -1698,7 +1701,7 @@ fn a_quit_that_cannot_ask_keeps_unsaved_sound_to_offer_back() {
     let _ = std::fs::remove_dir_all(&base);
     let listening = |base: &Path| {
         let mut app = synthetic(5.0, 0.0);
-        app.session.listen();
+        app.bench.session.listen();
         let info = app.info("Kept", 48000, 16);
         let mut r = Recorder::start(base, info).unwrap();
         r.write(&timegrapher_core::capture::Block {
@@ -1707,8 +1710,8 @@ fn a_quit_that_cannot_ask_keeps_unsaved_sound_to_offer_back() {
         })
         .unwrap();
         let dir = r.dir().to_path_buf();
-        app.session.recorder = Some(r);
-        app.session.set_state(session::State::Paused {
+        app.bench.session.recorder = Some(r);
+        app.bench.session.set_state(session::State::Paused {
             since: Instant::now(),
         });
         (app, dir)
@@ -1817,7 +1820,7 @@ fn a_session_kept_as_its_analysis_opens_as_the_sound_does() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.bench.take.bph = Some(28800);
     app.reset_session(48000, "test".into());
-    app.session.listen();
+    app.bench.session.listen();
     let audio = generate(
         &SynthConfig {
             duration_s: 60.0,
@@ -1829,7 +1832,7 @@ fn a_session_kept_as_its_analysis_opens_as_the_sound_does() {
         |_| 0.0,
     );
     let info = app.info("test", 48000, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
     // A second of sound at a time, each arriving as its last frame is
     // heard, as the capture delivers it, so the clock log reads as a
     // real take's does.
@@ -1839,7 +1842,8 @@ fn a_session_kept_as_its_analysis_opens_as_the_sound_does() {
             samples: second.to_vec(),
             at: began + std::time::Duration::from_secs(k as u64 + 1),
         };
-        app.session
+        app.bench
+            .session
             .recorder
             .as_mut()
             .unwrap()
@@ -1877,7 +1881,10 @@ fn a_session_kept_as_its_analysis_opens_as_the_sound_does() {
         app.message
     );
     let (kept, _) = app.bench.keeping.analysis_kept_to.clone().expect("kept");
-    assert!(app.session.saved_to().is_none(), "the sound isn't saved");
+    assert!(
+        app.bench.session.saved_to().is_none(),
+        "the sound isn't saved"
+    );
     assert!(
         file_name(&kept).ends_with("_analysis"),
         "{}",
@@ -1895,6 +1902,7 @@ fn a_session_kept_as_its_analysis_opens_as_the_sound_does() {
     app.save_into(&base.join("full"));
     app.wait_for_save();
     let full = app
+        .bench
         .session
         .saved_to()
         .map(Path::to_path_buf)
@@ -2131,7 +2139,7 @@ fn the_take_on_show_keeps_its_wavs_for_another_time() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
     app.bench.keeping.opened_path = take.display().to_string();
-    app.session.set_state(session::State::Analysed);
+    app.bench.session.set_state(session::State::Analysed);
     app.keep_saved_wavs();
     wav_keep_ends(&mut app);
     assert!(take.join("audio-001.wav").is_file());
@@ -2144,7 +2152,7 @@ fn the_take_on_show_keeps_its_wavs_for_another_time() {
     assert!(take.join("audio-001.wav").is_file());
     assert!(!take.join("audio-001.flac").exists());
     // Closed, the next start keeps it.
-    app.session.set_state(session::State::Idle);
+    app.bench.session.set_state(session::State::Idle);
     app.keep_saved_wavs();
     wav_keep_ends(&mut app);
     assert!(take.join("audio-001.flac").is_file());
@@ -2160,8 +2168,8 @@ fn the_take_saved_into_keeps_its_wavs_for_another_time() {
     let (base, root, take, _) = wav_library("held");
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.use_library(Some(root.clone()));
-    let metadata = app.session.metadata_snapshot(app.save_metadata());
-    app.session.mark_saved(5.0, take.clone(), metadata);
+    let metadata = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(5.0, take.clone(), metadata);
     assert_eq!(app.take_on_show(), None);
     app.keep_saved_wavs();
     assert!(app.bench.keeping.wav_keep.is_some(), "one take to keep");
@@ -2849,7 +2857,7 @@ fn a_test_kept_without_its_sound_says_its_figures_are_the_listenings() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.bench.take.bph = Some(28800);
     app.reset_session(48000, "test".into());
-    app.session.listen();
+    app.bench.session.listen();
     let audio = generate(
         &SynthConfig {
             duration_s: 30.0,
@@ -2859,14 +2867,14 @@ fn a_test_kept_without_its_sound_says_its_figures_are_the_listenings() {
         |_| 0.0,
     );
     let info = app.info("test", 48000, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
     let began = std::time::SystemTime::now();
     for (k, second) in audio.samples.chunks(48000).enumerate() {
         let block = timegrapher_core::capture::Block {
             samples: second.to_vec(),
             at: began + std::time::Duration::from_secs(k as u64 + 1),
         };
-        let r = app.session.recorder.as_mut().unwrap();
+        let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&block).unwrap();
     }
     for samples in audio.samples.chunks(960) {
@@ -2917,7 +2925,7 @@ fn a_test_kept_without_its_sound_says_its_figures_are_the_listenings() {
     // the note goes (Hugh 5 on #2080).
     app.save_into(&base.join("full"));
     app.wait_for_save();
-    assert!(app.session.saved_to().is_some());
+    assert!(app.bench.session.saved_to().is_some());
     let t = app.bench.test.guided.as_ref().unwrap();
     assert_ne!(t.saved_read, guided::SavedRead::NoSound);
     assert_ne!(t.saved_read, guided::SavedRead::Pending);
@@ -2935,7 +2943,7 @@ fn a_test_kept_as_its_analysis_keeps_its_starts_wind() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.bench.take.bph = Some(28800);
     app.reset_session(48000, "test".into());
-    app.session.listen();
+    app.bench.session.listen();
     let audio = generate(
         &SynthConfig {
             duration_s: 30.0,
@@ -2945,14 +2953,15 @@ fn a_test_kept_as_its_analysis_keeps_its_starts_wind() {
         |_| 0.0,
     );
     let info = app.info("test", 48000, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
     let began = std::time::SystemTime::now();
     for (k, second) in audio.samples.chunks(48000).enumerate() {
         let block = timegrapher_core::capture::Block {
             samples: second.to_vec(),
             at: began + std::time::Duration::from_secs(k as u64 + 1),
         };
-        app.session
+        app.bench
+            .session
             .recorder
             .as_mut()
             .unwrap()
@@ -2986,9 +2995,9 @@ fn a_stop_read_that_fails_says_so() {
     std::fs::create_dir_all(&base).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "test".into());
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("test", 48000, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
     let tx = super::tests::queued_capture(&mut app, &base);
     let audio = generate(
         &SynthConfig {
