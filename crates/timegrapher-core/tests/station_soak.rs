@@ -174,12 +174,14 @@ fn rss() -> Option<u64> {
     Some(pages * page)
 }
 
-/// The bytes the files in `dir` hold.
+/// The bytes the files in `dir` hold. Each file's own size, read from
+/// the file: on Windows a folder's listing can give an older size for a
+/// file still being written, until it is closed (Vernon 233 on #3035).
 fn bytes_in(dir: &Path) -> u64 {
     std::fs::read_dir(dir)
         .map(|d| {
             d.flatten()
-                .filter_map(|e| e.metadata().ok())
+                .filter_map(|e| std::fs::metadata(e.path()).ok())
                 .filter(|m| m.is_file())
                 .map(|m| m.len())
                 .sum()
