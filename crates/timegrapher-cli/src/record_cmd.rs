@@ -1,13 +1,14 @@
 //! `timegrapher record`: record one position of a test, for as long as
 //! asked, into a session folder, and add it to the folder's session file.
 //!
-//! Each run is one take: a folder made by [`Recorder`] exactly as the
-//! desktop app makes it (`audio-001.flac`, `clock.csv`, `session.json`),
-//! with the app's `session.toml` inside it, so the app opens it with its
-//! settings. The take is then listed in the session folder's own
-//! `session.toml` with its position and state of wind, and `timegrapher
-//! session FOLDER` reads them all together. The microphone is open only
-//! while the command runs, for the time it says it will.
+//! Each run is one take, recorded through a station of core's
+//! ([`timegrapher_core::station`]): a folder made by its recorder
+//! exactly as the desktop app makes it (`audio-001.flac`, `clock.csv`,
+//! `session.json`), with the app's `session.toml` inside it, so the app
+//! opens it with its settings. The take is then listed in the session
+//! folder's own `session.toml` with its position and state of wind, and
+//! `timegrapher session FOLDER` reads them all together. The microphone
+//! is open only while the command runs, for the time it says it will.
 //!
 //! Without a FOLDER, `--watch NAME` names a watch in the app's library
 //! (`timegrapher_core::library`): the session folder is made in that
@@ -42,15 +43,16 @@ use timegrapher_core::breaks;
 use timegrapher_core::calibre_store::{self, UserCalibres};
 #[cfg(test)]
 use timegrapher_core::calibres;
-use timegrapher_core::capture::Block;
+use timegrapher_core::capture::{Block, Event};
 use timegrapher_core::escapement::Escapement;
 use timegrapher_core::library::{self, Library};
 use timegrapher_core::library::{base_digits, fixed_text, signed_text};
 use timegrapher_core::live::{keep_trend_point, LiveAnalyzer, LiveConfig, NumberingSeen};
 use timegrapher_core::measure;
 use timegrapher_core::power_reserve;
-use timegrapher_core::recorder::{self, Recorder, SessionInfo};
+use timegrapher_core::recorder::{self, SessionInfo};
 use timegrapher_core::session::{self, Manifest, Position};
+use timegrapher_core::station::{Input, Station};
 use timegrapher_core::take::{self, MANIFEST};
 use timegrapher_core::timing::Anchor;
 
@@ -404,12 +406,9 @@ fn record_in(
     say_watch_set_aside(&set, watch_aside);
 
     let started = recorder::utc(SystemTime::now());
-    let (rec, source, sample_rate, ending, stopped_early) = capture(o, pos, &set)?;
-    let take = rec.dir().to_path_buf();
+    let (mut station, source, sample_rate, ending, stopped_early) = capture(o, pos, &set)?;
     // The take ends here: its last hour is kept as FLAC too.
-    let dir = rec
-        .finish_as_flac(None)
-        .map_err(|e| format!("{}: {e}", take.display()))?;
+    let dir = station.stop()?;
     // Filed into a library, a Power Reserve Test's recording is its take.
     let dir = match reserve_take {
         Some(started) => file_reserve_take(dir, &library::power_reserve_take_dir(o.dir(), started)),
@@ -624,34 +623,32 @@ fn resolved(
     Ok((set, note))
 }
 
-/// Record into a new take folder under the session folder.
-/// A take recorded: its recorder, where the sound came from, its sample
-/// rate, and for a Power Reserve Test how it ended.
-/// The take, its source, its sample rate, how a Power Reserve Test ended
-/// and the rate it read its beats at ([`StopWatch::ended`]), and whether
-/// `--stop-file` ended it early.
-type Captured = (Recorder, String, u32, Option<TestEnd>, bool);
+/// The take's station, its source, its sample rate, how a Power Reserve
+/// Test ended and the rate it read its beats at ([`StopWatch::ended`]),
+/// and whether `--stop-file` ended it early.
+type Captured = (Station, String, u32, Option<TestEnd>, bool);
 
 /// How a Power Reserve Test ended, and the rate it read its beats at:
 /// the rate given, else the one the watch was heard at last
 /// ([`power_reserve::TestRate`]).
 type TestEnd = (power_reserve::Ending, Option<u32>);
 
+/// The take recorded through a station of core's ([`Station`]), as the
+/// app's benches will record: the input, the take's writer and clock log,
+/// and the gap rule are the station's.
 fn capture(o: &Options, pos: Position, set: &Settings) -> Result<Captured, String> {
-    let info = |device: String, sample_rate: u32, bits: u16| SessionInfo {
+    // The station fills in its input's name, sample rate and bits.
+    let about = SessionInfo {
         watch: set.watch.clone().unwrap_or_default(),
         position: pos.common().to_string(),
         lift_deg: set.lift,
         bph: set.bph,
-        device,
-        sample_rate,
-        bits,
+        device: String::new(),
+        sample_rate: 0,
+        bits: 0,
         software: format!("timegrapher {}", env!("CARGO_PKG_VERSION")),
         calibre: set.calibre.clone().unwrap_or_default(),
         escapement: None,
-    };
-    let start = |i: SessionInfo| {
-        Recorder::start(o.dir(), i).map_err(|e| format!("{}: {e}", o.dir().display()))
     };
     if let Some(f) = &o.file {
         // A file stands in for the microphone, read at once rather than
@@ -661,7 +658,15 @@ fn capture(o: &Options, pos: Position, set: &Settings) -> Result<Captured, Strin
         let label = f.display().to_string();
         let want =
             timegrapher_core::capture::checked_sample_count(o.seconds, fs_hz)?.min(a.samples.len());
-        let mut rec = start(info(label.clone(), fs_hz, 16))?;
+        let mut station = Station::new(Input {
+            label: label.clone(),
+            device_id: None,
+            twin: false,
+            sample_rate: fs_hz,
+            bits: 16,
+            is_file: true,
+        });
+        station.start(o.dir(), about, Some(o.seconds))?;
         let t0 = SystemTime::now();
         let block = (fs_hz / 50).max(1) as usize;
         let mut feed = o
@@ -680,15 +685,17 @@ fn capture(o: &Options, pos: Position, set: &Settings) -> Result<Captured, Strin
                 samples: a.samples[n..n + m].to_vec(),
                 at: t0 + Duration::from_secs_f64((n + m) as f64 / fs_hz as f64),
             };
-            rec.write(&b)
-                .map_err(|e| format!("{}: {e}", rec.dir().display()))?;
+            for live in station.arrive(Event::Audio(b))?.lives {
+                station.keep(live)?;
+            }
             n += m;
-            if stop.as_mut().and_then(|s| s.push(&b.samples)).is_some() {
+            let samples = &a.samples[n - m..n];
+            if stop.as_mut().and_then(|s| s.push(samples)).is_some() {
                 break;
             }
             // With a live view, played back as it would have been heard.
             if let Some(f) = feed.as_mut() {
-                f.push(&b.samples);
+                f.push(samples);
                 let ahead =
                     n as f64 / fs_hz as f64 - t0.elapsed().unwrap_or_default().as_secs_f64();
                 if ahead > 0.0 {
@@ -699,9 +706,15 @@ fn capture(o: &Options, pos: Position, set: &Settings) -> Result<Captured, Strin
         if let Some(f) = feed.as_mut() {
             f.finish();
         }
-        return Ok((rec, label, fs_hz, stop.map(|mut s| s.ended()), asked.seen));
+        return Ok((
+            station,
+            label,
+            fs_hz,
+            stop.map(|mut s| s.ended()),
+            asked.seen,
+        ));
     }
-    live(o, pos, set, info, start)
+    live(o, pos, set, about)
 }
 
 /// `--stop-file`: whether the file has appeared, looked for at most four
@@ -1032,83 +1045,65 @@ fn live(
     o: &Options,
     pos: Position,
     set: &Settings,
-    info: impl Fn(String, u32, u16) -> SessionInfo,
-    start: impl Fn(SessionInfo) -> Result<Recorder, String>,
+    about: SessionInfo,
 ) -> Result<Captured, String> {
-    use timegrapher_core::capture::{self, Event};
+    use timegrapher_core::capture;
+    use timegrapher_core::station::Heard;
     let (dev, device_info) = capture::find(o.device.as_deref())?;
-    let (cap, _, want) = capture::open_for_duration(&dev, &device_info, None, o.seconds)?;
-    let mut rec = start(info(cap.label.clone(), cap.sample_rate, cap.bits))?;
+    let (cap, _, _) = capture::open_for_duration(&dev, &device_info, None, o.seconds)?;
     let listed = capture::list().unwrap_or_default();
-    let twin = capture::has_twin(&listed, cap.device_id.as_deref(), &cap.label);
-    rec.on_endpoint(cap.device_id.clone(), twin)
-        .map_err(|e| format!("{}: {e}", rec.dir().display()))?;
+    let mut station = Station::new(Input {
+        label: cap.label.clone(),
+        device_id: cap.device_id.clone(),
+        twin: capture::has_twin(&listed, cap.device_id.as_deref(), &cap.label),
+        sample_rate: cap.sample_rate,
+        bits: cap.bits,
+        is_file: false,
+    });
+    let dir = station.start(o.dir(), about, Some(o.seconds))?;
     let fs_hz = cap.sample_rate;
-    say_recording(o, pos, &cap.label, rec.dir());
+    say_recording(o, pos, &cap.label, dir);
     let mut feed = o
         .live
         .as_ref()
         .map(|p| Feed::new(p, pos, o.seconds, fs_hz, set));
     let mut stop = o.power_reserve.then(|| StopWatch::new(fs_hz, set));
     let mut asked = StopFile::new(o.stop_file.as_deref());
-    let mut got = 0usize;
     let mut next_note = 10.0;
-    let mut gaps = breaks::GapWatch::new(fs_hz);
-    let mut ended = false;
-    'listen: while got < want {
+    'listen: while !station.full() {
         if asked.asked() {
             break;
         }
-        let came = if ended {
-            gaps.finish()
-        } else {
-            match cap.rx.recv_timeout(Duration::from_secs(5)) {
-                Ok(Event::Audio(b)) => gaps.push(b),
-                Ok(Event::Lost(frames)) => gaps.lost(frames),
-                Ok(Event::Glitch) => gaps.glitch(),
-                Ok(Event::Error(e)) => return Err(format!("recording failed: {e}")),
-                Ok(Event::End) => {
-                    ended = true;
-                    continue;
-                }
-                Err(_) => return Err("the input stopped delivering audio".into()),
-            }
+        let Ok(event) = cap.rx.recv_timeout(Duration::from_secs(5)) else {
+            return Err("the input stopped delivering audio".into());
         };
-        if ended && came.is_empty() {
-            break;
+        if let Event::Error(e) = event {
+            return Err(format!("recording failed: {e}"));
         }
-        for live in came {
-            let b = match live {
-                breaks::Live::Block(b) => b,
-                lost => {
+        let arrived = station.arrive(event)?;
+        for live in arrived.lives {
+            let b = match station.keep(live)? {
+                Some(Heard::Sound(b)) => b,
+                None => break 'listen,
+                Some(Heard::Break(lost)) => {
                     // The computer slept, the input stalled or glitched, or
                     // its queue filled: a break, the time lost left out.
-                    let gap = lost.lost_s();
-                    rec.lost_at(&lost);
                     if let Some(f) = feed.as_mut() {
-                        f.live.skip(gap);
+                        f.live.skip(lost.lost_s());
                     }
                     say_break(&lost);
                     continue;
                 }
             };
-            let take = (want - got).min(b.samples.len());
-            let b = Block {
-                samples: b.samples[..take].to_vec(),
-                at: b.at,
-            };
-            rec.write(&b)
-                .map_err(|e| format!("{}: {e}", rec.dir().display()))?;
             if let Some(f) = feed.as_mut() {
                 f.push(&b.samples);
             }
-            got += take;
             if let Some(e) = stop.as_mut().and_then(|s| s.push(&b.samples)) {
                 eprintln!("{}", e.text());
                 break 'listen;
             }
-            let s = got as f64 / fs_hz as f64;
-            if s >= next_note && got < want {
+            let s = station.recorded_s();
+            if s >= next_note && !station.full() {
                 if o.power_reserve {
                     eprintln!("  {}", power_reserve::run_text(s));
                     next_note += 600.0;
@@ -1117,9 +1112,12 @@ fn live(
                     next_note += 10.0;
                 }
             }
-            if got >= want {
+            if station.full() {
                 break 'listen;
             }
+        }
+        if arrived.ended {
+            break;
         }
     }
     eprintln!("done: the watch can be moved");
@@ -1127,7 +1125,7 @@ fn live(
         f.finish();
     }
     Ok((
-        rec,
+        station,
         cap.label.clone(),
         fs_hz,
         stop.map(|mut s| s.ended()),
@@ -1136,13 +1134,7 @@ fn live(
 }
 
 #[cfg(not(feature = "live"))]
-fn live(
-    _: &Options,
-    _: Position,
-    _: &Settings,
-    _: impl Fn(String, u32, u16) -> SessionInfo,
-    _: impl Fn(SessionInfo) -> Result<Recorder, String>,
-) -> Result<Captured, String> {
+fn live(_: &Options, _: Position, _: &Settings, _: SessionInfo) -> Result<Captured, String> {
     Err("this build has no sound input support; pass --file, or build with --features live".into())
 }
 

@@ -93,6 +93,7 @@ pub mod shape;
 pub mod sound_sample;
 pub mod spectrum;
 pub(crate) mod stand;
+pub mod station;
 pub mod steadiness;
 pub mod steady_views;
 pub mod stream;
