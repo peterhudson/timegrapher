@@ -194,7 +194,7 @@ impl TimegrapherApp {
         if !found {
             Some("Pick a stand that is connected")
         } else if self.station_listening(i) {
-            Some("Not while this station listens")
+            Some("Stop Listen first: a stand doesn't move while its station listens")
         } else if self.stands.wiggling.is_some() {
             Some("Wait for the other stand to stop")
         } else if self.stands.setup.is_some() {

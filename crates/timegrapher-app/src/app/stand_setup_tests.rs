@@ -109,9 +109,42 @@ fn answers_that_give_no_roles_say_why_and_keep_nothing() {
         .unwrap()
         .starts_with("Both servos did the same"));
     assert_eq!(s.did, [None, None], "both asked again");
+    // Until they move again, an answer keeps nothing and the fault stands
+    // (Hugh 147): it isn't read as servo 1 doing nothing.
+    let same = s.fault.clone();
+    s.answered(1, Did::Tilted);
+    assert!(asks(&asked).is_empty(), "no roles kept");
+    assert_eq!(s.fault, same);
+    s.show(0);
+    assert_eq!(asks(&asked), vec![Ask::Show(1)], "from the first servo");
+    answer.send(Answer::Done(Ok(()))).unwrap();
+    s.poll();
     s.answered(0, Did::Nothing);
+    answer.send(Answer::Done(Ok(()))).unwrap();
+    s.poll();
     s.answered(1, Did::Tilted);
     assert!(s.fault.as_deref().unwrap().contains("bus ID 1 didn't move"));
+}
+
+#[test]
+fn the_sheet_fits_a_short_window() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (s, _asked, _answer) = at_match();
+    app.stands.setup = Some(s);
+    let small = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 600.0));
+    let mut sheet = egui::Rect::NOTHING;
+    for _ in 0..4 {
+        let input = egui::RawInput {
+            screen_rect: Some(small),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.stand_setup_dialog(ctx));
+        sheet = ctx
+            .memory(|m| m.area_rect(egui::Id::new("set up a stand")))
+            .expect("the sheet is shown");
+    }
+    assert!(small.contains_rect(sheet), "{sheet:?} in {small:?}");
 }
 
 #[test]
@@ -163,6 +196,9 @@ fn arrow_keys_jog_while_held_and_escape_stops_before_it_closes() {
     app.stands.setup = Some(s);
     frame(&mut app, &ctx, vec![]);
     frame(&mut app, &ctx, vec![key(egui::Key::ArrowRight, true)]);
+    frame(&mut app, &ctx, vec![]);
+    let held = app.stands.setup.as_ref().unwrap().held;
+    assert!(held.is_some(), "its button, marked, doesn't let a key go");
     let step_deg = JOG_STEPS_DEG[1];
     assert_eq!(
         asks(&asked),
@@ -199,11 +235,39 @@ fn space_stops_a_held_jog() {
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let (mut s, _asked, _answer) = at_match();
-    s.press(Role::Rotation, -1.0, By::Button);
+    // Held by a key, so only Space lets it go here (Vernon 241).
+    s.press(Role::Rotation, -1.0, By::Key(egui::Key::ArrowLeft));
     app.stands.setup = Some(s);
+    frame(&mut app, &ctx, vec![]);
+    let s = app.stands.setup.as_ref().unwrap();
+    assert!(s.held.is_some() && !s.stop.load(Ordering::Relaxed));
     frame(&mut app, &ctx, vec![key(egui::Key::Space, true)]);
     let s = app.stands.setup.as_ref().unwrap();
     assert!(s.stop.load(Ordering::Relaxed) && s.held.is_none());
+}
+
+#[test]
+fn an_arrow_key_while_it_matches_runs_moves_nothing() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (mut s, asked, answer) = at_match();
+    s.ask(Ask::Match, Busy::Matching);
+    asks(&asked);
+    app.stands.setup = Some(s);
+    frame(&mut app, &ctx, vec![key(egui::Key::ArrowRight, true)]);
+    assert!(asks(&asked).is_empty(), "no jog after the zeros");
+    answer.send(Answer::Done(Ok(()))).unwrap();
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.stands.setup.as_ref().unwrap().step, Step::Matched);
+}
+
+#[test]
+fn a_sheet_dropped_stops_its_held_jog() {
+    let (mut s, _asked, _answer) = at_match();
+    s.press(Role::Rotation, 1.0, By::Button);
+    let stop = Arc::clone(&s.stop);
+    drop(s);
+    assert!(stop.load(Ordering::Relaxed));
 }
 
 #[test]
@@ -245,4 +309,87 @@ fn set_up_is_one_stand_at_a_time_and_stops_wiggles_and_looks() {
     app.stands.setup = Some(s);
     assert_eq!(app.set_up_refused(0), Some("Another stand is being set up"));
     assert_eq!(app.look_refused(), Some("Wait for Set Up to close"));
+}
+
+/// Where the frame wrote `words`, as clicked: the middle of its text.
+fn spot(out: &egui::FullOutput, words: &str) -> egui::Pos2 {
+    out.shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == words => {
+                Some(t.pos + t.galley.rect.center().to_vec2())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{words} is drawn"))
+}
+
+/// One frame of the sheet at `time` seconds with `events`.
+fn at(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    time: f64,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    let input = egui::RawInput {
+        time: Some(time),
+        events,
+        ..screen()
+    };
+    ctx.run(input, |ctx| app.stand_setup_dialog(ctx))
+}
+
+fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    }
+}
+
+#[test]
+fn a_jog_button_held_past_a_click_keeps_moving_and_a_tap_makes_a_step() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (s, asked, answer) = at_match();
+    app.stands.setup = Some(s);
+    // The first frames size the sheet and fade it in.
+    let out = (0..3)
+        .map(|k| at(&mut app, &ctx, -0.3 + 0.1 * f64::from(k), vec![]))
+        .last()
+        .unwrap();
+    let p = spot(&out, "Clockwise");
+    at(&mut app, &ctx, 0.1, vec![egui::Event::PointerMoved(p)]);
+    at(&mut app, &ctx, 0.2, vec![button(p, true)]);
+    assert_eq!(asks(&asked).len(), 1, "a press starts a jog");
+    // Held for 2 s, longer than egui's longest click (Walter 183).
+    for k in 1..=20 {
+        at(&mut app, &ctx, 0.2 + 0.1 * f64::from(k), vec![]);
+    }
+    let s = app.stands.setup.as_ref().unwrap();
+    assert!(
+        s.held.is_some() && !s.stop.load(Ordering::Relaxed),
+        "still held"
+    );
+    at(&mut app, &ctx, 2.3, vec![button(p, false)]);
+    assert!(app.stands.setup.as_ref().unwrap().held.is_none(), "let go");
+    answer.send(Answer::Done(Ok(()))).unwrap();
+    at(&mut app, &ctx, 2.4, vec![]);
+    // A tap: press and release in one frame still makes its step.
+    at(&mut app, &ctx, 2.5, vec![button(p, true), button(p, false)]);
+    let step_deg = JOG_STEPS_DEG[1];
+    assert_eq!(
+        asks(&asked),
+        vec![Ask::Hold {
+            role: Role::Rotation,
+            step_deg,
+            speed: Speed::Medium
+        }]
+    );
+    let s = app.stands.setup.as_ref().unwrap();
+    assert!(
+        s.held.is_none() && s.stop.load(Ordering::Relaxed),
+        "one step"
+    );
 }

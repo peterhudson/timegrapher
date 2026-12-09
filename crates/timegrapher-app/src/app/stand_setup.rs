@@ -97,11 +97,16 @@ pub(crate) struct StandSetup {
     speed: Speed,
     held: Option<Held>,
     drawing: Option<StandDrawing>,
+    /// The drawing's height now: stepped down to fit a short window.
+    drawing_h: f32,
 }
 
-/// The sheet's width, and the drawing's size in it.
+/// The sheet's width, and the drawing's heights in it: the tallest that
+/// lets the whole sheet fit the window, else the shortest.
 const SETUP_W: f32 = 460.0;
-const DRAWING: Vec2 = Vec2::new(460.0, 340.0);
+const DRAWING_H: [f32; 4] = [340.0, 280.0, 220.0, 160.0];
+/// Room kept between the sheet and the window's top and bottom edges.
+const SHEET_ROOM: f32 = 12.0;
 
 /// The words of the Motors answers, as #3030 gives them.
 const DIDS: [(Did, &str); 3] = [
@@ -114,7 +119,12 @@ const MATCH_WORDS: &str = "Jog the stand until it looks like the drawing: the si
      upright, the cradle level below it, the crown in the clamp, the dial toward you with 12 at \
      the top.";
 
+const MATCHED_WORDS: &str = "The stand's rest pose, 6D, is kept. Check and Limits come next.";
+
+const KEYS_WORDS: &str = "Arrow keys jog too. Space stops.";
+
 const CLOSE_HINT: &str = "Stop setting up this stand. What it has kept stays kept.";
+const DONE_HINT: &str = "Close Set Up. Check and Limits come next.";
 
 /// The thread that holds the stand's controller while the sheet is open.
 fn run(
@@ -160,8 +170,8 @@ fn roles_fault_words(f: RolesFault) -> String {
             "The servo on bus ID {id} didn't move. Check its cable and power, then move them \
              again."
         ),
-        RolesFault::Same => "Both servos did the same. One tilts the watch, the other turns it \
-                             on its dial: move them again and watch each."
+        RolesFault::Same => "Both servos did the same, but one should tilt the watch and the \
+                             other turn it on its dial. Move them again and watch each."
             .into(),
     }
 }
@@ -197,6 +207,7 @@ impl StandSetup {
             speed: Speed::Medium,
             held: None,
             drawing: None,
+            drawing_h: DRAWING_H[0],
         };
         (sheet, asked, answered)
     }
@@ -244,6 +255,9 @@ impl StandSetup {
 
     /// What the user saw servo `n` do.
     fn answered(&mut self, n: usize, did: Did) {
+        if self.refused() {
+            return;
+        }
         self.did[n] = Some(did);
         let Some(ids) = self.servos else { return };
         if n == 0 {
@@ -285,8 +299,21 @@ impl StandSetup {
         self.held = None;
     }
 
+    /// Motors' answers gave no roles (or a servo couldn't move): only
+    /// Move Them Again goes on, from the first servo.
+    fn refused(&self) -> bool {
+        self.fault.is_some() && self.did.iter().all(Option::is_none)
+    }
+
     fn moving(&self) -> bool {
         self.busy == Some(Busy::Jogging)
+    }
+}
+
+/// However the sheet goes (Settings closing too), a held jog stops.
+impl Drop for StandSetup {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -405,6 +432,14 @@ impl TimegrapherApp {
             ui.add_space(6.0);
             close = setup_buttons(ui, s);
         });
+        // A short window: the drawing steps down until the sheet fits.
+        if s.step == Step::Match {
+            let chrome = modal.response.rect.height() - s.drawing_h;
+            let room = ctx.content_rect().height() - 2.0 * SHEET_ROOM - chrome;
+            s.drawing_h = (DRAWING_H.into_iter())
+                .find(|h| *h <= room)
+                .unwrap_or(DRAWING_H[DRAWING_H.len() - 1]);
+        }
         // The press on Set Up… lifts Settings to the top on the frame the
         // sheet first shows, so the sheet is kept above it.
         ctx.move_to_top(modal.response.layer_id);
@@ -472,6 +507,7 @@ fn motors(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
         Some(Busy::Keeping) => {
             ui.label("Keeping which servo does what…");
         }
+        _ if s.refused() => {}
         _ => {
             ui.label(format!(
                 "Servo on bus ID {id} moved a few degrees each way. What did it do?"
@@ -479,10 +515,14 @@ fn motors(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
         }
     }
     let idle = s.busy.is_none();
+    let answerable = idle && !s.refused();
     let mut pick = None;
     ui.horizontal_wrapped(|ui| {
         for (did, words) in DIDS {
-            if ui.add_enabled(idle, egui::Button::new(words)).clicked() {
+            if ui
+                .add_enabled(answerable, egui::Button::new(words))
+                .clicked()
+            {
                 pick = Some(did);
             }
         }
@@ -490,17 +530,22 @@ fn motors(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
     if let Some(did) = pick {
         s.answered(n, did);
     }
-    let again = match s.did.iter().all(Option::is_none) && s.fault.is_some() {
-        true => "Move Them Again",
-        false => "Move It Again",
+    let (again, hint) = match s.refused() {
+        true => (
+            "Move Them Again",
+            "Move both servos again, one at a time, a few degrees each way",
+        ),
+        false => (
+            "Move It Again",
+            "Move the servo again, a few degrees each way",
+        ),
     };
     if ui
         .add_enabled(idle, theme::secondary(ui, again))
-        .on_hover_text("Move the servo again, a few degrees each way")
+        .on_hover_text(hint)
         .clicked()
     {
-        let first = again == "Move Them Again";
-        s.show(if first { 0 } else { n });
+        s.show(if s.refused() { 0 } else { n });
     }
 }
 
@@ -517,7 +562,8 @@ fn match_step(ui: &mut egui::Ui, s: &mut StandSetup) {
         tilt_deg: rest.tilt_deg,
     };
     let drawing = s.drawing.get_or_insert_with(|| StandDrawing::new(ui.ctx()));
-    drawing.show(ui, pose, DRAWING).on_hover_text(
+    let size = Vec2::new(SETUP_W, s.drawing_h);
+    drawing.show(ui, pose, size).on_hover_text(
         "The stand at rest, 6D. Drag to turn the view; double-click to turn it back.",
     );
     jog_keys(ui, s);
@@ -556,6 +602,10 @@ fn match_step(ui: &mut egui::Ui, s: &mut StandSetup) {
             ],
         );
     });
+    let keys = RichText::new(KEYS_WORDS)
+        .size(12.0)
+        .color(pal.text_secondary);
+    ui.label(keys);
     let idle = s.busy.is_none();
     if ui
         .add_enabled(idle, theme::primary(ui, "It Matches"))
@@ -576,20 +626,28 @@ fn jog_button(
     words: &str,
     hint: &str,
 ) {
-    let this = Held {
-        role,
-        sign,
-        by: By::Button,
-    };
-    let holding = s.held == Some(this);
-    let free = s.busy.is_none() || holding;
-    let resp = ui
-        .add_enabled(free, egui::Button::new(words).selected(holding))
-        .on_hover_text(hint);
+    // Marked while this role and way moves, whether a button or a key
+    // holds it; let go here only when the button holds it.
+    let marked = s.held.is_some_and(|h| h.role == role && h.sign == sign);
+    let holding = s.held.is_some_and(|h| marked && h.by == By::Button);
+    let free = s.busy.is_none() || marked;
+    // Sensed as a drag too: a press held past egui's longest click
+    // (0.8 s) is still down on the button (Walter 183).
+    let button = egui::Button::new(words)
+        .selected(marked)
+        .sense(egui::Sense::click_and_drag());
+    let resp = ui.add_enabled(free, button).on_hover_text(hint);
     let down = resp.is_pointer_button_down_on();
-    if down && !holding {
+    // A tap whose press and release land in one frame is never down: it
+    // still makes its one step.
+    let tapped = resp.clicked() && ui.input(|i| i.pointer.any_pressed());
+    if (down || tapped) && !holding {
         s.press(role, sign, By::Button);
-    } else if holding && !down {
+    }
+    if s.held
+        .is_some_and(|h| h.by == By::Button && h.role == role && h.sign == sign)
+        && !down
+    {
         s.let_go();
     }
 }
@@ -624,7 +682,7 @@ fn jog_keys(ui: &mut egui::Ui, s: &mut StandSetup) {
 
 /// After It Matches.
 fn matched(ui: &mut egui::Ui) {
-    ui.label("Both servos' rest positions are kept. Check and Limits come next.");
+    ui.label(MATCHED_WORDS);
 }
 
 /// Close, at the bottom right. True when pressed.
@@ -640,7 +698,11 @@ fn setup_buttons(ui: &mut egui::Ui, s: &StandSetup) -> bool {
             Step::Matched => theme::primary(ui, words),
             _ => theme::secondary(ui, words),
         };
-        ui.add(b).on_hover_text(CLOSE_HINT).clicked()
+        let hint = match s.step {
+            Step::Matched => DONE_HINT,
+            _ => CLOSE_HINT,
+        };
+        ui.add(b).on_hover_text(hint).clicked()
     })
     .inner
 }

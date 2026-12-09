@@ -89,6 +89,17 @@ fn dial_up_and_dial_down_face_up_and_down() {
     };
     assert!(near(facing(du), [0.0, 0.0, 1.0]), "{:?}", facing(du));
     assert!(near(facing(dd), [0.0, 0.0, -1.0]), "{:?}", facing(dd));
+    // The 9D way, with the tilt's sign reversed (Norm 172).
+    let du_9d = Pose {
+        rotation_deg: -90.0,
+        tilt_deg: -90.0,
+    };
+    let dd_9d = Pose {
+        rotation_deg: -90.0,
+        tilt_deg: 90.0,
+    };
+    assert!(near(facing(du_9d), [0.0, 0.0, 1.0]), "{:?}", facing(du_9d));
+    assert!(near(facing(dd_9d), [0.0, 0.0, -1.0]), "{:?}", facing(dd_9d));
 }
 
 #[test]

@@ -34,10 +34,17 @@ fn scratch(name: &str) -> PathBuf {
 /// A Set Up of a simulated stand with servos on bus IDs 1 and 2 at
 /// `counts`, keeping its settings in `store`.
 fn set_up(counts: [u16; 2], store: &std::path::Path) -> (SharedSim, SetUp) {
-    let bus = SharedSim::new(SimBus::new(vec![
+    let servos = vec![
         SimServo::new(LOW, counts[0]),
         SimServo::new(HIGH, counts[1]),
-    ]));
+    ];
+    set_up_on(servos, store)
+}
+
+/// A Set Up of the stand on bus IDs 1 and 2, on a simulated bus with
+/// `servos`.
+fn set_up_on(servos: Vec<SimServo>, store: &std::path::Path) -> (SharedSim, SetUp) {
+    let bus = SharedSim::new(SimBus::new(servos));
     let info = ControllerInfo {
         port: "sim:1".into(),
         key: key(),
@@ -46,6 +53,14 @@ fn set_up(counts: [u16; 2], store: &std::path::Path) -> (SharedSim, SetUp) {
     };
     let bench = Bench::over(info, Controller::new(Box::new(bus.clone())), store);
     (bus, SetUp::on(bench, id(), store.to_path_buf()))
+}
+
+/// The goals sent to servo `id`.
+fn goals(bus: &SharedSim, id: u8) -> Vec<u16> {
+    (bus.bus().sent().iter())
+        .filter(|p| p[4] == 0x03 && p[2] == id && p[5] == 42)
+        .map(|p| u16::from_le_bytes([p[6], p[7]]))
+        .collect()
 }
 
 fn position(bus: &SharedSim, id: u8) -> u16 {
@@ -100,11 +115,7 @@ fn motors_turns_one_servo_each_way_and_back_with_the_torque_off() {
     assert_eq!(position(&bus, LOW), 2048, "the other servo never moved");
     assert!(torque_off(&bus));
     // It went both ways: four goals, up then back, down then back.
-    let goals: Vec<u16> = (bus.bus().sent().iter())
-        .filter(|p| p[4] == 0x03 && p[2] == HIGH && p[5] == 42)
-        .map(|p| u16::from_le_bytes([p[6], p[7]]))
-        .filter(|g| *g != 1000)
-        .collect();
+    let goals = goals(&bus, HIGH);
     assert!(goals.iter().any(|g| *g > 1000) && goals.iter().any(|g| *g < 1000));
     assert!(s.show(7).is_err(), "only this stand's servos");
 }
@@ -269,4 +280,69 @@ fn the_speeds_rise_and_each_tick_stays_inside_one_step() {
     let ticks: Vec<f64> = Speed::ALL.iter().map(|s| s.tick_deg()).collect();
     assert!(ticks.windows(2).all(|w| w[0] < w[1]));
     assert!(ticks.iter().all(|t| *t > 0.0 && *t <= JOG_STEPS_DEG[3]));
+}
+
+#[test]
+fn motors_near_the_seam_turns_the_way_with_room_and_back() {
+    // Vernon 241: within a few degrees of the seam, Motors still shows
+    // what the servo does, the way that doesn't pass it.
+    let p = scratch("show-seam");
+    let (bus, mut s) = set_up([20, 4080], &p);
+    s.show(LOW).unwrap();
+    s.show(HIGH).unwrap();
+    assert_eq!((position(&bus, LOW), position(&bus, HIGH)), (20, 4080));
+    assert!(goals(&bus, LOW).iter().any(|g| *g > 20 && *g < 2048));
+    assert!(goals(&bus, HIGH).iter().any(|g| *g < 4080 && *g > 2048));
+    assert!(torque_off(&bus));
+}
+
+#[test]
+fn another_stands_servo_on_the_same_bus_is_never_shown_or_kept() {
+    let p = scratch("other");
+    let servos = vec![
+        SimServo::new(LOW, 2048),
+        SimServo::new(HIGH, 2048),
+        SimServo::new(3, 2048),
+    ];
+    let (bus, mut s) = set_up_on(servos, &p);
+    assert!(s.show(3).is_err());
+    let theirs = Roles {
+        rotation: LOW,
+        tilt: 3,
+    };
+    assert!(s.keep_roles(theirs).is_err());
+    assert!(goals(&bus, 3).is_empty(), "servo 3 never moved");
+    assert!(s.kept_roles().is_none(), "nothing kept");
+}
+
+#[test]
+fn a_press_let_go_before_the_hold_delay_makes_one_step() {
+    let p = scratch("delay");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let later = Arc::clone(&stop);
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(HOLD_DELAY / 2);
+        later.store(true, Ordering::Relaxed);
+    });
+    s.hold(Role::Rotation, 1.0, Speed::Fast, &stop).unwrap();
+    let_go.join().unwrap();
+    assert_eq!(position(&bus, HIGH), 2048 + 11, "one step, no ticks");
+}
+
+#[test]
+fn a_held_jog_the_other_way_ticks_on_that_way() {
+    let p = scratch("down");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let later = Arc::clone(&stop);
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(HOLD_DELAY + HOLD_TICK * 3);
+        later.store(true, Ordering::Relaxed);
+    });
+    s.hold(Role::Rotation, -1.0, Speed::Fast, &stop).unwrap();
+    let_go.join().unwrap();
+    assert!(position(&bus, HIGH) < 2048 - 11, "on below the first step");
 }

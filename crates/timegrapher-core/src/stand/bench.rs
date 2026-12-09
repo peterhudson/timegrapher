@@ -739,6 +739,17 @@ impl Bench {
     /// set up (positive toward dial up or clockwise), else along its raw
     /// counts (positive rising) by at most [`MAX_UNSET_JOG_DEG`].
     fn plan_jog(&mut self, id: u8, step_deg: f64) -> Result<(u16, Move), String> {
+        let (present, mv) = self.plan_jog_across(id, step_deg)?;
+        if mv.crosses_seam {
+            let (_, axis) = self.axis(id);
+            return Err(seam_refusal(id, axis.as_ref(), present, step_deg));
+        }
+        Ok((present, mv))
+    }
+
+    /// [`Bench::plan_jog`], with a move across the seam planned, not
+    /// refused: the caller says what then.
+    fn plan_jog_across(&mut self, id: u8, step_deg: f64) -> Result<(u16, Move), String> {
         if !step_deg.is_finite() {
             return Err("a jog step is a number of degrees".into());
         }
@@ -756,9 +767,6 @@ impl Bench {
             }
             None => geometry::raw_jog(present, step_deg),
         };
-        if mv.crosses_seam {
-            return Err(seam_refusal(id, axis.as_ref(), present, step_deg));
-        }
         Ok((present, mv))
     }
 
@@ -773,11 +781,20 @@ impl Bench {
     /// other way and back (Set Up's Motors step, #3030: "moving now, a few
     /// degrees each way"), ending on the count it started on with its
     /// torque off. Each way is a jog, so it keeps inside the limits of a
-    /// servo set up, and is refused where it would pass the seam.
+    /// servo set up. A way that would pass the seam is left out, as a wiggle
+    /// leaves it out; it is refused only if no way is left.
     pub fn sway(&mut self, id: u8) -> Result<Moved, String> {
         let mut rows = Vec::new();
+        let mut refused = None;
         for step in [WIGGLE_DEG, -WIGGLE_DEG] {
-            let (start, out) = self.plan_jog(id, step)?;
+            // A way that passes the seam is left out, as a wiggle leaves
+            // it out: the other way still shows what the servo does.
+            let (start, out) = self.plan_jog_across(id, step)?;
+            if out.crosses_seam {
+                let (_, axis) = self.axis(id);
+                refused = Some(seam_refusal(id, axis.as_ref(), start, step));
+                continue;
+            }
             let row = self.make(id, start, &out)?;
             let end = row.to_raw;
             rows.push(row);
@@ -788,7 +805,10 @@ impl Bench {
             }
             rows.push(self.make(id, end, &back)?);
         }
-        Ok(self.moved(None, 0, rows))
+        match (rows.is_empty(), refused) {
+            (true, Some(why)) => Err(why),
+            _ => Ok(self.moved(None, 0, rows)),
+        }
     }
 
     /// The stand set up on this controller, or the one with a servo on
