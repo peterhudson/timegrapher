@@ -1,0 +1,166 @@
+//! The drawn stand matches the owner's model and core's angles: at rest
+//! (core's 6D) the silver tube stands upright with the cradle level below
+//! and the dial toward you, 12 at the top; dial up and down face up and
+//! down; the heights are the model's; the cables keep out of every part
+//! through a run of poses; and drawing makes an image of the size asked.
+
+use super::*;
+use crate::app::stand_cables::Cables;
+use timegrapher_core::stand::setup::rest_pose;
+
+fn rest() -> Pose {
+    let p = rest_pose();
+    Pose {
+        rotation_deg: p.rotation_deg,
+        tilt_deg: p.tilt_deg,
+    }
+}
+
+/// The watch's dial centre and a point 1 mm out from it, written with Y
+/// toward the user at 3D (level 2), as `level2` builds them.
+fn dial() -> (V3, V3) {
+    use dims::*;
+    let fy = TUBE_Y + FLAT + 11.6;
+    let wz = h() + CRADLE_TOP - 3.0 - 2.0 - 20.0;
+    ([CRADLE_X, fy, wz], [CRADLE_X, fy + 1.0, wz])
+}
+
+/// Where `p` (written with Y toward the user) lies at `pose`, level 2.
+fn at(pose: Pose, p: V3) -> V3 {
+    pose.place(flip(p), 2)
+}
+
+/// The dial's facing at `pose`: a unit vector.
+fn facing(pose: Pose) -> V3 {
+    let (c, out) = dial();
+    unit(sub(at(pose, out), at(pose, c)))
+}
+
+fn near(a: V3, b: V3) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9)
+}
+
+#[test]
+fn the_rotation_axis_is_where_the_owner_measured_it() {
+    // 110.13 measured with the 54 riser, so 154.13 with the 98.
+    assert!((dims::h() - 154.13).abs() < 0.01, "{}", dims::h());
+}
+
+#[test]
+fn at_rest_the_dial_faces_you_with_12_at_the_top() {
+    let p = rest();
+    assert!(near(facing(p), [0.0, -1.0, 0.0]), "{:?}", facing(p));
+    // The 12 mark is toward +X at 3D (where `watch` draws it).
+    let (c, _) = dial();
+    let twelve = [c[0] + 14.0, c[1], c[2]];
+    let up = unit(sub(at(p, twelve), at(p, c)));
+    assert!(near(up, [0.0, 0.0, 1.0]), "{up:?}");
+}
+
+#[test]
+fn at_rest_the_silver_tube_stands_upright_over_a_level_cradle() {
+    let p = rest();
+    let h = dims::h();
+    // The tube's axis from the cradle end (x −45) to the cap's tip (x 33).
+    let (a, b) = (
+        at(p, [-45.0, dims::TUBE_Y, h]),
+        at(p, [33.0, dims::TUBE_Y, h]),
+    );
+    let along = unit(sub(b, a));
+    assert!(near(along, [0.0, 0.0, 1.0]), "tube {along:?}");
+    // The cradle's axis lies level, below the servos.
+    let (c0, c1) = (
+        at(p, [dims::CRADLE_X, dims::TUBE_Y, h - 46.0]),
+        at(p, [dims::CRADLE_X, dims::TUBE_Y, h + 52.0]),
+    );
+    assert!((c0[2] - c1[2]).abs() < 1e-9 && c0[2] < h, "{c0:?} {c1:?}");
+}
+
+#[test]
+fn dial_up_and_dial_down_face_up_and_down() {
+    // Norm 166 on #3030: DU = rotation +90°, tilt +90°; DD tilt −90°.
+    let du = Pose {
+        rotation_deg: 90.0,
+        tilt_deg: 90.0,
+    };
+    let dd = Pose {
+        rotation_deg: 90.0,
+        tilt_deg: -90.0,
+    };
+    assert!(near(facing(du), [0.0, 0.0, 1.0]), "{:?}", facing(du));
+    assert!(near(facing(dd), [0.0, 0.0, -1.0]), "{:?}", facing(dd));
+    // The 9D way, with the tilt's sign reversed (Norm 172).
+    let du_9d = Pose {
+        rotation_deg: -90.0,
+        tilt_deg: -90.0,
+    };
+    let dd_9d = Pose {
+        rotation_deg: -90.0,
+        tilt_deg: 90.0,
+    };
+    assert!(near(facing(du_9d), [0.0, 0.0, 1.0]), "{:?}", facing(du_9d));
+    assert!(near(facing(dd_9d), [0.0, 0.0, -1.0]), "{:?}", facing(dd_9d));
+}
+
+#[test]
+fn the_lowest_moving_part_at_rest_is_the_cradle_67_mm_up() {
+    let m = Model::reference();
+    let low = (m.levels[1..].iter())
+        .flatten()
+        .flat_map(|t| t.p.map(|v| rest().place(v, 2)[2]))
+        .fold(f64::INFINITY, f64::min);
+    // Level 1 parts are placed as level 2 here, which at tilt 0 is the
+    // same.
+    assert!((low - 67.0).abs() < 1.0, "{low}");
+}
+
+#[test]
+fn the_cables_keep_out_of_every_part_through_a_run_of_poses() {
+    let mut c = Cables::new();
+    let poses = [
+        (0.0, 0.0),
+        (90.0, 0.0),
+        (180.0, 0.0),
+        (-90.0, 0.0),
+        (90.0, 90.0),
+        (0.0, 0.0),
+    ];
+    for (r, t) in poses {
+        let p = Pose {
+            rotation_deg: r,
+            tilt_deg: t,
+        };
+        c.at(p);
+        let deep = c.deepest(p);
+        assert!(deep < 0.5, "{deep} mm inside at ({r}, {t})");
+        for s in c.stretches() {
+            assert!(s < 1.01, "stretched {s} at ({r}, {t})");
+        }
+    }
+}
+
+#[test]
+fn the_same_pose_reuses_the_cables() {
+    let mut c = Cables::new();
+    c.at(rest());
+    let before: Vec<V3> = c.points().collect();
+    c.at(rest());
+    let after: Vec<V3> = c.points().collect();
+    assert_eq!(before, after, "no step for the same pose");
+}
+
+#[test]
+fn a_drawing_is_the_size_asked_with_the_stand_in_it() {
+    let m = Model::reference();
+    let ground = Ground {
+        bg: Color32::from_rgb(1, 2, 3),
+        desk: Color32::from_rgb(4, 5, 6),
+    };
+    let image = draw(&m.posed(rest()), FRONT_RIGHT, [160, 120], ground);
+    assert_eq!(image.size, [160, 120]);
+    let stand = (image.pixels.iter())
+        .filter(|p| **p != ground.bg && **p != ground.desk)
+        .count();
+    // Parts and their shadow cover a good part of the picture, not all.
+    assert!(stand > 160 * 120 / 20 && stand < 160 * 120, "{stand}");
+}

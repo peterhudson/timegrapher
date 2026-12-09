@@ -1,0 +1,337 @@
+//! Set Up, variant A (#3030, S7a): tell which servo does what (Motors),
+//! then jog the stand until it matches the drawn rest pose and keep that
+//! as both servos' zeros (Match). Check and Limits follow in S7b.
+//!
+//! Every move goes through the stand's [`Bench`], so it starts from where
+//! the servo is, ends with its torque off, keeps inside the limits of a
+//! servo already set up and never passes the encoder's seam. A jog step
+//! is signed the way the user sees it: + turns the watch clockwise as you
+//! look at the dial (rotation), or the tilt's + way (toward dial up at 3D,
+//! the dial turned to face your left at 6D). A servo whose direction Set
+//! Up hasn't checked yet is taken as [`Direction::Forward`]; Check (S7b)
+//! flips it if the stand went the other way.
+//!
+//! The store is written at two points: the roles once Motors is answered,
+//! and the zeros once the stand matches. Nothing else here writes it.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use super::bench::{load_store, Bench};
+use super::geometry::{ways, Direction, REST};
+use super::port;
+use super::store::{ServoSettings, StandId, StandSettings, StandStore};
+
+pub use super::geometry::Role;
+
+/// Set Up's jog steps, degrees (#3030, Jog: 0.1° · 1° · 5° · 15°). The
+/// largest is the most a servo not set up may jog at once
+/// ([`super::bench::MAX_UNSET_JOG_DEG`]).
+pub const JOG_STEPS_DEG: [f64; 4] = [0.1, 1.0, 5.0, 15.0];
+
+// A held jog's steps stay inside the largest step a servo not set up takes.
+const _: () = assert!(JOG_STEPS_DEG[3] <= super::bench::MAX_UNSET_JOG_DEG);
+
+/// How long a jog button is held before the stand keeps moving: a press
+/// shorter than this makes one step.
+pub const HOLD_DELAY: Duration = Duration::from_millis(400);
+
+/// How often a held jog moves on: each tick it jogs the speed's degrees
+/// per second times this.
+pub const HOLD_TICK: Duration = Duration::from_millis(100);
+
+/// How often a held jog looks whether it was let go while it waits.
+const STOP_POLL: Duration = Duration::from_millis(10);
+
+/// The jog speeds while a button is held (#3030, Jog: Slow · Medium ·
+/// Fast), degrees per second. Each tick of a held jog is a move that
+/// waits to arrive and switches the torque off, so on a real stand these
+/// are the most it goes; a tick takes longer when the servo does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Speed {
+    Slow,
+    Medium,
+    Fast,
+}
+
+/// Slow, about the smallest step a tick can make visibly.
+const SLOW_DEG_PER_S: f64 = 2.0;
+const MEDIUM_DEG_PER_S: f64 = 10.0;
+/// Fast: under the largest jog step a tick, so a servo not set up keeps
+/// to its one-step limit.
+const FAST_DEG_PER_S: f64 = 40.0;
+
+// A tick at Fast stays inside the largest step a servo not set up takes.
+const _: () = assert!(FAST_DEG_PER_S * HOLD_TICK.as_secs_f64() <= JOG_STEPS_DEG[3]);
+
+impl Speed {
+    pub const ALL: [Speed; 3] = [Speed::Slow, Speed::Medium, Speed::Fast];
+
+    /// The most it turns a servo in a second, degrees.
+    pub fn deg_per_s(self) -> f64 {
+        match self {
+            Speed::Slow => SLOW_DEG_PER_S,
+            Speed::Medium => MEDIUM_DEG_PER_S,
+            Speed::Fast => FAST_DEG_PER_S,
+        }
+    }
+
+    /// The degrees one tick of a held jog turns.
+    pub fn tick_deg(self) -> f64 {
+        self.deg_per_s() * HOLD_TICK.as_secs_f64()
+    }
+}
+
+/// What the user saw a servo do on the Motors step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Did {
+    /// "Tilted the Watch": the tilt servo.
+    Tilted,
+    /// "Turned It on Its Dial": the rotation servo.
+    Turned,
+    /// "Nothing Moved".
+    Nothing,
+}
+
+/// Which bus ID plays which role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Roles {
+    pub rotation: u8,
+    pub tilt: u8,
+}
+
+impl Roles {
+    /// The bus ID of the servo that plays `role`.
+    pub fn of(self, role: Role) -> u8 {
+        match role {
+            Role::Rotation => self.rotation,
+            Role::Tilt => self.tilt,
+        }
+    }
+}
+
+/// Why the Motors answers give no roles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RolesFault {
+    /// The servo on this bus ID didn't move: it isn't connected or powered.
+    NothingMoved(u8),
+    /// Both servos did the same.
+    Same,
+}
+
+/// The roles the Motors answers give: one servo tilted the watch and the
+/// other turned it on its dial (#3030, Set Up step 1).
+pub fn roles(answers: [(u8, Did); 2]) -> Result<Roles, RolesFault> {
+    if let Some((id, _)) = answers.iter().find(|(_, d)| *d == Did::Nothing) {
+        return Err(RolesFault::NothingMoved(*id));
+    }
+    match answers {
+        [(r, Did::Turned), (t, Did::Tilted)] | [(t, Did::Tilted), (r, Did::Turned)] => Ok(Roles {
+            rotation: r,
+            tilt: t,
+        }),
+        _ => Err(RolesFault::Same),
+    }
+}
+
+/// The pose the Match drawing shows: the rest pose, 6D, as core's
+/// positions give it ([`ways`] of [`REST`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pose {
+    pub tilt_deg: f64,
+    pub rotation_deg: f64,
+}
+
+/// The rest pose Match asks the stand to match.
+pub fn rest_pose() -> Pose {
+    let a = ways(REST)[0];
+    Pose {
+        tilt_deg: a.tilt_deg,
+        rotation_deg: a.rotation_deg,
+    }
+}
+
+/// One stand's Set Up: its controller open, its two servos, and the store
+/// it writes. Dropped, its controller switches the torque off on every
+/// servo it drove.
+pub struct SetUp {
+    bench: Bench,
+    id: StandId,
+    store: PathBuf,
+}
+
+impl SetUp {
+    /// Open the controller of stand `id`, wherever it is plugged in now.
+    /// Refused when the stands' settings can't be read (they would be
+    /// written over) or there is no settings folder.
+    pub fn open(id: &StandId) -> Result<SetUp, String> {
+        let infos = port::list().map_err(|e| e.to_string())?;
+        let info = (infos.iter())
+            .find(|i| i.key == id.controller)
+            .ok_or_else(|| format!("{} isn't connected", id.detail()))?;
+        let (p, _, unreadable) = load_store();
+        if let Some(e) = unreadable {
+            return Err(format!("the stands' settings can't be read: {e}"));
+        }
+        let store = p.ok_or("there is no settings folder")?;
+        let bench = Bench::open(Some(&info.port))?;
+        Ok(SetUp::on(bench, id.clone(), store))
+    }
+
+    fn on(mut bench: Bench, id: StandId, store: PathBuf) -> SetUp {
+        bench.reload(&store);
+        SetUp { bench, id, store }
+    }
+
+    /// The two servos' bus IDs, lower first: Motors moves them in turn.
+    pub fn servos(&self) -> [u8; 2] {
+        self.id.bus_ids
+    }
+
+    /// The stand's settings as kept, if Set Up has kept any.
+    fn kept(&self) -> Option<StandSettings> {
+        let s = StandStore::load_from(&self.store).ok()?;
+        s.get(&self.id).cloned()
+    }
+
+    /// The roles kept from an earlier Motors step, if any.
+    #[cfg(test)]
+    fn kept_roles(&self) -> Option<Roles> {
+        self.kept().map(|s| Roles {
+            rotation: s.rotation.bus_id,
+            tilt: s.tilt.bus_id,
+        })
+    }
+
+    /// Motors: turn the servo on `bus_id` a few degrees each way in turn
+    /// and back, so the user can say what it did.
+    pub fn show(&mut self, bus_id: u8) -> Result<(), String> {
+        if !self.id.bus_ids.contains(&bus_id) {
+            return Err(format!("bus ID {bus_id} isn't one of this stand's servos"));
+        }
+        self.bench.sway(bus_id).map(|_| ())
+    }
+
+    /// Keep `roles`. Each servo keeps what Set Up learnt of it before
+    /// under its bus ID; positions taught by hand swap their counts with
+    /// the roles, so each stays with its servo.
+    pub fn keep_roles(&mut self, roles: Roles) -> Result<(), String> {
+        let id = self.id.clone();
+        let mut ids = [roles.rotation, roles.tilt];
+        ids.sort_unstable();
+        if ids != id.bus_ids {
+            return Err("those aren't this stand's servos".into());
+        }
+        StandStore::update_at(&self.store, |s| {
+            let old = s.get(&id).cloned();
+            let servo = |bus_id: u8| {
+                (old.iter())
+                    .flat_map(|o| [&o.rotation, &o.tilt])
+                    .find(|sv| sv.bus_id == bus_id)
+                    .cloned()
+                    .unwrap_or_else(|| ServoSettings::new(bus_id))
+            };
+            let mut new = StandSettings::new(id.controller.clone(), roles.rotation, roles.tilt);
+            new.rotation = servo(roles.rotation);
+            new.tilt = servo(roles.tilt);
+            if let Some(o) = old {
+                let swapped = o.rotation.bus_id != roles.rotation;
+                new.taught = o.taught;
+                if swapped {
+                    for t in &mut new.taught {
+                        std::mem::swap(&mut t.tilt, &mut t.rotation);
+                    }
+                }
+            }
+            s.set(new);
+            Ok(())
+        })?;
+        self.bench.reload(&self.store);
+        Ok(())
+    }
+
+    /// The kept settings, refused before Motors has kept the roles.
+    fn roles_kept(&self) -> Result<StandSettings, String> {
+        self.kept()
+            .ok_or_else(|| "tell which servo does what first (Motors)".into())
+    }
+
+    /// Jog the servo that plays `role` by `step_deg` the way the user sees
+    /// it (see the module's header). Whether it moved: a servo at a limit
+    /// doesn't.
+    pub fn jog(&mut self, role: Role, step_deg: f64) -> Result<bool, String> {
+        let s = self.roles_kept()?;
+        let servo = match role {
+            Role::Rotation => &s.rotation,
+            Role::Tilt => &s.tilt,
+        };
+        // A servo set up jogs in the stand's frame; one not set up along
+        // its counts, which its direction (as checked, or as taken until
+        // Check) turns into the user's way.
+        let step = match servo.axis(role) {
+            Some(_) => step_deg,
+            None => {
+                let d = servo.direction.unwrap_or(Direction::Forward);
+                step_deg * f64::from(d.sign())
+            }
+        };
+        Ok(self.bench.jog(servo.bus_id, step)?.any_moved())
+    }
+
+    /// A jog button pressed: one step of `step_deg`, then while it is held
+    /// past [`HOLD_DELAY`], on at `speed` a tick at a time until `stop` is
+    /// set, the servo stops at a limit, or a move is refused (then why).
+    pub fn hold(
+        &mut self,
+        role: Role,
+        step_deg: f64,
+        speed: Speed,
+        stop: &AtomicBool,
+    ) -> Result<(), String> {
+        let moved = self.jog(role, step_deg)?;
+        let pressed = Instant::now();
+        while pressed.elapsed() < HOLD_DELAY {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            std::thread::sleep(STOP_POLL);
+        }
+        let tick = speed.tick_deg().copysign(step_deg);
+        let mut moving = moved;
+        while moving && !stop.load(Ordering::Relaxed) {
+            let started = Instant::now();
+            moving = self.jog(role, tick)?;
+            if let Some(rest) = HOLD_TICK.checked_sub(started.elapsed()) {
+                std::thread::sleep(rest);
+            }
+        }
+        Ok(())
+    }
+
+    /// Match: the stand is at the rest pose, so keep where each servo
+    /// reads as its zero. A servo whose direction isn't checked yet is
+    /// kept as [`Direction::Forward`], the way its jogs were labelled.
+    pub fn matched(&mut self) -> Result<(), String> {
+        let s = self.roles_kept()?;
+        let rotation = self.bench.raw(s.rotation.bus_id)?;
+        let tilt = self.bench.raw(s.tilt.bus_id)?;
+        let id = self.id.clone();
+        StandStore::update_at(&self.store, |st| {
+            let kept = (st.stands.iter_mut())
+                .find(|k| k.id() == id)
+                .ok_or("the stand's settings went away")?;
+            for (servo, raw) in [(&mut kept.rotation, rotation), (&mut kept.tilt, tilt)] {
+                servo.zero = Some(raw);
+                servo.direction.get_or_insert(Direction::Forward);
+            }
+            Ok(())
+        })?;
+        self.bench.reload(&self.store);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "setup_tests.rs"]
+mod tests;
