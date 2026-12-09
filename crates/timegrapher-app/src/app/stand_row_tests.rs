@@ -165,7 +165,7 @@ fn wiggle_is_one_stand_at_a_time_and_never_while_listening() {
     let _tx = queued_capture(&mut app, &base);
     assert_eq!(
         app.wiggle_refused(0),
-        Some("Not while this station listens")
+        Some("Stop Listen first: a stand doesn't move while its station listens")
     );
     app.wiggle_stand(0);
     assert!(app.stands.wiggling.is_none());
