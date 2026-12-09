@@ -164,7 +164,7 @@ impl TimegrapherApp {
     }
 
     /// The bench listening for station `i`, if one is.
-    fn bench_of_station(&self, i: usize) -> Option<&Bench> {
+    pub(super) fn bench_of_station(&self, i: usize) -> Option<&Bench> {
         self.benches().find(|b| b.station == i)
     }
 

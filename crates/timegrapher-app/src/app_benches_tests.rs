@@ -480,3 +480,17 @@ fn a_bench_not_on_show_reads_its_stopped_take_whole() {
     let _ = std::fs::remove_dir_all(&b);
     assert!(read, "the take stopped is read whole");
 }
+
+/// A station whose bench listens while not on show is listening: its
+/// stand isn't wiggled (#3030, Pairing).
+#[test]
+fn a_station_listening_on_a_bench_not_on_show_is_listening() {
+    let b = base("stand-listening");
+    let mut app = two_benches();
+    assert!(!app.station_listening(1));
+    let _tx = listening(&mut app, 1, &b);
+    let listening = [0, 1].map(|i| app.station_listening(i));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+    assert_eq!(listening, [false, true]);
+}
