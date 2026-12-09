@@ -457,3 +457,118 @@ fn a_move_to_a_position_names_it_as_the_text_does() {
         "{text}"
     );
 }
+
+#[test]
+fn a_servo_not_set_up_refuses_a_large_step_down_too_and_a_jog_ending_on_count_4096() {
+    let bus = sim(&[(ROTATION, 2048)]);
+    let mut b = bench(&bus, Vec::new(), None);
+    let big = b.jog(ROTATION, -(MAX_UNSET_JOG_DEG + 0.1)).unwrap_err();
+    assert!(big.contains("at most"), "{big}");
+    // 5° is 57 counts: from 4039 that ends exactly on 4096, past the seam.
+    assert!(geometry::raw_move(4039, 57).crosses_seam);
+    assert!(!geometry::raw_move(4038, 57).crosses_seam);
+    assert!(!geometry::raw_move(57, -57).crosses_seam);
+    assert!(geometry::raw_move(57, -58).crosses_seam);
+    let bus = sim(&[(ROTATION, 4039)]);
+    let mut b = bench(&bus, Vec::new(), None);
+    let seam = b.jog(ROTATION, 5.0).unwrap_err();
+    assert!(seam.contains("seam"), "{seam}");
+    assert!(writes(&bus).is_empty(), "a refusal sends nothing");
+}
+
+#[test]
+fn with_two_stands_on_one_controller_id_picks_the_stand_to_move() {
+    let mut other = StandSettings::new(key(), 4, 3);
+    other.rotation = servo(4, 2048, -150.0, 150.0);
+    other.tilt = servo(3, 2048, -95.0, 95.0);
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048), (3, 2048), (4, 2048)]);
+    let mut b = bench(&bus, vec![stand(), other], None);
+    let e = b.move_to(Target::Position("3D"), None).unwrap_err();
+    assert!(e.contains("several stands"), "{e}");
+    b.move_to(Target::Position("3D"), Some(3)).unwrap();
+    assert_eq!(bus.bus().position(4), Some(count(90.0)));
+    assert!(writes(&bus).iter().all(|&(id, _)| id == 3 || id == 4));
+}
+
+#[test]
+fn list_says_a_stand_without_its_zero_is_not_set_up() {
+    let mut s = stand();
+    s.tilt.zero = None;
+    let mut store = StandStore::default();
+    store.set(s);
+    store.set({
+        let mut t = stand();
+        t.controller = ControllerKey::Sim(2);
+        t
+    });
+    let row = |n| {
+        ControllerRow::new(
+            &ControllerInfo {
+                port: format!("sim:{n}"),
+                key: ControllerKey::Sim(n),
+                product: None,
+                usb_ids: None,
+            },
+            &store,
+        )
+    };
+    assert!(!row(1).stands[0].set_up);
+    assert!(row(2).stands[0].set_up);
+}
+
+#[test]
+fn a_servo_given_a_new_bus_id_is_still_released_by_it() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut b = bench(&bus, Vec::new(), None);
+    b.jog(ROTATION, 5.0).unwrap();
+    b.set_bus_id(ROTATION, 5).unwrap();
+    Bus::new(bus.clone()).set_torque(5, Torque::On).unwrap();
+    b.ctl.release().unwrap();
+    assert_eq!(bus.bus().torque_on(5), Some(false));
+}
+
+#[test]
+fn a_new_bus_id_changes_only_the_stand_on_this_controller() {
+    let p = scratch("rename-other");
+    let mut elsewhere = stand();
+    elsewhere.controller = ControllerKey::Sim(2);
+    StandStore::update_at(&p, |s| {
+        s.set(elsewhere.clone());
+        s.set(stand());
+        Ok(())
+    })
+    .unwrap();
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], Some(p.clone()));
+    assert!(b.set_bus_id(ROTATION, 5).unwrap().store_updated);
+    let kept = StandStore::load_from(&p).unwrap();
+    let on = |k: ControllerKey| kept.stands.iter().find(|s| s.controller == k).unwrap();
+    assert_eq!(on(ControllerKey::Sim(1)).rotation.bus_id, 5);
+    assert_eq!(on(ControllerKey::Sim(2)).rotation.bus_id, ROTATION);
+    let _ = fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn from_the_gap_a_move_names_the_limit_whose_way_misses_the_seam() {
+    // Vernon 237: zero 2332 puts the seam at +155°, so a rotation reading
+    // 160° is 10° past its high limit, but the way back to it passes the
+    // seam; the way to its low limit (50° on) doesn't.
+    let mut s = stand();
+    s.rotation = servo(ROTATION, 2332, -150.0, 150.0);
+    let at = (2332 + (160.0_f64 * 4096.0 / 360.0).round() as u16) % 4096;
+    let bus = sim(&[(TILT, 2048), (ROTATION, at)]);
+    let mut b = bench(&bus, vec![s], None);
+    let e = b.move_to(Target::Position("6D"), None).unwrap_err();
+    assert!(e.contains("toward its low limit"), "{e}");
+    let e = b.wiggle(Some(ROTATION), 1).unwrap_err();
+    assert!(e.contains("toward its low limit"), "{e}");
+    assert!(writes(&bus).is_empty(), "a refusal sends nothing");
+    // And that way the jog goes.
+    b.jog(ROTATION, 50.0).unwrap();
+    assert_eq!(
+        b.read(&[ROTATION], false).unwrap().servos[0]
+            .angle_deg
+            .map(f64::round),
+        Some(-150.0)
+    );
+}

@@ -464,17 +464,24 @@ fn seam_refusal(id: u8, axis: Option<&Axis>, present: u16, step_deg: f64) -> Str
     }
 }
 
-/// The refusal of a servo that reads in the gap.
-fn outside(id: u8, role: Role, past_high_deg: f64, short_of_low_deg: f64) -> String {
+/// The refusal of a servo, set up as `axis`, that reads `raw` in the gap
+/// `past_high_deg` and `short_of_low_deg` describe. It names the nearer
+/// limit, unless the way to it passes the seam: then the other one, so a
+/// jog that way isn't refused in turn (Norm 164: word it by the reading).
+fn outside(id: u8, axis: &Axis, raw: u16, past_high_deg: f64, short_of_low_deg: f64) -> String {
+    // Back toward high is down the angles, toward low up them.
+    let to_high_ok = !axis.jog(raw, -past_high_deg).crosses_seam;
+    let to_low_ok = !axis.jog(raw, short_of_low_deg).crosses_seam;
+    let high = match (to_high_ok, to_low_ok) {
+        (true, false) => true,
+        (false, true) => false,
+        _ => past_high_deg <= short_of_low_deg,
+    };
     format!(
         "the {} servo (bus ID {id}) is outside its limits, {past_high_deg:.1}° past its high \
          limit and {short_of_low_deg:.1}° short of its low one: jog it back toward its {} limit",
-        role_name(role),
-        if past_high_deg <= short_of_low_deg {
-            "high"
-        } else {
-            "low"
-        }
+        role_name(axis.role()),
+        if high { "high" } else { "low" }
     )
 }
 
@@ -496,7 +503,7 @@ fn plan_angle(axis: &Axis, raw: u16, deg: Option<f64>, id: u8) -> Result<Move, S
                 Reading::Outside {
                     past_high_deg,
                     short_of_low_deg,
-                } => Err(outside(id, role, past_high_deg, short_of_low_deg)),
+                } => Err(outside(id, axis, raw, past_high_deg, short_of_low_deg)),
             }
         }
     };
@@ -504,7 +511,7 @@ fn plan_angle(axis: &Axis, raw: u16, deg: Option<f64>, id: u8) -> Result<Move, S
         PlanError::Outside {
             past_high_deg,
             short_of_low_deg,
-        } => outside(id, role, past_high_deg, short_of_low_deg),
+        } => outside(id, axis, raw, past_high_deg, short_of_low_deg),
         PlanError::Unreachable { deg } => format!(
             "{deg:.1}° is outside the {} servo's limits, {:.1}° to {:.1}°",
             role_name(role),
@@ -771,7 +778,13 @@ impl Bench {
                         role,
                         past_high_deg,
                         short_of_low_deg,
-                    } => outside(id_of(role), role, past_high_deg, short_of_low_deg),
+                    } => {
+                        let (axis, raw) = match role {
+                            Role::Tilt => (&tilt_axis, tilt_raw),
+                            Role::Rotation => (&rot_axis, rot_raw),
+                        };
+                        outside(id_of(role), axis, raw, past_high_deg, short_of_low_deg)
+                    }
                     StandError::Unreached(u) => format!(
                         "the stand's limits don't reach {}: its {} servo needs {:.1}°, outside \
                          its limits {:.1}° to {:.1}°",
@@ -899,8 +912,9 @@ impl Bench {
 
     /// Wiggle the servo on `id` ([`WIGGLE_DEG`] and back, `times` times,
     /// [`WIGGLE_PAUSE`] apart), or with none given the rotation servo of
-    /// the one stand kept for this controller. It turns up its counts
-    /// (clockwise when set up) unless a limit or the seam is that way,
+    /// the one stand kept for this controller. It turns + (clockwise or
+    /// toward dial up) when set up, up its counts when not, unless a limit
+    /// or the seam is that way,
     /// and ends where it started, with its torque off.
     pub fn wiggle(&mut self, id: Option<u8>, times: u32) -> Result<Moved, String> {
         self.need_store()?;
@@ -941,7 +955,7 @@ impl Bench {
                         short_of_low_deg,
                     } = a.reading(start)
                     {
-                        return Err(outside(id, a.role(), past_high_deg, short_of_low_deg));
+                        return Err(outside(id, a, start, past_high_deg, short_of_low_deg));
                     }
                     // Up, or down where a limit or the seam leaves less
                     // than half a wiggle that way.

@@ -821,8 +821,10 @@ holding with its torque on: `release` switches it off.
 - `wiggle`: turns one servo 5° and back, K times (1 to 60, default 1)
   half a second apart, so you can see which servo or stand it is, or a
   microphone can hear it. With no `--id`, the rotation servo of the one
-  stand kept for the controller. It turns up the counts (clockwise when
-  set up) unless a limit or the seam is that way.
+  stand kept for the controller. It turns + (clockwise or toward dial up)
+  when set up, up its counts when not, unless a limit or the seam is that
+  way. A refusal from the gap names the limit to jog back toward whose way
+  doesn't pass the seam.
 
 Stands are kept in `stands.json` (schema `timegrapher.stands/1`) in the
 settings folder beside `clocks.json`. Only `set-bus-id` writes it, under
