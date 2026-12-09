@@ -97,6 +97,7 @@ mod redraw;
 mod scope_panes;
 mod session_marks;
 mod settings_pane;
+mod stand_row;
 mod stations;
 mod steadiness_panes;
 mod take_add;
@@ -1580,6 +1581,9 @@ pub struct TimegrapherApp {
     /// bench's own station has its microphone picked on the bench
     /// ([`stations`]).
     stations: Vec<Station>,
+    /// The stands found for Settings › Stations, and the look or wiggle
+    /// running (#3030).
+    stands: stand_row::Stands,
     /// Set Up the Microphone is open (the first launch).
     setup_sheet: bool,
     /// Set Up the Microphone has tried listening once.
@@ -1932,6 +1936,7 @@ impl TimegrapherApp {
             after_save_command: String::new(),
             position_names: Default::default(),
             stations: vec![Station::default()],
+            stands: Default::default(),
             setup_sheet: false,
             setup_tried: false,
             awake_fault: None,

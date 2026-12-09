@@ -1,0 +1,1057 @@
+//! What `timegrapher stand` does (#3030, S3b): list the stand controllers
+//! on this computer, read their servos, jog one, move a stand set up to a
+//! position or to angles, switch the torque off, give a servo another bus
+//! ID, and wiggle one so the user (or a microphone) can tell which it is.
+//!
+//! Every move goes through [`Controller::run`], so it starts from where
+//! the servo is and ends with its torque off. A servo that a stand in the
+//! store has set up moves only inside its limits ([`Axis::jog`],
+//! [`Axis::plan`], [`Stand::plan`]); one that isn't set up yet moves
+//! along its raw counts by a jog step at most [`MAX_UNSET_JOG_DEG`], and
+//! never across the encoder's seam. Each report says what was read and
+//! what moved, in words and as JSON, so the CLI only prints it.
+//!
+//! [`Stand::plan`]: super::geometry::Stand::plan
+
+use std::fmt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde::Serialize;
+
+use super::controller::{ControlError, Controller};
+use super::feetech::{Status, MAX_ID};
+use super::geometry::{
+    self, Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
+};
+use super::port::{self, ControllerInfo, ControllerKey};
+use super::store::{self, StandSettings, StandStore};
+use super::turn::{self, Ids, Leg, Refused};
+use crate::session::Position;
+
+/// The bus IDs read, released or searched when none are given: 0 to this.
+/// A servo comes from the factory on ID 1 and the prototype uses 1 and 2;
+/// a search of every ID (0 to 253) takes a reply timeout for each that
+/// doesn't answer, about 25 s, so it is asked for on its own.
+pub(crate) const SCAN_UP_TO: u8 = 20;
+
+/// How far a wiggle turns a servo and back, degrees: "a few degrees"
+/// (#3030, Wiggle and Find), enough to see on the stand and to hear.
+pub(crate) const WIGGLE_DEG: f64 = 5.0;
+
+/// The pause between one wiggle and the next.
+pub(crate) const WIGGLE_PAUSE: Duration = Duration::from_millis(500);
+
+/// The most wiggles one command makes: half a minute of them.
+pub const MAX_WIGGLES: u32 = 60;
+
+/// The largest jog of a servo that isn't set up, degrees: with no limits
+/// known, one step is at most Set Up's largest jog step (#3030, Jog:
+/// 0.1, 1, 5 or 15°).
+pub(crate) const MAX_UNSET_JOG_DEG: f64 = 15.0;
+
+/// The words for a servo's role.
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Rotation => "rotation",
+        Role::Tilt => "tilt",
+    }
+}
+
+/// The fault bits a servo sent, by name.
+fn faults(s: Status) -> Vec<&'static str> {
+    [
+        (s.voltage(), "voltage"),
+        (s.encoder(), "encoder"),
+        (s.temperature(), "temperature"),
+        (s.current(), "current"),
+        (s.overload(), "overload"),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect()
+}
+
+/// The store file, and every stand in it; empty where there is no
+/// settings folder or no file yet. A file that can't be read gives no
+/// stands and why, so commands that only need the bus (list, read,
+/// release) still work; the rest refuse with [`unreadable`].
+pub(super) fn load_store() -> (Option<PathBuf>, StandStore, Option<String>) {
+    let p = store::path();
+    let (s, err) = match &p {
+        Some(p) => match StandStore::load_from(p) {
+            Ok(s) => (s, None),
+            Err(e) => (StandStore::default(), Some(e)),
+        },
+        None => (StandStore::default(), None),
+    };
+    (p, s, err)
+}
+
+/// A refusal for a command that needs the stands' settings when the
+/// store can't be read: it can't tell a set-up servo's limits.
+fn unreadable(e: &str) -> String {
+    format!(
+        "can't read the stands' settings, so this would move servos without their limits: \
+         {e}. `timegrapher stand release` still works."
+    )
+}
+
+/// A stand kept in the store for a controller.
+#[derive(Debug, Serialize)]
+pub struct StandRow {
+    rotation_bus_id: u8,
+    tilt_bus_id: u8,
+    /// Whether both servos have a direction, zero and limits, so `move`
+    /// can drive it.
+    set_up: bool,
+}
+
+/// A controller found on this computer.
+#[derive(Debug, Serialize)]
+pub struct ControllerRow {
+    /// The port to pass as `--controller`: a path, a COM name, or `sim:N`.
+    port: String,
+    /// The board's USB serial number; null when it reports none.
+    serial_number: Option<String>,
+    /// What the controller is known by: `serial`, `port` (it reports no
+    /// serial number) or `simulated`.
+    known_by: &'static str,
+    product: Option<String>,
+    usb_vendor_id: Option<u16>,
+    usb_product_id: Option<u16>,
+    /// The stands kept for it.
+    stands: Vec<StandRow>,
+}
+
+impl ControllerRow {
+    fn new(info: &ControllerInfo, store: &StandStore) -> Self {
+        let (serial_number, known_by) = match &info.key {
+            ControllerKey::Serial(s) => (Some(s.clone()), "serial"),
+            ControllerKey::Port(_) => (None, "port"),
+            ControllerKey::Sim(_) => (None, "simulated"),
+        };
+        ControllerRow {
+            port: info.port.clone(),
+            serial_number,
+            known_by,
+            product: info.product.clone(),
+            usb_vendor_id: info.usb_ids.map(|(v, _)| v),
+            usb_product_id: info.usb_ids.map(|(_, p)| p),
+            stands: store
+                .stands
+                .iter()
+                .filter(|s| s.controller == info.key)
+                .map(|s| StandRow {
+                    rotation_bus_id: s.rotation.bus_id,
+                    tilt_bus_id: s.tilt.bus_id,
+                    set_up: s.stand().is_some(),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl fmt::Display for ControllerRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.port)?;
+        if let Some(p) = &self.product {
+            write!(f, "  {p}")?;
+        }
+        if let (Some(v), Some(p)) = (self.usb_vendor_id, self.usb_product_id) {
+            write!(f, " ({v:04x}:{p:04x})")?;
+        }
+        match (&self.serial_number, self.known_by) {
+            (Some(s), _) => write!(f, "\n  USB serial number {s}")?,
+            (None, "simulated") => write!(f, "\n  simulated (OTG_SIM_STAND)")?,
+            (None, _) => write!(
+                f,
+                "\n  reports no USB serial number: known by its port, so a stand \
+                 set up on it is lost if it is plugged into another port"
+            )?,
+        }
+        for s in &self.stands {
+            write!(
+                f,
+                "\n  stand: rotation servo bus ID {}, tilt servo bus ID {}, {}",
+                s.rotation_bus_id,
+                s.tilt_bus_id,
+                if s.set_up { "set up" } else { "not set up" }
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// `timegrapher stand list`.
+#[derive(Debug, Serialize)]
+pub struct Listing {
+    controllers: Vec<ControllerRow>,
+    /// The store file; null where there is no settings folder.
+    store: Option<PathBuf>,
+    /// Why the store file can't be read; absent when it can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    store_error: Option<String>,
+}
+
+impl fmt::Display for Listing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.controllers.is_empty() {
+            write!(f, "No stand controller found.")?;
+        }
+        for (i, c) in self.controllers.iter().enumerate() {
+            if i > 0 {
+                writeln!(f)?;
+            }
+            write!(f, "{c}")?;
+        }
+        if let Some(p) = &self.store {
+            write!(f, "\nStands are kept in {}", p.display())?;
+        }
+        if let Some(e) = &self.store_error {
+            write!(f, "\nCan't read the stands' settings: {e}")?;
+        }
+        Ok(())
+    }
+}
+
+/// The stand controllers on this computer (and simulated ones with
+/// `OTG_SIM_STAND`), each with whether it reports a USB serial number and
+/// the stands kept for it. Opens no port.
+pub fn list() -> Result<Listing, String> {
+    let infos = port::list().map_err(|e| e.to_string())?;
+    let (store, s, store_error) = load_store();
+    Ok(Listing {
+        controllers: infos.iter().map(|i| ControllerRow::new(i, &s)).collect(),
+        store,
+        store_error,
+    })
+}
+
+/// Where a servo reads outside its limits.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct OutsideRow {
+    past_high_deg: f64,
+    short_of_low_deg: f64,
+}
+
+/// One servo as read.
+#[derive(Debug, Serialize)]
+pub struct ServoRow {
+    bus_id: u8,
+    /// The raw count, 0 to 4095.
+    raw: u16,
+    torque_on: bool,
+    /// The fault bits the servo sent, by name: `voltage`, `encoder`,
+    /// `temperature`, `current`, `overload`.
+    faults: Vec<&'static str>,
+    /// `rotation` or `tilt` when a stand in the store has this servo.
+    role: Option<&'static str>,
+    /// Whether that stand has set it up (direction, zero, limits).
+    set_up: bool,
+    /// The angle inside its limits, degrees; null when not set up or in
+    /// the gap.
+    angle_deg: Option<f64>,
+    /// How far into the gap it reads; null when not set up or inside.
+    outside: Option<OutsideRow>,
+}
+
+impl fmt::Display for ServoRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Bus ID {}: count {}, torque {}",
+            self.bus_id,
+            self.raw,
+            if self.torque_on { "on" } else { "off" }
+        )?;
+        match (self.role, self.angle_deg, self.outside) {
+            (Some(r), Some(a), _) => write!(f, ", {r} servo at {a:.1}°")?,
+            (Some(r), _, Some(o)) => write!(
+                f,
+                ", {r} servo outside its limits: {:.1}° past its high limit, {:.1}° short of its low one",
+                o.past_high_deg, o.short_of_low_deg
+            )?,
+            (Some(r), _, _) => write!(f, ", {r} servo, not set up")?,
+            (None, _, _) => write!(f, ", in no stand")?,
+        }
+        if !self.faults.is_empty() {
+            write!(f, ", faults: {}", self.faults.join(", "))?;
+        }
+        Ok(())
+    }
+}
+
+/// `timegrapher stand read`.
+#[derive(Debug, Serialize)]
+pub struct Read {
+    controller: String,
+    servos: Vec<ServoRow>,
+    /// Why the store file can't be read (so no roles or angles); absent
+    /// when it can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    store_error: Option<String>,
+}
+
+impl fmt::Display for Read {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.controller)?;
+        if self.servos.is_empty() {
+            write!(f, "\nNo servo answered.")?;
+        }
+        for s in &self.servos {
+            write!(f, "\n{s}")?;
+        }
+        if let Some(e) = &self.store_error {
+            write!(
+                f,
+                "\nNo roles or angles: can't read the stands' settings: {e}"
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// One servo's move as made.
+#[derive(Debug, Serialize)]
+pub struct MoveRow {
+    bus_id: u8,
+    role: Option<&'static str>,
+    /// The count read before the move.
+    from_raw: u16,
+    /// The count it was sent to.
+    goal_raw: u16,
+    /// The count read when it stopped.
+    to_raw: u16,
+    /// The angle it stopped at, degrees; null when not set up.
+    angle_deg: Option<f64>,
+    /// False when it was already where the move ends (at a limit): no
+    /// command was sent.
+    moved: bool,
+}
+
+impl fmt::Display for MoveRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Bus ID {}", self.bus_id)?;
+        if let Some(r) = self.role {
+            write!(f, " ({r} servo)")?;
+        }
+        if !self.moved {
+            return write!(f, ": count {}, nothing to move", self.from_raw);
+        }
+        write!(f, ": count {} to {}", self.from_raw, self.to_raw)?;
+        if let Some(a) = self.angle_deg {
+            write!(f, ", now at {a:.1}°")?;
+        }
+        write!(f, ", torque off")
+    }
+}
+
+/// `timegrapher stand jog`, `move` and `wiggle`.
+#[derive(Debug, Serialize)]
+pub struct Moved {
+    controller: String,
+    /// The position moved to, by its code; null for a jog, a wiggle or a
+    /// move to angles.
+    position: Option<&'static str>,
+    /// The wiggles made; 0 for a jog or a move.
+    wiggles: u32,
+    /// Each move in the order made. A wiggle lists its last there and back.
+    moves: Vec<MoveRow>,
+    /// The position as the text names it ("Crown Down (CD, 9H)").
+    #[serde(skip)]
+    label: Option<String>,
+}
+
+impl fmt::Display for Moved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.controller)?;
+        if let Some(p) = &self.label {
+            write!(f, "\nTo {p}:")?;
+        }
+        if self.wiggles > 0 {
+            write!(
+                f,
+                "\nWiggled {} time{}, ending where it started:",
+                self.wiggles,
+                if self.wiggles == 1 { "" } else { "s" }
+            )?;
+        }
+        // A leg not driven is left out of the text when another servo
+        // moved; the JSON keeps every leg.
+        let any_moved = self.moves.iter().any(|m| m.moved);
+        for m in self.moves.iter().filter(|m| m.moved || !any_moved) {
+            write!(f, "\n{m}")?;
+        }
+        Ok(())
+    }
+}
+
+/// `timegrapher stand release`.
+#[derive(Debug, Serialize)]
+pub struct Released {
+    controller: String,
+    /// The bus IDs whose torque was switched off.
+    released: Vec<u8>,
+}
+
+impl fmt::Display for Released {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.controller)?;
+        if self.released.is_empty() {
+            return write!(f, "\nNo servo answered.");
+        }
+        let ids: Vec<String> = self.released.iter().map(u8::to_string).collect();
+        write!(f, "\nTorque off on bus ID {}", ids.join(", "))
+    }
+}
+
+/// `timegrapher stand set-bus-id`.
+#[derive(Debug, Serialize)]
+pub struct Renamed {
+    controller: String,
+    from: u8,
+    to: u8,
+    /// Whether a stand in the store had the servo, and now has it on its
+    /// new ID.
+    store_updated: bool,
+}
+
+impl fmt::Display for Renamed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}\nThe servo on bus ID {} now answers to bus ID {}, kept through power off",
+            self.controller, self.from, self.to
+        )?;
+        if self.store_updated {
+            write!(f, "\nIts stand's settings now name bus ID {}", self.to)?;
+        }
+        Ok(())
+    }
+}
+
+/// Where `move` goes: a position, or angles for one servo or both.
+pub enum Target<'a> {
+    /// A position by any name [`Position::parse`] takes (DU, 6D, 3H...).
+    Position(&'a str),
+    /// Degrees in the stand's frame; a servo not given stays.
+    Angles {
+        tilt_deg: Option<f64>,
+        rotation_deg: Option<f64>,
+    },
+}
+
+/// The refusal of a move whose way passes the encoder's seam, worded by
+/// where the servo reads (Norm 164 on #3034): from the gap, the other way
+/// back to the limits never passes it, so that is the way to jog; inside
+/// the limits, the seam isn't in the gap yet; with no limits, the servo
+/// can only go the other way. `step_deg` is the jog's step (its sign is
+/// all that is used), or 0 for a move.
+fn seam_refusal(id: u8, axis: Option<&Axis>, present: u16, step_deg: f64) -> String {
+    match axis.map(|a| a.reading(present)) {
+        Some(Reading::Outside {
+            past_high_deg,
+            short_of_low_deg,
+        }) => format!(
+            "servo on bus ID {id} is outside its limits, {past_high_deg:.1}° past its high limit \
+             and {short_of_low_deg:.1}° short of its low one, and that way passes its \
+             encoder's seam: jog it back the other way, toward its {} limit",
+            if step_deg > 0.0 { "high" } else { "low" }
+        ),
+        Some(Reading::Inside { .. }) => format!(
+            "servo on bus ID {id} would pass its encoder's seam on the way: its seam isn't \
+             in the gap between its limits yet (Set Up puts it there)"
+        ),
+        None => format!(
+            "servo on bus ID {id} isn't set up, and that way passes its encoder's seam \
+             (count 4095 to 0): jog it the other way"
+        ),
+    }
+}
+
+/// The refusal of a servo, set up as `axis`, that reads `raw` in the gap
+/// `past_high_deg` and `short_of_low_deg` describe. It names the nearer
+/// limit, unless the way to it passes the seam: then the other one, so a
+/// jog that way isn't refused in turn (Norm 164: word it by the reading).
+fn outside(id: u8, axis: &Axis, raw: u16, past_high_deg: f64, short_of_low_deg: f64) -> String {
+    // Back toward high is down the angles, toward low up them.
+    let to_high_ok = !axis.jog(raw, -past_high_deg).crosses_seam;
+    let to_low_ok = !axis.jog(raw, short_of_low_deg).crosses_seam;
+    let high = match (to_high_ok, to_low_ok) {
+        (true, false) => true,
+        (false, true) => false,
+        _ => past_high_deg <= short_of_low_deg,
+    };
+    format!(
+        "the {} servo (bus ID {id}) is outside its limits, {past_high_deg:.1}° past its high \
+         limit and {short_of_low_deg:.1}° short of its low one: jog it back toward its {} limit",
+        role_name(axis.role()),
+        if high { "high" } else { "low" }
+    )
+}
+
+/// The refusal of a servo, set up as `axis` and reading `raw`, that
+/// can't make its move.
+fn plan_refusal(id: u8, axis: &Axis, raw: u16, e: PlanError) -> String {
+    match e {
+        PlanError::Outside {
+            past_high_deg,
+            short_of_low_deg,
+        } => outside(id, axis, raw, past_high_deg, short_of_low_deg),
+        PlanError::Unreachable { deg } => format!(
+            "{deg:.1}° is outside the {} servo's limits, {:.1}° to {:.1}°",
+            role_name(axis.role()),
+            axis.limits().low_deg(),
+            axis.limits().high_deg()
+        ),
+    }
+}
+
+/// A move of [`turn::ordered_move`] as `move` reports it.
+fn leg_row(stand: &Stand, ids: Ids, l: &Leg) -> MoveRow {
+    MoveRow {
+        bus_id: ids.of(l.role),
+        role: Some(role_name(l.role)),
+        from_raw: l.from_raw,
+        goal_raw: l.mv.goal,
+        to_raw: l.to_raw,
+        angle_deg: match stand.axis(l.role).reading(l.to_raw) {
+            Reading::Inside { deg } => Some(deg),
+            Reading::Outside { .. } => None,
+        },
+        moved: l.driven,
+    }
+}
+
+fn control(e: ControlError) -> String {
+    e.to_string()
+}
+
+/// One controller, opened, with the stands the store keeps for it.
+pub struct Bench {
+    info: ControllerInfo,
+    ctl: Controller,
+    stands: Vec<StandSettings>,
+    store: Option<PathBuf>,
+    /// Why the store file can't be read, if it can't.
+    store_error: Option<String>,
+}
+
+impl Bench {
+    /// Open the controller `which` names: its port (`/dev/ttyACM0`,
+    /// `COM3`, `sim:1`) or its USB serial number. With none named, the one
+    /// controller listed; several are refused, naming each.
+    pub fn open(which: Option<&str>) -> Result<Bench, String> {
+        let infos = port::list().map_err(|e| e.to_string())?;
+        let info = pick(&infos, which)?;
+        let (store, s, store_error) = load_store();
+        let ctl = Controller::open(&info).map_err(|e| e.to_string())?;
+        Ok(Bench {
+            stands: s
+                .stands
+                .into_iter()
+                .filter(|s| s.controller == info.key)
+                .collect(),
+            info,
+            ctl,
+            store,
+            store_error,
+        })
+    }
+
+    /// Refused when the store can't be read: the command needs it.
+    fn need_store(&self) -> Result<(), String> {
+        match &self.store_error {
+            Some(e) => Err(unreadable(e)),
+            None => Ok(()),
+        }
+    }
+
+    /// The stand that has the servo on `id`, and its role there.
+    fn servo(&self, id: u8) -> Option<(Role, &StandSettings)> {
+        self.stands.iter().find_map(|s| {
+            if s.rotation.bus_id == id {
+                Some((Role::Rotation, s))
+            } else if s.tilt.bus_id == id {
+                Some((Role::Tilt, s))
+            } else {
+                None
+            }
+        })
+    }
+
+    /// The servo on `id`'s role, and its geometry once set up.
+    fn axis(&self, id: u8) -> (Option<Role>, Option<Axis>) {
+        match self.servo(id) {
+            Some((role, s)) => {
+                let servo = match role {
+                    Role::Rotation => &s.rotation,
+                    Role::Tilt => &s.tilt,
+                };
+                (Some(role), servo.axis(role))
+            }
+            None => (None, None),
+        }
+    }
+
+    /// The bus IDs that answer: `ids` if given (each must answer), else
+    /// those from 0 to [`SCAN_UP_TO`], or to the highest ID with `all`.
+    fn found(&mut self, ids: &[u8], all: bool) -> Result<Vec<u8>, String> {
+        if ids.is_empty() {
+            let top = if all { MAX_ID } else { SCAN_UP_TO };
+            return self.ctl.scan(0..=top).map_err(control);
+        }
+        for &id in ids {
+            if id > MAX_ID {
+                return Err(format!("a bus ID is 0 to {MAX_ID}, not {id}"));
+            }
+        }
+        let answer = self.ctl.scan(ids.iter().copied()).map_err(control)?;
+        match ids.iter().find(|id| !answer.contains(id)) {
+            Some(id) => Err(format!("no servo answers to bus ID {id}")),
+            None => Ok(ids.to_vec()),
+        }
+    }
+
+    fn read_one(&mut self, id: u8) -> Result<u16, String> {
+        self.ctl.read(id).map_err(control)
+    }
+
+    /// Read the servos on `ids` (see [`Bench::found`] for none). Moves
+    /// nothing.
+    pub fn read(&mut self, ids: &[u8], all: bool) -> Result<Read, String> {
+        let mut servos = Vec::new();
+        for id in self.found(ids, all)? {
+            let raw = self.read_one(id)?;
+            let (torque_on, status) = self.ctl.torque(id).map_err(control)?;
+            let (role, axis) = self.axis(id);
+            let (angle_deg, outside) = match axis.map(|a| a.reading(raw)) {
+                Some(Reading::Inside { deg }) => (Some(deg), None),
+                Some(Reading::Outside {
+                    past_high_deg,
+                    short_of_low_deg,
+                }) => (
+                    None,
+                    Some(OutsideRow {
+                        past_high_deg,
+                        short_of_low_deg,
+                    }),
+                ),
+                None => (None, None),
+            };
+            servos.push(ServoRow {
+                bus_id: id,
+                raw,
+                torque_on,
+                faults: faults(status),
+                role: role.map(role_name),
+                set_up: axis.is_some(),
+                angle_deg,
+                outside,
+            });
+        }
+        Ok(Read {
+            controller: self.info.port.clone(),
+            servos,
+            store_error: self.store_error.clone(),
+        })
+    }
+
+    /// Make `mv` on the servo on `id` from `from_raw`, or nothing when it
+    /// travels no count.
+    fn make(&mut self, id: u8, from_raw: u16, mv: &Move) -> Result<MoveRow, String> {
+        let (role, axis) = self.axis(id);
+        let moved = mv.travel_counts != 0;
+        let to_raw = if moved {
+            self.ctl.run(id, mv).map_err(control)?
+        } else {
+            from_raw
+        };
+        let angle_deg = match axis.map(|a| a.reading(to_raw)) {
+            Some(Reading::Inside { deg }) => Some(deg),
+            _ => None,
+        };
+        Ok(MoveRow {
+            bus_id: id,
+            role: role.map(role_name),
+            from_raw,
+            goal_raw: mv.goal,
+            to_raw,
+            angle_deg,
+            moved,
+        })
+    }
+
+    fn moved(&self, position: Option<Position>, wiggles: u32, moves: Vec<MoveRow>) -> Moved {
+        Moved {
+            controller: self.info.port.clone(),
+            position: position.map(Position::code),
+            wiggles,
+            moves,
+            label: position.map(Position::display_label),
+        }
+    }
+
+    /// The jog of the servo on `id` by `step_deg`: inside its limits when
+    /// set up (positive toward dial up or clockwise), else along its raw
+    /// counts (positive rising) by at most [`MAX_UNSET_JOG_DEG`].
+    fn plan_jog(&mut self, id: u8, step_deg: f64) -> Result<(u16, Move), String> {
+        if !step_deg.is_finite() {
+            return Err("a jog step is a number of degrees".into());
+        }
+        self.need_store()?;
+        self.found(&[id], false)?;
+        let present = self.read_one(id)?;
+        let (_, axis) = self.axis(id);
+        let mv = match &axis {
+            Some(a) => a.jog(present, step_deg),
+            None if step_deg.abs() > MAX_UNSET_JOG_DEG => {
+                return Err(format!(
+                    "servo on bus ID {id} isn't set up, so a jog is at most \
+                     {MAX_UNSET_JOG_DEG}° each way"
+                ))
+            }
+            None => geometry::raw_jog(present, step_deg),
+        };
+        if mv.crosses_seam {
+            return Err(seam_refusal(id, axis.as_ref(), present, step_deg));
+        }
+        Ok((present, mv))
+    }
+
+    /// Jog the servo on `id` by `step_deg` and switch its torque off.
+    pub fn jog(&mut self, id: u8, step_deg: f64) -> Result<Moved, String> {
+        let (present, mv) = self.plan_jog(id, step_deg)?;
+        let row = self.make(id, present, &mv)?;
+        Ok(self.moved(None, 0, vec![row]))
+    }
+
+    /// The stand set up on this controller, or the one with a servo on
+    /// `id` when several are.
+    fn stand_for(&self, id: Option<u8>) -> Result<&StandSettings, String> {
+        let set_up: Vec<&StandSettings> = self
+            .stands
+            .iter()
+            .filter(|s| s.stand().is_some())
+            .filter(|s| id.is_none_or(|i| s.rotation.bus_id == i || s.tilt.bus_id == i))
+            .collect();
+        match set_up.as_slice() {
+            [one] => Ok(one),
+            [] => Err(format!(
+                "no stand on {} is set up{}: a move needs its servos' zeros and limits \
+                 (`jog` moves a servo that isn't set up)",
+                self.info.port,
+                id.map_or(String::new(), |i| format!(" with bus ID {i}"))
+            )),
+            _ => Err(format!(
+                "several stands on {} are set up: say which with --id and one of its servos' bus IDs",
+                self.info.port
+            )),
+        }
+    }
+
+    /// Move the stand set up on this controller (the one with a servo on
+    /// `id`, when several are) to `target`, one servo after the other, and
+    /// switch the torque off. A move of one angle keeps the other servo at
+    /// the angle it reads. The moves are [`turn::ordered_move`]'s, as a
+    /// test's turns are: the rotation turns only with the tilt at 0, and
+    /// every move is planned before any is made, so a refusal moves
+    /// nothing.
+    pub fn move_to(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {
+        self.need_store()?;
+        let s = self.stand_for(id)?.clone();
+        let stand = s.stand().expect("stand_for gives a stand set up");
+        let ids = Ids {
+            tilt: s.tilt.bus_id,
+            rotation: s.rotation.bus_id,
+        };
+        self.found(&[ids.tilt, ids.rotation], false)?;
+        let raws = [self.read_one(ids.tilt)?, self.read_one(ids.rotation)?];
+        let raw_of = |role| match role {
+            Role::Tilt => raws[0],
+            Role::Rotation => raws[1],
+        };
+        let refusal = |role: Role, e: PlanError| {
+            plan_refusal(ids.of(role), stand.axis(role), raw_of(role), e)
+        };
+        let (position, to) = match target {
+            Target::Position(name) => {
+                let p = Position::parse(name).ok_or_else(|| {
+                    format!(
+                        "\"{name}\" is not a position: {}",
+                        Position::accepted_names()
+                    )
+                })?;
+                let unreached = |u: Unreached| {
+                    format!(
+                        "the stand's limits don't reach {}: its {} servo needs {:.1}°, outside \
+                         its limits {:.1}° to {:.1}°",
+                        p.code(),
+                        role_name(u.role),
+                        u.need_deg,
+                        u.limits.low_deg(),
+                        u.limits.high_deg()
+                    )
+                };
+                stand.plan(raws[0], raws[1], p).map_err(|e| match e {
+                    StandError::Outside {
+                        role,
+                        past_high_deg,
+                        short_of_low_deg,
+                    } => refusal(
+                        role,
+                        PlanError::Outside {
+                            past_high_deg,
+                            short_of_low_deg,
+                        },
+                    ),
+                    StandError::Unreached(u) => unreached(u),
+                })?;
+                (Some(p), stand.angles(p).map_err(unreached)?)
+            }
+            Target::Angles {
+                tilt_deg,
+                rotation_deg,
+            } => {
+                // An angle left out: where the servo reads, which must be
+                // inside its limits (if either is in its gap, nothing moves).
+                let angle = |role: Role, deg: Option<f64>| match deg {
+                    Some(d) if d.is_finite() => Ok(d),
+                    Some(_) => Err("an angle is a number of degrees".to_string()),
+                    None => match stand.axis(role).reading(raw_of(role)) {
+                        Reading::Inside { deg } => Ok(deg),
+                        Reading::Outside {
+                            past_high_deg,
+                            short_of_low_deg,
+                        } => Err(refusal(
+                            role,
+                            PlanError::Outside {
+                                past_high_deg,
+                                short_of_low_deg,
+                            },
+                        )),
+                    },
+                };
+                (
+                    None,
+                    Angles {
+                        tilt_deg: angle(Role::Tilt, tilt_deg)?,
+                        rotation_deg: angle(Role::Rotation, rotation_deg)?,
+                    },
+                )
+            }
+        };
+        let legs = turn::ordered_move(&mut self.ctl, &stand, ids, to).map_err(|e| match e {
+            Refused::Plan(role, e) => refusal(role, e),
+            Refused::Seam(role) => {
+                seam_refusal(ids.of(role), Some(stand.axis(role)), raw_of(role), 0.0)
+            }
+            Refused::Control(e) => control(e),
+        })?;
+        let moves = legs.iter().map(|l| leg_row(&stand, ids, l)).collect();
+        Ok(self.moved(position, 0, moves))
+    }
+
+    /// Switch the torque off on `ids` (see [`Bench::found`] for none).
+    pub fn release(&mut self, ids: &[u8], all: bool) -> Result<Released, String> {
+        let found = self.found(ids, all)?;
+        self.ctl.torque_off(&found).map_err(control)?;
+        Ok(Released {
+            controller: self.info.port.clone(),
+            released: found,
+        })
+    }
+
+    /// Give the servo on `id` the bus ID `to`, and the stand in the store
+    /// that has it the same. Refused before anything is written when a
+    /// stand on this controller already names `to`.
+    pub fn set_bus_id(&mut self, id: u8, to: u8) -> Result<Renamed, String> {
+        if to > MAX_ID {
+            return Err(format!("a bus ID is 0 to {MAX_ID}, not {to}"));
+        }
+        if let Some(e) = &self.store_error {
+            return Err(format!(
+                "can't read the stands' settings, so a stand kept with this servo couldn't be \
+                 checked or kept in step with its new bus ID: {e}. Nothing was changed."
+            ));
+        }
+        if id != to
+            && self
+                .stands
+                .iter()
+                .any(|s| s.rotation.bus_id == to || s.tilt.bus_id == to)
+        {
+            return Err(format!(
+                "a stand on {} already has a servo on bus ID {to}",
+                self.info.port
+            ));
+        }
+        self.found(&[id], false)?;
+        self.ctl.set_bus_id(id, to).map_err(control)?;
+        let mut store_updated = false;
+        if id != to && self.servo(id).is_some() {
+            let p = self
+                .store
+                .clone()
+                .ok_or("no settings folder (set TIMEGRAPHER_CONFIG_DIR)")?;
+            let key = self.info.key.clone();
+            let (changed, s) = StandStore::update_at(&p, |s| {
+                let servo = s
+                    .stands
+                    .iter_mut()
+                    .filter(|st| st.controller == key)
+                    .find_map(|st| {
+                        if st.rotation.bus_id == id {
+                            Some(&mut st.rotation)
+                        } else if st.tilt.bus_id == id {
+                            Some(&mut st.tilt)
+                        } else {
+                            None
+                        }
+                    });
+                Ok(servo.map(|sv| sv.bus_id = to).is_some())
+            })
+            .map_err(|e| {
+                format!(
+                    "the servo now answers to bus ID {to}, but its stand's settings still \
+                     name bus ID {id}: {e}"
+                )
+            })?;
+            store_updated = changed;
+            self.stands = s
+                .stands
+                .into_iter()
+                .filter(|st| st.controller == self.info.key)
+                .collect();
+        }
+        Ok(Renamed {
+            controller: self.info.port.clone(),
+            from: id,
+            to,
+            store_updated,
+        })
+    }
+
+    /// Wiggle the servo on `id` ([`WIGGLE_DEG`] and back, `times` times,
+    /// [`WIGGLE_PAUSE`] apart), or with none given the rotation servo of
+    /// the one stand kept for this controller. It turns + (clockwise or
+    /// toward dial up) when set up, up its counts when not, unless a limit
+    /// or the seam is that way,
+    /// and ends where it started, with its torque off.
+    pub fn wiggle(&mut self, id: Option<u8>, times: u32) -> Result<Moved, String> {
+        self.need_store()?;
+        let id = match id {
+            Some(i) => i,
+            None => match self.stands.as_slice() {
+                [one] => one.rotation.bus_id,
+                [] => {
+                    return Err(format!(
+                        "say which servo to wiggle with --id: no stand is kept for {}",
+                        self.info.port
+                    ))
+                }
+                _ => {
+                    return Err(format!(
+                        "say which servo to wiggle with --id: {} stands are kept for {}",
+                        self.stands.len(),
+                        self.info.port
+                    ))
+                }
+            },
+        };
+        if !(1..=MAX_WIGGLES).contains(&times) {
+            return Err(format!("a wiggle is made 1 to {MAX_WIGGLES} times"));
+        }
+        self.found(&[id], false)?;
+        let (_, axis) = self.axis(id);
+        let mut last = Vec::new();
+        for n in 0..times {
+            if n > 0 {
+                std::thread::sleep(WIGGLE_PAUSE);
+            }
+            let start = self.read_one(id)?;
+            let there = match &axis {
+                Some(a) => {
+                    if let Reading::Outside {
+                        past_high_deg,
+                        short_of_low_deg,
+                    } = a.reading(start)
+                    {
+                        return Err(outside(id, a, start, past_high_deg, short_of_low_deg));
+                    }
+                    // Up, or down where a limit or the seam leaves less
+                    // than half a wiggle that way.
+                    let room = |m: &Move| {
+                        !m.crosses_seam
+                            && f64::from(m.travel_counts.unsigned_abs())
+                                >= geometry::counts_of(WIGGLE_DEG / 2.0)
+                    };
+                    [a.jog(start, WIGGLE_DEG), a.jog(start, -WIGGLE_DEG)]
+                        .into_iter()
+                        .find(room)
+                        .ok_or_else(|| {
+                            format!(
+                                "servo on bus ID {id} has no room to wiggle: its limits or its \
+                                 encoder's seam are within {:.1}° both ways",
+                                WIGGLE_DEG / 2.0
+                            )
+                        })?
+                }
+                None => {
+                    let up = geometry::raw_jog(start, WIGGLE_DEG);
+                    if up.crosses_seam {
+                        geometry::raw_jog(start, -WIGGLE_DEG)
+                    } else {
+                        up
+                    }
+                }
+            };
+            let out = self.make(id, start, &there)?;
+            let end = out.to_raw;
+            let back = geometry::raw_move(end, i32::from(start) - i32::from(end));
+            if back.crosses_seam {
+                return Err(seam_refusal(id, axis.as_ref(), end, 0.0));
+            }
+            let home = self.make(id, end, &back)?;
+            last = vec![out, home];
+        }
+        Ok(self.moved(None, times, last))
+    }
+}
+
+/// The controller `which` names among `infos`, or the only one.
+fn pick(infos: &[ControllerInfo], which: Option<&str>) -> Result<ControllerInfo, String> {
+    let names = || {
+        infos
+            .iter()
+            .map(|i| i.port.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match which {
+        Some(w) => infos
+            .iter()
+            .find(|i| i.port == w || matches!(&i.key, ControllerKey::Serial(s) if s == w))
+            .cloned()
+            .ok_or_else(|| {
+                if infos.is_empty() {
+                    format!("no stand controller \"{w}\": none found")
+                } else {
+                    format!("no stand controller \"{w}\": found {}", names())
+                }
+            }),
+        None => match infos {
+            [one] => Ok(one.clone()),
+            [] => Err("no stand controller found".into()),
+            _ => Err(format!(
+                "several stand controllers: say which with --controller ({})",
+                names()
+            )),
+        },
+    }
+}
+
+#[cfg(test)]
+#[path = "bench_tests.rs"]
+mod tests;

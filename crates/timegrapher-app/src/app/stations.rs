@@ -39,12 +39,15 @@ impl TimegrapherApp {
 
     /// The first station, written in the keys builds before Stations
     /// read, and the stations to write beside them: none while there is
-    /// one station called by its number, which those keys hold whole.
+    /// one station called by its number and with no stand, which those
+    /// keys hold whole.
     pub(super) fn stations_written(&self) -> (Station, Vec<Station>) {
         let kept = self.stations_kept();
         let first = kept[0].clone();
         match kept.as_slice() {
-            [only] if only.name == Station::default().name => (first, Vec::new()),
+            [only] if only.name == Station::default().name && only.stand.is_none() => {
+                (first, Vec::new())
+            }
             _ => (first, kept),
         }
     }
@@ -273,6 +276,7 @@ impl TimegrapherApp {
     /// a page of its own (#2965).
     pub(super) fn stations_page(&mut self, ui: &mut egui::Ui) {
         self.refresh_gain();
+        self.poll_stands(ui.ctx());
         let mut remove = None;
         for i in 0..self.stations.len() {
             if i == self.bench.station {
@@ -285,13 +289,17 @@ impl TimegrapherApp {
             self.remove_station(i);
         }
         ui.add_space(2.0);
-        if ui
-            .add(theme::secondary(ui, "Add Station"))
-            .on_hover_text(ADD_STATION_HINT)
-            .clicked()
-        {
-            self.add_station();
-        }
+        ui.horizontal(|ui| {
+            if ui
+                .add(theme::secondary(ui, "Add Station"))
+                .on_hover_text(ADD_STATION_HINT)
+                .clicked()
+            {
+                self.add_station();
+            }
+            self.look_for_stands_button(ui);
+        });
+        self.look_caption(ui);
         ui.add_space(6.0);
         self.level_group(ui);
         self.hearing_group(ui);
@@ -319,6 +327,7 @@ impl TimegrapherApp {
         let input_fault = self.bench.recording.input_fault.clone();
         let opening = self.opening_input();
         let i = self.bench.station;
+        let stands = self.stands_shown();
         theme::group(ui, &self.station_title(i), None, |g| {
             self.station_name_row(g, i);
             let hint = "The microphone to listen to. Show Every Input lists every device the \
@@ -334,6 +343,9 @@ impl TimegrapherApp {
             g.row_under("Microphone", caption, hint, |ui| {
                 self.input_menu(ui, ui.available_width(), true);
             });
+            if stands {
+                self.stand_row(g, i);
+            }
             let key = Some(self.whine_key());
             g.row(
                 "Reduce USB Whine",
@@ -355,6 +367,7 @@ impl TimegrapherApp {
     /// that microphone, and Remove Station. True when Remove is pressed.
     fn other_station_group(&mut self, ui: &mut egui::Ui, i: usize) -> bool {
         let mut remove = false;
+        let stands = self.stands_shown();
         // Until several benches listen (#1862 PR 6 on), only the bench's
         // station does: said under each other one (Hugh 144).
         let later = format!(
@@ -369,6 +382,9 @@ impl TimegrapherApp {
                 OTHER_MIC_HINT,
                 |ui| self.station_menu(ui, ui.available_width(), true, i),
             );
+            if stands {
+                self.stand_row(g, i);
+            }
             let key = self.stations[i].mic.clone();
             g.row(
                 "Reduce USB Whine",
