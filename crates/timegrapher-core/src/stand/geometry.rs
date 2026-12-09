@@ -415,7 +415,9 @@ pub(crate) enum StandError {
     Unreached(Unreached),
 }
 
-/// Both servos' moves, tilt then rotation.
+/// Both servos' moves, each planned from where both read. Which goes
+/// first is the caller's: a test's turn rotates before it tilts into dial
+/// up or down, and tilts back to 0 before it rotates ([`super::turn`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct StandMove {
     pub(crate) tilt: Move,
@@ -434,6 +436,14 @@ impl Stand {
     pub(crate) fn new(rotation: Axis, tilt: Axis) -> Option<Stand> {
         (rotation.role == Role::Rotation && tilt.role == Role::Tilt)
             .then_some(Stand { rotation, tilt })
+    }
+
+    /// The servo that plays `role`.
+    pub(crate) fn axis(&self, role: Role) -> &Axis {
+        match role {
+            Role::Rotation => &self.rotation,
+            Role::Tilt => &self.tilt,
+        }
     }
 
     /// The first of [`ways`] both limits reach, placed inside them; or
@@ -525,4 +535,4 @@ impl Stand {
 
 #[cfg(test)]
 #[path = "geometry_tests.rs"]
-mod tests;
+pub(crate) mod tests;

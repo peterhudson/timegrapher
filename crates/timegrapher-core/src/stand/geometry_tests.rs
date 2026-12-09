@@ -465,7 +465,7 @@ fn turned(v: [f64; 3], axis: [f64; 3], deg: f64) -> [f64; 3] {
 /// The tilt turns first, about the watch's 12–6 line (+Z at rest), its +
 /// the way that faces the dial up at 3D; the rotation servo carries it
 /// and turns clockwise as you look at the dial, about +Y.
-fn posed(a: Angles, v: [f64; 3]) -> [f64; 3] {
+pub(crate) fn posed(a: Angles, v: [f64; 3]) -> [f64; 3] {
     let tilted = turned(v, [0.0, 0.0, -1.0], a.tilt_deg);
     turned(tilted, [0.0, 1.0, 0.0], a.rotation_deg)
 }
