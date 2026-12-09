@@ -238,6 +238,116 @@ fn each_take_starts_positive_live_and_from_the_file() {
     assert!(live.abs() < 0.1 && file.abs() < 0.1, "{live} {file}");
 }
 
+/// The watch of #3041 (+12 s/d, beat error `be` ms, 280°) at `bph`,
+/// read each second from 1 s to 20 s at every live average, listened to
+/// (`push`) and as a saved take of the sound so far (`from_log`): every
+/// beat error given has the watch's own size, and from `named_by`
+/// seconds on (the file's, then live's) each average gives one with a
+/// positive sign, so the sides are named by then on both paths.
+fn starts_positive_from_the_first_seconds(bph: u32, be: f64, named_by: [f64; 2]) {
+    starts_positive_after(0.0, bph, be, named_by);
+}
+
+/// [`starts_positive_from_the_first_seconds`] for the watch after
+/// `lead_s` of a low noise, half the watch's own noise floor, as an open
+/// microphone hears before the watch is set on the stand (Norm on #3045):
+/// `named_by` counts from the recording's start, and before it nothing is
+/// checked; from it, every beat error given is positive.
+fn starts_positive_after(lead_s: f64, bph: u32, be: f64, named_by: [f64; 2]) {
+    let watch = generate(
+        &SynthConfig {
+            duration_s: 20.0,
+            bph,
+            rate_s_per_day: 12.0,
+            beat_error_ms: be,
+            ..Default::default()
+        },
+        |_| 280.0,
+        |_| 0.0,
+    );
+    let fs = watch.sample_rate as usize;
+    let mut size: Vec<f32> = watch.samples.iter().map(|s| s.abs()).collect();
+    size.sort_by(f32::total_cmp);
+    let noise = 0.5 * size[size.len() / 2] / 0.6745;
+    let mut rng = crate::synth::Rng::new(7);
+    let mut samples: Vec<f32> = (0..(lead_s * fs as f64) as usize)
+        .map(|_| noise * rng.normal() as f32)
+        .collect();
+    samples.extend_from_slice(&watch.samples);
+    let audio = crate::audio::Audio {
+        samples,
+        sample_rate: watch.sample_rate,
+    };
+    let check = |path: usize, t: usize, a: &LiveAnalyzer| {
+        let named = t as f64 >= named_by[path];
+        for avg in AVERAGES {
+            let got = a.reading(avg).beat_error_ms;
+            let ok = match got {
+                Some(v) if named => (v - be.abs()).abs() < 0.05,
+                Some(v) => lead_s > 0.0 || (v.abs() - be.abs()).abs() < 0.05,
+                // After the lead, live may still be finding the watch, and
+                // an average reaching back past the jump has nothing: only
+                // the file's reading at the app's average must be there.
+                None => !named || (lead_s > 0.0 && (path == 1 || avg != DEFAULT_AVERAGE_S)),
+            };
+            let path = ["file", "live"][path];
+            assert!(ok, "{bph} bph, {be} ms, {path} at {t} s, {avg} s: {got:?}");
+        }
+    };
+    let mut live = LiveAnalyzer::new(audio.sample_rate, LiveConfig::default());
+    for (k, second) in audio.samples.chunks(fs).enumerate() {
+        feed(&mut live, second);
+        check(1, k + 1, &live);
+        let log = crate::stream::analyze_samples(
+            &audio.samples[..(k + 1) * fs],
+            audio.sample_rate,
+            &crate::stream::StreamConfig::default(),
+        );
+        check(
+            0,
+            k + 1,
+            &LiveAnalyzer::from_log(log, LiveConfig::default()),
+        );
+    }
+}
+
+/// Each take starts positive from its first readings, listened to and
+/// as a saved take alike, however short (#3041, Norm's ruling): the sides
+/// are named once 16 steady beats of each side are heard, within the
+/// first 10 s from 18,000 bph up. They waited for 32 of each, about
+/// 13.5 s at 21,600 bph, and a read of the first 10 to 13 s gave Tick by
+/// count: a fast feed's early read then showed the other sign.
+#[test]
+fn each_take_starts_positive_from_its_first_readings() {
+    for bph in [18_000, 21_600, 28_800, 36_000] {
+        for be in [0.4, -0.4] {
+            starts_positive_from_the_first_seconds(bph, be, [10.0, 11.0]);
+        }
+    }
+}
+
+/// At 14,400 bph the 16 steady beats of each side, after the steadiness
+/// check's warm-up, take about 12.5 s of sound: from 14 s on the sign is
+/// the watch's on both paths. Before it a reading may give Tick by count
+/// (Norm's ruling on #3041), so only from 14 s is it pinned.
+#[test]
+fn a_slow_watch_starts_positive_once_its_sides_are_named() {
+    for be in [0.4, -0.4] {
+        starts_positive_from_the_first_seconds(14_400, be, [14.0, 14.0]);
+    }
+}
+
+/// A low noise before the watch, long enough for the track to take 16
+/// steady beats of each side in it (49 s, Norm's case on #3045), names
+/// no sides: they are named on the watch, so it reads positive from its
+/// first readings, listened to and as a saved take alike.
+#[test]
+fn a_noise_before_the_watch_names_no_sides() {
+    for be in [0.4, -0.4] {
+        starts_positive_after(49.0, 21_600, be, [49.0 + 12.0; 2]);
+    }
+}
+
 #[test]
 fn a_muted_input_has_no_signal_figure() {
     // A muted input: digital silence with a lone non-zero sample now

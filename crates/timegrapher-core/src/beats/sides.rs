@@ -1,6 +1,5 @@
 //! Naming the sides of the beat across a jump.
 
-#[cfg(any(test, doc))]
 use super::Beat;
 use crate::dsp::median_f32;
 
@@ -17,10 +16,13 @@ pub struct SideSounds {
 
 /// Beats on each side a stretch needs before its sides are compared: a
 /// side check reads the first this many good beats of each side after a
-/// jump, and with fewer before it the count stands.
+/// jump, and with fewer before it the count stands. A take's sides are
+/// named once this many steady beats of each side are heard
+/// ([`SideCheck`], #3041).
 pub const MIN_SIDE_BEATS: usize = 16;
 /// Good beats of each side a side check reads before a jump: at most the
-/// last this many.
+/// last this many. Naming a take's sides waits for [`MIN_SIDE_BEATS`],
+/// not this many (#3041).
 pub const SIDE_BEATS: usize = 2 * MIN_SIDE_BEATS;
 /// A beat whose sound a side check reads is better than this
 /// ([`Beat::quality`]).
@@ -99,9 +101,12 @@ pub enum SideCall {
 type SideSnip = (f64, Vec<f32>);
 
 /// Below this size, ms, a side check does not read the sides from the
-/// sign of the beat error: about three times the split's scatter (about
-/// 0.035 ms) over the [`MIN_SIDE_BEATS`] beats of each side a side check
-/// reads after a jump, when each beat scatters by 0.1 ms.
+/// sign of the beat error. Over [`MIN_SIDE_BEATS`] beats of each side the
+/// split scatters by 0.024 to 0.127 ms on real takes (Norm's ruling on
+/// #3041, seven corpus takes restarted every 2 s): on the Swiss lever
+/// takes no start named the sides the wrong way at this size; on the
+/// co-axial 3861 take 6 of 270 did, 5 of them where the split itself
+/// turns over for a while.
 pub const SIDE_SPLIT_MIN_MS: f64 = 0.1;
 
 /// Half the difference between the interval from an even beat to the odd
@@ -209,6 +214,10 @@ pub struct SideCheck {
     /// The sides were just named the other way round: [`SideCheck::settle`]
     /// owes the caller a swap of every beat.
     swap_owed: bool,
+    /// Every beat the track took ([`Beat::is_tracked`]) since the oldest
+    /// one kept, before the sides are named: whether the kept beats are a
+    /// watch's is judged on them, as a reading judges it.
+    tracked: std::collections::VecDeque<Beat>,
 }
 
 impl SideCheck {
@@ -218,6 +227,18 @@ impl SideCheck {
     /// [`SIDE_STEADY_MS`] near the typical interval from the beat two
     /// before.
     pub fn beat(&mut self, t: f64, index: i64, quality: f32, window: &[f32]) {
+        let b = Beat {
+            index,
+            time: t,
+            quality,
+        };
+        if !self.named && b.is_tracked() {
+            self.tracked.push_back(b);
+            let from = self.kept_from().unwrap_or(t);
+            while self.tracked.front().is_some_and(|b| b.time < from) {
+                self.tracked.pop_front();
+            }
+        }
         if quality <= SIDE_QUALITY {
             return;
         }
@@ -253,15 +274,23 @@ impl SideCheck {
         }
     }
 
-    /// Each take starts positive: once [`SIDE_BEATS`] steady beats of each
-    /// side are kept and their beat error ([`timing_split`]) has a sign
-    /// ([`SIDE_SPLIT_MIN_MS`] or more), the side that comes late is named
-    /// Tick, once. Counting names the take's first beat Tick, so this is
-    /// the first stretch with a clear sign, mostly its first 10 s. Named
-    /// the other way round, every beat so far is numbered one further.
-    /// Near no beat error the count stands.
+    /// Each take starts positive: once [`MIN_SIDE_BEATS`] steady beats of
+    /// each side are kept and their beat error ([`timing_split`]) has a
+    /// sign ([`SIDE_SPLIT_MIN_MS`] or more), the side that comes late is
+    /// named Tick, once. Counting names the take's first beat Tick, so this
+    /// is the first stretch with a clear sign, within the first 10 s from
+    /// 18,000 bph up (about 12.5 s at 14,400). Waiting for [`SIDE_BEATS`]
+    /// left a read of a take's first 10 to 20 s with Tick by count, which
+    /// a fast feed's early read showed (#3041). Only kept beats heard as a
+    /// watch name them ([`Self::kept_are_a_watch`]), never a low noise
+    /// before it (#3045). Named the other way round,
+    /// every beat so far is numbered one further. Near no beat error the
+    /// count stands.
     fn name_sides(&mut self) {
-        if self.named || self.kept.iter().any(|k| k.len() < SIDE_BEATS) {
+        if self.named || self.kept.iter().any(|k| k.len() < MIN_SIDE_BEATS) {
+            return;
+        }
+        if !self.kept_are_a_watch() {
             return;
         }
         let times = self
@@ -275,6 +304,7 @@ impl SideCheck {
             return;
         }
         self.named = true;
+        self.tracked.clear();
         // A positive split is the even-to-odd half-beat longer: Tock comes
         // late, a negative beat error.
         if split > 0.0 {
@@ -284,6 +314,34 @@ impl SideCheck {
             }
             self.swap_owed = true;
         }
+    }
+
+    /// The time of the oldest beat kept on either side, if any.
+    fn kept_from(&self) -> Option<f64> {
+        (self.kept.iter())
+            .filter_map(|k| k.front().map(|x| x.0))
+            .reduce(f64::min)
+    }
+
+    /// Whether the beats the track took over the kept beats' stretch are
+    /// a watch's, by the one no-watch rule a reading uses
+    /// ([`crate::beats::watch_heard`]): their timing scatter under
+    /// [`crate::beats::NO_WATCH_JITTER_FRACTION`] of a beat, the beat
+    /// period being half the typical step. Steady beats the track takes in
+    /// a low noise before the watch can fill the kept count; named on
+    /// them, the watch's sign would be a coin toss (Norm on #3045).
+    fn kept_are_a_watch(&self) -> bool {
+        let from = self.kept_from().unwrap_or(f64::INFINITY);
+        let typical = crate::dsp::median(&mut self.steps.iter().copied().collect::<Vec<f64>>());
+        let bph = crate::timing::vph_of_period(0.5 * typical).round() as u32;
+        let beats: Vec<Beat> = self
+            .tracked
+            .iter()
+            .filter(|b| b.time >= from)
+            .copied()
+            .collect();
+        let jitter = crate::timing::fit(&beats, bph).map(|f| f.jitter_us);
+        crate::beats::watch_heard(jitter, bph)
     }
 
     /// A jump at `t` seconds: the sides from there are checked once enough
@@ -491,5 +549,22 @@ mod tests {
             .collect();
         let other = side_sounds(&env, fs, &swapped).expect("sounds");
         assert!(side_margin(&before, &other) < -SIDE_MARGIN_MIN);
+    }
+
+    /// The beat a take's sides are named at (#3041): steady beats at
+    /// 28,800 bph whose even-to-odd half-beat is 0.5 ms longer, so the
+    /// sides are named the other way round once they are. The steadiness
+    /// check keeps beats from the 18th on (beat 17, after 16 steps), so
+    /// the 16th kept beat of each side is beat 48: the swap is owed there
+    /// and not one beat before. Named at 12 a side it would come at 40.
+    #[test]
+    fn the_sides_are_named_at_min_side_beats_steady_beats_a_side() {
+        let mut check = SideCheck::default();
+        let named_at = (0..80i64).find(|&k| {
+            let t = k as f64 * 0.125 + if k % 2 == 1 { 0.0005 } else { 0.0 };
+            check.beat(t, k, 1.0, &[1.0, 0.5]);
+            matches!(check.settle(), Some((_, SideCall::Swapped)))
+        });
+        assert_eq!(named_at, Some(17 + 2 * MIN_SIDE_BEATS as i64 - 1));
     }
 }
