@@ -572,3 +572,25 @@ fn from_the_gap_a_move_names_the_limit_whose_way_misses_the_seam() {
         Some(-150.0)
     );
 }
+
+#[test]
+fn from_the_gap_below_a_move_names_the_high_limit_when_low_is_past_the_seam() {
+    // The mirror of the test above: zero 1764 puts the seam at -155°, so
+    // a rotation reading -160° is 10° short of its low limit, but the way
+    // to it passes the seam; the way to its high limit doesn't.
+    let mut s = stand();
+    s.rotation = servo(ROTATION, 1764, -150.0, 150.0);
+    let at = (4096 + 1764 - (160.0_f64 * 4096.0 / 360.0).round() as u16) % 4096;
+    let bus = sim(&[(TILT, 2048), (ROTATION, at)]);
+    let mut b = bench(&bus, vec![s], None);
+    let e = b.move_to(Target::Position("6D"), None).unwrap_err();
+    assert!(e.contains("toward its high limit"), "{e}");
+    assert!(writes(&bus).is_empty(), "a refusal sends nothing");
+    b.jog(ROTATION, -50.0).unwrap();
+    assert_eq!(
+        b.read(&[ROTATION], false).unwrap().servos[0]
+            .angle_deg
+            .map(f64::round),
+        Some(150.0)
+    );
+}
