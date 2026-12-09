@@ -125,16 +125,42 @@ impl Controller {
             .ok_or(ControlError::BadReading { id, value })
     }
 
-    /// Switch the torque off on every servo this controller has driven:
-    /// each is tried even when one fails, and the first failure is given.
-    pub(crate) fn release(&mut self) -> Result<()> {
+    /// Whether the servo on `id` has its torque on, and the fault bits it
+    /// sent with the answer. Moves nothing.
+    pub(crate) fn torque(&mut self, id: u8) -> Result<(bool, feetech::Status)> {
+        let a = self.bus.torque(id)?;
+        Ok((a.value == Torque::On, a.status))
+    }
+
+    /// Switch the torque off on the servos on `ids`, driven by this
+    /// controller or not (a stand left holding by a command that was
+    /// interrupted): each is tried even when one fails, and the first
+    /// failure is given.
+    pub(crate) fn torque_off(&mut self, ids: &[u8]) -> Result<()> {
         let mut first = None;
-        for id in self.touched.clone() {
+        for &id in ids {
             if let Err(e) = self.bus.set_torque(id, Torque::Off) {
                 first.get_or_insert(e);
             }
         }
         first.map_or(Ok(()), |e| Err(e.into()))
+    }
+
+    /// Give the servo on `id` the bus ID `new_id`, kept through power off
+    /// ([`feetech::Bus::set_id`]). Moves nothing.
+    pub(crate) fn set_bus_id(&mut self, id: u8, new_id: u8) -> Result<()> {
+        self.bus.set_id(id, new_id)?;
+        if let Some(t) = self.touched.iter_mut().find(|t| **t == id) {
+            *t = new_id;
+        }
+        Ok(())
+    }
+
+    /// Switch the torque off on every servo this controller has driven:
+    /// each is tried even when one fails, and the first failure is given.
+    pub(crate) fn release(&mut self) -> Result<()> {
+        let touched = self.touched.clone();
+        self.torque_off(&touched)
     }
 
     /// Make the move `mv` on the servo on `id`, wait for it to stop, and

@@ -1,0 +1,14 @@
+action string
+controller string
+input object
+input.controller null
+released array
+schema string
+software object
+software.arch string
+software.build_date string
+software.git_dirty bool
+software.git_hash string
+software.name string
+software.os string
+software.version string

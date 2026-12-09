@@ -13,17 +13,20 @@
 //!   ends with the torque off and none crosses the encoder's seam.
 //! - [`store`]: the stands set up on this computer, kept in the settings
 //!   folder.
+//! - [`bench`]: what `timegrapher stand` does with them.
 //! - [`turn`]: a station's stand turning the watch through a guided
 //!   test, and the read-back that flags a reading it moved during.
 
 // The steps of the v1.3 stand series add the callers outside this
-// module: S3b (`timegrapher stand`), S5 and S7 (the app's stand rows and
-// Set Up) and S9a (the stand turns the watch in a test). Until they land,
-// only this module's tests call it, so its items are `pub(crate)` and
-// dead code is allowed here. S3b makes items `pub` as it calls them and
-// drops this allow.
+// module. S3b's `timegrapher stand` calls [`bench`], the one public part;
+// S5 and S7 (the app's stand rows and Set Up) and S9a (the stand turns
+// the watch in a test) call the rest. Until they land, some items here
+// (centring the seam, taught positions, the reach check) are called only
+// by this module's tests, so dead code is allowed here; the last of those
+// steps drops this allow.
 #![cfg_attr(not(test), allow(dead_code))]
 
+pub mod bench;
 pub(crate) mod controller;
 pub(crate) mod feetech;
 pub(crate) mod geometry;
