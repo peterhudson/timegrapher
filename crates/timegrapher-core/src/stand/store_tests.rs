@@ -240,3 +240,72 @@ fn the_store_sits_beside_the_clock_store() {
     assert_eq!(stands.parent(), clocks.parent());
     assert_eq!(stands.file_name().unwrap(), STORE_FILE);
 }
+
+/// Set Ups saved at the same moment (the app and `timegrapher stand`, or
+/// two copies of the app) all keep their stands: each change is read,
+/// made and written under the store's lock (Felix 32 on #3034).
+#[test]
+fn stands_saved_at_once_are_all_kept() {
+    let d = scratch("at-once");
+    let p = d.join(STORE_FILE);
+    let start = std::sync::Barrier::new(16);
+    std::thread::scope(|scope| {
+        for t in 0..16u8 {
+            let (p, start) = (&p, &start);
+            scope.spawn(move || {
+                start.wait();
+                for k in 0..5u8 {
+                    StandStore::update_at(p, |s| {
+                        let key = ControllerKey::Port(format!("/dev/ttyACM{t}"));
+                        s.set(StandSettings::new(key, 2 * k + 1, 2 * k + 2));
+                        Ok(())
+                    })
+                    .unwrap();
+                }
+            });
+        }
+    });
+    let s = StandStore::load_from(&p).unwrap();
+    assert_eq!(s.stands.len(), 80);
+    let names: Vec<_> = fs::read_dir(&d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from(STORE_FILE)]);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_servo_belongs_to_one_stand() {
+    // One board driving four servos is two stands; two stands sharing a
+    // servo is refused, on load and on a change.
+    let mut two = StandStore::default();
+    two.set(StandSettings::new(urt2(), 2, 1));
+    two.set(StandSettings::new(urt2(), 4, 3));
+    assert!(two.validate().is_ok());
+    let mut shared = two.clone();
+    shared.set(StandSettings::new(urt2(), 3, 2));
+    let e = shared.validate().unwrap_err();
+    assert!(e.contains("share bus ID"), "{e}");
+    // The same IDs on another controller are another servo.
+    let mut other = two.clone();
+    other.set(StandSettings::new(ControllerKey::Sim(1), 3, 2));
+    assert!(other.validate().is_ok());
+    let d = scratch("shared");
+    let p = d.join(STORE_FILE);
+    StandStore::update_at(&p, |s| {
+        *s = two.clone();
+        Ok(())
+    })
+    .unwrap();
+    let refused = StandStore::update_at(&p, |s| {
+        s.set(StandSettings::new(urt2(), 3, 2));
+        Ok(())
+    });
+    assert!(refused.unwrap_err().contains("share bus ID"));
+    fs::write(&p, serde_json::to_string(&shared).unwrap()).unwrap();
+    assert!(StandStore::load_from(&p)
+        .unwrap_err()
+        .contains("share bus ID"));
+    let _ = fs::remove_dir_all(&d);
+}

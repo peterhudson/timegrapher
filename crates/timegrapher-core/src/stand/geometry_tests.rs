@@ -547,3 +547,17 @@ fn the_middle_of_the_limits_is_half_a_turn_from_the_middle_of_the_gap() {
         assert_eq!(gap_middle - l.middle_deg(), DEG_PER_TURN / 2.0);
     }
 }
+
+/// A seam on the gap's very edge is not in the gap: count 4095 reads just
+/// inside the slack past the high limit and count 0 outside, so a jog
+/// that stops in the slack would cross it (Vernon 232 on #3034).
+#[test]
+fn a_seam_on_the_edge_of_the_gap_is_not_in_it() {
+    let a = axis(Role::Rotation, Direction::Forward, 0, -300.0, -1.05);
+    assert!(matches!(
+        a.reading(COUNTS_PER_TURN - 1),
+        Reading::Inside { .. }
+    ));
+    assert!(matches!(a.reading(0), Reading::Outside { .. }));
+    assert!(!a.seam_in_gap());
+}

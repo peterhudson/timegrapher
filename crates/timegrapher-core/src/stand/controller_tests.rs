@@ -288,3 +288,59 @@ fn a_controller_not_listed_does_not_open() {
     };
     assert!(matches!(Controller::open(&info), Err(PortError::NoSim(99))));
 }
+
+/// A stream whose servo starts late: the move's goal (the second goal
+/// write) reaches the bus only after one poll has gone by, and until
+/// then the servo answers "not moving" where it stood, as a real servo
+/// can on the first poll after a goal (Vernon 232 on #3034).
+struct StartsLate {
+    inner: SharedSim,
+    goals: usize,
+    held: Option<Vec<u8>>,
+    since: usize,
+}
+
+impl ByteStream for StartsLate {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if self.held.is_some() && self.since == 2 {
+            // One poll (moving flag, position) has been answered: the
+            // servo starts now.
+            let goal = self.held.take().unwrap();
+            self.inner.write_all(&goal)?;
+            self.inner.clear_input()?;
+        }
+        self.since += 1;
+        let goal_write = bytes[4] == 0x03 && bytes[5] == register::GOAL_POSITION;
+        if goal_write {
+            self.goals += 1;
+            if self.goals == 2 {
+                // Answered as a write is, with no data, but nothing moves.
+                self.held = Some(bytes.to_vec());
+                self.since = 0;
+                let ping = crate::stand::feetech::packet(bytes[2], 0x01, &[]);
+                return self.inner.write_all(&ping);
+            }
+        }
+        self.inner.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+}
+
+#[test]
+fn a_servo_that_starts_late_is_not_taken_for_arrived() {
+    let bus = sim(1000);
+    let mut c = Controller::new(Box::new(StartsLate {
+        inner: bus.clone(),
+        goals: 0,
+        held: None,
+        since: 0,
+    }));
+    assert_eq!(c.run(ROTATION, &to(1500)).unwrap(), 1500);
+    assert_eq!(bus.bus().position(ROTATION), Some(1500));
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+}

@@ -185,9 +185,14 @@ impl<T: ByteStream + ?Sized> ByteStream for Box<T> {
 /// Open `info`'s port at [`BUS_BAUD`]. A simulated controller is opened
 /// only while `OTG_SIM_STAND` still lists it.
 pub(crate) fn open(info: &ControllerInfo) -> Result<Stream, PortError> {
+    open_with(info, sim_count(std::env::var(SIM_ENV).ok().as_deref()))
+}
+
+/// [`open`] with `sims` simulated controllers listed.
+fn open_with(info: &ControllerInfo, sims: usize) -> Result<Stream, PortError> {
     match info.key {
         ControllerKey::Sim(n) => {
-            if n == 0 || n > sim_count(std::env::var(SIM_ENV).ok().as_deref()) {
+            if n == 0 || n > sims {
                 return Err(PortError::NoSim(n));
             }
             Ok(Box::new(sim_stream(n)))

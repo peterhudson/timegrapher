@@ -136,3 +136,18 @@ fn the_list_names_each_controller_once() {
         assert!(!found[..i].iter().any(|o| o.key == c.key), "{c:?}");
     }
 }
+
+#[test]
+fn a_simulated_controller_opens_only_while_listed() {
+    let sim = |n| ControllerInfo {
+        port: format!("sim:{n}"),
+        key: ControllerKey::Sim(n),
+        product: None,
+        usb_ids: None,
+    };
+    // OTG_SIM_STAND=1 lists one: the second doesn't open.
+    assert!(open_with(&sim(1), 1).is_ok());
+    assert!(matches!(open_with(&sim(2), 1), Err(PortError::NoSim(2))));
+    assert!(open_with(&sim(2), 2).is_ok());
+    assert!(matches!(open_with(&sim(1), 0), Err(PortError::NoSim(1))));
+}

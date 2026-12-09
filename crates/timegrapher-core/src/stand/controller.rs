@@ -202,13 +202,13 @@ impl Controller {
                 short_of_low_deg,
             });
         }
-        let here = self.recentre(id, axis, raw)?;
+        let here = self.recentre(id, axis)?;
         let present = self.read(id)?;
         let mv = here
             .plan(present, here.limits().middle_deg())
             .map_err(|e| plan_error(id, e))?;
-        let end = self.run(id, &mv)?;
-        let centred = self.recentre(id, &here, end)?;
+        self.run(id, &mv)?;
+        let centred = self.recentre(id, &here)?;
         if centred.seam_in_gap() {
             Ok(centred)
         } else {
@@ -216,12 +216,15 @@ impl Controller {
         }
     }
 
-    /// Recentre the servo on `id` where it reads `raw`, and give `axis`
-    /// with its zero moved by the same shift.
-    fn recentre(&mut self, id: u8, axis: &Axis, raw: u16) -> Result<Axis> {
+    /// Recentre the servo on `id` where it stands, and give `axis` with
+    /// its zero moved by the same shift. The count is read just before the
+    /// write, not taken from the end of a move: a servo can settle a count
+    /// or two after its torque goes off (Vernon 232, Norm 164 on #3034).
+    fn recentre(&mut self, id: u8, axis: &Axis) -> Result<Axis> {
         if !self.touched.contains(&id) {
             self.touched.push(id);
         }
+        let raw = self.read(id)?;
         let value = self.bus.centre_here(id)?.value;
         let mid = u16::try_from(value)
             .ok()

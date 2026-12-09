@@ -280,17 +280,17 @@ impl StandStore {
         if self.schema != SCHEMA {
             return Err(format!("schema \"{}\", expected \"{SCHEMA}\"", self.schema));
         }
-        let mut ids = Vec::new();
+        // A servo belongs to one stand: two stands on one controller (one
+        // board, four servos) share no bus ID (Vernon 232 on #3034).
+        let mut taken: Vec<(&ControllerKey, u8)> = Vec::new();
         for s in &self.stands {
             s.validate()?;
-            let id = s.id();
-            if ids.contains(&id) {
-                return Err(format!(
-                    "two stands on one controller with bus IDs {} and {}",
-                    id.bus_ids[0], id.bus_ids[1]
-                ));
+            for id in [s.rotation.bus_id, s.tilt.bus_id] {
+                if taken.contains(&(&s.controller, id)) {
+                    return Err(format!("two stands on one controller share bus ID {id}"));
+                }
+                taken.push((&s.controller, id));
             }
-            ids.push(id);
         }
         Ok(())
     }
