@@ -2240,7 +2240,8 @@ station's stand a few degrees and back so you see which it is, only for
 a stand connected, one stand at a time and never while that station
 listens; and **Rescan**, which looks again. The stands are looked for
 when the page first opens, off the screen's thread, and nothing moves
-but a Wiggle pressed. The caption says "Not set up yet.", "Set up.",
+but a Wiggle pressed. Until a stand is found or a station keeps one, no
+Stand row shows and **Look for Stands** sits beside Add Station. The caption says "Not set up yet.", "Set up.",
 "Wiggling…", why a wiggle failed, or that the stand kept isn't found,
 naming its controller. A station keeps its stand by its controller's
 USB serial number, or its port where the board reports none, and its
