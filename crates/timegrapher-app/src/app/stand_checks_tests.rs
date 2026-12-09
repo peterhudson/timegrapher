@@ -138,14 +138,18 @@ fn typed_limits_take_signs_and_degrees() {
     ends.text[1][1] = "far".into();
     assert_eq!(ends.limits(), None);
     ends.set(1, 1, 42.25);
-    assert_eq!(ends.text[1][1], "42.2");
+    assert_eq!(ends.text[1][1], "42.3");
+    ends.set(1, 1, 95.0);
+    assert_eq!(ends.text[1][1], "95");
+    ends.set(0, 0, -0.04);
+    assert_eq!(ends.text[0][0], "0");
     assert_eq!(Ends::default().limits(), None);
 }
 
 #[test]
 fn a_stand_outside_its_limits_is_jogged_back_before_motors() {
     let (mut s, asked, answer) = StandSetup::new("t".into());
-    let words = "Rotation is outside its limits, probably turned by hand while off. \
+    let words = "Stand A is outside its limits, probably turned by hand while off. \
                  Jog it back between them.";
     answer
         .send(Answer::Outside(Ok(Some(words.into()))))
@@ -251,4 +255,75 @@ fn check_and_limits_fit_a_short_window() {
             "{step:?}: {sheet:?} in {small:?}"
         );
     }
+}
+
+/// Where `words` are drawn in `out`.
+fn spot(out: &egui::FullOutput, words: &str) -> egui::Pos2 {
+    out.shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == words => {
+                Some(t.pos + t.galley.rect.center().to_vec2())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{words} is drawn"))
+}
+
+/// A press and let-go of the primary button at `pos`.
+fn click(pos: egui::Pos2) -> Vec<egui::Event> {
+    [true, false]
+        .map(|pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        })
+        .to_vec()
+}
+
+#[test]
+fn the_copy_menu_shows_over_the_sheet_and_copies() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let found = |n| FoundStand {
+        id: sim_stand(n),
+        name: format!("Stand {n}"),
+        detail: String::new(),
+        set_up: n == 2,
+    };
+    app.stands.found = Some(Found {
+        stands: vec![found(1), found(2)],
+        ..Default::default()
+    });
+    let (mut s, asked, answer) = StandSetup::new("t".into());
+    answer
+        .send(Answer::Kept {
+            copies: vec![sim_stand(2)],
+            limits: None,
+        })
+        .unwrap();
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
+    s.poll();
+    done(&mut s, &answer);
+    asks(&asked);
+    app.stands.setup = Some(s);
+    let mut frame = |t: f64, events| {
+        let input = egui::RawInput {
+            time: Some(t),
+            events,
+            ..crate::app::tests::screen()
+        };
+        ctx.run(input, |ctx| app.stand_setup_dialog(ctx))
+    };
+    let out = (0..4).map(|k| frame(0.1 * f64::from(k), vec![])).last();
+    let menu = spot(&out.unwrap(), "Copy From Another Stand…");
+    frame(0.5, click(menu));
+    // A few frames on, the menu is still above the sheet.
+    let out = (0..4)
+        .map(|k| frame(0.6 + 0.1 * f64::from(k), vec![]))
+        .last();
+    let item = spot(&out.unwrap(), "Stand 2");
+    frame(1.0, click(item));
+    assert_eq!(asks(&asked), vec![Ask::Copy(sim_stand(2))]);
 }

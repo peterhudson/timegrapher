@@ -21,9 +21,12 @@ impl From<StandLimits> for Ends {
     }
 }
 
-/// An angle as the sheet types it into a field.
+/// An angle as the sheet types it into a field: tenths, without a
+/// trailing ".0".
 fn typed(deg: f64) -> String {
-    format!("{deg:.1}")
+    // Adding 0.0 turns a -0.0 into 0.0.
+    let tenths = (deg * 10.0).round() / 10.0 + 0.0;
+    format!("{tenths}")
 }
 
 /// A typed angle: "-135", "−135.0", "+180°".
@@ -80,6 +83,9 @@ const SEENS: [(Seen, &str, &str); 3] = [
 
 const LIMITS_WORDS: &str = "Jog each servo to each end its cables allow and press Set Here, \
      or type the angles. Angles are from rest, 6D: rotation clockwise, tilt toward Dial Left.";
+
+/// A limit's field: wide enough for "−135.3".
+const LIMIT_W: f32 = 58.0;
 
 const SET_HERE_HINT: &str = "Take where this servo is now as this limit";
 
@@ -158,7 +164,8 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
                         ui.label(RichText::new(label).color(pal.text_secondary));
                         ui.add(
                             egui::TextEdit::singleline(&mut s.ends.text[k][end])
-                                .desired_width(52.0),
+                                .desired_width(LIMIT_W)
+                                .min_size(Vec2::new(LIMIT_W, 0.0)),
                         );
                     });
                     let here = s.angles.map(|a| a[k]);

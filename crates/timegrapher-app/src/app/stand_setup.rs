@@ -634,8 +634,11 @@ impl TimegrapherApp {
                 .unwrap_or(DRAWING_H[DRAWING_H.len() - 1]);
         }
         // The press on Set Up… lifts Settings to the top on the frame the
-        // sheet first shows, so the sheet is kept above it.
-        ctx.move_to_top(modal.response.layer_id);
+        // sheet first shows, so the sheet is kept above it; but not above
+        // its own Copy menu while that is open.
+        if !egui::Popup::is_any_open(ctx) {
+            ctx.move_to_top(modal.response.layer_id);
+        }
         // Escape (or a click outside) stops a moving stand first.
         let s = self.stands.setup.as_mut().expect("shown above");
         if modal.should_close() {
