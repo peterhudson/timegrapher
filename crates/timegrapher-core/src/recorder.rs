@@ -1162,6 +1162,16 @@ impl Recorder {
         self.close_segment()?;
         self.finish(result)
     }
+
+    /// Stop as a kill stops the program: nothing more is written (no
+    /// buffer flushed, no `Drop`), and the system lets go of the lock.
+    #[cfg(test)]
+    pub(crate) fn killed(mut self) -> PathBuf {
+        let dir = self.dir.clone();
+        drop(self.lock.take());
+        std::mem::forget(self);
+        dir
+    }
 }
 
 /// A recorder let go without [`Recorder::finish`] (a new session, a
