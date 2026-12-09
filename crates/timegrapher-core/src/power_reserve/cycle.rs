@@ -5,8 +5,8 @@
 //! user set another) and then the user's Each Position, both given by the
 //! caller; no second default lives here. When a visit has run its length
 //! the next turn is due, and it starts only while the watch is heard: its
-//! last beat no older than the run's own gap of one and a half beats, the
-//! gap [`super::Hearing`] joins beats with. A watch gone quiet is never
+//! last beat no older than the run's own gap, [`RUN_GAP_BEATS`] beats,
+//! the gap [`super::Hearing`] joins beats with. A watch gone quiet is never
 //! turned, so a turn can't shake a just-stopped watch back to life under
 //! the wrong position's name. After [`PAUSE_S`] of silence the position
 //! is held; the run ends as every Power Reserve run does, after
@@ -23,14 +23,15 @@
 // until then the cycle is called by its tests alone.
 #![cfg_attr(not(test), allow(dead_code))]
 
-use super::{Ending, Heard, Results, Visit, PAUSE_S};
+use super::{Ending, Heard, Results, Visit, PAUSE_S, RUN_GAP_BEATS};
 use crate::session::Position;
 use serde::{Deserialize, Serialize};
 
 /// What a cycled run kept, in `power-reserve.json` (`cycle`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Cycled {
-    /// The positions it turned through, in order, by their common codes.
+    /// The positions the cycle goes through, in order, by their common
+    /// codes.
     pub positions: Vec<String>,
     /// The Settle and Each Position of every visit, seconds.
     pub settle_s: f64,
@@ -96,7 +97,7 @@ impl Cycle {
     /// What to do at `now_s`, the audio second the beats in `heard` have
     /// been read to, with beats `beat_s` seconds apart (the test's rate,
     /// [`super::beat_s`]). The watch is heard while its last beat is no
-    /// more than one and a half beats old. Beats back after a pause that
+    /// more than [`RUN_GAP_BEATS`] beats old. Beats back after a pause that
     /// ended in this visit (a run of [`super::RUN_BEATS`], as [`Heard`]
     /// takes it) make the next turn due at once.
     pub(crate) fn next(&self, heard: &Heard, now_s: f64, beat_s: f64) -> Next {
@@ -112,7 +113,7 @@ impl Cycle {
         if !came_back && now_s < here.measure_from_s + self.each_s {
             return Next::Stay;
         }
-        if silent_s.is_none_or(|s| s > 1.5 * beat_s) {
+        if silent_s.is_none_or(|s| s > RUN_GAP_BEATS * beat_s) {
             return Next::Unheard;
         }
         Next::Turn(self.positions[self.next])
@@ -137,12 +138,19 @@ impl Cycle {
     }
 
     /// Keep the cycle in the run's results `r`: its visits, the position
-    /// of each pause and of the stop, and in `position` the positions it
-    /// turned through, joined by spaces, so a reader that knows only
-    /// `position` names them all.
+    /// of each pause and of the stop, and in `position` the positions the
+    /// watch was visited in, each once in the order first visited, joined
+    /// by spaces, so a reader that knows only `position` names no position
+    /// the run never stood in. The whole cycle is `cycle.positions`.
     pub(crate) fn keep(&self, r: &mut Results) {
         let codes: Vec<String> = self.positions.iter().map(|p| p.common().into()).collect();
-        r.position = codes.join(" ");
+        let mut visited: Vec<&str> = Vec::new();
+        for v in &self.visits {
+            if !visited.contains(&v.position.as_str()) {
+                visited.push(&v.position);
+            }
+        }
+        r.position = visited.join(" ");
         let stopped_in = (r.ending == Ending::Stopped)
             .then(|| self.position_at(r.last_beat_s).map(String::from))
             .flatten();

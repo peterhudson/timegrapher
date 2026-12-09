@@ -61,6 +61,10 @@ fn the_cycle_goes_round_in_order() {
     assert_eq!(c.visits[1].from_s, 83.0);
     assert_eq!(c.visits[1].measure_from_s, 103.0);
     assert_eq!(c.visits[0].to_s, Some(80.0));
+    // Round once and on: each position is named once, in visit order.
+    let mut r = results(at, Ending::Stopped, &[]);
+    c.keep(&mut r);
+    assert_eq!(r.position, "DU DD CD CL CU CR");
 }
 
 /// Norm 175 Q4: a due turn starts only while the watch is heard, its last
@@ -155,7 +159,9 @@ fn the_record_names_the_position_of_each_pause_and_the_stop() {
     );
     c.keep(&mut r);
     let k = r.cycle.as_ref().unwrap();
-    assert_eq!(r.position, "DU DD CD CL CU CR");
+    // It stopped in the third visit: `position` names the three it
+    // stood in, the cycle names all six (Felix 39 on #3066).
+    assert_eq!(r.position, "DU DD CD");
     assert_eq!(k.positions, ["DU", "DD", "CD", "CL", "CU", "CR"]);
     assert_eq!((k.settle_s, k.each_s), (SETTLE, EACH));
     assert_eq!(

@@ -31,6 +31,10 @@ pub const LIMIT_S: f64 = 80.0 * 3600.0;
 pub const PAUSE_S: f64 = 30.0;
 /// Good beats in a row for them to count as the watch.
 pub const RUN_BEATS: usize = 8;
+/// The most beats from one good beat to the next inside a run: the gap
+/// [`Hearing`] joins beats with, and the age of the last beat a cycled
+/// run's turn may start after ([`cycle`]).
+pub const RUN_GAP_BEATS: f64 = 1.5;
 /// The beat rate a test reads its beats at before one is heard, bph.
 pub const UNHEARD_BPH: u32 = 18_000;
 /// The least run, seconds of true time from the first beat heard to the
@@ -426,7 +430,7 @@ impl Hearing {
         let from = self
             .last
             .map_or(0, |t| beats.partition_point(|b| b.time <= t));
-        let gap = 1.5 * beat_s;
+        let gap = RUN_GAP_BEATS * beat_s;
         for b in &beats[from..] {
             self.first.get_or_insert(b.time);
             self.last = Some(b.time);
@@ -693,8 +697,8 @@ pub struct Results {
     /// When the test started, UTC, RFC 3339.
     pub started_utc: String,
     /// The one position it ran in: DU, DD, CU, CD, CL or CR. A cycled
-    /// run (`cycle`) names every position it turned through, joined by
-    /// spaces.
+    /// run (`cycle`) names every position it was visited in, each once in
+    /// the order first visited, joined by spaces.
     pub position: String,
     /// Whether the take kept its sound or its analysis only.
     pub sound_kept: bool,
@@ -713,7 +717,7 @@ pub struct Results {
     /// What the results are read from; left out for a test.
     #[serde(default, skip_serializing_if = "Source::is_test")]
     pub source: Source,
-    /// A run turned through several positions on a stand: its visits and
+    /// A run whose cycle goes through several positions on a stand: its visits and
     /// where each pause and the stop fell ([`cycle`]); left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycle: Option<cycle::Cycled>,
