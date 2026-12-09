@@ -17,6 +17,8 @@ use crate::beats::Beat;
 use crate::steadiness::SeriesKind;
 use serde::{Deserialize, Serialize};
 
+pub mod cycle;
+
 /// The results file's name, in the take's folder.
 pub const FILE: &str = "power-reserve.json";
 /// Its schema, for readers.
@@ -207,6 +209,18 @@ pub struct Pause {
     pub from_s: f64,
     /// The first beat after it, audio seconds.
     pub to_s: f64,
+}
+
+/// One visit of a cycled run ([`cycle`]): the stand held the watch in
+/// `position` from `from_s` (its arrival) to `to_s` (the next turn's
+/// start; `None` for the last), measured from `measure_from_s`, after its
+/// Settle. Audio seconds of the take.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Visit {
+    pub position: String,
+    pub from_s: f64,
+    pub measure_from_s: f64,
+    pub to_s: Option<f64>,
 }
 
 /// Where the beats heard so far put the run.
@@ -678,7 +692,9 @@ pub struct Results {
     pub schema: String,
     /// When the test started, UTC, RFC 3339.
     pub started_utc: String,
-    /// The one position it ran in: DU, DD, CU, CD, CL or CR.
+    /// The one position it ran in: DU, DD, CU, CD, CL or CR. A cycled
+    /// run (`cycle`) names every position it turned through, joined by
+    /// spaces.
     pub position: String,
     /// Whether the take kept its sound or its analysis only.
     pub sound_kept: bool,
@@ -697,6 +713,10 @@ pub struct Results {
     /// What the results are read from; left out for a test.
     #[serde(default, skip_serializing_if = "Source::is_test")]
     pub source: Source,
+    /// A run turned through several positions on a stand: its visits and
+    /// where each pause and the stop fell ([`cycle`]); left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<cycle::Cycled>,
 }
 
 impl Results {
@@ -725,6 +745,7 @@ impl Results {
             pauses: heard.pauses.clone(),
             hours: Vec::new(),
             source: Source::Test,
+            cycle: None,
         })
     }
 

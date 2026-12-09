@@ -1,0 +1,204 @@
+use super::*;
+use crate::beats::Beat;
+use crate::power_reserve::{heard, STOP_AFTER_S};
+
+/// One beat at 28,800 bph.
+const BEAT_S: f64 = 0.125;
+/// The visits these tests use: a 20 s Settle and 60 s Each Position.
+const SETTLE: f64 = 20.0;
+const EACH: f64 = 60.0;
+
+/// Good beats every [`BEAT_S`] over each `(from, to)` stretch, seconds.
+fn beats(stretches: &[(f64, f64)]) -> Vec<Beat> {
+    let mut out = Vec::new();
+    for &(from, to) in stretches {
+        let n = ((to - from) / BEAT_S).round() as i64;
+        let first = out.len() as i64;
+        out.extend((0..=n).map(|i| Beat {
+            index: first + i,
+            time: from + i as f64 * BEAT_S,
+            quality: 1.0,
+        }));
+    }
+    out
+}
+
+fn six(at_s: f64) -> Cycle {
+    Cycle::start(&Position::ALL, SETTLE, EACH, at_s).unwrap()
+}
+
+/// A visit is the Settle then Each Position; the turn to the next
+/// position is due once both have run, while the watch is heard.
+#[test]
+fn a_turn_is_due_after_the_settle_and_each_position() {
+    let c = six(0.0);
+    let h = heard(&beats(&[(0.0, 79.9)]), BEAT_S);
+    assert_eq!(c.next(&h, 79.9, BEAT_S), Next::Stay);
+    let h = heard(&beats(&[(0.0, 80.0)]), BEAT_S);
+    assert_eq!(c.next(&h, 80.0, BEAT_S), Next::Turn(Position::CB));
+}
+
+/// The cycle goes round the positions in their order, DU DD CD CL CU CR
+/// and back to DU, and each visit is timed from its own arrival.
+#[test]
+fn the_cycle_goes_round_in_order() {
+    let mut c = six(0.0);
+    let mut at = 0.0;
+    let mut order = Vec::new();
+    for _ in 0..7 {
+        let due = at + SETTLE + EACH;
+        let h = heard(&beats(&[(0.0, due)]), BEAT_S);
+        assert_eq!(c.next(&h, due - 1.0, BEAT_S), Next::Stay);
+        let Next::Turn(p) = c.next(&h, due, BEAT_S) else {
+            panic!("a turn is due at {due}");
+        };
+        order.push(p.common());
+        c.turned(due, due + 3.0);
+        at = due + 3.0;
+    }
+    assert_eq!(order, ["DD", "CD", "CL", "CU", "CR", "DU", "DD"]);
+    assert_eq!(c.visits.len(), 8);
+    assert_eq!(c.visits[1].from_s, 83.0);
+    assert_eq!(c.visits[1].measure_from_s, 103.0);
+    assert_eq!(c.visits[0].to_s, Some(80.0));
+}
+
+/// Norm 175 Q4: a due turn starts only while the watch is heard, its last
+/// beat no more than one and a half beats old. A watch gone quiet waits.
+#[test]
+fn a_due_turn_waits_while_the_watch_is_unheard() {
+    let c = six(0.0);
+    let h = heard(&beats(&[(0.0, 85.0)]), BEAT_S);
+    assert_eq!(
+        c.next(&h, 85.0 + 1.5 * BEAT_S, BEAT_S),
+        Next::Turn(Position::CB)
+    );
+    assert_eq!(c.next(&h, 85.0 + 1.6 * BEAT_S, BEAT_S), Next::Unheard);
+    assert_eq!(c.next(&h, 85.0 + 20.0, BEAT_S), Next::Unheard);
+    // Nothing heard at all: no turn either.
+    assert_eq!(c.next(&heard(&[], BEAT_S), 85.0, BEAT_S), Next::Unheard);
+}
+
+/// After [`PAUSE_S`] of silence the position is held, whether or not a
+/// turn was due; fewer than [`super::super::RUN_BEATS`] beats back don't
+/// end the hold.
+#[test]
+fn a_silence_of_the_pause_holds_the_position() {
+    let c = six(0.0);
+    let h = heard(&beats(&[(0.0, 30.0)]), BEAT_S);
+    assert_eq!(c.next(&h, 30.0 + PAUSE_S - 0.1, BEAT_S), Next::Stay);
+    assert_eq!(c.next(&h, 30.0 + PAUSE_S, BEAT_S), Next::Held);
+    assert_eq!(c.next(&h, 200.0, BEAT_S), Next::Held);
+    // Seven beats back are not the watch: still held.
+    let h = heard(
+        &beats(&[(0.0, 30.0), (200.0, 200.0 + 6.0 * BEAT_S)]),
+        BEAT_S,
+    );
+    assert_eq!(c.next(&h, 200.0 + 6.0 * BEAT_S, BEAT_S), Next::Held);
+}
+
+/// Beats back as a run of [`super::super::RUN_BEATS`] after a hold rejoin
+/// the run, and the cycle turns on at once to the next position, even
+/// with the visit not yet run out.
+#[test]
+fn beats_back_after_a_hold_turn_on_to_the_next_position() {
+    let c = six(0.0);
+    let back = 50.0 + 7.0 * BEAT_S;
+    let h = heard(&beats(&[(0.0, 10.0), (50.0, back)]), BEAT_S);
+    assert_eq!(h.pauses.len(), 1);
+    assert_eq!(c.next(&h, back, BEAT_S), Next::Turn(Position::CB));
+    // A pause that ended before this visit began doesn't.
+    let mut c = six(0.0);
+    c.turned(60.0, 63.0);
+    let h = heard(&beats(&[(0.0, 10.0), (50.0, 70.0)]), BEAT_S);
+    assert_eq!(c.next(&h, 70.0, BEAT_S), Next::Stay);
+}
+
+/// A cycle of one position never turns: today's Power Reserve Test.
+#[test]
+fn one_position_never_turns() {
+    let c = Cycle::start(&[Position::H6], SETTLE, EACH, 0.0).unwrap();
+    let h = heard(&beats(&[(0.0, 500.0)]), BEAT_S);
+    assert_eq!(c.next(&h, 500.0, BEAT_S), Next::Stay);
+    assert!(Cycle::start(&[], SETTLE, EACH, 0.0).is_none());
+}
+
+/// A cycle with visits: DU from 0, a turn 80 to 83, DD from 83, a turn
+/// 163 to 166, CD from 166 on.
+fn three_visits() -> Cycle {
+    let mut c = six(0.0);
+    c.turned(80.0, 83.0);
+    c.turned(163.0, 166.0);
+    c
+}
+
+/// A run's results with its first and last beat, ending and pauses.
+fn results(last_s: f64, ending: Ending, pauses: &[(f64, f64)]) -> Results {
+    let mut h = heard(&beats(&[(0.0, 1.0)]), BEAT_S);
+    h.last_s = Some(last_s);
+    h.pauses = pauses
+        .iter()
+        .map(|&(from_s, to_s)| crate::power_reserve::Pause { from_s, to_s })
+        .collect();
+    Results::of(&h, ending, "2026-12-09T22:00:00Z", "DU", true, |s| s).unwrap()
+}
+
+/// The record names the position of every pause and of the stop, from
+/// the visit holding its last beat; one inside a turn is named none.
+#[test]
+fn the_record_names_the_position_of_each_pause_and_the_stop() {
+    let c = three_visits();
+    let mut r = results(
+        170.0,
+        Ending::Stopped,
+        &[(40.0, 75.0), (100.0, 140.0), (81.0, 120.0)],
+    );
+    c.keep(&mut r);
+    let k = r.cycle.as_ref().unwrap();
+    assert_eq!(r.position, "DU DD CD CL CU CR");
+    assert_eq!(k.positions, ["DU", "DD", "CD", "CL", "CU", "CR"]);
+    assert_eq!((k.settle_s, k.each_s), (SETTLE, EACH));
+    assert_eq!(
+        k.pause_positions,
+        [Some("DU".to_string()), Some("DD".to_string()), None]
+    );
+    assert_eq!(k.stopped_in.as_deref(), Some("CD"));
+    assert_eq!(k.visits.len(), 3);
+    assert_eq!(k.visits[2].to_s, None);
+    // Each visit's edges: its arrival is in it, the next turn's start
+    // isn't.
+    assert_eq!(c.position_at(83.0), Some("DD"));
+    assert_eq!(c.position_at(162.9), Some("DD"));
+    assert_eq!(c.position_at(163.0), None);
+    assert_eq!(c.position_at(-1.0), None);
+}
+
+/// Only a run that stopped names a stop: one ended by hand or at the
+/// limit doesn't, nor one whose last beat fell in a turn.
+#[test]
+fn only_a_stop_names_where_it_stopped() {
+    let c = three_visits();
+    for ending in [Ending::ByHand, Ending::Limit, Ending::StopNotConfirmed] {
+        let mut r = results(170.0, ending, &[]);
+        c.keep(&mut r);
+        assert_eq!(r.cycle.unwrap().stopped_in, None, "{ending:?}");
+    }
+    let mut r = results(164.0, Ending::Stopped, &[]);
+    c.keep(&mut r);
+    assert_eq!(r.cycle.unwrap().stopped_in, None);
+}
+
+/// `power-reserve.json` keeps the cycle and reads it back; a run that
+/// didn't cycle leaves it out, and a file written before it reads as
+/// none (power-reserve/1, additive).
+#[test]
+fn the_cycle_is_kept_in_the_results_file() {
+    let mut r = results(STOP_AFTER_S, Ending::Stopped, &[(40.0, 75.0)]);
+    let plain = r.to_json();
+    assert!(!plain.contains("cycle"), "{plain}");
+    assert_eq!(Results::from_json(&plain).unwrap().cycle, None);
+    three_visits().keep(&mut r);
+    let back = Results::from_json(&r.to_json()).unwrap();
+    assert_eq!(back, r);
+    assert!(back.cycle.is_some());
+}
