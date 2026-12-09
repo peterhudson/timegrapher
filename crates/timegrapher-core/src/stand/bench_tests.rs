@@ -683,4 +683,9 @@ fn a_move_reports_the_legs_it_did_not_drive_as_not_moved() {
     let text = m.to_string();
     assert!(!text.contains("Bus ID 1"), "{text}");
     assert!(text.contains("Bus ID 2"), "{text}");
+    // With nothing driven at all, every leg says so.
+    let m = b.move_to(Target::Position("3D"), None).unwrap();
+    assert!(m.moves.iter().all(|r| !r.moved));
+    let text = m.to_string();
+    assert!(text.contains("nothing to move"), "{text}");
 }
