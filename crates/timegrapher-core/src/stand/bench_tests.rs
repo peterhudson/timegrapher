@@ -63,6 +63,7 @@ fn bench(bus: &SharedSim, stands: Vec<StandSettings>, store: Option<PathBuf>) ->
         ctl: Controller::new(Box::new(bus.clone())),
         stands,
         store,
+        store_error: None,
     }
 }
 
@@ -385,4 +386,30 @@ fn a_board_without_a_serial_number_says_so() {
     let text = row.to_string();
     assert!(text.contains("reports no USB serial number"), "{text}");
     assert!(text.contains("(1a86:55d3)"), "{text}");
+}
+
+#[test]
+fn with_its_settings_unreadable_a_stand_still_releases_and_reads_but_moves_nothing() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut other = Bus::new(bus.clone());
+    other.set_torque(ROTATION, Torque::On).unwrap();
+    let mut b = bench(&bus, Vec::new(), None);
+    b.store_error = Some("stands.json: EOF while parsing".into());
+    let r = b.release(&[], false).unwrap();
+    assert_eq!(r.released, vec![TILT, ROTATION]);
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+    let read = b.read(&[], false).unwrap();
+    assert_eq!(read.servos.len(), 2);
+    assert!(read.store_error.is_some());
+    let before = writes(&bus).len();
+    for e in [
+        b.jog(TILT, 1.0).unwrap_err(),
+        b.move_to(Target::Position("6D"), None).unwrap_err(),
+        b.set_bus_id(TILT, 7).unwrap_err(),
+        b.wiggle(Some(TILT), 1).unwrap_err(),
+    ] {
+        assert!(e.contains("can't read the stands' settings"), "{e}");
+        assert!(e.contains("stand release"), "{e}");
+    }
+    assert_eq!(writes(&bus).len(), before, "nothing written to a servo");
 }

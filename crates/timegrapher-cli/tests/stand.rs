@@ -181,3 +181,19 @@ fn wiggle_and_release_end_with_the_torque_off() {
     let doc = f.json("1", &["release", "--id", "1", "--id", "2"]);
     assert_eq!(doc["released"], json!([1, 2]));
 }
+
+#[test]
+fn an_unreadable_stands_file_still_lets_release_list_and_read_work() {
+    let f = Fixture::new("unreadable");
+    std::fs::write(f.0.join("stands.json"), b"{\"schema\": \"timegrapher.st").unwrap();
+    let released = f.json("1", &["release"]);
+    assert_eq!(released["released"], json!([1, 2]));
+    let listed = f.json("1", &["list"]);
+    assert!(listed["store_error"].is_string(), "{listed}");
+    let read = f.json("1", &["read"]);
+    assert!(read["store_error"].is_string(), "{read}");
+    let out = f.run("1", &["jog", "--id", "1", "5"]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("can't read the stands' settings"), "{err}");
+}

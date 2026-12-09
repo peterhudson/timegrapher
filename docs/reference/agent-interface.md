@@ -827,7 +827,11 @@ holding with its torque on: `release` switches it off.
 Stands are kept in `stands.json` (schema `timegrapher.stands/1`) in the
 settings folder beside `clocks.json`. Only `set-bus-id` writes it, under
 the store's lock, replacing the file whole. Set Up in the app (#3030)
-makes a stand's entries; until then its servos can only be jogged and wiggled.
+makes a stand's entries; until then its servos can only be jogged and wiggled. When the file
+can't be read (cut short, or written by a newer version), `list`, `read`
+and `release` still work, without roles or angles, and add `store_error`
+(why); `jog`, `move`, `set-bus-id` and `wiggle` are refused, since they
+can't tell a servo's limits.
 
 `--json` prints `timegrapher.stand/1` with `action` (`list`, `read`,
 `jog`, `move`, `release`, `set-bus-id` or `wiggle`) and `input.controller`
@@ -838,13 +842,15 @@ makes a stand's entries; until then its servos can only be jogged and wiggled.
   it is lost when it is plugged into another port), `known_by` (`serial`,
   `port` or `simulated`), `product`, `usb_vendor_id`, `usb_product_id`
   and `stands` (each `rotation_bus_id`, `tilt_bus_id`, `set_up`); and
-  `store`, the store's path (null with no settings folder).
+  `store`, the store's path (null with no settings folder); `store_error`
+  only when the store can't be read.
 - `read`: `controller` (the port opened) and `servos`, each `bus_id`,
   `raw` (0 to 4095), `torque_on`, `faults` (any of `voltage`, `encoder`,
   `temperature`, `current`, `overload`), `role` (`rotation`, `tilt`, or
   null in no stand), `set_up`, `angle_deg` (null when not set up or in
   the gap) and `outside` (`past_high_deg`, `short_of_low_deg`; null
-  unless set up and in the gap).
+  unless set up and in the gap); `store_error` only when the store can't
+  be read.
 - `jog`, `move` and `wiggle`: `controller`, `position` (the position's
   code for a `move` to one, else null), `wiggles` (0 but for a wiggle)
   and `moves` in the order made (a wiggle's last there and back), each

@@ -70,14 +70,28 @@ fn faults(s: Status) -> Vec<&'static str> {
 }
 
 /// The store file, and every stand in it; empty where there is no
-/// settings folder or no file yet.
-fn load_store() -> Result<(Option<PathBuf>, StandStore), String> {
+/// settings folder or no file yet. A file that can't be read gives no
+/// stands and why, so commands that only need the bus (list, read,
+/// release) still work; the rest refuse with [`unreadable`].
+fn load_store() -> (Option<PathBuf>, StandStore, Option<String>) {
     let p = store::path();
-    let s = match &p {
-        Some(p) => StandStore::load_from(p)?,
-        None => StandStore::default(),
+    let (s, err) = match &p {
+        Some(p) => match StandStore::load_from(p) {
+            Ok(s) => (s, None),
+            Err(e) => (StandStore::default(), Some(e)),
+        },
+        None => (StandStore::default(), None),
     };
-    Ok((p, s))
+    (p, s, err)
+}
+
+/// A refusal for a command that needs the stands' settings when the
+/// store can't be read: it can't tell a set-up servo's limits.
+fn unreadable(e: &str) -> String {
+    format!(
+        "can't read the stands' settings, so this would move servos without their limits: \
+         {e}. `timegrapher stand release` still works."
+    )
 }
 
 /// A stand kept in the store for a controller.
@@ -172,6 +186,9 @@ pub struct Listing {
     controllers: Vec<ControllerRow>,
     /// The store file; null where there is no settings folder.
     store: Option<PathBuf>,
+    /// Why the store file can't be read; absent when it can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    store_error: Option<String>,
 }
 
 impl fmt::Display for Listing {
@@ -188,6 +205,9 @@ impl fmt::Display for Listing {
         if let Some(p) = &self.store {
             write!(f, "\nStands are kept in {}", p.display())?;
         }
+        if let Some(e) = &self.store_error {
+            write!(f, "\nCan't read the stands' settings: {e}")?;
+        }
         Ok(())
     }
 }
@@ -197,10 +217,11 @@ impl fmt::Display for Listing {
 /// the stands kept for it. Opens no port.
 pub fn list() -> Result<Listing, String> {
     let infos = port::list().map_err(|e| e.to_string())?;
-    let (store, s) = load_store()?;
+    let (store, s, store_error) = load_store();
     Ok(Listing {
         controllers: infos.iter().map(|i| ControllerRow::new(i, &s)).collect(),
         store,
+        store_error,
     })
 }
 
@@ -263,6 +284,10 @@ impl fmt::Display for ServoRow {
 pub struct Read {
     controller: String,
     servos: Vec<ServoRow>,
+    /// Why the store file can't be read (so no roles or angles); absent
+    /// when it can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    store_error: Option<String>,
 }
 
 impl fmt::Display for Read {
@@ -273,6 +298,12 @@ impl fmt::Display for Read {
         }
         for s in &self.servos {
             write!(f, "\n{s}")?;
+        }
+        if let Some(e) = &self.store_error {
+            write!(
+                f,
+                "\nNo roles or angles: can't read the stands' settings: {e}"
+            )?;
         }
         Ok(())
     }
@@ -454,6 +485,8 @@ pub struct Bench {
     ctl: Controller,
     stands: Vec<StandSettings>,
     store: Option<PathBuf>,
+    /// Why the store file can't be read, if it can't.
+    store_error: Option<String>,
 }
 
 impl Bench {
@@ -463,7 +496,7 @@ impl Bench {
     pub fn open(which: Option<&str>) -> Result<Bench, String> {
         let infos = port::list().map_err(|e| e.to_string())?;
         let info = pick(&infos, which)?;
-        let (store, s) = load_store()?;
+        let (store, s, store_error) = load_store();
         let ctl = Controller::open(&info).map_err(|e| e.to_string())?;
         Ok(Bench {
             stands: s
@@ -474,7 +507,16 @@ impl Bench {
             info,
             ctl,
             store,
+            store_error,
         })
+    }
+
+    /// Refused when the store can't be read: the command needs it.
+    fn need_store(&self) -> Result<(), String> {
+        match &self.store_error {
+            Some(e) => Err(unreadable(e)),
+            None => Ok(()),
+        }
     }
 
     /// The stand that has the servo on `id`, and its role there.
@@ -563,6 +605,7 @@ impl Bench {
         Ok(Read {
             controller: self.info.port.clone(),
             servos,
+            store_error: self.store_error.clone(),
         })
     }
 
@@ -607,6 +650,7 @@ impl Bench {
         if !step_deg.is_finite() {
             return Err("a jog step is a number of degrees".into());
         }
+        self.need_store()?;
         self.found(&[id], false)?;
         let present = self.read_one(id)?;
         let (_, axis) = self.axis(id);
@@ -665,6 +709,7 @@ impl Bench {
     /// servo (Norm 166 on #3030): whichever move takes the tilt further
     /// from 0 goes last.
     pub fn move_to(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {
+        self.need_store()?;
         let s = self.stand_for(id)?.clone();
         let stand = s.stand().expect("stand_for gives a stand set up");
         let (tilt_id, rot_id) = (s.tilt.bus_id, s.rotation.bus_id);
@@ -783,6 +828,7 @@ impl Bench {
         if to > MAX_ID {
             return Err(format!("a bus ID is 0 to {MAX_ID}, not {to}"));
         }
+        self.need_store()?;
         if id != to
             && self
                 .stands
@@ -846,6 +892,7 @@ impl Bench {
     /// (clockwise when set up) unless a limit or the seam is that way,
     /// and ends where it started, with its torque off.
     pub fn wiggle(&mut self, id: Option<u8>, times: u32) -> Result<Moved, String> {
+        self.need_store()?;
         let id = match id {
             Some(i) => i,
             None => match self.stands.as_slice() {
