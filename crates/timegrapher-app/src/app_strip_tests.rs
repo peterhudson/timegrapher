@@ -869,7 +869,7 @@ fn time_of_day_on_the_microphone_counts_the_recorders_breaks() {
     r.sound_lost(100.0);
     r.write(&block(now + std::time::Duration::from_secs(110)))
         .unwrap();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let w = app
         .strip_wall(&egui::Context::default())
         .expect("a recording has a start");
@@ -878,7 +878,7 @@ fn time_of_day_on_the_microphone_counts_the_recorders_breaks() {
         (across - 110.0).abs() < 1e-6,
         "{across} s from 0:05 to 0:15"
     );
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -889,7 +889,7 @@ fn time_of_day_without_a_recording_has_no_clock() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "test".into());
     app.bench.panes_view.strip.clock = true;
-    assert!(app.session.recorder.is_none());
+    assert!(app.bench.session.recorder.is_none());
     assert!(app.strip_wall(&egui::Context::default()).is_none());
 }
 
@@ -960,17 +960,17 @@ fn time_of_day_says_when_the_takes_start_is_not_known() {
                 and beside the cursor's time";
     assert_eq!(app.strip_time_of_day_hint(&ctx), does);
     app.bench.panes_view.strip.clock = true;
-    assert!(app.session.recorder.is_none());
+    assert!(app.bench.session.recorder.is_none());
     assert_eq!(
         app.strip_time_of_day_hint(&ctx),
         "On. This take's start time isn't known, so only its own time shows"
     );
     let base = std::env::temp_dir().join(format!("tg-app-strip-hint-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
-    app.session.recorder =
+    app.bench.session.recorder =
         Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
     assert_eq!(app.strip_time_of_day_hint(&ctx), does);
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(&base);
 }
 

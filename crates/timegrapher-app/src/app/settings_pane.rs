@@ -572,11 +572,7 @@ impl TimegrapherApp {
                     ui,
                     root.as_deref(),
                     &self.library,
-                    self.bench
-                        .keeping
-                        .library_moving
-                        .as_ref()
-                        .map(|(to, _)| to.as_path()),
+                    self.library_moving.as_ref().map(|(to, _)| to.as_path()),
                     self.library_dir.is_some(),
                     self.take_writing().as_deref(),
                     refused,
@@ -1143,14 +1139,19 @@ impl TimegrapherApp {
     }
 
     pub(super) fn note_settings(&mut self) {
-        if self.session.recording_fault().is_some() {
+        if self.bench.session.recording_fault().is_some() {
             return;
         }
         // The watch settings only; `set_info` keeps the device's.
         let info = self.info("", 0, 0);
         // Kept in memory and written next time if this write fails; the
         // last good session.json stays as it was (#1639).
-        let written = self.session.recorder.as_mut().map(|r| r.set_info(info));
+        let written = self
+            .bench
+            .session
+            .recorder
+            .as_mut()
+            .map(|r| r.set_info(info));
         if let Some(Err(e)) = written {
             self.session_write_failed(&e);
         }

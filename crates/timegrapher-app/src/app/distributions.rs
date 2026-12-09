@@ -165,7 +165,7 @@ impl TimegrapherApp {
     /// ([`Session::current_runs`]); the readings, the 2 s values and the
     /// steadiness tests leave out each stretch in them heard no watch in.
     pub(super) fn current_runs(&self) -> timegrapher_core::take_context::Stretches<Position> {
-        self.session.current_runs(self.bench.take.position)
+        self.bench.session.current_runs(self.bench.take.position)
     }
 
     /// The 2-second stretches of amplitude and beat error in the position
@@ -236,7 +236,7 @@ impl TimegrapherApp {
         let color = series_color(reading, pal);
         // The title line: the series, and the one position counted when
         // the take has positions, as the toolbar doesn't name it (#1528).
-        let only = (!self.session.stretches().is_empty())
+        let only = (!self.bench.session.stretches().is_empty())
             .then(|| self.bench.take.position.name_in(self.position_names));
         let title = match only {
             Some(p) => format!("{} \u{b7} {p} only", steady::title(reading)),
@@ -323,8 +323,8 @@ impl TimegrapherApp {
             rates: self.bench.panes_view.dist.rate_2s.values.len(),
             windows: live.map_or(0, |l| l.amplitude_windows().len()),
             breaks: live.map_or_else(Vec::new, |l| l.breaks().to_vec()),
-            stretches: self.session.stretches(),
-            settles: self.session.settles(),
+            stretches: self.bench.session.stretches(),
+            settles: self.bench.session.settles(),
             unheard: self.heard().unheard(),
         }
     }
@@ -473,7 +473,7 @@ impl TimegrapherApp {
         }
         let runs = self.heard_runs();
         let clock = Self::rate_clock(&self.bench.take.take_clock).cloned();
-        let joined = !self.session.stretches().is_empty();
+        let joined = !self.bench.session.stretches().is_empty();
         let Some(live) = self.bench.recording.live.as_ref() else {
             return;
         };
@@ -540,7 +540,10 @@ impl TimegrapherApp {
     ) {
         // Only the position the watch is in now: values from another
         // position are a different measurement.
-        let inside = self.session.in_position_test(self.bench.take.position);
+        let inside = self
+            .bench
+            .session
+            .in_position_test(self.bench.take.position);
         let color = series_color(reading, pal);
         // The readings, one per Average Over so that no two share beats:
         // core's, as `timegrapher series` counts them (#1144).
@@ -1127,7 +1130,8 @@ mod source_tests {
     fn a_runs_unheard_stretch_keeps_the_runs_time_in_the_readings() {
         let mut app = super::super::tests::synthetic(400.0, 5.0);
         app.bench.take.average_s = 10.0;
-        app.session
+        app.bench
+            .session
             .load(&[(0.0, Position::DialUp), (300.0, Position::DialDown)], &[]);
         app.bench.take.position = Position::DialUp;
         for p in &mut app.bench.results.trend {
@@ -1396,11 +1400,11 @@ mod plot_cache_tests {
             },
             |a| {
                 let stretches = [(0.0, Position::DialUp), (20.0, Position::DialDown)];
-                a.session.load(&stretches, &[]);
+                a.bench.session.load(&stretches, &[]);
             },
             |a| {
                 let stretches = [(0.0, Position::DialUp), (20.0, Position::DialDown)];
-                a.session.load(&stretches, &[(20.0, 25.0)]);
+                a.bench.session.load(&stretches, &[(20.0, 25.0)]);
             },
         ];
         for change in changes {

@@ -11,7 +11,7 @@ The [watchmaker skill](../../skills/watchmaker/SKILL.md) builds on it.
 - Every command that reports something takes `--json` and then prints
   exactly one JSON document on stdout. Progress and warnings go to stderr.
 - Fields are only added. Every field path of `analyze`, `shape`,
-  `profile`, `long`, `series`, `session`, `calibres`, `calibres export`, `watches` and `excerpt` is
+  `profile`, `long`, `series`, `session`, `calibres`, `calibres export`, `watches`, `excerpt` and `stand` is
   kept in `crates/timegrapher-cli/tests/json_shapes/` with its type, and a field
   renamed, removed or changed in type fails the tests (a null matches any type).
 - Exit codes: `0` success, `1` error (message on stderr), `2` a usage
@@ -758,6 +758,113 @@ and `to_s` (the stretch cut), `duration_s`, `sample_rate`, `channels`,
 lowercase hex). `input.files` lists the sound files read and
 `input.settings` the `from_s` and `to_s` asked for (`to_s` null when not
 given).
+
+## `stand`
+
+```sh
+timegrapher stand list
+timegrapher stand read [--id N]... [--all-ids] [--controller C]
+timegrapher stand jog --id N DEG [--controller C]
+timegrapher stand move POSITION | --tilt DEG --rotation DEG [--id N] [--controller C]
+timegrapher stand release [--id N]... [--all-ids] [--controller C]
+timegrapher stand set-bus-id N TO [--controller C]
+timegrapher stand wiggle [--id N] [--times K] [--controller C]
+```
+
+A motorised stand (#3030) is a USB controller board (the reference
+stand's URT-2) driving two Feetech STS bus servos: the rotation servo on
+the stand base, which turns the watch about its dial axis, and the tilt
+servo it carries. `list` names each controller on this computer and opens
+no port; every other action opens one, named by `--controller` as its
+port (`/dev/ttyACM0`, `COM3`, `sim:1`) or its USB serial number, or the
+only one found. `OTG_SIM_STAND=N` (1 to 8) lists N simulated controllers
+too, each with servos on bus IDs 1 (tilt) and 2 (rotation) at count
+2048. A simulated stand lives only as long as the command, so each
+command starts from count 2048.
+
+Nothing moves unless the action says so: `list`, `read`, `release` and
+`set-bus-id` move nothing. Every move starts from where the servo reads
+and ends with its torque off, so it makes no sound while a take records.
+A servo that a stand in the store has set up (direction, zero and limits)
+moves only inside its limits and never through the gap between them. One
+that isn't set up moves only by `jog` or `wiggle`, along its raw counts,
+by at most 15° a jog, and never across its encoder's seam (count 4095 to
+0). A refused move exits 1 and moves nothing; the message says what to
+do from where the servo reads (from the gap: jog back the other way,
+toward the limit it names). An interrupted command can leave a servo
+holding with its torque on: `release` switches it off.
+
+- `read`: the servos on the IDs given (`--id`, repeatable; every one
+  given must answer, or the read is refused), else each answering on 0 to 20, or 0 to 253 with `--all-ids` (about 25 s on a real
+  bus). Its raw count, torque, fault bits, and for a servo in a stand its
+  role and angle, or how far into the gap it reads.
+- `jog`: one servo by DEG (negative the other way). Set up: positive is
+  toward dial up (tilt) or clockwise (rotation), and a jog stops at a
+  limit; from the gap it stops at the first limit it reaches. Not set up:
+  positive is rising counts.
+- `move`: a stand set up, to a position (`DU`, `DD`, `12D`, `3D`, `6D`,
+  `9D`, a poise stop such as `1H30`, or Witschi's names) or to `--tilt`
+  and `--rotation` angles in degrees (0 at rest, 6D: dial toward you, 12
+  at the top). An angle left out stays where that servo reads. Both servos
+  are read and every move planned before any is made. The rotation turns
+  only with the tilt at 0, as in a test's turns: when it must turn, the
+  tilt goes to 0, then the rotation, then the tilt to its angle; when it
+  needn't, the tilt alone. A servo within 1° of its angle isn't driven. `--id` names a servo of the stand when several on one
+  controller are set up.
+- `release`: torque off on the IDs given, else every servo answering on
+  0 to 20 (0 to 253 with `--all-ids`).
+- `set-bus-id`: gives the servo on N the bus ID TO, kept through power
+  off. Servos come from the factory on ID 1, so connect them one at a time
+  until each has its own. Refused when another servo answers to TO or a
+  stand on the controller already has a servo on TO. A stand kept with
+  the servo is changed to name TO in the same command
+  (`store_updated`).
+- `wiggle`: turns one servo 5° and back, K times (1 to 60, default 1)
+  half a second apart, so you can see which servo or stand it is, or a
+  microphone can hear it. With no `--id`, the rotation servo of the one
+  stand kept for the controller. It turns + (clockwise or toward dial up)
+  when set up, up its counts when not, unless a limit or the seam is that
+  way. A refusal from the gap names the limit to jog back toward whose way
+  doesn't pass the seam.
+
+Stands are kept in `stands.json` (schema `timegrapher.stands/1`) in the
+settings folder beside `clocks.json`. Only `set-bus-id` writes it, under
+the store's lock, replacing the file whole. Set Up in the app (#3030)
+makes a stand's entries; until then its servos can only be jogged and wiggled. When the file
+can't be read (cut short, or written by a newer version), `list`, `read`
+and `release` still work, without roles or angles, and add `store_error`
+(why); `jog`, `move` and `wiggle` are refused, since they can't tell a
+servo's limits, and `set-bus-id` too, since it couldn't check or update a
+stand kept with the servo.
+
+`--json` prints `timegrapher.stand/1` with `action` (`list`, `read`,
+`jog`, `move`, `release`, `set-bus-id` or `wiggle`) and `input.controller`
+(the `--controller` given, else null):
+
+- `list`: `controllers`, each `port`, `serial_number` (null when the
+  board reports none: it is then known by its port, so a stand set up on
+  it is lost when it is plugged into another port), `known_by` (`serial`,
+  `port` or `simulated`), `product`, `usb_vendor_id`, `usb_product_id`
+  and `stands` (each `rotation_bus_id`, `tilt_bus_id`, `set_up`); and
+  `store`, the store's path (null with no settings folder); `store_error`
+  only when the store can't be read.
+- `read`: `controller` (the port opened) and `servos`, each `bus_id`,
+  `raw` (0 to 4095), `torque_on`, `faults` (any of `voltage`, `encoder`,
+  `temperature`, `current`, `overload`), `role` (`rotation`, `tilt`, or
+  null in no stand), `set_up`, `angle_deg` (null when not set up or in
+  the gap) and `outside` (`past_high_deg`, `short_of_low_deg`; null
+  unless set up and in the gap); `store_error` only when the store can't
+  be read.
+- `jog`, `move` and `wiggle`: `controller`, `position` (the position's
+  code for a `move` to one, else null), `wiggles` (0 but for a wiggle)
+  and `moves` in the order made (a jog's one; a move's tilt, rotation
+  and tilt when the rotation turns, else its tilt; a wiggle's last there
+  and back), each
+  `bus_id`, `role`, `from_raw`, `goal_raw`, `to_raw` (read when it
+  stopped), `angle_deg` (null when not set up) and `moved` (false when it
+  was already there and nothing was sent).
+- `release`: `controller` and `released`, the bus IDs switched off.
+- `set-bus-id`: `controller`, `from`, `to` and `store_updated`.
 
 ## Building without sound input
 

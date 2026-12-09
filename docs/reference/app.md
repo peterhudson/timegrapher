@@ -2230,13 +2230,36 @@ station has is greyed, its hover naming that station, so one microphone
 serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
 Every Input, else "(not connected)" after it once the inputs are listed)
-and **Reduce USB Whine**, kept for that station's
+**Stand** (#3030: a menu of the motorised stands found, **No Stand**
+first, each named "Stand A", "Stand B" in the order of their
+controllers and servos, its hover saying which controller and bus IDs;
+a stand another station has is greyed, so one stand serves one
+station; a stand a station keeps is "Kept Stand" until a look names
+it, and "Kept Stand (not connected)" when its controller isn't plugged
+in; then **Wiggle**, which turns the station's stand a few degrees and
+back so you see which it is, only for a stand connected, one stand at
+a time, never while that station listens or a look runs. The caption
+says "Not set up yet.", "Set up.", "Wiggling…", "Not connected:" and
+the controller and bus IDs, or "Couldn't wiggle:" and why in a few
+words, the whole of it in Wiggle's hover and the log. A station keeps
+its stand by its controller's USB serial number, or its port where the
+board reports none, and its two servos' bus IDs, so a board with a
+serial number keeps its station
+in another USB port), and **Reduce USB Whine**, kept for that station's
 microphone (greyed until one is chosen). The station the bench listens
 for has **Show Every Input** too; every other has **Remove Station**,
 which forgets its name and microphone choice and touches nothing
 recorded. Then **Add Station**: a station named "Station N" by the first
 number no station is shown as, on the first microphone listed that no station
-has, none when every one is taken or none are listed yet. Until bench
+has, none when every one is taken or none are listed yet. Beside it,
+**Look for Stands** is the one place a look for stands starts: it opens
+each controller plugged in and asks which servos answer, off the
+screen's thread, and moves nothing. No port is opened until it is
+pressed; before that the page only lists the ports, to say whether the
+stands the stations keep are connected. Under it the look says "No
+stand found." when it found none, then why for each controller that
+gave no stand, such as only one servo answering. Until a stand is found
+or a station keeps one, no Stand row shows. Until bench
 tabs (#1862), only the bench's station listens; the others are kept with
 the settings, and each other station's Microphone caption says so ("Kept
 for later. For now only Station 1 listens."). Each station keeps its own name, microphone and whether
@@ -2246,7 +2269,7 @@ a microphone to whichever station has it. Settings kept before Stations
 make Station 1 from the microphone and its set-up as kept, and the
 first station is still written there for those builds; the list of
 stations is written beside it unless there is one station alone, called
-by its number. Then **Level**
+by its number and with no stand. Then **Level**
 (**Input Level**, **Automatic Gain** with its warning in the caption, and
 **Peak** with its shaded band), for the station listening, titled "Level:
 Station 1" once there are several; **Hearing** (**Output** and

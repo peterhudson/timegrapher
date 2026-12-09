@@ -96,8 +96,8 @@ fn a_test_let_go_puts_the_card_back_as_it_was() {
         // Start Test: listening begins first, then the test.
         app.bench.test.test_ready = None;
         app.reset_session(48000, "test".into());
-        app.session.listen();
-        app.session.recorder =
+        app.bench.session.listen();
+        app.bench.session.recorder =
             Some(Recorder::start(&base.join("live2"), app.info("test", 48000, 16)).unwrap());
         super::tests::append_save_test_second(&mut app, 1);
         app.bench.test.guided = Some(guided::Test::poise());
@@ -105,13 +105,13 @@ fn a_test_let_go_puts_the_card_back_as_it_was() {
         if how == "kept" {
             app.save_into(&base.join("saved"));
             app.wait_for_save();
-            assert!(app.session.saved_to().is_some(), "{:?}", app.message);
+            assert!(app.bench.session.saved_to().is_some(), "{:?}", app.message);
         }
         // Throw Away on the Keep question.
         app.bench.test.test_keep = None;
         app.new_session();
         let card = (app.bench.take.position, app.bench.test.ten_positions);
-        app.session.discard_recording();
+        app.bench.session.discard_recording();
         let _ = std::fs::remove_dir_all(base);
         card
     };
@@ -135,8 +135,8 @@ fn a_thrown_away_power_reserve_test_puts_the_card_back() {
     app.set_position(Position::CrownLeft);
     app.bench.test.test_ready = None;
     app.reset_session(48000, "test".into());
-    app.session.listen();
-    app.session.recorder =
+    app.bench.session.listen();
+    app.bench.session.recorder =
         Some(Recorder::start(&base.join("live2"), app.info("test", 48000, 16)).unwrap());
     super::tests::append_save_test_second(&mut app, 1);
     app.begin_reserve();
@@ -147,7 +147,7 @@ fn a_thrown_away_power_reserve_test_puts_the_card_back() {
         (app.bench.take.position, app.bench.test.ten_positions),
         (Position::DialUp, false)
     );
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -297,7 +297,7 @@ fn measured(name: &str) -> (TimegrapherApp, std::path::PathBuf, impl Sized) {
         30.0 * (deg - 180.0).to_radians().cos()
     };
     let mut app = synthetic_varying(t0 + 8.0 * each + 5.0, 4.0, extra);
-    app.session.listen();
+    app.bench.session.listen();
     let tx = queued_capture(&mut app, &base);
     let mut test = guided::Test::poise().timed(settle, each - settle);
     let mut t = t0;
@@ -339,8 +339,8 @@ fn listened_each(
         top.map_or(0.0, |deg| 30.0 * (deg - 180.0).to_radians().cos())
     };
     let mut app = synthetic_varying(0.0, 0.0, |_| 0.0);
-    app.session.listen();
-    app.session.recorder =
+    app.bench.session.listen();
+    app.bench.session.recorder =
         Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
     let cfg = SynthConfig {
         duration_s: each * stops.len() as f64,
@@ -350,7 +350,7 @@ fn listened_each(
     let per_stop = (each * 48_000.0) as usize;
     let mut second = 1_700_000_000;
     for (p, sound) in stops.iter().zip(audio.samples.chunks(per_stop)) {
-        app.session.set_state(session::State::Listening);
+        app.bench.session.set_state(session::State::Listening);
         app.set_position(*p);
         // A second at a time, each stamped, so the clock log can be read.
         for s in sound.chunks(48_000) {
@@ -359,7 +359,7 @@ fn listened_each(
                 at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(second),
             };
             second += 1;
-            let r = app.session.recorder.as_mut().unwrap();
+            let r = app.bench.session.recorder.as_mut().unwrap();
             r.write(&block).unwrap();
             let live = app.bench.recording.live.as_mut().unwrap();
             for b in s.chunks(960) {
@@ -417,7 +417,7 @@ pub(super) fn saved_and_opened_after(
     before(&mut app);
     app.save_into(&base.join("saved"));
     app.wait_for_save();
-    let saved = app.session.saved_to().expect("saved").to_path_buf();
+    let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
     let mut again = TimegrapherApp::with_devices(Vec::new(), None);
     again.start_batch(&saved);
     let t = Instant::now();
@@ -1087,7 +1087,7 @@ fn the_panes_start_button_turns_to_the_next_stop() {
     let (t0, each) = (5.0, 20.0);
     let order = guided::Kind::Poise.order();
     let mut app = synthetic_varying(t0 + 2.0 * each, 4.0, |_| 0.0);
-    app.session.listen();
+    app.bench.session.listen();
     let _tx = queued_capture(&mut app, &base);
     let mut test = guided::Test::poise().timed(2.0, each - 2.0);
     test.tick(t0);
@@ -1198,7 +1198,7 @@ fn a_saved_one_stop_take_reads_the_same_in_the_app_and_the_cli() {
 /// compared, as the app read them.
 fn reads_as_the_cli(app: &TimegrapherApp) -> Vec<timegrapher_core::session::Measurement> {
     let t = app.free_table(&egui::Context::default()).expect("a table");
-    let dir = app.session.saved_to().map(Path::to_path_buf);
+    let dir = app.bench.session.saved_to().map(Path::to_path_buf);
     let dir = dir.unwrap_or_else(|| PathBuf::from(&app.bench.keeping.opened_path));
     let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
     let m: timegrapher_core::session::Manifest = toml::from_str(&text).unwrap();
@@ -1392,8 +1392,8 @@ fn a_poise_test_reads_the_same_live_as_reopened() {
     std::fs::create_dir_all(&base).unwrap();
     let (settle, measure) = (5.0, 30.0);
     let mut app = synthetic_varying(0.0, 0.0, |_| 0.0);
-    app.session.listen();
-    app.session.recorder =
+    app.bench.session.listen();
+    app.bench.session.recorder =
         Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
     let cfg = SynthConfig {
         // A second more for each stop: one is read on the pass after its
@@ -1409,8 +1409,8 @@ fn a_poise_test_reads_the_same_live_as_reopened() {
     app.bench.test.guided = Some(guided::Test::poise().timed(settle, measure));
     // The pane's Settle, kept by the session, and Each Position.
     app.bench.test.guided_measure_s = measure;
-    app.session.set_settle_s(settle);
-    app.session.set_state(session::State::Listening);
+    app.bench.session.set_settle_s(settle);
+    app.bench.session.set_state(session::State::Listening);
     let ctx = egui::Context::default();
     let mut k = 0u64;
     for s in audio.samples.chunks(48_000) {
@@ -1449,7 +1449,7 @@ fn a_poise_test_reads_the_same_live_as_reopened() {
     assert_eq!(live.len(), 8);
     app.save_into(&base.join("saved"));
     app.wait_for_save();
-    let saved = app.session.saved_to().expect("saved").to_path_buf();
+    let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
     let mut again = TimegrapherApp::with_devices(Vec::new(), None);
     again.start_batch(&saved);
     let t = Instant::now();
@@ -1512,8 +1512,8 @@ fn guided_test_saved(
     let _ = std::fs::remove_dir_all(base);
     std::fs::create_dir_all(base).unwrap();
     let mut app = synthetic_varying(0.0, 0.0, |_| 0.0);
-    app.session.listen();
-    app.session.recorder =
+    app.bench.session.listen();
+    app.bench.session.recorder =
         Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
     let cfg = SynthConfig {
         // A second more for each stop: one is read on the pass after its
@@ -1528,8 +1528,8 @@ fn guided_test_saved(
     let tx = queued_capture(&mut app, base);
     app.bench.test.guided = Some(guided_test.timed(settle, measure));
     app.bench.test.guided_measure_s = measure;
-    app.session.set_settle_s(settle);
-    app.session.set_state(session::State::Listening);
+    app.bench.session.set_settle_s(settle);
+    app.bench.session.set_state(session::State::Listening);
     let ctx = egui::Context::default();
     let mut frames = 0u64;
     let mut turning: Option<f64> = None;
@@ -1641,7 +1641,7 @@ fn a_finished_test_reads_as_session_reads_its_saved_take() {
         assert!(!t.listened());
         let readings = t.readings.clone().expect("finished");
         assert_eq!(readings.len(), 8);
-        let dir = app.session.saved_to().expect("saved").to_path_buf();
+        let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
         let (m, _) = read_manifest(&dir).unwrap().unwrap();
         let settings = app.entry_settings(&m);
         assert_eq!(m.recordings.len(), 8);
@@ -1710,7 +1710,7 @@ fn a_test_opened_again_keeps_its_marks() {
     let ran = app.strip_settles();
     let not_used = ran.iter().filter(|s| s.2 == guided::NOT_USED_POISE).count();
     assert!(not_used >= 7, "{ran:?}");
-    let saved = app.session.saved_to().expect("saved").to_path_buf();
+    let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
     let mut again = TimegrapherApp::with_devices(Vec::new(), None);
     again.start_batch(&saved);
     let t = Instant::now();
@@ -1910,9 +1910,9 @@ fn the_poise_table_shows_each_stops_duration_once() {
 fn a_test_read_again_writes_where_its_take_is_now() {
     let mut app = super::tests::synthetic(5.0, 0.0);
     let base = std::env::temp_dir().join(format!("tg-app-1958-moved-{}", std::process::id()));
-    let snap = app.session.metadata_snapshot(app.save_metadata());
-    app.session.mark_saved(5.0, base.join("take"), snap);
-    app.session.saved_moved(&base, &base.join("moved"));
+    let snap = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(5.0, base.join("take"), snap);
+    app.bench.session.saved_moved(&base, &base.join("moved"));
     assert_eq!(
         app.results_dir(base.join("take")),
         base.join("moved").join("take")
@@ -1979,7 +1979,7 @@ fn a_kept_positions_test_read_again_is_still_saved() {
     assert!(!app.metadata_unsaved(), "nothing was touched after Keep");
     assert!(!app.needs_save_confirmation());
     // The take holds the figures read again, not the listening's.
-    let dir = app.session.saved_to().expect("saved").to_path_buf();
+    let dir = app.bench.session.saved_to().expect("saved").to_path_buf();
     let on_disk: guided::FullWind =
         serde_json::from_str(&std::fs::read_to_string(dir.join(guided::RESULTS_FILE)).unwrap())
             .unwrap();

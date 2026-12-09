@@ -118,12 +118,12 @@ impl TimegrapherApp {
 
     /// Whether `c` can be run now: what dims its item.
     pub(super) fn menu_enabled(&self, c: MenuCommand) -> bool {
-        let can_save = self.session.allows(Action::Save);
+        let can_save = self.bench.session.allows(Action::Save);
         let saving = self.saving_asked();
         match c {
             // A take recording into its folder needs no Save Again.
             MenuCommand::Save => self.marks_unsaved() || (can_save && !saving && !self.streams()),
-            MenuCommand::SaveAs => can_save && self.session.saved_to().is_some() && !saving,
+            MenuCommand::SaveAs => can_save && self.bench.session.saved_to().is_some() && !saving,
             MenuCommand::SaveAnalysisOnly => self.can_save_analysis(),
             MenuCommand::NewSession => self.bench.recording.live.is_some(),
             MenuCommand::RemoveMasks => !self.bench.take.masked.is_empty(),
@@ -151,7 +151,7 @@ impl TimegrapherApp {
     pub(super) fn menu_name(&self, c: MenuCommand) -> Option<&'static str> {
         match c {
             MenuCommand::Save if self.marks_unsaved() => Some("Save"),
-            MenuCommand::Save if self.session.saved_to().is_some() => Some("Save Again"),
+            MenuCommand::Save if self.bench.session.saved_to().is_some() => Some("Save Again"),
             MenuCommand::Save => Some("Save…"),
             MenuCommand::CheckForUpdates => Some("Check for Updates…"),
             _ => None,
@@ -284,7 +284,7 @@ impl TimegrapherApp {
     /// The File menu's Save, Save Again, Save As and Save Analysis Only
     /// items.
     fn file_menu_save(&mut self, ui: &mut egui::Ui) {
-        let can_save = self.session.allows(Action::Save);
+        let can_save = self.bench.session.allows(Action::Save);
         let saving = self.saving_asked();
         let nothing = self.nothing_to_save_hint();
         let recording_in = format!(

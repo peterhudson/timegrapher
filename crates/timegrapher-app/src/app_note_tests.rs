@@ -112,9 +112,9 @@ fn a_note_is_refused_while_the_watches_folder_moves() {
     let file = take.join(timegrapher_core::take::MANIFEST);
     let before = std::fs::read(&file).unwrap();
     let (_tx, rx) = std::sync::mpsc::channel();
-    app.bench.keeping.library_moving = Some((base.clone(), rx));
+    app.library_moving = Some((base.clone(), rx));
     app.save_take_note(&take, "Serviced");
-    app.bench.keeping.library_moving = None;
+    app.library_moving = None;
     assert_eq!(std::fs::read(&file).unwrap(), before);
     assert_eq!(
         app.message.as_ref().map(|(m, _)| m.as_str()),

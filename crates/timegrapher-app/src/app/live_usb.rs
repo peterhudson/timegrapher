@@ -96,7 +96,7 @@ impl TimegrapherApp {
         let Some(u) = self.bench.recording.live_usb.as_mut() else {
             return;
         };
-        if let Some(r) = self.session.recorder.as_ref() {
+        if let Some(r) = self.bench.session.recorder.as_ref() {
             u.cut_at_breaks(r.breaks());
         }
         u.follow();
@@ -311,8 +311,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.reset_session(48000, "test".into());
-        app.session.listen();
-        app.session.recorder =
+        app.bench.session.listen();
+        app.bench.session.recorder =
             Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
         let (heard, stop, stall) = heard_with_breaks();
         let lost_stall = 629u64;
@@ -338,12 +338,12 @@ mod tests {
         let first = listen(&mut app, 0, 650, 2000);
         app.pause();
         drop(first);
-        let paused = app.session.resume("test").unwrap();
+        let paused = app.bench.session.resume("test").unwrap();
         let live = app.bench.recording.live.as_mut().unwrap();
         live.skip(paused);
-        app.session.resumed_at(live.duration_s());
+        app.bench.session.resumed_at(live.duration_s());
         let second = listen(&mut app, 650, blocks.len(), 60_000);
-        let files = app.session.recorder.as_ref().unwrap().segment_paths();
+        let files = app.bench.session.recorder.as_ref().unwrap().segment_paths();
         assert_eq!(files.len(), 2, "{files:?}");
         // Live reads the lines once 30 s of sound are in.
         let t = Instant::now();
@@ -357,7 +357,7 @@ mod tests {
         }
         app.follow_live_usb();
         // Live cut at the frames the recorder lists; read across, lines move.
-        let listed = app.session.recorder.as_ref().unwrap().breaks();
+        let listed = app.bench.session.recorder.as_ref().unwrap().breaks();
         let breaks: Vec<usize> = listed.iter().map(|b| b.frame as usize).collect();
         assert_eq!(breaks, [stop, stall], "the Stop and the stall");
         let first = &heard[..30 * 48000];

@@ -1,6 +1,14 @@
 //! One bench: the recording, what the take is read with, the guided
 //! test, the take's readings, how its panes look and what of it is kept.
 //! Bench tabs (#1862) hold one of these each.
+//!
+//! The app holds several (#1862, M6): the one on show is
+//! `TimegrapherApp::bench`, which every pane, menu and dialog reads; the
+//! others wait in `hidden`. Work for a hidden bench (taking its sound in,
+//! following its test, its part of a guard) runs with it swapped in for
+//! the one on show ([`TimegrapherApp::with_bench`]), so every bench goes
+//! through the same code. A hidden bench draws nothing and reads no pane
+//! (#1830).
 
 use super::*;
 
@@ -21,12 +29,43 @@ pub(super) struct Bench {
     /// The recording on this bench: the input and its meter, listening,
     /// the live analyser, the file read and the input's clock.
     pub(super) recording: recording::Recording,
+    /// Listening, paused, the positions and settling, the kept sound and
+    /// what of it is saved.
+    pub(super) session: Session,
+    /// The beats of the take listening, read for Stop With No Beat.
+    pub(super) no_beat: no_beat_stop::Watch,
+    /// For a bench not on show, what the Watches view had picked when it
+    /// was last on show: the watch its take is of, which its saves go
+    /// into. The bench on show's is the Watches view's own
+    /// (`WatchesView::picked`); this is put there when it shows.
+    pub(super) picked: watches_view::Picked,
     /// The station this bench listens for, in the app's list of stations
     /// (#1862, #3030).
     pub(super) station: usize,
 }
 
 impl Bench {
+    /// Whether this bench is listening to an input or playing a recording.
+    pub(super) fn running(&self) -> bool {
+        self.recording.capture.is_some()
+    }
+
+    /// The take this bench shows, opened from disk and read whole
+    /// ([`TimegrapherApp::take_on_show`]).
+    pub(super) fn take_on_show(&self) -> Option<PathBuf> {
+        (matches!(
+            self.session.state(),
+            session::State::Analysing | session::State::Analysed
+        ) && !self.keeping.opened_path.is_empty())
+        .then(|| PathBuf::from(&self.keeping.opened_path))
+    }
+
+    /// The take this bench's session saved into
+    /// ([`TimegrapherApp::take_held`]).
+    pub(super) fn take_held(&self) -> Option<PathBuf> {
+        self.session.saved_to().map(Path::to_path_buf)
+    }
+
     /// A bench listening to the first of `devices`, or reading `file`.
     pub(super) fn new(devices: Vec<InputDevice>, file: Option<&PathBuf>) -> Self {
         let device = capture::choices(&devices).first().map(|c| c.id.clone());
@@ -50,7 +89,241 @@ impl Bench {
                     .unwrap_or_default(),
                 ..Default::default()
             },
+            session: Session::default(),
+            no_beat: Default::default(),
+            picked: watches_view::Picked {
+                watch: None,
+                unsorted: false,
+            },
             station: 0,
         }
+    }
+}
+
+impl TimegrapherApp {
+    /// How many benches the app holds, the one on show among them.
+    pub(super) fn bench_count(&self) -> usize {
+        self.hidden.len() + 1
+    }
+
+    /// Where `i` (in tab order, not the one on show) sits in `hidden`.
+    fn hidden_index(&self, i: usize) -> usize {
+        match i < self.shown_at {
+            true => i,
+            false => i - 1,
+        }
+    }
+
+    /// Run `f` with bench `i` (in tab order) as the bench, as though it
+    /// were on show, and put it back after: what `f` does is that bench's.
+    /// `f` works on that bench alone and never turns to another through
+    /// this. None when there is no bench `i`.
+    pub(super) fn with_bench<R>(&mut self, i: usize, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+        if i >= self.bench_count() {
+            return None;
+        }
+        if i == self.shown_at {
+            return Some(f(self));
+        }
+        let h = self.hidden_index(i);
+        self.swap_bench(h);
+        let r = f(self);
+        self.swap_bench(h);
+        Some(r)
+    }
+
+    /// Swap `hidden[h]` with the bench on show, and with it what the
+    /// Watches view has picked, which is the bench on show's: each bench's
+    /// saves go into the watch it was picked for, never the one another
+    /// bench has picked (Felix 35 on #3040).
+    fn swap_bench(&mut self, h: usize) {
+        std::mem::swap(&mut self.bench, &mut self.hidden[h]);
+        let was = self.watches_view.picked();
+        self.watches_view.pick_again(self.bench.picked.clone());
+        self.hidden[h].picked = was;
+    }
+
+    /// The first answer `f` gives for any bench, the one on show first.
+    pub(super) fn any_bench<R>(&mut self, mut f: impl FnMut(&mut Self) -> Option<R>) -> Option<R> {
+        let shown = self.shown_at;
+        f(self).or_else(|| {
+            (0..self.bench_count())
+                .filter(|&i| i != shown)
+                .find_map(|i| self.with_bench(i, &mut f).flatten())
+        })
+    }
+
+    /// Every bench, the one on show first.
+    pub(super) fn benches(&self) -> impl Iterator<Item = &Bench> {
+        std::iter::once(&self.bench).chain(&self.hidden)
+    }
+
+    /// Whether any bench is listening to an input or playing a recording.
+    pub(crate) fn any_running(&self) -> bool {
+        self.benches().any(Bench::running)
+    }
+
+    /// The bench listening for station `i`, if one is.
+    pub(super) fn bench_of_station(&self, i: usize) -> Option<&Bench> {
+        self.benches().find(|b| b.station == i)
+    }
+
+    /// Station `i`'s microphone, to change: the one picked on the bench
+    /// listening for it, else the one the station keeps.
+    pub(super) fn station_mic_mut(&mut self, i: usize) -> &mut Option<String> {
+        let bench = std::iter::once(&mut self.bench).chain(&mut self.hidden);
+        match bench.into_iter().find(|b| b.station == i) {
+            Some(b) => &mut b.recording.device,
+            None => &mut self.stations[i].mic,
+        }
+    }
+
+    /// Station `i`'s microphone: the one picked on the bench listening for
+    /// it, else the one the station keeps.
+    pub(super) fn mic_of_station(&self, i: usize) -> Option<&str> {
+        match self.bench_of_station(i) {
+            Some(b) => b.recording.device.as_deref(),
+            None => self.stations[i].mic.as_deref(),
+        }
+    }
+
+    /// Whether a bench listens for station `i`.
+    pub(super) fn station_has_bench(&self, i: usize) -> bool {
+        self.bench_of_station(i).is_some()
+    }
+
+    /// A station removed from the list at `i`: every bench after it moves
+    /// down one.
+    pub(super) fn station_removed(&mut self, i: usize) {
+        for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
+            if b.station > i {
+                b.station -= 1;
+            }
+        }
+    }
+
+    /// A new bench, last in tab order and not shown, listening for
+    /// `station` on its microphone, read with the Settle, Measure, Ten
+    /// Positions and Average Over set now. Returns where it sits. None when
+    /// there is no such station or a bench already listens for it: one
+    /// station, one bench.
+    // Called by the bench tab row (#1862, M8); tests until then.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn add_bench(&mut self, station: usize) -> Option<usize> {
+        if station >= self.stations.len() || self.station_has_bench(station) {
+            return None;
+        }
+        let mut b = Bench::new(self.bench.recording.devices.clone(), None);
+        b.recording.devices_listed = self.bench.recording.devices_listed;
+        b.recording.all_inputs = self.bench.recording.all_inputs;
+        b.recording.device = self.stations[station].mic.clone();
+        b.station = station;
+        b.session.set_settle_s(self.bench.session.settle_len());
+        b.test.guided_measure_s = self.bench.test.guided_measure_s;
+        b.test.ten_positions = self.bench.test.ten_positions;
+        let average_s = self.bench.take.average_s;
+        self.hidden.push(b);
+        let i = self.bench_count() - 1;
+        self.with_bench(i, |a| a.set_average(average_s));
+        applog::info(&format!("bench added for {}", self.station_title(station)));
+        Some(i)
+    }
+
+    /// Show bench `i` (in tab order); the one on show till now waits in its
+    /// place, still recording.
+    // Called by the bench tab row (#1862, M8); tests until then.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn show_bench(&mut self, i: usize) {
+        if i == self.shown_at || i >= self.bench_count() {
+            return;
+        }
+        let h = self.hidden_index(i);
+        self.swap_bench(h);
+        let was = self.hidden.remove(h);
+        let back = match self.shown_at < i {
+            true => self.shown_at,
+            false => self.shown_at - 1,
+        };
+        self.hidden.insert(back, was);
+        self.shown_at = i;
+    }
+
+    /// Take in the sound bench `i` (in tab order) has been sent and follow
+    /// its tests, as the listening thread does for each bench whether it
+    /// shows or not ([`Self::pump`]). Returns the blocks taken; None when
+    /// there is no bench `i`.
+    pub(crate) fn pump_bench(&mut self, i: usize) -> Option<usize> {
+        self.with_bench(i, Self::pump)
+    }
+
+    /// A bench's part of a frame of the window, beside drawing it: the
+    /// one list for every bench. The bench on show takes in its sound here
+    /// too (`take_sound`, [`Self::poll`]); the others are tended by
+    /// [`Self::tend_hidden_benches`]. Its saves, reads of a take whole,
+    /// asks waiting on a save, a test's take written and a take kept or
+    /// added go ahead whichever bench shows (#1862).
+    pub(super) fn bench_frame(&mut self, take_sound: bool) {
+        self.take_opened();
+        if take_sound {
+            self.poll_for(FRAME_BUDGET);
+        }
+        self.follow_live_usb();
+        self.poll_test_read();
+        self.poll_stop_read();
+        // Asks waiting on a save go ahead on the window's frame, never on
+        // the listening thread, which takes the sound in too.
+        self.run_after_save();
+        self.reserve_saved();
+        self.poll_take_keep();
+        self.poll_take_add();
+    }
+
+    /// Each bench not on show's part of a frame ([`Self::bench_frame`]).
+    /// Their sound comes in on the listening thread; with none (it didn't
+    /// start), here, as the thread would take it ([`Self::pump`]).
+    pub(super) fn tend_hidden_benches(&mut self) {
+        let shown = self.shown_at;
+        let pumps = self.pump_fault.is_some();
+        for i in (0..self.bench_count()).filter(|&i| i != shown) {
+            self.with_bench(i, |a| {
+                if pumps {
+                    a.pump();
+                }
+                a.bench_frame(false);
+            });
+        }
+    }
+
+    /// The bench's part of quitting: its last seconds and any save asked
+    /// for written, then its unsaved sound kept for the next start unless
+    /// the user `answered` the ask about it at Close.
+    pub(super) fn bench_exit(&mut self, answered: bool) {
+        // A take recording into its folder takes its last seconds too.
+        let streamed = self.streams();
+        self.stop();
+        // A save being written finishes first: quitting part way would
+        // leave half a take, and the sound it copies is let go below.
+        self.wait_for_save();
+        // Asks waiting on it are let go, but a Stop's save is made below.
+        let asked = !std::mem::take(&mut self.bench.keeping.after_save).is_empty();
+        if (streamed || asked) && self.kept_take() {
+            self.save_again();
+            self.wait_for_save();
+        }
+        // Sound the user hasn't been asked about is kept for the next start to
+        // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
+        // quit without the window's close being asked first, uncancellable.
+        if !answered && self.unsaved_s() > 5.0 && !self.quick_unsaved() {
+            self.bench.session.keep_recording();
+        } else {
+            self.take_thrown_away();
+            self.bench.session.discard_recording();
+        }
+    }
+
+    /// Whether any bench wants the computer held awake now
+    /// ([`Self::wants_awake`]).
+    pub(crate) fn any_wants_awake(&mut self) -> bool {
+        self.any_bench(|a| a.wants_awake().then_some(())).is_some()
     }
 }

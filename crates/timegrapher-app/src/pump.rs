@@ -141,11 +141,20 @@ fn run(app: &Mutex<TimegrapherApp>, stop: &AtomicBool) {
         }
         let started = Instant::now();
         let fault = awake.fault();
-        let (taken, listening, heard, want_awake) = {
+        // One bench at a time, letting the window in between: a bench
+        // whose turn runs long (its beat template built again, about 47 s
+        // in) holds the window up for its own turn only, never for every
+        // bench's at once (#3035).
+        let mut taken = 0;
+        let mut bench = 0;
+        while let Some(t) = lock(app).pump_bench(bench) {
+            taken += t;
+            bench += 1;
+        }
+        let (listening, heard, want_awake) = {
             let mut a = lock(app);
             a.awake_fault = fault;
-            let taken = a.pump();
-            (taken, a.running(), a.heard_s(), a.wants_awake())
+            (a.any_running(), a.heard_s(), a.any_wants_awake())
         };
         awake.hold(want_awake);
         behind = taken > 0 && started.elapsed() >= crate::app::PUMP_BUDGET;

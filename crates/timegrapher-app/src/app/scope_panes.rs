@@ -590,7 +590,7 @@ impl TimegrapherApp {
             return true;
         }
         let (mut a, mut b) = ((lo - 2.0).max(0.0), hi + 2.0);
-        let (files, shift) = if self.session.mic() {
+        let (files, shift) = if self.bench.session.mic() {
             // The two seconds either side only while they stay in the
             // same stretch of sound: across a pause or break they would
             // be read at the wrong time, and kept for later looks.
@@ -640,8 +640,8 @@ impl TimegrapherApp {
     /// or break between `lo` and `hi`: the sound either side of it isn't
     /// one stretch.
     fn heard_files(&mut self, lo: f64, hi: f64) -> Option<(Vec<PathBuf>, f64)> {
-        let shift = self.session.sound_shift(lo, hi)?;
-        let r = self.session.recorder.as_mut()?;
+        let shift = self.bench.session.sound_shift(lo, hi)?;
+        let r = self.bench.session.recorder.as_mut()?;
         r.flush().ok()?;
         Some((r.segment_paths(), shift))
     }
@@ -659,7 +659,7 @@ impl TimegrapherApp {
             return false;
         };
         let Some(bph) = live.bph() else { return false };
-        if self.bench.recording.input != Input::File || self.session.mic() {
+        if self.bench.recording.input != Input::File || self.bench.session.mic() {
             return false;
         }
         let Ok(files) = recordings_in(&path) else {

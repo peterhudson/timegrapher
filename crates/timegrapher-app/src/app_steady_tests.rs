@@ -506,13 +506,13 @@ fn the_steadiness_tests_start_on_beats_heard_not_sound() {
 #[test]
 fn the_steadiness_wait_counts_only_the_position_now() {
     let mut app = synthetic(40.0, 0.0);
-    app.session.listen();
-    app.session.set_state(session::State::Paused {
+    app.bench.session.listen();
+    app.bench.session.set_state(session::State::Paused {
         since: std::time::Instant::now(),
     });
     let moved = app.bench.recording.live.as_ref().unwrap().duration_s();
     app.set_position(Position::DialDown);
-    app.session.start_settle(moved);
+    app.bench.session.start_settle(moved);
     let cfg = timegrapher_core::synth::SynthConfig {
         duration_s: 40.0,
         ..Default::default()
@@ -992,8 +992,8 @@ fn a_position_joins_only_its_heard_stretches() {
     use timegrapher_core::joined::JOIN_S;
     let mut app = heard_in_pieces(&[(true, 200.0), (false, 120.0), (true, 200.0)]);
     let now = app.bench.take.position;
-    app.session.load(&[(0.0, now)], &[]);
-    assert!(!app.session.stretches().is_empty());
+    app.bench.session.load(&[(0.0, now)], &[]);
+    assert!(!app.bench.session.stretches().is_empty());
     let runs = app.heard_runs();
     assert_eq!(runs.read.len(), 2, "{:?}", runs.read);
     let lens: Vec<f64> = runs.read.iter().map(|(a, b)| b - a).collect();

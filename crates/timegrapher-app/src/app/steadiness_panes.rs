@@ -266,7 +266,7 @@ impl TimegrapherApp {
         let runs = self.heard_runs();
         let heard: f64 = runs.read.iter().map(|(a, b)| b - a).sum();
         let clock = Self::rate_clock(&self.bench.take.take_clock).cloned();
-        let joined = !self.session.stretches().is_empty();
+        let joined = !self.bench.session.stretches().is_empty();
         let need = self.steady_need(ctx.cumulative_pass_nr());
         let due = match self.steady_upto(need) {
             None => true,
@@ -380,7 +380,7 @@ impl TimegrapherApp {
         clock: Option<&timegrapher_core::clock::ClockFit>,
     ) -> (BeatLog, Vec<timegrapher_core::breaks::Break>) {
         let opened = self.bench.take.take_breaks.clone().unwrap_or_default();
-        let whole = self.session.stretches().is_empty();
+        let whole = self.bench.session.stretches().is_empty();
         let breaks = if whole {
             steady::reading_breaks(opened, &log)
         } else {
@@ -547,7 +547,7 @@ impl TimegrapherApp {
     /// in beats heard, not sound (#2451); nothing while the first run is
     /// under way; else what the tests wait for.
     pub(super) fn steady_status(&self) -> String {
-        let of = if self.session.stretches().is_empty() {
+        let of = if self.bench.session.stretches().is_empty() {
             String::new()
         } else {
             format!("{} ", self.bench.take.position.name_in(self.position_names))
@@ -563,7 +563,7 @@ impl TimegrapherApp {
     /// time is the take's span, the strip's; a position's stretches joined
     /// end to end are on a clock of their own, named on the axis (#1256).
     pub(super) fn steady_opts(&self, view: steady::View) -> steady::Opts {
-        let joined = !self.session.stretches().is_empty();
+        let joined = !self.bench.session.stretches().is_empty();
         steady::Opts {
             periods_db: self.bench.panes_view.periods_db,
             fft_timing: self.bench.panes_view.fft_timing,

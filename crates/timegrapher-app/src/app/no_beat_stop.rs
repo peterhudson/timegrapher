@@ -61,7 +61,7 @@ impl TimegrapherApp {
             .is_some_and(|c| !c.is_file);
         self.no_beat_stop
             && mic
-            && self.session.state() == session::State::Listening
+            && self.bench.session.state() == session::State::Listening
             && !self.reserve_is_test()
             && self.bench.test.guided.is_none()
             && !self.bench.test.positions_take
@@ -80,11 +80,11 @@ impl TimegrapherApp {
         };
         let min = power_reserve::no_beat_stop_min(self.no_beat_stop_min);
         let now = live.duration_s();
-        let Some(last) = self.no_beat.due(
+        let Some(last) = self.bench.no_beat.due(
             live.beats(),
             live.bph(),
             (now, f64::from(min) * 60.0),
-            self.session.resumed_s(),
+            self.bench.session.resumed_s(),
         ) else {
             return;
         };

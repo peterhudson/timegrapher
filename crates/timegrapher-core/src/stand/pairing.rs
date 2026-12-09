@@ -1,0 +1,270 @@
+//! Pairing a stand with a station (#3030, S5): the stands on this
+//! computer for the app's Stand menus, and Wiggle, which moves one so the
+//! user sees which it is.
+//!
+//! A station keeps its stand by [`StandId`]: the controller's USB serial
+//! number (its port path when the board reports none) and the two servos'
+//! bus IDs. Wiggle finds the controller by that key wherever it is
+//! plugged in now, so a pairing survives moving the board to another
+//! port. Nothing here writes the stands' settings: Set Up (S7) does.
+
+use super::bench::{load_store, Bench, SCAN_UP_TO};
+use super::controller::Controller;
+use super::port::{self, ControllerInfo, ControllerKey};
+use super::store::StandSettings;
+
+pub use super::store::StandId;
+
+/// A stand found on this computer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoundStand {
+    /// Who it is, as a station keeps it.
+    pub id: StandId,
+    /// "Stand A", "Stand B", …: by its place among the stands found.
+    pub name: String,
+    /// Its controller and servos, in words, for a hover: "Simulated
+    /// controller 1, servos on bus IDs 1 and 2".
+    pub detail: String,
+    /// Whether Set Up has finished it (both servos have a direction, a
+    /// zero and limits).
+    pub set_up: bool,
+}
+
+/// What a look for stands found: the stands, and for each controller that
+/// gave none, why, in a line for the screen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    pub stands: Vec<FoundStand>,
+    pub notes: Vec<String>,
+    /// The whole of each fault a note shortens, for the log.
+    pub faults: Vec<String>,
+}
+
+/// Why a wiggle failed: a few words for the screen ("the stand's
+/// controller isn't connected"), and the whole of it for a hover and the
+/// log.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WiggleFault {
+    pub words: &'static str,
+    pub detail: String,
+}
+
+impl WiggleFault {
+    fn new(words: &'static str, detail: impl Into<String>) -> WiggleFault {
+        WiggleFault {
+            words,
+            detail: detail.into(),
+        }
+    }
+}
+
+/// `words` with a capital first letter, as a hover starts.
+fn capitalised(words: &str) -> String {
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
+/// A stand's name by its place `i` among the stands found, from 0:
+/// "Stand A" to "Stand Z", then "Stand 27" on.
+fn name(i: usize) -> String {
+    match u8::try_from(i).ok().filter(|i| *i < 26) {
+        Some(n) => format!("Stand {}", char::from(b'A' + n)),
+        None => format!("Stand {}", i + 1),
+    }
+}
+
+/// The controller `key` names, in words.
+fn controller_words(key: &ControllerKey) -> String {
+    match key {
+        ControllerKey::Serial(s) => format!("controller with USB serial number {s}"),
+        ControllerKey::Port(p) => format!("controller on {p}, which reports no serial number"),
+        ControllerKey::Sim(n) => format!("simulated controller {n}"),
+    }
+}
+
+impl StandId {
+    /// A stand as a settings file keeps it, read leniently: one this build
+    /// can't read (a controller kind added later, a wrong bus ID list) is
+    /// `None`, so the rest of the file still loads; the bus IDs come back
+    /// lower first, as [`StandId::new`] keeps them, so a hand-edited entry
+    /// still matches the stand found.
+    pub fn from_kept(value: serde_json::Value) -> Option<StandId> {
+        let id: StandId = serde_json::from_value(value).ok()?;
+        let [a, b] = id.bus_ids;
+        Some(StandId::new(id.controller, a, b))
+    }
+
+    /// The stand in words, connected or not: "simulated controller 1,
+    /// servos on bus IDs 1 and 2".
+    pub fn detail(&self) -> String {
+        let [a, b] = self.bus_ids;
+        format!(
+            "{}, servos on bus IDs {a} and {b}",
+            controller_words(&self.controller)
+        )
+    }
+}
+
+/// The stands on the controllers `infos`: those the stands' settings
+/// `kept` hold for each, else the two servos that answer `scan` (one
+/// stand, its roles left to Set Up). A controller with no stand kept and
+/// other than two servos answering gives a note instead. Stands are named
+/// in the order of their identities, so the names don't follow the
+/// order the system lists ports in.
+fn stands_on(
+    infos: &[ControllerInfo],
+    kept: &[StandSettings],
+    mut scan: impl FnMut(&ControllerInfo) -> Result<Vec<u8>, String>,
+) -> Found {
+    let mut found: Vec<(StandId, bool)> = Vec::new();
+    let mut notes = Vec::new();
+    for info in infos {
+        let own: Vec<&StandSettings> = kept.iter().filter(|s| s.controller == info.key).collect();
+        if !own.is_empty() {
+            found.extend(own.iter().map(|s| (s.id(), s.stand().is_some())));
+            continue;
+        }
+        match scan(info).as_deref() {
+            Ok(&[a, b]) => found.push((StandId::new(info.key.clone(), a, b), false)),
+            Ok([]) => notes.push(format!("No servo answers on {}.", info.port)),
+            Ok([one]) => notes.push(format!(
+                "Only one servo answers on {} (bus ID {one}); a stand has two.",
+                info.port
+            )),
+            Ok(ids) => notes.push(format!(
+                "{} servos answer on {}; a stand has two.",
+                ids.len(),
+                info.port
+            )),
+            Err(e) => notes.push(format!("Couldn't look on {}: {e}", info.port)),
+        }
+    }
+    found.sort();
+    found.dedup_by(|a, b| a.0 == b.0);
+    Found {
+        stands: found
+            .into_iter()
+            .enumerate()
+            .map(|(i, (id, set_up))| FoundStand {
+                name: name(i),
+                detail: capitalised(&id.detail()),
+                id,
+                set_up,
+            })
+            .collect(),
+        notes,
+        faults: Vec::new(),
+    }
+}
+
+/// The stands' settings, none where there is no file or it can't be
+/// read (then why), as the bench reads them.
+fn kept() -> (Vec<StandSettings>, Option<String>) {
+    let (_, store, unreadable) = load_store();
+    (store.stands, unreadable)
+}
+
+/// The stands on this computer (and simulated ones with `OTG_SIM_STAND`).
+/// A controller with no stand kept for it is opened and its bus IDs 0 to
+/// [`SCAN_UP_TO`] asked who answers, which takes a moment for each that
+/// doesn't: call it off the screen's thread. Moves nothing.
+pub fn find() -> Found {
+    let infos = match port::list() {
+        Ok(i) => i,
+        Err(e) => {
+            return Found {
+                stands: Vec::new(),
+                notes: vec![format!("Couldn't list the controllers: {e}")],
+                faults: Vec::new(),
+            }
+        }
+    };
+    let (kept, unreadable) = kept();
+    let mut found = stands_on(&infos, &kept, |info| {
+        let mut ctl = Controller::open(info).map_err(|e| e.to_string())?;
+        ctl.scan(0..=SCAN_UP_TO).map_err(|e| e.to_string())
+    });
+    if let Some(e) = unreadable {
+        found.notes.push(format!("{}.", capitalised(UNREADABLE)));
+        found.faults.push(e);
+    }
+    found
+}
+
+/// The words when the stands' settings can't be read, for a look's note
+/// and a wiggle's failure; why goes to the log.
+const UNREADABLE: &str = "the stands' settings can't be read";
+
+/// Of the stands `ids`, those whose controller is in `infos`, each named
+/// "Kept Stand" (no look has placed it among the others) and set up where
+/// the stands' settings `kept` say so.
+fn kept_connected(
+    infos: &[ControllerInfo],
+    ids: &[StandId],
+    kept: &[StandSettings],
+) -> Vec<FoundStand> {
+    (ids.iter())
+        .filter(|id| controller_of(infos, id).is_some())
+        .map(|id| FoundStand {
+            id: id.clone(),
+            name: "Kept Stand".into(),
+            detail: capitalised(&id.detail()),
+            set_up: kept.iter().any(|s| s.id() == *id && s.stand().is_some()),
+        })
+        .collect()
+}
+
+/// Which of the stands `ids` (the ones the stations keep) have their
+/// controller plugged in now. Lists the ports and opens none, so it sends
+/// nothing to any device: what a page may do before the user asks it to
+/// look (#3030, "Nothing moves at launch").
+pub fn connected(ids: &[StandId]) -> Vec<FoundStand> {
+    let infos = port::list().unwrap_or_default();
+    let (kept, _) = kept();
+    kept_connected(&infos, ids, &kept)
+}
+
+/// The controller `id` is on, wherever it is plugged in now.
+fn controller_of<'a>(infos: &'a [ControllerInfo], id: &StandId) -> Option<&'a ControllerInfo> {
+    infos.iter().find(|i| i.key == id.controller)
+}
+
+/// The servo a wiggle turns: the rotation servo where Set Up has told
+/// which it is, as Find turns (#3030, Pairing); before that, the one on
+/// the higher bus ID, the rotation servo on the reference stand and the
+/// simulated ones ([`port::SIM_ROTATION_ID`]).
+fn wiggle_servo(id: &StandId, kept: &[StandSettings]) -> u8 {
+    kept.iter()
+        .find(|s| s.id() == *id)
+        .map_or(id.bus_ids[1], |s| s.rotation.bus_id)
+}
+
+/// Wiggle stand `id` once: one servo turns a few degrees and back
+/// ([`Bench::wiggle`]), ending where it started with its torque off. Takes
+/// about a second: call it off the screen's thread.
+pub fn wiggle(id: &StandId) -> Result<(), WiggleFault> {
+    let not_connected =
+        |detail: String| WiggleFault::new("the stand's controller isn't connected", detail);
+    let infos = port::list().map_err(|e| not_connected(e.to_string()))?;
+    let info = controller_of(&infos, id).ok_or_else(|| {
+        not_connected(format!(
+            "{} isn't connected",
+            capitalised(&controller_words(&id.controller))
+        ))
+    })?;
+    let (kept, unreadable) = kept();
+    if let Some(e) = unreadable {
+        return Err(WiggleFault::new(UNREADABLE, e));
+    }
+    let mut bench = Bench::open(Some(&info.port))
+        .map_err(|e| WiggleFault::new("the stand's controller didn't open", e))?;
+    (bench.wiggle(Some(wiggle_servo(id, &kept)), 1))
+        .map(|_| ())
+        .map_err(|e| WiggleFault::new("the stand didn't move", e))
+}
+
+#[cfg(test)]
+#[path = "pairing_tests.rs"]
+mod tests;

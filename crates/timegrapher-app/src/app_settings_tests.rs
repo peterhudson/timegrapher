@@ -440,7 +440,7 @@ fn a_test_with_no_watch_asks_where_it_goes() {
     // A take as Stop leaves it, with no input opened.
     let take = |app: &mut TimegrapherApp, n: usize| {
         app.new_session();
-        app.session.listen();
+        app.bench.session.listen();
         let info = app.info("test", 48000, 16);
         let mut r = Recorder::start(&base.join(format!("unsaved-{n}")), info).unwrap();
         r.write(&timegrapher_core::capture::Block {
@@ -448,7 +448,7 @@ fn a_test_with_no_watch_asks_where_it_goes() {
             at: std::time::SystemTime::now(),
         })
         .unwrap();
-        app.session.recorder = Some(r);
+        app.bench.session.recorder = Some(r);
     };
     let takes_in = |dir: PathBuf| std::fs::read_dir(dir).map_or(0, |d| d.count());
     let unsorted = root.join(library::UNSORTED).join(library::TAKES);
@@ -536,6 +536,7 @@ fn a_test_with_no_watch_asks_where_it_goes() {
     take(&mut app, 4);
     app.watches_view.watch_open = None;
     let started = app
+        .bench
         .session
         .recorder
         .as_ref()
@@ -731,7 +732,7 @@ fn settings_moves_the_library_and_keeps_its_place() {
     app.bench.keeping.library_move_ask = None;
     app.move_library(root.clone(), to.clone());
     let t = Instant::now();
-    while app.bench.keeping.library_moving.is_some() && t.elapsed().as_secs() < 30 {
+    while app.library_moving.is_some() && t.elapsed().as_secs() < 30 {
         app.poll_library_move(&ctx);
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -1373,7 +1374,7 @@ fn a_settling_leaves_the_strip_drawing_the_run_read_live() {
         "a gap with no settling"
     );
     app.bench.results.strip_points = None;
-    app.session.load(
+    app.bench.session.load(
         &[(0.0, Position::DialUp), (40.0, Position::DialDown)],
         &[(40.0, 55.0)],
     );
@@ -1642,7 +1643,7 @@ fn stop_with_no_beat_leaves_the_tests_to_their_own_rules() {
     for min in [10, 60] {
         let mut app = TimegrapherApp::with_devices(Vec::new(), None);
         app.no_beat_stop_min = min;
-        app.session.listen();
+        app.bench.session.listen();
         let _tx = super::tests::queued_capture(&mut app, &base);
         assert!(app.no_beat_applies(), "a plain take listening");
         app.no_beat_stop = false;

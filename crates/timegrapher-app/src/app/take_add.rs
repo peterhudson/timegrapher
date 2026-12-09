@@ -445,6 +445,23 @@ mod tests {
     /// Stopped, nothing is kept. A move whose original is in use when the
     /// copy ends keeps the original, and says so (Desmond on #2020).
     #[test]
+    /// The frame itself ends the copy: `poll` (each frame's work) reaches
+    /// the shown bench's take add (Vernon 238 on #3040).
+    fn each_frame_ends_a_take_add() {
+        let (mut app, _base, id, from) = with_take("frame");
+        app.start_take_add(from, id, true);
+        for _ in 0..1000 {
+            app.poll();
+            if app.bench.keeping.take_add.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(app.bench.keeping.take_add.is_none(), "the copy never ended");
+        assert_eq!(lib(&mut app).find("Pepsi").unwrap().takes.len(), 1);
+    }
+
+    #[test]
     fn a_take_is_copied_in_on_a_thread_of_its_own() {
         let (mut app, base, id, from) = with_take("thread");
         app.start_take_add(from.clone(), id.clone(), true);

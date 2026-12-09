@@ -75,7 +75,7 @@ fn a_take_saves_its_hours_since_full_wind() {
         .recordings
         .iter()
         .all(|r| r.wind_h.is_none()));
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -97,7 +97,7 @@ fn start_at_full_wind_sets_full_wind_now() {
         .recordings
         .iter()
         .all(|r| r.wind_h == Some(0.0)));
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(base);
 
     // The Positions Test's full-wind step: the watch's full wind is now.
@@ -107,7 +107,7 @@ fn start_at_full_wind_sets_full_wind_now() {
     app.start_guided(None);
     assert!(app.bench.test.guided.is_some(), "{:?}", app.message);
     assert!(guided::unix_now() - app.wound_unix().unwrap() < 5.0);
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(base);
 
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -132,7 +132,7 @@ fn a_take_on_show_shows_its_own_wind() {
     )
     .unwrap();
     app.bench.keeping.opened_path = take.display().to_string();
-    app.session.analyse();
+    app.bench.session.analyse();
     assert_eq!(app.wind_field().words.value, "Began 24.2 h after full");
     assert!(
         app.wind_field().settable,
@@ -751,7 +751,7 @@ fn a_full_wind_test_started_on_a_take_listening_leaves_it_no_wind() {
         .recordings
         .iter()
         .all(|r| r.wind_h.is_none()));
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -764,7 +764,7 @@ fn a_wind_set_late_is_saved_with_the_take() {
     app.pick_wind(WindPick::NotGiven);
     app.save_into(&base.join("saved"));
     app.wait_for_save();
-    let saved = app.session.saved_to().expect("saved").to_path_buf();
+    let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
     let wind_saved = || {
         let (m, _) = read_manifest(&saved).unwrap().unwrap();
         timegrapher_core::full_wind::take_wind_h(&m)
@@ -782,7 +782,7 @@ fn a_wind_set_late_is_saved_with_the_take() {
     let after = app.began_unix().unwrap() + 60.0;
     app.set_wound(Some(after));
     assert_eq!(app.take_wind_h(), None);
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -869,7 +869,7 @@ fn a_power_reserve_test_that_runs_down_lets_the_wind_go() {
     // Thrown away, the stop still stands.
     app.new_session();
     assert_eq!(app.wind_field().words.value, "Not given");
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -899,12 +899,12 @@ fn a_test_thrown_away_puts_the_wind_back() {
             _ => {
                 app.save_into(&base.join("saved"));
                 app.wait_for_save();
-                assert!(app.session.saved_to().is_some(), "{:?}", app.message);
+                assert!(app.bench.session.saved_to().is_some(), "{:?}", app.message);
                 app.new_session();
             }
         }
         let words = app.wind_field().words.value;
-        app.session.discard_recording();
+        app.bench.session.discard_recording();
         let _ = std::fs::remove_dir_all(base);
         words
     };
@@ -927,7 +927,7 @@ fn a_thrown_away_test_leaves_no_wind_for_the_next_take() {
     assert!(app.wound_unix().is_some(), "Start set full wind");
     app.new_session();
     assert_eq!(app.wind_field().words.value, "Not given");
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(base);
 
     let (mut app, base) = save_failure_fixture("wind-discard-by-hand");
@@ -940,7 +940,7 @@ fn a_thrown_away_test_leaves_no_wind_for_the_next_take() {
     app.pick_wind(WindPick::HoursAgo(2.0));
     app.new_session();
     assert_eq!(app.wind_field().words.value, "Full 2.0 h ago");
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -995,10 +995,10 @@ fn a_thrown_away_take_puts_back_only_its_own_tests_wind() {
     let (mut app, base) = save_failure_fixture("wind-discard-other-take");
     app.pick_wind(WindPick::HoursAgo(5.0));
     app.begin_reserve();
-    if let Some(r) = app.session.recorder.take() {
+    if let Some(r) = app.bench.session.recorder.take() {
         let _ = r.finish(None);
     }
-    app.session.recorder =
+    app.bench.session.recorder =
         Some(Recorder::start(&base.join("other"), app.info("test", 48000, 16)).unwrap());
     app.new_session();
     assert_eq!(app.wind_field().words.value, "Full 0.0 h ago");

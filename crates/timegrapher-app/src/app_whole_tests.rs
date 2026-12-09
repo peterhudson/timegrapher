@@ -855,9 +855,9 @@ pub(super) fn stopped_listened_locked(
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     prep(&mut app);
     app.reset_session(48000, "short return".into());
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("short return", 48000, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
     let tx = super::tests::queued_capture(&mut app, base);
     for (k, samples) in audio.samples.chunks(960).enumerate() {
         let us = 3e6 + (k * 960) as f64 / 48_000.0 * 1e6;
@@ -910,7 +910,7 @@ fn a_stopped_take_saved_leaves_its_beats_for_its_open() {
     assert_eq!(copies(), 0, "kept before it was saved");
     app.save_into(&base.join("saved"));
     app.wait_for_save();
-    let saved = app.session.saved_to().expect("saved").to_path_buf();
+    let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
     assert!(app.keep_stop_read_in(&cache), "not kept once saved");
     assert_eq!(copies(), 1, "the saved copy's beats");
     // Once a place: the window asks each frame, and writes it once.
@@ -960,9 +960,9 @@ fn a_save_before_the_stop_is_not_kept_but_save_again_is() {
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "again".into());
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("again", 48000, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base.join("live"), info).unwrap());
     let tx = super::tests::queued_capture(&mut app, &base);
     let half = audio.samples.len() / 2;
     let send = |from: usize, to: usize| {
@@ -996,7 +996,7 @@ fn a_save_before_the_stop_is_not_kept_but_save_again_is() {
     );
     let cache = base.join("cache");
     let copies = || std::fs::read_dir(&cache).map_or(0, |d| d.count());
-    let first = app.session.saved_to().expect("saved").to_path_buf();
+    let first = app.bench.session.saved_to().expect("saved").to_path_buf();
     assert!(
         !app.keep_stop_read_in(&cache),
         "kept for a save of part of it"
@@ -1005,7 +1005,7 @@ fn a_save_before_the_stop_is_not_kept_but_save_again_is() {
     app.save_again();
     app.wait_for_save();
     assert_eq!(
-        app.session.saved_to(),
+        app.bench.session.saved_to(),
         Some(first.as_path()),
         "saved again elsewhere"
     );
@@ -1036,12 +1036,12 @@ fn a_stop_read_keeps_the_hours_it_reads_until_it_is_done() {
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "held".into());
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("held", 48000, 16);
     let mut r = Recorder::start(&base.join("live"), info).unwrap();
     r.keep_saved_hours_in_copy();
     let scratch = r.dir().to_path_buf();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let tx = super::tests::queued_capture(&mut app, &base);
     for (k, samples) in audio.samples.chunks(960).enumerate() {
         let us = 3e6 + (k * 960) as f64 / 48_000.0 * 1e6;
@@ -1088,7 +1088,7 @@ fn a_stop_read_keeps_the_hours_it_reads_until_it_is_done() {
     app.poll_stop_read();
     let (said, read) = (app.message.clone(), app.stopped_take().is_some());
     // Once read, the hour goes to the take alone, as before.
-    while app.session.recorder.as_ref().unwrap().releasing() {
+    while app.bench.session.recorder.as_ref().unwrap().releasing() {
         assert!(t.elapsed().as_secs() < 120, "let go in time");
         app.tidy_recording();
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1416,11 +1416,11 @@ fn a_kept_take_listened_to_again_after_its_hour_went_reads_whole() {
     let audio = generate(&cfg, |_| 280.0, |_| 0.0);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "again".into());
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("again", 48000, 16);
     let mut r = Recorder::start(&base.join("live"), info).unwrap();
     r.keep_saved_hours_in_copy();
-    app.session.recorder = Some(r);
+    app.bench.session.recorder = Some(r);
     let send = |tx: &std::sync::mpsc::Sender<Event>, from_s: f64, to_s: f64, at_s: f64| {
         let (a, b) = ((from_s * 48_000.0) as usize, (to_s * 48_000.0) as usize);
         for (k, samples) in audio.samples[a..b].chunks(960).enumerate() {
@@ -1449,7 +1449,7 @@ fn a_kept_take_listened_to_again_after_its_hour_went_reads_whole() {
     };
     wait_read(&mut app);
     // The first hour goes to the take alone once read.
-    while app.session.recorder.as_ref().unwrap().releasing() {
+    while app.bench.session.recorder.as_ref().unwrap().releasing() {
         assert!(t.elapsed().as_secs() < 120, "let go in time");
         app.tidy_recording();
         std::thread::sleep(std::time::Duration::from_millis(20));

@@ -100,7 +100,7 @@ fn measured(name: &str) -> (TimegrapherApp, std::path::PathBuf, impl Sized) {
     let amp = move |t: f64| if on(t) { 260.0 } else { 280.0 };
     let extra = move |t: f64| if on(t) { -10.0 } else { 0.0 };
     let mut app = synthetic_swinging(T0 + 3.0 * EACH + 5.0, 4.0, amp, extra);
-    app.session.listen();
+    app.bench.session.listen();
     let tx = queued_capture(&mut app, &base);
     let mut test = guided::Test::complication(app.bench.take.position).timed(SETTLE, EACH - SETTLE);
     let mut t = T0;
@@ -196,7 +196,7 @@ fn heard_then_stopped(settle: f64, each: f64, stop_s: f64, mask_on_end: bool) ->
     };
     let wander = |t: f64| 6.0 * (t / 7.0).sin() + 4.0 * (t / 3.1).cos();
     let audio = generate(&cfg, |_| 280.0, wander);
-    app.session.listen();
+    app.bench.session.listen();
     let tx = queued_capture(&mut app, &base);
     let test = guided::Test::complication(app.bench.take.position).timed(settle, each);
     app.bench.test.guided = Some(test);
@@ -668,8 +668,8 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
     let amp = move |t: f64| if on(t) { 260.0 } else { 280.0 };
     let extra = move |t: f64| if on(t) { -10.0 } else { 0.0 };
     let mut app = synthetic_swinging(0.0, 4.0, |_| 280.0, |_| 0.0);
-    app.session.listen();
-    app.session.recorder =
+    app.bench.session.listen();
+    app.bench.session.recorder =
         Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
     let cfg = SynthConfig {
         duration_s: T0 + 3.0 * EACH + 5.0,
@@ -683,12 +683,8 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
             samples: s.to_vec(),
             at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + k as u64),
         };
-        app.session
-            .recorder
-            .as_mut()
-            .unwrap()
-            .write(&block)
-            .unwrap();
+        let recorder = app.bench.session.recorder.as_mut().unwrap();
+        recorder.write(&block).unwrap();
         let live = app.bench.recording.live.as_mut().unwrap();
         for b in s.chunks(960) {
             live.push(b);
@@ -717,7 +713,7 @@ fn a_saved_complication_take_opened_again_shows_its_results() {
         .collect();
     app.save_into(&base.join("saved"));
     app.wait_for_save();
-    let saved = app.session.saved_to().expect("saved").to_path_buf();
+    let saved = app.bench.session.saved_to().expect("saved").to_path_buf();
     drop(tx);
     let text = std::fs::read_to_string(saved.join(MANIFEST)).unwrap();
     assert_eq!(text.matches("complication = \"off\"").count(), 2, "{text}");

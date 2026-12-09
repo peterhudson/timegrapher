@@ -16,6 +16,7 @@ mod series_cmd;
 mod session_cmd;
 mod session_report;
 mod shape_cmd;
+mod stand_cmd;
 mod synth_cmd;
 mod train_cmd;
 mod update_cmd;
@@ -554,6 +555,18 @@ enum Command {
         #[arg(long, global = true)]
         json: bool,
     },
+    /// A motorised stand's controller and servos (#3030): list the
+    /// controllers, read the servos, jog one, move a stand set up, switch
+    /// the torque off, give a servo another bus ID, wiggle one. Nothing
+    /// moves unless the command says so, and every move ends with the
+    /// torque off. OTG_SIM_STAND=N lists N simulated controllers too.
+    Stand {
+        #[command(subcommand)]
+        action: StandAction,
+        /// Print the result as JSON instead of text.
+        #[arg(long, global = true)]
+        json: bool,
+    },
     /// Record one position of a test into a session folder: a take folder
     /// as the desktop app saves it, checked at once and added to the
     /// folder's session.toml for `session`, with what was measured: no
@@ -904,6 +917,108 @@ enum WatchesAction {
     Change(watches_edit::Change),
 }
 
+/// Which controller a stand command opens.
+#[derive(clap::Args)]
+struct StandController {
+    /// The controller: its port (/dev/ttyACM0, COM3, sim:1) or its USB
+    /// serial number, as `stand list` shows them (default: the only one).
+    #[arg(long)]
+    controller: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum StandAction {
+    /// The stand controllers on this computer: each one's port, its USB
+    /// serial number or that it reports none, and the stands kept for it.
+    /// Opens no port.
+    List,
+    /// Each servo's raw count (0-4095), torque, fault bits, and its role
+    /// and angle in a stand set up. Moves nothing.
+    Read {
+        /// A servo's bus ID; repeat for several (default: every servo
+        /// answering on IDs 0 to 20).
+        #[arg(long = "id")]
+        ids: Vec<u8>,
+        /// Look for servos on every bus ID, 0 to 253 (about 25 s).
+        #[arg(long, conflicts_with = "ids")]
+        all_ids: bool,
+        #[command(flatten)]
+        which: StandController,
+    },
+    /// Turn one servo by a step and switch its torque off. Set up: inside
+    /// its limits, positive toward dial up (tilt) or clockwise (rotation).
+    /// Not set up: along its raw counts, positive rising, at most 15°,
+    /// never across the encoder's seam.
+    Jog {
+        /// The servo's bus ID.
+        #[arg(long)]
+        id: u8,
+        /// The step, degrees (negative the other way).
+        #[arg(allow_hyphen_values = true, value_parser = parse_finite)]
+        deg: f64,
+        #[command(flatten)]
+        which: StandController,
+    },
+    /// Move a stand set up to a position, or its servos to angles, one
+    /// servo after the other, and switch the torque off. Refused, with
+    /// nothing moved, when a servo reads outside its limits or the target
+    /// is out of reach.
+    Move {
+        /// The position: DU, DD, 12D, 3D, 6D, 9D, a poise stop (1H30...),
+        /// or Witschi's names.
+        #[arg(value_parser = parse_position, conflicts_with_all = ["tilt", "rotation"], required_unless_present_any = ["tilt", "rotation"])]
+        position: Option<String>,
+        /// Tilt angle, degrees (0 at rest, positive toward dial up).
+        #[arg(long, allow_hyphen_values = true, value_parser = parse_finite)]
+        tilt: Option<f64>,
+        /// Rotation angle, degrees (0 at rest, positive clockwise).
+        #[arg(long, allow_hyphen_values = true, value_parser = parse_finite)]
+        rotation: Option<f64>,
+        /// One of the stand's servos' bus IDs, when several stands on the
+        /// controller are set up.
+        #[arg(long)]
+        id: Option<u8>,
+        #[command(flatten)]
+        which: StandController,
+    },
+    /// Switch the torque off (default: every servo answering on IDs 0 to
+    /// 20), say after a command was interrupted. Moves nothing.
+    Release {
+        /// A servo's bus ID; repeat for several.
+        #[arg(long = "id")]
+        ids: Vec<u8>,
+        /// Every bus ID, 0 to 253 (about 25 s).
+        #[arg(long, conflicts_with = "ids")]
+        all_ids: bool,
+        #[command(flatten)]
+        which: StandController,
+    },
+    /// Give a servo another bus ID, kept through power off; a stand kept
+    /// with it follows. Servos come from the factory on ID 1, so connect
+    /// one at a time until each has its own. Moves nothing.
+    SetBusId {
+        /// The servo's bus ID now.
+        id: u8,
+        /// Its new bus ID, 0 to 253.
+        to: u8,
+        #[command(flatten)]
+        which: StandController,
+    },
+    /// Turn a servo a few degrees and back, so you can see which it is
+    /// (or a microphone can hear it). Ends where it started, torque off.
+    Wiggle {
+        /// The servo's bus ID (default: the rotation servo of the one
+        /// stand kept for the controller).
+        #[arg(long)]
+        id: Option<u8>,
+        /// How many times, half a second apart.
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=i64::from(timegrapher_core::stand::bench::MAX_WIGGLES)))]
+        times: u32,
+        #[command(flatten)]
+        which: StandController,
+    },
+}
+
 #[derive(Subcommand)]
 enum ClockAction {
     /// The stored corrections and where they are kept.
@@ -1111,6 +1226,7 @@ fn run(c: Command) -> Result<(), String> {
         c @ (Command::Clock { .. } | Command::Doctor { .. } | Command::Record { .. }) => {
             tool_command(c)
         }
+        Command::Stand { action, json } => stand_command(action, json),
         // Listed so a new command can't go unrouted.
         Command::Regress { .. } => unreachable!("main runs regress itself"),
     }
@@ -1508,6 +1624,45 @@ fn table_command(c: Command) -> Result<(), String> {
             unreachable!("run passes table_command only Synth, Calibres, Watches, Devices, Update")
         }
     }
+}
+
+/// `stand`: its action and the controller it names.
+fn stand_command(action: StandAction, json: bool) -> Result<(), String> {
+    use stand_cmd::Action;
+    let (a, which) = match action {
+        StandAction::List => (Action::List, None),
+        StandAction::Read {
+            ids,
+            all_ids,
+            which,
+        } => (Action::Read { ids, all_ids }, which.controller),
+        StandAction::Jog { id, deg, which } => (Action::Jog { id, deg }, which.controller),
+        StandAction::Move {
+            position,
+            tilt,
+            rotation,
+            id,
+            which,
+        } => (
+            Action::Move {
+                position,
+                tilt,
+                rotation,
+                id,
+            },
+            which.controller,
+        ),
+        StandAction::Release {
+            ids,
+            all_ids,
+            which,
+        } => (Action::Release { ids, all_ids }, which.controller),
+        StandAction::SetBusId { id, to, which } => (Action::SetBusId { id, to }, which.controller),
+        StandAction::Wiggle { id, times, which } => {
+            (Action::Wiggle { id, times }, which.controller)
+        }
+    };
+    stand_cmd::run(a, which.as_deref(), json)
 }
 
 /// The clock, the doctor and recording.

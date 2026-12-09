@@ -144,8 +144,8 @@ pub(super) fn save_failure_fixture(name: &str) -> (TimegrapherApp, PathBuf) {
     let _ = std::fs::remove_dir_all(&base);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.reset_session(48000, "test".into());
-    app.session.listen();
-    app.session.recorder =
+    app.bench.session.listen();
+    app.bench.session.recorder =
         Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
     append_save_test_second(&mut app, 1);
     (app, base)
@@ -156,7 +156,8 @@ pub(super) fn append_save_test_second(app: &mut TimegrapherApp, at: u64) {
         samples: vec![0.0; 48000],
         at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(at),
     };
-    app.session
+    app.bench
+        .session
         .recorder
         .as_mut()
         .unwrap()

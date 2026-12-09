@@ -1204,7 +1204,7 @@ fn a_readings_limits_never_cut_its_caption() {
     let r = app.reading().expect("a reading");
     assert!(!r.caveats.is_empty(), "6 s of beats is short");
     let ctx = themed();
-    app.session.listen();
+    app.bench.session.listen();
     for w in [740.0, 760.0, 780.0, 800.0, 1000.0] {
         let texts = window_texts(&mut app, &ctx, w);
         for caption in ["Rate", "Amplitude", "Beat Error"] {
@@ -1876,7 +1876,7 @@ fn the_beat_rate_found_comes_from_the_reading_shown() {
 #[test]
 fn no_reading_caption_is_cut_at_800_early_in_a_take() {
     let mut app = synthetic(6.0, 0.0);
-    app.session.listen();
+    app.bench.session.listen();
     let ctx = themed();
     for w in [800.0, 1000.0] {
         let mut shown = Vec::new();
@@ -2176,12 +2176,13 @@ fn the_strip_no_watch_card_explains_its_own_reason() {
     let (line, _, hover) = card(&app, NoWatchReason::TooShort);
     assert!(line.contains("no run of them lasted"), "{line}");
     assert_eq!(hover, None);
-    app.session.listen();
-    app.session
+    app.bench.session.listen();
+    app.bench
+        .session
         .pause(0.0)
         .expect("a listening take stops as a pause")
         .expect("no recorder to close");
-    assert!(app.session.paused() && !app.running());
+    assert!(app.bench.session.paused() && !app.running());
     let (_, below, _) = card(&app, NoWatchReason::NoBeatSound);
     assert_eq!(below, no_watch_below(false));
     // Listening: the sound so far, as more can come.
@@ -2289,7 +2290,7 @@ fn listening_to_a_watch(
     });
     let sound = live.duration_s();
     assert!(app.latest_s() < sound, "the last beat lags the sound");
-    app.session.set_settle_s(10.0);
+    app.bench.session.set_settle_s(10.0);
     (app, tx)
 }
 
@@ -2333,7 +2334,7 @@ fn a_moves_settle_counts_by_the_sound() {
     let live = app.bench.recording.live.as_mut().expect("live");
     live.new_stretch();
     let at = live.duration_s();
-    app.session.start_settle(at);
+    app.bench.session.start_settle(at);
     let cfg = SynthConfig {
         duration_s: 12.0,
         rate_s_per_day: 5.0,

@@ -580,6 +580,52 @@ fn watches_keep_their_fields() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `stand`'s documents on a simulated controller, with a stand set up
+/// whose tilt servo reads in its gap (zero 0, so count 2048 is 180°) and
+/// whose rotation servo reads inside its limits.
+#[test]
+fn stand_keeps_its_fields() {
+    let config = scratch("stand");
+    let servo = |id: u8, zero: u16, low: f64, high: f64| serde_json::json!({"bus_id": id, "direction": "forward", "zero": zero, "limits_deg": [low, high]});
+    // The tilt's zero at count 0 puts the simulated tilt (count 2048) in
+    // its gap, so `read` shows `outside`; `move` needs it back inside.
+    let store = |tilt_zero: u16| {
+        let store = serde_json::json!({
+            "schema": "timegrapher.stands/1",
+            "stands": [{
+                "controller": {"sim": 1},
+                "rotation": servo(2, 2048, -150.0, 150.0),
+                "tilt": servo(1, tilt_zero, -95.0, 95.0),
+            }],
+        });
+        std::fs::write(config.join("stands.json"), store.to_string()).unwrap();
+    };
+    store(0);
+    let stand = |args: &[&str]| -> Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+            .arg("stand")
+            .args(args)
+            .arg("--json")
+            .env("TIMEGRAPHER_CONFIG_DIR", &config)
+            .env("OTG_SIM_STAND", "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    check("stand_list", &stand(&["list"]));
+    check("stand_read", &stand(&["read"]));
+    store(2048);
+    check("stand_move", &stand(&["move", "--rotation", "30"]));
+    check("stand_release", &stand(&["release"]));
+    check("stand_set_bus_id", &stand(&["set-bus-id", "2", "3"]));
+    let _ = std::fs::remove_dir_all(&config);
+}
+
 #[test]
 fn excerpt_keeps_its_fields_and_cuts_across_segments() {
     let dir = scratch("excerpt");

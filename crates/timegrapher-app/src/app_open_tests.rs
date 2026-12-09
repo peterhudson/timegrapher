@@ -99,8 +99,9 @@ fn a_recorded_take_of_one_position_is_read_once_settled() {
     )
     .unwrap();
     let app = reopened(&dir);
-    assert_eq!(app.session.settles(), [(0.0, 20.0)]);
+    assert_eq!(app.bench.session.settles(), [(0.0, 20.0)]);
     let spans = app
+        .bench
         .session
         .settled_spans(app.bench.take.position, Position::DialUp);
     assert_eq!(spans.len(), 1, "{spans:?}");
@@ -175,7 +176,7 @@ fn a_take_refused_while_read_is_no_longer_opening() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.start_batch(&base);
     assert!(app.bench.recording.batch.is_some(), "{:?}", app.message);
-    assert_eq!(app.session.state(), session::State::Analysing);
+    assert_eq!(app.bench.session.state(), session::State::Analysing);
     let t = Instant::now();
     while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
         app.poll();
@@ -189,7 +190,7 @@ fn a_take_refused_while_read_is_no_longer_opening() {
         "{:?}",
         app.message
     );
-    assert_eq!(app.session.state(), session::State::Idle);
+    assert_eq!(app.bench.session.state(), session::State::Idle);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -240,7 +241,7 @@ fn a_cancelled_open_is_no_longer_opening_and_leaves_nothing() {
         "{}",
         app.bench.recording.source_label
     );
-    assert!(!app.session.allows(Action::Save));
+    assert!(!app.bench.session.allows(Action::Save));
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -316,10 +317,11 @@ fn positions_test_manifest_maps_paused_elapsed_time_to_recorded_sound() {
     let base = std::env::temp_dir().join(format!("tg-app-guided-pause-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("test", 100, 16);
-    app.session.recorder = Some(Recorder::start(&base, info).unwrap());
-    app.session
+    app.bench.session.recorder = Some(Recorder::start(&base, info).unwrap());
+    app.bench
+        .session
         .recorder
         .as_mut()
         .unwrap()
@@ -328,10 +330,11 @@ fn positions_test_manifest_maps_paused_elapsed_time_to_recorded_sound() {
             at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(60),
         })
         .unwrap();
-    app.session.pause(60.0).unwrap().unwrap();
-    app.session.resume("test").unwrap();
-    app.session.resumed_at(120.0);
-    app.session
+    app.bench.session.pause(60.0).unwrap().unwrap();
+    app.bench.session.resume("test").unwrap();
+    app.bench.session.resumed_at(120.0);
+    app.bench
+        .session
         .recorder
         .as_mut()
         .unwrap()
@@ -353,7 +356,7 @@ fn positions_test_manifest_maps_paused_elapsed_time_to_recorded_sound() {
         // Its start is after the settling: nothing more to skip.
         assert_eq!(m.recordings[0].settle_s, Some(0.0));
     }
-    app.session.discard_recording();
+    app.bench.session.discard_recording();
 }
 
 /// A take saved during a Positions Test lists the test's own measured
@@ -363,9 +366,9 @@ fn a_positions_test_take_lists_its_measured_stretches() {
     let base = std::env::temp_dir().join(format!("tg-app-guided-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let mut app = synthetic(5.0, 0.0);
-    app.session.listen();
+    app.bench.session.listen();
     let info = app.info("test", 48000, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
+    app.bench.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
     let audio = generate(
         &SynthConfig {
             duration_s: 80.0,
@@ -374,7 +377,7 @@ fn a_positions_test_take_lists_its_measured_stretches() {
         |_| 280.0,
         |_| 0.0,
     );
-    let r = app.session.recorder.as_mut().unwrap();
+    let r = app.bench.session.recorder.as_mut().unwrap();
     r.write(&timegrapher_core::capture::Block {
         samples: audio.samples,
         at: std::time::SystemTime::now(),
@@ -384,10 +387,14 @@ fn a_positions_test_take_lists_its_measured_stretches() {
     test.tick(0.0);
     test.tick(guided::SETTLE_S + guided::MEASURE_S);
     let next = test.advance(80.0).expect("a second position");
-    app.session.move_to(80.0, Position::DialUp, next).unwrap();
+    app.bench
+        .session
+        .move_to(80.0, Position::DialUp, next)
+        .unwrap();
     test.tick(80.0);
     test.tick(80.0 + guided::SETTLE_S + guided::MEASURE_S);
-    app.session
+    app.bench
+        .session
         .recorder
         .as_mut()
         .unwrap()
@@ -416,7 +423,7 @@ fn a_positions_test_take_lists_its_measured_stretches() {
     app.bench.test.guided.as_mut().unwrap().readings = Some(Vec::new());
     app.save_into(&base.join("saved"));
     app.wait_for_save();
-    let dir = app.session.saved_to().unwrap().to_path_buf();
+    let dir = app.bench.session.saved_to().unwrap().to_path_buf();
     let kept: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join(guided::RESULTS_FILE)).unwrap())
             .unwrap();
@@ -463,7 +470,7 @@ fn a_saved_take_brings_back_its_calibre_and_positions() {
     let base = std::env::temp_dir().join(format!("tg-app-sidecar-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let mut app = synthetic(5.0, 0.0);
-    app.session.listen();
+    app.bench.session.listen();
     app.bench.take.watch = "Test Watch".into();
     app.cal.user.put_custom(calibre_ui::custom(
         "Bench Calibre",
@@ -481,8 +488,8 @@ fn a_saved_take_brings_back_its_calibre_and_positions() {
         |_| 0.0,
     );
     let info = app.info("test", 48000, 16);
-    app.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
-    app.session.set_settle_s(SETTLE_S);
+    app.bench.session.recorder = Some(Recorder::start(&base.join("kept"), info).unwrap());
+    app.bench.session.set_settle_s(SETTLE_S);
     let third = audio.samples.len() / 3;
     // Each 30 s block arrives as its last frame is heard, as the
     // capture delivers sound, so the clock log reads as a real take's.
@@ -494,11 +501,14 @@ fn a_saved_take_brings_back_its_calibre_and_positions() {
     ];
     for (i, pos) in moves {
         if let Some((old, new)) = pos {
-            let r = app.session.recorder.as_mut().unwrap();
+            let r = app.bench.session.recorder.as_mut().unwrap();
             r.note(&format!("position {}", new.code())).unwrap();
-            app.session.move_to(i as f64 * 30.0, old, new).unwrap();
+            app.bench
+                .session
+                .move_to(i as f64 * 30.0, old, new)
+                .unwrap();
         }
-        let r = app.session.recorder.as_mut().unwrap();
+        let r = app.bench.session.recorder.as_mut().unwrap();
         r.write(&timegrapher_core::capture::Block {
             samples: audio.samples[i * third..(i + 1) * third].to_vec(),
             at: began + std::time::Duration::from_secs(30 * (i as u64 + 1)),
@@ -508,6 +518,7 @@ fn a_saved_take_brings_back_its_calibre_and_positions() {
     app.save_into(&base.join("saved"));
     app.wait_for_save();
     let saved = app
+        .bench
         .session
         .saved_to()
         .map(Path::to_path_buf)
@@ -546,7 +557,8 @@ fn a_saved_take_brings_back_its_calibre_and_positions() {
     // Painted over the last stretch: what was recorded is kept under
     // it, in the sound's seconds, as the recordings are listed; then
     // painted back, it goes.
-    app.session
+    app.bench
+        .session
         .paint(75.0, 85.0, Position::CrownLeft, Position::DialUp, 90.0);
     let recorded: Vec<_> = app
         .take_manifest()
@@ -562,7 +574,8 @@ fn a_saved_take_brings_back_its_calibre_and_positions() {
             ("DU".to_string(), Some(70.0), None)
         ]
     );
-    app.session
+    app.bench
+        .session
         .paint(75.0, 85.0, Position::DialUp, Position::DialUp, 90.0);
     assert!(app.take_manifest().recorded.is_empty());
 
@@ -588,14 +601,14 @@ fn a_saved_take_brings_back_its_calibre_and_positions() {
         (49.0, Some(28800))
     );
     assert_eq!(
-        again.session.stretches(),
+        again.bench.session.stretches(),
         [
             (0.0, Position::DialUp),
             (30.0, Position::DialDown),
             (60.0, Position::DialUp)
         ]
     );
-    assert_eq!(again.session.settles(), [(30.0, 40.0), (60.0, 70.0)]);
+    assert_eq!(again.bench.session.settles(), [(30.0, 40.0), (60.0, 70.0)]);
     assert_eq!(
         again.bench.recording.live.as_ref().unwrap().breaks(),
         &[30.0, 40.0, 60.0, 70.0]
@@ -840,11 +853,11 @@ fn a_folder_takes_later_files_land_where_they_start() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert_eq!(
-        app.session.stretches(),
+        app.bench.session.stretches(),
         [(0.0, Position::DialUp), (60.0, Position::DialDown)]
     );
     // Each file settles over its own start, as session reads it.
-    assert_eq!(app.session.settles(), [(0.0, 20.0), (60.0, 80.0)]);
+    assert_eq!(app.bench.session.settles(), [(0.0, 20.0), (60.0, 80.0)]);
     assert_eq!(app.bench.take.masked, [(65.0, 70.0)]);
     // A mask across the join is kept by both files, each its part.
     app.mask(55.0, 62.0);
@@ -1006,8 +1019,8 @@ fn a_dialog_starts_where_the_take_was_saved() {
     let mut app = synthetic(2.0, 0.0);
     assert_eq!(app.save_start(), PathBuf::from(&app.bench.keeping.save_dir));
     let saved = std::env::temp_dir().join("tg-app-saved-here").join("take");
-    let metadata = app.session.metadata_snapshot(app.save_metadata());
-    app.session.mark_saved(1.0, saved.clone(), metadata);
+    let metadata = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(1.0, saved.clone(), metadata);
     assert_eq!(app.save_start(), saved.parent().unwrap());
 }
 
@@ -1309,7 +1322,7 @@ fn a_recovered_take_with_no_first_position_starts_in_its_folders() {
         {"audio_s":90.0,"utc":"","text":"position CU"}]"#;
     let file = format!(r#"{{"position":"CU","lift_deg":52.0,"notes":{notes}}}"#);
     let app = TimegrapherApp::with_devices(Vec::new(), None);
-    let settle = app.session.settle_len();
+    let settle = app.bench.session.settle_len();
     let opened = |name: &str| {
         let dir = base.join(name);
         std::fs::create_dir_all(&dir).unwrap();
