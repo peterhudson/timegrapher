@@ -172,14 +172,13 @@ where
     }
 }
 
-/// Unix second `unix` on this computer's clock in `fmt`.
+/// Unix second `unix` on this computer's clock in `fmt`, rounded to the
+/// second as every time of day is ([`crate::time_of_day::local_in`]).
 fn clock<Tz: TimeZone>(unix: f64, fmt: &str, tz: &Tz) -> String
 where
     Tz::Offset: std::fmt::Display,
 {
-    tz.timestamp_opt(unix.floor() as i64, 0)
-        .single()
-        .map_or_else(String::new, |t| t.format(fmt).to_string())
+    crate::time_of_day::local_in(unix, tz).map_or_else(String::new, |t| t.format(fmt).to_string())
 }
 
 #[cfg(test)]

@@ -567,7 +567,8 @@ fn a_stopped_run_stops_counting_and_its_later_steps_read_not_run() {
             Some("Not run".into()),
             Some("Not run".into()),
         ]
-    );
+    ); // Rows and the runner agree: nothing more runs.
+    assert_eq!(next(&run, at(30.0)), Next::Done);
 }
 
 #[test]
@@ -617,4 +618,51 @@ fn a_run_id_that_isnt_one_never_becomes_a_path() {
             "{bad}"
         );
     }
+}
+
+#[test]
+fn save_plan_under_its_own_name_replaces_it_in_place() {
+    let mut s = PlanStore::default();
+    s.save(morning(), None).unwrap();
+    let mut other = morning();
+    other.name = "Evening".into();
+    s.save(other, None).unwrap();
+    for name in ["Morning Check", "morning check"] {
+        let mut edited = morning();
+        edited.name = name.into();
+        edited.steps.truncate(2);
+        s.save(edited, Some("Morning Check")).unwrap();
+        assert_eq!(s.plans.len(), 2, "{name}");
+        assert_eq!(s.plans[0].name, name);
+        assert_eq!(s.plans[0].steps.len(), 2);
+        // The sheet opened on the name it now has.
+        s.plans[0].name = "Morning Check".into();
+    }
+}
+
+#[test]
+fn a_plans_file_with_two_plans_of_one_name_is_refused() {
+    let d = scratch("twice");
+    let p = d.join(store::STORE_FILE);
+    let mut s = PlanStore::default();
+    let mut a = morning();
+    a.name = "Morning".into();
+    let mut b = morning();
+    b.name = " morning".into();
+    s.plans = vec![a, b];
+    fs::create_dir_all(&d).unwrap();
+    fs::write(&p, serde_json::to_string(&s).unwrap()).unwrap();
+    let e = PlanStore::load_from(&p).unwrap_err();
+    assert!(e.ends_with("two plans are called \"morning\""), "{e}");
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_rows_time_of_day_rounds_to_the_second_as_the_strip_does() {
+    // Ends at 10:40:59.6: "Done 10:41", as the strip's cursor reads 10:41:00.
+    let state = RowState::Done {
+        ended_unix: at(1.0) + 40.0 * 60.0 + 59.6,
+        length_s: 60.0,
+    };
+    assert_eq!(words::row_state_utc(state), "Done 10:41 · 1:00");
 }
