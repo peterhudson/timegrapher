@@ -110,6 +110,10 @@ pub(crate) struct Controller {
     /// Where this controller last left each servo it drove or recentred,
     /// with its turns known: the count read then.
     left: Vec<(u8, u16)>,
+    /// The correction each servo had before a forget of its turns that
+    /// didn't finish: written back, not read afresh, on the next try, as
+    /// the one read then may be the recentre's (Norm 174 on #3052).
+    kept: Vec<(u8, u16)>,
 }
 
 impl Controller {
@@ -119,6 +123,7 @@ impl Controller {
             touched: Vec::new(),
             stop: None,
             left: Vec::new(),
+            kept: Vec::new(),
         }
     }
 
@@ -251,14 +256,28 @@ impl Controller {
     /// sure to match it (#3056): unless it reads where this controller
     /// left it (within [`LEFT_COUNTS`], in plain counts, so a nudge across
     /// the seam counts as moved), it may have been turned by hand across
-    /// the seam while limp, so it forgets its turns first.
+    /// the seam while limp, so it forgets its turns first. A forget that
+    /// didn't finish is finished first, with the correction kept from
+    /// before it, and the servo isn't driven until one has. Not caught: a
+    /// hand turn of whole turns that ends within [`LEFT_COUNTS`] of where
+    /// it was left.
     fn turns_known(&mut self, id: u8) -> Result<u16> {
         let present = self.read(id)?;
         let left = self.left.iter().find(|l| l.0 == id).map(|l| l.1);
-        if left.is_some_and(|l| present.abs_diff(l) <= LEFT_COUNTS) {
+        let unfinished = self.kept.iter().any(|k| k.0 == id);
+        if !unfinished && left.is_some_and(|l| present.abs_diff(l) <= LEFT_COUNTS) {
             return Ok(present);
         }
-        self.bus.forget_turns(id)?;
+        let correction = match self.kept.iter().find(|k| k.0 == id) {
+            Some(k) => k.1,
+            None => {
+                let c = self.bus.position_correction(id)?;
+                self.kept.push((id, c));
+                c
+            }
+        };
+        self.bus.forget_turns(id, correction)?;
+        self.kept.retain(|k| k.0 != id);
         let present = self.read(id)?;
         self.leave(id, present);
         Ok(present)
@@ -316,6 +335,11 @@ impl Controller {
     fn recentre(&mut self, id: u8, axis: &Axis) -> Result<Axis> {
         if !self.touched.contains(&id) {
             self.touched.push(id);
+        }
+        // The zero and limits are in the frame from before a forget
+        // that didn't finish: put it back first.
+        if self.kept.iter().any(|k| k.0 == id) {
+            self.turns_known(id)?;
         }
         let raw = self.read(id)?;
         let value = self.bus.centre_here(id)?.value;

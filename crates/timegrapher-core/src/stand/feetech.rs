@@ -445,18 +445,27 @@ impl<S: ByteStream> Bus<S> {
     /// clears that count, and writing the correction it replaced back puts
     /// the reading where it was, to the count (bench, #3056; rewriting the
     /// correction alone doesn't clear it). Torque stays off. Two EPROM
-    /// writes, inside one unlock.
-    pub(crate) fn forget_turns(&mut self, id: u8) -> Result<()> {
+    /// writes, inside one unlock. `correction` is the one to keep, read
+    /// with [`Bus::position_correction`] before the first try: it is
+    /// written back whatever the recentre answered (a lost reply needn't
+    /// mean the recentre didn't land, and writing it back is harmless if
+    /// it didn't), so a caller that keeps it can try again and lose
+    /// nothing (Norm 174 on #3052).
+    pub(crate) fn forget_turns(&mut self, id: u8, correction: u16) -> Result<()> {
         check_id(id)?;
-        let correction = self.read_word(id, register::POSITION_CORRECTION)?.value;
         self.write(id, register::LOCK, &[0])?;
         let centred = self.write(id, register::TORQUE_ENABLE, &[register::CENTRE_HERE]);
-        let restored = centred
-            .and_then(|_| self.write(id, register::POSITION_CORRECTION, &word_bytes(correction)));
+        let restored = self.write(id, register::POSITION_CORRECTION, &word_bytes(correction));
         let locked = self.write(id, register::LOCK, &[1]);
+        centred?;
         restored?;
         locked?;
         Ok(())
+    }
+
+    /// The position correction register's word on `id`, as it stands.
+    pub(crate) fn position_correction(&mut self, id: u8) -> Result<u16> {
+        Ok(self.read_word(id, register::POSITION_CORRECTION)?.value)
     }
 
     /// Send one packet and read its reply, which must come from `id` and

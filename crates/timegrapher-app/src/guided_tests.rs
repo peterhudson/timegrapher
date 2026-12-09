@@ -2699,3 +2699,16 @@ fn only_the_position_tests_measure_their_last_again() {
     let complication = whole(Test::complication(Position::DialUp).timed(20.0, 60.0));
     assert_eq!(complication.last_again(), None);
 }
+
+/// Measured again (#3012), the last position's stand note goes with
+/// the reading it spoke of; the notes before it stay.
+#[test]
+fn measuring_the_last_again_forgets_its_stand_note() {
+    let mut t = ended_whole(20.0, 60.0);
+    t.note_stand(4, "CL moved".into());
+    t.note_stand(5, "CR moved".into());
+    assert_eq!(t.stand_notes().count(), 2);
+    t.take_carries_on = true;
+    assert!(t.measure_last_again(700.0));
+    assert_eq!(t.stand_notes().collect::<Vec<_>>(), ["CL moved"]);
+}

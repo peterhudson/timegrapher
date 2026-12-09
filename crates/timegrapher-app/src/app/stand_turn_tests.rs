@@ -122,6 +122,10 @@ fn run_through(app: &mut TimegrapherApp, n: usize) -> f64 {
             "position {i} measured"
         );
         if i + 1 < n {
+            // Asked to turn on: no Start until the stand is there.
+            let test = app.bench.test.guided.as_mut().unwrap();
+            assert_eq!(test.tick(t), guided::Phase::Moving, "turning on from {i}");
+            assert_eq!(test.stand_fault, None);
             follow_until(app, t, |a| !moving(a) && test_of(a).step == i + 1);
             assert_eq!(
                 app.bench.take.position,

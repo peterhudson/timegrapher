@@ -406,7 +406,8 @@ fn forgetting_the_turns_keeps_the_reading() {
     c.recentre(ROTATION, &axis).unwrap();
     assert!(bus.bus().turn_by_hand_across(ROTATION, 3000, -1));
     let mut raw = Bus::new(bus.clone());
-    raw.forget_turns(ROTATION).unwrap();
+    let correction = raw.position_correction(ROTATION).unwrap();
+    raw.forget_turns(ROTATION, correction).unwrap();
     assert_eq!(bus.bus().position(ROTATION), Some(3000));
     assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
     raw.set_goal_position(ROTATION, 3000).unwrap();
@@ -443,4 +444,98 @@ fn a_nudge_across_the_seam_is_forgotten_first() {
         .iter()
         .any(|w| w.0 == register::LOCK));
     assert!(bus.bus().longest_way(ROTATION).unwrap() <= 10);
+}
+
+/// A stand hand-turned across the seam, ready for a forget: the
+/// rotation servo recentred once (a correction to keep), then turned by
+/// hand to 3000.
+fn turned_across_after_a_recentre() -> (SharedSim, Controller) {
+    let bus = sim(1234);
+    let mut c = controller(&bus);
+    let axis = Axis::new(
+        Role::Rotation,
+        Direction::Forward,
+        2048,
+        Limits::new(-90.0, 90.0).unwrap(),
+    )
+    .unwrap();
+    c.recentre(ROTATION, &axis).unwrap();
+    assert!(bus.bus().turn_by_hand_across(ROTATION, 3000, -1));
+    let fresh = controller(&bus);
+    (bus, fresh)
+}
+
+/// The recentre's reply lost while a servo forgets its turns: the move
+/// fails, and the next one puts the old correction back, so the reading
+/// is the one from before, to the count, and the move goes where its
+/// zero says (Norm 174 on #3052).
+#[test]
+fn a_lost_reply_while_forgetting_keeps_the_frame() {
+    use crate::stand::feetech::sim::Fault;
+    let (bus, mut c) = turned_across_after_a_recentre();
+    // Replies: the present read, the correction read, the unlock, then
+    // the recentre's, lost.
+    for _ in 0..3 {
+        bus.bus().queue_fault(Fault::Noise(vec![]));
+    }
+    bus.bus().queue_fault(Fault::Drop);
+    assert!(c.run(ROTATION, &to(3100)).is_err());
+    assert_eq!(
+        bus.bus().position(ROTATION),
+        Some(3000),
+        "written back at once"
+    );
+    // From 3000 in the old frame, 100 counts; from the recentre's, 1052.
+    c.run(ROTATION, &to(3100)).unwrap();
+    assert_eq!(bus.bus().longest_way(ROTATION), Some(100), "the frame kept");
+}
+
+/// The write-back lost on the way: the next try writes the correction
+/// kept from before, not the recentre's it would read then.
+#[test]
+fn a_lost_write_back_keeps_the_frame() {
+    use crate::stand::feetech::sim::Fault;
+    let (bus, mut c) = turned_across_after_a_recentre();
+    // The present read, the correction read, the unlock, the recentre,
+    // then the write-back, unheard.
+    for _ in 0..4 {
+        bus.bus().queue_fault(Fault::Noise(vec![]));
+    }
+    bus.bus().queue_fault(Fault::Unheard);
+    assert!(c.run(ROTATION, &to(3100)).is_err());
+    assert_ne!(
+        bus.bus().position(ROTATION),
+        Some(3000),
+        "the frame shifted"
+    );
+    // From 3000 in the old frame, 100 counts; from the recentre's, 1052.
+    c.run(ROTATION, &to(3100)).unwrap();
+    assert_eq!(
+        bus.bus().longest_way(ROTATION),
+        Some(100),
+        "the frame put back"
+    );
+}
+
+/// With the write-back lost, a Set Up recentre puts the old frame back
+/// before it moves the zero.
+#[test]
+fn a_recentre_after_an_unfinished_forget_keeps_the_frame() {
+    use crate::stand::feetech::sim::Fault;
+    let (bus, mut c) = turned_across_after_a_recentre();
+    for _ in 0..4 {
+        bus.bus().queue_fault(Fault::Noise(vec![]));
+    }
+    bus.bus().queue_fault(Fault::Unheard);
+    assert!(c.run(ROTATION, &to(3100)).is_err());
+    let axis = Axis::new(
+        Role::Rotation,
+        Direction::Forward,
+        2048,
+        Limits::new(-90.0, 90.0).unwrap(),
+    )
+    .unwrap();
+    let moved = c.recentre(ROTATION, &axis).unwrap();
+    // The zero moves by the shift from the old frame's 3000 to the middle.
+    assert_eq!(moved, axis.recentred(3000, 2048));
 }

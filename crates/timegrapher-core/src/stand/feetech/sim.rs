@@ -45,6 +45,9 @@ pub(crate) enum Fault {
     Noise(Vec<u8>),
     /// The reply comes signed with another ID.
     SignAs(u8),
+    /// The instruction itself is lost on the way: nothing is done and
+    /// nothing answers. Taken in turn with the replies' faults.
+    Unheard,
 }
 
 /// One simulated servo.
@@ -290,6 +293,10 @@ impl SimBus {
         let Some((id, op, params)) = parse(bytes) else {
             return;
         };
+        if matches!(self.faults.front(), Some(Fault::Unheard)) {
+            self.faults.pop_front();
+            return;
+        }
         let broadcast = id == BROADCAST_ID;
         let mut replies = Vec::new();
         for s in self.servos.iter_mut().filter(|s| broadcast || s.id == id) {
@@ -317,7 +324,7 @@ impl SimBus {
 
     fn queue_reply(&mut self, mut bytes: Vec<u8>) {
         match self.faults.pop_front() {
-            Some(Fault::Drop) => return,
+            Some(Fault::Drop | Fault::Unheard) => return,
             Some(Fault::BadChecksum) => {
                 let last = bytes.len() - 1;
                 bytes[last] = bytes[last].wrapping_add(1);
