@@ -255,6 +255,35 @@ fn plus_makes_the_angle_the_rows_show_go_up() {
 }
 
 #[test]
+fn a_reversed_servo_goes_on_at_the_angle_it_was_left_at() {
+    // Vernon 253: a rotation kept Reversed (It Went the Other Way on
+    // Check) reads its angle the same way after the sheet is opened again.
+    let p = scratch("reversed");
+    let bus = SharedSim::new(SimBus::new(vec![
+        SimServo::new(LOW, 2048),
+        SimServo::new(HIGH, 2048),
+    ]));
+    let mut s = set_up_over(&bus, &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.keep(|k| k.rotation.direction = Some(Direction::Reversed))
+        .unwrap();
+    s.built_differently().unwrap();
+    jog_by(&mut s, Role::Rotation, 90.0);
+    s.teach(Position::H9).unwrap();
+    let before = s.angles().unwrap();
+    assert!(near(before, [90.0, 0.0]), "{before:?}");
+    drop(s);
+    let mut s = set_up_over(&bus, &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.built_differently().unwrap();
+    let after = s.angles().unwrap();
+    assert!(near(after, before), "{before:?} then {after:?}");
+    s.jog(Role::Rotation, 1.0).unwrap();
+    let up = s.angles().unwrap();
+    assert!((up[0] - before[0] - 1.0).abs() < 0.1, "{up:?}");
+}
+
+#[test]
 fn a_jog_that_would_leave_too_little_of_a_turn_is_refused_and_moves_nothing() {
     let p = scratch("wide");
     let (bus, mut s) = teaching([2048, 2048], &p);
