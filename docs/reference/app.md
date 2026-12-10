@@ -795,7 +795,7 @@ newest first, each with when it began and what it measured ("6
 positions", or "Dial Up only" for a test stopped early), and **From a
 File…** below them loads saved results instead. Start Test is greyed
 out, its hover saying why, until one is picked. With no watch, **Load
-Full-Wind Results…** loads the full-wind half from a file. Then **Settle** and **Each Position** (the seconds the watch
+Full Wind…** loads the full-wind half from a file. Then **Settle** and **Each Position** (the seconds the watch
 settles after each turn and is then measured: 20 s and 60 s unless set
 otherwise, kept between runs, 5 to 600 s and 20 to 3600 s; each is a
 field to type in with a menu of common times beside it, 10, 20, 30 and
@@ -985,7 +985,7 @@ full-wind test against it. They are greyed with
 keeps the same results as `positions-test.json` in its folder. 24 hours
 after winding, with the watch neither wound nor worn since, pick that
 test in Compare With (or, from a file, **From a File…** there, or **Load
-Full-Wind Results…** with no watch; a take picked there is read at its
+Full Wind…** with no watch; a take picked there is read at its
 own beat rate, never the Bench's, and at the lift on show where it is of
 the same watch, kept in its folder or named for it; a take of another
 watch keeps its own lift, core `library::beside_settings`, #2879): the
