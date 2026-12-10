@@ -24,6 +24,15 @@
 //! counts each time its position is read ([`SimBus::set_sag`]), as a tilt
 //! servo under a watch head does (#3059).
 //!
+//! The running speed (address 46) means what the phase byte (address 18)
+//! says: a speed of 0 stops a servo whose phase doesn't make 0 its top
+//! speed, and it then doesn't move to its goal. A new servo's phase makes
+//! 0 its top speed, as a real STS3215 moved at its top speed with 0 there
+//! (bench session on #3052); which unit its phase sets isn't known from
+//! the bench yet, so tests set each ([`SimBus::set_phase`]). The goal is
+//! still reached at once, at any speed; the speed each move went at is
+//! kept ([`SimBus::last_speed`]). The speed goes back to 0 at power off.
+//!
 //! Faults to test the driver's checks can be queued: a dropped reply, a
 //! corrupted checksum, stray bytes before the header, and status bits.
 
@@ -80,7 +89,12 @@ pub(crate) struct SimServo {
     sag_per_read: u16,
     /// Counts of sag still to come (+ up).
     sagging: i16,
+    /// The running speed register when it last moved to a goal.
+    last_speed: Option<u16>,
 }
+
+/// Phase bit 3 (the ST table, section 2.4): a speed of 0 is the top speed.
+const ZERO_IS_TOP: u8 = 0x08;
 
 impl SimServo {
     /// A servo as it comes from the factory with ID `id`, its shaft at raw
@@ -101,7 +115,9 @@ impl SimServo {
             sag: 0,
             sag_per_read: 0,
             sagging: 0,
+            last_speed: None,
         };
+        servo.registers[usize::from(register::PHASE)] = ZERO_IS_TOP;
         servo.set_word(register::PRESENT_POSITION, position);
         servo.set_word(register::GOAL_POSITION, position);
         servo
@@ -156,7 +172,10 @@ impl SimServo {
                 self.saved_id = self.id;
             }
         }
-        if touched(register::GOAL_POSITION) || touched(register::TORQUE_ENABLE) {
+        if touched(register::GOAL_POSITION)
+            || touched(register::TORQUE_ENABLE)
+            || touched(register::GOAL_SPEED)
+        {
             self.follow_goal();
         }
         if was_on && !self.torque_on() && self.sag != 0 {
@@ -216,11 +235,16 @@ impl SimServo {
     }
 
     /// With torque on, the servo goes to its goal, the long way round by
-    /// any turns it was turned through by hand.
+    /// any turns it was turned through by hand, unless its speed is a stop.
     fn follow_goal(&mut self) {
-        if self.torque_on() {
+        let speed = self.word(register::GOAL_SPEED);
+        let stops = speed == 0 && self.registers[usize::from(register::PHASE)] & ZERO_IS_TOP == 0;
+        if self.torque_on() && !stops {
             let goal = self.word(register::GOAL_POSITION);
             let present = self.word(register::PRESENT_POSITION);
+            if goal != present || self.turns != 0 {
+                self.last_speed = Some(speed);
+            }
             let way = i32::from(goal) - i32::from(present) - self.turns * i32::from(COUNTS);
             self.longest = self.longest.max(way.unsigned_abs());
             self.turns = 0;
@@ -325,10 +349,28 @@ impl SimBus {
             s.registers[usize::from(register::ID)] = s.saved_id;
             s.registers[usize::from(register::LOCK)] = 1;
             s.registers[usize::from(register::TORQUE_ENABLE)] = 0;
+            s.set_word(register::GOAL_SPEED, 0);
             let present = s.word(register::PRESENT_POSITION);
             s.set_word(register::GOAL_POSITION, present);
         }
         self.pending.clear();
+    }
+
+    /// Give the servo now on `id` the phase byte `phase` (EPROM, as if
+    /// set at the factory or with Feetech's own tool).
+    pub(crate) fn set_phase(&mut self, id: u8, phase: u8) {
+        if let Some(s) = self.servo_mut(id) {
+            s.registers[usize::from(register::PHASE)] = phase;
+        }
+    }
+
+    /// The running speed register of the servo now on `id` when it last
+    /// moved to a goal; `None` if it hasn't moved.
+    pub(crate) fn last_speed(&self, id: u8) -> Option<u16> {
+        self.servos
+            .iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.last_speed)
     }
 
     /// The torque register of the servo now on `id`.

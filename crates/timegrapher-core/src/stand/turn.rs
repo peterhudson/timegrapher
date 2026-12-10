@@ -41,7 +41,7 @@ use crate::session::Position;
 use crate::stop::Stop;
 
 use super::bench::load_store;
-use super::controller::{ControlError, Controller};
+use super::controller::{ControlError, Controller, Pace};
 use super::geometry::{
     upright, Angles, Axis, Limits, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
     EDGE_SLACK_DEG,
@@ -587,7 +587,11 @@ pub(crate) fn ordered_move(
         let from_raw = ctl.read(id)?;
         let mv = plan(axis, from_raw, deg)?;
         let driven = !there(&mv);
-        let to_raw = if driven { ctl.run(id, &mv)? } else { from_raw };
+        let to_raw = if driven {
+            ctl.run(id, &mv, Pace::Turn)?
+        } else {
+            from_raw
+        };
         legs.push(Leg {
             role,
             from_raw,
