@@ -237,6 +237,12 @@
      "constants": 0,
      "defaults": 0
     },
+    "crates/timegrapher-app/src/soak.rs": {
+     "bounds": 0,
+     "comparisons": 0,
+     "constants": 1,
+     "defaults": 0
+    },
     "crates/timegrapher-app/src/span.rs": {
      "bounds": 0,
      "comparisons": 4,
@@ -295,7 +301,7 @@
    "total": {
     "bounds": 109,
     "comparisons": 92,
-    "constants": 114,
+    "constants": 115,
     "defaults": 2
    }
   },
