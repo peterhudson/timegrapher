@@ -121,20 +121,26 @@ on to the tilt servo. Name each cable by these names, never "the servo
 cable".
 
 - **The wind** is the rotation angle with its full turns. Every degree of
-  rotation winds the **tilt cable** round the rotation axis by that much,
-  and unwinding is turning back the same way. The microphone cable winds
+  rotation winds the **tilt cable** round the rotation axis by that much.
+  **Unwinding** is rotating the opposite way: anticlockwise, as seen from
+  the front, from a + wind; clockwise from a − wind. The microphone cable winds
   with it too, but it is long and slack; the tilt cable is short and
   springy and is the one at risk.
 - **The tilt cable sets how far the rotation can go**: each way, the
-  rotation stops before the tilt cable is taut. The tilt cable can't slide
+  rotation stops before the tilt cable is taut. The rotation's limits lie
+  inside the tilt cable's reach each way **and** span less than a full
+  turn in all, whichever is tighter (section 5b). The tilt cable can't slide
   freely round things: it must never wrap round the **controller cable**
   or the **riser**, and on rare moves it can snag on the **cradle**.
-- **The wind is state the stand keeps and never forgets**: through a
-  restart, a crash and power off. It is known only by following every
-  move (section 5b); a count of one turn can't tell it. If it is
-  ever not known, nothing moves until a person unwinds the stand by eye to
-  6D with no cable wrapped round anything, and the stand is told it is at
-  6D (#3099). A guessed wind is never used.
+- **The wind is physical, and the software must never lose track of it**:
+  the cables stay wound through a restart, a crash and power off. Software
+  knows it from a servo's count only inside set limits (less than a full
+  turn) and only if nothing turned the stand while not followed (a hand
+  move, a move while off); otherwise only by following every move
+  (section 5b, #3099). If it is ever not known, nothing moves until a
+  person unwinds the stand by eye to 6D with the tilt cable wrapped round
+  nothing, and the stand is told it is at 6D. A guessed wind is never
+  used.
 - Words: the tilt cable is **wound** (+ clockwise, − anticlockwise, with
   full turns) or **unwound**; it **pulls** or is **taut**; it is
   **wrapped round** the riser or the controller cable; it **snags** on the
