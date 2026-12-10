@@ -1,0 +1,354 @@
+//! The Test Plan pane (#3062, pick 1A; A3): the plan picked, its steps
+//! in order with where each stands, and the toolbar that picks, makes and
+//! edits plans and sets one up on a clear Bench. Running a plan is A4's.
+//!
+//! Plans are kept app-wide, in core's store ([`plan::store::PlanStore`]),
+//! so one plan runs on any watch; the plan picked is the bench's. Every
+//! word and every step's state is core's ([`plan::words`],
+//! [`plan::row_before_start`]); this lays them out.
+
+use super::*;
+use std::path::PathBuf;
+use timegrapher_core::plan::{self, store::PlanStore, words, Plan};
+
+/// The window width under which a step's state moves under its settings
+/// line, rather than at the row's right (the spec: at 2560 and 1000 it
+/// sits at the right; below 1000 it moves under, never cut).
+pub(super) const STATE_BESIDE_MIN_W: f32 = 1000.0;
+/// The room a row gives its number and mark, points.
+const NUMBER_W: f32 = 40.0;
+/// The gap between a row's name and its state, points.
+const STATE_GAP: f32 = 24.0;
+/// A step's name, and its settings and state under it, points.
+const NAME_PT: f32 = 14.0;
+const SMALL_PT: f32 = 12.0;
+
+/// Start Plan's hover with a stand set up, until the plan runner (A4)
+/// starts a plan: the button is greyed, saying so.
+pub(super) const NOT_BUILT_YET: &str =
+    "Running a plan comes in a later build. For now a plan can be made, edited and set up";
+
+/// The Plan menu's words with no plan picked.
+const CHOOSE_A_PLAN: &str = "Choose a Plan";
+/// Edit Steps… and New Test's hover, greyed, with no plan picked.
+pub(super) const NO_PLAN: &str =
+    "Choose a plan in the Plan menu first, or make one there with New Plan…";
+/// The pane's words with no plan kept.
+const NO_PLANS_KEPT: &str =
+    "No plan kept yet. Choose New Plan… in the Plan menu to make one: its steps run in turn on \
+     a stand, after one full wind.";
+
+/// The plans kept, app-wide, and the Edit Plan sheet while it is open.
+pub(super) struct Plans {
+    /// Where they are kept (`plans.json` in the settings folder); none
+    /// where there is no settings folder, and in tests until one is given.
+    pub(super) path: Option<PathBuf>,
+    /// As last read or written.
+    pub(super) kept: Result<PlanStore, String>,
+    /// The Edit Plan sheet, while it is open.
+    pub(super) sheet: Option<plan_sheet::Sheet>,
+}
+
+impl Default for Plans {
+    fn default() -> Self {
+        Plans {
+            path: None,
+            kept: Ok(PlanStore::default()),
+            sheet: None,
+        }
+    }
+}
+
+impl Plans {
+    /// The plans at `path`, read now.
+    pub(super) fn at(path: Option<PathBuf>) -> Plans {
+        let mut p = Plans {
+            path,
+            ..Plans::default()
+        };
+        p.read();
+        p
+    }
+
+    /// Read the plans again from where they are kept.
+    pub(super) fn read(&mut self) {
+        self.kept = self
+            .path
+            .as_deref()
+            .map_or_else(|| Ok(PlanStore::default()), PlanStore::load_from);
+    }
+
+    /// The plans kept, in the Plan menu's order; none where they couldn't
+    /// be read.
+    pub(super) fn list(&self) -> &[Plan] {
+        self.kept.as_ref().map_or(&[], |s| &s.plans)
+    }
+}
+
+impl TimegrapherApp {
+    /// The plan the bench's Test Plan pane shows: the one picked in its
+    /// Plan menu, else the first kept.
+    pub(super) fn plan_picked(&self) -> Option<&Plan> {
+        let kept = self.plans.kept.as_ref().ok()?;
+        self.bench
+            .test
+            .plan
+            .as_deref()
+            .and_then(|n| kept.get(n))
+            .or_else(|| kept.plans.first())
+    }
+
+    /// The pane's toolbar: Plan, Edit Steps…, New Test or Cancel Test, and
+    /// its "?".
+    pub(super) fn plan_tools(&mut self, ui: &mut egui::Ui, title: &str) {
+        theme::pane_toolbar(ui, title, &help::TEST_PLAN, |ui| {
+            self.plan_settings(ui);
+        });
+    }
+
+    fn plan_settings(&mut self, ui: &mut egui::Ui) {
+        let picked = self.plan_picked().map(|p| p.name.clone());
+        let names: Vec<String> = self.plans.list().iter().map(|p| p.name.clone()).collect();
+        let mut pick = None;
+        let mut new_plan = false;
+        theme::tool_field(
+            ui,
+            "Plan",
+            "The plan to run, from the plans kept on this computer; New Plan… makes one",
+            |ui| {
+                egui::ComboBox::from_id_salt("test plan")
+                    .selected_text(picked.as_deref().unwrap_or(CHOOSE_A_PLAN))
+                    .show_ui(ui, |ui| {
+                        for n in &names {
+                            if ui.selectable_label(picked.as_ref() == Some(n), n).clicked() {
+                                pick = Some(n.clone());
+                            }
+                        }
+                        if !names.is_empty() {
+                            ui.separator();
+                        }
+                        if ui.selectable_label(false, "New Plan…").clicked() {
+                            new_plan = true;
+                        }
+                    });
+            },
+        );
+        if let Some(n) = pick {
+            self.bench.test.plan = Some(n);
+        }
+        if new_plan {
+            self.plans.sheet = Some(plan_sheet::Sheet::new_plan());
+        }
+        theme::bar_gap(ui);
+        let none = picked.is_none().then_some(NO_PLAN);
+        if theme::tool_words_button(
+            ui,
+            "Edit Steps…",
+            "Change the plan's name and its steps",
+            none,
+        ) {
+            if let Some(p) = self.plan_picked() {
+                self.plans.sheet = Some(plan_sheet::Sheet::edit(p));
+            }
+        }
+        if !self.test_listening() {
+            theme::bar_gap(ui);
+            if self.ready_test() == Some(NewTake::TestPlan) {
+                if theme::tool_word_button(
+                    ui,
+                    Icon::Back,
+                    "Cancel Test",
+                    "Leave the plan set up, with nothing started or kept",
+                    false,
+                    None,
+                ) {
+                    self.leave_ready_test();
+                }
+            } else if theme::tool_word_button(
+                ui,
+                Icon::Listen,
+                "New Test",
+                "Set the plan up on a clear Bench, then press Start Plan on the Listen card",
+                true,
+                none,
+            ) {
+                self.new_take(NewTake::TestPlan, false);
+            }
+        }
+    }
+
+    /// The pane: the plan's title line, what to do before the start, and
+    /// its steps.
+    pub(super) fn plan_pane(&mut self, ui: &mut egui::Ui) {
+        let pal = theme::pal(ui);
+        let names = self.position_names;
+        let window_w = ui.ctx().content_rect().width();
+        theme::scroll(egui::ScrollArea::vertical())
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(4.0);
+                if let Err(e) = &self.plans.kept {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("Couldn't read the plans kept: {e}"))
+                                .color(pal.text_secondary),
+                        )
+                        .wrap(),
+                    );
+                    return;
+                }
+                let Some(p) = self.plan_picked() else {
+                    ui.add(
+                        egui::Label::new(RichText::new(NO_PLANS_KEPT).color(pal.text_secondary))
+                            .wrap(),
+                    );
+                    return;
+                };
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(words::plan_title(p))
+                            .font(theme::semibold(15.0))
+                            .color(pal.text),
+                    )
+                    .wrap(),
+                );
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(words::BEFORE_START)
+                            .size(SMALL_PT)
+                            .color(pal.text_secondary),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(8.0);
+                let rows: Vec<StepRow> = (0..p.steps.len())
+                    .map(|i| StepRow {
+                        name: words::step_name(&p.steps[i]).to_string(),
+                        settings: words::settings_line(&p.steps[i], names),
+                        state: plan::row_before_start(p, i).map(words::row_state),
+                    })
+                    .collect();
+                step_rows(ui, &rows, window_w);
+            });
+    }
+}
+
+/// One step's row as the pane lays it out: its name, its settings on the
+/// small line under it, and its state.
+pub(super) struct StepRow {
+    pub(super) name: String,
+    pub(super) settings: String,
+    pub(super) state: Option<String>,
+}
+
+/// Whether the rows' states sit at their right: in a window
+/// [`STATE_BESIDE_MIN_W`] wide or wider, where the widest name and the
+/// widest state both fit whole beside each other in `avail`; otherwise
+/// each state goes under its settings line, so none is cut.
+pub(super) fn state_beside(ui: &egui::Ui, rows: &[StepRow], avail: f32, window_w: f32) -> bool {
+    let widest = |f: &dyn Fn(&StepRow) -> Vec<(&str, f32)>| {
+        rows.iter()
+            .flat_map(f)
+            .map(|(t, pt)| text_w(ui, t, pt))
+            .fold(0.0, f32::max)
+    };
+    let name_w = widest(&|r| vec![(&r.name, NAME_PT), (&r.settings, SMALL_PT)]);
+    let state_w = widest(&|r| r.state.iter().map(|s| (s.as_str(), SMALL_PT)).collect());
+    window_w >= STATE_BESIDE_MIN_W && NUMBER_W + name_w + STATE_GAP + state_w <= avail
+}
+
+fn text_w(ui: &egui::Ui, text: &str, pt: f32) -> f32 {
+    ui.painter()
+        .layout_no_wrap(
+            text.to_string(),
+            egui::FontId::proportional(pt),
+            egui::Color32::WHITE,
+        )
+        .size()
+        .x
+}
+
+/// The steps, one row each: its number, then its name over its settings,
+/// and its state at the right ([`state_beside`]) or under them, all
+/// wrapping rather than cut.
+fn step_rows(ui: &mut egui::Ui, rows: &[StepRow], window_w: f32) {
+    let pal = theme::pal(ui);
+    let avail = ui.available_width();
+    let beside = state_beside(ui, rows, avail, window_w);
+    let state_w = if beside {
+        rows.iter()
+            .filter_map(|r| r.state.as_deref())
+            .map(|s| text_w(ui, s, SMALL_PT))
+            .fold(0.0, f32::max)
+    } else {
+        0.0
+    };
+    for (i, r) in rows.iter().enumerate() {
+        let fill = if i % 2 == 0 {
+            ui.visuals().faint_bg_color
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        egui::Frame::new()
+            .fill(fill)
+            .inner_margin(egui::Margin::symmetric(0, 6))
+            .show(ui, |ui| {
+                ui.set_width(avail);
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(NUMBER_W, 18.0),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(format!("{}", i + 1)).color(pal.text_secondary));
+                        },
+                    );
+                    let name_w =
+                        (avail - NUMBER_W - if beside { STATE_GAP + state_w } else { 0.0 })
+                            .max(1.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(name_w, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(name_w);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&r.name).size(NAME_PT).color(pal.text),
+                                )
+                                .wrap(),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&r.settings)
+                                        .size(SMALL_PT)
+                                        .color(pal.text_secondary),
+                                )
+                                .wrap(),
+                            );
+                            if let (false, Some(s)) = (beside, &r.state) {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(s).size(SMALL_PT).color(pal.text_secondary),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                        },
+                    );
+                    if let (true, Some(s)) = (beside, &r.state) {
+                        ui.add_space(STATE_GAP);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(s).size(SMALL_PT).color(pal.text_secondary),
+                            )
+                            .wrap(),
+                        );
+                    }
+                });
+            });
+    }
+}
+
+#[cfg(test)]
+#[path = "test_plan_tests.rs"]
+mod tests;

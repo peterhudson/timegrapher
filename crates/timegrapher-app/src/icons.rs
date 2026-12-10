@@ -8,7 +8,7 @@ use eframe::egui::{self, epaint, Color32, Pos2, Rect, Shape, Stroke};
 use std::sync::OnceLock;
 
 /// Every icon, in the order of [`drawing`]'s arms.
-const ALL: [Icon; 89] = [
+const ALL: [Icon; 90] = [
     Icon::Readings,
     Icon::Watch,
     Icon::Strip,
@@ -33,6 +33,7 @@ const ALL: [Icon; 89] = [
     Icon::Stft,
     Icon::Wavelet,
     Icon::Reserve,
+    Icon::Plan,
     Icon::Microphone,
     Icon::Settings,
     Icon::Listen,
@@ -196,6 +197,10 @@ fn drawing(icon: Icon) -> &'static str {
         // A fuel gauge near empty: The power reserve, run down to the last.
         Icon::Reserve => {
             r#"<path d="M3.5 17a8.5 8.5 0 0 1 17 0"/><path d="M12 17l-5.2-4.4"/><circle cx="12" cy="17" r="1.3" fill="currentColor"/><path d="M5.2 9.6l1.2 1M18.8 9.6l-1.2 1M12 6.8v1.6"/><path d="M3 20.5h18"/>"#
+        }
+        // A run of dominoes: each test of a plan sets off the next, with nobody there to push.
+        Icon::Plan => {
+            r#"<path d="M2.5 21.5h19"/><rect x="3" y="9" width="4" height="12" rx=".8"/><path d="M9.2 21.3l1.6-11.4 3.9.6-1.6 11.4"/><path d="M14.8 21.4l4.6-9.6 3.4 1.7"/><g fill="currentColor" stroke="none"><circle cx="5" cy="12" r=".8"/><circle cx="5" cy="17.5" r=".8"/></g>"#
         }
         // An old studio microphone on its stand: Where the watch is heard. Drawn in brass, like the watch.
         Icon::Microphone => {

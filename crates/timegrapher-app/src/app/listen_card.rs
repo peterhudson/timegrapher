@@ -689,6 +689,8 @@ impl TimegrapherApp {
             {
                 self.stop_opening();
             }
+        } else if self.ready_test() == Some(NewTake::TestPlan) {
+            self.listen_start_plan(ui_b);
         } else if let Some(kind) = self.ready_test() {
             self.listen_start_test(ui_b, kind, length_hint);
         } else if self.test_listening() {
@@ -765,6 +767,26 @@ impl TimegrapherApp {
                     self.quick_listen(false);
                 }
             }
+        }
+    }
+
+    /// The Listen card's Start Plan, for a test plan set up (#3062):
+    /// greyed on a station with no stand, saying so; greyed with one too
+    /// until the plan runner (A4) starts a plan.
+    fn listen_start_plan(&mut self, ui_b: &mut egui::Ui) {
+        ui_b.add_enabled_ui(false, |ui| {
+            ui.add(theme::primary(ui, "Start Plan").min_size(Vec2::new(0.0, LISTEN_BUTTON)))
+        })
+        .inner
+        .on_disabled_hover_text(self.start_plan_why_not());
+    }
+
+    /// Why Start Plan can't start the plan set up.
+    pub(super) fn start_plan_why_not(&self) -> &'static str {
+        if self.station().stand.is_none() {
+            timegrapher_core::plan::words::NEEDS_STAND
+        } else {
+            test_plan_pane::NOT_BUILT_YET
         }
     }
 
@@ -1675,9 +1697,11 @@ impl TimegrapherApp {
                 self.leave_ready_test();
                 self.start_microphone();
             }
-            NewTake::Positions | NewTake::Poise | NewTake::Complication | NewTake::PowerReserve => {
-                self.get_ready(kind)
-            }
+            NewTake::Positions
+            | NewTake::Poise
+            | NewTake::Complication
+            | NewTake::PowerReserve
+            | NewTake::TestPlan => self.get_ready(kind),
         }
     }
 
@@ -1706,6 +1730,8 @@ impl TimegrapherApp {
         } else if kind == NewTake::Complication {
             // In the position the card shows: set it there first.
             self.reveal_pane(Pane::Complication);
+        } else if kind == NewTake::TestPlan {
+            self.reveal_pane(Pane::TestPlan);
         } else {
             self.reveal_pane(Pane::PowerReserve);
         }
@@ -1777,6 +1803,10 @@ impl TimegrapherApp {
         let Some(kind) = self.ready_test() else {
             return;
         };
+        // A plan is started by Start Plan, which the runner brings (A4).
+        if kind == NewTake::TestPlan {
+            return;
+        }
         self.find_full_wind();
         if self.start_test_why_not().is_some() {
             return;

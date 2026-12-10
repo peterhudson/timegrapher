@@ -792,6 +792,28 @@ fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
     ])
 }
 
+pub static TEST_PLAN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    use timegrapher_core::plan::words::{AFTER_RUN_DOWN, BEFORE_START};
+    worded(vec![
+        "Runs several tests in turn on a stand, unattended, after one full wind: each step \
+     keeps its own take."
+            .into(),
+        "## Steps".into(),
+        "1. Choose a plan in the Plan menu; New Plan… there makes one, and Edit Steps… \
+     changes its name and its steps."
+            .into(),
+        "2. New Test sets the plan up on a clear Bench.".into(),
+        format!("3. {BEFORE_START}"),
+        "## Notes".into(),
+        "- A plan turns the watch, so the station needs a stand set up.".into(),
+        "- A 24 Hours After step is due 24 h after winding.".into(),
+        format!("- {AFTER_RUN_DOWN}"),
+        "- Settle and Each Position are the Positions Test's own: a plan uses them as they \
+     are set there."
+            .into(),
+    ])
+});
+
 pub static COMPLICATION: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     use timegrapher_core::complication::DIFFERENCE_NAME;
     worded(vec![
@@ -1107,6 +1129,7 @@ mod tests {
                 "steadiness(Wavelet)",
                 own(&steadiness(steady::View::Wavelet)),
             ),
+            ("TEST_PLAN", own(&TEST_PLAN)),
             ("POSITIONS_TEST", own(&POSITIONS_TEST)),
             ("dynamic_poise(Crown)", own(dynamic_poise(Names::Crown))),
             ("dynamic_poise(HourUp)", own(dynamic_poise(Names::HourUp))),
