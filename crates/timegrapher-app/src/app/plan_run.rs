@@ -67,6 +67,10 @@ pub(super) struct Running {
     stopping: Option<f64>,
     /// Stop Plan… pressed on the Listen card, its question open.
     pub(super) stop_ask: bool,
+    /// Why the plan stopped on its own (a stand, no pair), said once the
+    /// stop is noted, after the take under way is saved, so the save's
+    /// own words don't hide it.
+    stop_why: Option<String>,
 }
 
 impl Running {
@@ -89,6 +93,12 @@ pub(super) fn plan_clock() -> f64 {
         return t;
     }
     guided::unix_now()
+}
+
+/// The plan stopping because its stand couldn't turn the watch, `why`
+/// as the stand gives it: one sentence for a hold and a test step.
+pub(super) fn stand_stopped(why: &str) -> String {
+    format!("The stand couldn't turn the watch: {why}. The plan stopped.")
 }
 
 /// `unix` seconds as a run file keeps a time, UTC.
@@ -168,6 +178,7 @@ impl TimegrapherApp {
             watch: w.watch.name.clone(),
             doing: None,
             stopping: None,
+            stop_why: None,
             stop_ask: false,
         });
         self.plan_tick_at(now);
@@ -242,6 +253,17 @@ impl TimegrapherApp {
     /// The guided test of step `i`: ended, its take kept, the step ends.
     fn follow_plan_test(&mut self, i: usize, now: f64) {
         self.plan_wind_h(i);
+        // The stand stopped part way (a limit, the encoder's seam, its
+        // controller gone): the test would wait for a hand, but nobody is
+        // watching a plan, so it stops saying why, as a hold's does
+        // (Walter 196 on #3095). The take so far is kept.
+        let fault = (self.bench.test.guided.as_ref())
+            .filter(|g| g.readings.is_none())
+            .and_then(|g| g.stand_fault.clone());
+        if let Some(why) = fault {
+            self.plan_doing(Doing::Test { i });
+            return self.stop_plan_because(now, stand_stopped(&why));
+        }
         let begun = self.bench.test.guided.is_some();
         let ended = begun && !self.guided_running() && !self.running() && !self.plan_saving();
         if ended {
@@ -296,8 +318,7 @@ impl TimegrapherApp {
                 }
                 Some(Err(why)) => {
                     drop(stand);
-                    self.error(format!("The stand couldn't turn the watch: {why}"));
-                    return self.stop_plan_at(now);
+                    return self.stop_plan_because(now, stand_stopped(&why));
                 }
             }
         } else if !ending {
@@ -428,8 +449,7 @@ impl TimegrapherApp {
     /// A 24 Hours After step `i` with no full-wind test of this run to set
     /// it against: the plan stops, saying so (Hugh 160 on #3095).
     fn plan_lacks_full_wind(&mut self, i: usize, now: f64) {
-        self.error(plan::words::no_pair_stopped(i));
-        self.stop_plan_at(now);
+        self.stop_plan_because(now, plan::words::no_pair_stopped(i));
     }
 
     /// The folder name, under the watch's `takes/`, of the take the step
@@ -512,8 +532,20 @@ impl TimegrapherApp {
         let stopped = store::update_run(&r.path, |run| run.stop(&at, take.as_deref()));
         match stopped {
             Ok(run) => r.run = run,
-            Err(e) => self.error(format!("Couldn't note that the plan stopped: {e}")),
+            Err(e) => return self.error(format!("Couldn't note that the plan stopped: {e}")),
         }
+        if let Some(why) = r.stop_why.take() {
+            self.error(why);
+        }
+    }
+
+    /// The plan stops on its own at `now`, `why` said once the stop is
+    /// noted ([`Self::finish_stop`]).
+    fn stop_plan_because(&mut self, now: f64, why: String) {
+        if let Some(r) = self.bench.test.plan_run.as_mut() {
+            r.stop_why.get_or_insert(why);
+        }
+        self.stop_plan_at(now);
     }
 
     /// Whether a step's take is being made now: a guided test under way,

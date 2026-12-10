@@ -636,8 +636,7 @@ pub fn needs_full_wind_before(plan: &Plan, i: usize) -> bool {
     let full = Step::PositionsTest {
         wind: Wind::FullWind,
     };
-    plan.steps.get(i).is_some_and(Step::waits_for_wind)
-        && !plan.steps[..i].contains(&full)
+    plan.steps.get(i).is_some_and(Step::waits_for_wind) && !plan.steps[..i].contains(&full)
 }
 
 /// The first step of `plan` that [`needs_full_wind_before`], from 0; none

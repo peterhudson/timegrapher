@@ -614,3 +614,39 @@ fn a_plan_waiting_through_move_watches_carries_on_where_its_watch_went() {
     let kept = store::load_run(&file.path()).unwrap();
     assert_eq!(kept.steps[1].began, b.run().steps[1].began);
 }
+
+/// A stand that stops part way through a test step (a limit or the
+/// encoder's seam missing a position) stops the plan, saying why, as a
+/// hold's stand failure does, keeping the take so far; nothing more
+/// starts (Walter 196 on #3095). The fault is set as the stand's thread
+/// gives it to the test.
+#[test]
+fn a_stand_stopping_in_a_test_step_stops_the_plan_saying_why() {
+    let mut b = bench("stand-stops", &[four_steps()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the first test began", |a| a.guided_running());
+    let why = "the stand's tilt servo is outside its limits";
+    b.app.bench.test.guided.as_mut().unwrap().stand_fault = Some(why.into());
+    b.until(T0 + 60.0, "the plan stopped", |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    assert_eq!(
+        b.app.message.as_ref().map(|m| m.0.as_str()),
+        Some(
+            "The stand couldn't turn the watch: the stand's tilt servo is outside its limits. \
+             The plan stopped."
+        )
+    );
+    assert!(!b.app.plan_running_at(T0 + 60.0));
+    assert!(b.run().steps[0].take.is_some(), "its take kept");
+    assert_eq!(b.kept_take(0).step, 1);
+    b.app.plan_tick_at(T0 + 120.0);
+    assert_eq!(b.run().steps[1].began, None, "nothing more starts");
+}
