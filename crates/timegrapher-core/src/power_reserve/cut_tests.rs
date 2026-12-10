@@ -78,7 +78,7 @@ fn resumed_to_sound_the_run_goes_on_and_the_cut_is_a_break() {
     assert_eq!(r.run_words(), "4 h 30 min");
     assert_eq!(
         r.breaks[0].text(),
-        "Not listened to for 2:00:00: the app wasn't running"
+        "Not listened to for 2:00:00 while the app wasn't running"
     );
 }
 
@@ -304,4 +304,71 @@ fn a_tests_run_time_holds_a_breaks_gap() {
     )
     .unwrap();
     assert!((r.run_s - (5000.0 + GAP)).abs() < 1e-6, "{}", r.run_s);
+}
+
+/// A watch silent for [`STOP_AFTER_S`] or more at the cut was heard to
+/// stop before it: the stop is known, so no range (Hugh 153, Norm 182).
+#[test]
+fn a_stop_heard_before_the_cut_is_no_range() {
+    let h = heard(&beats(&[(0.0, CUT_AT - STOP_AFTER_S - 1.0)]), BEAT_S);
+    let r = run(&h, Ending::Stopped, "DU").cut(&[cut()], None, &[cut()], None);
+    assert_eq!(r.stopped_unheard, None);
+    assert!(
+        r.ending_text().starts_with("No beat heard since "),
+        "{}",
+        r.ending_text()
+    );
+    assert!(!r.run_words().starts_with("between"));
+    // Exactly `STOP_AFTER_S` of silence before the cut is a heard stop.
+    let h = heard(&beats(&[(0.0, CUT_AT - STOP_AFTER_S)]), BEAT_S);
+    assert_eq!(h.last_s, Some(CUT_AT - STOP_AFTER_S));
+    let r = run(&h, Ending::Stopped, "DU").cut(&[cut()], None, &[cut()], None);
+    assert_eq!(r.stopped_unheard, None);
+    // Just under it, the stop may have come in the break: a range.
+    let h = heard(&beats(&[(0.0, CUT_AT - STOP_AFTER_S + 1.0)]), BEAT_S);
+    let r = run(&h, Ending::Stopped, "DU").cut(&[cut()], None, &[cut()], None);
+    assert!(r.stopped_unheard.is_some());
+}
+
+/// A cycled run's visit that holds a cut is split there: the first part
+/// ends at the cut, the second, of the same position, is measured from
+/// the restart (nothing turned, so no new Settle). Visits away from it
+/// stay as they were (Norm 180 on #3071).
+#[test]
+fn a_visit_holding_a_cut_is_split_there() {
+    let mut c = cycle::Cycle::start(&Position::ALL, 20.0, 60.0, 0.0).unwrap();
+    c.turned(80.0, 83.0); // to DD at 83, held through the cut
+    let h = heard(&beats(&[(0.0, 5000.0)]), BEAT_S);
+    let mut r = run(&h, Ending::ByHand, "");
+    c.keep(&mut r);
+    let r = r.cut(&[cut()], None, &[cut()], None);
+    let v = &r.cycle.as_ref().unwrap().visits;
+    assert_eq!(v.len(), 3, "{v:?}");
+    assert_eq!((v[0].position.as_str(), v[0].to_s), ("DU", Some(80.0)));
+    assert_eq!(
+        (
+            v[1].position.as_str(),
+            v[1].from_s,
+            v[1].measure_from_s,
+            v[1].to_s
+        ),
+        ("DD", 83.0, 103.0, Some(CUT_AT))
+    );
+    assert_eq!(
+        (
+            v[2].position.as_str(),
+            v[2].from_s,
+            v[2].measure_from_s,
+            v[2].to_s
+        ),
+        ("DD", CUT_AT, CUT_AT, None)
+    );
+    // A cut inside a Settle leaves the first part nothing to measure.
+    let c = cycle::Cycle::start(&Position::ALL, 20.0, 60.0, CUT_AT - 5.0).unwrap();
+    let mut r = run(&h, Ending::ByHand, "");
+    c.keep(&mut r);
+    let r = r.cut(&[cut()], None, &[cut()], None);
+    let v = &r.cycle.as_ref().unwrap().visits;
+    assert_eq!((v[0].measure_from_s, v[0].to_s), (CUT_AT, Some(CUT_AT)));
+    assert_eq!(v[1].measure_from_s, CUT_AT);
 }

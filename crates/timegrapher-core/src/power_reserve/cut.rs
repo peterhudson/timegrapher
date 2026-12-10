@@ -8,7 +8,7 @@
 //!   listed as a [`super::PAUSE_S`] stop: a pause that holds one is dropped.
 //! - Resumed to sound, the run goes on; its reserve is first beat to last
 //!   as ever.
-//! - Resumed to silence, the run listens [`super::STOP_AFTER_S`] from the restart
+//! - Resumed to silence, the run listens [`STOP_AFTER_S`] from the restart
 //!   before it ends ([`Heard::ending_since`]); a run of [`RUN_BEATS`]
 //!   rejoins it, as ever. If none comes, the watch stopped somewhere
 //!   between its last beat and the restart ([`Unheard`]), so the reserve
@@ -25,7 +25,7 @@
 // these are called by their tests alone.
 #![cfg_attr(not(test), allow(dead_code))]
 
-use super::{cycle, run_text, Ending, Results};
+use super::{cycle, run_text, Ending, Results, STOP_AFTER_S};
 use crate::breaks::Break;
 use crate::clock::ClockFit;
 use crate::session::Position;
@@ -61,11 +61,11 @@ pub struct RunBreak {
 }
 
 impl RunBreak {
-    /// The break in words: "Not listened to for 2:13:00: the app wasn't
-    /// running".
+    /// The break in words: "Not listened to for 2:13:00 while the app
+    /// wasn't running".
     pub(crate) fn text(&self) -> String {
         format!(
-            "Not listened to for {}: {}",
+            "Not listened to for {} while {}",
             crate::breaks::lost_text(self.gap_s),
             self.reason.text()
         )
@@ -132,8 +132,9 @@ impl Results {
     /// Call it after the run is read ([`super::of_test`]) and, for a cycled
     /// run, after [`cycle::Cycle::keep`]: a pause holding a cut is dropped,
     /// with its position. A watch that stopped (no beat for
-    /// [`super::STOP_AFTER_S`]) and was last heard before a cut stopped
-    /// unheard ([`Unheard`]).
+    /// [`STOP_AFTER_S`]) and was last heard less than [`STOP_AFTER_S`]
+    /// before a cut stopped unheard ([`Unheard`]); one silent that long
+    /// at the cut was heard to stop before it.
     pub(crate) fn cut(
         mut self,
         cuts: &[Break],
@@ -152,9 +153,14 @@ impl Results {
             })
             .collect();
         self.drop_pauses_at_cuts();
+        self.split_visits_at_cuts();
+        // A watch already silent for `STOP_AFTER_S` at the cut was heard
+        // to stop before it: that stop is known, no range (Hugh 153, Norm 182).
+        let last = self.last_beat_s;
         let restart = (self.ending == Ending::Stopped)
-            .then(|| cuts.iter().find(|b| b.audio_s >= self.last_beat_s))
-            .flatten();
+            .then(|| cuts.iter().find(|b| b.audio_s >= last))
+            .flatten()
+            .filter(|b| b.audio_s < last + STOP_AFTER_S);
         self.stopped_unheard = restart.map(|b| {
             let true_s = |t: f64| crate::clean::true_time(clock, breaks, t);
             Unheard {
@@ -189,6 +195,37 @@ impl Results {
                 let mut k = keep.iter();
                 c.pause_positions.retain(|_| *k.next().unwrap_or(&true));
             }
+        }
+    }
+
+    /// Split every visit of a cycled run that holds a cut into two
+    /// visits of its position, the first ending at the cut and the second
+    /// measured from the restart: nothing turned the watch, so no new
+    /// Settle, and a walk point (one visit, Norm 175 Q3) never spans the
+    /// break, which true time would count as unread (Norm 180 on #3071).
+    fn split_visits_at_cuts(&mut self) {
+        let Some(c) = self.cycle.as_mut() else {
+            return;
+        };
+        for b in &self.breaks {
+            let t = b.audio_s;
+            let Some(i) = c
+                .visits
+                .iter()
+                .position(|v| v.from_s < t && v.to_s.is_none_or(|e| t < e))
+            else {
+                continue;
+            };
+            let after = super::Visit {
+                position: c.visits[i].position.clone(),
+                from_s: t,
+                measure_from_s: t,
+                to_s: c.visits[i].to_s,
+            };
+            let before = &mut c.visits[i];
+            before.measure_from_s = before.measure_from_s.min(t);
+            before.to_s = Some(t);
+            c.visits.insert(i + 1, after);
         }
     }
 

@@ -679,12 +679,11 @@ fn a_cut_run_resumes_and_a_24_h_step_due_in_the_break_runs_at_its_true_wind() {
     // The app stopped at 23.0 h, waiting for step 4 (due at 24.0 h).
     assert_eq!(cut_step(&run, at(26.0)), Some(3));
     assert_eq!(
-        words::stopped_prompt_utc(&run, 3, at(23.0)),
-        "Test Plan stopped at step 4 of 5, 10 Dec 08:00."
+        words::interrupted_prompt_utc(&run, 3, at(23.0)),
+        "Test Plan \"Morning Check\" was interrupted at step 4 of 5, 10 Dec 08:00: the app wasn't running."
     );
-    assert!(
-        words::stopped_prompt(&run, 3, at(23.0)).starts_with("Test Plan stopped at step 4 of 5, ")
-    );
+    assert!(words::interrupted_prompt(&run, 3, at(23.0))
+        .starts_with("Test Plan \"Morning Check\" was interrupted at step 4 of 5, "));
     assert_eq!([words::RESUME, words::STOP_PLAN], ["Resume", "Stop Plan"]);
     run.resume(&utc(23.0), &utc(26.0)).unwrap();
     assert_eq!(next(&run, at(26.0)), Next::Start(3));

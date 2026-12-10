@@ -25,28 +25,32 @@ pub(crate) const NEEDS_STAND: &str = "A plan turns the watch: set up a stand on 
 /// The pane's title, and the status bar's first words.
 pub(crate) const TEST_PLAN: &str = "Test Plan";
 
-/// The launch prompt's buttons after a power cut ([`stopped_prompt`]):
+/// The launch prompt's buttons after a power cut ([`interrupted_prompt`]):
 /// take the run up again, or end it as Stop Plan does.
 pub(crate) const RESUME: &str = "Resume";
 pub(crate) const STOP_PLAN: &str = "Stop Plan";
 
 /// The prompt at the next launch for a run the app stopped in (#3062
-/// spec, "Power cut"): "Test Plan stopped at step 2 of 5, 10 Dec 03:00."
+/// spec, "Power cut"; Hugh 153): "Test Plan "Morning Check" was
+/// interrupted at step 2 of 5, 10 Dec 03:00: the app wasn't running."
 /// Step `i` (from 0) is [`super::cut_step`]'s, and `at_unix` when the app
-/// stopped listening, on this computer's clock.
-pub(crate) fn stopped_prompt(run: &Run, i: usize, at_unix: f64) -> String {
-    stopped_prompt_in(run, i, at_unix, &Local)
+/// stopped listening, on this computer's clock. The reason is worded
+/// once, in [`crate::power_reserve::cut::Reason`].
+pub(crate) fn interrupted_prompt(run: &Run, i: usize, at_unix: f64) -> String {
+    interrupted_prompt_in(run, i, at_unix, &Local)
 }
 
-fn stopped_prompt_in<Tz: TimeZone>(run: &Run, i: usize, at_unix: f64, tz: &Tz) -> String
+fn interrupted_prompt_in<Tz: TimeZone>(run: &Run, i: usize, at_unix: f64, tz: &Tz) -> String
 where
     Tz::Offset: std::fmt::Display,
 {
     format!(
-        "{TEST_PLAN} stopped at step {} of {}, {}.",
+        "{TEST_PLAN} \"{}\" was interrupted at step {} of {}, {}: {}.",
+        run.plan.name.trim(),
         i + 1,
         run.plan.steps.len(),
-        clock(at_unix, "%-d %b %H:%M", tz)
+        clock(at_unix, "%-d %b %H:%M", tz),
+        crate::power_reserve::cut::Reason::AppStopped.text()
     )
 }
 
@@ -217,6 +221,6 @@ pub(super) fn running_title_utc(run: &Run, watch: &str) -> String {
 }
 
 #[cfg(test)]
-pub(super) fn stopped_prompt_utc(run: &Run, i: usize, at_unix: f64) -> String {
-    stopped_prompt_in(run, i, at_unix, &chrono::Utc)
+pub(super) fn interrupted_prompt_utc(run: &Run, i: usize, at_unix: f64) -> String {
+    interrupted_prompt_in(run, i, at_unix, &chrono::Utc)
 }
