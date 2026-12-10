@@ -2276,7 +2276,8 @@ station has is greyed, its hover naming that station, so one microphone
 serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
 Every Input, else "(not connected)" after it once the inputs are listed)
-**Stand** (#3030: a menu of the motorised stands found, **No Stand**
+**Stand** (#3030; directions, poses and angles in the words of
+[stand-vocabulary.md](stand-vocabulary.md): a menu of the motorised stands found, **No Stand**
 first, each named "Stand A", "Stand B" in the order of their
 controllers and servos, its hover saying which controller and bus IDs;
 a stand another station has is greyed, so one stand serves one
