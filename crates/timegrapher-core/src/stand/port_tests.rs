@@ -151,3 +151,11 @@ fn a_simulated_controller_opens_only_while_listed() {
     assert!(open_with(&sim(2), 2).is_ok());
     assert!(matches!(open_with(&sim(1), 0), Err(PortError::NoSim(1))));
 }
+
+#[test]
+fn no_usb_is_off_unless_set_to_something() {
+    assert!(!usb_left_out(None));
+    assert!(!usb_left_out(Some("")));
+    assert!(!usb_left_out(Some("  ")));
+    assert!(usb_left_out(Some("1")));
+}

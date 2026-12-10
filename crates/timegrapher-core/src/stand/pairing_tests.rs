@@ -97,6 +97,19 @@ fn stands_kept_for_a_controller_are_its_stands_without_a_scan() {
     assert!(found.notes.is_empty());
 }
 
+/// A stand taught position by position and finished is listed as set up,
+/// though it has no reference geometry (Vernon 253).
+#[test]
+fn a_finished_taught_stand_is_listed_as_set_up() {
+    let infos = [info("sim:1", ControllerKey::Sim(1))];
+    let mut taught = kept_on(ControllerKey::Sim(1), 2, 1, true);
+    taught.teach(crate::session::Position::H12, 2048, 2048);
+    assert!(taught.stand().is_none(), "no reference geometry");
+    let found = stands_on(&infos, &[taught], |_| panic!("scanned"));
+    let got: Vec<_> = found.stands.iter().map(|s| s.set_up).collect();
+    assert_eq!(got, [true]);
+}
+
 #[test]
 fn no_servo_and_too_many_servos_say_so() {
     let infos = [info("a", serial("A")), info("b", serial("B"))];

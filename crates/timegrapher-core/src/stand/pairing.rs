@@ -123,7 +123,7 @@ fn stands_on(
     for info in infos {
         let own: Vec<&StandSettings> = kept.iter().filter(|s| s.controller == info.key).collect();
         if !own.is_empty() {
-            found.extend(own.iter().map(|s| (s.id(), s.stand().is_some())));
+            found.extend(own.iter().map(|s| (s.id(), s.set_up())));
             continue;
         }
         match scan(info).as_deref() {
@@ -211,7 +211,7 @@ fn kept_connected(
             id: id.clone(),
             name: "Kept Stand".into(),
             detail: capitalised(&id.detail()),
-            set_up: kept.iter().any(|s| s.id() == *id && s.stand().is_some()),
+            set_up: kept.iter().any(|s| s.id() == *id && s.set_up()),
         })
         .collect()
 }
