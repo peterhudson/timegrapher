@@ -82,6 +82,7 @@ pub mod pose;
 pub mod position_line;
 pub mod position_names;
 pub mod power_reserve;
+pub mod process_usage;
 pub mod profile;
 pub mod reading_text;
 pub mod recorder;

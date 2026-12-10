@@ -84,6 +84,8 @@ pub(super) struct Recording {
     /// When the sound was last taken in, to tell when nothing ran at all
     /// (the computer asleep, a dialog open) from an input gone quiet.
     pub(super) polled_at: Instant,
+    /// What the soak log counts of this input since its last note.
+    pub(super) counts: crate::soak::InputCounts,
 }
 
 impl Default for Recording {
@@ -122,6 +124,7 @@ impl Default for Recording {
             audio_at: None,
             gaps: None,
             polled_at: Instant::now(),
+            counts: Default::default(),
         }
     }
 }

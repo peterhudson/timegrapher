@@ -1,0 +1,238 @@
+//! The soak log (#1862 acceptance 3, #1678): with `OTG_SOAK_LOG` set to a
+//! file, the app adds one JSON line to it every [`EVERY`] while it runs,
+//! for a long run with several stations on real inputs. Each line holds
+//! the process's CPU time and memory ([`timegrapher_core::process_usage`]),
+//! how long the window took over its frames since the last line, waiting
+//! for the app included (what a user feels), and for each bench in tab
+//! order: its station, its input, whether it listens, the sound its take
+//! holds against the time it has listened (the sound recovered), and its
+//! input's breaks, the sound they lost and how far behind its sound came
+//! in. Nothing is shown in the window; the headless half of a run is
+//! `core/tests/station_soak.rs`.
+//!
+//! The lines are written by the listening thread ([`crate::pump`]), which
+//! runs whether the window draws or not; with no frames between two lines
+//! (a locked screen), `frames` is 0.
+
+use crate::app::TimegrapherApp;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
+
+/// Time between two lines.
+pub(crate) const EVERY: Duration = Duration::from_secs(60);
+
+/// The window's frame times since the last line, milliseconds: filled only
+/// while the log is on.
+static FRAMES: Mutex<Vec<f32>> = Mutex::new(Vec::new());
+
+/// Where the log goes, if it is on: `OTG_SOAK_LOG`.
+fn log_path() -> Option<&'static PathBuf> {
+    static PATH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| std::env::var_os("OTG_SOAK_LOG").map(PathBuf::from))
+        .as_ref()
+}
+
+/// Note a frame of the window that took `took`, waiting for the app
+/// included; nothing while the log is off.
+pub(crate) fn frame(took: Duration) {
+    if log_path().is_some() {
+        let mut f = FRAMES.lock().unwrap_or_else(|e| e.into_inner());
+        f.push(took.as_secs_f32() * 1000.0);
+    }
+}
+
+/// What a live input gave since the soak log's last line.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct InputCounts {
+    /// Breaks: sound dropped, a gap in its timestamps, or a glitch.
+    pub(crate) breaks: u32,
+    /// The sound those breaks lost, seconds, where known.
+    pub(crate) lost_s: f64,
+    /// The most a block of sound came in after it was heard, seconds: the
+    /// backlog between the input and the take.
+    pub(crate) most_behind_s: f64,
+}
+
+impl InputCounts {
+    /// A block heard at `at` came in now.
+    pub(crate) fn arrived(&mut self, at: SystemTime) {
+        let behind = SystemTime::now()
+            .duration_since(at)
+            .map_or(0.0, |d| d.as_secs_f64());
+        self.most_behind_s = self.most_behind_s.max(behind);
+    }
+
+    /// A break that lost `lost_s` seconds.
+    pub(crate) fn broke(&mut self, lost_s: f64) {
+        self.breaks += 1;
+        self.lost_s += lost_s;
+    }
+}
+
+/// A bench's figures for one line ([`TimegrapherApp::soak_rows`]).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BenchRow {
+    pub(crate) station: String,
+    pub(crate) input: String,
+    pub(crate) listening: bool,
+    /// The sound its take holds, seconds.
+    pub(crate) kept_s: f64,
+    pub(crate) counts: InputCounts,
+}
+
+/// The log being written.
+pub(crate) struct Soak {
+    path: PathBuf,
+    started: Instant,
+    noted: Instant,
+    /// Per station, when this run first saw it listening and the sound
+    /// its take held then: what its recovered share is measured from.
+    since: Vec<(String, Instant, f64)>,
+    failed: bool,
+}
+
+impl Soak {
+    /// The log, if `OTG_SOAK_LOG` asks for one.
+    pub(crate) fn start() -> Option<Soak> {
+        let path = log_path()?.clone();
+        crate::applog::info(&format!("soak log: a line a minute to {}", path.display()));
+        Some(Soak::to(path))
+    }
+
+    /// A log to `path`, starting now.
+    pub(crate) fn to(path: PathBuf) -> Soak {
+        let now = Instant::now();
+        Soak {
+            path,
+            started: now,
+            noted: now,
+            since: Vec::new(),
+            failed: false,
+        }
+    }
+
+    /// Add a line if [`EVERY`] has passed since the last.
+    pub(crate) fn tick(&mut self, app: &Mutex<TimegrapherApp>) {
+        if self.noted.elapsed() < EVERY {
+            return;
+        }
+        let rows = crate::pump::lock(app).soak_rows();
+        let frames = std::mem::take(&mut *FRAMES.lock().unwrap_or_else(|e| e.into_inner()));
+        let line = self.line(&rows, frames, Instant::now());
+        self.write(&line);
+    }
+
+    /// One line: the run so far, the frames since the last line and each
+    /// bench's `rows`, at `now`.
+    pub(crate) fn line(
+        &mut self,
+        rows: &[BenchRow],
+        mut frames: Vec<f32>,
+        now: Instant,
+    ) -> serde_json::Value {
+        self.noted = now;
+        let u = timegrapher_core::process_usage::usage();
+        let run_s = now.duration_since(self.started).as_secs_f64();
+        frames.sort_by(f32::total_cmp);
+        let p95 = (!frames.is_empty()).then(|| frames[(frames.len() - 1) * 95 / 100]);
+        let benches: Vec<serde_json::Value> = rows
+            .iter()
+            .map(|r| {
+                let listened = self.listened(r, now);
+                serde_json::json!({
+                    "station": r.station,
+                    "input": r.input,
+                    "listening": r.listening,
+                    "kept_s": r.kept_s,
+                    "listened_s": listened.map(|(s, _)| s),
+                    // The sound the take gained over the time listened.
+                    "recovered": listened.and_then(|(s, k)| (s > 0.0).then_some(k / s)),
+                    "breaks": r.counts.breaks,
+                    "lost_s": r.counts.lost_s,
+                    "most_behind_s": r.counts.most_behind_s,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "t_s": run_s,
+            "cpu_s": u.cpu_s,
+            // Cores' worth of CPU over the run so far.
+            "cpu_share": u.cpu_s.map(|c| c / run_s.max(f64::EPSILON)),
+            "rss_bytes": u.rss_bytes,
+            "peak_rss_bytes": u.peak_bytes,
+            "frames": frames.len(),
+            "frame_ms_p95": p95,
+            "frame_ms_max": frames.last(),
+            "benches": benches,
+        })
+    }
+
+    /// Since this run first saw `r`'s station listening: the seconds
+    /// listened and the sound its take gained. A take that holds less
+    /// than before (a new take) starts it again; none while not listening.
+    fn listened(&mut self, r: &BenchRow, now: Instant) -> Option<(f64, f64)> {
+        let at = self.since.iter().position(|(s, _, _)| *s == r.station);
+        if !r.listening {
+            if let Some(i) = at {
+                self.since.remove(i);
+            }
+            return None;
+        }
+        let i = match at {
+            Some(i) if self.since[i].2 <= r.kept_s => i,
+            Some(i) => {
+                self.since[i] = (r.station.clone(), now, r.kept_s);
+                i
+            }
+            None => {
+                self.since.push((r.station.clone(), now, r.kept_s));
+                self.since.len() - 1
+            }
+        };
+        let (_, from, kept) = &self.since[i];
+        Some((now.duration_since(*from).as_secs_f64(), r.kept_s - kept))
+    }
+
+    /// Add `line` to the file; a failure is logged once.
+    fn write(&mut self, line: &serde_json::Value) {
+        use std::io::Write;
+        let wrote = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .and_then(|mut f| writeln!(f, "{line}"));
+        if let Err(e) = wrote {
+            if !std::mem::replace(&mut self.failed, true) {
+                crate::applog::warn(&format!("soak log {}: {e}", self.path.display()));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each line is added to the end of the file, one JSON value a line.
+    #[test]
+    fn lines_are_added_to_the_file() {
+        let dir = std::env::temp_dir().join(format!("otg-soak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut soak = Soak::to(dir.join("soak.jsonl"));
+        for n in [1, 2] {
+            let line = soak.line(&[], vec![n as f32], Instant::now());
+            soak.write(&line);
+        }
+        let text = std::fs::read_to_string(dir.join("soak.jsonl")).unwrap();
+        let lines: Vec<serde_json::Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1]["frame_ms_max"], 2.0);
+        assert!(!soak.failed);
+    }
+}

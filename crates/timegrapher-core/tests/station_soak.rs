@@ -35,8 +35,8 @@
 //! kept. CPU time and memory are noted, never judged: the limits a release
 //! claims come from these numbers on real machines.
 //!
-//! CPU time and peak memory are read on Unix (`getrusage`), memory in use
-//! on Linux only (`/proc/self/statm`); elsewhere they are left out.
+//! CPU time and memory are read as [`timegrapher_core::process_usage`]
+//! says, as the app's soak log does.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -140,40 +140,6 @@ fn input(
     (rx, feed)
 }
 
-/// The process's CPU seconds (user and system) and its peak memory in
-/// bytes, where the system says.
-#[cfg(unix)]
-fn usage() -> (Option<f64>, Option<u64>) {
-    // SAFETY: getrusage only writes the struct it is given.
-    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
-    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) } != 0 {
-        return (None, None);
-    }
-    let secs = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
-    // Kilobytes on Linux, bytes on macOS.
-    let unit = if cfg!(target_os = "macos") { 1 } else { 1024 };
-    (
-        Some(secs(u.ru_utime) + secs(u.ru_stime)),
-        Some(u.ru_maxrss as u64 * unit),
-    )
-}
-
-#[cfg(not(unix))]
-fn usage() -> (Option<f64>, Option<u64>) {
-    (None, None)
-}
-
-/// The process's memory in use, bytes: Linux only.
-fn rss() -> Option<u64> {
-    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
-    #[cfg(unix)]
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
-    #[cfg(not(unix))]
-    let page = 4096;
-    Some(pages * page)
-}
-
 /// The bytes the files in `dir` hold. Each file's own size, read from
 /// the file: on Windows a folder's listing can give an older size for a
 /// file still being written, until it is closed (Vernon 233 on #3035).
@@ -209,7 +175,8 @@ impl Bench {
 
 /// One note: the whole run's figures so far, as a JSON line.
 fn note(t0: Instant, benches: &[Bench], rate: u32) -> serde_json::Value {
-    let (cpu_s, peak) = usage();
+    let u = timegrapher_core::process_usage::usage();
+    let cpu_s = u.cpu_s;
     let loads: Vec<Load> = benches.iter().map(|b| b.station.load()).collect();
     let most = |f: fn(&Load) -> f64| loads.iter().map(f).fold(0.0, f64::max);
     serde_json::json!({
@@ -219,8 +186,8 @@ fn note(t0: Instant, benches: &[Bench], rate: u32) -> serde_json::Value {
         "cpu_s": cpu_s,
         // Cores' worth of CPU over the run so far.
         "cpu_share": cpu_s.map(|c| c / t0.elapsed().as_secs_f64()),
-        "rss_bytes": rss(),
-        "peak_rss_bytes": peak,
+        "rss_bytes": u.rss_bytes,
+        "peak_rss_bytes": u.peak_bytes,
         "recorded_s": benches.iter().map(|b| b.station.recorded_s()).fold(f64::INFINITY, f64::min),
         "behind_s": most(|l| l.behind_s),
         "most_behind_s": most(|l| l.most_behind_s),
