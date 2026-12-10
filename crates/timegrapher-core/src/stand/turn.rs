@@ -15,17 +15,33 @@
 //! [`READBACK_DEG`] of where it is to go counts as there and isn't
 //! driven, so measuring again in place moves nothing.
 //!
+//! The app holds one [`Turner`] per station while its test runs, opened
+//! by [`Turner::open`], and drives it with [`Turner::turn`],
+//! [`Turner::reading_starts`] and [`Turner::reading_ends`], which words
+//! a flagged reading's note. Dropped, or stopped part way through a move
+//! by the flag it was opened with, its torque goes off where the stand is.
+//!
 //! What this doesn't do yet: a stand taught position by position (#3030
 //! variant B, S8) has no [`Stand`]; S8 gives it a turn. Whether a move
 //! shows in a neighbouring station's sound is pre-build check 2 (#3030):
 //! if it does, the neighbours' rule joins here.
 
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
 use crate::session::Position;
 
+use super::bench::load_store;
 use super::controller::{ControlError, Controller};
 use super::geometry::{
     Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached, EDGE_SLACK_DEG,
 };
+use super::port;
+use super::store::{StandId, StandStore};
+
+/// Why a stand can't turn the watch before Set Up is done.
+const NOT_SET_UP: &str =
+    "the stand isn't set up yet: Set Up gives both its servos their zeros and limits";
 
 /// How far a servo may move while a reading is taken before the reading
 /// is flagged, degrees: #3030's "if either moved more than 1°".
@@ -119,6 +135,24 @@ impl ReadBack {
             .iter()
             .any(|m| m.is_none_or(|d| d > READBACK_DEG))
     }
+
+    /// What the test's notes say of the reading of the position labelled
+    /// `label`, when it is flagged: how far the stand moved while it was
+    /// measured, or that it left its limits. None when it isn't flagged.
+    pub(crate) fn note(&self, label: &str) -> Option<String> {
+        if !self.flagged() {
+            return None;
+        }
+        let moved = [self.tilt_moved_deg, self.rotation_moved_deg];
+        Some(match moved {
+            [Some(t), Some(r)] => format!(
+                "{label}: the stand moved {:.1}° while this position was measured, more than \
+                 the {READBACK_DEG:.0}° a reading allows.",
+                t.max(r)
+            ),
+            _ => format!("{label}: the stand left its limits while this position was measured."),
+        })
+    }
 }
 
 /// Raw counts of both servos as a reading started.
@@ -129,7 +163,7 @@ struct Start {
 }
 
 /// One station's stand, turning the watch through a guided test.
-pub(crate) struct Turner {
+pub struct Turner {
     controller: Controller,
     stand: Stand,
     tilt_id: u8,
@@ -151,6 +185,51 @@ impl Turner {
             rotation_id,
             at: None,
             reading: None,
+        }
+    }
+
+    /// Open the controller of stand `id`, wherever it is plugged in now,
+    /// for a test: a move stops part way, its torque off, once `stop` is
+    /// set. Moves nothing. Refused when the stand isn't connected, its
+    /// settings can't be read, or Set Up hasn't given both servos their
+    /// zeros and limits.
+    pub fn open(id: &StandId, stop: Arc<AtomicBool>) -> Result<Turner, String> {
+        let infos = port::list().map_err(|e| e.to_string())?;
+        let info = (infos.iter())
+            .find(|i| i.key == id.controller)
+            .ok_or_else(|| format!("its controller isn't connected ({})", id.detail()))?;
+        let (_, store, unreadable) = load_store();
+        if let Some(e) = unreadable {
+            return Err(format!("the stands' settings can't be read: {e}"));
+        }
+        let (stand, tilt, rotation) = set_up(&store, id)?;
+        let mut controller = Controller::open(info).map_err(|e| e.to_string())?;
+        controller.stop_on(stop);
+        Ok(Turner::new(controller, stand, tilt, rotation))
+    }
+
+    /// The test's turn step: [`Turner::turn_to`], its refusal worded.
+    pub fn turn(&mut self, p: Position) -> Result<(), String> {
+        self.turn_to(p).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// A reading starts ([`Turner::begin_reading`]). One that fails to
+    /// start can't be read back, so [`Turner::reading_ends`] flags it.
+    pub fn reading_starts(&mut self) -> Result<(), String> {
+        self.begin_reading().map_err(|e| e.to_string())
+    }
+
+    /// The reading of the position labelled `label` ends
+    /// ([`Turner::end_reading`]): its note when it is flagged, None when
+    /// both servos held. A reading that couldn't be read back is flagged
+    /// too: the stand may have moved during it.
+    pub fn reading_ends(&mut self, label: &str) -> Option<String> {
+        match self.end_reading() {
+            Ok(r) => r.note(label),
+            Err(e) => Some(format!(
+                "{label}: the stand couldn't be read back after this position was measured \
+                 ({e}), so it may have moved."
+            )),
         }
     }
 
@@ -265,6 +344,15 @@ impl Turner {
         self.reading = None;
         self.controller.release().map_err(TurnError::from)
     }
+}
+
+/// Stand `id` as `store` keeps it, once Set Up has given both servos
+/// their zeros and limits: its geometry, and its tilt and rotation
+/// servos' bus IDs.
+fn set_up(store: &StandStore, id: &StandId) -> Result<(Stand, u8, u8), &'static str> {
+    let kept = store.get(id).ok_or(NOT_SET_UP)?;
+    let stand = kept.stand().ok_or(NOT_SET_UP)?;
+    Ok((stand, kept.tilt.bus_id, kept.rotation.bus_id))
 }
 
 /// A [`PlanError`] of the servo playing `role` on the way to `p`, as a

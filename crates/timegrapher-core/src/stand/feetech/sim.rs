@@ -13,6 +13,13 @@
 //! the shift survives a power cycle only if the EPROM lock was 0 (the
 //! table doesn't say; the driver unlocks around it either way).
 //!
+//! As a real STS3215 does (bench, #3056): a goal write switches the
+//! torque on; the position correction (address 31) holds the shift, bit
+//! 11 its sign, and writing it shifts the reading; and a servo turned by
+//! hand across the encoder's seam while limp keeps that turn
+//! ([`SimBus::turn_by_hand_across`]), so its next goal is reached the
+//! long way round, most of a turn, until a recentre clears it.
+//!
 //! Faults to test the driver's checks can be queued: a dropped reply, a
 //! corrupted checksum, stray bytes before the header, and status bits.
 
@@ -38,6 +45,9 @@ pub(crate) enum Fault {
     Noise(Vec<u8>),
     /// The reply comes signed with another ID.
     SignAs(u8),
+    /// The instruction itself is lost on the way: nothing is done and
+    /// nothing answers. Taken in turn with the replies' faults.
+    Unheard,
 }
 
 /// One simulated servo.
@@ -54,6 +64,11 @@ pub(crate) struct SimServo {
     /// what its EPROM kept of that through a power cycle.
     offset: u16,
     saved_offset: u16,
+    /// Turns the shaft was turned through the seam by hand while limp,
+    /// + up through 4095 to 0: the servo's own target is that far off.
+    turns: i32,
+    /// The longest way it has turned to a goal, counts.
+    longest: u32,
 }
 
 impl SimServo {
@@ -70,6 +85,8 @@ impl SimServo {
             status: 0,
             offset: 0,
             saved_offset: 0,
+            turns: 0,
+            longest: 0,
         };
         servo.set_word(register::PRESENT_POSITION, position);
         servo.set_word(register::GOAL_POSITION, position);
@@ -99,8 +116,25 @@ impl SimServo {
             self.centre_here();
             return;
         }
+        let old_offset = self.offset;
         self.registers[start..end].copy_from_slice(data);
         let touched = |r: u8| (start..end).contains(&usize::from(r));
+        if touched(register::POSITION_CORRECTION) {
+            self.offset = from_correction(self.word(register::POSITION_CORRECTION));
+            if self.registers[usize::from(register::LOCK)] == 0 {
+                self.saved_offset = self.offset;
+            }
+            let present = self.word(register::PRESENT_POSITION);
+            let shaft = (present + old_offset) % COUNTS;
+            self.set_word(
+                register::PRESENT_POSITION,
+                (shaft + COUNTS - self.offset) % COUNTS,
+            );
+        }
+        // A goal write switches the torque on, as on a real STS3215.
+        if touched(register::GOAL_POSITION) {
+            self.registers[usize::from(register::TORQUE_ENABLE)] = 1;
+        }
         if touched(register::ID) {
             self.id = self.registers[usize::from(register::ID)];
             if self.registers[usize::from(register::LOCK)] == 0 {
@@ -126,11 +160,19 @@ impl SimServo {
         self.registers[usize::from(register::TORQUE_ENABLE)] = 0;
         self.set_word(register::PRESENT_POSITION, MID_POSITION);
         self.set_word(register::GOAL_POSITION, MID_POSITION);
+        self.set_word(register::POSITION_CORRECTION, to_correction(self.offset));
+        self.turns = 0;
     }
 
+    /// With torque on, the servo goes to its goal, the long way round by
+    /// any turns it was turned through by hand.
     fn follow_goal(&mut self) {
         if self.torque_on() {
             let goal = self.word(register::GOAL_POSITION);
+            let present = self.word(register::PRESENT_POSITION);
+            let way = i32::from(goal) - i32::from(present) - self.turns * i32::from(COUNTS);
+            self.longest = self.longest.max(way.unsigned_abs());
+            self.turns = 0;
             self.set_word(register::PRESENT_POSITION, goal);
         }
     }
@@ -189,6 +231,23 @@ impl SimBus {
         }
     }
 
+    /// Turn the servo now on `id` by hand to raw count `position`, through
+    /// the encoder's seam `across` times (+ up through 4095 to 0): the
+    /// servo keeps those turns. False when its torque is on.
+    pub(crate) fn turn_by_hand_across(&mut self, id: u8, position: u16, across: i32) -> bool {
+        let turned = self.turn_by_hand(id, position);
+        if let (true, Some(s)) = (turned, self.servo_mut(id)) {
+            s.turns += across;
+        }
+        turned
+    }
+
+    /// The longest way, in counts, the servo now on `id` has turned to a
+    /// goal.
+    pub(crate) fn longest_way(&self, id: u8) -> Option<u32> {
+        self.servos.iter().find(|s| s.id == id).map(|s| s.longest)
+    }
+
     /// Switch the bus off and on: torque off, lock back to 1, and each
     /// servo back on the ID its EPROM kept.
     pub(crate) fn power_cycle(&mut self) {
@@ -241,6 +300,10 @@ impl SimBus {
         let Some((id, op, params)) = parse(bytes) else {
             return;
         };
+        if matches!(self.faults.front(), Some(Fault::Unheard)) {
+            self.faults.pop_front();
+            return;
+        }
         let broadcast = id == BROADCAST_ID;
         let mut replies = Vec::new();
         for s in self.servos.iter_mut().filter(|s| broadcast || s.id == id) {
@@ -268,7 +331,7 @@ impl SimBus {
 
     fn queue_reply(&mut self, mut bytes: Vec<u8>) {
         match self.faults.pop_front() {
-            Some(Fault::Drop) => return,
+            Some(Fault::Drop | Fault::Unheard) => return,
             Some(Fault::BadChecksum) => {
                 let last = bytes.len() - 1;
                 bytes[last] = bytes[last].wrapping_add(1);
@@ -282,6 +345,34 @@ impl SimBus {
             None => {}
         }
         self.pending.extend(bytes);
+    }
+}
+
+/// The correction register's value for a reading shifted by `offset`
+/// counts: the shift taken as -2047 to 2048, its size with bit 11 for a
+/// negative one (bench, #3056: 0x0F62 is -1890).
+fn to_correction(offset: u16) -> u16 {
+    let c = i32::from(offset);
+    let c = if c > i32::from(COUNTS / 2) {
+        c - i32::from(COUNTS)
+    } else {
+        c
+    };
+    let size = u16::try_from(c.unsigned_abs()).unwrap_or(0) & 0x07FF;
+    if c < 0 {
+        size | 0x0800
+    } else {
+        size
+    }
+}
+
+/// The shift, 0 to 4095 counts, a correction register value gives.
+fn from_correction(value: u16) -> u16 {
+    let size = value & 0x07FF;
+    if value & 0x0800 != 0 {
+        (COUNTS - size) % COUNTS
+    } else {
+        size
     }
 }
 
