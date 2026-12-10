@@ -255,6 +255,10 @@ pub(super) struct StepRow {
 /// rows, as [`TimegrapherApp::running_rows`] gives them.
 pub(super) struct RunningRows {
     pub(super) title: String,
+    /// Why the plan stopped on its own, kept under the title: the status
+    /// bar's note goes once a save says something else (Walter 196 on
+    /// #3095).
+    pub(super) stopped_why: Option<String>,
     pub(super) rows: Vec<StepRow>,
 }
 
@@ -311,6 +315,7 @@ impl TimegrapherApp {
             .collect();
         Some(RunningRows {
             title: words::running_title(&r.run, &r.watch),
+            stopped_why: r.stopped_why().map(str::to_string),
             rows,
         })
     }
@@ -327,6 +332,9 @@ fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) {
         )
         .wrap(),
     );
+    if let Some(why) = &rows.stopped_why {
+        ui.add(egui::Label::new(RichText::new(why).color(pal.bad)).wrap());
+    }
     ui.add_space(8.0);
     step_rows(ui, &rows.rows, window_w);
     // Its times move on by the second.

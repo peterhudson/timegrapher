@@ -125,6 +125,17 @@ impl TimegrapherApp {
         self.take_opened();
     }
 
+    /// The input held opening by [`HOLD_OPEN`], answered now with the
+    /// error `e`, as a device unplugged or busy answers (Vernon 265 on
+    /// #3095).
+    #[cfg(test)]
+    pub(in crate::app) fn open_failed_with(&mut self, e: &str) {
+        if let Some(tx) = PENDING.with(|p| p.borrow_mut().take()) {
+            let _ = tx.send(Err(e.to_string()));
+        }
+        self.take_opened();
+    }
+
     /// Do `then` once the input has opened or failed to: now when none is
     /// opening.
     pub(in crate::app) fn when_opened(&mut self, then: impl FnOnce(&mut Self) + Send + 'static) {

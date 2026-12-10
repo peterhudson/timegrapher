@@ -651,9 +651,83 @@ fn a_stand_stopping_in_a_test_step_stops_the_plan_saying_why() {
         .as_ref()
         .map(|m| crate::app::readouts::error_short(&m.0));
     assert_eq!(shown.as_deref(), Some("The plan stopped…"));
+    // The pane keeps it under its title, whatever the status bar says next.
+    b.app.info_msg("Analysed the saved take again".into());
+    let rows = b.app.running_rows_at(T0 + 60.0).unwrap();
+    assert_eq!(
+        rows.stopped_why.as_deref(),
+        Some(
+            "The plan stopped\nThe stand couldn't turn the watch: the stand's tilt servo is \
+             outside its limits."
+        )
+    );
     assert!(!b.app.plan_running_at(T0 + 60.0));
     assert!(b.run().steps[0].take.is_some(), "its take kept");
     assert_eq!(b.kept_take(0).step, 1);
     b.app.plan_tick_at(T0 + 120.0);
     assert_eq!(b.run().steps[1].began, None, "nothing more starts");
+}
+
+/// Frames at `now` with every input opening for a step answered with
+/// `error`, as an unplugged or busy device answers, until the plan stops.
+fn opening_fails(b: &mut Bench, now: f64, error: &str) {
+    CLOCK.with(|c| c.set(Some(now)));
+    let began = std::time::Instant::now();
+    while b.run().stopped.is_none() {
+        if b.app.opening_input() {
+            b.app.open_failed_with(error);
+        }
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(10),
+            "never stopped; {:?}",
+            b.app.message
+        );
+        b.app.poll();
+        b.app.plan_tick_at(now);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// The input fails to open for a step's take, a test's or a hold's: the
+/// plan stops, saying so on its first line and why on the next, and the
+/// step keeps no take; it never counts on with nothing recorded (Vernon
+/// 265 on #3095).
+#[test]
+fn an_input_that_wont_open_stops_the_plan_saying_why() {
+    let mut b = bench("no-input-test", &[four_steps()]);
+    b.app.start_plan_at(T0);
+    opening_fails(&mut b, T0, "no such device");
+    assert!(!b.app.plan_running_at(T0 + H));
+    assert!(b.run().steps[0].began.is_some());
+    assert_eq!(b.run().steps[0].take, None);
+    let said = b.app.message.as_ref().map(|m| m.0.clone()).unwrap();
+    assert!(
+        said.starts_with("The plan stopped\nCan't open the input."),
+        "{said}"
+    );
+    assert_eq!(
+        crate::app::readouts::error_short(&said),
+        "The plan stopped…"
+    );
+
+    // A hold: the stand turns the watch, then its take won't open.
+    let hold = Plan {
+        name: "Held".into(),
+        steps: vec![Step::HoldAPosition {
+            position: "CL".into(),
+            for_s: Some(H),
+        }],
+    };
+    let mut b = bench("no-input-hold", &[hold]);
+    b.app.start_plan_at(T0);
+    opening_fails(&mut b, T0, "no such device");
+    assert_eq!(b.turns(), [turn(Position::CrownLeft)]);
+    assert!(!b.app.plan_running_at(T0 + 2.0 * H));
+    assert_eq!(b.run().steps[0].take, None, "no take, never ✓");
+    assert_eq!(b.run().steps[0].ended, None);
+    let said = b.app.message.as_ref().map(|m| m.0.clone()).unwrap();
+    assert!(
+        said.starts_with("The plan stopped\nCan't open the input."),
+        "{said}"
+    );
 }

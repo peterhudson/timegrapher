@@ -71,9 +71,16 @@ pub(super) struct Running {
     /// stop is noted, after the take under way is saved, so the save's
     /// own words don't hide it.
     stop_why: Option<String>,
+    /// That reason once the stop is noted, for the pane to keep showing.
+    stopped_why: Option<String>,
 }
 
 impl Running {
+    /// Why the plan stopped on its own, once noted; none for Stop Plan.
+    pub(super) fn stopped_why(&self) -> Option<&str> {
+        self.stopped_why.as_deref()
+    }
+
     /// Move Watches… moved the folder `from` to `to`: the run file and
     /// the watch's folder are where the move put them.
     pub(super) fn moved(&mut self, from: &std::path::Path, to: &std::path::Path) {
@@ -94,6 +101,9 @@ pub(super) fn plan_clock() -> f64 {
     }
     guided::unix_now()
 }
+
+/// Why the plan stopped when its input went with no error of its own.
+pub(super) const INPUT_LOST: &str = "Nothing is listening: the input stopped.";
 
 /// The plan stopping because its stand couldn't turn the watch, `why`
 /// as the stand gives it, for a hold and a test step alike: the outcome
@@ -183,6 +193,7 @@ impl TimegrapherApp {
             doing: None,
             stopping: None,
             stop_why: None,
+            stopped_why: None,
             stop_ask: false,
         });
         self.plan_tick_at(now);
@@ -269,6 +280,11 @@ impl TimegrapherApp {
             return self.stop_plan_because(now, stand_stopped(&why));
         }
         let begun = self.bench.test.guided.is_some();
+        // The input didn't open for the test (unplugged, busy): it never
+        // begins, so the plan stops saying why (Vernon 265 on #3095).
+        if !begun && self.plan_input_lost() {
+            return self.stop_plan_because(now, self.input_stopped());
+        }
         let ended = begun && !self.guided_running() && !self.running() && !self.plan_saving();
         if ended {
             self.end_plan_step(i, now);
@@ -325,6 +341,10 @@ impl TimegrapherApp {
                     return self.stop_plan_because(now, stand_stopped(&why));
                 }
             }
+        } else if !ending && self.plan_input_lost() {
+            // The hold's take didn't open, or its input went: an hour
+            // with nothing recorded is no hold (Vernon 265 on #3095).
+            return self.stop_plan_because(now, self.input_stopped());
         } else if !ending {
             let due = self
                 .bench
@@ -342,6 +362,25 @@ impl TimegrapherApp {
         if let Some(r) = self.bench.test.plan_run.as_mut() {
             r.doing = Some(Doing::Hold { i, stand, ending });
         }
+    }
+
+    /// Whether nothing listens for the step under way and nothing will:
+    /// no take running, no input opening, no Microphone question open (a
+    /// question waits for a hand, it hasn't failed).
+    fn plan_input_lost(&self) -> bool {
+        !self.running()
+            && !self.opening_input()
+            && self.confirm != Some(Confirm::Microphone)
+            && self.bench.test.guided_after_ask.is_none()
+    }
+
+    /// The plan stopping because its input didn't open or went: why, as
+    /// the input's own error said it, on the line after the outcome.
+    fn input_stopped(&self) -> String {
+        let why = (self.message.as_ref())
+            .filter(|m| m.1)
+            .map_or(INPUT_LOST, |m| m.0.as_str());
+        format!("{}\n{why}", plan::words::PLAN_STOPPED)
     }
 
     /// Whether a save is still being written, or asks wait on one: a
@@ -539,6 +578,7 @@ impl TimegrapherApp {
             Err(e) => return self.error(format!("Couldn't note that the plan stopped: {e}")),
         }
         if let Some(why) = r.stop_why.take() {
+            r.stopped_why = Some(why.clone());
             self.error(why);
         }
     }
