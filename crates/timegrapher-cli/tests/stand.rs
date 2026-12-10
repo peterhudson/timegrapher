@@ -1,7 +1,9 @@
 //! `timegrapher stand` on simulated controllers (`OTG_SIM_STAND`): each
 //! process gets its own simulated stand, servos at count 2048, so every
 //! check here is one command. The stand store is a settings folder of the
-//! test's own.
+//! test's own. `OTG_STAND_NO_USB` leaves out any real board plugged into
+//! the computer running the tests (the CI workstation has the bench
+//! stand's), so "the only controller" means the simulated one.
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -40,6 +42,7 @@ impl Fixture {
         Command::new(env!("CARGO_BIN_EXE_timegrapher"))
             .env("TIMEGRAPHER_CONFIG_DIR", &self.0)
             .env("OTG_SIM_STAND", sims)
+            .env("OTG_STAND_NO_USB", "1")
             .arg("stand")
             .args(args)
             .output()
