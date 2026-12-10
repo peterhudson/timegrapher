@@ -13,10 +13,12 @@
 use super::*;
 
 /// Why a take's own tab doesn't listen, said where a way to listen is
-/// greyed or refused on it.
-pub(super) const TAKE_TAB_LISTENS_NOT: &str =
+/// greyed or refused on it: with another tab open, and alone (Hugh 157).
+pub(super) const TAKE_TAB_LISTENS_NOT: [&str; 2] = [
     "This tab shows a take and has no microphone. To listen, pick a station's tab or a \
-     microphone in +.";
+     microphone in +.",
+    "This tab shows a take and has no microphone. To listen, pick a microphone in +.",
+];
 
 /// Everything that belongs to the take on one bench.
 pub(super) struct Bench {
@@ -56,7 +58,8 @@ pub(super) struct Bench {
     pub(super) take_only: bool,
     /// On a take's own tab until its take first shows: the tab and view
     /// shown before it opened, to go back to if the open fails or is
-    /// called off ([`TimegrapherApp::take_tab_settled`]).
+    /// called off. A take tab with no take goes whenever it is let go
+    /// ([`TimegrapherApp::take_tab_settled`]).
     pub(super) back_to: Option<(usize, View)>,
 }
 
@@ -294,7 +297,8 @@ impl TimegrapherApp {
     /// take's own tab never listens (#1862, M8b). Every way to listen
     /// asks this first; opening the input asks it again.
     pub(super) fn mic_refused(&self) -> Option<&'static str> {
-        self.bench.take_only.then_some(TAKE_TAB_LISTENS_NOT)
+        let alone = usize::from(self.bench_count() < 2);
+        self.bench.take_only.then_some(TAKE_TAB_LISTENS_NOT[alone])
     }
 
     /// Whether the bench on show refuses to open a microphone
@@ -326,7 +330,7 @@ impl TimegrapherApp {
         if self
             .message
             .as_ref()
-            .is_some_and(|m| m.0 == TAKE_TAB_LISTENS_NOT)
+            .is_some_and(|m| TAKE_TAB_LISTENS_NOT.contains(&m.0.as_str()))
         {
             self.message = None;
         }

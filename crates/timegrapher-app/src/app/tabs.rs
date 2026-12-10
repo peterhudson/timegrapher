@@ -483,32 +483,62 @@ impl TimegrapherApp {
         self.take_tab_settled();
     }
 
-    /// A take's own tab whose take never showed: once nothing is left
-    /// that could open it (no read under way, no Open question, no add
-    /// to a watch, no question asked), the open failed or was called
-    /// off, so the tab goes and the tab and view shown before it come
-    /// back. Once its take has shown, the tab is the take's. Each frame,
-    /// for the bench on show.
+    /// A take's own tab holds its take and nothing else, so a take tab
+    /// with no take on show and nothing left that could open one (no read
+    /// under way, no Open question, no add to a watch, no question asked
+    /// on it) goes. That is an open that failed or was called off, or a
+    /// take let go later: New Session, another watch picked, the take
+    /// deleted or kept elsewhere (Vernon 259, Walter 192). One that never
+    /// showed its take brings back the tab and view shown before it; any
+    /// other closes as × closes it, and the tab on show stays. A lone one
+    /// becomes the first station's tab, since the app always holds a
+    /// bench. Each frame, for every bench.
     pub(super) fn take_tab_settled(&mut self) {
-        let Some((tab, view)) = self.bench.back_to else {
+        let empty = (0..self.bench_count()).find(|&i| {
+            let b = self.bench_at(i);
+            let k = &b.keeping;
+            let asked = i == self.shown_at && self.confirm.is_some();
+            b.take_only
+                && b.take_on_show().is_none()
+                && b.recording.batch.is_none()
+                && k.open_ask.is_none()
+                && k.take_add.is_none()
+                && !asked
+        });
+        for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
+            if b.take_on_show().is_some() {
+                b.back_to = None;
+            }
+        }
+        let Some(i) = empty else {
             return;
         };
-        if self.bench.take_on_show().is_some() {
+        if self.bench_count() < 2 {
+            // The app always holds a bench: the lone one becomes the
+            // first station's, as the app opens.
+            self.bench.take_only = false;
             self.bench.back_to = None;
+            self.bench.station = 0;
+            self.bench.recording.device = self.stations[0].mic.clone();
             return;
         }
-        let k = &self.bench.keeping;
-        let waits = self.bench.recording.batch.is_some()
-            || k.open_ask.is_some()
-            || k.take_add.is_some()
-            || self.confirm.is_some();
-        if waits {
-            return;
-        }
-        // The tab opened last, so the one before it keeps its place.
+        let (shown, view) = (self.shown_at, self.watches_view.view);
+        self.show_bench(i);
+        let back = self.bench.back_to.take();
         self.close_bench_now(true);
-        self.show_bench(tab);
-        self.watches_view.view = view;
+        match back {
+            // The tab opened last, so the one before it keeps its place.
+            Some((tab, view)) => {
+                self.show_bench(tab);
+                self.watches_view.view = view;
+            }
+            // Another tab on show stays on show.
+            None if shown != i => {
+                self.show_bench(if shown > i { shown - 1 } else { shown });
+                self.watches_view.view = view;
+            }
+            None => {}
+        }
     }
 
     /// What picking microphone `id` in the "+" menu does.
