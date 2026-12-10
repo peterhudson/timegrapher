@@ -1872,6 +1872,9 @@ mod tests {
                 hour(2, Some(2.0), thin),
             ],
             source: Default::default(),
+            cycle: None,
+            breaks: vec![],
+            stopped_unheard: None,
         };
         let mut run = run;
         run.hours[0].rate_se = Some(0.3);

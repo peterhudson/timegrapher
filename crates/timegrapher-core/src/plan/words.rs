@@ -1,0 +1,226 @@
+//! Every string the Test Plan pane, its Edit Plan sheet and the status bar
+//! show, whole (#3062 spec, pick 1A). Times of day are this computer's.
+
+use chrono::{Local, TimeZone};
+
+use super::{Plan, RowState, Run, RunDownPositions, Step, Wind};
+use crate::position_names::PositionNames;
+use crate::session::Position;
+use crate::take_length::length_text;
+
+/// The pane's line before a plan starts, under its title.
+pub(crate) const BEFORE_START: &str =
+    "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card.";
+
+/// The Edit Plan sheet's foot line.
+pub(crate) const AFTER_RUN_DOWN: &str =
+    "Steps after a Run Down never start: it ends when the watch stops.";
+
+/// Edit Steps…'s hover while a plan runs.
+pub(crate) const NOT_WHILE_RUNNING: &str = "Not while the plan runs";
+
+/// Start Plan's hover, greyed, on a station with no stand set up.
+pub(crate) const NEEDS_STAND: &str = "A plan turns the watch: set up a stand on this station first";
+
+/// The pane's title, and the status bar's first words.
+pub(crate) const TEST_PLAN: &str = "Test Plan";
+
+/// The launch prompt's buttons after a power cut ([`interrupted_prompt`]):
+/// take the run up again, or end it as Stop Plan does.
+pub(crate) const RESUME: &str = "Resume";
+pub(crate) const STOP_PLAN: &str = "Stop Plan";
+
+/// The prompt at the next launch for a run the app stopped in (#3062
+/// spec, "Power cut"; Hugh 153): "Test Plan "Morning Check" was
+/// interrupted at step 2 of 5, 10 Dec 03:00: the app wasn't running."
+/// Step `i` (from 0) is [`super::cut_step`]'s, and `at_unix` when the app
+/// stopped listening, on this computer's clock. The reason is worded
+/// once, in [`crate::power_reserve::cut::Reason`].
+pub(crate) fn interrupted_prompt(run: &Run, i: usize, at_unix: f64) -> String {
+    interrupted_prompt_in(run, i, at_unix, &Local)
+}
+
+fn interrupted_prompt_in<Tz: TimeZone>(run: &Run, i: usize, at_unix: f64, tz: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    format!(
+        "{TEST_PLAN} \"{}\" was interrupted at step {} of {}, {}: {}.",
+        run.plan.name.trim(),
+        i + 1,
+        run.plan.steps.len(),
+        clock(at_unix, "%-d %b %H:%M", tz),
+        crate::power_reserve::cut::Reason::AppStopped.text()
+    )
+}
+
+/// A step kind's name, as the sheet's step menu and the pane's rows give
+/// it, and the status bar's short name for the step.
+pub(crate) fn step_name(step: &Step) -> &'static str {
+    match step {
+        Step::PositionsTest { .. } => "Positions Test",
+        Step::DynamicPoise { .. } => "Dynamic Poise",
+        Step::HoldAPosition { .. } => "Hold a Position",
+        Step::RunDown { .. } => "Run Down",
+    }
+}
+
+/// A step's settings, on the small line under its name, positions in
+/// `names`: "Full Wind", "24 Hours After", "12 Stops", "CL for 2:00:00",
+/// "CL until 24 h after winding", "Cycle DU DD CD CL CU CR".
+pub(crate) fn settings_line(step: &Step, names: PositionNames) -> String {
+    let short =
+        |code: &str| Position::parse(code).map_or_else(|| code.to_string(), |p| p.short_in(names));
+    match step {
+        Step::PositionsTest {
+            wind: Wind::FullWind,
+        } => "Full Wind".into(),
+        Step::PositionsTest {
+            wind: Wind::DayAfter,
+        } => "24 Hours After".into(),
+        Step::DynamicPoise { stops } => format!("{stops} Stops"),
+        Step::HoldAPosition {
+            position,
+            for_s: Some(s),
+        } => format!("{} for {}", short(position), length_text(*s)),
+        Step::HoldAPosition {
+            position,
+            for_s: None,
+        } => format!("{} until 24 h after winding", short(position)),
+        Step::RunDown { positions } => run_down_line(positions, names),
+    }
+}
+
+/// A Run Down step's positions, as its settings line and the Power
+/// Reserve pane's Positions menu say them.
+fn run_down_line(positions: &RunDownPositions, names: PositionNames) -> String {
+    let cycle = |codes: Vec<String>| format!("Cycle {}", codes.join(" "));
+    match positions {
+        RunDownPositions::Current => "Current Position Only".into(),
+        RunDownPositions::CycleSix => {
+            cycle(Position::ALL.iter().map(|p| p.short_in(names)).collect())
+        }
+        RunDownPositions::CycleList => "Cycle the Positions Test's List".into(),
+        RunDownPositions::Chosen(list) => cycle(
+            list.iter()
+                .map(|c| Position::parse(c).map_or_else(|| c.clone(), |p| p.short_in(names)))
+                .collect(),
+        ),
+    }
+}
+
+/// The pane's title line before the start: "Morning Check · 5 steps".
+pub(crate) fn plan_title(plan: &Plan) -> String {
+    let n = plan.steps.len();
+    let steps = if n == 1 { "step" } else { "steps" };
+    format!("{} · {n} {steps}", plan.name.trim())
+}
+
+/// The pane's title line while `run` runs on the watch `watch`: "Morning
+/// Check · Explorer · started 09:12, wound fully", or "wound at 08:55"
+/// where the user gave the time.
+pub(crate) fn running_title(run: &Run, watch: &str) -> String {
+    running_title_in(run, watch, &Local)
+}
+
+fn running_title_in<Tz: TimeZone>(run: &Run, watch: &str, tz: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let at = |utc: &str| {
+        crate::full_wind::unix_of_utc(utc).map_or_else(String::new, |u| clock(u, "%H:%M", tz))
+    };
+    let wound = if run.wound_given {
+        format!("wound at {}", at(&run.wound))
+    } else {
+        "wound fully".to_string()
+    };
+    format!(
+        "{} · {watch} · started {}, {wound}",
+        run.plan.name.trim(),
+        at(&run.started)
+    )
+}
+
+/// The status bar while step `i` (from 0) of `run` runs on the watch
+/// `watch`: "Test Plan · Explorer · Morning Check, step 2 of 5, Dynamic
+/// Poise".
+pub(crate) fn status_bar(run: &Run, watch: &str, i: usize) -> String {
+    let short = run.plan.steps.get(i).map_or("", step_name);
+    format!(
+        "{TEST_PLAN} · {watch} · {}, step {} of {}, {short}",
+        run.plan.name.trim(),
+        i + 1,
+        run.plan.steps.len()
+    )
+}
+
+/// A step row's state, at its right: "Done 10:41 · 1:12:30", "12:05 of
+/// 2:00:00", "3:12:05 so far", "Stopped 10:41 · 41:00", "Due 09:12 Fri,
+/// 24 h after winding", "After step 3", "Never starts: after a Run
+/// Down", "Not run".
+pub(crate) fn row_state(state: RowState) -> String {
+    row_state_in(state, &Local)
+}
+
+fn row_state_in<Tz: TimeZone>(state: RowState, tz: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    match state {
+        RowState::Done {
+            ended_unix,
+            length_s,
+        } => format!(
+            "Done {} · {}",
+            clock(ended_unix, "%H:%M", tz),
+            length_text(length_s)
+        ),
+        RowState::Now {
+            elapsed_s,
+            length_s: Some(l),
+        } => format!("{} of {}", length_text(elapsed_s), length_text(l)),
+        RowState::Now {
+            elapsed_s,
+            length_s: None,
+        } => format!("{} so far", length_text(elapsed_s)),
+        RowState::Stopped {
+            stopped_unix,
+            length_s,
+        } => format!(
+            "Stopped {} · {}",
+            clock(stopped_unix, "%H:%M", tz),
+            length_text(length_s)
+        ),
+        RowState::Due { at_unix } => {
+            format!("Due {}, 24 h after winding", clock(at_unix, "%H:%M %a", tz))
+        }
+        RowState::After(n) => format!("After step {n}"),
+        RowState::NeverStarts => "Never starts: after a Run Down".into(),
+        RowState::NotRun => "Not run".into(),
+    }
+}
+
+/// Unix second `unix` on this computer's clock in `fmt`, rounded to the
+/// second as every time of day is ([`crate::time_of_day::local_in`]).
+fn clock<Tz: TimeZone>(unix: f64, fmt: &str, tz: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    crate::time_of_day::local_in(unix, tz).map_or_else(String::new, |t| t.format(fmt).to_string())
+}
+
+#[cfg(test)]
+pub(super) fn row_state_utc(state: RowState) -> String {
+    row_state_in(state, &chrono::Utc)
+}
+
+#[cfg(test)]
+pub(super) fn running_title_utc(run: &Run, watch: &str) -> String {
+    running_title_in(run, watch, &chrono::Utc)
+}
+
+#[cfg(test)]
+pub(super) fn interrupted_prompt_utc(run: &Run, i: usize, at_unix: f64) -> String {
+    interrupted_prompt_in(run, i, at_unix, &chrono::Utc)
+}

@@ -30,6 +30,11 @@ pub(crate) fn shown(test: &Test, phase: Phase) -> Option<(Position, Option<Turn>
     let here = test.position();
     match (phase, test.next_position()) {
         (Phase::Turn, Some(next)) => Some((next, pose::turn(here.core(), next.core()))),
+        // The stand turning it on from a position measured, as the user
+        // would.
+        (Phase::Moving, Some(next)) if test.stretches().len() > test.step => {
+            Some((next, pose::turn(here.core(), next.core())))
+        }
         _ => Some((here, None)),
     }
 }

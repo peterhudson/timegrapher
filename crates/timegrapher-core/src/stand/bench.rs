@@ -361,6 +361,10 @@ pub struct Moved {
     /// The position as the text names it ("Crown Down (CD, 9H)").
     #[serde(skip)]
     label: Option<String>,
+    /// The count a wiggle started on, for the text: every way back aims
+    /// there; the JSON has it as the last move's `goal_raw`.
+    #[serde(skip)]
+    wiggle_start: Option<u16>,
 }
 
 impl Moved {
@@ -379,10 +383,24 @@ impl fmt::Display for Moved {
         if self.wiggles > 0 {
             write!(
                 f,
-                "\nWiggled {} time{}, ending where it started:",
+                "\nWiggled {} time{}",
                 self.wiggles,
                 if self.wiggles == 1 { "" } else { "s" }
             )?;
+            // Where it rests once limp, said as it is (#3059): a tilt
+            // under a watch sags a few counts after its torque goes off.
+            match (self.wiggle_start, self.moves.last().map(|m| m.to_raw)) {
+                (Some(start), Some(end)) if start == end => {
+                    write!(f, ", ending where it started, count {end}:")?;
+                }
+                (Some(start), Some(end)) => write!(
+                    f,
+                    ", ending on count {end}, {} count{} from where it started ({start}):",
+                    start.abs_diff(end),
+                    if start.abs_diff(end) == 1 { "" } else { "s" }
+                )?,
+                _ => write!(f, ":")?,
+            }
         }
         // A leg not driven is left out of the text when another servo
         // moved; the JSON keeps every leg.
@@ -477,19 +495,32 @@ fn seam_refusal(id: u8, axis: Option<&Axis>, present: u16, step_deg: f64) -> Str
     }
 }
 
+/// Whether a servo, set up as `axis`, that reads `raw` in the gap
+/// `past_high_deg` and `short_of_low_deg` describe, goes back toward its
+/// high limit (down the angles, the − way) rather than its low one (up
+/// them, the + way): the nearer, unless the way to it passes the seam.
+/// The one pick for the CLI's refusal and Set Up's prompt.
+pub(super) fn back_toward_high(
+    axis: &Axis,
+    raw: u16,
+    past_high_deg: f64,
+    short_of_low_deg: f64,
+) -> bool {
+    let to_high_ok = !axis.jog(raw, -past_high_deg).crosses_seam;
+    let to_low_ok = !axis.jog(raw, short_of_low_deg).crosses_seam;
+    match (to_high_ok, to_low_ok) {
+        (true, false) => true,
+        (false, true) => false,
+        _ => past_high_deg <= short_of_low_deg,
+    }
+}
+
 /// The refusal of a servo, set up as `axis`, that reads `raw` in the gap
 /// `past_high_deg` and `short_of_low_deg` describe. It names the nearer
 /// limit, unless the way to it passes the seam: then the other one, so a
 /// jog that way isn't refused in turn (Norm 164: word it by the reading).
 fn outside(id: u8, axis: &Axis, raw: u16, past_high_deg: f64, short_of_low_deg: f64) -> String {
-    // Back toward high is down the angles, toward low up them.
-    let to_high_ok = !axis.jog(raw, -past_high_deg).crosses_seam;
-    let to_low_ok = !axis.jog(raw, short_of_low_deg).crosses_seam;
-    let high = match (to_high_ok, to_low_ok) {
-        (true, false) => true,
-        (false, true) => false,
-        _ => past_high_deg <= short_of_low_deg,
-    };
+    let high = back_toward_high(axis, raw, past_high_deg, short_of_low_deg);
     format!(
         "the {} servo (bus ID {id}) is outside its limits, {past_high_deg:.1}° past its high \
          limit and {short_of_low_deg:.1}° short of its low one: jog it back toward its {} limit",
@@ -732,6 +763,7 @@ impl Bench {
             wiggles,
             moves,
             label: position.map(Position::display_label),
+            wiggle_start: None,
         }
     }
 
@@ -779,7 +811,7 @@ impl Bench {
 
     /// Turn the servo on `id` [`WIGGLE_DEG`] one way and back, then the
     /// other way and back (Set Up's Motors step, #3030: "moving now, a few
-    /// degrees each way"), ending on the count it started on with its
+    /// degrees each way"), aiming back at the count it started on, its
     /// torque off. Each way is a jog, so it keeps inside the limits of a
     /// servo set up. A way that would pass the seam is left out, as a wiggle
     /// leaves it out; it is refused only if no way is left.
@@ -809,6 +841,104 @@ impl Bench {
             (true, Some(why)) => Err(why),
             _ => Ok(self.moved(None, 0, rows)),
         }
+    }
+
+    /// Recentre the servo on `id` where it stands, and move what the
+    /// store keeps of it by the same counts ([`StandSettings::shift`]), so
+    /// every angle stays where it was. Its seam goes half a turn from
+    /// where it stands. Moves nothing.
+    pub(super) fn recentre(&mut self, id: u8) -> Result<(), String> {
+        self.need_store()?;
+        match self.ctl.recentre_here(id) {
+            Ok((raw, mid)) => self.shift_kept(id, i32::from(mid) - i32::from(raw)),
+            // The servo may have recentred without its answer coming back:
+            // its counts can't be trusted, so they are dropped (Felix 38).
+            Err(e) => {
+                self.update_kept(|s| s.forget(id))?;
+                Err(format!(
+                    "{}, so the stand's rest and limits are no longer kept: set it up again \
+                     from Match",
+                    control(e)
+                ))
+            }
+        }
+    }
+
+    /// Move the kept zero and taught counts of the servo on `id` by
+    /// `shift` counts, in the store and here.
+    fn shift_kept(&mut self, id: u8, shift: i32) -> Result<(), String> {
+        self.update_kept(|s| s.shift(id, shift))
+    }
+
+    /// Change every stand kept for this controller by `change`, in the
+    /// store and here.
+    fn update_kept(&mut self, change: impl Fn(&mut StandSettings)) -> Result<(), String> {
+        let key = self.info.key.clone();
+        if let Some(p) = self.store.clone() {
+            StandStore::update_at(&p, |st| {
+                st.stands
+                    .iter_mut()
+                    .filter(|s| s.controller == key)
+                    .for_each(&change);
+                Ok(())
+            })?;
+            self.reload(&p);
+        }
+        Ok(())
+    }
+
+    /// Set Up's free step: turn the servo on `id` by `travel_counts` along
+    /// its raw counts (at most [`MAX_UNSET_JOG_DEG`]), whatever limits it
+    /// keeps, and switch its torque off. Where that way passes the seam,
+    /// the servo is recentred first ([`Bench::recentre`]), so the step
+    /// never crosses it. Gives the counts it turned, signed.
+    pub(super) fn free_step(&mut self, id: u8, travel_counts: i32) -> Result<i32, String> {
+        if f64::from(travel_counts.abs()) > geometry::counts_of(MAX_UNSET_JOG_DEG).round() {
+            return Err(format!(
+                "a step is at most {MAX_UNSET_JOG_DEG}° while Set Up runs"
+            ));
+        }
+        self.need_store()?;
+        self.found(&[id], false)?;
+        let mut present = self.read_one(id)?;
+        let mut mv = geometry::raw_move(present, travel_counts);
+        if mv.crosses_seam {
+            self.recentre(id)?;
+            present = self.read_one(id)?;
+            mv = geometry::raw_move(present, travel_counts);
+        }
+        let row = self.make(id, present, &mv)?;
+        Ok(i32::from(row.to_raw) - i32::from(present))
+    }
+
+    /// Put the seam of the servo on `id`, now set up, in the middle of
+    /// its gap ([`Controller::centre_seam`]): it ends at the middle of its
+    /// limits. Its zero and taught counts move with each recentring, kept
+    /// even when a later step fails, so they stay true to the servo
+    /// (Felix 38).
+    pub(super) fn centre(&mut self, id: u8) -> Result<(), String> {
+        let axis = match self.axis(id) {
+            (_, Some(a)) => a,
+            _ => return Err(format!("servo on bus ID {id} isn't set up")),
+        };
+        let mut reached = axis;
+        let centred = (self.ctl).centre_seam_kept(id, &axis, |a| reached = *a);
+        let turn = i32::from(geometry::COUNTS_PER_TURN);
+        let shift = (i32::from(reached.zero()) - i32::from(axis.zero())).rem_euclid(turn);
+        if shift != 0 {
+            self.shift_kept(id, shift)?;
+        }
+        // A failed step may have come after a recentring the servo made but
+        // never answered: its counts can't be trusted, so they are dropped.
+        if let Err(e) = centred {
+            self.update_kept(|s| s.forget(id))?;
+            return Err(format!(
+                "{}, so the stand's rest and limits are no longer kept: set it up again from \
+                 Match",
+                control(e)
+            ));
+        }
+        Ok(())
     }
 
     /// The stand set up on this controller, or the one with a servo on
@@ -1021,8 +1151,9 @@ impl Bench {
     /// [`WIGGLE_PAUSE`] apart), or with none given the rotation servo of
     /// the one stand kept for this controller. It turns + (clockwise or
     /// toward dial up) when set up, up its counts when not, unless a limit
-    /// or the seam is that way,
-    /// and ends where it started, with its torque off.
+    /// or the seam is that way. Every way back aims at the count it started
+    /// on, so it ends there or where its servo sags to once limp, its
+    /// torque off; the text says which (#3059).
     pub fn wiggle(&mut self, id: Option<u8>, times: u32) -> Result<Moved, String> {
         self.need_store()?;
         let id = match id {
@@ -1049,12 +1180,15 @@ impl Bench {
         }
         self.found(&[id], false)?;
         let (_, axis) = self.axis(id);
+        // Every way back aims at the count read before the first wiggle,
+        // so a few counts' sag each time doesn't add up (#3059).
+        let first = self.read_one(id)?;
         let mut last = Vec::new();
         for n in 0..times {
             if n > 0 {
                 std::thread::sleep(WIGGLE_PAUSE);
             }
-            let start = self.read_one(id)?;
+            let start = if n == 0 { first } else { self.read_one(id)? };
             let there = match &axis {
                 Some(a) => {
                     if let Reading::Outside {
@@ -1093,14 +1227,17 @@ impl Bench {
             };
             let out = self.make(id, start, &there)?;
             let end = out.to_raw;
-            let back = geometry::raw_move(end, i32::from(start) - i32::from(end));
+            let back = geometry::raw_move(end, i32::from(first) - i32::from(end));
             if back.crosses_seam {
                 return Err(seam_refusal(id, axis.as_ref(), end, 0.0));
             }
             let home = self.make(id, end, &back)?;
             last = vec![out, home];
         }
-        Ok(self.moved(None, times, last))
+        Ok(Moved {
+            wiggle_start: Some(first),
+            ..self.moved(None, times, last)
+        })
     }
 }
 

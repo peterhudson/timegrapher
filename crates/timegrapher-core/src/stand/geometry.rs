@@ -147,6 +147,19 @@ impl Limits {
         (self.low_deg + self.high_deg) / 2.0
     }
 
+    /// For an angle `deg` the limits miss, the limit nearer it and the
+    /// angle given on that side of it, whole turns apart from `deg`:
+    /// (+170°, +180°) for 180° with limits −90° to +170°.
+    pub(crate) fn nearer(self, deg: f64) -> (f64, f64) {
+        let past_high = (deg - self.high_deg).rem_euclid(DEG_PER_TURN);
+        let short_of_low = (self.low_deg - deg).rem_euclid(DEG_PER_TURN);
+        if past_high <= short_of_low {
+            (self.high_deg, self.high_deg + past_high)
+        } else {
+            (self.low_deg, self.low_deg - short_of_low)
+        }
+    }
+
     /// The one angle equal to `deg` give or take whole turns that lies
     /// inside the limits; `None` when it falls in the gap.
     pub(crate) fn place(self, deg: f64) -> Option<f64> {
@@ -404,14 +417,8 @@ pub(crate) struct Angles {
 /// dial down, else from 9D with the tilt reversed, since turned half
 /// round the same tilt faces the other way (math ruling on #3030).
 pub(crate) fn ways(p: Position) -> Vec<Angles> {
-    let rest_top = REST.top_deg().unwrap_or(0.0);
     match p.top_deg() {
-        Some(top) => vec![Angles {
-            tilt_deg: 0.0,
-            // The hour at `top` comes to the top when the watch turns
-            // clockwise by (rest_top − top): see crate::pose::turn.
-            rotation_deg: (rest_top - top).rem_euclid(DEG_PER_TURN),
-        }],
+        Some(top) => vec![upright(top)],
         None => {
             let up = if p == Position::CH { 90.0 } else { -90.0 };
             // 3D is 9H (9 at the top), 9D is 3H; both upright, tilt 0.
@@ -421,6 +428,20 @@ pub(crate) fn ways(p: Position) -> Vec<Angles> {
             };
             vec![lay(Position::H9, up), lay(Position::H3, -up)]
         }
+    }
+}
+
+/// The angles that hold the watch upright with the dial angle `top_deg`
+/// (degrees clockwise from 12) at the top: tilt 0, and the rotation that
+/// brings that angle to the top from the rest pose. One rule for the
+/// named upright positions and the stops between them (#3062).
+pub(crate) fn upright(top_deg: f64) -> Angles {
+    let rest_top = REST.top_deg().unwrap_or(0.0);
+    Angles {
+        tilt_deg: 0.0,
+        // The hour at `top_deg` comes to the top when the watch turns
+        // clockwise by (rest_top − top_deg): see crate::pose::turn.
+        rotation_deg: (rest_top - top_deg).rem_euclid(DEG_PER_TURN),
     }
 }
 

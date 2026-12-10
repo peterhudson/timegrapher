@@ -88,6 +88,103 @@ enum Bin {
     Empty,
 }
 
+/// Where the walk's points begin and end: the one rule, so no surface
+/// re-derives them (Norm 175 Q3, #3062).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Spans<'a> {
+    /// Bins of [`WALK_BIN_S`] laid from the rate's first reading: every
+    /// take but a cycled run-down.
+    Bins,
+    /// One point per stretch, `(from, to)` true seconds on the rate
+    /// grid's time, in time order: a cycled run-down's visits of one
+    /// position, each its measured stretch (after its Settle, to the next
+    /// turn). A point reads only the readings and windows lying wholly
+    /// inside its stretch, and its coverage counts against that stretch,
+    /// not against a [`WALK_BIN_S`] bin, which holds at most one visit.
+    Visits(&'a [(f64, f64)]),
+}
+
+/// One point's stretch: its rate readings and amplitude windows, as
+/// index ranges into their grids, and the slots of each it could have
+/// held, which may reach past the readings the grid holds.
+struct Span {
+    rates: std::ops::Range<i64>,
+    amps: std::ops::Range<i64>,
+    rate_slots: usize,
+    amp_slots: usize,
+}
+
+/// The cells of `g` lying wholly inside `from..to`, by index: they may
+/// lie outside the grid.
+pub(crate) fn cells_in(g: &Grid, from: f64, to: f64) -> std::ops::Range<i64> {
+    let lo = ((from - g.t0) / g.step).ceil() as i64;
+    let hi = ((to - g.t0) / g.step).floor() as i64;
+    lo..hi.max(lo)
+}
+
+/// The cells of `g` whose middles fall in `from..to`.
+fn middles_in(g: &Grid, from: f64, to: f64) -> std::ops::Range<i64> {
+    let first = |t: f64| ((t - g.t0) / g.step - 0.5).ceil().max(0.0) as i64;
+    first(from)..first(to).max(first(from))
+}
+
+/// The walk's spans over `rate` and `amp` as `how` lays them, and the
+/// base width [`merged`] merges them by: [`WALK_BIN_S`] (to whole
+/// readings), or for visits the median time from one to the next.
+fn spans(rate: &Grid, amp: &Grid, how: Spans) -> (f64, Vec<Span>) {
+    let n = rate.y.len();
+    match how {
+        Spans::Bins => {
+            let per_bin = (WALK_BIN_S / rate.step).round().max(1.0) as usize;
+            let bin_s = per_bin as f64 * rate.step;
+            let per_bin_windows = (bin_s / amp.step).round().max(1.0) as usize;
+            let bins = (0..n).step_by(per_bin).map(|i0| {
+                let end = (i0 + per_bin).min(n);
+                // A take's last bin can end early: its slots are its own.
+                let rate_slots = end - i0;
+                let amp_slots = if rate_slots == per_bin {
+                    per_bin_windows
+                } else {
+                    (rate_slots as f64 * rate.step / amp.step).round().max(1.0) as usize
+                };
+                let at = |i: usize| rate.t0 + i as f64 * rate.step;
+                Span {
+                    rates: i0 as i64..end as i64,
+                    amps: middles_in(amp, at(i0), at(end)),
+                    rate_slots,
+                    amp_slots,
+                }
+            });
+            (bin_s, bins.collect())
+        }
+        Spans::Visits(visits) => {
+            let mids: Vec<f64> = visits.iter().map(|v| (v.0 + v.1) / 2.0).collect();
+            let gaps = mids.windows(2).map(|m| m[1] - m[0]);
+            let width = median_of(gaps).unwrap_or(WALK_BIN_S);
+            let each = visits.iter().map(|&(from, to)| {
+                let (rates, amps) = (cells_in(rate, from, to), cells_in(amp, from, to));
+                Span {
+                    rate_slots: rates.clone().count(),
+                    amp_slots: amps.clone().count(),
+                    rates,
+                    amps,
+                }
+            });
+            (width, each.collect())
+        }
+    }
+}
+
+/// The finite values of `y` in the index range `r`, clamped to `y`.
+fn finite_in(y: &[f64], r: &std::ops::Range<i64>) -> Vec<f64> {
+    let clamp = |i: i64| i.clamp(0, y.len() as i64) as usize;
+    y[clamp(r.start)..clamp(r.end)]
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .collect()
+}
+
 /// The walk from the rate's readings (the steadiness report's) and the
 /// amplitude's 2 s windows, with their masks and culls (one-sided windows
 /// left out), on the same true time, with `wind_h` the hours since full
@@ -96,45 +193,32 @@ enum Bin {
 /// and with 82% of windows read that left 37% of readings (#741). `None`
 /// with fewer than two bins.
 pub fn walk(rate: &Grid, amp: &Grid, wind_h: Option<f64>) -> Option<IsochronismWalk> {
-    let n = rate.y.len();
-    let per_bin = (WALK_BIN_S / rate.step).round().max(1.0) as usize;
-    let bin_s = per_bin as f64 * rate.step;
-    let per_bin_windows = (bin_s / amp.step).round().max(1.0) as usize;
-    let mut windows: Vec<Vec<f64>> = vec![Vec::new(); n.div_ceil(per_bin)];
-    for (i, &v) in amp.y.iter().enumerate() {
-        let b = ((amp.time(i) - rate.t0) / bin_s).floor();
-        let in_take = amp.time(i) < rate.t0 + n as f64 * rate.step;
-        if v.is_finite() && b >= 0.0 && in_take {
-            if let Some(w) = windows.get_mut(b as usize) {
-                w.push(v);
-            }
-        }
-    }
-    let bins: Vec<Bin> = (0..n)
-        .step_by(per_bin)
-        .zip(&windows)
-        .map(|(i0, a)| {
-            let end = (i0 + per_bin).min(n);
-            let r: Vec<f64> = rate.y[i0..end]
-                .iter()
-                .copied()
-                .filter(|v| v.is_finite())
-                .collect();
-            // A take's last bin can end early: its slots are its own.
-            let rate_slots = end - i0;
-            let amp_slots = if rate_slots == per_bin {
-                per_bin_windows
-            } else {
-                (rate_slots as f64 * rate.step / amp.step).round().max(1.0) as usize
-            };
-            if too_few_windows(r.len(), rate_slots) {
+    walk_over(rate, amp, wind_h, Spans::Bins)
+}
+
+/// [`walk`] with its points laid as `how` says: base bins, or one point
+/// per visit ([`Spans`]).
+pub(crate) fn walk_over(
+    rate: &Grid,
+    amp: &Grid,
+    wind_h: Option<f64>,
+    how: Spans,
+) -> Option<IsochronismWalk> {
+    let (bin_s, spans) = spans(rate, amp, how);
+    let bins: Vec<Bin> = spans
+        .iter()
+        .map(|s| {
+            let r = finite_in(&rate.y, &s.rates);
+            let a = finite_in(&amp.y, &s.amps);
+            let end_s = rate.t0 + s.rates.end as f64 * rate.step;
+            if s.rate_slots == 0 || too_few_windows(r.len(), s.rate_slots) {
                 return Bin::Empty;
             }
-            if too_few_windows(a.len(), amp_slots) {
-                return Bin::RateOnly(rate.t0 + end as f64 * rate.step);
+            if too_few_windows(a.len(), s.amp_slots) {
+                return Bin::RateOnly(end_s);
             }
             // The middle of what the bin holds.
-            let t_s = rate.t0 + (i0 + end) as f64 / 2.0 * rate.step;
+            let t_s = rate.t0 + (s.rates.start + s.rates.end) as f64 / 2.0 * rate.step;
             let (Some(rate_s_per_day), Some(amplitude_deg)) =
                 (median_of(r.iter().copied()), median_of(a.iter().copied()))
             else {
@@ -147,8 +231,8 @@ pub fn walk(rate: &Grid, amp: &Grid, wind_h: Option<f64>) -> Option<IsochronismW
                 amplitude_deg,
                 readings: r.len(),
                 amp_windows: a.len(),
-                rate_slots,
-                amp_slots,
+                rate_slots: s.rate_slots,
+                amp_slots: s.amp_slots,
                 thin: false,
             };
             p.thin = p.coverage().iter().any(|c| c.is_thin());
@@ -442,6 +526,31 @@ mod tests {
             (3700.0, 14, 20, 70, 100)
         );
         assert!(!last.thin);
+    }
+
+    /// An amplitude window belongs to the bin its middle lies in: with the
+    /// windows laid from 1 s before the first reading, the window from
+    /// 299 s to 301 s is the second bin's, and the one from -1 s to 1 s the
+    /// first's. Each window reads its middle's second.
+    #[test]
+    fn an_amplitude_window_falls_in_the_bin_of_its_middle() {
+        let rate = Grid {
+            t0: 0.0,
+            step: 10.0,
+            y: vec![0.0; 60],
+        };
+        let amp = Grid {
+            t0: -1.0,
+            step: 2.0,
+            y: (0..301).map(|i| 2.0 * i as f64).collect(),
+        };
+        let w = walk(&rate, &amp, None).unwrap();
+        let got: Vec<(usize, f64)> = w
+            .points
+            .iter()
+            .map(|p| (p.amp_windows, p.amplitude_deg))
+            .collect();
+        assert_eq!(got, [(150, 149.0), (150, 449.0)]);
     }
 
     #[test]

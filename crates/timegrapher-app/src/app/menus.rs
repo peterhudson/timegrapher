@@ -14,6 +14,13 @@ pub(super) const OPENED_KEEP_HINT: &str =
 pub(super) const OPENED_STAYS_HINT: &str =
     "Nothing to save: this recording stays where it is on disk";
 
+/// New Session's hover, greyed, on a take's own tab: with another tab
+/// open, its × closes it; alone, it has none (Hugh 157).
+pub(super) const NEW_SESSION_TAKE_TAB: [&str; 2] = [
+    "This tab shows only its take. To close it, use × on the tab.",
+    "This tab shows only its take. To listen, pick a microphone in +.",
+];
+
 /// What a menu item does, whichever menu bar it is in. Its shortcut and
 /// both menu bars run it through [`TimegrapherApp::run_menu_command`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,9 +95,9 @@ fn mac_menu_shown() -> bool {
 
 impl TimegrapherApp {
     /// The one row across the very top: the menus, File, Edit, View,
-    /// Watches and Help, unless a Mac's menu bar has them; the Bench |
-    /// Watches switch; and an icon for each pane that shows or hides it,
-    /// then the Settings gear.
+    /// Watches and Help, unless a Mac's menu bar has them; the tab row,
+    /// Watches and a tab per bench (#1862, M8); and an icon for each pane
+    /// that shows or hides it, then the Settings gear.
     pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         #[cfg(target_os = "macos")]
         self.mac_menus(ui.ctx());
@@ -105,15 +112,26 @@ impl TimegrapherApp {
                 ui.add_space(6.0);
                 ui.separator();
             }
-            let mut view = self.watches_view.view;
-            theme::segmented(ui, &mut view, &VIEWS);
-            self.watches_view.view = view;
+            self.tab_row(ui);
+            let from = ui.cursor().min.x;
             ui.add_space(6.0);
             ui.separator();
             // The pane icons are the Bench's: in Watches they hide and
             // leave their room, so the gear stays where it is.
-            self.pane_icons(ui, self.watches_view.view == View::Bench);
+            // Icons fold before names are cut: the tab row leaves the room
+            // the row takes with every group folded.
+            if self.pane_icons(ui, self.watches_view.view == View::Bench) {
+                Self::tab_row_rest(ui, from);
+            }
         });
+    }
+
+    /// New Session's hover while it is greyed.
+    pub(super) fn new_session_off(&self) -> &'static str {
+        match self.bench.take_only {
+            true => NEW_SESSION_TAKE_TAB[usize::from(self.bench_count() < 2)],
+            false => "Nothing to clear yet: listen to a watch or open a recording first",
+        }
     }
 
     /// Whether `c` can be run now: what dims its item.
@@ -125,7 +143,9 @@ impl TimegrapherApp {
             MenuCommand::Save => self.marks_unsaved() || (can_save && !saving && !self.streams()),
             MenuCommand::SaveAs => can_save && self.bench.session.saved_to().is_some() && !saving,
             MenuCommand::SaveAnalysisOnly => self.can_save_analysis(),
-            MenuCommand::NewSession => self.bench.recording.live.is_some(),
+            // A take's own tab holds its take alone: nothing to start
+            // afresh there.
+            MenuCommand::NewSession => self.bench.recording.live.is_some() && !self.bench.take_only,
             MenuCommand::RemoveMasks => !self.bench.take.masked.is_empty(),
             // The panes are the Bench's: dimmed in Watches.
             MenuCommand::Readings
@@ -275,7 +295,7 @@ impl TimegrapherApp {
             MenuCommand::NewSession,
             "New Session",
             NEW_SESSION_HINT,
-            "Nothing to clear yet: listen to a watch or open a recording first",
+            self.new_session_off(),
         );
         ui.separator();
         self.menu_item(ui, MenuCommand::Quit, "Quit", "", "");

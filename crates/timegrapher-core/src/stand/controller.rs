@@ -13,6 +13,8 @@
 //! address 40, "calibrate any current position to 2048"), after which no
 //! move crosses it. Set Up does that once a servo's limits are known.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::feetech::{self, Bus, Torque, MAX_POSITION};
@@ -26,6 +28,34 @@ pub(crate) const ARRIVAL_POLL: Duration = Duration::from_millis(20);
 /// failed. A guard, not a measurement: well over a move of most of a turn
 /// at the servo's own speed. Set Up's slow jog speeds (S7a) must fit in it.
 pub(crate) const MOVE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How far, in counts, a servo may read from where this controller left
+/// it and still be taken as untouched since, its turn count known
+/// (#3056): a servo settles a count or two after its torque goes off
+/// (Vernon 232, Norm 164 on #3034). Further, it is made to forget its
+/// turns before it is driven.
+pub(crate) const LEFT_COUNTS: u16 = 3;
+
+/// How many times one command to a servo is sent before a move gives up
+/// on it, when its reply goes missing or comes garbled (#3059: one
+/// dropped reply ended a wiggle, and three tries a minute later all
+/// worked). Reads and the move's own writes (goal, torque on and off) are
+/// sent again; each does the same whether it landed or not. A forget of
+/// the turns has its own tries ([`FORGET_TRIES`]). Hours of unattended
+/// turns in a test plan (#3062) need it.
+pub(crate) const REPLY_TRIES: u32 = 3;
+
+/// How long a servo whose torque has just gone off is read, until two
+/// readings [`ARRIVAL_POLL`] apart agree: a tilt servo under a watch head
+/// sags (#3059: about 10 counts), so the count it rests on is read after,
+/// not at arrival. A guard, not a measurement: the bench session is to
+/// time a real sag.
+pub(crate) const SAG_WAIT: Duration = Duration::from_millis(500);
+
+/// How many times a servo is asked to forget its turns before a move
+/// gives up: a lost reply or packet mustn't end it, as the correction it
+/// writes back is kept only while the controller is open.
+const FORGET_TRIES: u32 = 3;
 
 /// What went wrong driving a stand.
 #[derive(Debug)]
@@ -46,6 +76,9 @@ pub(crate) enum ControlError {
     },
     /// After recentring, the seam still isn't in the gap.
     SeamNotInGap { id: u8 },
+    /// The move was stopped part way ([`Controller::stop_on`]): the
+    /// servo's torque is off where it stood.
+    Stopped { id: u8 },
 }
 
 impl std::fmt::Display for ControlError {
@@ -70,6 +103,9 @@ impl std::fmt::Display for ControlError {
                 f,
                 "servo on bus ID {id}: recentring didn't put its encoder's seam in the gap"
             ),
+            ControlError::Stopped { id } => {
+                write!(f, "servo on bus ID {id} was stopped before it arrived")
+            }
         }
     }
 }
@@ -90,6 +126,15 @@ pub(crate) struct Controller {
     /// Servos this controller has sent a command to: the ones whose
     /// torque goes off on [`Controller::release`] and on drop.
     touched: Vec<u8>,
+    /// Set to stop a move part way ([`Controller::stop_on`]).
+    stop: Option<Arc<AtomicBool>>,
+    /// Where this controller last left each servo it drove or recentred,
+    /// with its turns known: the count read then.
+    left: Vec<(u8, u16)>,
+    /// The correction each servo had before a forget of its turns that
+    /// didn't finish: written back, not read afresh, on the next try, as
+    /// the one read then may be the recentre's (Norm 174 on #3052).
+    kept: Vec<(u8, u16)>,
 }
 
 impl Controller {
@@ -97,7 +142,23 @@ impl Controller {
         Controller {
             bus: Bus::new(stream),
             touched: Vec::new(),
+            stop: None,
+            left: Vec::new(),
+            kept: Vec::new(),
         }
+    }
+
+    /// From now on, a move stops where the servo is, its torque off, once
+    /// `stop` is set: a test's Stop, or the app quitting, while the stand
+    /// turns the watch. Each move is refused while it stays set.
+    pub(crate) fn stop_on(&mut self, stop: Arc<AtomicBool>) {
+        self.stop = Some(stop);
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop
+            .as_ref()
+            .is_some_and(|s| s.load(Ordering::Relaxed))
     }
 
     /// Open the controller `info` lists.
@@ -116,9 +177,25 @@ impl Controller {
         Ok(found)
     }
 
+    /// `command` on the bus, sent again while its reply goes missing or
+    /// comes garbled, up to [`REPLY_TRIES`] times in all. Only for a
+    /// command that does the same whether it landed or not.
+    fn again<T>(
+        &mut self,
+        mut command: impl FnMut(&mut Bus<Stream>) -> feetech::Result<T>,
+    ) -> feetech::Result<T> {
+        let mut tries = 1;
+        loop {
+            match command(&mut self.bus) {
+                Err(e) if e.reply_lost() && tries < REPLY_TRIES => tries += 1,
+                done => return done,
+            }
+        }
+    }
+
     /// The raw count the servo on `id` reads, 0 to 4095. Moves nothing.
     pub(crate) fn read(&mut self, id: u8) -> Result<u16> {
-        let value = self.bus.present_position(id)?.value;
+        let value = self.again(|b| b.present_position(id))?.value;
         u16::try_from(value)
             .ok()
             .filter(|v| *v <= MAX_POSITION)
@@ -128,7 +205,7 @@ impl Controller {
     /// Whether the servo on `id` has its torque on, and the fault bits it
     /// sent with the answer. Moves nothing.
     pub(crate) fn torque(&mut self, id: u8) -> Result<(bool, feetech::Status)> {
-        let a = self.bus.torque(id)?;
+        let a = self.again(|b| b.torque(id))?;
         Ok((a.value == Torque::On, a.status))
     }
 
@@ -167,7 +244,10 @@ impl Controller {
     /// switch its torque off: torque off while measuring (#3030). The
     /// goal is first set to where the servo is, so switching the torque
     /// on doesn't drive it back to an old goal after a hand move. A move
-    /// that crosses the seam is refused. Gives the count read at the end.
+    /// that crosses the seam is refused. Gives the count it rests on once
+    /// limp ([`Controller::limp_reading`]), and keeps it as where this
+    /// controller left the servo, so a sag after the torque goes off
+    /// doesn't make the next move forget the turns (Norm 174 on #3052).
     pub(crate) fn run(&mut self, id: u8, mv: &Move) -> Result<u16> {
         if mv.crosses_seam {
             return Err(ControlError::CrossesSeam { id });
@@ -176,32 +256,104 @@ impl Controller {
             self.touched.push(id);
         }
         let moved = self.drive(id, mv.goal);
-        let off = self.bus.set_torque(id, Torque::Off);
-        let end = moved?;
+        let off = self.again(|b| b.set_torque(id, Torque::Off));
+        moved?;
         off?;
+        let end = self.limp_reading(id)?;
+        self.leave(id, end);
         Ok(end)
     }
 
-    fn drive(&mut self, id: u8, goal: u16) -> Result<u16> {
-        let present = self.read(id)?;
-        self.bus.set_goal_position(id, present)?;
-        self.bus.set_torque(id, Torque::On)?;
-        self.bus.set_goal_position(id, goal)?;
+    /// The count the servo on `id`, its torque just off, rests on: read
+    /// until two readings [`ARRIVAL_POLL`] apart agree, or the last read
+    /// once [`SAG_WAIT`] has passed.
+    fn limp_reading(&mut self, id: u8) -> Result<u16> {
+        let started = Instant::now();
+        let mut last = self.read(id)?;
+        loop {
+            std::thread::sleep(ARRIVAL_POLL);
+            let now = self.read(id)?;
+            if now == last || started.elapsed() > SAG_WAIT {
+                return Ok(now);
+            }
+            last = now;
+        }
+    }
+
+    fn drive(&mut self, id: u8, goal: u16) -> Result<()> {
+        if self.stopped() {
+            return Err(ControlError::Stopped { id });
+        }
+        let present = self.turns_known(id)?;
+        self.again(|b| b.set_goal_position(id, present))?;
+        self.again(|b| b.set_torque(id, Torque::On))?;
+        self.again(|b| b.set_goal_position(id, goal))?;
         let started = Instant::now();
         let mut last = None;
         loop {
             // Stopped means: not moving, and the same count twice running,
             // so a flag read before the servo starts isn't taken for arrival.
-            let moving = self.bus.is_moving(id)?.value;
+            let moving = self.again(|b| b.is_moving(id))?.value;
             let now = self.read(id)?;
             if !moving && last == Some(now) {
-                return Ok(now);
+                return Ok(());
             }
             last = Some(now);
+            if self.stopped() {
+                return Err(ControlError::Stopped { id });
+            }
             if started.elapsed() > MOVE_TIMEOUT {
                 return Err(ControlError::NotArrived { id });
             }
             std::thread::sleep(ARRIVAL_POLL);
+        }
+    }
+
+    /// The count the servo on `id` reads, once its own turn count is
+    /// sure to match it (#3056): unless it reads where this controller
+    /// left it (within [`LEFT_COUNTS`], in plain counts, so a nudge across
+    /// the seam counts as moved), it may have been turned by hand across
+    /// the seam while limp, so it forgets its turns first. A forget that
+    /// didn't finish is finished first, with the correction kept from
+    /// before it, and the servo isn't driven until one has. Not caught: a
+    /// hand turn of whole turns that ends within [`LEFT_COUNTS`] of where
+    /// it was left.
+    fn turns_known(&mut self, id: u8) -> Result<u16> {
+        let present = self.read(id)?;
+        let left = self.left.iter().find(|l| l.0 == id).map(|l| l.1);
+        let unfinished = self.kept.iter().any(|k| k.0 == id);
+        if !unfinished && left.is_some_and(|l| present.abs_diff(l) <= LEFT_COUNTS) {
+            return Ok(present);
+        }
+        let correction = match self.kept.iter().find(|k| k.0 == id) {
+            Some(k) => k.1,
+            None => {
+                let c = self.again(|b| b.position_correction(id))?;
+                self.kept.push((id, c));
+                c
+            }
+        };
+        // Each try is safe ([`Bus::forget_turns`]): one lost reply
+        // doesn't end it, as the correction kept here is lost with this
+        // controller (Vernon 244 on #3052).
+        let mut tries = 1;
+        while let Err(e) = self.bus.forget_turns(id, correction) {
+            if tries == FORGET_TRIES {
+                return Err(e.into());
+            }
+            tries += 1;
+        }
+        self.kept.retain(|k| k.0 != id);
+        let present = self.read(id)?;
+        self.leave(id, present);
+        Ok(present)
+    }
+
+    /// Note that the servo on `id` was left reading `raw`, its turns known.
+    fn leave(&mut self, id: u8, raw: u16) {
+        match self.left.iter_mut().find(|l| l.0 == id) {
+            Some(l) => l.1 = raw,
+            None => self.left.push((id, raw)),
         }
     }
 
@@ -213,6 +365,18 @@ impl Controller {
     /// given back as it is, and nothing is written. A servo that reads in
     /// the gap is refused before anything is written.
     pub(crate) fn centre_seam(&mut self, id: u8, axis: &Axis) -> Result<Axis> {
+        self.centre_seam_kept(id, axis, |_| {})
+    }
+
+    /// [`Controller::centre_seam`], telling `reached` the axis after each
+    /// recentring: a caller that keeps the zero can keep it true to the
+    /// servo even when a later step fails (Felix 38).
+    pub(crate) fn centre_seam_kept(
+        &mut self,
+        id: u8,
+        axis: &Axis,
+        mut reached: impl FnMut(&Axis),
+    ) -> Result<Axis> {
         if axis.seam_in_gap() {
             return Ok(*axis);
         }
@@ -229,12 +393,14 @@ impl Controller {
             });
         }
         let here = self.recentre(id, axis)?;
+        reached(&here);
         let present = self.read(id)?;
         let mv = here
             .plan(present, here.limits().middle_deg())
             .map_err(|e| plan_error(id, e))?;
         self.run(id, &mv)?;
         let centred = self.recentre(id, &here)?;
+        reached(&centred);
         if centred.seam_in_gap() {
             Ok(centred)
         } else {
@@ -247,8 +413,23 @@ impl Controller {
     /// write, not taken from the end of a move: a servo can settle a count
     /// or two after its torque goes off (Vernon 232, Norm 164 on #3034).
     fn recentre(&mut self, id: u8, axis: &Axis) -> Result<Axis> {
+        let (raw, mid) = self.recentre_here(id)?;
+        Ok(axis.recentred(raw, mid))
+    }
+
+    /// Recentre the servo on `id` where it stands: it reads the middle
+    /// count after, and every count it reads shifts by the same amount.
+    /// Gives the count read just before and the count read after. Set Up
+    /// uses it before Limits are known, when a jog would pass the seam
+    /// (the seam goes half a turn from where the servo stands).
+    pub(crate) fn recentre_here(&mut self, id: u8) -> Result<(u16, u16)> {
         if !self.touched.contains(&id) {
             self.touched.push(id);
+        }
+        // The zero and limits are in the frame from before a forget
+        // that didn't finish: put it back first.
+        if self.kept.iter().any(|k| k.0 == id) {
+            self.turns_known(id)?;
         }
         let raw = self.read(id)?;
         let value = self.bus.centre_here(id)?.value;
@@ -256,7 +437,9 @@ impl Controller {
             .ok()
             .filter(|v| *v <= MAX_POSITION)
             .ok_or(ControlError::BadReading { id, value })?;
-        Ok(axis.recentred(raw, mid))
+        // A recentre clears the servo's turn count too (#3056).
+        self.leave(id, mid);
+        Ok((raw, mid))
     }
 }
 

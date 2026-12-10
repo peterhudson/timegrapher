@@ -12,6 +12,14 @@
 
 use super::*;
 
+/// Why a take's own tab doesn't listen, said where a way to listen is
+/// greyed or refused on it: with another tab open, and alone (Hugh 157).
+pub(super) const TAKE_TAB_LISTENS_NOT: [&str; 2] = [
+    "This tab shows a take and has no microphone. To listen, pick a station's tab or a \
+     microphone in +.",
+    "This tab shows a take and has no microphone. To listen, pick a microphone in +.",
+];
+
 /// Everything that belongs to the take on one bench.
 pub(super) struct Bench {
     /// How the strip and charts look and follow.
@@ -40,8 +48,19 @@ pub(super) struct Bench {
     /// (`WatchesView::picked`); this is put there when it shows.
     pub(super) picked: watches_view::Picked,
     /// The station this bench listens for, in the app's list of stations
-    /// (#1862, #3030).
+    /// (#1862, #3030). On a take's own tab ([`Self::take_only`]) it is 0
+    /// and stands for no station: nothing reads it as the bench's.
     pub(super) station: usize,
+    /// A bench opened on a take alone, from "+" › Open a Take… (#1862,
+    /// M8b): it shows the take and belongs to no station. It never opens
+    /// a microphone ([`TimegrapherApp::mic_refused`]), no station counts
+    /// it as its bench, and closing it keeps nothing for a station.
+    pub(super) take_only: bool,
+    /// On a take's own tab until its take first shows: the tab and view
+    /// shown before it opened, to go back to if the open fails or is
+    /// called off. A take tab with no take goes whenever it is let go
+    /// ([`TimegrapherApp::take_tab_settled`]).
+    pub(super) back_to: Option<(usize, View)>,
 }
 
 impl Bench {
@@ -96,7 +115,14 @@ impl Bench {
                 unsorted: false,
             },
             station: 0,
+            take_only: false,
+            back_to: None,
         }
+    }
+
+    /// The bench listening for station `i`: a take's own tab never is.
+    fn listens_for(&self, i: usize) -> bool {
+        !self.take_only && self.station == i
     }
 }
 
@@ -107,7 +133,7 @@ impl TimegrapherApp {
     }
 
     /// Where `i` (in tab order, not the one on show) sits in `hidden`.
-    fn hidden_index(&self, i: usize) -> usize {
+    pub(super) fn hidden_index(&self, i: usize) -> usize {
         match i < self.shown_at {
             true => i,
             false => i - 1,
@@ -165,14 +191,14 @@ impl TimegrapherApp {
 
     /// The bench listening for station `i`, if one is.
     pub(super) fn bench_of_station(&self, i: usize) -> Option<&Bench> {
-        self.benches().find(|b| b.station == i)
+        self.benches().find(|b| b.listens_for(i))
     }
 
     /// Station `i`'s microphone, to change: the one picked on the bench
     /// listening for it, else the one the station keeps.
     pub(super) fn station_mic_mut(&mut self, i: usize) -> &mut Option<String> {
         let bench = std::iter::once(&mut self.bench).chain(&mut self.hidden);
-        match bench.into_iter().find(|b| b.station == i) {
+        match bench.into_iter().find(|b| b.listens_for(i)) {
             Some(b) => &mut b.recording.device,
             None => &mut self.stations[i].mic,
         }
@@ -204,11 +230,12 @@ impl TimegrapherApp {
 
     /// A new bench, last in tab order and not shown, listening for
     /// `station` on its microphone, read with the Settle, Measure, Ten
-    /// Positions and Average Over set now. Returns where it sits. None when
-    /// there is no such station or a bench already listens for it: one
-    /// station, one bench.
-    // Called by the bench tab row (#1862, M8); tests until then.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Positions and Average Over set now. Its panes are laid out and
+    /// shown as the station's bench last had them, kept in the settings;
+    /// for a station that never had a bench, as a copy of the bench on
+    /// show's (#1862, M7). Returns where it sits. None when there is no
+    /// such station or a bench already listens for it: one station, one
+    /// bench.
     pub(super) fn add_bench(&mut self, station: usize) -> Option<usize> {
         if station >= self.stations.len() || self.station_has_bench(station) {
             return None;
@@ -218,6 +245,21 @@ impl TimegrapherApp {
         b.recording.all_inputs = self.bench.recording.all_inputs;
         b.recording.device = self.stations[station].mic.clone();
         b.station = station;
+        b.panes_view = pane_view::PaneView::from_kept(
+            self.stations[station]
+                .panes
+                .clone()
+                .unwrap_or_else(|| self.bench.panes_view.kept()),
+        );
+        let i = self.push_bench(b);
+        applog::info(&format!("bench added for {}", self.station_title(station)));
+        Some(i)
+    }
+
+    /// Put `b` last in tab order, not shown, read with the Settle,
+    /// Measure, Ten Positions and Average Over set now. Returns where it
+    /// sits.
+    fn push_bench(&mut self, mut b: Bench) -> usize {
         b.session.set_settle_s(self.bench.session.settle_len());
         b.test.guided_measure_s = self.bench.test.guided_measure_s;
         b.test.ten_positions = self.bench.test.ten_positions;
@@ -225,14 +267,52 @@ impl TimegrapherApp {
         self.hidden.push(b);
         let i = self.bench_count() - 1;
         self.with_bench(i, |a| a.set_average(average_s));
-        applog::info(&format!("bench added for {}", self.station_title(station)));
-        Some(i)
+        i
+    }
+
+    /// A new bench for a take's own tab ([`Bench::take_only`]), to open
+    /// `take` in, last in tab order and not shown ([`Self::push_bench`]),
+    /// its panes laid out as the bench on show's. Returns where it sits.
+    pub(super) fn add_take_bench(&mut self, take: &Path) -> usize {
+        let mut b = Bench::new(
+            self.bench.recording.devices.clone(),
+            Some(&take.to_path_buf()),
+        );
+        b.recording.device = None;
+        b.recording.devices_listed = self.bench.recording.devices_listed;
+        b.take_only = true;
+        b.panes_view = pane_view::PaneView::from_kept(self.bench.panes_view.kept());
+        let i = self.push_bench(b);
+        applog::info("bench added for a take of its own");
+        i
+    }
+
+    /// The station the bench on show listens for: none on a take's own
+    /// tab.
+    pub(super) fn shown_station(&self) -> Option<usize> {
+        (!self.bench.take_only).then_some(self.bench.station)
+    }
+
+    /// Why the bench on show can't open a microphone, if it can't: a
+    /// take's own tab never listens (#1862, M8b). Every way to listen
+    /// asks this first; opening the input asks it again.
+    pub(super) fn mic_refused(&self) -> Option<&'static str> {
+        let alone = usize::from(self.bench_count() < 2);
+        self.bench.take_only.then_some(TAKE_TAB_LISTENS_NOT[alone])
+    }
+
+    /// Whether the bench on show refuses to open a microphone
+    /// ([`Self::mic_refused`]); the status line says why when it does.
+    pub(super) fn refuse_mic(&mut self) -> bool {
+        let why = self.mic_refused();
+        if let Some(why) = why {
+            self.info_msg(why.into());
+        }
+        why.is_some()
     }
 
     /// Show bench `i` (in tab order); the one on show till now waits in its
     /// place, still recording.
-    // Called by the bench tab row (#1862, M8); tests until then.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn show_bench(&mut self, i: usize) {
         if i == self.shown_at || i >= self.bench_count() {
             return;
@@ -246,6 +326,14 @@ impl TimegrapherApp {
         };
         self.hidden.insert(back, was);
         self.shown_at = i;
+        // A take tab's refusal is that tab's, not true of the one now shown.
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|m| TAKE_TAB_LISTENS_NOT.contains(&m.0.as_str()))
+        {
+            self.message = None;
+        }
     }
 
     /// Take in the sound bench `i` (in tab order) has been sent and follow
@@ -276,6 +364,8 @@ impl TimegrapherApp {
         self.reserve_saved();
         self.poll_take_keep();
         self.poll_take_add();
+        // A stand turns a hidden bench's watch too (#3030).
+        self.follow_stand();
     }
 
     /// Each bench not on show's part of a frame ([`Self::bench_frame`]).
@@ -298,6 +388,9 @@ impl TimegrapherApp {
     /// for written, then its unsaved sound kept for the next start unless
     /// the user `answered` the ask about it at Close.
     pub(super) fn bench_exit(&mut self, answered: bool) {
+        // A stand turning the watch stops where it is, torque off, before
+        // the app goes (#3030).
+        self.bench.test.stand = None;
         // A take recording into its folder takes its last seconds too.
         let streamed = self.streams();
         self.stop();
@@ -313,12 +406,20 @@ impl TimegrapherApp {
         // Sound the user hasn't been asked about is kept for the next start to
         // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
         // quit without the window's close being asked first, uncancellable.
-        if !answered && self.unsaved_s() > 5.0 && !self.quick_unsaved() {
+        if self.exit_keeps(answered) {
             self.bench.session.keep_recording();
         } else {
             self.take_thrown_away();
             self.bench.session.discard_recording();
         }
+    }
+
+    /// Whether [`Self::bench_exit`] keeps the bench on show's sound not
+    /// saved for the next start to offer back, rather than throwing it
+    /// away: more than 5 s of it, not a Quick Listen's, and not answered.
+    /// The question before a tab closes says the same ([`Self::close_bench_text`]).
+    pub(super) fn exit_keeps(&self, answered: bool) -> bool {
+        !answered && self.unsaved_s() > 5.0 && !self.quick_unsaved()
     }
 
     /// Whether any bench wants the computer held awake now

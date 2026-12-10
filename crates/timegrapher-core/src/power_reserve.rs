@@ -17,6 +17,9 @@ use crate::beats::Beat;
 use crate::steadiness::SeriesKind;
 use serde::{Deserialize, Serialize};
 
+pub mod cut;
+pub mod cycle;
+
 /// The results file's name, in the take's folder.
 pub const FILE: &str = "power-reserve.json";
 /// Its schema, for readers.
@@ -29,6 +32,10 @@ pub const LIMIT_S: f64 = 80.0 * 3600.0;
 pub const PAUSE_S: f64 = 30.0;
 /// Good beats in a row for them to count as the watch.
 pub const RUN_BEATS: usize = 8;
+/// The most beats from one good beat to the next inside a run: the gap
+/// [`Hearing`] joins beats with, and the age of the last beat a cycled
+/// run's turn may start after ([`cycle`]).
+pub const RUN_GAP_BEATS: f64 = 1.5;
 /// The beat rate a test reads its beats at before one is heard, bph.
 pub const UNHEARD_BPH: u32 = 18_000;
 /// The least run, seconds of true time from the first beat heard to the
@@ -209,6 +216,18 @@ pub struct Pause {
     pub to_s: f64,
 }
 
+/// One visit of a cycled run ([`cycle`]): the stand held the watch in
+/// `position` from `from_s` (its arrival) to `to_s` (the next turn's
+/// start; `None` for the last), measured from `measure_from_s`, after its
+/// Settle. Audio seconds of the take.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Visit {
+    pub position: String,
+    pub from_s: f64,
+    pub measure_from_s: f64,
+    pub to_s: Option<f64>,
+}
+
 /// Where the beats heard so far put the run.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Heard {
@@ -247,7 +266,21 @@ impl Heard {
     /// reached [`LIMIT_S`]; `None` while it runs. A test ended before
     /// either is ended by hand ([`Ending::ByHand`]).
     pub fn ending(&self, now_s: f64, began_s: f64) -> Option<Ending> {
-        if self.stopped(now_s) {
+        self.ending_since(now_s, began_s, None)
+    }
+
+    /// [`Heard::ending`] for a run whose listening last started again at
+    /// `listened_from_s` (audio seconds: a resume after the app stopped,
+    /// [`cut`]): a watch silent since before it is stopped only once
+    /// [`STOP_AFTER_S`] has been listened to since then (Norm 175 on
+    /// #3062, Q7).
+    pub fn ending_since(
+        &self,
+        now_s: f64,
+        began_s: f64,
+        listened_from_s: Option<f64>,
+    ) -> Option<Ending> {
+        if self.stopped_after(now_s, STOP_AFTER_S, listened_from_s) {
             Some(Ending::Stopped)
         } else if now_s - began_s >= LIMIT_S {
             Some(Ending::Limit)
@@ -307,8 +340,10 @@ pub fn of_test(
     let saved = heard(&own.beats, beat_s(Some(own.bph)));
     let ending = confirmed(live, &saved, own.duration_s);
     let run = heard(&at_rate.beats, beat_s(Some(at_rate.bph)));
+    // True time through the take's breaks too, a resume after the app
+    // stopped included (Norm 175 on #3062, Q7): the one rule hours use.
     let mut r = Results::of(&run, ending, started_utc, position, sound_kept, |s| {
-        clock.map_or(s, |c| c.map(s))
+        crate::clean::true_time(clock, breaks, s)
     })?;
     r.hours = hours(at_rate, clock, breaks, &[], r.first_beat_s, r.last_beat_s);
     Some(r)
@@ -412,7 +447,7 @@ impl Hearing {
         let from = self
             .last
             .map_or(0, |t| beats.partition_point(|b| b.time <= t));
-        let gap = 1.5 * beat_s;
+        let gap = RUN_GAP_BEATS * beat_s;
         for b in &beats[from..] {
             self.first.get_or_insert(b.time);
             self.last = Some(b.time);
@@ -678,7 +713,9 @@ pub struct Results {
     pub schema: String,
     /// When the test started, UTC, RFC 3339.
     pub started_utc: String,
-    /// The one position it ran in: DU, DD, CU, CD, CL or CR.
+    /// The one position it ran in: DU, DD, CU, CD, CL or CR. A cycled
+    /// run (`cycle`) names every position it was visited in, each once in
+    /// the order first visited, joined by spaces.
     pub position: String,
     /// Whether the take kept its sound or its analysis only.
     pub sound_kept: bool,
@@ -697,6 +734,20 @@ pub struct Results {
     /// What the results are read from; left out for a test.
     #[serde(default, skip_serializing_if = "Source::is_test")]
     pub source: Source,
+    /// A run whose cycle goes through several positions on a stand: its visits and
+    /// where each pause and the stop fell ([`cycle`]); left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<cycle::Cycled>,
+    /// Where listening stopped with the app and started again (a power
+    /// cut): kept as breaks, never as pauses ([`cut`]); left out when
+    /// there were none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub breaks: Vec<cut::RunBreak>,
+    /// A run whose watch was heard last before such a break and not
+    /// after it: it stopped somewhere between ([`cut::Unheard`]), so its
+    /// reserve is a range; left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_unheard: Option<cut::Unheard>,
 }
 
 impl Results {
@@ -725,6 +776,9 @@ impl Results {
             pauses: heard.pauses.clone(),
             hours: Vec::new(),
             source: Source::Test,
+            cycle: None,
+            breaks: Vec::new(),
+            stopped_unheard: None,
         })
     }
 
@@ -968,8 +1022,16 @@ pub fn sentence(
     position: &str,
     last_beat: Option<&str>,
 ) -> String {
-    let run = run_words(run_s, ending, source);
-    let ended = ending.text_since(last_beat);
+    worded(
+        &run_words(run_s, ending, source),
+        &ending.text_since(last_beat),
+        source,
+        position,
+    )
+}
+
+/// [`sentence`] from the run and its ending already in words.
+fn worded(run: &str, ended: &str, source: Source, position: &str) -> String {
     match source.text() {
         None => format!("Power reserve {run} in {position}. {ended}."),
         Some(from) => format!("Ran {run} in {position} from the take's start. {ended}. {from}."),
@@ -1054,7 +1116,10 @@ where
 impl Results {
     /// [`run_words`] of this run.
     pub fn run_words(&self) -> String {
-        run_words(self.run_s, self.ending, self.source)
+        match &self.stopped_unheard {
+            Some(u) => u.run_words(self.run_s),
+            None => run_words(self.run_s, self.ending, self.source),
+        }
     }
 
     /// What the run time is, as a table's row names it: "Power reserve"
@@ -1084,17 +1149,19 @@ impl Results {
     /// How this run ended, as [`Ending::text_since`] says it with the
     /// time of its last beat.
     pub fn ending_text(&self) -> String {
-        self.ending.text_since(self.last_beat_words().as_deref())
+        match &self.stopped_unheard {
+            Some(u) => u.stopped_text(self),
+            None => self.ending.text_since(self.last_beat_words().as_deref()),
+        }
     }
 
     /// [`sentence`] of this run.
     pub fn sentence(&self, position: &str) -> String {
-        sentence(
-            self.run_s,
-            self.ending,
+        worded(
+            &self.run_words(),
+            &self.ending_text(),
             self.source,
             position,
-            self.last_beat_words().as_deref(),
         )
     }
 

@@ -1,0 +1,645 @@
+//! The bench tab row (#1862, M8): Watches, then one tab per bench in tab
+//! order, then "+". It takes the place of the Bench | Watches switch.
+//!
+//! - A bench's tab is named for its station; a dot in the live colour
+//!   marks a bench listening or playing a recording.
+//! - "+" works like a new browser tab: it lists the microphones. One a
+//!   station's tab already has is greyed, naming the station; one a station
+//!   without a tab has opens that station's tab; one no station has adds a
+//!   station on it and opens its tab.
+//! - Every bench's tab shows a × on hover, but the last bench's: the app
+//!   always holds one. Closing a bench that is recording, or holds sound
+//!   not saved, asks first ([`Confirm::CloseBench`]).
+//!
+//! - "+" › Open a Take… opens a saved take in a tab of its own (M8b): a
+//!   bench that shows the take and belongs to no station
+//!   ([`bench::Bench::take_only`]). It is named for the take, never
+//!   listens, and closing it keeps nothing for a station.
+
+use super::*;
+
+/// A bench tab's room beside its name for the ×, kept whether the × shows
+/// or not, so hovering a tab moves nothing.
+const CLOSE_W: f32 = 14.0;
+/// Half the ×'s width.
+const CLOSE_ARM: f32 = 3.5;
+/// The ×'s line width.
+const CLOSE_STROKE: f32 = 1.3;
+/// The live dot's radius, as [`theme::dot`] draws it.
+const DOT_R: f32 = 3.5;
+/// The room the live dot takes before a bench tab's name.
+const DOT_W: f32 = 10.0;
+/// A tab's padding either side of what it holds.
+const TAB_PAD: f32 = 10.0;
+/// How near the even share of a cut name is found, points.
+const SHARE_STEP_W: f32 = 0.5;
+/// Room the tab row leaves spare, against rounding and the frame's edge.
+const ROW_SLACK: f32 = 12.0;
+/// The "+" button's hover while it holds tabs with no room on the row,
+/// after their number.
+const MORE_HINT: [&str; 2] = [
+    "more station's tab is listed here first while the window is narrow.",
+    "more stations' tabs are listed here first while the window is narrow.",
+];
+
+/// Which bench tabs the row draws, and what each reads.
+struct TabFit {
+    /// The tabs drawn on the row, in tab order, each with its name as
+    /// drawn: whole, or cut ([`cut_name`]).
+    drawn: Vec<(usize, String)>,
+    /// The tabs listed first in "+", in tab order.
+    folded: Vec<usize>,
+}
+/// Where the room the top row takes after the tab row is kept between
+/// frames.
+const REST_ID: &str = "tab row rest";
+/// The "+" button's hover.
+pub(super) const PLUS_HINT: &str =
+    "Open a station's tab by its microphone. A microphone no station has gets a new station. \
+     Open a Take… opens a saved take in a tab of its own.";
+/// "+" › Open a Take…'s words and hover.
+pub(super) const OPEN_TAKE: (&str, &str) = (
+    "Open a Take…",
+    "Choose a saved take and open it in a tab of its own, beside the stations' tabs. That tab \
+     doesn't listen.",
+);
+/// The ×'s hover.
+pub(super) const CLOSE_HINT: &str =
+    "Close this tab. It asks first while the station listens or holds sound not saved.";
+
+/// What a press on the tab row asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TabPress {
+    /// Show the Watches view.
+    Watches,
+    /// Show bench `i` (in tab order).
+    Bench(usize),
+    /// Close bench `i` (in tab order).
+    Close(usize),
+}
+
+/// What a pick in the "+" menu does with a microphone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum PlusPick {
+    /// Station `i`'s tab has it: greyed.
+    Held(usize),
+    /// Station `i` has it and no tab: open its tab.
+    Station(usize),
+    /// No station has it: add one on it and open its tab.
+    New(String),
+}
+
+impl TimegrapherApp {
+    /// Bench `i` in tab order, the one on show among them.
+    pub(super) fn bench_at(&self, i: usize) -> &bench::Bench {
+        match i == self.shown_at {
+            true => &self.bench,
+            false => &self.hidden[self.hidden_index(i)],
+        }
+    }
+
+    /// Bench `i`'s tab name: its station's name as shown; on a take's own
+    /// tab, the take's folder or file name.
+    pub(super) fn tab_name(&self, i: usize) -> String {
+        let b = self.bench_at(i);
+        if !b.take_only {
+            return self.station_title(b.station);
+        }
+        let k = &b.keeping.opened_path;
+        let path = if k.is_empty() {
+            &b.recording.file_path
+        } else {
+            k
+        };
+        capture_label(Path::new(path.trim()))
+    }
+
+    /// Bench `i`'s tab hover: what it listens to, as the status line names
+    /// it; or, not listening, its station's microphone, or where to pick one.
+    pub(super) fn tab_hint(&self, i: usize) -> String {
+        let b = self.bench_at(i);
+        if b.take_only {
+            return format!(
+                "{} is a take in a tab of its own. It doesn't listen.",
+                self.tab_name(i)
+            );
+        }
+        let station = self.station_title(b.station);
+        if b.running() {
+            return format!("{station} is listening to {}.", b.recording.source_label);
+        }
+        match self.mic_label(b.station) {
+            m if m == stations::CHOOSE_MIC => {
+                format!("Pick {station}'s microphone in Settings › Stations. Not listening.")
+            }
+            m => format!("{station} on {m}. Not listening."),
+        }
+    }
+
+    /// The tab row: Watches, a tab per bench and "+", in the top row where
+    /// the Bench | Watches switch was. Tabs with no room on the row are
+    /// listed first in "+", which then shows how many.
+    pub(super) fn tab_row(&mut self, ui: &mut egui::Ui) {
+        let mut press = None;
+        let mut fit = None;
+        egui::Frame::new()
+            .fill(theme::pal(ui).control)
+            .corner_radius(egui::CornerRadius::same(theme::CONTROL_RADIUS + 1))
+            .inner_margin(egui::Margin::same(2))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let on_watches = self.watches_view.view == View::Watches;
+                    let (_, name, hint) = VIEWS[1];
+                    if self
+                        .plain_tab(ui, name, on_watches)
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        press = Some(TabPress::Watches);
+                    }
+                    let closable = self.bench_count() > 1;
+                    let f = self.tab_fit(ui);
+                    for (i, text) in &f.drawn {
+                        let picked = !on_watches && *i == self.shown_at;
+                        if let Some(p) = self.bench_tab(ui, *i, text, picked, closable) {
+                            press = Some(p);
+                        }
+                    }
+                    fit = Some(f);
+                });
+            });
+        let folded = fit.map(|f| f.folded).unwrap_or_default();
+        let (label, hint) = match folded.len() {
+            0 => ("+".to_string(), PLUS_HINT.to_string()),
+            n => {
+                let more = MORE_HINT[usize::from(n > 1)];
+                (format!("+ {n}"), format!("{n} {more} {PLUS_HINT}"))
+            }
+        };
+        ui.menu_button(RichText::new(label).font(theme::semibold(14.0)), |ui| {
+            for &i in &folded {
+                if self.folded_tab(ui, i) {
+                    press = Some(TabPress::Bench(i));
+                    ui.close();
+                }
+            }
+            if !folded.is_empty() {
+                ui.separator();
+            }
+            self.plus_menu(ui)
+        })
+        .response
+        .on_hover_text(hint);
+        if let Some(p) = press {
+            self.tab_pressed(p);
+        }
+    }
+
+    /// A tab with no room on the row, listed in "+": the live dot, as on
+    /// a tab, while it listens, then its name. Returns whether it was
+    /// picked.
+    fn folded_tab(&self, ui: &mut egui::Ui, i: usize) -> bool {
+        let live = theme::pal(ui).live;
+        ui.horizontal(|ui| {
+            let (dot, _) = ui.allocate_exact_size(Vec2::new(DOT_W, TAB_H), egui::Sense::hover());
+            if self.bench_at(i).running() {
+                ui.painter().circle_filled(
+                    egui::pos2(dot.left() + DOT_R, dot.center().y),
+                    DOT_R,
+                    live,
+                );
+            }
+            ui.button(self.tab_name(i))
+                .on_hover_text(self.tab_hint(i))
+                .clicked()
+        })
+        .inner
+    }
+
+    /// Remember the room the top row takes after the tab row with every
+    /// pane group folded, from `from` (where the tab row ended) to the
+    /// row's end, for later frames' [`Self::tab_fit`]: the icons fold
+    /// before any name is cut, whatever width the window had before.
+    pub(super) fn tab_row_rest(ui: &egui::Ui, from: f32) {
+        let rest = ui.cursor().min.x - from;
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new(REST_ID), rest));
+    }
+
+    /// Do what a press on the tab row asked for.
+    pub(super) fn tab_pressed(&mut self, p: TabPress) {
+        match p {
+            TabPress::Watches => self.watches_view.view = View::Watches,
+            TabPress::Bench(i) => {
+                self.show_bench(i);
+                self.watches_view.view = View::Bench;
+            }
+            TabPress::Close(i) => self.close_tab(i),
+        }
+    }
+
+    /// Which bench tabs fit on the row and what each reads, leaving the
+    /// room the rest of the top row takes with its icons folded. Names are whole while
+    /// they fit; else each is cut to an even share, keeping its last word
+    /// ([`cut_name`]). Where a name would be cut past "… {last word}", or
+    /// two tabs would read the same, the last tabs fold into "+", never
+    /// the one on show. A cut name's hover names it whole.
+    fn tab_fit(&self, ui: &egui::Ui) -> TabFit {
+        let n = self.bench_count();
+        let font = theme::semibold(12.5);
+        let w = |t: &str| {
+            ui.painter()
+                .layout_no_wrap(t.to_string(), font.clone(), Color32::WHITE)
+                .size()
+                .x
+        };
+        let names: Vec<String> = (0..n).map(|i| self.tab_name(i)).collect();
+        let whole: Vec<f32> = names.iter().map(|t| w(t)).collect();
+        let floor: Vec<f32> = names.iter().map(|t| w(&cut_name(t, 0.0, &w))).collect();
+        let close = if n > 1 { CLOSE_W } else { 0.0 };
+        let around = TAB_PAD * 2.0 + DOT_W + close + ui.spacing().item_spacing.x;
+        let rest = ui
+            .ctx()
+            .data(|d| d.get_temp::<f32>(egui::Id::new(REST_ID)))
+            .unwrap_or(0.0);
+        let plus = w("+") + TAB_PAD * 2.0;
+        let room = ui.available_width() - rest - plus - ROW_SLACK;
+        let more = w(" 9");
+        let mut last = None;
+        for k in (1..=n).rev() {
+            let mut drawn: Vec<usize> = (0..k).collect();
+            if self.shown_at >= k {
+                drawn[k - 1] = self.shown_at;
+            }
+            let folded: Vec<usize> = (0..n).filter(|i| !drawn.contains(i)).collect();
+            let left = room - if folded.is_empty() { 0.0 } else { more } - k as f32 * around;
+            let used = |cap: f32| drawn.iter().map(|&i| whole[i].min(cap)).sum::<f32>();
+            // The widest even share that fits: halve the step towards it.
+            let (mut cap, mut step) = (0.0, whole.iter().copied().fold(0.0, f32::max));
+            while step > SHARE_STEP_W {
+                if used(cap + step) <= left {
+                    cap += step;
+                }
+                step /= 2.0;
+            }
+            if used(f32::INFINITY) <= left {
+                cap = f32::INFINITY;
+            }
+            let texts: Vec<String> = drawn
+                .iter()
+                .map(|&i| cut_name(&names[i], cap, &w))
+                .collect();
+            let fits = drawn.iter().all(|&i| whole[i] <= cap || floor[i] <= cap);
+            // Names given alike are the user's; cut alike, they fold.
+            let unique = cap == f32::INFINITY
+                || texts
+                    .iter()
+                    .enumerate()
+                    .all(|(a, t)| !texts[..a].contains(t));
+            let fit = TabFit {
+                drawn: drawn.into_iter().zip(texts).collect(),
+                folded,
+            };
+            if fits && unique {
+                return fit;
+            }
+            last = Some(fit);
+        }
+        last.expect("a bench always shows")
+    }
+
+    /// The Watches tab, a segment like the switch it replaces.
+    fn plain_tab(&self, ui: &mut egui::Ui, name: &str, picked: bool) -> egui::Response {
+        let p = theme::pal(ui);
+        let text = match picked {
+            true => RichText::new(name)
+                .font(theme::semibold(12.5))
+                .color(p.text),
+            false => RichText::new(name).size(12.5).color(p.text_secondary),
+        };
+        ui.spacing_mut().button_padding = Vec2::new(TAB_PAD, 2.0);
+        ui.add(
+            egui::Button::new(text)
+                .fill(if picked { p.raised } else { p.control })
+                .stroke(egui::Stroke::NONE)
+                .frame_when_inactive(picked)
+                .corner_radius(egui::CornerRadius::same(theme::CONTROL_RADIUS - 1))
+                .min_size(Vec2::new(0.0, TAB_H)),
+        )
+    }
+
+    /// Bench `i`'s tab: the live dot while it listens, its name, and on
+    /// hover a × where it can close. Returns what was pressed on it.
+    fn bench_tab(
+        &self,
+        ui: &mut egui::Ui,
+        i: usize,
+        name: &str,
+        picked: bool,
+        closable: bool,
+    ) -> Option<TabPress> {
+        let p = theme::pal(ui);
+        let running = self.bench_at(i).running();
+        let font = match picked {
+            true => theme::semibold(12.5),
+            false => egui::FontId::proportional(12.5),
+        };
+        let color = if picked { p.text } else { p.text_secondary };
+        let galley = ui.painter().layout_no_wrap(name.to_string(), font, color);
+        let dot = if running { DOT_W } else { 0.0 };
+        let close = if closable { CLOSE_W } else { 0.0 };
+        let w = TAB_PAD * 2.0 + dot + galley.size().x + close;
+        let (rect, tab) = ui.allocate_exact_size(Vec2::new(w, TAB_H), egui::Sense::click());
+        let x_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - TAB_PAD - CLOSE_W, rect.top()),
+            Vec2::new(CLOSE_W + TAB_PAD / 2.0, TAB_H),
+        );
+        let x = closable
+            .then(|| ui.interact(x_rect, ui.id().with(("close tab", i)), egui::Sense::click()));
+        let hovered = tab.hovered() || x.as_ref().is_some_and(egui::Response::hovered);
+        let painter = ui.painter();
+        if picked || hovered {
+            let fill = match picked {
+                true => p.raised,
+                false => p.control_hover,
+            };
+            painter.rect_filled(
+                rect,
+                egui::CornerRadius::same(theme::CONTROL_RADIUS - 1),
+                fill,
+            );
+        }
+        let mut left = rect.left() + TAB_PAD;
+        if running {
+            painter.circle_filled(egui::pos2(left + DOT_R, rect.center().y), DOT_R, p.live);
+            left += DOT_W;
+        }
+        let top = rect.center().y - galley.size().y / 2.0;
+        painter.galley(egui::pos2(left, top), galley, color);
+        let mut press = None;
+        if let Some(x) = x {
+            if hovered {
+                let c = match x.hovered() {
+                    true => p.text,
+                    false => p.text_secondary,
+                };
+                let at = egui::pos2(rect.right() - TAB_PAD - CLOSE_W / 2.0, rect.center().y);
+                let r = CLOSE_ARM;
+                let stroke = egui::Stroke::new(CLOSE_STROKE, c);
+                painter.line_segment([at + Vec2::new(-r, -r), at + Vec2::new(r, r)], stroke);
+                painter.line_segment([at + Vec2::new(-r, r), at + Vec2::new(r, -r)], stroke);
+            }
+            if x.on_hover_text(CLOSE_HINT).clicked() {
+                press = Some(TabPress::Close(i));
+            }
+        }
+        if tab.on_hover_text(self.tab_hint(i)).clicked() && press.is_none() {
+            press = Some(TabPress::Bench(i));
+        }
+        press
+    }
+
+    /// The "+" menu: each microphone listed, as [`Self::plus_pick`] says
+    /// it acts; listing them first if they haven't been.
+    fn plus_menu(&mut self, ui: &mut egui::Ui) {
+        if !self.bench.recording.devices_listed {
+            ui.weak("Looking for microphones…");
+            self.ensure_devices();
+            ui.ctx().request_repaint();
+            return;
+        }
+        let choices = self.input_choices();
+        if choices.is_empty() {
+            ui.weak("No microphone found");
+        }
+        let mut chosen = None;
+        for c in choices {
+            let pick = self.plus_pick(&c.id);
+            let (label, hint) = match &pick {
+                PlusPick::Held(j) | PlusPick::Station(j) => {
+                    (format!("{} · {}", self.station_title(*j), c.label), {
+                        let t = self.station_title(*j);
+                        match pick {
+                            PlusPick::Held(_) => format!("{t}'s tab is open on this microphone"),
+                            _ => format!("Open {t}'s tab"),
+                        }
+                    })
+                }
+                PlusPick::New(_) => (
+                    c.label.clone(),
+                    "Add a station on this microphone and open its tab".to_string(),
+                ),
+            };
+            let free = !matches!(pick, PlusPick::Held(_));
+            let r = ui.add_enabled(free, egui::Button::new(label));
+            let r = match free {
+                true => r.on_hover_text(hint),
+                false => r.on_disabled_hover_text(hint),
+            };
+            if r.clicked() {
+                chosen = Some(pick);
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button(OPEN_TAKE.0).on_hover_text(OPEN_TAKE.1).clicked() {
+            ui.close();
+            self.open_take_tab_asked();
+        }
+        if let Some(pick) = chosen {
+            self.plus_picked(pick);
+        }
+    }
+
+    /// "+" › Open a Take…: ask which take, in a dialog starting in the
+    /// Watches folder, then open it in a tab of its own
+    /// ([`Self::open_take_tab`]).
+    pub(super) fn open_take_tab_asked(&mut self) {
+        let mut d = rfd::FileDialog::new().set_title("Open a Take in a Tab of Its Own");
+        if let Some(dir) = self.library_root().filter(|d| d.is_dir()) {
+            d = d.set_directory(dir);
+        }
+        self.pick(Picker::one(d, Pick::Folder, Self::open_take_tab));
+    }
+
+    /// Open `take` in a tab of its own and show it, as File's Open does
+    /// (asking first what Open asks). A take some tab already shows or
+    /// records into shows that tab instead: one bench per take.
+    pub(super) fn open_take_tab(&mut self, take: PathBuf) {
+        let back = (self.shown_at, self.watches_view.view);
+        self.watches_view.view = View::Bench;
+        let held = (0..self.bench_count()).find(|&i| {
+            let b = self.bench_at(i);
+            b.take_on_show().as_ref() == Some(&take) || b.take_held().as_ref() == Some(&take)
+        });
+        if let Some(i) = held {
+            return self.show_bench(i);
+        }
+        let i = self.add_take_bench(&take);
+        self.show_bench(i);
+        self.bench.back_to = Some(back);
+        self.open_picked(take);
+        self.take_tab_settled();
+    }
+
+    /// A take's own tab holds its take and nothing else, so a take tab
+    /// with no take on show and nothing left that could open one (no read
+    /// under way, no Open question, no add to a watch, no question asked
+    /// on it) goes. That is an open that failed or was called off, or a
+    /// take let go later: New Session, another watch picked, the take
+    /// deleted or kept elsewhere (Vernon 259, Walter 192), or Stop while
+    /// it is read, which keeps nothing of a read whole. One that never
+    /// showed its take brings back the tab and view shown before it; any
+    /// other closes as × closes it, and the tab on show stays. A lone one
+    /// becomes the first station's tab, since the app always holds a
+    /// bench. Each frame, for every bench.
+    pub(super) fn take_tab_settled(&mut self) {
+        let empty = (0..self.bench_count()).find(|&i| {
+            let b = self.bench_at(i);
+            let k = &b.keeping;
+            let asked = i == self.shown_at && self.confirm.is_some();
+            b.take_only
+                && b.take_on_show().is_none()
+                && b.recording.batch.is_none()
+                && k.open_ask.is_none()
+                && k.take_add.is_none()
+                && !asked
+        });
+        for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
+            // Read whole, not only begun: a read called off still goes
+            // back.
+            if b.take_on_show().is_some() && b.recording.batch.is_none() {
+                b.back_to = None;
+            }
+        }
+        let Some(i) = empty else {
+            return;
+        };
+        if self.bench_count() < 2 {
+            // The app always holds a bench: the lone one becomes the
+            // first station's, as the app opens.
+            self.bench.take_only = false;
+            self.bench.station = 0;
+            self.bench.recording.device = self.stations[0].mic.clone();
+            return;
+        }
+        let (shown, view) = (self.shown_at, self.watches_view.view);
+        self.show_bench(i);
+        let back = self.bench.back_to.take();
+        self.close_bench_now(true);
+        match back {
+            // The tab opened last, so the one before it keeps its place.
+            Some((tab, view)) if shown == i => {
+                self.show_bench(tab);
+                self.watches_view.view = view;
+            }
+            // Another tab on show stays on show.
+            _ if shown != i => {
+                self.show_bench(if shown > i { shown - 1 } else { shown });
+                self.watches_view.view = view;
+            }
+            _ => {}
+        }
+    }
+
+    /// What picking microphone `id` in the "+" menu does.
+    pub(super) fn plus_pick(&self, id: &str) -> PlusPick {
+        match (0..self.stations.len()).find(|&j| self.station_mic(j) == Some(id)) {
+            Some(j) if self.station_has_bench(j) => PlusPick::Held(j),
+            Some(j) => PlusPick::Station(j),
+            None => PlusPick::New(id.to_string()),
+        }
+    }
+
+    /// Do a pick in the "+" menu: open the station's tab, adding the
+    /// station first for a microphone no station has, and show it.
+    pub(super) fn plus_picked(&mut self, pick: PlusPick) {
+        let station = match pick {
+            PlusPick::Held(_) => return,
+            PlusPick::Station(j) => j,
+            PlusPick::New(id) => {
+                self.add_station();
+                let j = self.stations.len() - 1;
+                self.stations[j].mic = Some(id);
+                j
+            }
+        };
+        if let Some(i) = self.add_bench(station) {
+            self.show_bench(i);
+            self.watches_view.view = View::Bench;
+        }
+    }
+
+    /// Whether closing the bench on show asks first: it is recording, or
+    /// holds sound or changes not saved.
+    pub(super) fn close_asks(&self) -> bool {
+        self.running() || self.needs_save_confirmation()
+    }
+
+    /// The × on bench `i`'s tab: it shows, then closes, asking first where
+    /// [`Self::close_asks`] says. The last bench stays.
+    pub(super) fn close_tab(&mut self, i: usize) {
+        if self.bench_count() < 2 || i >= self.bench_count() {
+            return;
+        }
+        self.show_bench(i);
+        self.watches_view.view = View::Bench;
+        match self.close_asks() {
+            true => self.confirm = Some(Confirm::CloseBench),
+            false => self.close_bench_now(true),
+        }
+    }
+
+    /// Close the bench on show: it stops and finishes its save as at a
+    /// quit ([`Self::bench_exit`]; with `answered` false its unsaved sound
+    /// is kept for the next start to offer back), its station keeps its
+    /// pane layout for the next time it has a tab (#1862, M7), and the tab
+    /// before it shows (the one after, for the first).
+    pub(super) fn close_bench_now(&mut self, answered: bool) {
+        if self.bench_count() < 2 {
+            return;
+        }
+        let i = self.shown_at;
+        let name = self.tab_name(i);
+        self.bench_exit(answered);
+        // The station keeps what was picked on its bench: its layout and
+        // its microphone, so neither falls back when the tab goes. A
+        // take's own tab is no station's, and keeps nothing.
+        if let Some(station) = self.shown_station() {
+            self.stations[station].panes = Some(self.bench.panes_view.kept());
+            self.stations[station].mic = self.bench.recording.device.clone();
+        }
+        self.show_bench(if i > 0 { i - 1 } else { 1 });
+        let h = self.hidden_index(i);
+        self.hidden.remove(h);
+        if self.shown_at > i {
+            self.shown_at -= 1;
+        }
+        applog::info(&format!("bench closed for {name}"));
+    }
+}
+
+/// A bench tab's name no wider than `cap` by `w`, as far as it can be:
+/// whole if it fits; else its last word kept whole and the text before it
+/// cut with "…" ("Sta… 12", "Grand… Datejust"), down to "… 12". A name of
+/// one word is never cut.
+pub(super) fn cut_name(name: &str, cap: f32, w: &dyn Fn(&str) -> f32) -> String {
+    if w(name) <= cap {
+        return name.to_string();
+    }
+    let Some((head, tail)) = name.rsplit_once(' ') else {
+        return name.to_string();
+    };
+    let cuts = head.char_indices().map(|(i, _)| i).rev();
+    for at in std::iter::once(head.len()).chain(cuts) {
+        let t = format!("{}… {tail}", &head[..at]);
+        if w(&t) <= cap {
+            return t;
+        }
+    }
+    format!("… {tail}")
+}
+
+/// A tab's height, as the switch's segments were.
+const TAB_H: f32 = 20.0;

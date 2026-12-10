@@ -949,7 +949,8 @@ fn a_stopped_take_saved_leaves_its_beats_for_its_open() {
 fn a_save_before_the_stop_is_not_kept_but_save_again_is() {
     use timegrapher_core::capture::{Block, Event};
     use timegrapher_core::synth::{generate, SynthConfig};
-    let base = std::env::temp_dir().join(format!("tg-stop-read-again-{}", std::process::id()));
+    let base =
+        std::env::temp_dir().join(format!("otg-stop-read-save-again-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let cfg = SynthConfig {
@@ -1138,7 +1139,11 @@ fn whole_hovers(app: &mut TimegrapherApp) -> Vec<String> {
                 });
                 for t in texts {
                     let words = t.galley.text();
-                    if at.is_none() && figure.starts_with(words) && !words.is_empty() {
+                    if at.is_none()
+                        && figure.starts_with(words)
+                        && !words.is_empty()
+                        && words != "+"
+                    {
                         at = Some(t.galley.rect.translate(t.pos.to_vec2()).center());
                     }
                     if words.contains("Whole take ") {
@@ -1405,7 +1410,8 @@ fn the_chip_names_the_rate_heard_where_the_set_rate_disagrees() {
 fn a_kept_take_listened_to_again_after_its_hour_went_reads_whole() {
     use timegrapher_core::capture::{Block, Event};
     use timegrapher_core::synth::{generate, SynthConfig};
-    let base = std::env::temp_dir().join(format!("tg-stop-read-again-{}", std::process::id()));
+    let base =
+        std::env::temp_dir().join(format!("otg-stop-read-listen-again-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let cfg = SynthConfig {

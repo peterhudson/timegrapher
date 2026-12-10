@@ -1,0 +1,223 @@
+//! Where plans and their runs are kept.
+//!
+//! **Plans** are app-wide: one file, `plans.json` in the settings folder
+//! (beside `stands.json` and `clocks.json`), read whole and replaced
+//! whole. A change is read, made and written under the store's lock, and
+//! written to a new file that then moves over the old one, so a reader
+//! never sees half of it and two changes at once both keep.
+//!
+//! **Runs** belong to the watch they ran on: one file per run in the
+//! watch's folder, `plan-runs/<id>.json`, made new (never over another
+//! run's file) when the run starts, then changed as each step begins and
+//! ends, under its own lock and written whole the same way.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::{Plan, Run};
+
+/// The plan store's schema name.
+pub(crate) const SCHEMA: &str = "timegrapher.plans/1";
+
+/// The plan store's file name in the settings folder.
+pub(crate) const STORE_FILE: &str = "plans.json";
+
+/// A run file's schema name.
+pub(crate) const RUN_SCHEMA: &str = "timegrapher.plan-run/1";
+
+/// The folder in a watch's folder that holds its runs.
+pub(crate) const RUNS: &str = "plan-runs";
+
+/// Every plan kept, in the order the Plan menu lists them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PlanStore {
+    pub(crate) schema: String,
+    #[serde(default)]
+    pub(crate) plans: Vec<Plan>,
+}
+
+impl Default for PlanStore {
+    fn default() -> Self {
+        PlanStore {
+            schema: SCHEMA.to_string(),
+            plans: Vec::new(),
+        }
+    }
+}
+
+/// Where the user's plans live: the settings folder core's clock store
+/// uses ([`crate::clockstore::config_dir`]).
+pub(crate) fn path() -> Option<PathBuf> {
+    crate::clockstore::config_dir().map(|d| d.join(STORE_FILE))
+}
+
+/// The same name, for two plan names: case and the spaces round it
+/// don't make another plan.
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+impl PlanStore {
+    /// The store file `p`; empty if it does not exist.
+    pub(crate) fn load_from(p: &Path) -> Result<PlanStore, String> {
+        let text = match fs::read_to_string(p) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(PlanStore::default()),
+            Err(e) => return Err(format!("{}: {e}", p.display())),
+        };
+        let store: PlanStore =
+            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
+        store.check().map_err(|e| format!("{}: {e}", p.display()))?;
+        Ok(store)
+    }
+
+    /// Change the store file `p` under its lock: read, changed by
+    /// `change`, checked and written back whole. An error from `change` or
+    /// the check leaves the file as it was. Gives `change`'s result and the
+    /// store as written.
+    pub(crate) fn update_at<T>(
+        p: &Path,
+        change: impl FnOnce(&mut PlanStore) -> Result<T, String>,
+    ) -> Result<(T, PlanStore), String> {
+        let _lock = crate::temp_lock::file("plans", p)?;
+        let mut s = PlanStore::load_from(p)?;
+        let t = change(&mut s)?;
+        s.check()?;
+        crate::library::write_atomic(p, &json_bytes(&s)?)?;
+        Ok((t, s))
+    }
+
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.schema != SCHEMA {
+            return Err(format!("schema \"{}\", expected \"{SCHEMA}\"", self.schema));
+        }
+        for (i, plan) in self.plans.iter().enumerate() {
+            plan.check()?;
+            if self.plans[..i]
+                .iter()
+                .any(|o| same_name(&o.name, &plan.name))
+            {
+                return Err(format!("two plans are called \"{}\"", plan.name.trim()));
+            }
+        }
+        Ok(())
+    }
+
+    /// The plan called `name`, if any.
+    pub(crate) fn get(&self, name: &str) -> Option<&Plan> {
+        self.plans.iter().find(|p| same_name(&p.name, name))
+    }
+
+    /// Save Plan: keep `plan` in place of the plan called `was` (the name
+    /// it had when the sheet opened; none for a new plan), or at the end.
+    /// Another plan of its name is refused, never replaced.
+    pub(crate) fn save(&mut self, plan: Plan, was: Option<&str>) -> Result<(), String> {
+        let at = was.and_then(|w| self.plans.iter().position(|p| same_name(&p.name, w)));
+        let clash = self
+            .plans
+            .iter()
+            .enumerate()
+            .any(|(i, p)| Some(i) != at && same_name(&p.name, &plan.name));
+        if clash {
+            return Err(format!(
+                "A plan called \"{}\" is already kept",
+                plan.name.trim()
+            ));
+        }
+        match at {
+            Some(i) => self.plans[i] = plan,
+            None => self.plans.push(plan),
+        }
+        Ok(())
+    }
+
+    /// Forget the plan called `name`; whether there was one. Its runs stay
+    /// with their watches, each with its own copy of the plan.
+    pub(crate) fn remove(&mut self, name: &str) -> bool {
+        let before = self.plans.len();
+        self.plans.retain(|p| !same_name(&p.name, name));
+        self.plans.len() != before
+    }
+}
+
+fn json_bytes<T: Serialize>(v: &T) -> Result<Vec<u8>, String> {
+    Ok((serde_json::to_string_pretty(v).map_err(|e| e.to_string())? + "\n").into_bytes())
+}
+
+/// Whether `id` is a run's id as [`new_run_id`] makes them: 16 hex
+/// digits. A take's `plan_run` comes from a file a user can edit, so an
+/// id is checked before it is made into a path (Felix 41 on #3068).
+pub(crate) fn is_run_id(id: &str) -> bool {
+    id.len() == 16
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The file of the run `id` in the watch folder `watch_dir`; refused for
+/// an id that isn't one ([`is_run_id`]), so no path leaves `plan-runs/`.
+pub(crate) fn run_path(watch_dir: &Path, id: &str) -> Result<PathBuf, String> {
+    if !is_run_id(id) {
+        return Err(format!("\"{id}\" is not a plan run's id"));
+    }
+    Ok(watch_dir.join(RUNS).join(format!("{id}.json")))
+}
+
+/// A new id for a run: random, as a watch's.
+pub(crate) fn new_run_id() -> String {
+    crate::library::new_id()
+}
+
+/// Keep the new run `run` in the watch folder `watch_dir`, as a file
+/// made new: a run file already there of its id is refused, never
+/// written over. Gives the file's path.
+pub(crate) fn create_run(watch_dir: &Path, run: &Run) -> Result<PathBuf, String> {
+    run.check()?;
+    let p = run_path(watch_dir, &run.id)?;
+    let failed = |e: std::io::Error| format!("{}: {e}", p.display());
+    fs::create_dir_all(watch_dir.join(RUNS)).map_err(failed)?;
+    let bytes = json_bytes(run)?;
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&p)
+        .map_err(failed)?;
+    let written = f.write_all(&bytes).and_then(|()| f.sync_all());
+    drop(f);
+    written.map_err(|e| {
+        let _ = fs::remove_file(&p);
+        failed(e)
+    })?;
+    Ok(p)
+}
+
+/// The run file `p`.
+pub(crate) fn load_run(p: &Path) -> Result<Run, String> {
+    let text = fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let run: Run = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
+    run.check().map_err(|e| format!("{}: {e}", p.display()))?;
+    Ok(run)
+}
+
+/// Change the run file `p` under its lock: read, changed by `change`,
+/// checked and written back whole; an error leaves it as it was. Gives
+/// the run as written.
+pub(crate) fn update_run(
+    p: &Path,
+    change: impl FnOnce(&mut Run) -> Result<(), String>,
+) -> Result<Run, String> {
+    let _lock = crate::temp_lock::file("plan-run", p)?;
+    let mut run = load_run(p)?;
+    let id = run.id.clone();
+    change(&mut run)?;
+    if run.id != id {
+        return Err("a run keeps its id".into());
+    }
+    run.check()?;
+    crate::library::write_atomic(p, &json_bytes(&run)?)?;
+    Ok(run)
+}

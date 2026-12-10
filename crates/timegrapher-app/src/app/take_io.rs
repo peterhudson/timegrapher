@@ -129,6 +129,7 @@ impl TimegrapherApp {
         self.bench.keeping.no_sound = None;
         self.bench.keeping.analysis_kept_to = None;
         self.bench.test.guided = None;
+        self.bench.test.stand = None;
         self.bench.test.reserve = None;
         self.bench.results.bg.reserve_live = None;
         self.bench.results.bg.reserve_live_s = 0.0;
@@ -163,7 +164,11 @@ impl TimegrapherApp {
     /// one, else start a new one.
     pub(super) fn start_microphone(&mut self) {
         let let_go = std::mem::take(&mut self.bench.take.masks_let_go);
-        if self.opening_input() || self.refuse_faulted_recording() || self.analysis_save_busy() {
+        if self.refuse_mic()
+            || self.opening_input()
+            || self.refuse_faulted_recording()
+            || self.analysis_save_busy()
+        {
             return;
         }
         // A save being written carries on through a resume, but not a new
@@ -386,7 +391,11 @@ impl TimegrapherApp {
 
     /// Carry on listening after a pause, in the same session.
     pub(super) fn resume_microphone(&mut self) {
-        if self.opening_input() || self.refuse_faulted_recording() || self.analysis_save_busy() {
+        if self.refuse_mic()
+            || self.opening_input()
+            || self.refuse_faulted_recording()
+            || self.analysis_save_busy()
+        {
             return;
         }
         let rate = self.paused_rate();

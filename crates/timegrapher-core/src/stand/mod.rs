@@ -17,7 +17,8 @@
 //! - [`setup`]: Set Up's Motors and Match steps: which servo does what,
 //!   jogs, and the rest pose kept as both zeros.
 //! - [`turn`]: a station's stand turning the watch through a guided
-//!   test, and the read-back that flags a reading it moved during.
+//!   test, and the read-back that flags a reading it moved during. The
+//!   app's guided tests call it (S9b).
 
 // The steps of the v1.3 stand series add the callers outside this
 // module. S3b's `timegrapher stand` calls [`bench`], the one public part;
@@ -36,4 +37,4 @@ pub mod pairing;
 pub(crate) mod port;
 pub mod setup;
 pub(crate) mod store;
-pub(crate) mod turn;
+pub mod turn;
