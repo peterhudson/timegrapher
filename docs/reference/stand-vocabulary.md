@@ -144,6 +144,13 @@ count a servo reads at 6D. **Direction** says whether the count rises
 when the angle goes +. Agents report a servo's place to a person as an
 angle with full turns, never as a count.
 
+The CLI's **high limit** is the clockwise limit (rotation) or the
+clamp-toward-you limit (tilt); its **low limit** is the anticlockwise or
+clamp-away-from-you limit. JSON's `past_high_deg` and `short_of_low_deg`
+use the same two. The CLI names a position by its code and Witschi name
+(`move 6D` prints "To Crown Right (CR, 12H)"; a refusal for 12D names
+6H): an agent gives a person the hour down name (6D, 12D), never the code.
+
 ## 6. Never say
 
 | Never | Say instead |
