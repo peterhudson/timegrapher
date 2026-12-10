@@ -33,7 +33,10 @@ bench.
 
 **+** lists the microphones. One a station's tab already has is greyed.
 One a station without a tab has opens that station's tab; one no station
-has adds a station on it and opens its tab.
+has adds a station on it and opens its tab. In a narrow window the tab
+names are cut short (the hover names the station in full), and tabs past
+the room fold into a menu, **2 more ⏷**, after the last; the tab on show
+always stays on the row.
 
 A bench's tab shows **×** on hover, but the last one: the window always
 shows a bench. Closing a tab that is listening asks first, and says what

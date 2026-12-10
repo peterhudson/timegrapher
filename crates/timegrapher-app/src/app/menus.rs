@@ -106,11 +106,13 @@ impl TimegrapherApp {
                 ui.separator();
             }
             self.tab_row(ui);
+            let from = ui.cursor().min.x;
             ui.add_space(6.0);
             ui.separator();
             // The pane icons are the Bench's: in Watches they hide and
             // leave their room, so the gear stays where it is.
             self.pane_icons(ui, self.watches_view.view == View::Bench);
+            Self::tab_row_rest(ui, from);
         });
     }
 

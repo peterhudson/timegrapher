@@ -260,3 +260,86 @@ fn the_tab_row_names_each_bench() {
         assert!(text.lines().any(|l| l == t), "{t} missing: {text}");
     }
 }
+
+/// The top row's text, painted `wide` wide, with where each sits.
+fn top_row(app: &mut TimegrapherApp, wide: f32) -> Vec<(String, egui::Rect)> {
+    let ctx = themed();
+    let mut rects: Vec<(String, egui::Rect)> = Vec::new();
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(wide, 600.0),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| app.panels(ctx));
+        rects = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                _ => None,
+            })
+            .collect();
+    }
+    let file = rects.iter().find(|(t, _)| t == "File").expect("File").1;
+    rects
+        .into_iter()
+        .filter(|(_, r)| (r.center().y - file.center().y).abs() < 3.0)
+        .collect()
+}
+
+/// Every control on the top row is inside `wide`, with room after Tests
+/// for the gear (an icon, so not in the text).
+fn fits(row: &[(String, egui::Rect)], wide: f32) {
+    let tests = row
+        .iter()
+        .find(|(t, _)| t.starts_with("Tests"))
+        .unwrap_or_else(|| panic!("Tests missing: {row:?}"));
+    assert!(tests.1.right() <= wide - 28.0, "Tests cut: {row:?}");
+    for (t, r) in row {
+        assert!(r.right() <= wide, "{t} off the window: {row:?}");
+    }
+}
+
+/// At 800 wide, the app's narrowest, the top row keeps every control in
+/// the window however many tabs there are: the tab names are cut to fit
+/// (a long one more than a short), then the last tabs fold into a menu,
+/// never the one on show. Wide, the names are whole and nothing folds.
+#[test]
+fn the_top_row_fits_800_wide_however_many_tabs() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.plus_picked(app.plus_pick("coreaudio:c"));
+    let long = "Grandfather's Datejust";
+    app.stations[2].name = long.into();
+    let wide = top_row(&mut app, 1440.0);
+    let whole = wide.iter().find(|(t, _)| t == long).expect("long name").1;
+    assert!(!wide.iter().any(|(t, _)| t.contains("more")), "{wide:?}");
+    let row = top_row(&mut app, 800.0);
+    fits(&row, 800.0);
+    let cut = row.iter().find(|(t, _)| t == long).expect("long name").1;
+    assert!(cut.width() < whole.width() - 20.0, "cut: {row:?}");
+    for _ in 0..3 {
+        app.add_station();
+        let s = app.stations.len() - 1;
+        app.stations[s].mic = None;
+        app.add_bench(s);
+    }
+    app.tab_pressed(tabs::TabPress::Bench(5));
+    let row = top_row(&mut app, 800.0);
+    fits(&row, 800.0);
+    assert!(
+        row.iter().any(|(t, _)| t.ends_with("more ⏷")),
+        "folded: {row:?}"
+    );
+    let on_show = app.tab_name(app.shown_at);
+    assert!(
+        row.iter().any(|(t, _)| *t == on_show),
+        "the tab on show stays: {row:?}"
+    );
+}

@@ -29,6 +29,26 @@ const DOT_R: f32 = 3.5;
 const DOT_W: f32 = 10.0;
 /// A tab's padding either side of what it holds.
 const TAB_PAD: f32 = 10.0;
+/// The narrowest a bench tab's name is cut to where the row runs short;
+/// past that, tabs fold into a menu.
+const NAME_MIN_W: f32 = 40.0;
+/// Room the tab row leaves spare, against rounding and the frame's edge.
+const ROW_SLACK: f32 = 12.0;
+/// The hover of the menu that holds the tabs with no room on the row.
+const MORE_HINT: &str = "More stations' tabs, folded into a menu while the window is narrow";
+
+/// Which bench tabs the row draws, and how wide their names may be.
+struct TabFit {
+    /// The widest a tab's name is drawn; past it, cut with "…".
+    cap: f32,
+    /// The tabs drawn on the row, in tab order.
+    drawn: Vec<usize>,
+    /// The tabs in the menu after them, in tab order.
+    folded: Vec<usize>,
+}
+/// Where the room the top row takes after the tab row is kept between
+/// frames.
+const REST_ID: &str = "tab row rest";
 /// The "+" button's hover.
 pub(super) const PLUS_HINT: &str =
     "Open a station's tab by its microphone. A microphone no station has gets a new station.";
@@ -109,11 +129,28 @@ impl TimegrapherApp {
                         press = Some(TabPress::Watches);
                     }
                     let closable = self.bench_count() > 1;
-                    for i in 0..self.bench_count() {
+                    let fit = self.tab_fit(ui);
+                    for &i in &fit.drawn {
                         let picked = !on_watches && i == self.shown_at;
-                        if let Some(p) = self.bench_tab(ui, i, picked, closable) {
+                        if let Some(p) = self.bench_tab(ui, i, picked, closable, fit.cap) {
                             press = Some(p);
                         }
+                    }
+                    if !fit.folded.is_empty() {
+                        let label = format!("{} more ⏷", fit.folded.len());
+                        ui.menu_button(RichText::new(label).size(12.5), |ui| {
+                            for &i in &fit.folded {
+                                if ui
+                                    .button(self.tab_name(i))
+                                    .on_hover_text(self.tab_hint(i))
+                                    .clicked()
+                                {
+                                    press = Some(TabPress::Bench(i));
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(MORE_HINT);
                     }
                 });
             });
@@ -127,6 +164,15 @@ impl TimegrapherApp {
         }
     }
 
+    /// Remember the room the top row took after the tab row, from `from`
+    /// (where the tab row ended) to the row's end, for the next frame's
+    /// [`Self::tab_fit`].
+    pub(super) fn tab_row_rest(ui: &egui::Ui, from: f32) {
+        let rest = ui.cursor().min.x - from;
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new(REST_ID), rest));
+    }
+
     /// Do what a press on the tab row asked for.
     pub(super) fn tab_pressed(&mut self, p: TabPress) {
         match p {
@@ -137,6 +183,53 @@ impl TimegrapherApp {
             }
             TabPress::Close(i) => self.close_tab(i),
         }
+    }
+
+    /// Which bench tabs fit on the row and how wide their names may be,
+    /// leaving the room the rest of the top row took last frame: names
+    /// whole while they fit; else cut, each to an even share; and where
+    /// even [`NAME_MIN_W`] each doesn't fit, the last tabs fold into a
+    /// menu (never the one on show). A cut name's hover names it whole.
+    fn tab_fit(&self, ui: &egui::Ui) -> TabFit {
+        let n = self.bench_count();
+        let font = theme::semibold(12.5);
+        let w = |t: String| {
+            ui.painter()
+                .layout_no_wrap(t, font.clone(), Color32::WHITE)
+                .size()
+                .x
+        };
+        let names: Vec<f32> = (0..n).map(|i| w(self.tab_name(i))).collect();
+        let close = if n > 1 { CLOSE_W } else { 0.0 };
+        let around = TAB_PAD * 2.0 + DOT_W + close + ui.spacing().item_spacing.x;
+        let rest = ui
+            .ctx()
+            .data(|d| d.get_temp::<f32>(egui::Id::new(REST_ID)))
+            .unwrap_or(0.0);
+        let plus = w("+".into()) + TAB_PAD * 2.0;
+        let room = ui.available_width() - rest - plus - ROW_SLACK;
+        let more = w("9 more ⏷".into()) + TAB_PAD;
+        for k in (1..=n).rev() {
+            let mut drawn: Vec<usize> = (0..k).collect();
+            if self.shown_at >= k {
+                drawn[k - 1] = self.shown_at;
+            }
+            let folded: Vec<usize> = (0..n).filter(|i| !drawn.contains(i)).collect();
+            let left = room - if folded.is_empty() { 0.0 } else { more } - k as f32 * around;
+            let whole: f32 = drawn.iter().map(|&i| names[i]).sum();
+            let cap = match whole <= left {
+                true => f32::INFINITY,
+                false => left / k as f32,
+            };
+            if cap >= NAME_MIN_W || k == 1 {
+                return TabFit {
+                    cap: cap.max(NAME_MIN_W),
+                    drawn,
+                    folded,
+                };
+            }
+        }
+        unreachable!("a bench always shows")
     }
 
     /// The Watches tab, a segment like the switch it replaces.
@@ -167,6 +260,7 @@ impl TimegrapherApp {
         i: usize,
         picked: bool,
         closable: bool,
+        cap: f32,
     ) -> Option<TabPress> {
         let p = theme::pal(ui);
         let running = self.bench_at(i).running();
@@ -176,7 +270,9 @@ impl TimegrapherApp {
             false => egui::FontId::proportional(12.5),
         };
         let color = if picked { p.text } else { p.text_secondary };
-        let galley = ui.painter().layout_no_wrap(name, font, color);
+        let mut job = egui::text::LayoutJob::simple_singleline(name, font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(cap);
+        let galley = ui.painter().layout_job(job);
         let dot = if running { DOT_W } else { 0.0 };
         let close = if closable { CLOSE_W } else { 0.0 };
         let w = TAB_PAD * 2.0 + dot + galley.size().x + close;
