@@ -6,15 +6,18 @@
 //!
 //! **Angles.** Teaching starts where the stand stands: that pose is each
 //! servo's zero, and its jogs are free (as after Match), so an angle is
-//! known through the whole turn and past half of it. Each servo's limits
-//! are the span of the angles taught for it, one [`EDGE_SLACK_DEG`] past
-//! the farthest each way (so a single angle still gives limits), and the
-//! angle it stands at as Finish is pressed. Every taught pose was reached
-//! by jogging, so the limits lie inside what the user jogged through, and
-//! a test's move between two taught positions stays inside them and never
-//! crosses the gap ([`super::super::geometry`]). The limits are kept with
-//! every position saved, so teaching closed half way goes on where it
-//! stopped next time.
+//! known through the whole turn and past half of it. While teaching, each
+//! servo's kept limits hold every angle it has stood at since teaching
+//! started, one [`EDGE_SLACK_DEG`] past each end, and are written before a
+//! jog that widens them, so a sheet closed (or a stand switched off) half
+//! way leaves every count with one angle and teaching goes on where it
+//! stopped (Norm 183 on #3073). A jog that would leave less than
+//! [`MIN_GAP_DEG`] of the turn is refused. **Finish** narrows the limits to
+//! the span of the angles taught and the angle the servo stands at, one
+//! slack past the farthest each way (so a single angle still gives
+//! limits). Every taught pose was reached by jogging, so a test's move
+//! between two taught positions stays inside what the user jogged through
+//! and never crosses the gap ([`super::super::geometry`]).
 //!
 //! A servo's direction isn't checked on a stand built differently: it is
 //! kept as it was, else taken as [`Direction::Forward`].
@@ -67,8 +70,9 @@ fn resumable(s: &StandSettings) -> bool {
 }
 
 /// The limits that hold every angle of `angles` (rotation then tilt),
-/// [`EDGE_SLACK_DEG`] past the farthest each way; or why they leave too
-/// little of the turn.
+/// [`EDGE_SLACK_DEG`] past the farthest each way. Each angle lies inside
+/// the limits kept while teaching, which leave the gap, so these can only
+/// leave more of it.
 fn span(angles: &[[f64; 2]]) -> Result<StandLimits, String> {
     let one = |role: Role| -> Result<[f64; 2], String> {
         let k = SetUp::slot(role);
@@ -80,12 +84,6 @@ fn span(angles: &[[f64; 2]]) -> Result<StandLimits, String> {
         let (low, high) = (low - EDGE_SLACK_DEG, high + EDGE_SLACK_DEG);
         match Limits::new(low, high) {
             Ok(_) => Ok([low, high]),
-            Err(LimitsError::GapTooSmall { .. }) => Err(format!(
-                "the {} would turn through {:.0}° between the positions taught, but it must \
-                 leave at least {MIN_GAP_DEG:.0}° of its turn unused",
-                role_words(role).to_lowercase(),
-                high - low
-            )),
             Err(e) => Err(format!("{}: {e:?}", role_words(role))),
         }
     };
@@ -115,8 +113,8 @@ impl SetUp {
     /// My Stand Is Built Differently (#3030, variant B), after Motors: the
     /// stand is taught from where it stands. A stand taught before goes on
     /// from its kept zeros and limits; any other starts afresh here, its
-    /// zeros where both servos stand, its limits and any positions taught
-    /// before forgotten.
+    /// zeros where both servos stand and its limits around them, any
+    /// positions taught before forgotten.
     pub fn built_differently(&mut self) -> Result<(), String> {
         let s = self.roles_kept()?;
         let rotation = self.bench.raw(s.rotation.bus_id)?;
@@ -145,7 +143,7 @@ impl SetUp {
             for (servo, raw) in [(&mut kept.rotation, rotation), (&mut kept.tilt, tilt)] {
                 servo.zero = Some(raw);
                 servo.direction.get_or_insert(Direction::Forward);
-                servo.limits_deg = None;
+                servo.limits_deg = Some([-EDGE_SLACK_DEG, EDGE_SLACK_DEG]);
             }
             kept.taught.clear();
         })?;
@@ -180,21 +178,52 @@ impl SetUp {
             .collect()
     }
 
-    /// Save Here: keep where both servos stand as position `p`, over any
-    /// taught for it before, and the limits that now hold every position
-    /// taught. Refused, with nothing kept, when those limits would leave
-    /// too little of a servo's turn unused.
-    pub fn teach(&mut self, p: Position) -> Result<(), String> {
-        let (here, raw) = self.taught_here()?;
+    /// While teaching, before a jog of `step_deg` (the way the user sees
+    /// it) of the servo playing `role`: widen its kept limits to hold
+    /// where the jog ends, and write them before anything moves. Refused,
+    /// with nothing moved or kept, when they would leave less than
+    /// [`MIN_GAP_DEG`] of its turn.
+    pub(super) fn widen(&mut self, role: Role, step_deg: f64) -> Result<(), String> {
         let s = self.teaching()?;
-        let mut angles = Self::other_taught(&s, Some(p))?;
-        angles.push(here);
-        let limits = span(&angles)?;
-        let [rotation, tilt] = [Role::Rotation, Role::Tilt].map(|r| raw[Self::slot(r)]);
+        let id = self.bus_id(role)?;
+        self.read_from_zero(role, id)?;
+        let here = self.angles().ok_or("teaching lost its start")?[Self::slot(role)];
+        let servo = match role {
+            Role::Rotation => &s.rotation,
+            Role::Tilt => &s.tilt,
+        };
+        let [low, high] = servo.limits_deg.unwrap_or([here, here]);
+        // Where the jog ends: a free jog turns whole counts.
+        let to = here + deg_of_counts(counts_of(step_deg).round() as i32);
+        let wide = [low.min(to - EDGE_SLACK_DEG), high.max(to + EDGE_SLACK_DEG)];
+        if wide == [low, high] {
+            return Ok(());
+        }
+        if let Err(LimitsError::GapTooSmall { .. }) = Limits::new(wide[0], wide[1]) {
+            return Err(format!(
+                "the {} can't turn further this way: it would then turn through {:.0}° since \
+                 teaching started, and it must leave at least {MIN_GAP_DEG:.0}° of its turn \
+                 unused. Jog it the other way round",
+                role_words(role).to_lowercase(),
+                wide[1] - wide[0]
+            ));
+        }
         self.keep(|kept| {
-            kept.teach(p, tilt, rotation);
-            kept.keep_limits(&limits);
+            let servo = match role {
+                Role::Rotation => &mut kept.rotation,
+                Role::Tilt => &mut kept.tilt,
+            };
+            servo.limits_deg = Some(wide);
         })
+    }
+
+    /// Save Here: keep where both servos stand as position `p`, over any
+    /// taught for it before. The kept limits already hold it: they hold
+    /// every pose since teaching started.
+    pub fn teach(&mut self, p: Position) -> Result<(), String> {
+        let (_, raw) = self.taught_here()?;
+        let [rotation, tilt] = [Role::Rotation, Role::Tilt].map(|r| raw[Self::slot(r)]);
+        self.keep(|kept| kept.teach(p, tilt, rotation))
     }
 
     /// Whether this stand was taught position by position before: the sheet
@@ -221,9 +250,8 @@ impl SetUp {
     /// Finish, on a stand built differently: keep the limits that hold
     /// every position taught and where the stand stands, then put each
     /// servo's seam in the middle of its gap (the tilt first). The stand
-    /// ends at the middle of its limits. Refused with nothing taught, or
-    /// when the limits would leave too little of a turn unused. Gives the
-    /// words for each position not taught.
+    /// ends at the middle of its limits. Refused with nothing taught.
+    /// Gives the words for each position not taught.
     pub fn finish_taught(&mut self, names: PositionNames) -> Result<Vec<String>, String> {
         let (here, _) = self.taught_here()?;
         let s = self.teaching()?;

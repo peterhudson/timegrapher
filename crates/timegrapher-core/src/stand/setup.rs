@@ -315,6 +315,9 @@ impl SetUp {
     /// doesn't.
     pub fn jog(&mut self, role: Role, step_deg: f64) -> Result<bool, String> {
         if self.from_zero.is_some() {
+            if self.teaching {
+                self.widen(role, step_deg)?;
+            }
             return self.free_jog(role, step_deg);
         }
         let s = self.roles_kept()?;

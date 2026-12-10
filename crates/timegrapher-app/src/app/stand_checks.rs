@@ -200,7 +200,7 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
                 ui.end_row();
             }
         });
-    jog_controls(ui, s);
+    jog_controls(ui, s, &JOGS);
     let limits = s.ends.limits();
     let said = match limits.map(|l| reach(&l, names)) {
         None => vec!["Type a number of degrees for each limit.".to_string()],
@@ -254,7 +254,7 @@ pub(super) fn outside_step(ui: &mut egui::Ui, s: &mut StandSetup) {
     match s.outside.clone() {
         Some(words) => {
             ui.add(egui::Label::new(words).wrap());
-            jog_controls(ui, s);
+            jog_controls(ui, s, &JOGS);
         }
         None => {
             ui.label(BACK_WORDS);

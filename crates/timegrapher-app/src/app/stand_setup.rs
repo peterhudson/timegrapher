@@ -552,10 +552,13 @@ fn key_jog(key: egui::Key) -> Option<(Role, f64)> {
 /// A jog button's words and its hint.
 type JogWay = (&'static str, &'static str);
 
+/// The jog rows: each role, its name and its two ways, − then +.
+type Jogs = [(Role, &'static str, [JogWay; 2]); 2];
+
 /// The jog buttons: each role's two ways, as the user sees them at rest
 /// (#3030, Jog; Norm 166: at 6D the tilt's + turns the dial to face your
 /// left, and dial up and down are where 3D is).
-const JOGS: [(Role, &str, [JogWay; 2]); 2] = [
+const JOGS: Jogs = [
     (
         Role::Rotation,
         "Rotation",
@@ -862,7 +865,7 @@ fn match_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
     drawing.show(ui, pose, size).on_hover_text(format!(
         "The stand at rest, {rest_name}. Drag to turn the view; double-click to turn it back."
     ));
-    jog_controls(ui, s);
+    jog_controls(ui, s, &JOGS);
     let idle = s.busy.is_none();
     if ui
         .add_enabled(idle, theme::primary(ui, "It Matches"))
@@ -875,11 +878,11 @@ fn match_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
     }
 }
 
-/// The jog buttons, step and speed, and the arrow keys.
-fn jog_controls(ui: &mut egui::Ui, s: &mut StandSetup) {
+/// The jog buttons named by `jogs`, step and speed, and the arrow keys.
+fn jog_controls(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &Jogs) {
     let pal = theme::pal(ui);
     jog_keys(ui, s);
-    for (role, name, ways) in JOGS {
+    for &(role, name, ways) in jogs {
         ui.horizontal(|ui| {
             ui.add_sized([70.0, 20.0], egui::Label::new(name));
             for (k, (words, hint)) in ways.iter().enumerate() {
@@ -938,6 +941,8 @@ fn jog_button(
     // Sensed as a drag too: a press held past egui's longest click
     // (0.8 s) is still down on the button (Walter 183).
     let button = egui::Button::new(words)
+        // At least 32 × 20, so a one-glyph button is a fair target.
+        .min_size(Vec2::new(32.0, 20.0))
         .selected(marked)
         .sense(egui::Sense::click_and_drag());
     let resp = ui.add_enabled(free, button).on_hover_text(hint);

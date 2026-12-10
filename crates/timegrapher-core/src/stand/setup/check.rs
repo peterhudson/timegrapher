@@ -235,7 +235,7 @@ pub(super) fn jog_from_gap(axis: &Axis, raw: u16, step_deg: f64) -> Result<(), S
 }
 
 /// Raw counts as degrees.
-fn deg_of_counts(counts: i32) -> f64 {
+pub(super) fn deg_of_counts(counts: i32) -> f64 {
     f64::from(counts) * 360.0 / counts_of(360.0)
 }
 
@@ -311,7 +311,7 @@ impl SetUp {
     }
 
     /// The bus ID of the servo that plays `role`.
-    fn bus_id(&self, role: Role) -> Result<u8, String> {
+    pub(super) fn bus_id(&self, role: Role) -> Result<u8, String> {
         let s = self.roles_kept()?;
         Ok(Roles {
             rotation: s.rotation.bus_id,

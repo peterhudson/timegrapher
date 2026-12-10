@@ -13,6 +13,8 @@ use crate::stand::geometry::Direction;
 use crate::stand::port::{ControllerInfo, ControllerKey, SharedSim};
 use crate::stand::store;
 
+const HOUR_UP: PositionNames = PositionNames::HourUp;
+
 const LOW: u8 = 1;
 const HIGH: u8 = 2;
 
@@ -59,6 +61,10 @@ fn teaching(counts: [u16; 2], store: &std::path::Path) -> (SharedSim, SetUp) {
     s.keep_roles(PROTOTYPE).unwrap();
     s.built_differently().unwrap();
     (bus, s)
+}
+
+fn position(bus: &SharedSim, id: u8) -> u16 {
+    bus.bus().position(id).expect("servo on the bus")
 }
 
 fn kept(store: &std::path::Path) -> StandSettings {
@@ -141,6 +147,12 @@ fn teaching_one_position_again_keeps_the_last() {
     let slack = crate::stand::geometry::EDGE_SLACK_DEG;
     assert_eq!(
         kept(&p).rotation.limits_deg,
+        Some([h3[0] - slack, slack]),
+        "while teaching, the limits hold every pose since it started"
+    );
+    s.finish_taught(HOUR_UP).unwrap();
+    assert_eq!(
+        kept(&p).rotation.limits_deg,
         Some([h3[0] - slack, h3[0] + slack]),
         "the limits hold the positions taught, not one taught over"
     );
@@ -199,25 +211,95 @@ fn another_stand_starts_afresh_where_it_stands() {
     s.built_differently().unwrap();
     let k = kept(&p);
     assert_eq!(k.rotation.zero, bus.bus().position(HIGH), "zero is here");
-    assert_eq!(k.rotation.limits_deg, None);
+    let slack = crate::stand::geometry::EDGE_SLACK_DEG;
+    assert_eq!(k.rotation.limits_deg, Some([-slack, slack]), "around here");
     assert!(rows(&s).iter().all(|(_, a)| a.is_none()));
 }
 
+/// Where the stand stands now, rotation then tilt, from where teaching
+/// started.
+fn angles_of_now(s: &SetUp) -> [f64; 2] {
+    s.angles().expect("teaching")
+}
+
 #[test]
-fn limits_that_leave_too_little_of_a_turn_are_refused_and_nothing_kept() {
+fn plus_makes_the_angle_the_rows_show_go_up() {
+    // Teach's + buttons jog +1° (the sheet's step 1°): the row's angle
+    // goes up by 1° whichever way the servo turns as its count rises.
+    for direction in [Direction::Forward, Direction::Reversed] {
+        let p = scratch("plus");
+        let bus = SharedSim::new(SimBus::new(vec![
+            SimServo::new(LOW, 2048),
+            SimServo::new(HIGH, 2048),
+        ]));
+        let mut s = set_up_over(&bus, &p);
+        s.keep_roles(PROTOTYPE).unwrap();
+        s.keep(|k| {
+            k.rotation.direction = Some(direction);
+            k.tilt.direction = Some(direction);
+        })
+        .unwrap();
+        s.built_differently().unwrap();
+        s.jog(Role::Rotation, 1.0).unwrap();
+        s.teach(Position::H12).unwrap();
+        let a = angles_of(&s, Position::H12);
+        assert!(
+            (a[0] - 1.0).abs() < 0.1 && a[1] == 0.0,
+            "{direction:?} {a:?}"
+        );
+        s.jog(Role::Tilt, 1.0).unwrap();
+        s.teach(Position::H12).unwrap();
+        let a = angles_of(&s, Position::H12);
+        assert!((a[1] - 1.0).abs() < 0.1, "{direction:?} {a:?}");
+    }
+}
+
+#[test]
+fn a_jog_that_would_leave_too_little_of_a_turn_is_refused_and_moves_nothing() {
     let p = scratch("wide");
-    let (_bus, mut s) = teaching([2048, 2048], &p);
+    let (bus, mut s) = teaching([2048, 2048], &p);
     s.teach(Position::H12).unwrap();
-    let before = kept(&p);
-    // A free jog goes at most 350° from where teaching started.
-    jog_by(&mut s, Role::Rotation, 360.0);
-    let e = s.teach(Position::H3).unwrap_err();
-    assert!(e.contains("must leave at least 10°"), "{e}");
-    // The jog recentred the servo, so counts moved; the angles didn't.
-    let after = kept(&p);
-    assert!(after.taught(Position::H3).is_none());
-    assert_eq!(after.rotation.limits_deg, before.rotation.limits_deg);
-    assert!(near(angles_of(&s, Position::H12), [0.0, 0.0]));
+    // 23 steps of 15°: the limits then span 345.7° and the slack.
+    jog_by(&mut s, Role::Rotation, 345.0);
+    let before = kept(&p).rotation.limits_deg.unwrap();
+    let at = position(&bus, HIGH);
+    let e = s.jog(Role::Rotation, 15.0).unwrap_err();
+    let slack = crate::stand::geometry::EDGE_SLACK_DEG;
+    let deg = angles_of_now(&s)[0] + 15.0 + 2.0 * slack;
+    assert_eq!(
+        e,
+        format!(
+            "the rotation can't turn further this way: it would then turn through {deg:.0}° \
+             since teaching started, and it must leave at least 10° of its turn unused. Jog it \
+             the other way round"
+        )
+    );
+    assert_eq!(position(&bus, HIGH), at, "nothing moved");
+    assert_eq!(kept(&p).rotation.limits_deg, Some(before), "nothing kept");
+    // The other way still goes, and H3 saves where it is.
+    s.jog(Role::Rotation, -15.0).unwrap();
+    s.teach(Position::H3).unwrap();
+}
+
+/// Norm 183 on #3073: a sheet closed with the servo jogged far from what
+/// was saved comes back to the angle it is truly at, not one a turn off.
+#[test]
+fn a_sheet_closed_far_from_what_was_saved_goes_on_at_the_true_angle() {
+    for (start, away) in [(0, 195.0), (512, -240.0), (1536, 240.0)] {
+        let p = scratch("closed-far");
+        let (bus, mut s) = teaching([start, 2048], &p);
+        s.teach(Position::CH).unwrap();
+        jog_by(&mut s, Role::Tilt, away);
+        let wound = angles_of_now(&s)[1];
+        assert!((wound - away).abs() < 1.0, "{start}: {wound}");
+        drop(s);
+        let mut s = set_up_over(&bus, &p);
+        assert_eq!(s.outside("Stand B").unwrap(), None, "{start}: inside");
+        s.keep_roles(PROTOTYPE).unwrap();
+        s.built_differently().unwrap();
+        let back = angles_of_now(&s)[1];
+        assert!((back - wound).abs() < 1.0, "{start}: {back} for {wound}");
+    }
 }
 
 #[test]
@@ -278,7 +360,7 @@ fn finish_waits_for_a_position() {
     let p = scratch("finish-none");
     let (_bus, mut s) = teaching([2048, 2048], &p);
     assert!(s.finish_taught(PositionNames::HourUp).is_err());
-    assert_eq!(kept(&p).rotation.limits_deg, None);
+    assert!(kept(&p).taught.is_empty());
 }
 
 #[test]

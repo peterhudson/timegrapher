@@ -159,9 +159,16 @@ fn teach_shows_a_row_per_position_and_fits_a_short_window() {
         "Save Here",
         "Not yet",
         "Finish",
-        "Clockwise",
+        "−",
+        "+",
     ] {
         assert!(texts.iter().any(|t| t == words), "{words} in {texts:?}");
+    }
+    for words in ["Clockwise", "Dial Left"] {
+        assert!(
+            !texts.iter().any(|t| t == words),
+            "{words}: Match's words only"
+        );
     }
     assert!(!texts.iter().any(|t| t == "Match"), "no Match step");
 }

@@ -24,8 +24,42 @@ const TEACH_WORDS: &str = "Jog the stand to each position and press Save Here.";
 
 const SAVE_HINT: &str = "Keep where the stand is now as this position";
 
-const FINISH_HINT: &str = "Keep the positions saved. A servo may turn to the middle of the range \
-     it was taught over.";
+const FINISH_HINT: &str = "Keep the positions saved. Then each servo turns to the middle of the \
+     range it was taught over, the tilt first.";
+
+/// Teach's jog buttons: by the sign of the angle the rows show, since on
+/// a stand built differently no one has checked which way a servo turns
+/// the watch (Hugh 154 on #3073). Match keeps the ways the user sees.
+pub(super) const TEACH_JOGS: Jogs = [
+    (
+        Role::Rotation,
+        "Rotation",
+        [
+            (
+                "−",
+                "Turn the rotation servo so its angle in the rows below goes down (←)",
+            ),
+            (
+                "+",
+                "Turn the rotation servo so its angle in the rows below goes up (→)",
+            ),
+        ],
+    ),
+    (
+        Role::Tilt,
+        "Tilt",
+        [
+            (
+                "−",
+                "Turn the tilt servo so its angle in the rows below goes down (↓)",
+            ),
+            (
+                "+",
+                "Turn the tilt servo so its angle in the rows below goes up (↑)",
+            ),
+        ],
+    ),
+];
 
 const NOT_YET: &str = "Not yet";
 
@@ -78,7 +112,7 @@ pub(super) fn teach_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionN
         .size(12.5)
         .color(pal.text_secondary);
     ui.add(egui::Label::new(words).wrap());
-    jog_controls(ui, s);
+    jog_controls(ui, s, &TEACH_JOGS);
     ui.add_space(4.0);
     let idle = s.busy.is_none();
     let mut save = None;
