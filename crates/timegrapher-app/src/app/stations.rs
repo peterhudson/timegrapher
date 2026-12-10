@@ -122,7 +122,7 @@ impl TimegrapherApp {
     /// station keeps its choice, "(not connected)" (Walter 180). None:
     /// the bench listens to the System Default.
     pub(super) fn mic_label(&self, station: usize) -> String {
-        let bench = station == self.bench.station;
+        let bench = Some(station) == self.shown_station();
         let rec = &self.bench.recording;
         let listed = rec.devices_listed;
         let Some(id) = self.station_mic(station) else {
@@ -198,7 +198,7 @@ impl TimegrapherApp {
     pub(super) fn station_menu(&mut self, ui: &mut egui::Ui, w: f32, middle: bool, station: usize) {
         let choices = self.input_choices();
         let listed = self.bench.recording.devices_listed;
-        let bench = station == self.bench.station;
+        let bench = Some(station) == self.shown_station();
         let sel = self.mic_label(station);
         let held: Vec<Option<String>> = (choices.iter())
             .map(|c| self.mic_held_by(&c.id, station))
@@ -296,7 +296,8 @@ impl TimegrapherApp {
         self.poll_stands(ui.ctx());
         let mut remove = None;
         for i in 0..self.stations.len() {
-            if i == self.bench.station {
+            // On a take's own tab every station is another's.
+            if Some(i) == self.shown_station() {
                 self.bench_station_group(ui);
             } else if self.other_station_group(ui, i) {
                 remove = Some(i);
@@ -318,7 +319,10 @@ impl TimegrapherApp {
         });
         self.look_caption(ui);
         ui.add_space(6.0);
-        self.level_group(ui);
+        // The level is the input listened to: a take's own tab has none.
+        if self.shown_station().is_some() {
+            self.level_group(ui);
+        }
         self.hearing_group(ui);
     }
 

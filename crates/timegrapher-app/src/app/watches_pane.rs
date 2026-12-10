@@ -106,7 +106,8 @@ impl TimegrapherApp {
                 .zip(&hints)
                 .map(|(t, hint)| (t.1, hint.as_str(), t.3))
                 .collect();
-            if let Some(i) = watches::new_take_buttons(ui, &names, busy) {
+            let why = busy.or(self.mic_refused());
+            if let Some(i) = watches::new_take_buttons(ui, &names, why) {
                 self.watches_view.view = View::Bench;
                 self.new_take(NEW_TAKES[i].0, false);
             }
@@ -1540,7 +1541,7 @@ impl TimegrapherApp {
     /// nothing until Keep in a Watch… or Save…. Unsaved sound is asked about first, unless
     /// `asked`.
     pub(super) fn quick_listen(&mut self, asked: bool) {
-        if self.behind_save(move |a| a.quick_listen(asked)) {
+        if self.refuse_mic() || self.behind_save(move |a| a.quick_listen(asked)) {
             return;
         }
         if self.quick_listen_ready(asked) {

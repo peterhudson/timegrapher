@@ -3314,6 +3314,10 @@ mod bench_layout_tests;
 mod tabs_tests;
 
 #[cfg(test)]
+#[path = "app_take_tab_tests.rs"]
+mod take_tab_tests;
+
+#[cfg(test)]
 #[path = "app_listen_tests.rs"]
 mod listen_tests;
 

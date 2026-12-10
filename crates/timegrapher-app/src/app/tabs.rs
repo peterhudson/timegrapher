@@ -11,8 +11,10 @@
 //!   always holds one. Closing a bench that is recording, or holds sound
 //!   not saved, asks first ([`Confirm::CloseBench`]).
 //!
-//! Opening a take in a tab of its own is a later step (M8b): every bench
-//! here belongs to a station.
+//! - "+" › Open a Take… opens a saved take in a tab of its own (M8b): a
+//!   bench that shows the take and belongs to no station
+//!   ([`bench::Bench::take_only`]). It is named for the take, never
+//!   listens, and closing it keeps nothing for a station.
 
 use super::*;
 
@@ -53,7 +55,14 @@ struct TabFit {
 const REST_ID: &str = "tab row rest";
 /// The "+" button's hover.
 pub(super) const PLUS_HINT: &str =
-    "Open a station's tab by its microphone. A microphone no station has gets a new station.";
+    "Open a station's tab by its microphone. A microphone no station has gets a new station. \
+     Open a Take… opens a saved take in a tab of its own.";
+/// "+" › Open a Take…'s words and hover.
+pub(super) const OPEN_TAKE: (&str, &str) = (
+    "Open a Take…",
+    "Choose a saved take and open it in a tab of its own, beside the stations' tabs. That tab \
+     doesn't listen.",
+);
 /// The ×'s hover.
 pub(super) const CLOSE_HINT: &str =
     "Close this tab. It asks first while the station listens or holds sound not saved.";
@@ -89,15 +98,32 @@ impl TimegrapherApp {
         }
     }
 
-    /// Bench `i`'s tab name: its station's name as shown.
+    /// Bench `i`'s tab name: its station's name as shown; on a take's own
+    /// tab, the take's folder or file name.
     pub(super) fn tab_name(&self, i: usize) -> String {
-        self.station_title(self.bench_at(i).station)
+        let b = self.bench_at(i);
+        if !b.take_only {
+            return self.station_title(b.station);
+        }
+        let k = &b.keeping.opened_path;
+        let path = if k.is_empty() {
+            &b.recording.file_path
+        } else {
+            k
+        };
+        capture_label(Path::new(path.trim()))
     }
 
     /// Bench `i`'s tab hover: what it listens to, as the status line names
     /// it; or, not listening, its station's microphone, or where to pick one.
     pub(super) fn tab_hint(&self, i: usize) -> String {
         let b = self.bench_at(i);
+        if b.take_only {
+            return format!(
+                "{} is a take in a tab of its own. It doesn't listen.",
+                self.tab_name(i)
+            );
+        }
         let station = self.station_title(b.station);
         if b.running() {
             return format!("{station} is listening to {}.", b.recording.source_label);
@@ -416,9 +442,42 @@ impl TimegrapherApp {
                 ui.close();
             }
         }
+        ui.separator();
+        if ui.button(OPEN_TAKE.0).on_hover_text(OPEN_TAKE.1).clicked() {
+            ui.close();
+            self.open_take_tab_asked();
+        }
         if let Some(pick) = chosen {
             self.plus_picked(pick);
         }
+    }
+
+    /// "+" › Open a Take…: ask which take, in a dialog starting in the
+    /// Watches folder, then open it in a tab of its own
+    /// ([`Self::open_take_tab`]).
+    pub(super) fn open_take_tab_asked(&mut self) {
+        let mut d = rfd::FileDialog::new().set_title("Open a Take in a Tab of Its Own");
+        if let Some(dir) = self.library_root().filter(|d| d.is_dir()) {
+            d = d.set_directory(dir);
+        }
+        self.pick(Picker::one(d, Pick::Folder, Self::open_take_tab));
+    }
+
+    /// Open `take` in a tab of its own and show it, as File's Open does
+    /// (asking first what Open asks). A take some tab already shows or
+    /// records into shows that tab instead: one bench per take.
+    pub(super) fn open_take_tab(&mut self, take: PathBuf) {
+        self.watches_view.view = View::Bench;
+        let held = (0..self.bench_count()).find(|&i| {
+            let b = self.bench_at(i);
+            b.take_on_show().as_ref() == Some(&take) || b.take_held().as_ref() == Some(&take)
+        });
+        if let Some(i) = held {
+            return self.show_bench(i);
+        }
+        let i = self.add_take_bench(&take);
+        self.show_bench(i);
+        self.open_picked(take);
     }
 
     /// What picking microphone `id` in the "+" menu does.
@@ -479,19 +538,22 @@ impl TimegrapherApp {
             return;
         }
         let i = self.shown_at;
+        let name = self.tab_name(i);
         self.bench_exit(answered);
-        let station = self.bench.station;
         // The station keeps what was picked on its bench: its layout and
-        // its microphone, so neither falls back when the tab goes.
-        self.stations[station].panes = Some(self.bench.panes_view.kept());
-        self.stations[station].mic = self.bench.recording.device.clone();
+        // its microphone, so neither falls back when the tab goes. A
+        // take's own tab is no station's, and keeps nothing.
+        if let Some(station) = self.shown_station() {
+            self.stations[station].panes = Some(self.bench.panes_view.kept());
+            self.stations[station].mic = self.bench.recording.device.clone();
+        }
         self.show_bench(if i > 0 { i - 1 } else { 1 });
         let h = self.hidden_index(i);
         self.hidden.remove(h);
         if self.shown_at > i {
             self.shown_at -= 1;
         }
-        applog::info(&format!("bench closed for {}", self.station_title(station)));
+        applog::info(&format!("bench closed for {name}"));
     }
 }
 
