@@ -320,7 +320,10 @@ picking another watch picks it on the first free station instead
 (#1862): that station's bench becomes the one behind the Watches view,
 its tab added if it had none, and the listening bench goes on with its
 own watch. With no free station, the pick is refused until the take
-stops. A station is **free** when its bench neither listens nor reads a
+stops. A take of another watch on the bench, opened or heard and
+stopped, is put away when a watch is picked, so the card and the status
+bar never name one watch over another's take; marks not yet saved are
+asked about first (#1303, #3104). A station is **free** when its bench neither listens nor reads a
 take, nor (when not on show) has a test set up waiting for Start Test,
 and it has a microphone picked (the bench on show's station may listen to the System Default with none); the first free station is the bench on
 show's, then the stations with a tab in tab order, then the rest in
