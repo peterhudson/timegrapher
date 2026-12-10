@@ -273,6 +273,31 @@ mod tests {
         assert_eq!(heard(&mut soak, row(true, 70.0), min(7)), (60.0, Some(1.0)));
     }
 
+    /// Each station's time listened is its own: two stations whose takes
+    /// hold different lengths each read 10 s listened and all of it
+    /// recovered over the same 10 s.
+    #[test]
+    fn each_station_is_timed_on_its_own() {
+        let mut soak = Soak::to(PathBuf::from("unused"));
+        let t = Instant::now();
+        let rows = |k1: f64, k2: f64| {
+            let mut two = [row(true, k1), row(true, k2)];
+            two[1].tab = "Station 2".into();
+            two[1].station = Some((1, "Station 2".into()));
+            two
+        };
+        let _ = soak.line(&rows(10.0, 5.0), Vec::new(), t);
+        let line = soak.line(&rows(20.0, 15.0), Vec::new(), t + Duration::from_secs(10));
+        for b in 0..2 {
+            let r = &line["benches"][b];
+            assert_eq!(
+                (r["listened_s"].as_f64(), r["recovered"].as_f64()),
+                (Some(10.0), Some(1.0)),
+                "{line}"
+            );
+        }
+    }
+
     /// The 95th percentile of the frames: of 1 to 100 ms, 95 ms.
     #[test]
     fn the_frames_95th_percentile() {
