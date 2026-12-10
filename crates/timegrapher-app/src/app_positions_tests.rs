@@ -171,7 +171,10 @@ fn a_take_saved_twice_across_a_move_keeps_everything() {
 /// was moved to.
 #[test]
 fn a_recovered_take_opens_with_the_positions_it_was_moved_through() {
-    let base = std::env::temp_dir().join(format!("tg-app-recovered-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!(
+        "otg-app-recovered-positions-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&base);
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.bench.take.bph = Some(28800);
