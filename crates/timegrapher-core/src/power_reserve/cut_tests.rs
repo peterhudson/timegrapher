@@ -396,6 +396,6 @@ fn cuts_are_taken_in_order_and_a_negative_gap_is_none() {
     assert!(r.to_json().contains("\"gap_s\": 0.0"), "{}", r.to_json());
     assert_eq!(
         r.breaks[0].text(),
-        "Not listened to for <1 ms while the app wasn't running"
+        "Not listened to while the app wasn't running"
     );
 }

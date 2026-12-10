@@ -62,8 +62,13 @@ pub struct RunBreak {
 
 impl RunBreak {
     /// The break in words: "Not listened to for 2:13:00 while the app
-    /// wasn't running".
+    /// wasn't running". A gap kept as none (the computer's clock set back
+    /// across the cut) has no known length, and none is given: "Not
+    /// listened to while the app wasn't running" (Hugh 153).
     pub(crate) fn text(&self) -> String {
+        if self.gap_s <= 0.0 {
+            return format!("Not listened to while {}", self.reason.text());
+        }
         format!(
             "Not listened to for {} while {}",
             crate::breaks::lost_text(self.gap_s),
