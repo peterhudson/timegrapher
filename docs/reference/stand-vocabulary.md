@@ -44,9 +44,10 @@ behind or from the side.
 | **cradle** | The black block at the other end of the silver tube that the watch lies on. |
 | **pickup** | The contact on the cradle that the watch touches. |
 | **clamp** | The spring clamp on the cradle that holds the watch by its crown. |
-| **controller** | The USB board the servo cables plug into. |
-| **servo cable** | Either of the two cables from the controller to the servos. |
-| **microphone cable** | The cable from the brass cap to the computer. |
+| **controller** | The USB board the controller cable plugs into. |
+| **controller cable** | Cable 1: from the controller to the rotation servo. The rotation servo does not move, so it never winds. |
+| **tilt cable** | Cable 2: from the rotation servo to the tilt servo. The rotation carries its tilt servo end round, so it winds (section 5a). |
+| **microphone cable** | Cable 3: from the brass cap to the computer. |
 | **head** | Everything the rotation servo carries round: tilt servo, silver tube, cradle, clamp and watch. |
 
 To a user, a servo is named by what it does (rotation servo, tilt
@@ -113,14 +114,42 @@ the one inside its limits, and a read-back names the angle it took:
 
 ## 5. Angles, full turns and limits
 
+### 5a. The cables and the wind
+
+The servos are chained: controller cable to the rotation servo, tilt cable
+on to the tilt servo. Name each cable by these names, never "the servo
+cable".
+
+- **The wind** is the rotation angle with its full turns. Every degree of
+  rotation winds the **tilt cable** round the rotation axis by that much,
+  and unwinding is turning back the same way. The microphone cable winds
+  with it too, but it is long and slack; the tilt cable is short and
+  springy and is the one at risk.
+- **The tilt cable sets how far the rotation can go**: each way, the
+  rotation stops before the tilt cable is taut. The tilt cable can't slide
+  freely round things: it must never wrap round the **controller cable**
+  or the **riser**, and on rare moves it can snag on the **cradle**.
+- **The wind is state the stand keeps and never forgets**: through a
+  restart, a crash and power off. It is known only by following every
+  move (section 5b); a count of one turn can't tell it. If it is
+  ever not known, nothing moves until a person unwinds the stand by eye to
+  6D with no cable wrapped round anything, and the stand is told it is at
+  6D (#3099). A guessed wind is never used.
+- Words: the tilt cable is **wound** (+ clockwise, − anticlockwise, with
+  full turns) or **unwound**; it **pulls** or is **taut**; it is
+  **wrapped round** the riser or the controller cable; it **snags** on the
+  cradle.
+
+### 5b. Angles and limits
+
 - **Rotation angle**: degrees from 6D, + clockwise as seen from the front.
   It does not wrap: a stand turned clockwise one and a half times from 6D
   is at **+540°**, not +180°.
 - **Full turn**: 360° of rotation. Say angles past a full turn with their
   full turns: "+372°: 1 full turn and 12° clockwise from 6D".
-- **Wound**: the cables are wound by the rotation angle, either way: at
-  +540° they are wound one and a half turns clockwise; at 0° they are not
-  wound. "Unwind to 6D" means rotate back the way it came until the
+- **Wound**: the tilt cable (and the microphone cable) is wound by the
+  rotation angle, either way (section 5a): at +540° it is wound one and a
+  half turns clockwise; at 0° it is not wound. "Unwind to 6D" means rotate back the way it came until the
   rotation angle is 0°, not just until the 12 is at the top.
 - **Tilt angle**: degrees from tilt 0, + the way that brings the clamp
   toward you from tilt 0.
@@ -162,6 +191,7 @@ use the same two. The CLI names a position by its code and Witschi name
 | clockwise or anticlockwise for the tilt; tilt up, tilt down, tilt left, tilt right | **the clamp comes toward you / goes away from you**, or the pose ("tilt until the dial faces up") |
 | pitch, roll, yaw, pan, nod, swing, spin, twist (as a direction) | **rotate / rotation**, **tilt** |
 | servo 1, servo 2 (to a user) | **rotation servo, tilt servo** |
+| servo cable, the cable, the wire | **controller cable, tilt cable, microphone cable** |
 | the stand's left or right, the watch's left or right | **your left, your right** |
 | a limit, for where a hand move stopped | **how far it went**: an angle with its full turns |
 | count, raw, seam, zero (to a user) | an angle from 6D |
@@ -183,11 +213,13 @@ When a person moves the stand by hand or watches it move:
    bottom."
 4. **Say what they should see** when the step is done, and the one word to
    reply with.
-5. **The positions are followed all the time** while a hand moves the
+5. **A rotation step names the tilt cable**: "stop if the tilt cable
+   pulls or starts to wrap round the riser or the controller cable".
+6. **The positions are followed all the time** while a hand moves the
    stand (read often enough that no hand turn between two reads comes near
    half a turn). An angle, a full turn count or a limit is never worked
    out from where a move ended.
-6. **Read it back** after each step as an angle with its full turns, in
+7. **Read it back** after each step as an angle with its full turns, in
    these words, and stop if it is not what the step asked for.
 
 A step in full:
