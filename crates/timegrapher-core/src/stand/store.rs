@@ -175,6 +175,47 @@ impl StandSettings {
         });
     }
 
+    /// The servo on `bus_id` may have been recentred by a step whose
+    /// answer never came, so its counts can't be trusted: its zero and
+    /// limits are forgotten, and every taught position with them, so the
+    /// stand counts as not set up until Set Up matches it again (Felix
+    /// 38). A servo not of this stand changes nothing.
+    pub(crate) fn forget(&mut self, bus_id: u8) {
+        for servo in [&mut self.tilt, &mut self.rotation] {
+            if servo.bus_id == bus_id {
+                servo.zero = None;
+                servo.limits_deg = None;
+                self.taught.clear();
+            }
+        }
+    }
+
+    /// The servo on `bus_id` was recentred: every count it reads moved by
+    /// `shift`. Its zero and the counts taught for it move with them, so
+    /// every angle and taught position stays where it was (Norm 164 on
+    /// #3034). A servo not of this stand changes nothing.
+    pub(crate) fn shift(&mut self, bus_id: u8, shift: i32) {
+        let turn = i32::from(COUNTS_PER_TURN);
+        let moved = |c: u16| (i32::from(c) + shift).rem_euclid(turn) as u16;
+        let tilt = if self.tilt.bus_id == bus_id {
+            true
+        } else if self.rotation.bus_id == bus_id {
+            false
+        } else {
+            return;
+        };
+        let servo = if tilt {
+            &mut self.tilt
+        } else {
+            &mut self.rotation
+        };
+        servo.zero = servo.zero.map(moved);
+        for t in &mut self.taught {
+            let c = if tilt { &mut t.tilt } else { &mut t.rotation };
+            *c = moved(*c);
+        }
+    }
+
     fn validate(&self) -> Result<(), String> {
         self.rotation.validate("rotation")?;
         self.tilt.validate("tilt")?;
