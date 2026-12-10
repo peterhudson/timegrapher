@@ -179,7 +179,7 @@ fn visit(p: Position, at_s: f64, settle_s: f64) -> Visit {
 }
 
 /// The position of the visit holding audio second `t` in `visits`.
-fn position_at(visits: &[Visit], t: f64) -> Option<&str> {
+pub(super) fn position_at(visits: &[Visit], t: f64) -> Option<&str> {
     visits
         .iter()
         .find(|v| v.from_s <= t && v.to_s.is_none_or(|e| t < e))
