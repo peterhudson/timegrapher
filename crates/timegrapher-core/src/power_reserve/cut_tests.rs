@@ -1,6 +1,7 @@
 use super::*;
 use crate::beats::Beat;
 use crate::power_reserve::{heard, Heard, Pause, PAUSE_S, RUN_BEATS, STOP_AFTER_S};
+use crate::stop::Stop;
 
 /// One beat at 28,800 bph.
 const BEAT_S: f64 = 0.125;
@@ -46,7 +47,7 @@ fn run(h: &Heard, ending: Ending, position: &str) -> Results {
 /// A read-back at the restart of `position`, each servo moved `deg`.
 fn read_back(position: Position, deg: f64) -> ReadBack {
     ReadBack {
-        position,
+        position: Stop::Position(position),
         tilt_moved_deg: Some(deg),
         rotation_moved_deg: Some(deg),
     }
