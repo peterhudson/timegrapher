@@ -553,15 +553,23 @@ fn listen_is_greyed_on_a_take_tab() {
     assert_eq!(app.confirm, Some(Confirm::CloseToListen(false)));
 }
 
-/// Watches' New Take is greyed on a take's own tab with the refusal as
-/// its reason, beside its title as the Bench's busy reason is.
+/// Watches' New Take on a take's own tab starts on a free station
+/// (#1862, M9); with none free it is greyed with the refusal as its
+/// reason, beside its title as the Bench's busy reason is.
 #[test]
 fn new_take_is_greyed_on_a_take_tab() {
     let mut app = two();
     assert_eq!(app.new_take_why(), None);
     app.open_take_tab(a_take("newtake", "New Take"));
     read_whole(&mut app);
-    assert_eq!(app.new_take_why(), Some(bench::TAKE_TAB_LISTENS_NOT[0]));
+    assert_eq!(app.new_take_why(), None, "the first station is free");
+    app.stations[1].mic = None;
+    let base = std::env::temp_dir().join(format!("otg-take-tab-newtake-in-{}", std::process::id()));
+    let _tx = app.with_bench(0, |a| super::tests::queued_capture(a, &base));
+    assert_eq!(
+        app.new_take_why().as_deref(),
+        Some(bench::TAKE_TAB_LISTENS_NOT[0])
+    );
 }
 
 /// The close question names the tab: a take's own tab by its take.
