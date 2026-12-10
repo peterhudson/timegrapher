@@ -243,12 +243,16 @@ fn each_row_says_where_its_step_stands() {
 #[test]
 fn before_the_start_each_row_says_when_its_step_comes() {
     // The first step starts with Start Plan; the 24 Hours After step waits
-    // for the wind; a step after the Run Down never starts.
+    // for the wind; a step after the Run Down never starts, a 24 Hours
+    // After one included.
     let mut plan = morning();
     plan.steps.push(Step::PositionsTest {
         wind: Wind::FullWind,
     });
-    let rows: Vec<_> = (0..7)
+    plan.steps.push(Step::PositionsTest {
+        wind: Wind::DayAfter,
+    });
+    let rows: Vec<_> = (0..8)
         .map(|i| row_before_start(&plan, i).map(words::row_state_utc))
         .collect();
     assert_eq!(
@@ -259,6 +263,7 @@ fn before_the_start_each_row_says_when_its_step_comes() {
             Some("After step 2".into()),
             Some("Due 24 h after winding".into()),
             Some("After step 4".into()),
+            Some("Never starts: after a Run Down".into()),
             Some("Never starts: after a Run Down".into()),
             None,
         ]
@@ -353,6 +358,12 @@ fn each_step_names_itself_and_its_settings() {
         for_s: Some(600.0),
     };
     assert_eq!(words::settings_line(&short_hold, crown), "CL for 10:00");
+    // An hour and a half is not whole hours: it reads as a length.
+    let half_hours = Step::HoldAPosition {
+        position: "CL".into(),
+        for_s: Some(5400.0),
+    };
+    assert_eq!(words::settings_line(&half_hours, crown), "CL for 1:30:00");
     let line = |p| words::settings_line(&Step::RunDown { positions: p }, crown);
     assert_eq!(line(RunDownPositions::Current), "Current Position Only");
     assert_eq!(

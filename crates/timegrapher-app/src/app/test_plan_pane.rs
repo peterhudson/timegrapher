@@ -183,7 +183,7 @@ impl TimegrapherApp {
         let pal = theme::pal(ui);
         let names = self.position_names;
         let window_w = ui.ctx().content_rect().width();
-        egui::ScrollArea::vertical()
+        theme::scroll(egui::ScrollArea::vertical())
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(4.0);

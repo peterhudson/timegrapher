@@ -6,7 +6,11 @@
 //! asked here.
 
 use super::*;
-use timegrapher_core::plan::{self, store::PlanStore, words, Plan, RunDownPositions, Step, Wind};
+use timegrapher_core::plan::{
+    self,
+    store::{same_name, PlanStore},
+    words, Plan, RunDownPositions, Step, Wind,
+};
 use timegrapher_core::session::Position as CorePosition;
 
 /// The sheet's width, points.
@@ -162,7 +166,8 @@ impl TimegrapherApp {
     }
 
     /// Save Plan pressed: kept and picked, the sheet closed; or the sheet
-    /// stays open saying why not.
+    /// stays open saying why not. A plan renamed keeps its place on every
+    /// bench that had it, not only the one on show.
     pub(super) fn save_plan_pressed(&mut self) {
         let Some(sheet) = self.plans.sheet.as_mut() else {
             return;
@@ -172,7 +177,14 @@ impl TimegrapherApp {
         }
         match sheet.save(self.plans.path.as_deref()) {
             Ok(store) => {
-                self.bench.test.plan = Some(sheet.plan().name);
+                let name = sheet.plan().name;
+                if let Some(was) = sheet.was.as_deref() {
+                    let had = |p: &Option<String>| p.as_deref().is_some_and(|p| same_name(p, was));
+                    for b in self.hidden.iter_mut().filter(|b| had(&b.test.plan)) {
+                        b.test.plan = Some(name.clone());
+                    }
+                }
+                self.bench.test.plan = Some(name);
                 self.plans.kept = Ok(store);
                 self.plans.sheet = None;
             }

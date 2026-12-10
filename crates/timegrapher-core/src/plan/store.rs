@@ -57,7 +57,7 @@ pub fn path() -> Option<PathBuf> {
 
 /// The same name, for two plan names: case and the spaces round it
 /// don't make another plan.
-fn same_name(a: &str, b: &str) -> bool {
+pub fn same_name(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 

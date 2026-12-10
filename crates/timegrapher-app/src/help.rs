@@ -1129,6 +1129,7 @@ mod tests {
                 "steadiness(Wavelet)",
                 own(&steadiness(steady::View::Wavelet)),
             ),
+            ("TEST_PLAN", own(&TEST_PLAN)),
             ("POSITIONS_TEST", own(&POSITIONS_TEST)),
             ("dynamic_poise(Crown)", own(dynamic_poise(Names::Crown))),
             ("dynamic_poise(HourUp)", own(dynamic_poise(Names::HourUp))),
