@@ -103,6 +103,7 @@ mod stand_row;
 mod stand_setup;
 mod stations;
 mod steadiness_panes;
+mod tabs;
 mod take_add;
 mod take_io;
 mod take_reads;
@@ -376,6 +377,9 @@ enum Confirm {
     },
     /// Start Test on the Power Reserve pane: a new take of the watch.
     ReserveStart,
+    /// The × on the bench on show's tab (#1862, M8): it is recording, or
+    /// holds sound or changes not saved.
+    CloseBench,
 }
 
 /// A test that ended with no watch picked, asked where it goes: Keep in
@@ -3298,6 +3302,10 @@ mod benches_tests;
 #[cfg(test)]
 #[path = "app_bench_layout_tests.rs"]
 mod bench_layout_tests;
+
+#[cfg(test)]
+#[path = "app_tabs_tests.rs"]
+mod tabs_tests;
 
 #[cfg(test)]
 #[path = "app_listen_tests.rs"]

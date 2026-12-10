@@ -1,0 +1,352 @@
+//! The bench tab row (#1862, M8): Watches, then one tab per bench in tab
+//! order, then "+". It takes the place of the Bench | Watches switch.
+//!
+//! - A bench's tab is named for its station; a dot in the live colour
+//!   marks a bench listening or playing a recording.
+//! - "+" works like a new browser tab: it lists the microphones. One a
+//!   station's tab already has is greyed, naming the station; one a station
+//!   without a tab has opens that station's tab; one no station has adds a
+//!   station on it and opens its tab.
+//! - Every bench's tab shows a × on hover, but the last bench's: the app
+//!   always holds one. Closing a bench that is recording, or holds sound
+//!   not saved, asks first ([`Confirm::CloseBench`]).
+//!
+//! Opening a take in a tab of its own is a later step (M8b): every bench
+//! here belongs to a station.
+
+use super::*;
+
+/// A bench tab's room beside its name for the ×, kept whether the × shows
+/// or not, so hovering a tab moves nothing.
+const CLOSE_W: f32 = 14.0;
+/// Half the ×'s width.
+const CLOSE_ARM: f32 = 3.5;
+/// The ×'s line width.
+const CLOSE_STROKE: f32 = 1.3;
+/// The live dot's radius, as [`theme::dot`] draws it.
+const DOT_R: f32 = 3.5;
+/// The room the live dot takes before a bench tab's name.
+const DOT_W: f32 = 10.0;
+/// A tab's padding either side of what it holds.
+const TAB_PAD: f32 = 10.0;
+/// The "+" button's hover.
+pub(super) const PLUS_HINT: &str =
+    "Open another station's bench: pick its microphone. A microphone no station has yet adds a \
+     station on it.";
+/// The ×'s hover.
+pub(super) const CLOSE_HINT: &str =
+    "Close this tab: asks first while it is recording or holds sound not saved";
+
+/// What a press on the tab row asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TabPress {
+    /// Show the Watches view.
+    Watches,
+    /// Show bench `i` (in tab order).
+    Bench(usize),
+    /// Close bench `i` (in tab order).
+    Close(usize),
+}
+
+/// What a pick in the "+" menu does with a microphone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum PlusPick {
+    /// Station `i`'s tab has it: greyed.
+    Held(usize),
+    /// Station `i` has it and no tab: open its tab.
+    Station(usize),
+    /// No station has it: add one on it and open its tab.
+    New(String),
+}
+
+impl TimegrapherApp {
+    /// Bench `i` in tab order, the one on show among them.
+    pub(super) fn bench_at(&self, i: usize) -> &bench::Bench {
+        match i == self.shown_at {
+            true => &self.bench,
+            false => &self.hidden[self.hidden_index(i)],
+        }
+    }
+
+    /// Bench `i`'s tab name: its station's name as shown.
+    pub(super) fn tab_name(&self, i: usize) -> String {
+        self.station_title(self.bench_at(i).station)
+    }
+
+    /// Bench `i`'s tab hover: its station, microphone and whether it is
+    /// listening.
+    pub(super) fn tab_hint(&self, i: usize) -> String {
+        let b = self.bench_at(i);
+        let state = match b.running() {
+            true => "Listening",
+            false => "Not listening",
+        };
+        format!(
+            "{} on {}. {state}.",
+            self.station_title(b.station),
+            self.mic_label(b.station)
+        )
+    }
+
+    /// The tab row: Watches, a tab per bench and "+", in the top row where
+    /// the Bench | Watches switch was.
+    pub(super) fn tab_row(&mut self, ui: &mut egui::Ui) {
+        let mut press = None;
+        egui::Frame::new()
+            .fill(theme::pal(ui).control)
+            .corner_radius(egui::CornerRadius::same(theme::CONTROL_RADIUS + 1))
+            .inner_margin(egui::Margin::same(2))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let on_watches = self.watches_view.view == View::Watches;
+                    let (_, name, hint) = VIEWS[1];
+                    if self
+                        .plain_tab(ui, name, on_watches)
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        press = Some(TabPress::Watches);
+                    }
+                    let closable = self.bench_count() > 1;
+                    for i in 0..self.bench_count() {
+                        let picked = !on_watches && i == self.shown_at;
+                        if let Some(p) = self.bench_tab(ui, i, picked, closable) {
+                            press = Some(p);
+                        }
+                    }
+                });
+            });
+        ui.menu_button(RichText::new("+").font(theme::semibold(14.0)), |ui| {
+            self.plus_menu(ui)
+        })
+        .response
+        .on_hover_text(PLUS_HINT);
+        if let Some(p) = press {
+            self.tab_pressed(p);
+        }
+    }
+
+    /// Do what a press on the tab row asked for.
+    pub(super) fn tab_pressed(&mut self, p: TabPress) {
+        match p {
+            TabPress::Watches => self.watches_view.view = View::Watches,
+            TabPress::Bench(i) => {
+                self.show_bench(i);
+                self.watches_view.view = View::Bench;
+            }
+            TabPress::Close(i) => self.close_tab(i),
+        }
+    }
+
+    /// The Watches tab, a segment like the switch it replaces.
+    fn plain_tab(&self, ui: &mut egui::Ui, name: &str, picked: bool) -> egui::Response {
+        let p = theme::pal(ui);
+        let text = match picked {
+            true => RichText::new(name)
+                .font(theme::semibold(12.5))
+                .color(p.text),
+            false => RichText::new(name).size(12.5).color(p.text_secondary),
+        };
+        ui.spacing_mut().button_padding = Vec2::new(TAB_PAD, 2.0);
+        ui.add(
+            egui::Button::new(text)
+                .fill(if picked { p.raised } else { p.control })
+                .stroke(egui::Stroke::NONE)
+                .frame_when_inactive(picked)
+                .corner_radius(egui::CornerRadius::same(theme::CONTROL_RADIUS - 1))
+                .min_size(Vec2::new(0.0, TAB_H)),
+        )
+    }
+
+    /// Bench `i`'s tab: the live dot while it listens, its name, and on
+    /// hover a × where it can close. Returns what was pressed on it.
+    fn bench_tab(
+        &self,
+        ui: &mut egui::Ui,
+        i: usize,
+        picked: bool,
+        closable: bool,
+    ) -> Option<TabPress> {
+        let p = theme::pal(ui);
+        let running = self.bench_at(i).running();
+        let name = self.tab_name(i);
+        let font = match picked {
+            true => theme::semibold(12.5),
+            false => egui::FontId::proportional(12.5),
+        };
+        let color = if picked { p.text } else { p.text_secondary };
+        let galley = ui.painter().layout_no_wrap(name, font, color);
+        let dot = if running { DOT_W } else { 0.0 };
+        let close = if closable { CLOSE_W } else { 0.0 };
+        let w = TAB_PAD * 2.0 + dot + galley.size().x + close;
+        let (rect, tab) = ui.allocate_exact_size(Vec2::new(w, TAB_H), egui::Sense::click());
+        let x_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - TAB_PAD - CLOSE_W, rect.top()),
+            Vec2::new(CLOSE_W + TAB_PAD / 2.0, TAB_H),
+        );
+        let x = closable
+            .then(|| ui.interact(x_rect, ui.id().with(("close tab", i)), egui::Sense::click()));
+        let hovered = tab.hovered() || x.as_ref().is_some_and(egui::Response::hovered);
+        let painter = ui.painter();
+        if picked || hovered {
+            let fill = match picked {
+                true => p.raised,
+                false => p.control_hover,
+            };
+            painter.rect_filled(
+                rect,
+                egui::CornerRadius::same(theme::CONTROL_RADIUS - 1),
+                fill,
+            );
+        }
+        let mut left = rect.left() + TAB_PAD;
+        if running {
+            painter.circle_filled(egui::pos2(left + DOT_R, rect.center().y), DOT_R, p.live);
+            left += DOT_W;
+        }
+        let top = rect.center().y - galley.size().y / 2.0;
+        painter.galley(egui::pos2(left, top), galley, color);
+        let mut press = None;
+        if let Some(x) = x {
+            if hovered {
+                let c = match x.hovered() {
+                    true => p.text,
+                    false => p.text_secondary,
+                };
+                let at = egui::pos2(rect.right() - TAB_PAD - CLOSE_W / 2.0, rect.center().y);
+                let r = CLOSE_ARM;
+                let stroke = egui::Stroke::new(CLOSE_STROKE, c);
+                painter.line_segment([at + Vec2::new(-r, -r), at + Vec2::new(r, r)], stroke);
+                painter.line_segment([at + Vec2::new(-r, r), at + Vec2::new(r, -r)], stroke);
+            }
+            if x.on_hover_text(CLOSE_HINT).clicked() {
+                press = Some(TabPress::Close(i));
+            }
+        }
+        if tab.on_hover_text(self.tab_hint(i)).clicked() && press.is_none() {
+            press = Some(TabPress::Bench(i));
+        }
+        press
+    }
+
+    /// The "+" menu: each microphone listed, as [`Self::plus_pick`] says
+    /// it acts; listing them first if they haven't been.
+    fn plus_menu(&mut self, ui: &mut egui::Ui) {
+        if !self.bench.recording.devices_listed {
+            ui.weak("Looking for microphones…");
+            self.ensure_devices();
+            ui.ctx().request_repaint();
+            return;
+        }
+        let choices = self.input_choices();
+        if choices.is_empty() {
+            ui.weak("No microphone found");
+        }
+        let mut chosen = None;
+        for c in choices {
+            let pick = self.plus_pick(&c.id);
+            let (label, hint) = match &pick {
+                PlusPick::Held(j) | PlusPick::Station(j) => {
+                    (format!("{} · {}", self.station_title(*j), c.label), {
+                        let t = self.station_title(*j);
+                        match pick {
+                            PlusPick::Held(_) => format!("{t} has this microphone, in its tab"),
+                            _ => format!("Open {t}'s tab, on this microphone"),
+                        }
+                    })
+                }
+                PlusPick::New(_) => (
+                    c.label.clone(),
+                    "Add a station on this microphone and open its tab".to_string(),
+                ),
+            };
+            let free = !matches!(pick, PlusPick::Held(_));
+            let r = ui.add_enabled(free, egui::Button::new(label));
+            let r = match free {
+                true => r.on_hover_text(hint),
+                false => r.on_disabled_hover_text(hint),
+            };
+            if r.clicked() {
+                chosen = Some(pick);
+                ui.close();
+            }
+        }
+        if let Some(pick) = chosen {
+            self.plus_picked(pick);
+        }
+    }
+
+    /// What picking microphone `id` in the "+" menu does.
+    pub(super) fn plus_pick(&self, id: &str) -> PlusPick {
+        match (0..self.stations.len()).find(|&j| self.station_mic(j) == Some(id)) {
+            Some(j) if self.station_has_bench(j) => PlusPick::Held(j),
+            Some(j) => PlusPick::Station(j),
+            None => PlusPick::New(id.to_string()),
+        }
+    }
+
+    /// Do a pick in the "+" menu: open the station's tab, adding the
+    /// station first for a microphone no station has, and show it.
+    pub(super) fn plus_picked(&mut self, pick: PlusPick) {
+        let station = match pick {
+            PlusPick::Held(_) => return,
+            PlusPick::Station(j) => j,
+            PlusPick::New(id) => {
+                self.add_station();
+                let j = self.stations.len() - 1;
+                self.stations[j].mic = Some(id);
+                j
+            }
+        };
+        if let Some(i) = self.add_bench(station) {
+            self.show_bench(i);
+            self.watches_view.view = View::Bench;
+        }
+    }
+
+    /// Whether closing the bench on show asks first: it is recording, or
+    /// holds sound or changes not saved.
+    pub(super) fn close_asks(&self) -> bool {
+        self.running() || self.needs_save_confirmation()
+    }
+
+    /// The × on bench `i`'s tab: it shows, then closes, asking first where
+    /// [`Self::close_asks`] says. The last bench stays.
+    pub(super) fn close_tab(&mut self, i: usize) {
+        if self.bench_count() < 2 || i >= self.bench_count() {
+            return;
+        }
+        self.show_bench(i);
+        self.watches_view.view = View::Bench;
+        match self.close_asks() {
+            true => self.confirm = Some(Confirm::CloseBench),
+            false => self.close_bench_now(true),
+        }
+    }
+
+    /// Close the bench on show: it stops and finishes its save as at a
+    /// quit ([`Self::bench_exit`]; with `answered` false its unsaved sound
+    /// is kept for the next start to offer back), its station keeps its
+    /// pane layout for the next time it has a tab (#1862, M7), and the tab
+    /// before it shows (the one after, for the first).
+    pub(super) fn close_bench_now(&mut self, answered: bool) {
+        if self.bench_count() < 2 {
+            return;
+        }
+        let i = self.shown_at;
+        self.bench_exit(answered);
+        let station = self.bench.station;
+        self.stations[station].panes = Some(self.bench.panes_view.kept());
+        self.show_bench(if i > 0 { i - 1 } else { 1 });
+        let h = self.hidden_index(i);
+        self.hidden.remove(h);
+        if self.shown_at > i {
+            self.shown_at -= 1;
+        }
+        applog::info(&format!("bench closed for {}", self.station_title(station)));
+    }
+}
+
+/// A tab's height, as the switch's segments were.
+const TAB_H: f32 = 20.0;

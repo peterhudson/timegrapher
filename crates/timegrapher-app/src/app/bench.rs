@@ -107,7 +107,7 @@ impl TimegrapherApp {
     }
 
     /// Where `i` (in tab order, not the one on show) sits in `hidden`.
-    fn hidden_index(&self, i: usize) -> usize {
+    pub(super) fn hidden_index(&self, i: usize) -> usize {
         match i < self.shown_at {
             true => i,
             false => i - 1,
@@ -210,8 +210,6 @@ impl TimegrapherApp {
     /// show's (#1862, M7). Returns where it sits. None when there is no
     /// such station or a bench already listens for it: one station, one
     /// bench.
-    // Called by the bench tab row (#1862, M8); tests until then.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn add_bench(&mut self, station: usize) -> Option<usize> {
         if station >= self.stations.len() || self.station_has_bench(station) {
             return None;
@@ -240,8 +238,6 @@ impl TimegrapherApp {
 
     /// Show bench `i` (in tab order); the one on show till now waits in its
     /// place, still recording.
-    // Called by the bench tab row (#1862, M8); tests until then.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn show_bench(&mut self, i: usize) {
         if i == self.shown_at || i >= self.bench_count() {
             return;

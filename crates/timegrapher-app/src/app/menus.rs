@@ -88,9 +88,9 @@ fn mac_menu_shown() -> bool {
 
 impl TimegrapherApp {
     /// The one row across the very top: the menus, File, Edit, View,
-    /// Watches and Help, unless a Mac's menu bar has them; the Bench |
-    /// Watches switch; and an icon for each pane that shows or hides it,
-    /// then the Settings gear.
+    /// Watches and Help, unless a Mac's menu bar has them; the tab row,
+    /// Watches and a tab per bench (#1862, M8); and an icon for each pane
+    /// that shows or hides it, then the Settings gear.
     pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         #[cfg(target_os = "macos")]
         self.mac_menus(ui.ctx());
@@ -105,9 +105,7 @@ impl TimegrapherApp {
                 ui.add_space(6.0);
                 ui.separator();
             }
-            let mut view = self.watches_view.view;
-            theme::segmented(ui, &mut view, &VIEWS);
-            self.watches_view.view = view;
+            self.tab_row(ui);
             ui.add_space(6.0);
             ui.separator();
             // The pane icons are the Bench's: in Watches they hide and
