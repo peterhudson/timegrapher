@@ -73,6 +73,12 @@ mod instruction {
 pub(crate) mod register {
     /// Servo ID, EPROM, 0 to 253. The manual (section 1.3.3) also gives 5.
     pub(crate) const ID: u8 = 5;
+    /// Phase, EPROM, one byte of flags (the ST table, address 18, and its
+    /// bit table in section 2.4). Two of them say what
+    /// [`GOAL_SPEED`] means: bit 2, the speed unit (0: 0.732 rpm, 1:
+    /// 0.0146 rpm), and bit 3, the speed mode (0: speed 0 stops, 1:
+    /// speed 0 is the top speed). Read only here.
+    pub(crate) const PHASE: u8 = 18;
     /// Position correction, EPROM, 2 bytes (the ST table, address 31):
     /// the counts the reading is shifted by, bit 11 its sign. A recentre
     /// ([`CENTRE_HERE`]) rewrites it; on a real STS3215 the reading is the
@@ -87,8 +93,11 @@ pub(crate) mod register {
     pub(crate) const CENTRE_HERE: u8 = 128;
     /// Target position, 2 bytes. The manual (section 1.3.3) also gives 0x2A.
     pub(crate) const GOAL_POSITION: u8 = 42;
-    /// Running speed, 2 bytes, in the ST table's unit (0.732 rpm at the
-    /// default phase setting); 0 means the servo's maximum.
+    /// Running speed, 2 bytes, the most a move to a goal turns at, in
+    /// the unit [`PHASE`] sets ([`super::SpeedUnit`]); 0 is the servo's top
+    /// speed or a stop, as [`PHASE`] says. A real STS3215 read 0 after
+    /// power on and moved at its top speed (bench session on #3052).
+    /// Every move writes it, so nothing relies on what it held before.
     pub(crate) const GOAL_SPEED: u8 = 46;
     /// EPROM lock flag: 0 lets an EPROM write (the ID) survive power off,
     /// 1 (the power-on value) does not.
@@ -131,6 +140,57 @@ impl Status {
         self.0 == 0
     }
 }
+
+/// What a servo's running speed ([`register::GOAL_SPEED`]) counts in,
+/// from its phase byte ([`register::PHASE`]). The ST table gives the
+/// unit as 0.732 rpm ("0.732RPM = 50 steps/second") or 0.0146 rpm: one
+/// turn is 4096 counts, so those are 50 counts a second and 1 count a
+/// second.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SpeedUnit {
+    /// Counts a second one step of the register stands for.
+    pub(crate) counts_per_s: u16,
+    /// Whether a speed of 0 means the top speed rather than a stop.
+    pub(crate) zero_is_top: bool,
+}
+
+impl SpeedUnit {
+    /// Phase bit 2: the speed unit.
+    const FINE_UNIT: u8 = 0x04;
+    /// Phase bit 3: the speed mode.
+    const ZERO_IS_TOP: u8 = 0x08;
+
+    /// The unit a phase byte `phase` sets.
+    pub(crate) fn of_phase(phase: u8) -> Self {
+        SpeedUnit {
+            counts_per_s: if phase & Self::FINE_UNIT != 0 { 1 } else { 50 },
+            zero_is_top: phase & Self::ZERO_IS_TOP != 0,
+        }
+    }
+
+    /// The register value nearest `counts_per_s`, at least one step (0
+    /// would be the top speed or a stop) and at most the register's top,
+    /// 32767 (bit 15 is the direction).
+    pub(crate) fn speed(self, counts_per_s: f64) -> u16 {
+        let steps = (counts_per_s / f64::from(self.counts_per_s)).round();
+        // In range, so the cast is exact.
+        steps.clamp(1.0, f64::from(MAX_SPEED)) as u16
+    }
+
+    /// The register value for the servo's top speed: 0 where the phase
+    /// says so, otherwise the register's top, above any speed the servo
+    /// reaches.
+    pub(crate) fn top(self) -> u16 {
+        if self.zero_is_top {
+            0
+        } else {
+            MAX_SPEED
+        }
+    }
+}
+
+/// The highest running speed the register takes: bit 15 is the direction.
+pub(crate) const MAX_SPEED: u16 = 0x7FFF;
 
 /// A value read from or confirmed by a servo, with the status byte it sent.
 /// A fault bit doesn't stop the command (a torque-off must still go
@@ -348,6 +408,15 @@ impl<S: ByteStream> Bus<S> {
         })
     }
 
+    /// What the servo's running speed counts in, from its phase byte.
+    pub(crate) fn speed_unit(&mut self, id: u8) -> Result<Answer<SpeedUnit>> {
+        let a = self.read_byte(id, register::PHASE)?;
+        Ok(Answer {
+            value: SpeedUnit::of_phase(a.value),
+            status: a.status,
+        })
+    }
+
     /// Switch the servo's torque on or off.
     pub(crate) fn set_torque(&mut self, id: u8, torque: Torque) -> Result<Status> {
         let value = match torque {
@@ -382,7 +451,7 @@ impl<S: ByteStream> Bus<S> {
     /// The speed of the next moves, in the units of [`register::GOAL_SPEED`];
     /// 0 is the servo's maximum. Bit 15 is the direction, so 32767 is the top.
     pub(crate) fn set_goal_speed(&mut self, id: u8, speed: u16) -> Result<Status> {
-        if speed > 0x7FFF {
+        if speed > MAX_SPEED {
             return Err(Error::Argument("a goal speed is 0 to 32767"));
         }
         self.write(id, register::GOAL_SPEED, &word_bytes(speed))

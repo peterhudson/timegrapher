@@ -18,16 +18,26 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::feetech::{self, Bus, Torque, MAX_POSITION};
-use super::geometry::{Axis, Move, PlanError, Reading};
+use super::geometry::{self, Axis, Move, PlanError, Reading};
 use super::port::{self, ControllerInfo, PortError, Stream};
 
 /// How often a moving servo is asked whether it has arrived.
 pub(crate) const ARRIVAL_POLL: Duration = Duration::from_millis(20);
 
 /// How long a move may take before its torque goes off and it is called
-/// failed. A guard, not a measurement: well over a move of most of a turn
-/// at the servo's own speed. Set Up's slow jog speeds (S7a) must fit in it.
+/// failed. A guard, not a measurement: over twice a whole turn at
+/// [`TURN_DEG_PER_S`], the slowest a move goes, so a move of most of a
+/// turn has room to speed up and slow down. Set Up's jogs go at the
+/// servo's top speed ([`Pace::Top`]).
 pub(crate) const MOVE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The most a turn between positions turns a servo in a second, degrees
+/// (#3061): a twelfth of a turn, so a half turn with a watch in the clamp
+/// takes about 6 s. Not a setting: #3030 has none.
+pub(crate) const TURN_DEG_PER_S: f64 = 30.0;
+
+// Twice a whole turn at the turn speed fits in the move timeout.
+const _: () = assert!(2.0 * 360.0 / TURN_DEG_PER_S <= MOVE_TIMEOUT.as_secs() as f64);
 
 /// How far, in counts, a servo may read from where this controller left
 /// it and still be taken as untouched since, its turn count known
@@ -119,6 +129,20 @@ impl From<feetech::Error> for ControlError {
 }
 
 pub(crate) type Result<T> = std::result::Result<T, ControlError>;
+
+/// How fast a move turns its servo: written before every move, as a
+/// servo keeps the last speed written to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pace {
+    /// [`TURN_DEG_PER_S`]: a move to a position or an angle, with a watch
+    /// in the clamp (a test's turns, `timegrapher stand move`, the move to
+    /// the limits' middle when the seam is centred).
+    Turn,
+    /// The servo's top speed: Set Up's steps of a few degrees (jog, free
+    /// step, sway, wiggle), whose own pace comes from how often they step
+    /// ([`super::setup::Speed`]).
+    Top,
+}
 
 /// One controller and the servos on its bus.
 pub(crate) struct Controller {
@@ -248,14 +272,15 @@ impl Controller {
     /// limp ([`Controller::limp_reading`]), and keeps it as where this
     /// controller left the servo, so a sag after the torque goes off
     /// doesn't make the next move forget the turns (Norm 174 on #3052).
-    pub(crate) fn run(&mut self, id: u8, mv: &Move) -> Result<u16> {
+    /// Its speed is `pace`'s.
+    pub(crate) fn run(&mut self, id: u8, mv: &Move, pace: Pace) -> Result<u16> {
         if mv.crosses_seam {
             return Err(ControlError::CrossesSeam { id });
         }
         if !self.touched.contains(&id) {
             self.touched.push(id);
         }
-        let moved = self.drive(id, mv.goal);
+        let moved = self.drive(id, mv.goal, pace);
         let off = self.again(|b| b.set_torque(id, Torque::Off));
         moved?;
         off?;
@@ -280,11 +305,17 @@ impl Controller {
         }
     }
 
-    fn drive(&mut self, id: u8, goal: u16) -> Result<()> {
+    fn drive(&mut self, id: u8, goal: u16, pace: Pace) -> Result<()> {
         if self.stopped() {
             return Err(ControlError::Stopped { id });
         }
         let present = self.turns_known(id)?;
+        let unit = self.again(|b| b.speed_unit(id))?.value;
+        let speed = match pace {
+            Pace::Turn => unit.speed(geometry::counts_of(TURN_DEG_PER_S)),
+            Pace::Top => unit.top(),
+        };
+        self.again(|b| b.set_goal_speed(id, speed))?;
         self.again(|b| b.set_goal_position(id, present))?;
         self.again(|b| b.set_torque(id, Torque::On))?;
         self.again(|b| b.set_goal_position(id, goal))?;
@@ -398,7 +429,7 @@ impl Controller {
         let mv = here
             .plan(present, here.limits().middle_deg())
             .map_err(|e| plan_error(id, e))?;
-        self.run(id, &mv)?;
+        self.run(id, &mv, Pace::Turn)?;
         let centred = self.recentre(id, &here)?;
         reached(&centred);
         if centred.seam_in_gap() {

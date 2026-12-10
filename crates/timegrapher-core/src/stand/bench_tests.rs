@@ -734,3 +734,20 @@ fn a_read_survives_one_lost_reply_to_its_torque_read() {
     let r = b.read(&[ROTATION], false).unwrap();
     assert_eq!((r.servos[0].raw, r.servos[0].torque_on), (1234, true));
 }
+
+/// A move to a position goes at the turn speed, a jog and a wiggle at
+/// the servo's top speed (#3061): Set Up's steps keep their own pace.
+/// 30°/s is 7 steps of 50 counts/s in the simulated servo's unit.
+#[test]
+fn a_move_goes_at_the_turn_speed_and_a_jog_or_wiggle_at_the_top() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    b.move_to(Target::Position("3H"), None).unwrap();
+    assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
+    b.jog(ROTATION, 5.0).unwrap();
+    assert_eq!(bus.bus().last_speed(ROTATION), Some(0));
+    b.move_to(Target::Position("DU"), None).unwrap();
+    assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
+    b.wiggle(None, 1).unwrap();
+    assert_eq!(bus.bus().last_speed(ROTATION), Some(0));
+}

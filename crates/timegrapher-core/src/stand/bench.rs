@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::controller::{ControlError, Controller};
+use super::controller::{ControlError, Controller, Pace};
 use super::feetech::{Status, MAX_ID};
 use super::geometry::{
     self, Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
@@ -733,11 +733,11 @@ impl Bench {
 
     /// Make `mv` on the servo on `id` from `from_raw`, or nothing when it
     /// travels no count.
-    fn make(&mut self, id: u8, from_raw: u16, mv: &Move) -> Result<MoveRow, String> {
+    fn make(&mut self, id: u8, from_raw: u16, mv: &Move, pace: Pace) -> Result<MoveRow, String> {
         let (role, axis) = self.axis(id);
         let moved = mv.travel_counts != 0;
         let to_raw = if moved {
-            self.ctl.run(id, mv).map_err(control)?
+            self.ctl.run(id, mv, pace).map_err(control)?
         } else {
             from_raw
         };
@@ -805,7 +805,7 @@ impl Bench {
     /// Jog the servo on `id` by `step_deg` and switch its torque off.
     pub fn jog(&mut self, id: u8, step_deg: f64) -> Result<Moved, String> {
         let (present, mv) = self.plan_jog(id, step_deg)?;
-        let row = self.make(id, present, &mv)?;
+        let row = self.make(id, present, &mv, Pace::Top)?;
         Ok(self.moved(None, 0, vec![row]))
     }
 
@@ -827,7 +827,7 @@ impl Bench {
                 refused = Some(seam_refusal(id, axis.as_ref(), start, step));
                 continue;
             }
-            let row = self.make(id, start, &out)?;
+            let row = self.make(id, start, &out, Pace::Top)?;
             let end = row.to_raw;
             rows.push(row);
             let back = geometry::raw_move(end, i32::from(start) - i32::from(end));
@@ -835,7 +835,7 @@ impl Bench {
                 let (_, axis) = self.axis(id);
                 return Err(seam_refusal(id, axis.as_ref(), end, 0.0));
             }
-            rows.push(self.make(id, end, &back)?);
+            rows.push(self.make(id, end, &back, Pace::Top)?);
         }
         match (rows.is_empty(), refused) {
             (true, Some(why)) => Err(why),
@@ -907,7 +907,7 @@ impl Bench {
             present = self.read_one(id)?;
             mv = geometry::raw_move(present, travel_counts);
         }
-        let row = self.make(id, present, &mv)?;
+        let row = self.make(id, present, &mv, Pace::Top)?;
         Ok(i32::from(row.to_raw) - i32::from(present))
     }
 
@@ -1225,13 +1225,13 @@ impl Bench {
                     }
                 }
             };
-            let out = self.make(id, start, &there)?;
+            let out = self.make(id, start, &there, Pace::Top)?;
             let end = out.to_raw;
             let back = geometry::raw_move(end, i32::from(first) - i32::from(end));
             if back.crosses_seam {
                 return Err(seam_refusal(id, axis.as_ref(), end, 0.0));
             }
-            let home = self.make(id, end, &back)?;
+            let home = self.make(id, end, &back, Pace::Top)?;
             last = vec![out, home];
         }
         Ok(Moved {

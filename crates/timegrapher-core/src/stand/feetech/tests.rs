@@ -524,3 +524,62 @@ fn the_simulated_correction_holds_a_shift_of_half_a_turn() {
         assert_eq!(bus.present_position(1).unwrap().value, 3000, "from {start}");
     }
 }
+
+#[test]
+fn the_speed_unit_is_read_from_register_18_on_the_wire() {
+    let mut bus = stand();
+    bus.speed_unit(1).unwrap();
+    // 01 + 04 + 02 + 12 + 01 = 0x1A, inverted E5.
+    assert_eq!(last_sent(&mut bus), hex("FF FF 01 04 02 12 01 E5"));
+}
+
+/// The ST table's phase bits: bit 2 the unit (0: 0.732 rpm, 50 counts a
+/// second; 1: 0.0146 rpm, 1 count a second), bit 3 whether 0 is the top
+/// speed; other bits change neither.
+#[test]
+fn the_phase_sets_the_speed_unit_and_what_0_means() {
+    let unit = |p: u8| SpeedUnit::of_phase(p);
+    assert_eq!(unit(0x00).counts_per_s, 50);
+    assert_eq!(unit(0x04).counts_per_s, 1);
+    assert!(!unit(0x00).zero_is_top);
+    assert!(unit(0x08).zero_is_top);
+    assert_eq!(unit(0x83), unit(0x00), "bits 0, 1 and 7 change neither");
+    assert_eq!(unit(0x8F), unit(0x0C));
+    let mut bus = stand();
+    bus.stream_mut().set_phase(1, 0x0C);
+    assert_eq!(bus.speed_unit(1).unwrap().value, unit(0x0C));
+}
+
+/// A speed is the nearest whole step, never 0 (the top speed or a stop)
+/// and never past the register's top; the top speed is 0 only where the
+/// phase makes 0 the top.
+#[test]
+fn a_speed_rounds_to_a_step_and_stays_in_the_register() {
+    let coarse = SpeedUnit::of_phase(0x08);
+    let fine = SpeedUnit::of_phase(0x0C);
+    assert_eq!(coarse.speed(341.3), 7);
+    assert_eq!(coarse.speed(324.9), 6);
+    assert_eq!(coarse.speed(10.0), 1, "never 0");
+    assert_eq!(fine.speed(341.3), 341);
+    assert_eq!(fine.speed(0.2), 1);
+    assert_eq!(fine.speed(1e9), MAX_SPEED);
+    assert_eq!(coarse.top(), 0);
+    assert_eq!(SpeedUnit::of_phase(0x00).top(), MAX_SPEED);
+}
+
+/// A new simulated servo's phase makes 0 its top speed, as a real
+/// STS3215's did (bench session on #3052); one whose 0 is a stop doesn't
+/// move to a goal at speed 0, and does once a speed is written.
+#[test]
+fn a_sim_servo_at_speed_0_stops_only_where_its_phase_says() {
+    let mut bus = stand();
+    assert!(bus.speed_unit(2).unwrap().value.zero_is_top);
+    bus.set_goal_position(2, 1500).unwrap();
+    assert_eq!(bus.present_position(2).unwrap().value, 1500);
+    bus.stream_mut().set_phase(2, 0x00);
+    bus.set_goal_position(2, 1600).unwrap();
+    assert_eq!(bus.present_position(2).unwrap().value, 1500, "0 stops");
+    bus.set_goal_speed(2, 7).unwrap();
+    assert_eq!(bus.present_position(2).unwrap().value, 1600);
+    assert_eq!(bus.stream_mut().last_speed(2), Some(7));
+}
