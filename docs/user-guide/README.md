@@ -13,12 +13,12 @@ guide explains what each fact means and where it can mislead.
 
 1. [What a Timegrapher Measures](01-what-a-timegrapher-measures.md): the beat, its three sounds, rate, amplitude and beat error
 2. [Your First Take](02-your-first-take.md): Quick Listen, from install to a saved take
-3. [Setting Up the Microphone](03-setting-up-the-microphone.md): the input, the level, clipping, automatic gain and Quartz Correction
+3. [Setting Up the Microphone](03-setting-up-the-microphone.md): stations, the input, the level, clipping, automatic gain and Quartz Correction
     - 3b. [Using a Weishi-Type Stand](03b-weishi-type-stand.md): the "1000" and "1900" stands' GX16 plug, the adapter cable, the input and the level
 
 **The App**
 
-4. [The Window](04-the-window.md): the top row, Bench and Watches, panes, the status bar, menus and keys
+4. [The Window](04-the-window.md): the top row, the tabs, stations for several watches at once, panes, the status bar, menus and keys
 5. [The Readings Cards and the Calibre Card](05-the-readings-cards.md): the position, the calibre, Listen, the readings, their ± and chips
 6. [The Paper Strip](06-paper-strip.md): reading the strip, moving around, the track, masking and the Position Brush
 7. [The Tick Tock Profile and the Scope](07-profile-and-scope.md): the average beat and its marks, and single beats
@@ -44,7 +44,7 @@ guide explains what each fact means and where it can mislead.
     - 20b. [Dynamic Poise Test](20b-dynamic-poise-test.md): the eight upright positions, 45° apart, the once-round wave and the heavy spot
     - 20c. [Complication Test](20c-complication-test.md): a chronograph or other complication off, on, then off again, and what it changes
 21. [Power Reserve Test](21-power-reserve-test.md): how long a full wind lasts, hour by hour
-22. [The Watches View](22-watches-view.md): your watches, their details and every take
+22. [The Watches View](22-watches-view.md): your watches, their details, every take, and starting one on a free station
 23. [Takes and Sound Files](23-takes-and-sound-files.md): keeping, opening and what is in a take
 24. [Settings and Calibres](24-settings-and-calibres.md): General, the Watches folder, and Manage Calibres
 

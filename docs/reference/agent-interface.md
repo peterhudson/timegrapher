@@ -761,6 +761,10 @@ given).
 
 ## `stand`
 
+Angles, signs and pose names follow [stand-vocabulary.md](stand-vocabulary.md);
+an agent reports a servo's place to a person as an angle from 6D with its
+full turns, never as a count.
+
 ```sh
 timegrapher stand list
 timegrapher stand read [--id N]... [--all-ids] [--controller C]

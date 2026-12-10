@@ -734,3 +734,48 @@ fn a_read_survives_one_lost_reply_to_its_torque_read() {
     let r = b.read(&[ROTATION], false).unwrap();
     assert_eq!((r.servos[0].raw, r.servos[0].torque_on), (1234, true));
 }
+
+/// A move to a position goes at the turn speed, a jog and a wiggle at
+/// the servo's top speed (#3061): Set Up's steps keep their own pace.
+/// 30°/s is 7 steps of 50 counts/s in the simulated servo's unit.
+#[test]
+fn a_move_goes_at_the_turn_speed_and_a_jog_or_wiggle_at_the_top() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    b.move_to(Target::Position("3H"), None).unwrap();
+    assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
+    b.jog(ROTATION, 5.0).unwrap();
+    assert_eq!(bus.bus().last_speed(ROTATION), Some(0));
+    b.move_to(Target::Position("DU"), None).unwrap();
+    assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
+    b.wiggle(None, 1).unwrap();
+    assert_eq!(bus.bus().last_speed(ROTATION), Some(0));
+    // A sway and a free step after a turn: every speed they write is the
+    // top (Vernon 261).
+    let speeds_after = |bus: &SharedSim, from: usize| -> Vec<Vec<u8>> {
+        bus.bus().sent()[from..]
+            .iter()
+            .filter(|p| p[4] == 0x03 && p[5] == register::GOAL_SPEED)
+            .map(|p| p[6..p.len() - 1].to_vec())
+            .collect()
+    };
+    b.move_to(Target::Position("3H"), None).unwrap();
+    let from = bus.bus().sent().len();
+    let m = b.sway(ROTATION).unwrap();
+    assert_eq!(m.moves.len(), 4, "both ways out and back");
+    let speeds = speeds_after(&bus, from);
+    assert_eq!(speeds.len(), 4, "{speeds:?}");
+    assert!(speeds.iter().all(|s| s == &[0, 0]), "{speeds:?}");
+    let p = scratch("free-step-speed");
+    StandStore::update_at(&p, |s| {
+        s.set(stand());
+        Ok(())
+    })
+    .unwrap();
+    b.reload(&p);
+    b.store = Some(p);
+    b.move_to(Target::Position("DU"), None).unwrap();
+    let from = bus.bus().sent().len();
+    b.free_step(ROTATION, 20).unwrap();
+    assert_eq!(speeds_after(&bus, from), vec![vec![0, 0]]);
+}

@@ -752,6 +752,18 @@ fn from_the_gap_a_position_out_of_reach_says_the_servo_is_outside() {
     assert_eq!(w.bus.bus().position(ROTATION), Some(gap));
 }
 
+/// A test's turns go at the turn speed on both servos (#3061), not the
+/// servo's top speed: 30°/s is 7 steps of 50 counts/s in the simulated
+/// servo's unit.
+#[test]
+fn a_tests_turns_go_at_the_turn_speed() {
+    let (mut t, w, _) = wide();
+    t.turn_to(Position::CH).unwrap();
+    for id in [TILT, ROTATION] {
+        assert_eq!(w.bus.bus().last_speed(id), Some(7), "{id}");
+    }
+}
+
 /// Through the public call the app's stand thread makes (#3062, A1a):
 /// typed angles turn the stand as typed, and typed angles the limits
 /// miss move nothing, refused in the words that name the limit.

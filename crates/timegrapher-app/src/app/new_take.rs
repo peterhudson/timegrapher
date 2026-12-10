@@ -134,6 +134,10 @@ impl TimegrapherApp {
     /// What the strip shows, for the status line: the take's name, its
     /// watch and its state.
     pub(super) fn status_words(&self) -> String {
+        // A plan running names itself and its step (#3062).
+        if let Some(s) = self.plan_status() {
+            return s;
+        }
         // A take not yet saved or opened, with no watch, is Quick Listen's,
         // as the Calibre card's title says (No Watch (Quick Listen)).
         let file = self.take_name();

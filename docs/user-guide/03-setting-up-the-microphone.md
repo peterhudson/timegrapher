@@ -84,35 +84,52 @@ The signal figure (below) should be well above 4×, and the Tick Tock
 Profile (chapter 7) should show the quiet unlock as well as the drop. `timegrapher
 doctor` (below) gives the same checks from the command line.
 
-## Settings > Microphone
+## Settings > Stations
 
 Open Settings with the gear at the right of the top row, **Edit >
 Settings…** (**Open Timegrapher > Settings…** on a Mac), or **Ctrl+,**
-(**Cmd+,** on a Mac). Then pick **Microphone**.
+(**Cmd+,** on a Mac). Then pick **Stations**.
 
-![Settings at Microphone while a watch is heard, marks 1 to 6](images/settings-microphone.png)
+A **station** is one microphone and the watch on it. With one microphone
+there is one station, Station 1. Each station listens in its own tab
+([chapter 4](04-the-window.md#stations-several-watches-at-once)).
+
+![Settings at Stations with two stations, a watch heard on Station 1, marks 1 to 9](images/settings-stations.png)
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | Categories | General, Microphone, Quartz Correction, Watches Folder and Calibres. Settings opens where you left it. | To move between the settings pages. |
-| 2 | **Microphone** menu and **Rescan** | Picks the input. Rescan looks for inputs again. | To choose the microphone the watch sits on. Rescan after plugging one in. |
-| 3 | **Show Every Input** | Lists every device the system offers, with its id. | When your microphone is missing from the short list. |
-| 4 | **Input Level** | The microphone's gain, where the app can set it. | To bring the peaks into the shaded band. |
-| 5 | **Peak** | The loudest sample of the last half second, against a band at −10 to −6 dBFS. Says "Clipping: lower the Input Level." at once on a clipped sample, for 3 s after the last one. | To set the level while a watch ticks. |
-| 6 | **Done** | Closes Settings. So do Escape and a click outside. | |
+| 1 | Categories | General, Stations, Quartz Correction, Watches Folder and Calibres. Settings opens where you left it. | To move between the settings pages. |
+| 2 | **Name** | The station's name, shown on its tab. Empty, it is called by its number. | To tell your benches apart, such as by the stand on each. |
+| 3 | **Microphone** menu and **Rescan** | Picks the station's input. A microphone another station has is greyed: one microphone serves one station. Rescan looks for inputs again. | To choose the microphone the watch sits on. Rescan after plugging one in. |
+| 4 | **Reduce USB Whine** | Takes out the steady whine some USB stands add (below). Kept for each microphone. | When the Tick Tock Profile shows a bumpy floor before the unlock. |
+| 5 | **Show Every Input** | Lists every device the system offers, with its id. | When your microphone is missing from the short list. |
+| 6 | **Remove Station** | Forgets the station's name and microphone choice. Nothing recorded is touched. The station of the bench on show has Show Every Input in its place. | When a microphone is gone for good. |
+| 7 | **Add Station** and **Look for Stands** | Add Station adds a station on the first microphone no station has yet, or none until the app has looked for microphones: then pick it in its menu. Look for Stands looks for motorised stands plugged in, and moves nothing. | For each more microphone you time watches on. |
+| 8 | **Level** | **Input Level** and **Peak** for the station whose tab is on show ("Level: Station 2" once there are several). | To set the level while a watch ticks. |
+| 9 | **Done** | Closes Settings. So do Escape and a click outside. | |
 
-- **Reduce USB Whine**, under the menu, takes out the steady
-  high-pitched whine some USB stands add (lines at 1 kHz and its
-  multiples). It is off by default and kept for each microphone. On
-  headphones you hear the reduction once **Listen** finds the whine; the
-  readings use it from the next **Listen**, and the take is saved with
-  it. Turn it on when the Tick Tock
-  Profile shows a bumpy floor before the unlock, or you hear a whine.
-- **Automatic Gain** appears here too, for an input whose automatic gain
-  the app can switch. Keep it off: see [Automatic Gain](#automatic-gain).
-  It isn't in this picture: the virtual microphone used for it has none.
-- In this picture **Input Level** reads "Not adjustable here", for the
-  same reason.
+- **Input Level** is the microphone's gain, where the app can set it. In
+  this picture it reads "Not adjustable here": the virtual microphone
+  used for it has none.
+- **Peak** is the loudest sample of the last half second, against a band
+  at −10 to −6 dBFS. It says "Clipping: lower the Input Level." at once
+  on a clipped sample, for 3 s after the last one.
+- **Reduce USB Whine** takes out the steady high-pitched whine some USB
+  stands add (lines at 1 kHz and its multiples). It is off by default and
+  kept for each microphone. On headphones you hear the reduction once
+  **Listen** finds the whine; the readings use it from the next
+  **Listen**, and the take is saved with it. Turn it on when the Tick
+  Tock Profile shows a bumpy floor before the unlock, or you hear a
+  whine.
+- **Automatic Gain** appears under Level too, for an input whose
+  automatic gain the app can switch. Keep it off: see
+  [Automatic Gain](#automatic-gain). It isn't in this picture, for the
+  same reason as Input Level.
+- **Hearing**, below Level, is in [Hearing the Watch](#hearing-the-watch).
+- Automatic Gain, Reduce USB Whine and Quartz Correction's kept clock
+  belong to the microphone, so they follow it to whichever station has it.
+- The **Stand** row, for a motorised stand, shows once a stand is found
+  or a station keeps one.
 
 ## Which Input to Choose
 
@@ -221,7 +238,7 @@ the same.
 - **Headphones icon**, the last icon on the Listen card: click it to hear
   the microphone, click again to stop. It shows while you listen to a
   microphone, not on a recording you opened.
-- **Settings > Microphone > Hearing:** **Output** picks where you hear it
+- **Settings > Stations > Hearing:** **Output** picks where you hear it
   (the system's own output unless you pick another), and **Volume** how
   loud, from 0 to 100%.
 - **Use headphones.** Speakers near the microphone are heard by it too.

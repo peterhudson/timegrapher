@@ -52,7 +52,7 @@ fn writes(bus: &SharedSim, id: u8) -> Vec<(u8, Vec<u8>)> {
 fn a_move_reaches_its_goal_and_ends_with_the_torque_off() {
     let bus = sim(1000);
     let mut c = controller(&bus);
-    assert_eq!(c.run(ROTATION, &to(1500)).unwrap(), 1500);
+    assert_eq!(c.run(ROTATION, &to(1500), Pace::Turn).unwrap(), 1500);
     assert_eq!(bus.bus().position(ROTATION), Some(1500));
     assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
     // The other servo was never driven.
@@ -67,7 +67,7 @@ fn the_goal_is_set_where_the_servo_stands_before_the_torque_goes_on() {
     let bus = sim(2048);
     assert!(bus.bus().turn_by_hand(ROTATION, 700));
     let mut c = controller(&bus);
-    c.run(ROTATION, &to(900)).unwrap();
+    c.run(ROTATION, &to(900), Pace::Turn).unwrap();
     let w = writes(&bus, ROTATION);
     let goal = |c: u16| (register::GOAL_POSITION, c.to_le_bytes().to_vec());
     let torque = |v: u8| (register::TORQUE_ENABLE, vec![v]);
@@ -81,7 +81,9 @@ fn the_goal_is_set_where_the_servo_stands_before_the_torque_goes_on() {
         lock(1),
     ];
     assert_eq!(w[..4], forget);
-    assert_eq!(w[4..], [goal(700), torque(1), goal(900), torque(0)]);
+    // Then its speed for the move (#3061: 7 steps, 30°/s), before any goal.
+    let speed = (register::GOAL_SPEED, vec![7, 0]);
+    assert_eq!(w[4..], [speed, goal(700), torque(1), goal(900), torque(0)]);
 }
 
 #[test]
@@ -93,7 +95,7 @@ fn a_move_across_the_seam_is_refused_and_nothing_is_sent() {
         ..to(4000)
     };
     assert!(matches!(
-        c.run(ROTATION, &mv),
+        c.run(ROTATION, &mv, Pace::Turn),
         Err(ControlError::CrossesSeam { id: ROTATION })
     ));
     assert!(bus.bus().sent().is_empty());
@@ -140,7 +142,7 @@ fn a_failure_after_the_torque_went_on_still_switches_it_off() {
     let bus = sim(1000);
     let mut c = failing(&bus, 10);
     assert!(matches!(
-        c.run(ROTATION, &to(1500)),
+        c.run(ROTATION, &to(1500), Pace::Turn),
         Err(ControlError::Bus(_))
     ));
     assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
@@ -155,7 +157,7 @@ fn dropping_the_controller_switches_off_a_torque_left_on() {
     // where it rests once limp follow it).
     let probe_bus = sim(1000);
     let mut probe = controller(&probe_bus);
-    probe.run(ROTATION, &to(1500)).unwrap();
+    probe.run(ROTATION, &to(1500), Pace::Turn).unwrap();
     let packets = probe_bus
         .bus()
         .sent()
@@ -167,7 +169,7 @@ fn dropping_the_controller_switches_off_a_torque_left_on() {
     let bus = sim(1000);
     let mut c = failing(&bus, packets);
     assert!(matches!(
-        c.run(ROTATION, &to(1500)),
+        c.run(ROTATION, &to(1500), Pace::Turn),
         Err(ControlError::Bus(_))
     ));
     assert_eq!(bus.bus().torque_on(ROTATION), Some(true));
@@ -179,8 +181,8 @@ fn dropping_the_controller_switches_off_a_torque_left_on() {
 fn release_switches_off_every_servo_driven_even_when_one_fails() {
     let bus = sim(1000);
     let mut c = controller(&bus);
-    c.run(TILT, &to(2100)).unwrap();
-    c.run(ROTATION, &to(1100)).unwrap();
+    c.run(TILT, &to(2100), Pace::Turn).unwrap();
+    c.run(ROTATION, &to(1100), Pace::Turn).unwrap();
     let mut other = crate::stand::feetech::Bus::new(bus.clone());
     other.set_torque(TILT, Torque::On).unwrap();
     other.set_torque(ROTATION, Torque::On).unwrap();
@@ -255,6 +257,8 @@ fn centring_puts_the_seam_in_the_gap_and_keeps_every_angle() {
         let now = bus.bus().position(ROTATION).unwrap();
         assert!(deg(&centred, now).abs() < 0.1, "{direction:?}");
         assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+        // The move to the middle went at the turn speed (#3061; 7 steps).
+        assert_eq!(bus.bus().last_speed(ROTATION), Some(7), "{direction:?}");
         // Every count is half a turn from the gap's middle (180°) at
         // most: a move anywhere inside the limits now stays off the seam.
         for d in [-150.0, -90.0, 0.0, 90.0, 150.0] {
@@ -361,7 +365,7 @@ fn a_servo_that_starts_late_is_not_taken_for_arrived() {
         held: None,
         since: 0,
     }));
-    assert_eq!(c.run(ROTATION, &to(1500)).unwrap(), 1500);
+    assert_eq!(c.run(ROTATION, &to(1500), Pace::Turn).unwrap(), 1500);
     assert_eq!(bus.bus().position(ROTATION), Some(1500));
     assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
 }
@@ -376,7 +380,7 @@ fn a_hand_turn_across_the_seam_never_spins_the_servo() {
     // Up through 4095 to 0, by hand.
     assert!(bus.bus().turn_by_hand_across(ROTATION, 175, 1));
     let mut c = controller(&bus);
-    assert_eq!(c.run(ROTATION, &to(200)).unwrap(), 200);
+    assert_eq!(c.run(ROTATION, &to(200), Pace::Turn).unwrap(), 200);
     let b = bus.bus();
     assert!(
         b.longest_way(ROTATION).unwrap() <= 25,
@@ -431,12 +435,12 @@ fn forgetting_the_turns_keeps_the_reading() {
 fn a_servo_left_untouched_is_driven_without_an_eprom_write() {
     let bus = sim(1000);
     let mut c = controller(&bus);
-    c.run(ROTATION, &to(1500)).unwrap();
+    c.run(ROTATION, &to(1500), Pace::Turn).unwrap();
     // Settled three counts after its torque went off: LEFT_COUNTS, the
     // most a settle is taken to be (Norm 164).
     assert!(bus.bus().turn_by_hand(ROTATION, 1500 + LEFT_COUNTS));
     let before = writes(&bus, ROTATION).len();
-    c.run(ROTATION, &to(1800)).unwrap();
+    c.run(ROTATION, &to(1800), Pace::Turn).unwrap();
     let after = &writes(&bus, ROTATION)[before..];
     assert!(after.iter().all(|w| w.0 != register::LOCK), "{after:?}");
 }
@@ -448,10 +452,10 @@ fn a_servo_left_untouched_is_driven_without_an_eprom_write() {
 fn a_nudge_across_the_seam_is_forgotten_first() {
     let bus = sim(4090);
     let mut c = controller(&bus);
-    c.run(ROTATION, &to(4094)).unwrap();
+    c.run(ROTATION, &to(4094), Pace::Turn).unwrap();
     assert!(bus.bus().turn_by_hand_across(ROTATION, 1, 1));
     let before = writes(&bus, ROTATION).len();
-    c.run(ROTATION, &to(10)).unwrap();
+    c.run(ROTATION, &to(10), Pace::Turn).unwrap();
     assert!(writes(&bus, ROTATION)[before..]
         .iter()
         .any(|w| w.0 == register::LOCK));
@@ -530,14 +534,14 @@ fn a_lost_reply_while_forgetting_keeps_the_frame() {
     assert!(bus.bus().turn_by_hand_across(ROTATION, 3000, -1));
     // The present read and the correction read, then three tries.
     faults_after(&bus, 2, &recentre_reply_lost(3));
-    assert!(c.run(ROTATION, &to(3100)).is_err());
+    assert!(c.run(ROTATION, &to(3100), Pace::Turn).is_err());
     assert_eq!(
         bus.bus().position(ROTATION),
         Some(3000),
         "written back at once"
     );
     // From 3000 in the old frame, 100 counts; from the recentre's, 1052.
-    c.run(ROTATION, &to(3100)).unwrap();
+    c.run(ROTATION, &to(3100), Pace::Turn).unwrap();
     assert_eq!(bus.bus().longest_way(ROTATION), Some(100), "the frame kept");
 }
 
@@ -548,12 +552,12 @@ fn a_lost_reply_while_forgetting_keeps_the_frame() {
 fn a_write_back_lost_once_is_tried_again_before_the_controller_closes() {
     let (bus, mut c) = turned_across_after_a_recentre();
     faults_after(&bus, 2, &write_back_lost(1));
-    c.run(ROTATION, &to(3100)).unwrap();
+    c.run(ROTATION, &to(3100), Pace::Turn).unwrap();
     assert_eq!(bus.bus().longest_way(ROTATION), Some(100), "the frame kept");
     drop(c);
     assert!(bus.bus().turn_by_hand(ROTATION, 3000));
     let mut next = controller(&bus);
-    next.run(ROTATION, &to(2900)).unwrap();
+    next.run(ROTATION, &to(2900), Pace::Turn).unwrap();
     assert_eq!(bus.bus().longest_way(ROTATION), Some(100), "still kept");
 }
 
@@ -563,14 +567,14 @@ fn a_write_back_lost_once_is_tried_again_before_the_controller_closes() {
 fn a_lost_write_back_keeps_the_frame() {
     let (bus, mut c) = turned_across_after_a_recentre();
     faults_after(&bus, 2, &write_back_lost(3));
-    assert!(c.run(ROTATION, &to(3100)).is_err());
+    assert!(c.run(ROTATION, &to(3100), Pace::Turn).is_err());
     assert_ne!(
         bus.bus().position(ROTATION),
         Some(3000),
         "the frame shifted"
     );
     // From 3000 in the old frame, 100 counts; from the recentre's, 1052.
-    c.run(ROTATION, &to(3100)).unwrap();
+    c.run(ROTATION, &to(3100), Pace::Turn).unwrap();
     assert_eq!(
         bus.bus().longest_way(ROTATION),
         Some(100),
@@ -584,7 +588,7 @@ fn a_lost_write_back_keeps_the_frame() {
 fn a_recentre_after_an_unfinished_forget_keeps_the_frame() {
     let (bus, mut c) = turned_across_after_a_recentre();
     faults_after(&bus, 2, &write_back_lost(3));
-    assert!(c.run(ROTATION, &to(3100)).is_err());
+    assert!(c.run(ROTATION, &to(3100), Pace::Turn).is_err());
     let axis = Axis::new(
         Role::Rotation,
         Direction::Forward,
@@ -607,7 +611,7 @@ fn a_recentre_after_an_unfinished_forget_keeps_the_frame() {
 fn an_unfinished_forget_near_the_middle_is_still_finished() {
     let (bus, mut c) = turned_across_after_a_recentre();
     // A first move, forgotten cleanly, leaves it at 2049.
-    c.run(ROTATION, &to(2049)).unwrap();
+    c.run(ROTATION, &to(2049), Pace::Turn).unwrap();
     let mut raw = Bus::new(bus.clone());
     let frame = raw.position_correction(ROTATION).unwrap();
     // Turned by hand across the seam to 2100: it must forget.
@@ -615,14 +619,14 @@ fn an_unfinished_forget_near_the_middle_is_still_finished() {
     // The forget never finishes: the recentre lands (2048, a count
     // from where it was left), the write-back never does.
     faults_after(&bus, 2, &write_back_lost(3));
-    assert!(c.run(ROTATION, &to(2149)).is_err());
+    assert!(c.run(ROTATION, &to(2149), Pace::Turn).is_err());
     assert_eq!(
         bus.bus().position(ROTATION),
         Some(2048),
         "the recentre's frame"
     );
     // The next move writes the old correction back first.
-    c.run(ROTATION, &to(2149)).unwrap();
+    c.run(ROTATION, &to(2149), Pace::Turn).unwrap();
     assert_eq!(
         raw.position_correction(ROTATION).unwrap(),
         frame,
@@ -636,7 +640,7 @@ fn an_unfinished_forget_near_the_middle_is_still_finished() {
 fn replies_in_a_move() -> usize {
     let bus = sim(1000);
     let mut c = controller(&bus);
-    c.run(ROTATION, &to(1500)).unwrap();
+    c.run(ROTATION, &to(1500), Pace::Turn).unwrap();
     let n = bus.bus().sent().len();
     n
 }
@@ -662,7 +666,7 @@ fn one_lost_reply_anywhere_in_a_move_does_not_end_it() {
             let bus = sim(1000);
             let mut c = controller(&bus);
             faults_after(&bus, skip, std::slice::from_ref(&fault));
-            let end = c.run(ROTATION, &to(1500));
+            let end = c.run(ROTATION, &to(1500), Pace::Turn);
             assert_eq!(end.ok(), Some(1500), "{fault:?} at reply {skip}");
             let b = bus.bus();
             assert_eq!(b.position(ROTATION), Some(1500), "{fault:?} at {skip}");
@@ -682,7 +686,7 @@ fn replies_lost_every_try_end_the_move_with_the_torque_off() {
     let tries = usize::try_from(REPLY_TRIES).unwrap();
     faults_after(&bus, 0, &vec![Fault::Drop; tries]);
     assert!(matches!(
-        c.run(ROTATION, &to(1500)),
+        c.run(ROTATION, &to(1500), Pace::Turn),
         Err(ControlError::Bus(feetech::Error::NoReply))
     ));
     assert_eq!(
@@ -706,12 +710,121 @@ fn a_servo_that_sags_once_limp_is_left_where_it_rests() {
         let bus = sim(1000);
         bus.bus().set_sag(TILT, -10, per_read);
         let mut c = controller(&bus);
-        assert_eq!(c.run(TILT, &to(2100)).unwrap(), 2090, "{per_read}");
+        assert_eq!(
+            c.run(TILT, &to(2100), Pace::Turn).unwrap(),
+            2090,
+            "{per_read}"
+        );
         assert_eq!(bus.bus().position(TILT), Some(2090));
         let before = writes(&bus, TILT).len();
-        assert_eq!(c.run(TILT, &to(2200)).unwrap(), 2190, "{per_read}");
+        assert_eq!(
+            c.run(TILT, &to(2200), Pace::Turn).unwrap(),
+            2190,
+            "{per_read}"
+        );
         let after = &writes(&bus, TILT)[before..];
         assert!(after.iter().all(|w| w.0 != register::LOCK), "{after:?}");
         assert_eq!(bus.bus().torque_on(TILT), Some(false));
     }
+}
+
+/// Phase bytes (the ST table, address 18): bit 2 the fine speed unit,
+/// bit 3 a speed of 0 is the top speed.
+const COARSE_ZERO_TOP: u8 = 0x08;
+const FINE_ZERO_TOP: u8 = 0x0C;
+const COARSE_ZERO_STOPS: u8 = 0x00;
+
+/// A turn goes at [`TURN_DEG_PER_S`] in the unit the servo's phase sets
+/// (#3061): 30°/s is 341.3 counts/s, so 7 steps of 50 counts/s or 341
+/// of 1. A move made with no speed written reads 0 here (a version that
+/// leaves the speed alone), and one that takes the unit as fixed fails
+/// one of the two.
+#[test]
+fn a_turn_goes_at_the_turn_speed_in_the_unit_the_phase_sets() {
+    for (phase, want) in [
+        (COARSE_ZERO_TOP, 7),
+        (FINE_ZERO_TOP, 341),
+        (COARSE_ZERO_STOPS, 7),
+    ] {
+        let bus = sim(1000);
+        bus.bus().set_phase(ROTATION, phase);
+        let mut c = controller(&bus);
+        assert_eq!(c.run(ROTATION, &to(1500), Pace::Turn).unwrap(), 1500);
+        assert_eq!(bus.bus().last_speed(ROTATION), Some(want), "{phase:#x}");
+        assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+    }
+}
+
+/// The top speed is 0 where the phase says so, and the register's top
+/// where 0 would stop the servo, which then still arrives.
+#[test]
+fn a_top_speed_move_writes_what_the_phase_makes_the_top() {
+    for (phase, want) in [
+        (COARSE_ZERO_TOP, 0),
+        (FINE_ZERO_TOP, 0),
+        (COARSE_ZERO_STOPS, 0x7FFF),
+    ] {
+        let bus = sim(1000);
+        bus.bus().set_phase(ROTATION, phase);
+        let mut c = controller(&bus);
+        assert_eq!(
+            c.run(ROTATION, &to(1500), Pace::Top).unwrap(),
+            1500,
+            "{phase:#x}"
+        );
+        assert_eq!(bus.bus().last_speed(ROTATION), Some(want), "{phase:#x}");
+    }
+}
+
+/// The servo keeps the last speed written until power off, so each move
+/// writes its own: a jog after a turn goes at the top speed, a turn after
+/// a jog at the turn speed, and a turn after a power cycle (which puts
+/// the speed back to 0) at the turn speed. A version that writes the
+/// speed once per controller fails.
+#[test]
+fn each_move_writes_its_own_speed() {
+    let bus = sim(1000);
+    let mut c = controller(&bus);
+    c.run(ROTATION, &to(1500), Pace::Turn).unwrap();
+    assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
+    c.run(ROTATION, &to(1600), Pace::Top).unwrap();
+    assert_eq!(bus.bus().last_speed(ROTATION), Some(0));
+    c.run(ROTATION, &to(1700), Pace::Turn).unwrap();
+    assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
+    bus.bus().power_cycle();
+    c.run(ROTATION, &to(1800), Pace::Turn).unwrap();
+    assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
+}
+
+/// The speed is written before the goal, so the move goes at it from its
+/// start; a lost reply to the speed write is sent again, as a write of
+/// the same speed does the same twice.
+#[test]
+fn the_speed_is_written_before_the_goal_and_sent_again_when_its_reply_is_lost() {
+    let bus = sim(1000);
+    let mut c = controller(&bus);
+    c.run(ROTATION, &to(1500), Pace::Turn).unwrap();
+    let w = writes(&bus, ROTATION);
+    let speed_at = w.iter().position(|w| w.0 == register::GOAL_SPEED).unwrap();
+    let goal_at = w
+        .iter()
+        .rposition(|w| w == &(register::GOAL_POSITION, 1500u16.to_le_bytes().to_vec()))
+        .unwrap();
+    assert!(speed_at < goal_at, "{w:?}");
+    assert_eq!(w[speed_at].1, 7u16.to_le_bytes().to_vec());
+
+    // After a move at the top speed, left where it was left: the read
+    // of where it is, the phase read, then the speed write.
+    let bus = sim(1000);
+    let mut c = controller(&bus);
+    c.run(ROTATION, &to(1500), Pace::Top).unwrap();
+    let sent = bus.bus().sent().len();
+    faults_after(&bus, 2, &[Fault::Drop]);
+    assert_eq!(c.run(ROTATION, &to(1600), Pace::Turn).unwrap(), 1600);
+    let speed_writes = bus.bus().sent()[sent..]
+        .iter()
+        .filter(|p| p[4] == 0x03 && p[5] == register::GOAL_SPEED)
+        .count();
+    assert_eq!(speed_writes, 2);
+    assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
 }
