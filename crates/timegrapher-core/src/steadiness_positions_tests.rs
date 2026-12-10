@@ -127,12 +127,13 @@ fn each_visit_is_one_walk_point_counted_against_its_own_stretch() {
         assert!((p.rate_s_per_day - law("DU", p.amplitude_deg)).abs() < 0.05);
     }
     // Crown Down's visits start 5 s off the readings' tiling: five whole
-    // readings each.
+    // readings each, and 29 whole 2 s windows: the window across the
+    // Settle's end (104 s to 106 s on the first) is not counted.
     let cd = read[1].walk.as_ref().unwrap();
     assert!(cd
         .points
         .iter()
-        .all(|p| (p.readings, p.rate_slots) == (5, 5)));
+        .all(|p| (p.readings, p.rate_slots, p.amp_windows, p.amp_slots) == (5, 5, 29, 29)));
     // Merged as every walk is: two visits a point.
     let m = crate::walk::merged(du, 2);
     assert_eq!((m.points.len(), m.bin_s), (100, 4.0 * VISIT_S));
@@ -154,14 +155,10 @@ fn a_visit_is_thin_or_left_out_on_its_own_slots() {
     assert!(du.points[1].t_s > stretch(4).1);
 }
 
-/// The whole path from a take's beats: the run's visits, in audio
-/// seconds, give each position its own curve and walk, in the order
-/// first visited; a visit turned away inside its Settle measures
-/// nothing, and the last, still open, runs to the take's end.
-#[test]
-fn a_takes_visits_give_each_position_its_isochronism() {
-    let s = crate::scenarios::find("letting-down").unwrap();
-    let log = crate::scenarios::beat_log(&s, 1);
+/// Visits of the `letting-down` scenario's take `log`: Crown Right, Dial
+/// Up and Dial Down in turn, one visit (Dial Up's second) turned away
+/// inside its Settle, the last still open.
+fn letting_down_visits(log: &BeatLog) -> Vec<Visit> {
     let n = (log.duration_s / VISIT_S) as usize;
     let mut visits: Vec<Visit> = (0..n)
         .map(|k| {
@@ -176,18 +173,25 @@ fn a_takes_visits_give_each_position_its_isochronism() {
         .collect();
     visits[4].to_s = Some(visits[4].from_s + SETTLE_S / 2.0);
     visits.last_mut().unwrap().to_s = None;
-    let read = isochronism_by_position(&log, None, &[], &visits, &Config::default());
-    let names: Vec<&str> = read.iter().map(|p| p.position.as_str()).collect();
-    assert_eq!(names, ["CR", "DU", "DD"]);
-    let count = |p: &str| visits.iter().filter(|v| v.position == p).count();
-    assert_eq!(read[1].visits, count("DU") - 1);
-    for p in &read {
+    visits
+}
+
+/// Each walk point of `read` lies inside one of its own position's
+/// measured stretches on true time, with `breaks`' gaps added.
+fn points_in_own_visits(
+    read: &[PositionIsochronism],
+    visits: &[Visit],
+    breaks: &[crate::breaks::Break],
+    end_s: f64,
+) {
+    let t = |a: f64| crate::clean::true_time(None, breaks, a);
+    for p in read {
         let w = p.walk.as_ref().expect("a walk");
         for q in &w.points {
             let own = visits.iter().any(|v| {
                 v.position == p.position
-                    && v.measure_from_s < q.t_s
-                    && q.t_s < v.to_s.unwrap_or(log.duration_s)
+                    && t(v.measure_from_s) < q.t_s
+                    && q.t_s < t(v.to_s.unwrap_or(end_s))
             });
             assert!(
                 own,
@@ -196,6 +200,24 @@ fn a_takes_visits_give_each_position_its_isochronism() {
             );
         }
     }
+}
+
+/// The whole path from a take's beats: the run's visits, in audio
+/// seconds, give each position its own curve and walk, in the order
+/// first measured; a visit turned away inside its Settle measures
+/// nothing, and the last, still open, runs to the take's end.
+#[test]
+fn a_takes_visits_give_each_position_its_isochronism() {
+    let s = crate::scenarios::find("letting-down").unwrap();
+    let log = crate::scenarios::beat_log(&s, 1);
+    let visits = letting_down_visits(&log);
+    let n = visits.len();
+    let read = isochronism_by_position(&log, None, &[], &visits, &Config::default());
+    let names: Vec<&str> = read.iter().map(|p| p.position.as_str()).collect();
+    assert_eq!(names, ["CR", "DU", "DD"]);
+    let count = |p: &str| visits.iter().filter(|v| v.position == p).count();
+    assert_eq!(read[1].visits, count("DU") - 1);
+    points_in_own_visits(&read, &visits, &[], log.duration_s);
     let last = read
         .iter()
         .find(|p| p.position == visits[n - 1].position)
@@ -205,4 +227,33 @@ fn a_takes_visits_give_each_position_its_isochronism() {
         end > visits[n - 1].measure_from_s,
         "the open visit gave no point"
     );
+}
+
+/// Visits are kept in audio seconds and the readings lie on true time:
+/// after a break of 600 s every later stretch sits 600 s later, and each
+/// walk point still falls inside its own visit there. Left on audio time,
+/// the stretches would sit 600 s early, over other visits' readings.
+#[test]
+fn visits_are_read_on_true_time_across_a_break() {
+    let s = crate::scenarios::find("letting-down").unwrap();
+    let log = crate::scenarios::beat_log(&s, 1);
+    let visits = letting_down_visits(&log);
+    let breaks = [crate::breaks::Break {
+        audio_s: 10.0 * VISIT_S,
+        gap_s: 600.0,
+    }];
+    let read = isochronism_by_position(&log, None, &breaks, &visits, &Config::default());
+    assert_eq!(read.len(), 3);
+    let after = |p: &PositionIsochronism| {
+        let w = p.walk.as_ref().unwrap();
+        w.points
+            .iter()
+            .filter(|q| q.t_s > 10.0 * VISIT_S + 600.0)
+            .count()
+    };
+    assert!(
+        read.iter().all(|p| after(p) > 0),
+        "no point after the break"
+    );
+    points_in_own_visits(&read, &visits, &breaks, log.duration_s);
 }

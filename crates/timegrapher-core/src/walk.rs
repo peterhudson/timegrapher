@@ -528,6 +528,31 @@ mod tests {
         assert!(!last.thin);
     }
 
+    /// An amplitude window belongs to the bin its middle lies in: with the
+    /// windows laid from 1 s before the first reading, the window from
+    /// 299 s to 301 s is the second bin's, and the one from -1 s to 1 s the
+    /// first's. Each window reads its middle's second.
+    #[test]
+    fn an_amplitude_window_falls_in_the_bin_of_its_middle() {
+        let rate = Grid {
+            t0: 0.0,
+            step: 10.0,
+            y: vec![0.0; 60],
+        };
+        let amp = Grid {
+            t0: -1.0,
+            step: 2.0,
+            y: (0..301).map(|i| 2.0 * i as f64).collect(),
+        };
+        let w = walk(&rate, &amp, None).unwrap();
+        let got: Vec<(usize, f64)> = w
+            .points
+            .iter()
+            .map(|p| (p.amp_windows, p.amplitude_deg))
+            .collect();
+        assert_eq!(got, [(150, 149.0), (150, 449.0)]);
+    }
+
     #[test]
     fn under_two_bins_is_no_walk() {
         let (rate, amp) = run_down(5.0 / 60.0);
