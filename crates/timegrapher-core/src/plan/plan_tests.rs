@@ -676,7 +676,16 @@ fn a_cut_run_resumes_and_a_24_h_step_due_in_the_break_runs_at_its_true_wind() {
     let plan = morning();
     let mut run = run_of(&plan, None);
     ran(&mut run, &[1.0, 2.0, 22.0]);
-    // The app stopped at 23.0 h, waiting for step 4 (due at 24.0 h).
+    // The app stopped at 23.0 h, waiting for step 4 (due at 24.0 h):
+    // relaunched before it is due, or after.
+    assert_eq!(
+        next(&run, at(23.5)),
+        Next::Wait {
+            step: 3,
+            at_unix: at(24.0)
+        }
+    );
+    assert_eq!(cut_step(&run, at(23.5)), Some(3));
     assert_eq!(cut_step(&run, at(26.0)), Some(3));
     assert_eq!(
         words::interrupted_prompt_utc(&run, 3, at(23.0)),
@@ -692,6 +701,13 @@ fn a_cut_run_resumes_and_a_24_h_step_due_in_the_break_runs_at_its_true_wind() {
         crate::full_wind::wind_h_at_start(run.wound_unix(), at(26.0)),
         Some(26.0)
     );
+    // A Hold a Position step running at the cut whose time is up by the
+    // relaunch is the step to resume (and end).
+    let mut held = run_of(&plan, None);
+    ran(&mut held, &[1.0, 2.0]);
+    held.begin(2, &utc(2.0)).unwrap();
+    assert_eq!(next(&held, at(25.0)), Next::End(2));
+    assert_eq!(cut_step(&held, at(25.0)), Some(2));
     // A step running at the cut is the step to resume.
     let mut cut = run_of(&plan, None);
     ran(&mut cut, &[1.0]);

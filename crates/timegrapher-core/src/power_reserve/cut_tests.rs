@@ -372,3 +372,30 @@ fn a_visit_holding_a_cut_is_split_there() {
     assert_eq!((v[0].measure_from_s, v[0].to_s), (CUT_AT, Some(CUT_AT)));
     assert_eq!(v[1].measure_from_s, CUT_AT);
 }
+
+/// Cuts given out of order are taken in order: the restart is the first
+/// after the last beat (Vernon 252). A negative gap (the computer's clock
+/// set back across the cut) is kept as none, in the run and its file.
+#[test]
+fn cuts_are_taken_in_order_and_a_negative_gap_is_none() {
+    let later = Break {
+        audio_s: CUT_AT + 100.0,
+        gap_s: GAP,
+    };
+    let breaks = [cut(), later];
+    let h = heard(&beats(&[(0.0, CUT_AT - 300.0)]), BEAT_S);
+    let r = run(&h, Ending::Stopped, "DU").cut(&[later, cut()], None, &breaks, None);
+    assert_eq!(r.breaks[0].audio_s, CUT_AT);
+    assert_eq!(r.stopped_unheard.as_ref().unwrap().restart_s, CUT_AT);
+    let back = Break {
+        audio_s: CUT_AT,
+        gap_s: -5.0,
+    };
+    let r = run(&h, Ending::Stopped, "DU").cut(&[back], None, &[back], None);
+    assert_eq!(r.breaks[0].gap_s, 0.0);
+    assert!(r.to_json().contains("\"gap_s\": 0.0"), "{}", r.to_json());
+    assert_eq!(
+        r.breaks[0].text(),
+        "Not listened to for <1 ms while the app wasn't running"
+    );
+}
