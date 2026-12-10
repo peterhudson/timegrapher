@@ -53,12 +53,24 @@ pub fn settings_line(step: &Step, names: PositionNames) -> String {
         Step::HoldAPosition {
             position,
             for_s: Some(s),
-        } => format!("{} for {}", short(position), length_text(*s)),
+        } => format!("{} for {}", short(position), hold_length(*s)),
         Step::HoldAPosition {
             position,
             for_s: None,
         } => format!("{} until 24 h after winding", short(position)),
         Step::RunDown { positions } => run_down_line(positions, names),
+    }
+}
+
+/// How long a Hold a Position step holds: a whole number of hours as
+/// "2 h", like the "24 h" beside it (Hugh 155 on #3074); any other
+/// length as [`length_text`] gives it.
+fn hold_length(s: f64) -> String {
+    let h = s / 3600.0;
+    if h >= 1.0 && h.fract() == 0.0 {
+        format!("{h} h")
+    } else {
+        length_text(s)
     }
 }
 

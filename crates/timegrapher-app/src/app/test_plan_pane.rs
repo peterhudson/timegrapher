@@ -25,13 +25,14 @@ const SMALL_PT: f32 = 12.0;
 
 /// Start Plan's hover with a stand set up, until the plan runner (A4)
 /// starts a plan: the button is greyed, saying so.
-pub(super) const NOT_BUILT_YET: &str = "Running a plan isn't built yet: plans can be made, \
-     edited and set up, and Start Plan starts them in a later build";
+pub(super) const NOT_BUILT_YET: &str =
+    "Running a plan comes in a later build. For now a plan can be made, edited and set up";
 
 /// The Plan menu's words with no plan picked.
 const CHOOSE_A_PLAN: &str = "Choose a Plan";
 /// Edit Steps… and New Test's hover, greyed, with no plan picked.
-const NO_PLAN: &str = "Choose a plan in Plan first, or make one with New Plan…";
+pub(super) const NO_PLAN: &str =
+    "Choose a plan in the Plan menu first, or make one there with New Plan…";
 /// The pane's words with no plan kept.
 const NO_PLANS_KEPT: &str =
     "No plan kept yet. Choose New Plan… in the Plan menu to make one: its steps run in turn on \

@@ -799,8 +799,8 @@ pub static TEST_PLAN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      keeps its own take."
             .into(),
         "## Steps".into(),
-        "1. Choose a plan in Plan, or make one with New Plan…. Edit Steps… changes its name \
-     and its steps."
+        "1. Choose a plan in the Plan menu; New Plan… there makes one, and Edit Steps… \
+     changes its name and its steps."
             .into(),
         "2. New Test sets the plan up on a clear Bench.".into(),
         format!("3. {BEFORE_START}"),

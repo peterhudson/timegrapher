@@ -331,30 +331,18 @@ fn hold_menus(
                 }
             }
         });
-    let line = |s: Option<f64>| {
-        // The words after the position on the step's settings line.
-        let step = Step::HoldAPosition {
-            position: position.clone(),
-            for_s: s,
-        };
-        let full = words::settings_line(&step, names);
-        let short = held.map_or_else(|| position.clone(), |p| p.short_in(names));
-        full.strip_prefix(&format!("{short} "))
-            .map_or_else(|| full.clone(), str::to_string)
-    };
-    let shown = line(*for_s);
-    let choices: Vec<Option<f64>> = plan::HOLD_FOR_H
+    let choices = hold_choices(position, *for_s, names);
+    let shown = choices
         .iter()
-        .map(|h| Some(h * 3600.0))
-        .chain(std::iter::once(None))
-        .collect();
+        .find(|(c, _)| *c == *for_s)
+        .map_or_else(String::new, |(_, w)| w.clone());
     let mut picked = None;
     egui::ComboBox::from_id_salt(("plan hold for", i))
         .selected_text(shown)
         .width(HOLD_FOR_W)
         .show_ui(ui, |ui| {
-            for c in &choices {
-                if ui.selectable_label(*for_s == *c, line(*c)).clicked() {
+            for (c, w) in &choices {
+                if ui.selectable_label(*for_s == *c, w).clicked() {
                     picked = Some(*c);
                 }
             }
@@ -362,6 +350,39 @@ fn hold_menus(
     if let Some(c) = picked {
         *for_s = c;
     }
+}
+
+/// The Hold a Position step's length menu for a step holding `position`
+/// with its length `now`: each length the menu offers, then until 24 h
+/// after winding, with the words after the position on the step's
+/// settings line ("for 2 h"); `now` too where it is none of those.
+pub(super) fn hold_choices(
+    position: &str,
+    now: Option<f64>,
+    names: position::Names,
+) -> Vec<(Option<f64>, String)> {
+    let short =
+        CorePosition::parse(position).map_or_else(|| position.to_string(), |p| p.short_in(names));
+    let words = |s: Option<f64>| {
+        let full = words::settings_line(
+            &Step::HoldAPosition {
+                position: position.to_string(),
+                for_s: s,
+            },
+            names,
+        );
+        full.strip_prefix(&format!("{short} "))
+            .map_or_else(|| full.clone(), str::to_string)
+    };
+    let mut lengths: Vec<Option<f64>> = plan::HOLD_FOR_H
+        .iter()
+        .map(|h| Some(h * 3600.0))
+        .chain(std::iter::once(None))
+        .collect();
+    if !lengths.contains(&now) {
+        lengths.push(now);
+    }
+    lengths.into_iter().map(|s| (s, words(s))).collect()
 }
 
 /// Row `i` of `n`'s ↑, ↓ and Remove.

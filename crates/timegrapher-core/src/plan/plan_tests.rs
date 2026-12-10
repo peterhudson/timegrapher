@@ -342,11 +342,17 @@ fn each_step_names_itself_and_its_settings() {
         position: "CL".into(),
         for_s: Some(7200.0),
     };
-    assert_eq!(words::settings_line(&hold, crown), "CL for 2:00:00");
+    assert_eq!(words::settings_line(&hold, crown), "CL for 2 h");
     assert_eq!(
         words::settings_line(&hold, PositionNames::HourDown),
-        "12D for 2:00:00"
+        "12D for 2 h"
     );
+    // A length that isn't whole hours reads as the take's length does.
+    let short_hold = Step::HoldAPosition {
+        position: "CL".into(),
+        for_s: Some(600.0),
+    };
+    assert_eq!(words::settings_line(&short_hold, crown), "CL for 10:00");
     let line = |p| words::settings_line(&Step::RunDown { positions: p }, crown);
     assert_eq!(line(RunDownPositions::Current), "Current Position Only");
     assert_eq!(

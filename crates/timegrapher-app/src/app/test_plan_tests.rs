@@ -329,11 +329,50 @@ fn start_plan_is_greyed_saying_a_plan_needs_a_stand() {
     let stand: StandId =
         serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
     app.station_mut().stand = Some(stand);
+    assert_eq!(
+        app.start_plan_why_not(),
+        "Running a plan comes in a later build. For now a plan can be made, edited and set up"
+    );
     assert_eq!(app.start_plan_why_not(), test_plan_pane::NOT_BUILT_YET);
 }
 
 #[test]
+fn with_no_plan_picked_edit_steps_and_new_test_say_where_to_choose_one() {
+    assert_eq!(
+        test_plan_pane::NO_PLAN,
+        "Choose a plan in the Plan menu first, or make one there with New Plan…"
+    );
+}
+
+#[test]
+fn a_hold_offers_whole_hours_then_until_24_h_after_winding() {
+    let names = position::Names::default();
+    let words: Vec<String> = plan_sheet::hold_choices("CL", None, names)
+        .into_iter()
+        .map(|(_, w)| w)
+        .collect();
+    assert_eq!(
+        words,
+        [
+            "for 1 h",
+            "for 2 h",
+            "for 4 h",
+            "for 8 h",
+            "for 12 h",
+            "until 24 h after winding"
+        ]
+    );
+    // A length kept from elsewhere is offered too, so it shows.
+    let kept = plan_sheet::hold_choices("CL", Some(600.0), names);
+    assert_eq!(kept.last(), Some(&(Some(600.0), "for 10:00".to_string())));
+}
+
+#[test]
 fn the_help_gives_the_steps_in_the_panes_own_words() {
+    assert!(help::TEST_PLAN.contains(
+        &"1. Choose a plan in the Plan menu; New Plan… there makes one, and Edit Steps… \
+          changes its name and its steps."
+    ));
     assert!(help::TEST_PLAN
         .iter()
         .any(|l| l.ends_with(words::BEFORE_START)));
