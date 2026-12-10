@@ -595,8 +595,8 @@ pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "1. New Test sets the test up on a clear Bench. Start Test on the Listen card \
      starts it."
             .into(),
-        "2. Turn the watch to the position the banner names: dial up, dial down, crown \
-     down, crown left, crown up, then crown right."
+        "2. Turn the watch to the position the banner names, in the Positions menu's \
+     order (its hover lists them)."
             .into(),
         format!(
             "3. It settles for the time under Settle ({} unless set otherwise).",
@@ -607,7 +607,7 @@ pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      otherwise). Start Measurement goes on once the watch is turned.",
             duration_text(crate::guided::MEASURE_S)
         ),
-        "5. After the sixth position the test ends by itself and keeps the take.".into(),
+        "5. After the last position the test ends by itself and keeps the take.".into(),
         "## What It Shows".into(),
         "- The table fills in as each position is measured: its rate, its difference from \
      the mean, amplitude and beat error, the same figures the command line gives."
