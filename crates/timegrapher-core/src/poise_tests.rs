@@ -907,3 +907,84 @@ fn the_band_names_the_stop_by_the_reach_it_is_tested_by() {
         .heavy_spot_line()
         .starts_with("At 3H the amplitude is 280 ± 20°, so it may"));
 }
+
+/// Upright stops at `angles`, rates a once-round wave, each with a ±.
+fn at_angles(angles: &[f64]) -> Vec<Point> {
+    angles
+        .iter()
+        .map(|&a| pt(a, 10.0 * a.to_radians().cos(), 1.0))
+        .collect()
+}
+
+/// The coverage rule (math ruling on #3062, Q6b): five distinct upright
+/// angles and no gap round the dial over 180°. A gap of exactly 180°
+/// shows; stops within the stand's 1° read-back count as one angle,
+/// across 0° too; a stop with no rate does not count.
+#[test]
+fn the_wave_shows_from_five_angles_with_no_gap_over_180() {
+    assert_eq!(MAX_STOP_GAP_DEG, 180.0);
+    let shows = |a: &[f64]| covers(&at_angles(a));
+    // Five angles, the widest gap 180° (180° back round to 0°).
+    assert!(shows(&[0.0, 45.0, 90.0, 135.0, 180.0]));
+    // Four angles, gaps of 90°: too few.
+    assert!(!shows(&[0.0, 90.0, 180.0, 270.0]));
+    // Five angles bunched: a 210° gap from 150° round to 0°.
+    assert!(!shows(&[0.0, 30.0, 60.0, 90.0, 150.0]));
+    // Five 60° steps leave a 120° gap: shows.
+    assert!(shows(&[0.0, 60.0, 120.0, 180.0, 240.0]));
+    // Two stops 0.5° apart are one angle: four, so no wave; a fifth
+    // angle brings it back. Across 0°, 359.6° and 0.3° are one too.
+    assert!(!shows(&[0.0, 0.5, 90.0, 180.0, 270.0]));
+    assert!(shows(&[0.0, 0.5, 90.0, 135.0, 180.0, 270.0]));
+    assert!(!shows(&[359.6, 0.3, 90.0, 180.0, 270.0]));
+    // 1.5° apart is past the read-back: two angles.
+    assert!(shows(&[0.0, 1.5, 90.0, 180.0, 270.0]));
+    // Angles past a turn, or below 0°, are the same stops, mixed with
+    // ones within a turn too.
+    assert!(shows(&[360.0, 405.0, 450.0, 495.0, 540.0]));
+    assert!(shows(&[0.0, 45.0, 90.0, 495.0, 540.0]));
+    assert!(shows(&[-45.0, 0.0, 45.0, 90.0, 135.0]));
+    // Exactly the read-back apart is one angle, as the stand counts a
+    // stop within it as there.
+    assert_eq!(angles(&at_angles(&[0.0, 1.0, 90.0, 180.0, 270.0])), 4);
+    assert_eq!(angles(&at_angles(&[0.0, 1.5, 90.0, 180.0, 270.0])), 5);
+    // A stop with no rate is not in the fit, so not in the count.
+    let mut no_rate = at_angles(&[0.0, 45.0, 90.0, 135.0, 180.0]);
+    no_rate[2].rate_s_per_day = f64::NAN;
+    assert!(!covers(&no_rate));
+    assert!(!covers(&[]));
+}
+
+/// Through the panes' own fit ([`shown_fit`]): any five of the eight
+/// named upright stops show the wave and any four do not, so the rule
+/// holds back no Dynamic Poise Test of named stops; a stop read twice is
+/// one angle.
+#[test]
+fn named_stops_show_the_wave_from_any_five_and_a_repeat_counts_once() {
+    let s = crate::scenarios::steady_red(330.0, 0.0, 7);
+    let log = crate::scenarios::beat_log(&s, 7);
+    let m = crate::session::measure(&log, None, 0.0, log.duration_s);
+    let up = crate::session::Position::UPRIGHT;
+    let (mut five, mut four) = (0, 0);
+    for mask in 0u32..(1 << up.len()) {
+        let chosen: Vec<_> = (0..up.len())
+            .filter(|i| mask & (1 << i) != 0)
+            .map(|i| (up[i], &m))
+            .collect();
+        match mask.count_ones() {
+            5 => {
+                assert!(shown_fit(chosen).is_some(), "mask {mask:#010b}");
+                five += 1;
+            }
+            4 => {
+                assert!(shown_fit(chosen).is_none(), "mask {mask:#010b}");
+                four += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((five, four), (56, 70));
+    // Five readings at four stops: 12H read twice is one angle.
+    let twice = [up[0], up[0], up[2], up[4], up[6]];
+    assert!(shown_fit(twice.iter().map(|&p| (p, &m))).is_none());
+}
