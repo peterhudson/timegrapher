@@ -54,6 +54,13 @@ pub struct TestMarks {
     pub marks: Vec<Marked>,
     /// What it measured, oldest first: as the session file's entries list.
     pub measured: Vec<(f64, f64)>,
+    /// The stop each of `measured` was, in its order (#3062), where the
+    /// test measured a dial stop or typed angles. Left out, as every take
+    /// before kept it and as a take of named positions still does: then
+    /// the session file's positions are the stops, so older releases
+    /// still open it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) stops: Vec<crate::stop::Stop>,
 }
 
 impl TestMarks {
@@ -63,7 +70,32 @@ impl TestMarks {
             test,
             marks,
             measured,
+            stops: Vec::new(),
         }
+    }
+
+    /// The marks with the stop of each of `measured`, kept only where one
+    /// is not a named position ([`TestMarks::stops`]); refused where
+    /// there is not one stop for each, as [`TestMarks::read`] would refuse
+    /// the file and lose every mark with it.
+    #[cfg_attr(not(test), allow(dead_code))] // My List saves and reads them (#3062 A1)
+    pub(crate) fn with_stops(mut self, stops: Vec<crate::stop::Stop>) -> Result<Self, String> {
+        if stops.len() != self.measured.len() {
+            return Err(stops_count_error(stops.len(), self.measured.len()));
+        }
+        self.stops = if stops.iter().all(|s| s.position().is_some()) {
+            Vec::new()
+        } else {
+            stops
+        };
+        Ok(self)
+    }
+
+    /// The stop each of `measured` was, where the file keeps them; none
+    /// where the session file's positions are the stops.
+    #[cfg_attr(not(test), allow(dead_code))] // My List saves and reads them (#3062 A1)
+    pub(crate) fn stops(&self) -> Option<&[crate::stop::Stop]> {
+        (!self.stops.is_empty()).then_some(self.stops.as_slice())
     }
 
     /// The file's text.
@@ -85,8 +117,16 @@ impl TestMarks {
         if marks.format != FORMAT {
             return Err(format!("{FILE}: format {} is not {FORMAT}", marks.format));
         }
+        if !marks.stops.is_empty() && marks.stops.len() != marks.measured.len() {
+            return Err(stops_count_error(marks.stops.len(), marks.measured.len()));
+        }
         Ok(Some(marks))
     }
+}
+
+/// Why a list of `stops` stops can't be the stops of `measured` stretches.
+fn stops_count_error(stops: usize, measured: usize) -> String {
+    format!("{FILE}: {stops} stops for {measured} measured")
 }
 
 #[cfg(test)]

@@ -477,19 +477,32 @@ fn seam_refusal(id: u8, axis: Option<&Axis>, present: u16, step_deg: f64) -> Str
     }
 }
 
+/// Whether a servo, set up as `axis`, that reads `raw` in the gap
+/// `past_high_deg` and `short_of_low_deg` describe, goes back toward its
+/// high limit (down the angles, the − way) rather than its low one (up
+/// them, the + way): the nearer, unless the way to it passes the seam.
+/// The one pick for the CLI's refusal and Set Up's prompt.
+pub(super) fn back_toward_high(
+    axis: &Axis,
+    raw: u16,
+    past_high_deg: f64,
+    short_of_low_deg: f64,
+) -> bool {
+    let to_high_ok = !axis.jog(raw, -past_high_deg).crosses_seam;
+    let to_low_ok = !axis.jog(raw, short_of_low_deg).crosses_seam;
+    match (to_high_ok, to_low_ok) {
+        (true, false) => true,
+        (false, true) => false,
+        _ => past_high_deg <= short_of_low_deg,
+    }
+}
+
 /// The refusal of a servo, set up as `axis`, that reads `raw` in the gap
 /// `past_high_deg` and `short_of_low_deg` describe. It names the nearer
 /// limit, unless the way to it passes the seam: then the other one, so a
 /// jog that way isn't refused in turn (Norm 164: word it by the reading).
 fn outside(id: u8, axis: &Axis, raw: u16, past_high_deg: f64, short_of_low_deg: f64) -> String {
-    // Back toward high is down the angles, toward low up them.
-    let to_high_ok = !axis.jog(raw, -past_high_deg).crosses_seam;
-    let to_low_ok = !axis.jog(raw, short_of_low_deg).crosses_seam;
-    let high = match (to_high_ok, to_low_ok) {
-        (true, false) => true,
-        (false, true) => false,
-        _ => past_high_deg <= short_of_low_deg,
-    };
+    let high = back_toward_high(axis, raw, past_high_deg, short_of_low_deg);
     format!(
         "the {} servo (bus ID {id}) is outside its limits, {past_high_deg:.1}° past its high \
          limit and {short_of_low_deg:.1}° short of its low one: jog it back toward its {} limit",
@@ -809,6 +822,104 @@ impl Bench {
             (true, Some(why)) => Err(why),
             _ => Ok(self.moved(None, 0, rows)),
         }
+    }
+
+    /// Recentre the servo on `id` where it stands, and move what the
+    /// store keeps of it by the same counts ([`StandSettings::shift`]), so
+    /// every angle stays where it was. Its seam goes half a turn from
+    /// where it stands. Moves nothing.
+    pub(super) fn recentre(&mut self, id: u8) -> Result<(), String> {
+        self.need_store()?;
+        match self.ctl.recentre_here(id) {
+            Ok((raw, mid)) => self.shift_kept(id, i32::from(mid) - i32::from(raw)),
+            // The servo may have recentred without its answer coming back:
+            // its counts can't be trusted, so they are dropped (Felix 38).
+            Err(e) => {
+                self.update_kept(|s| s.forget(id))?;
+                Err(format!(
+                    "{}, so the stand's rest and limits are no longer kept: set it up again \
+                     from Match",
+                    control(e)
+                ))
+            }
+        }
+    }
+
+    /// Move the kept zero and taught counts of the servo on `id` by
+    /// `shift` counts, in the store and here.
+    fn shift_kept(&mut self, id: u8, shift: i32) -> Result<(), String> {
+        self.update_kept(|s| s.shift(id, shift))
+    }
+
+    /// Change every stand kept for this controller by `change`, in the
+    /// store and here.
+    fn update_kept(&mut self, change: impl Fn(&mut StandSettings)) -> Result<(), String> {
+        let key = self.info.key.clone();
+        if let Some(p) = self.store.clone() {
+            StandStore::update_at(&p, |st| {
+                st.stands
+                    .iter_mut()
+                    .filter(|s| s.controller == key)
+                    .for_each(&change);
+                Ok(())
+            })?;
+            self.reload(&p);
+        }
+        Ok(())
+    }
+
+    /// Set Up's free step: turn the servo on `id` by `travel_counts` along
+    /// its raw counts (at most [`MAX_UNSET_JOG_DEG`]), whatever limits it
+    /// keeps, and switch its torque off. Where that way passes the seam,
+    /// the servo is recentred first ([`Bench::recentre`]), so the step
+    /// never crosses it. Gives the counts it turned, signed.
+    pub(super) fn free_step(&mut self, id: u8, travel_counts: i32) -> Result<i32, String> {
+        if f64::from(travel_counts.abs()) > geometry::counts_of(MAX_UNSET_JOG_DEG).round() {
+            return Err(format!(
+                "a step is at most {MAX_UNSET_JOG_DEG}° while Set Up runs"
+            ));
+        }
+        self.need_store()?;
+        self.found(&[id], false)?;
+        let mut present = self.read_one(id)?;
+        let mut mv = geometry::raw_move(present, travel_counts);
+        if mv.crosses_seam {
+            self.recentre(id)?;
+            present = self.read_one(id)?;
+            mv = geometry::raw_move(present, travel_counts);
+        }
+        let row = self.make(id, present, &mv)?;
+        Ok(i32::from(row.to_raw) - i32::from(present))
+    }
+
+    /// Put the seam of the servo on `id`, now set up, in the middle of
+    /// its gap ([`Controller::centre_seam`]): it ends at the middle of its
+    /// limits. Its zero and taught counts move with each recentring, kept
+    /// even when a later step fails, so they stay true to the servo
+    /// (Felix 38).
+    pub(super) fn centre(&mut self, id: u8) -> Result<(), String> {
+        let axis = match self.axis(id) {
+            (_, Some(a)) => a,
+            _ => return Err(format!("servo on bus ID {id} isn't set up")),
+        };
+        let mut reached = axis;
+        let centred = (self.ctl).centre_seam_kept(id, &axis, |a| reached = *a);
+        let turn = i32::from(geometry::COUNTS_PER_TURN);
+        let shift = (i32::from(reached.zero()) - i32::from(axis.zero())).rem_euclid(turn);
+        if shift != 0 {
+            self.shift_kept(id, shift)?;
+        }
+        // A failed step may have come after a recentring the servo made but
+        // never answered: its counts can't be trusted, so they are dropped.
+        if let Err(e) = centred {
+            self.update_kept(|s| s.forget(id))?;
+            return Err(format!(
+                "{}, so the stand's rest and limits are no longer kept: set it up again from \
+                 Match",
+                control(e)
+            ));
+        }
+        Ok(())
     }
 
     /// The stand set up on this controller, or the one with a servo on

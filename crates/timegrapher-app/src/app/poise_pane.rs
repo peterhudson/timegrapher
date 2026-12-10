@@ -563,11 +563,7 @@ fn poise_body_marked(
     };
     // A take that is done (no test on the Bench and no sound coming in,
     // Trevor on #1622): no more stops will come.
-    let measured = readings
-        .iter()
-        .filter(|r| poise::point(r.position, &r.measurement).is_some())
-        .count();
-    let unfitted = poise::unfitted_text(measured, done);
+    let unfitted = poise::unfitted_text(poise::reading_angles(readings), done);
     let pressed = std::cell::Cell::new(None);
     // The other test's fit and mean, where one is set against this.
     let second = compared.map(|c| Second {
@@ -1083,18 +1079,13 @@ fn words(ui: &mut egui::Ui, fit: Option<&PoiseFit>, unfitted: &str) {
 fn two_words(ui: &mut egui::Ui, fit: Option<&PoiseFit>, second: &Second<'_>, unfitted: &str) {
     let pal = theme::pal(ui);
     let line_h = ui.text_style_height(&egui::TextStyle::Body);
-    let measured = |r: &[timegrapher_core::session::Reading]| {
-        r.iter()
-            .filter(|r| poise::point(r.position, &r.measurement).is_some())
-            .count()
-    };
     let this = match fit {
         Some(f) => f.wave_line(),
         None => unfitted.to_string(),
     };
     let other = match &second.fit {
         Some(f) => f.wave_line(),
-        None => poise::unfitted_text(measured(second.readings), true),
+        None => poise::unfitted_text(poise::reading_angles(second.readings), true),
     };
     let lines = if second.compared.this_full {
         [(other, false), (this, true)]

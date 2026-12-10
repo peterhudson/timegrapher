@@ -119,8 +119,9 @@ fn line_drawn(t: f64, oldest: f64) -> bool {
     t > oldest && t >= -1e-9
 }
 
-/// `unix` in `tz`, rounded to the second.
-fn local_in<Tz: TimeZone>(unix: f64, tz: &Tz) -> Option<DateTime<Tz>> {
+/// `unix` in `tz`, rounded to the second: the one rule from a Unix
+/// second to this computer's clock (the Test Plan pane's times too).
+pub(crate) fn local_in<Tz: TimeZone>(unix: f64, tz: &Tz) -> Option<DateTime<Tz>> {
     let utc = DateTime::from_timestamp(unix.round() as i64, 0)?;
     Some(utc.with_timezone(tz))
 }

@@ -1729,7 +1729,7 @@ pub struct SessionReport {
     pub position_lines: Vec<crate::position_line::StateLines>,
 }
 
-fn spread(v: impl Iterator<Item = f64>) -> Option<f64> {
+pub(crate) fn spread(v: impl Iterator<Item = f64>) -> Option<f64> {
     let w: Vec<f64> = v.filter(|x| x.is_finite()).collect();
     if w.len() < 2 {
         return None;
@@ -1763,6 +1763,7 @@ pub use session_aggregates::{
     FigureSes, LargestBeatError, LiftGap, PositionGroup, PositionRow, PositionsTable,
     SourcedFigures, TakeRead, IE_NAME, IM_NAME, MEAN_LEAST_POSITIONS, POSITION_MIN_S,
 };
+pub(crate) use session_aggregates::{every_stop, judge_readings_lock, read_row};
 
 fn largest(v: impl Iterator<Item = f64>) -> Option<f64> {
     v.max_by(|a, b| a.abs().total_cmp(&b.abs()))
@@ -2272,6 +2273,10 @@ pub struct Manifest {
     /// readings take the positions from `recording`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recorded: Vec<RecordedPosition>,
+    /// The Test Plan run this take is a step of, and which step (#3062):
+    /// the Takes list groups a run's takes by it. Absent: no plan made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_run: Option<crate::plan::PlanLink>,
 }
 
 /// One stretch in one position as recorded, before any painting.

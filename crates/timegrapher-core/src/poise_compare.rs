@@ -84,6 +84,7 @@ pub struct Side {
     /// when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marked: Option<Wind>,
+    /// Its distinct upright angles ([`poise::angles`]).
     pub positions: usize,
     /// The mean amplitude over its upright positions, degrees, where any
     /// has one.
@@ -94,7 +95,8 @@ pub struct Side {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Lacks {
-    /// Fewer than [`MIN_SHOWN`] upright positions.
+    /// Fewer than [`MIN_SHOWN`] distinct upright angles, or a gap round
+    /// the dial over [`poise::MAX_STOP_GAP_DEG`] ([`poise::covers`]).
     Positions,
     /// A position has no amplitude.
     Amplitude,
@@ -191,8 +193,8 @@ pub struct Comparison {
 /// against the one with the lowest, grouped as [`poise::by_state`] groups
 /// them. With fewer than two such states, the first that lacks one says
 /// why. None where fewer than two states have an upright reading, or
-/// where no state has the [`MIN_SHOWN`] upright readings a Dynamic Poise
-/// fit needs: a Positions Test's four upright positions at two states of
+/// where no state covers the dial as a Dynamic Poise fit needs
+/// ([`poise::covers`]): a Positions Test's four upright positions at two states of
 /// wind is not a poise test, and gets no comparison. What the session
 /// report, the CLI and the MCP give beside `poise[]`.
 pub fn compare_states(
@@ -213,7 +215,7 @@ pub fn compare_states(
         })
         .filter(|s| !s.points.is_empty())
         .collect();
-    if states.len() < 2 || states.iter().all(|s| s.points.len() < MIN_SHOWN) {
+    if states.len() < 2 || states.iter().all(|s| !poise::covers(&s.points)) {
         return None;
     }
     let usable: Vec<&State> = states.iter().filter(|s| lacks(s).is_none()).collect();
@@ -313,7 +315,7 @@ pub(crate) fn side(s: &State) -> Side {
     Side {
         wind_h: s.wind_h,
         marked: s.marked,
-        positions: s.points.len(),
+        positions: poise::angles(&s.points),
         amplitude_deg: (!amps.is_empty()).then(|| poise::mean_amplitude(&amps)),
     }
 }
@@ -321,7 +323,7 @@ pub(crate) fn side(s: &State) -> Side {
 /// What `s` lacks for a fit (check 1), or None.
 pub(crate) fn lacks(s: &State) -> Option<Lacks> {
     let ok = |v: Option<f64>| v.is_some_and(f64::is_finite);
-    if s.points.len() < MIN_SHOWN {
+    if !poise::covers(&s.points) {
         Some(Lacks::Positions)
     } else if !s.points.iter().all(|p| ok(p.amplitude_deg)) {
         Some(Lacks::Amplitude)

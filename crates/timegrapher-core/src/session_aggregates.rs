@@ -583,9 +583,24 @@ impl PositionsTable {
 /// [`Measurement::judge_lock`] judges a reading, the verdict taken once;
 /// true where they were read off.
 pub fn judge_rows_lock(rows: &mut [PositionRow], bph_set: Option<u32>, log: &BeatLog) -> bool {
+    judge_readings_lock(
+        rows.iter_mut().filter_map(|r| r.measurement.as_mut()),
+        bph_set,
+        log,
+    )
+}
+
+/// Each of `readings`, of `log`'s beats, judged as [`judge_rows_lock`]
+/// judges a table's rows: the one rule a Positions Test row and a stop
+/// list's row are judged by (#2253, Norm 178 on #3067).
+pub(crate) fn judge_readings_lock<'a>(
+    readings: impl Iterator<Item = &'a mut Measurement>,
+    bph_set: Option<u32>,
+    log: &BeatLog,
+) -> bool {
     let off = crate::analysis::lock_off_standard(bph_set, log);
     if off {
-        for m in rows.iter_mut().filter_map(|r| r.measurement.as_mut()) {
+        for m in readings {
             m.read_off_standard(log.bph);
         }
     }
@@ -607,35 +622,18 @@ pub type TakeRead<'a> = (
 /// upright stops ([`Position::UPRIGHT`]) by it.
 pub fn position_rows(
     over: &[Position],
-    (log, clock, breaks, masked): TakeRead<'_>,
+    take: TakeRead<'_>,
     stretches: &[(Position, f64, f64)],
     min_s: f64,
 ) -> Vec<PositionRow> {
-    // Every stop of the test, whatever its position: what a stop too short
-    // for its own ± borrows its noise from (#1624).
-    let mut read: Vec<(f64, f64)> = stretches
-        .iter()
-        .map(|&(_, a, b)| (a.max(0.0), b.min(log.duration_s)))
-        .filter(|(a, b)| a < b)
-        .collect();
-    read.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let read = every_stop(take.0, stretches.iter().map(|&(_, a, b)| (a, b)));
     over.iter()
         .map(|&p| {
-            let mut spans: Vec<(f64, f64)> = stretches
+            let spans = stretches
                 .iter()
                 .filter(|s| s.0 == p)
-                .map(|&(_, a, b)| (a.max(0.0), b.min(log.duration_s)))
-                .filter(|(a, b)| a < b)
-                .collect();
-            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let duration_s = spans
-                .iter()
-                .map(|&(a, b)| b - a - masked_within(masked, a, b))
-                .sum::<f64>()
-                .max(0.0);
-            let measurement = (duration_s >= min_s)
-                .then(|| measure_together(log, clock, breaks, masked, (&spans, &read)))
-                .flatten();
+                .map(|&(_, a, b)| (a, b));
+            let (duration_s, measurement) = read_row(take, &read, spans, min_s);
             PositionRow {
                 position: p,
                 duration_s,
@@ -643,6 +641,43 @@ pub fn position_rows(
             }
         })
         .collect()
+}
+
+/// Every stop of a test, whatever its position, within `log`'s sound and
+/// in time order: what a stop too short for its own ± borrows its noise
+/// from (#1624).
+pub(crate) fn every_stop(
+    log: &BeatLog,
+    stretches: impl Iterator<Item = (f64, f64)>,
+) -> Vec<(f64, f64)> {
+    let mut read: Vec<(f64, f64)> = stretches
+        .map(|(a, b)| (a.max(0.0), b.min(log.duration_s)))
+        .filter(|(a, b)| a < b)
+        .collect();
+    read.sort_by(|a, b| a.0.total_cmp(&b.0));
+    read
+}
+
+/// One row's seconds and reading, as [`position_rows`] reads each row: its
+/// settled `spans` together, less masked time, read once the seconds
+/// reach `min_s`, borrowing noise from `read` ([`every_stop`]). The one
+/// rule a Positions Test row and a stop list's row are read by.
+pub(crate) fn read_row(
+    (log, clock, breaks, masked): TakeRead<'_>,
+    read: &[(f64, f64)],
+    spans: impl Iterator<Item = (f64, f64)>,
+    min_s: f64,
+) -> (f64, Option<Measurement>) {
+    let spans = every_stop(log, spans);
+    let duration_s = spans
+        .iter()
+        .map(|&(a, b)| b - a - masked_within(masked, a, b))
+        .sum::<f64>()
+        .max(0.0);
+    let measurement = (duration_s >= min_s)
+        .then(|| measure_together(log, clock, breaks, masked, (&spans, read)))
+        .flatten();
+    (duration_s, measurement)
 }
 
 /// What Im is called wherever a comparison names it: the app's table,
