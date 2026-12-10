@@ -215,6 +215,10 @@ fn sheet_body(ui: &mut egui::Ui, sheet: &mut Sheet, names: position::Names) -> O
     ui.add_space(8.0);
     let mut asked = None;
     let n = sheet.steps.len();
+    // A 24 Hours After step the holds before it push later says so under
+    // its row, in the foot line's colour (Hugh 155 on #3076).
+    let plan = sheet.plan();
+    let pushed: Vec<Option<String>> = (0..n).map(|i| words::holds_line(&plan, i)).collect();
     egui::Grid::new("edit plan steps")
         .num_columns(4)
         .striped(true)
@@ -228,6 +232,17 @@ fn sheet_body(ui: &mut egui::Ui, sheet: &mut Sheet, names: position::Names) -> O
                     asked = Some((i, a));
                 }
                 ui.end_row();
+                if let Some(line) = &pushed[i] {
+                    // Under the setting, wrapping there rather than
+                    // widening the kind column.
+                    ui.label("");
+                    ui.label("");
+                    ui.add(
+                        egui::Label::new(RichText::new(line).small().color(pal.text_secondary))
+                            .wrap(),
+                    );
+                    ui.end_row();
+                }
             }
         });
     if let Some((i, a)) = asked {

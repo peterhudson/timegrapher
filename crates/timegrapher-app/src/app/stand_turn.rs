@@ -27,6 +27,8 @@ use timegrapher_core::stop::Stop;
 
 /// Why the stand stops when listening stops under its test.
 const LISTENING_STOPPED: &str = "listening stopped";
+/// Why a turn failed when the stand's thread ended with no answer.
+const STOPPED_ANSWERING: &str = "it stopped answering";
 
 /// What a test asks of its stand: core's [`Turner`], or one in a test.
 pub(crate) trait Drive: Send {
@@ -134,8 +136,12 @@ pub(crate) struct TestStand {
 
 impl TestStand {
     /// Open stand `id` for a test: its thread opens the controller now.
-    fn open(id: StandId) -> TestStand {
+    pub(super) fn open(id: StandId) -> TestStand {
         let stop = Arc::new(AtomicBool::new(false));
+        #[cfg(test)]
+        if let Some(open) = tests::OPENER.with(|o| o.borrow().clone()) {
+            return TestStand::with(stop, move || open());
+        }
         let flag = Arc::clone(&stop);
         TestStand::with(stop, move || {
             Turner::open(&id, flag).map(|t| Box::new(t) as Box<dyn Drive>)
@@ -165,6 +171,27 @@ impl TestStand {
     fn ask(&self, ask: Ask) {
         if let Some(a) = &self.asks {
             let _ = a.send(ask);
+        }
+    }
+
+    /// Turn the watch to `stop`, outside a guided test (a plan's Hold a
+    /// Position, #3062): [`Self::answer`] says when it is there.
+    pub(super) fn turn(&mut self, stop: Stop) {
+        self.ask(Ask::Turn(stop));
+    }
+
+    /// The stand's answer to [`Self::turn`], once it has come: there, or
+    /// why it couldn't turn the watch (its torque then off). None while
+    /// it turns.
+    pub(super) fn answer(&mut self) -> Option<Result<(), String>> {
+        loop {
+            match self.answers.try_recv() {
+                Ok(Answer::Arrived) => return Some(Ok(())),
+                Ok(Answer::Failed(why)) => return Some(Err(why)),
+                Ok(Answer::Ended(..)) => {}
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => return Some(Err(STOPPED_ANSWERING.into())),
+            }
         }
     }
 
@@ -361,4 +388,4 @@ fn follow_reading(stand: &mut TestStand, test: &guided::Test, phase: guided::Pha
 
 #[cfg(test)]
 #[path = "stand_turn_tests.rs"]
-mod tests;
+pub(crate) mod tests;
