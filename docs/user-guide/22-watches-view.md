@@ -29,8 +29,9 @@ type in. The picture holds two watches and one unsorted take.
 
 With the view under 900 points wide the list and the watch take turns:
 picking a watch shows it, and **‹ All Watches** goes back. While a watch's
-take is listening on the Bench, picking another watch is refused until
-it stops.
+take is listening on the bench, picking another watch puts it on a free
+station instead (see [Several Stations](#several-stations)); with one
+station, or none free, it is refused until the take stops.
 
 ## A Watch
 
@@ -39,12 +40,38 @@ it stops.
 | 7 | The header | The name; under it the calibre, beat rate, lift angle and added fields. | To check the settings its takes will start with. |
 | 8 | **Edit…** | The same form as New Watch, filled in. | To change a detail, add a field, or set the calibre. |
 | 9 | **Add Photos…** | Copies the photos picked into the watch (JPEG, PNG, TIFF or HEIC), each kept as it is. | The dial, the movement or a part, as it came in. |
-| 10 | **New Take** | **Listen**, **Positions Test**, **Dynamic Poise Test** (eight upright, 45° apart), **Complication Test** or **Power Reserve Test**. Each goes to the Bench and saves into this watch when it stops. Listen starts on the microphone at once; a test is set up and waits for **Start Test** on the Listen card. Greyed out while a take runs on the Bench. | To add to the watch's history. |
+| 10 | **New Take** | **Listen**, **Positions Test**, **Dynamic Poise Test** (eight upright, 45° apart), **Complication Test** or **Power Reserve Test**. Each goes to a bench and saves into this watch when it stops. Listen starts on the microphone at once; a test is set up and waits for **Start Test** on the Listen card. With one station, greyed out while a take runs on the bench; with several, it starts on a free station (below). | To add to the watch's history. |
 | 11 | **Takes**, **Open** and **…** | How many takes; Open and the take menu act on the take picked. | Open takes it to the Bench, read whole. |
 | 12 | A take | Click to pick it; double-click to open it. **Analysis Only**, **Incomplete** or **On Show** follows the date when it is one. A take still being recorded shows **Recording**, with a dim "—" for its position, length, figures and size until it stops. | |
 | 13 | The columns | **Started**, **Position** (DU; DU, CU; All 6; or Positions Test, Dynamic Poise Test or Power Reserve), **Length**, **Rate** (s/d), **Amplitude** (°), **Beat Error** (ms, as a size) and **Size** (kB, MB or GB, as fits). | To compare takes without opening each one. |
 | 14 | **Details** | The added fields and the notes. | |
 | 15 | **Photos** | The photos as thumbnails. Click one to open it in the computer's viewer; right-click to show it in its folder or delete it. | |
+
+## Several Stations
+
+With more than one station (chapter 3), each watch's take starts on a
+station that is free, so you can start a second watch while the first
+is still being timed.
+
+![A watch picked while Station 1 listens to another, New Take starting on Station 2, marks 1 to 3](images/watches-free-station.png)
+
+| Mark | Part | What it does or shows | Why you'd use it |
+| --- | --- | --- | --- |
+| 1 | The tabs | Station 1 listens to the Diver (its dot). Picking the Steel Sports Watch while it listens put the watch on Station 2, the first free station, and added its tab. | The listening bench goes on with its own watch. |
+| 2 | Where New Take starts | The station and its microphone: here "On Station 2 · Stand Mic 2 (alsa:stand2)", the microphone named as its menu names it. | To check which microphone the watch must sit on before you start. |
+| 3 | **New Take** | Starts there, and that station's tab shows. | |
+
+- **A free station** isn't listening, reading a take, or holding a test set up and waiting for **Start Test**, and it has a microphone picked (the station on show may use the system's default instead). The first free one is the bench on show's, then the stations with a tab, in tab order, then the rest.
+- **Greyed New Take** says why at the right of its row: "No station is
+  free. Stop a take, or pick a microphone in +.", or "Station 1 is
+  listening to this watch." when a station is already timing it, or
+  "Station 3 has a Power Reserve Test set up for this watch." when one
+  has its test waiting.
+- **Power Reserve Test asks "Which station?"** with several stations:
+  a menu under the button lists each station with its microphone, such
+  as "Station 2 · Stand Mic 2 (alsa:stand2)", one that isn't free greyed with why. The
+  station picked opens and the test is set up there. The other New Take
+  buttons take the first free station.
 
 **Each row's figures** are the take's own: its last position, all of it
 (a take kept in ten-minute files included), read from its sound on the

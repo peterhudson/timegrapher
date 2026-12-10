@@ -38,7 +38,9 @@ View menu.
    the dial up position to eliminate poise errors as much as possible"
    ([Kleinlein, _Rules and Practice for Adjusting Watches_, 1920](https://archive.org/details/rulespracticefor00klei), p. 14).
 2. **New Test**, then **Start Test** on the Listen card. A new session
-   starts in that position.
+   starts in that position. From the Watches view, **Power Reserve
+   Test** under New Take does the same; with several stations it first
+   asks **Which station?** ([chapter 22](22-watches-view.md#several-stations)).
 3. Leave it. While the test runs, the computer is kept awake whatever Keep Awake is set to (if the system refuses, Settings > General says so under Keep Awake), and the position can't change. The pane shows
    the run time from the first beat heard, how the beats stand, and the
    stops on the way, with the hours so far.

@@ -489,6 +489,10 @@ def make(name, fig, corpus, clips, keep):
                  for k, v in data.get("stand", {}).items()}
         stand = {"DU": target, **stand}
         fig = dict(fig, _stand=stand)
+        # A second station's microphone, with a clip of its own playing.
+        if "second" in data:
+            fig["_second"] = os.path.join(recording(f"{name}-second", data["second"], corpus, clips),
+                                          clip_name(data["second"]))
         args = []
     return shoot(name, fig, work, home, args, data, keep)
 
@@ -503,12 +507,15 @@ def shoot(name, fig, work, home, args, data, keep):
     env.pop("WAYLAND_DISPLAY", None)
     procs = []
     pulse = None
+    second = None
     if os.path.exists(f"/tmp/.X{DISPLAY[1:]}-lock"):
         raise SystemExit(f"{name}: display {DISPLAY} is in use, by another run of this script?")
     try:
         if "_stand" in fig:
-            pulse = start_stand(work, env)
+            pulse = start_stand(work, env, "_second" in fig)
             env["PULSE_SERVER"] = f"unix:{pulse}/native"
+            if "_second" in fig:
+                second = place(fig["_second"], env, "stand2")
             # On the stand from the start, unless an action puts it there.
             if not any(step[0] == "stand" for step in fig.get("actions", [])):
                 first = next(iter(fig["_stand"]))
@@ -553,6 +560,11 @@ def shoot(name, fig, work, home, args, data, keep):
             shutil.copy(raw, prev)
     finally:
         stop_player(env)
+        if second:
+            try:
+                os.killpg(second, 15)
+            except OSError:
+                pass
         if pulse:
             subprocess.run(["pulseaudio", "--kill"], env=dict(os.environ, PULSE_RUNTIME_PATH=pulse),
                            capture_output=True)
@@ -571,10 +583,12 @@ def shoot(name, fig, work, home, args, data, keep):
     print(f"{name}: {os.path.relpath(out, ROOT)}")
 
 
-def start_stand(work, env):
+def start_stand(work, env, second=False):
     """A PulseAudio server of the figure's own, with a null sink "stand"
     whose monitor is the default input, "USB_Stand_Mic": what plays into
-    the sink, the app hears."""
+    the sink, the app hears. With `second`, a second sink "stand2" whose
+    monitor is "Second_Stand_Mic", and both inputs as ALSA devices of
+    their own (`stand1`, `stand2`) for two stations to pick."""
     pulse = os.path.join(work, "pulse")
     os.makedirs(pulse, exist_ok=True)
     # A run killed part way leaves its server and its player behind; the
@@ -599,15 +613,26 @@ def start_stand(work, env):
                 "load-module module-remap-source master=stand.monitor source_name=standmic rate=48000 "
                 "channels=1 source_properties=device.description=USB_Stand_Mic\n"
                 "set-default-source standmic\n")
+        if second:
+            f.write("load-module module-null-sink sink_name=stand2 rate=48000 channels=1 "
+                    "sink_properties=device.description=Stand_2\n"
+                    "load-module module-remap-source master=stand2.monitor source_name=standmic2 rate=48000 "
+                    "channels=1 source_properties=device.description=Second_Stand_Mic\n")
+    if second:
+        with open(os.path.join(env["HOME"], ".asoundrc"), "w") as f:
+            for pcm, source, words in (("stand1", "standmic", "Stand Mic 1"),
+                                       ("stand2", "standmic2", "Stand Mic 2")):
+                f.write(f"pcm.{pcm} {{\n    type pulse\n    device {source}\n"
+                        f"    hint {{ show on description \"{words}\" }}\n}}\n")
     subprocess.run(["pulseaudio", "-n", "-F", script, "-D", "--exit-idle-time=-1", "--disallow-exit"],
                    env=dict(os.environ, PULSE_RUNTIME_PATH=pulse, HOME=env["HOME"]), check=True,
                    capture_output=True)
     return pulse
 
 
-def place(path, env):
+def place(path, env, sink="stand"):
     """Put the watch on the stand: play the recording into it, looping."""
-    p = subprocess.Popen(["bash", "-c", f"while true; do paplay --device=stand {shlex.quote(path)} || sleep 1; done"],
+    p = subprocess.Popen(["bash", "-c", f"while true; do paplay --device={sink} {shlex.quote(path)} || sleep 1; done"],
                          env=env, start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with open(os.path.join(env["PULSE_SERVER"][len("unix:"):-len("/native")], "players"), "a") as f:
