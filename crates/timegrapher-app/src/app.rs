@@ -71,6 +71,7 @@ mod revision;
 use revision::Revision;
 mod live_usb;
 use live_usb::reading_clock;
+mod free_station;
 mod heard_line;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_menu;
@@ -3343,6 +3344,10 @@ mod tabs_tests;
 #[cfg(test)]
 #[path = "app_take_tab_tests.rs"]
 mod take_tab_tests;
+
+#[cfg(test)]
+#[path = "app_free_station_tests.rs"]
+mod free_station_tests;
 
 #[cfg(test)]
 #[path = "app_listen_tests.rs"]
