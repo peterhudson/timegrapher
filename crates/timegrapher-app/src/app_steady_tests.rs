@@ -143,17 +143,17 @@ fn each_steady_panes_series_are_kept() {
     );
     assert_eq!(back.series_shown(View::Cycle), RATE_ONLY);
     let mut none = s;
-    none.steady_shown = vec![(View::Fft, [false; 3])];
+    none.view.steady_shown = vec![(View::Fft, [false; 3])];
     back.apply_settings(none);
     assert_eq!(back.series_shown(View::Fft), RATE_ONLY);
     let mut all = app.settings();
-    all.steady_shown.clear();
-    all.steady_series = [true; 3];
+    all.view.steady_shown.clear();
+    all.view.steady_series = [true; 3];
     back.apply_settings(all);
     assert_eq!(back.series_shown(View::Cycle), RATE_ONLY);
     let mut older = app.settings();
-    older.steady_shown.clear();
-    older.steady_series = [true, false, false];
+    older.view.steady_shown.clear();
+    older.view.steady_series = [true, false, false];
     back.apply_settings(older);
     for p in Pane::STEADY {
         assert_eq!(
@@ -353,8 +353,8 @@ fn a_panes_wheel_periods_switch_changes_that_pane_only() {
     }
 
     let mut older = app.settings();
-    older.marks.show_wheels = false;
-    older.marks.show_wheels_set.clear();
+    older.view.marks.show_wheels = false;
+    older.view.marks.show_wheels_set.clear();
     back.apply_settings(older);
     for p in Pane::STEADY {
         assert!(
@@ -374,8 +374,8 @@ fn a_panes_wheel_periods_switch_changes_that_pane_only() {
     kept.remove("show_meshes");
     kept.remove("show_meshes_set");
     let s: crate::settings::Settings = serde_json::from_value(v).unwrap();
-    assert!(s.marks.show_meshes && s.marks.show_meshes_set.is_empty());
-    assert_eq!(s.marks.show_wheels_set, vec![(View::Fft, !fft)]);
+    assert!(s.view.marks.show_meshes && s.view.marks.show_meshes_set.is_empty());
+    assert_eq!(s.view.marks.show_wheels_set, vec![(View::Fft, !fft)]);
 }
 
 /// The Steadiness panes' wait counts the beats heard, never the silence

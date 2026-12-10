@@ -204,9 +204,12 @@ impl TimegrapherApp {
 
     /// A new bench, last in tab order and not shown, listening for
     /// `station` on its microphone, read with the Settle, Measure, Ten
-    /// Positions and Average Over set now. Returns where it sits. None when
-    /// there is no such station or a bench already listens for it: one
-    /// station, one bench.
+    /// Positions and Average Over set now. Its panes are laid out and
+    /// shown as the station's bench last had them, kept in the settings;
+    /// for a station that never had a bench, as a copy of the bench on
+    /// show's (#1862, M7). Returns where it sits. None when there is no
+    /// such station or a bench already listens for it: one station, one
+    /// bench.
     // Called by the bench tab row (#1862, M8); tests until then.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn add_bench(&mut self, station: usize) -> Option<usize> {
@@ -218,6 +221,12 @@ impl TimegrapherApp {
         b.recording.all_inputs = self.bench.recording.all_inputs;
         b.recording.device = self.stations[station].mic.clone();
         b.station = station;
+        b.panes_view = pane_view::PaneView::from_kept(
+            self.stations[station]
+                .panes
+                .clone()
+                .unwrap_or_else(|| self.bench.panes_view.kept()),
+        );
         b.session.set_settle_s(self.bench.session.settle_len());
         b.test.guided_measure_s = self.bench.test.guided_measure_s;
         b.test.ten_positions = self.bench.test.ten_positions;

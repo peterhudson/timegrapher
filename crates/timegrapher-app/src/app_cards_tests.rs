@@ -124,7 +124,7 @@ fn settings_come_back_as_they_were_left() {
     // A fresh app opens with the defaults the settings describe.
     let fresh = TimegrapherApp::with_devices(Vec::new(), None);
     let mut first = fresh.settings();
-    first.panes = None;
+    first.view.panes = None;
     assert_eq!(
         serde_json::to_value(&first).unwrap(),
         serde_json::to_value(Settings::default()).unwrap()
@@ -162,12 +162,12 @@ fn settings_come_back_as_they_were_left() {
     ));
     // Settings from an older app, with fields missing, fill in the rest.
     let old: Settings = serde_json::from_str(r#"{"hist_cumulative": true}"#).unwrap();
-    assert!(old.hist_cumulative && old.rate_line);
+    assert!(old.view.hist_cumulative && old.view.rate_line);
     // A layout missing panes is set aside for the starting one.
     let mut broken = app.settings();
     let mut tiles = Tiles::default();
     let only = tiles.insert_pane(Pane::Strip);
-    broken.panes = Some(Tree::new("panes", only, tiles));
+    broken.view.panes = Some(Tree::new("panes", only, tiles));
     again.apply_settings(broken);
     assert!(layout_is_whole(&again.bench.panes_view.panes));
     // A layout from before the Steadiness pane keeps its arrangement
@@ -181,7 +181,7 @@ fn settings_come_back_as_they_were_left() {
     }
     tree.tiles.remove(id);
     assert!(!layout_is_whole(&tree));
-    before.panes = Some(tree);
+    before.view.panes = Some(tree);
     again.bench.panes_view.strip.horizontal = true;
     again.apply_settings(before);
     assert!(layout_is_whole(&again.bench.panes_view.panes));
@@ -391,7 +391,7 @@ fn an_old_layout_starts_afresh_on_the_quick_listen_layout() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     set_pane_visible(&mut app.bench.panes_view.panes.tiles, Pane::Charts, true);
     let mut before = app.settings();
-    assert_eq!(before.layout, LAYOUT);
+    assert_eq!(before.view.layout, LAYOUT);
     let mut again = TimegrapherApp::with_devices(Vec::new(), None);
     again.apply_settings(before.clone());
     assert!(
@@ -400,8 +400,8 @@ fn an_old_layout_starts_afresh_on_the_quick_listen_layout() {
     );
     // A file from before the version was kept reads as the oldest.
     let none: Settings = serde_json::from_str("{}").unwrap();
-    assert_eq!(none.layout, 0);
-    before.layout = LAYOUT - 1;
+    assert_eq!(none.view.layout, 0);
+    before.view.layout = LAYOUT - 1;
     let mut old = TimegrapherApp::with_devices(Vec::new(), None);
     old.apply_settings(before);
     assert!(
