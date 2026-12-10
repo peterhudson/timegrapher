@@ -87,6 +87,9 @@ pub(super) struct GuidedTest {
     /// The plan picked in the Test Plan pane's Plan menu, by its name
     /// (#3062).
     pub(super) plan: Option<String>,
+    /// The station's stand turning the watch for the test, while it runs
+    /// and until its last answers are in (#3030, S9b).
+    pub(super) stand: Option<stand_turn::TestStand>,
 }
 
 /// The Current Position card before a test was set up on it: its
@@ -128,6 +131,7 @@ impl Default for GuidedTest {
             poise_trial: Default::default(),
             poise_compare: Default::default(),
             plan: None,
+            stand: None,
         }
     }
 }
