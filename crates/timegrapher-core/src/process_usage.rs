@@ -15,6 +15,14 @@ pub struct Usage {
     pub rss_bytes: Option<u64>,
 }
 
+impl Usage {
+    /// Cores' worth of CPU over `run_s` seconds: the CPU seconds spent in
+    /// them over the seconds that passed.
+    pub fn share(&self, run_s: f64) -> Option<f64> {
+        self.cpu_s.map(|c| c / run_s.max(f64::EPSILON))
+    }
+}
+
 /// The process's [`Usage`] now.
 pub fn usage() -> Usage {
     let (cpu_s, peak_bytes) = cpu_and_peak();
@@ -62,14 +70,29 @@ fn rss() -> Option<u64> {
 mod tests {
     use super::*;
 
-    /// On Linux every figure is read, and memory in use is under the peak
-    /// (as the system rounds it, within a page or so).
+    /// On Linux every figure is read, in bytes: memory in use is more than
+    /// a test process can hold in pages alone, and no more than the peak
+    /// (as the system rounds it, within a page).
     #[test]
     #[cfg(target_os = "linux")]
     fn linux_reads_every_figure() {
         let u = usage();
         assert!(u.cpu_s.is_some_and(|s| s > 0.0), "{u:?}");
         let (rss, peak) = (u.rss_bytes.unwrap(), u.peak_bytes.unwrap());
-        assert!(rss > 0 && peak > 0, "{u:?}");
+        // SAFETY: sysconf reads a constant of the system.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+        assert!(rss > 1 << 20, "{u:?}");
+        assert!(rss <= peak + page, "{u:?}");
+    }
+
+    /// The share is CPU seconds over the seconds run.
+    #[test]
+    fn the_share_is_cpu_over_time() {
+        let u = Usage {
+            cpu_s: Some(3.0),
+            ..Default::default()
+        };
+        assert_eq!(u.share(2.0), Some(1.5));
+        assert_eq!(Usage::default().share(2.0), None);
     }
 }

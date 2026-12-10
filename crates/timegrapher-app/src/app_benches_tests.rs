@@ -578,3 +578,27 @@ fn the_soak_log_notes_each_bench() {
     drop(app);
     let _ = std::fs::remove_dir_all(&b);
 }
+
+/// The soak log writes one line once [`crate::soak::EVERY`] has passed
+/// since the last, and none before.
+#[test]
+fn the_soak_log_writes_a_line_each_interval() {
+    let b = base("soak-tick");
+    std::fs::create_dir_all(&b).unwrap();
+    let path = b.join("soak.jsonl");
+    let app = std::sync::Mutex::new(two_benches());
+    let mut soak = crate::soak::Soak::to(path.clone());
+    let t = Instant::now();
+    let lines = || std::fs::read_to_string(&path).map_or(0, |s| s.lines().count());
+    soak.tick(&app, t);
+    assert_eq!(lines(), 0, "too soon");
+    let next = t + crate::soak::EVERY;
+    soak.tick(&app, next);
+    assert_eq!(lines(), 1);
+    soak.tick(&app, next);
+    assert_eq!(lines(), 1, "once per interval");
+    soak.tick(&app, next + crate::soak::EVERY);
+    assert_eq!(lines(), 2);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+}

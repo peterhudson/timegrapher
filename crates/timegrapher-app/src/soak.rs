@@ -112,14 +112,14 @@ impl Soak {
         }
     }
 
-    /// Add a line if [`EVERY`] has passed since the last.
-    pub(crate) fn tick(&mut self, app: &Mutex<TimegrapherApp>) {
-        if self.noted.elapsed() < EVERY {
+    /// Add a line if [`EVERY`] has passed since the last, at `now`.
+    pub(crate) fn tick(&mut self, app: &Mutex<TimegrapherApp>, now: Instant) {
+        if now.saturating_duration_since(self.noted) < EVERY {
             return;
         }
         let rows = crate::pump::lock(app).soak_rows();
         let frames = std::mem::take(&mut *FRAMES.lock().unwrap_or_else(|e| e.into_inner()));
-        let line = self.line(&rows, frames, Instant::now());
+        let line = self.line(&rows, frames, now);
         self.write(&line);
     }
 
@@ -158,7 +158,7 @@ impl Soak {
             "t_s": run_s,
             "cpu_s": u.cpu_s,
             // Cores' worth of CPU over the run so far.
-            "cpu_share": u.cpu_s.map(|c| c / run_s.max(f64::EPSILON)),
+            "cpu_share": u.share(run_s),
             "rss_bytes": u.rss_bytes,
             "peak_rss_bytes": u.peak_bytes,
             "frames": frames.len(),
@@ -213,6 +213,65 @@ impl Soak {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A row for `station`, listening or not, its take holding `kept_s`.
+    fn row(listening: bool, kept_s: f64) -> BenchRow {
+        BenchRow {
+            station: "Station 1".into(),
+            input: "A Mic".into(),
+            listening,
+            kept_s,
+            counts: InputCounts::default(),
+        }
+    }
+
+    /// What a line says of its one bench's time listened and recovered.
+    fn heard(soak: &mut Soak, r: BenchRow, at: Instant) -> (f64, Option<f64>) {
+        let line = soak.line(&[r], Vec::new(), at);
+        let b = &line["benches"][0];
+        (
+            b["listened_s"].as_f64().unwrap_or(-1.0),
+            b["recovered"].as_f64(),
+        )
+    }
+
+    /// A station's time listened runs from when the log first saw it
+    /// listening: an input that stalls shows its recovered share falling
+    /// (0.0 over a minute that kept nothing); a station that stops, or a
+    /// new take (its take holds less), starts it again.
+    #[test]
+    fn time_listened_starts_again_only_when_it_should() {
+        let mut soak = Soak::to(PathBuf::from("unused"));
+        let t = Instant::now();
+        let min = |n: u64| t + Duration::from_secs(60 * n);
+        assert_eq!(heard(&mut soak, row(true, 0.0), t), (0.0, None));
+        // A minute stalled: nothing more kept.
+        assert_eq!(heard(&mut soak, row(true, 0.0), min(1)), (60.0, Some(0.0)));
+        assert_eq!(
+            heard(&mut soak, row(true, 60.0), min(2)),
+            (120.0, Some(0.5))
+        );
+        // Stopped, then listening again: from then on.
+        assert_eq!(heard(&mut soak, row(false, 60.0), min(3)), (-1.0, None));
+        assert_eq!(heard(&mut soak, row(true, 60.0), min(4)), (0.0, None));
+        assert_eq!(
+            heard(&mut soak, row(true, 120.0), min(5)),
+            (60.0, Some(1.0))
+        );
+        // A new take: from then on.
+        assert_eq!(heard(&mut soak, row(true, 10.0), min(6)), (0.0, None));
+        assert_eq!(heard(&mut soak, row(true, 70.0), min(7)), (60.0, Some(1.0)));
+    }
+
+    /// The 95th percentile of the frames: of 1 to 100 ms, 95 ms.
+    #[test]
+    fn the_frames_95th_percentile() {
+        let mut soak = Soak::to(PathBuf::from("unused"));
+        let frames: Vec<f32> = (1..=100).rev().map(|ms| ms as f32).collect();
+        let line = soak.line(&[], frames, Instant::now());
+        assert_eq!(line["frame_ms_p95"], 95.0);
+        assert_eq!(line["frame_ms_max"], 100.0);
+    }
 
     /// Each line is added to the end of the file, one JSON value a line.
     #[test]

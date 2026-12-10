@@ -159,7 +159,7 @@ fn run(app: &Mutex<TimegrapherApp>, stop: &AtomicBool) {
         };
         awake.hold(want_awake);
         if let Some(s) = soak.as_mut() {
-            s.tick(app);
+            s.tick(app, Instant::now());
         }
         behind = taken > 0 && started.elapsed() >= crate::app::PUMP_BUDGET;
         blocks += taken;

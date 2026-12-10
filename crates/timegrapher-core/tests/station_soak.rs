@@ -185,7 +185,7 @@ fn note(t0: Instant, benches: &[Bench], rate: u32) -> serde_json::Value {
         "rate": rate,
         "cpu_s": cpu_s,
         // Cores' worth of CPU over the run so far.
-        "cpu_share": cpu_s.map(|c| c / t0.elapsed().as_secs_f64()),
+        "cpu_share": u.share(t0.elapsed().as_secs_f64()),
         "rss_bytes": u.rss_bytes,
         "peak_rss_bytes": u.peak_bytes,
         "recorded_s": benches.iter().map(|b| b.station.recorded_s()).fold(f64::INFINITY, f64::min),
