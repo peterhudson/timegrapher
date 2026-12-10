@@ -5,6 +5,7 @@
 
 use super::tests::{painted_text, themed};
 use super::*;
+use crate::app::menus::MenuCommand;
 use crate::app::recording::opening::OpenFor;
 use timegrapher_core::synth::{generate, SynthConfig};
 
@@ -244,8 +245,9 @@ fn a_take_that_fails_to_open_leaves_no_tab() {
     app.plus_picked(app.plus_pick("coreaudio:b"));
     app.tab_pressed(tabs::TabPress::Bench(0));
     app.watches_view.view = View::Watches;
-    app.open_take_tab(empty);
-    assert!(app.message.is_some(), "it says why");
+    app.open_take_tab(empty.clone());
+    let why = format!("There are no WAV or FLAC files in {}.", empty.display());
+    assert_eq!(app.message, Some((why, true)), "it says why");
     assert_eq!((app.bench_count(), app.shown_at), (2, 0));
     assert_eq!(app.watches_view.view, View::Watches);
     assert!(app.benches().all(|b| !b.take_only));
@@ -295,4 +297,41 @@ fn a_take_tab_that_opened_stays() {
     app.bench.keeping.opened_path.clear();
     app.take_tab_settled();
     assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+}
+
+/// A take tab's refusal goes when another tab shows: it isn't true of a
+/// station's tab (Walter 192 on #3083).
+#[test]
+fn a_take_tabs_refusal_goes_with_it() {
+    let mut app = two();
+    app.open_take_tab(a_take("message", "Message"));
+    read_whole(&mut app);
+    app.new_take(NewTake::Positions, true);
+    assert_eq!(
+        app.message.as_ref().map(|m| m.0.as_str()),
+        Some(bench::TAKE_TAB_LISTENS_NOT)
+    );
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    assert_eq!(app.message, None);
+    // Another message stays as it was.
+    app.info_msg("Saved".into());
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    assert_eq!(app.message.as_ref().map(|m| m.0.as_str()), Some("Saved"));
+}
+
+/// New Session is greyed on a take's own tab, saying how to close it, so
+/// it leaves no empty tab named for the take (Walter 192 on #3083).
+#[test]
+fn new_session_is_greyed_on_a_take_tab() {
+    let mut app = two();
+    app.open_take_tab(a_take("session", "Session"));
+    read_whole(&mut app);
+    assert!(app.bench.recording.live.is_some(), "a take opened has one");
+    assert!(!app.menu_enabled(MenuCommand::NewSession));
+    let ctx = egui::Context::default();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        app.run_menu_command(ctx, MenuCommand::NewSession)
+    });
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    assert!(app.take_on_show().is_some(), "the take stays on show");
 }

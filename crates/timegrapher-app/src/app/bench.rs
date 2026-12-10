@@ -322,6 +322,14 @@ impl TimegrapherApp {
         };
         self.hidden.insert(back, was);
         self.shown_at = i;
+        // A take tab's refusal is that tab's, not true of the one now shown.
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|m| m.0 == TAKE_TAB_LISTENS_NOT)
+        {
+            self.message = None;
+        }
     }
 
     /// Take in the sound bench `i` (in tab order) has been sent and follow

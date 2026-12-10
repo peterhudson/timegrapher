@@ -14,6 +14,10 @@ pub(super) const OPENED_KEEP_HINT: &str =
 pub(super) const OPENED_STAYS_HINT: &str =
     "Nothing to save: this recording stays where it is on disk";
 
+/// New Session's hover, greyed, on a take's own tab.
+pub(super) const NEW_SESSION_TAKE_TAB: &str =
+    "This tab holds only its take. To close it, use × on its tab.";
+
 /// What a menu item does, whichever menu bar it is in. Its shortcut and
 /// both menu bars run it through [`TimegrapherApp::run_menu_command`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,7 +132,9 @@ impl TimegrapherApp {
             MenuCommand::Save => self.marks_unsaved() || (can_save && !saving && !self.streams()),
             MenuCommand::SaveAs => can_save && self.bench.session.saved_to().is_some() && !saving,
             MenuCommand::SaveAnalysisOnly => self.can_save_analysis(),
-            MenuCommand::NewSession => self.bench.recording.live.is_some(),
+            // A take's own tab holds its take alone: nothing to start
+            // afresh there.
+            MenuCommand::NewSession => self.bench.recording.live.is_some() && !self.bench.take_only,
             MenuCommand::RemoveMasks => !self.bench.take.masked.is_empty(),
             // The panes are the Bench's: dimmed in Watches.
             MenuCommand::Readings
@@ -278,7 +284,10 @@ impl TimegrapherApp {
             MenuCommand::NewSession,
             "New Session",
             NEW_SESSION_HINT,
-            "Nothing to clear yet: listen to a watch or open a recording first",
+            match self.bench.take_only {
+                true => NEW_SESSION_TAKE_TAB,
+                false => "Nothing to clear yet: listen to a watch or open a recording first",
+            },
         );
         ui.separator();
         self.menu_item(ui, MenuCommand::Quit, "Quit", "", "");
