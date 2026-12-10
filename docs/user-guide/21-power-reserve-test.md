@@ -195,5 +195,5 @@ movements built for it.
 
 ---
 
-Previous: [Complication Test](20c-complication-test.md) ·
+Previous: [Test Plans](20d-test-plans.md) ·
 Next: [The Watches View](22-watches-view.md)

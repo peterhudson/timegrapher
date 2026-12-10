@@ -79,6 +79,35 @@ Settle and Each Position are kept between runs, and shared with the other guided
 **Keep Measuring** the default; the positions measured so far keep their
 rows. Only the measured seconds in each position count.
 
+## On a Motorised Stand
+
+With a motorised stand picked and set up for the station
+([chapter 3c](03c-motorised-stand.md)), the stand turns the watch and
+you press nothing between positions.
+
+1. Put the watch in the clamp, then **New Test** and **Start Test** as
+   above.
+2. The stand turns the watch to the first position before the test
+   begins. The banner says "The stand is turning the watch to …. It
+   settles there, then is measured."
+3. Each move ends with the servos' torque off, so the watch settles and
+   is measured as if you had turned it by hand.
+4. Once a position is measured, the stand turns the watch on to the
+   next.
+
+- **Into Dial Up or Dial Down** the stand rotates first, then tilts;
+  leaving them, it tilts back first.
+- **The stand is read back** as each measurement starts and ends. If
+  either servo moved more than 1° while a position was measured, or
+  couldn't be read, a note under the table says so for that position.
+  The note isn't yet kept with the saved take.
+- **Stop Test**, the test's end and quitting stop a move where the stand
+  is, torque off.
+- **If the stand can't turn the watch**, such as a position outside its
+  limits or the controller unplugged, nothing more moves. The banner
+  says "The stand can't turn the watch for this test." and why, and the
+  test goes on by hand from there.
+
 ## The Table
 
 | Mark | Part | What it shows |
