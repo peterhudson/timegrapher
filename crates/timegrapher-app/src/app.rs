@@ -3053,6 +3053,7 @@ impl eframe::App for TimegrapherApp {
         }
 
         crate::pump::timed("poll", || self.poll());
+        self.take_tab_settled();
         self.tend_hidden_benches();
         self.tend_hearing();
 
@@ -3312,6 +3313,10 @@ mod bench_layout_tests;
 #[cfg(test)]
 #[path = "app_tabs_tests.rs"]
 mod tabs_tests;
+
+#[cfg(test)]
+#[path = "app_take_tab_tests.rs"]
+mod take_tab_tests;
 
 #[cfg(test)]
 #[path = "app_listen_tests.rs"]
