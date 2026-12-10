@@ -20,6 +20,26 @@ pub const CHECK_DEG: f64 = 45.0;
 /// the tilt's + turns the dial to face your left).
 pub const JOG_NAMES: [[&str; 2]; 2] = [[ANTICLOCKWISE, CLOCKWISE], [DIAL_RIGHT, DIAL_LEFT]];
 
+/// The jog buttons' names on a stand built differently (variant B, S8):
+/// each servo's − way then its + way, by the sign of the angle Teach's
+/// rows show, since no one has checked which way a servo turns the watch
+/// there (Hugh 154 on #3073).
+pub const TEACH_JOG_NAMES: [[&str; 2]; 2] = [[MINUS, PLUS], [MINUS, PLUS]];
+
+/// A − way's button on a stand built differently.
+pub const MINUS: &str = "−";
+/// A + way's button on a stand built differently.
+pub const PLUS: &str = "+";
+
+/// The jog buttons' names for a stand: [`TEACH_JOG_NAMES`] for one taught
+/// position by position, else [`JOG_NAMES`].
+pub fn jog_names(taught: bool) -> [[&'static str; 2]; 2] {
+    match taught {
+        true => TEACH_JOG_NAMES,
+        false => JOG_NAMES,
+    }
+}
+
 /// The rotation's − way's button.
 pub const ANTICLOCKWISE: &str = "Anticlockwise";
 /// The rotation's + way's button.
@@ -201,8 +221,9 @@ pub fn reach(limits: &StandLimits, names: PositionNames) -> Result<Vec<String>, 
 /// The button that brings a servo, set up as `axis` and reading `raw`,
 /// back between its limits, if it stands outside them: back toward the
 /// low limit is the + way, toward the high one the − way
-/// ([`back_toward_high`] picks which).
-fn way_back(axis: &Axis, raw: u16) -> Option<&'static str> {
+/// ([`back_toward_high`] picks which). Gives whether that is the + way,
+/// and its button's name in `names`.
+fn way_back(axis: &Axis, raw: u16, names: [[&'static str; 2]; 2]) -> Option<(bool, &'static str)> {
     let Reading::Outside {
         past_high_deg,
         short_of_low_deg,
@@ -212,18 +233,22 @@ fn way_back(axis: &Axis, raw: u16) -> Option<&'static str> {
     };
     let high = back_toward_high(axis, raw, past_high_deg, short_of_low_deg);
     let k = CHECKS.iter().position(|r| *r == axis.role()).unwrap_or(0);
-    Some(JOG_NAMES[k][usize::from(!high)])
+    Some((!high, names[k][usize::from(!high)]))
 }
 
 /// Whether a jog of `step_deg` on a servo set up as `axis` and reading
 /// `raw` is refused, and why: from outside its limits only the way back
-/// [`way_back`] names is taken, never on into the gap (Walter 187).
-pub(super) fn jog_from_gap(axis: &Axis, raw: u16, step_deg: f64) -> Result<(), String> {
-    let Some(button) = way_back(axis, raw) else {
+/// [`way_back`] names is taken, never on into the gap (Walter 187). The
+/// buttons are named from `names`.
+pub(super) fn jog_from_gap(
+    axis: &Axis,
+    raw: u16,
+    step_deg: f64,
+    names: [[&'static str; 2]; 2],
+) -> Result<(), String> {
+    let Some((plus, button)) = way_back(axis, raw, names) else {
         return Ok(());
     };
-    let k = CHECKS.iter().position(|r| *r == axis.role()).unwrap_or(0);
-    let plus = JOG_NAMES[k][1] == button;
     match (step_deg > 0.0) == plus {
         true => Ok(()),
         false => Err(format!(
@@ -543,17 +568,19 @@ impl SetUp {
     /// Whether the stand, set up before, now lies outside its limits:
     /// both servos are read, and a reading in the gap gives the words that
     /// ask the user to jog it back (#3030, After power-off or a hand move).
-    /// `name` is the stand's name.
+    /// `name` is the stand's name. A stand taught position by position
+    /// names its buttons as Teach does ([`jog_names`]).
     pub fn outside(&mut self, name: &str) -> Result<Option<String>, String> {
         let Some(s) = self.kept() else {
             return Ok(None);
         };
+        let names = jog_names(!s.taught.is_empty());
         for (role, servo) in [(Role::Rotation, &s.rotation), (Role::Tilt, &s.tilt)] {
             let Some(axis) = servo.axis(role) else {
                 continue;
             };
             let raw = self.bench.raw(servo.bus_id)?;
-            if let Some(button) = way_back(&axis, raw) {
+            if let Some((_, button)) = way_back(&axis, raw, names) {
                 return Ok(Some(format!(
                     "{name} is outside its limits, probably turned by hand while off. Press \
                      {button} to bring the {} back between them.",

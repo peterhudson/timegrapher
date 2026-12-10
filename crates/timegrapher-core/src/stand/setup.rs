@@ -331,7 +331,8 @@ impl SetUp {
         let step = match servo.axis(role) {
             Some(axis) => {
                 let raw = self.bench.raw(servo.bus_id)?;
-                check::jog_from_gap(&axis, raw, step_deg)?;
+                let names = check::jog_names(!s.taught.is_empty());
+                check::jog_from_gap(&axis, raw, step_deg, names)?;
                 step_deg
             }
             None => {

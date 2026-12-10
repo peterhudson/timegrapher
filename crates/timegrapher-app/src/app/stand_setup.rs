@@ -39,7 +39,7 @@ use checks::{check_step, finished_lines, finished_step, limits_step, outside_ste
 
 #[path = "stand_teach.rs"]
 mod teach;
-use teach::{differently_button, taught_finished_step, teach_step, TEACH_STEPS};
+use teach::{differently_button, taught_finished_step, teach_step, TEACH_JOGS, TEACH_STEPS};
 
 /// What the sheet asks its thread to do.
 #[derive(Debug, PartialEq)]

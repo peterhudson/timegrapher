@@ -7,7 +7,7 @@
 //! ([`timegrapher_core::stand::setup`]); these only show them and ask.
 
 use super::*;
-use timegrapher_core::stand::setup::angle_words;
+use timegrapher_core::stand::setup::{angle_words, MINUS, PLUS};
 
 /// The steps of a stand built differently, as the sheet's header names
 /// them.
@@ -24,8 +24,9 @@ const TEACH_WORDS: &str = "Jog the stand to each position and press Save Here.";
 
 const SAVE_HINT: &str = "Keep where the stand is now as this position";
 
-const FINISH_HINT: &str = "Keep the positions saved. Then each servo turns to the middle of the \
-     range it was taught over, the tilt first.";
+const FINISH_HINT: &str = "Keep the positions saved. Then a servo whose encoder seam lies inside \
+     the range it was taught over turns to the middle of that range, the tilt first; a servo whose \
+     seam lies outside it stays where it is.";
 
 /// Teach's jog buttons: by the sign of the angle the rows show, since on
 /// a stand built differently no one has checked which way a servo turns
@@ -36,11 +37,11 @@ pub(super) const TEACH_JOGS: Jogs = [
         "Rotation",
         [
             (
-                "−",
+                MINUS,
                 "Turn the rotation servo so its angle in the rows below goes down (←)",
             ),
             (
-                "+",
+                PLUS,
                 "Turn the rotation servo so its angle in the rows below goes up (→)",
             ),
         ],
@@ -50,11 +51,11 @@ pub(super) const TEACH_JOGS: Jogs = [
         "Tilt",
         [
             (
-                "−",
+                MINUS,
                 "Turn the tilt servo so its angle in the rows below goes down (↓)",
             ),
             (
-                "+",
+                PLUS,
                 "Turn the tilt servo so its angle in the rows below goes up (↑)",
             ),
         ],

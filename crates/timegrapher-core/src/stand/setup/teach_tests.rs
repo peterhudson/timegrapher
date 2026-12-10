@@ -264,16 +264,16 @@ fn a_jog_that_would_leave_too_little_of_a_turn_is_refused_and_moves_nothing() {
     let before = kept(&p).rotation.limits_deg.unwrap();
     let at = position(&bus, HIGH);
     let e = s.jog(Role::Rotation, 15.0).unwrap_err();
-    let slack = crate::stand::geometry::EDGE_SLACK_DEG;
-    let deg = angles_of_now(&s)[0] + 15.0 + 2.0 * slack;
+    let turned = angles_of_now(&s)[0];
     assert_eq!(
         e,
         format!(
-            "the rotation can't turn further this way: it would then turn through {deg:.0}° \
-             since teaching started, and it must leave at least 10° of its turn unused. Jog it \
-             the other way round"
+            "the rotation can't turn further this way: it has turned through {turned:.0}° since \
+             teaching started, and it can turn through at most 348°. Take a smaller step, or \
+             reach the position the other way round"
         )
     );
+    assert_eq!(MOST_TURN_DEG, 348.0);
     assert_eq!(position(&bus, HIGH), at, "nothing moved");
     assert_eq!(kept(&p).rotation.limits_deg, Some(before), "nothing kept");
     // The other way still goes, and H3 saves where it is.
@@ -300,6 +300,33 @@ fn a_sheet_closed_far_from_what_was_saved_goes_on_at_the_true_angle() {
         let back = angles_of_now(&s)[1];
         assert!((back - wound).abs() < 1.0, "{start}: {back} for {wound}");
     }
+}
+
+/// Felix 43 on #3073: a taught stand turned by hand opens on the outside
+/// prompt, which names Teach's buttons, never the reference design's.
+#[test]
+fn a_taught_stand_turned_by_hand_names_teachs_buttons_to_bring_it_back() {
+    let p = scratch("by-hand");
+    let (bus, mut s) = teaching([2048, 2048], &p);
+    s.teach(Position::H12).unwrap();
+    drop(s);
+    // The tilt sags 30° up, past its high limit, with the torque off.
+    assert!(bus.bus().turn_by_hand(LOW, 2048 + 341));
+    let mut s = set_up_over(&bus, &p);
+    assert_eq!(
+        s.outside("Stand B").unwrap().as_deref(),
+        Some(
+            "Stand B is outside its limits, probably turned by hand while off. Press − to bring \
+             the tilt back between them."
+        )
+    );
+    s.keep_roles(PROTOTYPE).unwrap();
+    let e = s.jog(Role::Tilt, 1.0).unwrap_err();
+    assert_eq!(
+        e,
+        "that way takes the tilt further from its limits: press − to bring it back between them"
+    );
+    s.jog(Role::Tilt, -15.0).unwrap();
 }
 
 #[test]

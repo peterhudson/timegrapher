@@ -30,6 +30,11 @@ use crate::stand::geometry::{
 };
 use crate::stand::store::Taught;
 
+/// The most a servo of a stand built differently turns through while it
+/// is taught, degrees: its limits, one [`EDGE_SLACK_DEG`] past each end,
+/// must leave [`MIN_GAP_DEG`] of the turn.
+pub const MOST_TURN_DEG: f64 = 360.0 - MIN_GAP_DEG - 2.0 * EDGE_SLACK_DEG;
+
 /// One row of the positions a stand built differently is taught: saved,
 /// with both servos' angles from where teaching started (rotation then
 /// tilt), or not yet.
@@ -201,11 +206,11 @@ impl SetUp {
         }
         if let Err(LimitsError::GapTooSmall { .. }) = Limits::new(wide[0], wide[1]) {
             return Err(format!(
-                "the {} can't turn further this way: it would then turn through {:.0}° since \
-                 teaching started, and it must leave at least {MIN_GAP_DEG:.0}° of its turn \
-                 unused. Jog it the other way round",
+                "the {} can't turn further this way: it has turned through {:.0}° since \
+                 teaching started, and it can turn through at most {MOST_TURN_DEG:.0}°. Take a \
+                 smaller step, or reach the position the other way round",
                 role_words(role).to_lowercase(),
-                wide[1] - wide[0]
+                high - low - 2.0 * EDGE_SLACK_DEG
             ));
         }
         self.keep(|kept| {
@@ -249,8 +254,10 @@ impl SetUp {
 
     /// Finish, on a stand built differently: keep the limits that hold
     /// every position taught and where the stand stands, then put each
-    /// servo's seam in the middle of its gap (the tilt first). The stand
-    /// ends at the middle of its limits. Refused with nothing taught.
+    /// servo's seam in the middle of its gap (the tilt first). A servo
+    /// whose seam lay inside its limits ends at their middle; one whose
+    /// seam already lay in its gap doesn't move. Refused with nothing
+    /// taught.
     /// Gives the words for each position not taught.
     pub fn finish_taught(&mut self, names: PositionNames) -> Result<Vec<String>, String> {
         let (here, _) = self.taught_here()?;

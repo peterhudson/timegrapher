@@ -210,3 +210,24 @@ fn finish_waits_for_a_position_saved() {
     }
     assert!(asks(&asked).is_empty(), "nothing saved: Finish is greyed");
 }
+
+#[test]
+fn a_taught_stand_outside_its_limits_shows_teachs_jog_words() {
+    let (mut s, _asked, answer) = StandSetup::new("t".into());
+    answer
+        .send(Answer::Outside(Ok(Some(
+            "Stand A is outside its limits, probably turned by hand while off. Press − to bring \
+             the tilt back between them."
+                .into(),
+        ))))
+        .unwrap();
+    answer.send(Answer::WasTaught(true)).unwrap();
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
+    s.poll();
+    assert_eq!(s.step, Step::Outside);
+    let (texts, _, _) = drawn(s, Vec2::new(1000.0, 1000.0));
+    assert!(texts.iter().any(|t| t == "+"), "{texts:?}");
+    for words in ["Dial Right", "Clockwise"] {
+        assert!(!texts.iter().any(|t| t == words), "{words} in {texts:?}");
+    }
+}
