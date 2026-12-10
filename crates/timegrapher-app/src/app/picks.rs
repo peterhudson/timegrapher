@@ -62,7 +62,7 @@ impl TimegrapherApp {
     }
 
     /// Open the recording or folder picked in Open's dialog, or ask first.
-    fn open_picked(&mut self, p: PathBuf) {
+    pub(super) fn open_picked(&mut self, p: PathBuf) {
         self.bench.recording.file_path = p.display().to_string();
         self.bench.recording.input = Input::File;
         match self.open_ask_for(&p) {

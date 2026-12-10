@@ -730,9 +730,10 @@ impl TimegrapherApp {
                 ui_b.ctx().request_repaint(); // so the count starts unprompted
             }
             let armed = tap.1;
-            if ui_b
+            let refused = self.mic_refused();
+            let listen = ui_b
                 .add_enabled_ui(
-                    !self.running() && self.bench.recording.batch.is_none(),
+                    !self.running() && self.bench.recording.batch.is_none() && refused.is_none(),
                     |ui| {
                         theme::icon_button(
                             ui,
@@ -746,10 +747,13 @@ impl TimegrapherApp {
                     },
                 )
                 .inner
-                .on_hover_text(hint)
-                .clicked()
-                && armed
-            {
+                .on_hover_text(hint);
+            // A take's own tab says why it doesn't listen.
+            let listen = match refused {
+                Some(why) => listen.on_disabled_hover_text(why),
+                None => listen,
+            };
+            if listen.clicked() && armed {
                 if closes {
                     // A ▶ beside a recording opened reads as playing it:
                     // closing it is asked about first (#2108).
@@ -1672,7 +1676,8 @@ impl TimegrapherApp {
         // stops once its sound is asked about; never over a test.
         let over =
             kind == NewTake::Listen || self.test_listening() || !self.bench.recording.quick_listen;
-        if self.behind_save(move |a| a.new_take(kind, asked))
+        if self.refuse_mic()
+            || self.behind_save(move |a| a.new_take(kind, asked))
             || self.saving_busy()
             || (self.running() && over)
             || self.opening_input()

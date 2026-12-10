@@ -21,17 +21,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use timegrapher_core::session::Position as StandPosition;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::turn::Turner;
+use timegrapher_core::stop::Stop;
 
 /// Why the stand stops when listening stops under its test.
 const LISTENING_STOPPED: &str = "listening stopped";
 
 /// What a test asks of its stand: core's [`Turner`], or one in a test.
 pub(crate) trait Drive: Send {
-    /// Turn the watch to `p`, waiting until it is there, torque off.
-    fn turn(&mut self, p: StandPosition) -> Result<(), String>;
+    /// Turn the watch to `stop`, a named position, a dial stop or typed
+    /// angles (#3062), waiting until it is there, torque off.
+    fn turn(&mut self, stop: Stop) -> Result<(), String>;
     /// A reading starts: both servos read.
     fn reading_starts(&mut self) -> Result<(), String>;
     /// The reading of the position labelled `label` ends: core's note
@@ -40,8 +41,8 @@ pub(crate) trait Drive: Send {
 }
 
 impl Drive for Turner {
-    fn turn(&mut self, p: StandPosition) -> Result<(), String> {
-        Turner::turn(self, p)
+    fn turn(&mut self, stop: Stop) -> Result<(), String> {
+        Turner::turn(self, stop)
     }
     fn reading_starts(&mut self) -> Result<(), String> {
         Turner::reading_starts(self)
@@ -54,7 +55,7 @@ impl Drive for Turner {
 /// What the test asks its stand's thread to do.
 #[derive(Debug, PartialEq)]
 enum Ask {
-    Turn(StandPosition),
+    Turn(Stop),
     Start,
     /// End the reading open: of step `step`, labelled `label`, to note;
     /// `None` for one given up (Restart, Pause), whose note isn't kept.
@@ -90,7 +91,7 @@ fn run(
     };
     for ask in asks {
         let answer = match ask {
-            Ask::Turn(p) => match stand.turn(p) {
+            Ask::Turn(stop) => match stand.turn(stop) {
                 Ok(()) => Answer::Arrived,
                 Err(e) => Answer::Failed(e),
             },
@@ -214,7 +215,7 @@ impl TimegrapherApp {
             return;
         };
         test.stand_moving = true;
-        stand.ask(Ask::Turn(test.position().core()));
+        stand.ask(Ask::Turn(test.position().core().into()));
         self.bench.test.stand = Some(stand);
     }
 
@@ -284,7 +285,7 @@ impl TimegrapherApp {
         if phase == guided::Phase::Turn && !test.stand_moving {
             if let Some(next) = test.next_position() {
                 test.stand_moving = true;
-                stand.ask(Ask::Turn(next.core()));
+                stand.ask(Ask::Turn(next.core().into()));
             }
         }
     }
