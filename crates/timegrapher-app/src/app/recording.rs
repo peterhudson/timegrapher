@@ -172,8 +172,9 @@ impl TimegrapherApp {
             .device
             .as_ref()
             .is_some_and(|d| self.bench.recording.devices.iter().any(|x| &x.id == d));
-        if !there {
-            self.bench.recording.device = self.first_free_mic(self.bench.station);
+        // A take's own tab has no microphone to keep or pick.
+        if let Some(station) = self.shown_station().filter(|_| !there) {
+            self.bench.recording.device = self.first_free_mic(station);
         }
     }
 

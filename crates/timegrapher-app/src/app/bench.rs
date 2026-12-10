@@ -12,6 +12,14 @@
 
 use super::*;
 
+/// Why a take's own tab doesn't listen, said where a way to listen is
+/// greyed or refused on it: with another tab open, and alone (Hugh 157).
+pub(super) const TAKE_TAB_LISTENS_NOT: [&str; 2] = [
+    "This tab shows a take and has no microphone. To listen, pick a station's tab or a \
+     microphone in +.",
+    "This tab shows a take and has no microphone. To listen, pick a microphone in +.",
+];
+
 /// Everything that belongs to the take on one bench.
 pub(super) struct Bench {
     /// How the strip and charts look and follow.
@@ -40,8 +48,19 @@ pub(super) struct Bench {
     /// (`WatchesView::picked`); this is put there when it shows.
     pub(super) picked: watches_view::Picked,
     /// The station this bench listens for, in the app's list of stations
-    /// (#1862, #3030).
+    /// (#1862, #3030). On a take's own tab ([`Self::take_only`]) it is 0
+    /// and stands for no station: nothing reads it as the bench's.
     pub(super) station: usize,
+    /// A bench opened on a take alone, from "+" › Open a Take… (#1862,
+    /// M8b): it shows the take and belongs to no station. It never opens
+    /// a microphone ([`TimegrapherApp::mic_refused`]), no station counts
+    /// it as its bench, and closing it keeps nothing for a station.
+    pub(super) take_only: bool,
+    /// On a take's own tab until its take first shows: the tab and view
+    /// shown before it opened, to go back to if the open fails or is
+    /// called off. A take tab with no take goes whenever it is let go
+    /// ([`TimegrapherApp::take_tab_settled`]).
+    pub(super) back_to: Option<(usize, View)>,
 }
 
 impl Bench {
@@ -96,7 +115,14 @@ impl Bench {
                 unsorted: false,
             },
             station: 0,
+            take_only: false,
+            back_to: None,
         }
+    }
+
+    /// The bench listening for station `i`: a take's own tab never is.
+    pub(super) fn listens_for(&self, i: usize) -> bool {
+        !self.take_only && self.station == i
     }
 }
 
@@ -165,14 +191,14 @@ impl TimegrapherApp {
 
     /// The bench listening for station `i`, if one is.
     pub(super) fn bench_of_station(&self, i: usize) -> Option<&Bench> {
-        self.benches().find(|b| b.station == i)
+        self.benches().find(|b| b.listens_for(i))
     }
 
     /// Station `i`'s microphone, to change: the one picked on the bench
     /// listening for it, else the one the station keeps.
     pub(super) fn station_mic_mut(&mut self, i: usize) -> &mut Option<String> {
         let bench = std::iter::once(&mut self.bench).chain(&mut self.hidden);
-        match bench.into_iter().find(|b| b.station == i) {
+        match bench.into_iter().find(|b| b.listens_for(i)) {
             Some(b) => &mut b.recording.device,
             None => &mut self.stations[i].mic,
         }
@@ -225,6 +251,15 @@ impl TimegrapherApp {
                 .clone()
                 .unwrap_or_else(|| self.bench.panes_view.kept()),
         );
+        let i = self.push_bench(b);
+        applog::info(&format!("bench added for {}", self.station_title(station)));
+        Some(i)
+    }
+
+    /// Put `b` last in tab order, not shown, read with the Settle,
+    /// Measure, Ten Positions and Average Over set now. Returns where it
+    /// sits.
+    fn push_bench(&mut self, mut b: Bench) -> usize {
         b.session.set_settle_s(self.bench.session.settle_len());
         b.test.guided_measure_s = self.bench.test.guided_measure_s;
         b.test.ten_positions = self.bench.test.ten_positions;
@@ -232,8 +267,48 @@ impl TimegrapherApp {
         self.hidden.push(b);
         let i = self.bench_count() - 1;
         self.with_bench(i, |a| a.set_average(average_s));
-        applog::info(&format!("bench added for {}", self.station_title(station)));
-        Some(i)
+        i
+    }
+
+    /// A new bench for a take's own tab ([`Bench::take_only`]), to open
+    /// `take` in, last in tab order and not shown ([`Self::push_bench`]),
+    /// its panes laid out as the bench on show's. Returns where it sits.
+    pub(super) fn add_take_bench(&mut self, take: &Path) -> usize {
+        let mut b = Bench::new(
+            self.bench.recording.devices.clone(),
+            Some(&take.to_path_buf()),
+        );
+        b.recording.device = None;
+        b.recording.devices_listed = self.bench.recording.devices_listed;
+        b.take_only = true;
+        b.panes_view = pane_view::PaneView::from_kept(self.bench.panes_view.kept());
+        let i = self.push_bench(b);
+        applog::info("bench added for a take of its own");
+        i
+    }
+
+    /// The station the bench on show listens for: none on a take's own
+    /// tab.
+    pub(super) fn shown_station(&self) -> Option<usize> {
+        (!self.bench.take_only).then_some(self.bench.station)
+    }
+
+    /// Why the bench on show can't open a microphone, if it can't: a
+    /// take's own tab never listens (#1862, M8b). Every way to listen
+    /// asks this first; opening the input asks it again.
+    pub(super) fn mic_refused(&self) -> Option<&'static str> {
+        let alone = usize::from(self.bench_count() < 2);
+        self.bench.take_only.then_some(TAKE_TAB_LISTENS_NOT[alone])
+    }
+
+    /// Whether the bench on show refuses to open a microphone
+    /// ([`Self::mic_refused`]); the status line says why when it does.
+    pub(super) fn refuse_mic(&mut self) -> bool {
+        let why = self.mic_refused();
+        if let Some(why) = why {
+            self.info_msg(why.into());
+        }
+        why.is_some()
     }
 
     /// Show bench `i` (in tab order); the one on show till now waits in its
@@ -251,6 +326,14 @@ impl TimegrapherApp {
         };
         self.hidden.insert(back, was);
         self.shown_at = i;
+        // A take tab's refusal is that tab's, not true of the one now shown.
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|m| TAKE_TAB_LISTENS_NOT.contains(&m.0.as_str()))
+        {
+            self.message = None;
+        }
     }
 
     /// Take in the sound bench `i` (in tab order) has been sent and follow

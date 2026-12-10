@@ -751,3 +751,28 @@ fn from_the_gap_a_position_out_of_reach_says_the_servo_is_outside() {
     }
     assert_eq!(w.bus.bus().position(ROTATION), Some(gap));
 }
+
+/// Through the public call the app's stand thread makes (#3062, A1a):
+/// typed angles turn the stand as typed, and typed angles the limits
+/// miss move nothing, refused in the words that name the limit.
+#[test]
+fn the_public_turn_takes_any_stop() {
+    let (mut t, w, _) = wide();
+    t.turn(Stop::typed("Wrist Out", 30.0, 90.0).unwrap())
+        .unwrap();
+    let at = || [TILT, ROTATION].map(|id| w.bus.bus().position(id));
+    t.reading_starts().unwrap();
+    assert_eq!(t.reading_ends("Wrist Out"), None);
+    let before = at();
+    let refused = t
+        .turn(Stop::typed("Wrist Out", 0.0, 305.0).unwrap())
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "the stand's rotation servo can't reach Wrist Out: it needs +305°, and its limits stop \
+         at +300°"
+    );
+    assert_eq!(at(), before, "nothing moved");
+    // A named position still goes as it did.
+    t.turn(Position::CH).unwrap();
+}

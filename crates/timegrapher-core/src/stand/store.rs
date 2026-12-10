@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::feetech::MAX_ID;
 use super::geometry::{Axis, Direction, Limits, Role, Stand, COUNTS_PER_TURN};
 use super::port::ControllerKey;
+use super::setup::StandLimits;
 use crate::session::Position;
 
 /// The store's schema name.
@@ -38,7 +39,8 @@ pub(crate) struct ServoSettings {
     pub(crate) bus_id: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) direction: Option<Direction>,
-    /// The raw count at angle 0, the rest pose (Match).
+    /// The raw count at angle 0: the rest pose (Match), or on a stand
+    /// built differently where teaching started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) zero: Option<u16>,
     /// Low and high limits, degrees in the stand's frame.
@@ -109,6 +111,12 @@ pub(crate) struct StandSettings {
     pub(crate) tilt: ServoSettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) taught: Vec<Taught>,
+    /// Teaching is under way (#3030 variant B): My Stand Is Built
+    /// Differently was pressed and Finish hasn't kept the limits since, so
+    /// the stand is taught, not matched, and not set up, even before a
+    /// position is saved (Hugh 154, Felix 43). Finish and Match clear it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) teaching: bool,
 }
 
 /// Who a stand is: its controller and its two servos' bus IDs, lower ID
@@ -137,6 +145,7 @@ impl StandSettings {
             rotation: ServoSettings::new(rotation_id),
             tilt: ServoSettings::new(tilt_id),
             taught: Vec::new(),
+            teaching: false,
         }
     }
 
@@ -148,12 +157,45 @@ impl StandSettings {
         )
     }
 
-    /// The stand's geometry (variant A), once both servos are set up.
+    /// The stand's geometry (variant A), once both servos are set up. A
+    /// stand taught position by position (variant B) has none: its
+    /// positions are where it was taught, not the reference design's.
     pub(crate) fn stand(&self) -> Option<Stand> {
+        if self.taught_way() {
+            return None;
+        }
         Stand::new(
             self.rotation.axis(Role::Rotation)?,
             self.tilt.axis(Role::Tilt)?,
         )
+    }
+
+    /// Whether the stand is taught position by position rather than
+    /// matched to the reference design: being taught, or with a position
+    /// saved.
+    pub(crate) fn taught_way(&self) -> bool {
+        self.teaching || !self.taught.is_empty()
+    }
+
+    /// Whether the stand is set up either way: matched to the reference
+    /// design ([`StandSettings::stand`]), or taught position by position,
+    /// with Finish done since teaching last started, both servos' limits
+    /// kept and each seam in its gap, as Finish leaves them.
+    pub(crate) fn set_up(&self) -> bool {
+        if self.stand().is_some() {
+            return true;
+        }
+        let ready = |servo: &ServoSettings, role| servo.axis(role).is_some_and(|a| a.seam_in_gap());
+        !self.teaching
+            && !self.taught.is_empty()
+            && ready(&self.rotation, Role::Rotation)
+            && ready(&self.tilt, Role::Tilt)
+    }
+
+    /// Keep `limits` for both servos.
+    pub(crate) fn keep_limits(&mut self, limits: &StandLimits) {
+        self.rotation.limits_deg = Some(limits.rotation);
+        self.tilt.limits_deg = Some(limits.tilt);
     }
 
     /// The counts taught for `p`, if any.

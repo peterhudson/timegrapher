@@ -1,0 +1,555 @@
+//! Starting a take on a free station from Watches (#1862, M9): a watch
+//! picked while the bench on show listens is picked on a free station,
+//! New Take starts there, and with several stations Power Reserve Test
+//! asks which.
+
+use super::tests::{painted_text, queued_capture, themed};
+use super::*;
+
+/// Two inputs, a and b, a Watches folder holding Pepsi and Seiko, the
+/// first station on a with its tab on show and Unsorted Takes picked, a
+/// second station on b with no tab.
+fn two(tag: &str) -> (TimegrapherApp, PathBuf) {
+    let base = std::env::temp_dir().join(format!("otg-free-station-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let device = |id: &str, name: &str| InputDevice {
+        id: id.into(),
+        name: name.into(),
+        manufacturer: None,
+        is_default: false,
+        default_config: None,
+        supported: Vec::new(),
+    };
+    let mut app = TimegrapherApp::with_devices(
+        vec![
+            device("coreaudio:a", "A Mic"),
+            device("coreaudio:b", "B Mic"),
+        ],
+        None,
+    );
+    app.bench.recording.devices_listed = true;
+    app.bench.recording.device = Some("coreaudio:a".into());
+    app.add_station();
+    app.stations[1].mic = Some("coreaudio:b".into());
+    app.use_library(Some(base.join("Timegrapher Data")));
+    for name in ["Pepsi", "Seiko"] {
+        app.watches_view.watch_form = Some(watches::Form {
+            watch: library::Watch::new(name),
+            new: true,
+            error: None,
+        });
+        app.save_watch_form();
+    }
+    app.pick_unsorted();
+    app.watches_view.view = View::Watches;
+    (app, base)
+}
+
+fn watch_id(app: &TimegrapherApp, name: &str) -> String {
+    match &app.library {
+        Ok(Some(l)) => l
+            .watches
+            .iter()
+            .find(|e| e.watch.name == name)
+            .unwrap()
+            .watch
+            .id
+            .clone(),
+        _ => panic!("no library"),
+    }
+}
+
+/// The first station's bench, on show, listening to Pepsi.
+fn pepsi_listening(app: &mut TimegrapherApp, base: &Path) -> std::sync::mpsc::Sender<Event> {
+    app.list_pick(watch_id(app, "Pepsi"));
+    let tx = queued_capture(app, base);
+    assert!(app.running());
+    tx
+}
+
+/// Seiko picked in the list while the first station listens to Pepsi is
+/// picked on the second station, whose tab is added and shown behind
+/// the Watches view; the first keeps listening with Pepsi picked. Back
+/// on the first station's tab, Pepsi shows again.
+#[test]
+fn a_watch_picked_while_the_bench_listens_goes_to_a_free_station() {
+    let (mut app, base) = two("pick");
+    let _tx = pepsi_listening(&mut app, &base);
+    let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+    app.message = None;
+    app.list_pick(seiko.clone());
+    assert_eq!(app.message, None, "nothing refused");
+    assert_eq!((app.bench_count(), app.shown_station()), (2, Some(1)));
+    assert_eq!(app.watches_view.view, View::Watches, "the view stays");
+    assert_eq!(app.watches_view.watch_open.as_deref(), Some(seiko.as_str()));
+    assert!(!app.running(), "the second station isn't listening");
+    assert_eq!(app.new_take_why(), None);
+    let first = app.bench_at(0);
+    assert!(first.running(), "the first goes on listening");
+    assert_eq!(first.picked.watch.as_deref(), Some(pepsi.as_str()));
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    assert_eq!(app.watches_view.watch_open.as_deref(), Some(pepsi.as_str()));
+}
+
+/// With no station free (the second has no microphone), another watch
+/// picked over a take listening is refused as before, and New Take on
+/// the watch listening says every station is busy.
+#[test]
+fn with_no_free_station_the_pick_is_refused_as_before() {
+    let (mut app, base) = two("none-free");
+    app.stations[1].mic = None;
+    let _tx = pepsi_listening(&mut app, &base);
+    app.message = None;
+    app.list_pick(watch_id(&app, "Seiko"));
+    assert_eq!(
+        app.message.as_ref().map(|(m, _)| m.as_str()),
+        Some("Stop listening before picking another watch.")
+    );
+    assert_eq!((app.bench_count(), app.shown_station()), (1, Some(0)));
+    assert_eq!(
+        app.new_take_why().as_deref(),
+        Some("No station is free. Stop a take, or pick a microphone in +.")
+    );
+}
+
+/// A station with a tab but no microphone picked isn't free (Hugh 158):
+/// New Take doesn't name it, and the question greys it with why.
+#[test]
+fn a_tab_with_no_microphone_is_not_free() {
+    let (mut app, base) = two("tab-no-mic");
+    assert_eq!(app.add_bench(1), Some(1));
+    app.with_bench(1, |a| a.bench.recording.device = None);
+    let _tx = pepsi_listening(&mut app, &base);
+    let why = "Station 2 has no microphone. Pick one in Settings › Stations.";
+    assert_eq!(app.station_busy(1).as_deref(), Some(why));
+    assert_eq!(app.free_stations(), Vec::<usize>::new());
+    assert_eq!(app.new_take_on_words(), None);
+    assert_eq!(app.station_rows()[1].busy.as_deref(), Some(why));
+    // Shown, with none picked, it listens to the System Default as before.
+    app.show_bench(1);
+    assert_eq!(app.station_busy(1), None);
+}
+
+/// With one station, New Take's words are the Bench's as before: busy
+/// while it listens, nothing said beside the title while it is free.
+#[test]
+fn one_station_keeps_the_benchs_words() {
+    let base = std::env::temp_dir().join(format!("otg-free-station-one-{}", std::process::id()));
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    assert_eq!(app.new_take_why(), None);
+    assert_eq!(app.new_take_on_words(), None);
+    assert!(!app.reserve_asks());
+    let _tx = queued_capture(&mut app, &base);
+    assert_eq!(app.new_take_why(), app.watches_busy().map(str::to_string));
+    assert!(app.new_take_why().is_some());
+}
+
+/// A watch one station listens to isn't started again on another: New
+/// Take on its page names the station listening.
+#[test]
+fn new_take_on_a_watch_listening_names_its_station() {
+    let (mut app, base) = two("listening");
+    let _tx = pepsi_listening(&mut app, &base);
+    assert_eq!(
+        app.new_take_why().as_deref(),
+        Some("Station 1 is listening to this watch.")
+    );
+    // From the second station, the same watch's page says the same.
+    app.list_pick(watch_id(&app, "Seiko"));
+    app.list_pick(watch_id(&app, "Pepsi"));
+    assert_eq!(app.shown_station(), Some(1));
+    assert_eq!(
+        app.new_take_why().as_deref(),
+        Some("Station 1 is listening to this watch.")
+    );
+}
+
+/// The free stations: the bench on show's first, then those with a tab,
+/// then the rest; a station listening, or with no tab and no
+/// microphone, isn't free. Beside New Take's title, the first one.
+#[test]
+fn the_free_stations_come_in_one_order() {
+    let (mut app, base) = two("order");
+    app.add_station();
+    app.stations[2].mic = None;
+    assert_eq!(app.add_bench(1), Some(1));
+    assert_eq!(app.free_stations(), vec![0, 1]);
+    assert_eq!(
+        app.new_take_on_words().as_deref(),
+        Some("On Station 1 · A Mic")
+    );
+    assert_eq!(
+        app.station_busy(2).as_deref(),
+        Some("Station 3 has no microphone. Pick one in Settings › Stations.")
+    );
+    app.stations[2].mic = Some("coreaudio:c".into());
+    app.show_bench(1);
+    assert_eq!(app.free_stations(), vec![1, 0, 2]);
+    let _tx = app.with_bench(0, |a| queued_capture(a, &base));
+    assert_eq!(app.free_stations(), vec![1, 2]);
+    assert_eq!(
+        app.station_busy(0).as_deref(),
+        Some("Station 1 is listening.")
+    );
+}
+
+/// Power Reserve Test asks which station with several: each station
+/// in the list, named with its microphone, the busy one greyed with why.
+/// The one picked shows, with the watch picked on it, and the test is
+/// set up there.
+#[test]
+fn power_reserve_sets_up_on_the_station_picked() {
+    let (mut app, base) = two("reserve");
+    let pepsi = watch_id(&app, "Pepsi");
+    app.list_pick(pepsi.clone());
+    assert!(app.reserve_asks());
+    let rows = app.station_rows();
+    let titles: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|r| (r.title.as_str(), r.mic.as_str()))
+        .collect();
+    assert_eq!(titles, [("Station 1", "A Mic"), ("Station 2", "B Mic")]);
+    assert!(rows.iter().all(|r| r.busy.is_none()));
+    app.new_take_on(NewTake::PowerReserve, Some(1));
+    assert_eq!(app.shown_station(), Some(1));
+    assert_eq!(app.watches_view.view, View::Bench);
+    assert_eq!(app.watches_view.watch_open.as_deref(), Some(pepsi.as_str()));
+    assert_eq!(app.ready_test(), Some(NewTake::PowerReserve));
+    assert_eq!(app.bench.take.watch, "Pepsi");
+    // The first station, now listening, is greyed in the question.
+    app.show_bench(0);
+    let _tx = queued_capture(&mut app, &base);
+    let rows = app.station_rows();
+    assert_eq!(rows[0].busy.as_deref(), Some("Station 1 is listening."));
+}
+
+/// A take's own tab on show: New Take starts on the first free station,
+/// moving to its tab; with none free it stays greyed with the take tab's
+/// refusal, which points to +.
+#[test]
+fn new_take_from_a_take_tab_starts_on_a_free_station() {
+    let (mut app, base) = two("take-tab");
+    let pepsi = watch_id(&app, "Pepsi");
+    let i = app.add_take_bench(&base.join("a take"));
+    app.show_bench(i);
+    app.watches_view.pick_again(watches_view::Picked {
+        watch: Some(pepsi.clone()),
+        unsorted: false,
+    });
+    assert_eq!(app.shown_station(), None);
+    assert_eq!(app.new_take_why(), None);
+    app.new_take_on(NewTake::Positions, None);
+    assert_eq!(app.shown_station(), Some(0));
+    assert_eq!(app.watches_view.watch_open.as_deref(), Some(pepsi.as_str()));
+    assert_eq!(app.ready_test(), Some(NewTake::Positions));
+    // None free: greyed, and a press says why.
+    app.leave_ready_test();
+    app.stations[1].mic = None;
+    let _tx = queued_capture(&mut app, &base);
+    app.show_bench(i);
+    assert_eq!(
+        app.new_take_why().as_deref(),
+        Some(bench::TAKE_TAB_LISTENS_NOT[0])
+    );
+    app.message = None;
+    app.new_take_on(NewTake::Positions, None);
+    assert_eq!(app.shown_station(), None, "nothing moved");
+    assert_eq!(
+        app.message.as_ref().map(|(m, _)| m.as_str()),
+        Some(bench::TAKE_TAB_LISTENS_NOT[0])
+    );
+}
+
+/// In the Watches view, Power Reserve Test with several stations opens
+/// its question instead of starting; picking a station there sets the
+/// test up on it. Beside New Take's title, the station it starts on.
+#[test]
+fn the_power_reserve_button_asks_which_station() {
+    let (mut app, _base) = two("button");
+    app.list_pick(watch_id(&app, "Pepsi"));
+    let ctx = themed();
+    let frame = |app: &mut TimegrapherApp, t: f64, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(1280.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.watch_pane(ui));
+        })
+    };
+    let at = |out: &egui::FullOutput, text: &str| {
+        out.shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{text} not drawn:\n{}", painted_text(out)))
+    };
+    let click = |at: egui::Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        vec![egui::Event::PointerMoved(at), button(true), button(false)]
+    };
+    frame(&mut app, 0.0, Vec::new());
+    let out = frame(&mut app, 0.5, Vec::new());
+    assert!(painted_text(&out).contains("On Station 1 · A Mic"));
+    let reserve = at(&out, "Power Reserve Test");
+    frame(&mut app, 1.0, click(reserve));
+    assert_eq!(app.ready_test(), None, "asked, not started");
+    let out = frame(&mut app, 1.5, Vec::new());
+    assert!(painted_text(&out).contains(free_station::WHICH_STATION));
+    let second = at(&out, "Station 2 · B Mic");
+    frame(&mut app, 2.0, click(second));
+    assert_eq!(app.shown_station(), Some(1));
+    assert_eq!(app.ready_test(), Some(NewTake::PowerReserve));
+}
+
+/// A click on the Unsorted Takes row while the bench on show listens on
+/// Unsorted (a Quick Listen) shows its page: nothing moves, nothing is
+/// said, as a watch's own row does (Vernon 262).
+#[test]
+fn unsorted_clicked_while_its_quick_listen_listens_stays() {
+    let (mut app, base) = two("unsorted-own");
+    let _tx = queued_capture(&mut app, &base);
+    assert!(app.watches_view.unsorted_open && app.watches_view.watch_open.is_none());
+    app.message = None;
+    app.unsorted_clicked();
+    assert_eq!((app.bench_count(), app.shown_station()), (1, Some(0)));
+    assert_eq!(app.message, None);
+    assert!(app.watches_view.unsorted_open);
+}
+
+/// A test set up on a station not on show, waiting for Start Test, keeps
+/// that station busy, and its watch is that test's (Walter 194): another
+/// watch picked goes to a free station instead, and New Take on the
+/// test's watch names it. The bench on show's own set-up test stays New
+/// Take's to replace.
+#[test]
+fn a_test_set_up_on_another_station_keeps_it_busy() {
+    let (mut app, base) = two("set-up");
+    let dynamic = "Station 2 has a Dynamic Poise Test set up.";
+    app.add_station();
+    app.stations[2].mic = Some("coreaudio:c".into());
+    let pepsi = watch_id(&app, "Pepsi");
+    app.list_pick(pepsi.clone());
+    app.new_take_on(NewTake::PowerReserve, Some(1));
+    assert_eq!(app.ready_test(), Some(NewTake::PowerReserve));
+    assert_eq!(app.free_stations().first(), Some(&1), "its own: free");
+    app.show_bench(0);
+    app.watches_view.view = View::Watches;
+    app.list_pick(watch_id(&app, "Seiko"));
+    let _tx = queued_capture(&mut app, &base);
+    app.list_pick(pepsi.clone());
+    assert_eq!(app.shown_station(), Some(2), "past the set-up station");
+    assert_eq!(
+        app.station_busy(1).as_deref(),
+        Some("Station 2 has a Power Reserve Test set up.")
+    );
+    assert_eq!(
+        app.new_take_why().as_deref(),
+        Some("Station 2 has a Power Reserve Test set up for this watch.")
+    );
+    // The question greys it with why.
+    assert_eq!(
+        app.station_rows()[1].busy.as_deref(),
+        Some("Station 2 has a Power Reserve Test set up.")
+    );
+    let set_up = app.bench_at(1);
+    assert_eq!(set_up.test.test_ready, Some(NewTake::PowerReserve));
+    assert_eq!(set_up.picked.watch.as_deref(), Some(pepsi.as_str()));
+    // Each test by its New Take name.
+    app.with_bench(1, |a| a.bench.test.test_ready = Some(NewTake::Poise));
+    assert_eq!(app.station_busy(1).as_deref(), Some(dynamic));
+}
+
+/// A take opened and being read on `app`'s bench on show.
+fn reading(app: &mut TimegrapherApp) {
+    let (_tx, rx) = std::sync::mpsc::channel();
+    app.bench.recording.batch = Some(Batch {
+        rx,
+        progress: Default::default(),
+        cancel: Default::default(),
+        duration_s: None,
+        label: String::new(),
+        started: Instant::now(),
+        files: 1,
+        first: String::new(),
+        last: String::new(),
+        stretches: Vec::new(),
+        settles: Vec::new(),
+        order_note: None,
+    });
+}
+
+/// A station reading a take isn't free (Vernon 262): another watch
+/// picked over a take listening is refused, and the reading is left
+/// alone.
+#[test]
+fn a_station_reading_a_take_is_not_free() {
+    let (mut app, base) = two("reading");
+    assert_eq!(app.add_bench(1), Some(1));
+    app.with_bench(1, reading);
+    let _tx = pepsi_listening(&mut app, &base);
+    assert_eq!(
+        app.station_busy(1).as_deref(),
+        Some("Station 2 is reading a take.")
+    );
+    app.message = None;
+    app.list_pick(watch_id(&app, "Seiko"));
+    assert_eq!((app.bench_count(), app.shown_station()), (2, Some(0)));
+    assert_eq!(
+        app.message.as_ref().map(|(m, _)| m.as_str()),
+        Some("Stop listening before picking another watch.")
+    );
+    assert!(app.bench_at(1).recording.batch.is_some());
+}
+
+/// A pick moves only while the bench on show listens (Vernon 262): on
+/// a station reading a take, or a take's own tab, it stays where it is.
+#[test]
+fn a_pick_moves_only_while_the_bench_on_show_listens() {
+    let (mut app, base) = two("no-move");
+    reading(&mut app);
+    app.list_pick(watch_id(&app, "Seiko"));
+    assert_eq!((app.bench_count(), app.shown_station()), (1, Some(0)));
+    app.bench.recording.batch = None;
+    let i = app.add_take_bench(&base.join("a take"));
+    app.show_bench(i);
+    app.list_pick(watch_id(&app, "Pepsi"));
+    assert_eq!((app.bench_count(), app.shown_at), (2, i));
+    assert_eq!(app.shown_station(), None);
+}
+
+/// New Take on a free station whose bench holds another watch's take
+/// with marks not saved (Vernon 262): that station shows with the
+/// question asked, and nothing starts until it is answered.
+#[test]
+fn new_take_waits_for_the_free_stations_question() {
+    let (mut app, base) = two("asks");
+    let pepsi = watch_id(&app, "Pepsi");
+    let pepsi_dir = match &app.library {
+        Ok(Some(l)) => l.find("Pepsi").unwrap().dir.clone(),
+        _ => panic!("no library"),
+    };
+    assert_eq!(app.add_bench(1), Some(1));
+    app.with_bench(1, |a| {
+        let take = pepsi_dir.join(library::TAKES).join("2026-12-10 09.00");
+        a.bench.keeping.opened_path = take.display().to_string();
+        a.bench.session.set_state(session::State::Analysed);
+        a.bench.take.opened_masks = Some(Vec::new());
+        a.bench.take.masked = vec![(1.0, 2.0)];
+        a.watches_view.pick_again(watches_view::Picked {
+            watch: Some(pepsi.clone()),
+            unsorted: false,
+        });
+        assert!(a.needs_save_confirmation());
+    });
+    let _tx = queued_capture(&mut app, &base);
+    let seiko = watch_id(&app, "Seiko");
+    app.watches_view.pick_again(watches_view::Picked {
+        watch: Some(seiko.clone()),
+        unsorted: false,
+    });
+    app.new_take_on(NewTake::Positions, None);
+    assert_eq!(app.shown_station(), Some(1));
+    assert_eq!(app.confirm, Some(Confirm::PickWatch(Some(seiko))));
+    assert!(!app.running());
+    assert_eq!(app.bench.test.test_ready, None, "nothing set up yet");
+}
+
+/// A busy station's row in "Which station?" is greyed (Vernon 262): a
+/// click on it sets nothing up.
+#[test]
+fn a_busy_row_in_the_question_is_greyed() {
+    let rows = [
+        free_station::StationRow {
+            station: 0,
+            title: "Station 1".into(),
+            mic: "A Mic".into(),
+            busy: Some("Station 1 is listening.".into()),
+        },
+        free_station::StationRow {
+            station: 1,
+            title: "Station 2".into(),
+            mic: "B Mic".into(),
+            busy: None,
+        },
+    ];
+    let ctx = themed();
+    let picked = std::cell::RefCell::new(Vec::new());
+    let frame = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(600.0, 400.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                picked
+                    .borrow_mut()
+                    .extend(free_station::station_menu(ui, &rows));
+            });
+        })
+    };
+    let out = frame(Vec::new());
+    let at = |text: &str| {
+        out.shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (busy, free) = (at("Station 1 · A Mic"), at("Station 2 · B Mic"));
+    let click = |at: egui::Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        vec![egui::Event::PointerMoved(at), button(true), button(false)]
+    };
+    frame(click(busy));
+    frame(Vec::new());
+    assert!(picked.borrow().is_empty(), "the busy row did nothing");
+    frame(click(free));
+    assert_eq!(*picked.borrow(), [1], "the free row picks");
+}
+
+/// The Unsorted row clicked while the bench on show listens to a watch
+/// goes to a free station (Vernon 262): Unsorted picked there, the
+/// listening station keeps its watch, nothing refused.
+#[test]
+fn unsorted_clicked_over_a_watch_listening_moves() {
+    let (mut app, base) = two("unsorted-move");
+    let _tx = pepsi_listening(&mut app, &base);
+    app.message = None;
+    app.unsorted_clicked();
+    assert_eq!((app.bench_count(), app.shown_station()), (2, Some(1)));
+    assert!(app.watches_view.unsorted_open && app.watches_view.watch_open.is_none());
+    assert_eq!(app.message, None);
+    let pepsi = watch_id(&app, "Pepsi");
+    assert_eq!(
+        app.bench_at(0).picked.watch.as_deref(),
+        Some(pepsi.as_str())
+    );
+}

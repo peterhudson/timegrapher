@@ -98,7 +98,7 @@ pub mod stand;
 pub mod station;
 pub mod steadiness;
 pub mod steady_views;
-mod stop;
+pub mod stop;
 pub mod stream;
 pub mod synth;
 pub mod take;

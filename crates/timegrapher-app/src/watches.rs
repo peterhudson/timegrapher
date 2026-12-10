@@ -763,14 +763,31 @@ pub fn panel<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .inner
 }
 
-/// New Take's buttons (name, hover, caption), equal, each with its caption
-/// under it, as many to a row as [`new_take_row`] says (#1634); Listen, the default, is the blue
-/// one. Which was pressed, if any. While `why` says so, they are greyed
-/// out with that reason.
+/// New Take's buttons with nothing asked ([`new_take_tiles`]).
+#[cfg(test)]
 pub fn new_take_buttons(
     ui: &mut egui::Ui,
     names: &[(&str, &str, &str)],
     why: Option<&str>,
+) -> Option<usize> {
+    new_take_tiles(ui, names, why, None)
+}
+
+/// A question a New Take button asks before it starts: the button's
+/// index, and the menu's contents, which say whether a pick was made
+/// (the menu then closes).
+pub type NewTakeAsk<'a> = (usize, &'a mut dyn FnMut(&mut egui::Ui) -> bool);
+
+/// New Take's buttons (name, hover, caption), equal, each with its caption
+/// under it, as many to a row as [`new_take_row`] says (#1634); Listen, the default, is the blue
+/// one. Which was pressed, if any. While `why` says so, they are greyed
+/// out with that reason. The button `ask` names opens its menu instead
+/// of being pressed (#1862, M9: Power Reserve Test asks which station).
+pub fn new_take_tiles(
+    ui: &mut egui::Ui,
+    names: &[(&str, &str, &str)],
+    why: Option<&str>,
+    mut ask: Option<NewTakeAsk<'_>>,
 ) -> Option<usize> {
     let mut pressed = None;
     let gap = 10.0;
@@ -785,7 +802,13 @@ pub fn new_take_buttons(
                 ui.spacing_mut().item_spacing.x = gap;
                 for (k, &b) in chunk.iter().enumerate() {
                     let i = row * row_n + k;
-                    if new_take_button(ui, (i, b), w, why) {
+                    let menu = match &mut ask {
+                        Some((at, menu)) if *at == i => {
+                            Some(menu as &mut dyn FnMut(&mut egui::Ui) -> bool)
+                        }
+                        _ => None,
+                    };
+                    if new_take_button(ui, (i, b), w, why, menu) {
                         pressed = Some(i);
                     }
                 }
@@ -829,13 +852,14 @@ pub fn new_take_fits(ui: &egui::Ui, names: &[(&str, &str, &str)], w: f32) -> boo
     })
 }
 
-/// One of [`new_take_buttons`], the `i`th, `w` wide: whether it was
-/// pressed.
+/// One of [`new_take_tiles`], the `i`th, `w` wide: whether it was
+/// pressed. With a `menu`, a press opens it instead.
 fn new_take_button(
     ui: &mut egui::Ui,
     (i, (name, hint, caption)): (usize, (&str, &str, &str)),
     w: f32,
     why: Option<&str>,
+    menu: Option<&mut dyn FnMut(&mut egui::Ui) -> bool>,
 ) -> bool {
     let pal = theme::pal(ui);
     let mut pressed = false;
@@ -857,7 +881,16 @@ fn new_take_button(
                     )
                     .on_hover_text(hint)
                     .on_disabled_hover_text(why.unwrap_or_default());
-                pressed = r.clicked();
+                match menu {
+                    Some(menu) => {
+                        egui::Popup::menu(&r).show(|ui| {
+                            if menu(ui) {
+                                ui.close();
+                            }
+                        });
+                    }
+                    None => pressed = r.clicked(),
+                }
                 // One line, so the buttons stay level.
                 ui.vertical_centered(|ui| {
                     ui.add(

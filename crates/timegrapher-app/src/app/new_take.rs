@@ -10,6 +10,8 @@ pub(super) enum NewTake {
     Poise,
     Complication,
     PowerReserve,
+    /// A test plan (#3062): several tests in turn on a stand.
+    TestPlan,
 }
 
 impl NewTake {
@@ -21,6 +23,7 @@ impl NewTake {
             NewTake::Poise => guided::Kind::Poise.name(),
             NewTake::Complication => guided::Kind::Complication.name(),
             NewTake::PowerReserve => "Power Reserve Test",
+            NewTake::TestPlan => timegrapher_core::plan::words::TEST_PLAN,
         }
     }
 

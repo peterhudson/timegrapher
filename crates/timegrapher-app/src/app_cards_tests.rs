@@ -756,11 +756,11 @@ fn each_position_has_witschis_code_and_its_hour_up() {
 
 /// Every pane has one place in the icon bar's groups: the core panes
 /// with Watches first, Analysis (the charts, the distributions, the
-/// Steadiness views and Isochronism) and Tests. At 1200 points every
-/// icon fits beside the menus and the Bench | Watches switch; at 1000
-/// and narrower, the largest group, Analysis, folds into a menu (the top
-/// of the window spec, #1000), and the Tests still show: as icons at
-/// 1000, folded too at 760.
+/// Steadiness views and Isochronism) and Tests. At 1280 points, with one
+/// station, every icon fits beside the menus and the Bench | Watches
+/// switch; at 1000 and narrower, the largest group, Analysis, folds into
+/// a menu (the top of the window spec, #1000), and the Tests still show:
+/// as icons at 1000, folded too at 760.
 #[test]
 fn every_pane_has_one_place_in_the_icon_bar() {
     let mut all: Vec<Pane> = [&Pane::CORE[..], &Pane::ANALYSIS, &Pane::TESTS].concat();
@@ -774,9 +774,9 @@ fn every_pane_has_one_place_in_the_icon_bar() {
     assert_eq!(all.len(), Pane::ALL.len());
     let ctx = themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    // At 1200 points every icon fits, with the Charts and
+    // At 1280 points every icon fits, with the Charts and
     // Distributions groups gone into Analysis.
-    let mid = window_texts(&mut app, &ctx, 1200.0);
+    let mid = window_texts(&mut app, &ctx, 1280.0);
     assert!(mid.iter().any(|t| t == "Analysis"), "{mid:?}");
     assert!(mid.iter().any(|t| t == "Tests"), "{mid:?}");
     // No group folded (the Watch line's ⏷ aside).

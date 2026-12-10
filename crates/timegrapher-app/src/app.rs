@@ -71,6 +71,7 @@ mod revision;
 use revision::Revision;
 mod live_usb;
 use live_usb::reading_clock;
+mod free_station;
 mod heard_line;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_menu;
@@ -83,6 +84,7 @@ mod pane_room;
 mod pane_view;
 mod paper_strip;
 mod picks;
+mod plan_sheet;
 mod poise_pane;
 pub(crate) mod position;
 mod positions_test;
@@ -109,6 +111,7 @@ mod take_add;
 mod take_io;
 mod take_reads;
 mod take_settings;
+mod test_plan_pane;
 use take_settings::WatchSetup;
 mod test_body;
 mod test_read;
@@ -473,11 +476,14 @@ pub enum Pane {
     DynamicPoise,
     Complication,
     PowerReserve,
+    /// A test plan's steps (#3062).
+    TestPlan,
 }
 
 impl Pane {
     /// Every pane, in the order the Panes list shows them.
-    const ALL: [Pane; 19] = [
+    const ALL: [Pane; 20] = [
+        Pane::TestPlan,
         Pane::PositionsTest,
         Pane::DynamicPoise,
         Pane::Complication,
@@ -528,7 +534,8 @@ impl Pane {
         Pane::SteadyWavelet,
         Pane::Isochronism,
     ];
-    const TESTS: [Pane; 4] = [
+    const TESTS: [Pane; 5] = [
+        Pane::TestPlan,
         Pane::PositionsTest,
         Pane::DynamicPoise,
         Pane::Complication,
@@ -557,6 +564,7 @@ impl Pane {
             Pane::DynamicPoise => timegrapher_core::poise_picture::TITLE,
             Pane::Complication => "Complication",
             Pane::PowerReserve => "Power Reserve",
+            Pane::TestPlan => timegrapher_core::plan::words::TEST_PLAN,
         }
     }
 
@@ -619,6 +627,10 @@ impl Pane {
                 "The watch wound fully and listened to in one position until it stops: how \
                  long it ran, kept in the watch's history"
             }
+            Pane::TestPlan => {
+                "Several tests run in turn on a stand, unattended, after one full wind: each \
+                 step keeps its own take"
+            }
         }
     }
 }
@@ -665,6 +677,7 @@ fn pane_icon(pane: Pane) -> theme::Icon {
         Pane::DynamicPoise => Icon::Poise,
         Pane::Complication => Icon::Complication,
         Pane::PowerReserve => Icon::Reserve,
+        Pane::TestPlan => Icon::Plan,
         Pane::Charts => Icon::Charts,
         Pane::Distributions => Icon::Distributions,
     }
@@ -799,6 +812,7 @@ fn default_layout(horizontal: bool) -> Tree<Pane> {
     let poise = tiles.insert_pane(Pane::DynamicPoise);
     let complication = tiles.insert_pane(Pane::Complication);
     let reserve = tiles.insert_pane(Pane::PowerReserve);
+    let plan = tiles.insert_pane(Pane::TestPlan);
     if let Some(egui_tiles::Tile::Container(c)) = tiles.get_mut(sound) {
         c.add_child(scope);
         c.add_child(charts);
@@ -811,6 +825,7 @@ fn default_layout(horizontal: bool) -> Tree<Pane> {
         c.add_child(poise);
         c.add_child(complication);
         c.add_child(reserve);
+        c.add_child(plan);
     }
     // The strip across the middle and the profile across the bottom, with
     // the panes hidden until wanted as tabs behind the profile.
@@ -1139,6 +1154,10 @@ fn upgraded_layout(mut p: Tree<Pane>) -> Tree<Pane> {
         add_missing(&mut p, Pane::PowerReserve);
         set_pane_visible(&mut p.tiles, Pane::PowerReserve, false);
     }
+    if p.tiles.find_pane(&Pane::TestPlan).is_none() {
+        add_missing(&mut p, Pane::TestPlan);
+        set_pane_visible(&mut p.tiles, Pane::TestPlan, false);
+    }
     p
 }
 
@@ -1160,7 +1179,8 @@ fn pane_groups() -> [PaneGroup; 3] {
         ),
         (
             "Tests",
-            "The Positions Test and the Power Reserve Test, each with its results",
+            "The Test Plan and the guided tests: Positions Test, Dynamic Poise, Complication \
+             and Power Reserve, each with its results",
             &Pane::TESTS,
         ),
     ]
@@ -1592,6 +1612,8 @@ pub struct TimegrapherApp {
     /// The stands found for Settings › Stations, and the look or wiggle
     /// running (#3030).
     stands: stand_row::Stands,
+    /// The test plans kept, app-wide, and the Edit Plan sheet (#3062).
+    plans: test_plan_pane::Plans,
     /// Set Up the Microphone is open (the first launch).
     setup_sheet: bool,
     /// Set Up the Microphone has tried listening once.
@@ -1659,6 +1681,7 @@ impl TimegrapherApp {
         app.bench.keeping.crash = applog::dir().and_then(|d| applog::unseen_crashes(&d).pop());
         app.bench.keeping.kept = kept_sounds(&scratch_dir());
         app.read_library();
+        app.plans = test_plan_pane::Plans::at(timegrapher_core::plan::store::path());
         app.keep_saved_wavs();
         app.bench.recording.check_pending = app.check_at_start;
         app
@@ -1825,6 +1848,7 @@ impl TimegrapherApp {
             position_names: Default::default(),
             stations: vec![Station::default()],
             stands: Default::default(),
+            plans: Default::default(),
             setup_sheet: false,
             setup_tried: false,
             awake_fault: None,
@@ -2096,6 +2120,7 @@ impl TimegrapherApp {
             Pane::DynamicPoise => self.poise_tools(ui, title),
             Pane::Complication => self.complication_tools(ui, title),
             Pane::PowerReserve => self.reserve_toolbar(ui, title),
+            Pane::TestPlan => self.plan_tools(ui, title),
             Pane::Distributions => theme::pane_toolbar(ui, title, &help::HISTOGRAMS, |ui| {
                 steady::series_switches(ui, &mut self.bench.panes_view.dist_series);
                 theme::bar_gap(ui);
@@ -2332,7 +2357,8 @@ impl TimegrapherApp {
             | Pane::PositionsTest
             | Pane::DynamicPoise
             | Pane::Complication
-            | Pane::PowerReserve => return false,
+            | Pane::PowerReserve
+            | Pane::TestPlan => return false,
             // A map's key sits under its picture.
             Pane::SteadyStft | Pane::SteadyWavelet => crate::tfmap::KEY_H,
             _ => 0.0,
@@ -3053,6 +3079,7 @@ impl eframe::App for TimegrapherApp {
         }
 
         crate::pump::timed("poll", || self.poll());
+        self.take_tab_settled();
         self.tend_hidden_benches();
         self.tend_hearing();
 
@@ -3069,6 +3096,7 @@ impl eframe::App for TimegrapherApp {
         self.watch_form_dialog(ctx);
         self.test_keep_dialog(ctx);
         self.stop_test_dialog(ctx);
+        self.plan_sheet_dialog(ctx);
         self.open_ask_dialog(ctx);
         self.setup_sheet_dialog(ctx);
         self.take_ask_dialog(ctx);
@@ -3312,6 +3340,14 @@ mod bench_layout_tests;
 #[cfg(test)]
 #[path = "app_tabs_tests.rs"]
 mod tabs_tests;
+
+#[cfg(test)]
+#[path = "app_take_tab_tests.rs"]
+mod take_tab_tests;
+
+#[cfg(test)]
+#[path = "app_free_station_tests.rs"]
+mod free_station_tests;
 
 #[cfg(test)]
 #[path = "app_listen_tests.rs"]

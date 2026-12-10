@@ -608,6 +608,9 @@ fn stand_keeps_its_fields() {
             .arg("--json")
             .env("TIMEGRAPHER_CONFIG_DIR", &config)
             .env("OTG_SIM_STAND", "1")
+            // A real board on the computer running this (the CI
+            // workstation) would make `read` ask which controller.
+            .env("OTG_STAND_NO_USB", "1")
             .output()
             .unwrap();
         assert!(
