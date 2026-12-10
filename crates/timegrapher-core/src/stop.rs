@@ -165,12 +165,7 @@ impl Stop {
     pub(crate) fn short_in(&self, names: PositionNames) -> String {
         match self {
             Stop::Position(p) => p.short_in(names),
-            Stop::Dial { quarters } => match names {
-                PositionNames::HourDown => {
-                    format!("{}D", position_names::clock_quarter(bottom(*quarters)))
-                }
-                _ => position_names::quarter_code(*quarters),
-            },
+            Stop::Dial { quarters } => position_names::hour_short(*quarters, names),
             Stop::Typed { name, .. } => name.clone(),
         }
     }
@@ -180,12 +175,7 @@ impl Stop {
     pub(crate) fn words_in(&self, names: PositionNames) -> String {
         match self {
             Stop::Position(p) => p.words_in(names),
-            Stop::Dial { quarters } => match names {
-                PositionNames::HourDown => {
-                    format!("{} Down", position_names::clock_quarter(bottom(*quarters)))
-                }
-                _ => format!("{} Up", position_names::clock_quarter(*quarters)),
-            },
+            Stop::Dial { quarters } => position_names::hour_words(*quarters, names),
             Stop::Typed { name, .. } => name.clone(),
         }
     }
@@ -255,32 +245,15 @@ impl Stop {
             .filter(char::is_ascii_alphanumeric)
             .map(|c| c.to_ascii_lowercase())
             .collect();
-        let bare = |q: usize| position_names::clock_quarter(q).replace(':', "");
-        (0..QUARTERS)
+        position_names::parse_quarters(&k)
             .filter(|q| !q.is_multiple_of(NAMED_EVERY))
-            .find(|&q| {
-                let down = bare(bottom(q));
-                [
-                    position_names::quarter_code(q).to_ascii_lowercase(),
-                    format!("{}up", bare(q)),
-                    format!("{down}d"),
-                    format!("{down}down"),
-                ]
-                .contains(&k)
-            })
             .map(|quarters| Stop::Dial { quarters })
     }
 }
 
 /// Quarter hours from 12 at the top of upright `p`; 0 lying flat.
 fn quarters_of(p: Position) -> usize {
-    p.top_deg()
-        .map_or(0, |d| (d / QUARTER_DEG).round() as usize)
-}
-
-/// The quarter hour at the bottom when `quarters` is at the top.
-fn bottom(quarters: usize) -> usize {
-    (quarters + QUARTERS / 2) % QUARTERS
+    position_names::top_quarters(p).unwrap_or(0)
 }
 
 /// An angle as the user typed it: whole degrees bare, else to a tenth.

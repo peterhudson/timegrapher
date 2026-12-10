@@ -1,6 +1,6 @@
 use super::table::{largest_difference_name, stop_table, StopTable};
 use super::*;
-use crate::session::{positions_table, HOUR_CODES, POSITION_MIN_S};
+use crate::session::{positions_table, FigureSes, Measurement, HOUR_CODES, POSITION_MIN_S};
 use crate::stream::BeatLog;
 use crate::test_marks::{Test, TestMarks};
 use PositionNames::{Crown, HourDown, HourUp, Pendant};
@@ -162,6 +162,13 @@ fn typed_angles_are_never_a_named_position() {
         Stop::typed("Wrist Out", f64::NAN, 0.0),
         Err("Wrist Out: tilt and rotation must be numbers".into())
     );
+    // "inf" typed in a box reads as infinity: refused the same way.
+    for (t, r) in [(f64::INFINITY, 0.0), (0.0, f64::NEG_INFINITY)] {
+        assert_eq!(
+            Stop::typed("Wrist Out", t, r),
+            Err("Wrist Out: tilt and rotation must be numbers".into())
+        );
+    }
     // A position's or a dial stop's name is refused: it would sit beside
     // that position's row under the same name.
     assert_eq!(
@@ -459,6 +466,16 @@ fn a_group_shows_only_with_all_its_positions() {
     let t = table(&list);
     let g = t.groups;
     assert!(g.xv.is_some() && g.dv_rate.is_some());
+    // Both horizontals and only some verticals: vertical minus
+    // horizontal needs both groups whole (Vernon 248).
+    let some = table(&[
+        Stop::Position(Position::CH),
+        Stop::Position(Position::CB),
+        Stop::Position(Position::H9),
+    ])
+    .groups;
+    assert!(some.xh.is_some());
+    assert_eq!([some.xv, some.dvh_rate, some.dvh_amplitude], [None; 3]);
     assert_eq!([g.xh, g.dh_rate, g.dvh_rate, g.dvh_amplitude], [None; 4]);
     assert!(g.di.is_some());
     // Too short to read: no row reading, and it counts in no figure.
@@ -521,4 +538,78 @@ fn a_list_off_standard_is_judged_as_the_positions_table() {
     assert!(t.amplitude.mean.is_some());
     assert_eq!(t.groups.di, ix.di);
     assert_eq!(t.groups.di, None);
+}
+
+/// A list row too short for its own ± borrows its noise from the list's
+/// other stops, as a Positions Test row does (#1624): the same ± as the
+/// `position_rows` row on the same stretches. Each Average's ± is core's
+/// √(Σ se²)/n of its rows' own ±; the beat error's of the rows of the one
+/// source chosen (Vernon 248).
+#[test]
+fn a_short_list_row_borrows_noise_and_the_average_takes_each_rows_pm() {
+    let cfg = crate::synth::SynthConfig {
+        duration_s: 400.0,
+        snr_db: 26.0,
+        seed: 1624,
+        ..Default::default()
+    };
+    let audio = crate::synth::generate(&cfg, |_| 280.0, |_| 0.0);
+    let log = crate::stream::analyze_samples(
+        &audio.samples,
+        audio.sample_rate,
+        &crate::stream::StreamConfig::default(),
+    );
+    // 60, 110 and 160 s: each under the 300 s of its own rate ±, the
+    // three together over it.
+    let named = [
+        (Position::CH, 5.0, 65.0),
+        (Position::H6, 95.0, 205.0),
+        (Position::H3, 235.0, 395.0),
+    ];
+    let list = named.map(|(p, _, _)| Stop::Position(p));
+    let stretches: Vec<(usize, f64, f64)> = named
+        .iter()
+        .enumerate()
+        .map(|(i, &(_, a, b))| (i, a, b))
+        .collect();
+    let take = (&log, None, &[][..], &[][..]);
+    let t = stop_table(&list, take, &stretches, 30.0);
+    let rows = crate::session::position_rows(&[Position::H6], take, &named, 30.0);
+    let ses = |m: &Measurement| {
+        let c = m.confidence.expect("a watch heard");
+        (c.rate.se, c.amplitude.se)
+    };
+    let row = ses(t.rows[1].measurement.as_ref().unwrap());
+    assert!(row.0.is_some() && row.1.is_some(), "{row:?}");
+    assert_eq!(row, ses(rows[0].measurement.as_ref().unwrap()));
+    // Borrowing only from itself, the row's ± is not that: the other
+    // stops' noise went into it.
+    let own = [(95.0, 205.0)];
+    let (_, alone) = crate::session::read_row(take, &own, own.into_iter(), 30.0);
+    assert_ne!(ses(alone.as_ref().unwrap()), row);
+
+    let ms: Vec<&Measurement> = t
+        .rows
+        .iter()
+        .filter_map(|r| r.measurement.as_ref())
+        .collect();
+    let ses = |f: fn(&FigureSes) -> Option<f64>| -> Vec<Option<f64>> {
+        ms.iter().map(|m| f(&FigureSes::of(m))).collect()
+    };
+    let want = |v: Vec<Option<f64>>| crate::session::mean_se(v);
+    assert!(t.rate.mean_se.is_some() && t.amplitude.mean_se.is_some());
+    assert_eq!(t.rate.mean_se, want(ses(|f| f.rate)));
+    assert_eq!(t.amplitude.mean_se, want(ses(|f| f.amplitude)));
+    let picked = crate::session::select_beat_errors(
+        ms.iter().map(|m| m.beat_error().zip(m.beat_error_source)),
+    );
+    let be: Vec<Option<f64>> = picked
+        .values
+        .iter()
+        .map(|&(i, _)| FigureSes::of(ms[i]).beat_error)
+        .collect();
+    let distinct = be.iter().flatten().any(|v| Some(*v) != be[0]);
+    assert!(distinct, "the rows' beat error ± differ: {be:?}");
+    assert!(t.beat_error.mean_se.is_some());
+    assert_eq!(t.beat_error.mean_se, want(be));
 }

@@ -109,17 +109,36 @@ impl PositionNames {
     }
 }
 
-/// The hour at the bottom of an upright position, in half hours from 12
-/// (0 to 23); none lying flat.
-fn bottom_half_hours(p: Position) -> Option<usize> {
-    p.top_deg().map(|deg| ((deg / 15.0) as usize + 12) % 24)
+/// The hour at the top of an upright position, in quarter hours from 12
+/// (0 to 47); none lying flat.
+pub(crate) fn top_quarters(p: Position) -> Option<usize> {
+    p.top_deg()
+        .map(|deg| (deg / (360.0 / QUARTERS as f64)).round() as usize % QUARTERS)
 }
 
-/// An hour in half hours from 12 as the clock face reads it: "9", "7:30",
-/// "12". The quarter-hour rule [`clock_quarter`] on the half hours, so
-/// the two never drift.
-fn clock_hour(half_hours: usize) -> String {
-    clock_quarter(half_hours * 2)
+/// The quarter hour at the bottom when `quarters` is at the top.
+pub(crate) fn bottom_quarters(quarters: usize) -> usize {
+    (quarters + QUARTERS / 2) % QUARTERS
+}
+
+/// The short name of the hour at the top, `quarters` from 12, in
+/// `names`: Witschi's "1H30", "12H45"; in Hour Down the hour at the
+/// bottom, "7:30D", "6:45D", with no H. The one rule for an upright
+/// position's and a dial stop's hour name (Vernon 248 on #3067).
+pub(crate) fn hour_short(quarters: usize, names: PositionNames) -> String {
+    match names {
+        PositionNames::HourDown => format!("{}D", clock_quarter(bottom_quarters(quarters))),
+        _ => quarter_code(quarters),
+    }
+}
+
+/// The hour at the top, `quarters` from 12, in words in `names`: "1:30
+/// Up", "12:45 Up"; in Hour Down the hour at the bottom, "7:30 Down".
+pub(crate) fn hour_words(quarters: usize, names: PositionNames) -> String {
+    match names {
+        PositionNames::HourDown => format!("{} Down", clock_quarter(bottom_quarters(quarters))),
+        _ => format!("{} Up", clock_quarter(quarters)),
+    }
 }
 
 /// Quarter hours on the dial (0 to 47, from 12): the one grid every stop
@@ -174,9 +193,9 @@ impl Position {
         match names {
             PositionNames::Crown => self.common().to_string(),
             PositionNames::HourUp => self.code().to_string(),
-            PositionNames::HourDown => bottom_half_hours(self).map_or_else(
+            PositionNames::HourDown => top_quarters(self).map_or_else(
                 || self.common().to_string(),
-                |h| format!("{}D", clock_hour(h)),
+                |q| hour_short(q, PositionNames::HourDown),
             ),
             PositionNames::Pendant => {
                 pendant(self).map_or_else(|| self.common().to_string(), |(s, _)| s.to_string())
@@ -187,16 +206,11 @@ impl Position {
     /// The name in words in `names`: "Crown Up", "3 Up", "9 Down",
     /// "Pendant Up"; "Dial Up" lying flat in all four.
     pub fn words_in(self, names: PositionNames) -> String {
-        let up = |p: Position| p.top_deg().map(|d| clock_hour(d as usize / 15));
         match names {
             PositionNames::Crown => self.name().to_string(),
-            PositionNames::HourUp => {
-                up(self).map_or_else(|| self.name().to_string(), |h| format!("{h} Up"))
+            n @ (PositionNames::HourUp | PositionNames::HourDown) => {
+                top_quarters(self).map_or_else(|| self.name().to_string(), |q| hour_words(q, n))
             }
-            PositionNames::HourDown => bottom_half_hours(self).map_or_else(
-                || self.name().to_string(),
-                |h| format!("{} Down", clock_hour(h)),
-            ),
             PositionNames::Pendant => {
                 pendant(self).map_or_else(|| self.name().to_string(), |(_, w)| w.to_string())
             }
@@ -293,11 +307,7 @@ pub(crate) fn top_half_hours(deg: f64) -> usize {
 /// marks it in `names` (#2940): Witschi's "3H", or in Hour Down the hour
 /// at the bottom, "9D", which has no H.
 pub fn hour_short_in(deg: f64, names: PositionNames) -> String {
-    let top = top_half_hours(deg);
-    match names {
-        PositionNames::HourDown => format!("{}D", clock_hour((top + 12) % 24)),
-        _ => crate::session::HOUR_CODES[top].to_string(),
-    }
+    hour_short(top_half_hours(deg) * 2, names)
 }
 
 /// The hour at the top `deg` names, as the Dynamic Poise words say it in
@@ -306,14 +316,11 @@ pub fn hour_short_in(deg: f64, names: PositionNames) -> String {
 /// it (Hugh on #2940).
 pub fn hour_at_top_in(deg: f64, names: PositionNames) -> String {
     match names {
-        PositionNames::HourDown => {
-            let bottom = (top_half_hours(deg) + 12) % 24;
-            format!(
-                "{} Down ({})",
-                clock_hour(bottom),
-                hour_short_in(deg, names)
-            )
-        }
+        PositionNames::HourDown => format!(
+            "{} ({})",
+            hour_words(top_half_hours(deg) * 2, names),
+            hour_short_in(deg, names)
+        ),
         _ => format!("{} at the top", hour_short_in(deg, names)),
     }
 }
@@ -402,20 +409,29 @@ fn holds(label: &str, name: &str) -> bool {
     })
 }
 
-/// The position an hour name gives, "9D", "7:30 down" or "3 up", as
+/// The hour at the top an hour name gives, in quarter hours from 12, as
 /// [`Position::parse`] has reduced it (letters and digits, lower case):
-/// "9d", "730down", "3up".
+/// "9d", "730down", "3up", "645d", "1245up", or Witschi's code "12h45".
+/// The one grammar for an hour name, the positions' and the dial stops'
+/// (Vernon 248 on #3067).
+pub(crate) fn parse_quarters(k: &str) -> Option<usize> {
+    let bare = |q: usize| clock_quarter(q).replace(':', "");
+    if let Some(h) = k.strip_suffix("down").or_else(|| k.strip_suffix('d')) {
+        return (0..QUARTERS).find(|&q| bare(bottom_quarters(q)) == h);
+    }
+    if let Some(h) = k.strip_suffix("up") {
+        return (0..QUARTERS).find(|&q| bare(q) == h);
+    }
+    (0..QUARTERS).find(|&q| quarter_code(q).to_ascii_lowercase() == k)
+}
+
+/// The position an hour name gives ([`parse_quarters`]), "9D", "7:30
+/// down" or "3 up": none for an hour no position has at its top.
 pub(crate) fn parse_hour(k: &str) -> Option<Position> {
-    let (hour, of): (&str, fn(Position) -> Option<usize>) =
-        match k.strip_suffix("down").or_else(|| k.strip_suffix('d')) {
-            Some(h) => (h, bottom_half_hours),
-            None => (k.strip_suffix("up")?, |p| {
-                p.top_deg().map(|d| d as usize / 15)
-            }),
-        };
+    let q = parse_quarters(k)?;
     Position::TEN
         .into_iter()
-        .find(|p| of(*p).is_some_and(|h| clock_hour(h).replace(':', "") == hour))
+        .find(|p| top_quarters(*p) == Some(q))
 }
 
 #[cfg(test)]

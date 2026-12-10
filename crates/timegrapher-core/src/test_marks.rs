@@ -81,11 +81,7 @@ impl TestMarks {
     #[cfg_attr(not(test), allow(dead_code))] // My List saves and reads them (#3062 A1)
     pub(crate) fn with_stops(mut self, stops: Vec<crate::stop::Stop>) -> Result<Self, String> {
         if stops.len() != self.measured.len() {
-            return Err(format!(
-                "{FILE}: {} stops for {} measured",
-                stops.len(),
-                self.measured.len()
-            ));
+            return Err(stops_count_error(stops.len(), self.measured.len()));
         }
         self.stops = if stops.iter().all(|s| s.position().is_some()) {
             Vec::new()
@@ -122,14 +118,15 @@ impl TestMarks {
             return Err(format!("{FILE}: format {} is not {FORMAT}", marks.format));
         }
         if !marks.stops.is_empty() && marks.stops.len() != marks.measured.len() {
-            return Err(format!(
-                "{FILE}: {} stops for {} measured",
-                marks.stops.len(),
-                marks.measured.len()
-            ));
+            return Err(stops_count_error(marks.stops.len(), marks.measured.len()));
         }
         Ok(Some(marks))
     }
+}
+
+/// Why a list of `stops` stops can't be the stops of `measured` stretches.
+fn stops_count_error(stops: usize, measured: usize) -> String {
+    format!("{FILE}: {stops} stops for {measured} measured")
 }
 
 #[cfg(test)]
