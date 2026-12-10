@@ -154,11 +154,93 @@ fn closing_a_recording_tab_asks_first() {
     assert!(app.confirm_asks(&Confirm::CloseBench));
     assert!(app
         .close_bench_text()
-        .starts_with("Station 2 is recording."));
+        .starts_with("Station 2 is listening. Closing its tab stops it."));
     app.confirm = None;
     app.close_bench_now(false);
     assert_eq!(app.bench_count(), 1);
     assert!(!app.any_running(), "its input stopped");
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// `heard` seconds more of silence into the bench on show's recorder.
+fn hear(app: &mut TimegrapherApp, heard: usize) {
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&timegrapher_core::capture::Block {
+        samples: vec![0.0; 48000 * heard],
+        at: std::time::SystemTime::now(),
+    })
+    .unwrap();
+}
+
+/// The question before a listening tab closes says what Stop and Close
+/// does with its sound, by the rule closing it follows: kept for the next
+/// start past 5 s, thrown away at 5 s or less or from a Quick Listen, all
+/// kept by a take recording into its folder.
+#[test]
+fn the_close_question_says_what_happens_to_the_sound() {
+    let b = base("say");
+    let mut app = three();
+    let root = b.join("Timegrapher Data");
+    std::fs::create_dir_all(&b).unwrap();
+    drop(library::Library::create(&root).unwrap());
+    app.use_library(Some(root));
+    assert!(app.quick_listen_ready(true));
+    listening(&mut app, &b);
+    let lead = "Station 1 is listening. Closing its tab stops it.";
+    app.bench.recording.quick_listen = false;
+    assert_eq!(
+        app.close_bench_text(),
+        lead,
+        "nothing heard: nothing to say"
+    );
+    hear(&mut app, 3);
+    assert_eq!(
+        app.close_bench_text(),
+        format!("{lead} The 0:03 of sound not saved will be thrown away."),
+    );
+    assert!(!app.exit_keeps(false), "5 s or less is thrown away");
+    hear(&mut app, 5);
+    assert_eq!(
+        app.close_bench_text(),
+        format!("{lead} The 0:08 of sound not saved is offered again at the next start."),
+    );
+    assert!(app.exit_keeps(false));
+    app.bench.recording.quick_listen = true;
+    assert_eq!(
+        app.close_bench_text(),
+        format!("{lead} The Quick Listen sound hasn't been saved and will be thrown away."),
+    );
+    assert!(!app.exit_keeps(false));
+    // Saved, a Quick Listen records into its take as it goes.
+    app.save_again();
+    app.wait_for_save();
+    assert!(app.streams());
+    assert_eq!(
+        app.close_bench_text(),
+        format!("{lead} The take keeps all it has recorded."),
+    );
+    app.close_bench_now(false);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// A tab's hover names what it listens to, or its station's microphone,
+/// or where to pick one: never the menu's "Choose a Microphone".
+#[test]
+fn a_tabs_hover_names_its_microphone_or_where_to_pick_one() {
+    let mut app = three();
+    app.add_station();
+    app.stations[1].mic = None;
+    app.add_bench(1);
+    assert_eq!(
+        app.tab_hint(1),
+        "Pick Station 2's microphone in Settings › Stations. Not listening."
+    );
+    assert_eq!(app.tab_hint(0), "Station 1 on A Mic. Not listening.");
+    let b = base("hint");
+    listening(&mut app, &b);
+    app.bench.recording.source_label = "A Mic".into();
+    assert_eq!(app.tab_hint(0), "Station 1 is listening to A Mic.");
+    app.stop();
     let _ = std::fs::remove_dir_all(&b);
 }
 

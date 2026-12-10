@@ -31,11 +31,10 @@ const DOT_W: f32 = 10.0;
 const TAB_PAD: f32 = 10.0;
 /// The "+" button's hover.
 pub(super) const PLUS_HINT: &str =
-    "Open another station's bench: pick its microphone. A microphone no station has yet adds a \
-     station on it.";
+    "Open a station's tab by its microphone. A microphone no station has gets a new station.";
 /// The ×'s hover.
 pub(super) const CLOSE_HINT: &str =
-    "Close this tab: asks first while it is recording or holds sound not saved";
+    "Close this tab. It asks first while the station listens or holds sound not saved.";
 
 /// What a press on the tab row asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,19 +72,20 @@ impl TimegrapherApp {
         self.station_title(self.bench_at(i).station)
     }
 
-    /// Bench `i`'s tab hover: its station, microphone and whether it is
-    /// listening.
+    /// Bench `i`'s tab hover: what it listens to, as the status line names
+    /// it; or, not listening, its station's microphone, or where to pick one.
     pub(super) fn tab_hint(&self, i: usize) -> String {
         let b = self.bench_at(i);
-        let state = match b.running() {
-            true => "Listening",
-            false => "Not listening",
-        };
-        format!(
-            "{} on {}. {state}.",
-            self.station_title(b.station),
-            self.mic_label(b.station)
-        )
+        let station = self.station_title(b.station);
+        if b.running() {
+            return format!("{station} is listening to {}.", b.recording.source_label);
+        }
+        match self.mic_label(b.station) {
+            m if m == stations::CHOOSE_MIC => {
+                format!("Pick {station}'s microphone in Settings › Stations. Not listening.")
+            }
+            m => format!("{station} on {m}. Not listening."),
+        }
     }
 
     /// The tab row: Watches, a tab per bench and "+", in the top row where
@@ -251,8 +251,8 @@ impl TimegrapherApp {
                     (format!("{} · {}", self.station_title(*j), c.label), {
                         let t = self.station_title(*j);
                         match pick {
-                            PlusPick::Held(_) => format!("{t} has this microphone, in its tab"),
-                            _ => format!("Open {t}'s tab, on this microphone"),
+                            PlusPick::Held(_) => format!("{t}'s tab is open on this microphone"),
+                            _ => format!("Open {t}'s tab"),
                         }
                     })
                 }

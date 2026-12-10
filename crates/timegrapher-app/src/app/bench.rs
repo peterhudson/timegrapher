@@ -318,12 +318,20 @@ impl TimegrapherApp {
         // Sound the user hasn't been asked about is kept for the next start to
         // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
         // quit without the window's close being asked first, uncancellable.
-        if !answered && self.unsaved_s() > 5.0 && !self.quick_unsaved() {
+        if self.exit_keeps(answered) {
             self.bench.session.keep_recording();
         } else {
             self.take_thrown_away();
             self.bench.session.discard_recording();
         }
+    }
+
+    /// Whether [`Self::bench_exit`] keeps the bench on show's sound not
+    /// saved for the next start to offer back, rather than throwing it
+    /// away: more than 5 s of it, not a Quick Listen's, and not answered.
+    /// The question before a tab closes says the same ([`Self::close_bench_text`]).
+    pub(super) fn exit_keeps(&self, answered: bool) -> bool {
+        !answered && self.unsaved_s() > 5.0 && !self.quick_unsaved()
     }
 
     /// Whether any bench wants the computer held awake now

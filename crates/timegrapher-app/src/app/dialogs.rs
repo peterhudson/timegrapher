@@ -207,18 +207,24 @@ impl TimegrapherApp {
         }
     }
 
-    /// What the question before a recording bench's tab closes says.
+    /// What the question before a listening bench's tab closes says: what
+    /// Stop and Close does with its sound, by [`Self::bench_exit`]'s own
+    /// rule ([`Self::exit_keeps`]).
     pub(super) fn close_bench_text(&self) -> String {
         let name = self.station_title(self.bench.station);
-        // As quitting does with it ([`Self::bench_exit`]).
+        let unsaved = length_text(self.unsaved_s());
         let kept = if self.streams() {
-            "Its take keeps what it has recorded."
+            " The take keeps all it has recorded.".to_string()
         } else if self.quick_unsaved() {
-            "Quick Listen's sound not saved is let go."
+            " The Quick Listen sound hasn't been saved and will be thrown away.".to_string()
+        } else if self.exit_keeps(false) {
+            format!(" The {unsaved} of sound not saved is offered again at the next start.")
+        } else if self.unsaved_s() > 0.0 {
+            format!(" The {unsaved} of sound not saved will be thrown away.")
         } else {
-            "Its sound not yet kept is offered back at the next start."
+            String::new()
         };
-        format!("{name} is recording. Closing its tab stops it. {kept}")
+        format!("{name} is listening. Closing its tab stops it.{kept}")
     }
 
     /// What the question before Listen closes a recording opened says.
@@ -1133,7 +1139,7 @@ pub(super) fn yes_no<R>(choice: Option<bool>, modal: &egui::ModalResponse<R>) ->
 
 /// The question before throwing away unsaved sound, for what was asked.
 /// The title of the question before a recording bench's tab closes.
-const CLOSE_BENCH_TITLE: &str = "Stop recording and close this tab?";
+const CLOSE_BENCH_TITLE: &str = "Stop listening and close this tab?";
 
 pub(super) fn confirm_title(what: &Confirm) -> &'static str {
     match what {
