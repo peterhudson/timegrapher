@@ -220,10 +220,10 @@ fn sheet_body(ui: &mut egui::Ui, sheet: &mut Sheet, names: position::Names) -> O
         .striped(true)
         .spacing(egui::vec2(12.0, 8.0))
         .show(ui, |ui| {
-            for i in 0..n {
+            for (i, step) in sheet.steps.iter_mut().enumerate() {
                 ui.label(RichText::new(format!("{}", i + 1)).color(pal.text_secondary));
-                step_kind_menu(ui, i, &mut sheet.steps[i]);
-                step_setting_menus(ui, i, &mut sheet.steps[i], names);
+                step_kind_menu(ui, i, step);
+                step_setting_menus(ui, i, step, names);
                 if let Some(a) = row_buttons(ui, i, n) {
                     asked = Some((i, a));
                 }
