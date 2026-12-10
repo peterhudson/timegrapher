@@ -20,7 +20,7 @@ covers timing several watches at once.
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
 | 1 | **Menus** | File, Edit, View, Watches and Help. On a Mac they are in the system's menu bar. | For everything that isn't a button on the window. See [The Menus](#the-menus). |
-| 2 | **The tabs** | **Watches**, then a tab for each station's bench (**Station 1** here), then **+**. **Ctrl+1** shows the bench on show and **Ctrl+2** Watches (**Cmd** on a Mac). | Watches to find, file or compare takes; a bench to look at one. See [Stations](#stations-several-watches-at-once). |
+| 2 | **The tabs** | **Watches**, then a tab for each station's bench (**Station 1** here), then **+**. **Ctrl+1** goes back to the bench shown last and **Ctrl+2** shows Watches (**Cmd** on a Mac). | Watches to find, file or compare takes; a bench to look at one. See [Stations](#stations-several-watches-at-once). |
 | 3 | Core pane icons | Show or hide the Readings, the Paper Strip, the Tick Tock Profile and the Scope. | The panes you use on every take. |
 | 4 | **Analysis** icons | Show or hide Charts, Distributions, the nine Steadiness panes and Isochronism. | To look at how a take changes over time. |
 | 5 | **Tests** icons | Show or hide the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test. | To run a test or read its results. |
@@ -178,7 +178,7 @@ no Quit and Edit has only Remove All Masks….
 
 ### View
 
-- **Bench** (Ctrl+1), the bench on show, and **Watches** (Ctrl+2).
+- **Bench** (Ctrl+1), back to the bench shown last, and **Watches** (Ctrl+2).
 - **Readings** and **Compact Readings**.
 - A tick for the Paper Strip, the Tick Tock Profile and the Scope.
 - An **Analysis** submenu, with a tick for each Analysis pane.

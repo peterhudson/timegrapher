@@ -102,7 +102,7 @@ there is one station, Station 1. Each station listens in its own tab
 | 2 | **Name** | The station's name, shown on its tab. Empty, it is called by its number. | To tell your benches apart, such as by the stand on each. |
 | 3 | **Microphone** menu and **Rescan** | Picks the station's input. A microphone another station has is greyed: one microphone serves one station. Rescan looks for inputs again. | To choose the microphone the watch sits on. Rescan after plugging one in. |
 | 4 | **Reduce USB Whine** | Takes out the steady whine some USB stands add (below). Kept for each microphone. | When the Tick Tock Profile shows a bumpy floor before the unlock. |
-| 5 | **Show Every Input** | Lists every device the system offers, with its id. It is in the group of the bench on show's station. | When your microphone is missing from the short list. |
+| 5 | **Show Every Input** | Lists every device the system offers, with its id. | When your microphone is missing from the short list. |
 | 6 | **Remove Station** | Forgets the station's name and microphone choice. Nothing recorded is touched. The station of the bench on show has Show Every Input in its place. | When a microphone is gone for good. |
 | 7 | **Add Station** and **Look for Stands** | Add Station adds a station on the first microphone no station has yet. Look for Stands looks for motorised stands plugged in, and moves nothing. | For each more microphone you time watches on. |
 | 8 | **Level** | **Input Level** and **Peak**, for the station listening ("Level: Station 1" once there are several). | To set the level while a watch ticks. |

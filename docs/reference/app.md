@@ -322,7 +322,7 @@ its tab added if it had none, and the listening bench goes on with its
 own watch. With no free station, the pick is refused until the take
 stops. A station is **free** when its bench neither listens nor reads a
 take, nor (when not on show) has a test set up waiting for Start Test,
-and it has a microphone picked; the first free station is the bench on
+and it has a microphone picked (the bench on show's station may listen to the System Default with none); the first free station is the bench on
 show's, then the stations with a tab in tab order, then the rest in
 station order (app `free_station`). Its toolbar has, left to right, **New Watch…**
 (a watch and a plus), a search (a loupe; in the name, calibre, notes and

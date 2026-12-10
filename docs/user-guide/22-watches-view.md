@@ -61,16 +61,15 @@ is still being timed.
 | 2 | Where New Take starts | The station and its microphone: here "On Station 2 · Stand Mic 2 (alsa:stand2)", the microphone named as its menu names it. | To check which microphone the watch must sit on before you start. |
 | 3 | **New Take** | Starts there, and that station's tab shows. | |
 
-- **A free station** has a microphone picked, and its bench isn't
-  listening, reading a take, or holding a test set up and waiting for
-  **Start Test**. The first free one is the bench on show's, then the
-  stations with a tab, in tab order, then the rest.
+- **A free station** isn't listening, reading a take, or holding a test set up and waiting for **Start Test**, and it has a microphone picked (the station on show may use the system's default instead). The first free one is the bench on show's, then the stations with a tab, in tab order, then the rest.
 - **Greyed New Take** says why at the right of its row: "No station is
   free. Stop a take, or pick a microphone in +.", or "Station 1 is
-  listening to this watch." when a station is already timing it.
+  listening to this watch." when a station is already timing it, or
+  "Station 3 has a Power Reserve Test set up for this watch." when one
+  has its test waiting.
 - **Power Reserve Test asks "Which station?"** with several stations:
   a menu under the button lists each station with its microphone, such
-  as "Station 2 · Stand Mic 2", one that isn't free greyed with why. The
+  as "Station 2 · Stand Mic 2 (alsa:stand2)", one that isn't free greyed with why. The
   station picked opens and the test is set up there. The other New Take
   buttons take the first free station.
 
