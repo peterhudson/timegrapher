@@ -74,6 +74,9 @@ pub(super) struct GuidedTest {
     /// settling is the Settle the session keeps (`Session::settle_len`),
     /// the one record the strip and every test read.
     pub(super) guided_measure_s: f64,
+    /// The Positions Test's Positions menu: the stops the next test
+    /// measures (#3062, step A1b), kept in the settings.
+    pub(super) positions_list: guided::List,
     /// The guided test to begin once the ask before listening is
     /// answered, and for the Positions Test whether just after winding
     /// (`None`) or the 24 hour half.
@@ -124,6 +127,7 @@ impl Default for GuidedTest {
             stop_test_ask: false,
             ten_positions: false,
             guided_measure_s: guided::MEASURE_S,
+            positions_list: guided::List::Six,
             guided_after_ask: None,
             poise_trial: Default::default(),
             poise_compare: Default::default(),

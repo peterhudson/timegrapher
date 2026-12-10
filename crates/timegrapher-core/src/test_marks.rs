@@ -79,7 +79,7 @@ impl TestMarks {
     /// there is not one stop for each, as [`TestMarks::read`] would refuse
     /// the file and lose every mark with it.
     #[cfg_attr(not(test), allow(dead_code))] // My List saves and reads them (#3062 A1)
-    pub(crate) fn with_stops(mut self, stops: Vec<crate::stop::Stop>) -> Result<Self, String> {
+    pub fn with_stops(mut self, stops: Vec<crate::stop::Stop>) -> Result<Self, String> {
         if stops.len() != self.measured.len() {
             return Err(stops_count_error(stops.len(), self.measured.len()));
         }

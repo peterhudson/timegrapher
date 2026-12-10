@@ -45,6 +45,7 @@ use timegrapher_core::poise_picture::AVERAGE;
 use timegrapher_core::reading_text::WindHours;
 use timegrapher_core::session::{self, FigureSes, Measurement, Reading, SourcedFigures};
 use timegrapher_core::steadiness::SeriesKind;
+use timegrapher_core::stop::{self, Stop};
 use timegrapher_core::stream::BeatLog;
 use timegrapher_core::{complication, csv_report, poise, text_report};
 pub use words::position_label;
@@ -233,6 +234,77 @@ pub const ORDER: [Position; 6] = [
     Position::CrownRight,
 ];
 
+/// The Positions Test's Ten (#3062, step A1b): the two horizontals, then
+/// the eight upright stops, 45° apart, turned the same way round as the
+/// Dynamic Poise test turns them ([`POISE_ORDER`]), so a stand turns
+/// each step by 45°.
+pub const TEN_ORDER: [Position; 10] = [
+    Position::DialUp,
+    Position::DialDown,
+    Position::CrownDown,
+    Position::Up7h30,
+    Position::CrownLeft,
+    Position::Up4h30,
+    Position::CrownUp,
+    Position::Up1h30,
+    Position::CrownRight,
+    Position::Up10h30,
+];
+
+/// Which stops the Positions Test measures, its toolbar's Positions menu
+/// (#3062, step A1b): the six, or ten with the four 45° stops. Kept in
+/// the settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum List {
+    #[default]
+    Six,
+    Ten,
+}
+
+impl List {
+    pub const ALL: [List; 2] = [List::Six, List::Ten];
+
+    /// Its name in the Positions menu.
+    pub fn name(self) -> &'static str {
+        match self {
+            List::Six => "Six",
+            List::Ten => "Ten",
+        }
+    }
+
+    /// Its hover in the Positions menu.
+    pub fn hint(self) -> &'static str {
+        match self {
+            List::Six => "Dial up, dial down, then crown down, left, up and right",
+            List::Ten => {
+                "The six, with the four 45° stops between the upright ones: dial up, dial \
+                 down, then each upright position and stop in turn round the dial"
+            }
+        }
+    }
+
+    /// The positions it measures, in order.
+    pub fn order(self) -> &'static [Position] {
+        match self {
+            List::Six => &ORDER,
+            List::Ten => &TEN_ORDER,
+        }
+    }
+
+    /// The list that holds every one of `positions`: the six where they
+    /// are all among them, else ten. A 24 hour half runs the list its
+    /// full-wind test ran.
+    pub fn holding(positions: impl IntoIterator<Item = Position>) -> List {
+        let mut ps = positions.into_iter();
+        if ps.all(|p| ORDER.contains(&p)) {
+            List::Six
+        } else {
+            List::Ten
+        }
+    }
+}
+
 /// The Dynamic Poise test's order: the eight upright stops, 45° apart,
 /// turned the same way round as the Positions Test turns the four (#1474).
 pub const POISE_ORDER: [Position; 8] = [
@@ -341,8 +413,13 @@ pub enum Action {
 
 pub struct Test {
     pub kind: Kind,
-    /// The position of each step, in order: the kind's, or the
-    /// Complication Test's one position three times.
+    /// The stop of each step, in order (#3062): the Positions Test's
+    /// list, the Dynamic Poise test's stops, or the Complication Test's
+    /// one position three times.
+    stops: Vec<Stop>,
+    /// The named position of each stop, in order. Every stop is one: My
+    /// List's typed angles (step A1c) and the 12 and 16 poise stops (A2)
+    /// bring stops that are not.
     order: Vec<Position>,
     pub bph_set: Option<u32>,
     /// The lift angle the readings are read at, for setting them against
@@ -437,6 +514,7 @@ impl Test {
     pub fn new() -> Self {
         Test {
             kind: Kind::Positions,
+            stops: ORDER.iter().map(|p| p.core().into()).collect(),
             order: ORDER.to_vec(),
             bph_set: None,
             lift_deg: None,
@@ -462,13 +540,27 @@ impl Test {
         }
     }
 
+    /// A Positions Test of `list`'s positions, in its order.
+    pub fn of_list(list: List) -> Self {
+        Test::new().over(list.order().to_vec())
+    }
+
+    /// The same test over `order`, a stop for each.
+    fn over(self, order: Vec<Position>) -> Self {
+        Test {
+            stops: order.iter().map(|p| p.core().into()).collect(),
+            order,
+            ..self
+        }
+    }
+
     /// A Dynamic Poise test: the eight upright stops.
     pub fn poise() -> Self {
         Test {
             kind: Kind::Poise,
-            order: POISE_ORDER.to_vec(),
             ..Test::new()
         }
+        .over(POISE_ORDER.to_vec())
     }
 
     /// A Complication Test: the complication off, on, then off again,
@@ -476,9 +568,9 @@ impl Test {
     pub fn complication(p: Position) -> Self {
         Test {
             kind: Kind::Complication,
-            order: vec![p; complication::ORDER.len()],
             ..Test::new()
         }
+        .over(vec![p; complication::ORDER.len()])
     }
 
     /// A Complication Test kept with a take, at `p`, its Off, On and Off
@@ -498,6 +590,21 @@ impl Test {
     /// The positions this test leads the watch through, in order.
     pub fn order(&self) -> &[Position] {
         &self.order
+    }
+
+    /// The stops this test measures, in order (#3062).
+    pub fn stops(&self) -> &[Stop] {
+        &self.stops
+    }
+
+    /// This step's stop, the last once past it.
+    pub fn this_stop(&self) -> &Stop {
+        &self.stops[self.step.min(self.stops.len() - 1)]
+    }
+
+    /// The next step's stop; none after the last.
+    pub fn next_stop(&self) -> Option<&Stop> {
+        self.stops.get(self.step + 1)
     }
 
     /// Step `i`'s code on the buttons and chips: a position's code, or
@@ -556,10 +663,15 @@ impl Test {
         self
     }
 
-    /// The same six positions again, after the full-wind test `full`,
-    /// with the watch neither wound nor worn since.
+    /// The same positions again, after the full-wind test `full`, with
+    /// the watch neither wound nor worn since: the six, or ten where it
+    /// measured a 45° stop ([`List::holding`]).
     pub fn after(full: FullWind) -> Self {
-        let mut t = Test::new();
+        let kept = full
+            .positions
+            .iter()
+            .filter_map(|k| Position::from_name(&k.position));
+        let mut t = Test::of_list(List::holding(kept));
         let h = timegrapher_core::full_wind::hours_since(full.began_unix, t.began_unix);
         t.full = Some((full, h.max(0.1)));
         t
@@ -1704,7 +1816,7 @@ fn table_grid(
     // the Dynamic Poise pane's is in its Info panel (#1537).
     (!poise).then(|| crate::reserve::dim_key(ui, t.beat_error_dimmed.iter().any(|d| *d)));
     let be_hint = crate::reserve::beat_error_hint(BEAT_ERROR_HEAD_HINT);
-    let slots = table_slots(&t.rows, kind);
+    let slots = table_slots_over(&t.rows, kind, &t.order);
     let names = crate::app::position::names(ui.ctx());
     // The Dynamic Poise table says how long each stop was read, as This
     // Take's does (Peter, 2026-11-18).
@@ -1832,8 +1944,19 @@ pub(crate) fn poise_hover_ids() -> (egui::Id, egui::Id) {
 /// then any row of a position not in it. Otherwise (the Positions Test's
 /// tables, which keep their rows' order, #1853): every row read, then
 /// each position of the order with no row.
+#[cfg(test)]
 pub(crate) fn table_slots(rows: &[Row], kind: Kind) -> Vec<(Option<usize>, Option<Position>)> {
-    let (order, fixed) = (kind.order(), kind == Kind::Poise);
+    table_slots_over(rows, kind, kind.order())
+}
+
+/// [`table_slots`] over `order`, the table's own positions (a Positions
+/// Test's list, #3062).
+fn table_slots_over(
+    rows: &[Row],
+    kind: Kind,
+    order: &[Position],
+) -> Vec<(Option<usize>, Option<Position>)> {
+    let fixed = kind == Kind::Poise;
     let row_of = |p: Position| rows.iter().position(|r| kind.row_label(p.core()) == r.0);
     let of = |label: &str| {
         order
@@ -1923,7 +2046,7 @@ fn pending_row(
 fn largest_row(ui: &mut egui::Ui, t: &Table, c: &Cols) {
     let ink = theme::pal(ui).text;
     let [rate, amp, be] = table_cols::largest_cells(t);
-    largest_label(ui);
+    list_largest_label(ui, t);
     right_in(ui, c.rate, rate, true, ink);
     ui.label("");
     right_in(ui, c.amp, amp, true, ink);
@@ -2400,7 +2523,7 @@ pub(crate) fn test_table(
     if t.kind == Kind::Complication {
         complication_grid(ui, t, status, live);
     } else {
-        let mut shown = table(t.readings_so_far(), t.kind);
+        let mut shown = table_in(t.readings_so_far(), t.kind, t.order());
         shown.notes.extend(t.stand_notes().map(String::from));
         table_grid(ui, (id, t.kind), &shown, status, live);
     }
@@ -2572,6 +2695,15 @@ pub struct Table {
     /// The same for amplitude, degrees, and beat error, ms.
     pub largest_amplitude: Option<f64>,
     pub beat_error_difference: Option<f64>,
+    /// The Largest Difference row's name: core's for the table's list,
+    /// "Largest Difference" for the six, "Largest Difference over 10
+    /// stops" for another (#3062), and each figure's count for its hover
+    /// where they differ.
+    pub largest_label: String,
+    pub largest_counts: Option<String>,
+    /// The positions the table is over, in order: its rows' slots
+    /// ([`table_slots`]).
+    pub order: Vec<Position>,
     /// The largest beat error with its ± and the position it was read in,
     /// "Largest beat error: 0.70 ± 0.03 ms in Crown Left (CL, 6H).": core
     /// [`session::StateIndices::beat_error_max_sentence`] (#2886), the
@@ -2598,8 +2730,14 @@ pub struct Table {
 }
 
 /// The table from the readings, with the figures `timegrapher session`
-/// prints for the same stretches and its position names.
+/// prints for the same stretches and its position names, over the
+/// positions of `kind`.
 pub fn table(readings: &[Reading], kind: Kind) -> Table {
+    table_in(readings, kind, kind.order())
+}
+
+/// [`table`] over `order`: a running test's own positions.
+fn table_in(readings: &[Reading], kind: Kind, order: &[Position]) -> Table {
     let figures = text_report::figures(readings);
     let notes = readings
         .iter()
@@ -2607,14 +2745,16 @@ pub fn table(readings: &[Reading], kind: Kind) -> Table {
             text_report::conditions(&kind.row_label(r.position), r.bph_set, &r.measurement)
         })
         .collect();
-    let mut t = table_of(&figures, notes, kind);
+    let mut t = table_of_over(&figures, notes, kind, order);
     t.durations = readings.iter().map(|r| r.duration_s).collect();
     t
 }
 
-/// The table of an earlier test's saved results.
+/// The table of an earlier test's saved results, over the positions it
+/// kept.
 pub fn kept_table(full: &FullWind) -> Table {
-    table_of(&kept_figures(full), Vec::new(), Kind::Positions)
+    let figures = kept_figures(full);
+    table_of_over(&figures, Vec::new(), Kind::Positions, kept_order(&figures))
 }
 
 /// [`kept_table`] with its rows in `order`, the rows of the table it sits
@@ -2624,7 +2764,13 @@ pub fn kept_table(full: &FullWind) -> Table {
 pub fn kept_table_in(full: &FullWind, order: &[session::Position]) -> Table {
     let mut figures = kept_figures(full);
     figures.sort_by_key(|f| order.iter().position(|&p| p == f.0).unwrap_or(order.len()));
-    table_of(&figures, Vec::new(), Kind::Positions)
+    table_of_over(&figures, Vec::new(), Kind::Positions, kept_order(&figures))
+}
+
+/// The positions a saved test with `figures` ran: the six, or ten where
+/// it measured a 45° stop ([`List::holding`]).
+fn kept_order(figures: &[SourcedFigures]) -> &'static [Position] {
+    List::holding(figures.iter().filter_map(|f| Position::of_core(f.0))).order()
 }
 
 /// The positions of the table shown above the Full Wind section, top to
@@ -2632,7 +2778,7 @@ pub fn kept_table_in(full: &FullWind, order: &[session::Position]) -> Table {
 /// saved, else This Take's ([`card_order`]).
 fn upper_order(test: Option<&Test>, saved: Option<&FullWind>) -> Vec<session::Position> {
     match (test, saved) {
-        (Some(t), _) => t.kind.order().iter().map(|p| p.core()).collect(),
+        (Some(t), _) => t.order().iter().map(|p| p.core()).collect(),
         (None, Some(s)) => kept_figures(s).iter().map(|f| f.0).collect(),
         (None, None) => card_order(),
     }
@@ -2660,9 +2806,42 @@ fn kept_figures(full: &FullWind) -> Vec<SourcedFigures> {
 /// `timegrapher session` gives for the same readings (repeat readings of
 /// a position averaged first), over the positions of the test's `kind`:
 /// the six, or the Dynamic Poise test's eight upright stops.
-fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> Table {
-    let over: Vec<session::Position> = kind.order().iter().map(|p| p.core()).collect();
-    let ix = session::sourced_indices_over(None, figures, &over);
+#[cfg(test)]
+fn table_of(figures: &[SourcedFigures], notes: Vec<String>, kind: Kind) -> Table {
+    table_of_over(figures, notes, kind, kind.order())
+}
+
+/// [`table_of`] over `order`, a Positions Test's list. Over a list other
+/// than the six (#3062), its Average, largest differences and vertical
+/// less horizontal are core's over the list's stops
+/// ([`stop::table::list_figures`], Norm 175 Q6a): each over the stops it
+/// was read at, the group figures only with all their positions in the
+/// list.
+fn table_of_over(
+    figures: &[SourcedFigures],
+    mut notes: Vec<String>,
+    kind: Kind,
+    order: &[Position],
+) -> Table {
+    let over: Vec<session::Position> = order.iter().map(|p| p.core()).collect();
+    let mut ix = session::sourced_indices_over(None, figures, &over);
+    let list: Vec<Stop> = over.iter().map(|&p| p.into()).collect();
+    let read: Vec<stop::table::StopFigures> = figures
+        .iter()
+        .map(|&(p, rate, amp, be, source, ses)| (Some(p), rate, amp, be, source, ses))
+        .collect();
+    let lf = stop::table::list_figures(&list, &read);
+    let by_list = kind == Kind::Positions && !stop::table::is_the_six(&list);
+    if by_list {
+        ix.x = lf.rate.mean;
+        ix.amplitude_mean = lf.amplitude.mean;
+        ix.beat_error_mean = lf.beat_error.mean;
+        ix.d_rate = lf.rate.largest_difference;
+        ix.d_amplitude = lf.amplitude.largest_difference;
+        ix.d_beat_error = lf.beat_error.largest_difference;
+        ix.dvh_rate = lf.groups.dvh_rate;
+        ix.dvh_amplitude = lf.groups.dvh_amplitude;
+    }
     // The note only when a position is left out of the average, or there
     // is none to take (Hugh on #2154 and #2349).
     notes.extend(ix.beat_error_note(|p| kind.row_label(p)));
@@ -2702,6 +2881,13 @@ fn table_of(figures: &[SourcedFigures], mut notes: Vec<String>, kind: Kind) -> T
         beat_error_max: ix.beat_error_max_sentence(Default::default()),
         dvh_rate: ix.dvh_rate,
         dvh_amplitude: ix.dvh_amplitude,
+        largest_label: if by_list {
+            stop::table::largest_difference_label(&list, &lf)
+        } else {
+            stop::table::LARGEST_DIFFERENCE.into()
+        },
+        largest_counts: lf.counts_hover().filter(|_| by_list),
+        order: order.to_vec(),
         notes,
         durations: Vec::new(),
         short: Vec::new(),
@@ -2853,10 +3039,29 @@ pub(crate) fn table_duration(v: f64) -> String {
 /// The label of a table's Largest Difference row, with its hover.
 fn largest_label(ui: &mut egui::Ui) {
     let pal = theme::pal(ui);
-    ui.label(RichText::new("Largest Difference").strong().color(pal.text))
-        .on_hover_text(
-            "Between the positions read: the highest rate, amplitude or beat error less the lowest",
-        );
+    ui.label(
+        RichText::new(stop::table::LARGEST_DIFFERENCE)
+            .strong()
+            .color(pal.text),
+    )
+    .on_hover_text(LARGEST_HINT);
+}
+
+/// What the Largest Difference row is, for its hover.
+const LARGEST_HINT: &str =
+    "Between the positions read: the highest rate, amplitude or beat error less the lowest";
+
+/// A test's Largest Difference label, its name core's for the table's
+/// list ([`Table::largest_label`]), with [`largest_label`]'s hover and
+/// each figure's count after it where they differ.
+fn list_largest_label(ui: &mut egui::Ui, t: &Table) {
+    let pal = theme::pal(ui);
+    let hint = match &t.largest_counts {
+        Some(counts) => format!("{LARGEST_HINT}. {counts}"),
+        None => LARGEST_HINT.to_string(),
+    };
+    ui.label(RichText::new(&t.largest_label).strong().color(pal.text))
+        .on_hover_text(hint);
 }
 
 /// The full-wind test against the 24 hour half: core's

@@ -80,6 +80,10 @@ impl TimegrapherApp {
         if !self.running() {
             return;
         }
+        // Ten's 45° stops are on the card's ten.
+        if kind == guided::Kind::Positions && self.bench.test.positions_list == guided::List::Ten {
+            self.bench.test.ten_positions = true;
+        }
         // The Complication Test stays where the card is.
         if let Some(&first) = kind.order().first() {
             if self.bench.take.position != first {
@@ -99,7 +103,7 @@ impl TimegrapherApp {
             (guided::Kind::Poise, _) => guided::Test::poise(),
             (guided::Kind::Complication, _) => guided::Test::complication(self.bench.take.position),
             (_, Some(full)) => guided::Test::after(full),
-            (_, None) => guided::Test::new(),
+            (_, None) => guided::Test::of_list(self.bench.test.positions_list),
         };
         self.bench.test.guided = Some(test.timed(
             self.bench.session.settle_len(),
@@ -402,9 +406,12 @@ impl TimegrapherApp {
                 ui,
                 Icon::Listen,
                 "New Test",
-                "Set a Positions Test up on a clear Bench: wind the watch, then press Start \
-                 Test on the Listen card. It begins in Dial Up and leads the watch through the \
-                 six positions.",
+                &format!(
+                    "Set a Positions Test up on a clear Bench: wind the watch, then press Start \
+                     Test on the Listen card. It begins in Dial Up and leads the watch through \
+                     the {} positions.",
+                    self.bench.test.positions_list.name().to_lowercase()
+                ),
                 true,
                 None,
             ) {
@@ -412,10 +419,41 @@ impl TimegrapherApp {
             }
             theme::bar_gap(ui);
         }
+        self.positions_list(ui, running);
+        theme::bar_gap(ui);
         self.positions_wind(ui, running);
         theme::bar_gap(ui);
         self.positions_lengths(ui, running, ("Each Position", guided::Kind::Positions));
         self.positions_results(ui);
+    }
+
+    /// The Positions Test settings' Positions menu (#3062, step A1b): the
+    /// six or ten positions the next test measures. Fixed while one runs;
+    /// greyed for 24 Hours After, which measures the positions of the
+    /// full-wind test it is set against.
+    fn positions_list(&mut self, ui: &mut egui::Ui, running: bool) {
+        let after = self.bench.test.guided_after && self.open_watch().is_some();
+        let why = if running { FIXED_IN_TEST } else { AFTER_LIST };
+        let list = &mut self.bench.test.positions_list;
+        ui.add_enabled_ui(!running && !after, |ui| {
+            theme::tool_field(
+                ui,
+                "Positions",
+                "Which positions the next Positions Test measures, in order",
+                |ui| {
+                    egui::ComboBox::from_id_salt("positions list")
+                        .selected_text(list.name())
+                        .show_ui(ui, |ui| {
+                            for l in guided::List::ALL {
+                                ui.selectable_value(list, l, l.name())
+                                    .on_hover_text(l.hint());
+                            }
+                        });
+                },
+            );
+        })
+        .response
+        .on_disabled_hover_text(why);
     }
 
     /// The Positions Test settings' Wind choice (Full Wind or 24 Hours After)
@@ -1008,3 +1046,7 @@ pub(super) fn kept_so_far(t: &guided::Test, kept: &str) -> String {
         false => what,
     }
 }
+
+/// Why the Positions menu is greyed for 24 Hours After.
+const AFTER_LIST: &str =
+    "24 Hours After measures the positions of the full-wind test it is set against.";

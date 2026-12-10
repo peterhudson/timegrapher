@@ -208,14 +208,14 @@ impl TimegrapherApp {
         self.test_stand_turns(TestStand::open(id));
     }
 
-    /// `stand` turns the watch to the first position of the test just
-    /// begun, which waits for it.
+    /// `stand` turns the watch to the first stop of the test just begun,
+    /// which waits for it.
     fn test_stand_turns(&mut self, stand: TestStand) {
         let Some(test) = self.bench.test.guided.as_mut() else {
             return;
         };
         test.stand_moving = true;
-        stand.ask(Ask::Turn(test.position().core().into()));
+        stand.ask(Ask::Turn(test.this_stop().clone()));
         self.bench.test.stand = Some(stand);
     }
 
@@ -283,9 +283,9 @@ impl TimegrapherApp {
         follow_reading(stand, test, phase);
         // Measured, with a position to come: on to it.
         if phase == guided::Phase::Turn && !test.stand_moving {
-            if let Some(next) = test.next_position() {
+            if let Some(next) = test.next_stop().cloned() {
                 test.stand_moving = true;
-                stand.ask(Ask::Turn(next.core().into()));
+                stand.ask(Ask::Turn(next));
             }
         }
     }

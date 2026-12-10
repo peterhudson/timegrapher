@@ -2712,3 +2712,132 @@ fn measuring_the_last_again_forgets_its_stand_note() {
     assert!(t.measure_last_again(700.0));
     assert_eq!(t.stand_notes().collect::<Vec<_>>(), ["CL moved"]);
 }
+
+/// The Positions menu's lists (#3062, step A1b): Six is the app's order;
+/// Ten is every named position once, the horizontals first, then the
+/// eight upright stops in the order the Dynamic Poise test turns them.
+#[test]
+fn the_positions_menu_offers_six_and_ten() {
+    assert_eq!(List::ALL.map(List::name), ["Six", "Ten"]);
+    assert_eq!(List::default(), List::Six);
+    assert_eq!(List::Six.order(), ORDER);
+    let ten = List::Ten.order();
+    assert_eq!(ten.len(), Position::TEN.len());
+    assert!(Position::TEN.iter().all(|p| ten.contains(p)));
+    assert_eq!(ten[..2], [Position::DialUp, Position::DialDown]);
+    assert_eq!(ten[2..], POISE_ORDER);
+    // A 24 hour half runs the list its full-wind test ran.
+    assert_eq!(List::holding(ORDER), List::Six);
+    assert_eq!(List::holding([Position::CrownUp]), List::Six);
+    assert_eq!(
+        List::holding([Position::DialUp, Position::Up1h30]),
+        List::Ten
+    );
+}
+
+/// A test of Ten leads the watch through its ten stops, in order, each
+/// a stop of its named position, and is done after the tenth.
+#[test]
+fn a_test_of_ten_runs_its_ten_stops() {
+    let mut t = Test::of_list(List::Ten);
+    assert_eq!(t.order(), TEN_ORDER);
+    let want: Vec<Stop> = TEN_ORDER.iter().map(|p| p.core().into()).collect();
+    assert_eq!(t.stops(), want);
+    assert_eq!(t.this_stop(), &want[0]);
+    assert_eq!(t.tick(100.0), Phase::Settling(SETTLE_S));
+    assert_eq!(t.tick(100.0 + SETTLE_S + MEASURE_S), Phase::Turn);
+    for (i, &p) in TEN_ORDER.iter().enumerate().skip(1) {
+        let now = 1000.0 * i as f64;
+        assert_eq!(t.advance(now), Some(p));
+        assert_eq!(t.position(), p);
+        assert_eq!(t.this_stop(), &want[i]);
+        assert_eq!(t.next_stop(), want.get(i + 1));
+        assert_eq!(t.tick(now + SETTLE_S + MEASURE_S), Phase::Turn);
+    }
+    assert_eq!(t.measured_count(), 10);
+    assert_eq!(t.next_position(), None);
+    assert_eq!(t.advance(20000.0), None);
+}
+
+/// Ten synthetic readings in Ten's order, each 10 s of one watch, the
+/// later ones running faster.
+fn ten_readings() -> Vec<Reading> {
+    let mut six = six_readings();
+    let more: Vec<Reading> = six.iter().take(4).cloned().collect();
+    six.extend(more);
+    six.iter_mut()
+        .zip(TEN_ORDER)
+        .enumerate()
+        .map(|(i, (r, p))| {
+            r.position = p.core();
+            r.label = p.code().into();
+            r.measurement.rate_s_per_day = r.measurement.rate_s_per_day.map(|v| v + i as f64);
+            r.clone()
+        })
+        .collect()
+}
+
+/// A Ten test's table: a row for each stop in the test's order, its
+/// Average and Largest Difference core's over the ten stops read
+/// (`list_figures`), its row named for that count; the six's table keeps
+/// its figures and its row's name (#3062, step A1b).
+#[test]
+fn a_ten_tests_table_is_over_its_ten_stops() {
+    let readings = ten_readings();
+    let t = table_in(&readings, Kind::Positions, &TEN_ORDER);
+    assert_eq!(t.order, TEN_ORDER);
+    assert_eq!(t.rows.len(), 10);
+    let list: Vec<Stop> = TEN_ORDER.iter().map(|p| p.core().into()).collect();
+    let read: Vec<stop::table::StopFigures> = text_report::figures(&readings)
+        .into_iter()
+        .map(|(p, r, a, b, s, e)| (Some(p), r, a, b, s, e))
+        .collect();
+    let f = stop::table::list_figures(&list, &read);
+    assert_eq!(f.rate.stops, 10);
+    assert_eq!(t.mean_rate, f.rate.mean);
+    assert_eq!(t.largest_difference, f.rate.largest_difference);
+    assert_eq!(t.mean_amplitude, f.amplitude.mean);
+    assert_eq!(t.largest_amplitude, f.amplitude.largest_difference);
+    assert_eq!(t.dvh_rate, f.groups.dvh_rate);
+    assert_eq!(t.largest_label, "Largest Difference over 10 stops");
+    // The 45° stops are in the Average: it is not the six's.
+    let six = table(&readings[..6], Kind::Positions);
+    assert_ne!(t.mean_rate, six.mean_rate);
+    assert_eq!(six.largest_label, "Largest Difference");
+    assert_eq!(six.order, ORDER);
+    // Each row in its slot, in the test's order, all ten read.
+    let slots = table_slots_over(&t.rows, Kind::Positions, &t.order);
+    let placed: Vec<Option<Position>> = slots.iter().map(|s| s.1).collect();
+    assert_eq!(placed, TEN_ORDER.map(Some));
+    assert!(slots.iter().all(|s| s.0.is_some()));
+}
+
+/// A test of Ten kept for its 24 hour half: the half runs Ten too, and
+/// the kept table is over the ten.
+#[test]
+fn a_24_hour_half_runs_the_list_of_its_full_wind_test() {
+    let mut t = Test::of_list(List::Ten);
+    t.readings = Some(ten_readings());
+    let about = About {
+        watch: "W".into(),
+        calibre: String::new(),
+        bph: Some(28800),
+        lift_angle_deg: 52.0,
+        names: Default::default(),
+    };
+    let full = t.kept(&about).expect("a Positions Test keeps its results");
+    assert_eq!(full.positions.len(), 10);
+    assert_eq!(full.positions[3].position, "7H30");
+    let kept = kept_table(&full);
+    assert_eq!(kept.order, TEN_ORDER);
+    assert_eq!(kept.largest_label, "Largest Difference over 10 stops");
+    let half = Test::after(full.clone());
+    assert_eq!(half.order(), TEN_ORDER);
+    // The six kept: the half runs the six.
+    let mut six = full;
+    six.positions
+        .retain(|k| ORDER.iter().any(|p| p.code() == k.position));
+    assert_eq!(six.positions.len(), 6);
+    assert_eq!(Test::after(six.clone()).order(), ORDER);
+    assert_eq!(kept_table(&six).largest_label, "Largest Difference");
+}
