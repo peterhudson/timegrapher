@@ -25,6 +25,7 @@ use super::geometry::{
     self, Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
 };
 use super::port::{self, ControllerInfo, ControllerKey};
+use super::setup::angle_words;
 use super::store::{self, StandSettings, StandStore};
 use super::turn::{self, Ids, Leg, Refused};
 use crate::session::Position;
@@ -493,11 +494,16 @@ fn seam_refusal(id: u8, axis: Option<&Axis>, present: u16, step_deg: f64) -> Str
             short_of_low_deg,
         }) => {
             let [low, high] = axis.map_or(["low", "high"], |a| a.role().limit_names());
+            // The other way is the − way when this one was +, and the −
+            // way leads back to the + end's limit.
+            let back = match axis {
+                Some(a) => way_back(a, step_deg <= 0.0),
+                None => "the other way".into(),
+            };
             format!(
                 "servo on bus ID {id} is outside its limits, {past_high_deg:.1}° past its {high} \
                  limit and {short_of_low_deg:.1}° short of its {low} one, and that way passes \
-                 its encoder's seam: jog it back the other way, toward its {} limit",
-                if step_deg > 0.0 { high } else { low }
+                 its encoder's seam: jog it {back}"
             )
         }
         Some(Reading::Inside { .. }) => format!(
@@ -540,11 +546,32 @@ fn outside(id: u8, axis: &Axis, raw: u16, past_high_deg: f64, short_of_low_deg: 
     let [low, high] = axis.role().limit_names();
     format!(
         "the {} servo (bus ID {id}) is outside its limits, {past_high_deg:.1}° past its {high} \
-         limit and {short_of_low_deg:.1}° short of its {low} one: jog it back toward its {} \
-         limit",
+         limit and {short_of_low_deg:.1}° short of its {low} one: jog it {}",
         role_name(axis.role()),
-        if back_high { high } else { low }
+        way_back(axis, !back_high)
     )
+}
+
+/// Which way to jog a servo, set up as `axis`, from its gap, and where
+/// that ends: the + way (`plus`) leads back to its − end's limit, the −
+/// way to its + end's. The way comes first, so no one reads the limit's
+/// name as the way to go (Walter 200 on #3110): "+ (the clamp toward
+/// you), back to its clamp-away-from-you limit at +20°".
+fn way_back(axis: &Axis, plus: bool) -> String {
+    let role = axis.role();
+    let [minus_way, plus_way] = role.way_names();
+    let [low, high] = role.limit_names();
+    let limits = axis.limits();
+    match plus {
+        true => format!(
+            "+ ({plus_way}), back to its {low} limit at {}",
+            angle_words(limits.low_deg())
+        ),
+        false => format!(
+            "− ({minus_way}), back to its {high} limit at {}",
+            angle_words(limits.high_deg())
+        ),
+    }
 }
 
 /// The refusal of a servo, set up as `axis` and reading `raw`, that

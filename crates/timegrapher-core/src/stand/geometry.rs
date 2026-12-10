@@ -83,6 +83,19 @@ impl Role {
             Role::Tilt => ["clamp-away-from-you", "clamp-toward-you"],
         }
     }
+
+    /// Its two ways of turning, the − way's then the + way's, in the
+    /// words of docs/reference/stand-vocabulary.md (section 3), for a line
+    /// that tells someone which way to jog.
+    pub fn way_names(self) -> [&'static str; 2] {
+        match self {
+            Role::Rotation => [
+                "anticlockwise, as seen from the front",
+                "clockwise, as seen from the front",
+            ],
+            Role::Tilt => ["the clamp away from you", "the clamp toward you"],
+        }
+    }
 }
 
 /// Which way the stand turns as the servo's count rises.
