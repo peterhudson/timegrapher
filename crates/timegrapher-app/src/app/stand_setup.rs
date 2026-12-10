@@ -1,5 +1,6 @@
-//! Set Up a motorised stand (#3030, S7a and S7b), from its station's
-//! Stand row: a sheet with the steps Motors · Match · Check · Limits.
+//! Set Up a motorised stand (#3030, S7a, S7b and S8), from its station's
+//! Stand row: a sheet with the steps Motors · Match · Check · Limits, or
+//! Motors · Teach for a stand built differently.
 //! **Motors** moves each servo a few degrees each way in turn and asks
 //! what it did, which gives the servos' roles; or **Copy From Another
 //! Stand** takes them from a stand set up already. **Match** shows the
@@ -7,8 +8,10 @@
 //! it matches; It Matches keeps both zeros. **Check** turns each servo 45°
 //! and asks whether it went as the drawing shows. **Limits** keeps each
 //! servo's ends, set by jogging to them or typed, and names any position
-//! they miss. A stand set up before that now stands outside its limits
-//! is first jogged back between them.
+//! they miss. **My Stand Is Built Differently**, chosen on Motors, teaches
+//! the stand each position instead of Match, Check and Limits (variant B,
+//! `stand_teach.rs`). A stand set up before that now stands outside its
+//! limits is first jogged back between them.
 //!
 //! The stand's controller is opened by the press of Set Up and held by a
 //! thread of the sheet's own until the sheet closes, when the torque goes
@@ -23,15 +26,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use timegrapher_core::position_names::PositionNames;
+use timegrapher_core::session::Position;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup::{
-    self, Copied, Did, Role, Roles, RolesFault, Seen, SetUp, Speed, StandLimits, ANTICLOCKWISE,
-    CHECKS, CLOCKWISE, DIAL_LEFT, DIAL_RIGHT, JOG_STEPS_DEG,
+    self, Copied, Did, Role, Roles, RolesFault, Seen, SetUp, Speed, StandLimits, TaughtRow,
+    ANTICLOCKWISE, CHECKS, CLOCKWISE, DIAL_LEFT, DIAL_RIGHT, JOG_STEPS_DEG,
 };
 
 #[path = "stand_checks.rs"]
 mod checks;
-use checks::{check_step, finished_step, limits_step, outside_step, Ends};
+use checks::{check_step, finished_lines, finished_step, limits_step, outside_step, Ends};
+
+#[path = "stand_teach.rs"]
+mod teach;
+use teach::{differently_button, taught_finished_step, teach_step, TEACH_STEPS};
 
 /// What the sheet asks its thread to do.
 #[derive(Debug, PartialEq)]
@@ -53,6 +61,13 @@ enum Ask {
     Finish(StandLimits, PositionNames),
     /// Read whether the stand is still outside its limits.
     Outside,
+    /// My Stand Is Built Differently: teach it from where it stands.
+    BuiltDifferently,
+    /// Save Here: keep where the stand stands as this position.
+    Teach(Position),
+    /// Finish a stand built differently: keep its limits, put each seam
+    /// in its gap.
+    FinishTaught(PositionNames),
 }
 
 /// What the thread answers: the stand opened (its two servos), or the
@@ -66,10 +81,15 @@ enum Answer {
         copies: Vec<StandId>,
         limits: Option<StandLimits>,
     },
+    /// Whether the stand was taught position by position before: the
+    /// sheet opens with My Stand Is Built Differently chosen.
+    WasTaught(bool),
     Outside(Result<Option<String>, String>),
     Copied(Result<Copied, String>),
     Finished(Result<Vec<String>, String>),
     At(Option<[f64; 2]>),
+    /// The positions to teach, each saved or not yet.
+    Taught(Vec<TaughtRow>),
 }
 
 /// What the thread is doing now.
@@ -86,6 +106,10 @@ enum Busy {
     Copying,
     Finishing,
     Looking,
+    /// Teaching starts.
+    Starting,
+    /// Saving where the stand stands as this position.
+    Saving(Position),
 }
 
 /// The sheet's step.
@@ -101,6 +125,8 @@ enum Step {
     /// Check's move of the servo at this index of [`CHECKS`].
     Check(usize),
     Limits,
+    /// A stand built differently: jog to each position and save it.
+    Teach,
     /// The limits kept: set up.
     Finished,
 }
@@ -151,8 +177,13 @@ pub(crate) struct StandSetup {
     copies: Vec<StandId>,
     /// Why the stand stands outside its limits, while it does.
     outside: Option<String>,
-    /// What the limits kept miss, once finished.
+    /// What the limits kept miss, once finished; or, for a stand built
+    /// differently, the positions not taught.
     missed: Vec<String>,
+    /// My Stand Is Built Differently chosen: Motors leads to Teach.
+    differently: bool,
+    /// The positions to teach, each saved or not yet.
+    taught: Vec<TaughtRow>,
 }
 
 /// The sheet's width, and the drawing's heights in it: the tallest that
@@ -213,6 +244,7 @@ fn run(
         copies: s.copies(),
         limits: s.kept_limits(),
     });
+    let _ = answers.send(Answer::WasTaught(s.is_taught()));
     let _ = answers.send(Answer::Opened(Ok(s.servos())));
     ctx.request_repaint();
     for ask in asks {
@@ -230,8 +262,14 @@ fn run(
             Ask::Copy(from) => Answer::Copied(s.copy_from(&from)),
             Ask::Finish(limits, names) => Answer::Finished(s.finish(limits, names)),
             Ask::Outside => Answer::Outside(s.outside(&name)),
+            Ask::BuiltDifferently => Answer::Done(s.built_differently()),
+            Ask::Teach(p) => Answer::Done(s.teach(p)),
+            Ask::FinishTaught(names) => Answer::Finished(s.finish_taught(names)),
         };
-        if answers.send(answer).is_err() || answers.send(Answer::At(s.angles())).is_err() {
+        if answers.send(answer).is_err()
+            || answers.send(Answer::At(s.angles())).is_err()
+            || answers.send(Answer::Taught(s.taught())).is_err()
+        {
             break;
         }
         ctx.request_repaint();
@@ -291,6 +329,8 @@ impl StandSetup {
             copies: Vec::new(),
             outside: None,
             missed: Vec::new(),
+            differently: false,
+            taught: Vec::new(),
         };
         (sheet, asked, answered)
     }
@@ -356,6 +396,14 @@ impl StandSetup {
                     self.angles = at;
                     self.busy = was;
                 }
+                Answer::WasTaught(taught) => {
+                    self.differently = taught;
+                    self.busy = was;
+                }
+                Answer::Taught(rows) => {
+                    self.taught = rows;
+                    self.busy = was;
+                }
                 Answer::Opened(Err(e)) => {
                     self.fault = Some(format!("Couldn't open the stand: {e}."))
                 }
@@ -374,7 +422,11 @@ impl StandSetup {
     /// The thread finished `was`: on to what comes next.
     fn done(&mut self, was: Option<Busy>) {
         match was {
+            Some(Busy::Keeping) if self.differently => {
+                self.ask(Ask::BuiltDifferently, Busy::Starting)
+            }
             Some(Busy::Keeping) => self.step = Step::Match,
+            Some(Busy::Starting) => self.step = Step::Teach,
             Some(Busy::Matching) => self.step = Step::Matched,
             Some(Busy::Jogging) if self.step == Step::Outside => {
                 self.ask(Ask::Outside, Busy::Looking)
@@ -608,7 +660,7 @@ impl TimegrapherApp {
             ui.set_width(SETUP_W);
             ui.spacing_mut().item_spacing.y = 6.0;
             ui.label(RichText::new(&s.title).font(theme::semibold(16.0)));
-            steps_line(ui, s.step);
+            steps_line(ui, s.step, s.differently);
             ui.add_space(4.0);
             match s.step {
                 Step::Outside => outside_step(ui, s),
@@ -617,6 +669,8 @@ impl TimegrapherApp {
                 Step::Matched => matched(ui, s, names),
                 Step::Check(n) => check_step(ui, s, n),
                 Step::Limits => limits_step(ui, s, names),
+                Step::Teach => teach_step(ui, s, names),
+                Step::Finished if s.differently => taught_finished_step(ui, s),
                 Step::Finished => finished_step(ui, s, names),
             }
             if let Some(f) = &s.fault {
@@ -663,21 +717,26 @@ impl TimegrapherApp {
 
 /// The steps across the top, the one shown in the text colour, those
 /// done in the secondary, those to come faint. Between Match and Check,
-/// and while an outside stand is jogged back, none is current.
-fn steps_line(ui: &mut egui::Ui, step: Step) {
+/// and while an outside stand is jogged back, none is current. A stand
+/// built `differently` has Motors and Teach.
+fn steps_line(ui: &mut egui::Ui, step: Step, differently: bool) {
     let pal = theme::pal(ui);
+    let steps: &[&str] = match differently {
+        true => &TEACH_STEPS,
+        false => &STEPS,
+    };
     let (at, current) = match step {
         Step::Outside => (0, false),
         Step::Motors(_) => (0, true),
-        Step::Match => (1, true),
+        Step::Match | Step::Teach => (1, true),
         Step::Matched => (2, false),
         Step::Check(_) => (2, true),
         Step::Limits => (3, true),
-        Step::Finished => (STEPS.len(), false),
+        Step::Finished => (steps.len(), false),
     };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        for (k, name) in STEPS.iter().enumerate() {
+        for (k, name) in steps.iter().enumerate() {
             if k > 0 {
                 ui.label(RichText::new("·").color(pal.text_tertiary));
             }
@@ -754,7 +813,10 @@ fn motors(ui: &mut egui::Ui, s: &mut StandSetup, n: usize, copies: &[(StandId, S
     {
         s.show(if s.refused() { 0 } else { n });
     }
-    copy_menu(ui, s, copies);
+    differently_button(ui, s);
+    if !s.differently {
+        copy_menu(ui, s, copies);
+    }
 }
 
 /// Copy From Another Stand…, when a stand is set up already: its roles

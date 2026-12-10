@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::feetech::MAX_ID;
 use super::geometry::{Axis, Direction, Limits, Role, Stand, COUNTS_PER_TURN};
 use super::port::ControllerKey;
+use super::setup::StandLimits;
 use crate::session::Position;
 
 /// The store's schema name.
@@ -38,7 +39,8 @@ pub(crate) struct ServoSettings {
     pub(crate) bus_id: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) direction: Option<Direction>,
-    /// The raw count at angle 0, the rest pose (Match).
+    /// The raw count at angle 0: the rest pose (Match), or on a stand
+    /// built differently where teaching started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) zero: Option<u16>,
     /// Low and high limits, degrees in the stand's frame.
@@ -148,12 +150,37 @@ impl StandSettings {
         )
     }
 
-    /// The stand's geometry (variant A), once both servos are set up.
+    /// The stand's geometry (variant A), once both servos are set up. A
+    /// stand taught position by position (variant B) has none: its
+    /// positions are where it was taught, not the reference design's.
     pub(crate) fn stand(&self) -> Option<Stand> {
+        if !self.taught.is_empty() {
+            return None;
+        }
         Stand::new(
             self.rotation.axis(Role::Rotation)?,
             self.tilt.axis(Role::Tilt)?,
         )
+    }
+
+    /// Whether the stand is set up either way: matched to the reference
+    /// design ([`StandSettings::stand`]), or taught position by position,
+    /// with both servos' limits kept and each seam in its gap, as Finish
+    /// leaves them.
+    pub(crate) fn set_up(&self) -> bool {
+        if self.stand().is_some() {
+            return true;
+        }
+        let ready = |servo: &ServoSettings, role| servo.axis(role).is_some_and(|a| a.seam_in_gap());
+        !self.taught.is_empty()
+            && ready(&self.rotation, Role::Rotation)
+            && ready(&self.tilt, Role::Tilt)
+    }
+
+    /// Keep `limits` for both servos.
+    pub(crate) fn keep_limits(&mut self, limits: &StandLimits) {
+        self.rotation.limits_deg = Some(limits.rotation);
+        self.tilt.limits_deg = Some(limits.tilt);
     }
 
     /// The counts taught for `p`, if any.

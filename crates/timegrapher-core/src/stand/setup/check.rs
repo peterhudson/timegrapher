@@ -104,7 +104,7 @@ pub struct Copied {
 }
 
 /// The words for a role, as the sheet names it.
-fn role_words(role: Role) -> &'static str {
+pub(super) fn role_words(role: Role) -> &'static str {
     match role {
         Role::Rotation => "Rotation",
         Role::Tilt => "Tilt",
@@ -260,7 +260,7 @@ impl SetUp {
             .ok_or_else(|| "match the stand to the drawing first (Match)".into())
     }
 
-    fn slot(role: Role) -> usize {
+    pub(super) fn slot(role: Role) -> usize {
         match role {
             Role::Rotation => 0,
             Role::Tilt => 1,
@@ -334,7 +334,7 @@ impl SetUp {
     /// the turn nearest the count before. A step is far under half a turn,
     /// so the nearest turn is the one it is on, even for a step that ends
     /// at the seam and reads across it. Gives the count.
-    fn read_from_zero(&mut self, role: Role, id: u8) -> Result<i32, String> {
+    pub(super) fn read_from_zero(&mut self, role: Role, id: u8) -> Result<i32, String> {
         let s = self.roles_kept()?;
         let servo = match role {
             Role::Rotation => &s.rotation,
@@ -477,16 +477,7 @@ impl SetUp {
                 ));
             }
         }
-        let id = self.id.clone();
-        StandStore::update_at(&self.store, |st| {
-            let kept = (st.stands.iter_mut())
-                .find(|k| k.id() == id)
-                .ok_or("the stand's settings went away")?;
-            kept.rotation.limits_deg = Some(limits.rotation);
-            kept.tilt.limits_deg = Some(limits.tilt);
-            Ok(())
-        })?;
-        self.bench.reload(&self.store);
+        self.keep(|kept| kept.keep_limits(&limits))?;
         self.from_zero = None;
         // The tilt first, then level, so the rotation turns with the tilt
         // at 0 (the move order of a test's turn).

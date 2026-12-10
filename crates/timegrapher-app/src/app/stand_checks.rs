@@ -232,9 +232,14 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
 /// After Finish: set up, and anything the limits miss.
 pub(super) fn finished_step(ui: &mut egui::Ui, s: &StandSetup, names: PositionNames) {
     let rest = setup::rest_name(names);
-    ui.add(egui::Label::new(finished_words(&rest)).wrap());
+    finished_lines(ui, &finished_words(&rest), &s.missed);
+}
+
+/// The words after Finish, then each line of what it left out.
+pub(super) fn finished_lines(ui: &mut egui::Ui, words: &str, missed: &[String]) {
+    ui.add(egui::Label::new(words).wrap());
     let pal = theme::pal(ui);
-    for line in &s.missed {
+    for line in missed {
         let words = RichText::new(line).size(12.0).color(pal.text_secondary);
         ui.add(egui::Label::new(words).wrap());
     }

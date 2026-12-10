@@ -173,9 +173,12 @@ pub struct SetUp {
     bench: Bench,
     id: StandId,
     store: PathBuf,
-    /// After Match: each servo's raw counts from its zero, rotation then
-    /// tilt, counted through every free step (so past half a turn too).
+    /// After Match, or while a stand built differently is taught: each
+    /// servo's raw counts from its zero, rotation then tilt, counted
+    /// through every free step (so past half a turn too).
     from_zero: Option<[i32; 2]>,
+    /// My Stand Is Built Differently pressed: positions are taught.
+    teaching: bool,
 }
 
 impl SetUp {
@@ -203,6 +206,7 @@ impl SetUp {
             id,
             store,
             from_zero: None,
+            teaching: false,
         }
     }
 
@@ -278,8 +282,25 @@ impl SetUp {
             Ok(())
         })?;
         self.bench.reload(&self.store);
-        // The stand matches again before Check and Limits.
+        // The stand matches again before Check and Limits, or is taught
+        // again.
         self.from_zero = None;
+        self.teaching = false;
+        Ok(())
+    }
+
+    /// Change this stand's kept settings by `change`, under the store's
+    /// lock, and drive the stand by them from here.
+    fn keep(&mut self, change: impl FnOnce(&mut StandSettings)) -> Result<(), String> {
+        let id = self.id.clone();
+        StandStore::update_at(&self.store, |st| {
+            let kept = (st.stands.iter_mut())
+                .find(|k| k.id() == id)
+                .ok_or("the stand's settings went away")?;
+            change(kept);
+            Ok(())
+        })?;
+        self.bench.reload(&self.store);
         Ok(())
     }
 
@@ -356,25 +377,25 @@ impl SetUp {
         let s = self.roles_kept()?;
         let rotation = self.bench.raw(s.rotation.bus_id)?;
         let tilt = self.bench.raw(s.tilt.bus_id)?;
-        let id = self.id.clone();
-        StandStore::update_at(&self.store, |st| {
-            let kept = (st.stands.iter_mut())
-                .find(|k| k.id() == id)
-                .ok_or("the stand's settings went away")?;
+        self.keep(|kept| {
             for (servo, raw) in [(&mut kept.rotation, rotation), (&mut kept.tilt, tilt)] {
                 servo.zero = Some(raw);
                 servo.direction.get_or_insert(Direction::Forward);
             }
-            Ok(())
+            // Matched to the drawing, it is the reference design: positions
+            // taught for a stand built differently no longer hold.
+            kept.taught.clear();
         })?;
-        self.bench.reload(&self.store);
         self.from_zero = Some([0, 0]);
+        self.teaching = false;
         Ok(())
     }
 }
 
 mod check;
 pub use check::*;
+mod teach;
+pub use teach::*;
 
 #[cfg(test)]
 #[path = "setup_tests.rs"]
