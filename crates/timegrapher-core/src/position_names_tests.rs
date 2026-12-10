@@ -450,3 +450,24 @@ fn only_a_whole_hour_code_is_renamed() {
         "6D, 6:30D and 8D; not 13H, 0H, 3HZ, A3H, 24 h, H30 or CH. The hour at the top."
     );
 }
+
+/// A line that answers a typed position names it in the names it was
+/// typed in (stand vocabulary, section 4): `stand move 6D` says "6 Down
+/// (6D)", never Witschi's 12H; a name in no convention keeps the Crown
+/// label.
+#[test]
+fn a_position_is_labelled_as_it_was_typed() {
+    let p = Position::H12;
+    assert_eq!(p.label_as_typed("6D"), "6 Down (6D)");
+    assert_eq!(p.label_as_typed("6 down"), "6 Down (6D)");
+    assert_eq!(p.label_as_typed("12h"), p.label_in(HourUp));
+    assert_eq!(p.label_as_typed("PR"), p.label_in(Pendant));
+    assert_eq!(p.label_as_typed("cr"), "Crown Right (CR, 12H)");
+    assert_eq!(p.label_as_typed("crown right"), "Crown Right (CR, 12H)");
+    assert_eq!(Position::H1h30.label_as_typed("7:30D"), "7:30 Down (7:30D)");
+    assert_eq!(
+        Position::CH.label_as_typed("DU"),
+        Position::CH.display_label()
+    );
+    assert_eq!(p.label_as_typed("something else"), p.display_label());
+}

@@ -58,6 +58,15 @@ fn role_name(role: Role) -> &'static str {
     }
 }
 
+/// The names of the limits of the servo named `role` by [`role_name`],
+/// − end then + end ([`Role::limit_names`]).
+fn limit_names_of(role: &str) -> [&'static str; 2] {
+    match role {
+        "rotation" => Role::Rotation.limit_names(),
+        _ => Role::Tilt.limit_names(),
+    }
+}
+
 /// The fault bits a servo sent, by name.
 fn faults(s: Status) -> Vec<&'static str> {
     [
@@ -267,11 +276,15 @@ impl fmt::Display for ServoRow {
         )?;
         match (self.role, self.angle_deg, self.outside) {
             (Some(r), Some(a), _) => write!(f, ", {r} servo at {a:.1}°")?,
-            (Some(r), _, Some(o)) => write!(
-                f,
-                ", {r} servo outside its limits: {:.1}° past its high limit, {:.1}° short of its low one",
-                o.past_high_deg, o.short_of_low_deg
-            )?,
+            (Some(r), _, Some(o)) => {
+                let [low, high] = limit_names_of(r);
+                write!(
+                    f,
+                    ", {r} servo outside its limits: {:.1}° past its {high} limit, {:.1}° short \
+                     of its {low} one",
+                    o.past_high_deg, o.short_of_low_deg
+                )?
+            }
             (Some(r), _, _) => write!(f, ", {r} servo, not set up")?,
             (None, _, _) => write!(f, ", in no stand")?,
         }
@@ -478,12 +491,15 @@ fn seam_refusal(id: u8, axis: Option<&Axis>, present: u16, step_deg: f64) -> Str
         Some(Reading::Outside {
             past_high_deg,
             short_of_low_deg,
-        }) => format!(
-            "servo on bus ID {id} is outside its limits, {past_high_deg:.1}° past its high limit \
-             and {short_of_low_deg:.1}° short of its low one, and that way passes its \
-             encoder's seam: jog it back the other way, toward its {} limit",
-            if step_deg > 0.0 { "high" } else { "low" }
-        ),
+        }) => {
+            let [low, high] = axis.map_or(["low", "high"], |a| a.role().limit_names());
+            format!(
+                "servo on bus ID {id} is outside its limits, {past_high_deg:.1}° past its {high} \
+                 limit and {short_of_low_deg:.1}° short of its {low} one, and that way passes \
+                 its encoder's seam: jog it back the other way, toward its {} limit",
+                if step_deg > 0.0 { high } else { low }
+            )
+        }
         Some(Reading::Inside { .. }) => format!(
             "servo on bus ID {id} would pass its encoder's seam on the way: its seam isn't \
              in the gap between its limits yet (Set Up puts it there)"
@@ -520,12 +536,14 @@ pub(super) fn back_toward_high(
 /// limit, unless the way to it passes the seam: then the other one, so a
 /// jog that way isn't refused in turn (Norm 164: word it by the reading).
 fn outside(id: u8, axis: &Axis, raw: u16, past_high_deg: f64, short_of_low_deg: f64) -> String {
-    let high = back_toward_high(axis, raw, past_high_deg, short_of_low_deg);
+    let back_high = back_toward_high(axis, raw, past_high_deg, short_of_low_deg);
+    let [low, high] = axis.role().limit_names();
     format!(
-        "the {} servo (bus ID {id}) is outside its limits, {past_high_deg:.1}° past its high \
-         limit and {short_of_low_deg:.1}° short of its low one: jog it back toward its {} limit",
+        "the {} servo (bus ID {id}) is outside its limits, {past_high_deg:.1}° past its {high} \
+         limit and {short_of_low_deg:.1}° short of its {low} one: jog it back toward its {} \
+         limit",
         role_name(axis.role()),
-        if high { "high" } else { "low" }
+        if back_high { high } else { low }
     )
 }
 
@@ -768,7 +786,8 @@ impl Bench {
     }
 
     /// The jog of the servo on `id` by `step_deg`: inside its limits when
-    /// set up (positive toward dial up or clockwise), else along its raw
+    /// set up (positive clockwise as seen from the front, or the clamp
+    /// toward you), else along its raw
     /// counts (positive rising) by at most [`MAX_UNSET_JOG_DEG`].
     fn plan_jog(&mut self, id: u8, step_deg: f64) -> Result<(u16, Move), String> {
         let (present, mv) = self.plan_jog_across(id, step_deg)?;
@@ -856,8 +875,8 @@ impl Bench {
             Err(e) => {
                 self.update_kept(|s| s.forget(id))?;
                 Err(format!(
-                    "{}, so the stand's rest and limits are no longer kept: set it up again \
-                     from Match",
+                    "{}, so the stand no longer knows where 6D is, nor its limits: set it up \
+                     again from Match",
                     control(e)
                 ))
             }
@@ -933,8 +952,8 @@ impl Bench {
         if let Err(e) = centred {
             self.update_kept(|s| s.forget(id))?;
             return Err(format!(
-                "{}, so the stand's rest and limits are no longer kept: set it up again from \
-                 Match",
+                "{}, so the stand no longer knows where 6D is, nor its limits: set it up \
+                 again from Match",
                 control(e)
             ));
         }
@@ -989,6 +1008,10 @@ impl Bench {
         let refusal = |role: Role, e: PlanError| {
             plan_refusal(ids.of(role), stand.axis(role), raw_of(role), e)
         };
+        let typed = match target {
+            Target::Position(name) => Some(name),
+            Target::Angles { .. } => None,
+        };
         let (position, to) = match target {
             Target::Position(name) => {
                 let p = Position::parse(name).ok_or_else(|| {
@@ -1001,7 +1024,7 @@ impl Bench {
                     format!(
                         "the stand's limits don't reach {}: its {} servo needs {:.1}°, outside \
                          its limits {:.1}° to {:.1}°",
-                        p.code(),
+                        p.label_as_typed(name),
                         role_name(u.role),
                         u.need_deg,
                         u.limits.low_deg(),
@@ -1064,7 +1087,13 @@ impl Bench {
             Refused::Control(e) => control(e),
         })?;
         let moves = legs.iter().map(|l| leg_row(&stand, ids, l)).collect();
-        Ok(self.moved(position, 0, moves))
+        let mut moved = self.moved(position, 0, moves);
+        // Named as the user typed it: `move 6D` says "To 6 Down (6D)"
+        // (docs/reference/stand-vocabulary.md, section 4).
+        if let (Some(name), Some(p)) = (typed, position) {
+            moved.label = Some(p.label_as_typed(name));
+        }
+        Ok(moved)
     }
 
     /// Switch the torque off on `ids` (see [`Bench::found`] for none).

@@ -165,7 +165,7 @@ fn teach_shows_a_row_per_position_and_fits_a_short_window() {
     ] {
         assert!(texts.iter().any(|t| t == words), "{words} in {texts:?}");
     }
-    for words in ["Clockwise", "Dial Left"] {
+    for words in ["Clockwise", "Clamp Toward You"] {
         assert!(
             !texts.iter().any(|t| t == words),
             "{words}: Match's words only"
@@ -228,7 +228,7 @@ fn a_taught_stand_outside_its_limits_shows_teachs_jog_words() {
     assert_eq!(s.step, Step::Outside);
     let (texts, _, _) = drawn(s, Vec2::new(1000.0, 1000.0));
     assert!(texts.iter().any(|t| t == "+"), "{texts:?}");
-    for words in ["Dial Right", "Clockwise"] {
+    for words in ["Clamp Away From You", "Clockwise"] {
         assert!(!texts.iter().any(|t| t == words), "{words} in {texts:?}");
     }
 }

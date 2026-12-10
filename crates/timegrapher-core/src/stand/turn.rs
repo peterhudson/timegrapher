@@ -37,6 +37,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use crate::position_names::PositionNames;
 use crate::session::Position;
 use crate::stop::Stop;
 
@@ -71,10 +72,10 @@ pub(crate) enum TurnError {
     /// A servo reads outside its limits, or the limits don't reach the
     /// position. Nothing moved.
     Stand(StandError),
-    /// The limits don't reach a dial stop or typed angles: the stop's
-    /// name, the servo, the angle it needs and its limits. Nothing moved.
+    /// The limits don't reach a dial stop or typed angles: the stop, the
+    /// servo, the angle it needs and its limits. Nothing moved.
     Beyond {
-        stop: String,
+        stop: Stop,
         role: Role,
         need_deg: f64,
         limits: Limits,
@@ -86,9 +87,31 @@ pub(crate) enum TurnError {
     NoReading,
 }
 
+/// A [`TurnError`] with its positions named in `names`, as the user
+/// names them (docs/reference/stand-vocabulary.md, section 4).
+pub(crate) struct Worded<'a> {
+    error: &'a TurnError,
+    names: PositionNames,
+}
+
+impl TurnError {
+    /// This refusal in words, its positions named in `names`.
+    pub(crate) fn in_names(&self, names: PositionNames) -> Worded<'_> {
+        Worded { error: self, names }
+    }
+}
+
+/// Worded in Hour Up (Witschi's) names, as a log line takes it.
 impl std::fmt::Display for TurnError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
+        self.in_names(PositionNames::HourUp).fmt(f)
+    }
+}
+
+impl std::fmt::Display for Worded<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names = self.names;
+        match self.error {
             TurnError::Control(e) => write!(f, "{e}"),
             TurnError::Stand(StandError::Outside { role, .. }) => write!(
                 f,
@@ -99,7 +122,7 @@ impl std::fmt::Display for TurnError {
                 f,
                 "the stand's {} servo can't reach {}: {:.0}° is outside its limits",
                 role_name(u.role),
-                u.position.code(),
+                u.position.short_in(names),
                 u.need_deg
             ),
             TurnError::Beyond {
@@ -111,9 +134,9 @@ impl std::fmt::Display for TurnError {
                 let (limit, need) = limits.nearer(*need_deg);
                 write!(
                     f,
-                    "the stand's {} servo can't reach {stop}: it needs {}, and its limits stop \
-                     at {}",
+                    "the stand's {} servo can't reach {}: it needs {}, and its limits stop at {}",
                     role_name(*role),
+                    stop.short_in(names),
                     angle_words(need),
                     angle_words(limit)
                 )
@@ -207,6 +230,8 @@ pub struct Turner {
     at: Option<Stop>,
     /// Set while a reading is taken.
     reading: Option<Start>,
+    /// How the user names positions, for the words of a refusal.
+    names: PositionNames,
 }
 
 impl Turner {
@@ -220,6 +245,7 @@ impl Turner {
             rotation_id,
             at: None,
             reading: None,
+            names: PositionNames::default(),
         }
     }
 
@@ -227,8 +253,12 @@ impl Turner {
     /// for a test: a move stops part way, its torque off, once `stop` is
     /// set. Moves nothing. Refused when the stand isn't connected, its
     /// settings can't be read, or Set Up hasn't given both servos their
-    /// zeros and limits.
-    pub fn open(id: &StandId, stop: Arc<AtomicBool>) -> Result<Turner, String> {
+    /// zeros and limits. A refusal names positions in `names`.
+    pub fn open(
+        id: &StandId,
+        stop: Arc<AtomicBool>,
+        names: PositionNames,
+    ) -> Result<Turner, String> {
         let infos = port::list().map_err(|e| e.to_string())?;
         let info = (infos.iter())
             .find(|i| i.key == id.controller)
@@ -240,15 +270,20 @@ impl Turner {
         let (stand, tilt, rotation) = set_up(&store, id)?;
         let mut controller = Controller::open(info).map_err(|e| e.to_string())?;
         controller.stop_on(stop);
-        Ok(Turner::new(controller, stand, tilt, rotation))
+        Ok(Turner {
+            names,
+            ..Turner::new(controller, stand, tilt, rotation)
+        })
     }
 
     /// The test's turn step: [`Turner::turn_to_stop`] to any stop, a named
-    /// position among them, its refusal worded.
+    /// position among them, its refusal worded in the user's position
+    /// names.
     pub fn turn(&mut self, stop: impl Into<Stop>) -> Result<(), String> {
+        let names = self.names;
         (self.turn_to_stop(&stop.into()))
             .map(|_| ())
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.in_names(names).to_string())
     }
 
     /// A reading starts ([`Turner::begin_reading`]). One that fails to
@@ -466,10 +501,7 @@ fn stand_error(e: PlanError, role: Role, p: Position, axis: &Axis) -> StandError
 /// The limits of the servo playing `role` miss `deg`, which `stop` needs.
 fn beyond(stop: &Stop, role: Role, deg: f64, limits: Limits) -> TurnError {
     TurnError::Beyond {
-        stop: stop.code().unwrap_or_else(|| match stop {
-            Stop::Typed { name, .. } => name.clone(),
-            _ => String::new(),
-        }),
+        stop: stop.clone(),
         role,
         need_deg: deg,
         limits,

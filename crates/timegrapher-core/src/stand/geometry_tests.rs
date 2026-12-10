@@ -653,3 +653,14 @@ fn a_seam_on_the_edge_of_the_gap_is_not_in_it() {
     assert!(matches!(a.reading(0), Reading::Outside { .. }));
     assert!(!a.seam_in_gap());
 }
+
+/// Each servo's limits are named as the stand vocabulary names them
+/// (section 5b), − end then +: never "low" and "high" to a user.
+#[test]
+fn limits_are_named_by_the_way_each_servo_turns() {
+    assert_eq!(Role::Rotation.limit_names(), ["anticlockwise", "clockwise"]);
+    assert_eq!(
+        Role::Tilt.limit_names(),
+        ["clamp-away-from-you", "clamp-toward-you"]
+    );
+}

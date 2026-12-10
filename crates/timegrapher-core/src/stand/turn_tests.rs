@@ -346,6 +346,25 @@ fn a_position_out_of_reach_moves_nothing() {
     assert_eq!(both(), at);
 }
 
+/// A refusal names the position as the user names positions (stand
+/// vocabulary, section 4): 12D to an Hour Down user, never Witschi's 6H.
+#[test]
+fn a_refusal_names_the_position_in_the_users_names() {
+    let (mut t, _, _) = station(
+        axis(Role::Rotation, Direction::Forward, -50.0, 100.0),
+        axis(Role::Tilt, Direction::Forward, -40.0, 40.0),
+    );
+    t.names = PositionNames::HourDown;
+    let e = t.turn(Position::H6).unwrap_err();
+    assert_eq!(
+        e,
+        "the stand's rotation servo can't reach 12D: 180° is outside its limits"
+    );
+    t.names = PositionNames::Crown;
+    let e = t.turn(Position::H6).unwrap_err();
+    assert!(e.contains("can't reach CL:"), "{e}");
+}
+
 /// Stop, quit or an error: torque off on both servos where the stand is,
 /// and an open reading is dropped.
 #[test]
@@ -700,7 +719,7 @@ fn a_dial_stop_out_of_reach_moves_nothing() {
         .unwrap();
     match t.turn_to_stop(missed) {
         Err(TurnError::Beyond { stop, role, .. }) => {
-            assert_eq!(Some(stop), missed.code());
+            assert_eq!(&stop, missed);
             assert_eq!(role, Role::Rotation);
         }
         r => panic!("{r:?}"),

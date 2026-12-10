@@ -393,3 +393,45 @@ fn a_jog_button_held_past_a_click_keeps_moving_and_a_tap_makes_a_step() {
         "one step"
     );
 }
+
+/// The jog hints use the stand vocabulary's words, positions in the
+/// user's Position Names, and name each arrow as a key, not a direction.
+#[test]
+fn jog_hints_say_as_seen_from_the_front_and_name_positions_as_the_user_does() {
+    let down = jogs(PositionNames::HourDown);
+    let [(_, _, rotation), (_, _, tilt)] = &down;
+    assert_eq!(
+        [rotation[0].0, rotation[1].0, tilt[0].0, tilt[1].0],
+        [
+            "Anticlockwise",
+            "Clockwise",
+            "Clamp Away From You",
+            "Clamp Toward You"
+        ]
+    );
+    assert_eq!(
+        rotation[1].1,
+        "Rotate the watch clockwise, as seen from the front (→ key)"
+    );
+    assert_eq!(
+        tilt[1].1,
+        "Tilt the watch so the clamp comes toward you (↑ key). At 6D the dial turns to face \
+         your left; at 3D, to face up."
+    );
+    let crown = jogs(PositionNames::Crown);
+    assert!(
+        crown[1].2[0]
+            .1
+            .contains("At CR the dial turns to face your right; at CD, to face down."),
+        "{}",
+        crown[1].2[0].1
+    );
+    for (_, _, ways) in down.iter().chain(crown.iter()).chain(teach_jogs().iter()) {
+        for (_, hint) in ways {
+            for banned in ["as you look", "rest", "Dial Left", "Dial Right"] {
+                assert!(!hint.contains(banned), "{hint}");
+            }
+            assert!(hint.ends_with("key)") || hint.contains("key)."), "{hint}");
+        }
+    }
+}
