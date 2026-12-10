@@ -631,8 +631,9 @@ impl TimegrapherApp {
             .collect()
     }
 
-    /// Stand `id` is set up now: its row says so without another look.
-    fn stand_set_up(&mut self, id: &StandId) {
+    /// Stand `id` is set up now, or no longer: its row says so without
+    /// another look.
+    fn stand_set_up(&mut self, id: &StandId, set_up: bool) {
         let found = self
             .stands
             .found
@@ -640,7 +641,7 @@ impl TimegrapherApp {
             .flat_map(|f| f.stands.iter_mut());
         let listed = self.stands.connected.iter_mut().flatten();
         for f in found.chain(listed).filter(|f| f.id == *id) {
-            f.set_up = true;
+            f.set_up = set_up;
         }
     }
 
@@ -708,12 +709,19 @@ impl TimegrapherApp {
             }
         }
         let finished = (s.step == Step::Finished).then(|| s.id.clone()).flatten();
+        // Closed while teaching, the stand is kept as being taught, so not
+        // set up, though it was before (Walter 189).
+        let teaching = s.step == Step::Teach || s.busy == Some(Busy::Starting);
+        let left = (close && teaching).then(|| s.id.clone()).flatten();
         if close {
             s.let_go();
             self.stands.setup = None;
         }
         if let Some(id) = finished {
-            self.stand_set_up(&id);
+            self.stand_set_up(&id, true);
+        }
+        if let Some(id) = left {
+            self.stand_set_up(&id, false);
         }
     }
 }

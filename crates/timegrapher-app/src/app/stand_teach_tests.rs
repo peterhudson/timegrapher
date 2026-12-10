@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::app::tests::themed;
+use timegrapher_core::stand::pairing::{Found, FoundStand};
 use timegrapher_core::stand::setup::TAUGHT;
 
 /// A sheet whose stand opened with servos on bus IDs 1 and 2, the test
@@ -230,4 +231,42 @@ fn a_taught_stand_outside_its_limits_shows_teachs_jog_words() {
     for words in ["Dial Right", "Clockwise"] {
         assert!(!texts.iter().any(|t| t == words), "{words} in {texts:?}");
     }
+}
+
+#[test]
+fn a_stand_closed_while_taught_again_is_not_set_up() {
+    // Walter 189: a finished taught stand reopened and closed at Teach is
+    // kept as being taught, so its row no longer says "Set up.".
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let id: StandId = serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
+    app.stands.found = Some(Found {
+        stands: vec![FoundStand {
+            id: id.clone(),
+            name: "Stand 1".into(),
+            detail: String::new(),
+            set_up: true,
+        }],
+        ..Default::default()
+    });
+    let (mut s, _asked, _answer) = at_teach();
+    s.id = Some(id);
+    app.stands.setup = Some(s);
+    let escape = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    for events in [vec![], vec![escape]] {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.stand_setup_dialog(ctx));
+    }
+    assert!(app.stands.setup.is_none(), "Escape closes it");
+    let row = &app.stands.found.as_ref().unwrap().stands[0];
+    assert!(!row.set_up, "not set up until Finish");
 }
