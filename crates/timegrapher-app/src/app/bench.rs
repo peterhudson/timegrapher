@@ -121,7 +121,7 @@ impl Bench {
     }
 
     /// The bench listening for station `i`: a take's own tab never is.
-    fn listens_for(&self, i: usize) -> bool {
+    pub(super) fn listens_for(&self, i: usize) -> bool {
         !self.take_only && self.station == i
     }
 }
