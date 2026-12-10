@@ -2050,6 +2050,12 @@ impl TimegrapherApp {
     /// One block of a capture, or a break core's gap rule found before the
     /// next: saved and read.
     fn take_live(&mut self, l: Live) -> Result<(), CaptureFailure> {
+        let counts = &mut self.bench.recording.counts;
+        match &l {
+            Live::Block(b) => counts.arrived(b.at),
+            Live::Cut => {}
+            Live::Break(_) | Live::Dropped(_) | Live::Glitch => counts.broke(l.lost_s()),
+        }
         let taken = self.take_block(l);
         self.follow_rebuild();
         taken
