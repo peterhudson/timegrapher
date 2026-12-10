@@ -247,6 +247,22 @@ pub(crate) struct Run {
     /// ran to its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) stopped: Option<String>,
+    /// Each time the app stopped while the run ran (the computer lost
+    /// power, or the app was closed) and the run was resumed after, in
+    /// order ([`Run::resume`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) cuts: Vec<Cut>,
+}
+
+/// The app stopped while a run ran, at `at`, and Resume took the run up
+/// again at `resumed` (both UTC). Steps due in between start at the
+/// resume, with their true hours since full wind (Norm 175 on #3062, Q5
+/// and Q7).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Cut {
+    pub(crate) at: String,
+    pub(crate) resumed: String,
 }
 
 /// What a plan does next ([`next`]). Steps are numbered from 0 here.
@@ -285,6 +301,7 @@ impl Run {
             wound_given: wound.is_some(),
             steps: vec![StepRun::default(); plan.steps.len()],
             stopped: None,
+            cuts: Vec::new(),
         };
         run.check()?;
         Ok(run)
@@ -315,6 +332,25 @@ impl Run {
         s.ended = Some(at.to_string());
         s.take = take.map(str::to_string);
         Ok(())
+    }
+
+    /// Resume: the app stopped at `at` with the run not done, and the
+    /// user took it up again at `resumed` (both UTC). Refused after Stop
+    /// Plan, for a cut before the run started or the last resume, and for
+    /// a resume before its cut.
+    pub(crate) fn resume(&mut self, at: &str, resumed: &str) -> Result<(), String> {
+        if self.stopped.is_some() {
+            return Err("the plan was stopped".into());
+        }
+        self.cuts.push(Cut {
+            at: at.to_string(),
+            resumed: resumed.to_string(),
+        });
+        let checked = self.check();
+        if checked.is_err() {
+            self.cuts.pop();
+        }
+        checked
     }
 
     /// The link step `i`'s take keeps in its session file.
@@ -357,7 +393,8 @@ impl Run {
                 self.steps
                     .iter()
                     .flat_map(|s| s.began.iter().chain(s.ended.iter())),
-            );
+            )
+            .chain(self.cuts.iter().flat_map(|c| [&c.at, &c.resumed]));
         for t in times {
             unix_of_utc(t).ok_or_else(|| format!("\"{t}\" is not a UTC time"))?;
         }
@@ -366,7 +403,35 @@ impl Run {
         if unix_of_utc(&self.wound) > unix_of_utc(&self.started) {
             return Err("wound after the plan started".into());
         }
+        self.check_cuts()
+    }
+
+    /// Each cut after the start and the resume before it, and each resume
+    /// at or after its cut.
+    fn check_cuts(&self) -> Result<(), String> {
+        let mut after = unix_of_utc(&self.started);
+        for c in &self.cuts {
+            let (at, resumed) = (unix_of_utc(&c.at), unix_of_utc(&c.resumed));
+            if at < after {
+                return Err(format!("stopped at {} before the run went on", c.at));
+            }
+            if resumed < at {
+                return Err(format!("resumed at {} before it stopped", c.resumed));
+            }
+            after = resumed;
+        }
         Ok(())
+    }
+}
+
+/// The step a run was at when the app stopped (numbered from 0), as the
+/// next launch finds it at `now_unix`: the step running, ending or due
+/// next, whichever [`next`] gives. None for a run that is done or was
+/// stopped, which has nothing to resume.
+pub(crate) fn cut_step(run: &Run, now_unix: f64) -> Option<usize> {
+    match next(run, now_unix) {
+        Next::Start(i) | Next::Running(i) | Next::End(i) | Next::Wait { step: i, .. } => Some(i),
+        Next::Done => None,
     }
 }
 
