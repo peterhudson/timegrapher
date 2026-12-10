@@ -51,6 +51,20 @@ pub(crate) enum Stop {
     },
 }
 
+impl From<Position> for Stop {
+    fn from(p: Position) -> Stop {
+        Stop::Position(p)
+    }
+}
+
+/// A stop is a named position only when it is that position: a dial
+/// stop or typed angles never are, wherever they land (no snapping).
+impl PartialEq<Position> for Stop {
+    fn eq(&self, p: &Position) -> bool {
+        self.position() == Some(*p)
+    }
+}
+
 impl Stop {
     /// The upright stop with `deg` (clockwise from 12) at the top: the
     /// named position where it is a multiple of 45°, else a dial stop.

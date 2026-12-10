@@ -21,6 +21,14 @@
 //! a flagged reading's note. Dropped, or stopped part way through a move
 //! by the flag it was opened with, its torque goes off where the stand is.
 //!
+//! **Any stop** (#3062, T7). A test's stop is a [`Stop`]: a named
+//! position, through the ways the reference design holds it; a dial stop
+//! of a 12 or 16 stop Dynamic Poise test, upright by the same rule as the
+//! named upright positions; or tilt and rotation angles typed for the
+//! stand, taken as given. A stop the limits miss moves nothing, and the
+//! refusal names the servo, the angle it needs and the limit nearer it.
+//! Every stop moves in the order above, through [`ordered_move`].
+//!
 //! What this doesn't do yet: a stand taught position by position (#3030
 //! variant B, S8) has no [`Stand`]; S8 gives it a turn. Whether a move
 //! shows in a neighbouring station's sound is pre-build check 2 (#3030):
@@ -30,13 +38,16 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use crate::session::Position;
+use crate::stop::Stop;
 
 use super::bench::load_store;
 use super::controller::{ControlError, Controller};
 use super::geometry::{
-    Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached, EDGE_SLACK_DEG,
+    upright, Angles, Axis, Limits, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
+    EDGE_SLACK_DEG,
 };
 use super::port;
+use super::setup::angle_words;
 use super::store::{StandId, StandStore};
 
 /// Why a stand can't turn the watch before Set Up is done.
@@ -60,6 +71,14 @@ pub(crate) enum TurnError {
     /// A servo reads outside its limits, or the limits don't reach the
     /// position. Nothing moved.
     Stand(StandError),
+    /// The limits don't reach a dial stop or typed angles: the stop's
+    /// name, the servo, the angle it needs and its limits. Nothing moved.
+    Beyond {
+        stop: String,
+        role: Role,
+        need_deg: f64,
+        limits: Limits,
+    },
     /// A reading is open: the stand never moves while one is taken.
     Reading,
     /// No reading is open to end, or none can start before the stand has
@@ -83,6 +102,22 @@ impl std::fmt::Display for TurnError {
                 u.position.code(),
                 u.need_deg
             ),
+            TurnError::Beyond {
+                stop,
+                role,
+                need_deg,
+                limits,
+            } => {
+                let (limit, need) = limits.nearer(*need_deg);
+                write!(
+                    f,
+                    "the stand's {} servo can't reach {stop}: it needs {}, and its limits stop \
+                     at {}",
+                    role_name(*role),
+                    angle_words(need),
+                    angle_words(limit)
+                )
+            }
             TurnError::Reading => write!(f, "the stand doesn't move while a reading is taken"),
             TurnError::NoReading => write!(f, "no reading is being taken on this stand"),
         }
@@ -110,19 +145,19 @@ fn role_name(role: Role) -> &'static str {
     }
 }
 
-/// Where the stand put the watch: the position, and the angles both
-/// servos read once it stopped.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Where the stand put the watch: the stop, and the angles both servos
+/// read once it stopped.
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Arrived {
-    pub(crate) position: Position,
+    pub(crate) position: Stop,
     pub(crate) angles: Angles,
 }
 
 /// How far each servo moved while a reading was taken, degrees; `None`
 /// for one that now reads outside its limits.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadBack {
-    pub(crate) position: Position,
+    pub(crate) position: Stop,
     pub(crate) tilt_moved_deg: Option<f64>,
     pub(crate) rotation_moved_deg: Option<f64>,
 }
@@ -168,8 +203,8 @@ pub struct Turner {
     stand: Stand,
     tilt_id: u8,
     rotation_id: u8,
-    /// The position the stand last turned the watch to.
-    at: Option<Position>,
+    /// The stop the stand last turned the watch to.
+    at: Option<Stop>,
     /// Set while a reading is taken.
     reading: Option<Start>,
 }
@@ -246,37 +281,84 @@ impl Turner {
     /// its torque off. Refused while a reading is open. On any failure
     /// the torque of every servo it has driven goes off where the stand is.
     pub(crate) fn turn_to(&mut self, p: Position) -> Result<Arrived, TurnError> {
+        self.turn_to_stop(&Stop::Position(p))
+    }
+
+    /// Turn the watch to `stop`, any stop a test measures (#3062, T7), as
+    /// [`Turner::turn_to`] turns it to a named position.
+    pub(crate) fn turn_to_stop(&mut self, stop: &Stop) -> Result<Arrived, TurnError> {
         if self.reading.is_some() {
             return Err(TurnError::Reading);
         }
         self.at = None;
-        let turned = self.legs(p);
+        let turned = self.legs(stop);
         if turned.is_err() {
             let _ = self.controller.release();
         }
         let angles = turned?;
-        self.at = Some(p);
+        self.at = Some(stop.clone());
         Ok(Arrived {
-            position: p,
+            position: stop.clone(),
             angles,
         })
     }
 
-    /// The moves to `p`, made in order by [`ordered_move`].
-    fn legs(&mut self, p: Position) -> Result<Angles, TurnError> {
+    /// The angles that hold the watch at `stop`: a named position's
+    /// through [`Stand::angles`] (the first way the limits reach); a dial
+    /// stop's upright by the named positions' rule; typed angles as
+    /// typed. [`ordered_move`] takes each into the limits, give or take
+    /// whole turns, or refuses.
+    fn target(&self, stop: &Stop) -> Result<Angles, TurnError> {
+        match stop {
+            Stop::Position(p) => {
+                (self.stand.angles(*p)).map_err(|u| StandError::Unreached(u).into())
+            }
+            Stop::Dial { .. } => Ok(upright(stop.top_deg().unwrap_or(0.0))),
+            Stop::Typed {
+                tilt_deg,
+                rotation_deg,
+                ..
+            } => Ok(Angles {
+                tilt_deg: *tilt_deg,
+                rotation_deg: *rotation_deg,
+            }),
+        }
+    }
+
+    /// The moves to `stop`, made in order by [`ordered_move`].
+    fn legs(&mut self, stop: &Stop) -> Result<Angles, TurnError> {
         let tilt = self.controller.read(self.tilt_id)?;
         let rotation = self.controller.read(self.rotation_id)?;
-        // Both read inside, and the limits reach `p`, before anything moves.
-        self.stand.plan(tilt, rotation, p)?;
-        let to = self.stand.angles(p).map_err(StandError::Unreached)?;
+        // Both read inside, and the limits reach a named position, before
+        // anything moves; [`ordered_move`] checks every stop the same way.
+        if let Stop::Position(p) = stop {
+            self.stand.plan(tilt, rotation, *p)?;
+        }
+        let to = self.target(stop)?;
         let ids = Ids {
             tilt: self.tilt_id,
             rotation: self.rotation_id,
         };
         ordered_move(&mut self.controller, &self.stand, ids, to).map_err(|e| match e {
-            Refused::Plan(role, e) => {
-                TurnError::Stand(stand_error(e, role, p, self.stand.axis(role)))
-            }
+            Refused::Plan(role, e) => match (stop, e) {
+                (Stop::Position(p), e) => {
+                    TurnError::Stand(stand_error(e, role, *p, self.stand.axis(role)))
+                }
+                (_, PlanError::Unreachable { deg }) => {
+                    beyond(stop, role, deg, self.stand.axis(role).limits())
+                }
+                (
+                    _,
+                    PlanError::Outside {
+                        past_high_deg,
+                        short_of_low_deg,
+                    },
+                ) => TurnError::Stand(StandError::Outside {
+                    role,
+                    past_high_deg,
+                    short_of_low_deg,
+                }),
+            },
             Refused::Seam(role) => {
                 TurnError::Control(ControlError::CrossesSeam { id: ids.of(role) })
             }
@@ -325,7 +407,7 @@ impl Turner {
     /// moved since it started is given, with the flag. The stand may move
     /// again after, whether or not the read-back worked.
     pub(crate) fn end_reading(&mut self) -> Result<ReadBack, TurnError> {
-        let (Some(start), Some(position)) = (self.reading.take(), self.at) else {
+        let (Some(start), Some(position)) = (self.reading.take(), self.at.clone()) else {
             return Err(TurnError::NoReading);
         };
         let tilt = self.controller.read(self.tilt_id)?;
@@ -373,6 +455,19 @@ fn stand_error(e: PlanError, role: Role, p: Position, axis: &Axis) -> StandError
             need_deg: deg,
             limits: axis.limits(),
         }),
+    }
+}
+
+/// The limits of the servo playing `role` miss `deg`, which `stop` needs.
+fn beyond(stop: &Stop, role: Role, deg: f64, limits: Limits) -> TurnError {
+    TurnError::Beyond {
+        stop: stop.code().unwrap_or_else(|| match stop {
+            Stop::Typed { name, .. } => name.clone(),
+            _ => String::new(),
+        }),
+        role,
+        need_deg: deg,
+        limits,
     }
 }
 
