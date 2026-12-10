@@ -192,6 +192,23 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl Error {
+    /// Whether the reply went missing or came garbled: none came, no
+    /// header was found, its checksum, ID or length was wrong. The command
+    /// may be sent again; a failed stream or a refused argument would fail
+    /// the same way twice (#3059).
+    pub(crate) fn reply_lost(&self) -> bool {
+        matches!(
+            self,
+            Error::NoReply
+                | Error::NoHeader
+                | Error::Checksum
+                | Error::WrongId { .. }
+                | Error::Length { .. }
+        )
+    }
+}
+
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self {
         if matches!(
