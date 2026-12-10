@@ -9,25 +9,25 @@ use crate::session::Position;
 use crate::take_length::length_text;
 
 /// The pane's line before a plan starts, under its title.
-pub(crate) const BEFORE_START: &str =
+pub const BEFORE_START: &str =
     "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card.";
 
 /// The Edit Plan sheet's foot line.
-pub(crate) const AFTER_RUN_DOWN: &str =
+pub const AFTER_RUN_DOWN: &str =
     "Steps after a Run Down never start: it ends when the watch stops.";
 
 /// Edit Steps…'s hover while a plan runs.
 pub(crate) const NOT_WHILE_RUNNING: &str = "Not while the plan runs";
 
 /// Start Plan's hover, greyed, on a station with no stand set up.
-pub(crate) const NEEDS_STAND: &str = "A plan turns the watch: set up a stand on this station first";
+pub const NEEDS_STAND: &str = "A plan turns the watch: set up a stand on this station first";
 
 /// The pane's title, and the status bar's first words.
-pub(crate) const TEST_PLAN: &str = "Test Plan";
+pub const TEST_PLAN: &str = "Test Plan";
 
 /// A step kind's name, as the sheet's step menu and the pane's rows give
 /// it, and the status bar's short name for the step.
-pub(crate) fn step_name(step: &Step) -> &'static str {
+pub fn step_name(step: &Step) -> &'static str {
     match step {
         Step::PositionsTest { .. } => "Positions Test",
         Step::DynamicPoise { .. } => "Dynamic Poise",
@@ -39,7 +39,7 @@ pub(crate) fn step_name(step: &Step) -> &'static str {
 /// A step's settings, on the small line under its name, positions in
 /// `names`: "Full Wind", "24 Hours After", "12 Stops", "CL for 2:00:00",
 /// "CL until 24 h after winding", "Cycle DU DD CD CL CU CR".
-pub(crate) fn settings_line(step: &Step, names: PositionNames) -> String {
+pub fn settings_line(step: &Step, names: PositionNames) -> String {
     let short =
         |code: &str| Position::parse(code).map_or_else(|| code.to_string(), |p| p.short_in(names));
     match step {
@@ -81,7 +81,7 @@ fn run_down_line(positions: &RunDownPositions, names: PositionNames) -> String {
 }
 
 /// The pane's title line before the start: "Morning Check · 5 steps".
-pub(crate) fn plan_title(plan: &Plan) -> String {
+pub fn plan_title(plan: &Plan) -> String {
     let n = plan.steps.len();
     let steps = if n == 1 { "step" } else { "steps" };
     format!("{} · {n} {steps}", plan.name.trim())
@@ -128,9 +128,9 @@ pub(crate) fn status_bar(run: &Run, watch: &str, i: usize) -> String {
 
 /// A step row's state, at its right: "Done 10:41 · 1:12:30", "12:05 of
 /// 2:00:00", "3:12:05 so far", "Stopped 10:41 · 41:00", "Due 09:12 Fri,
-/// 24 h after winding", "After step 3", "Never starts: after a Run
+/// 24 h after winding", "Due 24 h after winding", "After step 3", "Never starts: after a Run
 /// Down", "Not run".
-pub(crate) fn row_state(state: RowState) -> String {
+pub fn row_state(state: RowState) -> String {
     row_state_in(state, &Local)
 }
 
@@ -166,6 +166,7 @@ where
         RowState::Due { at_unix } => {
             format!("Due {}, 24 h after winding", clock(at_unix, "%H:%M %a", tz))
         }
+        RowState::DueAfterWind => "Due 24 h after winding".into(),
         RowState::After(n) => format!("After step {n}"),
         RowState::NeverStarts => "Never starts: after a Run Down".into(),
         RowState::NotRun => "Not run".into(),

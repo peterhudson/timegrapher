@@ -34,10 +34,10 @@ pub(crate) const RUNS: &str = "plan-runs";
 /// Every plan kept, in the order the Plan menu lists them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PlanStore {
+pub struct PlanStore {
     pub(crate) schema: String,
     #[serde(default)]
-    pub(crate) plans: Vec<Plan>,
+    pub plans: Vec<Plan>,
 }
 
 impl Default for PlanStore {
@@ -51,7 +51,7 @@ impl Default for PlanStore {
 
 /// Where the user's plans live: the settings folder core's clock store
 /// uses ([`crate::clockstore::config_dir`]).
-pub(crate) fn path() -> Option<PathBuf> {
+pub fn path() -> Option<PathBuf> {
     crate::clockstore::config_dir().map(|d| d.join(STORE_FILE))
 }
 
@@ -63,7 +63,7 @@ fn same_name(a: &str, b: &str) -> bool {
 
 impl PlanStore {
     /// The store file `p`; empty if it does not exist.
-    pub(crate) fn load_from(p: &Path) -> Result<PlanStore, String> {
+    pub fn load_from(p: &Path) -> Result<PlanStore, String> {
         let text = match fs::read_to_string(p) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(PlanStore::default()),
@@ -79,7 +79,7 @@ impl PlanStore {
     /// `change`, checked and written back whole. An error from `change` or
     /// the check leaves the file as it was. Gives `change`'s result and the
     /// store as written.
-    pub(crate) fn update_at<T>(
+    pub fn update_at<T>(
         p: &Path,
         change: impl FnOnce(&mut PlanStore) -> Result<T, String>,
     ) -> Result<(T, PlanStore), String> {
@@ -108,14 +108,14 @@ impl PlanStore {
     }
 
     /// The plan called `name`, if any.
-    pub(crate) fn get(&self, name: &str) -> Option<&Plan> {
+    pub fn get(&self, name: &str) -> Option<&Plan> {
         self.plans.iter().find(|p| same_name(&p.name, name))
     }
 
     /// Save Plan: keep `plan` in place of the plan called `was` (the name
     /// it had when the sheet opened; none for a new plan), or at the end.
     /// Another plan of its name is refused, never replaced.
-    pub(crate) fn save(&mut self, plan: Plan, was: Option<&str>) -> Result<(), String> {
+    pub fn save(&mut self, plan: Plan, was: Option<&str>) -> Result<(), String> {
         let at = was.and_then(|w| self.plans.iter().position(|p| same_name(&p.name, w)));
         let clash = self
             .plans

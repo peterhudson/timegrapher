@@ -241,6 +241,42 @@ fn each_row_says_where_its_step_stands() {
 }
 
 #[test]
+fn before_the_start_each_row_says_when_its_step_comes() {
+    // The first step starts with Start Plan; the 24 Hours After step waits
+    // for the wind; a step after the Run Down never starts.
+    let mut plan = morning();
+    plan.steps.push(Step::PositionsTest {
+        wind: Wind::FullWind,
+    });
+    let rows: Vec<_> = (0..7)
+        .map(|i| row_before_start(&plan, i).map(words::row_state_utc))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            None,
+            Some("After step 1".to_string()),
+            Some("After step 2".into()),
+            Some("Due 24 h after winding".into()),
+            Some("After step 4".into()),
+            Some("Never starts: after a Run Down".into()),
+            None,
+        ]
+    );
+    // A plan whose first step is 24 Hours After waits for it too.
+    let day_after = Plan {
+        name: "Next Day".into(),
+        steps: vec![Step::PositionsTest {
+            wind: Wind::DayAfter,
+        }],
+    };
+    assert_eq!(
+        row_before_start(&day_after, 0),
+        Some(RowState::DueAfterWind)
+    );
+}
+
+#[test]
 fn the_pane_and_status_bar_say_the_specs_words_whole() {
     let plan = morning();
     assert_eq!(words::plan_title(&plan), "Morning Check · 5 steps");

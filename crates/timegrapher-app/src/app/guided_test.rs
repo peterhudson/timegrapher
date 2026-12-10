@@ -84,6 +84,9 @@ pub(super) struct GuidedTest {
     /// The Dynamic Poise pane's Wind and Compare With, and the tests
     /// read for them (#2672).
     pub(super) poise_compare: poise_pane::CompareState,
+    /// The plan picked in the Test Plan pane's Plan menu, by its name
+    /// (#3062).
+    pub(super) plan: Option<String>,
 }
 
 /// The Current Position card before a test was set up on it: its
@@ -124,6 +127,7 @@ impl Default for GuidedTest {
             guided_after_ask: None,
             poise_trial: Default::default(),
             poise_compare: Default::default(),
+            plan: None,
         }
     }
 }
