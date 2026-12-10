@@ -151,11 +151,18 @@ fn a_failure_after_the_torque_went_on_still_switches_it_off() {
 fn dropping_the_controller_switches_off_a_torque_left_on() {
     // The torque-off at the end of the move fails: the move reports it,
     // and the servo is still holding until the controller goes. Which
-    // packet that is: count a move's packets on a bus of its own.
+    // packet that is: a move's last write, on a bus of its own (reads of
+    // where it rests once limp follow it).
     let probe_bus = sim(1000);
     let mut probe = controller(&probe_bus);
     probe.run(ROTATION, &to(1500)).unwrap();
-    let packets = probe_bus.bus().sent().len();
+    let packets = probe_bus
+        .bus()
+        .sent()
+        .iter()
+        .rposition(|p| p[4] == 0x03)
+        .unwrap()
+        + 1;
     drop(probe);
     let bus = sim(1000);
     let mut c = failing(&bus, packets);
@@ -622,4 +629,89 @@ fn an_unfinished_forget_near_the_middle_is_still_finished() {
         "the old frame"
     );
     assert_eq!(bus.bus().position(ROTATION), Some(2149));
+}
+
+/// The replies a clean move of the rotation servo from 1000 to 1500 gets
+/// on a fresh controller: one per packet.
+fn replies_in_a_move() -> usize {
+    let bus = sim(1000);
+    let mut c = controller(&bus);
+    c.run(ROTATION, &to(1500)).unwrap();
+    let n = bus.bus().sent().len();
+    n
+}
+
+/// One missed or garbled reply anywhere in a move doesn't end it (#3059):
+/// whichever reply it is, the move reaches its goal, its torque off.
+#[test]
+fn one_lost_reply_anywhere_in_a_move_does_not_end_it() {
+    let replies = replies_in_a_move();
+    assert!(replies > 10, "{replies}");
+    // No reply, a garbled one, a lost instruction, a reply signed by
+    // another ID, no header in the bytes, and a header whose length fits
+    // no reply here (5): every kind `reply_lost` names.
+    for fault in [
+        Fault::Drop,
+        Fault::BadChecksum,
+        Fault::Unheard,
+        Fault::SignAs(7),
+        Fault::Noise(vec![0x55; 70]),
+        Fault::Noise(vec![0xFF, 0xFF, ROTATION, 5]),
+    ] {
+        for skip in 0..replies {
+            let bus = sim(1000);
+            let mut c = controller(&bus);
+            faults_after(&bus, skip, std::slice::from_ref(&fault));
+            let end = c.run(ROTATION, &to(1500));
+            assert_eq!(end.ok(), Some(1500), "{fault:?} at reply {skip}");
+            let b = bus.bus();
+            assert_eq!(b.position(ROTATION), Some(1500), "{fault:?} at {skip}");
+            assert_eq!(b.torque_on(ROTATION), Some(false), "{fault:?} at {skip}");
+        }
+    }
+}
+
+/// A servo that stops answering still ends the move: after
+/// [`REPLY_TRIES`] missed replies in a row to one command it fails, its
+/// torque off, and no command is tried for ever.
+#[test]
+fn replies_lost_every_try_end_the_move_with_the_torque_off() {
+    let bus = sim(1000);
+    let mut c = controller(&bus);
+    // The first command, the read of where it is, loses every reply.
+    let tries = usize::try_from(REPLY_TRIES).unwrap();
+    faults_after(&bus, 0, &vec![Fault::Drop; tries]);
+    assert!(matches!(
+        c.run(ROTATION, &to(1500)),
+        Err(ControlError::Bus(feetech::Error::NoReply))
+    ));
+    assert_eq!(
+        bus.bus().sent().len(),
+        tries + 1,
+        "the reads, then torque off"
+    );
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+    assert_eq!(bus.bus().position(ROTATION), Some(1000));
+}
+
+/// A servo that sags once limp (a tilt under a watch head, #3059) is
+/// left where it rests: the move gives that count, and the next move
+/// doesn't make it forget its turns, so no EPROM write each move (Norm
+/// 174 on #3052).
+#[test]
+fn a_servo_that_sags_once_limp_is_left_where_it_rests() {
+    // At once, and over several reads (3 counts a read): the count it
+    // rests on is read once two readings agree (Vernon 257).
+    for per_read in [0, 3] {
+        let bus = sim(1000);
+        bus.bus().set_sag(TILT, -10, per_read);
+        let mut c = controller(&bus);
+        assert_eq!(c.run(TILT, &to(2100)).unwrap(), 2090, "{per_read}");
+        assert_eq!(bus.bus().position(TILT), Some(2090));
+        let before = writes(&bus, TILT).len();
+        assert_eq!(c.run(TILT, &to(2200)).unwrap(), 2190, "{per_read}");
+        let after = &writes(&bus, TILT)[before..];
+        assert!(after.iter().all(|w| w.0 != register::LOCK), "{after:?}");
+        assert_eq!(bus.bus().torque_on(TILT), Some(false));
+    }
 }

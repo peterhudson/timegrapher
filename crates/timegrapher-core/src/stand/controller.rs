@@ -36,6 +36,22 @@ pub(crate) const MOVE_TIMEOUT: Duration = Duration::from_secs(30);
 /// turns before it is driven.
 pub(crate) const LEFT_COUNTS: u16 = 3;
 
+/// How many times one command to a servo is sent before a move gives up
+/// on it, when its reply goes missing or comes garbled (#3059: one
+/// dropped reply ended a wiggle, and three tries a minute later all
+/// worked). Reads and the move's own writes (goal, torque on and off) are
+/// sent again; each does the same whether it landed or not. A forget of
+/// the turns has its own tries ([`FORGET_TRIES`]). Hours of unattended
+/// turns in a test plan (#3062) need it.
+pub(crate) const REPLY_TRIES: u32 = 3;
+
+/// How long a servo whose torque has just gone off is read, until two
+/// readings [`ARRIVAL_POLL`] apart agree: a tilt servo under a watch head
+/// sags (#3059: about 10 counts), so the count it rests on is read after,
+/// not at arrival. A guard, not a measurement: the bench session is to
+/// time a real sag.
+pub(crate) const SAG_WAIT: Duration = Duration::from_millis(500);
+
 /// How many times a servo is asked to forget its turns before a move
 /// gives up: a lost reply or packet mustn't end it, as the correction it
 /// writes back is kept only while the controller is open.
@@ -161,9 +177,25 @@ impl Controller {
         Ok(found)
     }
 
+    /// `command` on the bus, sent again while its reply goes missing or
+    /// comes garbled, up to [`REPLY_TRIES`] times in all. Only for a
+    /// command that does the same whether it landed or not.
+    fn again<T>(
+        &mut self,
+        mut command: impl FnMut(&mut Bus<Stream>) -> feetech::Result<T>,
+    ) -> feetech::Result<T> {
+        let mut tries = 1;
+        loop {
+            match command(&mut self.bus) {
+                Err(e) if e.reply_lost() && tries < REPLY_TRIES => tries += 1,
+                done => return done,
+            }
+        }
+    }
+
     /// The raw count the servo on `id` reads, 0 to 4095. Moves nothing.
     pub(crate) fn read(&mut self, id: u8) -> Result<u16> {
-        let value = self.bus.present_position(id)?.value;
+        let value = self.again(|b| b.present_position(id))?.value;
         u16::try_from(value)
             .ok()
             .filter(|v| *v <= MAX_POSITION)
@@ -173,7 +205,7 @@ impl Controller {
     /// Whether the servo on `id` has its torque on, and the fault bits it
     /// sent with the answer. Moves nothing.
     pub(crate) fn torque(&mut self, id: u8) -> Result<(bool, feetech::Status)> {
-        let a = self.bus.torque(id)?;
+        let a = self.again(|b| b.torque(id))?;
         Ok((a.value == Torque::On, a.status))
     }
 
@@ -212,7 +244,10 @@ impl Controller {
     /// switch its torque off: torque off while measuring (#3030). The
     /// goal is first set to where the servo is, so switching the torque
     /// on doesn't drive it back to an old goal after a hand move. A move
-    /// that crosses the seam is refused. Gives the count read at the end.
+    /// that crosses the seam is refused. Gives the count it rests on once
+    /// limp ([`Controller::limp_reading`]), and keeps it as where this
+    /// controller left the servo, so a sag after the torque goes off
+    /// doesn't make the next move forget the turns (Norm 174 on #3052).
     pub(crate) fn run(&mut self, id: u8, mv: &Move) -> Result<u16> {
         if mv.crosses_seam {
             return Err(ControlError::CrossesSeam { id });
@@ -221,30 +256,47 @@ impl Controller {
             self.touched.push(id);
         }
         let moved = self.drive(id, mv.goal);
-        let off = self.bus.set_torque(id, Torque::Off);
-        let end = moved?;
+        let off = self.again(|b| b.set_torque(id, Torque::Off));
+        moved?;
         off?;
+        let end = self.limp_reading(id)?;
         self.leave(id, end);
         Ok(end)
     }
 
-    fn drive(&mut self, id: u8, goal: u16) -> Result<u16> {
+    /// The count the servo on `id`, its torque just off, rests on: read
+    /// until two readings [`ARRIVAL_POLL`] apart agree, or the last read
+    /// once [`SAG_WAIT`] has passed.
+    fn limp_reading(&mut self, id: u8) -> Result<u16> {
+        let started = Instant::now();
+        let mut last = self.read(id)?;
+        loop {
+            std::thread::sleep(ARRIVAL_POLL);
+            let now = self.read(id)?;
+            if now == last || started.elapsed() > SAG_WAIT {
+                return Ok(now);
+            }
+            last = now;
+        }
+    }
+
+    fn drive(&mut self, id: u8, goal: u16) -> Result<()> {
         if self.stopped() {
             return Err(ControlError::Stopped { id });
         }
         let present = self.turns_known(id)?;
-        self.bus.set_goal_position(id, present)?;
-        self.bus.set_torque(id, Torque::On)?;
-        self.bus.set_goal_position(id, goal)?;
+        self.again(|b| b.set_goal_position(id, present))?;
+        self.again(|b| b.set_torque(id, Torque::On))?;
+        self.again(|b| b.set_goal_position(id, goal))?;
         let started = Instant::now();
         let mut last = None;
         loop {
             // Stopped means: not moving, and the same count twice running,
             // so a flag read before the servo starts isn't taken for arrival.
-            let moving = self.bus.is_moving(id)?.value;
+            let moving = self.again(|b| b.is_moving(id))?.value;
             let now = self.read(id)?;
             if !moving && last == Some(now) {
-                return Ok(now);
+                return Ok(());
             }
             last = Some(now);
             if self.stopped() {
@@ -276,7 +328,7 @@ impl Controller {
         let correction = match self.kept.iter().find(|k| k.0 == id) {
             Some(k) => k.1,
             None => {
-                let c = self.bus.position_correction(id)?;
+                let c = self.again(|b| b.position_correction(id))?;
                 self.kept.push((id, c));
                 c
             }

@@ -20,6 +20,10 @@
 //! ([`SimBus::turn_by_hand_across`]), so its next goal is reached the
 //! long way round, most of a turn, until a recentre clears it.
 //!
+//! A servo can be made to sag when its torque goes off, at once or a few
+//! counts each time its position is read ([`SimBus::set_sag`]), as a tilt
+//! servo under a watch head does (#3059).
+//!
 //! Faults to test the driver's checks can be queued: a dropped reply, a
 //! corrupted checksum, stray bytes before the header, and status bits.
 
@@ -69,6 +73,13 @@ pub(crate) struct SimServo {
     turns: i32,
     /// The longest way it has turned to a goal, counts.
     longest: u32,
+    /// Counts the reading moves by when its torque goes off (+ up).
+    sag: i16,
+    /// The most counts of that sag each read of its position sees; 0 for
+    /// all at once.
+    sag_per_read: u16,
+    /// Counts of sag still to come (+ up).
+    sagging: i16,
 }
 
 impl SimServo {
@@ -87,6 +98,9 @@ impl SimServo {
             saved_offset: 0,
             turns: 0,
             longest: 0,
+            sag: 0,
+            sag_per_read: 0,
+            sagging: 0,
         };
         servo.set_word(register::PRESENT_POSITION, position);
         servo.set_word(register::GOAL_POSITION, position);
@@ -117,6 +131,7 @@ impl SimServo {
             return;
         }
         let old_offset = self.offset;
+        let was_on = self.torque_on();
         self.registers[start..end].copy_from_slice(data);
         let touched = |r: u8| (start..end).contains(&usize::from(r));
         if touched(register::POSITION_CORRECTION) {
@@ -144,6 +159,42 @@ impl SimServo {
         if touched(register::GOAL_POSITION) || touched(register::TORQUE_ENABLE) {
             self.follow_goal();
         }
+        if was_on && !self.torque_on() && self.sag != 0 {
+            // Limp, it sags; its goal stays where it was.
+            if self.sag_per_read == 0 {
+                self.shift_reading(self.sag);
+            } else {
+                self.sagging = self.sag;
+            }
+        }
+        if self.torque_on() {
+            self.sagging = 0;
+        }
+    }
+
+    /// Move the reading `counts` (+ up), round one turn.
+    fn shift_reading(&mut self, counts: i16) {
+        let present = i32::from(self.word(register::PRESENT_POSITION));
+        let moved = (present + i32::from(counts)).rem_euclid(i32::from(COUNTS));
+        self.set_word(
+            register::PRESENT_POSITION,
+            u16::try_from(moved).expect("one turn fits a u16"),
+        );
+    }
+
+    /// Before a read of its position, a servo still sagging sags its next
+    /// few counts.
+    fn sag_on(&mut self, address: u8, len: u8) {
+        let start = usize::from(address);
+        let reads_position =
+            (start..start + usize::from(len)).contains(&usize::from(register::PRESENT_POSITION));
+        if !reads_position || self.sagging == 0 {
+            return;
+        }
+        let step = i16::try_from(self.sag_per_read).unwrap_or(i16::MAX);
+        let now = self.sagging.clamp(-step, step);
+        self.sagging -= now;
+        self.shift_reading(now);
     }
 
     /// The ST table's "calibrate any current position to 2048": the
@@ -242,6 +293,18 @@ impl SimBus {
         turned
     }
 
+    #[cfg(test)]
+    /// Make the servo now on `id` move `counts` (+ up) each time its
+    /// torque goes off, as a tilt servo under a watch head sags (#3059):
+    /// at once with `per_read` 0, else at most `per_read` counts before
+    /// each read of its position.
+    pub(crate) fn set_sag(&mut self, id: u8, counts: i16, per_read: u16) {
+        if let Some(s) = self.servo_mut(id) {
+            s.sag = counts;
+            s.sag_per_read = per_read;
+        }
+    }
+
     /// The longest way, in counts, the servo now on `id` has turned to a
     /// goal.
     pub(crate) fn longest_way(&self, id: u8) -> Option<u32> {
@@ -310,7 +373,10 @@ impl SimBus {
             let signer = s.id;
             let data = match op {
                 instruction::PING => Some(Vec::new()),
-                instruction::READ if params.len() == 2 => s.read(params[0], params[1]),
+                instruction::READ if params.len() == 2 => {
+                    s.sag_on(params[0], params[1]);
+                    s.read(params[0], params[1])
+                }
                 instruction::WRITE if params.len() >= 2 => {
                     s.write(params[0], &params[1..]);
                     Some(Vec::new())
@@ -348,17 +414,27 @@ impl SimBus {
     }
 }
 
+/// A shift of half a turn, which 11 bits of size can't hold.
+const HALF_TURN: u16 = COUNTS / 2;
+
 /// The correction register's value for a reading shifted by `offset`
-/// counts: the shift taken as -2047 to 2048, its size with bit 11 for a
-/// negative one (bench, #3056: 0x0F62 is -1890).
+/// counts: the shift taken as -2047 to 2047, its size with bit 11 for a
+/// negative one (bench, #3056: 0x0F62 is -1890). Half a turn (a recentre
+/// with the shaft at raw 0) is the sign bit alone, 0x0800, so the sim's
+/// register and its shift agree for every offset (Norm 174 on #3052);
+/// what a real servo writes for it is not known (bench list).
 fn to_correction(offset: u16) -> u16 {
+    let offset = offset % COUNTS;
+    if offset == HALF_TURN {
+        return 0x0800;
+    }
     let c = i32::from(offset);
-    let c = if c > i32::from(COUNTS / 2) {
+    let c = if c > i32::from(HALF_TURN) {
         c - i32::from(COUNTS)
     } else {
         c
     };
-    let size = u16::try_from(c.unsigned_abs()).unwrap_or(0) & 0x07FF;
+    let size = u16::try_from(c.unsigned_abs()).expect("under half a turn fits 11 bits");
     if c < 0 {
         size | 0x0800
     } else {
@@ -366,13 +442,14 @@ fn to_correction(offset: u16) -> u16 {
     }
 }
 
-/// The shift, 0 to 4095 counts, a correction register value gives.
+/// The shift, 0 to 4095 counts, a correction register value gives:
+/// 0x0800 is half a turn, as [`to_correction`] writes it.
 fn from_correction(value: u16) -> u16 {
     let size = value & 0x07FF;
-    if value & 0x0800 != 0 {
-        (COUNTS - size) % COUNTS
-    } else {
-        size
+    match (value & 0x0800 != 0, size) {
+        (true, 0) => HALF_TURN,
+        (true, _) => COUNTS - size,
+        (false, _) => size,
     }
 }
 
