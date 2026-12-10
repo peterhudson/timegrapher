@@ -285,6 +285,8 @@ impl TimegrapherApp {
         self.reserve_saved();
         self.poll_take_keep();
         self.poll_take_add();
+        // A stand turns a hidden bench's watch too (#3030).
+        self.follow_stand();
     }
 
     /// Each bench not on show's part of a frame ([`Self::bench_frame`]).
@@ -307,6 +309,9 @@ impl TimegrapherApp {
     /// for written, then its unsaved sound kept for the next start unless
     /// the user `answered` the ask about it at Close.
     pub(super) fn bench_exit(&mut self, answered: bool) {
+        // A stand turning the watch stops where it is, torque off, before
+        // the app goes (#3030).
+        self.bench.test.stand = None;
         // A take recording into its folder takes its last seconds too.
         let streamed = self.streams();
         self.stop();

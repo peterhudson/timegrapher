@@ -13,6 +13,7 @@ fn details(test: &Test) -> Vec<String> {
         Phase::Measuring(test.measure_s),
         Phase::Paused,
         Phase::Turn,
+        Phase::Moving,
     ];
     let n = test.order().len();
     (0..n)
