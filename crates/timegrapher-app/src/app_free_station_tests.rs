@@ -555,7 +555,8 @@ fn unsorted_clicked_over_a_watch_listening_moves() {
 }
 
 /// `seconds` of a 28800 bph watch sent as a microphone sends it, heard,
-/// then Stop: the take is saved into the watch picked.
+/// then Stop: the take is saved into the watch picked, and the save is
+/// written.
 fn heard_and_stopped(app: &mut TimegrapherApp, base: &Path, seconds: f64) {
     use timegrapher_core::synth::{generate, SynthConfig};
     app.reset_session(48000, "test".into());
@@ -578,10 +579,12 @@ fn heard_and_stopped(app: &mut TimegrapherApp, base: &Path, seconds: f64) {
     }
     let i = app.shown_at;
     while app.pump_bench(i).unwrap() > 0 {}
-    app.save_again();
-    app.wait_for_save();
-    app.stop();
-    app.wait_for_save();
+    app.stop_listening();
+    // The saves and the asks waiting on them, done as the frames do them.
+    while app.bench.keeping.saving.is_some() || !app.bench.keeping.after_save.is_empty() {
+        app.wait_for_save();
+        app.run_after_save();
+    }
     assert!(!app.running());
     assert!(app.bench.recording.live.is_some(), "a take on show");
 }
