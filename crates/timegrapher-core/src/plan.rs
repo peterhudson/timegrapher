@@ -21,13 +21,14 @@
 //! the first beat; the Power Reserve's run time counts from the first beat.
 //! They are different quantities (Norm 175 on #3062, Q5).
 
-// The Test Plan pane (A3) and the plan runner (A4) add the callers
-// outside this module; until they land, the plan's items are called only
-// by its tests, so dead code is allowed here. A3 drops this allow.
+// The Test Plan pane (A3) calls the plan, its store and its words. The
+// run record, `next`, the running rows and their words are the plan
+// runner's (A4): until it lands they are called only by their tests, so
+// dead code is allowed here. A4 drops this allow.
 #![cfg_attr(not(test), allow(dead_code))]
 
-pub(crate) mod store;
-pub(crate) mod words;
+pub mod store;
+pub mod words;
 
 use crate::full_wind::unix_of_utc;
 use crate::session::Position;
@@ -45,14 +46,19 @@ pub(crate) fn day_after_unix(wound_unix: f64) -> f64 {
     wound_unix + DUE_AFTER_WIND_H * 3600.0
 }
 
+/// How long a Hold a Position step may hold, hours, as the Edit Plan
+/// sheet offers them, before "until 24 h after winding" (#3062 spec,
+/// pick 1A: a set time, or until 24 h after winding).
+pub const HOLD_FOR_H: [f64; 5] = [1.0, 2.0, 4.0, 8.0, 12.0];
+
 /// The Dynamic Poise step's stop counts, the first the default: 8 stops
 /// 45° apart, 12 at 30°, 16 at 22.5° (#3062 spec, pick 3A).
-pub(crate) const POISE_STOPS: [u8; 3] = [8, 12, 16];
+pub const POISE_STOPS: [u8; 3] = [8, 12, 16];
 
 /// The Positions Test step's two states of wind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(crate) enum Wind {
+pub enum Wind {
     /// As soon as the step before it ends: at full wind when it is first.
     FullWind,
     /// Due [`DUE_AFTER_WIND_H`] after the wind.
@@ -63,7 +69,7 @@ pub(crate) enum Wind {
 /// Which positions a Run Down step runs in (#3062 spec, pick 2A).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(crate) enum RunDownPositions {
+pub enum RunDownPositions {
     /// The position the stand holds when the step starts, as today's
     /// Power Reserve Test.
     Current,
@@ -80,7 +86,7 @@ pub(crate) enum RunDownPositions {
 /// own settings and are never copied into a plan.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub(crate) enum Step {
+pub enum Step {
     /// A Positions Test at full wind or 24 hours after.
     PositionsTest { wind: Wind },
     /// A Dynamic Poise test over `stops` upright stops ([`POISE_STOPS`]).
@@ -101,13 +107,18 @@ impl Step {
     /// `wound_unix`: only a 24 Hours After step has a time of its own;
     /// every other step starts once the step before it ends.
     pub(crate) fn due_unix(&self, wound_unix: f64) -> Option<f64> {
+        self.waits_for_wind().then_some(day_after_unix(wound_unix))
+    }
+
+    /// Whether the step waits for [`DUE_AFTER_WIND_H`] after the wind
+    /// before it starts: a 24 Hours After step.
+    fn waits_for_wind(&self) -> bool {
         matches!(
             self,
             Step::PositionsTest {
                 wind: Wind::DayAfter
             }
         )
-        .then_some(day_after_unix(wound_unix))
     }
 
     /// When a Hold a Position step begun at `began_unix` ends, Unix
@@ -168,9 +179,9 @@ impl Step {
 /// order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Plan {
-    pub(crate) name: String,
-    pub(crate) steps: Vec<Step>,
+pub struct Plan {
+    pub name: String,
+    pub steps: Vec<Step>,
 }
 
 impl Plan {
@@ -469,7 +480,7 @@ pub(crate) fn next(run: &Run, now_unix: f64) -> Next {
 /// Where step `i` of `run` stands at `now_unix`, as its row in the Test
 /// Plan pane says it ([`words::row_state`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum RowState {
+pub enum RowState {
     /// Ended at `ended_unix`, after `length_s`.
     Done { ended_unix: f64, length_s: f64 },
     /// Running for `elapsed_s` of `length_s`, where its length is known
@@ -483,6 +494,9 @@ pub(crate) enum RowState {
     Stopped { stopped_unix: f64, length_s: f64 },
     /// Due at `at_unix`, 24 h after winding, still to come.
     Due { at_unix: f64 },
+    /// Due 24 h after winding, before the plan starts, so before the
+    /// wind's time is known.
+    DueAfterWind,
     /// Starts after step `0` (numbered from 1) ends.
     After(usize),
     /// Comes after a Run Down: never starts.
@@ -521,6 +535,21 @@ pub(crate) fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> 
             Some(at_unix) if at_unix > now_unix => Some(RowState::Due { at_unix }),
             _ => i.checked_sub(1).map(|_| RowState::After(i)),
         },
+    }
+}
+
+/// Step `i`'s [`RowState`] in `plan` before it starts, as the Test Plan
+/// pane lists it: none for the first step; a 24 Hours After step due
+/// after the wind; a step after a Run Down never starts; any other after
+/// the step before it.
+pub fn row_before_start(plan: &Plan, i: usize) -> Option<RowState> {
+    let step = plan.steps.get(i)?;
+    if plan.never_starts(i) {
+        Some(RowState::NeverStarts)
+    } else if step.waits_for_wind() {
+        Some(RowState::DueAfterWind)
+    } else {
+        i.checked_sub(1).map(|_| RowState::After(i))
     }
 }
 

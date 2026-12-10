@@ -38,10 +38,17 @@ names are cut, keeping their last word ("Sta… 2"; the hover names the
 station in full), and tabs past the room are listed first in **+**, which
 then shows how many ("+ 2"); the tab on show always stays on the row.
 
+**+** › **Open a Take…** opens a saved take in a tab of its own, named for
+the take. That tab belongs to no station and never listens: Listen, the
+tests' New Take and Quick Listen are greyed or say so there, and the
+microphone setup waits for a station's tab. Opening a take some tab
+already shows goes to that tab. Closing a take's tab keeps nothing for a
+station. Take tabs are not reopened at the next start.
+
 A bench's tab shows **×** on hover, but the last one: the window always
 shows a bench. Closing a tab that is listening asks first, and says what
 becomes of its sound; one holding sound or changes not saved asks to
-save. The station keeps its pane layout for the next time its tab opens.
+save. A station keeps its pane layout for the next time its tab opens.
 
 Along the very top, the menu bar. **File**: Open Recording… (Ctrl+O, or
 Cmd+O on a Mac), Open Folder…, Save… or Save Again (Ctrl+S), Save As…

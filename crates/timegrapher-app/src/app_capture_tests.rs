@@ -789,9 +789,23 @@ fn stop_reads_the_charts_run_again_to_the_end_of_the_sound() {
             app.refresh_trend_shown(&ctx);
         }
     };
-    // ...over 10 s heard in its own time...
+    // ...over 10 s heard in its own time, its figures read as a file to
+    // the end of it. A pass shows the newest read's figures at that read's
+    // end; with none landed yet, as when the read's thread waits on a busy
+    // computer, it shows live's own at the sound's end, so the points
+    // pushed in the pause below would reach the end (#3094).
     send(0, 500);
     while app.poll_for(Duration::from_secs(60)) > 0 {}
+    let start = Instant::now();
+    let live = app.bench.recording.live.as_mut().unwrap();
+    while live.read_as_file_to() < Some(live.duration_s()) {
+        assert!(
+            start.elapsed() < Duration::from_secs(120),
+            "never read as a file"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        live.push_without_waiting(&[]);
+    }
     read_run(&mut app);
     // ...then 30 s more queued and taken in at the pause, far faster than
     // it is read as a file.

@@ -2532,6 +2532,8 @@ pub enum Icon {
     Stft,
     Wavelet,
     Reserve,
+    /// A run of dominoes: the Test Plan pane (#3062).
+    Plan,
     Microphone,
     Isochronism,
     Positions,

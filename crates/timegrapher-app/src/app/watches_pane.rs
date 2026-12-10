@@ -79,6 +79,8 @@ impl TimegrapherApp {
     pub(super) fn watch_side(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
         let busy = self.watches_busy();
+        let why = self.new_take_why();
+        let on = self.new_take_on_words();
         if let Some(e) = self.open_watch().cloned() {
             let writable = matches!(&self.library, Ok(Some(l)) if l.read_only.is_none());
             let locked = (!writable).then_some("This copy of the app can only read your watches");
@@ -94,8 +96,10 @@ impl TimegrapherApp {
                 None => {}
             }
             watches::title_row(ui, "New Take", None, |ui| {
-                if let Some(why) = busy {
-                    ui.label(RichText::new(why).small().color(pal.text_secondary));
+                // Why it's greyed; else, with several stations, where it
+                // starts (#1862, M9).
+                if let Some(words) = why.as_deref().or(on.as_deref()) {
+                    ui.label(RichText::new(words).small().color(pal.text_secondary));
                 }
             });
             // The position card named by its title at this width.
@@ -106,9 +110,23 @@ impl TimegrapherApp {
                 .zip(&hints)
                 .map(|(t, hint)| (t.1, hint.as_str(), t.3))
                 .collect();
-            if let Some(i) = watches::new_take_buttons(ui, &names, busy) {
-                self.watches_view.view = View::Bench;
-                self.new_take(NEW_TAKES[i].0, false);
+            // With several stations, Power Reserve Test asks which.
+            let rows = self.station_rows();
+            let mut asked = None;
+            let mut menu = |ui: &mut egui::Ui| {
+                asked = asked.or(free_station::station_menu(ui, &rows));
+                asked.is_some()
+            };
+            let reserve = NEW_TAKES
+                .iter()
+                .position(|t| t.0 == NewTake::PowerReserve)
+                .filter(|_| self.reserve_asks());
+            let ask = reserve.map(|i| (i, &mut menu as &mut dyn FnMut(&mut egui::Ui) -> bool));
+            let pressed = watches::new_take_tiles(ui, &names, why.as_deref(), ask);
+            if let Some(s) = asked {
+                self.new_take_on(NewTake::PowerReserve, Some(s));
+            } else if let Some(i) = pressed {
+                self.new_take_on(NEW_TAKES[i].0, None);
             }
             self.watch_takes_section(ui, &e, busy);
             watches::title_row(ui, "Details", None, |_| {});
@@ -270,7 +288,7 @@ impl TimegrapherApp {
             }
         };
         if show_unsorted {
-            self.pick_unsorted();
+            self.unsorted_clicked();
         }
         if let Some(id) = picked {
             self.list_pick(id);
@@ -290,6 +308,9 @@ impl TimegrapherApp {
             self.watches_view.list_for = None;
             return;
         }
+        // Another watch over a take listening: picked on a free station,
+        // where there is one (#1862, M9).
+        self.pick_on_free_station();
         let again = id.clone();
         if self.behind_save(move |a| a.list_pick(again)) {
             return;
@@ -1540,7 +1561,7 @@ impl TimegrapherApp {
     /// nothing until Keep in a Watch… or Save…. Unsaved sound is asked about first, unless
     /// `asked`.
     pub(super) fn quick_listen(&mut self, asked: bool) {
-        if self.behind_save(move |a| a.quick_listen(asked)) {
+        if self.refuse_mic() || self.behind_save(move |a| a.quick_listen(asked)) {
             return;
         }
         if self.quick_listen_ready(asked) {
