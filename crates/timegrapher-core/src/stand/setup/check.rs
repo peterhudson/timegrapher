@@ -176,14 +176,7 @@ fn limits_stand(limits: &StandLimits) -> Result<Stand, String> {
 /// (180°). Your limits stop at +170°." The limit named is the one nearer
 /// the angle, and the angle is given on that side of it.
 fn unreached_words(u: &Unreached, names: PositionNames) -> String {
-    let (low, high) = (u.limits.low_deg(), u.limits.high_deg());
-    let past_high = (u.need_deg - high).rem_euclid(360.0);
-    let short_of_low = (low - u.need_deg).rem_euclid(360.0);
-    let (stop, need) = if past_high <= short_of_low {
-        (high, high + past_high)
-    } else {
-        (low, low - short_of_low)
-    };
+    let (stop, need) = u.limits.nearer(u.need_deg);
     format!(
         "{} needs to reach {} ({}). Your limits stop at {}.",
         role_words(u.role),

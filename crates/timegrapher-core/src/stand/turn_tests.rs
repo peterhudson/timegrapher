@@ -5,6 +5,7 @@
 //! moving during a reading, from the gap, or out of reach.
 
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::*;
@@ -13,6 +14,7 @@ use crate::stand::feetech::{register, ByteStream, MID_POSITION};
 use crate::stand::geometry::tests::posed;
 use crate::stand::geometry::{Direction, Limits, COUNTS_PER_TURN};
 use crate::stand::port::SharedSim;
+use crate::stop::Stop;
 
 const TILT: u8 = 1;
 const ROTATION: u8 = 2;
@@ -420,4 +422,332 @@ fn already_there_ends_at_a_degree() {
         let end = w.bus.bus().position(ROTATION).unwrap();
         assert_eq!(end, if driven { goal } else { goal + by }, "{by}");
     }
+}
+
+/// A stream that sets `stop` as soon as the rotation servo has turned:
+/// a test's Stop pressed while the stand turns the watch.
+struct StopOnTurn {
+    inner: Watched,
+    stop: Arc<AtomicBool>,
+}
+
+impl ByteStream for StopOnTurn {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.inner.write_all(bytes)?;
+        if self.inner.turned().iter().any(|t| t.0 == ROTATION) {
+            self.stop.store(true, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+}
+
+/// Stop while the stand turns the watch (#3030, "What never happens"):
+/// the move stops where it is with both torques off, the tilt never goes
+/// on to dial up, and no reading can start, as no position was reached.
+#[test]
+fn stop_part_way_leaves_the_stand_where_it_is_torque_off() {
+    let w = Watched::new();
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut c = Controller::new(Box::new(StopOnTurn {
+        inner: w.clone(),
+        stop: Arc::clone(&stop),
+    }));
+    let rotation = axis(Role::Rotation, Direction::Forward, -50.0, 300.0);
+    let tilt = axis(Role::Tilt, Direction::Forward, -95.0, 95.0);
+    let rotation = c.centre_seam(ROTATION, &rotation).unwrap();
+    let tilt = c.centre_seam(TILT, &tilt).unwrap();
+    let stand = Stand::new(rotation, tilt).unwrap();
+    // Centring turned nothing the stop watches for: it starts clear.
+    stop.store(false, Ordering::Relaxed);
+    c.stop_on(Arc::clone(&stop));
+    let mut t = Turner::new(c, stand, TILT, ROTATION);
+    let tilt_at = w.bus.bus().position(TILT);
+    let e = t.turn_to(Position::CH).unwrap_err();
+    assert!(
+        matches!(
+            e,
+            TurnError::Control(ControlError::Stopped { id: ROTATION })
+        ),
+        "{e:?}"
+    );
+    for id in [TILT, ROTATION] {
+        assert_eq!(w.bus.bus().torque_on(id), Some(false));
+    }
+    assert_eq!(w.bus.bus().position(TILT), tilt_at);
+    assert!(matches!(t.begin_reading(), Err(TurnError::NoReading)));
+    // Still set: the next turn is refused before any servo moves.
+    let at = [TILT, ROTATION].map(|id| w.bus.bus().position(id));
+    assert!(t.turn(Position::CH).is_err());
+    assert_eq!([TILT, ROTATION].map(|id| w.bus.bus().position(id)), at);
+}
+
+/// The notes a flagged reading gets, worded by core: how far the stand
+/// moved, that it left its limits, or that it couldn't be read back; a
+/// reading both servos held gets none.
+#[test]
+fn a_flagged_reading_gets_a_note_and_a_held_one_none() {
+    let held = ReadBack {
+        position: Position::CH.into(),
+        tilt_moved_deg: Some(0.4),
+        rotation_moved_deg: Some(1.0),
+    };
+    assert_eq!(held.note("DU"), None);
+    let moved = ReadBack {
+        rotation_moved_deg: Some(1.4),
+        ..held.clone()
+    };
+    assert_eq!(
+        moved.note("DU").as_deref(),
+        Some("DU: the stand moved 1.4° while this position was measured, more than the 1° a reading allows.")
+    );
+    let left = ReadBack {
+        tilt_moved_deg: None,
+        ..held
+    };
+    assert_eq!(
+        left.note("DU").as_deref(),
+        Some("DU: the stand left its limits while this position was measured.")
+    );
+    // No reading started: it can't be read back, so it is flagged.
+    let (mut t, _, _) = wide();
+    let note = t.reading_ends("DU").unwrap();
+    assert!(
+        note.starts_with("DU: the stand couldn't be read back"),
+        "{note}"
+    );
+}
+
+/// Through the public calls: turned, a reading both servos held has no
+/// note; turned by hand during the next, that one is noted.
+#[test]
+fn reading_ends_notes_only_a_reading_the_stand_moved_during() {
+    let (mut t, w, _) = wide();
+    t.turn(Position::CH).unwrap();
+    t.reading_starts().unwrap();
+    assert_eq!(t.reading_ends("CH"), None);
+    t.reading_starts().unwrap();
+    let at = w.bus.bus().position(ROTATION).unwrap();
+    // 2° by hand: 23 counts.
+    w.bus.bus().turn_by_hand(ROTATION, at + 23);
+    let note = t.reading_ends("CH").unwrap();
+    assert!(note.contains("moved 2.0°"), "{note}");
+}
+
+/// A stand is turned for a test only once Set Up has kept both servos'
+/// zeros and limits: one not kept, or kept part way, is refused.
+#[test]
+fn only_a_stand_set_up_can_turn_the_watch() {
+    use crate::stand::port::ControllerKey;
+    use crate::stand::store::StandSettings;
+    let key = ControllerKey::Sim(1);
+    let mut store = StandStore::default();
+    let id = StandId::new(key.clone(), TILT, ROTATION);
+    assert_eq!(set_up(&store, &id).err(), Some(NOT_SET_UP));
+    let mut kept = StandSettings::new(key, ROTATION, TILT);
+    kept.rotation.direction = Some(Direction::Forward);
+    kept.rotation.zero = Some(MID_POSITION);
+    kept.tilt.direction = Some(Direction::Forward);
+    kept.tilt.zero = Some(MID_POSITION);
+    store.set(kept.clone());
+    assert_eq!(set_up(&store, &id).err(), Some(NOT_SET_UP));
+    kept.rotation.limits_deg = Some([-50.0, 300.0]);
+    kept.tilt.limits_deg = Some([-95.0, 95.0]);
+    store.set(kept);
+    let (_, tilt, rotation) = set_up(&store, &id).unwrap();
+    assert_eq!((tilt, rotation), (TILT, ROTATION));
+}
+
+/// The watch as the stand holds it at `a` is upright with the dial angle
+/// `top` (degrees clockwise from 12) at the top.
+fn upright_at(a: Angles, top: f64) -> bool {
+    const DIAL: [f64; 3] = [0.0, -1.0, 0.0];
+    let hour = [top.to_radians().sin(), 0.0, top.to_radians().cos()];
+    near(posed(a, DIAL), DIAL) && near(posed(a, hour), [0.0, 0.0, 1.0])
+}
+
+/// Every move since last asked turned the rotation only with the tilt
+/// level.
+fn rotated_level(w: &Watched, stand: &Stand) -> bool {
+    w.turned().into_iter().all(|(servo, other)| {
+        servo != ROTATION
+            || matches!(stand.axis(Role::Tilt).reading(other),
+                Reading::Inside { deg } if deg.abs() < COUNT_DEG)
+    })
+}
+
+/// A 12 and a 16 stop Dynamic Poise (#3062): each dial stop, named or
+/// between the named ones, holds the watch upright with its angle at the
+/// top, torque off, read back unflagged, the reading kept as that stop.
+#[test]
+fn the_stand_turns_a_twelve_and_a_sixteen_stop_dynamic_poise() {
+    for make in [wide, one_sided] {
+        let (mut t, w, stand) = make();
+        for count in [12, 16] {
+            for stop in Stop::poise(count).unwrap() {
+                let arrived = t.turn_to_stop(&stop).unwrap();
+                assert_eq!(arrived.position, stop);
+                let top = stop.top_deg().unwrap();
+                assert!(upright_at(arrived.angles, top), "{stop:?} at {arrived:?}");
+                assert!(rotated_level(&w, &stand), "{stop:?}");
+                for id in [TILT, ROTATION] {
+                    assert_eq!(w.bus.bus().torque_on(id), Some(false));
+                }
+                t.begin_reading().unwrap();
+                let back = t.end_reading().unwrap();
+                assert_eq!(back.position, stop);
+                assert!(!back.flagged(), "{back:?}");
+            }
+        }
+    }
+}
+
+/// Typed angles turn the stand to them as typed (give or take whole
+/// turns), in the one move order: a lying pose tilts after the rotation,
+/// never before it.
+#[test]
+fn typed_angles_turn_the_stand_as_typed() {
+    let (mut t, w, stand) = wide();
+    let wrist = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
+    let arrived = t.turn_to_stop(&wrist).unwrap();
+    assert_eq!(arrived.position, wrist);
+    assert!(
+        (arrived.angles.tilt_deg - 30.0).abs() < COUNT_DEG,
+        "{arrived:?}"
+    );
+    assert!(
+        (arrived.angles.rotation_deg - 90.0).abs() < COUNT_DEG,
+        "{arrived:?}"
+    );
+    assert!(rotated_level(&w, &stand));
+    // A whole turn more is the same pose; a typed stop is never a named
+    // one, wherever it lands.
+    let again = Stop::typed("Round Again", 0.0, 450.0).unwrap();
+    let arrived = t.turn_to_stop(&again).unwrap();
+    assert!(
+        (arrived.angles.rotation_deg - 90.0).abs() < COUNT_DEG,
+        "{arrived:?}"
+    );
+    assert!(arrived.angles.tilt_deg.abs() < COUNT_DEG, "{arrived:?}");
+    assert!(rotated_level(&w, &stand));
+    assert_ne!(arrived.position, Position::H9);
+    t.begin_reading().unwrap();
+    assert_eq!(t.end_reading().unwrap().position, again);
+}
+
+/// Typed angles the limits miss move nothing, and the refusal names the
+/// servo, the angle it needs and the limit nearer it.
+#[test]
+fn typed_angles_the_limits_miss_move_nothing_and_name_the_limit() {
+    let (mut t, w, _) = wide();
+    t.turn_to(Position::H3).unwrap();
+    let at = || [TILT, ROTATION].map(|id| w.bus.bus().position(id));
+    let before = at();
+    for (tilt, rotation, words) in [
+        (
+            0.0,
+            305.0,
+            "the stand's rotation servo can't reach Wrist Out: it needs +305°, and its limits \
+             stop at +300°",
+        ),
+        // A whole turn more needs the same angle, given on the limit's
+        // side.
+        (
+            0.0,
+            665.0,
+            "the stand's rotation servo can't reach Wrist Out: it needs +305°, and its limits \
+             stop at +300°",
+        ),
+        (
+            -100.0,
+            90.0,
+            "the stand's tilt servo can't reach Wrist Out: it needs −100°, and its limits stop at \
+             −95°",
+        ),
+    ] {
+        let stop = Stop::typed("Wrist Out", tilt, rotation).unwrap();
+        let e = t.turn_to_stop(&stop).unwrap_err();
+        assert!(matches!(e, TurnError::Beyond { .. }), "{e:?}");
+        assert_eq!(e.to_string(), words);
+        assert_eq!(at(), before, "nothing moved");
+        // The stand is at no stop now: no reading starts.
+        assert!(matches!(t.begin_reading(), Err(TurnError::NoReading)));
+    }
+}
+
+/// A dial stop the limits miss is refused under its code, nothing moved.
+#[test]
+fn a_dial_stop_out_of_reach_moves_nothing() {
+    let (mut t, w, _) = station(
+        axis(Role::Rotation, Direction::Forward, -10.0, 170.0),
+        axis(Role::Tilt, Direction::Forward, -95.0, 95.0),
+    );
+    let at = || [TILT, ROTATION].map(|id| w.bus.bus().position(id));
+    let before = at();
+    let stops = Stop::poise(16).unwrap();
+    let missed = stops
+        .iter()
+        .find(|s| {
+            let rotation = upright(s.top_deg().unwrap()).rotation_deg;
+            let limits = Limits::new(-10.0, 170.0).unwrap();
+            matches!(s, Stop::Dial { .. }) && limits.place(rotation).is_none()
+        })
+        .unwrap();
+    match t.turn_to_stop(missed) {
+        Err(TurnError::Beyond { stop, role, .. }) => {
+            assert_eq!(Some(stop), missed.code());
+            assert_eq!(role, Role::Rotation);
+        }
+        r => panic!("{r:?}"),
+    }
+    assert_eq!(at(), before);
+}
+
+/// From the gap, typed angles move nothing either: the stand says which
+/// servo is outside.
+#[test]
+fn typed_angles_from_the_gap_move_nothing() {
+    let (mut t, w, stand) = wide();
+    let rot = stand.axis(Role::Rotation);
+    let gap = (0..COUNTS_PER_TURN)
+        .find(|&raw| matches!(rot.reading(raw), Reading::Outside { .. }))
+        .unwrap();
+    assert!(w.bus.bus().turn_by_hand(ROTATION, gap));
+    let stop = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
+    match t.turn_to_stop(&stop) {
+        Err(TurnError::Stand(StandError::Outside { role, .. })) => {
+            assert_eq!(role, Role::Rotation)
+        }
+        r => panic!("{r:?}"),
+    }
+    assert_eq!(w.bus.bus().position(ROTATION), Some(gap));
+}
+
+/// From the gap, a named position the limits miss is refused as the
+/// servo being outside, not as out of reach: the fix is to turn the
+/// servo back, not to change the limits (Vernon 256 on #3079).
+#[test]
+fn from_the_gap_a_position_out_of_reach_says_the_servo_is_outside() {
+    let (mut t, w, stand) = station(
+        axis(Role::Rotation, Direction::Forward, -10.0, 170.0),
+        axis(Role::Tilt, Direction::Forward, -95.0, 95.0),
+    );
+    assert!(stand.angles(Position::H3).is_err(), "the limits miss 3H");
+    let rot = stand.axis(Role::Rotation);
+    let gap = (0..COUNTS_PER_TURN)
+        .find(|&raw| matches!(rot.reading(raw), Reading::Outside { .. }))
+        .unwrap();
+    assert!(w.bus.bus().turn_by_hand(ROTATION, gap));
+    match t.turn_to(Position::H3) {
+        Err(TurnError::Stand(StandError::Outside { role, .. })) => {
+            assert_eq!(role, Role::Rotation)
+        }
+        r => panic!("{r:?}"),
+    }
+    assert_eq!(w.bus.bus().position(ROTATION), Some(gap));
 }

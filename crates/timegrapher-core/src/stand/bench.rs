@@ -361,6 +361,10 @@ pub struct Moved {
     /// The position as the text names it ("Crown Down (CD, 9H)").
     #[serde(skip)]
     label: Option<String>,
+    /// The count a wiggle started on, for the text: every way back aims
+    /// there; the JSON has it as the last move's `goal_raw`.
+    #[serde(skip)]
+    wiggle_start: Option<u16>,
 }
 
 impl Moved {
@@ -379,10 +383,24 @@ impl fmt::Display for Moved {
         if self.wiggles > 0 {
             write!(
                 f,
-                "\nWiggled {} time{}, ending where it started:",
+                "\nWiggled {} time{}",
                 self.wiggles,
                 if self.wiggles == 1 { "" } else { "s" }
             )?;
+            // Where it rests once limp, said as it is (#3059): a tilt
+            // under a watch sags a few counts after its torque goes off.
+            match (self.wiggle_start, self.moves.last().map(|m| m.to_raw)) {
+                (Some(start), Some(end)) if start == end => {
+                    write!(f, ", ending where it started, count {end}:")?;
+                }
+                (Some(start), Some(end)) => write!(
+                    f,
+                    ", ending on count {end}, {} count{} from where it started ({start}):",
+                    start.abs_diff(end),
+                    if start.abs_diff(end) == 1 { "" } else { "s" }
+                )?,
+                _ => write!(f, ":")?,
+            }
         }
         // A leg not driven is left out of the text when another servo
         // moved; the JSON keeps every leg.
@@ -745,6 +763,7 @@ impl Bench {
             wiggles,
             moves,
             label: position.map(Position::display_label),
+            wiggle_start: None,
         }
     }
 
@@ -792,7 +811,7 @@ impl Bench {
 
     /// Turn the servo on `id` [`WIGGLE_DEG`] one way and back, then the
     /// other way and back (Set Up's Motors step, #3030: "moving now, a few
-    /// degrees each way"), ending on the count it started on with its
+    /// degrees each way"), aiming back at the count it started on, its
     /// torque off. Each way is a jog, so it keeps inside the limits of a
     /// servo set up. A way that would pass the seam is left out, as a wiggle
     /// leaves it out; it is refused only if no way is left.
@@ -1132,8 +1151,9 @@ impl Bench {
     /// [`WIGGLE_PAUSE`] apart), or with none given the rotation servo of
     /// the one stand kept for this controller. It turns + (clockwise or
     /// toward dial up) when set up, up its counts when not, unless a limit
-    /// or the seam is that way,
-    /// and ends where it started, with its torque off.
+    /// or the seam is that way. Every way back aims at the count it started
+    /// on, so it ends there or where its servo sags to once limp, its
+    /// torque off; the text says which (#3059).
     pub fn wiggle(&mut self, id: Option<u8>, times: u32) -> Result<Moved, String> {
         self.need_store()?;
         let id = match id {
@@ -1160,12 +1180,15 @@ impl Bench {
         }
         self.found(&[id], false)?;
         let (_, axis) = self.axis(id);
+        // Every way back aims at the count read before the first wiggle,
+        // so a few counts' sag each time doesn't add up (#3059).
+        let first = self.read_one(id)?;
         let mut last = Vec::new();
         for n in 0..times {
             if n > 0 {
                 std::thread::sleep(WIGGLE_PAUSE);
             }
-            let start = self.read_one(id)?;
+            let start = if n == 0 { first } else { self.read_one(id)? };
             let there = match &axis {
                 Some(a) => {
                     if let Reading::Outside {
@@ -1204,14 +1227,17 @@ impl Bench {
             };
             let out = self.make(id, start, &there)?;
             let end = out.to_raw;
-            let back = geometry::raw_move(end, i32::from(start) - i32::from(end));
+            let back = geometry::raw_move(end, i32::from(first) - i32::from(end));
             if back.crosses_seam {
                 return Err(seam_refusal(id, axis.as_ref(), end, 0.0));
             }
             let home = self.make(id, end, &back)?;
             last = vec![out, home];
         }
-        Ok(self.moved(None, times, last))
+        Ok(Moved {
+            wiggle_start: Some(first),
+            ..self.moved(None, times, last)
+        })
     }
 }
 

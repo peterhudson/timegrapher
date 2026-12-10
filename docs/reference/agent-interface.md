@@ -821,7 +821,9 @@ holding with its torque on: `release` switches it off.
   (`store_updated`).
 - `wiggle`: turns one servo 5° and back, K times (1 to 60, default 1)
   half a second apart, so you can see which servo or stand it is, or a
-  microphone can hear it. With no `--id`, the rotation servo of the one
+  microphone can hear it. Every way back aims at the count it started
+  on; the text says where it rests, since a tilt under a watch can sag a
+  few counts once its torque is off. With no `--id`, the rotation servo of the one
   stand kept for the controller. It turns + (clockwise or toward dial up)
   when set up, up its counts when not, unless a limit or the seam is that
   way. A refusal from the gap names the limit to jog back toward whose way
@@ -860,8 +862,8 @@ stand kept with the servo.
   and `moves` in the order made (a jog's one; a move's tilt, rotation
   and tilt when the rotation turns, else its tilt; a wiggle's last there
   and back), each
-  `bus_id`, `role`, `from_raw`, `goal_raw`, `to_raw` (read when it
-  stopped), `angle_deg` (null when not set up) and `moved` (false when it
+  `bus_id`, `role`, `from_raw`, `goal_raw`, `to_raw` (read once it
+  stopped and, its torque off, rests), `angle_deg` (null when not set up) and `moved` (false when it
   was already there and nothing was sent).
 - `release`: `controller` and `released`, the bus IDs switched off.
 - `set-bus-id`: `controller`, `from`, `to` and `store_updated`.

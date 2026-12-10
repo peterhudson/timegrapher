@@ -73,6 +73,11 @@ mod instruction {
 pub(crate) mod register {
     /// Servo ID, EPROM, 0 to 253. The manual (section 1.3.3) also gives 5.
     pub(crate) const ID: u8 = 5;
+    /// Position correction, EPROM, 2 bytes (the ST table, address 31):
+    /// the counts the reading is shifted by, bit 11 its sign. A recentre
+    /// ([`CENTRE_HERE`]) rewrites it; on a real STS3215 the reading is the
+    /// shaft's count less it, to the count (bench, #3056).
+    pub(crate) const POSITION_CORRECTION: u8 = 31;
     /// Torque switch: 0 off, 1 on, and [`CENTRE_HERE`] (the ST table:
     /// "write 128: calibrate any current position to 2048"). Feetech's
     /// ST-3215 specification also names address 40 for that.
@@ -186,6 +191,23 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl Error {
+    /// Whether the reply went missing or came garbled: none came, no
+    /// header was found, its checksum, ID or length was wrong. The command
+    /// may be sent again; a failed stream or a refused argument would fail
+    /// the same way twice (#3059).
+    pub(crate) fn reply_lost(&self) -> bool {
+        matches!(
+            self,
+            Error::NoReply
+                | Error::NoHeader
+                | Error::Checksum
+                | Error::WrongId { .. }
+                | Error::Length { .. }
+        )
+    }
+}
 
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self {
@@ -429,6 +451,38 @@ impl<S: ByteStream> Bus<S> {
         centred?;
         locked?;
         self.present_position(id)
+    }
+
+    /// Make the servo on `id` forget the turns it was turned through by
+    /// hand while limp, keeping its frame (#3056). A real STS3215 counts
+    /// the turns its shaft passes the encoder's seam while its torque is
+    /// off; after a hand turn across the seam its own target is a turn
+    /// from the count it reports, so even a goal of where it stands sends
+    /// it most of a turn the long way. A recentre ([`register::CENTRE_HERE`])
+    /// clears that count, and writing the correction it replaced back puts
+    /// the reading where it was, to the count (bench, #3056; rewriting the
+    /// correction alone doesn't clear it). Torque stays off. Two EPROM
+    /// writes, inside one unlock. `correction` is the one to keep, read
+    /// with [`Bus::position_correction`] before the first try: it is
+    /// written back whatever the recentre answered (a lost reply needn't
+    /// mean the recentre didn't land, and writing it back is harmless if
+    /// it didn't), so a caller that keeps it can try again and lose
+    /// nothing (Norm 174 on #3052).
+    pub(crate) fn forget_turns(&mut self, id: u8, correction: u16) -> Result<()> {
+        check_id(id)?;
+        self.write(id, register::LOCK, &[0])?;
+        let centred = self.write(id, register::TORQUE_ENABLE, &[register::CENTRE_HERE]);
+        let restored = self.write(id, register::POSITION_CORRECTION, &word_bytes(correction));
+        let locked = self.write(id, register::LOCK, &[1]);
+        centred?;
+        restored?;
+        locked?;
+        Ok(())
+    }
+
+    /// The position correction register's word on `id`, as it stands.
+    pub(crate) fn position_correction(&mut self, id: u8) -> Result<u16> {
+        Ok(self.read_word(id, register::POSITION_CORRECTION)?.value)
     }
 
     /// Send one packet and read its reply, which must come from `id` and

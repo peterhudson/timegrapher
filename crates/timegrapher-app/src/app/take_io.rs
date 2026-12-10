@@ -129,6 +129,7 @@ impl TimegrapherApp {
         self.bench.keeping.no_sound = None;
         self.bench.keeping.analysis_kept_to = None;
         self.bench.test.guided = None;
+        self.bench.test.stand = None;
         self.bench.test.reserve = None;
         self.bench.results.bg.reserve_live = None;
         self.bench.results.bg.reserve_live_s = 0.0;

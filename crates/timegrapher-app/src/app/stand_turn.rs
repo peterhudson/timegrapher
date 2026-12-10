@@ -1,0 +1,363 @@
+//! A station's stand turning the watch for its bench's guided test
+//! (#3030, "During a test"; S9b). With a stand picked for the station,
+//! the Positions Test and the Dynamic Poise Test don't wait for the
+//! watch to be turned by hand: the stand turns it to the first position
+//! before the test begins, and on to the next as each is measured. Its
+//! torque is off from the end of each move, so it settles and is
+//! measured as when turned by hand. As each measurement starts and ends
+//! the stand reads both servos back, and core notes a reading it moved
+//! more than 1° during under the test's table. With no stand the user
+//! turns the watch as before.
+//!
+//! The stand's controller is opened as the test begins and held by a
+//! thread of the test's own, so a move never holds up the window. Stop
+//! Test, the test's end, quitting, or the stand failing stops any move
+//! where the stand is, its torque off ([`TestStand`]); after a failure the
+//! test goes on by hand. Every move, read-back and note is core's
+//! ([`timegrapher_core::stand::turn`]).
+
+use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use timegrapher_core::session::Position as StandPosition;
+use timegrapher_core::stand::pairing::StandId;
+use timegrapher_core::stand::turn::Turner;
+
+/// Why the stand stops when listening stops under its test.
+const LISTENING_STOPPED: &str = "listening stopped";
+
+/// What a test asks of its stand: core's [`Turner`], or one in a test.
+pub(crate) trait Drive: Send {
+    /// Turn the watch to `p`, waiting until it is there, torque off.
+    fn turn(&mut self, p: StandPosition) -> Result<(), String>;
+    /// A reading starts: both servos read.
+    fn reading_starts(&mut self) -> Result<(), String>;
+    /// The reading of the position labelled `label` ends: core's note
+    /// when the stand moved during it.
+    fn reading_ends(&mut self, label: &str) -> Option<String>;
+}
+
+impl Drive for Turner {
+    fn turn(&mut self, p: StandPosition) -> Result<(), String> {
+        Turner::turn(self, p)
+    }
+    fn reading_starts(&mut self) -> Result<(), String> {
+        Turner::reading_starts(self)
+    }
+    fn reading_ends(&mut self, label: &str) -> Option<String> {
+        Turner::reading_ends(self, label)
+    }
+}
+
+/// What the test asks its stand's thread to do.
+#[derive(Debug, PartialEq)]
+enum Ask {
+    Turn(StandPosition),
+    Start,
+    /// End the reading open: of step `step`, labelled `label`, to note;
+    /// `None` for one given up (Restart, Pause), whose note isn't kept.
+    End(Option<(usize, String)>),
+}
+
+/// What the stand's thread answers.
+#[derive(Debug, PartialEq)]
+enum Answer {
+    /// The watch is where the last turn asked.
+    Arrived,
+    /// The stand couldn't be opened, or failed to turn the watch, and
+    /// why: its torque is off, and it does nothing more.
+    Failed(String),
+    /// Step `step`'s reading ended, with core's note when flagged.
+    Ended(usize, Option<String>),
+}
+
+/// The thread that holds the stand while its test runs. It ends when the
+/// test lets the stand go, or once a turn fails; dropping the stand
+/// switches its torque off where it is.
+fn run(
+    open: impl FnOnce() -> Result<Box<dyn Drive>, String>,
+    asks: Receiver<Ask>,
+    answers: Sender<Answer>,
+) {
+    let mut stand = match open() {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = answers.send(Answer::Failed(e));
+            return;
+        }
+    };
+    for ask in asks {
+        let answer = match ask {
+            Ask::Turn(p) => match stand.turn(p) {
+                Ok(()) => Answer::Arrived,
+                Err(e) => Answer::Failed(e),
+            },
+            // One that fails to start is flagged as it ends: it couldn't
+            // be read back.
+            Ask::Start => {
+                if let Err(e) = stand.reading_starts() {
+                    applog::info(&format!("stand: a reading didn't start: {e}"));
+                }
+                continue;
+            }
+            Ask::End(of) => {
+                let label = of.as_ref().map_or("", |(_, l)| l.as_str());
+                let note = stand.reading_ends(label);
+                match of {
+                    Some((step, _)) => Answer::Ended(step, note),
+                    None => continue,
+                }
+            }
+        };
+        let failed = matches!(answer, Answer::Failed(_));
+        if answers.send(answer).is_err() || failed {
+            break;
+        }
+    }
+}
+
+/// A station's stand while its bench's guided test runs: its thread, and
+/// the step whose reading is open on it.
+pub(crate) struct TestStand {
+    /// Gone once the test lets the stand go: the thread then ends.
+    asks: Option<Sender<Ask>>,
+    answers: Receiver<Answer>,
+    /// Set to stop a move part way, torque off.
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    /// The step whose reading is open on the stand.
+    reading: Option<usize>,
+}
+
+impl TestStand {
+    /// Open stand `id` for a test: its thread opens the controller now.
+    fn open(id: StandId) -> TestStand {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        TestStand::with(stop, move || {
+            Turner::open(&id, flag).map(|t| Box::new(t) as Box<dyn Drive>)
+        })
+    }
+
+    /// A stand opened by `open` on a thread of its own, stopped by `stop`.
+    pub(crate) fn with(
+        stop: Arc<AtomicBool>,
+        open: impl FnOnce() -> Result<Box<dyn Drive>, String> + Send + 'static,
+    ) -> TestStand {
+        let (asks, asked) = mpsc::channel();
+        let (answered, answers) = mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("stand test".into())
+            .spawn(move || run(open, asked, answered))
+            .ok();
+        TestStand {
+            asks: Some(asks),
+            answers,
+            stop,
+            thread,
+            reading: None,
+        }
+    }
+
+    fn ask(&self, ask: Ask) {
+        if let Some(a) = &self.asks {
+            let _ = a.send(ask);
+        }
+    }
+
+    /// The test is done with the stand: a move under way stops where it
+    /// is, torque off, and nothing more is asked. Answers already on their
+    /// way still come in, the last reading's note among them.
+    pub(crate) fn let_go(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.asks = None;
+    }
+}
+
+/// However the test's stand goes (the test ends, the app quits), a move
+/// under way stops, and the thread is waited for, so its torque is off
+/// before the app goes.
+impl Drop for TestStand {
+    fn drop(&mut self) {
+        self.let_go();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl TimegrapherApp {
+    /// The guided test just begun on this bench: with a stand picked for
+    /// its station, the stand opens and turns the watch to the first
+    /// position, and the test waits for it. Not the Complication Test,
+    /// which stays in one position.
+    pub(super) fn stand_begins_test(&mut self) {
+        let Some(id) = (self.stations.get(self.bench.station)).and_then(|s| s.stand.clone()) else {
+            return;
+        };
+        let Some(test) = self.bench.test.guided.as_mut() else {
+            return;
+        };
+        if test.kind == guided::Kind::Complication {
+            return;
+        }
+        applog::info(&format!("stand turns the test's watch: {}", id.detail()));
+        self.test_stand_turns(TestStand::open(id));
+    }
+
+    /// `stand` turns the watch to the first position of the test just
+    /// begun, which waits for it.
+    fn test_stand_turns(&mut self, stand: TestStand) {
+        let Some(test) = self.bench.test.guided.as_mut() else {
+            return;
+        };
+        test.stand_moving = true;
+        stand.ask(Ask::Turn(test.position().core()));
+        self.bench.test.stand = Some(stand);
+    }
+
+    /// The test's stand let go as the test ends (Stop Test, or its last
+    /// position measured): a move stops where it is, torque off; the last
+    /// reading's note still comes in.
+    pub(super) fn stand_test_ended(&mut self) {
+        if let Some(s) = self.bench.test.stand.as_mut() {
+            s.let_go();
+        }
+    }
+
+    /// Follow this bench's guided test with its stand, each frame, shown
+    /// or not: take in what the stand did, start and end the read-back
+    /// with each measurement, and turn the watch on once a position is
+    /// measured.
+    pub(super) fn follow_stand(&mut self) {
+        let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
+        self.follow_stand_at(now);
+    }
+
+    /// [`Self::follow_stand`] at `now` in the take's sound.
+    fn follow_stand_at(&mut self, now: Option<f64>) {
+        let Some(stand) = self.bench.test.stand.as_ref() else {
+            return;
+        };
+        let mut answers = Vec::new();
+        let gone = loop {
+            match stand.answers.try_recv() {
+                Ok(a) => answers.push(a),
+                Err(TryRecvError::Empty) => break false,
+                Err(TryRecvError::Disconnected) => break true,
+            }
+        };
+        for a in answers {
+            self.stand_answered(a, now);
+        }
+        // Its thread has ended, every answer taken in.
+        if gone {
+            self.bench.test.stand = None;
+            return;
+        }
+        // Listening stopped under the test (an input that failed): the
+        // stand stops too, and the test goes on by hand.
+        let held = self
+            .bench
+            .test
+            .stand
+            .as_ref()
+            .is_some_and(|s| s.asks.is_some());
+        if held && !self.running() {
+            return self.stand_failed(LISTENING_STOPPED.into(), now);
+        }
+        let (Some(now), Some(stand), Some(test)) = (
+            now,
+            self.bench.test.stand.as_mut(),
+            self.bench.test.guided.as_mut(),
+        ) else {
+            return;
+        };
+        if stand.asks.is_none() {
+            return;
+        }
+        let phase = test.tick(now);
+        follow_reading(stand, test, phase);
+        // Measured, with a position to come: on to it.
+        if phase == guided::Phase::Turn && !test.stand_moving {
+            if let Some(next) = test.next_position() {
+                test.stand_moving = true;
+                stand.ask(Ask::Turn(next.core()));
+            }
+        }
+    }
+
+    /// What the stand's thread answered, at `now` in the take's sound.
+    fn stand_answered(&mut self, a: Answer, now: Option<f64>) {
+        match a {
+            Answer::Ended(step, Some(note)) => {
+                if let Some(t) = self.bench.test.guided.as_mut() {
+                    t.note_stand(step, note);
+                }
+            }
+            Answer::Ended(_, None) => {}
+            Answer::Arrived => self.stand_arrived(now),
+            Answer::Failed(why) => self.stand_failed(why, now),
+        }
+    }
+
+    /// The stand has turned the watch where it was asked: the test settles
+    /// there from `now`. On from a position measured, as Start pressed
+    /// does, so the take notes the move.
+    fn stand_arrived(&mut self, now: Option<f64>) {
+        let Some(test) = self.bench.test.guided.as_mut() else {
+            return;
+        };
+        if !std::mem::take(&mut test.stand_moving) {
+            return;
+        }
+        let measured = test.stretches().len() > test.step;
+        if let (true, Some(now)) = (measured, now) {
+            self.apply_guided_action(guided::Action::Next, now);
+        }
+    }
+
+    /// The stand couldn't be opened or failed to turn the watch: its torque
+    /// is off, and the test goes on by hand, saying why. One not yet begun
+    /// waits paused, for the watch to be put in its first position.
+    fn stand_failed(&mut self, why: String, now: Option<f64>) {
+        applog::info(&format!("stand stopped turning the test's watch: {why}"));
+        if let Some(s) = self.bench.test.stand.as_mut() {
+            s.let_go();
+        }
+        let Some(test) = self.bench.test.guided.as_mut() else {
+            return;
+        };
+        test.stand_fault = Some(why);
+        let moving = std::mem::take(&mut test.stand_moving);
+        let begun = test.began_s().is_some();
+        if let (true, false, Some(now)) = (moving, begun, now) {
+            test.pause(now);
+        }
+    }
+}
+
+/// Start the stand's read-back as a measurement starts, and end it as it
+/// ends: measured, its note is kept for that step; given up (Restart,
+/// Pause), it isn't.
+fn follow_reading(stand: &mut TestStand, test: &guided::Test, phase: guided::Phase) {
+    let measuring = matches!(phase, guided::Phase::Measuring(_));
+    match stand.reading {
+        Some(step) if !measuring || step != test.step => {
+            let measured = test.stretches().len() > step;
+            stand.ask(Ask::End(measured.then(|| (step, test.row_label(step)))));
+            stand.reading = None;
+        }
+        _ => {}
+    }
+    if measuring && stand.reading.is_none() {
+        stand.ask(Ask::Start);
+        stand.reading = Some(test.step);
+    }
+}
+
+#[cfg(test)]
+#[path = "stand_turn_tests.rs"]
+mod tests;

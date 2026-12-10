@@ -107,7 +107,7 @@ impl TimegrapherApp {
     }
 
     /// Where `i` (in tab order, not the one on show) sits in `hidden`.
-    fn hidden_index(&self, i: usize) -> usize {
+    pub(super) fn hidden_index(&self, i: usize) -> usize {
         match i < self.shown_at {
             true => i,
             false => i - 1,
@@ -204,11 +204,12 @@ impl TimegrapherApp {
 
     /// A new bench, last in tab order and not shown, listening for
     /// `station` on its microphone, read with the Settle, Measure, Ten
-    /// Positions and Average Over set now. Returns where it sits. None when
-    /// there is no such station or a bench already listens for it: one
-    /// station, one bench.
-    // Called by the bench tab row (#1862, M8); tests until then.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Positions and Average Over set now. Its panes are laid out and
+    /// shown as the station's bench last had them, kept in the settings;
+    /// for a station that never had a bench, as a copy of the bench on
+    /// show's (#1862, M7). Returns where it sits. None when there is no
+    /// such station or a bench already listens for it: one station, one
+    /// bench.
     pub(super) fn add_bench(&mut self, station: usize) -> Option<usize> {
         if station >= self.stations.len() || self.station_has_bench(station) {
             return None;
@@ -218,6 +219,12 @@ impl TimegrapherApp {
         b.recording.all_inputs = self.bench.recording.all_inputs;
         b.recording.device = self.stations[station].mic.clone();
         b.station = station;
+        b.panes_view = pane_view::PaneView::from_kept(
+            self.stations[station]
+                .panes
+                .clone()
+                .unwrap_or_else(|| self.bench.panes_view.kept()),
+        );
         b.session.set_settle_s(self.bench.session.settle_len());
         b.test.guided_measure_s = self.bench.test.guided_measure_s;
         b.test.ten_positions = self.bench.test.ten_positions;
@@ -231,8 +238,6 @@ impl TimegrapherApp {
 
     /// Show bench `i` (in tab order); the one on show till now waits in its
     /// place, still recording.
-    // Called by the bench tab row (#1862, M8); tests until then.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn show_bench(&mut self, i: usize) {
         if i == self.shown_at || i >= self.bench_count() {
             return;
@@ -276,6 +281,8 @@ impl TimegrapherApp {
         self.reserve_saved();
         self.poll_take_keep();
         self.poll_take_add();
+        // A stand turns a hidden bench's watch too (#3030).
+        self.follow_stand();
     }
 
     /// Each bench not on show's part of a frame ([`Self::bench_frame`]).
@@ -298,6 +305,9 @@ impl TimegrapherApp {
     /// for written, then its unsaved sound kept for the next start unless
     /// the user `answered` the ask about it at Close.
     pub(super) fn bench_exit(&mut self, answered: bool) {
+        // A stand turning the watch stops where it is, torque off, before
+        // the app goes (#3030).
+        self.bench.test.stand = None;
         // A take recording into its folder takes its last seconds too.
         let streamed = self.streams();
         self.stop();
@@ -313,12 +323,20 @@ impl TimegrapherApp {
         // Sound the user hasn't been asked about is kept for the next start to
         // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
         // quit without the window's close being asked first, uncancellable.
-        if !answered && self.unsaved_s() > 5.0 && !self.quick_unsaved() {
+        if self.exit_keeps(answered) {
             self.bench.session.keep_recording();
         } else {
             self.take_thrown_away();
             self.bench.session.discard_recording();
         }
+    }
+
+    /// Whether [`Self::bench_exit`] keeps the bench on show's sound not
+    /// saved for the next start to offer back, rather than throwing it
+    /// away: more than 5 s of it, not a Quick Listen's, and not answered.
+    /// The question before a tab closes says the same ([`Self::close_bench_text`]).
+    pub(super) fn exit_keeps(&self, answered: bool) -> bool {
+        !answered && self.unsaved_s() > 5.0 && !self.quick_unsaved()
     }
 
     /// Whether any bench wants the computer held awake now

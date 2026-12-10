@@ -1,0 +1,597 @@
+//! The bench tab row (#1862, M8): "+" opens a station's tab by its
+//! microphone, × closes a tab, asking first while it records, and a
+//! closed tab's station keeps its layout.
+
+use super::tests::{painted_text, quiet_input, themed};
+use super::*;
+
+/// Three inputs, a, b and c, listed; the first station on a.
+fn three() -> TimegrapherApp {
+    let device = |id: &str, name: &str| InputDevice {
+        id: id.into(),
+        name: name.into(),
+        manufacturer: None,
+        is_default: false,
+        default_config: None,
+        supported: Vec::new(),
+    };
+    let mut app = TimegrapherApp::with_devices(
+        vec![
+            device("coreaudio:a", "A Mic"),
+            device("coreaudio:b", "B Mic"),
+            device("coreaudio:c", "C Mic"),
+        ],
+        None,
+    );
+    app.bench.recording.devices_listed = true;
+    app.bench.recording.device = Some("coreaudio:a".into());
+    app
+}
+
+fn base(name: &str) -> PathBuf {
+    let b = std::env::temp_dir().join(format!("otg-app-tabs-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&b);
+    b
+}
+
+/// The bench on show listening, its take recorded under `base`.
+fn listening(app: &mut TimegrapherApp, base: &Path) {
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    app.bench.session.recorder =
+        Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
+    let (capture, _tx) = quiet_input(base);
+    app.bench.recording.capture = Some(capture);
+}
+
+/// "+" acts on each microphone by who has it: the bench's own is greyed,
+/// a station with no tab opens its tab, one no station has adds a
+/// station on it. Either way the new tab shows.
+#[test]
+fn plus_opens_a_tab_by_its_microphone() {
+    let mut app = three();
+    app.add_station();
+    app.stations[1].mic = Some("coreaudio:b".into());
+    assert_eq!(app.plus_pick("coreaudio:a"), tabs::PlusPick::Held(0));
+    assert_eq!(app.plus_pick("coreaudio:b"), tabs::PlusPick::Station(1));
+    assert_eq!(
+        app.plus_pick("coreaudio:c"),
+        tabs::PlusPick::New("coreaudio:c".into())
+    );
+    app.plus_picked(tabs::PlusPick::Held(0));
+    assert_eq!(app.bench_count(), 1, "a held microphone opens nothing");
+
+    app.watches_view.view = View::Watches;
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    assert_eq!(app.bench.station, 1);
+    assert_eq!(app.watches_view.view, View::Bench);
+    assert_eq!(app.plus_pick("coreaudio:b"), tabs::PlusPick::Held(1));
+
+    app.plus_picked(app.plus_pick("coreaudio:c"));
+    assert_eq!(app.stations.len(), 3);
+    assert_eq!(app.stations[2].mic.as_deref(), Some("coreaudio:c"));
+    assert_eq!(
+        (app.bench_count(), app.shown_at, app.bench.station),
+        (3, 2, 2)
+    );
+    assert_eq!(app.bench.recording.device.as_deref(), Some("coreaudio:c"));
+    let names: Vec<String> = (0..3).map(|i| app.tab_name(i)).collect();
+    assert_eq!(names, ["Station 1", "Station 2", "Station 3"]);
+}
+
+/// A tab pressed shows its bench; Watches shows the Watches view and
+/// leaves the bench on show where it is.
+#[test]
+fn a_tab_pressed_shows_its_bench() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.tab_pressed(tabs::TabPress::Watches);
+    assert_eq!((app.watches_view.view, app.shown_at), (View::Watches, 1));
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    assert_eq!((app.watches_view.view, app.shown_at), (View::Bench, 0));
+    assert_eq!(app.bench.station, 0);
+}
+
+/// × on an idle tab closes it at once: the tab before it shows, and its
+/// station keeps the layout it had for its next tab. The last tab stays.
+#[test]
+fn closing_an_idle_tab_keeps_its_stations_layout() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.plus_picked(app.plus_pick("coreaudio:c"));
+    // Station 2's bench laid out its own way.
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    app.bench.panes_view.show_readings = false;
+    let laid = app.bench.panes_view.kept();
+    app.tab_pressed(tabs::TabPress::Bench(2));
+    app.close_tab(1);
+    assert!(app.confirm.is_none(), "nothing to ask about");
+    assert_eq!(app.bench_count(), 2);
+    assert_eq!(app.shown_at, 0, "the tab before it shows");
+    assert_eq!(app.bench_at(1).station, 2);
+    let kept = app.stations[1].panes.clone().unwrap();
+    assert_eq!(
+        serde_json::to_value(&kept).unwrap(),
+        serde_json::to_value(&laid).unwrap()
+    );
+    // Opened again, it comes back as it was.
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    assert!(!app.bench.panes_view.show_readings);
+
+    // The first tab closed: the one after shows, and the first station's
+    // layout is still what the settings keep for it.
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.bench.panes_view.readings_pinned = !app.bench.panes_view.readings_pinned;
+    let first = app.bench.panes_view.kept();
+    app.close_tab(0);
+    assert_eq!((app.shown_at, app.bench.station), (0, 2));
+    assert_eq!(
+        serde_json::to_value(app.first_panes()).unwrap(),
+        serde_json::to_value(&first).unwrap()
+    );
+    app.close_tab(1);
+    app.close_tab(0);
+    assert_eq!(app.bench_count(), 1, "the last tab stays");
+}
+
+/// × on a tab recording asks first and closes nothing until answered;
+/// Stop and Close stops it, as quitting would, and the tab goes.
+#[test]
+fn closing_a_recording_tab_asks_first() {
+    let b = base("ask");
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    listening(&mut app, &b);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.close_tab(1);
+    assert_eq!(app.confirm, Some(Confirm::CloseBench));
+    assert_eq!(
+        (app.bench_count(), app.shown_at),
+        (2, 1),
+        "shown, not closed"
+    );
+    assert!(app.confirm_asks(&Confirm::CloseBench));
+    assert!(app
+        .close_bench_text()
+        .starts_with("Station 2 is listening. Closing its tab stops it."));
+    app.confirm = None;
+    app.close_bench_now(false);
+    assert_eq!(app.bench_count(), 1);
+    assert!(!app.any_running(), "its input stopped");
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// `heard` seconds more of silence into the bench on show's recorder.
+fn hear(app: &mut TimegrapherApp, heard: usize) {
+    let r = app.bench.session.recorder.as_mut().unwrap();
+    r.write(&timegrapher_core::capture::Block {
+        samples: vec![0.0; 48000 * heard],
+        at: std::time::SystemTime::now(),
+    })
+    .unwrap();
+}
+
+/// The question before a listening tab closes says what Stop and Close
+/// does with its sound, by the rule closing it follows: kept for the next
+/// start past 5 s, thrown away at 5 s or less or from a Quick Listen, all
+/// kept by a take recording into its folder.
+#[test]
+fn the_close_question_says_what_happens_to_the_sound() {
+    let b = base("say");
+    let mut app = three();
+    let root = b.join("Timegrapher Data");
+    std::fs::create_dir_all(&b).unwrap();
+    drop(library::Library::create(&root).unwrap());
+    app.use_library(Some(root));
+    assert!(app.quick_listen_ready(true));
+    listening(&mut app, &b);
+    let lead = "Station 1 is listening. Closing its tab stops it.";
+    app.bench.recording.quick_listen = false;
+    assert_eq!(
+        app.close_bench_text(),
+        lead,
+        "nothing heard: nothing to say"
+    );
+    hear(&mut app, 3);
+    assert_eq!(
+        app.close_bench_text(),
+        format!("{lead} The 0:03 of sound not saved will be thrown away."),
+    );
+    assert!(!app.exit_keeps(false), "5 s or less is thrown away");
+    hear(&mut app, 5);
+    assert_eq!(
+        app.close_bench_text(),
+        format!("{lead} The 0:08 of sound not saved is offered again at the next start."),
+    );
+    assert!(app.exit_keeps(false));
+    app.bench.recording.quick_listen = true;
+    assert_eq!(
+        app.close_bench_text(),
+        format!("{lead} The Quick Listen sound hasn't been saved and will be thrown away."),
+    );
+    assert!(!app.exit_keeps(false));
+    // Saved, a Quick Listen records into its take as it goes.
+    app.save_again();
+    app.wait_for_save();
+    assert!(app.streams());
+    assert_eq!(
+        app.close_bench_text(),
+        format!("{lead} The take keeps all it has recorded."),
+    );
+    app.close_bench_now(false);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// A tab's hover names what it listens to, or its station's microphone,
+/// or where to pick one: never the menu's "Choose a Microphone".
+#[test]
+fn a_tabs_hover_names_its_microphone_or_where_to_pick_one() {
+    let mut app = three();
+    app.add_station();
+    app.stations[1].mic = None;
+    app.add_bench(1);
+    assert_eq!(
+        app.tab_hint(1),
+        "Pick Station 2's microphone in Settings › Stations. Not listening."
+    );
+    assert_eq!(app.tab_hint(0), "Station 1 on A Mic. Not listening.");
+    let b = base("hint");
+    listening(&mut app, &b);
+    app.bench.recording.source_label = "A Mic".into();
+    assert_eq!(app.tab_hint(0), "Station 1 is listening to A Mic.");
+    app.stop();
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// The tab row draws Watches, each bench's tab by its station's name and
+/// "+", in the window's top row.
+#[test]
+fn the_tab_row_names_each_bench() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.stations[1].name = "Datejust".into();
+    let ctx = themed();
+    let mut text = String::new();
+    for _ in 0..2 {
+        text = painted_text(&ctx.run(super::tests::screen(), |ctx| app.panels(ctx)));
+    }
+    for t in ["Watches", "Station 1", "Datejust", "+"] {
+        assert!(text.lines().any(|l| l == t), "{t} missing: {text}");
+    }
+}
+
+/// The top row painted `wide` wide: its text with where each sits, and
+/// the right edge of the rightmost icon (the gear's).
+fn top_row(app: &mut TimegrapherApp, wide: f32) -> (Vec<(String, egui::Rect)>, f32) {
+    top_row_in(&themed(), app, wide)
+}
+
+/// [`top_row`] in `ctx`, which keeps what earlier frames left.
+fn top_row_in(
+    ctx: &egui::Context,
+    app: &mut TimegrapherApp,
+    wide: f32,
+) -> (Vec<(String, egui::Rect)>, f32) {
+    let mut shapes = Vec::new();
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(wide, 600.0),
+            )),
+            ..Default::default()
+        };
+        shapes = ctx.run(input, |ctx| app.panels(ctx)).shapes;
+    }
+    let text: Vec<(String, egui::Rect)> = shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect();
+    let file = text.iter().find(|(t, _)| t == "File").expect("File").1;
+    let on_row = |r: &egui::Rect| (r.center().y - file.center().y).abs() < 4.0;
+    // An icon's strokes: small, off the row's text.
+    let icons = shapes
+        .iter()
+        .filter(|c| !matches!(c.shape, egui::Shape::Text(_)))
+        .map(|c| c.shape.visual_bounding_rect())
+        .filter(|r| r.is_positive() && r.width() < 30.0 && on_row(r))
+        .map(|r| r.right())
+        .fold(0.0, f32::max);
+    (text.into_iter().filter(|(_, r)| on_row(r)).collect(), icons)
+}
+
+/// Every control on the top row is inside `wide`, the gear included.
+fn fits(row: &(Vec<(String, egui::Rect)>, f32), wide: f32) {
+    let (text, gear) = row;
+    let tests = text
+        .iter()
+        .find(|(t, _)| t.starts_with("Tests"))
+        .unwrap_or_else(|| panic!("Tests missing: {text:?}"));
+    assert!(
+        *gear > tests.1.right(),
+        "the gear after Tests: {gear} {text:?}"
+    );
+    assert!(*gear <= wide, "the gear off the window: {gear} {text:?}");
+    for (t, r) in text {
+        assert!(r.right() <= wide, "{t} off the window: {text:?}");
+    }
+}
+
+/// The bench tabs' text on the row: each station's, its own.
+fn tab_texts(app: &TimegrapherApp, row: &[(String, egui::Rect)]) -> Vec<String> {
+    let watches = row
+        .iter()
+        .filter(|(t, _)| t == "Watches")
+        .map(|(_, r)| r.left())
+        .fold(0.0, f32::max);
+    row.iter()
+        .filter(|(t, r)| r.left() > watches && t.starts_with(['S', '…']))
+        .map(|(t, _)| t.clone())
+        .take(app.bench_count())
+        .collect()
+}
+
+/// At 800 wide, the app's narrowest, the top row keeps every control in
+/// the window, the gear included, with 2, 3 and 6 stations and one
+/// listening: names are cut keeping their last word, each tab ends with
+/// its own number, no two read the same, and tabs past the room are
+/// listed in "+", the tab on show kept. Wide, names are whole.
+#[test]
+fn the_top_row_fits_800_wide_however_many_tabs() {
+    let b = base("fit");
+    let mut app = three();
+    listening(&mut app, &b);
+    app.bench.recording.source_label = "A Mic".into();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    let (wide, _) = top_row(&mut app, 1440.0);
+    assert_eq!(tab_texts(&app, &wide), ["Station 1", "Station 2"]);
+    for stations in [2, 3, 6] {
+        while app.bench_count() < stations {
+            app.add_station();
+            let s = app.stations.len() - 1;
+            app.stations[s].mic = None;
+            app.add_bench(s);
+        }
+        for shown in [0, stations - 1] {
+            app.tab_pressed(tabs::TabPress::Bench(shown));
+            let row = top_row(&mut app, 800.0);
+            fits(&row, 800.0);
+            let texts = tab_texts(&app, &row.0);
+            assert!(!texts.is_empty(), "{:?}", row.0);
+            for (a, t) in texts.iter().enumerate() {
+                assert!(!texts[..a].contains(t), "two read {t}: {texts:?}");
+                let n = t.rsplit(' ').next().unwrap();
+                assert!(n.parse::<usize>().is_ok(), "{t} ends with its number");
+            }
+            let on_show = format!(" {}", shown + 1);
+            assert!(
+                texts.iter().any(|t| t.ends_with(&on_show)),
+                "the tab on show stays: {texts:?}"
+            );
+            let folded = stations - texts.len();
+            let plus = if folded > 0 {
+                format!("+ {folded}")
+            } else {
+                "+".into()
+            };
+            assert!(row.0.iter().any(|(t, _)| *t == plus), "{plus}: {:?}", row.0);
+        }
+    }
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.stop();
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// The pane icons fold before any name is cut, whatever width the window
+/// had before: at 1000 wide, three stations' names are whole after a
+/// frame at 1280 and after one at 800, and the row is the same.
+#[test]
+fn icons_fold_before_names_are_cut() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.plus_picked(app.plus_pick("coreaudio:c"));
+    let mut rows = Vec::new();
+    for before in [1280.0, 800.0] {
+        let ctx = themed();
+        let _ = top_row_in(&ctx, &mut app, before);
+        let row = top_row_in(&ctx, &mut app, 1000.0);
+        fits(&row, 1000.0);
+        assert_eq!(
+            tab_texts(&app, &row.0),
+            ["Station 1", "Station 2", "Station 3"],
+            "after {before}: {:?}",
+            row.0
+        );
+        rows.push(row.0.into_iter().map(|(t, _)| t).collect::<Vec<_>>());
+    }
+    assert_eq!(rows[0], rows[1]);
+}
+
+/// Two tabs never read the same: where cutting would leave "Left Bench"
+/// and "Lower Bench" both "… Bench" (890 wide), one folds into "+".
+#[test]
+fn two_tabs_never_read_the_same() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.stations[0].name = "Left Bench".into();
+    app.stations[1].name = "Lower Bench".into();
+    for wide in [800.0, 890.0] {
+        let (row, _) = top_row(&mut app, wide);
+        let texts: Vec<_> = row
+            .iter()
+            .filter(|(t, _)| t.ends_with("Bench"))
+            .map(|(t, _)| t.clone())
+            .collect();
+        assert!(!texts.is_empty(), "{row:?}");
+        for (a, t) in texts.iter().enumerate() {
+            assert!(!texts[..a].contains(t), "two read {t}: {row:?}");
+        }
+    }
+}
+
+/// A name is cut keeping its last word whole, down to "… {last word}";
+/// one of one word is not cut.
+#[test]
+fn a_cut_name_keeps_its_last_word() {
+    let w = |t: &str| t.chars().count() as f32;
+    assert_eq!(tabs::cut_name("Station 12", 99.0, &w), "Station 12");
+    assert_eq!(tabs::cut_name("Station 12", 7.0, &w), "Sta… 12");
+    assert_eq!(tabs::cut_name("Station 12", 1.0, &w), "… 12");
+    assert_eq!(
+        tabs::cut_name("Grandfather's Datejust", 15.0, &w),
+        "Grand… Datejust"
+    );
+    assert_eq!(tabs::cut_name("Datejust", 3.0, &w), "Datejust");
+}
+
+/// "+" sets the microphone picked on the station it adds, not the first
+/// free one.
+#[test]
+fn plus_adds_a_station_on_the_microphone_picked() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:c"));
+    assert_eq!(app.station_mic(1), Some("coreaudio:c"));
+    assert_eq!(
+        app.plus_pick("coreaudio:b"),
+        tabs::PlusPick::New("coreaudio:b".into())
+    );
+}
+
+/// Station 2's tab listening, then stopped with 8 s not saved, a watch's
+/// take (not a Quick Listen); Station 1 on show.
+fn stopped_unsaved(b: &Path) -> TimegrapherApp {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    listening(&mut app, b);
+    app.bench.recording.quick_listen = false;
+    hear(&mut app, 8);
+    app.stop();
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app
+}
+
+/// × on a tab not listening that holds sound not saved asks, and keeps
+/// the tab until answered; Close Without Saving closes it.
+#[test]
+fn closing_a_stopped_tab_with_sound_not_saved_asks_first() {
+    let b = base("unsaved");
+    let mut app = stopped_unsaved(&b);
+    app.close_tab(1);
+    assert_eq!(app.confirm, Some(Confirm::CloseBench));
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    assert!(app.confirm_asks(&Confirm::CloseBench));
+    app.confirm = None;
+    app.confirmed(Confirm::CloseBench, &themed());
+    assert_eq!(app.bench_count(), 1, "Close Without Saving closes it");
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// Once its sound is saved, a tab closes without asking.
+#[test]
+fn a_saved_tab_closes_without_asking() {
+    let b = base("saved");
+    let mut app = three();
+    let root = b.join("Timegrapher Data");
+    std::fs::create_dir_all(&b).unwrap();
+    drop(library::Library::create(&root).unwrap());
+    app.use_library(Some(root));
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    assert!(app.quick_listen_ready(true));
+    listening(&mut app, &b);
+    hear(&mut app, 8);
+    app.stop();
+    app.save_again();
+    app.wait_for_save();
+    assert!(!app.confirm_asks(&Confirm::CloseBench));
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.close_tab(1);
+    assert_eq!(app.confirm, None);
+    assert_eq!(app.bench_count(), 1);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// Stop and Close keeps what the question says it keeps: 8 s of a
+/// watch's take not saved stays for the next start to offer back.
+#[test]
+fn stop_and_close_keeps_the_sound_for_the_next_start() {
+    let b = base("keep");
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    listening(&mut app, &b);
+    app.bench.recording.quick_listen = false;
+    hear(&mut app, 8);
+    assert!(app.close_bench_text().contains("offered again"));
+    let dir = app
+        .bench
+        .session
+        .recorder
+        .as_ref()
+        .unwrap()
+        .dir()
+        .to_path_buf();
+    app.close_bench_now(false);
+    assert_eq!(app.bench_count(), 1);
+    assert!(dir.exists(), "kept for the next start");
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// The close question on screen: Stop and Close for a listening tab, the
+/// unsaved question's Close Without Saving for a stopped one.
+#[test]
+fn the_close_question_on_screen_by_whether_it_listens() {
+    let b = base("screen");
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    listening(&mut app, &b);
+    app.bench.recording.quick_listen = false;
+    hear(&mut app, 8);
+    let ctx = themed();
+    let shown = |app: &mut TimegrapherApp| {
+        app.confirm = Some(Confirm::CloseBench);
+        let mut text = String::new();
+        for _ in 0..2 {
+            text = painted_text(&ctx.run(super::tests::screen(), |ctx| {
+                app.panels(ctx);
+                app.confirm_dialog(ctx);
+            }));
+        }
+        text
+    };
+    let text = shown(&mut app);
+    assert!(text.contains("Stop and Close"), "{text}");
+    assert!(!text.contains("Close Without Saving"), "{text}");
+    app.stop();
+    let text = shown(&mut app);
+    assert!(text.contains("Close Without Saving"), "{text}");
+    assert!(!text.contains("Stop and Close"), "{text}");
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// A closed tab's station keeps the microphone picked on its bench, so
+/// + lists it as the station's and no other station is offered it.
+#[test]
+fn closing_a_tab_keeps_the_microphone_picked_on_it() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    *app.station_mic_mut(1) = Some("coreaudio:c".into());
+    app.close_tab(1);
+    assert_eq!(app.bench_count(), 1);
+    assert_eq!(app.station_mic(1), Some("coreaudio:c"));
+    assert_eq!(app.plus_pick("coreaudio:c"), tabs::PlusPick::Station(1));
+    assert_eq!(
+        app.plus_pick("coreaudio:b"),
+        tabs::PlusPick::New("coreaudio:b".into())
+    );
+    assert_eq!(
+        app.stations_kept()[1].mic.as_deref(),
+        Some("coreaudio:c"),
+        "the settings keep it"
+    );
+}

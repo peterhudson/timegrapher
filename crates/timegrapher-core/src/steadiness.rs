@@ -2856,6 +2856,9 @@ pub use family::{family_long, hold_to_family, RUNNER_UP_SHARE, STEP_SLIDE_RHO};
 pub const SEARCH_REFINE_SHARE: f64 = 0.01;
 pub use readings::{isochronism_alone, IsoRead, IsoShort};
 
+#[path = "steadiness_positions.rs"]
+mod by_position;
+
 #[cfg(test)]
 mod window_grid_tests {
     use super::*;

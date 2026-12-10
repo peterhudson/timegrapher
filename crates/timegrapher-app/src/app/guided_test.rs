@@ -84,6 +84,9 @@ pub(super) struct GuidedTest {
     /// The Dynamic Poise pane's Wind and Compare With, and the tests
     /// read for them (#2672).
     pub(super) poise_compare: poise_pane::CompareState,
+    /// The station's stand turning the watch for the test, while it runs
+    /// and until its last answers are in (#3030, S9b).
+    pub(super) stand: Option<stand_turn::TestStand>,
 }
 
 /// The Current Position card before a test was set up on it: its
@@ -124,6 +127,7 @@ impl Default for GuidedTest {
             guided_after_ask: None,
             poise_trial: Default::default(),
             poise_compare: Default::default(),
+            stand: None,
         }
     }
 }

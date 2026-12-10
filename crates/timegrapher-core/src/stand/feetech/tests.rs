@@ -500,3 +500,27 @@ fn the_simulated_servo_loses_a_centring_written_with_the_lock_on() {
     bus.stream_mut().power_cycle();
     assert_eq!(bus.present_position(2).unwrap().value, 1000);
 }
+
+/// A recentre with the shaft at raw 0 shifts the reading half a turn:
+/// the simulated correction register holds that (0x0800, its sign bit
+/// alone), so writing the word back keeps the reading, to the count, as
+/// for any other shift (Norm 174 on #3052).
+#[test]
+fn the_simulated_correction_holds_a_shift_of_half_a_turn() {
+    let mut bus = bus(vec![SimServo::new(1, 0)]);
+    assert_eq!(bus.centre_here(1).unwrap().value, 2048);
+    let correction = bus.position_correction(1).unwrap();
+    assert_eq!(correction, 0x0800);
+    assert!(bus.stream_mut().turn_by_hand(1, 3000));
+    bus.forget_turns(1, correction).unwrap();
+    assert_eq!(bus.present_position(1).unwrap().value, 3000);
+    // Every other shift keeps the reading too.
+    for start in [1u16, 1000, 2047, 2049, 4095] {
+        let mut bus = super::tests::bus(vec![SimServo::new(1, start)]);
+        bus.centre_here(1).unwrap();
+        let correction = bus.position_correction(1).unwrap();
+        assert!(bus.stream_mut().turn_by_hand(1, 3000));
+        bus.forget_turns(1, correction).unwrap();
+        assert_eq!(bus.present_position(1).unwrap().value, 3000, "from {start}");
+    }
+}

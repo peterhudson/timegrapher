@@ -105,6 +105,8 @@ impl TimegrapherApp {
             self.bench.session.settle_len(),
             self.bench.test.guided_measure_s,
         ));
+        // A stand picked for the station turns the watch (#3030).
+        self.stand_begins_test();
         self.bench.test.positions_take = true;
         self.bench.test.guided_unused.clear();
         self.bench.test.guided_measured.clear();
@@ -237,7 +239,10 @@ impl TimegrapherApp {
         let began = test.began_s();
         if matches!(
             phase,
-            guided::Phase::Settling(_) | guided::Phase::Measuring(_) | guided::Phase::Paused
+            guided::Phase::Settling(_)
+                | guided::Phase::Measuring(_)
+                | guided::Phase::Paused
+                | guided::Phase::Moving
         ) {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
@@ -259,6 +264,8 @@ impl TimegrapherApp {
     fn end_guided(&mut self, now: f64, whole: bool) {
         // Read at the rate its positions were measured at (#2375).
         let log = self.guided_log();
+        // The stand stops where it is, torque off.
+        self.stand_test_ended();
         let Some(mut test) = self.bench.test.guided.take() else {
             return;
         };

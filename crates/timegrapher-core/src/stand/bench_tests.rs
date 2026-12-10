@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use super::*;
-use crate::stand::feetech::sim::{SimBus, SimServo};
+use crate::stand::feetech::sim::{Fault, SimBus, SimServo};
 use crate::stand::feetech::{register, Bus, Torque};
 use crate::stand::geometry::Direction;
 use crate::stand::port::SharedSim;
@@ -688,4 +688,49 @@ fn a_move_reports_the_legs_it_did_not_drive_as_not_moved() {
     assert!(m.moves.iter().all(|r| !r.moved));
     let text = m.to_string();
     assert!(text.contains("nothing to move"), "{text}");
+}
+
+/// A tilt that sags once limp (#3059) doesn't creep a few counts each
+/// wiggle: every way back aims at the count it started on, and the text
+/// says where it rests.
+#[test]
+fn a_wiggle_aims_back_at_its_start_and_says_where_it_rests() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    bus.bus().set_sag(TILT, -10, 0);
+    let mut b = bench(&bus, vec![stand()], None);
+    let m = b.wiggle(Some(TILT), 3).unwrap();
+    // Three wiggles, each resting 10 counts low: 2038, not 2018.
+    assert_eq!(bus.bus().position(TILT), Some(2038));
+    assert_eq!(m.moves.last().unwrap().goal_raw, 2048);
+    let text = m.to_string();
+    assert!(
+        text.contains(
+            "Wiggled 3 times, ending on count 2038, 10 counts from where it started (2048):"
+        ),
+        "{text}"
+    );
+    // Without a sag it ends where it started, and says so.
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    let text = b.wiggle(Some(TILT), 1).unwrap().to_string();
+    assert!(
+        text.contains("Wiggled 1 time, ending where it started, count 2048:"),
+        "{text}"
+    );
+}
+
+/// `stand read` with the torque read's reply lost once: the reading and
+/// the torque are as without the fault (#3059).
+#[test]
+fn a_read_survives_one_lost_reply_to_its_torque_read() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 1234)]);
+    let mut other = Bus::new(bus.clone());
+    other.set_torque(ROTATION, Torque::On).unwrap();
+    let mut b = bench(&bus, Vec::new(), None);
+    // The ping and the position read answer; the torque read's is lost.
+    bus.bus().queue_fault(Fault::Noise(vec![]));
+    bus.bus().queue_fault(Fault::Noise(vec![]));
+    bus.bus().queue_fault(Fault::Drop);
+    let r = b.read(&[ROTATION], false).unwrap();
+    assert_eq!((r.servos[0].raw, r.servos[0].torque_on), (1234, true));
 }
