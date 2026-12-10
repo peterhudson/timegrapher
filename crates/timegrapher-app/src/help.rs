@@ -56,7 +56,7 @@ pub fn line(i: usize, text: &str) -> Line<'_> {
 }
 
 pub const STATIONS: &[&str] = &[
-    "Each station's name and microphone, Add Station, and the level of the station listening.",
+    "Each station's name and microphone, Add Station, and the level of the station on show.",
     "## Stations",
     "- A station is one microphone and the watch on it.",
     "- Add Station adds another, with a microphone no station has yet. Each microphone \

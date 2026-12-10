@@ -2316,7 +2316,7 @@ first station is still written there for those builds; the list of
 stations is written beside it unless there is one station alone, called
 by its number and with no stand. Then **Level**
 (**Input Level**, **Automatic Gain** with its warning in the caption, and
-**Peak** with its shaded band), for the station listening, titled "Level:
+**Peak** with its shaded band), for the station whose tab is on show, titled "Level:
 Station 1" once there are several; **Hearing** (**Output** and
 **Volume**, see Hearing the microphone). **Quartz
 Correction**, a page of its own after Stations (#2965): each input's
