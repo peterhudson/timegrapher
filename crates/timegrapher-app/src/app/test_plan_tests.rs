@@ -479,3 +479,15 @@ fn the_help_gives_the_steps_in_the_panes_own_words() {
         .iter()
         .any(|l| l.ends_with(words::AFTER_RUN_DOWN)));
 }
+
+/// The Tests group's hover names the Test Plan and the guided tests.
+#[test]
+fn the_tests_group_hover_names_the_plan_and_the_guided_tests() {
+    let tests = pane_groups()[2];
+    assert_eq!(tests.0, "Tests");
+    assert_eq!(
+        tests.1,
+        "The Test Plan and the guided tests: Positions Test, Dynamic Poise, Complication \
+         and Power Reserve, each with its results"
+    );
+}

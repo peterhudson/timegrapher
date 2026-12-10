@@ -1178,7 +1178,8 @@ fn pane_groups() -> [PaneGroup; 3] {
         ),
         (
             "Tests",
-            "The Positions Test and the Power Reserve Test, each with its results",
+            "The Test Plan and the guided tests: Positions Test, Dynamic Poise, Complication \
+             and Power Reserve, each with its results",
             &Pane::TESTS,
         ),
     ]
