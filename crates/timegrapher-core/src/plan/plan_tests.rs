@@ -666,3 +666,68 @@ fn a_rows_time_of_day_rounds_to_the_second_as_the_strip_does() {
     };
     assert_eq!(words::row_state_utc(state), "Done 10:41 · 1:00");
 }
+
+/// Power cut (Norm 175 on #3062, Q5 and Q7): at the next launch the run
+/// is at the step it was running, or waiting for; a 24 Hours After step
+/// that fell due inside the break starts at the resume, with its true
+/// hours since full wind, never 24.0; the prompt says where it stopped.
+#[test]
+fn a_cut_run_resumes_and_a_24_h_step_due_in_the_break_runs_at_its_true_wind() {
+    let plan = morning();
+    let mut run = run_of(&plan, None);
+    ran(&mut run, &[1.0, 2.0, 22.0]);
+    // The app stopped at 23.0 h, waiting for step 4 (due at 24.0 h).
+    assert_eq!(cut_step(&run, at(26.0)), Some(3));
+    assert_eq!(
+        words::stopped_prompt_utc(&run, 3, at(23.0)),
+        "Test Plan stopped at step 4 of 5, 10 Dec 08:00."
+    );
+    assert!(
+        words::stopped_prompt(&run, 3, at(23.0)).starts_with("Test Plan stopped at step 4 of 5, ")
+    );
+    assert_eq!([words::RESUME, words::STOP_PLAN], ["Resume", "Stop Plan"]);
+    run.resume(&utc(23.0), &utc(26.0)).unwrap();
+    assert_eq!(next(&run, at(26.0)), Next::Start(3));
+    run.begin(3, &utc(26.0)).unwrap();
+    assert_eq!(
+        crate::full_wind::wind_h_at_start(run.wound_unix(), at(26.0)),
+        Some(26.0)
+    );
+    // A step running at the cut is the step to resume.
+    let mut cut = run_of(&plan, None);
+    ran(&mut cut, &[1.0]);
+    cut.begin(1, &utc(1.0)).unwrap();
+    assert_eq!(cut_step(&cut, at(5.0)), Some(1));
+    // Done, or stopped by Stop Plan: nothing to resume.
+    let mut done = run_of(&plan, None);
+    ran(&mut done, &[1.0, 2.0, 22.0, 25.0, 40.0]);
+    assert_eq!(cut_step(&done, at(41.0)), None);
+    cut.stopped = Some(utc(6.0));
+    assert_eq!(cut_step(&cut, at(7.0)), None);
+    assert!(cut.resume(&utc(5.0), &utc(7.0)).is_err());
+}
+
+/// Each cut is kept in the run file in order and read back; a cut before
+/// the start or the last resume, or a resume before its cut, is refused
+/// and leaves the run as it was.
+#[test]
+fn cuts_are_kept_in_order_and_checked() {
+    let dir = scratch("cuts");
+    let mut run = run_of(&morning(), None);
+    assert!(run.resume(&utc(-1.0), &utc(1.0)).is_err());
+    assert!(run.resume(&utc(3.0), &utc(2.0)).is_err());
+    assert!(run.cuts.is_empty());
+    run.resume(&utc(2.0), &utc(3.0)).unwrap();
+    assert!(run.resume(&utc(2.5), &utc(4.0)).is_err());
+    run.resume(&utc(5.0), &utc(5.0)).unwrap();
+    assert_eq!(run.cuts.len(), 2);
+    let p = store::create_run(&dir, &run).unwrap();
+    assert_eq!(store::load_run(&p).unwrap(), run);
+    let json = fs::read_to_string(&p).unwrap();
+    assert!(json.contains("\"cuts\""), "{json}");
+    // A run never cut writes no `cuts`.
+    let plain = run_of(&morning(), None);
+    let plain = serde_json::to_string(&plain).unwrap();
+    assert!(!plain.contains("cuts"), "{plain}");
+    let _ = fs::remove_dir_all(&dir);
+}
