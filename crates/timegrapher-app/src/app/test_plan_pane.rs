@@ -23,11 +23,6 @@ const STATE_GAP: f32 = 24.0;
 const NAME_PT: f32 = 14.0;
 const SMALL_PT: f32 = 12.0;
 
-/// Start Plan's hover with a stand set up, until the plan runner (A4)
-/// starts a plan: the button is greyed, saying so.
-pub(super) const NOT_BUILT_YET: &str =
-    "Running a plan comes in a later build. For now a plan can be made, edited and set up";
-
 /// The Plan menu's words with no plan picked.
 const CHOOSE_A_PLAN: &str = "Choose a Plan";
 /// Edit Steps… and New Test's hover, greyed, with no plan picked.
@@ -141,17 +136,23 @@ impl TimegrapherApp {
         }
         theme::bar_gap(ui);
         let none = picked.is_none().then_some(NO_PLAN);
+        let running = self.plan_running();
+        let edit_not = if running {
+            Some(words::NOT_WHILE_RUNNING)
+        } else {
+            none
+        };
         if theme::tool_words_button(
             ui,
             "Edit Steps…",
             "Change the plan's name and its steps",
-            none,
+            edit_not,
         ) {
             if let Some(p) = self.plan_picked() {
                 self.plans.sheet = Some(plan_sheet::Sheet::edit(p));
             }
         }
-        if !self.test_listening() {
+        if !self.test_listening() && !running {
             theme::bar_gap(ui);
             if self.ready_test() == Some(NewTake::TestPlan) {
                 if theme::tool_word_button(
@@ -197,6 +198,9 @@ impl TimegrapherApp {
                     );
                     return;
                 }
+                if let Some(rows) = self.running_rows() {
+                    return running_body(ui, &rows, window_w);
+                }
                 let Some(p) = self.plan_picked() else {
                     ui.add(
                         egui::Label::new(RichText::new(NO_PLANS_KEPT).color(pal.text_secondary))
@@ -226,6 +230,8 @@ impl TimegrapherApp {
                         name: words::step_name(&p.steps[i]).to_string(),
                         settings: words::settings_line(&p.steps[i], names),
                         state: plan::row_before_start(p, i).map(words::row_state),
+                        mark: None,
+                        progress: None,
                     })
                     .collect();
                 step_rows(ui, &rows, window_w);
@@ -239,6 +245,101 @@ pub(super) struct StepRow {
     pub(super) name: String,
     pub(super) settings: String,
     pub(super) state: Option<String>,
+    /// While a plan runs: ✓ for a step done, ▶ for the one now.
+    pub(super) mark: Option<&'static str>,
+    /// The step running now, where its length is known: how far through.
+    pub(super) progress: Option<f32>,
+}
+
+/// The pane while a plan runs, or once it has: its title line and its
+/// rows, as [`TimegrapherApp::running_rows`] gives them.
+pub(super) struct RunningRows {
+    pub(super) title: String,
+    /// Why the plan stopped on its own, kept under the title: the status
+    /// bar's note goes once a save says something else (Walter 196 on
+    /// #3095).
+    pub(super) stopped_why: Option<String>,
+    pub(super) rows: Vec<StepRow>,
+}
+
+/// A step done, and the step running now.
+const DONE_MARK: &str = "✓";
+const NOW_MARK: &str = "▶";
+
+impl TimegrapherApp {
+    /// The run on this bench, its title line and each step's row, at now;
+    /// none before Start Plan.
+    pub(super) fn running_rows(&self) -> Option<RunningRows> {
+        self.running_rows_at(plan_run::plan_clock())
+    }
+
+    pub(super) fn running_rows_at(&self, now: f64) -> Option<RunningRows> {
+        let r = self.bench.test.plan_run.as_ref()?;
+        let names = self.position_names;
+        let steps = &r.run.plan.steps;
+        let rows = (0..steps.len())
+            .map(|i| {
+                let state = plan::row_state(&r.run, i, now).map(|s| match s {
+                    // A test's length is the app's: its positions, settled
+                    // and measured.
+                    plan::RowState::Now {
+                        elapsed_s,
+                        length_s: None,
+                    } => plan::RowState::Now {
+                        elapsed_s,
+                        length_s: self.plan_test_length_s(i),
+                    },
+                    s => s,
+                });
+                let (mark, progress) = match state {
+                    Some(plan::RowState::Done { .. }) => (Some(DONE_MARK), None),
+                    Some(plan::RowState::Now {
+                        elapsed_s,
+                        length_s,
+                    }) => (
+                        Some(NOW_MARK),
+                        length_s
+                            .filter(|l| *l > 0.0)
+                            .map(|l| (elapsed_s / l).clamp(0.0, 1.0) as f32),
+                    ),
+                    _ => (None, None),
+                };
+                StepRow {
+                    name: words::step_name(&steps[i]).to_string(),
+                    settings: words::settings_line(&steps[i], names),
+                    state: state.map(words::row_state),
+                    mark,
+                    progress,
+                }
+            })
+            .collect();
+        Some(RunningRows {
+            title: words::running_title(&r.run, &r.watch),
+            stopped_why: r.stopped_why().map(str::to_string),
+            rows,
+        })
+    }
+}
+
+/// The pane's body while a plan runs: its title line, then its rows.
+fn running_body(ui: &mut egui::Ui, rows: &RunningRows, window_w: f32) {
+    let pal = theme::pal(ui);
+    ui.add(
+        egui::Label::new(
+            RichText::new(&rows.title)
+                .font(theme::semibold(15.0))
+                .color(pal.text),
+        )
+        .wrap(),
+    );
+    if let Some(why) = &rows.stopped_why {
+        ui.add(egui::Label::new(RichText::new(why).color(pal.bad)).wrap());
+    }
+    ui.add_space(8.0);
+    step_rows(ui, &rows.rows, window_w);
+    // Its times move on by the second.
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs(1));
 }
 
 /// Whether the rows' states sit at their right: in a window
@@ -301,6 +402,9 @@ fn step_rows(ui: &mut egui::Ui, rows: &[StepRow], window_w: f32) {
                         |ui| {
                             ui.add_space(8.0);
                             ui.label(RichText::new(format!("{}", i + 1)).color(pal.text_secondary));
+                            if let Some(m) = r.mark {
+                                ui.label(RichText::new(m).color(pal.text_secondary));
+                            }
                         },
                     );
                     let name_w =
@@ -332,20 +436,37 @@ fn step_rows(ui: &mut egui::Ui, rows: &[StepRow], window_w: f32) {
                                     )
                                     .wrap(),
                                 );
+                                progress_bar(ui, r.progress, name_w);
                             }
                         },
                     );
                     if let (true, Some(s)) = (beside, &r.state) {
                         ui.add_space(STATE_GAP);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(s).size(SMALL_PT).color(pal.text_secondary),
-                            )
-                            .wrap(),
-                        );
+                        ui.vertical(|ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(s).size(SMALL_PT).color(pal.text_secondary),
+                                )
+                                .wrap(),
+                            );
+                            progress_bar(ui, r.progress, state_w);
+                        });
                     }
                 });
             });
+    }
+}
+
+/// The running step's progress bar under its state, `w` wide.
+fn progress_bar(ui: &mut egui::Ui, progress: Option<f32>, w: f32) {
+    if let Some(f) = progress {
+        let pal = theme::pal(ui);
+        ui.add(
+            egui::ProgressBar::new(f)
+                .desired_width(w)
+                .desired_height(4.0)
+                .fill(pal.accent),
+        );
     }
 }
 

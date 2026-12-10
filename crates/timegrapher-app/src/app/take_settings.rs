@@ -89,6 +89,10 @@ pub(super) struct TakeSettings {
     /// Masks on the recording on show let go by the answer to the ask
     /// before listening, so starting doesn't ask again.
     pub(super) masks_let_go: bool,
+    /// The test plan run and step the take on the Bench belongs to, as its
+    /// session file keeps it (#3062): set as a plan's step begins its take,
+    /// read from a take opened, none for any other.
+    pub(super) plan_link: Option<timegrapher_core::plan::PlanLink>,
 }
 
 impl Default for TakeSettings {
@@ -122,6 +126,7 @@ impl Default for TakeSettings {
             reread_with: None,
             rev: Revision::default(),
             masks_let_go: false,
+            plan_link: None,
         }
     }
 }

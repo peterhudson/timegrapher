@@ -11,7 +11,24 @@ use std::time::{Duration, Instant};
 use timegrapher_core::session::Position as StandPosition;
 
 /// What the stand was asked, in order: "turn DU", "start", "end DU".
-type Log = Arc<Mutex<Vec<String>>>;
+pub(crate) type Log = Arc<Mutex<Vec<String>>>;
+
+/// How [`TestStand::open`] opens a stand in a test on this thread: a
+/// stand of the test's own in place of the station's (#3062, A4).
+pub(crate) type Opener = Arc<dyn Fn() -> Result<Box<dyn Drive>, String> + Send + Sync>;
+
+thread_local! {
+    pub(crate) static OPENER: std::cell::RefCell<Option<Opener>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Stands opened on this thread are `fake`s noting to `log`.
+pub(crate) fn open_fakes(log: &Log) {
+    let log = Arc::clone(log);
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || Ok(Box::new(fake(&log)) as Box<dyn Drive>)));
+    });
+}
 
 /// A stand in a test: it notes every ask, fails a turn to `fail_at`, and
 /// notes the reading of `noted` as moved.
