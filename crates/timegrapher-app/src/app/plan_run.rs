@@ -427,16 +427,15 @@ impl TimegrapherApp {
             return;
         }
         r.stopping = Some(now);
-        match r.doing.take() {
-            Some(Doing::Test { .. }) if self.guided_running() => self.stop_test(),
-            Some(Doing::Hold {
-                stand: None,
-                ending: false,
-                ..
-            }) if self.running() => self.stop_listening(),
-            // A stand still turning stops where it is, torque off.
-            _ => {}
+        let doing = r.doing.take();
+        if self.plan_take_under_way_in(doing.as_ref()) {
+            match doing {
+                Some(Doing::Test { .. }) => self.stop_test(),
+                _ => self.stop_listening(),
+            }
         }
+        // A stand still turning stops where it is, torque off, as `doing`
+        // goes.
         applog::info("test plan stopped");
         self.finish_stop();
     }
@@ -467,6 +466,42 @@ impl TimegrapherApp {
         }
     }
 
+    /// Whether a step's take is being made now: a guided test under way,
+    /// or a hold listening, its stand done. Stop Plan stops it, and its
+    /// question says so; otherwise the plan only waits (for a step's due
+    /// time, or the stand turning), and nothing is being recorded.
+    pub(super) fn plan_take_under_way(&self) -> bool {
+        let doing = self
+            .bench
+            .test
+            .plan_run
+            .as_ref()
+            .and_then(|r| r.doing.as_ref());
+        self.plan_take_under_way_in(doing)
+    }
+
+    fn plan_take_under_way_in(&self, doing: Option<&Doing>) -> bool {
+        match doing {
+            Some(Doing::Test { .. }) => self.guided_running(),
+            Some(Doing::Hold {
+                stand: None,
+                ending: false,
+                ..
+            }) => self.running(),
+            _ => false,
+        }
+    }
+
+    /// Stop Plan…'s body and its default button, by whether a take is
+    /// being made now (Hugh 160 on #3095).
+    pub(super) fn stop_plan_words(&self) -> (&'static str, &'static str) {
+        if self.plan_take_under_way() {
+            (STOP_PLAN_BODY, "Keep Measuring")
+        } else {
+            (STOP_PLAN_WAITING_BODY, "Keep Waiting")
+        }
+    }
+
     /// The question Stop Plan… on the Listen card asks once: Keep
     /// Measuring, the default, or Stop Plan, keeping every step's take.
     pub(super) fn stop_plan_dialog(&mut self, ctx: &egui::Context) {
@@ -479,17 +514,18 @@ impl TimegrapherApp {
         {
             return;
         }
+        let (body, keep) = self.stop_plan_words();
         let mut choice = None;
         theme::sheet(egui::Id::new("stop plan")).show(ctx, |ui| {
             ui.set_width(360.0);
             ui.label(RichText::new(STOP_PLAN_TITLE).font(theme::semibold(15.0)));
             ui.add_space(4.0);
-            ui.label(STOP_PLAN_BODY);
+            ui.label(body);
             ui.add_space(8.0);
             choice = theme::dialog_buttons(
                 ui,
                 &[
-                    DialogButton::new(Role::Default, "Keep Measuring", ""),
+                    DialogButton::new(Role::Default, keep, ""),
                     DialogButton::new(Role::Destructive, plan::words::STOP_PLAN, ""),
                 ],
             );
@@ -528,6 +564,10 @@ const STOP_PLAN_TITLE: &str = "Stop the Test Plan?";
 const STOP_PLAN_BODY: &str =
     "The step under way ends now and its take is kept, with every take before it. No more \
      steps start.";
+/// Its body while no take is being made: the plan waits for a step's
+/// time, or for the stand to turn the watch.
+const STOP_PLAN_WAITING_BODY: &str =
+    "No take is being made now. No more steps start, and every take made so far is kept.";
 
 #[cfg(test)]
 #[path = "plan_run_tests.rs"]

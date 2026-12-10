@@ -282,6 +282,17 @@ fn day_after(b: &mut Bench, after: f64) {
     );
     b.app.plan_tick_at(T0 + 23.9 * H);
     assert_eq!(b.run().steps[3].began, None, "waits for its time");
+    // Waiting, nothing is recorded: Stop Plan…'s question says so (Hugh
+    // 160 on #3095).
+    assert!(b.app.plan_running() && !b.app.running());
+    assert_eq!(
+        b.app.stop_plan_words(),
+        (
+            "No take is being made now. No more steps start, and every take made so far is \
+             kept.",
+            "Keep Waiting"
+        )
+    );
     // Set against the run's own full-wind test: its results kept beside
     // its take, as the test's end writes them.
     let first = b.run().steps[0].take.clone().unwrap();
@@ -338,6 +349,15 @@ fn stop_plan_keeps_the_take_under_way_and_starts_nothing_more() {
     b.app.start_plan_at(T0);
     b.until(T0, "the test began", |a| a.guided_running());
     assert!(b.app.plan_running());
+    // A take is being made: its question says it ends and is kept.
+    assert_eq!(
+        b.app.stop_plan_words(),
+        (
+            "The step under way ends now and its take is kept, with every take before it. \
+             No more steps start.",
+            "Keep Measuring"
+        )
+    );
     b.app.stop_plan_at(T0 + 300.0);
     assert!(!b.app.plan_running_at(T0 + 300.0));
     b.until(T0 + 300.0, "the stop noted", |a| {
