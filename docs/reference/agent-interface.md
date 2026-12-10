@@ -804,18 +804,20 @@ holding with its torque on: `release` switches it off.
   role and angle, or how far into the gap it reads.
 - `jog`: one servo by DEG (negative the other way). Set up: positive is
   clockwise as seen from the front (rotation) or the way that brings the
-  clamp toward you (tilt), and a jog stops at a limit; from the gap it stops at the first limit it reaches. Not set up:
-  positive is rising counts.
+  clamp toward you (tilt), and a jog stops at a limit; from the gap it
+  stops at the first limit it reaches. Not set up: positive is rising
+  counts.
 - `move`: a stand set up, to a position (`DU`, `DD`, `12D`, `3D`, `6D`,
   `9D`, a poise stop such as `1H30`, or Witschi's names) or to `--tilt`
   and `--rotation` angles in degrees (0 at 6D: dial toward you, 12 at the
-  top). The text names the position as it was typed (`move 6D` says "To
-  6 Down (6D)"); JSON's `position` stays its code. An angle left out stays where that servo reads. Both servos
-  are read and every move planned before any is made. The rotation turns
-  only with the tilt at 0, as in a test's turns: when it must turn, the
-  tilt goes to 0, then the rotation, then the tilt to its angle; when it
-  needn't, the tilt alone. A servo within 1° of its angle isn't driven. `--id` names a servo of the stand when several on one
-  controller are set up.
+  top). The text names the position as it was typed (`move 6D` says "To 6
+  Down (6D)"); JSON's `position` stays its code. An angle left out stays
+  where that servo reads. Both servos are read and every move planned
+  before any is made. The rotation turns only with the tilt at 0, as in a
+  test's turns: when it must turn, the tilt goes to 0, then the rotation,
+  then the tilt to its angle; when it needn't, the tilt alone. A servo
+  within 1° of its angle isn't driven. `--id` names a servo of the stand
+  when several on one controller are set up.
 - `release`: torque off on the IDs given, else every servo answering on
   0 to 20 (0 to 253 with `--all-ids`).
 - `set-bus-id`: gives the servo on N the bus ID TO, kept through power
@@ -824,15 +826,15 @@ holding with its torque on: `release` switches it off.
   stand on the controller already has a servo on TO. A stand kept with
   the servo is changed to name TO in the same command
   (`store_updated`).
-- `wiggle`: turns one servo 5° and back, K times (1 to 60, default 1)
-  half a second apart, so you can see which servo or stand it is, or a
-  microphone can hear it. Every way back aims at the count it started
-  on; the text says where it rests, since a tilt under a watch can sag a
-  few counts once its torque is off. With no `--id`, the rotation servo of the one
-  stand kept for the controller. It turns + (clockwise as seen from the front, or the clamp toward
-  you) when set up, up its counts when not, unless a limit or the seam is that
-  way. A refusal from the gap names the limit to jog back toward whose way
-  doesn't pass the seam.
+- `wiggle`: turns one servo 5° and back, K times (1 to 60, default 1) half
+  a second apart, so you can see which servo or stand it is, or a
+  microphone can hear it. Every way back aims at the count it started on;
+  the text says where it rests, since a tilt under a watch can sag a few
+  counts once its torque is off. With no `--id`, the rotation servo of the
+  one stand kept for the controller. It turns + (clockwise as seen from
+  the front, or the clamp toward you) when set up, up its counts when not,
+  unless a limit or the seam is that way. A refusal from the gap names the
+  limit to jog back toward whose way doesn't pass the seam.
 
 Stands are kept in `stands.json` (schema `timegrapher.stands/1`) in the
 settings folder beside `clocks.json`. Only `set-bus-id` writes it, under
