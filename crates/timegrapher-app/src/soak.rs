@@ -4,7 +4,8 @@
 //! the process's CPU time and memory ([`timegrapher_core::process_usage`]),
 //! how long the window took over its frames since the last line, waiting
 //! for the app included (what a user feels), and for each bench in tab
-//! order: its station, its input, whether it listens, the sound its take
+//! order: its tab's name and its station (none on a take's own tab), its
+//! input, whether it listens, the sound its take
 //! holds against the time it has listened (the sound recovered), and its
 //! input's breaks, the sound they lost and how far behind its sound came
 //! in. Nothing is shown in the window; the headless half of a run is
@@ -73,7 +74,11 @@ impl InputCounts {
 /// A bench's figures for one line ([`TimegrapherApp::soak_rows`]).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BenchRow {
-    pub(crate) station: String,
+    /// Its tab's name.
+    pub(crate) tab: String,
+    /// The station it listens for, by its place in the list and its name:
+    /// none on a take's own tab.
+    pub(crate) station: Option<(usize, String)>,
     pub(crate) input: String,
     pub(crate) listening: bool,
     /// The sound its take holds, seconds.
@@ -86,9 +91,10 @@ pub(crate) struct Soak {
     path: PathBuf,
     started: Instant,
     noted: Instant,
-    /// Per station, when this run first saw it listening and the sound
-    /// its take held then: what its recovered share is measured from.
-    since: Vec<(String, Instant, f64)>,
+    /// Per station (by its place in the list), when this run first saw it
+    /// listening and the sound its take held then: what its recovered
+    /// share is measured from.
+    since: Vec<(usize, Instant, f64)>,
     failed: bool,
 }
 
@@ -141,7 +147,8 @@ impl Soak {
             .map(|r| {
                 let listened = self.listened(r, now);
                 serde_json::json!({
-                    "station": r.station,
+                    "tab": r.tab,
+                    "station": r.station.as_ref().map(|(_, name)| name),
                     "input": r.input,
                     "listening": r.listening,
                     "kept_s": r.kept_s,
@@ -170,9 +177,11 @@ impl Soak {
 
     /// Since this run first saw `r`'s station listening: the seconds
     /// listened and the sound its take gained. A take that holds less
-    /// than before (a new take) starts it again; none while not listening.
+    /// than before (a new take) starts it again; none while not listening,
+    /// nor on a take's own tab, which has no station.
     fn listened(&mut self, r: &BenchRow, now: Instant) -> Option<(f64, f64)> {
-        let at = self.since.iter().position(|(s, _, _)| *s == r.station);
+        let (station, _) = r.station.as_ref()?;
+        let at = self.since.iter().position(|(s, _, _)| s == station);
         if !r.listening {
             if let Some(i) = at {
                 self.since.remove(i);
@@ -182,11 +191,11 @@ impl Soak {
         let i = match at {
             Some(i) if self.since[i].2 <= r.kept_s => i,
             Some(i) => {
-                self.since[i] = (r.station.clone(), now, r.kept_s);
+                self.since[i] = (*station, now, r.kept_s);
                 i
             }
             None => {
-                self.since.push((r.station.clone(), now, r.kept_s));
+                self.since.push((*station, now, r.kept_s));
                 self.since.len() - 1
             }
         };
@@ -217,7 +226,8 @@ mod tests {
     /// A row for `station`, listening or not, its take holding `kept_s`.
     fn row(listening: bool, kept_s: f64) -> BenchRow {
         BenchRow {
-            station: "Station 1".into(),
+            tab: "Station 1".into(),
+            station: Some((0, "Station 1".into())),
             input: "A Mic".into(),
             listening,
             kept_s,

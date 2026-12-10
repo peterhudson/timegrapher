@@ -55,7 +55,7 @@ and for each bench:
 
 | Field | What it is |
 |---|---|
-| `station`, `input`, `listening` | The tab's station, what it listens to, and whether it does |
+| `tab`, `station`, `input`, `listening` | The tab's name, its station (none on a take's own tab), what it listens to, and whether it does |
 | `kept_s` | The sound its take holds, seconds |
 | `listened_s`, `recovered` | Seconds since the log first saw it listening, and the sound its take gained over that time (1.0 = all of it) |
 | `breaks`, `lost_s` | Breaks in its input since the last line (sound dropped, a jump in its timestamps, a glitch) and the sound they lost |

@@ -530,7 +530,7 @@ fn the_soak_log_notes_each_bench() {
     let rows = app.soak_rows();
     let at = |i: usize| {
         (
-            rows[i].station.as_str(),
+            rows[i].tab.as_str(),
             rows[i].listening,
             rows[i].counts.breaks,
         )
@@ -599,6 +599,39 @@ fn the_soak_log_writes_a_line_each_interval() {
     assert_eq!(lines(), 1, "once per interval");
     soak.tick(&app, next + crate::soak::EVERY);
     assert_eq!(lines(), 2);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&b);
+}
+
+/// A take's own tab is no station in the soak log: it is named by its
+/// tab, with no station, and leaves Station 1's time listened alone, so
+/// Station 1 listening beside it reads 10 s listened, all recovered.
+#[test]
+fn a_take_tab_is_no_station_in_the_soak_log() {
+    let b = base("soak-take");
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let tx = listening(&mut app, 0, &b.join("0"));
+    let tab = app.add_take_bench(&b.join("a take"));
+    let heard = std::time::SystemTime::now() - Duration::from_secs(30);
+    let mut soak = crate::soak::Soak::to(b.join("soak.jsonl"));
+    let t = Instant::now();
+    send_heard(&tx, heard, 10, 0);
+    while app.pump_bench(0).unwrap() > 0 {}
+    let rows = app.soak_rows();
+    assert_eq!(rows[0].station, Some((0, "Station 1".to_string())));
+    assert_eq!(rows[tab].station, None);
+    assert_ne!(rows[tab].tab, "Station 1");
+    let _ = soak.line(&rows, Vec::new(), t);
+    send_heard(&tx, heard + Duration::from_secs(10), 10, 0);
+    while app.pump_bench(0).unwrap() > 0 {}
+    let line = soak.line(&app.soak_rows(), Vec::new(), t + Duration::from_secs(10));
+    let s1 = &line["benches"][0];
+    assert_eq!(
+        (s1["listened_s"].as_f64(), s1["recovered"].as_f64()),
+        (Some(10.0), Some(1.0)),
+        "{line}"
+    );
+    assert!(line["benches"][tab]["station"].is_null(), "{line}");
     drop(app);
     let _ = std::fs::remove_dir_all(&b);
 }

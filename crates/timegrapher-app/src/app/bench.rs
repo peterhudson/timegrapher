@@ -425,14 +425,15 @@ impl TimegrapherApp {
     /// Each bench's figures for a soak note, in tab order, taking the
     /// counts each input gathered since the last ([`crate::soak`]).
     pub(crate) fn soak_rows(&mut self) -> Vec<crate::soak::BenchRow> {
-        let titles: Vec<String> = (0..self.bench_count())
-            .map(|i| match i == self.shown_at {
-                true => self.station_title(self.bench.station),
-                false => self.station_title(self.hidden[self.hidden_index(i)].station),
+        let named: Vec<(String, Option<(usize, String)>)> = (0..self.bench_count())
+            .map(|i| {
+                let b = self.bench_at(i);
+                let station = (!b.take_only).then(|| (b.station, self.station_title(b.station)));
+                (self.tab_name(i), station)
             })
             .collect();
         let mut rows = Vec::new();
-        for (i, station) in titles.into_iter().enumerate() {
+        for (i, (tab, station)) in named.into_iter().enumerate() {
             let b = match i == self.shown_at {
                 true => &mut self.bench,
                 false => {
@@ -441,6 +442,7 @@ impl TimegrapherApp {
                 }
             };
             rows.push(crate::soak::BenchRow {
+                tab,
                 station,
                 input: b.recording.source_label.clone(),
                 listening: b.running(),
