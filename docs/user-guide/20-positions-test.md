@@ -88,8 +88,9 @@ you press nothing between positions.
 1. Put the watch in the clamp, then **New Test** and **Start Test** as
    above.
 2. The stand turns the watch to the first position before the test
-   begins. The banner says "The stand is turning the watch to …. It
-   settles there, then is measured."
+   begins. The banner says "The stand is turning the watch to Crown
+   Right. It settles there, then is measured.", naming the position in
+   your Position Names setting.
 3. Each move ends with the servos' torque off, so the watch settles and
    is measured as if you had turned it by hand.
 4. Once a position is measured, the stand turns the watch on to the

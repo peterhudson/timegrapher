@@ -10,7 +10,7 @@ This page lists what the reference stand is made of and how it goes
 together. **Not yet in this guide:** photographs, a step-by-step build,
 and files for printed parts.
 
-![The reference stand as Set Up draws it at 6D, seen from the front, a little to the right and above: the U-shaped base, the riser, the two servos, the silver tube upright with its brass cap at the top and the cradle below it, the watch's dial toward you](images/reference-stand.png)
+![The reference stand as Set Up draws it at 6D, seen from the front and a little to one side: the U-shaped base, the riser, the two servos, the silver tube upright with its brass cap at the top and the cradle below it, the watch's dial toward you](images/reference-stand.png)
 
 The drawing from Set Up's Match step (chapter 3c), turned to look at the
 front. In the app, drag it to turn it.
@@ -50,7 +50,7 @@ servo's horn faces ([chapter 3c](03c-motorised-stand.md#the-words)).
    bar.
 
 **Height:** the cradle swings below the servos, so the riser must be
-long enough for it to clear the desk at every pose. The owner's stand
+long enough for it to clear the desk at every pose. The reference stand
 has a 44 mm spacer on its riser.
 
 ## The Cables

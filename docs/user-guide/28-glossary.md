@@ -55,6 +55,7 @@ The words this guide uses, each with where to read more.
 | **ppm** (parts per million) | A clock's error as a fraction: 1 ppm is about 0.086 s a day. | Chapter 3, M3 |
 | **Quick Listen** | Listening with no watch picked. A take kept goes to Unsorted. | Chapter 2 |
 | **Rate (s/d)** | How many seconds a day the watch would gain (+) or lose (−) running as it is now. | Chapter 1, M2 |
+| **Reach** | How far a motorised stand can rotate each way from 6D before its tilt cable is taut. Its limits sit inside it. | Chapters 3c, 3d |
 | **Session** | What is on the Bench, from one **New Session** to the next. A take's `session.toml` lists its stretches for the command line's `session`. | Chapters 23, 25 |
 | **Set Up (stand)** | The sheet that tells the app which servo does what, where 6D is, which way each turns and its limits. | Chapter 3c |
 | **Settle** | The seconds after each change of position left out while the balance steadies. | Chapter 20, M6 |

@@ -3,8 +3,8 @@
 A **motorised stand** holds the microphone and the watch on two servos,
 so the app can turn the watch to each position itself: for the Positions
 Test, the Dynamic Poise Test and a test plan. Each servo's torque is
-off while the watch is measured: the servos stop driving, so they make no
-sound in the take.
+off while the watch is measured, so the servos aren't driving while the
+app listens.
 
 This page connects a stand to a station and sets it up. The stand the
 app is drawn for, and how to build one, is in
@@ -48,6 +48,9 @@ in the default names, 6D is Crown Right (CR).
 | **9D** | −90° | 0° | 9 at the bottom, clamp at the top. |
 | **Dial Up** | +90° | +90° | The dial faces the ceiling. |
 | **Dial Down** | +90° | −90° | The dial faces the desk. |
+
+12D can be reached either way: the two wind the tilt cable in opposite
+directions.
 
 The stand reaches Dial Up and Dial Down by rotating first, then tilting.
 
@@ -96,8 +99,8 @@ off where the stand is.
 
 **Before you start:** look at the stand. The app doesn't yet keep the
 cable wind, so make sure the tilt cable is not wrapped round the riser or
-the controller cable, and turn the head back by hand to 6D if it isn't
-there.
+the controller cable, and if the head isn't at 6D, turn it back by hand,
+the way that unwraps the tilt cable, until it is.
 
 ### 1. Motors
 
@@ -174,10 +177,11 @@ next.
 ### 4. Limits
 
 The limits are the farthest each servo may turn, each way, from 6D.
-Keep them inside what the cables allow.
+They sit inside the stand's reach: how far it can rotate each way from
+6D before the tilt cable is taut (below).
 
-- **Jog** to each end and press its **Set Here**, or type the angle.
-  **Now** shows where the servo is.
+- **Jog** each servo to where you want a limit and press that limit's
+  **Set Here**, or type the angle. **Now** shows where the servo is.
 - Under the table the app says which positions or Dynamic Poise stops
   the limits miss, or "These limits reach every position and poise
   stop."
@@ -223,7 +227,9 @@ power off.
   wound at all.
 - **After a hand move or power off,** check by eye that the stand is at
   6D with the tilt cable wrapped round nothing before the first move.
-  If it isn't, turn the head back by hand the way it came.
+  If it isn't, turn the head back by hand, the way that unwraps the tilt
+  cable, until the watch is at 6D and the tilt cable is wrapped round
+  nothing.
 
 ---
 
