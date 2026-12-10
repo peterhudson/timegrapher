@@ -234,6 +234,14 @@ reads the sound as it came, as every take kept before it does. Older
 builds refuse a session file with the key, so a take never reads
 differently unseen.
 
+`plan_run = { run = "0123456789abcdef", step = 2 }` (#3062) says the take
+is step 2 (counted from 1) of a Test Plan run on its watch: the run's file
+is `plan-runs/<run>.json` in the watch's folder, naming each step's take,
+when it began and ended, and any stop. The app writes it as a plan's step
+begins its take, and keeps it when the take is saved again. Absent, no
+plan made the take. A run id is 16 hex digits; any other is never read as
+a path. Older builds refuse a session file with the key.
+
 `escapement = "co-axial"` (or `"swiss lever"`) says which escapement the
 take is read for, over the calibre's: a calibre the table marks co-axial
 (the Omega 2500D, 3861, 8500, 8501 and 8900) is read as one without it.

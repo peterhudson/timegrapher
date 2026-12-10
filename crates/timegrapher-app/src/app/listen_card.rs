@@ -3,6 +3,12 @@
 use super::*;
 use timegrapher_core::set_rate::AutoRate;
 
+/// Start Plan's hover (#3062, A4).
+const START_PLAN_HINT: &str =
+    "Start the plan: the watch counts as fully wound now, and each step runs in turn on the stand";
+/// Stop Plan…'s hover.
+const STOP_PLAN_HINT: &str = "End the plan now, keeping every step's take: asks first";
+
 /// The gap between the 10 card's rows: its title, name and wind, and its
 /// two rows of buttons, points (Hugh on #1745).
 pub(super) const POSITION_TEN_GAP: f32 = 3.0;
@@ -689,6 +695,8 @@ impl TimegrapherApp {
             {
                 self.stop_opening();
             }
+        } else if self.plan_running() {
+            self.listen_stop_plan(ui_b);
         } else if self.ready_test() == Some(NewTake::TestPlan) {
             self.listen_start_plan(ui_b);
         } else if let Some(kind) = self.ready_test() {
@@ -771,22 +779,29 @@ impl TimegrapherApp {
     }
 
     /// The Listen card's Start Plan, for a test plan set up (#3062):
-    /// greyed on a station with no stand, saying so; greyed with one too
-    /// until the plan runner (A4) starts a plan.
+    /// greyed, saying why, where it can't start ([`Self::start_plan_why_not`]).
     fn listen_start_plan(&mut self, ui_b: &mut egui::Ui) {
-        ui_b.add_enabled_ui(false, |ui| {
-            ui.add(theme::primary(ui, "Start Plan").min_size(Vec2::new(0.0, LISTEN_BUTTON)))
-        })
-        .inner
-        .on_disabled_hover_text(self.start_plan_why_not());
+        let why = self.start_plan_why_not();
+        let pressed = ui_b
+            .add_enabled_ui(why.is_none(), |ui| {
+                ui.add(theme::primary(ui, "Start Plan").min_size(Vec2::new(0.0, LISTEN_BUTTON)))
+            })
+            .inner
+            .on_hover_text(START_PLAN_HINT)
+            .on_disabled_hover_text(why.unwrap_or_default())
+            .clicked();
+        if pressed {
+            self.start_plan();
+        }
     }
 
-    /// Why Start Plan can't start the plan set up.
-    pub(super) fn start_plan_why_not(&self) -> &'static str {
-        if self.station().stand.is_none() {
-            timegrapher_core::plan::words::NEEDS_STAND
-        } else {
-            test_plan_pane::NOT_BUILT_YET
+    /// The Listen card's Stop Plan… while a plan runs: asks first.
+    fn listen_stop_plan(&mut self, ui_b: &mut egui::Ui) {
+        let word = theme::secondary(ui_b, "Stop Plan…").min_size(Vec2::new(0.0, LISTEN_BUTTON));
+        if ui_b.add(word).on_hover_text(STOP_PLAN_HINT).clicked() {
+            if let Some(r) = self.bench.test.plan_run.as_mut() {
+                r.stop_ask = true;
+            }
         }
     }
 
@@ -1731,6 +1746,8 @@ impl TimegrapherApp {
             // In the position the card shows: set it there first.
             self.reveal_pane(Pane::Complication);
         } else if kind == NewTake::TestPlan {
+            // A plan set up anew: the run shown before is let go.
+            self.bench.test.plan_run = None;
             self.reveal_pane(Pane::TestPlan);
         } else {
             self.reveal_pane(Pane::PowerReserve);

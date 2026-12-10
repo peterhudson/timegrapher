@@ -359,7 +359,7 @@ impl TimegrapherApp {
             let caption = match &input_fault {
                 _ if opening => theme::Caption::Text(recording::opening::OPENING_TEXT),
                 Some(f) => theme::Caption::Alert(theme::Alert::Warning, f),
-                None => theme::Caption::Text("The input the watch sits on."),
+                None => theme::Caption::Text(MIC_CAPTION),
             };
             g.row_under("Microphone", caption, hint, |ui| {
                 self.input_menu(ui, ui.available_width(), true);
@@ -389,17 +389,11 @@ impl TimegrapherApp {
     fn other_station_group(&mut self, ui: &mut egui::Ui, i: usize) -> bool {
         let mut remove = false;
         let stands = self.stands_shown();
-        // Until several benches listen (#1862 PR 6 on), only the bench's
-        // station does: said under each other one (Hugh 144).
-        let later = format!(
-            "Kept for later. For now only {} listens.",
-            self.station_title(self.bench.station)
-        );
         theme::group(ui, &self.station_title(i), None, |g| {
             self.station_name_row(g, i);
             g.row_under(
                 "Microphone",
-                theme::Caption::Text(&later),
+                theme::Caption::Text(MIC_CAPTION),
                 OTHER_MIC_HINT,
                 |ui| self.station_menu(ui, ui.available_width(), true, i),
             );
@@ -485,6 +479,10 @@ const LEVEL_W: f32 = 240.0;
 const STATION_NAME_W: f32 = 240.0;
 
 const NAME_HINT: &str = "What this station is called. Empty, it is called by its number.";
+
+/// Every station's Microphone caption: each station listens in its own
+/// bench's tab (#1862), so none is only kept for later.
+const MIC_CAPTION: &str = "The input the watch sits on.";
 
 const OTHER_MIC_HINT: &str =
     "The microphone this station's watch sits on. A microphone another station has is \
@@ -800,11 +798,12 @@ mod tests {
         let text = painted_text(&out);
         assert!(text.lines().any(|l| l == "Station 2"), "{text}");
         assert!(text.lines().any(|l| l == "Level: Station 1"), "{text}");
-        assert!(
-            text.lines()
-                .any(|l| l == "Kept for later. For now only Station 1 listens."),
+        assert_eq!(
+            text.lines().filter(|l| *l == MIC_CAPTION).count(),
+            2,
             "{text}"
         );
+        assert!(!text.contains("Kept for later"), "{text}");
         assert!(text.lines().any(|l| l == "B Mic"), "{text}");
         for e in click(&out, "Remove Station") {
             frame(&mut app, e);

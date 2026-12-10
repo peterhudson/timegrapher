@@ -36,6 +36,15 @@ pub(in crate::app) struct Opening {
     then: Vec<AfterOpen>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// In a test on this thread, an input opened stays opening until the
+    /// test answers it ([`TimegrapherApp::opened_with`]).
+    pub(in crate::app) static HOLD_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PENDING: std::cell::RefCell<Option<std::sync::mpsc::Sender<Result<Capture, String>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl ClockTrack {
     /// The input timed, as the clock file and Resume tell inputs apart.
     pub(in crate::app) fn input(&self) -> clockstore::InputId {
@@ -60,6 +69,17 @@ impl TimegrapherApp {
             return;
         }
         let device = self.bench.recording.device.clone();
+        #[cfg(test)]
+        if HOLD_OPEN.with(std::cell::Cell::get) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            PENDING.with(|p| *p.borrow_mut() = Some(tx));
+            return self.put_opening(Opening {
+                device,
+                away: crate::away::Away::on(rx),
+                open_for,
+                then: Vec::new(),
+            });
+        }
         let away = inputs::open_away(device.clone(), rate);
         self.put_opening(Opening {
             device,
@@ -92,6 +112,28 @@ impl TimegrapherApp {
             then: Vec::new(),
         });
         tx
+    }
+
+    /// The input held opening by [`HOLD_OPEN`], answered now with
+    /// `capture` in place of the device's: what the test sends is what it
+    /// hears (#3062, A4).
+    #[cfg(test)]
+    pub(in crate::app) fn opened_with(&mut self, capture: Capture) {
+        if let Some(tx) = PENDING.with(|p| p.borrow_mut().take()) {
+            let _ = tx.send(Ok(capture));
+        }
+        self.take_opened();
+    }
+
+    /// The input held opening by [`HOLD_OPEN`], answered now with the
+    /// error `e`, as a device unplugged or busy answers (Vernon 265 on
+    /// #3095).
+    #[cfg(test)]
+    pub(in crate::app) fn open_failed_with(&mut self, e: &str) {
+        if let Some(tx) = PENDING.with(|p| p.borrow_mut().take()) {
+            let _ = tx.send(Err(e.to_string()));
+        }
+        self.take_opened();
     }
 
     /// Do `then` once the input has opened or failed to: now when none is

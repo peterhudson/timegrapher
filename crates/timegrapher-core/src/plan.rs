@@ -21,12 +21,6 @@
 //! the first beat; the Power Reserve's run time counts from the first beat.
 //! They are different quantities (Norm 175 on #3062, Q5).
 
-// The Test Plan pane (A3) calls the plan, its store and its words. The
-// run record, `next`, the running rows and their words are the plan
-// runner's (A4): until it lands they are called only by their tests, so
-// dead code is allowed here. A4 drops this allow.
-#![cfg_attr(not(test), allow(dead_code))]
-
 pub mod store;
 pub mod words;
 
@@ -136,7 +130,7 @@ impl Step {
     }
 
     /// The position a Hold a Position step holds.
-    pub(crate) fn held(&self) -> Option<Position> {
+    pub fn held(&self) -> Option<Position> {
         match self {
             Step::HoldAPosition { position, .. } => Position::parse(position),
             _ => None,
@@ -223,19 +217,19 @@ pub struct PlanLink {
 /// the watch's `takes/`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct StepRun {
+pub struct StepRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) began: Option<String>,
+    pub began: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) ended: Option<String>,
+    pub ended: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) take: Option<String>,
+    pub take: Option<String>,
 }
 
 /// One run of a plan on one watch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Run {
+pub struct Run {
     pub(crate) schema: String,
     /// Random, made when the run starts; its takes name it ([`PlanLink`]).
     pub(crate) id: String,
@@ -243,7 +237,7 @@ pub(crate) struct Run {
     pub(crate) watch: String,
     /// The plan as it was when the run started: editing the plan later
     /// changes no run.
-    pub(crate) plan: Plan,
+    pub plan: Plan,
     /// When Start Plan was pressed, UTC.
     pub(crate) started: String,
     /// When the watch was fully wound, UTC: the start, or the time the
@@ -253,11 +247,11 @@ pub(crate) struct Run {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) wound_given: bool,
     /// One for each of the plan's steps, in order.
-    pub(crate) steps: Vec<StepRun>,
+    pub steps: Vec<StepRun>,
     /// When Stop Plan ended the run, UTC; none while it runs or after it
     /// ran to its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) stopped: Option<String>,
+    pub stopped: Option<String>,
     /// Each time the app stopped while the run ran (the computer lost
     /// power, or the app was closed) and the run was resumed after, in
     /// order ([`Run::resume`]).
@@ -278,7 +272,7 @@ pub(crate) struct Cut {
 
 /// What a plan does next ([`next`]). Steps are numbered from 0 here.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Next {
+pub enum Next {
     /// Start step `0` now.
     Start(usize),
     /// Step `step` is due at `at_unix` (24 h after winding): wait.
@@ -295,7 +289,7 @@ pub(crate) enum Next {
 impl Run {
     /// A run of `plan` on the watch `watch`, started at `started` (UTC)
     /// with the watch wound then, or at `wound` where the user gave it.
-    pub(crate) fn new(
+    pub fn new(
         id: String,
         watch: &str,
         plan: &Plan,
@@ -323,8 +317,27 @@ impl Run {
         unix_of_utc(&self.wound).unwrap_or(f64::NAN)
     }
 
+    /// Hours since the run's wind at `at_unix`, to a tenth, as a step's
+    /// take records them: a 24 Hours After step's included, whatever its
+    /// pair's start (Norm 175 Q5, Norm 190 on #3095).
+    pub fn wind_h_at(&self, at_unix: f64) -> f64 {
+        crate::full_wind::hours_since(self.wound_unix(), at_unix)
+    }
+
+    /// Whether a Full Wind test that began at `began_unix` can be a 24
+    /// Hours After step's pair in this run: begun at or after its wind,
+    /// so the watch was neither wound nor let down between (Norm 190).
+    pub fn pairs_with(&self, began_unix: f64) -> bool {
+        began_unix >= self.wound_unix()
+    }
+
+    /// When step `i` began, Unix seconds; none before it begins.
+    pub fn began_unix(&self, i: usize) -> Option<f64> {
+        self.steps.get(i)?.began.as_deref().and_then(unix_of_utc)
+    }
+
     /// Step `i` began at `at` (UTC).
-    pub(crate) fn begin(&mut self, i: usize, at: &str) -> Result<(), String> {
+    pub fn begin(&mut self, i: usize, at: &str) -> Result<(), String> {
         let s = self.step_mut(i)?;
         if s.began.is_some() {
             return Err(format!("step {} has already begun", i + 1));
@@ -335,7 +348,7 @@ impl Run {
 
     /// Step `i` ended at `at` (UTC), its take kept as `take` (the folder
     /// name under the watch's `takes/`; none where it kept no sound).
-    pub(crate) fn end(&mut self, i: usize, at: &str, take: Option<&str>) -> Result<(), String> {
+    pub fn end(&mut self, i: usize, at: &str, take: Option<&str>) -> Result<(), String> {
         let s = self.step_mut(i)?;
         if s.began.is_none() || s.ended.is_some() {
             return Err(format!("step {} is not running", i + 1));
@@ -345,10 +358,31 @@ impl Run {
         Ok(())
     }
 
+    /// Stop Plan at `at` (UTC): nothing more starts. The step running, if
+    /// any, keeps the take it was making (`take`, its folder name), and
+    /// reads as stopped, not done (Hugh 152 on #3068).
+    pub fn stop(&mut self, at: &str, take: Option<&str>) -> Result<(), String> {
+        if self.stopped.is_some() {
+            return Err("the plan was stopped".into());
+        }
+        unix_of_utc(at).ok_or_else(|| format!("\"{at}\" is not a UTC time"))?;
+        if let Some(s) = self
+            .steps
+            .iter_mut()
+            .find(|s| s.began.is_some() && s.ended.is_none())
+        {
+            s.take = take.map(str::to_string);
+        }
+        self.stopped = Some(at.to_string());
+        self.check()
+    }
+
     /// Resume: the app stopped at `at` with the run not done, and the
     /// user took it up again at `resumed` (both UTC). Refused after Stop
     /// Plan, for a cut before the run started or the last resume, and for
     /// a resume before its cut.
+    // A7 (power cut) calls it; until then only its tests do.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn resume(&mut self, at: &str, resumed: &str) -> Result<(), String> {
         if self.stopped.is_some() {
             return Err("the plan was stopped".into());
@@ -365,7 +399,7 @@ impl Run {
     }
 
     /// The link step `i`'s take keeps in its session file.
-    pub(crate) fn link(&self, i: usize) -> PlanLink {
+    pub fn link(&self, i: usize) -> PlanLink {
         PlanLink {
             run: self.id.clone(),
             step: u32::try_from(i + 1).unwrap_or(u32::MAX),
@@ -439,6 +473,8 @@ impl Run {
 /// next launch finds it at `now_unix`: the step running, ending or due
 /// next, whichever [`next`] gives. None for a run that is done or was
 /// stopped, which has nothing to resume.
+// A7 (power cut) calls it; until then only its tests do.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn cut_step(run: &Run, now_unix: f64) -> Option<usize> {
     match next(run, now_unix) {
         Next::Start(i) | Next::Running(i) | Next::End(i) | Next::Wait { step: i, .. } => Some(i),
@@ -450,7 +486,7 @@ pub(crate) fn cut_step(run: &Run, now_unix: f64) -> Option<usize> {
 /// rule the runner follows. Steps run in their order; a 24 Hours After
 /// step waits for its due time; a Hold a Position step ends when its
 /// time is up; a step after a Run Down never starts; Stop Plan ends it.
-pub(crate) fn next(run: &Run, now_unix: f64) -> Next {
+pub fn next(run: &Run, now_unix: f64) -> Next {
     if run.stopped.is_some() {
         return Next::Done;
     }
@@ -497,6 +533,13 @@ pub enum RowState {
     /// Due 24 h after winding, before the plan starts, so before the
     /// wind's time is known.
     DueAfterWind,
+    /// A 24 Hours After step that the holds before it push past its due
+    /// time: it starts after step `step` (numbered from 1), `hours` or
+    /// more after winding ([`set_hold_before_h`]; Hugh 155 on #3076).
+    AfterHolds { step: usize, hours: u32 },
+    /// A 24 Hours After step with no Full Wind Positions Test before it
+    /// to pair with ([`needs_full_wind_before`]): the plan can't start.
+    NeedsFullWind,
     /// Starts after step `0` (numbered from 1) ends.
     After(usize),
     /// Comes after a Run Down: never starts.
@@ -510,7 +553,7 @@ pub enum RowState {
 /// counts on: the running step reads stopped, the rest not run (Hugh 152
 /// on #3068). A due time already past reads as after the step before,
 /// which is when it starts.
-pub(crate) fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
+pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
     let (step, rec) = (run.plan.steps.get(i)?, run.steps.get(i)?);
     let began = rec.began.as_deref().and_then(unix_of_utc);
     let ended = rec.ended.as_deref().and_then(unix_of_utc);
@@ -531,6 +574,8 @@ pub(crate) fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> 
         }),
         (None, _, Some(_)) => Some(RowState::NotRun),
         _ if run.plan.never_starts(i) => Some(RowState::NeverStarts),
+        _ if needs_full_wind_before(&run.plan, i) => Some(RowState::NeedsFullWind),
+        _ if set_hold_before_h(&run.plan, i).is_some() => after_holds(&run.plan, i),
         _ => match step.due_unix(wound) {
             Some(at_unix) if at_unix > now_unix => Some(RowState::Due { at_unix }),
             _ => i.checked_sub(1).map(|_| RowState::After(i)),
@@ -546,11 +591,67 @@ pub fn row_before_start(plan: &Plan, i: usize) -> Option<RowState> {
     let step = plan.steps.get(i)?;
     if plan.never_starts(i) {
         Some(RowState::NeverStarts)
+    } else if needs_full_wind_before(plan, i) {
+        Some(RowState::NeedsFullWind)
+    } else if set_hold_before_h(plan, i).is_some() {
+        after_holds(plan, i)
     } else if step.waits_for_wind() {
         Some(RowState::DueAfterWind)
     } else {
         i.checked_sub(1).map(|_| RowState::After(i))
     }
+}
+
+/// Seconds the Hold a Position steps before step `i` hold by their set
+/// time: a hold until 24 h after winding adds nothing (Hugh 155 on #3076,
+/// with Norm 184).
+pub(crate) fn set_hold_before_s(plan: &Plan, i: usize) -> f64 {
+    plan.steps
+        .iter()
+        .take(i)
+        .filter_map(|s| match s {
+            Step::HoldAPosition { for_s, .. } => *for_s,
+            _ => None,
+        })
+        .sum()
+}
+
+/// For a 24 Hours After step `i` whose holds before it last more than
+/// [`DUE_AFTER_WIND_H`] by their set times, those hours, whole and rounded
+/// down: the step can start that many hours or more after winding, since
+/// the steps of no set length (tests, run-downs) only add to it (Hugh 155
+/// on #3076). None for any other step, and at 24 h of holds or less.
+pub fn set_hold_before_h(plan: &Plan, i: usize) -> Option<u32> {
+    let waits = plan.steps.get(i).is_some_and(Step::waits_for_wind);
+    let s = set_hold_before_s(plan, i);
+    (waits && s > DUE_AFTER_WIND_H * 3600.0).then(|| (s / 3600.0).floor() as u32)
+}
+
+/// Whether step `i` of `plan` is a 24 Hours After step with no Full Wind
+/// Positions Test before it in the plan: its only pair is this run's own
+/// Full Wind test, never one from before the run's wind (Norm 175 Q5,
+/// Norm 190 and Hugh 160 on #3095). Such a plan may be saved, never
+/// started.
+pub fn needs_full_wind_before(plan: &Plan, i: usize) -> bool {
+    let full = Step::PositionsTest {
+        wind: Wind::FullWind,
+    };
+    plan.steps.get(i).is_some_and(Step::waits_for_wind) && !plan.steps[..i].contains(&full)
+}
+
+/// The first step of `plan` that [`needs_full_wind_before`], from 0; none
+/// where every 24 Hours After step has its pair before it.
+pub fn first_unpaired(plan: &Plan) -> Option<usize> {
+    (0..plan.steps.len()).find(|&i| needs_full_wind_before(plan, i))
+}
+
+/// [`RowState::AfterHolds`] for step `i` of `plan`, where
+/// [`set_hold_before_h`] gives its hours.
+fn after_holds(plan: &Plan, i: usize) -> Option<RowState> {
+    Some(RowState::AfterHolds {
+        step: i,
+        hours: set_hold_before_h(plan, i)?,
+    })
 }
 
 #[cfg(test)]

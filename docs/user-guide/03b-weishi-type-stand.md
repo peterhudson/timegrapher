@@ -79,7 +79,7 @@ instead of a line-in jack.
 
 1. With the box on, plug the adapter into the splitter's free socket,
    then the 3.5 mm plug into the computer's line-in jack (often blue).
-2. Open **Settings > Microphone** in the app.
+2. Open **Settings > Stations** in the app.
 3. **On Linux,** pick **System default (via PipeWire)** (or **via
    PulseAudio**). In the desktop's sound settings, choose the sound card
    and its **Line In** input.
