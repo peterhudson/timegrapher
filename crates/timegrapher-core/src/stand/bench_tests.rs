@@ -750,4 +750,32 @@ fn a_move_goes_at_the_turn_speed_and_a_jog_or_wiggle_at_the_top() {
     assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
     b.wiggle(None, 1).unwrap();
     assert_eq!(bus.bus().last_speed(ROTATION), Some(0));
+    // A sway and a free step after a turn: every speed they write is the
+    // top (Vernon 261).
+    let speeds_after = |bus: &SharedSim, from: usize| -> Vec<Vec<u8>> {
+        bus.bus().sent()[from..]
+            .iter()
+            .filter(|p| p[4] == 0x03 && p[5] == register::GOAL_SPEED)
+            .map(|p| p[6..p.len() - 1].to_vec())
+            .collect()
+    };
+    b.move_to(Target::Position("3H"), None).unwrap();
+    let from = bus.bus().sent().len();
+    let m = b.sway(ROTATION).unwrap();
+    assert_eq!(m.moves.len(), 4, "both ways out and back");
+    let speeds = speeds_after(&bus, from);
+    assert_eq!(speeds.len(), 4, "{speeds:?}");
+    assert!(speeds.iter().all(|s| s == &[0, 0]), "{speeds:?}");
+    let p = scratch("free-step-speed");
+    StandStore::update_at(&p, |s| {
+        s.set(stand());
+        Ok(())
+    })
+    .unwrap();
+    b.reload(&p);
+    b.store = Some(p);
+    b.move_to(Target::Position("DU"), None).unwrap();
+    let from = bus.bus().sent().len();
+    b.free_step(ROTATION, 20).unwrap();
+    assert_eq!(speeds_after(&bus, from), vec![vec![0, 0]]);
 }

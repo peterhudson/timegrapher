@@ -257,6 +257,8 @@ fn centring_puts_the_seam_in_the_gap_and_keeps_every_angle() {
         let now = bus.bus().position(ROTATION).unwrap();
         assert!(deg(&centred, now).abs() < 0.1, "{direction:?}");
         assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+        // The move to the middle went at the turn speed (#3061; 7 steps).
+        assert_eq!(bus.bus().last_speed(ROTATION), Some(7), "{direction:?}");
         // Every count is half a turn from the gap's middle (180°) at
         // most: a move anywhere inside the limits now stays off the seam.
         for d in [-150.0, -90.0, 0.0, 90.0, 150.0] {
