@@ -467,6 +467,7 @@ impl TimegrapherApp {
     /// (asking first what Open asks). A take some tab already shows or
     /// records into shows that tab instead: one bench per take.
     pub(super) fn open_take_tab(&mut self, take: PathBuf) {
+        let back = (self.shown_at, self.watches_view.view);
         self.watches_view.view = View::Bench;
         let held = (0..self.bench_count()).find(|&i| {
             let b = self.bench_at(i);
@@ -477,7 +478,37 @@ impl TimegrapherApp {
         }
         let i = self.add_take_bench(&take);
         self.show_bench(i);
+        self.bench.back_to = Some(back);
         self.open_picked(take);
+        self.take_tab_settled();
+    }
+
+    /// A take's own tab whose take never showed: once nothing is left
+    /// that could open it (no read under way, no Open question, no add
+    /// to a watch, no question asked), the open failed or was called
+    /// off, so the tab goes and the tab and view shown before it come
+    /// back. Once its take has shown, the tab is the take's. Each frame,
+    /// for the bench on show.
+    pub(super) fn take_tab_settled(&mut self) {
+        let Some((tab, view)) = self.bench.back_to else {
+            return;
+        };
+        if self.bench.take_on_show().is_some() {
+            self.bench.back_to = None;
+            return;
+        }
+        let k = &self.bench.keeping;
+        let waits = self.bench.recording.batch.is_some()
+            || k.open_ask.is_some()
+            || k.take_add.is_some()
+            || self.confirm.is_some();
+        if waits {
+            return;
+        }
+        // The tab opened last, so the one before it keeps its place.
+        self.close_bench_now(true);
+        self.show_bench(tab);
+        self.watches_view.view = view;
     }
 
     /// What picking microphone `id` in the "+" menu does.

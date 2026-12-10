@@ -3053,6 +3053,7 @@ impl eframe::App for TimegrapherApp {
         }
 
         crate::pump::timed("poll", || self.poll());
+        self.take_tab_settled();
         self.tend_hidden_benches();
         self.tend_hearing();
 

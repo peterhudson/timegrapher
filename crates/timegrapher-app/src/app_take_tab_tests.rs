@@ -232,3 +232,67 @@ fn settings_on_a_take_tab_list_every_station_as_anothers() {
     app.tab_pressed(tabs::TabPress::Bench(0));
     assert_eq!(app.shown_station(), Some(0));
 }
+
+/// A take that fails to open leaves no tab behind: a folder with no
+/// recording in it is refused, its tab goes, and the tab and view shown
+/// before come back (Hugh 157 on #3083).
+#[test]
+fn a_take_that_fails_to_open_leaves_no_tab() {
+    let mut app = two();
+    let empty = a_take("fails", "Take").with_file_name("Holiday Photos");
+    std::fs::create_dir_all(&empty).unwrap();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.watches_view.view = View::Watches;
+    app.open_take_tab(empty);
+    assert!(app.message.is_some(), "it says why");
+    assert_eq!((app.bench_count(), app.shown_at), (2, 0));
+    assert_eq!(app.watches_view.view, View::Watches);
+    assert!(app.benches().all(|b| !b.take_only));
+}
+
+/// Open's question called off (Cancel: "Close without opening
+/// anything") leaves no tab either; a dialog closed with nothing picked
+/// opens none.
+#[test]
+fn a_take_whose_open_is_called_off_leaves_no_tab() {
+    let mut app = two();
+    let take = a_take("cancel", "Outside");
+    let root = take.parent().unwrap().join("Watches");
+    drop(library::Library::create(&root).unwrap());
+    app.use_library(Some(root));
+    // "+" › Open a Take…'s dialog closed with nothing picked.
+    app.open_take_tab_asked();
+    let app = std::sync::Mutex::new(app);
+    assert!(crate::pick::answer(&app, |_, pick| {
+        assert_eq!(pick, Pick::Folder);
+        Vec::new()
+    }));
+    let mut app = app.into_inner().unwrap();
+    assert_eq!(app.bench_count(), 1);
+    // A take from outside the watches: Open asks first, the tab waits.
+    app.open_take_tab(take);
+    assert!(app.bench.keeping.open_ask.is_some());
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    app.take_tab_settled();
+    assert_eq!(app.bench_count(), 2, "it waits on the question");
+    // Cancel, as the question's own button does it.
+    app.bench.keeping.open_ask = None;
+    app.keep_cancelled();
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (1, 0));
+    assert!(!app.bench.take_only);
+}
+
+/// Once its take has shown, a take's tab stays, even with nothing on it.
+#[test]
+fn a_take_tab_that_opened_stays() {
+    let mut app = two();
+    app.open_take_tab(a_take("stays", "Stays"));
+    read_whole(&mut app);
+    app.take_tab_settled();
+    assert_eq!(app.bench.back_to, None);
+    app.bench.keeping.opened_path.clear();
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+}

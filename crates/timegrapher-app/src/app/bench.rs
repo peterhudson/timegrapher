@@ -54,6 +54,10 @@ pub(super) struct Bench {
     /// a microphone ([`TimegrapherApp::mic_refused`]), no station counts
     /// it as its bench, and closing it keeps nothing for a station.
     pub(super) take_only: bool,
+    /// On a take's own tab until its take first shows: the tab and view
+    /// shown before it opened, to go back to if the open fails or is
+    /// called off ([`TimegrapherApp::take_tab_settled`]).
+    pub(super) back_to: Option<(usize, View)>,
 }
 
 impl Bench {
@@ -109,6 +113,7 @@ impl Bench {
             },
             station: 0,
             take_only: false,
+            back_to: None,
         }
     }
 
