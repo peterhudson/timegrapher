@@ -41,15 +41,33 @@ impl TimegrapherApp {
         (0..self.bench_count()).find(|&i| self.bench_at(i).listens_for(s))
     }
 
+    /// A test set up on bench `i` (in tab order), waiting for Start Test,
+    /// when that bench isn't on show: its watch is that test's (Walter
+    /// 194). The bench on show's own set-up test is New Take's to replace,
+    /// as with one station.
+    fn set_up_elsewhere(&self, i: usize) -> Option<NewTake> {
+        let b = self.bench_at(i);
+        b.test
+            .test_ready
+            .filter(|_| i != self.shown_at && !b.running())
+    }
+
     /// Why station `s` can't take a new take now, if it can't: its bench
-    /// listens or reads a take, or it has no microphone picked (its menu
-    /// asks for one), tab or not. The bench on show's station listens to
-    /// the System Default with none picked, as it always has.
+    /// listens or reads a take, or, not on show, has a test set up; or it
+    /// has no microphone picked (its menu asks for one), tab or not. The
+    /// bench on show's station listens to the System Default with none
+    /// picked, as it always has.
     pub(super) fn station_busy(&self, s: usize) -> Option<String> {
         let title = self.station_title(s);
-        match self.tab_of_station(s).map(|i| self.bench_at(i)) {
+        let tab = self.tab_of_station(s);
+        let set_up = tab.and_then(|i| self.set_up_elsewhere(i));
+        match tab.map(|i| self.bench_at(i)) {
             Some(b) if b.running() => Some(format!("{title} is listening.")),
             Some(b) if b.recording.batch.is_some() => Some(format!("{title} is reading a take.")),
+            _ if set_up.is_some() => {
+                let test = set_up.map_or("", test_name);
+                Some(format!("{title} has a {test} set up."))
+            }
             _ if self.shown_station() != Some(s) && self.mic_label(s) == stations::CHOOSE_MIC => {
                 Some(format!(
                     "{title} has no microphone. Pick one in Settings › Stations."
@@ -98,11 +116,12 @@ impl TimegrapherApp {
         true
     }
 
-    /// The station whose bench listens to the watch `id`.
-    fn listening_to(&self, id: &str) -> Option<usize> {
+    /// The station whose bench listens to the watch `id`, or, not on
+    /// show, has a test of it set up; and that test, if so.
+    fn listening_to(&self, id: &str) -> Option<(usize, Option<NewTake>)> {
         (0..self.bench_count())
             .map(|i| (i, self.bench_at(i)))
-            .filter(|(_, b)| b.running() && !b.take_only)
+            .filter(|(i, b)| !b.take_only && (b.running() || self.set_up_elsewhere(*i).is_some()))
             .find(|(i, b)| {
                 let picked = match *i == self.shown_at {
                     true => self.watches_view.watch_open.as_deref(),
@@ -110,7 +129,22 @@ impl TimegrapherApp {
                 };
                 picked == Some(id)
             })
-            .map(|(_, b)| b.station)
+            .map(|(i, b)| (b.station, self.set_up_elsewhere(i)))
+    }
+
+    /// The Unsorted Takes row clicked in the Watches list. Already picked
+    /// on the bench on show while it listens (a Quick Listen), its page
+    /// shows and nothing moves, as a watch's own row does in
+    /// [`Self::list_pick`] (Vernon 262); else it is picked, on a free
+    /// station while the bench on show listens.
+    pub(super) fn unsorted_clicked(&mut self) {
+        let mine = self.watches_view.unsorted_open && self.watches_view.watch_open.is_none();
+        if self.running() && mine {
+            self.watches_view.list_for = None;
+            return;
+        }
+        self.pick_on_free_station();
+        self.pick_unsorted();
     }
 
     /// Why New Take's buttons are greyed, said beside its title. With no
@@ -130,8 +164,13 @@ impl TimegrapherApp {
             return Some(why.to_string());
         }
         let id = self.watches_view.watch_open.as_deref()?;
-        self.listening_to(id)
-            .map(|s| format!("{} is listening to this watch.", self.station_title(s)))
+        self.listening_to(id).map(|(s, set_up)| {
+            let title = self.station_title(s);
+            match set_up {
+                None => format!("{title} is listening to this watch."),
+                Some(kind) => format!("{title} has a {} set up for this watch.", test_name(kind)),
+            }
+        })
     }
 
     /// With several stations, the station New Take starts on, said beside
@@ -200,6 +239,11 @@ impl TimegrapherApp {
         self.watches_view.view = View::Bench;
         self.new_take(kind, false);
     }
+}
+
+/// A test's name as its New Take button reads ([`NEW_TAKES`]).
+fn test_name(kind: NewTake) -> &'static str {
+    NEW_TAKES.iter().find(|t| t.0 == kind).map_or("", |t| t.1)
 }
 
 /// The Power Reserve Test's question as a menu: each station's row,

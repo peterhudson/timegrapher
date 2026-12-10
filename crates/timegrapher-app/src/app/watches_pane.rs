@@ -288,8 +288,7 @@ impl TimegrapherApp {
             }
         };
         if show_unsorted {
-            self.pick_on_free_station();
-            self.pick_unsorted();
+            self.unsorted_clicked();
         }
         if let Some(id) = picked {
             self.list_pick(id);

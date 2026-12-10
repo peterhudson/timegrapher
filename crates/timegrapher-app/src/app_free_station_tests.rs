@@ -315,3 +315,61 @@ fn the_power_reserve_button_asks_which_station() {
     assert_eq!(app.shown_station(), Some(1));
     assert_eq!(app.ready_test(), Some(NewTake::PowerReserve));
 }
+
+/// A click on the Unsorted Takes row while the bench on show listens on
+/// Unsorted (a Quick Listen) shows its page: nothing moves, nothing is
+/// said, as a watch's own row does (Vernon 262).
+#[test]
+fn unsorted_clicked_while_its_quick_listen_listens_stays() {
+    let (mut app, base) = two("unsorted-own");
+    let _tx = queued_capture(&mut app, &base);
+    assert!(app.watches_view.unsorted_open && app.watches_view.watch_open.is_none());
+    app.message = None;
+    app.unsorted_clicked();
+    assert_eq!((app.bench_count(), app.shown_station()), (1, Some(0)));
+    assert_eq!(app.message, None);
+    assert!(app.watches_view.unsorted_open);
+}
+
+/// A test set up on a station not on show, waiting for Start Test, keeps
+/// that station busy, and its watch is that test's (Walter 194): another
+/// watch picked goes to a free station instead, and New Take on the
+/// test's watch names it. The bench on show's own set-up test stays New
+/// Take's to replace.
+#[test]
+fn a_test_set_up_on_another_station_keeps_it_busy() {
+    let (mut app, base) = two("set-up");
+    let dynamic = "Station 2 has a Dynamic Poise Test set up.";
+    app.add_station();
+    app.stations[2].mic = Some("coreaudio:c".into());
+    let pepsi = watch_id(&app, "Pepsi");
+    app.list_pick(pepsi.clone());
+    app.new_take_on(NewTake::PowerReserve, Some(1));
+    assert_eq!(app.ready_test(), Some(NewTake::PowerReserve));
+    assert_eq!(app.free_stations().first(), Some(&1), "its own: free");
+    app.show_bench(0);
+    app.watches_view.view = View::Watches;
+    app.list_pick(watch_id(&app, "Seiko"));
+    let _tx = queued_capture(&mut app, &base);
+    app.list_pick(pepsi.clone());
+    assert_eq!(app.shown_station(), Some(2), "past the set-up station");
+    assert_eq!(
+        app.station_busy(1).as_deref(),
+        Some("Station 2 has a Power Reserve Test set up.")
+    );
+    assert_eq!(
+        app.new_take_why().as_deref(),
+        Some("Station 2 has a Power Reserve Test set up for this watch.")
+    );
+    // The question greys it with why.
+    assert_eq!(
+        app.station_rows()[1].busy.as_deref(),
+        Some("Station 2 has a Power Reserve Test set up.")
+    );
+    let set_up = app.bench_at(1);
+    assert_eq!(set_up.test.test_ready, Some(NewTake::PowerReserve));
+    assert_eq!(set_up.picked.watch.as_deref(), Some(pepsi.as_str()));
+    // Each test by its New Take name.
+    app.with_bench(1, |a| a.bench.test.test_ready = Some(NewTake::Poise));
+    assert_eq!(app.station_busy(1).as_deref(), Some(dynamic));
+}
