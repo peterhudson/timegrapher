@@ -1212,7 +1212,7 @@ fn a_recording_reached_through_a_link_into_the_watches_is_not_offered_to_them() 
 /// 55° reads its own amplitude, not 13° less at 52° (#2376).
 #[test]
 fn unsaved_sound_opens_with_the_watch_it_was_heard_with() {
-    let base = std::env::temp_dir().join(format!("tg-app-recovered-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("otg-app-recovered-watch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let cfg = SynthConfig {
         duration_s: 60.0,

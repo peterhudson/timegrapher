@@ -55,6 +55,10 @@ impl TimegrapherApp {
     /// Open the chosen input at `rate` (any when none) for `open_for`, off
     /// the frame. The status line says so while it opens.
     pub(in crate::app) fn open_input_for(&mut self, rate: Option<u32>, open_for: OpenFor) {
+        // A take's own tab never listens, whichever way it was asked to.
+        if self.refuse_mic() {
+            return;
+        }
         let device = self.bench.recording.device.clone();
         let away = inputs::open_away(device.clone(), rate);
         self.put_opening(Opening {

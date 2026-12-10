@@ -243,9 +243,12 @@ impl Turner {
         Ok(Turner::new(controller, stand, tilt, rotation))
     }
 
-    /// The test's turn step: [`Turner::turn_to`], its refusal worded.
-    pub fn turn(&mut self, p: Position) -> Result<(), String> {
-        self.turn_to(p).map(|_| ()).map_err(|e| e.to_string())
+    /// The test's turn step: [`Turner::turn_to_stop`] to any stop, a named
+    /// position among them, its refusal worded.
+    pub fn turn(&mut self, stop: impl Into<Stop>) -> Result<(), String> {
+        (self.turn_to_stop(&stop.into()))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     /// A reading starts ([`Turner::begin_reading`]). One that fails to
@@ -275,17 +278,19 @@ impl Turner {
         }
     }
 
-    /// Turn the watch to `p`: the test's turn step. Both servos are read
-    /// first; if either is outside its limits or the limits miss `p`,
-    /// nothing moves. Each move waits for its servo to stop and switches
-    /// its torque off. Refused while a reading is open. On any failure
-    /// the torque of every servo it has driven goes off where the stand is.
+    /// [`Turner::turn_to_stop`] to the named position `p`: the tests'
+    /// shorthand.
+    #[cfg(test)]
     pub(crate) fn turn_to(&mut self, p: Position) -> Result<Arrived, TurnError> {
         self.turn_to_stop(&Stop::Position(p))
     }
 
-    /// Turn the watch to `stop`, any stop a test measures (#3062, T7), as
-    /// [`Turner::turn_to`] turns it to a named position.
+    /// Turn the watch to `stop`, any stop a test measures (#3062, T7): the
+    /// test's turn step. Both servos are read first; if either is outside
+    /// its limits or the limits miss `stop`, nothing moves. Each move
+    /// waits for its servo to stop and switches its torque off. Refused
+    /// while a reading is open. On any failure the torque of every servo
+    /// it has driven goes off where the stand is.
     pub(crate) fn turn_to_stop(&mut self, stop: &Stop) -> Result<Arrived, TurnError> {
         if self.reading.is_some() {
             return Err(TurnError::Reading);

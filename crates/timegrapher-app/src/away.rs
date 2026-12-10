@@ -105,8 +105,9 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(1));
         go.send(()).unwrap();
         assert_eq!(waited(&away), Some(Ok(7)));
-        // Answered once.
-        assert_eq!(away.answer().map(|r| r.is_err()), Some(true));
+        // Answered once: once the thread has let go, asking again says it
+        // ended. It lets go just after it answers, so wait for that (#3092).
+        assert_eq!(waited(&away).map(|r| r.is_err()), Some(true));
     }
 
     /// What is made after the caller let go is dropped on the work's own

@@ -1,0 +1,615 @@
+//! A take in a tab of its own (#1862, M8b): "+" › Open a Take… opens a
+//! bench that shows the take and belongs to no station. Every way to
+//! listen refuses on it, no station counts it as its bench, and closing
+//! it keeps nothing for a station.
+
+use super::tests::{painted_text, themed};
+use super::*;
+use crate::app::menus::MenuCommand;
+use crate::app::recording::opening::OpenFor;
+use timegrapher_core::synth::{generate, SynthConfig};
+
+/// Two inputs, a and b, listed; the first station on a, a second
+/// station on b with no tab.
+fn two() -> TimegrapherApp {
+    let device = |id: &str, name: &str| InputDevice {
+        id: id.into(),
+        name: name.into(),
+        manufacturer: None,
+        is_default: false,
+        default_config: None,
+        supported: Vec::new(),
+    };
+    let mut app = TimegrapherApp::with_devices(
+        vec![
+            device("coreaudio:a", "A Mic"),
+            device("coreaudio:b", "B Mic"),
+        ],
+        None,
+    );
+    app.bench.recording.devices_listed = true;
+    app.bench.recording.device = Some("coreaudio:a".into());
+    app.add_station();
+    app.stations[1].mic = Some("coreaudio:b".into());
+    app
+}
+
+/// A saved take of 20 s of ticking, in a folder named `name` under a
+/// fresh folder for test `test`.
+fn a_take(test: &str, name: &str) -> PathBuf {
+    let base = std::env::temp_dir().join(format!("otg-take-tab-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let take = base.join(name);
+    std::fs::create_dir_all(&take).unwrap();
+    let cfg = SynthConfig {
+        bph: 28_800,
+        duration_s: 20.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    timegrapher_core::audio::write_wav(&take.join("du.wav"), &audio).unwrap();
+    std::fs::write(
+        take.join("session.toml"),
+        "bph = 28800\n\n[[recording]]\nfile = 'du.wav'\nposition = 'DU'\n",
+    )
+    .unwrap();
+    take
+}
+
+/// Read the take on show whole.
+fn read_whole(app: &mut TimegrapherApp) {
+    let t = Instant::now();
+    while app.bench.recording.batch.is_some() && t.elapsed().as_secs() < 120 {
+        app.poll();
+    }
+    assert!(app.bench.recording.batch.is_none(), "{:?}", app.message);
+}
+
+/// "+" › Open a Take… opens the take in a new tab, shown at once and
+/// named for the take; the station's tab stays as it was. The tab's
+/// hover says it doesn't listen.
+#[test]
+fn a_take_opens_in_a_tab_of_its_own() {
+    let mut app = two();
+    let take = a_take("opens", "2026-12-10 09.17");
+    app.watches_view.view = View::Watches;
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    assert_eq!(app.watches_view.view, View::Bench);
+    assert!(app.bench.take_only);
+    assert!(!app.bench_at(0).take_only, "the station's tab is as it was");
+    assert_eq!(app.bench.take_on_show(), Some(take));
+    assert_eq!(app.tab_name(1), "2026-12-10 09.17");
+    assert_eq!(app.tab_name(0), "Station 1");
+    assert_eq!(
+        app.tab_hint(1),
+        "2026-12-10 09.17 is a take in a tab of its own. It doesn't listen."
+    );
+    assert_eq!(app.bench.recording.device, None, "no microphone of its own");
+}
+
+/// A take some tab already shows opens no second tab: that tab shows.
+#[test]
+fn a_take_already_in_a_tab_shows_that_tab() {
+    let mut app = two();
+    let take = a_take("again", "Again");
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.open_take_tab(take);
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+}
+
+/// Every way to listen refuses on a take's own tab, saying why, and
+/// opens nothing: Listen, Quick Listen (as at launch and from the setup
+/// sheet), a test's New Take, carrying on, and opening the input itself.
+#[test]
+fn a_take_tab_never_opens_a_microphone() {
+    let mut app = two();
+    app.open_take_tab(a_take("refuses", "Refuses"));
+    read_whole(&mut app);
+    let refused = |app: &mut TimegrapherApp, what: &str| {
+        assert!(!app.opening_input(), "{what} opened the input");
+        assert!(!app.running(), "{what} listened");
+        assert_eq!(
+            app.message.as_ref().map(|m| m.0.as_str()),
+            Some(bench::TAKE_TAB_LISTENS_NOT[0]),
+            "{what}"
+        );
+        assert_eq!(app.bench.test.test_ready, None, "{what} set a test up");
+        app.message = None;
+    };
+    app.quick_listen(true);
+    refused(&mut app, "Quick Listen");
+    app.new_take(NewTake::Listen, true);
+    refused(&mut app, "Listen");
+    for kind in [
+        NewTake::Positions,
+        NewTake::Poise,
+        NewTake::Complication,
+        NewTake::PowerReserve,
+    ] {
+        app.new_take(kind, true);
+        refused(&mut app, kind.name());
+    }
+    app.start_microphone();
+    refused(&mut app, "start_microphone");
+    app.resume_microphone();
+    refused(&mut app, "Resume");
+    app.open_input_for(None, OpenFor::Resume);
+    refused(&mut app, "open_input_for");
+    assert!(app.take_on_show().is_some(), "the take stays on show");
+
+    // A station's tab still listens as it did: the refusal is the take
+    // tab's alone.
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    assert_eq!(app.mic_refused(), None);
+}
+
+/// The setup sheet sets up a station's microphone: it doesn't show over
+/// a take's own tab, and listens for nothing there.
+#[test]
+fn the_setup_sheet_waits_while_a_take_tab_shows() {
+    let mut app = two();
+    app.open_take_tab(a_take("sheet", "Sheet"));
+    read_whole(&mut app);
+    app.setup_sheet = true;
+    let ctx = egui::Context::default();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| app.setup_sheet_dialog(ctx));
+    assert!(!app.setup_tried, "the sheet didn't show");
+    assert!(app.setup_sheet, "it shows on a station's tab");
+    assert!(!app.opening_input());
+}
+
+/// No station counts a take's own tab as its bench: with the first
+/// station's tab closed, + offers its microphone to open its tab again,
+/// and the station's microphone is written to the station itself.
+#[test]
+fn no_station_counts_a_take_tab_as_its_bench() {
+    let mut app = two();
+    app.open_take_tab(a_take("skip", "Skip"));
+    read_whole(&mut app);
+    assert_eq!(app.bench.station, 0);
+    app.close_tab(0);
+    assert_eq!(app.bench_count(), 1);
+    assert!(app.bench.take_only);
+    assert!(!app.station_has_bench(0));
+    assert!(app.bench_of_station(0).is_none());
+    assert_eq!(app.plus_pick("coreaudio:a"), tabs::PlusPick::Station(0));
+    *app.station_mic_mut(0) = Some("coreaudio:b".into());
+    assert_eq!(app.stations[0].mic.as_deref(), Some("coreaudio:b"));
+    assert_eq!(app.bench.recording.device, None);
+    assert_eq!(app.station_mic(0), Some("coreaudio:b"));
+    // The first station's tab opens again on its microphone, beside it.
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    assert_eq!(app.bench_count(), 2);
+    assert!(!app.bench.take_only);
+    assert_eq!(app.bench.station, 0);
+}
+
+/// Closing a take's own tab keeps nothing for a station: the first
+/// station's layout and microphone are what its own tab left.
+#[test]
+fn closing_a_take_tab_keeps_nothing_for_a_station() {
+    let mut app = two();
+    app.open_take_tab(a_take("close", "Close"));
+    read_whole(&mut app);
+    let before = (app.stations[0].panes.is_some(), app.stations[0].mic.clone());
+    app.bench.panes_view.show_readings = !app.bench.panes_view.show_readings;
+    app.close_tab(1);
+    assert!(app.confirm.is_none(), "nothing to ask about");
+    assert_eq!((app.bench_count(), app.shown_at), (1, 0));
+    assert!(!app.bench.take_only);
+    assert_eq!(
+        (app.stations[0].panes.is_some(), app.stations[0].mic.clone()),
+        before
+    );
+}
+
+/// Settings › Stations on a take's own tab: every station is another's,
+/// each with its own microphone menu, and no Level group, since nothing
+/// listens there.
+#[test]
+fn settings_on_a_take_tab_list_every_station_as_anothers() {
+    let mut app = two();
+    app.open_take_tab(a_take("settings", "Settings"));
+    read_whole(&mut app);
+    assert_eq!(app.shown_station(), None);
+    assert_eq!(app.mic_label(0), "A Mic");
+    let ctx = themed();
+    let mut page = || {
+        ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.stations_page(ui));
+        })
+    };
+    let _ = page();
+    let painted = painted_text(&page());
+    let text: Vec<&str> = painted.lines().collect();
+    assert_eq!(text.iter().filter(|t| **t == "Remove Station").count(), 2);
+    assert!(!text.iter().any(|t| t.starts_with("Level")), "{text:?}");
+    assert!(!text.contains(&"Show Every Input"), "{text:?}");
+
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    assert_eq!(app.shown_station(), Some(0));
+}
+
+/// A take that fails to open leaves no tab behind: a folder with no
+/// recording in it is refused, its tab goes, and the tab and view shown
+/// before come back (Hugh 157 on #3083).
+#[test]
+fn a_take_that_fails_to_open_leaves_no_tab() {
+    let mut app = two();
+    let empty = a_take("fails", "Take").with_file_name("Holiday Photos");
+    std::fs::create_dir_all(&empty).unwrap();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    app.watches_view.view = View::Watches;
+    app.open_take_tab(empty.clone());
+    let why = format!("There are no WAV or FLAC files in {}.", empty.display());
+    assert_eq!(app.message, Some((why, true)), "it says why");
+    assert_eq!((app.bench_count(), app.shown_at), (2, 0));
+    assert_eq!(app.watches_view.view, View::Watches);
+    assert!(app.benches().all(|b| !b.take_only));
+}
+
+/// Open's question called off (Cancel: "Close without opening
+/// anything") leaves no tab either; a dialog closed with nothing picked
+/// opens none.
+#[test]
+fn a_take_whose_open_is_called_off_leaves_no_tab() {
+    let mut app = two();
+    let take = a_take("cancel", "Outside");
+    let root = take.parent().unwrap().join("Watches");
+    drop(library::Library::create(&root).unwrap());
+    app.use_library(Some(root));
+    // "+" › Open a Take…'s dialog closed with nothing picked.
+    app.open_take_tab_asked();
+    let app = std::sync::Mutex::new(app);
+    assert!(crate::pick::answer(&app, |_, pick| {
+        assert_eq!(pick, Pick::Folder);
+        Vec::new()
+    }));
+    let mut app = app.into_inner().unwrap();
+    assert_eq!(app.bench_count(), 1);
+    // A take from outside the watches: Open asks first, the tab waits.
+    app.open_take_tab(take);
+    assert!(app.bench.keeping.open_ask.is_some());
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    app.take_tab_settled();
+    assert_eq!(app.bench_count(), 2, "it waits on the question");
+    // Cancel, as the question's own button does it.
+    app.bench.keeping.open_ask = None;
+    app.keep_cancelled();
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (1, 0));
+    assert!(!app.bench.take_only);
+}
+
+/// A take's tab stays while it shows its take, and forgets the tab to go
+/// back to once it has.
+#[test]
+fn a_take_tab_that_opened_stays() {
+    let mut app = two();
+    app.open_take_tab(a_take("stays", "Stays"));
+    read_whole(&mut app);
+    app.take_tab_settled();
+    assert_eq!(app.bench.back_to, None);
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+}
+
+/// A take tab's refusal goes when another tab shows: it isn't true of a
+/// station's tab (Walter 192 on #3083).
+#[test]
+fn a_take_tabs_refusal_goes_with_it() {
+    let mut app = two();
+    app.open_take_tab(a_take("message", "Message"));
+    read_whole(&mut app);
+    app.new_take(NewTake::Positions, true);
+    assert_eq!(
+        app.message.as_ref().map(|m| m.0.as_str()),
+        Some(bench::TAKE_TAB_LISTENS_NOT[0])
+    );
+    app.tab_pressed(tabs::TabPress::Bench(0));
+    assert_eq!(app.message, None);
+    // Another message stays as it was.
+    app.info_msg("Saved".into());
+    app.tab_pressed(tabs::TabPress::Bench(1));
+    assert_eq!(app.message.as_ref().map(|m| m.0.as_str()), Some("Saved"));
+}
+
+/// New Session is greyed on a take's own tab, saying how to close it, so
+/// it leaves no empty tab named for the take (Walter 192 on #3083).
+#[test]
+fn new_session_is_greyed_on_a_take_tab() {
+    let mut app = two();
+    app.open_take_tab(a_take("session", "Session"));
+    read_whole(&mut app);
+    assert!(app.bench.recording.live.is_some(), "a take opened has one");
+    assert!(!app.menu_enabled(MenuCommand::NewSession));
+    let ctx = egui::Context::default();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        app.run_menu_command(ctx, MenuCommand::NewSession)
+    });
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    assert!(app.take_on_show().is_some(), "the take stays on show");
+}
+
+/// A take's tab left alone (its station's tab closed) has no ×: New
+/// Session's greyed hover and the refusal send the user to + for a
+/// microphone, never to a × or a station's tab that isn't there (Hugh 157
+/// on #3083). With another tab open, they say as before.
+#[test]
+fn a_take_tab_alone_points_to_plus() {
+    let mut app = two();
+    app.open_take_tab(a_take("alone", "Alone"));
+    read_whole(&mut app);
+    assert_eq!(
+        app.new_session_off(),
+        "This tab shows only its take. To close it, use × on the tab."
+    );
+    assert_eq!(
+        app.mic_refused(),
+        Some(
+            "This tab shows a take and has no microphone. To listen, pick a station's tab or a \
+             microphone in +."
+        )
+    );
+    app.close_tab(0);
+    assert_eq!(app.bench_count(), 1);
+    assert!(app.bench.take_only);
+    assert_eq!(
+        app.new_session_off(),
+        "This tab shows only its take. To listen, pick a microphone in +."
+    );
+    app.quick_listen(true);
+    assert_eq!(
+        app.message.as_ref().map(|m| m.0.as_str()),
+        Some("This tab shows a take and has no microphone. To listen, pick a microphone in +.")
+    );
+    // A station's tab opened from +: the lone refusal goes with it too.
+    app.plus_picked(app.plus_pick("coreaudio:a"));
+    assert!(!app.bench.take_only);
+    assert_eq!(app.message, None);
+    assert_eq!(
+        app.new_session_off(),
+        "Nothing to clear yet: listen to a watch or open a recording first"
+    );
+}
+
+/// Two inputs and a Watches folder holding one take, opened in a tab of
+/// its own: Station 1's tab, then the take's, on show.
+fn take_in_watches(test: &str) -> (TimegrapherApp, PathBuf) {
+    let mut app = two();
+    let outside = a_take(test, "In Watches");
+    let root = outside.parent().unwrap().join("Watches");
+    let unsorted = library::Library::create(&root)
+        .unwrap()
+        .unsorted_dir()
+        .unwrap();
+    std::fs::create_dir_all(&unsorted).unwrap();
+    let take = unsorted.join("In Watches");
+    std::fs::rename(&outside, &take).unwrap();
+    app.use_library(Some(root));
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    assert!(
+        app.bench.keeping.open_ask.is_none(),
+        "in the watches: no question"
+    );
+    assert_eq!(app.take_on_show(), Some(take.clone()));
+    (app, take)
+}
+
+/// A take's tab whose take is let go later goes too, as × closes it: by
+/// "No Watch (Quick Listen)" picked on its watch line (Walter 192).
+#[test]
+fn a_take_let_go_by_the_watch_line_takes_its_tab() {
+    let (mut app, _) = take_in_watches("line");
+    app.line_pick(None, true);
+    assert_eq!(app.take_on_show(), None, "the pick let the take go");
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (1, 0));
+    assert!(!app.bench.take_only);
+}
+
+/// A take's tab not on show whose take is let go goes too, and the tab
+/// and view on show stay.
+#[test]
+fn a_take_tab_not_on_show_goes_without_moving_the_view() {
+    let (mut app, _) = take_in_watches("hidden");
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.tab_pressed(tabs::TabPress::Bench(2));
+    app.tab_pressed(tabs::TabPress::Watches);
+    app.with_bench(1, TimegrapherApp::new_session);
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    assert_eq!(app.bench.station, 1);
+    assert_eq!(app.watches_view.view, View::Watches);
+    assert!(app.benches().all(|b| !b.take_only));
+}
+
+/// The take a tab shows deleted from Watches: the take is let go and its
+/// tab goes, never left empty and named for it (Vernon 259).
+#[test]
+fn a_take_deleted_from_watches_leaves_no_empty_tab() {
+    let (mut app, take) = take_in_watches("delete");
+    app.answer_take_ask(watches::Ask::Delete {
+        take: take.clone(),
+        bytes: 0,
+    });
+    app.take_tab_settled();
+    assert!(!take.exists(), "{:?}", app.message);
+    assert_eq!((app.bench_count(), app.shown_at), (1, 0));
+    assert!(!app.bench.take_only);
+}
+
+/// A take's tab left alone, its take let go: the app always holds a
+/// bench, so it becomes the first station's tab.
+#[test]
+fn a_lone_take_tab_let_go_becomes_the_first_stations() {
+    let (mut app, _) = take_in_watches("lone");
+    app.close_tab(0);
+    assert_eq!(app.bench_count(), 1);
+    app.new_session();
+    app.take_tab_settled();
+    assert_eq!(app.bench_count(), 1);
+    assert!(!app.bench.take_only);
+    assert_eq!(app.bench.station, 0);
+    assert_eq!(app.bench.recording.device.as_deref(), Some("coreaudio:a"));
+    assert_eq!(app.tab_name(0), "Station 1");
+    assert_eq!(app.mic_refused(), None);
+}
+
+/// A take's tab with a question still asked on it (here: whether to open
+/// a recording over it) waits for the answer before it goes.
+#[test]
+fn a_take_tab_waits_on_a_question_asked_on_it() {
+    let mut app = two();
+    let take = a_take("asked", "Asked");
+    app.open_take_tab(take.clone());
+    read_whole(&mut app);
+    app.new_session();
+    app.confirm = Some(Confirm::Open {
+        path: take,
+        no_watch: false,
+    });
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    app.confirm = None;
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (1, 0));
+}
+
+/// Stop while a take is still being read whole keeps nothing of it, on
+/// a station's tab as on a take's (Vernon 259 asked): the read is called
+/// off, so a take's tab goes and the tab and view before it come back,
+/// as for Cancel.
+#[test]
+fn stop_during_a_take_tabs_first_read_calls_the_open_off() {
+    // On a station's tab, Stop during the read leaves nothing on show.
+    let mut app = two();
+    let take = a_take("stop", "Stopped");
+    app.open_recording(&take, false);
+    assert!(app.bench.recording.batch.is_some(), "still reading");
+    app.stop();
+    assert_eq!(app.take_on_show(), None);
+    assert!(app.bench.recording.live.is_none(), "nothing read is kept");
+    // On a take's tab, the same: the open is called off.
+    app.watches_view.view = View::Watches;
+    app.open_take_tab(take);
+    assert!(app.bench.recording.batch.is_some(), "still reading");
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    app.stop();
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (1, 0));
+    assert_eq!(app.watches_view.view, View::Watches);
+}
+
+/// On a take's own tab the Listen button is greyed: a press does
+/// nothing, where a take opened on a station's tab asks to close it.
+#[test]
+fn listen_is_greyed_on_a_take_tab() {
+    let mut app = two();
+    app.open_take_tab(a_take("listen", "Listen"));
+    read_whole(&mut app);
+    let ctx = themed();
+    let frame = |app: &mut TimegrapherApp, t: f64, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            time: Some(t),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.listen_go(ui, None));
+        });
+    };
+    let at = egui::pos2(8.0 + LISTEN_BUTTON / 2.0, 8.0 + LISTEN_BUTTON / 2.0);
+    let press = vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        },
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        },
+    ];
+    app.message = None;
+    frame(&mut app, 0.0, Vec::new());
+    frame(&mut app, 1.0, Vec::new());
+    frame(&mut app, 2.0, press.clone());
+    assert_eq!(app.confirm, None, "greyed: the press did nothing");
+    assert!(app.message.is_none() && !app.opening_input());
+    // The same press with the take as a station's would ask first.
+    app.bench.take_only = false;
+    frame(&mut app, 3.0, Vec::new());
+    frame(&mut app, 4.0, press);
+    assert_eq!(app.confirm, Some(Confirm::CloseToListen(false)));
+}
+
+/// Watches' New Take on a take's own tab starts on a free station
+/// (#1862, M9); with none free it is greyed with the refusal as its
+/// reason, beside its title as the Bench's busy reason is.
+#[test]
+fn new_take_is_greyed_on_a_take_tab() {
+    let mut app = two();
+    assert_eq!(app.new_take_why(), None);
+    app.open_take_tab(a_take("newtake", "New Take"));
+    read_whole(&mut app);
+    assert_eq!(app.new_take_why(), None, "the first station is free");
+    app.stations[1].mic = None;
+    let base = std::env::temp_dir().join(format!("otg-take-tab-newtake-in-{}", std::process::id()));
+    let _tx = app.with_bench(0, |a| super::tests::queued_capture(a, &base));
+    assert_eq!(
+        app.new_take_why().as_deref(),
+        Some(bench::TAKE_TAB_LISTENS_NOT[0])
+    );
+}
+
+/// The close question names the tab: a take's own tab by its take.
+#[test]
+fn the_close_question_names_a_take_tab_by_its_take() {
+    let mut app = two();
+    app.open_take_tab(a_take("close-text", "2026-12-10 09.17"));
+    read_whole(&mut app);
+    assert!(
+        app.close_bench_text()
+            .starts_with("2026-12-10 09.17 is listening."),
+        "{}",
+        app.close_bench_text()
+    );
+}
+
+/// A take a station's tab saved into and holds, stopped (not on show as
+/// opened), opens no second tab: that tab shows.
+#[test]
+fn a_take_a_station_tab_holds_shows_that_tab() {
+    let mut app = two();
+    let take = a_take("held", "Held");
+    let m = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(1.0, take.clone(), m);
+    assert_eq!(app.take_on_show(), None);
+    assert_eq!(app.take_held(), Some(take.clone()));
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    assert_eq!(app.shown_at, 1);
+    app.open_take_tab(take);
+    assert_eq!((app.bench_count(), app.shown_at), (2, 0));
+}
+
+/// A take's tab starts with the panes laid out as the bench on show had
+/// them.
+#[test]
+fn a_take_tab_copies_the_panes_on_show() {
+    let mut app = two();
+    let shown = !app.bench.panes_view.show_readings;
+    app.bench.panes_view.show_readings = shown;
+    app.open_take_tab(a_take("panes", "Panes"));
+    read_whole(&mut app);
+    assert_eq!(app.bench.panes_view.show_readings, shown);
+}

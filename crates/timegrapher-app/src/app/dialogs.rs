@@ -211,7 +211,7 @@ impl TimegrapherApp {
     /// Stop and Close does with its sound, by [`Self::bench_exit`]'s own
     /// rule ([`Self::exit_keeps`]).
     pub(super) fn close_bench_text(&self) -> String {
-        let name = self.station_title(self.bench.station);
+        let name = self.tab_name(self.shown_at);
         let unsaved = length_text(self.unsaved_s());
         let kept = if self.streams() {
             " The take keeps all it has recorded.".to_string()
@@ -352,7 +352,12 @@ impl TimegrapherApp {
     /// steps, listening all the while so the meter moves. Done keeps
     /// listening; Not Now stops, and the sheet doesn't come back by itself.
     pub(super) fn setup_sheet_dialog(&mut self, ctx: &egui::Context) {
-        if !self.setup_sheet || self.bench.keeping.open_ask.is_some() || self.confirm.is_some() {
+        // It sets up a station's microphone: not over a take's own tab.
+        if !self.setup_sheet
+            || self.bench.keeping.open_ask.is_some()
+            || self.confirm.is_some()
+            || self.mic_refused().is_some()
+        {
             return;
         }
         // Listen as soon as the sheet shows, once: a failure says why in

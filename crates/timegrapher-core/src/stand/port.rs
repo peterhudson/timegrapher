@@ -1,7 +1,10 @@
 //! Stand controllers: the USB serial boards that drive a stand's servos
 //! (the URT-2 on the reference stand, #3030), listed and opened at the
 //! servo bus rate. With `OTG_SIM_STAND` set, simulated controllers are
-//! listed too, so stand screens and tests run without hardware.
+//! listed too, so stand screens and tests run without hardware. With
+//! `OTG_STAND_NO_USB` set, real USB boards are left out of the list, so a
+//! test on a computer with a stand plugged in (the CI workstation) sees
+//! only its simulated controllers.
 //!
 //! A controller is known by its USB serial number, or by its port path
 //! when it reports none (#3030, "Identity"): the serial number follows
@@ -29,6 +32,11 @@ pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_millis(100);
 /// The environment variable that lists simulated controllers: a count,
 /// 1 to [`MAX_SIM_CONTROLLERS`]; any other value that isn't empty gives one.
 pub(crate) const SIM_ENV: &str = "OTG_SIM_STAND";
+
+/// The environment variable that, set to any value but empty, leaves real
+/// USB boards out of [`list`]: tests use it so a board plugged into the
+/// computer running them doesn't make "the only controller" ambiguous.
+pub(crate) const NO_USB_ENV: &str = "OTG_STAND_NO_USB";
 
 /// The most simulated controllers [`SIM_ENV`] asks for.
 pub(crate) const MAX_SIM_CONTROLLERS: usize = 8;
@@ -86,12 +94,16 @@ impl std::fmt::Display for PortError {
 
 impl std::error::Error for PortError {}
 
-/// The USB serial ports on this computer, then the simulated controllers
-/// `OTG_SIM_STAND` asks for. Ports that aren't USB (a built-in COM port,
+/// The USB serial ports on this computer (none with `OTG_STAND_NO_USB`
+/// set), then the simulated controllers `OTG_SIM_STAND` asks for. Ports that aren't USB (a built-in COM port,
 /// Bluetooth) are left out: a stand controller is a USB board.
 pub(crate) fn list() -> Result<Vec<ControllerInfo>, PortError> {
-    let ports = serialport::available_ports().map_err(|e| PortError::List(e.to_string()))?;
-    let mut out = usb_controllers(ports);
+    let mut out = if usb_left_out(std::env::var(NO_USB_ENV).ok().as_deref()) {
+        Vec::new()
+    } else {
+        let ports = serialport::available_ports().map_err(|e| PortError::List(e.to_string()))?;
+        usb_controllers(ports)
+    };
     out.extend(sim_controllers(sim_count(
         std::env::var(SIM_ENV).ok().as_deref(),
     )));
@@ -141,6 +153,11 @@ fn usb_ports(ports: Vec<serialport::SerialPortInfo>) -> Vec<ControllerInfo> {
             _ => None,
         })
         .collect()
+}
+
+/// Whether the value of `OTG_STAND_NO_USB` leaves real USB boards out.
+fn usb_left_out(value: Option<&str>) -> bool {
+    value.is_some_and(|v| !v.trim().is_empty())
 }
 
 /// How many simulated controllers the value of `OTG_SIM_STAND` asks for.

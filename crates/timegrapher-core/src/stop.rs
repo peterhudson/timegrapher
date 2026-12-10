@@ -12,8 +12,9 @@
 //! `{"dial_deg": 22.5, "code": "12H45"}`; a typed stop its name and
 //! angles, `{"name": "Wrist Out", "tilt_deg": 30.0, "rotation_deg": 90.0}`.
 //!
-//! The app's My List, Stops 8 / 12 / 16 and the table over a list call
-//! these (#3062 steps A1, A2); until then only tests do.
+//! The app's stand thread asks its stand to turn to a `Stop` (#3062,
+//! step A1a). The app's My List, Stops 8 / 12 / 16 and the table over a
+//! list call the rest (steps A1b, A1c, A2); until then only tests do.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use crate::position_names::{self, PositionNames, QUARTERS};
@@ -36,7 +37,7 @@ pub(crate) const POISE_STOPS: [usize; 3] = [8, 12, 16];
 
 /// A stop a test measures.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Stop {
+pub enum Stop {
     /// One of the named positions.
     Position(Position),
     /// Upright with this many quarter hours from 12 at the top, on no
