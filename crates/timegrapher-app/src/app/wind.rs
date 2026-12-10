@@ -122,7 +122,9 @@ impl TimegrapherApp {
     /// already listening leaves that take no wind, as a full wind after it
     /// began gives none (Norm on #1935: never moved earlier to fill one).
     pub(super) fn started_from_full_wind(&mut self, fresh: bool) {
-        if START_SETS_FULL_WIND {
+        // A plan's steps keep the wind Start Plan set (#3062): a Full
+        // Wind step later in the plan is not wound again.
+        if START_SETS_FULL_WIND && !self.plan_running() {
             self.bench.take.wind.before_test = Some(BeforeTest {
                 wound: self.bench.take.wind.wound_at,
                 watch: self

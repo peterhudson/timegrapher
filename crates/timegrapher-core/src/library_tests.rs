@@ -355,6 +355,27 @@ fn only_an_empty_watch_is_taken_back() {
     fs::remove_dir_all(base).unwrap();
 }
 
+/// A watch with a test plan's run in it is not empty: Remove never takes
+/// the run with it (Felix 41 on #3068).
+#[test]
+fn a_watch_with_a_plan_run_is_not_taken_back() {
+    let base = scratch("remove-runs");
+    let root = base.join("Timegrapher Data");
+    let mut lib = Library::create(&root).unwrap();
+    lib.add(&Watch::new("Planned")).unwrap();
+    let w = lib.find("Planned").unwrap();
+    let (id, dir) = (w.watch.id.clone(), w.dir.clone());
+    let runs = dir.join(crate::plan::store::RUNS);
+    fs::create_dir_all(&runs).unwrap();
+    fs::write(runs.join("0123456789abcdef.json"), "{}").unwrap();
+    let err = lib.remove_empty(&id).unwrap_err();
+    assert_eq!(err, "\"Planned\" has test plan runs in it");
+    assert!(runs.is_dir(), "the run is kept");
+    fs::remove_dir_all(runs).unwrap();
+    lib.remove_empty(&id).unwrap();
+    fs::remove_dir_all(base).unwrap();
+}
+
 /// A take folder's name gives its start when it begins as the app and
 /// `timegrapher record` name a take, on a real minute (#1272).
 #[test]

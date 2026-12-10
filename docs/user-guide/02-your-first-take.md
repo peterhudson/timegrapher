@@ -46,7 +46,7 @@ starts listening at once, so you can see the watch as you set it up.
   virtual microphone, so **Input Level** reads "Not adjustable here" and
   the peak sits below the band. On your microphone, raise the level until
   the peaks sit in the band.
-- You can change all of this later in **Settings > Microphone**.
+- You can change all of this later in **Settings > Stations**.
   [Setting Up the Microphone](03-setting-up-the-microphone.md) explains
   each control.
 

@@ -468,6 +468,7 @@ impl TimegrapherApp {
         self.put_take_breaks(None, None);
         self.bench.take.masking = false;
         self.bench.take.brush = None;
+        self.bench.take.plan_link = None;
         self.clear_trends();
         self.let_sound_and_test_go();
         self.bench.test.positions_take = false;
@@ -1303,6 +1304,7 @@ impl TimegrapherApp {
             lift_known: Some(self.lift_known()),
             escapement: self.bench.take.escapement_set,
             usb_whine: (!self.bench.take.usb_whine.is_off()).then_some(self.bench.take.usb_whine),
+            plan_run: self.bench.take.plan_link.clone(),
             ..Default::default()
         };
         if let Some(w) = self.cal.custom_wheels(&self.bench.take.calibre) {
@@ -1406,6 +1408,8 @@ impl TimegrapherApp {
         if let Some(w) = &m.watch {
             self.bench.take.watch = w.clone();
         }
+        // Saved again, a plan's take still names its run.
+        self.bench.take.plan_link = m.plan_run.clone();
         if let Some(c) = &m.calibre {
             let wheels: Vec<(String, f64)> =
                 m.wheels.iter().map(|(n, &p)| (n.clone(), p)).collect();

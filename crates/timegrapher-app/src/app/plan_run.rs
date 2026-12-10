@@ -1,0 +1,702 @@
+//! Running a test plan (#3062, A4): Start Plan on the Listen card starts
+//! the plan set up on the Bench, and each frame the runner asks core what
+//! comes next ([`plan::next`]) and does it: a Positions Test or a Dynamic
+//! Poise through the bench's guided test, its stand turning the watch as
+//! for any test (#3052); a Hold a Position by the stand turning the watch
+//! there, torque off, and a take listening until its time is up; a 24
+//! Hours After step waiting for its time. Each step keeps its own take in
+//! the watch, its session file naming the run ([`plan::PlanLink`]), and
+//! the run file in the watch's folder notes when each step began and
+//! ended and which take it kept ([`plan::store`]). Stop Plan… asks first;
+//! stopping keeps every step's take.
+//!
+//! What a plan does next, when a step is due, every word and every row's
+//! state are core's; this only runs the steps. The guided test's own
+//! clock (Settling, Measuring, Turn) stays in the app, as for a test
+//! started by hand.
+
+use super::*;
+use std::path::PathBuf;
+use timegrapher_core::plan::{self, store, Next, Run, Step, Wind};
+
+/// Start Plan's hover, greyed, with no watch picked: each step's take is
+/// kept with a watch, and so is the run.
+pub(super) const NEEDS_WATCH: &str =
+    "A plan keeps each step's take with a watch: pick the watch in Watches first";
+
+/// Start Plan's hover, greyed, for a plan with a step this build doesn't
+/// run yet: a Run Down (A5) or a Dynamic Poise of 12 or 16 stops (A2).
+pub(super) const NOT_YET: &str =
+    "This build runs Positions Test, Hold a Position and 8-stop Dynamic Poise steps. Run Down \
+     and 12 or 16 stops come in a later build";
+
+/// The step a plan runs now, as the app runs it.
+enum Doing {
+    /// A Positions Test or a Dynamic Poise: the bench's guided test.
+    Test { i: usize },
+    /// A Hold a Position: the stand turning the watch there (`stand`),
+    /// then a take listening until core's time is up; `ending` once
+    /// listening was stopped for it, its take being kept.
+    Hold {
+        i: usize,
+        stand: Option<stand_turn::TestStand>,
+        ending: bool,
+    },
+}
+
+impl Doing {
+    fn step(&self) -> usize {
+        match self {
+            Doing::Test { i } | Doing::Hold { i, .. } => *i,
+        }
+    }
+}
+
+/// A plan running on a bench, from Start Plan until a new plan is set up:
+/// its run as last written, where that is kept, and the step under way.
+pub(super) struct Running {
+    pub(super) run: Run,
+    /// The run file, in the watch's `plan-runs/`.
+    path: PathBuf,
+    /// The watch's folder, and its name for the pane and status bar.
+    watch_dir: PathBuf,
+    pub(super) watch: String,
+    doing: Option<Doing>,
+    /// Stop Plan pressed at this Unix second, the run not yet noting it:
+    /// the step's take is still being kept.
+    stopping: Option<f64>,
+    /// Stop Plan… pressed on the Listen card, its question open.
+    pub(super) stop_ask: bool,
+    /// Why the plan stopped on its own (a stand, no pair), said once the
+    /// stop is noted, after the take under way is saved, so the save's
+    /// own words don't hide it.
+    stop_why: Option<String>,
+    /// That reason once the stop is noted, for the pane to keep showing.
+    stopped_why: Option<String>,
+}
+
+impl Running {
+    /// Why the plan stopped on its own, once noted; none for Stop Plan.
+    pub(super) fn stopped_why(&self) -> Option<&str> {
+        self.stopped_why.as_deref()
+    }
+
+    /// Move Watches… moved the folder `from` to `to`: the run file and
+    /// the watch's folder are where the move put them.
+    pub(super) fn moved(&mut self, from: &std::path::Path, to: &std::path::Path) {
+        for p in [&mut self.path, &mut self.watch_dir] {
+            if let Ok(rest) = p.strip_prefix(from) {
+                *p = to.join(rest);
+            }
+        }
+    }
+}
+
+/// Now, Unix seconds, as the runner's frames read it: in a test on this
+/// thread, the test's clock where it set one ([`tests::CLOCK`]).
+pub(super) fn plan_clock() -> f64 {
+    #[cfg(test)]
+    if let Some(t) = tests::CLOCK.with(std::cell::Cell::get) {
+        return t;
+    }
+    guided::unix_now()
+}
+
+/// Why the plan stopped when its input went with no error of its own.
+pub(super) const INPUT_LOST: &str = "The input stopped or didn't open.";
+
+/// The plan stopping because its stand couldn't turn the watch, `why`
+/// as the stand gives it, for a hold and a test step alike: the outcome
+/// on the first line, which the status bar shows (Hugh 160 on #3095).
+pub(super) fn stand_stopped(why: &str) -> String {
+    format!(
+        "{}\nThe stand couldn't turn the watch: {why}.",
+        plan::words::PLAN_STOPPED
+    )
+}
+
+/// `unix` seconds as a run file keeps a time, UTC.
+fn utc_of(unix: f64) -> String {
+    timegrapher_core::recorder::utc(
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(unix.max(0.0)),
+    )
+}
+
+/// Whether this build runs every step of `p`: no Run Down (A5), and a
+/// Dynamic Poise only of 8 stops (A2).
+fn runs_every_step(p: &plan::Plan) -> bool {
+    p.steps.iter().all(|s| match s {
+        Step::RunDown { .. } => false,
+        Step::DynamicPoise { stops } => *stops == plan::POISE_STOPS[0],
+        _ => true,
+    })
+}
+
+impl TimegrapherApp {
+    /// Why Start Plan can't start the plan set up, if it can't.
+    /// In this order (Hugh 160 on #3095): no stand; a 24 Hours After
+    /// step with no Full Wind Positions Test before it to pair with; a
+    /// step this build doesn't run; no watch picked.
+    pub(super) fn start_plan_why_not(&self) -> Option<String> {
+        if self.station().stand.is_none() {
+            return Some(plan::words::NEEDS_STAND.into());
+        }
+        if let Some(i) = self.plan_picked().and_then(plan::first_unpaired) {
+            return Some(plan::words::needs_full_wind_hover(i));
+        }
+        if !self.plan_picked().is_some_and(runs_every_step) {
+            return Some(NOT_YET.into());
+        }
+        if self.open_watch().is_none() {
+            return Some(NEEDS_WATCH.into());
+        }
+        None
+    }
+
+    /// Start Plan: the plan set up starts now on the watch picked, wound
+    /// fully now, and its first step begins.
+    pub(super) fn start_plan(&mut self) {
+        self.start_plan_at(plan_clock());
+    }
+
+    /// [`Self::start_plan`] at `now`, Unix seconds.
+    pub(super) fn start_plan_at(&mut self, now: f64) {
+        if self.ready_test() != Some(NewTake::TestPlan) || self.start_plan_why_not().is_some() {
+            return;
+        }
+        let (Some(p), Some(w)) = (self.plan_picked().cloned(), self.open_watch().cloned()) else {
+            return;
+        };
+        // Not into a library being moved: asked again once it is.
+        if self.moving_refuses(&w.dir) {
+            return;
+        }
+        let at = utc_of(now);
+        let made = Run::new(store::new_run_id(), &w.watch.id, &p, &at, None).and_then(|run| {
+            let path = store::create_run(&w.dir, &run)?;
+            Ok((run, path))
+        });
+        let (run, path) = match made {
+            Ok(r) => r,
+            Err(e) => return self.error(format!("Couldn't start the plan: {e}")),
+        };
+        applog::info(&format!("test plan \"{}\" started", p.name.trim()));
+        self.bench.test.test_ready = None;
+        // The before-start line asks for a full wind: the watch is wound
+        // now, and every step's take counts its hours from here.
+        self.set_wound(Some(now));
+        self.bench.test.plan_run = Some(Running {
+            run,
+            path,
+            watch_dir: w.dir.clone(),
+            watch: w.watch.name.clone(),
+            doing: None,
+            stopping: None,
+            stop_why: None,
+            stopped_why: None,
+            stop_ask: false,
+        });
+        self.plan_tick_at(now);
+    }
+
+    /// Whether a plan runs on this bench: started, not stopped, with a
+    /// step to come or under way.
+    pub(super) fn plan_running(&self) -> bool {
+        self.plan_running_at(plan_clock())
+    }
+
+    fn plan_running_at(&self, now: f64) -> bool {
+        self.bench.test.plan_run.as_ref().is_some_and(|r| {
+            r.stopping.is_none() && (r.doing.is_some() || plan::next(&r.run, now) != Next::Done)
+        })
+    }
+
+    /// The step the plan running is at (from 0): the one under way, else
+    /// the one it waits for.
+    pub(super) fn plan_step(&self) -> Option<usize> {
+        let r = self.bench.test.plan_run.as_ref()?;
+        if let Some(d) = &r.doing {
+            return Some(d.step());
+        }
+        match plan::next(&r.run, plan_clock()) {
+            Next::Start(i) | Next::Running(i) | Next::End(i) | Next::Wait { step: i, .. } => {
+                Some(i)
+            }
+            Next::Done => None,
+        }
+    }
+
+    /// Follow the plan running on this bench, each frame, shown or not.
+    pub(super) fn plan_tick(&mut self) {
+        self.plan_tick_at(plan_clock());
+    }
+
+    /// [`Self::plan_tick`] at `now`, Unix seconds.
+    pub(super) fn plan_tick_at(&mut self, now: f64) {
+        if self.bench.test.plan_run.is_none() {
+            return;
+        }
+        // While Move Watches… moves its watch, the run waits: nothing
+        // is written to its file and no step starts or ends until it is
+        // where the move put it (Felix 46 on #3095).
+        if self
+            .bench
+            .test
+            .plan_run
+            .as_ref()
+            .is_some_and(|r| self.moving_holds(&r.path))
+        {
+            return;
+        }
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return;
+        };
+        if r.stopping.is_some() {
+            return self.finish_stop();
+        }
+        match r.doing.take() {
+            Some(Doing::Test { i }) => self.follow_plan_test(i, now),
+            Some(Doing::Hold { i, stand, ending }) => self.follow_plan_hold(i, stand, ending, now),
+            None => {
+                if let Next::Start(i) = plan::next(&r.run, now) {
+                    self.begin_plan_step(i, now);
+                }
+            }
+        }
+    }
+
+    /// The guided test of step `i`: ended, its take kept, the step ends.
+    fn follow_plan_test(&mut self, i: usize, now: f64) {
+        self.plan_wind_h(i);
+        // The stand stopped part way (a limit, the encoder's seam, its
+        // controller gone): the test would wait for a hand, but nobody is
+        // watching a plan, so it stops saying why, as a hold's does
+        // (Walter 196 on #3095). The take so far is kept.
+        let fault = (self.bench.test.guided.as_ref())
+            .filter(|g| g.readings.is_none())
+            .and_then(|g| g.stand_fault.clone());
+        if let Some(why) = fault {
+            self.plan_doing(Doing::Test { i });
+            return self.stop_plan_because(now, stand_stopped(&why));
+        }
+        let begun = self.bench.test.guided.is_some();
+        // The input didn't open for the test (unplugged, busy): it never
+        // begins, so the plan stops saying why (Vernon 265 on #3095).
+        if !begun && self.plan_input_lost() {
+            return self.stop_plan_because(now, self.input_stopped());
+        }
+        let ended = begun && !self.guided_running() && !self.running() && !self.plan_saving();
+        if ended {
+            self.end_plan_step(i, now);
+        } else if let Some(r) = self.bench.test.plan_run.as_mut() {
+            r.doing = Some(Doing::Test { i });
+        }
+    }
+
+    /// A 24 Hours After step `i`'s test records its hours from the run's
+    /// wind to when the step began, not from its pair's start (Norm 175
+    /// Q5, Norm 190 on #3095): one rule, core's.
+    fn plan_wind_h(&mut self, i: usize) {
+        let Some(r) = self.bench.test.plan_run.as_ref() else {
+            return;
+        };
+        let Some(h) = r.run.began_unix(i).map(|b| r.run.wind_h_at(b)) else {
+            return;
+        };
+        if let Some((_, wind_h)) = self
+            .bench
+            .test
+            .guided
+            .as_mut()
+            .and_then(|g| g.full.as_mut())
+        {
+            *wind_h = h;
+        }
+    }
+
+    /// Step `i`, a Hold a Position: the stand turning the watch there,
+    /// then listening, until core says its time is up.
+    fn follow_plan_hold(
+        &mut self,
+        i: usize,
+        mut stand: Option<stand_turn::TestStand>,
+        mut ending: bool,
+        now: f64,
+    ) {
+        if let Some(s) = stand.as_mut() {
+            match s.answer() {
+                None => {}
+                Some(Ok(())) => {
+                    // There: the stand let go, torque off, before the take
+                    // starts, so nothing moves while it listens.
+                    stand = None;
+                    self.plan_take(i);
+                    if let Some(p) = self.plan_held(i) {
+                        self.set_position(p);
+                    }
+                    self.start_microphone();
+                }
+                Some(Err(why)) => {
+                    drop(stand);
+                    return self.stop_plan_because(now, stand_stopped(&why));
+                }
+            }
+        } else if !ending && self.plan_input_lost() {
+            // The hold's take didn't open, or its input went: an hour
+            // with nothing recorded is no hold (Vernon 265 on #3095).
+            return self.stop_plan_because(now, self.input_stopped());
+        } else if !ending {
+            let due = self
+                .bench
+                .test
+                .plan_run
+                .as_ref()
+                .is_some_and(|r| plan::next(&r.run, now) == Next::End(i));
+            if due {
+                ending = true;
+                self.stop_listening();
+            }
+        } else if !self.running() && !self.plan_saving() {
+            return self.end_plan_step(i, now);
+        }
+        if let Some(r) = self.bench.test.plan_run.as_mut() {
+            r.doing = Some(Doing::Hold { i, stand, ending });
+        }
+    }
+
+    /// Whether nothing listens for the step under way and nothing will:
+    /// no take running, no input opening, no Microphone question open (a
+    /// question waits for a hand, it hasn't failed).
+    fn plan_input_lost(&self) -> bool {
+        !self.running()
+            && !self.opening_input()
+            && self.confirm != Some(Confirm::Microphone)
+            && self.bench.test.guided_after_ask.is_none()
+    }
+
+    /// The plan stopping because its input didn't open or went: why, on
+    /// the line after the outcome, from the input's own fault (its open
+    /// failing, else the recording's), never the status bar's last
+    /// message, which may be about something else (Hugh 160 on #3095).
+    pub(super) fn input_stopped(&self) -> String {
+        let why = (self.bench.recording.input_fault.clone())
+            .or_else(|| (self.bench.session.recording_fault()).map(|f| f.description()))
+            .unwrap_or_else(|| INPUT_LOST.into());
+        format!("{}\n{why}", plan::words::PLAN_STOPPED)
+    }
+
+    /// Whether a save is still being written, or asks wait on one: a
+    /// step's take is noted only once it is kept. Says nothing, unlike
+    /// [`Self::saving_busy`], since it is asked each frame.
+    pub(super) fn plan_saving(&self) -> bool {
+        !self.bench.keeping.after_save.is_empty() || self.bench.keeping.saving.is_some()
+    }
+
+    /// The position step `i` holds, as the app names it.
+    fn plan_held(&self, i: usize) -> Option<Position> {
+        let r = self.bench.test.plan_run.as_ref()?;
+        Position::of_core(r.run.plan.steps.get(i)?.held()?)
+    }
+
+    /// A new take for step `i`: the take before is kept already, so the
+    /// Bench is cleared for it, and its session file names the run.
+    fn plan_take(&mut self, i: usize) {
+        self.take_setup();
+        self.bench.test.guided = None;
+        self.bench.test.test_ready = None;
+        let link = self.bench.test.plan_run.as_ref().map(|r| r.run.link(i));
+        self.bench.take.plan_link = link;
+    }
+
+    /// Step `i` begins at `now`: noted in the run, then run.
+    fn begin_plan_step(&mut self, i: usize, now: f64) {
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return;
+        };
+        let at = utc_of(now);
+        match store::update_run(&r.path, |run| run.begin(i, &at)) {
+            Ok(run) => r.run = run,
+            Err(e) => {
+                self.error(format!("Couldn't note the plan's step {}: {e}", i + 1));
+                return self.stop_plan_at(now);
+            }
+        }
+        let step = r.run.plan.steps[i].clone();
+        applog::info(&format!(
+            "test plan: step {} begins, {}",
+            i + 1,
+            plan::words::step_name(&step)
+        ));
+        match step {
+            Step::PositionsTest { wind } => {
+                let half = match wind {
+                    Wind::FullWind => None,
+                    Wind::DayAfter => match self.plan_full_wind(i) {
+                        Some(f) => Some(f),
+                        None => return self.plan_lacks_full_wind(i, now),
+                    },
+                };
+                self.plan_take(i);
+                self.start_guided(half);
+                self.plan_doing(Doing::Test { i });
+            }
+            Step::DynamicPoise { .. } => {
+                self.plan_take(i);
+                self.start_poise();
+                self.plan_doing(Doing::Test { i });
+            }
+            Step::HoldAPosition { .. } => {
+                let stand = self.station().stand.clone();
+                let held = self.plan_held(i);
+                let (Some(id), Some(p)) = (stand, held) else {
+                    return self.stop_plan_at(now);
+                };
+                let mut s = stand_turn::TestStand::open(id);
+                s.turn(p.core().into());
+                self.plan_doing(Doing::Hold {
+                    i,
+                    stand: Some(s),
+                    ending: false,
+                });
+            }
+            // Refused at Start Plan in this build (A5).
+            Step::RunDown { .. } => self.stop_plan_at(now),
+        }
+    }
+
+    fn plan_doing(&mut self, d: Doing) {
+        if let Some(r) = self.bench.test.plan_run.as_mut() {
+            r.doing = Some(d);
+        }
+    }
+
+    /// The full-wind test a 24 Hours After step `i` is set against: the
+    /// run's own last Full Wind Positions Test before it, begun at or
+    /// after the run's wind, its results kept. Never a test from before
+    /// the wind (Norm 175 Q5, Norm 190 on #3095).
+    fn plan_full_wind(&self, i: usize) -> Option<guided::FullWind> {
+        let r = self.bench.test.plan_run.as_ref()?;
+        let takes = r.watch_dir.join(library::TAKES);
+        let full = Step::PositionsTest {
+            wind: Wind::FullWind,
+        };
+        (0..i)
+            .rev()
+            .filter(|&j| r.run.plan.steps[j] == full)
+            .filter_map(|j| r.run.steps[j].take.as_deref())
+            .find_map(|t| {
+                let text = std::fs::read_to_string(takes.join(t).join(guided::RESULTS_FILE));
+                guided::FullWind::from_json(&text.ok()?).ok()
+            })
+            .filter(|f| r.run.pairs_with(f.began_unix))
+    }
+
+    /// A 24 Hours After step `i` with no full-wind test of this run to set
+    /// it against: the plan stops, saying so (Hugh 160 on #3095).
+    fn plan_lacks_full_wind(&mut self, i: usize, now: f64) {
+        self.stop_plan_because(now, plan::words::no_pair_stopped(i));
+    }
+
+    /// The folder name, under the watch's `takes/`, of the take the step
+    /// under way keeps: where it is saved.
+    fn plan_take_name(&self) -> Option<String> {
+        let saved = self.bench.session.saved_to()?;
+        let dir = compare_take::folder_of(saved)?;
+        Some(dir.file_name()?.to_string_lossy().into_owned())
+    }
+
+    /// Step `i` ended at `now`, its take kept: noted in the run.
+    fn end_plan_step(&mut self, i: usize, now: f64) {
+        let take = self.plan_take_name();
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return;
+        };
+        r.doing = None;
+        let at = utc_of(now);
+        match store::update_run(&r.path, |run| run.end(i, &at, take.as_deref())) {
+            Ok(run) => r.run = run,
+            Err(e) => {
+                self.error(format!("Couldn't note the plan's step {}: {e}", i + 1));
+                self.stop_plan_at(now);
+            }
+        }
+    }
+
+    /// Stop Plan: the step under way ends where it is, its take kept, and
+    /// nothing more starts.
+    pub(super) fn stop_plan(&mut self) {
+        self.stop_plan_at(plan_clock());
+    }
+
+    /// [`Self::stop_plan`] at `now`: what was under way stops now, and the
+    /// run notes the stop once the step's take is kept
+    /// ([`Self::finish_stop`]), naming that take.
+    pub(super) fn stop_plan_at(&mut self, now: f64) {
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return;
+        };
+        r.stop_ask = false;
+        if r.stopping.is_some() || r.run.stopped.is_some() {
+            return;
+        }
+        r.stopping = Some(now);
+        let doing = r.doing.take();
+        if self.plan_take_under_way_in(doing.as_ref()) {
+            match doing {
+                Some(Doing::Test { .. }) => self.stop_test(),
+                _ => self.stop_listening(),
+            }
+        }
+        // A stand still turning stops where it is, torque off, as `doing`
+        // goes.
+        applog::info("test plan stopped");
+        self.finish_stop();
+    }
+
+    /// Stop Plan noted in the run once the take under way is kept.
+    fn finish_stop(&mut self) {
+        let moving =
+            (self.bench.test.plan_run.as_ref()).is_some_and(|r| self.moving_holds(&r.path));
+        if self.running() || self.plan_saving() || moving {
+            return;
+        }
+        let take = self.plan_take_name();
+        let link = self.bench.take.plan_link.clone();
+        let Some(r) = self.bench.test.plan_run.as_mut() else {
+            return;
+        };
+        let Some(now) = r.stopping.take() else {
+            return;
+        };
+        let at = utc_of(now);
+        // Only a take the step under way made is its: one stopped before
+        // its take began (its stand turning, or no pair) keeps none, not
+        // the step before's.
+        let begun = (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none());
+        let take = take.filter(|_| begun.is_some_and(|i| link == Some(r.run.link(i))));
+        let stopped = store::update_run(&r.path, |run| run.stop(&at, take.as_deref()));
+        match stopped {
+            Ok(run) => r.run = run,
+            Err(e) => return self.error(format!("Couldn't note that the plan stopped: {e}")),
+        }
+        if let Some(why) = r.stop_why.take() {
+            r.stopped_why = Some(why.clone());
+            self.error(why);
+        }
+    }
+
+    /// The plan stops on its own at `now`, `why` said once the stop is
+    /// noted ([`Self::finish_stop`]).
+    fn stop_plan_because(&mut self, now: f64, why: String) {
+        if let Some(r) = self.bench.test.plan_run.as_mut() {
+            r.stop_why.get_or_insert(why);
+        }
+        self.stop_plan_at(now);
+    }
+
+    /// Whether a step's take is being made now: a guided test under way,
+    /// or a hold listening, its stand done. Stop Plan stops it, and its
+    /// question says so; otherwise the plan only waits (for a step's due
+    /// time, or the stand turning), and nothing is being recorded.
+    pub(super) fn plan_take_under_way(&self) -> bool {
+        let doing = self
+            .bench
+            .test
+            .plan_run
+            .as_ref()
+            .and_then(|r| r.doing.as_ref());
+        self.plan_take_under_way_in(doing)
+    }
+
+    fn plan_take_under_way_in(&self, doing: Option<&Doing>) -> bool {
+        match doing {
+            Some(Doing::Test { .. }) => self.guided_running(),
+            Some(Doing::Hold {
+                stand: None,
+                ending: false,
+                ..
+            }) => self.running(),
+            _ => false,
+        }
+    }
+
+    /// Stop Plan…'s body and its default button, by whether a take is
+    /// being made now (Hugh 160 on #3095).
+    pub(super) fn stop_plan_words(&self) -> (&'static str, &'static str) {
+        if self.plan_take_under_way() {
+            (STOP_PLAN_BODY, "Keep Measuring")
+        } else {
+            (STOP_PLAN_WAITING_BODY, "Keep Waiting")
+        }
+    }
+
+    /// The question Stop Plan… on the Listen card asks once: Keep
+    /// Measuring, the default, or Stop Plan, keeping every step's take.
+    pub(super) fn stop_plan_dialog(&mut self, ctx: &egui::Context) {
+        if !self
+            .bench
+            .test
+            .plan_run
+            .as_ref()
+            .is_some_and(|r| r.stop_ask)
+        {
+            return;
+        }
+        let (body, keep) = self.stop_plan_words();
+        let mut choice = None;
+        theme::sheet(egui::Id::new("stop plan")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.label(RichText::new(STOP_PLAN_TITLE).font(theme::semibold(15.0)));
+            ui.add_space(4.0);
+            ui.label(body);
+            ui.add_space(8.0);
+            choice = theme::dialog_buttons(
+                ui,
+                &[
+                    DialogButton::new(Role::Default, keep, ""),
+                    DialogButton::new(Role::Destructive, plan::words::STOP_PLAN, ""),
+                ],
+            );
+        });
+        match choice {
+            Some(0) => {
+                if let Some(r) = self.bench.test.plan_run.as_mut() {
+                    r.stop_ask = false;
+                }
+            }
+            Some(_) => self.stop_plan(),
+            None => {}
+        }
+    }
+
+    /// The status bar's words while a plan runs: core's, naming the step.
+    pub(super) fn plan_status(&self) -> Option<String> {
+        let i = self.plan_step()?;
+        let r = self.bench.test.plan_run.as_ref()?;
+        Some(plan::words::status_bar(&r.run, &r.watch, i))
+    }
+
+    /// Step `i`'s length where the app knows it before it ends: a guided
+    /// test's, its positions times its Settle and Each Position. Core
+    /// gives a hold's ([`plan::RowState::Now`]).
+    pub(super) fn plan_test_length_s(&self, i: usize) -> Option<f64> {
+        let doing = self.bench.test.plan_run.as_ref()?.doing.as_ref()?;
+        let t = self.bench.test.guided.as_ref()?;
+        matches!(doing, Doing::Test { i: d } if *d == i)
+            .then(|| t.order().len() as f64 * (t.settle_s + t.measure_s))
+    }
+}
+
+/// Stop Plan…'s question.
+const STOP_PLAN_TITLE: &str = "Stop the Test Plan?";
+const STOP_PLAN_BODY: &str =
+    "The step under way ends now and its take is kept, with every take before it. No more \
+     steps start.";
+/// Its body while no take is being made: the plan waits for a step's
+/// time, or for the stand to turn the watch.
+const STOP_PLAN_WAITING_BODY: &str =
+    "No take is being made now. No more steps start, and every take made so far is kept.";
+
+#[cfg(test)]
+#[path = "plan_run_tests.rs"]
+mod tests;

@@ -406,17 +406,22 @@ fn new_test_sets_the_plan_up_and_cancel_test_takes_it_down() {
 fn start_plan_is_greyed_saying_a_plan_needs_a_stand() {
     let mut app = app_with("stand", &[morning()]);
     assert_eq!(
-        app.start_plan_why_not(),
-        "A plan turns the watch: set up a stand on this station first"
+        app.start_plan_why_not().as_deref(),
+        Some("A plan turns the watch: set up a stand on this station first")
     );
     let stand: StandId =
         serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
     app.station_mut().stand = Some(stand);
+    // The spec's five steps hold a Run Down and 12 poise stops, which
+    // this build doesn't run yet (A4).
     assert_eq!(
-        app.start_plan_why_not(),
-        "Running a plan comes in a later build. For now a plan can be made, edited and set up"
+        app.start_plan_why_not().as_deref(),
+        Some(
+            "This build runs Positions Test, Hold a Position and 8-stop Dynamic Poise steps. \
+             Run Down and 12 or 16 stops come in a later build"
+        )
     );
-    assert_eq!(app.start_plan_why_not(), test_plan_pane::NOT_BUILT_YET);
+    assert_eq!(app.start_plan_why_not().as_deref(), Some(plan_run::NOT_YET));
 }
 
 #[test]

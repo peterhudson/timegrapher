@@ -14,7 +14,7 @@ The words this guide uses, each with where to read more.
 | **Beat error** | Half the difference between the times of the Tick and the Tock halves of the swing, in ms. Shown as a size, without a sign. | Chapter 1, M5 |
 | **BE Angle** | The beat error as an angle of the balance's swing, in degrees: amplitude × π × beat rate / 7200 × beat error. It stays the same as the amplitude falls, where the ms grow. | Chapters 5, 21, M5 |
 | **Beat rate (bph)** | Beats per hour the movement is made to make, such as 28,800 bph. | Chapter 1 |
-| **Bench** | The app's working view: the cards, the Paper Strip and the panes. | Chapter 4 |
+| **Bench** | The app's working view: the cards, the Paper Strip and the panes. Each station has one, in a tab of its own. | Chapter 4 |
 | **Calibre** | The movement's maker and number. It sets the beat rate, the lift angle and the wheels. | Chapters 5, 24 |
 | **Change point** | A moment where a reading's level moves and stays moved. | Chapter 15, M9 |
 | **Clipping** | Sound too loud for the input, cut flat at its top. It spoils the timing of the sounds. | Chapter 3 |
@@ -53,6 +53,7 @@ The words this guide uses, each with where to read more.
 | **Rate (s/d)** | How many seconds a day the watch would gain (+) or lose (−) running as it is now. | Chapter 1, M2 |
 | **Session** | What is on the Bench, from one **New Session** to the next. A take's `session.toml` lists its stretches for the command line's `session`. | Chapters 23, 25 |
 | **Settle** | The seconds after each change of position left out while the balance steadies. | Chapter 20, M6 |
+| **Station** | One microphone and the watch on it, with a bench of its own. Set up in Settings > Stations. | Chapters 3, 4, 22 |
 | **Steadiness** | The panes that ask how the readings move over a take, and how sure each answer is. | Chapter 9 |
 | **STFT map** (Short-Time Fourier Transform) | The FFT of each 20 minutes of readings in turn: each period's size through the take, window by window. | Chapter 17, M11 |
 | **Take** | One recording of a watch, kept as a folder: its sound, its clock and its settings. | Chapter 23 |
