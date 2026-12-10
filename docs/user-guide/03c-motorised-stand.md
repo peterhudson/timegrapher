@@ -73,7 +73,7 @@ one when there is none to hand.
 
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
-| 1 | The caption | **Not set up yet.**, **Set up.**, **Wiggling…**, or **Not connected:** with the controller and bus IDs. | To see whether the stand is ready. |
+| 1 | The caption | Such as **Not set up yet.**, **Set up.**, **Wiggling…**, or **Not connected:** with the controller and bus IDs. | To see whether the stand is ready. |
 | 2 | **Stand** menu | **No Stand**, then each stand found, named **Stand A**, **Stand B** in the order of their controllers. Its hover names the controller and the servos' bus IDs. A stand another station has is greyed: one stand serves one station. | To tell the app which stand this station's watch sits on. |
 | 3 | **Wiggle** | Turns the stand a few degrees and back. | To see which stand is which when there are several. |
 | 4 | **Set Up…** | Opens the Set Up sheet (below). | Once, before the stand turns a watch. |
