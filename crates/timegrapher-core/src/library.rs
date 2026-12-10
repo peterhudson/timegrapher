@@ -1486,6 +1486,10 @@ impl Library {
         if !empty(w.dir.join(TAKES)) || !empty(w.dir.join(PHOTOS)) {
             return Err(format!("\"{}\" has takes or photos in it", w.watch.name));
         }
+        // A plan's runs belong to the watch too (Felix 41 on #3068).
+        if !empty(w.dir.join(crate::plan::store::RUNS)) {
+            return Err(format!("\"{}\" has test plan runs in it", w.watch.name));
+        }
         let dir = w.dir.clone();
         let gone = fs::remove_dir_all(&dir);
         self.scan();

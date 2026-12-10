@@ -17,7 +17,7 @@ pub const AFTER_RUN_DOWN: &str =
     "Steps after a Run Down never start: it ends when the watch stops.";
 
 /// Edit Steps…'s hover while a plan runs.
-pub(crate) const NOT_WHILE_RUNNING: &str = "Not while the plan runs";
+pub const NOT_WHILE_RUNNING: &str = "Not while the plan runs";
 
 /// Start Plan's hover, greyed, on a station with no stand set up.
 pub const NEEDS_STAND: &str = "A plan turns the watch: set up a stand on this station first";
@@ -27,8 +27,10 @@ pub const TEST_PLAN: &str = "Test Plan";
 
 /// The launch prompt's buttons after a power cut ([`interrupted_prompt`]):
 /// take the run up again, or end it as Stop Plan does.
+// A7 (power cut) calls it; until then only its tests do.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const RESUME: &str = "Resume";
-pub(crate) const STOP_PLAN: &str = "Stop Plan";
+pub const STOP_PLAN: &str = "Stop Plan";
 
 /// The prompt at the next launch for a run the app stopped in (#3062
 /// spec, "Power cut"; Hugh 153): "Test Plan "Morning Check" was
@@ -36,10 +38,14 @@ pub(crate) const STOP_PLAN: &str = "Stop Plan";
 /// Step `i` (from 0) is [`super::cut_step`]'s, and `at_unix` when the app
 /// stopped listening, on this computer's clock. The reason is worded
 /// once, in [`crate::power_reserve::cut::Reason`].
+// A7 (power cut) calls it; until then only its tests do.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn interrupted_prompt(run: &Run, i: usize, at_unix: f64) -> String {
     interrupted_prompt_in(run, i, at_unix, &Local)
 }
 
+// A7 (power cut) calls it; until then only its tests do.
+#[cfg_attr(not(test), allow(dead_code))]
 fn interrupted_prompt_in<Tz: TimeZone>(run: &Run, i: usize, at_unix: f64, tz: &Tz) -> String
 where
     Tz::Offset: std::fmt::Display,
@@ -121,6 +127,15 @@ fn run_down_line(positions: &RunDownPositions, names: PositionNames) -> String {
     }
 }
 
+/// The Edit Plan sheet's small line under a 24 Hours After step that the
+/// holds before it push past 24 h after winding (Hugh 155 on #3076):
+/// "Starts 36 h or more after winding: the holds before it last 36 h".
+/// None for every other step.
+pub fn holds_line(plan: &Plan, i: usize) -> Option<String> {
+    super::set_hold_before_h(plan, i)
+        .map(|h| format!("Starts {h} h or more after winding: the holds before it last {h} h"))
+}
+
 /// The pane's title line before the start: "Morning Check · 5 steps".
 pub fn plan_title(plan: &Plan) -> String {
     let n = plan.steps.len();
@@ -131,7 +146,7 @@ pub fn plan_title(plan: &Plan) -> String {
 /// The pane's title line while `run` runs on the watch `watch`: "Morning
 /// Check · Explorer · started 09:12, wound fully", or "wound at 08:55"
 /// where the user gave the time.
-pub(crate) fn running_title(run: &Run, watch: &str) -> String {
+pub fn running_title(run: &Run, watch: &str) -> String {
     running_title_in(run, watch, &Local)
 }
 
@@ -157,7 +172,7 @@ where
 /// The status bar while step `i` (from 0) of `run` runs on the watch
 /// `watch`: "Test Plan · Explorer · Morning Check, step 2 of 5, Dynamic
 /// Poise".
-pub(crate) fn status_bar(run: &Run, watch: &str, i: usize) -> String {
+pub fn status_bar(run: &Run, watch: &str, i: usize) -> String {
     let short = run.plan.steps.get(i).map_or("", step_name);
     format!(
         "{TEST_PLAN} · {watch} · {}, step {} of {}, {short}",
@@ -208,6 +223,9 @@ where
             format!("Due {}, 24 h after winding", clock(at_unix, "%H:%M %a", tz))
         }
         RowState::DueAfterWind => "Due 24 h after winding".into(),
+        RowState::AfterHolds { step, hours } => {
+            format!("After step {step}, {hours} h or more after winding")
+        }
         RowState::After(n) => format!("After step {n}"),
         RowState::NeverStarts => "Never starts: after a Run Down".into(),
         RowState::NotRun => "Not run".into(),

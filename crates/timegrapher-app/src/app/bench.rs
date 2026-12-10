@@ -364,8 +364,10 @@ impl TimegrapherApp {
         self.reserve_saved();
         self.poll_take_keep();
         self.poll_take_add();
-        // A stand turns a hidden bench's watch too (#3030).
+        // A stand turns a hidden bench's watch too (#3030), and a plan
+        // runs on a hidden bench as on the one on show (#3062).
         self.follow_stand();
+        self.plan_tick();
     }
 
     /// Each bench not on show's part of a frame ([`Self::bench_frame`]).

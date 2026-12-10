@@ -29,7 +29,7 @@ pub(crate) const STORE_FILE: &str = "plans.json";
 pub(crate) const RUN_SCHEMA: &str = "timegrapher.plan-run/1";
 
 /// The folder in a watch's folder that holds its runs.
-pub(crate) const RUNS: &str = "plan-runs";
+pub const RUNS: &str = "plan-runs";
 
 /// Every plan kept, in the order the Plan menu lists them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -137,6 +137,8 @@ impl PlanStore {
 
     /// Forget the plan called `name`; whether there was one. Its runs stay
     /// with their watches, each with its own copy of the plan.
+    // No Remove in the sheet yet: only its tests call it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn remove(&mut self, name: &str) -> bool {
         let before = self.plans.len();
         self.plans.retain(|p| !same_name(&p.name, name));
@@ -168,35 +170,36 @@ pub(crate) fn run_path(watch_dir: &Path, id: &str) -> Result<PathBuf, String> {
 }
 
 /// A new id for a run: random, as a watch's.
-pub(crate) fn new_run_id() -> String {
+pub fn new_run_id() -> String {
     crate::library::new_id()
 }
 
 /// Keep the new run `run` in the watch folder `watch_dir`, as a file
 /// made new: a run file already there of its id is refused, never
-/// written over. Gives the file's path.
-pub(crate) fn create_run(watch_dir: &Path, run: &Run) -> Result<PathBuf, String> {
+/// written over. It is written whole to a file of its own first, then
+/// linked in under its name, so a power cut part way never leaves a part
+/// file under the run's name (Felix 41 on #3068). Gives the file's path.
+pub fn create_run(watch_dir: &Path, run: &Run) -> Result<PathBuf, String> {
     run.check()?;
     let p = run_path(watch_dir, &run.id)?;
     let failed = |e: std::io::Error| format!("{}: {e}", p.display());
     fs::create_dir_all(watch_dir.join(RUNS)).map_err(failed)?;
+    let part = watch_dir.join(RUNS).join(format!(".{}.json.part", run.id));
     let bytes = json_bytes(run)?;
-    let mut f = fs::OpenOptions::new()
+    let written = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&p)
-        .map_err(failed)?;
-    let written = f.write_all(&bytes).and_then(|()| f.sync_all());
-    drop(f);
-    written.map_err(|e| {
-        let _ = fs::remove_file(&p);
-        failed(e)
-    })?;
+        .open(&part)
+        .and_then(|mut f| f.write_all(&bytes).and_then(|()| f.sync_all()));
+    // Linked in only whole; the part file goes either way.
+    let linked = written.and_then(|()| fs::hard_link(&part, &p));
+    let _ = fs::remove_file(&part);
+    linked.map_err(failed)?;
     Ok(p)
 }
 
 /// The run file `p`.
-pub(crate) fn load_run(p: &Path) -> Result<Run, String> {
+pub fn load_run(p: &Path) -> Result<Run, String> {
     let text = fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let run: Run = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
     run.check().map_err(|e| format!("{}: {e}", p.display()))?;
@@ -206,7 +209,7 @@ pub(crate) fn load_run(p: &Path) -> Result<Run, String> {
 /// Change the run file `p` under its lock: read, changed by `change`,
 /// checked and written back whole; an error leaves it as it was. Gives
 /// the run as written.
-pub(crate) fn update_run(
+pub fn update_run(
     p: &Path,
     change: impl FnOnce(&mut Run) -> Result<(), String>,
 ) -> Result<Run, String> {
