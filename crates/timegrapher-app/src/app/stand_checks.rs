@@ -200,7 +200,7 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
                 ui.end_row();
             }
         });
-    jog_controls(ui, s);
+    jog_controls(ui, s, &JOGS);
     let limits = s.ends.limits();
     let said = match limits.map(|l| reach(&l, names)) {
         None => vec!["Type a number of degrees for each limit.".to_string()],
@@ -232,9 +232,14 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
 /// After Finish: set up, and anything the limits miss.
 pub(super) fn finished_step(ui: &mut egui::Ui, s: &StandSetup, names: PositionNames) {
     let rest = setup::rest_name(names);
-    ui.add(egui::Label::new(finished_words(&rest)).wrap());
+    finished_lines(ui, &finished_words(&rest), &s.missed);
+}
+
+/// The words after Finish, then each line of what it left out.
+pub(super) fn finished_lines(ui: &mut egui::Ui, words: &str, missed: &[String]) {
+    ui.add(egui::Label::new(words).wrap());
     let pal = theme::pal(ui);
-    for line in &s.missed {
+    for line in missed {
         let words = RichText::new(line).size(12.0).color(pal.text_secondary);
         ui.add(egui::Label::new(words).wrap());
     }
@@ -249,7 +254,13 @@ pub(super) fn outside_step(ui: &mut egui::Ui, s: &mut StandSetup) {
     match s.outside.clone() {
         Some(words) => {
             ui.add(egui::Label::new(words).wrap());
-            jog_controls(ui, s);
+            // A stand taught position by position names its jogs as
+            // Teach does, and the words above name those (Felix 43).
+            let jogs = match s.differently {
+                true => &TEACH_JOGS,
+                false => &JOGS,
+            };
+            jog_controls(ui, s, jogs);
         }
         None => {
             ui.label(BACK_WORDS);
