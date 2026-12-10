@@ -591,11 +591,16 @@ fn a_plan_waiting_through_move_watches_carries_on_where_its_watch_went() {
     };
     let (old_runs, new_runs) = (runs_at(&from), runs_at(&to));
     // Moving: the step comes due, and waits.
+    // Unlocked, as Move Watches… does before its copy (a held lock
+    // can't be moved on Windows).
+    if let Ok(Some(l)) = &mut b.app.library {
+        l.unlock();
+    }
     let (_tx, rx) = std::sync::mpsc::channel();
     b.app.library_moving = Some((to.clone(), rx));
     b.app.plan_tick_at(T0 + 24.0 * H);
     assert_eq!(b.run().steps[1].began, None, "waits for the move");
-    std::fs::rename(&from, &to).unwrap();
+    library::move_library(&from, &to).unwrap();
     b.app.paths_moved(&from, &to);
     b.app.plan_tick_at(T0 + 24.0 * H);
     assert_eq!(b.run().steps[1].began, None, "still moving");
@@ -605,7 +610,19 @@ fn a_plan_waiting_through_move_watches_carries_on_where_its_watch_went() {
     b.watch_dir = to.join(b.watch_dir.strip_prefix(&from).unwrap());
     b.app.plan_tick_at(T0 + 24.0 * H);
     assert!(b.run().steps[1].began.is_some(), "{:?}", b.app.message);
-    assert!(!old_runs.exists(), "nothing at the old place");
+    // Nothing noted at the old place: gone, or (where the move left a
+    // file the system still held, as Windows may) never written since.
+    let old_noted = std::fs::read_dir(&old_runs)
+        .map(|d| {
+            d.flatten()
+                .filter_map(|f| store::load_run(&f.path()).ok())
+                .collect()
+        })
+        .unwrap_or_else(|_| Vec::new());
+    assert!(
+        old_noted.iter().all(|r| r.steps[1].began.is_none()),
+        "nothing noted at the old place"
+    );
     let file = std::fs::read_dir(&new_runs)
         .unwrap()
         .flatten()
