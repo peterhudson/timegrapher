@@ -1137,10 +1137,10 @@ pub(super) fn yes_no<R>(choice: Option<bool>, modal: &egui::ModalResponse<R>) ->
     choice.or_else(|| modal.should_close().then_some(false))
 }
 
-/// The question before throwing away unsaved sound, for what was asked.
-/// The title of the question before a recording bench's tab closes.
+/// The title of the question before a listening bench's tab closes.
 const CLOSE_BENCH_TITLE: &str = "Stop listening and close this tab?";
 
+/// The question before throwing away unsaved sound, for what was asked.
 pub(super) fn confirm_title(what: &Confirm) -> &'static str {
     match what {
         Confirm::NewSession => "Start a new session?",

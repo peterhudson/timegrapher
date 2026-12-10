@@ -343,3 +343,25 @@ fn the_top_row_fits_800_wide_however_many_tabs() {
         "the tab on show stays: {row:?}"
     );
 }
+
+/// A closed tab's station keeps the microphone picked on its bench, so
+/// + lists it as the station's and no other station is offered it.
+#[test]
+fn closing_a_tab_keeps_the_microphone_picked_on_it() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    *app.station_mic_mut(1) = Some("coreaudio:c".into());
+    app.close_tab(1);
+    assert_eq!(app.bench_count(), 1);
+    assert_eq!(app.station_mic(1), Some("coreaudio:c"));
+    assert_eq!(app.plus_pick("coreaudio:c"), tabs::PlusPick::Station(1));
+    assert_eq!(
+        app.plus_pick("coreaudio:b"),
+        tabs::PlusPick::New("coreaudio:b".into())
+    );
+    assert_eq!(
+        app.stations_kept()[1].mic.as_deref(),
+        Some("coreaudio:c"),
+        "the settings keep it"
+    );
+}

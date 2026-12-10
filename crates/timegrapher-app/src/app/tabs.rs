@@ -433,7 +433,10 @@ impl TimegrapherApp {
         let i = self.shown_at;
         self.bench_exit(answered);
         let station = self.bench.station;
+        // The station keeps what was picked on its bench: its layout and
+        // its microphone, so neither falls back when the tab goes.
         self.stations[station].panes = Some(self.bench.panes_view.kept());
+        self.stations[station].mic = self.bench.recording.device.clone();
         self.show_bench(if i > 0 { i - 1 } else { 1 });
         let h = self.hidden_index(i);
         self.hidden.remove(h);
