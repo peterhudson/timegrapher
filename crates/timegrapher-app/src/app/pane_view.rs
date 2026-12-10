@@ -1,7 +1,9 @@
 //! How the panes look: the Paper Strip's view, follow and fit, its
 //! overlays and rate line, the charts drawn and their fit and follow, the
 //! shared time cursor, and the test, Steadiness, Scope and Distributions
-//! panes' series and Info switches (#1988). One per bench, once benches come.
+//! panes' series and Info switches (#1988). One per bench, kept in the
+//! settings with the bench's station; a bench new to its station starts
+//! from a copy of the bench on show's (#1862, M7).
 
 use super::*;
 
@@ -125,7 +127,7 @@ impl Default for PaneView {
     fn default() -> Self {
         Self {
             gutter_fresh: false,
-            strip: Settings::default().strip,
+            strip: PaneSettings::default().strip,
             follow: false,
             rate_line: true,
             rate_guides: true,
@@ -188,4 +190,154 @@ pub(super) struct LiveStrip {
     pub(super) live: StripView,
     pub(super) fitted: StripView,
     pub(super) rate_marks: [bool; 2],
+}
+
+impl PaneView {
+    /// A bench's panes laid out and shown as `kept` has them (#1862, M7).
+    pub(super) fn from_kept(kept: PaneSettings) -> Self {
+        let mut v = Self::default();
+        v.restore(kept);
+        v
+    }
+
+    /// How these panes are laid out and shown, as the settings keep them:
+    /// the strip as a live session has it ([`Self::live_view`]), never an
+    /// opened take's fitted view.
+    pub(super) fn kept(&self) -> PaneSettings {
+        let [rate_line, rate_guides] = self.live_rate_marks();
+        PaneSettings {
+            strip: self.live_view(),
+            rate_line,
+            rate_guides,
+            overlays: self.overlays,
+            follow: self.follow,
+            chart_series: self.chart_series,
+            dist_series: self.dist_series,
+            reserve_series: self.reserve_series,
+            positions_series: self.positions_series,
+            complication_series: self.complication_series,
+            hist_cumulative: self.hist_cumulative,
+            reserve_info: self.reserve_info,
+            positions_info: self.positions_info,
+            hist_readings: self.hist_readings,
+            iso_view: self.iso_view,
+            sound: self.sound_opts,
+            steady_series: RATE_ONLY,
+            steady_shown: self.steady_series.iter().map(|(v, s)| (*v, *s)).collect(),
+            periods_db: self.periods_db,
+            fft_timing: self.fft_timing,
+            maps_db: self.maps_db.unset,
+            maps_db_set: self.maps_db.saved(),
+            marks: self.show_marks.saved(),
+            steady_info: self.steady_info.unset,
+            steady_info_set: self.steady_info.saved(),
+            poise_views: self.poise_views,
+            poise_info: self.poise_info,
+            complication_info: self.complication_info,
+            scope: self.scope_view,
+            panes: Some(self.panes.clone()),
+            panes_dragged: self.panes_dragged.iter().copied().collect(),
+            layout: LAYOUT,
+            show_readings: self.show_readings,
+            readings_pinned: self.readings_pinned,
+        }
+    }
+
+    /// Lay out and show these panes as `kept` has them. A pane layout from
+    /// another version of the app, missing a pane or holding one twice,
+    /// is set aside for the starting one in the strip's direction.
+    pub(super) fn restore(&mut self, kept: PaneSettings) {
+        let PaneSettings {
+            mut strip,
+            rate_line,
+            rate_guides,
+            overlays,
+            follow,
+            chart_series,
+            dist_series,
+            reserve_series,
+            positions_series,
+            complication_series,
+            hist_cumulative,
+            reserve_info,
+            positions_info,
+            hist_readings,
+            iso_view,
+            sound,
+            steady_series,
+            steady_shown,
+            periods_db,
+            fft_timing,
+            maps_db,
+            maps_db_set,
+            marks,
+            steady_info,
+            steady_info_set,
+            poise_views,
+            poise_info,
+            complication_info,
+            scope,
+            panes,
+            panes_dragged,
+            layout,
+            show_readings,
+            readings_pinned,
+        } = kept;
+        strip.set_half_width(strip.half_width_ms);
+        strip.set_span(strip.span_s);
+        // One left on is kept: a pane with none shown would be empty.
+        let on = |s: [bool; 3]| if s.contains(&true) { s } else { RATE_ONLY };
+        (self.sound_opts, self.strip, self.readings_pinned) = (sound, strip, readings_pinned);
+        (self.rate_line, self.rate_guides) = (rate_line, rate_guides);
+        (self.overlays, self.follow) = (overlays, follow);
+        (self.chart_series, self.dist_series) = (on(chart_series), on(dist_series));
+        // A test pane's charts may all be off: its table and words stand
+        // alone (#1852).
+        (self.reserve_series, self.positions_series) = (reserve_series, positions_series);
+        (self.hist_cumulative, self.reserve_info) = (hist_cumulative, reserve_info);
+        (self.positions_info, self.hist_readings) = (positions_info, hist_readings);
+        (self.iso_view, self.periods_db, self.fft_timing) = (iso_view, periods_db, fft_timing);
+        self.maps_db = steady::PerPane::new(maps_db_set, maps_db);
+        self.show_marks = steady::MarkSwitches::new(marks);
+        self.steady_info = steady::PerPane::new(steady_info_set, steady_info);
+        self.steady_series = steady_series_from(steady_shown, steady_series);
+        (self.complication_series, self.scope_view) = (complication_series, scope);
+        (self.poise_views, self.poise_info) = (poise_views, poise_info);
+        (self.complication_info, self.show_readings) = (complication_info, show_readings);
+        // A layout from before the panes moved starts afresh.
+        let panes = panes.filter(|_| layout >= LAYOUT);
+        self.panes = match panes.map(upgraded_layout) {
+            Some(p) if layout_is_whole(&p) => {
+                self.panes_dragged = panes_dragged.into_iter().collect();
+                p
+            }
+            _ => {
+                self.panes_dragged.clear();
+                default_layout(self.strip.horizontal)
+            }
+        };
+    }
+
+    /// The strip's view a live session goes back to: the person's own
+    /// width and length from before a take was fitted, each unless they
+    /// set it by hand since, which stays (Hugh).
+    pub(super) fn live_view(&self) -> StripView {
+        let mut v = self.strip;
+        if let Some(s) = self.live_strip {
+            if v.half_width_ms == s.fitted.half_width_ms {
+                v.half_width_ms = s.live.half_width_ms;
+            }
+            if v.span_s == s.fitted.span_s {
+                v.span_s = s.live.span_s;
+            }
+        }
+        v
+    }
+
+    /// Rate Line and Parallel Guides as a live session has them: those
+    /// from before an opened take, kept for the next run of the app.
+    pub(super) fn live_rate_marks(&self) -> [bool; 2] {
+        self.live_strip
+            .map_or([self.rate_line, self.rate_guides], |s| s.rate_marks)
+    }
 }

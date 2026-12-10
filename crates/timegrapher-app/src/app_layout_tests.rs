@@ -1463,7 +1463,7 @@ fn a_dragged_divider_stands_until_a_pane_in_its_row_changes() {
     assert!(row_h(&app, Pane::Strip) + 1.0 >= need);
     // Kept with the layout.
     let saved = app.settings();
-    assert_eq!(saved.panes_dragged, vec![column]);
+    assert_eq!(saved.view.panes_dragged, vec![column]);
     // A pane shown in its row: every pane at its least again.
     app.show_pane(Pane::SteadyStft, false);
     app.show_pane(Pane::SteadyStft, true);

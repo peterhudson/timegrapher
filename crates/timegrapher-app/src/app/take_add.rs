@@ -440,13 +440,9 @@ mod tests {
         assert!(app.bench.keeping.take_add.is_none());
     }
 
-    /// Keep in a Watch… copies on a thread of its own: a second add waits
-    /// for it, and so does the take being copied; it ends in the watch.
-    /// Stopped, nothing is kept. A move whose original is in use when the
-    /// copy ends keeps the original, and says so (Desmond on #2020).
-    #[test]
     /// The frame itself ends the copy: `poll` (each frame's work) reaches
     /// the shown bench's take add (Vernon 238 on #3040).
+    #[test]
     fn each_frame_ends_a_take_add() {
         let (mut app, _base, id, from) = with_take("frame");
         app.start_take_add(from, id, true);
@@ -461,6 +457,10 @@ mod tests {
         assert_eq!(lib(&mut app).find("Pepsi").unwrap().takes.len(), 1);
     }
 
+    /// Keep in a Watch… copies on a thread of its own: a second add waits
+    /// for it, and so does the take being copied; it ends in the watch.
+    /// Stopped, nothing is kept. A move whose original is in use when the
+    /// copy ends keeps the original, and says so (Desmond on #2020).
     #[test]
     fn a_take_is_copied_in_on_a_thread_of_its_own() {
         let (mut app, base, id, from) = with_take("thread");

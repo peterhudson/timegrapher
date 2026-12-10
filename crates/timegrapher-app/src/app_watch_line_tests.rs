@@ -798,11 +798,11 @@ fn a_layout_saved_with_the_watches_pane_comes_back_without_it() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     set_pane_visible(&mut app.bench.panes_view.panes.tiles, Pane::Charts, true);
     let mut saved = app.settings();
-    let mut panes = saved.panes.take().unwrap();
+    let mut panes = saved.view.panes.take().unwrap();
     add_missing(&mut panes, Pane::Watch);
     let w = panes.tiles.find_pane(&Pane::Watch).unwrap();
     assert!(panes.tiles.is_visible(w));
-    saved.panes = Some(panes);
+    saved.view.panes = Some(panes);
     let mut again = TimegrapherApp::with_devices(Vec::new(), None);
     again.apply_settings(saved);
     assert!(again

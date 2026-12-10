@@ -68,20 +68,10 @@ impl TimegrapherApp {
         ] = [false; 2];
     }
 
-    /// The strip's view a live session goes back to: the person's own
-    /// width and length from before a take was fitted, each unless they
-    /// set it by hand since, which stays (Hugh).
+    /// The strip's view a live session goes back to
+    /// ([`pane_view::PaneView::live_view`]).
     pub(super) fn live_view(&self) -> StripView {
-        let mut v = self.bench.panes_view.strip;
-        if let Some(s) = self.bench.panes_view.live_strip {
-            if v.half_width_ms == s.fitted.half_width_ms {
-                v.half_width_ms = s.live.half_width_ms;
-            }
-            if v.span_s == s.fitted.span_s {
-                v.span_s = s.live.span_s;
-            }
-        }
-        v
+        self.bench.panes_view.live_view()
     }
 
     /// A new take, a test, or listening after an opened take: the strip
@@ -100,18 +90,6 @@ impl TimegrapherApp {
         }
         self.bench.panes_view.strip = self.live_view();
         self.bench.panes_view.live_strip = None;
-    }
-
-    /// Rate Line and Parallel Guides as a live session has them: those
-    /// from before an opened take, kept for the next run of the app.
-    pub(super) fn live_rate_marks(&self) -> [bool; 2] {
-        self.bench.panes_view.live_strip.map_or(
-            [
-                self.bench.panes_view.rate_line,
-                self.bench.panes_view.rate_guides,
-            ],
-            |s| s.rate_marks,
-        )
     }
 
     /// Fit the strip's length and width to the take on show.

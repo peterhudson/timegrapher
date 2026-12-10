@@ -16,7 +16,7 @@ use timegrapher_core::stand::pairing::StandId;
 const KEY: &str = "timegrapher-settings";
 
 /// The period marks' switches as the settings keep them (#1764).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MarkSettings {
     /// The calibre's wheels marked on the panes' period axes, for a pane
@@ -59,59 +59,14 @@ pub struct Settings {
     /// from `device`, `mic_set_up` and `setup_declined`.
     pub stations: Vec<Station>,
     pub average_s: f64,
-    pub strip: StripView,
-    pub rate_line: bool,
-    pub rate_guides: bool,
-    pub overlays: [bool; 3],
-    pub follow: bool,
-    /// The readings the Charts and Distributions panes draw: rate,
-    /// amplitude, beat error. The charts' Match Strip and the
-    /// distributions' Time Span, kept by older versions, are ignored on
-    /// load: both panes always cover the whole take.
-    pub chart_series: [bool; 3],
-    pub dist_series: [bool; 3],
-    /// The charts the Power Reserve pane draws (#1729): all three until
-    /// one is turned off.
-    pub reserve_series: [bool; 3],
-    /// The Positions Test pane's charts (#1729), the same.
-    pub positions_series: [bool; 3],
-    /// The Complication pane's charts (#1729), the same.
-    pub complication_series: [bool; 3],
-    pub hist_cumulative: bool,
-    /// The Power Reserve and Positions Test panes' Info panels open.
-    pub reserve_info: bool,
-    pub positions_info: bool,
-    pub hist_readings: bool,
-    /// The Isochronism pane's view: the curve, or the walk.
-    pub iso_view: crate::isochronism::View,
-    pub sound: profiles::Options,
+    /// How the bench listening for the first station lays out and
+    /// shows its panes, in the keys builds before per-bench layouts
+    /// read (#1862, M7). Each other station keeps its own
+    /// ([`Station::panes`]).
+    #[serde(flatten)]
+    pub view: PaneSettings,
     pub folded: Vec<String>,
     pub theme: ThemePreference,
-    /// The series the one Steadiness pane showed, before each view was a
-    /// pane of its own: read for the panes not set yet.
-    pub steady_series: [bool; 3],
-    /// The series each Steadiness pane shows: rate, amplitude, beat error.
-    pub steady_shown: Vec<(steady::View, [bool; 3])>,
-    /// The Periods pane's scores in dB (a build before the dB Scale
-    /// called it a log scale).
-    #[serde(alias = "periods_log")]
-    pub periods_db: bool,
-    /// The FFT pane's rate as the beat timing's spectrum, in ms.
-    pub fft_timing: bool,
-    /// The STFT and Wavelet Map panes' colours in dB, for a pane not
-    /// switched yet: before each pane kept its own, the one choice.
-    #[serde(alias = "maps_log")]
-    pub maps_db: bool,
-    /// Each map pane's own dB Scale.
-    pub maps_db_set: Vec<(steady::View, bool)>,
-    /// The Periods, FFT, STFT Map and Wavelet Map panes' Wheel Periods
-    /// and Mesh switches, kept beside the other settings as before.
-    #[serde(flatten)]
-    pub marks: MarkSettings,
-    /// The Steadiness panes' Info panel open, for a pane not switched yet.
-    pub steady_info: bool,
-    /// Each Steadiness pane's own Info panel.
-    pub steady_info_set: Vec<(steady::View, bool)>,
     /// The guided tests' settling and measuring in each position or
     /// stretch, seconds: one pair every guided test shares (#1577).
     pub positions_settle_s: f64,
@@ -119,21 +74,6 @@ pub struct Settings {
     /// The Current Position card's 6 | 10: ten offers the four 45° stops
     /// too. One setting with the Dynamic Poise pane's.
     pub ten_positions: bool,
-    /// The Dynamic Poise pane's Plot, Dial and Balance, each on or off
-    /// (#1729, #2672), and its Info panel.
-    #[serde(flatten)]
-    pub poise_views: PoiseViews,
-    pub poise_info: bool,
-    /// The Complication pane's Info panel.
-    pub complication_info: bool,
-    pub scope: scope::View,
-    pub panes: Option<egui_tiles::Tree<Pane>>,
-    /// The rows and columns of `panes` whose divider was dragged by hand.
-    pub panes_dragged: Vec<egui_tiles::TileId>,
-    /// The version of the layout in `panes`: an older one is replaced by
-    /// the default.
-    #[serde(default)]
-    pub layout: u32,
     /// Calibres the watchmaker entered by hand, as earlier versions kept
     /// them: read once and moved to the user calibre file, never written.
     pub custom_calibres: Vec<CustomCalibre>,
@@ -159,11 +99,6 @@ pub struct Settings {
     /// The first station's [`Station::setup_declined`], as builds before
     /// Stations keep it.
     pub setup_declined: bool,
-    /// The readings' cards across the top shown.
-    pub show_readings: bool,
-    /// The readings' cards pinned open in the layout, rather than the
-    /// strip that opens them over the panes on a click.
-    pub readings_pinned: bool,
     /// The library's folder when one was chosen in Settings; `None` is
     /// `~/Timegrapher Data`.
     pub library: Option<std::path::PathBuf>,
@@ -193,6 +128,97 @@ pub struct Settings {
     pub hearing: HearingSettings,
 }
 
+/// How one bench lays out and shows its panes (#1862, M7): the tile tree,
+/// the rows and columns dragged by hand, and each pane's switches and
+/// views. Each bench has its own; a new bench starts from a copy of the
+/// one on show.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaneSettings {
+    pub strip: StripView,
+    pub rate_line: bool,
+    pub rate_guides: bool,
+    pub overlays: [bool; 3],
+    pub follow: bool,
+    /// The readings the Charts and Distributions panes draw: rate,
+    /// amplitude, beat error. The charts' Match Strip and the
+    /// distributions' Time Span, kept by older versions, are ignored on
+    /// load: both panes always cover the whole take.
+    pub chart_series: [bool; 3],
+    pub dist_series: [bool; 3],
+    /// The charts the Power Reserve pane draws (#1729): all three until
+    /// one is turned off.
+    pub reserve_series: [bool; 3],
+    /// The Positions Test pane's charts (#1729), the same.
+    pub positions_series: [bool; 3],
+    /// The Complication pane's charts (#1729), the same.
+    pub complication_series: [bool; 3],
+    pub hist_cumulative: bool,
+    /// The Power Reserve and Positions Test panes' Info panels open.
+    pub reserve_info: bool,
+    pub positions_info: bool,
+    pub hist_readings: bool,
+    /// The Isochronism pane's view: the curve, or the walk.
+    pub iso_view: crate::isochronism::View,
+    pub sound: profiles::Options,
+    /// The series the one Steadiness pane showed, before each view was a
+    /// pane of its own: read for the panes not set yet.
+    pub steady_series: [bool; 3],
+    /// The series each Steadiness pane shows: rate, amplitude, beat error.
+    pub steady_shown: Vec<(steady::View, [bool; 3])>,
+    /// The Periods pane's scores in dB (a build before the dB Scale
+    /// called it a log scale).
+    #[serde(alias = "periods_log")]
+    pub periods_db: bool,
+    /// The FFT pane's rate as the beat timing's spectrum, in ms.
+    pub fft_timing: bool,
+    /// The STFT and Wavelet Map panes' colours in dB, for a pane not
+    /// switched yet: before each pane kept its own, the one choice.
+    #[serde(alias = "maps_log")]
+    pub maps_db: bool,
+    /// Each map pane's own dB Scale.
+    pub maps_db_set: Vec<(steady::View, bool)>,
+    /// The Periods, FFT, STFT Map and Wavelet Map panes' Wheel Periods
+    /// and Mesh switches, kept beside the other settings as before.
+    #[serde(flatten)]
+    pub marks: MarkSettings,
+    /// The Steadiness panes' Info panel open, for a pane not switched yet.
+    pub steady_info: bool,
+    /// Each Steadiness pane's own Info panel.
+    pub steady_info_set: Vec<(steady::View, bool)>,
+    /// The Dynamic Poise pane's Plot, Dial and Balance, each on or off
+    /// (#1729, #2672), and its Info panel.
+    #[serde(flatten)]
+    pub poise_views: PoiseViews,
+    pub poise_info: bool,
+    /// The Complication pane's Info panel.
+    pub complication_info: bool,
+    pub scope: scope::View,
+    #[serde(deserialize_with = "tree_by_value")]
+    pub panes: Option<egui_tiles::Tree<Pane>>,
+    /// The rows and columns of `panes` whose divider was dragged by hand.
+    pub panes_dragged: Vec<egui_tiles::TileId>,
+    /// The version of the layout in `panes`: an older one is replaced by
+    /// the default.
+    #[serde(default)]
+    pub layout: u32,
+    /// The readings' cards across the top shown.
+    pub show_readings: bool,
+    /// The readings' cards pinned open in the layout, rather than the
+    /// strip that opens them over the panes on a click.
+    pub readings_pinned: bool,
+}
+
+/// The panes' tile tree, read through a JSON value: flattened into
+/// [`Settings`], serde hands it over buffered, and a buffered map key
+/// (the tree's tile ids, strings in JSON) can't be read as a number.
+fn tree_by_value<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<egui_tiles::Tree<Pane>>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    serde_json::from_value(value).map_err(serde::de::Error::custom)
+}
+
 /// One station as the settings keep it (#1862, #3030): a microphone and
 /// the watch on it, with its own name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -217,6 +243,22 @@ pub struct Station {
         deserialize_with = "kept_stand"
     )]
     pub stand: Option<StandId>,
+    /// How the bench listening for it lays out and shows its panes
+    /// (#1862, M7), kept for the next time it has one. Never kept for
+    /// the first station: its bench's are [`Settings::view`]. Read
+    /// leniently: a layout this build can't read is none, and never
+    /// costs the rest of the settings.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "kept_panes"
+    )]
+    pub panes: Option<PaneSettings>,
+}
+
+/// A station's kept pane layout, `None` where this build can't read it.
+fn kept_panes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PaneSettings>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 /// A station's kept stand, `None` where this build can't read it.
@@ -240,6 +282,7 @@ impl Station {
             mic_set_up: false,
             setup_declined: false,
             stand: None,
+            panes: None,
         }
     }
 }
@@ -286,6 +329,39 @@ impl Default for Settings {
             device: None,
             stations: Vec::new(),
             average_s: timegrapher_core::live::DEFAULT_AVERAGE_S,
+            view: PaneSettings::default(),
+            folded: Vec::new(),
+            theme: ThemePreference::System,
+            positions_settle_s: crate::guided::SETTLE_S,
+            positions_measure_s: crate::guided::MEASURE_S,
+            ten_positions: false,
+            custom_calibres: Vec::new(),
+            recent_calibres: Vec::new(),
+            short_added: Vec::new(),
+            short_removed: Vec::new(),
+            check_updates: true,
+            keep_awake: true,
+            no_beat_stop: true,
+            no_beat_stop_min: timegrapher_core::power_reserve::NO_BEAT_STOP_DEFAULT_MIN,
+            listen_at_open: true,
+            mic_set_up: false,
+            setup_declined: false,
+            library: None,
+            settings_section: "general".into(),
+            agc_on: Vec::new(),
+            usb_whine_on: Vec::new(),
+            watch_list_shows: None,
+            after_save_command: String::new(),
+            position_names: Default::default(),
+            hearing: HearingSettings::default(),
+        }
+    }
+}
+
+impl Default for PaneSettings {
+    /// How a bench's panes first look.
+    fn default() -> Self {
+        PaneSettings {
             strip: StripView {
                 half_width_ms: 10.0,
                 span_s: timegrapher_core::live::DEFAULT_STRIP_S,
@@ -308,8 +384,6 @@ impl Default for Settings {
             hist_readings: true,
             iso_view: Default::default(),
             sound: profiles::Options::default(),
-            folded: Vec::new(),
-            theme: ThemePreference::System,
             steady_series: RATE_ONLY,
             steady_shown: Vec::new(),
             periods_db: false,
@@ -319,9 +393,6 @@ impl Default for Settings {
             marks: MarkSettings::default(),
             steady_info: false,
             steady_info_set: Vec::new(),
-            positions_settle_s: crate::guided::SETTLE_S,
-            positions_measure_s: crate::guided::MEASURE_S,
-            ten_positions: false,
             poise_views: PoiseViews::default(),
             poise_info: false,
             complication_info: false,
@@ -329,27 +400,8 @@ impl Default for Settings {
             panes: None,
             panes_dragged: Vec::new(),
             layout: crate::app::LAYOUT,
-            custom_calibres: Vec::new(),
-            recent_calibres: Vec::new(),
-            short_added: Vec::new(),
-            short_removed: Vec::new(),
-            check_updates: true,
-            keep_awake: true,
-            no_beat_stop: true,
-            no_beat_stop_min: timegrapher_core::power_reserve::NO_BEAT_STOP_DEFAULT_MIN,
-            listen_at_open: true,
-            mic_set_up: false,
-            setup_declined: false,
             show_readings: true,
             readings_pinned: true,
-            library: None,
-            settings_section: "general".into(),
-            agc_on: Vec::new(),
-            usb_whine_on: Vec::new(),
-            watch_list_shows: None,
-            after_save_command: String::new(),
-            position_names: Default::default(),
-            hearing: HearingSettings::default(),
         }
     }
 }
@@ -417,8 +469,8 @@ mod tests {
         strip.remove("still");
         strip.insert("span_s".into(), serde_json::json!(120.0));
         let s: Settings = serde_json::from_value(v).unwrap();
-        assert!(!s.strip.still);
-        assert_eq!(s.strip.span_s, 120.0);
+        assert!(!s.view.strip.still);
+        assert_eq!(s.view.strip.span_s, 120.0);
     }
 
     /// Settings kept by a build before the dB Scale keep their choice:
@@ -432,7 +484,7 @@ mod tests {
         o.insert("periods_log".into(), true.into());
         o.insert("maps_log".into(), true.into());
         let s: Settings = serde_json::from_value(v).unwrap();
-        assert!(s.periods_db && s.maps_db);
+        assert!(s.view.periods_db && s.view.maps_db);
     }
 
     /// Settings kept before the Balance view keep their Plot and Dial,
@@ -448,14 +500,14 @@ mod tests {
         v.as_object_mut().unwrap().remove("poise_balance_view");
         v["poise_info"] = true.into();
         let s: Settings = serde_json::from_value(v.clone()).unwrap();
-        assert_eq!(s.poise_views, PoiseViews([false, true, true]));
-        assert!(s.poise_info);
+        assert_eq!(s.view.poise_views, PoiseViews([false, true, true]));
+        assert!(s.view.poise_info);
         let mut s = s;
-        s.poise_views = PoiseViews([true, false, false]);
+        s.view.poise_views = PoiseViews([true, false, false]);
         let kept = serde_json::to_value(&s).unwrap();
         assert_eq!(kept["poise_views"], serde_json::json!([true, false]));
         let back: Settings = serde_json::from_value(kept.clone()).unwrap();
-        assert_eq!(back.poise_views, PoiseViews([true, false, false]));
+        assert_eq!(back.view.poise_views, PoiseViews([true, false, false]));
         // A build before Balance: `[bool; 2]`, unknown keys passed over.
         #[derive(Deserialize)]
         struct Older {
