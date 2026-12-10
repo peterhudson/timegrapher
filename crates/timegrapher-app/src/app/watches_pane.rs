@@ -74,11 +74,18 @@ impl TimegrapherApp {
             .then_some("Stop the take on the Bench first.")
     }
 
+    /// Why New Take's buttons are greyed, said beside its title: the
+    /// Bench busy, or a take's own tab on show, which never listens.
+    pub(super) fn new_take_why(&self) -> Option<&'static str> {
+        self.watches_busy().or(self.mic_refused())
+    }
+
     /// The picked watch, or Unsorted Takes: its header, New Take, its
     /// takes, then its details and photos.
     pub(super) fn watch_side(&mut self, ui: &mut egui::Ui) {
         let pal = theme::pal(ui);
         let busy = self.watches_busy();
+        let why = self.new_take_why();
         if let Some(e) = self.open_watch().cloned() {
             let writable = matches!(&self.library, Ok(Some(l)) if l.read_only.is_none());
             let locked = (!writable).then_some("This copy of the app can only read your watches");
@@ -94,7 +101,7 @@ impl TimegrapherApp {
                 None => {}
             }
             watches::title_row(ui, "New Take", None, |ui| {
-                if let Some(why) = busy {
+                if let Some(why) = why {
                     ui.label(RichText::new(why).small().color(pal.text_secondary));
                 }
             });
@@ -106,7 +113,6 @@ impl TimegrapherApp {
                 .zip(&hints)
                 .map(|(t, hint)| (t.1, hint.as_str(), t.3))
                 .collect();
-            let why = busy.or(self.mic_refused());
             if let Some(i) = watches::new_take_buttons(ui, &names, why) {
                 self.watches_view.view = View::Bench;
                 self.new_take(NEW_TAKES[i].0, false);

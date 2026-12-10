@@ -480,3 +480,128 @@ fn a_take_tab_waits_on_a_question_asked_on_it() {
     app.take_tab_settled();
     assert_eq!((app.bench_count(), app.shown_at), (1, 0));
 }
+
+/// Stop while a take is still being read whole keeps nothing of it, on
+/// a station's tab as on a take's (Vernon 259 asked): the read is called
+/// off, so a take's tab goes and the tab and view before it come back,
+/// as for Cancel.
+#[test]
+fn stop_during_a_take_tabs_first_read_calls_the_open_off() {
+    // On a station's tab, Stop during the read leaves nothing on show.
+    let mut app = two();
+    let take = a_take("stop", "Stopped");
+    app.open_recording(&take, false);
+    assert!(app.bench.recording.batch.is_some(), "still reading");
+    app.stop();
+    assert_eq!(app.take_on_show(), None);
+    assert!(app.bench.recording.live.is_none(), "nothing read is kept");
+    // On a take's tab, the same: the open is called off.
+    app.watches_view.view = View::Watches;
+    app.open_take_tab(take);
+    assert!(app.bench.recording.batch.is_some(), "still reading");
+    assert_eq!((app.bench_count(), app.shown_at), (2, 1));
+    app.stop();
+    app.take_tab_settled();
+    assert_eq!((app.bench_count(), app.shown_at), (1, 0));
+    assert_eq!(app.watches_view.view, View::Watches);
+}
+
+/// On a take's own tab the Listen button is greyed: a press does
+/// nothing, where a take opened on a station's tab asks to close it.
+#[test]
+fn listen_is_greyed_on_a_take_tab() {
+    let mut app = two();
+    app.open_take_tab(a_take("listen", "Listen"));
+    read_whole(&mut app);
+    let ctx = themed();
+    let frame = |app: &mut TimegrapherApp, t: f64, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            time: Some(t),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.listen_go(ui, None));
+        });
+    };
+    let at = egui::pos2(8.0 + LISTEN_BUTTON / 2.0, 8.0 + LISTEN_BUTTON / 2.0);
+    let press = vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        },
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        },
+    ];
+    app.message = None;
+    frame(&mut app, 0.0, Vec::new());
+    frame(&mut app, 1.0, Vec::new());
+    frame(&mut app, 2.0, press.clone());
+    assert_eq!(app.confirm, None, "greyed: the press did nothing");
+    assert!(app.message.is_none() && !app.opening_input());
+    // The same press with the take as a station's would ask first.
+    app.bench.take_only = false;
+    frame(&mut app, 3.0, Vec::new());
+    frame(&mut app, 4.0, press);
+    assert_eq!(app.confirm, Some(Confirm::CloseToListen(false)));
+}
+
+/// Watches' New Take is greyed on a take's own tab with the refusal as
+/// its reason, beside its title as the Bench's busy reason is.
+#[test]
+fn new_take_is_greyed_on_a_take_tab() {
+    let mut app = two();
+    assert_eq!(app.new_take_why(), None);
+    app.open_take_tab(a_take("newtake", "New Take"));
+    read_whole(&mut app);
+    assert_eq!(app.new_take_why(), Some(bench::TAKE_TAB_LISTENS_NOT[0]));
+}
+
+/// The close question names the tab: a take's own tab by its take.
+#[test]
+fn the_close_question_names_a_take_tab_by_its_take() {
+    let mut app = two();
+    app.open_take_tab(a_take("close-text", "2026-12-10 09.17"));
+    read_whole(&mut app);
+    assert!(
+        app.close_bench_text()
+            .starts_with("2026-12-10 09.17 is listening."),
+        "{}",
+        app.close_bench_text()
+    );
+}
+
+/// A take a station's tab saved into and holds, stopped (not on show as
+/// opened), opens no second tab: that tab shows.
+#[test]
+fn a_take_a_station_tab_holds_shows_that_tab() {
+    let mut app = two();
+    let take = a_take("held", "Held");
+    let m = app.bench.session.metadata_snapshot(app.save_metadata());
+    app.bench.session.mark_saved(1.0, take.clone(), m);
+    assert_eq!(app.take_on_show(), None);
+    assert_eq!(app.take_held(), Some(take.clone()));
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    assert_eq!(app.shown_at, 1);
+    app.open_take_tab(take);
+    assert_eq!((app.bench_count(), app.shown_at), (2, 0));
+}
+
+/// A take's tab starts with the panes laid out as the bench on show had
+/// them.
+#[test]
+fn a_take_tab_copies_the_panes_on_show() {
+    let mut app = two();
+    let shown = !app.bench.panes_view.show_readings;
+    app.bench.panes_view.show_readings = shown;
+    app.open_take_tab(a_take("panes", "Panes"));
+    read_whole(&mut app);
+    assert_eq!(app.bench.panes_view.show_readings, shown);
+}

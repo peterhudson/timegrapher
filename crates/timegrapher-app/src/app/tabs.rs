@@ -488,7 +488,8 @@ impl TimegrapherApp {
     /// under way, no Open question, no add to a watch, no question asked
     /// on it) goes. That is an open that failed or was called off, or a
     /// take let go later: New Session, another watch picked, the take
-    /// deleted or kept elsewhere (Vernon 259, Walter 192). One that never
+    /// deleted or kept elsewhere (Vernon 259, Walter 192), or Stop while
+    /// it is read, which keeps nothing of a read whole. One that never
     /// showed its take brings back the tab and view shown before it; any
     /// other closes as × closes it, and the tab on show stays. A lone one
     /// becomes the first station's tab, since the app always holds a
@@ -506,7 +507,9 @@ impl TimegrapherApp {
                 && !asked
         });
         for b in std::iter::once(&mut self.bench).chain(&mut self.hidden) {
-            if b.take_on_show().is_some() {
+            // Read whole, not only begun: a read called off still goes
+            // back.
+            if b.take_on_show().is_some() && b.recording.batch.is_none() {
                 b.back_to = None;
             }
         }
@@ -517,7 +520,6 @@ impl TimegrapherApp {
             // The app always holds a bench: the lone one becomes the
             // first station's, as the app opens.
             self.bench.take_only = false;
-            self.bench.back_to = None;
             self.bench.station = 0;
             self.bench.recording.device = self.stations[0].mic.clone();
             return;
@@ -528,16 +530,16 @@ impl TimegrapherApp {
         self.close_bench_now(true);
         match back {
             // The tab opened last, so the one before it keeps its place.
-            Some((tab, view)) => {
+            Some((tab, view)) if shown == i => {
                 self.show_bench(tab);
                 self.watches_view.view = view;
             }
             // Another tab on show stays on show.
-            None if shown != i => {
+            _ if shown != i => {
                 self.show_bench(if shown > i { shown - 1 } else { shown });
                 self.watches_view.view = view;
             }
-            None => {}
+            _ => {}
         }
     }
 
