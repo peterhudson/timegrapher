@@ -7,8 +7,9 @@
 //! station. With several stations, Power Reserve Test asks which free
 //! station to use, then opens that station's tab.
 //!
-//! A station is free when its bench neither listens nor reads a take, or
-//! when it has no tab but has a microphone. One app-wide order: the
+//! A station is free when its bench neither listens nor reads a take and
+//! it has a microphone picked (the bench on show's may listen to the
+//! System Default). One app-wide order: the
 //! bench on show's station, then the stations with a tab in tab order,
 //! then the rest in station order.
 
@@ -16,7 +17,7 @@ use super::*;
 
 /// Why New Take is greyed with several stations and none free.
 pub(super) const EVERY_STATION_BUSY: &str =
-    "Every station is busy. Stop a take, or add a station in +.";
+    "No station is free. Stop a take, or pick a microphone in +.";
 
 /// The Power Reserve Test's question, over its list of stations.
 pub(super) const WHICH_STATION: &str = "Which station?";
@@ -41,17 +42,20 @@ impl TimegrapherApp {
     }
 
     /// Why station `s` can't take a new take now, if it can't: its bench
-    /// listens or reads a take, or it has no tab and no microphone.
+    /// listens or reads a take, or it has no microphone picked (its menu
+    /// asks for one), tab or not. The bench on show's station listens to
+    /// the System Default with none picked, as it always has.
     pub(super) fn station_busy(&self, s: usize) -> Option<String> {
         let title = self.station_title(s);
         match self.tab_of_station(s).map(|i| self.bench_at(i)) {
             Some(b) if b.running() => Some(format!("{title} is listening.")),
             Some(b) if b.recording.batch.is_some() => Some(format!("{title} is reading a take.")),
-            Some(_) => None,
-            None if self.stations[s].mic.is_none() => Some(format!(
-                "{title} has no microphone. Pick one in Settings › Stations."
-            )),
-            None => None,
+            _ if self.shown_station() != Some(s) && self.mic_label(s) == stations::CHOOSE_MIC => {
+                Some(format!(
+                    "{title} has no microphone. Pick one in Settings › Stations."
+                ))
+            }
+            _ => None,
         }
     }
 

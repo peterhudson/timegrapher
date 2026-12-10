@@ -108,8 +108,26 @@ fn with_no_free_station_the_pick_is_refused_as_before() {
     assert_eq!((app.bench_count(), app.shown_station()), (1, Some(0)));
     assert_eq!(
         app.new_take_why().as_deref(),
-        Some(free_station::EVERY_STATION_BUSY)
+        Some("No station is free. Stop a take, or pick a microphone in +.")
     );
+}
+
+/// A station with a tab but no microphone picked isn't free (Hugh 158):
+/// New Take doesn't name it, and the question greys it with why.
+#[test]
+fn a_tab_with_no_microphone_is_not_free() {
+    let (mut app, base) = two("tab-no-mic");
+    assert_eq!(app.add_bench(1), Some(1));
+    app.with_bench(1, |a| a.bench.recording.device = None);
+    let _tx = pepsi_listening(&mut app, &base);
+    let why = "Station 2 has no microphone. Pick one in Settings › Stations.";
+    assert_eq!(app.station_busy(1).as_deref(), Some(why));
+    assert_eq!(app.free_stations(), Vec::<usize>::new());
+    assert_eq!(app.new_take_on_words(), None);
+    assert_eq!(app.station_rows()[1].busy.as_deref(), Some(why));
+    // Shown, with none picked, it listens to the System Default as before.
+    app.show_bench(1);
+    assert_eq!(app.station_busy(1), None);
 }
 
 /// With one station, New Take's words are the Bench's as before: busy
