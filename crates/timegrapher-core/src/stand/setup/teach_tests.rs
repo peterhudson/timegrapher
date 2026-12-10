@@ -378,6 +378,8 @@ fn a_stand_left_before_any_save_is_still_being_taught() {
         )
     );
     s.keep_roles(PROTOTYPE).unwrap();
+    assert!(kept(&p).taught_way(), "Motors keeps the teaching mark");
+    assert!(!kept(&p).set_up());
     s.matched().unwrap();
     assert!(!s.is_taught(), "Match makes it the reference design");
     assert!(!kept(&p).teaching);
@@ -427,6 +429,10 @@ fn match_forgets_positions_taught() {
     assert_eq!(kept(&p).taught.len(), 1, "Motors keeps them");
     s.matched().unwrap();
     assert!(kept(&p).taught.is_empty());
+    assert!(
+        !kept(&p).taught_way(),
+        "the reference design again (Vernon 253)"
+    );
 }
 
 #[test]

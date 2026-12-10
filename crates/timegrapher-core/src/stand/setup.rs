@@ -264,6 +264,7 @@ impl SetUp {
             if let Some(o) = old {
                 let swapped = o.rotation.bus_id != roles.rotation;
                 new.taught = o.taught;
+                new.teaching = o.teaching;
                 if swapped {
                     for t in &mut new.taught {
                         std::mem::swap(&mut t.tilt, &mut t.rotation);
