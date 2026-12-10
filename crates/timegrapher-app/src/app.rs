@@ -2117,20 +2117,24 @@ impl TimegrapherApp {
     /// The icon bar: the pane icons under their groups' names, then the
     /// Settings gear. With `shown` false (the Watches view) the pane icons
     /// and names hide but keep their room, so the gear never moves.
-    fn pane_icons(&mut self, ui: &mut egui::Ui, shown: bool) {
+    /// Returns whether every group that can fold is folded.
+    fn pane_icons(&mut self, ui: &mut egui::Ui, shown: bool) -> bool {
         ui.spacing_mut().item_spacing.x = 2.0;
-        ui.scope(|ui| {
-            if !shown {
-                ui.set_invisible();
-            }
-            self.pane_icon_groups(ui);
-        });
+        let all_folded = ui
+            .scope(|ui| {
+                if !shown {
+                    ui.set_invisible();
+                }
+                self.pane_icon_groups(ui)
+            })
+            .inner;
         ui.add_space(6.0);
         ui.separator();
         self.settings_gear(ui);
+        all_folded
     }
 
-    fn pane_icon_groups(&mut self, ui: &mut egui::Ui) {
+    fn pane_icon_groups(&mut self, ui: &mut egui::Ui) -> bool {
         ui.spacing_mut().item_spacing.x = 2.0;
         let pal = theme::pal(ui);
         // The readings' cards, which are no pane, then the core panes,
@@ -2163,6 +2167,7 @@ impl TimegrapherApp {
                 self.group_icons(ui, name, hint, panes);
             }
         }
+        folded[1..groups.len()].iter().all(|&f| f)
     }
 
     /// A group of pane icons folded into a menu under its `name`, the

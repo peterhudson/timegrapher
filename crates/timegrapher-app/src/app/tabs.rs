@@ -35,7 +35,10 @@ const SHARE_STEP_W: f32 = 0.5;
 const ROW_SLACK: f32 = 12.0;
 /// The "+" button's hover while it holds tabs with no room on the row,
 /// after their number.
-const MORE_HINT: &str = "more stations' tabs are listed here first while the window is narrow.";
+const MORE_HINT: [&str; 2] = [
+    "more station's tab is listed here first while the window is narrow.",
+    "more stations' tabs are listed here first while the window is narrow.",
+];
 
 /// Which bench tabs the row draws, and what each reads.
 struct TabFit {
@@ -143,20 +146,14 @@ impl TimegrapherApp {
         let folded = fit.map(|f| f.folded).unwrap_or_default();
         let (label, hint) = match folded.len() {
             0 => ("+".to_string(), PLUS_HINT.to_string()),
-            n => (format!("+ {n}"), format!("{n} {MORE_HINT} {PLUS_HINT}")),
+            n => {
+                let more = MORE_HINT[usize::from(n > 1)];
+                (format!("+ {n}"), format!("{n} {more} {PLUS_HINT}"))
+            }
         };
         ui.menu_button(RichText::new(label).font(theme::semibold(14.0)), |ui| {
             for &i in &folded {
-                let dot = if self.bench_at(i).running() {
-                    "● "
-                } else {
-                    ""
-                };
-                if ui
-                    .button(format!("{dot}{}", self.tab_name(i)))
-                    .on_hover_text(self.tab_hint(i))
-                    .clicked()
-                {
+                if self.folded_tab(ui, i) {
                     press = Some(TabPress::Bench(i));
                     ui.close();
                 }
@@ -173,9 +170,31 @@ impl TimegrapherApp {
         }
     }
 
-    /// Remember the room the top row took after the tab row, from `from`
-    /// (where the tab row ended) to the row's end, for the next frame's
-    /// [`Self::tab_fit`].
+    /// A tab with no room on the row, listed in "+": the live dot, as on
+    /// a tab, while it listens, then its name. Returns whether it was
+    /// picked.
+    fn folded_tab(&self, ui: &mut egui::Ui, i: usize) -> bool {
+        let live = theme::pal(ui).live;
+        ui.horizontal(|ui| {
+            let (dot, _) = ui.allocate_exact_size(Vec2::new(DOT_W, TAB_H), egui::Sense::hover());
+            if self.bench_at(i).running() {
+                ui.painter().circle_filled(
+                    egui::pos2(dot.left() + DOT_R, dot.center().y),
+                    DOT_R,
+                    live,
+                );
+            }
+            ui.button(self.tab_name(i))
+                .on_hover_text(self.tab_hint(i))
+                .clicked()
+        })
+        .inner
+    }
+
+    /// Remember the room the top row takes after the tab row with every
+    /// pane group folded, from `from` (where the tab row ended) to the
+    /// row's end, for later frames' [`Self::tab_fit`]: the icons fold
+    /// before any name is cut, whatever width the window had before.
     pub(super) fn tab_row_rest(ui: &egui::Ui, from: f32) {
         let rest = ui.cursor().min.x - from;
         ui.ctx()
@@ -195,7 +214,7 @@ impl TimegrapherApp {
     }
 
     /// Which bench tabs fit on the row and what each reads, leaving the
-    /// room the rest of the top row took last frame. Names are whole while
+    /// room the rest of the top row takes with its icons folded. Names are whole while
     /// they fit; else each is cut to an even share, keeping its last word
     /// ([`cut_name`]). Where a name would be cut past "… {last word}", or
     /// two tabs would read the same, the last tabs fold into "+", never

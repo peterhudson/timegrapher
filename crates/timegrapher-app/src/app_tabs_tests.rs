@@ -264,7 +264,15 @@ fn the_tab_row_names_each_bench() {
 /// The top row painted `wide` wide: its text with where each sits, and
 /// the right edge of the rightmost icon (the gear's).
 fn top_row(app: &mut TimegrapherApp, wide: f32) -> (Vec<(String, egui::Rect)>, f32) {
-    let ctx = themed();
+    top_row_in(&themed(), app, wide)
+}
+
+/// [`top_row`] in `ctx`, which keeps what earlier frames left.
+fn top_row_in(
+    ctx: &egui::Context,
+    app: &mut TimegrapherApp,
+    wide: f32,
+) -> (Vec<(String, egui::Rect)>, f32) {
     let mut shapes = Vec::new();
     for _ in 0..3 {
         let input = egui::RawInput {
@@ -379,6 +387,31 @@ fn the_top_row_fits_800_wide_however_many_tabs() {
     app.tab_pressed(tabs::TabPress::Bench(0));
     app.stop();
     let _ = std::fs::remove_dir_all(&b);
+}
+
+/// The pane icons fold before any name is cut, whatever width the window
+/// had before: at 1000 wide, three stations' names are whole after a
+/// frame at 1280 and after one at 800, and the row is the same.
+#[test]
+fn icons_fold_before_names_are_cut() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.plus_picked(app.plus_pick("coreaudio:c"));
+    let mut rows = Vec::new();
+    for before in [1280.0, 800.0] {
+        let ctx = themed();
+        let _ = top_row_in(&ctx, &mut app, before);
+        let row = top_row_in(&ctx, &mut app, 1000.0);
+        fits(&row, 1000.0);
+        assert_eq!(
+            tab_texts(&app, &row.0),
+            ["Station 1", "Station 2", "Station 3"],
+            "after {before}: {:?}",
+            row.0
+        );
+        rows.push(row.0.into_iter().map(|(t, _)| t).collect::<Vec<_>>());
+    }
+    assert_eq!(rows[0], rows[1]);
 }
 
 /// Two tabs never read the same: where cutting would leave "Left Bench"
