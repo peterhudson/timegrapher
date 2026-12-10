@@ -1300,7 +1300,12 @@ fn turn_title(test: &Test, i: usize) -> String {
             p.name_in(test.names),
             p.code_in(test.names)
         ),
-        (None, Kind::Positions) => "All six positions measured".to_string(),
+        (None, Kind::Positions) => format!(
+            "All {} positions measured",
+            List::holding(test.order().iter().copied())
+                .name()
+                .to_lowercase()
+        ),
         (None, Kind::Poise) => "All eight positions measured".to_string(),
         (None, Kind::Complication) => "All three stretches measured".to_string(),
     }

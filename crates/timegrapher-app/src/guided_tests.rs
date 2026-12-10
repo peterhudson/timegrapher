@@ -2945,3 +2945,16 @@ fn the_pane_names_the_list_the_next_test_runs() {
         "Start Test runs the ten positions again and sets them against these results."
     );
 }
+
+/// The last step's title names the test's own list (Hugh 159 on #3091).
+#[test]
+fn the_last_step_names_the_tests_list() {
+    for (list, want) in [
+        (List::Six, "All six positions measured"),
+        (List::Ten, "All ten positions measured"),
+    ] {
+        let t = Test::of_list(list);
+        let last = t.order().len() - 1;
+        assert_eq!(turn_title(&t, last), want);
+    }
+}

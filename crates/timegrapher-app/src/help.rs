@@ -588,7 +588,9 @@ pub const SCOPE: &[&str] = &[
 
 pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     worded(vec![
-        "Leads the watch through the six positions and measures each in turn.".into(),
+        "Leads the watch through the six or ten positions set in its Positions menu, and \
+         measures each in turn."
+            .into(),
         "## Steps".into(),
         "1. New Test sets the test up on a clear Bench. Start Test on the Listen card \
      starts it."
