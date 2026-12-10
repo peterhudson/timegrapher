@@ -19,14 +19,29 @@ Where today's app differs from them, the app changes.
 
 ## The screen
 
-The window has two views, the **Bench** and **Watches**, picked with the
-**Bench | Watches** switch at the left of the row under the menus, or
-with Ctrl+1 and Ctrl+2 (Cmd+1 and Cmd+2 on a Mac). The Bench is the take
-on the microphone or opened: the readings cards and the panes. Watches
-is your watches and their takes (below). The app always opens on the
-Bench. Switching views never stops, pauses or saves a take, and the
-status bar shows the take's state in both. Open on a take, or starting
-Listen or a test from a watch, goes to the Bench.
+The row under the menus holds the tabs: **Watches**, then a tab for each
+station's bench, named for its station (Station 1, or the name given in
+Settings › Stations), then **+**. A bench listening or playing a recording
+has a dot before its name; its hover says what it listens to. A bench is
+the take on its microphone or opened: the readings cards and the panes.
+Watches is your watches and their takes (below). The app always opens on
+the first station's bench. Ctrl+1 and Ctrl+2 (Cmd+1 and Cmd+2 on a Mac)
+show the bench on show and Watches. Switching tabs never stops, pauses or
+saves a take, and the status bar shows the take's state in every tab.
+Open on a take, or starting Listen or a test from a watch, goes to the
+bench.
+
+**+** lists the microphones. One a station's tab already has is greyed.
+One a station without a tab has opens that station's tab; one no station
+has adds a station on it and opens its tab. In a narrow window the tab
+names are cut, keeping their last word ("Sta… 2"; the hover names the
+station in full), and tabs past the room are listed first in **+**, which
+then shows how many ("+ 2"); the tab on show always stays on the row.
+
+A bench's tab shows **×** on hover, but the last one: the window always
+shows a bench. Closing a tab that is listening asks first, and says what
+becomes of its sound; one holding sound or changes not saved asks to
+save. The station keeps its pane layout for the next time its tab opens.
 
 Along the very top, the menu bar. **File**: Open Recording… (Ctrl+O, or
 Cmd+O on a Mac), Open Folder…, Save… or Save Again (Ctrl+S), Save As…
@@ -272,8 +287,8 @@ is kept, its sound goes without a question when you quit, start another
 take or open a recording, and is not kept for the next start to offer
 back. Starting a take of a watch ends Quick Listen.
 
-**The Watches view** fills the window below the switch's row, which
-holds only the menus, the switch and the gear; the view's toolbar is its
+**The Watches view** fills the window below the tabs' row, which
+holds only the menus, the tabs and the gear; the view's toolbar is its
 own row at the top of the view. From 900 points wide, the list of watches
 is a 280-point column at the left and the watch picked sits beside it,
 its side growing to about 1100 points and no wider, so each figure stays

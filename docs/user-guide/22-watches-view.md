@@ -12,7 +12,7 @@ month's, is how you see whether a change held. Taking a watch from
 here also gives each new take that watch's calibre, lift angle and beat
 rate, so you don't set them again each time.
 
-**Watches**, in the top row's **Bench | Watches** switch, opens the
+**Watches**, the first of the top row's tabs, opens the
 view. **Watches > Find in Watches…** opens it with the search ready to
 type in. The picture holds two watches and one unsorted take.
 

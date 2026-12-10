@@ -43,13 +43,15 @@ impl TimegrapherApp {
         kept
     }
 
-    /// The first station's bench's panes as the settings keep them, or
-    /// the bench on show's while the first station has no bench.
+    /// The first station's bench's panes as the settings keep them; while
+    /// it has no bench, as its bench had them when its tab closed (#1862,
+    /// M8), else the bench on show's.
     pub(super) fn first_panes(&self) -> PaneSettings {
-        self.bench_of_station(0)
-            .unwrap_or(&self.bench)
-            .panes_view
-            .kept()
+        match (self.bench_of_station(0), &self.stations[0].panes) {
+            (Some(b), _) => b.panes_view.kept(),
+            (None, Some(kept)) => kept.clone(),
+            (None, None) => self.bench.panes_view.kept(),
+        }
     }
 
     /// The first station, written in the keys builds before Stations
@@ -126,7 +128,7 @@ impl TimegrapherApp {
         let Some(id) = self.station_mic(station) else {
             return match bench && !listed {
                 true => "System Default".to_string(),
-                false => "Choose a Microphone".to_string(),
+                false => CHOOSE_MIC.to_string(),
             };
         };
         if let Some(c) = self.input_choices().into_iter().find(|c| c.id == id) {
@@ -142,7 +144,7 @@ impl TimegrapherApp {
         };
         match (listed, bench) {
             (false, _) => name.to_string(),
-            (true, true) => "Choose a Microphone".to_string(),
+            (true, true) => CHOOSE_MIC.to_string(),
             (true, false) => format!("{name} (not connected)"),
         }
     }
@@ -469,6 +471,9 @@ impl TimegrapherApp {
     }
 }
 
+/// What a station's microphone is called while it has none to name: the
+/// microphone menu's prompt.
+pub(super) const CHOOSE_MIC: &str = "Choose a Microphone";
 /// The width of the Input Level slider and the Peak meter.
 const LEVEL_W: f32 = 240.0;
 

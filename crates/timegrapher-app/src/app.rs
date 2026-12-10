@@ -105,6 +105,7 @@ mod stand_setup;
 mod stand_turn;
 mod stations;
 mod steadiness_panes;
+mod tabs;
 mod take_add;
 mod take_io;
 mod take_reads;
@@ -379,6 +380,9 @@ enum Confirm {
     },
     /// Start Test on the Power Reserve pane: a new take of the watch.
     ReserveStart,
+    /// The × on the bench on show's tab (#1862, M8): it is recording, or
+    /// holds sound or changes not saved.
+    CloseBench,
 }
 
 /// A test that ended with no watch picked, asked where it goes: Keep in
@@ -2137,20 +2141,24 @@ impl TimegrapherApp {
     /// The icon bar: the pane icons under their groups' names, then the
     /// Settings gear. With `shown` false (the Watches view) the pane icons
     /// and names hide but keep their room, so the gear never moves.
-    fn pane_icons(&mut self, ui: &mut egui::Ui, shown: bool) {
+    /// Returns whether every group that can fold is folded.
+    fn pane_icons(&mut self, ui: &mut egui::Ui, shown: bool) -> bool {
         ui.spacing_mut().item_spacing.x = 2.0;
-        ui.scope(|ui| {
-            if !shown {
-                ui.set_invisible();
-            }
-            self.pane_icon_groups(ui);
-        });
+        let all_folded = ui
+            .scope(|ui| {
+                if !shown {
+                    ui.set_invisible();
+                }
+                self.pane_icon_groups(ui)
+            })
+            .inner;
         ui.add_space(6.0);
         ui.separator();
         self.settings_gear(ui);
+        all_folded
     }
 
-    fn pane_icon_groups(&mut self, ui: &mut egui::Ui) {
+    fn pane_icon_groups(&mut self, ui: &mut egui::Ui) -> bool {
         ui.spacing_mut().item_spacing.x = 2.0;
         let pal = theme::pal(ui);
         // The readings' cards, which are no pane, then the core panes,
@@ -2183,6 +2191,7 @@ impl TimegrapherApp {
                 self.group_icons(ui, name, hint, panes);
             }
         }
+        folded[1..groups.len()].iter().all(|&f| f)
     }
 
     /// A group of pane icons folded into a menu under its `name`, the
@@ -3324,6 +3333,10 @@ mod benches_tests;
 #[cfg(test)]
 #[path = "app_bench_layout_tests.rs"]
 mod bench_layout_tests;
+
+#[cfg(test)]
+#[path = "app_tabs_tests.rs"]
+mod tabs_tests;
 
 #[cfg(test)]
 #[path = "app_listen_tests.rs"]

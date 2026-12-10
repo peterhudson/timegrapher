@@ -1429,8 +1429,8 @@ fn cmd_1_and_2_pick_the_view_and_the_digits_alone_the_position() {
     assert_eq!(app.bench.take.position, Position::ALL[2]);
 }
 
-/// The top of the window is one row (#1000): the menus, the Bench |
-/// Watches switch and the pane icons share it, and the readings start
+/// The top of the window is one row (#1000): the menus, the tab row
+/// (#1862, M8) and the pane icons share it, and the readings start
 /// right under it. In Watches the view's toolbar is at the top of its
 /// card, under that row.
 #[test]
@@ -1471,7 +1471,7 @@ fn the_menus_switch_and_icons_share_one_row() {
     };
     let bench = at(&mut app);
     let file = find(&bench, "File");
-    for t in ["Bench", "Watches", "Analysis", "Tests"] {
+    for t in ["Station 1", "Watches", "Analysis", "Tests"] {
         let r = find(&bench, t);
         assert!(
             (r.center().y - file.center().y).abs() < 3.0,
