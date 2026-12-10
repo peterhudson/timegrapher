@@ -4,7 +4,7 @@ The one set of words for a motorised stand's geometry (#3098). Every
 direction, axis, pose and angle that the app, the CLI, the MCP server, the
 docs, an agent or a person helping at the bench gives about a stand uses
 these words, each with the one meaning given here. A word in
-[Never say](#never-say) is never used. Where text elsewhere differs from
+[Never say](#6-never-say) is never used. Where text elsewhere differs from
 this page, this page wins and the other text is changed.
 
 The stand is the reference design of #3030 (rotation servo on the stand
@@ -62,7 +62,7 @@ Set Up's Motors step or in the CLI.
 | **What moves** | The whole head swings round the rotation axis. | The silver tube turns about its own length, carrying the cradle and the watch. |
 | **+ (positive)** | **Clockwise as seen from the front**: the way a clock's hands go. | **The clamp comes toward you.** At 6D the dial turns to face your left; at 3D it turns to face up; at 9D it turns to face down. |
 | **− (negative)** | **Anticlockwise as seen from the front.** | **The clamp goes away from you.** At 6D the dial turns to face your right; at 3D it turns to face down; at 9D it turns to face up. |
-| **Angle 0** | 6D (section 4). | The dial faces the front, whatever the rotation. |
+| **Angle 0** | At 6D (section 4). | The dial faces the front, whatever the rotation. |
 
 "Clockwise" and "anticlockwise" are said only of the rotation, and always
 with "as seen from the front" the first time in a message. The tilt is
@@ -80,7 +80,7 @@ tilt.
 
 | Pose | Rotation | Tilt | Seen from the front |
 |---|---|---|---|
-| **6D** | 0° | 0° | Dial faces you, 12 at the top, 6 at the bottom, clamp on your right, silver tube upright with the brass cap at the top. **The stand's starting pose**: Set Up keeps it as both servos' angle 0. |
+| **6D** | 0° | 0° | Dial faces you, 12 at the top, 6 at the bottom, clamp on your right, silver tube upright with the brass cap at the top. Angle 0 for both servos: Set Up's Match keeps this pose. |
 | **4:30D** | +45° | 0° | Dial faces you, 4:30 at the bottom. |
 | **3D** | +90° | 0° | Dial faces you, 3 at the bottom, clamp at the bottom, 12 on your right. |
 | **1:30D** | +135° | 0° | Dial faces you, 1:30 at the bottom. |
