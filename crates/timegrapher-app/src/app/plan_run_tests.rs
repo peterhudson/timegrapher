@@ -517,8 +517,8 @@ fn a_24_h_step_with_no_pair_from_this_run_stops_the_plan() {
     assert_eq!(
         b.app.message.as_ref().map(|m| m.0.as_str()),
         Some(
-            "Step 3 has no Full Wind Positions Test from this run of the plan to compare with. \
-             The plan stopped."
+            "The plan stopped\nStep 3 has no Full Wind Positions Test from this run of the plan \
+             to compare with."
         )
     );
 }
@@ -640,10 +640,17 @@ fn a_stand_stopping_in_a_test_step_stops_the_plan_saying_why() {
     assert_eq!(
         b.app.message.as_ref().map(|m| m.0.as_str()),
         Some(
-            "The stand couldn't turn the watch: the stand's tilt servo is outside its limits. \
-             The plan stopped."
+            "The plan stopped\nThe stand couldn't turn the watch: the stand's tilt servo is \
+             outside its limits."
         )
     );
+    // The status bar shows the first line: that the plan stopped.
+    let shown = b
+        .app
+        .message
+        .as_ref()
+        .map(|m| crate::app::readouts::error_short(&m.0));
+    assert_eq!(shown.as_deref(), Some("The plan stopped…"));
     assert!(!b.app.plan_running_at(T0 + 60.0));
     assert!(b.run().steps[0].take.is_some(), "its take kept");
     assert_eq!(b.kept_take(0).step, 1);

@@ -35,12 +35,16 @@ pub fn needs_full_wind_hover(i: usize) -> String {
     )
 }
 
+/// An error's first line when a plan stops on its own: the outcome,
+/// short, the reason on the line after it (Hugh 160 on #3095).
+pub const PLAN_STOPPED: &str = "The plan stopped";
+
 /// The plan stopping at a 24 Hours After step `i` (from 0) that has no
 /// Full Wind test of this run with results to pair with.
 pub fn no_pair_stopped(i: usize) -> String {
     format!(
-        "Step {} has no Full Wind Positions Test from this run of the plan to compare with. \
-         The plan stopped.",
+        "{PLAN_STOPPED}\nStep {} has no Full Wind Positions Test from this run of the plan to \
+         compare with.",
         i + 1
     )
 }

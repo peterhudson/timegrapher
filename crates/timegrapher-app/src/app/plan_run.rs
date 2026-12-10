@@ -96,9 +96,13 @@ pub(super) fn plan_clock() -> f64 {
 }
 
 /// The plan stopping because its stand couldn't turn the watch, `why`
-/// as the stand gives it: one sentence for a hold and a test step.
+/// as the stand gives it, for a hold and a test step alike: the outcome
+/// on the first line, which the status bar shows (Hugh 160 on #3095).
 pub(super) fn stand_stopped(why: &str) -> String {
-    format!("The stand couldn't turn the watch: {why}. The plan stopped.")
+    format!(
+        "{}\nThe stand couldn't turn the watch: {why}.",
+        plan::words::PLAN_STOPPED
+    )
 }
 
 /// `unix` seconds as a run file keeps a time, UTC.

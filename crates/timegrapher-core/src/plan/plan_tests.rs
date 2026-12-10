@@ -980,8 +980,8 @@ fn a_24_h_step_pairs_only_with_this_runs_full_wind_and_counts_from_the_wind() {
     );
     assert_eq!(
         words::no_pair_stopped(3),
-        "Step 4 has no Full Wind Positions Test from this run of the plan to compare with. \
-         The plan stopped."
+        "The plan stopped\nStep 4 has no Full Wind Positions Test from this run of the plan \
+         to compare with."
     );
     // Only that line, though its holds would push it past 24 h too.
     let both = plan(vec![hold(13.0), hold(13.0), day_after.clone()]);
