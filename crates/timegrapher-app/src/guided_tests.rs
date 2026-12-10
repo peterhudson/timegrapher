@@ -2719,6 +2719,7 @@ fn measuring_the_last_again_forgets_its_stand_note() {
 #[test]
 fn the_positions_menu_offers_six_and_ten() {
     assert_eq!(List::ALL.map(List::name), ["Six", "Ten"]);
+    assert_eq!(List::ALL.map(List::digits), ["6", "10"]);
     assert_eq!(List::default(), List::Six);
     assert_eq!(List::Six.order(), ORDER);
     let ten = List::Ten.order();

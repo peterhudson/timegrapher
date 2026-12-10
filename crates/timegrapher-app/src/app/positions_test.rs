@@ -422,8 +422,9 @@ impl TimegrapherApp {
             ) {
                 self.new_take(NewTake::Positions, false);
             }
-            theme::bar_gap(ui);
         }
+        // The 6 | 10 switch beside New Test, with no gap of its own, so
+        // the row keeps to 1000 pt (Hugh 159).
         self.positions_list(ui, running);
         theme::bar_gap(ui);
         self.positions_wind(ui, running);
@@ -456,7 +457,7 @@ impl TimegrapherApp {
         }
     }
 
-    /// The Positions Test settings' Positions menu (#3062, step A1b): the
+    /// The Positions Test settings' 6 | 10 switch (#3062, step A1b): the
     /// six or ten positions the next test measures. Fixed while one runs;
     /// greyed for a 24 hour half, showing the list of the full-wind test
     /// it is set against.
@@ -464,22 +465,24 @@ impl TimegrapherApp {
         let (mut pick, after) = self.next_list();
         let why = if running { FIXED_IN_TEST } else { AFTER_LIST };
         let names = self.position_names;
+        let hints = guided::List::ALL.map(|l| l.hint(names));
+        let choices: Vec<(guided::List, &str, &str)> = guided::List::ALL
+            .iter()
+            .zip(&hints)
+            .map(|(&l, h)| (l, l.digits(), h.as_str()))
+            .collect();
         ui.add_enabled_ui(!running && !after, |ui| {
-            theme::tool_field(
-                ui,
-                "Positions",
-                "Which positions the next Positions Test measures, in order",
-                |ui| {
-                    egui::ComboBox::from_id_salt("positions list")
-                        .selected_text(pick.name())
-                        .show_ui(ui, |ui| {
-                            for l in guided::List::ALL {
-                                ui.selectable_value(&mut pick, l, l.name())
-                                    .on_hover_text(l.hint(names));
-                            }
-                        });
-                },
-            );
+            // No label in the row: the Current Position card's 6 | 10 (Hugh
+            // 159), named where it folds under "…".
+            theme::bar_item(ui, "Positions", |ui| {
+                if theme::in_toolbar(ui) {
+                    theme::segmented_in_bar(ui, &mut pick, &choices);
+                } else {
+                    theme::row(ui, "Positions", Some(LIST_HINT), |ui| {
+                        theme::segmented(ui, &mut pick, &choices)
+                    });
+                }
+            });
         })
         .response
         .on_disabled_hover_text(why);
@@ -489,7 +492,7 @@ impl TimegrapherApp {
     }
 
     /// The Positions Test settings' Wind choice (Full Wind or 24 Hours After)
-    /// with Compare With, or, with no watch open, Load Full-Wind Results….
+    /// with Compare With, or, with no watch open, Load Full Wind….
     fn positions_wind(&mut self, ui: &mut egui::Ui, running: bool) {
         if self.open_watch().is_some() {
             let was = self.bench.test.guided_after;
@@ -539,7 +542,7 @@ impl TimegrapherApp {
             if theme::tool_word_button(
                 ui,
                 Icon::BarrelIn,
-                "Load Full-Wind Results…",
+                "Load Full Wind…",
                 &load_hint,
                 false,
                 None,
@@ -1080,6 +1083,9 @@ pub(super) fn kept_so_far(t: &guided::Test, kept: &str) -> String {
     }
 }
 
-/// Why the Positions menu is greyed for 24 Hours After.
+/// What the 6 | 10 switch is, where the toolbar names it.
+const LIST_HINT: &str = "Which positions the next Positions Test measures, in order";
+
+/// Why the 6 | 10 switch is greyed for 24 Hours After.
 const AFTER_LIST: &str =
     "24 Hours After measures the positions of the full-wind test it is set against.";

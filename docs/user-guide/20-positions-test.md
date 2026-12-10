@@ -28,7 +28,7 @@ menu.
 | | **Series** (three icons, at the left) | Turns each chart on or off: Rate, Amplitude, Beat Error. The charts sit beside the table, or above it in a narrow pane: each position a dot on a lane of its own, with a bar through it for its ± where it has one, Horizontal then Vertical, the averages as grey dashed lines. With all three off, the table stands alone. | To see at a glance which position stands out, or to give the table the whole pane. |
 | | **New Test** | Sets a test up on a clear Bench and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** takes its place until then. Sound not saved is asked about first. | To begin. |
 | | **Wind** | For a watch picked in the Watches view: **Full Wind**, just after winding, or **24 Hours After**, set against a full-wind test picked in **Compare With**. | To run the 24-hour half of the comparison (below). |
-| | **Load Full-Wind Results…** | With no watch picked, loads the full-wind half from a file. | The same, without a watch. |
+| | **Load Full Wind…** | With no watch picked, loads the full-wind half from a file. | The same, without a watch. |
 | 1 | **Settle** | The seconds the watch settles after each turn before it is measured: 20 s unless set, 5 to 600 s. A field to type in, with a menu of 10, 20, 30 and 60 s. | A balance takes some seconds to steady after the watch is turned. |
 | 2 | **Each Position** | The seconds each position is measured: 60 s unless set, 20 to 3600 s, with a menu from 30 s to 5 min. | Longer gives a smaller ± (M7). |
 | 3 | **Save as CSV…** (comma-separated values, which any spreadsheet opens) | Saves the watch, its calibre, beat rate and lift angle, when the test began, its settling and measuring times, and the tables. The Standard Error columns give each figure's ±: one standard error ([M7](m7-the-plus-minus.md)). | For a spreadsheet or a service record. In a spreadsheet set to a decimal comma (German, French), use **Copy** and paste instead. |
@@ -155,7 +155,7 @@ you through the six positions."; the steps are in the pane's **?**.
 2. Leave the watch unwound and off the wrist for 24 hours.
 3. Pick that test in **Compare With** (it lists the watch's full-wind
    tests from 12 to 36 hours ago), or load it with **From a File…** or
-   **Load Full-Wind Results…**. The pane shows it as a Full Wind table.
+   **Load Full Wind…**. The pane shows it as a Full Wind table.
 4. **Start Test** runs the six again. The banner names the hours since
    the full-wind test began.
 

@@ -283,7 +283,16 @@ impl List {
         }
     }
 
-    /// Its hover in the Positions menu: its codes in `names`, as the
+    /// Its segment on the Positions Test's 6 | 10 switch, as the Current
+    /// Position card's.
+    pub fn digits(self) -> &'static str {
+        match self {
+            List::Six => "6",
+            List::Ten => "10",
+        }
+    }
+
+    /// Its hover on the 6 | 10 switch: its codes in `names`, as the
     /// card's buttons show them (Hugh 159), "The six positions, in this
     /// order: DU, DD, CD, CL, CU, CR".
     pub fn hint(self, names: crate::app::position::Names) -> String {

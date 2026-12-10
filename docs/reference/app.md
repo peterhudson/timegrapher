@@ -999,7 +999,7 @@ test's results as `positions-test.json` too, with `wind_h` and `against`
 (below), so the take opens on This Test, N h After Full Wind and the
 Full Wind Against N Hours table again, built from the saved figures
 alone, and Watches lists it as a Positions Test (#1347). Compare With
-never offers such a file, and Load Full-Wind Results… refuses one.
+never offers such a file, and Load Full Wind… refuses one.
 
 `positions-test.json` (format `timegrapher.positions-test/1`; later
 versions add keys) holds `format`, `began_utc` and `began_unix` (when the
