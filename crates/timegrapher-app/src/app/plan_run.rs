@@ -103,7 +103,7 @@ pub(super) fn plan_clock() -> f64 {
 }
 
 /// Why the plan stopped when its input went with no error of its own.
-pub(super) const INPUT_LOST: &str = "Nothing is listening: the input stopped.";
+pub(super) const INPUT_LOST: &str = "The input stopped or didn't open.";
 
 /// The plan stopping because its stand couldn't turn the watch, `why`
 /// as the stand gives it, for a hold and a test step alike: the outcome
@@ -374,12 +374,14 @@ impl TimegrapherApp {
             && self.bench.test.guided_after_ask.is_none()
     }
 
-    /// The plan stopping because its input didn't open or went: why, as
-    /// the input's own error said it, on the line after the outcome.
-    fn input_stopped(&self) -> String {
-        let why = (self.message.as_ref())
-            .filter(|m| m.1)
-            .map_or(INPUT_LOST, |m| m.0.as_str());
+    /// The plan stopping because its input didn't open or went: why, on
+    /// the line after the outcome, from the input's own fault (its open
+    /// failing, else the recording's), never the status bar's last
+    /// message, which may be about something else (Hugh 160 on #3095).
+    pub(super) fn input_stopped(&self) -> String {
+        let why = (self.bench.recording.input_fault.clone())
+            .or_else(|| (self.bench.session.recording_fault()).map(|f| f.description()))
+            .unwrap_or_else(|| INPUT_LOST.into());
         format!("{}\n{why}", plan::words::PLAN_STOPPED)
     }
 

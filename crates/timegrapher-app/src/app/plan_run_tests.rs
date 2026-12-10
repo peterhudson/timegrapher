@@ -731,3 +731,29 @@ fn an_input_that_wont_open_stops_the_plan_saying_why() {
         "{said}"
     );
 }
+
+/// The reason comes from the input's own fault, never a stale error the
+/// status bar still shows; with no fault of its own, the plain words
+/// (Hugh 160 on #3095).
+#[test]
+fn an_input_stop_names_the_inputs_fault_not_a_stale_error() {
+    let mut b = bench("stale", &[four_steps()]);
+    b.app.error("Couldn't read the calibre list".into());
+    b.app.start_plan_at(T0);
+    opening_fails(&mut b, T0, "no such device");
+    let why = format!(
+        "The plan stopped\n{}",
+        crate::app::recording::open_failure_words("no such device")
+    );
+    assert_eq!(
+        b.app.message.as_ref().map(|m| m.0.as_str()),
+        Some(why.as_str())
+    );
+    // With no fault of the input's own: the plain words.
+    b.app.bench.recording.input_fault = None;
+    b.app.error("Couldn't read the calibre list".into());
+    assert_eq!(
+        b.app.input_stopped(),
+        "The plan stopped\nThe input stopped or didn't open."
+    );
+}
