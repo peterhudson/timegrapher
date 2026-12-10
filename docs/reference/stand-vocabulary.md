@@ -131,10 +131,16 @@ cable".
   as seen from the front, from a + cable wind; clockwise from a − one.
   The microphone cable winds with it too, but it is long and slack; the
   tilt cable is short and springy and is the one at risk.
-- **The tilt cable sets how far the rotation can go**: each way, the
-  rotation stops before the tilt cable is taut. The rotation's limits lie
-  inside the tilt cable's reach each way **and** span less than a full
-  turn in all, whichever is tighter (section 5b). The tilt cable can't
+- **Reach**: how far the rotation can go each way from 6D, with the tilt
+  cable unwound at 6D, before the tilt cable is taut. It is a fact about
+  the stand, found while following. On the reference stand it is about
+  **340° clockwise and 340° anticlockwise** from 6D, so about 680° from
+  one end to the other: almost a full turn each way.
+- **Reach is not limits.** The rotation's limits (section 5b) are chosen
+  inside the reach each way, and today they also span less than a full
+  turn in all, because the app reads one turn of the encoder and needs a
+  gap. Every position and a Dynamic Poise's eight 45° stops fit in that.
+  The tilt cable can't
   slide freely round things: it must never wrap round the **controller
   cable** or the **riser**, and on rare moves it can snag on the
   **cradle**.
@@ -176,8 +182,9 @@ cable".
 - **Limits**: for each servo, a **clockwise limit** and an **anticlockwise
   limit** (rotation), or a **clamp-toward-you limit** and a
   **clamp-away-from-you limit** (tilt): the farthest angles the app may move that
-  servo to. Within limits a stand never goes a full turn, so each servo's
-  limits span less than 360°.
+  servo to. They lie inside the reach (section 5a). Within limits a stand
+  never goes a full turn, so each servo's limits span less than 360°: a
+  rule of today's one-turn reading, not of the cables.
 - **Gap**: the part of a full turn between a servo's two limits that the
   stand never enters.
 - A limit is set only by Set Up, from a pose the app followed all the way
