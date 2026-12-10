@@ -330,6 +330,51 @@ fn a_taught_stand_turned_by_hand_names_teachs_buttons_to_bring_it_back() {
 }
 
 #[test]
+fn a_stand_left_before_any_save_is_still_being_taught() {
+    let p = scratch("left");
+    let (bus, s) = teaching([2048, 2048], &p);
+    drop(s);
+    let kept_now = kept(&p);
+    assert!(kept_now.stand().is_none(), "not the reference design");
+    assert!(!kept_now.set_up(), "not set up yet");
+    // The tilt sags 30° up, past its limits, with the torque off.
+    assert!(bus.bus().turn_by_hand(LOW, 2048 + 341));
+    let mut s = set_up_over(&bus, &p);
+    assert!(s.is_taught(), "Set Up opens on Teach");
+    assert_eq!(
+        s.outside("Stand B").unwrap().as_deref(),
+        Some(
+            "Stand B is outside its limits, probably turned by hand while off. Press − to bring \
+             the tilt back between them."
+        )
+    );
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    assert!(!s.is_taught(), "Match makes it the reference design");
+    assert!(!kept(&p).teaching);
+}
+
+#[test]
+fn a_stand_left_half_taught_is_not_set_up_until_finish() {
+    let p = scratch("half");
+    let (bus, mut s) = teaching([2048, 2048], &p);
+    s.teach(Position::H12).unwrap();
+    drop(s);
+    assert!(kept(&p).teaching);
+    assert!(kept(&p).stand().is_none());
+    assert!(!kept(&p).set_up(), "Finish wasn't pressed");
+    let mut s = set_up_over(&bus, &p);
+    assert!(s.is_taught(), "Set Up opens on Teach");
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.built_differently().unwrap();
+    assert!(near(angles_of(&s, Position::H12), [0.0, 0.0]), "it goes on");
+    s.finish_taught(HOUR_UP).unwrap();
+    assert!(!kept(&p).teaching);
+    assert!(kept(&p).set_up());
+    assert!(kept(&p).stand().is_none(), "still not the reference design");
+}
+
+#[test]
 fn nothing_is_taught_before_my_stand_is_built_differently() {
     let p = scratch("first");
     let bus = SharedSim::new(SimBus::new(vec![

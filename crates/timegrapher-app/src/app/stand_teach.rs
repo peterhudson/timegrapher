@@ -24,9 +24,9 @@ const TEACH_WORDS: &str = "Jog the stand to each position and press Save Here.";
 
 const SAVE_HINT: &str = "Keep where the stand is now as this position";
 
-const FINISH_HINT: &str = "Keep the positions saved. Then a servo whose encoder seam lies inside \
-     the range it was taught over turns to the middle of that range, the tilt first; a servo whose \
-     seam lies outside it stays where it is.";
+const FINISH_HINT: &str =
+    "Keep the positions saved. Then a servo may turn to the middle of the range it was taught \
+     over, the tilt first.";
 
 /// Teach's jog buttons: by the sign of the angle the rows show, since on
 /// a stand built differently no one has checked which way a servo turns

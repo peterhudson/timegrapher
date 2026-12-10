@@ -111,6 +111,12 @@ pub(crate) struct StandSettings {
     pub(crate) tilt: ServoSettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) taught: Vec<Taught>,
+    /// Teaching is under way (#3030 variant B): My Stand Is Built
+    /// Differently was pressed and Finish hasn't kept the limits since, so
+    /// the stand is taught, not matched, and not set up, even before a
+    /// position is saved (Hugh 154, Felix 43). Finish and Match clear it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) teaching: bool,
 }
 
 /// Who a stand is: its controller and its two servos' bus IDs, lower ID
@@ -139,6 +145,7 @@ impl StandSettings {
             rotation: ServoSettings::new(rotation_id),
             tilt: ServoSettings::new(tilt_id),
             taught: Vec::new(),
+            teaching: false,
         }
     }
 
@@ -154,7 +161,7 @@ impl StandSettings {
     /// stand taught position by position (variant B) has none: its
     /// positions are where it was taught, not the reference design's.
     pub(crate) fn stand(&self) -> Option<Stand> {
-        if !self.taught.is_empty() {
+        if self.taught_way() {
             return None;
         }
         Stand::new(
@@ -163,16 +170,24 @@ impl StandSettings {
         )
     }
 
+    /// Whether the stand is taught position by position rather than
+    /// matched to the reference design: being taught, or with a position
+    /// saved.
+    pub(crate) fn taught_way(&self) -> bool {
+        self.teaching || !self.taught.is_empty()
+    }
+
     /// Whether the stand is set up either way: matched to the reference
     /// design ([`StandSettings::stand`]), or taught position by position,
-    /// with both servos' limits kept and each seam in its gap, as Finish
-    /// leaves them.
+    /// with Finish done since teaching last started, both servos' limits
+    /// kept and each seam in its gap, as Finish leaves them.
     pub(crate) fn set_up(&self) -> bool {
         if self.stand().is_some() {
             return true;
         }
         let ready = |servo: &ServoSettings, role| servo.axis(role).is_some_and(|a| a.seam_in_gap());
-        !self.taught.is_empty()
+        !self.teaching
+            && !self.taught.is_empty()
             && ready(&self.rotation, Role::Rotation)
             && ready(&self.tilt, Role::Tilt)
     }

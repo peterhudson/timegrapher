@@ -574,7 +574,7 @@ impl SetUp {
         let Some(s) = self.kept() else {
             return Ok(None);
         };
-        let names = jog_names(!s.taught.is_empty());
+        let names = jog_names(s.taught_way());
         for (role, servo) in [(Role::Rotation, &s.rotation), (Role::Tilt, &s.tilt)] {
             let Some(axis) = servo.axis(role) else {
                 continue;

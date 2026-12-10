@@ -119,7 +119,9 @@ impl SetUp {
     /// stand is taught from where it stands. A stand taught before goes on
     /// from its kept zeros and limits; any other starts afresh here, its
     /// zeros where both servos stand and its limits around them, any
-    /// positions taught before forgotten.
+    /// positions taught before forgotten: a stand left before any Save
+    /// Here loses nothing by that. Either way the stand is kept as being
+    /// taught, not set up, until Finish.
     pub fn built_differently(&mut self) -> Result<(), String> {
         let s = self.roles_kept()?;
         let rotation = self.bench.raw(s.rotation.bus_id)?;
@@ -140,6 +142,7 @@ impl SetUp {
                 let sign = servo.direction.unwrap_or(Direction::Forward).sign();
                 at[Self::slot(role)] = sign * counts_of(deg).round() as i32;
             }
+            self.keep(|kept| kept.teaching = true)?;
             self.from_zero = Some(at);
             self.teaching = true;
             return Ok(());
@@ -151,6 +154,7 @@ impl SetUp {
                 servo.limits_deg = Some([-EDGE_SLACK_DEG, EDGE_SLACK_DEG]);
             }
             kept.taught.clear();
+            kept.teaching = true;
         })?;
         self.from_zero = Some([0, 0]);
         self.teaching = true;
@@ -234,7 +238,7 @@ impl SetUp {
     /// Whether this stand was taught position by position before: the sheet
     /// then opens with My Stand Is Built Differently chosen.
     pub fn is_taught(&self) -> bool {
-        self.kept().is_some_and(|s| !s.taught.is_empty())
+        self.kept().is_some_and(|s| s.taught_way())
     }
 
     /// The positions to teach, in [`TAUGHT`]'s order, each saved with its
@@ -268,7 +272,10 @@ impl SetUp {
         let mut angles = Self::other_taught(&s, None)?;
         angles.push(here);
         let limits = span(&angles)?;
-        self.keep(|kept| kept.keep_limits(&limits))?;
+        self.keep(|kept| {
+            kept.keep_limits(&limits);
+            kept.teaching = false;
+        })?;
         self.from_zero = None;
         self.teaching = false;
         self.bench.centre(s.tilt.bus_id)?;

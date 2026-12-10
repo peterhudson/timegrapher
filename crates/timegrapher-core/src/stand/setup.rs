@@ -331,7 +331,7 @@ impl SetUp {
         let step = match servo.axis(role) {
             Some(axis) => {
                 let raw = self.bench.raw(servo.bus_id)?;
-                let names = check::jog_names(!s.taught.is_empty());
+                let names = check::jog_names(s.taught_way());
                 check::jog_from_gap(&axis, raw, step_deg, names)?;
                 step_deg
             }
@@ -389,6 +389,7 @@ impl SetUp {
             // Matched to the drawing, it is the reference design: positions
             // taught for a stand built differently no longer hold.
             kept.taught.clear();
+            kept.teaching = false;
         })?;
         self.from_zero = Some([0, 0]);
         self.teaching = false;
