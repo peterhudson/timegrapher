@@ -8,6 +8,7 @@ use super::*;
 use crate::app::tests::{queued_capture, synthetic};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use timegrapher_core::session::Position as StandPosition;
 
 /// What the stand was asked, in order: "turn DU", "start", "end DU".
 type Log = Arc<Mutex<Vec<String>>>;
@@ -23,8 +24,11 @@ struct Fake {
 }
 
 impl Drive for Fake {
-    fn turn(&mut self, p: StandPosition) -> Result<(), String> {
-        self.log.lock().unwrap().push(format!("turn {}", p.code()));
+    fn turn(&mut self, stop: Stop) -> Result<(), String> {
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("turn {}", named(&stop)));
         if let Some(stop) = &self.slow {
             let began = Instant::now();
             // Long enough to outlast Stop Test keeping the take: a stop is
@@ -36,7 +40,7 @@ impl Drive for Fake {
             return Err("stopped".into());
         }
         match self.fail_at {
-            Some(f) if f == p => Err("the stand's tilt servo is outside its limits".into()),
+            Some(f) if stop == f => Err("the stand's tilt servo is outside its limits".into()),
             _ => Ok(()),
         }
     }
@@ -47,6 +51,15 @@ impl Drive for Fake {
     fn reading_ends(&mut self, label: &str) -> Option<String> {
         self.log.lock().unwrap().push(format!("end {label}"));
         (self.noted.as_deref() == Some(label)).then(|| format!("{label}: the stand moved."))
+    }
+}
+
+/// A stop as the log names it: a position's code, typed angles' name.
+fn named(stop: &Stop) -> String {
+    match stop {
+        Stop::Position(p) => p.code().into(),
+        Stop::Typed { name, .. } => name.clone(),
+        Stop::Dial { quarters } => format!("dial {quarters}"),
     }
 }
 
@@ -442,4 +455,44 @@ fn a_test_stopped_after_its_stand_failed_reads_as_finished() {
     assert!(!detail.contains("stand"), "{detail}");
     t.stand_fault = None;
     assert_eq!(detail, guided::phase_words(t, phase).1);
+}
+
+/// The stand's thread hands its stand whatever stop the test asks for
+/// (#3062, A1a): typed angles reach it as typed, never as a named
+/// position, and a refusal comes back in the stand's own words.
+#[test]
+fn the_stands_thread_turns_to_any_stop() {
+    let log = Log::default();
+    let wrist = Stop::Typed {
+        name: "Wrist Out".into(),
+        tilt_deg: 30.0,
+        rotation_deg: 90.0,
+    };
+    let stand = Fake {
+        fail_at: Some(StandPosition::CH),
+        ..fake(&log)
+    };
+    let (ask, asks) = mpsc::channel();
+    let (answer, answers) = mpsc::channel();
+    for a in [
+        Ask::Turn(wrist.clone()),
+        Ask::Turn(StandPosition::H3.into()),
+        Ask::Turn(StandPosition::CH.into()),
+    ] {
+        ask.send(a).unwrap();
+    }
+    drop(ask);
+    run(move || Ok(Box::new(stand)), asks, answer);
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["turn Wrist Out", "turn 3H", "turn CH"]
+    );
+    assert_eq!(
+        answers.iter().collect::<Vec<_>>(),
+        [
+            Answer::Arrived,
+            Answer::Arrived,
+            Answer::Failed("the stand's tilt servo is outside its limits".into()),
+        ]
+    );
 }
