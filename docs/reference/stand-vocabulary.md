@@ -45,6 +45,7 @@ behind or from the side.
 | **pickup** | The contact on the cradle that the watch touches. |
 | **clamp** | The spring clamp on the cradle that holds the watch by its crown. |
 | **controller** | The USB board the controller cable plugs into. |
+| **USB cable** | From the controller to the computer. It never winds. |
 | **controller cable** | Cable 1: from the controller to the rotation servo. The rotation servo does not move, so it never winds. |
 | **tilt cable** | Cable 2: from the rotation servo to the tilt servo. The rotation carries its tilt servo end round, so it winds (section 5a). |
 | **microphone cable** | Cable 3: from the brass cap to the computer. |
@@ -74,11 +75,14 @@ by clockwise or anticlockwise.
 ## 4. Poses
 
 A **pose** is where both servos are: a rotation angle and a tilt angle.
-A **position** is the watch's position for a measurement. Positions are
-named by the hour at the bottom (the app's Hour Down names, #1994): **6D**
-means the 6 is at the bottom. Each upright position is a rotation with
-tilt 0; Dial Up and Dial Down need the rotation at 3D or 9D first and then
-the tilt.
+A **position** is the watch's position for a measurement. **The app and
+an agent name a position in the user's Position Names setting** (Crown,
+Hour Up, Hour Down or Pendant, #1994): the same pose is CR, 12H, 6D or
+PR. (The CLI's `stand` text prints its own codes; see the agents-only
+words in section 5b.) **This page writes positions in Hour Down names**,
+the hour at the bottom (the owner's setting): **6D** means the 6 is at
+the bottom. Each upright position is a rotation with tilt 0; Dial Up and
+Dial Down need the rotation at 3D or 9D first and then the tilt.
 
 **Every rotation angle in the table can also be reached a full turn the
 other way** (3D is +90° or −270°; 9D is −90° or +270°). The stand takes
@@ -107,44 +111,55 @@ the one inside its limits, and a read-back names the angle it took:
   limits; they wind the cables in opposite directions. Always say which:
   "12D at +180°". For Dial Up and Dial Down, say which way by giving both
   angles.
-- Other naming conventions (Crown Up, 3H, CU, PU) are the same positions
-  and stay in the app's Position Names setting and in JSON's stable codes.
-  In the app, 6D and every other pose is shown in the user's Position
-  Names setting; to the owner, always the hour down names.
+- Every other naming convention names the same positions; JSON keeps its
+  stable codes. In the app, 6D and every other pose is shown in the
+  user's Position Names setting, and an agent speaks to a person in that
+  person's setting (to the owner, Hour Down). Only the words for angles,
+  axes, directions and cables on this page are the same for every user.
 
 ## 5. Angles, full turns and limits
 
-### 5a. The cables and the wind
+### 5a. The cables and the cable wind
 
 The servos are chained: controller cable to the rotation servo, tilt cable
 on to the tilt servo. Name each cable by these names, never "the servo
 cable".
 
-- **The wind** is the rotation angle with its full turns. Every degree of
-  rotation winds the **tilt cable** round the rotation axis by that much.
-  **Unwinding** is rotating the opposite way: anticlockwise, as seen from
-  the front, from a + wind; clockwise from a − wind. The microphone cable winds
-  with it too, but it is long and slack; the tilt cable is short and
-  springy and is the one at risk.
+- **The cable wind** is the rotation angle with its full turns. Every
+  degree of rotation winds the **tilt cable** round the rotation axis by
+  that much. **Unwinding** is rotating back the way it came: anticlockwise,
+  as seen from the front, from a + cable wind; clockwise from a − one.
+  The microphone cable winds with it too, but it is long and slack; the
+  tilt cable is short and springy and is the one at risk.
 - **The tilt cable sets how far the rotation can go**: each way, the
   rotation stops before the tilt cable is taut. The rotation's limits lie
   inside the tilt cable's reach each way **and** span less than a full
-  turn in all, whichever is tighter (section 5b). The tilt cable can't slide
-  freely round things: it must never wrap round the **controller cable**
-  or the **riser**, and on rare moves it can snag on the **cradle**.
-- **The wind is physical, and the software must never lose track of it**:
-  the cables stay wound through a restart, a crash and power off. Software
-  knows it from a servo's count only inside set limits (less than a full
-  turn) and only if nothing turned the stand while not followed (a hand
-  move, a move while off); otherwise only by following every move
-  (section 5b, #3099). If it is ever not known, nothing moves until a
+  turn in all, whichever is tighter (section 5b). The tilt cable can't
+  slide freely round things: it must never wrap round the **controller
+  cable** or the **riser**, and on rare moves it can snag on the
+  **cradle**.
+- **The cable wind is physical, and the software must never lose track of
+  it** (the owner, 10 Dec, #3099): the cables stay wound through a
+  restart, a crash and power off. Software can know it from a servo's
+  count only inside set limits (less than a full turn) and only if
+  nothing turned the stand while not followed (a hand move, a move while
+  off); otherwise only by following every move (section 7, step 6). **The
+  requirement:** if the cable wind is ever not known, nothing moves until a
   person unwinds the stand by eye to 6D with the tilt cable wrapped round
-  nothing, and the stand is told it is at 6D. A guessed wind is never
-  used.
-- Words: the tilt cable is **wound** (+ clockwise, − anticlockwise, with
-  full turns) or **unwound**; it **pulls** or is **taut**; it is
-  **wrapped round** the riser or the controller cable; it **snags** on the
-  cradle.
+  nothing, and the stand is told it is at 6D. A guessed cable wind is
+  never used.
+- **Today, until #3099 lands, nothing keeps the cable wind.** `timegrapher
+  stand read` and the app work out a set-up servo's angle from one count,
+  placed inside its limits; only a reading in the gap stops a move. So a
+  stand turned a full turn by hand, or while the app was not following it,
+  reads as unwound and moves wound. After any hand move or power off, an
+  agent treats the cable wind as not known and follows the requirement
+  above, and a person checks by eye that the stand is at 6D with the tilt
+  cable wrapped round nothing before the first move.
+- Words: the **cable wind**; the tilt cable is **wound** (+ clockwise,
+  − anticlockwise, with full turns) or **unwound**; it **pulls** or is
+  **taut**; it is **wrapped round** the riser or the controller cable; it
+  **snags** on the cradle. "Wind" on its own is the watch's mainspring.
 
 ### 5b. Angles and limits
 
@@ -153,10 +168,9 @@ cable".
   is at **+540°**, not +180°.
 - **Full turn**: 360° of rotation. Say angles past a full turn with their
   full turns: "+372°: 1 full turn and 12° clockwise from 6D".
-- **Wound**: the tilt cable (and the microphone cable) is wound by the
-  rotation angle, either way (section 5a): at +540° it is wound one and a
-  half turns clockwise; at 0° it is not wound. "Unwind to 6D" means rotate back the way it came until the
-  rotation angle is 0°, not just until the 12 is at the top.
+- **Wound**: see section 5a. "Unwind the cables to 6D" means rotate back
+  the way it came until the rotation angle is 0°, not just until the 12
+  is at the top.
 - **Tilt angle**: degrees from tilt 0, + the way that brings the clamp
   toward you from tilt 0.
 - **Limits**: for each servo, a **clockwise limit** and an **anticlockwise
@@ -184,7 +198,8 @@ clamp-toward-you limit (tilt); its **low limit** is the anticlockwise or
 clamp-away-from-you limit. JSON's `past_high_deg` and `short_of_low_deg`
 use the same two. The CLI names a position by its code and Witschi name
 (`move 6D` prints "To Crown Right (CR, 12H)"; a refusal for 12D names
-6H): an agent gives a person the hour down name (6D, 12D), never the code.
+6H): an agent gives a person the name in that person's Position Names
+setting (to the owner, the Hour Down name: 6D, 12D), never another code.
 
 ## 6. Never say
 
@@ -197,11 +212,12 @@ use the same two. The CLI names a position by its code and Witschi name
 | clockwise or anticlockwise for the tilt; tilt up, tilt down, tilt left, tilt right | **the clamp comes toward you / goes away from you**, or the pose ("tilt until the dial faces up") |
 | pitch, roll, yaw, pan, nod, swing, spin, twist (as a direction) | **rotate / rotation**, **tilt** |
 | servo 1, servo 2 (to a user) | **rotation servo, tilt servo** |
-| servo cable, the cable, the wire | **controller cable, tilt cable, microphone cable** |
+| servo cable, the cable, the wire | **controller cable, tilt cable, microphone cable, USB cable** |
+| wind, wound, unwind on their own, about the stand | **cable wind**; **the tilt cable is wound / unwound**. Wind on its own is the watch's mainspring. |
 | the stand's left or right, the watch's left or right | **your left, your right** |
 | a limit, for where a hand move stopped | **how far it went**: an angle with its full turns |
 | count, raw, seam, zero (to a user) | an angle from 6D |
-| 12H, 3H and other H codes (to the owner) | the hour down names: 6D, 3D, 12D, 9D, 7:30D … |
+| a position name in a style other than the person's Position Names setting (to the owner: 12H, CR and other non-Hour-Down names) | the name in their setting (to the owner: 6D, 3D, 12D, 9D, 7:30D …) |
 | "turn the stand" for the tilt | **tilt** |
 | as you look at the dial, looking at the watch | **as seen from the front** |
 | Dial Left, Dial Right as the tilt's ways; arrows (← → ↑ ↓) as a direction | **the clamp comes toward you / goes away from you** for the tilt; **clockwise / anticlockwise, as seen from the front** for the rotation |
