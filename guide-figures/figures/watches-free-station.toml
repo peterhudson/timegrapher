@@ -1,0 +1,50 @@
+# Chapter 22: a watch picked while Station 1 listens to another goes to
+# the free Station 2, and New Take says it starts there. [data.second] is
+# the second station's microphone and its watch.
+output = "watches-free-station.png"
+
+# 1 the tabs, Station 1 listening and Station 2 added, 2 where New Take
+# starts, 3 New Take.
+marks = [[1, 507, 62], [2, 1480, 215], [3, 360, 257]]
+
+layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
+
+actions = [["sleep", 3], ["click", 283, 19], ["sleep", 2], ["click", 91, 153], ["sleep", 2], ["click", 421, 190], ["sleep", 5], ["click", 283, 19], ["sleep", 2], ["click", 79, 201], ["sleep", 3]]
+
+[data]
+corpus = "dd3235_DU_30min"
+file = "take_part01-001.flac"
+start = 300
+seconds = 60
+mode = "microphone"
+
+[data.second]
+corpus = "ym42_DU_2h"
+file = "take_part01-001.flac"
+start = 300
+seconds = 60
+
+[wait]
+exact = 1
+
+[window]
+size = [1800, 1000]
+
+[settings]
+overlays = [false, false, false]
+device = "alsa:stand1"
+stations = [{ name = "Station 1", mic = "alsa:stand1", mic_set_up = true },
+            { name = "Station 2", mic = "alsa:stand2", mic_set_up = true }]
+
+[[watch]]
+name = "Diver"
+calibre = "Dandong 3235"
+bph = 28800
+lift = 59
+notes = ""
+
+[[watch]]
+name = "Steel Sports Watch"
+bph = 28800
+lift = 52
+notes = ""

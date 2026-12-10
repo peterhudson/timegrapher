@@ -1,0 +1,9 @@
+watch = "Yacht-Master 42 replica, Dandong 3235 movement (before its service: the pre-service reference)"
+calibre = "3235"
+bph = 28800
+lift = 55
+notes = "60 s of take_part01-001.flac from 300 s, take ym42_DU_2h in peterhudson/timegrapher-corpus (CC0)."
+
+[[recording]]
+file = "take_part01-001.flac"
+position = "DU"

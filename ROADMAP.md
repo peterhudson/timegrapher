@@ -2,7 +2,7 @@
 
 What the project is working on, what comes next, and ideas that are not yet
 scheduled. Where a line links to an issue, the issue is the live record:
-when they differ, the issue wins. Updated 6 December 2026.
+when they differ, the issue wins. Updated 10 December 2026.
 
 If you'd like to help, read [CONTRIBUTING.md](CONTRIBUTING.md) first. Issues
 labelled [`agent-ready`](https://github.com/peterhudson/timegrapher/labels/agent-ready)
@@ -37,7 +37,7 @@ order:
 
 | Release | Headline |
 |---|---|
-| 1.3 | [#1862](https://github.com/peterhudson/timegrapher/issues/1862) One bench per microphone, so several watches can be timed at once, each in its own tab. |
+| 1.3 | [#1862](https://github.com/peterhudson/timegrapher/issues/1862) One bench per microphone, so several watches can be timed at once, each in its own tab; with it, motorised stands that turn the watch through a test's positions ([#3030](https://github.com/peterhudson/timegrapher/issues/3030)) and unattended test plans that run several tests on a stand in a row ([#3062](https://github.com/peterhudson/timegrapher/issues/3062)). |
 | 1.4 | [#1866](https://github.com/peterhudson/timegrapher/issues/1866) A watch report as a PDF, with the workshop's own name and logo. |
 | 1.5 | [#2201](https://github.com/peterhudson/timegrapher/issues/2201) Compare two takes of the same watch, for example before and after a service or a mainspring change. |
 | 1.6 | [#1513](https://github.com/peterhudson/timegrapher/issues/1513) Translations, first wave of six languages. |
@@ -76,7 +76,7 @@ scheduled: the design usually needs deciding first.
 
 - [#1515](https://github.com/peterhudson/timegrapher/issues/1515) Extend a saved take instead of only replaying it.
 - A Positions Test at a third of the power reserve.
-- A motorised stand, or a stand that reports its own angle.
+- A stand that reports its own angle.
 - [#401](https://github.com/peterhudson/timegrapher/issues/401), [#402](https://github.com/peterhudson/timegrapher/issues/402) A public calibre table website and download.
 
 ## Not planned

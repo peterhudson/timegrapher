@@ -1,13 +1,17 @@
 # 4. The Window
 
-The window has one top row, two views and a status bar.
+The window has one top row, a row of tabs in it, and a status bar.
 
-- **The Bench** shows one take: live from the microphone, or opened from
-  a file. Its readings cards sit across the top, with panes below.
+- **A bench** shows one take: live from a microphone, or opened from
+  a file. Its readings cards sit across the top, with panes below. Each
+  station (one microphone and the watch on it) has a bench of its own,
+  in a tab named for the station: **Station 1** until you name it.
 - **Watches** lists your watches and their takes. See chapter 22.
 
-The app always opens on the Bench. Switching views never stops, pauses or
-saves a take.
+The app always opens on the first station's bench. Switching tabs never
+stops, pauses or saves a take. With one microphone there is one station,
+and everything below works the same; [Stations](#stations-several-watches-at-once)
+covers timing several watches at once.
 
 ![The Bench with a take opened, marks 1 to 12](images/bench.png)
 
@@ -16,11 +20,11 @@ saves a take.
 | Mark | Control | What it does | Why you'd use it |
 | --- | --- | --- | --- |
 | 1 | **Menus** | File, Edit, View, Watches and Help. On a Mac they are in the system's menu bar. | For everything that isn't a button on the window. See [The Menus](#the-menus). |
-| 2 | **Bench \| Watches** | Switches between the two views. **Ctrl+1** and **Ctrl+2** (**Cmd** on a Mac) do the same. | Watches to find, file or compare takes; Bench to look at one. |
+| 2 | **The tabs** | **Watches**, then a tab for each station's bench (**Station 1** here), then **+**. **Ctrl+1** shows the bench on show and **Ctrl+2** Watches (**Cmd** on a Mac). | Watches to find, file or compare takes; a bench to look at one. See [Stations](#stations-several-watches-at-once). |
 | 3 | Core pane icons | Show or hide the Readings, the Paper Strip, the Tick Tock Profile and the Scope. | The panes you use on every take. |
 | 4 | **Analysis** icons | Show or hide Charts, Distributions, the nine Steadiness panes and Isochronism. | To look at how a take changes over time. |
 | 5 | **Tests** icons | Show or hide the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test. | To run a test or read its results. |
-| 6 | Settings gear | Opens Settings. | For the appearance, the microphone, the Watches folder and the calibres. |
+| 6 | Settings gear | Opens Settings. | For the appearance, the stations and their microphones, the Watches folder and the calibres. |
 
 - **Pane icons:** a shown pane's icon is blue on a tinted chip; a hidden
   one is grey. Rest the pointer on an icon to see its pane's name.
@@ -31,7 +35,7 @@ saves a take.
   their name, until the rest fit. The number beside a folded group's
   name, such as **Analysis (2)**, is how many of its panes are shown; with
   none shown there is no number.
-- In Watches the pane icons hide, since the panes belong to the Bench.
+- In Watches the pane icons hide, since the panes belong to a bench.
 
 ## The Readings Cards
 
@@ -56,6 +60,34 @@ and **Listen**, then **Rate**, **Amplitude** and **Beat Error**.
 - **Pinned** (lit): the cards stay open in the layout.
 - **Why:** more room for the panes on a small screen, with the figures
   still in sight. **View > Compact Readings** does the same.
+
+## Stations: Several Watches at Once
+
+A **station** is one microphone and the watch on it. Add one in
+**Settings > Stations** for each microphone (chapter 3). Each station's
+bench listens, keeps its take and saves it on its own, so several watches
+can be timed at once, each in its own tab.
+
+![Two stations listening, Station 2's tab on show, marks 1 to 5](images/stations.png)
+
+| Mark | Control | What it does | Why you'd use it |
+| --- | --- | --- | --- |
+| 1 | **Watches** | Your watches and their takes (chapter 22). | To start a take on a watch: it goes to a free station (below). |
+| 2 | A station's tab | Its bench. A dot before the name says the bench is listening or playing a recording; its hover says what it listens to. Here Station 1 listens behind Station 2. | To look at another watch. Switching tabs never stops, pauses or saves a take. |
+| 3 | The tab on show | The bench under the tabs. Rest the pointer on a tab to see **×**, which closes it (the last bench has none: the window always shows one). | Closing a tab that is listening asks first; one with sound or changes not saved asks to save. |
+| 4 | **+** | Lists the microphones: one a tab already has is greyed, one a station without a tab has opens that station's tab, and one no station has adds a station on it. **Open a Take…** opens a saved take in a tab of its own. | To start listening on another microphone, or to look at an old take beside the ones running. |
+| 5 | The status bar | The take on show: its name, watch and state. | |
+
+- **A station keeps its own layout.** Each bench keeps its panes and
+  their settings, and a station keeps them for the next time its tab
+  opens. A new station's bench starts with the layout of the bench shown
+  before it.
+- **A take's own tab** (from **+ > Open a Take…**) belongs to no
+  station and never listens: Listen, the tests and Quick Listen wait for
+  a station's tab. It is not opened again at the next start.
+- **A narrow window** cuts the tab names, keeping their last word
+  ("Sta… 2"); tabs that don't fit are listed first in **+**, which then
+  says how many ("+ 2"). The tab on show always stays in the row.
 
 ## Panes
 
@@ -146,7 +178,7 @@ no Quit and Edit has only Remove All Masks….
 
 ### View
 
-- **Bench** (Ctrl+1) and **Watches** (Ctrl+2).
+- **Bench** (Ctrl+1), the bench on show, and **Watches** (Ctrl+2).
 - **Readings** and **Compact Readings**.
 - A tick for the Paper Strip, the Tick Tock Profile and the Scope.
 - An **Analysis** submenu, with a tick for each Analysis pane.

@@ -1,0 +1,41 @@
+# Chapter 3: Settings at Stations with two stations, each on its own
+# microphone, while a watch is heard on the first. [data.second] is the
+# second station's microphone and its watch.
+output = "settings-stations.png"
+
+# 1 the categories, 2 Name, 3 the microphone menu and Rescan, 4 Reduce
+# USB Whine, 5 Show Every Input, 6 Remove Station, 7 Add Station and Look
+# for Stands, 8 Level, 9 Done.
+marks = [[1, 482, 400], [2, 1172, 267], [3, 1172, 344], [4, 1172, 384],
+         [5, 1172, 441], [6, 740, 711], [7, 830, 767], [8, 1172, 856],
+         [9, 1398, 151]]
+
+layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
+
+actions = [["sleep", 5], ["click", 571, 107], ["sleep", 8],
+           ["click", 1164, 19], ["sleep", 3], ["click", 411, 168], ["sleep", 3]]
+
+[data]
+corpus = "dd3235_DU_30min"
+file = "take_part01-001.flac"
+start = 300
+seconds = 60
+mode = "microphone"
+
+[data.second]
+corpus = "ym42_DU_2h"
+file = "take_part01-001.flac"
+start = 300
+seconds = 60
+
+[wait]
+exact = 1
+
+[window]
+size = [1800, 1000]
+
+[settings]
+overlays = [false, false, false]
+device = "alsa:stand1"
+stations = [{ name = "Station 1", mic = "alsa:stand1", mic_set_up = true },
+            { name = "Station 2", mic = "alsa:stand2", mic_set_up = true }]
