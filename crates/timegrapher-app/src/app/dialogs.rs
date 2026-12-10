@@ -28,6 +28,9 @@ impl TimegrapherApp {
         if let Confirm::CloseToListen(watch) = what {
             return self.close_to_listen_dialog(ctx, watch);
         }
+        if what == Confirm::CloseBench && self.running() {
+            return self.close_bench_dialog(ctx);
+        }
         let mut choice = None;
         let metadata = self.metadata_unsaved();
         let masks = self.marks_unsaved();
@@ -58,6 +61,7 @@ impl TimegrapherApp {
                         | Confirm::QuickListen
                         | Confirm::CloseToListen(_),
                     ) => "Don't Save",
+                    (None, Confirm::CloseBench) => "Close Without Saving",
                     (None, Confirm::Quit) => "Quit Without Saving",
                 };
                 // With the files at fault there is nothing to save:
@@ -116,6 +120,7 @@ impl TimegrapherApp {
             Confirm::PickWatch(_) | Confirm::ReserveStart => self.line_pick_asks(),
             Confirm::NewTake(kind) => self.new_take_asks(*kind),
             Confirm::CloseToListen(_) => self.listen_closes_opened(),
+            Confirm::CloseBench => self.close_asks(),
             _ => self.needs_save_confirmation(),
         }
     }
@@ -170,6 +175,56 @@ impl TimegrapherApp {
             Some(_) => self.confirm = None,
             None => {}
         }
+    }
+
+    /// The × on the tab of a bench recording (#1862, M8): Stop and Close
+    /// stops it as quitting would, keeping a take recording into its folder
+    /// and offering sound not yet kept back at the next start.
+    fn close_bench_dialog(&mut self, ctx: &egui::Context) {
+        let mut choice = None;
+        let text = self.close_bench_text();
+        theme::sheet(egui::Id::new("confirm")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.label(RichText::new(CLOSE_BENCH_TITLE).font(theme::semibold(15.0)));
+            ui.add_space(4.0);
+            ui.label(text);
+            ui.add_space(8.0);
+            choice = theme::dialog_buttons(
+                ui,
+                &[
+                    DialogButton::new(Role::Destructive, "Stop and Close", ""),
+                    DialogButton::new(Role::Cancel, "Cancel", ""),
+                ],
+            );
+        });
+        match choice {
+            Some(0) => {
+                self.confirm = None;
+                self.close_bench_now(false);
+            }
+            Some(_) => self.confirm = None,
+            None => {}
+        }
+    }
+
+    /// What the question before a listening bench's tab closes says: what
+    /// Stop and Close does with its sound, by [`Self::bench_exit`]'s own
+    /// rule ([`Self::exit_keeps`]).
+    pub(super) fn close_bench_text(&self) -> String {
+        let name = self.station_title(self.bench.station);
+        let unsaved = length_text(self.unsaved_s());
+        let kept = if self.streams() {
+            " The take keeps all it has recorded.".to_string()
+        } else if self.quick_unsaved() {
+            " The Quick Listen sound hasn't been saved and will be thrown away.".to_string()
+        } else if self.exit_keeps(false) {
+            format!(" The {unsaved} of sound not saved is offered again at the next start.")
+        } else if self.unsaved_s() > 0.0 {
+            format!(" The {unsaved} of sound not saved will be thrown away.")
+        } else {
+            String::new()
+        };
+        format!("{name} is listening. Closing its tab stops it.{kept}")
     }
 
     /// What the question before Listen closes a recording opened says.
@@ -243,6 +298,7 @@ impl TimegrapherApp {
                 self.may_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
+            Confirm::CloseBench => self.close_bench_now(true),
         }
     }
 
@@ -1081,6 +1137,9 @@ pub(super) fn yes_no<R>(choice: Option<bool>, modal: &egui::ModalResponse<R>) ->
     choice.or_else(|| modal.should_close().then_some(false))
 }
 
+/// The title of the question before a listening bench's tab closes.
+const CLOSE_BENCH_TITLE: &str = "Stop listening and close this tab?";
+
 /// The question before throwing away unsaved sound, for what was asked.
 pub(super) fn confirm_title(what: &Confirm) -> &'static str {
     match what {
@@ -1092,6 +1151,7 @@ pub(super) fn confirm_title(what: &Confirm) -> &'static str {
         Confirm::Open { .. } => "Open the recording without saving?",
         Confirm::Microphone | Confirm::QuickListen => "Start listening without saving?",
         Confirm::CloseToListen(_) => "Close the recording and listen?",
+        Confirm::CloseBench => "Close this tab without saving?",
     }
 }
 

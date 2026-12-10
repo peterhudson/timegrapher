@@ -1138,7 +1138,11 @@ fn whole_hovers(app: &mut TimegrapherApp) -> Vec<String> {
                 });
                 for t in texts {
                     let words = t.galley.text();
-                    if at.is_none() && figure.starts_with(words) && !words.is_empty() {
+                    if at.is_none()
+                        && figure.starts_with(words)
+                        && !words.is_empty()
+                        && words != "+"
+                    {
                         at = Some(t.galley.rect.translate(t.pos.to_vec2()).center());
                     }
                     if words.contains("Whole take ") {
