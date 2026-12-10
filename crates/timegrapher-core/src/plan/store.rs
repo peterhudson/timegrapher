@@ -176,9 +176,12 @@ pub fn new_run_id() -> String {
 
 /// Keep the new run `run` in the watch folder `watch_dir`, as a file
 /// made new: a run file already there of its id is refused, never
-/// written over. It is written whole to a file of its own first, then
-/// linked in under its name, so a power cut part way never leaves a part
-/// file under the run's name (Felix 41 on #3068). Gives the file's path.
+/// written over. It is written whole to a part file of its own first,
+/// then, under the run file's lock, moved in under its name only if none
+/// is there, so a power cut part way never leaves a part file under the
+/// run's name (Felix 41 on #3068). A rename, not a link, so a Watches
+/// folder on a drive without hard links (FAT, exFAT) takes it too (Felix
+/// 46 on #3095). Gives the file's path.
 pub fn create_run(watch_dir: &Path, run: &Run) -> Result<PathBuf, String> {
     run.check()?;
     let p = run_path(watch_dir, &run.id)?;
@@ -191,10 +194,16 @@ pub fn create_run(watch_dir: &Path, run: &Run) -> Result<PathBuf, String> {
         .create_new(true)
         .open(&part)
         .and_then(|mut f| f.write_all(&bytes).and_then(|()| f.sync_all()));
-    // Linked in only whole; the part file goes either way.
-    let linked = written.and_then(|()| fs::hard_link(&part, &p));
+    let moved = written.map_err(failed).and_then(|()| {
+        let _lock = crate::temp_lock::file("plan-run", &p)?;
+        if fs::symlink_metadata(&p).is_ok() {
+            return Err(format!("{}: a run of this id is kept already", p.display()));
+        }
+        fs::rename(&part, &p).map_err(failed)
+    });
+    // The part file goes whichever way it went.
     let _ = fs::remove_file(&part);
-    linked.map_err(failed)?;
+    moved?;
     Ok(p)
 }
 

@@ -796,6 +796,11 @@ impl TimegrapherApp {
         if let Ok(rest) = Path::new(self.bench.recording.file_path.trim()).strip_prefix(from) {
             self.bench.recording.file_path = to.join(rest).display().to_string();
         }
+        // A plan running notes its steps where its watch is now (Felix 46
+        // on #3095).
+        if let Some(r) = self.bench.test.plan_run.as_mut() {
+            r.moved(from, to);
+        }
     }
 
     /// The question about a take, while it is open, and what follows a yes.

@@ -317,6 +317,25 @@ impl Run {
         unix_of_utc(&self.wound).unwrap_or(f64::NAN)
     }
 
+    /// Hours since the run's wind at `at_unix`, to a tenth, as a step's
+    /// take records them: a 24 Hours After step's included, whatever its
+    /// pair's start (Norm 175 Q5, Norm 190 on #3095).
+    pub fn wind_h_at(&self, at_unix: f64) -> f64 {
+        crate::full_wind::hours_since(self.wound_unix(), at_unix)
+    }
+
+    /// Whether a Full Wind test that began at `began_unix` can be a 24
+    /// Hours After step's pair in this run: begun at or after its wind,
+    /// so the watch was neither wound nor let down between (Norm 190).
+    pub fn pairs_with(&self, began_unix: f64) -> bool {
+        began_unix >= self.wound_unix()
+    }
+
+    /// When step `i` began, Unix seconds; none before it begins.
+    pub fn began_unix(&self, i: usize) -> Option<f64> {
+        self.steps.get(i)?.began.as_deref().and_then(unix_of_utc)
+    }
+
     /// Step `i` began at `at` (UTC).
     pub fn begin(&mut self, i: usize, at: &str) -> Result<(), String> {
         let s = self.step_mut(i)?;
@@ -518,6 +537,9 @@ pub enum RowState {
     /// time: it starts after step `step` (numbered from 1), `hours` or
     /// more after winding ([`set_hold_before_h`]; Hugh 155 on #3076).
     AfterHolds { step: usize, hours: u32 },
+    /// A 24 Hours After step with no Full Wind Positions Test before it
+    /// to pair with ([`needs_full_wind_before`]): the plan can't start.
+    NeedsFullWind,
     /// Starts after step `0` (numbered from 1) ends.
     After(usize),
     /// Comes after a Run Down: never starts.
@@ -552,6 +574,7 @@ pub fn row_state(run: &Run, i: usize, now_unix: f64) -> Option<RowState> {
         }),
         (None, _, Some(_)) => Some(RowState::NotRun),
         _ if run.plan.never_starts(i) => Some(RowState::NeverStarts),
+        _ if needs_full_wind_before(&run.plan, i) => Some(RowState::NeedsFullWind),
         _ if set_hold_before_h(&run.plan, i).is_some() => after_holds(&run.plan, i),
         _ => match step.due_unix(wound) {
             Some(at_unix) if at_unix > now_unix => Some(RowState::Due { at_unix }),
@@ -568,6 +591,8 @@ pub fn row_before_start(plan: &Plan, i: usize) -> Option<RowState> {
     let step = plan.steps.get(i)?;
     if plan.never_starts(i) {
         Some(RowState::NeverStarts)
+    } else if needs_full_wind_before(plan, i) {
+        Some(RowState::NeedsFullWind)
     } else if set_hold_before_h(plan, i).is_some() {
         after_holds(plan, i)
     } else if step.waits_for_wind() {
@@ -600,6 +625,25 @@ pub fn set_hold_before_h(plan: &Plan, i: usize) -> Option<u32> {
     let waits = plan.steps.get(i).is_some_and(Step::waits_for_wind);
     let s = set_hold_before_s(plan, i);
     (waits && s > DUE_AFTER_WIND_H * 3600.0).then(|| (s / 3600.0).floor() as u32)
+}
+
+/// Whether step `i` of `plan` is a 24 Hours After step with no Full Wind
+/// Positions Test before it in the plan: its only pair is this run's own
+/// Full Wind test, never one from before the run's wind (Norm 175 Q5,
+/// Norm 190 and Hugh 160 on #3095). Such a plan may be saved, never
+/// started.
+pub fn needs_full_wind_before(plan: &Plan, i: usize) -> bool {
+    let full = Step::PositionsTest {
+        wind: Wind::FullWind,
+    };
+    plan.steps.get(i).is_some_and(Step::waits_for_wind)
+        && !plan.steps[..i].contains(&full)
+}
+
+/// The first step of `plan` that [`needs_full_wind_before`], from 0; none
+/// where every 24 Hours After step has its pair before it.
+pub fn first_unpaired(plan: &Plan) -> Option<usize> {
+    (0..plan.steps.len()).find(|&i| needs_full_wind_before(plan, i))
 }
 
 /// [`RowState::AfterHolds`] for step `i` of `plan`, where

@@ -22,6 +22,29 @@ pub const NOT_WHILE_RUNNING: &str = "Not while the plan runs";
 /// Start Plan's hover, greyed, on a station with no stand set up.
 pub const NEEDS_STAND: &str = "A plan turns the watch: set up a stand on this station first";
 
+/// A 24 Hours After step's row and sheet line with no Full Wind
+/// Positions Test before it (Hugh 160 on #3095).
+pub const NEEDS_FULL_WIND: &str = "Needs a Full Wind Positions Test before it in the plan";
+
+/// Start Plan's hover, greyed, for a plan whose step `i` (from 0)
+/// [`super::needs_full_wind_before`].
+pub fn needs_full_wind_hover(i: usize) -> String {
+    format!(
+        "Step {} needs a Full Wind Positions Test before it in the plan",
+        i + 1
+    )
+}
+
+/// The plan stopping at a 24 Hours After step `i` (from 0) that has no
+/// Full Wind test of this run with results to pair with.
+pub fn no_pair_stopped(i: usize) -> String {
+    format!(
+        "Step {} has no Full Wind Positions Test from this run of the plan to compare with. \
+         The plan stopped.",
+        i + 1
+    )
+}
+
 /// The pane's title, and the status bar's first words.
 pub const TEST_PLAN: &str = "Test Plan";
 
@@ -127,11 +150,15 @@ fn run_down_line(positions: &RunDownPositions, names: PositionNames) -> String {
     }
 }
 
-/// The Edit Plan sheet's small line under a 24 Hours After step that the
-/// holds before it push past 24 h after winding (Hugh 155 on #3076):
-/// "Starts 36 h or more after winding: the holds before it last 36 h".
-/// None for every other step.
+/// The Edit Plan sheet's small line under a 24 Hours After step: with no
+/// Full Wind Positions Test before it, [`NEEDS_FULL_WIND`] alone (Hugh
+/// 160 on #3095); else where the holds before it push it past 24 h after
+/// winding (Hugh 155 on #3076), "Starts 36 h or more after winding: the
+/// holds before it last 36 h". None for every other step.
 pub fn holds_line(plan: &Plan, i: usize) -> Option<String> {
+    if super::needs_full_wind_before(plan, i) {
+        return Some(NEEDS_FULL_WIND.into());
+    }
     super::set_hold_before_h(plan, i)
         .map(|h| format!("Starts {h} h or more after winding: the holds before it last {h} h"))
 }
@@ -223,6 +250,7 @@ where
             format!("Due {}, 24 h after winding", clock(at_unix, "%H:%M %a", tz))
         }
         RowState::DueAfterWind => "Due 24 h after winding".into(),
+        RowState::NeedsFullWind => NEEDS_FULL_WIND.into(),
         RowState::AfterHolds { step, hours } => {
             format!("After step {step}, {hours} h or more after winding")
         }

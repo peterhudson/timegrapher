@@ -309,6 +309,7 @@ fn day_after(b: &mut Bench, after: f64) {
     b.until(T0 + 24.0 * H, "the 24 h test began", |a| a.guided_running());
     let test = b.app.bench.test.guided.as_ref().unwrap();
     assert!(test.full.is_some(), "set against the run's full wind");
+    assert_eq!(test.wind_h(), Some(24.0), "hours since the run's wind");
     b.end_test(3, T0 + 24.2 * H);
     assert_eq!(b.kept_take(3).step, 4);
 }
@@ -386,14 +387,20 @@ fn start_plan_says_why_it_cant_start() {
         positions: RunDownPositions::Current,
     });
     let mut b = bench("why", &[down]);
-    assert_eq!(b.app.start_plan_why_not(), Some(plan_run::NOT_YET));
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some(plan_run::NOT_YET)
+    );
     b.app.plans.kept.as_mut().unwrap().plans[0] = four_steps();
-    assert_eq!(b.app.start_plan_why_not(), None);
+    assert_eq!(b.app.start_plan_why_not().as_deref(), None);
     b.app.watches_view.watch_open = None;
-    assert_eq!(b.app.start_plan_why_not(), Some(plan_run::NEEDS_WATCH));
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some(plan_run::NEEDS_WATCH)
+    );
     b.app.station_mut().stand = None;
     assert_eq!(
-        b.app.start_plan_why_not(),
+        b.app.start_plan_why_not().as_deref(),
         Some(timegrapher_core::plan::words::NEEDS_STAND)
     );
     // Greyed, it starts nothing.
@@ -439,4 +446,171 @@ fn the_status_bar_and_title_name_the_plan_and_its_step() {
         "{states:?}"
     );
     b.app.stop_plan_at(T0 + 120.0);
+}
+
+/// A Hold Dial Up for 12 h, then the Full Wind test, then 24 Hours After
+/// (Norm 190 on #3095): run until the 24 h step is due, the Full Wind
+/// test's results kept beside its take as begun at `full_began`.
+fn held_then_full(tag: &str, full_began: f64) -> Bench {
+    let plan = Plan {
+        name: "Held First".into(),
+        steps: vec![
+            Step::HoldAPosition {
+                position: "DU".into(),
+                for_s: Some(12.0 * H),
+            },
+            Step::PositionsTest {
+                wind: Wind::FullWind,
+            },
+            Step::PositionsTest {
+                wind: Wind::DayAfter,
+            },
+        ],
+    };
+    let mut b = bench(tag, &[plan]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "listening in DU", |a| a.running());
+    b.until(T0 + 12.0 * H, "the hold ended", |a| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[0]
+            .take
+            .is_some()
+    });
+    b.input = None;
+    b.app.plan_tick_at(T0 + 12.0 * H);
+    b.end_test(1, T0 + 12.2 * H);
+    let full = b.run().steps[1].take.clone().unwrap();
+    std::fs::write(
+        b.watch_dir
+            .join(library::TAKES)
+            .join(full)
+            .join(guided::RESULTS_FILE),
+        full_wind(full_began).to_json(),
+    )
+    .unwrap();
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    b
+}
+
+/// The 24 h step records 24.0 h since the run's wind, not the 12 since
+/// its pair began (Norm 175 Q5, Norm 190 on #3095).
+#[test]
+fn a_24_h_step_records_hours_since_the_runs_wind() {
+    let mut b = held_then_full("wind-h", T0 + 12.0 * H);
+    b.until(T0 + 24.0 * H, "the 24 h test began", |a| a.guided_running());
+    let test = b.app.bench.test.guided.as_ref().unwrap();
+    assert_eq!(
+        test.full.as_ref().map(|f| f.0.began_unix),
+        Some(T0 + 12.0 * H)
+    );
+    assert_eq!(test.wind_h(), Some(24.0));
+}
+
+/// A full-wind test begun before the run's wind is never the 24 h step's
+/// pair: the plan stops, saying so whole, and the step keeps no take
+/// (Norm 190, Hugh 160 on #3095).
+#[test]
+fn a_24_h_step_with_no_pair_from_this_run_stops_the_plan() {
+    let b = held_then_full("no-pair", T0 - 4.0 * H);
+    assert!(!b.app.plan_running_at(T0 + 24.0 * H));
+    assert!(b.run().stopped.is_some());
+    assert_eq!(b.run().steps[2].take, None, "not the Full Wind test's take");
+    assert_eq!(
+        b.app.message.as_ref().map(|m| m.0.as_str()),
+        Some(
+            "Step 3 has no Full Wind Positions Test from this run of the plan to compare with. \
+             The plan stopped."
+        )
+    );
+}
+
+/// Start Plan is greyed for a 24 Hours After step with no Full Wind test
+/// before it, after the stand and before a step this build doesn't run
+/// (Hugh 160 on #3095).
+#[test]
+fn start_plan_names_a_24_h_step_with_no_full_wind_before_it() {
+    let lone = Plan {
+        name: "Next Day".into(),
+        steps: vec![
+            Step::HoldAPosition {
+                position: "DU".into(),
+                for_s: Some(24.0 * H),
+            },
+            Step::PositionsTest {
+                wind: Wind::DayAfter,
+            },
+            Step::RunDown {
+                positions: RunDownPositions::Current,
+            },
+        ],
+    };
+    let mut b = bench("unpaired", &[lone]);
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some("Step 2 needs a Full Wind Positions Test before it in the plan")
+    );
+    b.app.station_mut().stand = None;
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some(timegrapher_core::plan::words::NEEDS_STAND)
+    );
+}
+
+/// Move Watches… while the plan waits for its 24 h step: the step waits
+/// for the move, then begins, noted in the run file where the move put
+/// it, with nothing left at the old place (Felix 46 on #3095).
+#[test]
+fn a_plan_waiting_through_move_watches_carries_on_where_its_watch_went() {
+    let plan = Plan {
+        name: "Two Halves".into(),
+        steps: vec![
+            Step::PositionsTest {
+                wind: Wind::FullWind,
+            },
+            Step::PositionsTest {
+                wind: Wind::DayAfter,
+            },
+        ],
+    };
+    let mut b = bench("moved", &[plan]);
+    b.app.start_plan_at(T0);
+    b.end_test(0, T0 + 600.0);
+    let first = b.run().steps[0].take.clone().unwrap();
+    std::fs::write(
+        b.watch_dir
+            .join(library::TAKES)
+            .join(first)
+            .join(guided::RESULTS_FILE),
+        full_wind(T0).to_json(),
+    )
+    .unwrap();
+    let from = b.base.join("Timegrapher Data");
+    let to = b.base.join("Moved Data");
+    let runs_at = |root: &Path| {
+        let rest = b.watch_dir.strip_prefix(&from).unwrap();
+        root.join(rest).join(store::RUNS)
+    };
+    let (old_runs, new_runs) = (runs_at(&from), runs_at(&to));
+    // Moving: the step comes due, and waits.
+    let (_tx, rx) = std::sync::mpsc::channel();
+    b.app.library_moving = Some((to.clone(), rx));
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    assert_eq!(b.run().steps[1].began, None, "waits for the move");
+    std::fs::rename(&from, &to).unwrap();
+    b.app.paths_moved(&from, &to);
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    assert_eq!(b.run().steps[1].began, None, "still moving");
+    // Moved: it begins, noted where the run file is now.
+    b.app.library_moving = None;
+    b.app.use_library(Some(to.clone()));
+    b.watch_dir = to.join(b.watch_dir.strip_prefix(&from).unwrap());
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    assert!(b.run().steps[1].began.is_some(), "{:?}", b.app.message);
+    assert!(!old_runs.exists(), "nothing at the old place");
+    let file = std::fs::read_dir(&new_runs)
+        .unwrap()
+        .flatten()
+        .next()
+        .unwrap();
+    let kept = store::load_run(&file.path()).unwrap();
+    assert_eq!(kept.steps[1].began, b.run().steps[1].began);
 }

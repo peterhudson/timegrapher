@@ -69,6 +69,18 @@ pub(super) struct Running {
     pub(super) stop_ask: bool,
 }
 
+impl Running {
+    /// Move Watches… moved the folder `from` to `to`: the run file and
+    /// the watch's folder are where the move put them.
+    pub(super) fn moved(&mut self, from: &std::path::Path, to: &std::path::Path) {
+        for p in [&mut self.path, &mut self.watch_dir] {
+            if let Ok(rest) = p.strip_prefix(from) {
+                *p = to.join(rest);
+            }
+        }
+    }
+}
+
 /// Now, Unix seconds, as the runner's frames read it: in a test on this
 /// thread, the test's clock where it set one ([`tests::CLOCK`]).
 pub(super) fn plan_clock() -> f64 {
@@ -98,15 +110,21 @@ fn runs_every_step(p: &plan::Plan) -> bool {
 
 impl TimegrapherApp {
     /// Why Start Plan can't start the plan set up, if it can't.
-    pub(super) fn start_plan_why_not(&self) -> Option<&'static str> {
+    /// In this order (Hugh 160 on #3095): no stand; a 24 Hours After
+    /// step with no Full Wind Positions Test before it to pair with; a
+    /// step this build doesn't run; no watch picked.
+    pub(super) fn start_plan_why_not(&self) -> Option<String> {
         if self.station().stand.is_none() {
-            return Some(plan::words::NEEDS_STAND);
+            return Some(plan::words::NEEDS_STAND.into());
+        }
+        if let Some(i) = self.plan_picked().and_then(plan::first_unpaired) {
+            return Some(plan::words::needs_full_wind_hover(i));
         }
         if !self.plan_picked().is_some_and(runs_every_step) {
-            return Some(NOT_YET);
+            return Some(NOT_YET.into());
         }
         if self.open_watch().is_none() {
-            return Some(NEEDS_WATCH);
+            return Some(NEEDS_WATCH.into());
         }
         None
     }
@@ -125,6 +143,10 @@ impl TimegrapherApp {
         let (Some(p), Some(w)) = (self.plan_picked().cloned(), self.open_watch().cloned()) else {
             return;
         };
+        // Not into a library being moved: asked again once it is.
+        if self.moving_refuses(&w.dir) {
+            return;
+        }
         let at = utc_of(now);
         let made = Run::new(store::new_run_id(), &w.watch.id, &p, &at, None).and_then(|run| {
             let path = store::create_run(&w.dir, &run)?;
@@ -188,6 +210,18 @@ impl TimegrapherApp {
         if self.bench.test.plan_run.is_none() {
             return;
         }
+        // While Move Watches… moves its watch, the run waits: nothing
+        // is written to its file and no step starts or ends until it is
+        // where the move put it (Felix 46 on #3095).
+        if self
+            .bench
+            .test
+            .plan_run
+            .as_ref()
+            .is_some_and(|r| self.moving_holds(&r.path))
+        {
+            return;
+        }
         let Some(r) = self.bench.test.plan_run.as_mut() else {
             return;
         };
@@ -207,12 +241,34 @@ impl TimegrapherApp {
 
     /// The guided test of step `i`: ended, its take kept, the step ends.
     fn follow_plan_test(&mut self, i: usize, now: f64) {
+        self.plan_wind_h(i);
         let begun = self.bench.test.guided.is_some();
         let ended = begun && !self.guided_running() && !self.running() && !self.plan_saving();
         if ended {
             self.end_plan_step(i, now);
         } else if let Some(r) = self.bench.test.plan_run.as_mut() {
             r.doing = Some(Doing::Test { i });
+        }
+    }
+
+    /// A 24 Hours After step `i`'s test records its hours from the run's
+    /// wind to when the step began, not from its pair's start (Norm 175
+    /// Q5, Norm 190 on #3095): one rule, core's.
+    fn plan_wind_h(&mut self, i: usize) {
+        let Some(r) = self.bench.test.plan_run.as_ref() else {
+            return;
+        };
+        let Some(h) = r.run.began_unix(i).map(|b| r.run.wind_h_at(b)) else {
+            return;
+        };
+        if let Some((_, wind_h)) = self
+            .bench
+            .test
+            .guided
+            .as_mut()
+            .and_then(|g| g.full.as_mut())
+        {
+            *wind_h = h;
         }
     }
 
@@ -309,9 +365,9 @@ impl TimegrapherApp {
             Step::PositionsTest { wind } => {
                 let half = match wind {
                     Wind::FullWind => None,
-                    Wind::DayAfter => match self.plan_full_wind(i, now) {
+                    Wind::DayAfter => match self.plan_full_wind(i) {
                         Some(f) => Some(f),
-                        None => return self.plan_lacks_full_wind(now),
+                        None => return self.plan_lacks_full_wind(i, now),
                     },
                 };
                 self.plan_take(i);
@@ -349,38 +405,30 @@ impl TimegrapherApp {
     }
 
     /// The full-wind test a 24 Hours After step `i` is set against: the
-    /// run's own last Full Wind Positions Test before it, else the watch's
-    /// newest from 12 to 36 hours ago, as the test started by hand offers.
-    fn plan_full_wind(&self, i: usize, now: f64) -> Option<guided::FullWind> {
+    /// run's own last Full Wind Positions Test before it, begun at or
+    /// after the run's wind, its results kept. Never a test from before
+    /// the wind (Norm 175 Q5, Norm 190 on #3095).
+    fn plan_full_wind(&self, i: usize) -> Option<guided::FullWind> {
         let r = self.bench.test.plan_run.as_ref()?;
         let takes = r.watch_dir.join(library::TAKES);
         let full = Step::PositionsTest {
             wind: Wind::FullWind,
         };
-        let own = (0..i)
+        (0..i)
             .rev()
             .filter(|&j| r.run.plan.steps[j] == full)
             .filter_map(|j| r.run.steps[j].take.as_deref())
             .find_map(|t| {
                 let text = std::fs::read_to_string(takes.join(t).join(guided::RESULTS_FILE));
                 guided::FullWind::from_json(&text.ok()?).ok()
-            });
-        own.or_else(|| guided::full_winds_in(&takes, now).into_iter().next())
+            })
+            .filter(|f| r.run.pairs_with(f.began_unix))
     }
 
-    /// A 24 Hours After step with no full-wind test to set it against: the
-    /// plan stops, saying so as Start Test would.
-    fn plan_lacks_full_wind(&mut self, now: f64) {
-        let watch = self
-            .bench
-            .test
-            .plan_run
-            .as_ref()
-            .map_or_else(String::new, |r| r.watch.clone());
-        self.error(format!(
-            "{watch} has no Full Wind Positions Test from {}. The plan stopped.",
-            guided::full_wind_ago()
-        ));
+    /// A 24 Hours After step `i` with no full-wind test of this run to set
+    /// it against: the plan stops, saying so (Hugh 160 on #3095).
+    fn plan_lacks_full_wind(&mut self, i: usize, now: f64) {
+        self.error(plan::words::no_pair_stopped(i));
         self.stop_plan_at(now);
     }
 
@@ -442,10 +490,13 @@ impl TimegrapherApp {
 
     /// Stop Plan noted in the run once the take under way is kept.
     fn finish_stop(&mut self) {
-        if self.running() || self.plan_saving() {
+        let moving =
+            (self.bench.test.plan_run.as_ref()).is_some_and(|r| self.moving_holds(&r.path));
+        if self.running() || self.plan_saving() || moving {
             return;
         }
         let take = self.plan_take_name();
+        let link = self.bench.take.plan_link.clone();
         let Some(r) = self.bench.test.plan_run.as_mut() else {
             return;
         };
@@ -453,12 +504,11 @@ impl TimegrapherApp {
             return;
         };
         let at = utc_of(now);
-        let begun = r
-            .run
-            .steps
-            .iter()
-            .any(|s| s.began.is_some() && s.ended.is_none());
-        let take = take.filter(|_| begun);
+        // Only a take the step under way made is its: one stopped before
+        // its take began (its stand turning, or no pair) keeps none, not
+        // the step before's.
+        let begun = (r.run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none());
+        let take = take.filter(|_| begun.is_some_and(|i| link == Some(r.run.link(i))));
         let stopped = store::update_run(&r.path, |run| run.stop(&at, take.as_deref()));
         match stopped {
             Ok(run) => r.run = run,
