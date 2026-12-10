@@ -553,3 +553,103 @@ fn unsorted_clicked_over_a_watch_listening_moves() {
         Some(pepsi.as_str())
     );
 }
+
+/// `seconds` of a 28800 bph watch sent as a microphone sends it, heard,
+/// then Stop: the take is saved into the watch picked.
+fn heard_and_stopped(app: &mut TimegrapherApp, base: &Path, seconds: f64) {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    app.reset_session(48000, "test".into());
+    app.bench.session.listen();
+    app.bench.session.recorder =
+        Some(Recorder::start(&base.join("live"), app.info("test", 48000, 16)).unwrap());
+    let tx = queued_capture(app, base);
+    let cfg = SynthConfig {
+        duration_s: seconds,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 280.0, |_| 0.0);
+    for (k, b) in audio.samples.chunks(960).enumerate() {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1000 + 20 * k as u64);
+        tx.send(Event::Audio(capture::Block {
+            samples: b.to_vec(),
+            at,
+        }))
+        .unwrap();
+    }
+    let i = app.shown_at;
+    while app.pump_bench(i).unwrap() > 0 {}
+    app.save_again();
+    app.wait_for_save();
+    app.stop();
+    app.wait_for_save();
+    assert!(!app.running());
+    assert!(app.bench.recording.live.is_some(), "a take on show");
+}
+
+/// Walter 197 on #3104: the first station listens to Pepsi; Seiko,
+/// picked on the second, is heard and stopped there, its take saved in
+/// Seiko's folder. Pepsi picked then in the list, with the second
+/// station's bench behind the Watches view, puts Seiko's take away, as
+/// a take of another watch always is (#1303): the bench never shows
+/// Seiko's take under Pepsi's name. The first station goes on listening
+/// to Pepsi, and New Take on Pepsi's page names it.
+#[test]
+fn a_watch_another_station_listens_to_puts_a_free_benchs_take_away() {
+    let (mut app, base) = two("relabel");
+    let _tx = pepsi_listening(&mut app, &base);
+    let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+    app.list_pick(seiko.clone());
+    assert_eq!(app.shown_station(), Some(1));
+    heard_and_stopped(&mut app, &base.join("b"), 12.0);
+    let held = app.take_held().expect("saved into its take");
+    assert!(held.starts_with(base.join("Timegrapher Data").join("Seiko")));
+    app.list_pick(pepsi.clone());
+    assert_eq!(app.shown_station(), Some(1));
+    assert_eq!(app.watches_view.watch_open.as_deref(), Some(pepsi.as_str()));
+    assert!(app.bench.recording.live.is_none(), "Seiko's take put away");
+    assert_eq!(app.take_held(), None);
+    assert!(app.bench_at(0).running(), "the first goes on listening");
+    assert_eq!(
+        app.bench_at(0).picked.watch.as_deref(),
+        Some(pepsi.as_str())
+    );
+    assert_eq!(
+        app.new_take_why().as_deref(),
+        Some("Station 1 is listening to this watch.")
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// With one station, the same: a take heard, stopped and saved into
+/// Seiko stays when Seiko is picked again, and is put away when Pepsi
+/// is picked in the Watches list, so the card and the status bar never
+/// name Pepsi over Seiko's take (#3104, #1303).
+#[test]
+fn a_stopped_take_is_put_away_when_another_watch_is_picked() {
+    let base =
+        std::env::temp_dir().join(format!("otg-free-station-one-stop-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.use_library(Some(base.join("Timegrapher Data")));
+    for name in ["Pepsi", "Seiko"] {
+        app.watches_view.watch_form = Some(watches::Form {
+            watch: library::Watch::new(name),
+            new: true,
+            error: None,
+        });
+        app.save_watch_form();
+    }
+    app.watches_view.view = View::Watches;
+    let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+    app.list_pick(seiko.clone());
+    heard_and_stopped(&mut app, &base, 12.0);
+    let held = app.take_held();
+    app.list_pick(seiko.clone());
+    assert!(app.bench.recording.live.is_some(), "its own watch keeps it");
+    assert_eq!(app.take_held(), held);
+    app.list_pick(pepsi.clone());
+    assert_eq!(app.watches_view.watch_open.as_deref(), Some(pepsi.as_str()));
+    assert!(app.bench.recording.live.is_none(), "Seiko's take put away");
+    assert_eq!(app.take_held(), None);
+    let _ = std::fs::remove_dir_all(&base);
+}

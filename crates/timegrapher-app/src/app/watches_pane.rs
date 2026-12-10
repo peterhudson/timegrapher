@@ -1051,8 +1051,11 @@ impl TimegrapherApp {
         // about first, as the Watch line asks, and until then the card
         // still names the take's own watch (Hugh). A recording opened from
         // outside the Watches folder stays, as it was measured, to be kept
-        // in the watch picked (#1966).
-        let elsewhere = self.take_on_show().is_some_and(|t| {
+        // in the watch picked (#1966). A take heard here and stopped is
+        // the one its session saved into: it is on show as much as a
+        // take opened (#3104).
+        let shown = self.take_on_show().or_else(|| self.take_held());
+        let elsewhere = shown.is_some_and(|t| {
             let of = match &self.library {
                 Ok(Some(l)) => l.watch_of(&t).map(|e| e.watch.id.clone()),
                 _ => None,
