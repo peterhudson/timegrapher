@@ -29,21 +29,20 @@ const DOT_R: f32 = 3.5;
 const DOT_W: f32 = 10.0;
 /// A tab's padding either side of what it holds.
 const TAB_PAD: f32 = 10.0;
-/// The narrowest a bench tab's name is cut to where the row runs short;
-/// past that, tabs fold into a menu.
-const NAME_MIN_W: f32 = 40.0;
+/// How near the even share of a cut name is found, points.
+const SHARE_STEP_W: f32 = 0.5;
 /// Room the tab row leaves spare, against rounding and the frame's edge.
 const ROW_SLACK: f32 = 12.0;
-/// The hover of the menu that holds the tabs with no room on the row.
-const MORE_HINT: &str = "More stations' tabs, folded into a menu while the window is narrow";
+/// The "+" button's hover while it holds tabs with no room on the row,
+/// after their number.
+const MORE_HINT: &str = "more stations' tabs are listed here first while the window is narrow.";
 
-/// Which bench tabs the row draws, and how wide their names may be.
+/// Which bench tabs the row draws, and what each reads.
 struct TabFit {
-    /// The widest a tab's name is drawn; past it, cut with "…".
-    cap: f32,
-    /// The tabs drawn on the row, in tab order.
-    drawn: Vec<usize>,
-    /// The tabs in the menu after them, in tab order.
+    /// The tabs drawn on the row, in tab order, each with its name as
+    /// drawn: whole, or cut ([`cut_name`]).
+    drawn: Vec<(usize, String)>,
+    /// The tabs listed first in "+", in tab order.
     folded: Vec<usize>,
 }
 /// Where the room the top row takes after the tab row is kept between
@@ -109,9 +108,11 @@ impl TimegrapherApp {
     }
 
     /// The tab row: Watches, a tab per bench and "+", in the top row where
-    /// the Bench | Watches switch was.
+    /// the Bench | Watches switch was. Tabs with no room on the row are
+    /// listed first in "+", which then shows how many.
     pub(super) fn tab_row(&mut self, ui: &mut egui::Ui) {
         let mut press = None;
+        let mut fit = None;
         egui::Frame::new()
             .fill(theme::pal(ui).control)
             .corner_radius(egui::CornerRadius::same(theme::CONTROL_RADIUS + 1))
@@ -129,36 +130,44 @@ impl TimegrapherApp {
                         press = Some(TabPress::Watches);
                     }
                     let closable = self.bench_count() > 1;
-                    let fit = self.tab_fit(ui);
-                    for &i in &fit.drawn {
-                        let picked = !on_watches && i == self.shown_at;
-                        if let Some(p) = self.bench_tab(ui, i, picked, closable, fit.cap) {
+                    let f = self.tab_fit(ui);
+                    for (i, text) in &f.drawn {
+                        let picked = !on_watches && *i == self.shown_at;
+                        if let Some(p) = self.bench_tab(ui, *i, text, picked, closable) {
                             press = Some(p);
                         }
                     }
-                    if !fit.folded.is_empty() {
-                        let label = format!("{} more ⏷", fit.folded.len());
-                        ui.menu_button(RichText::new(label).size(12.5), |ui| {
-                            for &i in &fit.folded {
-                                if ui
-                                    .button(self.tab_name(i))
-                                    .on_hover_text(self.tab_hint(i))
-                                    .clicked()
-                                {
-                                    press = Some(TabPress::Bench(i));
-                                }
-                            }
-                        })
-                        .response
-                        .on_hover_text(MORE_HINT);
-                    }
+                    fit = Some(f);
                 });
             });
-        ui.menu_button(RichText::new("+").font(theme::semibold(14.0)), |ui| {
+        let folded = fit.map(|f| f.folded).unwrap_or_default();
+        let (label, hint) = match folded.len() {
+            0 => ("+".to_string(), PLUS_HINT.to_string()),
+            n => (format!("+ {n}"), format!("{n} {MORE_HINT} {PLUS_HINT}")),
+        };
+        ui.menu_button(RichText::new(label).font(theme::semibold(14.0)), |ui| {
+            for &i in &folded {
+                let dot = if self.bench_at(i).running() {
+                    "● "
+                } else {
+                    ""
+                };
+                if ui
+                    .button(format!("{dot}{}", self.tab_name(i)))
+                    .on_hover_text(self.tab_hint(i))
+                    .clicked()
+                {
+                    press = Some(TabPress::Bench(i));
+                    ui.close();
+                }
+            }
+            if !folded.is_empty() {
+                ui.separator();
+            }
             self.plus_menu(ui)
         })
         .response
-        .on_hover_text(PLUS_HINT);
+        .on_hover_text(hint);
         if let Some(p) = press {
             self.tab_pressed(p);
         }
@@ -185,30 +194,34 @@ impl TimegrapherApp {
         }
     }
 
-    /// Which bench tabs fit on the row and how wide their names may be,
-    /// leaving the room the rest of the top row took last frame: names
-    /// whole while they fit; else cut, each to an even share; and where
-    /// even [`NAME_MIN_W`] each doesn't fit, the last tabs fold into a
-    /// menu (never the one on show). A cut name's hover names it whole.
+    /// Which bench tabs fit on the row and what each reads, leaving the
+    /// room the rest of the top row took last frame. Names are whole while
+    /// they fit; else each is cut to an even share, keeping its last word
+    /// ([`cut_name`]). Where a name would be cut past "… {last word}", or
+    /// two tabs would read the same, the last tabs fold into "+", never
+    /// the one on show. A cut name's hover names it whole.
     fn tab_fit(&self, ui: &egui::Ui) -> TabFit {
         let n = self.bench_count();
         let font = theme::semibold(12.5);
-        let w = |t: String| {
+        let w = |t: &str| {
             ui.painter()
-                .layout_no_wrap(t, font.clone(), Color32::WHITE)
+                .layout_no_wrap(t.to_string(), font.clone(), Color32::WHITE)
                 .size()
                 .x
         };
-        let names: Vec<f32> = (0..n).map(|i| w(self.tab_name(i))).collect();
+        let names: Vec<String> = (0..n).map(|i| self.tab_name(i)).collect();
+        let whole: Vec<f32> = names.iter().map(|t| w(t)).collect();
+        let floor: Vec<f32> = names.iter().map(|t| w(&cut_name(t, 0.0, &w))).collect();
         let close = if n > 1 { CLOSE_W } else { 0.0 };
         let around = TAB_PAD * 2.0 + DOT_W + close + ui.spacing().item_spacing.x;
         let rest = ui
             .ctx()
             .data(|d| d.get_temp::<f32>(egui::Id::new(REST_ID)))
             .unwrap_or(0.0);
-        let plus = w("+".into()) + TAB_PAD * 2.0;
+        let plus = w("+") + TAB_PAD * 2.0;
         let room = ui.available_width() - rest - plus - ROW_SLACK;
-        let more = w("9 more ⏷".into()) + TAB_PAD;
+        let more = w(" 9");
+        let mut last = None;
         for k in (1..=n).rev() {
             let mut drawn: Vec<usize> = (0..k).collect();
             if self.shown_at >= k {
@@ -216,20 +229,39 @@ impl TimegrapherApp {
             }
             let folded: Vec<usize> = (0..n).filter(|i| !drawn.contains(i)).collect();
             let left = room - if folded.is_empty() { 0.0 } else { more } - k as f32 * around;
-            let whole: f32 = drawn.iter().map(|&i| names[i]).sum();
-            let cap = match whole <= left {
-                true => f32::INFINITY,
-                false => left / k as f32,
-            };
-            if cap >= NAME_MIN_W || k == 1 {
-                return TabFit {
-                    cap: cap.max(NAME_MIN_W),
-                    drawn,
-                    folded,
-                };
+            let used = |cap: f32| drawn.iter().map(|&i| whole[i].min(cap)).sum::<f32>();
+            // The widest even share that fits: halve the step towards it.
+            let (mut cap, mut step) = (0.0, whole.iter().copied().fold(0.0, f32::max));
+            while step > SHARE_STEP_W {
+                if used(cap + step) <= left {
+                    cap += step;
+                }
+                step /= 2.0;
             }
+            if used(f32::INFINITY) <= left {
+                cap = f32::INFINITY;
+            }
+            let texts: Vec<String> = drawn
+                .iter()
+                .map(|&i| cut_name(&names[i], cap, &w))
+                .collect();
+            let fits = drawn.iter().all(|&i| whole[i] <= cap || floor[i] <= cap);
+            // Names given alike are the user's; cut alike, they fold.
+            let unique = cap == f32::INFINITY
+                || texts
+                    .iter()
+                    .enumerate()
+                    .all(|(a, t)| !texts[..a].contains(t));
+            let fit = TabFit {
+                drawn: drawn.into_iter().zip(texts).collect(),
+                folded,
+            };
+            if fits && unique {
+                return fit;
+            }
+            last = Some(fit);
         }
-        unreachable!("a bench always shows")
+        last.expect("a bench always shows")
     }
 
     /// The Watches tab, a segment like the switch it replaces.
@@ -258,21 +290,18 @@ impl TimegrapherApp {
         &self,
         ui: &mut egui::Ui,
         i: usize,
+        name: &str,
         picked: bool,
         closable: bool,
-        cap: f32,
     ) -> Option<TabPress> {
         let p = theme::pal(ui);
         let running = self.bench_at(i).running();
-        let name = self.tab_name(i);
         let font = match picked {
             true => theme::semibold(12.5),
             false => egui::FontId::proportional(12.5),
         };
         let color = if picked { p.text } else { p.text_secondary };
-        let mut job = egui::text::LayoutJob::simple_singleline(name, font, color);
-        job.wrap = egui::text::TextWrapping::truncate_at_width(cap);
-        let galley = ui.painter().layout_job(job);
+        let galley = ui.painter().layout_no_wrap(name.to_string(), font, color);
         let dot = if running { DOT_W } else { 0.0 };
         let close = if closable { CLOSE_W } else { 0.0 };
         let w = TAB_PAD * 2.0 + dot + galley.size().x + close;
@@ -445,6 +474,27 @@ impl TimegrapherApp {
         }
         applog::info(&format!("bench closed for {}", self.station_title(station)));
     }
+}
+
+/// A bench tab's name no wider than `cap` by `w`, as far as it can be:
+/// whole if it fits; else its last word kept whole and the text before it
+/// cut with "…" ("Sta… 12", "Grand… Datejust"), down to "… 12". A name of
+/// one word is never cut.
+pub(super) fn cut_name(name: &str, cap: f32, w: &dyn Fn(&str) -> f32) -> String {
+    if w(name) <= cap {
+        return name.to_string();
+    }
+    let Some((head, tail)) = name.rsplit_once(' ') else {
+        return name.to_string();
+    };
+    let cuts = head.char_indices().map(|(i, _)| i).rev();
+    for at in std::iter::once(head.len()).chain(cuts) {
+        let t = format!("{}… {tail}", &head[..at]);
+        if w(&t) <= cap {
+            return t;
+        }
+    }
+    format!("… {tail}")
 }
 
 /// A tab's height, as the switch's segments were.
