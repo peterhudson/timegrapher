@@ -2732,6 +2732,25 @@ fn the_positions_menu_offers_six_and_ten() {
     assert_eq!(
         List::holding([Position::DialUp, Position::Up1h30]),
         List::Ten
+    ); // Each hover names its stops as the card's buttons do (Hugh 159).
+    use crate::app::position::Names;
+    assert_eq!(
+        List::Six.hint(Names::Crown),
+        "The six positions, in this order: DU, DD, CD, CL, CU, CR"
+    );
+    assert_eq!(
+        List::Six.hint(Names::HourDown),
+        "The six positions, in this order: DU, DD, 3D, 12D, 9D, 6D"
+    );
+    assert_eq!(
+        List::Ten.hint(Names::Crown),
+        "The six positions and the four 45° stops between them, in this order: \
+         DU, DD, CD, 7H30, CL, 4H30, CU, 1H30, CR, 10H30"
+    );
+    assert_eq!(
+        List::Ten.hint(Names::HourDown),
+        "The six positions and the four 45° stops between them, in this order: \
+         DU, DD, 3D, 1:30D, 12D, 10:30D, 9D, 7:30D, 6D, 4:30D"
     );
 }
 
@@ -2840,4 +2859,89 @@ fn a_24_hour_half_runs_the_list_of_its_full_wind_test() {
     assert_eq!(six.positions.len(), 6);
     assert_eq!(Test::after(six.clone()).order(), ORDER);
     assert_eq!(kept_table(&six).largest_label, "Largest Difference");
+}
+
+/// A Ten test's figures are the same on every surface: the pane, Copy
+/// Report and the CSV give its ten rows, Average, largest difference,
+/// vertical less horizontal and row name from one core rule
+/// (`stop::table::positions_figures`, Norm 189 on #3091).
+#[test]
+fn a_ten_tests_pane_report_and_csv_agree() {
+    let mut test = Test::of_list(List::Ten);
+    test.readings = Some(ten_readings());
+    let about = About {
+        watch: "W".into(),
+        calibre: String::new(),
+        bph: Some(28800),
+        lift_angle_deg: 52.0,
+        names: Default::default(),
+    };
+    let pane = table_in(test.readings_so_far(), Kind::Positions, test.order());
+    let report = report_text(&test, &about, false, None).expect("a Positions Test reports");
+    let csv = export_text(&test, &about, ',');
+    // The pane: the ten, the 45° stops in the Average (about +7.5, the
+    // six's about +6.5), out of vertical less horizontal (about
+    // (5 + 7 + 9 + 11) / 4 less (3 + 4) / 2 = +4.5).
+    assert_eq!(pane.rows.len(), 10);
+    assert_eq!(pane.largest_label, "Largest Difference over 10 stops");
+    let [mean, ld, dvh] =
+        [pane.mean_rate, pane.largest_difference, pane.dvh_rate].map(|v| v.expect("all ten read"));
+    assert!(
+        (mean - 7.5).abs() < 0.05 && (dvh - 4.5).abs() < 0.05,
+        "{mean} {dvh}"
+    );
+    // Every row in both.
+    for p in TEN_ORDER {
+        let label = p.core().label_in(Default::default());
+        assert!(report.contains(&label) && csv.contains(&label), "{label}");
+    }
+    // The same figures and row name in both.
+    let line = |text: &str, start: &str| {
+        text.lines()
+            .find(|l| l.starts_with(start))
+            .unwrap_or_default()
+            .to_string()
+    };
+    let one = |v: f64| format!("{v:.1}");
+    assert!(
+        line(&report, "Average").contains(&format!("+{}", one(mean))),
+        "{report}"
+    );
+    assert!(line(&report, "Largest Difference over 10 stops").contains(&one(ld)));
+    assert!(line(&report, "Vertical less horizontal rate").contains(&format!("+{}", one(dvh))));
+    assert!(csv.contains(&format!("\nAverage,{},", one(mean))), "{csv}");
+    assert!(csv.contains(&format!("\nLargest Difference over 10 stops,{},", one(ld))));
+    assert!(csv.contains(&format!(
+        "\nVertical less horizontal rate (s/d),{}\n",
+        one(dvh)
+    )));
+}
+
+/// With nothing set up, the pane names the list the next test runs: the
+/// menu's, or the loaded full-wind results' (Walter 195 on #3091).
+#[test]
+fn the_pane_names_the_list_the_next_test_runs() {
+    let none = (false, false, false);
+    assert_eq!(
+        about_text_for(None, None, none, List::Ten),
+        "New Test leads you through the ten positions."
+    );
+    assert_eq!(
+        about_text_for(None, None, none, List::Six),
+        "New Test leads you through the six positions."
+    );
+    let mut t = Test::of_list(List::Ten);
+    t.readings = Some(ten_readings());
+    let about = About {
+        watch: "W".into(),
+        calibre: String::new(),
+        bph: Some(28800),
+        lift_angle_deg: 52.0,
+        names: Default::default(),
+    };
+    let full = t.kept(&about).expect("a Positions Test keeps its results");
+    assert_eq!(
+        about_text_for(None, Some(&full), none, List::Six),
+        "Start Test runs the ten positions again and sets them against these results."
+    );
 }

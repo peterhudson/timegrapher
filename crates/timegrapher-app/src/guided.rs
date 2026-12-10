@@ -124,6 +124,16 @@ pub fn unix_now() -> f64 {
 }
 
 impl FullWind {
+    /// The list its test ran, which its 24 hour half runs too (#3062,
+    /// step A1b): Ten when it kept a 45° stop.
+    pub fn list(&self) -> List {
+        List::holding(
+            self.positions
+                .iter()
+                .filter_map(|k| Position::from_name(&k.position)),
+        )
+    }
+
     /// The lifts of the full-wind test this half was set against and of
     /// this half, None where not recorded: do amplitudes compare (#1923).
     pub fn lifts(&self) -> [Option<f64>; 2] {
@@ -273,15 +283,16 @@ impl List {
         }
     }
 
-    /// Its hover in the Positions menu.
-    pub fn hint(self) -> &'static str {
-        match self {
-            List::Six => "Dial up, dial down, then crown down, left, up and right",
-            List::Ten => {
-                "The six, with the four 45° stops between the upright ones: dial up, dial \
-                 down, then each upright position and stop in turn round the dial"
-            }
-        }
+    /// Its hover in the Positions menu: its codes in `names`, as the
+    /// card's buttons show them (Hugh 159), "The six positions, in this
+    /// order: DU, DD, CD, CL, CU, CR".
+    pub fn hint(self, names: crate::app::position::Names) -> String {
+        let what = match self {
+            List::Six => "The six positions",
+            List::Ten => "The six positions and the four 45° stops between them",
+        };
+        let codes: Vec<&str> = self.order().iter().map(|p| p.code_in(names)).collect();
+        format!("{what}, in this order: {}", codes.join(", "))
     }
 
     /// The positions it measures, in order.
@@ -667,11 +678,7 @@ impl Test {
     /// the watch neither wound nor worn since: the six, or ten where it
     /// measured a 45° stop ([`List::holding`]).
     pub fn after(full: FullWind) -> Self {
-        let kept = full
-            .positions
-            .iter()
-            .filter_map(|k| Position::from_name(&k.position));
-        let mut t = Test::of_list(List::holding(kept));
+        let mut t = Test::of_list(full.list());
         let h = timegrapher_core::full_wind::hours_since(full.began_unix, t.began_unix);
         t.full = Some((full, h.max(0.1)));
         t
@@ -2266,10 +2273,9 @@ fn earlier_line(full: &FullWind) -> String {
     parts.join(" · ")
 }
 
-/// The pane's body under its toolbar: the banner while the test runs,
-/// the table filling in as each position is measured, and with earlier
-/// results loaded, those results and both tests side by side. Returns
-/// what a button asked for.
+/// [`pane_listed`] with the six as the next test's list, as the pane was
+/// before the Positions menu (#3062).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn pane(
     ui: &mut egui::Ui,
@@ -2283,6 +2289,39 @@ pub fn pane(
     watch: bool,
     note: Option<&str>,
     (card, info, shown, ready): (&str, bool, [bool; 3], bool),
+) -> Option<Action> {
+    pane_listed(
+        ui,
+        test,
+        phase,
+        earlier,
+        saved,
+        free,
+        live,
+        settle_s,
+        watch,
+        note,
+        (card, info, shown, ready, List::Six),
+    )
+}
+
+/// The pane's body under its toolbar: the banner while the test runs,
+/// the table filling in as each position is measured, and with earlier
+/// results loaded, those results and both tests side by side. Returns
+/// what a button asked for.
+#[allow(clippy::too_many_arguments)]
+pub fn pane_listed(
+    ui: &mut egui::Ui,
+    test: Option<&Test>,
+    phase: Option<Phase>,
+    earlier: Option<&FullWind>,
+    saved: Option<&FullWind>,
+    free: Option<(&FreeTable, &FreeMarks)>,
+    live: Option<&FreeCell>,
+    settle_s: f64,
+    watch: bool,
+    note: Option<&str>,
+    (card, info, shown, ready, list): (&str, bool, [bool; 3], bool, List),
 ) -> Option<Action> {
     // When the banner comes or goes (a test starts, stops or finishes),
     // the pane starts again from its top, not where it was scrolled.
@@ -2316,6 +2355,7 @@ pub fn pane(
         note,
         card,
         ready,
+        list,
     };
     let lines = body.lines(shown);
     let mut action = None;
@@ -2341,6 +2381,8 @@ struct Body<'a> {
     card: &'a str,
     /// A test set up by New Test, waiting for Start Test.
     ready: bool,
+    /// The list the next Positions Test runs (#3062).
+    list: List,
 }
 
 impl Body<'_> {
@@ -2392,10 +2434,11 @@ impl Body<'_> {
             }
         }
         ui.add_space(10.0);
-        let about = about_text(
+        let about = about_text_for(
             self.test,
             self.earlier,
             (self.watch, self.saved.is_some(), self.ready),
+            self.list,
         );
         if !about.is_empty() {
             ui.add(egui::Label::new(RichText::new(about).color(pal.text_secondary)).wrap());
@@ -2622,20 +2665,40 @@ fn earlier_section(
 /// test 24 hours after winding. The steps are in its "?" (Hugh, #1528).
 /// None over an opened 24 hour half (`saved`), whose tables have rows.
 /// Set up by New Test (`ready`), the next step: Start Test (#1959).
+#[cfg(test)]
 fn about_text(
     test: Option<&Test>,
     earlier: Option<&FullWind>,
+    flags: (bool, bool, bool),
+) -> &'static str {
+    about_text_for(test, earlier, flags, List::Six)
+}
+
+/// [`about_text`] naming `list`, the list the next test runs: the menu's,
+/// or with full-wind results loaded, theirs (Walter 195).
+fn about_text_for(
+    test: Option<&Test>,
+    earlier: Option<&FullWind>,
     (watch, saved, ready): (bool, bool, bool),
+    list: List,
 ) -> &'static str {
     match (test, earlier) {
         (None, None) if saved => "",
         (None, None) if ready => {
             "Wind the watch, then press Start Test on the Listen card. It begins in Dial Up."
         }
-        (None, None) => "New Test leads you through the six positions.",
-        (None, Some(_)) => {
-            "Start Test runs the six positions again and sets them against these results."
-        }
+        (None, None) => match list {
+            List::Six => "New Test leads you through the six positions.",
+            List::Ten => "New Test leads you through the ten positions.",
+        },
+        (None, Some(e)) => match e.list() {
+            List::Six => {
+                "Start Test runs the six positions again and sets them against these results."
+            }
+            List::Ten => {
+                "Start Test runs the ten positions again and sets them against these results."
+            }
+        },
         (Some(t), _) if t.readings.iter().any(|r| !r.is_empty()) && t.full.is_none() && watch => {
             "For the same test 24 hours after winding, leave the watch unwound and off \
                  the wrist, then set Wind to 24 Hours After and press New Test."
@@ -2824,24 +2887,17 @@ fn table_of_over(
     order: &[Position],
 ) -> Table {
     let over: Vec<session::Position> = order.iter().map(|p| p.core()).collect();
-    let mut ix = session::sourced_indices_over(None, figures, &over);
-    let list: Vec<Stop> = over.iter().map(|&p| p.into()).collect();
-    let read: Vec<stop::table::StopFigures> = figures
-        .iter()
-        .map(|&(p, rate, amp, be, source, ses)| (Some(p), rate, amp, be, source, ses))
-        .collect();
-    let lf = stop::table::list_figures(&list, &read);
-    let by_list = kind == Kind::Positions && !stop::table::is_the_six(&list);
-    if by_list {
-        ix.x = lf.rate.mean;
-        ix.amplitude_mean = lf.amplitude.mean;
-        ix.beat_error_mean = lf.beat_error.mean;
-        ix.d_rate = lf.rate.largest_difference;
-        ix.d_amplitude = lf.amplitude.largest_difference;
-        ix.d_beat_error = lf.beat_error.largest_difference;
-        ix.dvh_rate = lf.groups.dvh_rate;
-        ix.dvh_amplitude = lf.groups.dvh_amplitude;
-    }
+    // A Positions Test's figures for its list, as its report and CSV give
+    // them (Norm 189); the other tests' over their own order.
+    let pf = match kind {
+        Kind::Positions => stop::table::positions_figures(figures, &over, &over),
+        _ => stop::table::PositionsFigures {
+            ix: session::sourced_indices_over(None, figures, &over),
+            largest_label: stop::table::LARGEST_DIFFERENCE.into(),
+            counts: None,
+        },
+    };
+    let ix = pf.ix;
     // The note only when a position is left out of the average, or there
     // is none to take (Hugh on #2154 and #2349).
     notes.extend(ix.beat_error_note(|p| kind.row_label(p)));
@@ -2881,12 +2937,8 @@ fn table_of_over(
         beat_error_max: ix.beat_error_max_sentence(Default::default()),
         dvh_rate: ix.dvh_rate,
         dvh_amplitude: ix.dvh_amplitude,
-        largest_label: if by_list {
-            stop::table::largest_difference_label(&list, &lf)
-        } else {
-            stop::table::LARGEST_DIFFERENCE.into()
-        },
-        largest_counts: lf.counts_hover().filter(|_| by_list),
+        largest_label: pf.largest_label,
+        largest_counts: pf.counts,
         order: order.to_vec(),
         notes,
         durations: Vec::new(),
@@ -3134,9 +3186,15 @@ pub fn export_text(test: &Test, about: &About, sep: char) -> String {
             let earlier = full.as_ref().map(|f| earlier_of(f, test.lifts()));
             let figures = text_report::figures(readings);
             let order = csv_report::order_of(&figures);
-            csv_report::positions(&head, &figures, readings, earlier, &order, sep)
+            let list = cores(test.order());
+            csv_report::positions_listed(&head, &figures, readings, earlier, (&order, &list), sep)
         }
     }
+}
+
+/// Core's positions of `order`.
+fn cores(order: &[Position]) -> Vec<session::Position> {
+    order.iter().map(|p| p.core()).collect()
 }
 
 /// An opened 24 hour half's saved results as text, as [`export_text`]
@@ -3159,7 +3217,8 @@ pub fn saved_export_text(s: &FullWind, about: &About, sep: char) -> String {
     let earlier = full.as_ref().map(|f| earlier_of(f, s.lifts()));
     let figures = kept_figures(s);
     let order = csv_report::order_of(&figures);
-    csv_report::positions(&head, &figures, &[], earlier, &order, sep)
+    let list = cores(kept_order(&figures));
+    csv_report::positions_listed(&head, &figures, &[], earlier, (&order, &list), sep)
 }
 
 /// An opened 24 hour half's saved results as the plain-text report, as
@@ -3179,7 +3238,8 @@ pub fn saved_report_text(
     let order: Vec<session::Position> = figures.iter().map(|f| f.0).collect();
     let full = saved_full(s);
     let earlier = full.as_ref().map(|f| earlier_of(f, s.lifts()));
-    text_report::positions_of(&header, &figures, earlier, &order, &[])
+    let list = cores(kept_order(&figures));
+    text_report::positions_listed(&header, &figures, earlier, (&order, &list), &[])
 }
 
 /// The full-wind test a saved 24 hour half was set against: its figures
@@ -3228,7 +3288,8 @@ pub fn kept_rows_text(readings: &[Reading], kind: Kind, about: &About, sep: char
     }
     let figures = text_report::figures(readings);
     let order = csv_report::order_of(&figures);
-    csv_report::positions(&head, &figures, readings, None, &order, sep)
+    let list = cores(kept_order(&figures));
+    csv_report::positions_listed(&head, &figures, readings, None, (&order, &list), sep)
 }
 
 /// The watch, its calibre, beat rate and lift, as the CSV's first lines
@@ -3305,7 +3366,22 @@ pub fn report_text(
         Kind::Positions => {
             let full = test.full.as_ref().map(|(f, h)| (kept_figures(f), *h));
             let earlier = full.as_ref().map(|f| earlier_of(f, test.lifts()));
-            Some(text_report::positions(&header, readings, earlier))
+            // The six's rows in core's order, as before; another list's
+            // in the test's.
+            let list = cores(test.order());
+            let order = if test.order() == ORDER {
+                session::Position::ALL.to_vec()
+            } else {
+                list.clone()
+            };
+            let figures = text_report::figures(readings);
+            Some(text_report::positions_listed(
+                &header,
+                &figures,
+                earlier,
+                (&order, &list),
+                readings,
+            ))
         }
         Kind::Poise => Some(text_report::poise(&header, readings)),
         Kind::Complication => None,
@@ -3325,12 +3401,25 @@ pub fn kept_report_text(
 ) -> Option<String> {
     let header = report_header(about, lift_known, take, None);
     match kind {
-        Kind::Positions => Some(text_report::positions_in(
-            &header,
-            readings,
-            None,
-            &card_order(),
-        )),
+        Kind::Positions => {
+            let figures = text_report::figures(readings);
+            let kept = kept_order(&figures);
+            let list = cores(kept);
+            // The six's rows in the card's order (#1705); another list's in
+            // its own.
+            let order = if kept == ORDER {
+                card_order()
+            } else {
+                list.clone()
+            };
+            Some(text_report::positions_listed(
+                &header,
+                &figures,
+                None,
+                (&order, &list),
+                readings,
+            ))
+        }
         Kind::Poise => Some(text_report::poise(&header, readings)),
         Kind::Complication => None,
     }

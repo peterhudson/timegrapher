@@ -1690,3 +1690,22 @@ fn the_positions_list_is_kept_in_the_settings() {
     back.apply_settings(serde_json::from_str(&older).unwrap());
     assert_eq!(back.bench.test.positions_list, guided::List::Six);
 }
+
+/// A list this build can't read, as a later build's My List, reads as
+/// Six and keeps every other setting (Felix 45 on #3091).
+#[test]
+fn a_later_builds_positions_list_keeps_the_other_settings() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.test.positions_list = guided::List::Ten;
+    app.bench.test.ten_positions = true;
+    let json = serde_json::to_string(&app.settings()).unwrap();
+    let later = json.replace(
+        "\"positions_list\":\"ten\"",
+        "\"positions_list\":\"my_list\"",
+    );
+    assert!(later.contains("\"my_list\""), "{later}");
+    let mut back = TimegrapherApp::with_devices(Vec::new(), None);
+    back.apply_settings(serde_json::from_str(&later).unwrap());
+    assert_eq!(back.bench.test.positions_list, guided::List::Six);
+    assert!(back.bench.test.ten_positions);
+}

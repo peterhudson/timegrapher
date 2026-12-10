@@ -26,15 +26,67 @@ pub(crate) fn largest_difference_name(stops: usize) -> String {
 
 /// What a table over `list` calls its largest difference row (#3062,
 /// step A1b): "Largest Difference" for the six named positions, each
-/// once, the NIHS figure every Positions Test table has given; any other
-/// list's names its count, "Largest Difference over 10 stops", from the
-/// rate's `figures` (each figure's own count where they differ is
-/// [`ListFigures::counts_hover`]).
+/// once, the NIHS figure every Positions Test table has given, and for
+/// any list while fewer than two of its stops have a rate, so no largest
+/// difference yet (Hugh 159); otherwise it names its count, "Largest
+/// Difference over 10 stops", from the rate's `figures` (each figure's
+/// own count where they differ is [`ListFigures::counts_hover`]).
 pub fn largest_difference_label(list: &[Stop], figures: &ListFigures) -> String {
-    if is_the_six(list) {
+    if is_the_six(list) || figures.rate.stops < 2 {
         LARGEST_DIFFERENCE.into()
     } else {
         largest_difference_name(figures.rate.stops)
+    }
+}
+
+/// A Positions Test's figures as every surface shows them (#3062, step
+/// A1b; Norm 189): its state indices over `order` (the rows, those read)
+/// and its largest difference row's name, for a test of `list`. For the
+/// six, [`crate::session::sourced_indices_over`] and "Largest
+/// Difference", as every Positions Test has given; for any other list,
+/// the Average, largest differences and vertical less horizontal are
+/// [`list_figures`]'s over the stops read, the row named for their count.
+#[derive(Debug, Clone)]
+pub struct PositionsFigures {
+    pub ix: crate::session::StateIndices,
+    /// The largest difference row's name ([`largest_difference_label`]).
+    pub largest_label: String,
+    /// Each figure's count where they differ ([`ListFigures::counts_hover`]).
+    pub counts: Option<String>,
+}
+
+/// [`PositionsFigures`] of `figures` over `order`, for a test of `list`.
+pub fn positions_figures(
+    figures: &[crate::session::SourcedFigures],
+    order: &[Position],
+    list: &[Position],
+) -> PositionsFigures {
+    let mut ix = crate::session::sourced_indices_over(None, figures, order);
+    let list: Vec<Stop> = list.iter().map(|&p| p.into()).collect();
+    if is_the_six(&list) {
+        return PositionsFigures {
+            ix,
+            largest_label: LARGEST_DIFFERENCE.into(),
+            counts: None,
+        };
+    }
+    let read: Vec<StopFigures> = figures
+        .iter()
+        .map(|&(p, rate, amp, be, source, ses)| (Some(p), rate, amp, be, source, ses))
+        .collect();
+    let lf = list_figures(&list, &read);
+    ix.x = lf.rate.mean;
+    ix.amplitude_mean = lf.amplitude.mean;
+    ix.beat_error_mean = lf.beat_error.mean;
+    ix.d_rate = lf.rate.largest_difference;
+    ix.d_amplitude = lf.amplitude.largest_difference;
+    ix.d_beat_error = lf.beat_error.largest_difference;
+    ix.dvh_rate = lf.groups.dvh_rate;
+    ix.dvh_amplitude = lf.groups.dvh_amplitude;
+    PositionsFigures {
+        ix,
+        largest_label: largest_difference_label(&list, &lf),
+        counts: lf.counts_hover(),
     }
 }
 

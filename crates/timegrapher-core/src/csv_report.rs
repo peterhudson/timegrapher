@@ -124,15 +124,30 @@ pub fn positions(
     order: &[Position],
     sep: char,
 ) -> String {
+    positions_listed(h, figures, readings, earlier, (order, &Position::ALL), sep)
+}
+
+/// [`positions`] for a test of `list`: the six, or another list's stops
+/// (#3062, step A1b), whose figures and largest difference row's name are
+/// [`crate::stop::table::positions_figures`]'s, as the pane shows them.
+pub fn positions_listed(
+    h: &Head,
+    figures: &[SourcedFigures],
+    readings: &[Reading],
+    earlier: Option<Earlier>,
+    (order, list): (&[Position], &[Position]),
+    sep: char,
+) -> String {
     let mut out = head(h, sep);
     out.push('\n');
-    let ix = session::sourced_indices_over(None, figures, order);
+    let pf = crate::stop::table::positions_figures(figures, order, list);
+    let ix = pf.ix;
     let label = |p: Position| p.label_in(h.names);
     out += &table(&ix, &label, sep);
     let blank = String::new;
     out += &line(
         &[
-            "Largest Difference".into(),
+            pf.largest_label,
             num(ix.d_rate, base_digits::RATE),
             blank(),
             blank(),

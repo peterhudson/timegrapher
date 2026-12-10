@@ -1,6 +1,6 @@
 use super::table::{
-    is_the_six, largest_difference_label, largest_difference_name, list_figures, stop_table,
-    StopFigures, StopTable,
+    is_the_six, largest_difference_label, largest_difference_name, list_figures, positions_figures,
+    stop_table, StopFigures, StopTable,
 };
 use super::*;
 use crate::session::{positions_table, FigureSes, Measurement, HOUR_CODES, POSITION_MIN_S};
@@ -673,6 +673,23 @@ fn a_lists_figures_name_their_count_but_the_sixs() {
     );
 }
 
+/// A list's row is plain "Largest Difference" until two of its stops
+/// have a rate, then names its count (Hugh 159 on #3091).
+#[test]
+fn a_list_names_its_count_from_two_rates_read() {
+    let ten: Vec<Stop> = Position::TEN.into_iter().map(Stop::from).collect();
+    let read: Vec<StopFigures> = Position::TEN
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| read_at(Some(p), i as f64, Some(280.0)))
+        .collect();
+    let label = |n: usize| largest_difference_label(&ten, &list_figures(&ten, &read[..n]));
+    assert_eq!(label(0), "Largest Difference");
+    assert_eq!(label(1), "Largest Difference");
+    assert_eq!(label(2), "Largest Difference over 2 stops");
+    assert_eq!(label(10), "Largest Difference over 10 stops");
+}
+
 /// Where a figure is read at fewer stops than another, the row's hover
 /// gives each its count (Norm 178 on #3067: the count is each figure's).
 #[test]
@@ -711,4 +728,39 @@ fn a_stop_of_no_position_counts_in_no_group() {
     // The horizontal figure is over the two horizontals alone.
     assert_eq!(f.groups.xh, Some(2.0));
     assert_eq!(f.groups.xv, None);
+}
+
+/// A Positions Test's figures as its pane, report and CSV give them: the
+/// six's are the session's, any other list's its own (Norm 189 on #3091).
+#[test]
+fn a_tests_figures_are_its_lists() {
+    let figures: Vec<crate::session::SourcedFigures> = Position::TEN
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let (_, rate, amp, be, source, ses) = read_at(Some(p), i as f64, Some(280.0));
+            (p, rate, amp, be, source, ses)
+        })
+        .collect();
+    let six = positions_figures(&figures[..6], &Position::ALL, &Position::ALL);
+    let session = crate::session::sourced_indices_over(None, &figures[..6], &Position::ALL);
+    assert_eq!((six.ix.x, six.ix.d_rate), (session.x, session.d_rate));
+    assert_eq!(six.ix.dvh_rate, session.dvh_rate);
+    assert_eq!(
+        (six.largest_label.as_str(), six.counts),
+        ("Largest Difference", None)
+    );
+    let ten = positions_figures(&figures, &Position::TEN, &Position::TEN);
+    let stops: Vec<Stop> = Position::TEN.into_iter().map(Stop::from).collect();
+    let read: Vec<StopFigures> = figures
+        .iter()
+        .map(|&(p, r, a, b, s, e)| (Some(p), r, a, b, s, e))
+        .collect();
+    let f = list_figures(&stops, &read);
+    assert_eq!(
+        (ten.ix.x, ten.ix.d_rate),
+        (f.rate.mean, f.rate.largest_difference)
+    );
+    assert_eq!(ten.ix.dvh_rate, f.groups.dvh_rate);
+    assert_eq!(ten.largest_label, "Largest Difference over 10 stops");
 }

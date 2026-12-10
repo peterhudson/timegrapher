@@ -80,8 +80,13 @@ impl TimegrapherApp {
         if !self.running() {
             return;
         }
-        // Ten's 45° stops are on the card's ten.
-        if kind == guided::Kind::Positions && self.bench.test.positions_list == guided::List::Ten {
+        // The list this test runs: a 24 hour half its full-wind test's.
+        let list = half
+            .as_ref()
+            .map_or(self.bench.test.positions_list, guided::FullWind::list);
+        // Ten's 45° stops are on the card's ten (Hugh 159: the test's
+        // own list, not the menu's).
+        if kind == guided::Kind::Positions && list == guided::List::Ten {
             self.bench.test.ten_positions = true;
         }
         // The Complication Test stays where the card is.
@@ -103,7 +108,7 @@ impl TimegrapherApp {
             (guided::Kind::Poise, _) => guided::Test::poise(),
             (guided::Kind::Complication, _) => guided::Test::complication(self.bench.take.position),
             (_, Some(full)) => guided::Test::after(full),
-            (_, None) => guided::Test::of_list(self.bench.test.positions_list),
+            (_, None) => guided::Test::of_list(list),
         };
         self.bench.test.guided = Some(test.timed(
             self.bench.session.settle_len(),
@@ -410,7 +415,7 @@ impl TimegrapherApp {
                     "Set a Positions Test up on a clear Bench: wind the watch, then press Start \
                      Test on the Listen card. It begins in Dial Up and leads the watch through \
                      the {} positions.",
-                    self.bench.test.positions_list.name().to_lowercase()
+                    self.next_list().0.name().to_lowercase()
                 ),
                 true,
                 None,
@@ -427,14 +432,38 @@ impl TimegrapherApp {
         self.positions_results(ui);
     }
 
+    /// The list the next Positions Test runs, and whether it is a 24
+    /// hour half's, which runs the list of its full-wind test (Hugh 159):
+    /// the half is set whenever one is to compare with, as Start Test
+    /// begins it. While one runs, its own list.
+    pub(super) fn next_list(&self) -> (guided::List, bool) {
+        // A Positions Test running: its own list (Walter 195).
+        if let Some(t) = self
+            .bench
+            .test
+            .guided
+            .as_ref()
+            .filter(|t| t.kind == guided::Kind::Positions && t.readings.is_none())
+        {
+            return (
+                guided::List::holding(t.order().iter().copied()),
+                t.full.is_some(),
+            );
+        }
+        match &self.bench.test.guided_earlier {
+            Some(full) => (full.list(), true),
+            None => (self.bench.test.positions_list, false),
+        }
+    }
+
     /// The Positions Test settings' Positions menu (#3062, step A1b): the
     /// six or ten positions the next test measures. Fixed while one runs;
-    /// greyed for 24 Hours After, which measures the positions of the
-    /// full-wind test it is set against.
+    /// greyed for a 24 hour half, showing the list of the full-wind test
+    /// it is set against.
     fn positions_list(&mut self, ui: &mut egui::Ui, running: bool) {
-        let after = self.bench.test.guided_after && self.open_watch().is_some();
+        let (mut pick, after) = self.next_list();
         let why = if running { FIXED_IN_TEST } else { AFTER_LIST };
-        let list = &mut self.bench.test.positions_list;
+        let names = self.position_names;
         ui.add_enabled_ui(!running && !after, |ui| {
             theme::tool_field(
                 ui,
@@ -442,11 +471,11 @@ impl TimegrapherApp {
                 "Which positions the next Positions Test measures, in order",
                 |ui| {
                     egui::ComboBox::from_id_salt("positions list")
-                        .selected_text(list.name())
+                        .selected_text(pick.name())
                         .show_ui(ui, |ui| {
                             for l in guided::List::ALL {
-                                ui.selectable_value(list, l, l.name())
-                                    .on_hover_text(l.hint());
+                                ui.selectable_value(&mut pick, l, l.name())
+                                    .on_hover_text(l.hint(names));
                             }
                         });
                 },
@@ -454,6 +483,9 @@ impl TimegrapherApp {
         })
         .response
         .on_disabled_hover_text(why);
+        if !after {
+            self.bench.test.positions_list = pick;
+        }
     }
 
     /// The Positions Test settings' Wind choice (Full Wind or 24 Hours After)
@@ -887,7 +919,7 @@ impl TimegrapherApp {
             .as_ref()
             .map(|f| self.free_marks(f))
             .unwrap_or_default();
-        let action = guided::pane(
+        let action = guided::pane_listed(
             ui,
             self.bench.test.guided.as_ref().filter(|t| ours(t)),
             phase,
@@ -903,6 +935,7 @@ impl TimegrapherApp {
                 self.bench.panes_view.positions_info,
                 self.bench.panes_view.positions_series,
                 self.ready_test() == Some(NewTake::Positions),
+                self.next_list().0,
             ),
         );
         if let Some(action) = action {

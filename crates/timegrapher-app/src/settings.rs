@@ -75,7 +75,9 @@ pub struct Settings {
     /// too. One setting with the Dynamic Poise pane's.
     pub ten_positions: bool,
     /// The Positions Test's Positions menu: which stops it measures,
-    /// "six" or "ten" (#3062). Six where an older app kept none.
+    /// "six" or "ten" (#3062). Six where an older app kept none, or a
+    /// later one kept a list this build can't read.
+    #[serde(deserialize_with = "kept_list")]
     pub positions_list: crate::guided::List,
     /// Calibres the watchmaker entered by hand, as earlier versions kept
     /// them: read once and moved to the user calibre file, never written.
@@ -262,6 +264,13 @@ pub struct Station {
 fn kept_panes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PaneSettings>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(value).ok())
+}
+
+/// The kept Positions menu, Six where this build can't read it (a later
+/// build's list), so the other settings stay (Felix 45).
+fn kept_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::guided::List, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// A station's kept stand, `None` where this build can't read it.
