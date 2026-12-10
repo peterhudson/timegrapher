@@ -655,6 +655,14 @@ fn typed_angles_the_limits_miss_move_nothing_and_name_the_limit() {
             "the stand's rotation servo can't reach Wrist Out: it needs +305°, and its limits \
              stop at +300°",
         ),
+        // A whole turn more needs the same angle, given on the limit's
+        // side.
+        (
+            0.0,
+            665.0,
+            "the stand's rotation servo can't reach Wrist Out: it needs +305°, and its limits \
+             stop at +300°",
+        ),
         (
             -100.0,
             90.0,
@@ -712,6 +720,30 @@ fn typed_angles_from_the_gap_move_nothing() {
     assert!(w.bus.bus().turn_by_hand(ROTATION, gap));
     let stop = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
     match t.turn_to_stop(&stop) {
+        Err(TurnError::Stand(StandError::Outside { role, .. })) => {
+            assert_eq!(role, Role::Rotation)
+        }
+        r => panic!("{r:?}"),
+    }
+    assert_eq!(w.bus.bus().position(ROTATION), Some(gap));
+}
+
+/// From the gap, a named position the limits miss is refused as the
+/// servo being outside, not as out of reach: the fix is to turn the
+/// servo back, not to change the limits (Vernon 256 on #3079).
+#[test]
+fn from_the_gap_a_position_out_of_reach_says_the_servo_is_outside() {
+    let (mut t, w, stand) = station(
+        axis(Role::Rotation, Direction::Forward, -10.0, 170.0),
+        axis(Role::Tilt, Direction::Forward, -95.0, 95.0),
+    );
+    assert!(stand.angles(Position::H3).is_err(), "the limits miss 3H");
+    let rot = stand.axis(Role::Rotation);
+    let gap = (0..COUNTS_PER_TURN)
+        .find(|&raw| matches!(rot.reading(raw), Reading::Outside { .. }))
+        .unwrap();
+    assert!(w.bus.bus().turn_by_hand(ROTATION, gap));
+    match t.turn_to(Position::H3) {
         Err(TurnError::Stand(StandError::Outside { role, .. })) => {
             assert_eq!(role, Role::Rotation)
         }
