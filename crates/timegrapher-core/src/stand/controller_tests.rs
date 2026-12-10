@@ -647,7 +647,17 @@ fn replies_in_a_move() -> usize {
 fn one_lost_reply_anywhere_in_a_move_does_not_end_it() {
     let replies = replies_in_a_move();
     assert!(replies > 10, "{replies}");
-    for fault in [Fault::Drop, Fault::BadChecksum, Fault::Unheard] {
+    // No reply, a garbled one, a lost instruction, a reply signed by
+    // another ID, no header in the bytes, and a header whose length fits
+    // no reply here (5): every kind `reply_lost` names.
+    for fault in [
+        Fault::Drop,
+        Fault::BadChecksum,
+        Fault::Unheard,
+        Fault::SignAs(7),
+        Fault::Noise(vec![0x55; 70]),
+        Fault::Noise(vec![0xFF, 0xFF, ROTATION, 5]),
+    ] {
         for skip in 0..replies {
             let bus = sim(1000);
             let mut c = controller(&bus);
@@ -690,14 +700,18 @@ fn replies_lost_every_try_end_the_move_with_the_torque_off() {
 /// 174 on #3052).
 #[test]
 fn a_servo_that_sags_once_limp_is_left_where_it_rests() {
-    let bus = sim(1000);
-    bus.bus().set_sag(TILT, -10);
-    let mut c = controller(&bus);
-    assert_eq!(c.run(TILT, &to(2100)).unwrap(), 2090);
-    assert_eq!(bus.bus().position(TILT), Some(2090));
-    let before = writes(&bus, TILT).len();
-    assert_eq!(c.run(TILT, &to(2200)).unwrap(), 2190);
-    let after = &writes(&bus, TILT)[before..];
-    assert!(after.iter().all(|w| w.0 != register::LOCK), "{after:?}");
-    assert_eq!(bus.bus().torque_on(TILT), Some(false));
+    // At once, and over several reads (3 counts a read): the count it
+    // rests on is read once two readings agree (Vernon 257).
+    for per_read in [0, 3] {
+        let bus = sim(1000);
+        bus.bus().set_sag(TILT, -10, per_read);
+        let mut c = controller(&bus);
+        assert_eq!(c.run(TILT, &to(2100)).unwrap(), 2090, "{per_read}");
+        assert_eq!(bus.bus().position(TILT), Some(2090));
+        let before = writes(&bus, TILT).len();
+        assert_eq!(c.run(TILT, &to(2200)).unwrap(), 2190, "{per_read}");
+        let after = &writes(&bus, TILT)[before..];
+        assert!(after.iter().all(|w| w.0 != register::LOCK), "{after:?}");
+        assert_eq!(bus.bus().torque_on(TILT), Some(false));
+    }
 }

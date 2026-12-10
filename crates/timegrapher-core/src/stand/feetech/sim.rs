@@ -20,8 +20,9 @@
 //! ([`SimBus::turn_by_hand_across`]), so its next goal is reached the
 //! long way round, most of a turn, until a recentre clears it.
 //!
-//! A servo can be made to sag when its torque goes off
-//! ([`SimBus::set_sag`]), as a tilt servo under a watch head does (#3059).
+//! A servo can be made to sag when its torque goes off, at once or a few
+//! counts each time its position is read ([`SimBus::set_sag`]), as a tilt
+//! servo under a watch head does (#3059).
 //!
 //! Faults to test the driver's checks can be queued: a dropped reply, a
 //! corrupted checksum, stray bytes before the header, and status bits.
@@ -74,6 +75,11 @@ pub(crate) struct SimServo {
     longest: u32,
     /// Counts the reading moves by when its torque goes off (+ up).
     sag: i16,
+    /// The most counts of that sag each read of its position sees; 0 for
+    /// all at once.
+    sag_per_read: u16,
+    /// Counts of sag still to come (+ up).
+    sagging: i16,
 }
 
 impl SimServo {
@@ -93,6 +99,8 @@ impl SimServo {
             turns: 0,
             longest: 0,
             sag: 0,
+            sag_per_read: 0,
+            sagging: 0,
         };
         servo.set_word(register::PRESENT_POSITION, position);
         servo.set_word(register::GOAL_POSITION, position);
@@ -153,13 +161,40 @@ impl SimServo {
         }
         if was_on && !self.torque_on() && self.sag != 0 {
             // Limp, it sags; its goal stays where it was.
-            let present = i32::from(self.word(register::PRESENT_POSITION));
-            let sagged = (present + i32::from(self.sag)).rem_euclid(i32::from(COUNTS));
-            self.set_word(
-                register::PRESENT_POSITION,
-                u16::try_from(sagged).expect("one turn fits a u16"),
-            );
+            if self.sag_per_read == 0 {
+                self.shift_reading(self.sag);
+            } else {
+                self.sagging = self.sag;
+            }
         }
+        if self.torque_on() {
+            self.sagging = 0;
+        }
+    }
+
+    /// Move the reading `counts` (+ up), round one turn.
+    fn shift_reading(&mut self, counts: i16) {
+        let present = i32::from(self.word(register::PRESENT_POSITION));
+        let moved = (present + i32::from(counts)).rem_euclid(i32::from(COUNTS));
+        self.set_word(
+            register::PRESENT_POSITION,
+            u16::try_from(moved).expect("one turn fits a u16"),
+        );
+    }
+
+    /// Before a read of its position, a servo still sagging sags its next
+    /// few counts.
+    fn sag_on(&mut self, address: u8, len: u8) {
+        let start = usize::from(address);
+        let reads_position =
+            (start..start + usize::from(len)).contains(&usize::from(register::PRESENT_POSITION));
+        if !reads_position || self.sagging == 0 {
+            return;
+        }
+        let step = i16::try_from(self.sag_per_read).unwrap_or(i16::MAX);
+        let now = self.sagging.clamp(-step, step);
+        self.sagging -= now;
+        self.shift_reading(now);
     }
 
     /// The ST table's "calibrate any current position to 2048": the
@@ -260,10 +295,13 @@ impl SimBus {
 
     #[cfg(test)]
     /// Make the servo now on `id` move `counts` (+ up) each time its
-    /// torque goes off, as a tilt servo under a watch head sags (#3059).
-    pub(crate) fn set_sag(&mut self, id: u8, counts: i16) {
+    /// torque goes off, as a tilt servo under a watch head sags (#3059):
+    /// at once with `per_read` 0, else at most `per_read` counts before
+    /// each read of its position.
+    pub(crate) fn set_sag(&mut self, id: u8, counts: i16, per_read: u16) {
         if let Some(s) = self.servo_mut(id) {
             s.sag = counts;
+            s.sag_per_read = per_read;
         }
     }
 
@@ -335,7 +373,10 @@ impl SimBus {
             let signer = s.id;
             let data = match op {
                 instruction::PING => Some(Vec::new()),
-                instruction::READ if params.len() == 2 => s.read(params[0], params[1]),
+                instruction::READ if params.len() == 2 => {
+                    s.sag_on(params[0], params[1]);
+                    s.read(params[0], params[1])
+                }
                 instruction::WRITE if params.len() >= 2 => {
                     s.write(params[0], &params[1..]);
                     Some(Vec::new())
