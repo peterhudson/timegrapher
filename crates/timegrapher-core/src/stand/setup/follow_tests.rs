@@ -519,8 +519,11 @@ fn match_while_the_cable_question_waits_keeps_a_wound_turn() {
     );
     let mut s = set_up_over(&bus, &p);
     let q = s.wind_question().expect("asked");
-    let e = s.matched().unwrap_err();
-    assert!(e.contains("wound 1 full turn clockwise"), "{e}");
+    assert_eq!(
+        s.matched().unwrap_err(),
+        "the tilt cable may be wound 1 full turn clockwise, as seen from the front: answer the \
+         question above how it is wound first, then match the stand"
+    );
     assert_eq!(kept(&p).rotation.wind_counts, Some(wound), "still kept");
     let ten = q
         .choices

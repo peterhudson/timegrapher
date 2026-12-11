@@ -515,13 +515,22 @@ impl SetUp {
             // knowledge there is: Match takes it like a followed one, so a
             // wound turn isn't forgotten while the question is open
             // (Vernon 276).
+            // In words that don't say to unwind it: it may have been
+            // unwound by hand already (Hugh 169).
             let id = servo.bus_id;
-            let counts = self.bench.wind(id).or_else(|| self.bench.to_confirm(id));
+            let (counts, waits) = match self.bench.wind(id) {
+                Some(c) => (Some(c), false),
+                None => (self.bench.to_confirm(id), true),
+            };
             let Some(deg) = counts.and_then(|c| servo.angle_of(c)) else {
                 continue;
             };
             if turns_off(deg) != 0 {
-                return Err(check::wound_words(role, deg, &self.rest()));
+                return Err(if waits {
+                    check::waiting_words(role, deg)
+                } else {
+                    check::wound_words(role, deg, &self.rest())
+                });
             }
         }
         self.keep(|kept| {

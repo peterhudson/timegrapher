@@ -305,6 +305,29 @@ pub(super) fn wound_words(role: Role, deg: f64, rest: &str) -> String {
     }
 }
 
+/// Match's refusal while the sheet's cable question waits and the cable
+/// wind waiting for its answer lies `deg` from the zero, a whole turn or
+/// more: the turn may have been unwound by hand, so the person answers
+/// the question rather than unwinds it (Hugh 169).
+pub(super) fn waiting_words(role: Role, deg: f64) -> String {
+    let turns = super::turns_off(deg).unsigned_abs();
+    let s = if turns == 1 { "" } else { "s" };
+    match role {
+        Role::Rotation => {
+            format!(
+            "the tilt cable may be wound {turns} full turn{s} {}, as seen from the front: answer \
+             the question above how it is wound first, then match the stand",
+            if deg < 0.0 { "anticlockwise" } else { "clockwise" }
+        )
+        }
+        Role::Tilt => format!(
+            "the tilt may have gone {turns} full turn{s} the way that takes the clamp {}: answer \
+             the question above first, then match the stand",
+            clamp_way(deg)
+        ),
+    }
+}
+
 /// Where a tilt of `deg` takes the clamp (stand vocabulary, section 3).
 fn clamp_way(deg: f64) -> &'static str {
     if deg < 0.0 {
