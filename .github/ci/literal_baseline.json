@@ -94,9 +94,9 @@
      "defaults": 0
     },
     "crates/timegrapher-app/src/app/stand_drawing.rs": {
-     "bounds": 4,
-     "comparisons": 8,
-     "constants": 38,
+     "bounds": 6,
+     "comparisons": 9,
+     "constants": 43,
      "defaults": 0
     },
     "crates/timegrapher-app/src/app/stations.rs": {
@@ -293,15 +293,21 @@
     },
     "crates/timegrapher-app/src/watches.rs": {
      "bounds": 5,
-     "comparisons": 4,
+     "comparisons": 3,
      "constants": 1,
+     "defaults": 0
+    },
+    "crates/timegrapher-app/src/watches_rows.rs": {
+     "bounds": 0,
+     "comparisons": 1,
+     "constants": 0,
      "defaults": 0
     }
    },
    "total": {
-    "bounds": 109,
-    "comparisons": 92,
-    "constants": 115,
+    "bounds": 111,
+    "comparisons": 93,
+    "constants": 120,
     "defaults": 2
    }
   },
