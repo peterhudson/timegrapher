@@ -159,7 +159,7 @@ impl Stop {
 
     /// The short name in `names`: a position's, a dial stop's "12H45" or
     /// in Hour Down "6:45D"; typed angles' own name.
-    pub(crate) fn short_in(&self, names: PositionNames) -> String {
+    pub fn short_in(&self, names: PositionNames) -> String {
         match self {
             Stop::Position(p) => p.short_in(names),
             Stop::Typed { name, .. } => name.clone(),

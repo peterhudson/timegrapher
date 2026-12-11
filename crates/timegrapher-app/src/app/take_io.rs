@@ -1336,13 +1336,18 @@ impl TimegrapherApp {
                 ))
             }
         };
-        let position = Position::from_name(&r.position).unwrap_or(self.bench.take.position);
+        // A cycled run names several positions there: it began in its
+        // first visit's (Felix 39 on #3066).
+        let first = (r.cycle.as_ref()).and_then(|c| c.visits.first());
+        let named = first.map_or(r.position.as_str(), |v| v.position.as_str());
+        let position = Position::from_name(named).unwrap_or(self.bench.take.position);
         let mut t = reserve::Test::new(position, r.sound_kept, r.started_utc.clone(), 0.0);
         t.ending = Some(r.ending);
         t.saved = Some(dir.to_path_buf());
         let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series);
         t.results = Some(r);
         self.bench.test.reserve = Some(t);
+        self.reserve_cycle_card();
         self.reveal_pane(Pane::PowerReserve);
         // The run's charts and table, not the line before a test.
         grow_row(
@@ -2538,6 +2543,7 @@ impl TimegrapherApp {
             recorded,
             self.bench.take.position,
         );
+        self.reserve_cycle_card();
         self.bench.take.opened_positions = Some(self.positions_now());
         // An opened take is never listened to again (only a paused
         // Listen resumes), so it never looks for the whine (Vernon 228).

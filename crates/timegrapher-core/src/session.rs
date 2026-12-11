@@ -1040,6 +1040,7 @@ pub fn scatter_jitter_us(windows: &[WindowFit]) -> Option<f64> {
 
 #[path = "session_lead.rs"]
 mod lead;
+use lead::measure_from_lead_joined;
 pub use lead::{
     lead_s, measure_from_lead, watch_lead_s, LEAD_SCATTER_FLOOR, LEAD_SCATTER_RATIO,
     LEAD_WATCH_MIN_S,
@@ -1166,15 +1167,33 @@ pub fn measure_masked(
 /// noise only from inside them, never from the turns, settling or
 /// handling between (#1624); with fewer than two (a plain take, or a
 /// test's first stop alone), from the take around it, as before.
-#[expect(
-    clippy::too_many_lines,
-    reason = "over the limit before it was set; split it (architecture guide, section 12)"
-)]
 pub fn measure_reading(
     log: &BeatLog,
     clock: Option<&ClockFit>,
     breaks: &[Break],
     masked: &[(f64, f64)],
+    (from_s, to_s): (f64, f64),
+    read: &[(f64, f64)],
+) -> Measurement {
+    measure_reading_joined(log, clock, breaks, (masked, masked), (from_s, to_s), read)
+}
+
+/// [`measure_reading`] of a reading whose `masked` stretches hold, besides
+/// the take's own masks `take_masked`, the time between its stretches (a
+/// position read twice, [`measure_together`]). The time between is the
+/// other stops of its test, which the reading's ± may borrow its noise
+/// from as a stop read once does (#1624): its noise pool is cut by
+/// `take_masked` only, never by the time between its own stretches, or a
+/// stop read twice would find no stop to borrow from and give no ± (#3069).
+#[expect(
+    clippy::too_many_lines,
+    reason = "over the limit before it was set; split it (architecture guide, section 12)"
+)]
+pub(crate) fn measure_reading_joined(
+    log: &BeatLog,
+    clock: Option<&ClockFit>,
+    breaks: &[Break],
+    (masked, take_masked): (Spans<'_>, Spans<'_>),
     (from_s, to_s): (f64, f64),
     read: &[(f64, f64)],
 ) -> Measurement {
@@ -1374,6 +1393,9 @@ pub fn measure_reading(
     // from where it holds too few values (#1470).
     let span = (from_s, to_s, log.duration_s);
     let within = |a: f64, b: f64| read_within(stops, a, b);
+    // Cut by the take's own masks and breaks, not by the time between the
+    // reading's stretches (#3069). Masks move no time, so it maps as `map`.
+    let pool_cuts = Cuts::new(clock, breaks, take_masked);
     let take_rate = nearest_windows(
         span,
         RATE_FIRST_REACH_S,
@@ -1381,8 +1403,8 @@ pub fn measure_reading(
             within(a, b)
                 .into_iter()
                 .flat_map(|(a, b)| {
-                    let near = holes.beats(&log.beats[stretch_beats(&log.beats, a, b)]);
-                    scatter_windows(&holes, &near, log.bph, map(a), map(b), part)
+                    let near = pool_cuts.beats(&log.beats[stretch_beats(&log.beats, a, b)]);
+                    scatter_windows(&pool_cuts, &near, log.bph, map(a), map(b), part)
                 })
                 .collect()
         },
@@ -1396,7 +1418,7 @@ pub fn measure_reading(
             log.amplitude_windows
                 .iter()
                 .filter(|w| parts.iter().any(|&(a, b)| stop_window_in(w, stops, a, b)))
-                .filter(|w| holes.clear(map(w.start_s), map(w.end_s)))
+                .filter(|w| pool_cuts.clear(map(w.start_s), map(w.end_s)))
                 .collect()
         },
         |w: &[&AmplitudeWindow]| noise_enough(w),
@@ -1845,7 +1867,8 @@ pub fn measure_together(
     let cut = masked_spans(&pairs(&cut));
     // A lead of noise before the watch is left out, as every whole
     // reading of a stretch leaves it out (#844, #2177).
-    let mut m = measure_from_lead(log, clock, breaks, &cut, (from, to), read, from);
+    let mut m =
+        measure_from_lead_joined(log, clock, breaks, (&cut, masked), (from, to), read, from);
     let hand = masked_spans(&pairs(masked));
     let by_hand: f64 = spans.iter().map(|&(a, b)| masked_within(&hand, a, b)).sum();
     m.caveats

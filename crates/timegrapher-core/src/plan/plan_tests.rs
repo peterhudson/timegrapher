@@ -1014,3 +1014,42 @@ fn a_24_h_step_pairs_only_with_this_runs_full_wind_and_counts_from_the_wind() {
     assert!(run.pairs_with(at(12.0)) && run.pairs_with(at(0.0)));
     assert!(!run.pairs_with(at(-4.0)), "begun before this wind");
 }
+
+/// A Run Down step's choice becomes its positions in one place: the one
+/// held now, the six in their order, the Positions Test's list, or the
+/// chosen ones in the order chosen, a repeat kept and a stray code left
+/// out.
+#[test]
+fn a_run_down_choice_gives_its_positions_in_order() {
+    let list = [Position::H9, Position::H3];
+    let of = |p: RunDownPositions| p.positions(Position::H6, &list);
+    assert_eq!(of(RunDownPositions::Current), [Position::H6]);
+    assert_eq!(of(RunDownPositions::CycleSix), Position::ALL);
+    assert_eq!(of(RunDownPositions::CycleList), list);
+    let chosen = RunDownPositions::Chosen(vec!["CL".into(), "DU".into(), "XX".into(), "CL".into()]);
+    let codes: Vec<&str> = of(chosen).iter().map(|p| p.common()).collect();
+    assert_eq!(codes, ["CL", "DU", "CL"]);
+}
+
+/// The Power Reserve pane's Positions menu, whole (#3062 spec, pick 2A):
+/// the position held now named after Current Position Only, the cycles
+/// as a Run Down step's settings line says them.
+#[test]
+fn the_reserve_positions_menu_says_each_item_whole() {
+    let n = PositionNames::Crown;
+    let item = |p: RunDownPositions| words::run_down_item(&p, Position::H6, n);
+    assert_eq!(
+        item(RunDownPositions::Current),
+        "Current Position Only (CL)"
+    );
+    assert_eq!(item(RunDownPositions::CycleSix), "Cycle DU DD CD CL CU CR");
+    assert_eq!(
+        item(RunDownPositions::CycleList),
+        "Cycle the Positions Test's List"
+    );
+    assert_eq!(
+        item(RunDownPositions::Chosen(vec!["CL".into(), "DU".into()])),
+        "Cycle CL DU"
+    );
+    assert_eq!(words::CHOOSE_POSITIONS, "Choose Positions…");
+}

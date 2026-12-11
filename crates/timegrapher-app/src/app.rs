@@ -41,6 +41,7 @@ use timegrapher_core::live::{profile_span_s, LiveAnalyzer, LiveConfig, LiveReadi
 use timegrapher_core::measure::Caveat;
 use timegrapher_core::mixer::{self, InputGain};
 use timegrapher_core::periodicity::Wheel;
+use timegrapher_core::plan::RunDownPositions;
 use timegrapher_core::power_reserve;
 use timegrapher_core::profile::TickProfile;
 use timegrapher_core::steadiness::SeriesKind;
@@ -94,6 +95,7 @@ mod power_reserve_pane;
 mod readings_strip;
 mod readouts;
 mod recording;
+mod reserve_cycle;
 mod result_keys;
 mod results;
 use readouts::caveat_facts;
@@ -1714,6 +1716,7 @@ impl TimegrapherApp {
             theme: self.theme,
             positions_settle_s: self.bench.session.settle_len(),
             ten_positions: self.bench.test.ten_positions,
+            reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
             positions_list: self.bench.test.positions_list,
             my_list: self.my_list.kept(),
             positions_measure_s: self.bench.test.guided_measure_s,
@@ -1755,6 +1758,7 @@ impl TimegrapherApp {
             positions_settle_s,
             positions_measure_s,
             ten_positions,
+            reserve_positions,
             positions_list,
             my_list,
             custom_calibres,
@@ -1781,6 +1785,7 @@ impl TimegrapherApp {
         self.usb_whine_on = usb_whine_on;
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
+        self.bench.test.reserve_positions = reserve_positions.unwrap_or(RunDownPositions::Current);
         self.bench.test.positions_list = positions_list;
         self.my_list = my_list::MyList::of_kept(my_list);
         // My List kept picked but unable to run (empty, or a later
@@ -3114,6 +3119,7 @@ impl eframe::App for TimegrapherApp {
         self.stop_test_dialog(ctx);
         self.stop_plan_dialog(ctx);
         self.plan_sheet_dialog(ctx);
+        self.choose_positions_dialog(ctx);
         self.my_list_dialog(ctx);
         self.open_ask_dialog(ctx);
         self.setup_sheet_dialog(ctx);
