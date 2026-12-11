@@ -63,6 +63,12 @@ pub use super::geometry::Role;
 /// ([`super::bench::MAX_UNSET_JOG_DEG`]).
 pub const JOG_STEPS_DEG: [f64; 4] = [0.1, 1.0, 5.0, 15.0];
 
+// A guarded step is at least a Slow tick and no more than the 1° jog
+// step (Norm 201 on #3099).
+const _: () =
+    assert!(super::controller::GUARDED_STEP_MAX_DEG >= SLOW_DEG_PER_S * HOLD_TICK.as_secs_f64());
+const _: () = assert!(super::controller::GUARDED_STEP_MAX_DEG <= JOG_STEPS_DEG[1]);
+
 // A held jog's steps stay inside the largest step a servo not set up takes.
 const _: () = assert!(JOG_STEPS_DEG[3] <= super::bench::MAX_UNSET_JOG_DEG);
 
@@ -193,7 +199,7 @@ pub fn rest_pose() -> Pose {
 /// `rest` is 6D as the user names positions.
 fn not_followed(rest: &str) -> String {
     format!(
-        "the stand wasn't followed for a moment, so its cable wind isn't known: rotate it by hand \
+        "the stand wasn't followed for a moment, so its cable wind isn't known: jog the rotation \
          back to {rest} the way it came, with the tilt cable wrapped round nothing, then match it \
          again (Match)"
     )
@@ -245,6 +251,9 @@ pub struct SetUp {
     /// The rotation's reach recorded in this sheet so far, anticlockwise
     /// then clockwise, until both ways are kept.
     reaching: [Option<f64>; 2],
+    /// On the Reach step: the rotation jogs slowly out to
+    /// [`REACH_JOG_MAX_DEG`] on a side not recorded yet ([`SetUp::reach_step`]).
+    reach_step: bool,
     /// How the user names positions, for 6D in Set Up's words (Hour Down
     /// until [`SetUp::open`] is told).
     names: PositionNames,
@@ -281,6 +290,7 @@ impl SetUp {
             matched: false,
             teaching: false,
             reaching: [None; 2],
+            reach_step: false,
             names: PositionNames::HourDown,
         };
         s.follow_both();
@@ -439,6 +449,10 @@ impl SetUp {
     /// it (see the module's header). Whether it moved: a servo at a limit
     /// doesn't.
     pub fn jog(&mut self, role: Role, step_deg: f64) -> Result<bool, String> {
+        let guarded = self.guarded(role);
+        if guarded {
+            super::bench::guarded_size(step_deg)?;
+        }
         if self.matched {
             if self.teaching {
                 self.widen(role, step_deg)?;
@@ -465,7 +479,32 @@ impl SetUp {
                 step_deg * f64::from(d.sign())
             }
         };
-        Ok(self.bench.jog(servo.bus_id, step)?.any_moved())
+        let moved = match guarded {
+            true => self.bench.guarded_jog(servo.bus_id, step)?,
+            false => self.bench.jog(servo.bus_id, step)?,
+        };
+        Ok(moved.any_moved())
+    }
+
+    /// Whether a jog of the servo playing `role` is guarded (Norm 201 on
+    /// #3099): the rotation on the Reach step, or while its kept cable
+    /// wind isn't known. It steps at most
+    /// [`super::controller::GUARDED_STEP_MAX_DEG`], held
+    /// at [`Speed::Slow`] only, and stops at a stall.
+    pub fn guarded(&self, role: Role) -> bool {
+        role == Role::Rotation && (self.reach_step || self.rotation_not_known())
+    }
+
+    /// The rotation has a zero kept, but its cable wind is neither known
+    /// nor waiting for the person's confirm.
+    fn rotation_not_known(&self) -> bool {
+        let Ok(s) = self.roles_kept() else {
+            return false;
+        };
+        let id = s.rotation.bus_id;
+        s.rotation.zero.is_some()
+            && self.bench.wind(id).is_none()
+            && self.bench.to_confirm(id).is_none()
     }
 
     /// A jog button pressed: one step of `step_deg`, then while it is held
@@ -478,6 +517,10 @@ impl SetUp {
         speed: Speed,
         stop: &AtomicBool,
     ) -> Result<(), String> {
+        // Toward a taut cable only at Slow (Norm 201).
+        if self.guarded(role) && speed != Speed::Slow {
+            return Err("here a held jog goes at Slow only".into());
+        }
         let moved = self.jog(role, step_deg)?;
         let pressed = Instant::now();
         while pressed.elapsed() < HOLD_DELAY {
@@ -610,9 +653,8 @@ impl SetUp {
             let why = servo.kept_wind().err().unwrap_or(NotKnownWhy::LostRead);
             lines.push(match role {
                 Role::Rotation => format!(
-                    "The tilt cable's wind isn't known ({}). Rotate the head by hand back to \
-                     {rest} the way it came, with the tilt cable wrapped round nothing, then say \
-                     so.",
+                    "The tilt cable's wind isn't known ({}). Jog the rotation back to {rest} the \
+                     way it came, with the tilt cable wrapped round nothing, then say so.",
                     why.words()
                 ),
                 Role::Tilt => format!(
@@ -712,3 +754,7 @@ mod tests;
 #[cfg(test)]
 #[path = "setup/follow_tests.rs"]
 mod follow_tests;
+
+#[cfg(test)]
+#[path = "setup/reach_tests.rs"]
+mod reach_tests;

@@ -250,7 +250,9 @@ fn a_held_jog_stops_at_a_limit() {
     .unwrap();
     s.bench.reload(&p);
     let stop = AtomicBool::new(false);
-    s.hold(Role::Rotation, 1.0, Speed::Fast, &stop).unwrap();
+    // No cable wind is kept: the rotation's held jog is guarded, at Slow
+    // (Norm 201).
+    s.hold(Role::Rotation, 1.0, Speed::Slow, &stop).unwrap();
     let at = position(&bus, HIGH);
     assert_eq!(at, 2048 + 23, "stopped at the limit, never past it");
 }

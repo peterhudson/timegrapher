@@ -4,12 +4,14 @@
 
 use super::*;
 use crate::position_names::PositionNames;
+use crate::session::Position;
 use crate::stand::bench::{back_toward_high, Target, MAX_UNSET_JOG_DEG};
 use crate::stand::geometry::{
     counts_of, Axis, Direction, Limits, LimitsError, Reading, Stand, Unreached, EDGE_SLACK_DEG,
     MIN_GAP_DEG, REST,
 };
 use crate::stand::store::{StandId, StandSettings, StandStore};
+use crate::stand::turn::READBACK_DEG;
 use crate::stand::wind::{wind_words, REACH_MARGIN_DEG};
 
 /// How far each Check move turns its servo from 6D, degrees (#3030, Set
@@ -104,6 +106,19 @@ pub const TILT_FREE_DEG: f64 = 360.0 - MIN_GAP_DEG;
 /// on #3099).
 pub const UNREACHED_FREE_DEG: f64 = CHECK_DEG + LARGEST_STEP_DEG;
 
+/// The farthest a rotation jog goes from 6D on the Reach step, degrees,
+/// either way, on a side whose reach isn't recorded in the sheet yet: as
+/// far as any limits could ever lie (a gap of [`MIN_GAP_DEG`] left), so a
+/// stand whose tilt cable reaches further keeps this as its reach, never
+/// more than the true reach. The jog goes at Slow only (#3099; owner, 11
+/// Dec: the servos move only under power, from the jogs, never by hand).
+/// Provisional until the math gate rules on #3099.
+pub(crate) const REACH_JOG_MAX_DEG: f64 = 360.0 - MIN_GAP_DEG;
+
+// Short of a whole turn, so the Reach step never winds the tilt cable a
+// full turn.
+const _: () = assert!(REACH_JOG_MAX_DEG < 360.0);
+
 /// The largest jog step, degrees.
 const LARGEST_STEP_DEG: f64 = JOG_STEPS_DEG[JOG_STEPS_DEG.len() - 1];
 
@@ -168,6 +183,39 @@ pub fn angle_words(deg: f64) -> String {
         t if t < 0.0 => format!("−{body}°"),
         _ => format!("{body}°"),
     }
+}
+
+/// The held state read back as a line (Hugh 177 on #3135): "Read:
+/// rotation +340° (0 full turns), tilt 0°." and, where both angles name a
+/// position within [`READBACK_DEG`] (the rotation give or take whole
+/// turns), " That is 6 Down." in `names`. `angles` are rotation then tilt,
+/// degrees from 6D with their full turns.
+pub fn read_back_words(angles: [f64; 2], names: PositionNames) -> String {
+    let [rotation, tilt] = angles;
+    let turns = (rotation.abs().round() / 360.0).floor();
+    let s = if turns == 1.0 { "" } else { "s" };
+    let read = format!(
+        "Read: rotation {} ({turns} full turn{s}), tilt {}.",
+        angle_words(rotation),
+        angle_words(tilt)
+    );
+    match named_pose(angles) {
+        Some(p) => format!("{read} That is {}.", p.words_in(names)),
+        None => read,
+    }
+}
+
+/// The position whose angles are `angles` within [`READBACK_DEG`], each
+/// give or take whole turns; None between positions.
+fn named_pose(angles: [f64; 2]) -> Option<Position> {
+    let near = |a: f64, b: f64| (a - b + 180.0).rem_euclid(360.0) - 180.0;
+    let fits = |w: &crate::stand::geometry::Angles| {
+        near(angles[0], w.rotation_deg).abs() <= READBACK_DEG
+            && near(angles[1], w.tilt_deg).abs() <= READBACK_DEG
+    };
+    (Position::UPRIGHT.into_iter())
+        .chain([Position::CH, Position::CB])
+        .find(|p| ways(*p).iter().any(fits))
 }
 
 /// Why limits typed for `role` can't be kept, in words.
@@ -292,14 +340,18 @@ pub(super) fn wound_words(role: Role, deg: f64, rest: &str) -> String {
     match role {
         Role::Rotation => {
             format!(
-            "the tilt cable is wound {turns} full turn{s} {}, as seen from the front: rotate it \
-             back to {rest} the way it came, then match the stand",
-            if deg < 0.0 { "anticlockwise" } else { "clockwise" }
-        )
+                "the tilt cable is wound {turns} full turn{s} {}, as seen from the front: jog the \
+             rotation back to {rest} the way it came, then match the stand",
+                if deg < 0.0 {
+                    "anticlockwise"
+                } else {
+                    "clockwise"
+                }
+            )
         }
         Role::Tilt => format!(
-            "the tilt has gone {turns} full turn{s} the way that takes the clamp {}: tilt it back \
-             the way it came until the dial faces the front, then match the stand",
+            "the tilt has gone {turns} full turn{s} the way that takes the clamp {}: jog the tilt \
+             back the way it came until the dial faces the front, then match the stand",
             clamp_way(deg)
         ),
     }
@@ -402,6 +454,13 @@ impl SetUp {
     fn free_counts(&mut self, role: Role, counts: i32) -> Result<(), String> {
         let id = self.bus_id(role)?;
         let goal = self.read_from_zero(role, id)? + counts;
+        // A guarded step (the Reach step, Norm 201) is one step, never
+        // taken on: one that stops short may be at a taut cable.
+        if self.guarded(role) {
+            let at = self.read_from_zero(role, id)?;
+            self.bench.free_step_at(id, goal - at, true)?;
+            return Ok(());
+        }
         let most = counts_of(MAX_UNSET_JOG_DEG).round() as i32;
         // A servo can stop a count or two from its goal, or settle once
         // its torque goes off; the next step takes it on. Bounded, so a
@@ -460,6 +519,12 @@ impl SetUp {
     /// [`TILT_FREE_DEG`] each way (Norm 192, section 2).
     pub fn free_reach(&self, role: Role) -> [f64; 2] {
         match role {
+            // On the Reach step, each side out to what this sheet has
+            // recorded that way, else [`REACH_JOG_MAX_DEG`].
+            Role::Rotation if self.reach_step => {
+                let side = |r: Option<f64>| r.map_or(REACH_JOG_MAX_DEG, |d| d - REACH_MARGIN_DEG);
+                [-side(self.reaching[0]), side(self.reaching[1])]
+            }
             Role::Rotation => match self.kept_reach() {
                 Some([less, more]) => [-(less - REACH_MARGIN_DEG), more - REACH_MARGIN_DEG],
                 None => [-UNREACHED_FREE_DEG, UNREACHED_FREE_DEG],
@@ -491,6 +556,41 @@ impl SetUp {
         Ok(true)
     }
 
+    /// The sheet is on the Reach step (`on`), or has left it: there the
+    /// rotation jogs slowly out to [`REACH_JOG_MAX_DEG`] on each side not
+    /// recorded in this sheet yet ([`SetUp::free_reach`]).
+    pub fn reach_step(&mut self, on: bool) {
+        self.reach_step = on;
+    }
+
+    /// Where the software holds the stand now, rotation then tilt, degrees
+    /// from 6D with their full turns: each servo's followed cable wind, or
+    /// one kept and waiting for the person's confirm. None while either
+    /// isn't known or the stand has no zeros.
+    pub fn held_angles(&self) -> Option<[f64; 2]> {
+        let s = self.roles_kept().ok()?;
+        let at = |servo: &ServoSettings| {
+            let id = servo.bus_id;
+            servo.angle_of(self.bench.wind(id).or(self.bench.to_confirm(id))?)
+        };
+        Some([at(&s.rotation)?, at(&s.tilt)?])
+    }
+
+    /// After Match, a rotation wound a full turn or more from 6D: what to
+    /// do, before limits are kept (#3099, item 3). None under a turn.
+    pub fn wound_warning(&self) -> Option<String> {
+        let [deg, _] = self.angles()?;
+        let turns = (deg.abs().round() / 360.0).floor();
+        (turns >= 1.0).then(|| {
+            format!(
+                "The tilt cable is wound {}. Jog the rotation back to {} the way it came before \
+                 you keep a reach or limits.",
+                wind_words(deg, &self.angles_from()),
+                self.angles_from()
+            )
+        })
+    }
+
     /// The rotation's reach kept for this stand: anticlockwise then
     /// clockwise from 6D, degrees as positive numbers.
     pub fn kept_reach(&self) -> Option<[f64; 2]> {
@@ -504,13 +604,22 @@ impl SetUp {
     /// this sheet they are kept for the stand. Gives the reach recorded so
     /// far, anticlockwise then clockwise.
     pub fn reach_here(&mut self) -> Result<[Option<f64>; 2], String> {
+        // Stopped by a stall, the stand stands past just taut: one jog
+        // back first (Norm 201).
+        if self.bench.stalled(self.bus_id(Role::Rotation)?).is_some() {
+            return Err(
+                "jog the rotation back one step first: where it stopped, the tilt cable \
+                        is pulled past just taut"
+                    .into(),
+            );
+        }
         let [deg, _] = self.followed_counts().and_then(|_| {
             self.angles()
                 .ok_or_else(|| "match the stand to the drawing first (Match)".to_string())
         })?;
         if deg.abs() < CHECK_DEG {
             return Err(format!(
-                "rotate the head further by hand, until the tilt cable is just taut: it is only \
+                "jog the rotation further, slowly, until the tilt cable is just taut: it is only \
                  {} now",
                 wind_words(deg, &self.angles_from())
             ));
@@ -593,7 +702,7 @@ impl SetUp {
         // Inside the reach (Norm 192, section 2): never where the tilt
         // cable is taut.
         let [less, more] = self.kept_reach().ok_or(
-            "record how far the rotation reaches each way first: turn it by hand until the tilt \
+            "record how far the rotation reaches each way first: jog it slowly until the tilt \
              cable is just taut (Reach)",
         )?;
         let [low, high] = limits.rotation;
