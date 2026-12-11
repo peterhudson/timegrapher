@@ -2385,7 +2385,7 @@ pub(crate) fn sound_before_silence(x: &[f32], fs: f64) -> usize {
 
 /// Averaging times offered for the readings, seconds: the app's Average
 /// Over, and what `analyze --trend-average` takes.
-pub const AVERAGES: [f64; 6] = [2.0, 4.0, 10.0, 20.0, 30.0, 60.0];
+pub const AVERAGES: [f64; 8] = [2.0, 4.0, 8.0, 10.0, 12.0, 20.0, 30.0, 60.0];
 /// The averaging time the app starts at, seconds.
 pub const DEFAULT_AVERAGE_S: f64 = 10.0;
 /// The seconds of beats the live strip shows at first: the app's strip,
