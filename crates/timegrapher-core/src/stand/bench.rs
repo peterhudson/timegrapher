@@ -634,6 +634,8 @@ pub struct Bench {
     /// Jogs and moves of a matched stand wait on its rotation's cable
     /// wind (#3099): all but Set Up's own.
     pub(super) guarded: bool,
+    /// Servos whose last guarded step stalled ([`guard`]).
+    stalls: Vec<guard::Stall>,
 }
 
 impl Bench {
@@ -658,6 +660,7 @@ impl Bench {
             wound: Vec::new(),
             confirms: Vec::new(),
             guarded: true,
+            stalls: Vec::new(),
         };
         bench.follow_stands();
         Ok(bench)
@@ -677,6 +680,7 @@ impl Bench {
             wound: Vec::new(),
             confirms: Vec::new(),
             guarded: false,
+            stalls: Vec::new(),
         };
         b.reload(store);
         b
@@ -699,6 +703,7 @@ impl Bench {
             wound: Vec::new(),
             confirms: Vec::new(),
             guarded: false,
+            stalls: Vec::new(),
         }
     }
 
@@ -842,6 +847,17 @@ impl Bench {
     /// Make `mv` on the servo on `id` from `from_raw`, or nothing when it
     /// travels no count.
     fn make(&mut self, id: u8, from_raw: u16, mv: &Move, pace: Pace) -> Result<MoveRow, String> {
+        self.make_paced(id, from_raw, mv, pace)
+    }
+
+    /// [`Bench::make`]: one move of the servo on `id` at `pace`.
+    fn make_paced(
+        &mut self,
+        id: u8,
+        from_raw: u16,
+        mv: &Move,
+        pace: Pace,
+    ) -> Result<MoveRow, String> {
         let (role, axis) = self.axis(id);
         let moved = mv.travel_counts != 0;
         let to_raw = if moved {
@@ -1018,6 +1034,16 @@ impl Bench {
     /// the servo is recentred first ([`Bench::recentre`]), so the step
     /// never crosses it. Gives the counts it turned, signed.
     pub(super) fn free_step(&mut self, id: u8, travel_counts: i32) -> Result<i32, String> {
+        self.free_step_at(id, travel_counts, false)
+    }
+
+    /// [`Bench::free_step`], `guarded` ([`guard`]) or not.
+    pub(super) fn free_step_at(
+        &mut self,
+        id: u8,
+        travel_counts: i32,
+        guarded: bool,
+    ) -> Result<i32, String> {
         if f64::from(travel_counts.abs()) > geometry::counts_of(MAX_UNSET_JOG_DEG).round() {
             return Err(format!(
                 "a step is at most {MAX_UNSET_JOG_DEG}° while Set Up runs"
@@ -1032,7 +1058,13 @@ impl Bench {
             present = self.read_one(id)?;
             mv = geometry::raw_move(present, travel_counts);
         }
-        let row = self.make(id, present, &mv, Pace::Top)?;
+        let row = match guarded {
+            true => {
+                self.guarded_move(id, present, &mv)?;
+                self.guarded_make(id, present, &mv)?
+            }
+            false => self.make(id, present, &mv, Pace::Top)?,
+        };
         Ok(i32::from(row.to_raw) - i32::from(present))
     }
 
@@ -1439,8 +1471,13 @@ fn pick(infos: &[ControllerInfo], which: Option<&str>) -> Result<ControllerInfo,
     }
 }
 
+#[path = "bench_guard.rs"]
+mod guard;
 #[path = "bench_kept.rs"]
 mod kept;
+pub(crate) use guard::guarded_size;
+#[cfg(test)]
+pub(crate) use guard::STALLED_WORDS;
 pub use kept::{WindConfirm, WindRow, Winds};
 
 #[cfg(test)]

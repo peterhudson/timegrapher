@@ -267,15 +267,15 @@ fn match_is_refused_a_whole_turn_from_6d() {
     let e = s.matched().unwrap_err();
     assert_eq!(
         e,
-        "the tilt cable is wound 1 full turn clockwise, as seen from the front: rotate it back \
-         to 6D the way it came, then match the stand"
+        "the tilt cable is wound 1 full turn clockwise, as seen from the front: jog the \
+         rotation back to 6D the way it came, then match the stand"
     );
     // In the user's Position Names (Hugh 169): Hour Up names 6D "12H".
     s.names = PositionNames::HourUp;
     assert!(s
         .matched()
         .unwrap_err()
-        .contains("rotate it back to 12H the way"));
+        .contains("jog the rotation back to 12H the way"));
     by_hand(&bus, &mut s, HIGH, -352.0, 300.0);
     s.matched().unwrap();
     assert_eq!(s.angles(), Some([0.0, 0.0]), "6D is where it stands now");
@@ -634,7 +634,7 @@ fn a_wind_not_known_is_told_and_a_wiggle_keeps_a_confirm_waiting() {
         s.wind_not_known().as_deref(),
         Some(
             "The tilt cable's wind isn't known (where the servos read doesn't agree with what \
-             was kept). Rotate the head by hand back to 6D the way it came, with the tilt cable \
+             was kept). Jog the rotation back to 6D the way it came, with the tilt cable \
              wrapped round nothing, then press It's at 6D, Cable Unwound."
         )
     );

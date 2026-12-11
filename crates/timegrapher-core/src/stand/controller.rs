@@ -45,6 +45,27 @@ pub(crate) const MOVE_TIMEOUT: Duration = Duration::from_secs(30);
 /// takes about 6 s. Not a setting: #3030 has none.
 pub(crate) const TURN_DEG_PER_S: f64 = 30.0;
 
+/// The longest a guarded step ([`Pace::Guarded`]) may take to arrive,
+/// from its torque going on, before its torque goes off and it is called
+/// stalled (Norm 201 on #3099): a step into a taut tilt cable never
+/// arrives, and mustn't pull at stall torque for [`MOVE_TIMEOUT`].
+pub(crate) const GUARDED_ARRIVE_MAX: Duration = Duration::from_millis(300);
+
+/// The largest guarded step, degrees (Norm 201 on #3099): no more than a
+/// held Slow jog goes in a person's reaction time (about 0.5 s at 2°/s),
+/// as one step can't be stopped part way.
+pub(crate) const GUARDED_STEP_MAX_DEG: f64 = 1.0;
+
+// A guarded step at the turn speed, three polls to see it arrive and one
+// lost reply fit inside the time it has (Norm 201), with a fourth poll
+// spare, as a stall is called a poll early.
+const _: () = assert!(
+    GUARDED_STEP_MAX_DEG / TURN_DEG_PER_S
+        + 4.0 * ARRIVAL_POLL.as_secs_f64()
+        + port::REPLY_TIMEOUT.as_secs_f64()
+        <= GUARDED_ARRIVE_MAX.as_secs_f64()
+);
+
 // Twice a whole turn at the turn speed fits in the move timeout.
 const _: () = assert!(2.0 * 360.0 / TURN_DEG_PER_S <= MOVE_TIMEOUT.as_secs() as f64);
 
@@ -98,6 +119,9 @@ pub(crate) enum ControlError {
     /// The move was stopped part way ([`Controller::stop_on`]): the
     /// servo's torque is off where it stood.
     Stopped { id: u8 },
+    /// A guarded step didn't arrive within [`GUARDED_ARRIVE_MAX`], or the
+    /// servo reported a fault: its torque is off where it stood (Norm 201).
+    Stalled { id: u8 },
 }
 
 impl std::fmt::Display for ControlError {
@@ -125,6 +149,9 @@ impl std::fmt::Display for ControlError {
             ControlError::Stopped { id } => {
                 write!(f, "servo on bus ID {id} was stopped before it arrived")
             }
+            ControlError::Stalled { id } => {
+                write!(f, "servo on bus ID {id} stalled before it arrived")
+            }
         }
     }
 }
@@ -151,6 +178,12 @@ pub(crate) enum Pace {
     /// step, sway, wiggle), whose own pace comes from how often they step
     /// ([`super::setup::Speed`]).
     Top,
+    /// [`TURN_DEG_PER_S`], with the stall stop (Norm 201 on #3099): a step
+    /// of at most [`GUARDED_STEP_MAX_DEG`] that must arrive within
+    /// [`GUARDED_ARRIVE_MAX`] with no fault bit, else its torque goes off
+    /// and it has stalled. Set Up's Reach step, and the rotation's jogs
+    /// while its cable wind isn't known.
+    Guarded,
 }
 
 /// One controller and the servos on its bus.
@@ -478,28 +511,35 @@ impl Controller {
         let present = self.turns_known(id)?;
         let unit = self.again(|b| b.speed_unit(id))?.value;
         let speed = match pace {
-            Pace::Turn => unit.speed(geometry::counts_of(TURN_DEG_PER_S)),
+            Pace::Turn | Pace::Guarded => unit.speed(geometry::counts_of(TURN_DEG_PER_S)),
             Pace::Top => unit.top(),
         };
         self.again(|b| b.set_goal_speed(id, speed))?;
         self.again(|b| b.set_goal_position(id, present))?;
         self.driving = Some((id, present, goal));
-        let driven = self.drive_to(id, goal);
+        let driven = self.drive_to(id, goal, pace);
         self.driving = None;
         driven
     }
 
     /// [`Controller::drive`] from the torque on: its reads are on the
     /// move's way ([`Follower::driven`]).
-    fn drive_to(&mut self, id: u8, goal: u16) -> Result<()> {
+    /// A guarded one ([`Pace::Guarded`]) has [`GUARDED_ARRIVE_MAX`] in
+    /// place of [`MOVE_TIMEOUT`], and stalls on any fault bit.
+    fn drive_to(&mut self, id: u8, goal: u16, pace: Pace) -> Result<()> {
         self.again(|b| b.set_torque(id, Torque::On))?;
-        self.again(|b| b.set_goal_position(id, goal))?;
         let started = Instant::now();
+        self.again(|b| b.set_goal_position(id, goal))?;
+        let guarded = pace == Pace::Guarded;
         let mut last = None;
         loop {
             // Stopped means: not moving, and the same count twice running,
             // so a flag read before the servo starts isn't taken for arrival.
-            let moving = self.again(|b| b.is_moving(id))?.value;
+            let answer = self.again(|b| b.is_moving(id))?;
+            if guarded && !answer.status.is_clear() {
+                return Err(ControlError::Stalled { id });
+            }
+            let moving = answer.value;
             let now = self.read(id)?;
             self.follow_but(Some(id));
             if !moving && last == Some(now) {
@@ -508,6 +548,11 @@ impl Controller {
             last = Some(now);
             if self.stopped() {
                 return Err(ControlError::Stopped { id });
+            }
+            // Stopped before the next poll would pass the time, so the
+            // torque is off within it.
+            if guarded && started.elapsed() + ARRIVAL_POLL > GUARDED_ARRIVE_MAX {
+                return Err(ControlError::Stalled { id });
             }
             if started.elapsed() > MOVE_TIMEOUT {
                 return Err(ControlError::NotArrived { id });

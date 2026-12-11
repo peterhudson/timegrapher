@@ -91,6 +91,10 @@ pub(crate) struct SimServo {
     sagging: i16,
     /// The running speed register when it last moved to a goal.
     last_speed: Option<u16>,
+    /// A taut cable (#3099, Norm 201): a raw count, and the raw sign of
+    /// the way it can't be passed. Driven that way past it, the servo
+    /// stops there and its moving flag stays set while its torque is on.
+    cable_stop: Option<(u16, i32)>,
 }
 
 /// Phase bit 3 (the ST table, section 2.4): a speed of 0 is the top speed.
@@ -116,6 +120,7 @@ impl SimServo {
             sag_per_read: 0,
             sagging: 0,
             last_speed: None,
+            cable_stop: None,
         };
         servo.registers[usize::from(register::PHASE)] = ZERO_IS_TOP;
         servo.set_word(register::PRESENT_POSITION, position);
@@ -248,7 +253,18 @@ impl SimServo {
             let way = i32::from(goal) - i32::from(present) - self.turns * i32::from(COUNTS);
             self.longest = self.longest.max(way.unsigned_abs());
             self.turns = 0;
-            self.set_word(register::PRESENT_POSITION, goal);
+            // The stop is on the shaft: where it reads moves with a
+            // recentre.
+            let held = self.cable_stop.and_then(|(shaft, sign)| {
+                let stop = (shaft + COUNTS - self.offset) % COUNTS;
+                let short =
+                    (sign * (i32::from(stop) - i32::from(present))).rem_euclid(i32::from(COUNTS));
+                (way.signum() == sign && short < way.abs()).then_some(stop)
+            });
+            self.set_word(register::PRESENT_POSITION, held.unwrap_or(goal));
+            self.registers[usize::from(register::MOVING)] = u8::from(held.is_some());
+        } else {
+            self.registers[usize::from(register::MOVING)] = 0;
         }
     }
 
@@ -291,6 +307,15 @@ impl SimBus {
     /// Every packet sent to the bus so far.
     pub(crate) fn sent(&self) -> &[Vec<u8>] {
         &self.sent
+    }
+
+    /// Put a taut cable on the servo now on `id` where it reads `stop`
+    /// now (its shaft's count, so a recentre doesn't move it), that it
+    /// can't be driven past the `sign` way (+ rising).
+    pub(crate) fn set_cable_stop(&mut self, id: u8, stop: u16, sign: i32) {
+        if let Some(s) = self.servo_mut(id) {
+            s.cable_stop = Some(((stop + s.offset) % COUNTS, sign.signum()));
+        }
     }
 
     /// Set the status byte the servo now on `id` sends.
