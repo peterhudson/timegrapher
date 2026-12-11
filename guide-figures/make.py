@@ -52,7 +52,7 @@ DISPLAY = ":42"
 # exactly once, or the app sets it aside for its starting one, so the
 # panes a figure leaves out are kept in a hidden tab bar.
 PANES = [
-    "PositionsTest", "DynamicPoise", "Complication", "PowerReserve", "Strip",
+    "TestPlan", "PositionsTest", "DynamicPoise", "Complication", "PowerReserve", "Strip",
     "Sound", "Scope", "Isochronism",
     "Charts", "Distributions", "SteadyReadings", "SteadyPeriods", "SteadyCycle",
     "SteadyAutocorrelation", "SteadyAllan", "SteadyCusum", "SteadyFft",
@@ -322,8 +322,10 @@ def same(a, b):
 def finish(raw, out, fig):
     """The window cut from the white screen, on white with a soft shadow."""
     pad = 40
+    # `crop = [x, y, w, h]`: only that part of the screen, in its pixels.
+    cut = (["-crop", "{2}x{3}+{0}+{1}".format(*fig["crop"])] if "crop" in fig else ["-trim"])
     subprocess.run([
-        "convert", raw, "-trim", "+repage",
+        "convert", raw, *cut, "+repage",
         "(", "+clone", "-background", "#000000", "-shadow", "28x14+0+8", ")",
         "+swap", "-background", "white", "-layers", "merge", "+repage",
         "-bordercolor", "white", "-border", str(pad // 2),
@@ -442,6 +444,15 @@ def make(name, fig, corpus, clips, keep):
         with open(os.path.join(config, "clocks.json"), "w") as f:
             json.dump({"schema": "timegrapher.clocks/2", "devices": fig["clock"]}, f, indent=2)
 
+    # Files for the app's settings folder, such as plans.json or
+    # stands.json: each [config] key is a file name, its value the JSON.
+    if "config" in fig:
+        config = os.path.join(home, ".config", "timegrapher")
+        os.makedirs(config, exist_ok=True)
+        for file, value in fig["config"].items():
+            with open(os.path.join(config, file), "w") as f:
+                json.dump(value, f, indent=2)
+
     if "watch" in fig:
         watches_folder(home, fig, corpus)
     # The recording sits in ~/Recordings/<folder>, as a reader's would.
@@ -505,6 +516,9 @@ def shoot(name, fig, work, home, args, data, keep):
                # is read once for all the figures that open it.
                XDG_CACHE_HOME=os.path.join(CACHE, "app-cache"))
     env.pop("WAYLAND_DISPLAY", None)
+    # [env]: more for the app's environment, such as OTG_SIM_STAND for
+    # simulated motorised stands.
+    env.update({k: str(v) for k, v in fig.get("env", {}).items()})
     procs = []
     pulse = None
     second = None
