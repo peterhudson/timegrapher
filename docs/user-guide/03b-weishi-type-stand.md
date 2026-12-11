@@ -124,4 +124,4 @@ line.
 ---
 
 Previous: [Setting Up the Microphone](03-setting-up-the-microphone.md) ·
-Next: [The Window](04-the-window.md)
+Next: [A Motorised Stand](03c-motorised-stand.md)

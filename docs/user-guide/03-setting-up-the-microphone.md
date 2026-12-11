@@ -105,7 +105,7 @@ there is one station, Station 1. Each station listens in its own tab
 | 5 | **Show Every Input** | Lists every device the system offers, with its id. | When your microphone is missing from the short list. |
 | 6 | **Remove Station** | Forgets the station's name and microphone choice. Nothing recorded is touched. The station of the bench on show has Show Every Input in its place. | When a microphone is gone for good. |
 | 7 | **Add Station** and **Look for Stands** | Add Station adds a station on the first microphone no station has yet, or none until the app has looked for microphones: then pick it in its menu. Look for Stands looks for motorised stands plugged in, and moves nothing. | For each more microphone you time watches on. |
-| 8 | **Level** | **Input Level** and **Peak** for the station whose tab is on show ("Level: Station 2" once there are several). | To set the level while a watch ticks. |
+| 8 | **Level** | **Input Level** and **Peak** for the station whose tab is on show ("Level: Station 1" once there are several). | To set the level while a watch ticks. |
 | 9 | **Done** | Closes Settings. So do Escape and a click outside. | |
 
 - **Input Level** is the microphone's gain, where the app can set it. In
@@ -129,7 +129,8 @@ there is one station, Station 1. Each station listens in its own tab
 - Automatic Gain, Reduce USB Whine and Quartz Correction's kept clock
   belong to the microphone, so they follow it to whichever station has it.
 - The **Stand** row, for a motorised stand, shows once a stand is found
-  or a station keeps one.
+  or a station keeps one: see
+  [A Motorised Stand](03c-motorised-stand.md).
 
 ## Which Input to Choose
 

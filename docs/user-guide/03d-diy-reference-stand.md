@@ -1,0 +1,93 @@
+# 3d. The Reference Stand
+
+The app's Set Up sheet draws one stand: the **reference stand**. It is an
+ordinary USB timegrapher microphone stand with two serial bus servos
+fitted between its base and its microphone. Build one like it and Set Up
+takes it step by step ([chapter 3c](03c-motorised-stand.md)); a stand
+built another way is taught each position instead.
+
+This page lists what the reference stand is made of and how it goes
+together. **Not yet in this guide:** photographs, a step-by-step build,
+and files for printed parts.
+
+![The reference stand as Set Up draws it at 6D, seen from the front and a little to one side: the U-shaped base, the riser, the two servos, the silver tube upright with its brass cap at the top and the cradle below it, the watch's dial toward you](images/reference-stand.png)
+
+The drawing from Set Up's Match step (chapter 3c), turned to look at the
+front. In the app, drag it to turn it.
+
+## What It Is Made Of
+
+| Part | What it is |
+| --- | --- |
+| **The microphone stand** | A USB timegrapher stand: a silver tube with the microphone, a brass cap at one end and a cradle with a contact pickup and a spring clamp at the other, on a U-shaped tube base with an upright riser at its back. As bought, one M6 × 75 mm bolt holds the tube's tapped hole to the riser. The servos go in its place. |
+| **Two servos** | Feetech STS3215 serial bus servos, the 12 V version (30 kg·cm, ST-3215-C018). Both must be the same voltage version, because they share one supply. |
+| **A controller** | A USB board for Feetech bus servos, such as Feetech's URT-2, set to TTL. One board drives both servos on one chained cable. |
+| **A power supply** | 12 V, at least 3 A: each servo can draw up to 2.7 A when it stalls. |
+| **Brackets and screws** | One bracket fixes the rotation servo on the riser, one fixes the tilt servo to the rotation servo's horn, and one holds the silver tube on the tilt servo's horn; the servos' own horns and screws. |
+
+Roughly, in December 2026: about US$100 for the servos and about US$70
+for the stand.
+
+## How It Goes Together
+
+Every direction here is as seen from the front, the side the rotation
+servo's horn faces ([chapter 3c](03c-motorised-stand.md#the-words)).
+
+1. **The riser** is the upright post at the back of the U-shaped base.
+   Take out the bolt that held the tube to it.
+2. **The rotation servo** is fixed on top of the riser, its round horn
+   facing the front. It does not move.
+3. **The tilt servo** is bolted to the rotation servo's horn, so the
+   rotation carries it round.
+4. **The silver tube** is held by the tilt servo's bracket, through the
+   tube's M6 tapped hole, 33 mm from the brass cap's tip. At 6D the
+   tube is upright, brass cap at the top, and the cradle hangs level
+   below the servos.
+5. **The watch** lies on the cradle with its crown toward the clamp, so
+   a strap passes under the cradle. At 6D the dial faces you with 12 at
+   the top.
+6. **The controller** sits on the desk outside the U, behind its back
+   bar.
+
+**Height:** the cradle swings below the servos, so the riser must be
+long enough for it to clear the desk at every pose. The reference stand
+has a 44 mm spacer on its riser.
+
+## The Cables
+
+| Cable | From and to | What to watch |
+| --- | --- | --- |
+| **USB cable** | Controller to computer. | Nothing: it never moves. |
+| **Controller cable** | Controller to the rotation servo. | Nothing: the rotation servo never moves. |
+| **Tilt cable** | Rotation servo to the tilt servo. | The rotation winds it round. Route it so it can't wrap round the riser or the controller cable. It can snag on the cradle. |
+| **Microphone cable** | Brass cap to computer. | It winds with the rotation too. Leave it slack. |
+
+**Reach:** the reference stand rotates about 340° clockwise and about
+340° anticlockwise from 6D, with the tilt cable unwound at 6D, before the
+tilt cable is taut. Set Up's limits sit inside that (chapter 3c).
+
+## Giving Each Servo Its Own Bus ID
+
+Servos come from the factory on bus ID 1, and two on one cable must have
+different IDs. Connect one servo alone to the controller and give it
+another ID with the command line's
+[`timegrapher stand set-bus-id`](../reference/agent-interface.md#stand):
+
+    timegrapher stand set-bus-id 1 2
+
+Then connect the second. Either servo can have either ID: Set Up's
+Motors step finds which servo does what.
+
+## Still to Check
+
+Check these on a stand you build, before you rely on its tests:
+
+- The cradle is level at Dial Up.
+- The servos add no hum to a take while their torque is off.
+- The watch doesn't slip when the torque goes off.
+- Each position repeats to within 1°.
+
+---
+
+Previous: [A Motorised Stand](03c-motorised-stand.md) ·
+Next: [The Window](04-the-window.md)
