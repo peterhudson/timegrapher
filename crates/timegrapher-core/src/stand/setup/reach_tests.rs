@@ -473,3 +473,25 @@ fn a_sim_tilt_cable_stalls_the_reach_both_ways() {
         assert!((r[kept].unwrap() - 89.0).abs() < 1.0, "{r:?}");
     }
 }
+
+/// Hugh 178 on #3145: one angle reads the same in the read-back, the
+/// question and its answers: each rounds to the degree first (Norm 195).
+#[test]
+fn the_read_back_rounds_as_the_question_does() {
+    assert_eq!(
+        read_back_words([0.5, -0.4], PositionNames::HourDown),
+        "Read: rotation +1° (0 full turns), tilt 0°. That is 6 Down."
+    );
+    assert_eq!(
+        crate::stand::wind::wind_words(0.5, "6 down"),
+        "1° clockwise from 6 down, as seen from the front"
+    );
+    assert_eq!(
+        read_back_words([359.6, 0.0], PositionNames::HourDown),
+        "Read: rotation +360° (1 full turn), tilt 0°. That is 6 Down."
+    );
+    assert_eq!(
+        read_back_words([-0.3, 0.2], PositionNames::HourDown),
+        "Read: rotation 0° (0 full turns), tilt 0°. That is 6 Down."
+    );
+}

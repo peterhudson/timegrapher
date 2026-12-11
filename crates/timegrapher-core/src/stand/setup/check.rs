@@ -191,7 +191,9 @@ pub fn angle_words(deg: f64) -> String {
 /// turns), " That is 6 Down." in `names`. `angles` are rotation then tilt,
 /// degrees from 6 down with their full turns.
 pub fn read_back_words(angles: [f64; 2], names: PositionNames) -> String {
-    let [rotation, tilt] = angles;
+    // Rounded first, to the degree, as the question and its answers are
+    // (Norm 195, Hugh 178 on #3145): one angle reads the same in each.
+    let [rotation, tilt] = angles.map(f64::round);
     let turns = (rotation.abs().round() / 360.0).floor();
     let s = if turns == 1.0 { "" } else { "s" };
     let read = format!(
