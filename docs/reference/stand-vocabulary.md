@@ -51,7 +51,7 @@ behind or from the side.
 | **microphone cable** | Cable 3: from the brass cap to the computer. |
 | **head** | Everything the rotation servo carries round: tilt servo, silver tube, cradle, clamp and watch. |
 | **manual joints** | The two joints a person turns by hand: the **silver tube joint** (the seam partway along the silver tube, where its cradle end turns about the tube's length) and the **cradle joint** (where the cradle tilts on the end of the silver tube). No servo turns or follows them. |
-| **tube line** | A marker line drawn across the silver tube joint while the joints are set (section 8). |
+| **I mark** | A capital I, with a cross bar at each end, drawn with a marker across the silver tube joint while the joints are set: half on each side of the seam (section 8). |
 | **pad** | The small black pad on the end of the silver tube that the cradle rests on when the cradle joint is set. |
 
 To a user, a servo is named by what it does (rotation servo, tilt
@@ -298,9 +298,14 @@ then the servos can drive the head into the stand.
   1. the **rotation**: its angle with its full turns (the cable wind);
   2. the **tilt**: its angle;
   3. the **silver tube joint**: how far the cradle end of the silver
-     tube is turned at its seam (manual joint);
-  4. the **cradle joint**: how far the cradle is tilted on the end of the
-     silver tube (manual joint).
+     tube is turned at its seam, 0 to 270° (manual joint). At 6D, seen
+     from the front, turning it first swings the watch toward your left;
+  4. the **cradle joint**: how far the cradle is tilted off the pad on
+     the end of the silver tube, 0 to 90° (manual joint). At 6D, seen from
+     the front, the cradle's top comes toward you and the dial tips down.
+
+  0° on both is joints set. Each turn is shown with its model picture
+  next to the set picture; never in words alone.
 
   The servos read 1 and 2. Nothing reads 3 and 4: the software knows them
   only from a person's check against the model picture.
@@ -311,25 +316,30 @@ then the servos can drive the head into the stand.
   the state it intends or expects.
 - **Joints set**: both manual joints are where the model has them for
   servo work. Two marks on the stand show it, one per joint:
-  - **the tube line is whole**: the marker line across the silver tube
-    joint meets itself. **Split** (the two halves don't meet): the silver
-    tube joint is not set.
-  - **the cradle is on the pad**: the cradle rests on the black pad on
-    the end of the silver tube. **Off the pad**: the cradle joint is not
-    set.
+  - **the I mark is whole**: one I, a cross bar at each end, straight
+    across the seam. **Split** (the halves don't line up, so each half
+    shows one cross bar): the silver tube joint is not set. A plain line
+    is not used, because half a split line looks like a short whole line.
+  - **the cradle is on the pad**: the cradle's edge rests on the black
+    pad, which sits on a flat at the silver tube's end, inside the cutout
+    where the tube goes into the cradle. **Off the pad** (the pad shows):
+    the cradle joint is not set.
 
   Both marks, and the watch agrees: at 6D the dial faces you with 12 at
   the top; at park the dial faces up with 12 on your right. **Joints not
-  set**: the tube line is split, the cradle is off the pad, or nobody has
+  set**: the I mark is split, the cradle is off the pad, or nobody has
   looked since a manual joint was last turned. Only "joints set" lets a
   servo move.
   Every place that asks for this check shows a picture of joints set
-  (tube line whole, cradle on the pad) beside each way they can be not
-  set: tube line split; cradle off the pad (the pad shows); and both.
-- **Drawing the tube line** (once, in Set Up, at 6D with the dial facing
-  you, 12 at the top, and the cradle on the pad): draw a straight line
-  with a marker across the silver tube joint, on the side you can see
-  from the front. Redraw it only in Set Up.
+  (I mark whole, cradle on the pad) beside each way they can be not
+  set: I mark split; cradle off the pad (the pad shows); and both. Photos
+  of the real stand are upright, full width, with an arrow to the I mark
+  and one to the pad, each stopping short of what it points at.
+- **Drawing the I mark** (once, in Set Up, at 6D with the dial facing
+  you, 12 at the top, and the cradle on the pad): with a marker, draw a
+  capital I across the silver tube joint, half on each side of the seam,
+  with a cross bar at each end, on the side you can see from the front.
+  Redraw it only in Set Up.
 - **Matches**: a person has looked at the real stand and at the model
   picture of that moment, from the front, and every part is where the
   picture shows it: the way the dial faces, the hour at the bottom (or
@@ -341,7 +351,7 @@ then the servos can drive the head into the stand.
   reach, position or calibration is kept from that moment on; the model
   is marked **not known**. The stand goes back to a **known state** one
   step at a time (section 7): unwind by eye to 6D with the tilt cable
-  wrapped round nothing, make the tube line whole and put the cradle on
+  wrapped round nothing, make the I mark whole and put the cradle on
   the pad, then check against a new model picture of 6D.
 - **A pose is never given in words alone.** Every pose named to a
   person, in the app, a doc or a message, comes with its model picture.
@@ -370,6 +380,6 @@ matches, mismatch, known state, not known, joints set, joints not set.
 | Never | Say instead |
 |---|---|
 | should be at, probably, roughly, close enough, near enough, I think it's at, it's fine, assume, presumably (about the stand's state) | **matches** (a person checked it against the model picture) or **mismatch: stop** |
-| where it should be, the usual place, where it was, lined up, about right (for the manual joints) | **tube line whole, cradle on the pad: joints set**; or **tube line split** / **cradle off the pad: joints not set** |
+| where it should be, the usual place, where it was, lined up, about right (for the manual joints) | **I mark whole, cradle on the pad: joints set**; or **I mark split** / **cradle off the pad: joints not set** |
 | the stand is at X, said without a reading and a picture | **Read: rotation …, tilt …, joints set. That is X.** with the model picture |
 
