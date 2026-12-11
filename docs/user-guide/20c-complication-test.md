@@ -121,4 +121,4 @@ proof of none.
 ---
 
 Previous: [Dynamic Poise Test](20b-dynamic-poise-test.md) ·
-Next: [Power Reserve Test](21-power-reserve-test.md)
+Next: [Test Plans](20d-test-plans.md)

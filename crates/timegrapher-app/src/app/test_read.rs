@@ -9,6 +9,7 @@
 
 use super::*;
 use timegrapher_core::session::Measurement;
+use timegrapher_core::stop::Stop;
 use timegrapher_core::take;
 use timegrapher_core::test_marks::{self, Mark, Marked, TestMarks};
 
@@ -288,13 +289,18 @@ impl TimegrapherApp {
                 })
             })
             .collect();
-        let measured: Vec<(f64, f64)> = t
+        // Each stretch measured is its step's, in order: its stop goes
+        // with it, kept where a stop is not a named position (#3062).
+        let (stops, measured): (Vec<Stop>, Vec<(f64, f64)>) = t
             .measured(now)
             .into_iter()
-            .filter_map(|(a, b)| audio(a, b))
-            .collect();
-        (!marks.is_empty() || !measured.is_empty())
-            .then(|| TestMarks::new(test_of(t.kind), marks, measured))
+            .zip(t.stops())
+            .filter_map(|((a, b), stop)| Some((stop.clone(), audio(a, b)?)))
+            .unzip();
+        (!marks.is_empty() || !measured.is_empty()).then(|| {
+            let m = TestMarks::new(test_of(t.kind), marks, measured);
+            m.clone().with_stops(stops).unwrap_or(m)
+        })
     }
 
     /// A take opened from `dir`: its guided test's marks back on the

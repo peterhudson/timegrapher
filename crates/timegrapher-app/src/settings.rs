@@ -74,6 +74,11 @@ pub struct Settings {
     /// The Current Position card's 6 | 10: ten offers the four 45° stops
     /// too. One setting with the Dynamic Poise pane's.
     pub ten_positions: bool,
+    /// The Positions Test's Positions menu: which stops it measures,
+    /// "six" or "ten" (#3062). Six where an older app kept none, or a
+    /// later one kept a list this build can't read.
+    #[serde(deserialize_with = "kept_list")]
+    pub positions_list: crate::guided::List,
     /// Calibres the watchmaker entered by hand, as earlier versions kept
     /// them: read once and moved to the user calibre file, never written.
     pub custom_calibres: Vec<CustomCalibre>,
@@ -261,6 +266,13 @@ fn kept_panes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PaneSetti
     Ok(serde_json::from_value(value).ok())
 }
 
+/// The kept Positions menu, Six where this build can't read it (a later
+/// build's list), so the other settings stay (Felix 45).
+fn kept_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::guided::List, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
 /// A station's kept stand, `None` where this build can't read it.
 fn kept_stand<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<StandId>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
@@ -335,6 +347,7 @@ impl Default for Settings {
             positions_settle_s: crate::guided::SETTLE_S,
             positions_measure_s: crate::guided::MEASURE_S,
             ten_positions: false,
+            positions_list: crate::guided::List::Six,
             custom_calibres: Vec::new(),
             recent_calibres: Vec::new(),
             short_added: Vec::new(),

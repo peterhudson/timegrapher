@@ -1,0 +1,20 @@
+# Chapter 3d: the reference stand as the Set Up sheet draws it at 6D,
+# for a simulated stand (OTG_SIM_STAND): the Match step's drawing alone.
+output = "reference-stand.png"
+crop = [731, 376, 460, 296]
+
+actions = [["sleep", 4], ["key", "ctrl+comma"], ["sleep", 3], ["click", 411, 168], ["sleep", 3], ["click", 700, 510], ["sleep", 5], ["click", 867, 353], ["sleep", 6], ["click", 730, 488], ["sleep", 6], ["click", 868, 488], ["sleep", 8], ["drag", 949, 453, 799, 453], ["sleep", 3]]
+
+layout = ["column", [0.615, "Strip"], [0.385, ["tabs", "Sound", "Scope"]]]
+
+[env]
+OTG_SIM_STAND = "1"
+
+[wait]
+at_least = 3
+
+[window]
+size = [1800, 1000]
+
+[settings]
+stations = [{ name = "Station 1", mic_set_up = true, stand = { controller = { sim = 1 }, bus_ids = [1, 2] } }]

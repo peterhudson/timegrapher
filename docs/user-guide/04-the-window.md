@@ -23,7 +23,7 @@ covers timing several watches at once.
 | 2 | **The tabs** | **Watches**, then a tab for each station's bench (**Station 1** here), then **+**. **Ctrl+1** goes back to the bench shown last and **Ctrl+2** shows Watches (**Cmd** on a Mac). | Watches to find, file or compare takes; a bench to look at one. See [Stations](#stations-several-watches-at-once). |
 | 3 | Core pane icons | Show or hide the Readings, the Paper Strip, the Tick Tock Profile and the Scope. | The panes you use on every take. |
 | 4 | **Analysis** icons | Show or hide Charts, Distributions, the nine Steadiness panes and Isochronism. | To look at how a take changes over time. |
-| 5 | **Tests** icons | Show or hide the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test. | To run a test or read its results. |
+| 5 | **Tests** icons | Show or hide the Test Plan, the Positions Test, Dynamic Poise, the Complication Test and the Power Reserve Test. | To run a test or a test plan, or read its results. |
 | 6 | Settings gear | Opens Settings. | For the appearance, the stations and their microphones, the Watches folder and the calibres. |
 
 - **Pane icons:** a shown pane's icon is blue on a tinted chip; a hidden
@@ -182,7 +182,7 @@ no Quit and Edit has only Remove All Masks….
 - **Readings** and **Compact Readings**.
 - A tick for the Paper Strip, the Tick Tock Profile and the Scope.
 - An **Analysis** submenu, with a tick for each Analysis pane.
-- **Positions Test**, **Dynamic Poise**, **Complication** and **Power Reserve**.
+- **Test Plan**, **Positions Test**, **Dynamic Poise**, **Complication** and **Power Reserve**.
 - **Reset Panes.**
 
 In Watches, all but Bench and Watches are dimmed.
@@ -227,5 +227,5 @@ On a Mac, use **Cmd** in place of Ctrl.
 
 ---
 
-Previous: [Using a Weishi-Type Stand](03b-weishi-type-stand.md) ·
+Previous: [The Reference Stand](03d-diy-reference-stand.md) ·
 Next: [The Readings Cards and the Calibre Card](05-the-readings-cards.md)

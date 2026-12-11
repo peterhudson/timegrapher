@@ -78,6 +78,16 @@ first in **Compare With** before the second. Either order works; the
 quick way is to let the watch down first, then wind it fully, about 25
 minutes for the two.
 
+## On a Motorised Stand
+
+With a motorised stand picked and set up for the station
+([chapter 3c](03c-motorised-stand.md)), the stand turns the watch to
+each of the eight stops in the same order, 45° at a time, and you press
+nothing between them. It works as in the Positions Test
+([chapter 20](20-positions-test.md#on-a-motorised-stand)): torque off
+while each stop is measured, the stand read back, and a note in **Info**
+for a stop it moved more than 1° during.
+
 ## Two Amplitudes
 
 With a test in **Compare With**, the pane shows both:

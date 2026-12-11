@@ -157,12 +157,8 @@ pub(super) fn cols(
         .rows
         .iter()
         .map(|r| kind.shown_row(&r.0, names))
-        .chain(
-            kind.order()
-                .iter()
-                .map(|p| kind.shown_label(p.core(), names)),
-        )
-        .chain([AVERAGE.to_string(), "Largest Difference".to_string()]);
+        .chain(t.order.iter().map(|p| kind.shown_label(p.core(), names)))
+        .chain([AVERAGE.to_string(), t.largest_label.clone()]);
     let label = labels
         .map(|l| cell_w(ui, &l))
         .fold(LABEL_W, f32::max)

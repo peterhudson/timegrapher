@@ -1711,6 +1711,7 @@ impl TimegrapherApp {
             theme: self.theme,
             positions_settle_s: self.bench.session.settle_len(),
             ten_positions: self.bench.test.ten_positions,
+            positions_list: self.bench.test.positions_list,
             positions_measure_s: self.bench.test.guided_measure_s,
             // Drop legacy entries only after their user-catalogue save succeeds.
             custom_calibres: self.cal.pending_legacy().to_vec(),
@@ -1750,6 +1751,7 @@ impl TimegrapherApp {
             positions_settle_s,
             positions_measure_s,
             ten_positions,
+            positions_list,
             custom_calibres,
             recent_calibres,
             short_added,
@@ -1774,6 +1776,7 @@ impl TimegrapherApp {
         self.usb_whine_on = usb_whine_on;
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
+        self.bench.test.positions_list = positions_list;
         (self.library_dir, self.watches_view.watch_list_shows) = (library, watch_list_shows);
         (self.watches_view.folded, self.position_names) = (folded.into_iter().collect(), names);
         (self.check_at_start, self.keep_awake) = (check_updates, keep_awake);

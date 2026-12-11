@@ -1004,3 +1004,79 @@ fn a_thrown_away_take_puts_back_only_its_own_tests_wind() {
     assert_eq!(app.wind_field().words.value, "Full 0.0 h ago");
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Full-wind results kept over `positions` (their codes).
+fn full_over(positions: &[Position]) -> guided::FullWind {
+    guided::FullWind {
+        wind_h: None,
+        against: None,
+        listened: false,
+        format: guided::RESULTS_FORMAT.to_string(),
+        began_utc: "2026-10-25T09:00:00.000Z".into(),
+        began_unix: 1_792_918_800.0,
+        watch: "Daytona".into(),
+        calibre: String::new(),
+        bph: None,
+        lift_angle_deg: None,
+        settle_s: None,
+        measure_s: None,
+        positions: positions
+            .iter()
+            .map(|p| guided::KeptRow {
+                position: p.code().into(),
+                rate_s_per_day: Some(4.0),
+                amplitude_deg: None,
+                beat_error_ms: None,
+                beat_error_source: None,
+                ses: timegrapher_core::session::FigureSes::NONE,
+            })
+            .collect(),
+    }
+}
+
+/// The next Positions Test against full-wind results is their 24 hour
+/// half: the Positions menu shows, and the test runs, their list, not the
+/// menu's, and a half of a Ten test puts the card at 10 (Hugh 159 on
+/// #3091).
+#[test]
+fn a_24_hour_half_runs_its_full_wind_tests_list_not_the_menus() {
+    // No watch, a Six test's results loaded, the menu left on Ten.
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.test.positions_list = guided::List::Ten;
+    app.bench.test.guided_earlier = Some(full_over(&guided::ORDER));
+    app.bench.test.guided_earlier_file = true;
+    assert_eq!(app.next_list(), (guided::List::Six, true));
+    app.bench.test.guided_earlier = None;
+    assert_eq!(app.next_list(), (guided::List::Ten, false));
+
+    // A Ten test's half, the menu on Six: ten stops, the card at 10.
+    let (mut app, base) = save_failure_fixture("half-of-ten");
+    let _tx = queued_capture(&mut app, &base);
+    app.bench.test.positions_list = guided::List::Six;
+    app.bench.test.ten_positions = false;
+    app.start_guided(Some(full_over(&guided::TEN_ORDER)));
+    let test = app.bench.test.guided.as_ref().expect("the test runs");
+    assert_eq!(test.order(), guided::TEN_ORDER);
+    assert!(app.bench.test.ten_positions);
+    // While it runs, the menu shows its list (Walter 195).
+    assert_eq!(app.next_list(), (guided::List::Ten, true));
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// With a watch, a full-wind Ten pick is the next test's list only in 24
+/// Hours After: back in Full Wind, with the pick still shown, the 6 | 10
+/// switch is live and shows the list the next test and a plan's Full
+/// Wind step run (Walter 195 on #3091).
+#[test]
+fn back_in_full_wind_the_switch_shows_the_list_the_next_test_runs() {
+    let (mut app, base) = with_watch("list-follows-wind", "Seiko 5");
+    assert!(app.open_watch().is_some());
+    app.bench.test.positions_list = guided::List::Six;
+    app.bench.test.guided_after = true;
+    app.bench.test.guided_earlier = Some(full_over(&guided::TEN_ORDER));
+    assert_eq!(app.next_list(), (guided::List::Ten, true));
+    app.bench.test.guided_after = false;
+    assert_eq!(app.next_list(), (guided::List::Six, false));
+    let _ = std::fs::remove_dir_all(base);
+}

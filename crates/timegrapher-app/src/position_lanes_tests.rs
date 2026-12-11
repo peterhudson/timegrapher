@@ -2,7 +2,7 @@
 //! averages named, a 24 hour half's full-wind figures keyed, and the
 //! hovered position marked in the table and every chart.
 
-use crate::guided::{pane, FullWind, KeptRow, RESULTS_FORMAT};
+use crate::guided::{pane, FullWind, KeptRow, List, RESULTS_FORMAT};
 use crate::theme;
 use eframe::egui;
 
@@ -104,7 +104,7 @@ fn drawn_along(
                     20.0,
                     true,
                     None,
-                    ("Current Position", false, [true; 3], false),
+                    ("Current Position", false, [true; 3], false, List::Six),
                 );
             });
         }));
@@ -345,7 +345,7 @@ fn the_lane_worked_on_is_lit_in_every_chart() {
                         20.0,
                         true,
                         None,
-                        ("Current Position", false, [true; 3], false),
+                        ("Current Position", false, [true; 3], false, List::Six),
                     );
                 });
             }));
