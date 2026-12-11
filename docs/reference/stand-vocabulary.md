@@ -316,8 +316,11 @@ then the servos can drive the head into the stand.
   each keep one model per stand. **The model picture** is that drawing,
   rendered from the state the software holds, never from the state it
   intends or expects. It shows all four parts: both servos and both
-  manual joints, with the I mark and the pad in view. When one view
-  can't show all four, it is several views, the first from the front.
+  manual joints. No one view shows the cables and the I mark at once, so
+  the live model (below) opens from behind, on your right, where the
+  tilt cable and the microphone cable show, and its "From the front"
+  button, one click away, shows the dial, the I mark and the pad (#3135).
+  Directions are still always given as seen from the front.
 - **The live model**: for the visual check, the model picture is the
   live 3D model of the held state, which the person can turn and zoom to
   see it from any side, with the state locked: only the view moves,
