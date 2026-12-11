@@ -446,8 +446,8 @@ fn the_help_names_test_plan_and_its_grouped_takes() {
     assert!(help.contains(
         "- Pick a watch, then Listen, Positions Test, Dynamic Poise Test, Power Reserve Test or \
          Complication Test: each is a new take on the microphone, saved into the watch when it \
-         stops. Test Plan runs a saved plan's steps one after another on a stand, each step its \
-         own take."
+         stops.\n- Test Plan runs a saved plan's steps one after another on a stand, each step \
+         its own take."
     ));
     assert!(help.contains(
         "- A test plan's takes are grouped under one row: when it started, the plan's name and \

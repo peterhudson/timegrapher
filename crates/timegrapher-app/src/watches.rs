@@ -32,8 +32,8 @@ pub const HELP: &[&str] = &[
     "- Its calibre, lift angle and beat rate set up each new take of it, and can be changed \
      for one take without changing the watch.",
     "- Pick a watch, then Listen, Positions Test, Dynamic Poise Test, Power Reserve Test or \
-     Complication Test: each is a new take on the microphone, saved into the watch when it stops. \
-     Test Plan runs a saved plan's steps one after another on a stand, each step its own take.",
+     Complication Test: each is a new take on the microphone, saved into the watch when it stops.",
+    "- Test Plan runs a saved plan's steps one after another on a stand, each step its own take.",
     "## Photos",
     "- Add Photos… copies photos of the picked watch into its folder, each kept as it is \
      (JPEG, PNG, TIFF, or HEIC as an iPhone takes them).",
