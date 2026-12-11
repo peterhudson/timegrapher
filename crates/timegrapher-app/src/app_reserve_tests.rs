@@ -2755,6 +2755,18 @@ fn cycling_the_positions_tests_list_follows_its_menu() {
     let ten = app.reserve_cycle_positions(&RunDownPositions::CycleList);
     let want: Vec<_> = crate::guided::TEN_ORDER.iter().map(|p| p.core()).collect();
     assert_eq!(ten, want);
+    // My List: its named positions, in its order, its other stops left
+    // out (#3116).
+    use timegrapher_core::session::Position as Core;
+    use timegrapher_core::stop::Stop;
+    app.my_list.stops = vec![
+        Stop::Position(Core::H6),
+        Stop::Dial { quarters: 1 },
+        Stop::Position(Core::CH),
+    ];
+    app.bench.test.positions_list = crate::guided::List::Mine;
+    let mine = app.reserve_cycle_positions(&RunDownPositions::CycleList);
+    assert_eq!(mine, [Core::H6, Core::CH]);
 }
 
 /// The line before a run names the position the stand turns the watch to

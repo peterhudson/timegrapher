@@ -50,6 +50,7 @@ fn the_full_wind_tests_offered_are_those_from_12_to_36_hours_ago() {
                 beat_error_source: None,
                 ses: timegrapher_core::session::FigureSes::NONE,
             }],
+            stops: Vec::new(),
         };
         std::fs::write(take.join(RESULTS_FILE), f.to_json()).unwrap();
     };
@@ -95,6 +96,7 @@ fn a_full_wind_choice_says_when_and_what_it_measured() {
         settle_s: None,
         measure_s: None,
         positions: vec![row("DU")],
+        stops: Vec::new(),
     };
     assert_eq!(
         choice_text(&f, Default::default()),
@@ -147,7 +149,13 @@ fn drawn_with(
                     20.0,
                     false,
                     None,
-                    ("Current Position", false, [true; 3], false, List::Six),
+                    (
+                        "Current Position",
+                        false,
+                        [true; 3],
+                        false,
+                        (List::Six, "Dial Up"),
+                    ),
                 );
             });
         });
@@ -1224,7 +1232,13 @@ fn drawn_empty(info: bool) -> Vec<String> {
         };
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let card = ("Current Position", info, [true; 3], false, List::Six);
+                let card = (
+                    "Current Position",
+                    info,
+                    [true; 3],
+                    false,
+                    (List::Six, "Dial Up"),
+                );
                 pane(
                     ui, None, None, None, None, None, None, 20.0, false, None, card,
                 );
@@ -1293,6 +1307,7 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         wind_h: None,
         against: None,
         listened: false,
+        stops: Vec::new(),
     };
     let later = FullWind {
         began_unix: full.began_unix + 24.5 * 3600.0,
@@ -1346,6 +1361,7 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
         wind_h: None,
         against: None,
         listened: false,
+        stops: Vec::new(),
     };
     let later = FullWind {
         wind_h: Some(24.5),
@@ -1366,7 +1382,7 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
 }
 
 /// Six positions, 10 s each, read from one synthetic watch.
-fn six_readings() -> Vec<Reading> {
+pub(super) fn six_readings() -> Vec<Reading> {
     let cfg = SynthConfig {
         duration_s: 61.0,
         rate_s_per_day: 3.0,
@@ -2044,7 +2060,13 @@ fn a_click_on_the_banner_never_scrolls_the_pane() {
         let mut action = None;
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let card = ("Current Position", false, [true; 3], false, List::Six);
+                let card = (
+                    "Current Position",
+                    false,
+                    [true; 3],
+                    false,
+                    (List::Six, "Dial Up"),
+                );
                 action = pane(
                     ui,
                     Some(&test),
@@ -2238,6 +2260,7 @@ fn wound(wind_h: f64) -> Option<(FullWind, f64)> {
         settle_s: None,
         measure_s: None,
         positions: Vec::new(),
+        stops: Vec::new(),
     };
     Some((full, wind_h))
 }
@@ -2781,7 +2804,7 @@ fn a_test_of_ten_runs_its_ten_stops() {
 
 /// Ten synthetic readings in Ten's order, each 10 s of one watch, the
 /// later ones running faster.
-fn ten_readings() -> Vec<Reading> {
+pub(super) fn ten_readings() -> Vec<Reading> {
     let mut six = six_readings();
     let more: Vec<Reading> = six.iter().take(4).cloned().collect();
     six.extend(more);
@@ -2924,11 +2947,11 @@ fn a_ten_tests_pane_report_and_csv_agree() {
 fn the_pane_names_the_list_the_next_test_runs() {
     let none = (false, false, false);
     assert_eq!(
-        about_text_for(None, None, none, List::Ten),
+        about_text_for(None, None, none, (List::Ten, "Dial Up")),
         "New Test leads you through the ten positions."
     );
     assert_eq!(
-        about_text_for(None, None, none, List::Six),
+        about_text_for(None, None, none, (List::Six, "Dial Up")),
         "New Test leads you through the six positions."
     );
     let mut t = Test::of_list(List::Ten);
@@ -2942,7 +2965,7 @@ fn the_pane_names_the_list_the_next_test_runs() {
     };
     let full = t.kept(&about).expect("a Positions Test keeps its results");
     assert_eq!(
-        about_text_for(None, Some(&full), none, List::Six),
+        about_text_for(None, Some(&full), none, (List::Six, "Dial Up")),
         "Start Test runs the ten positions again and sets them against these results."
     );
 }

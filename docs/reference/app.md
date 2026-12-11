@@ -873,7 +873,7 @@ listening stops once asked): the pane shows, the Position card reads Dial
 Up, where the test begins, and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
-Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **6 | 10** switch (no label in the row; "Positions" where it folds under "…") picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. For a
+Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A list holding typed angles is kept, but My List is greyed in the menu until typed angles can be measured. For a
 watch, **Wind** picks **Full Wind** (just after winding) or **24 Hours
 After**, set against a full-wind test picked each time in **Compare
 With**: it lists the watch's own full-wind tests from 12 to 36 hours ago,
@@ -1487,7 +1487,7 @@ Every pane reads the take as any other.
 station, the toolbar's "Runs in …" line becomes a **Positions** menu:
 "Current Position Only (DU)" (today's run, the default, naming the card's
 position), "Cycle DU DD CD CL CU CR", "Cycle the Positions Test's List"
-(the six or ten its Positions menu picks), the positions last chosen, then **Choose Positions…**. Without a
+(the six or ten its Positions menu picks, or My List's named positions), the positions last chosen, then **Choose Positions…**. Without a
 stand the line stays as above. The menu is kept in the settings (none for
 Current Position Only; a choice a build can't read is Current Position
 Only). Choose Positions… is a sheet: its first line, "The positions the

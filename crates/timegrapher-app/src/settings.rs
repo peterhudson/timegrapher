@@ -89,6 +89,12 @@ pub struct Settings {
     /// later one kept a list this build can't read.
     #[serde(deserialize_with = "kept_list")]
     pub positions_list: crate::guided::List,
+    /// My List's stops, in order (#3062, step A1c): named positions and
+    /// typed angles, as core stores a `Stop`. Kept as written: a list
+    /// this build can't read (a later build's stop) is written back as it
+    /// was until a list is saved here (Felix 49), and never stops the
+    /// other settings being read. Empty where an older app kept none.
+    pub my_list: serde_json::Value,
     /// Calibres the watchmaker entered by hand, as earlier versions kept
     /// them: read once and moved to the user calibre file, never written.
     pub custom_calibres: Vec<CustomCalibre>,
@@ -368,6 +374,7 @@ impl Default for Settings {
             ten_positions: false,
             reserve_positions: None,
             positions_list: crate::guided::List::Six,
+            my_list: serde_json::Value::Array(Vec::new()),
             custom_calibres: Vec::new(),
             recent_calibres: Vec::new(),
             short_added: Vec::new(),

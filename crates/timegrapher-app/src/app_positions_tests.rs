@@ -895,6 +895,7 @@ fn a_ready_test_finds_the_picked_watchs_full_wind() {
             beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
             ses: timegrapher_core::session::FigureSes::NONE,
         }],
+        stops: Vec::new(),
     };
     std::fs::write(take.join(guided::RESULTS_FILE), full.to_json()).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -966,6 +967,7 @@ fn full_wind_named(watch: &str) -> guided::FullWind {
         settle_s: None,
         measure_s: None,
         positions: Vec::new(),
+        stops: Vec::new(),
     }
 }
 
@@ -1116,6 +1118,7 @@ fn a_ready_tests_full_wind_search_sees_the_time_and_the_takes() {
             beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
             ses: timegrapher_core::session::FigureSes::NONE,
         }],
+        stops: Vec::new(),
     };
     std::fs::write(take.join(guided::RESULTS_FILE), full.to_json()).unwrap();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);

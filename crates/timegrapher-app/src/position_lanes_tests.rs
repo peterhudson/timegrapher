@@ -37,6 +37,7 @@ fn halves() -> FullWind {
         wind_h: None,
         against: None,
         listened: false,
+        stops: Vec::new(),
     };
     FullWind {
         began_unix: full.began_unix + 24.1 * 3600.0,
@@ -104,7 +105,13 @@ fn drawn_along(
                     20.0,
                     true,
                     None,
-                    ("Current Position", false, [true; 3], false, List::Six),
+                    (
+                        "Current Position",
+                        false,
+                        [true; 3],
+                        false,
+                        (List::Six, "Dial Up"),
+                    ),
                 );
             });
         }));
@@ -345,7 +352,13 @@ fn the_lane_worked_on_is_lit_in_every_chart() {
                         20.0,
                         true,
                         None,
-                        ("Current Position", false, [true; 3], false, List::Six),
+                        (
+                            "Current Position",
+                            false,
+                            [true; 3],
+                            false,
+                            (List::Six, "Dial Up"),
+                        ),
                     );
                 });
             }));

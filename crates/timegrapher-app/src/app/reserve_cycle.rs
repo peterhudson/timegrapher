@@ -95,10 +95,18 @@ impl TimegrapherApp {
     /// core's one rule ([`RunDownPositions::positions`]).
     pub(super) fn reserve_cycle_positions(&self, p: &RunDownPositions) -> Vec<CorePosition> {
         // The Positions Test's list, six or ten, as its Positions menu
-        // sets it (A1b, #3091).
-        let list: Vec<CorePosition> = (self.bench.test.positions_list.order().iter())
-            .map(|q| q.core())
-            .collect();
+        // sets it (A1b, #3091), or My List's named positions (#3116): a
+        // stand turns a cycle only to named positions, so its other stops
+        // are left out.
+        let list: Vec<CorePosition> = match self.bench.test.positions_list {
+            guided::List::Mine => (self.my_list.stops.iter())
+                .filter_map(|s| match s {
+                    timegrapher_core::stop::Stop::Position(p) => Some(*p),
+                    _ => None,
+                })
+                .collect(),
+            l => l.order().iter().map(|q| q.core()).collect(),
+        };
         p.positions(self.bench.take.position.core(), &list)
     }
 

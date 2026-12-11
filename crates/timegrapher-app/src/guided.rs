@@ -94,6 +94,24 @@ pub struct FullWind {
     /// that read failed (#1958). Absent when they are the take's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub listened: bool,
+    /// The stops of a test of My List, in its order (#3062, step A1c):
+    /// its 24 hour half runs them again. Absent for the six or ten, and
+    /// from every file saved before; read as absent where this build
+    /// can't read them (a later build's stop), so the file still opens
+    /// and its positions are the list (Felix 49).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "kept_stops"
+    )]
+    pub stops: Vec<Stop>,
+}
+
+/// A results file's `stops`, none where this build can't read them.
+fn kept_stops<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Stop>, D::Error> {
+    use serde::Deserialize;
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// One position's figures from the full-wind test.
@@ -125,8 +143,12 @@ pub fn unix_now() -> f64 {
 
 impl FullWind {
     /// The list its test ran, which its 24 hour half runs too (#3062,
-    /// step A1b): Ten when it kept a 45° stop.
+    /// step A1b): My List where it kept its stops, else Ten when it kept
+    /// a 45° stop.
     pub fn list(&self) -> List {
+        if !self.stops.is_empty() {
+            return List::Mine;
+        }
         List::holding(
             self.positions
                 .iter()
@@ -270,25 +292,34 @@ pub enum List {
     #[default]
     Six,
     Ten,
+    /// The user's own stops, kept in the settings apart from this choice
+    /// (step A1c): a test of them is [`Test::of_stops`].
+    #[serde(rename = "my_list")]
+    Mine,
 }
 
 impl List {
+    /// The lists the app gives; My List is the user's.
     pub const ALL: [List; 2] = [List::Six, List::Ten];
 
-    /// Its name in the Positions menu.
+    /// Its name in words, as the help and New Take say it.
     pub fn name(self) -> &'static str {
         match self {
             List::Six => "Six",
             List::Ten => "Ten",
+            List::Mine => "My List",
         }
     }
 
-    /// Its segment on the Positions Test's 6 | 10 switch, as the Current
-    /// Position card's.
+    /// Its label in the Positions menu, its count in digits as the
+    /// Current Position card's 6 | 10 says it: one word for each choice,
+    /// and the row keeps to 1000 pt on 10 (Hugh 168). Words in a sentence
+    /// use [`List::name`].
     pub fn digits(self) -> &'static str {
         match self {
             List::Six => "6",
             List::Ten => "10",
+            List::Mine => "My List",
         }
     }
 
@@ -299,16 +330,19 @@ impl List {
         let what = match self {
             List::Six => "The six positions",
             List::Ten => "The six positions and the four 45° stops between them",
+            List::Mine => "The stops of My List",
         };
         let codes: Vec<&str> = self.order().iter().map(|p| p.code_in(names)).collect();
         format!("{what}, in this order: {}", codes.join(", "))
     }
 
-    /// The positions it measures, in order.
+    /// The positions it measures, in order; none for My List, whose
+    /// stops are the user's ([`Test::of_stops`]).
     pub fn order(self) -> &'static [Position] {
         match self {
             List::Six => &ORDER,
             List::Ten => &TEN_ORDER,
+            List::Mine => &[],
         }
     }
 
@@ -438,9 +472,11 @@ pub struct Test {
     /// one position three times.
     stops: Vec<Stop>,
     /// The named position of each stop, in order. Every stop is one: My
-    /// List's typed angles (step A1c) and the 12 and 16 poise stops (A2)
+    /// List's typed angles (step A1d) and the 12 and 16 poise stops (A2)
     /// bring stops that are not.
     order: Vec<Position>,
+    /// The Positions Test's list it runs: Six for the other tests.
+    list: List,
     pub bph_set: Option<u32>,
     /// The lift angle the readings are read at, for setting them against
     /// a full-wind test read at another (#1884).
@@ -536,6 +572,7 @@ impl Test {
             kind: Kind::Positions,
             stops: ORDER.iter().map(|p| p.core().into()).collect(),
             order: ORDER.to_vec(),
+            list: List::Six,
             bph_set: None,
             lift_deg: None,
             step: 0,
@@ -560,9 +597,36 @@ impl Test {
         }
     }
 
-    /// A Positions Test of `list`'s positions, in its order.
+    /// A Positions Test of `list`'s positions, in its order: Six or
+    /// Ten (My List's are [`Test::of_stops`]).
     pub fn of_list(list: List) -> Self {
-        Test::new().over(list.order().to_vec())
+        Test {
+            list,
+            ..Test::new()
+        }
+        .over(list.order().to_vec())
+    }
+
+    /// A Positions Test of My List's `stops`, in its order (#3062, step
+    /// A1c). None for no stops, or for a list holding typed angles, which
+    /// can't be measured yet (step A1d).
+    pub fn of_stops(stops: &[Stop]) -> Option<Self> {
+        let order: Vec<Position> = stops
+            .iter()
+            .map(|s| s.position().and_then(Position::of_core))
+            .collect::<Option<_>>()?;
+        (!order.is_empty()).then(|| {
+            Test {
+                list: List::Mine,
+                ..Test::new()
+            }
+            .over(order)
+        })
+    }
+
+    /// The Positions Test's list it runs.
+    pub fn list(&self) -> List {
+        self.list
     }
 
     /// The same test over `order`, a stop for each.
@@ -684,10 +748,11 @@ impl Test {
     }
 
     /// The same positions again, after the full-wind test `full`, with
-    /// the watch neither wound nor worn since: the six, or ten where it
-    /// measured a 45° stop ([`List::holding`]).
+    /// the watch neither wound nor worn since: My List's stops it kept,
+    /// else the six, or ten where it measured a 45° stop
+    /// ([`List::holding`]).
     pub fn after(full: FullWind) -> Self {
-        let mut t = Test::of_list(full.list());
+        let mut t = Test::of_stops(&full.stops).unwrap_or_else(|| Test::of_list(full.list()));
         let h = timegrapher_core::full_wind::hours_since(full.began_unix, t.began_unix);
         t.full = Some((full, h.max(0.1)));
         t
@@ -730,6 +795,11 @@ impl Test {
             wind_h: self.wind_h(),
             against: self.full.as_ref().map(|f| Box::new(f.0.clone())),
             listened: self.listened(),
+            stops: if self.list == List::Mine {
+                self.stops.clone()
+            } else {
+                Vec::new()
+            },
         })
     }
 
@@ -1309,6 +1379,10 @@ fn turn_title(test: &Test, i: usize) -> String {
             p.name_in(test.names),
             p.code_in(test.names)
         ),
+        (None, Kind::Positions) if test.list == List::Mine => match test.order().len() {
+            1 => "The test's one stop measured".to_string(),
+            n => format!("All {n} stops measured"),
+        },
         (None, Kind::Positions) => format!(
             "All {} positions measured",
             List::holding(test.order().iter().copied())
@@ -2303,7 +2377,7 @@ pub fn pane(
     settle_s: f64,
     watch: bool,
     note: Option<&str>,
-    (card, info, shown, ready, list): (&str, bool, [bool; 3], bool, List),
+    (card, info, shown, ready, list): (&str, bool, [bool; 3], bool, (List, &str)),
 ) -> Option<Action> {
     // When the banner comes or goes (a test starts, stops or finishes),
     // the pane starts again from its top, not where it was scrolled.
@@ -2337,7 +2411,8 @@ pub fn pane(
         note,
         card,
         ready,
-        list,
+        list: list.0,
+        first: list.1,
     };
     let lines = body.lines(shown);
     let mut action = None;
@@ -2365,6 +2440,8 @@ struct Body<'a> {
     ready: bool,
     /// The list the next Positions Test runs (#3062).
     list: List,
+    /// Its first stop's name, where a test set up by New Test begins.
+    first: &'a str,
 }
 
 impl Body<'_> {
@@ -2420,7 +2497,7 @@ impl Body<'_> {
             self.test,
             self.earlier,
             (self.watch, self.saved.is_some(), self.ready),
-            self.list,
+            (self.list, self.first),
         );
         if !about.is_empty() {
             ui.add(egui::Label::new(RichText::new(about).color(pal.text_secondary)).wrap());
@@ -2652,26 +2729,31 @@ fn about_text(
     test: Option<&Test>,
     earlier: Option<&FullWind>,
     flags: (bool, bool, bool),
-) -> &'static str {
-    about_text_for(test, earlier, flags, List::Six)
+) -> std::borrow::Cow<'static, str> {
+    about_text_for(test, earlier, flags, (List::Six, "Dial Up"))
 }
 
 /// [`about_text`] naming `list`, the list the next test runs: the menu's,
-/// or with full-wind results loaded, theirs (Walter 195).
+/// or with full-wind results loaded, theirs (Walter 195), and `first`,
+/// the name of the stop a test set up by New Test begins in (Walter 204).
 fn about_text_for(
     test: Option<&Test>,
     earlier: Option<&FullWind>,
     (watch, saved, ready): (bool, bool, bool),
-    list: List,
-) -> &'static str {
-    match (test, earlier) {
+    (list, first): (List, &str),
+) -> std::borrow::Cow<'static, str> {
+    let text = match (test, earlier) {
         (None, None) if saved => "",
         (None, None) if ready => {
-            "Wind the watch, then press Start Test on the Listen card. It begins in Dial Up."
+            return format!(
+                "Wind the watch, then press Start Test on the Listen card. It begins in {first}."
+            )
+            .into();
         }
         (None, None) => match list {
             List::Six => "New Test leads you through the six positions.",
             List::Ten => "New Test leads you through the ten positions.",
+            List::Mine => "New Test leads you through the stops of My List.",
         },
         (None, Some(e)) => match e.list() {
             List::Six => {
@@ -2679,6 +2761,10 @@ fn about_text_for(
             }
             List::Ten => {
                 "Start Test runs the ten positions again and sets them against these results."
+            }
+            List::Mine => {
+                "Start Test runs the same stops again, in the same order, and sets them against \
+                 these results."
             }
         },
         (Some(t), _) if t.readings.iter().any(|r| !r.is_empty()) && t.full.is_none() && watch => {
@@ -2690,7 +2776,8 @@ fn about_text_for(
                  Results for 24 Hours\u{2026} on the toolbar. \"?\" has the steps."
         }
         _ => "",
-    }
+    };
+    text.into()
 }
 
 /// How long each position settles and is measured, and how to read and
@@ -2799,7 +2886,7 @@ fn table_in(readings: &[Reading], kind: Kind, order: &[Position]) -> Table {
 /// kept.
 pub fn kept_table(full: &FullWind) -> Table {
     let figures = kept_figures(full);
-    table_of_over(&figures, Vec::new(), Kind::Positions, kept_order(&figures))
+    table_of_over(&figures, Vec::new(), Kind::Positions, &kept_order(full))
 }
 
 /// [`kept_table`] with its rows in `order`, the rows of the table it sits
@@ -2809,12 +2896,21 @@ pub fn kept_table(full: &FullWind) -> Table {
 pub fn kept_table_in(full: &FullWind, order: &[session::Position]) -> Table {
     let mut figures = kept_figures(full);
     figures.sort_by_key(|f| order.iter().position(|&p| p == f.0).unwrap_or(order.len()));
-    table_of_over(&figures, Vec::new(), Kind::Positions, kept_order(&figures))
+    table_of_over(&figures, Vec::new(), Kind::Positions, &kept_order(full))
 }
 
-/// The positions a saved test with `figures` ran: the six, or ten where
-/// it measured a 45° stop ([`List::holding`]).
-fn kept_order(figures: &[SourcedFigures]) -> &'static [Position] {
+/// The positions saved test `full` ran: My List's stops it kept, else
+/// the six, or ten where it measured a 45° stop ([`List::holding`]).
+fn kept_order(full: &FullWind) -> Vec<Position> {
+    match Test::of_stops(&full.stops) {
+        Some(t) => t.order,
+        None => held_order(&kept_figures(full)).to_vec(),
+    }
+}
+
+/// The positions a test with `figures` ran: the six, or ten where it
+/// measured a 45° stop ([`List::holding`]).
+fn held_order(figures: &[SourcedFigures]) -> &'static [Position] {
     List::holding(figures.iter().filter_map(|f| Position::of_core(f.0))).order()
 }
 
@@ -3199,7 +3295,7 @@ pub fn saved_export_text(s: &FullWind, about: &About, sep: char) -> String {
     let earlier = full.as_ref().map(|f| earlier_of(f, s.lifts()));
     let figures = kept_figures(s);
     let order = csv_report::order_of(&figures);
-    let list = cores(kept_order(&figures));
+    let list = cores(&kept_order(s));
     csv_report::positions_listed(&head, &figures, &[], earlier, (&order, &list), sep)
 }
 
@@ -3220,7 +3316,7 @@ pub fn saved_report_text(
     let order: Vec<session::Position> = figures.iter().map(|f| f.0).collect();
     let full = saved_full(s);
     let earlier = full.as_ref().map(|f| earlier_of(f, s.lifts()));
-    let list = cores(kept_order(&figures));
+    let list = cores(&kept_order(s));
     text_report::positions_listed(&header, &figures, earlier, (&order, &list), &[])
 }
 
@@ -3270,7 +3366,7 @@ pub fn kept_rows_text(readings: &[Reading], kind: Kind, about: &About, sep: char
     }
     let figures = text_report::figures(readings);
     let order = csv_report::order_of(&figures);
-    let list = cores(kept_order(&figures));
+    let list = cores(held_order(&figures));
     csv_report::positions_listed(&head, &figures, readings, None, (&order, &list), sep)
 }
 
@@ -3385,7 +3481,7 @@ pub fn kept_report_text(
     match kind {
         Kind::Positions => {
             let figures = text_report::figures(readings);
-            let kept = kept_order(&figures);
+            let kept = held_order(&figures);
             let list = cores(kept);
             // The six's rows in the card's order (#1705); another list's in
             // its own.
@@ -3509,6 +3605,10 @@ pub fn csv_dialog(kind: Kind, watch: &str, dir: &std::path::Path) -> rfd::FileDi
 #[cfg(test)]
 #[path = "guided/wash_tests.rs"]
 mod wash_tests;
+
+#[cfg(test)]
+#[path = "guided_mine_tests.rs"]
+mod mine_tests;
 
 #[cfg(test)]
 #[path = "guided_tests.rs"]

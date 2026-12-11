@@ -78,6 +78,7 @@ mod heard_line;
 pub(crate) mod mac_menu;
 mod masks;
 mod menus;
+mod my_list;
 mod new_take;
 mod no_beat_stop;
 mod pane_export;
@@ -1617,6 +1618,8 @@ pub struct TimegrapherApp {
     stands: stand_row::Stands,
     /// The test plans kept, app-wide, and the Edit Plan sheet (#3062).
     plans: test_plan_pane::Plans,
+    /// My List: the Positions Test's own stops, and its sheet (#3062).
+    my_list: my_list::MyList,
     /// Set Up the Microphone is open (the first launch).
     setup_sheet: bool,
     /// Set Up the Microphone has tried listening once.
@@ -1715,6 +1718,7 @@ impl TimegrapherApp {
             ten_positions: self.bench.test.ten_positions,
             reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
             positions_list: self.bench.test.positions_list,
+            my_list: self.my_list.kept(),
             positions_measure_s: self.bench.test.guided_measure_s,
             // Drop legacy entries only after their user-catalogue save succeeds.
             custom_calibres: self.cal.pending_legacy().to_vec(),
@@ -1756,6 +1760,7 @@ impl TimegrapherApp {
             ten_positions,
             reserve_positions,
             positions_list,
+            my_list,
             custom_calibres,
             recent_calibres,
             short_added,
@@ -1782,6 +1787,12 @@ impl TimegrapherApp {
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
         self.bench.test.reserve_positions = reserve_positions.unwrap_or(RunDownPositions::Current);
         self.bench.test.positions_list = positions_list;
+        self.my_list = my_list::MyList::of_kept(my_list);
+        // My List kept picked but unable to run (empty, or a later
+        // build's stops this one can't read) opens on Six.
+        if positions_list == guided::List::Mine && self.my_list.why_not().is_some() {
+            self.bench.test.positions_list = guided::List::Six;
+        }
         (self.library_dir, self.watches_view.watch_list_shows) = (library, watch_list_shows);
         (self.watches_view.folded, self.position_names) = (folded.into_iter().collect(), names);
         (self.check_at_start, self.keep_awake) = (check_updates, keep_awake);
@@ -1858,6 +1869,7 @@ impl TimegrapherApp {
             stations: vec![Station::default()],
             stands: Default::default(),
             plans: Default::default(),
+            my_list: Default::default(),
             setup_sheet: false,
             setup_tried: false,
             awake_fault: None,
@@ -3108,6 +3120,7 @@ impl eframe::App for TimegrapherApp {
         self.stop_plan_dialog(ctx);
         self.plan_sheet_dialog(ctx);
         self.choose_positions_dialog(ctx);
+        self.my_list_dialog(ctx);
         self.open_ask_dialog(ctx);
         self.setup_sheet_dialog(ctx);
         self.take_ask_dialog(ctx);
