@@ -476,6 +476,7 @@ impl SetUp {
                 // Set Up goes back to Match.
                 if self.read_zero(role).is_none() {
                     self.matched = false;
+                    self.lapsed = false;
                 }
                 return Err(e);
             }
@@ -768,6 +769,7 @@ impl SetUp {
         }
         self.keep(|kept| kept.keep_limits(&limits))?;
         self.matched = false;
+        self.lapsed = false;
         // The tilt first, then level, so the rotation turns with the tilt
         // at 0 (the move order of a test's turn).
         let level = Target::Angles {

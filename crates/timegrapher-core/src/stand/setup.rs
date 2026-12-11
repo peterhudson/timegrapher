@@ -202,13 +202,12 @@ pub fn rest_pose() -> Pose {
     }
 }
 
-/// Why Set Up goes back to Match when a servo stopped being followed;
-/// `rest` is 6D as the user names positions.
+/// Why the jogs wait for the person's confirm when a servo stopped being
+/// followed; `rest` is 6 down as the user names positions.
 fn not_followed(rest: &str) -> String {
     format!(
         "the stand wasn't followed for a moment, so its cable wind isn't known: jog the rotation \
-         back to {rest} the way it came, with the tilt cable wrapped round nothing, then match it \
-         again (Match)"
+         back to {rest} the way it came, with the tilt cable wrapped round nothing, then say so"
     )
 }
 
@@ -253,6 +252,10 @@ pub struct SetUp {
     /// Matched (or teaching started) in this sheet: the jogs are free,
     /// and the angles are the cable winds followed from there.
     matched: bool,
+    /// Matched in this sheet until following lapsed: the person's
+    /// confirm of where the stand is takes it up again, so the jogs are
+    /// free as they were (Walter 211 on #3145).
+    lapsed: bool,
     /// My Stand Is Built Differently pressed: positions are taught.
     teaching: bool,
     /// The rotation's reach recorded in this sheet so far, anticlockwise
@@ -295,6 +298,7 @@ impl SetUp {
             id,
             store,
             matched: false,
+            lapsed: false,
             teaching: false,
             reaching: [None; 2],
             reach_step: false,
@@ -340,6 +344,7 @@ impl SetUp {
         match (self.bench.wind(ids[0]), self.bench.wind(ids[1])) {
             (Some(r), Some(t)) => Ok([r, t]),
             _ => {
+                self.lapsed = self.matched;
                 self.matched = false;
                 Err(not_followed(&self.rest()))
             }
@@ -426,6 +431,7 @@ impl SetUp {
         // The stand matches again before Check and Limits, or is taught
         // again.
         self.matched = false;
+        self.lapsed = false;
         self.teaching = false;
         Ok(())
     }
@@ -610,6 +616,7 @@ impl SetUp {
         self.bench.set_wind(s.rotation.bus_id, 0)?;
         self.bench.set_wind(s.tilt.bus_id, 0)?;
         self.matched = true;
+        self.lapsed = false;
         self.teaching = false;
         Ok(())
     }
@@ -729,7 +736,20 @@ impl SetUp {
                 self.bench.confirm_wind(id)?;
             }
         }
+        self.take_up_match(&s);
         Ok(())
+    }
+
+    /// After a confirm: a stand matched in this sheet before following
+    /// lapsed is matched again once both cable winds are known.
+    fn take_up_match(&mut self, s: &StandSettings) {
+        let known = [s.rotation.bus_id, s.tilt.bus_id]
+            .iter()
+            .all(|&id| self.bench.wind(id).is_some());
+        if self.lapsed && known {
+            self.matched = true;
+            self.lapsed = false;
+        }
     }
 
     /// The person jogged the stand to 6 down (or, on a stand built
@@ -759,6 +779,7 @@ impl SetUp {
         for id in ids {
             self.bench.set_wind(id, 0)?;
         }
+        self.take_up_match(&s);
         Ok(())
     }
 }

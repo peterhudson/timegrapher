@@ -417,3 +417,38 @@ fn a_held_jog_is_seen_at_every_step() {
     assert!(seen.windows(2).all(|w| w[1] > w[0]), "{seen:?}");
     assert_eq!(seen.last().copied(), Some(rotation(&s)));
 }
+
+/// Walter 211 on #3145: following lapsed on the Reach step with the zero
+/// a count past the seam; jogged back to 6 down and confirmed there, the
+/// rotation must jog both ways again, not be refused anticlockwise as a
+/// servo not set up.
+#[test]
+fn confirmed_at_6_down_after_a_lapse_it_jogs_both_ways() {
+    let p = scratch("lapse-seam");
+    let (bus, mut s) = matched([2048, 1], &p);
+    s.reach_step(true);
+    for _ in 0..3 {
+        assert!(s.jog(Role::Rotation, 1.0).unwrap());
+    }
+    s.bench
+        .controller()
+        .skip(std::time::Duration::from_millis(300));
+    assert!(s.jog(Role::Rotation, 1.0).is_err());
+    assert!(s.wind_not_known().is_some());
+    // Guarded jogs back, by the servo's own counts, to 6 down.
+    let raw = |bus: &SharedSim| {
+        let b = bus.bus();
+        (b.position(HIGH).unwrap() + b.offset(HIGH).unwrap()) % 4096
+    };
+    while raw(&bus) != 1 {
+        let step = if raw(&bus) > 12 { -1.0 } else { -0.1 };
+        s.jog(Role::Rotation, step).unwrap();
+    }
+    s.confirm_zero().unwrap();
+    assert_eq!(s.wind_not_known(), None);
+    assert!(s.jog(Role::Rotation, -1.0).unwrap());
+    assert!(rotation(&s) < -0.9, "{}", rotation(&s));
+    assert!(s.jog(Role::Rotation, 1.0).unwrap());
+    assert!(s.jog(Role::Rotation, 1.0).unwrap());
+    assert!(rotation(&s) > 0.9, "{}", rotation(&s));
+}

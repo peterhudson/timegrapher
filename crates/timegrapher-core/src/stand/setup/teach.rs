@@ -330,6 +330,7 @@ impl SetUp {
             kept.teaching = false;
         })?;
         self.matched = false;
+        self.lapsed = false;
         self.teaching = false;
         self.bench.centre(s.tilt.bus_id)?;
         self.bench.centre(s.rotation.bus_id)?;
