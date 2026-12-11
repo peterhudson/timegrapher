@@ -52,17 +52,19 @@ sheet for the plan picked, titled **Edit Plan**.
 | **Positions Test** | **Full Wind** or **24 Hours After** | A Positions Test ([chapter 20](20-positions-test.md)) with the Positions Test pane's own Settle and Each Position. A 24 Hours After step waits until 24 hours after Start Plan, and needs a Full Wind step before it in the plan to compare with. |
 | **Dynamic Poise** | **8**, **12** or **16** stops | A Dynamic Poise Test ([chapter 20b](20b-dynamic-poise-test.md)). |
 | **Hold a Position** | A position, and **1 h**, **2 h**, **4 h**, **8 h**, **12 h** or until 24 h after winding | The stand turns the watch to the position and the app listens there for that long. |
-| **Run Down** | The current position only, or cycling through positions | Listens until the watch stops. Steps after it never start. |
+| **Run Down** | **Current Position Only**, **Cycle DU DD CD CL CU CR** or **Cycle the Positions Test's List** | A Power Reserve Test ([chapter 21](21-power-reserve-test.md)). Cycling, the stand turns the watch through the positions in turn, one Settle and Each Position in each, only while the watch is heard. Listens until the watch stops. Steps after it never start. |
 
-**Not yet:** this build runs Positions Test, Hold a Position and 8-stop
-Dynamic Poise steps. A plan with a Run Down, or a Dynamic Poise of 12 or
-16 stops, can be made and kept, but **Start Plan** stays greyed and its
-hover says so.
+**Not yet:** this build runs Positions Test, Hold a Position, Run Down and
+8-stop Dynamic Poise steps. A plan with a Dynamic Poise of 12 or 16 stops
+can be made and kept, but **Start Plan** stays greyed and its hover says
+so.
 
 ## Running a Plan
 
-1. Pick the watch in the Watches view, show the Test Plan pane, pick the
-   plan and press **New Test**.
+1. Pick the watch in the Watches view and press **Test Plan** under
+   **New Take** (with several stations, pick the one with the stand), or
+   show the Test Plan pane and press **New Test**. Pick the plan in the
+   pane's **Plan** menu.
 2. Wind the watch fully and put it in the stand's clamp.
 3. Press **Start Plan** on the Listen card. The watch counts as fully
    wound from that moment.
@@ -72,6 +74,9 @@ hover says so.
 5. Each step keeps its own take in the watch. The watch's folder also
    keeps a record of the run: when each step began and ended (a step Stop Plan ended has only the run's stop time), and which
    take it kept.
+   In the Watches view, the run's takes sit under one row: when the
+   plan started, how many steps are done and the plan's name. Click the
+   row to show or hide them.
 
 - **Start Plan** is greyed, its hover saying why, with no stand picked
   for the station, a 24 Hours After step with no Full Wind step before

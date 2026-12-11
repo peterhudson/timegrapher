@@ -19,11 +19,9 @@
 //! visits, and the position of every pause and of the stop, into the
 //! run's results.
 
-// The Power Reserve pane turns through positions in #3062's step A5;
-// until then the cycle is called by its tests alone.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use super::{Ending, Heard, Results, Visit, PAUSE_S, RUN_GAP_BEATS};
+use crate::figure_text::duration_text;
+use crate::position_names::PositionNames;
 use crate::session::Position;
 use serde::{Deserialize, Serialize};
 
@@ -48,9 +46,41 @@ pub struct Cycled {
     pub stopped_in: Option<String>,
 }
 
+impl Cycled {
+    /// The ended run's cycle in words, for its Info, positions in
+    /// `names` (Hugh 167 on #3114): "The stand turned the watch, 1 min in
+    /// each position after a 20 s settle. The watch stopped in Crown Left
+    /// (CL, 6H)." The positions visited are named once, in the sentence
+    /// before it; the last sentence only where the record names the
+    /// position it stopped in.
+    pub fn text(&self, names: PositionNames) -> String {
+        let mut out = format!(
+            "The stand turned the watch, {} in each position after a {} settle.",
+            duration_text(self.each_s),
+            duration_text(self.settle_s)
+        );
+        if let Some(p) = self.stopped_in.as_deref() {
+            let named = Position::parse(p).map_or_else(|| p.to_string(), |p| p.label_in(names));
+            out += &format!(" The watch stopped in {named}.");
+        }
+        out
+    }
+}
+
+/// Positions given by their codes, joined by spaces (as a cycled run's
+/// `position` keeps them), in `names`: "DU DD 3D" in Hour Down. A code
+/// that names no position stays as it is.
+pub fn codes_in(joined: &str, names: PositionNames) -> String {
+    joined
+        .split_whitespace()
+        .map(|c| Position::parse(c).map_or_else(|| c.to_string(), |p| p.short_in(names)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// What the cycle does next, at the moment asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Next {
+pub enum Next {
     /// Stay: this visit's Settle and Each Position haven't run out.
     Stay,
     /// A turn is due but the watch isn't heard now: wait for it.
@@ -64,7 +94,7 @@ pub(crate) enum Next {
 /// A cycled run as it goes: the positions, the visit length, and where
 /// the stand has been.
 #[derive(Debug, Clone)]
-pub(crate) struct Cycle {
+pub struct Cycle {
     positions: Vec<Position>,
     settle_s: f64,
     each_s: f64,
@@ -78,12 +108,7 @@ impl Cycle {
     /// visit `settle_s` then `each_s` long, whose first visit, in the
     /// first position, began at audio second `at_s`. `None` with no
     /// position.
-    pub(crate) fn start(
-        positions: &[Position],
-        settle_s: f64,
-        each_s: f64,
-        at_s: f64,
-    ) -> Option<Cycle> {
+    pub fn start(positions: &[Position], settle_s: f64, each_s: f64, at_s: f64) -> Option<Cycle> {
         let first = *positions.first()?;
         Some(Cycle {
             positions: positions.to_vec(),
@@ -100,15 +125,15 @@ impl Cycle {
     /// more than [`RUN_GAP_BEATS`] beats old. Beats back after a pause that
     /// ended in this visit (a run of [`super::RUN_BEATS`], as [`Heard`]
     /// takes it) make the next turn due at once.
-    pub(crate) fn next(&self, heard: &Heard, now_s: f64, beat_s: f64) -> Next {
+    pub fn next(&self, heard: &Heard, now_s: f64, beat_s: f64) -> Next {
         let here = self.visits.last().expect("a cycle has a visit");
         let silent_s = heard.last_s.map(|l| now_s - l);
         if silent_s.is_some_and(|s| s >= PAUSE_S) {
             return Next::Held;
         }
-        if self.positions.len() < 2 {
+        let Some(to) = self.target() else {
             return Next::Stay;
-        }
+        };
         let came_back = heard.pauses.last().is_some_and(|p| p.to_s >= here.from_s);
         if !came_back && now_s < here.measure_from_s + self.each_s {
             return Next::Stay;
@@ -116,18 +141,77 @@ impl Cycle {
         if silent_s.is_none_or(|s| s > RUN_GAP_BEATS * beat_s) {
             return Next::Unheard;
         }
-        Next::Turn(self.positions[self.next])
+        Next::Turn(self.positions[to])
+    }
+
+    /// The visits so far, in order: the last one open while the watch is
+    /// there.
+    pub fn visits(&self) -> &[Visit] {
+        &self.visits
+    }
+
+    /// Where the next turn goes, as an index into `positions`: the next in
+    /// the list that isn't the position held now. A turn to the position
+    /// held is no turn, so the list skips it and the visit goes on with no
+    /// new Settle (Norm 193 on #3114). `None` when every position in the
+    /// list is the one held.
+    fn target(&self) -> Option<usize> {
+        let here = &self.visits.last()?.position;
+        let n = self.positions.len();
+        (0..n)
+            .map(|k| (self.next + k) % n)
+            .find(|&i| self.positions[i].common() != here.as_str())
     }
 
     /// The turn [`Cycle::next`] asked for started at audio second
     /// `from_s` (ending the visit before) and arrived at `at_s`.
-    pub(crate) fn turned(&mut self, from_s: f64, at_s: f64) {
+    pub fn turned(&mut self, from_s: f64, at_s: f64) {
         if let Some(v) = self.visits.last_mut() {
             v.to_s = Some(from_s);
         }
-        let p = self.positions[self.next];
-        self.visits.push(visit(p, at_s, self.settle_s));
-        self.next = (self.next + 1) % self.positions.len();
+        let to = self.target().unwrap_or(self.next);
+        self.visits
+            .push(visit(self.positions[to], at_s, self.settle_s));
+        self.next = (to + 1) % self.positions.len();
+    }
+
+    /// The turn [`Cycle::next`] asked for, started at audio second
+    /// `from_s`, failed part way (the stand stopped, its torque off): the
+    /// visit before ends there, and from then on the watch is where the
+    /// stand stopped, in no position the cycle names. The caller turns
+    /// it no more.
+    pub fn lost(&mut self, from_s: f64) {
+        if let Some(v) = self.visits.last_mut() {
+            v.to_s = Some(from_s);
+        }
+    }
+
+    /// The position of the visit under way: `None` once a turn was
+    /// [`Cycle::lost`].
+    pub fn here(&self) -> Option<&str> {
+        let v = self.visits.last()?;
+        v.to_s.is_none().then_some(v.position.as_str())
+    }
+
+    /// The cycle in words while it runs, positions in `names`, as the
+    /// Power Reserve pane's Positions menu names them: "The stand turns
+    /// the watch through DU DD CD CL CU CR, 1 min in each after a 20 s
+    /// settle."
+    pub fn text(&self, names: PositionNames) -> String {
+        let codes: Vec<String> = self.positions.iter().map(|p| p.short_in(names)).collect();
+        format!(
+            "The stand turns the watch through {}, {} in each after a {} settle.",
+            codes.join(" "),
+            duration_text(self.each_s),
+            duration_text(self.settle_s)
+        )
+    }
+
+    /// The position of the last visit: where the stand last held the
+    /// watch, still during the turn after it and after a turn
+    /// [`Cycle::lost`] (Hugh 167 on #3114).
+    pub fn last_held(&self) -> &str {
+        self.visits.last().map_or("", |v| v.position.as_str())
     }
 
     /// The position the watch was in at audio second `t`: the visit
@@ -142,7 +226,7 @@ impl Cycle {
     /// watch was visited in, each once in the order first visited, joined
     /// by spaces, so a reader that knows only `position` names no position
     /// the run never stood in. The whole cycle is `cycle.positions`.
-    pub(crate) fn keep(&self, r: &mut Results) {
+    pub fn keep(&self, r: &mut Results) {
         let codes: Vec<String> = self.positions.iter().map(|p| p.common().into()).collect();
         let mut visited: Vec<&str> = Vec::new();
         for v in &self.visits {

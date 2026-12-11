@@ -360,20 +360,23 @@ under it its calibre, beat rate, lift angle and added fields, with
 **Edit…** and **Add Photos…** at the right. Then, in this order:
 
 - **New Take**: **Listen** (the blue one, the default), **Positions
-  Test**, **Dynamic Poise Test**, **Power Reserve Test** and **Complication
-  Test**, five equal buttons, each with a line under it saying what it
-  does: in one row where the window is wide enough for every name and
-  line to show whole, else as few to a row as that takes, the rows as
-  even as can be (three then two, or two, two and one). Each switches to the Bench and
+  Test**, **Dynamic Poise Test**, **Power Reserve Test**, **Complication
+  Test** and **Test Plan** ("Several tests, on a stand", #3062), six
+  equal buttons, each with a line under it saying what it does: in one
+  row where the window is wide enough for every name and line to show
+  whole, else as few to a row as that takes, the rows as even as can be
+  (three and three, or two, two and two). Test Plan sets the Test Plan
+  pane up on the Bench for the watch, as Positions Test sets its test
+  up. Each switches to the Bench and
   starts a new take on the microphone there, asked about first when
   there is unsaved sound other than a Quick Listen take's, and saved into
   the watch when it stops. With one station, while a take runs on the
-  Bench, the five are greyed out, and the New Take row says "Stop the
+  Bench, the six are greyed out, and the New Take row says "Stop the
   take on the Bench first." at its right; that row is always there, so
   nothing moves. With several stations (#1862), New Take starts on the
   bench on show when it is free, else on the first free station: that
   station's tab shows, with the watch picked on it. Beside New Take's
-  title the row says where it starts, "On Station 1 · A Mic". The five
+  title the row says where it starts, "On Station 1 · A Mic". The six
   are greyed when no station is free ("No station is free. Stop a take,
   or pick a microphone in +."), when a station already listens to the
   watch on show ("Station 1 is listening to this watch.") or has a
@@ -382,8 +385,9 @@ under it its calibre, beat rate, lift angle and added fields, with
   listen there, refuse the same watch with the same words, so one watch
   is never heard on two stations at once (#3109); on a take's own tab New Take moves to a
   free station, and with none free says the take tab's reason. With
-  several stations, **Power Reserve Test** asks **Which station?**: a
-  menu under its button lists every station as "Station 2 · B Mic", one
+  several stations, **Power Reserve Test** and **Test Plan** ask
+  **Which station?** (a plan needs the station with the stand): a
+  menu under the button lists every station as "Station 2 · B Mic", one
   listening, reading a take, with a test set up or with no microphone
   greyed with why ("Station 2 is reading a take.", "Station 3 has no
   microphone. Pick one in Settings › Stations."); a pick opens that
@@ -448,6 +452,20 @@ under it its calibre, beat rate, lift angle and added fields, with
   while a take runs on the Bench. A Positions Test stopped before any
   position was measured shows a dim "—" for its figures, as it has none
   (#2007).
+- **A test plan's takes** sit under one row of their own (#3062): ⏵
+  and when the plan started, with "Running · 2 of 5 steps done",
+  "Stopped · 2 of 5 steps done" or "2 of 5 steps done" after it (nothing
+  once it finished); the plan's name in Position, whole (wrapped when
+  long); dim dashes for Length and the figures, which are each step's
+  own; and the size of its takes ("—" while a step records). Its hover gives each step as the Test
+  Plan pane words it. A click shows its takes under it (⏷), in step
+  order, indented, each tagged "Step <n>", or hides them; closing it
+  drops a take picked there. It stays open while a bench runs the
+  plan, between steps too, and while it holds the take on show or
+  recording. Which takes go together is core's
+  (`plan::takes::rows`): a take whose session file names a run the
+  watch's `plan-runs/` lacks or can't read (moved in from another
+  watch, or added) is listed on its own.
 - **Details**: the fields added to the watch and its notes.
 - **Photos**: a strip of thumbnails (clicking one opens it in the
   computer's own viewer; right-clicking offers **Open**, **Show in
@@ -855,7 +873,7 @@ listening stops once asked): the pane shows, the Position card reads Dial
 Up, where the test begins, and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
-Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **6 | 10** switch (no label in the row; "Positions" where it folds under "…") picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. For a
+Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A list holding typed angles is kept, but My List is greyed in the menu until typed angles can be measured. For a
 watch, **Wind** picks **Full Wind** (just after winding) or **24 Hours
 After**, set against a full-wind test picked each time in **Compare
 With**: it lists the watch's own full-wind tests from 12 to 36 hours ago,
@@ -1464,6 +1482,60 @@ watch still ran", "Reached the 80 h limit while the watch still ran"),
 and, like a Positions Test's take, without its last window's figures,
 which don't stand for the test.
 Every pane reads the take as any other.
+
+**Run-down in several positions** (#3062, pick 2A). With a stand on the
+station, the toolbar's "Runs in …" line becomes a **Positions** menu:
+"Current Position Only (DU)" (today's run, the default, naming the card's
+position), "Cycle DU DD CD CL CU CR", "Cycle the Positions Test's List"
+(the six or ten its Positions menu picks, or My List's named positions: a My List with none greys it, hover "My List has no named position for the stand to turn the watch to: a run-down turns only to named positions", and kept so it greys Start Test and Start Plan; a mixed list's hover names the stops it leaves out), the positions last chosen, then **Choose Positions…**. Without a
+stand the line stays as above. The menu is kept in the settings (none for
+Current Position Only; a choice a build can't read is Current Position
+Only). Choose Positions… is a sheet: its first line, "The positions the
+stand turns the watch through as it runs down, in this order, round and
+round.", one row per position with ↑, ↓ and Remove, **Add a Position**
+(the ten), and **Use Positions** (greyed with none: "Add a position
+first") and Cancel. Core turns the choice into positions in one place
+(`plan::RunDownPositions::positions`). With a cycle picked, Start Test
+has the stand turn the watch to the first position before the run
+begins: no beat counts until it is there, and the take notes that first
+position. Before New Test's run begins, the pane's line says "Wind fully,
+then press Start Test: the stand turns the watch to Crown Left (CL, 6H)
+first, and the run begins there." in place of setting the card. Each
+visit is then the one Settle and the Positions Test's Each Position; a
+turn due to the position already held is skipped, the list going on to
+the next (Norm 193); what comes next is core's (`power_reserve::cycle::Cycle::next`,
+Norm 175 Q4): a due turn starts only while the watch is heard (its last
+beat, up to the second the beats are final to, no more than one and a half
+beats old), after 30 s of silence the position is held, and the run ends
+by the rule above. The stand's torque is off from the end of each move.
+While it runs the Current Position card shows where the stand last held
+the watch, its hover "The stand turns the watch for this Power Reserve
+Test: Stop Test to change the positions.". Until the first turn ends the
+Info panel says "Waiting for the stand to turn the watch to Dial Up (DU):
+the run begins there."; then it says where the run is and "The stand
+turns the watch through DU DD CD CL CU CR, 1 min in each after a 20 s
+settle.", each position in the user's Position Names (Hour Down: "DU DD
+3D 12D 9D 6D"). Its record, `cycle` in `power-reserve.json`, keeps every
+visit and the position of each pause and of the stop; once ended, the
+Info panel says "The stand turned the watch, 1 min in each position after
+a 20 s settle. The watch stopped in Crown Left (CL, 6H)." (the last sentence
+where the record names a stop position), and `position` lists every
+position visited. A stand that can't turn the watch to the first position
+stops the test before it begins: "The Power Reserve Test stopped before
+it began" over "The stand couldn't turn the watch: {why}.", and its 0 s
+take is thrown away with no question. One that
+fails part way leaves the run going, turned no more, and says on the
+status bar "The stand stopped turning the watch" over "The stand couldn't
+turn the watch: {why}. The run goes on with the watch where the stand
+left it, in no named position."; the card's hover becomes "The stand
+stopped part way from that position, so the watch is in no named
+position now: Stop Test to end the run.", the Info panel says the run is
+in "no named position, where the stand stopped turning it", and the
+record names no position from there. Use Positions with the six in their
+order is the "Cycle DU DD CD CL CU CR" item. The turns are kept in the run's record, not as moves
+in the take's session; the Paper Strip's position band follows the
+visits, a band per visit and none over a turn. A plan's Run Down step runs the same way with the
+step's own choice.
 
 A take opened whole that isn't a Power Reserve Test, in one position, with
 six hours or more from its first beat heard to its last (core

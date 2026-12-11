@@ -30,6 +30,35 @@ pub(crate) fn open_fakes(log: &Log) {
     });
 }
 
+/// Stands opened on this thread are `fake`s noting to `log` that fail
+/// every turn to `at`, as a stand outside its limits does (#3062, A5).
+pub(crate) fn open_fakes_failing_at(log: &Log, at: StandPosition) {
+    let log = Arc::clone(log);
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            let mut f = fake(&log);
+            f.fail_at = Some(at);
+            Ok(Box::new(f) as Box<dyn Drive>)
+        }));
+    });
+}
+
+/// Stands opened on this thread are `fake`s noting to `log` whose turn
+/// to `at` arrives only once `release` is set, as a servo slow to get
+/// there: a test reads the run while the stand still turns (Vernon 274 on
+/// #3114). Set `release` before the stand is let go, which waits for it.
+pub(crate) fn open_fakes_holding(log: &Log, at: StandPosition, release: &Arc<AtomicBool>) {
+    let log = Arc::clone(log);
+    let release = Arc::clone(release);
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            let mut f = fake(&log);
+            f.hold = Some((at, Arc::clone(&release)));
+            Ok(Box::new(f) as Box<dyn Drive>)
+        }));
+    });
+}
+
 /// A stand in a test: it notes every ask, fails a turn to `fail_at`, and
 /// notes the reading of `noted` as moved.
 struct Fake {
@@ -38,6 +67,8 @@ struct Fake {
     noted: Option<String>,
     /// While set, a turn waits for the stop flag, as a long move would.
     slow: Option<Arc<AtomicBool>>,
+    /// A turn to this position arrives once the flag is set.
+    hold: Option<(StandPosition, Arc<AtomicBool>)>,
 }
 
 impl Drive for Fake {
@@ -55,6 +86,15 @@ impl Drive for Fake {
             }
             self.log.lock().unwrap().push("stopped".into());
             return Err("stopped".into());
+        }
+        if let Some((at, release)) = &self.hold {
+            let began = Instant::now();
+            while stop == *at
+                && !release.load(Ordering::Relaxed)
+                && began.elapsed() < Duration::from_secs(120)
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         match self.fail_at {
             Some(f) if stop == f => Err("the stand's tilt servo is outside its limits".into()),
@@ -86,6 +126,7 @@ fn fake(log: &Log) -> Fake {
         fail_at: None,
         noted: None,
         slow: None,
+        hold: None,
     }
 }
 

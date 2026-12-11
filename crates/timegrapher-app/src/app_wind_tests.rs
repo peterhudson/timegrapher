@@ -1031,6 +1031,7 @@ fn full_over(positions: &[Position]) -> guided::FullWind {
                 ses: timegrapher_core::session::FigureSes::NONE,
             })
             .collect(),
+        stops: Vec::new(),
     }
 }
 

@@ -58,7 +58,9 @@ impl TimegrapherApp {
 
     /// Why the Position card's buttons can't be pressed now.
     pub(super) fn position_lock_words(&self) -> &'static str {
-        if self.reserve_running() {
+        if self.reserve_cycled() {
+            self.reserve_cycle_lock_words()
+        } else if self.reserve_running() {
             "A Power Reserve Test runs in this one position: Stop Test to change it."
         } else if self.test_listening() {
             "The Positions Test sets the position."
@@ -71,8 +73,16 @@ impl TimegrapherApp {
     /// The position the Position card shows: the one set while it can be
     /// set, else the take's at the moment the readings show.
     pub(super) fn shown_position(&self) -> Position {
+        // A run the stand turns: where it holds the watch now.
+        if let Some(p) = self.reserve_cycle_here() {
+            return p;
+        }
         if self.position_editable() || self.running() {
             return self.bench.take.position;
+        }
+        // An ended cycled run: where the stand left the watch.
+        if let Some(p) = self.reserve_cycle_left() {
+            return p;
         }
         let at = self.latest_s();
         self.bench
@@ -1797,6 +1807,10 @@ impl TimegrapherApp {
             .filter(|_| self.ready_test() == Some(NewTake::Positions))
         {
             return Some(format!("Reading {} to compare with…", r.name));
+        }
+        // A cycle with no named position to turn to (Hugh 167 on #3114).
+        if self.ready_test() == Some(NewTake::PowerReserve) && self.reserve_positions_blocked() {
+            return Some(reserve_cycle::NO_NAMED_STOP.into());
         }
         let w = self.open_watch()?;
         if self.ready_test() != Some(NewTake::Positions)

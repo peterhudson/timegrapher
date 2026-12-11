@@ -568,6 +568,33 @@ fn every_toolbar_keeps_to_one_row_and_folds_only_when_narrow() {
     if !folded_at_narrow.contains(&Pane::Strip) {
         wrong.push(format!("{} at 420 pt: no \"…\" menu", Pane::Strip.title()));
     }
+    // The Positions menu on 10, the wider of the two standard picks,
+    // keeps the row whole at 1000 pt too (Hugh 168). My List is left out
+    // while its folds are open on #3101.
+    app.bench.test.positions_list = crate::guided::List::Ten;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0));
+    for _ in 0..4 {
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.pane_tools(ui, Pane::PositionsTest);
+            });
+        });
+    }
+    let prefix = format!("{}/", Pane::PositionsTest.title());
+    let keys: Vec<String> = theme::tools_drawn_at(&ctx)
+        .into_iter()
+        .filter_map(|(k, _)| k.strip_prefix(&prefix).map(str::to_string))
+        .collect();
+    if keys.is_empty() || keys.iter().any(|k| k == "…") {
+        wrong.push(format!(
+            "{} at 1000 pt on 10: the row folds: {keys:?}",
+            Pane::PositionsTest.title()
+        ));
+    }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 

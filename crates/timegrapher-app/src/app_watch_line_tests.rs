@@ -417,6 +417,7 @@ fn the_watch_line_menu_offers_no_watch_the_recent_watches_new_and_find() {
             power_reserve: None,
             wind_h: None,
             notes: None,
+            plan_run: None,
         };
         for e in &mut l.watches {
             match e.watch.name.as_str() {
@@ -1396,12 +1397,14 @@ fn a_take_is_recording_only_while_its_microphone_runs() {
         power_reserve: None,
         wind_h: None,
         notes: None,
+        plan_run: None,
     };
     let e = library::WatchEntry {
         dir: base.join("Pepsi"),
         watch: library::Watch::new("Pepsi"),
         takes: vec![take.clone()],
         photos: Vec::new(),
+        plan_runs: Vec::new(),
     };
     assert_eq!(e.take_dir(&take), dir);
     let ctx = egui::Context::default();

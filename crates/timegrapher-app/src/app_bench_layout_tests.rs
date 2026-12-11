@@ -101,6 +101,56 @@ fn a_station_layout_that_cannot_be_read_costs_nothing_else() {
     assert!(!back.keep_awake);
 }
 
+/// The settings as eframe keeps them: one string under a key.
+struct Kept(Option<String>);
+
+impl eframe::Storage for Kept {
+    fn get_string(&self, _key: &str) -> Option<String> {
+        self.0.clone()
+    }
+    fn set_string(&mut self, _key: &str, value: String) {
+        self.0 = Some(value);
+    }
+    fn flush(&mut self) {}
+}
+
+/// A layout holding a pane this build doesn't know (kept by a later
+/// build, going back to this one) is none: the bench opens on the
+/// default layout, and every other setting is kept (#3075).
+#[test]
+fn a_layout_with_a_later_builds_pane_keeps_every_other_setting() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    laid_out(&mut app.bench.panes_view);
+    app.bench.test.ten_positions = true;
+    let mut v = serde_json::to_value(app.settings()).unwrap();
+    let tiles = v["panes"]["tiles"]["tiles"].as_object_mut().unwrap();
+    let pane = tiles.values_mut().find_map(|t| t.get_mut("Pane")).unwrap();
+    *pane = serde_json::json!("LaterPane");
+    let kept = Kept(Some(v.to_string()));
+
+    let s = crate::settings::load(&kept).expect("the settings are read");
+    assert_eq!(s.view.panes, None);
+    assert!(s.ten_positions);
+    assert!(s.view.follow);
+    let mut back = TimegrapherApp::with_devices(Vec::new(), None);
+    back.apply_settings(s);
+    assert!(back.bench.test.ten_positions);
+    assert!(back.bench.panes_view.follow);
+    let fresh = TimegrapherApp::with_devices(Vec::new(), None);
+    assert!(back.bench.panes_view.panes == fresh.bench.panes_view.panes);
+}
+
+/// A settings file this build can't read whole, as before #3075, is no
+/// settings: the app starts on the defaults.
+#[test]
+fn a_settings_file_that_cannot_be_read_is_none() {
+    assert!(crate::settings::load(&Kept(Some("not settings".into()))).is_none());
+    let mut v = serde_json::to_value(Settings::default()).unwrap();
+    v["ten_positions"] = serde_json::json!("yes");
+    assert!(crate::settings::load(&Kept(Some(v.to_string()))).is_none());
+    assert!(crate::settings::load(&Kept(None)).is_none());
+}
+
 /// Saved while another station's bench is on show, the keys older builds
 /// read still hold the first station's bench's layout, and the other
 /// station's is its own; the next run puts the first station's on the

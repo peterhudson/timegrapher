@@ -154,6 +154,29 @@ fn run_down_line(positions: &RunDownPositions, names: PositionNames) -> String {
     }
 }
 
+/// The Power Reserve pane's Positions menu's last item: it opens the
+/// Choose Positions sheet (#3062 spec, pick 2A).
+pub const CHOOSE_POSITIONS: &str = "Choose Positions\u{2026}";
+
+/// A Positions menu item on the Power Reserve pane, positions in `names`
+/// (#3062 spec, pick 2A): "Current Position Only (CL)", naming `current`,
+/// the position held now; else as a Run Down step's settings line says
+/// it ("Cycle DU DD CD CL CU CR", "Cycle the Positions Test's List").
+pub fn run_down_item(
+    positions: &RunDownPositions,
+    current: Position,
+    names: PositionNames,
+) -> String {
+    match positions {
+        RunDownPositions::Current => format!(
+            "{} ({})",
+            run_down_line(positions, names),
+            current.short_in(names)
+        ),
+        _ => run_down_line(positions, names),
+    }
+}
+
 /// The Edit Plan sheet's small line under a 24 Hours After step: with no
 /// Full Wind Positions Test before it, [`NEEDS_FULL_WIND`] alone (Hugh
 /// 160 on #3095); else where the holds before it push it past 24 h after
@@ -264,6 +287,70 @@ where
     }
 }
 
+/// The Takes list's words after a plan run's date, small and grey (A8,
+/// Hugh 166 on #3062): "Running · 2 of 5 steps done" while a bench runs
+/// it (`running`), "Stopped · 2 of 5 steps done" after Stop Plan,
+/// nothing once it finished, else "2 of 5 steps done" (the app stopped
+/// part way). Only steps whose state is Done count.
+pub fn group_tags(run: &Run, running: bool, now_unix: f64) -> String {
+    let n = run.steps.len();
+    let done = (0..n)
+        .filter(|&i| {
+            matches!(
+                super::row_state(run, i, now_unix),
+                Some(RowState::Done { .. })
+            )
+        })
+        .count();
+    let count = format!(
+        "{done} of {n} {} done",
+        if n == 1 { "step" } else { "steps" }
+    );
+    if running {
+        format!("Running · {count}")
+    } else if run.stopped.is_some() {
+        format!("Stopped · {count}")
+    } else if super::next(run, now_unix) == super::Next::Done {
+        String::new()
+    } else {
+        count
+    }
+}
+
+/// The Takes list's hover on a plan run's row: the plan, quoted, then
+/// one line per step in the pane's own words ([`settings_line`] in
+/// `names`, [`row_state`] at `now_unix`): "Step 1, Positions Test (Full
+/// Wind): Done 08:52 · 22:00".
+pub fn group_hover(run: &Run, now_unix: f64, names: PositionNames) -> String {
+    group_hover_in(run, now_unix, names, &Local)
+}
+
+fn group_hover_in<Tz: TimeZone>(run: &Run, now_unix: f64, names: PositionNames, tz: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let mut lines = vec![
+        format!("{TEST_PLAN} \"{}\"", run.plan.name.trim()),
+        String::new(),
+    ];
+    for (i, step) in run.plan.steps.iter().enumerate() {
+        let state = super::row_state(run, i, now_unix).unwrap_or(RowState::NotRun);
+        lines.push(format!(
+            "Step {}, {} ({}): {}",
+            i + 1,
+            step_name(step),
+            settings_line(step, names),
+            row_state_in(state, tz)
+        ));
+    }
+    lines.join("\n")
+}
+
+/// A plan's take's first tag in the Takes list: "Step 2".
+pub fn step_tag(step: u32) -> String {
+    format!("Step {step}")
+}
+
 /// Unix second `unix` on this computer's clock in `fmt`, rounded to the
 /// second as every time of day is ([`crate::time_of_day::local_in`]).
 fn clock<Tz: TimeZone>(unix: f64, fmt: &str, tz: &Tz) -> String
@@ -271,6 +358,11 @@ where
     Tz::Offset: std::fmt::Display,
 {
     crate::time_of_day::local_in(unix, tz).map_or_else(String::new, |t| t.format(fmt).to_string())
+}
+
+#[cfg(test)]
+pub(super) fn group_hover_utc(run: &Run, now_unix: f64) -> String {
+    group_hover_in(run, now_unix, PositionNames::Crown, &chrono::Utc)
 }
 
 #[cfg(test)]

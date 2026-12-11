@@ -22,6 +22,7 @@
 //! They are different quantities (Norm 175 on #3062, Q5).
 
 pub mod store;
+pub mod takes;
 pub mod words;
 
 use crate::full_wind::unix_of_utc;
@@ -74,6 +75,26 @@ pub enum RunDownPositions {
     /// The positions the user chose, in their order, round and round:
     /// Witschi's codes ([`Position::code`]).
     Chosen(Vec<String>),
+}
+
+impl RunDownPositions {
+    /// The positions a run-down goes through, in order, round and round:
+    /// `current` alone for [`RunDownPositions::Current`], the six for
+    /// [`RunDownPositions::CycleSix`], `list` (the Positions Test's own
+    /// list) for [`RunDownPositions::CycleList`], and the chosen ones in
+    /// their order. The one place a choice becomes positions, for the
+    /// Power Reserve pane's Positions menu and a plan's Run Down step
+    /// alike; a code that names no position is left out.
+    pub fn positions(&self, current: Position, list: &[Position]) -> Vec<Position> {
+        match self {
+            RunDownPositions::Current => vec![current],
+            RunDownPositions::CycleSix => Position::ALL.to_vec(),
+            RunDownPositions::CycleList => list.to_vec(),
+            RunDownPositions::Chosen(codes) => {
+                codes.iter().filter_map(|c| Position::parse(c)).collect()
+            }
+        }
+    }
 }
 
 /// One step of a plan. Settle and Each Position are the Positions Test's
@@ -310,6 +331,16 @@ impl Run {
         };
         run.check()?;
         Ok(run)
+    }
+
+    /// The run's id, as its takes name it ([`PlanLink::run`]).
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// When Start Plan was pressed, UTC.
+    pub fn started(&self) -> &str {
+        &self.started
     }
 
     /// The wound moment, Unix seconds (checked readable on load).

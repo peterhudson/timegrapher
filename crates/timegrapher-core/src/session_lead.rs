@@ -185,12 +185,36 @@ pub fn measure_from_lead(
     read: &[(f64, f64)],
     counted_from: f64,
 ) -> Measurement {
-    let lead = lead_s(log, clock, breaks, masked, from_s, to_s);
-    let mut m = measure_reading(
+    let masks = (masked, masked);
+    measure_from_lead_joined(
         log,
         clock,
         breaks,
-        masked,
+        masks,
+        (from_s, to_s),
+        read,
+        counted_from,
+    )
+}
+
+/// [`measure_from_lead`] of a reading whose `masked` stretches hold, besides
+/// the take's own masks `take_masked`, the time between its stretches, as
+/// [`measure_reading_joined`] reads it (#3069).
+pub(crate) fn measure_from_lead_joined(
+    log: &BeatLog,
+    clock: Option<&ClockFit>,
+    breaks: &[Break],
+    (masked, take_masked): (Spans<'_>, Spans<'_>),
+    (from_s, to_s): (f64, f64),
+    read: &[(f64, f64)],
+    counted_from: f64,
+) -> Measurement {
+    let lead = lead_s(log, clock, breaks, masked, from_s, to_s);
+    let mut m = measure_reading_joined(
+        log,
+        clock,
+        breaks,
+        (masked, take_masked),
         (lead.unwrap_or(from_s), to_s),
         read,
     );
