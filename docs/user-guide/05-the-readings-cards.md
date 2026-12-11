@@ -113,7 +113,7 @@ or noisy take. A wrong beat rate gives readings far out, or none.
 
 ### Choosing Average Over
 
-| Shorter (2 or 4 s) | Longer (30 or 60 s) |
+| Shorter (2, 4 or 8 s) | Longer (30 or 60 s) |
 | --- | --- |
 | Follows a change quickly: turning the regulator, a knock, a change of position. | Steadier figures and a smaller ±. |
 | More scatter in the last digit. | Slower to show a change. |
