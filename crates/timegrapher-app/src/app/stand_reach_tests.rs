@@ -27,6 +27,7 @@ fn at_reach() -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
             angles: Some([340.0, 0.0]),
             wound: None,
             guarded: true,
+            edge: None,
         })
         .unwrap();
     s.poll();
@@ -174,6 +175,7 @@ fn a_cable_wound_a_full_turn_says_to_jog_back_and_limits_show_the_reach() {
             angles: Some([400.0, 0.0]),
             wound: Some(wound.into()),
             guarded: true,
+            edge: None,
         })
         .unwrap();
     answer
@@ -213,6 +215,7 @@ fn the_confirm_prompt_draws_the_held_state_and_asks_for_no_hand_turn() {
             angles: Some([340.0, 0.0]),
             wound: None,
             guarded: false,
+            edge: None,
         })
         .unwrap();
     s.poll();
@@ -266,4 +269,100 @@ fn no_set_up_text_asks_for_a_hand_turn() {
             assert!(!asks || l.contains("turned by hand while off"), "{line}");
         }
     }
+}
+
+#[test]
+fn reach_words_name_the_ways_from_the_front_or_by_sign_when_built_differently() {
+    let usual = "Jog the rotation slowly clockwise, as seen from the front, until the tilt cable \
+                 is just taut, then press Reach Here. Then do the same anticlockwise. Here a jog \
+                 goes at Slow, at most 1° a step, and stops if the cable pulls.";
+    let (mut s, _asked, answer) = at_reach();
+    answer
+        .send(Answer::Reached(Ok([None, Some(340.0)])))
+        .unwrap();
+    s.poll();
+    let mut app = app_with(s);
+    let (texts, _, _) = drawn(&mut app, Vec2::new(1000.0, 1000.0));
+    let line = "Reach from CR, as seen from the front: anticlockwise not yet, clockwise 340°.";
+    for words in [usual, line] {
+        assert!(texts.iter().any(|t| t == words), "{words} in {texts:?}");
+    }
+    let differently = "Jog the rotation slowly with + until the tilt cable is just taut, then \
+                       press Reach Here. Then do the same with −. Here a jog goes at Slow, at \
+                       most 1° a step, and stops if the cable pulls.";
+    app.stands.setup.as_mut().unwrap().differently = true;
+    let (texts, _, _) = drawn(&mut app, Vec2::new(1000.0, 1000.0));
+    let line = "Reach from where teaching started: with − not yet, with + 340°.";
+    for words in [differently, line, "−", "+"] {
+        assert!(texts.iter().any(|t| t == words), "{words} in {texts:?}");
+    }
+    for words in [usual, "Clockwise", "Anticlockwise"] {
+        assert!(!texts.iter().any(|t| t == words), "{words} in {texts:?}");
+    }
+}
+
+#[test]
+fn at_the_edge_of_the_jog_the_sheet_says_why_it_goes_no_further() {
+    let edge = "Here the rotation goes no further than 350° from CR this way. If the tilt cable \
+                isn't taut yet, press Reach Here to keep 350°.";
+    let (mut s, _asked, answer) = at_reach();
+    answer
+        .send(Answer::Held {
+            angles: Some([350.0, 0.0]),
+            wound: None,
+            guarded: true,
+            edge: Some(edge.into()),
+        })
+        .unwrap();
+    s.poll();
+    let mut app = app_with(s);
+    let (texts, _, _) = drawn(&mut app, Vec2::new(1000.0, 1000.0));
+    assert!(texts.iter().any(|t| t == edge), "{texts:?}");
+}
+
+#[test]
+fn the_confirm_prompt_puts_the_question_just_above_its_answers() {
+    let (mut s, _asked, answer) = StandSetup::new("t".into());
+    answer.send(Answer::Opened(Ok([1, 2]))).unwrap();
+    s.poll();
+    s.busy = None;
+    let question = "The tilt cable's wind was kept at +340°. Is the stand like the drawing?";
+    s.confirm = Some(WindQuestion {
+        words: question.into(),
+        choices: Vec::new(),
+    });
+    answer
+        .send(Answer::Held {
+            angles: Some([340.0, 0.0]),
+            wound: None,
+            guarded: false,
+            edge: None,
+        })
+        .unwrap();
+    s.poll();
+    let mut app = app_with(s);
+    let ctx = themed();
+    let input = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(1000.0, 1000.0),
+        )),
+        ..Default::default()
+    };
+    let mut out = ctx.run(input(), |ctx| app.stand_setup_dialog(ctx));
+    for _ in 0..3 {
+        out = ctx.run(input(), |ctx| app.stand_setup_dialog(ctx));
+    }
+    let y = |words: &str| {
+        (out.shapes.iter())
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == words => Some(t.pos.y),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{words} is drawn"))
+    };
+    let read = y("Read: rotation +340° (0 full turns), tilt 0°.");
+    let asked = y(question);
+    let button = y("It's at CR, Cable Unwound");
+    assert!(read < asked && asked < button, "{read} {asked} {button}");
 }

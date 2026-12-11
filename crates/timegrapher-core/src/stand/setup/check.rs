@@ -576,6 +576,24 @@ impl SetUp {
         Some([at(&s.rotation)?, at(&s.tilt)?])
     }
 
+    /// On the Reach step, the rotation standing at the edge of its jog on a
+    /// side not kept yet ([`REACH_JOG_MAX_DEG`]): that it goes no further,
+    /// and what to do if the tilt cable isn't taut yet (Hugh 178). None
+    /// elsewhere.
+    pub fn reach_edge_words(&self) -> Option<String> {
+        let [deg, _] = self.angles()?;
+        let side = usize::from(deg > 0.0);
+        let edge = (deg.abs() - REACH_JOG_MAX_DEG).abs() <= deg_of_counts(1);
+        (self.reach_step && edge && self.reaching[side].is_none()).then(|| {
+            format!(
+                "Here the rotation goes no further than {max:.0}° from {} this way. If the tilt \
+                 cable isn't taut yet, press Reach Here to keep {max:.0}°.",
+                self.angles_from(),
+                max = REACH_JOG_MAX_DEG
+            )
+        })
+    }
+
     /// After Match, a rotation wound a full turn or more from 6 down: what to
     /// do, before limits are kept (#3099, item 3). None under a turn.
     pub fn wound_warning(&self) -> Option<String> {

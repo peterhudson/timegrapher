@@ -13,9 +13,15 @@ use super::stand_drawing::FROM_BEHIND_RIGHT;
 use super::*;
 use timegrapher_core::stand::wind;
 
-const REACH_WORDS: &str = "Jog the rotation slowly until the tilt cable is just taut, then \
-     press Reach Here. Do it clockwise and anticlockwise. Here a jog goes at Slow, at most 1° a \
-     step, and stops if the cable pulls.";
+const REACH_WORDS: &str = "Jog the rotation slowly clockwise, as seen from the front, until \
+     the tilt cable is just taut, then press Reach Here. Then do the same anticlockwise. Here a \
+     jog goes at Slow, at most 1° a step, and stops if the cable pulls.";
+
+/// On a stand built differently the ways are − and +, as on Teach: the app
+/// can't know which way it turns the watch (Hugh 178).
+const REACH_WORDS_DIFFERENTLY: &str = "Jog the rotation slowly with + until the tilt cable is \
+     just taut, then press Reach Here. Then do the same with −. Here a jog goes at Slow, at most \
+     1° a step, and stops if the cable pulls.";
 
 const HELD_HINT: &str = "The stand as the software holds it, seen from behind on your right. \
      Drag to turn the view; double-click to turn it back.";
@@ -27,12 +33,17 @@ const NEXT_HINT: &str = "Keep this reach and go on";
 /// Reach Here, and Next once both ways are kept.
 pub(super) fn reach_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
     let pal = theme::pal(ui);
-    let words = RichText::new(REACH_WORDS)
-        .size(12.5)
-        .color(pal.text_secondary);
+    let words = match s.differently {
+        true => REACH_WORDS_DIFFERENTLY,
+        false => REACH_WORDS,
+    };
+    let words = RichText::new(words).size(12.5).color(pal.text_secondary);
     ui.add(egui::Label::new(words).wrap());
     held_view(ui, s, names);
     wound_line(ui, s);
+    if let Some(edge) = &s.edge {
+        ui.add(egui::Label::new(RichText::new(edge).size(12.0)).wrap());
+    }
     // The rotation only: the tilt winds no cable round a part (Norm 192).
     let jogs = match s.differently {
         true => teach_jogs(),
@@ -103,11 +114,18 @@ fn reach_words(s: &StandSetup, rest: &str) -> String {
             format!("{:.0}°{}", d.round(), wind::turns_words(d))
         })
     };
-    format!(
-        "Reach from {rest}, as seen from the front: anticlockwise {}, clockwise {}.",
-        way(s.reach[0]),
-        way(s.reach[1])
-    )
+    match s.differently {
+        true => format!(
+            "Reach from {rest}: with − {}, with + {}.",
+            way(s.reach[0]),
+            way(s.reach[1])
+        ),
+        false => format!(
+            "Reach from {rest}, as seen from the front: anticlockwise {}, clockwise {}.",
+            way(s.reach[0]),
+            way(s.reach[1])
+        ),
+    }
 }
 
 /// Reach Here: keep where the rotation is now as its reach that way.

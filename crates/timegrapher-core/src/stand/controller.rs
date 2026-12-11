@@ -57,11 +57,13 @@ pub(crate) const GUARDED_ARRIVE_MAX: Duration = Duration::from_millis(300);
 pub(crate) const GUARDED_STEP_MAX_DEG: f64 = 1.0;
 
 // A guarded step at the turn speed, three polls to see it arrive and one
-// lost reply fit inside the time it has (Norm 201), with a fourth poll
-// spare, as a stall is called a poll early.
+// lost reply fit inside the time it has (Norm 201, as Norm 202 amended
+// it): a stall is called a poll and a reply early, so a healthy step is
+// seen to arrive before one can be.
 const _: () = assert!(
     GUARDED_STEP_MAX_DEG / TURN_DEG_PER_S
-        + 4.0 * ARRIVAL_POLL.as_secs_f64()
+        + 3.0 * ARRIVAL_POLL.as_secs_f64()
+        + ARRIVAL_POLL.as_secs_f64()
         + port::REPLY_TIMEOUT.as_secs_f64()
         <= GUARDED_ARRIVE_MAX.as_secs_f64()
 );
@@ -189,6 +191,10 @@ pub(crate) enum Pace {
 /// One controller and the servos on its bus.
 pub(crate) struct Controller {
     bus: Bus<Stream>,
+    /// How many times [`Controller::again`] sends a command: one in a
+    /// guarded step's poll loop, where a lost reply is a stall (Norm 202),
+    /// else [`REPLY_TRIES`].
+    tries: u32,
     /// Servos this controller has sent a command to: the ones whose
     /// torque goes off on [`Controller::release`] and on drop.
     touched: Vec<u8>,
@@ -264,6 +270,7 @@ impl Controller {
     pub(crate) fn new(stream: Stream) -> Self {
         Controller {
             bus: Bus::new(stream),
+            tries: REPLY_TRIES,
             touched: Vec::new(),
             stop: None,
             left: Vec::new(),
@@ -398,7 +405,8 @@ impl Controller {
     }
 
     /// `command` on the bus, sent again while its reply goes missing or
-    /// comes garbled, up to [`REPLY_TRIES`] times in all. Only for a
+    /// comes garbled, up to [`REPLY_TRIES`] times in all (once in a guarded
+    /// step's poll loop). Only for a
     /// command that does the same whether it landed or not.
     fn again<T>(
         &mut self,
@@ -407,7 +415,7 @@ impl Controller {
         let mut tries = 1;
         loop {
             match command(&mut self.bus) {
-                Err(e) if e.reply_lost() && tries < REPLY_TRIES => tries += 1,
+                Err(e) if e.reply_lost() && tries < self.tries => tries += 1,
                 done => return done,
             }
         }
@@ -523,20 +531,39 @@ impl Controller {
     }
 
     /// [`Controller::drive`] from the torque on: its reads are on the
-    /// move's way ([`Follower::driven`]).
-    /// A guarded one ([`Pace::Guarded`]) has [`GUARDED_ARRIVE_MAX`] in
-    /// place of [`MOVE_TIMEOUT`], and stalls on any fault bit.
+    /// move's way ([`Follower::driven`]). A guarded one ([`Pace::Guarded`])
+    /// stalls on any fault bit, a lost reply, or once it may not arrive
+    /// within [`GUARDED_ARRIVE_MAX`] (Norm 201, timing as Norm 202 amended
+    /// it): each of its poll's commands is sent once, and the stall is
+    /// called while the next poll, even with one lost reply, still ends
+    /// inside the time, so the torque goes off within it.
     fn drive_to(&mut self, id: u8, goal: u16, pace: Pace) -> Result<()> {
         self.again(|b| b.set_torque(id, Torque::On))?;
         let started = Instant::now();
         self.again(|b| b.set_goal_position(id, goal))?;
-        let guarded = pace == Pace::Guarded;
+        if pace != Pace::Guarded {
+            return self.arrive(id, None);
+        }
+        self.tries = 1;
+        let arrived = self.arrive(id, Some(started));
+        self.tries = REPLY_TRIES;
+        match arrived {
+            Err(ControlError::Bus(e)) if e.reply_lost() => Err(ControlError::Stalled { id }),
+            done => done,
+        }
+    }
+
+    /// Poll the servo on `id` until it stops at its goal, the move is
+    /// stopped or [`MOVE_TIMEOUT`] passes; guarded, from its torque on at
+    /// `guarded`, until it stalls.
+    fn arrive(&mut self, id: u8, guarded: Option<Instant>) -> Result<()> {
+        let started = Instant::now();
         let mut last = None;
         loop {
             // Stopped means: not moving, and the same count twice running,
             // so a flag read before the servo starts isn't taken for arrival.
             let answer = self.again(|b| b.is_moving(id))?;
-            if guarded && !answer.status.is_clear() {
+            if guarded.is_some() && !answer.status.is_clear() {
                 return Err(ControlError::Stalled { id });
             }
             let moving = answer.value;
@@ -549,9 +576,10 @@ impl Controller {
             if self.stopped() {
                 return Err(ControlError::Stopped { id });
             }
-            // Stopped before the next poll would pass the time, so the
-            // torque is off within it.
-            if guarded && started.elapsed() + ARRIVAL_POLL > GUARDED_ARRIVE_MAX {
+            let late = |on: Instant| {
+                on.elapsed() + ARRIVAL_POLL + port::REPLY_TIMEOUT > GUARDED_ARRIVE_MAX
+            };
+            if guarded.is_some_and(late) {
                 return Err(ControlError::Stalled { id });
             }
             if started.elapsed() > MOVE_TIMEOUT {

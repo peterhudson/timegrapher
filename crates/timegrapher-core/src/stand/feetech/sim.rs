@@ -281,6 +281,11 @@ pub(crate) struct SimBus {
     servos: Vec<SimServo>,
     pending: VecDeque<u8>,
     faults: VecDeque<Fault>,
+    /// How many of the next moving-flag reads go unanswered, as a lost
+    /// reply in a move's poll.
+    moving_drops: u32,
+    /// Each torque write, by bus ID, on or off, and when.
+    torque_log: Vec<(u8, bool, std::time::Instant)>,
     /// Every packet sent to the bus, in order.
     sent: Vec<Vec<u8>>,
 }
@@ -310,6 +315,16 @@ impl SimBus {
         if let Some(s) = self.servo_mut(id) {
             s.cable_stop = Some(((stop + s.offset) % COUNTS, sign.signum()));
         }
+    }
+
+    /// Each torque write so far, by bus ID, on or off, and when.
+    pub(crate) fn torque_log(&self) -> &[(u8, bool, std::time::Instant)] {
+        &self.torque_log
+    }
+
+    /// Leave the next `n` reads of a moving flag unanswered.
+    pub(crate) fn drop_moving_replies(&mut self, n: u32) {
+        self.moving_drops = n;
     }
 
     /// Set the status byte the servo now on `id` sends.
@@ -456,6 +471,15 @@ impl SimBus {
                 // the status byte where the instruction goes.
                 replies.push(packet(signer, s.status, &data));
             }
+        }
+        if op == instruction::WRITE && params.first() == Some(&register::TORQUE_ENABLE) {
+            let on = params.get(1).is_some_and(|v| *v != 0);
+            (self.torque_log).push((id, on, std::time::Instant::now()));
+        }
+        let moving = op == instruction::READ && params.first() == Some(&register::MOVING);
+        if moving && self.moving_drops > 0 && !replies.is_empty() {
+            self.moving_drops -= 1;
+            return;
         }
         for r in replies {
             self.queue_reply(r);

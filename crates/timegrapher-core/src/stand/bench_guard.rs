@@ -5,7 +5,7 @@
 //! [`GUARDED_STEP_MAX_DEG`], and if it doesn't arrive within
 //! [`GUARDED_ARRIVE_MAX`] or reports a fault, its torque goes off and it
 //! has **stalled**. After a stall a servo steps only back the way it came
-//! (the other raw sign); the first step back clears the stall.
+//! (the other raw sign); the first step back that moves clears the stall.
 
 use super::*;
 use crate::stand::controller::{GUARDED_ARRIVE_MAX, GUARDED_STEP_MAX_DEG};
@@ -37,15 +37,10 @@ impl Bench {
     }
 
     /// Refused if a step of `travel_counts` on `id` goes the way it last
-    /// stalled; a step back clears the stall.
+    /// stalled.
     pub(super) fn guarded_move(&mut self, id: u8, _present: u16, mv: &Move) -> Result<(), String> {
-        let sign = mv.travel_counts.signum();
         match self.stalled(id) {
-            Some(s) if sign == s => Err(STALLED_WORDS.into()),
-            Some(_) if sign != 0 => {
-                self.stalls.retain(|s| s.id != id);
-                Ok(())
-            }
+            Some(s) if mv.travel_counts.signum() == s => Err(STALLED_WORDS.into()),
             _ => Ok(()),
         }
     }
@@ -59,10 +54,18 @@ impl Bench {
     ) -> Result<MoveRow, String> {
         let sign = mv.travel_counts.signum();
         let made = self.make_paced(id, present, mv, Pace::Guarded);
-        if made.as_ref().is_err_and(|e| e.contains(STALLED_MARK)) {
-            self.stalls.retain(|s| s.id != id);
-            self.stalls.push(Stall { id, sign });
-            return Err(STALLED_WORDS.into());
+        match &made {
+            Err(e) if e.contains(STALLED_MARK) => {
+                self.stalls.retain(|s| s.id != id);
+                self.stalls.push(Stall { id, sign });
+                return Err(STALLED_WORDS.into());
+            }
+            // Only a step back that moved clears a stall (Norm 202): one
+            // that failed leaves the stand where it stalled.
+            Ok(row) if row.to_raw != row.from_raw && self.stalled(id) == Some(-sign) => {
+                self.stalls.retain(|s| s.id != id);
+            }
+            _ => {}
         }
         made
     }

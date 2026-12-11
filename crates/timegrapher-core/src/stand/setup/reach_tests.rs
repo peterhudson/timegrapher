@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::*;
 use crate::stand::bench::STALLED_WORDS;
-use crate::stand::controller::{Controller, ARRIVAL_POLL, GUARDED_STEP_MAX_DEG};
+use crate::stand::controller::{Controller, GUARDED_STEP_MAX_DEG};
 use crate::stand::feetech::sim::{SimBus, SimServo};
 use crate::stand::geometry::counts_of;
 use crate::stand::port::{ControllerInfo, ControllerKey, SharedSim};
@@ -111,11 +111,18 @@ fn a_slow_jog_out_crosses_the_seam_followed_and_ends_at_350() {
         counts_of(deg).round() as i32,
         i32::from(shaft) + 4096 - 2958
     );
+    // At the edge, the sheet says why it goes no further (Hugh 178).
+    assert_eq!(
+        s.reach_edge_words().unwrap(),
+        "Here the rotation goes no further than 350° from 6D this way. If the tilt cable isn't \
+         taut yet, press Reach Here to keep 350°."
+    );
     let r = s.reach_here().unwrap();
     assert!(
         r[0].is_none() && (r[1].unwrap() - 350.0).abs() < 0.1,
         "{r:?}"
     );
+    assert_eq!(s.reach_edge_words(), None, "kept that way");
 }
 
 /// Acceptance 2: on the step the rotation's held jog goes at Slow only and
@@ -178,6 +185,7 @@ fn a_taut_cable_stalls_the_step_and_reach_waits_for_a_jog_back() {
     s.reach_step(true);
     let e = jog_out(&mut s, GUARDED_STEP_MAX_DEG).unwrap_err();
     assert_eq!(e, STALLED_WORDS);
+    assert_eq!(s.reach_edge_words(), None, "short of the edge");
     assert_eq!(bus.bus().torque_on(HIGH), Some(false), "torque off");
     let deg = rotation(&s);
     assert!((deg - 200.0).abs() < 0.1, "followed to the stop: {deg}");
@@ -195,21 +203,58 @@ fn a_taut_cable_stalls_the_step_and_reach_waits_for_a_jog_back() {
     assert!(kept <= 200.0 && kept > 198.0, "{r:?}");
 }
 
-/// The stall is seen in its time: a step into the cable is stopped within
-/// [`GUARDED_ARRIVE_MAX`] and a little, not after a planned move's
-/// timeout.
+/// The stall is seen in its time (Norm 202): from the torque going on to
+/// its going off, no more than [`GUARDED_ARRIVE_MAX`] less a reply's
+/// timeout, as the sim's replies take no time.
 #[test]
 fn a_stall_is_stopped_in_its_time() {
     use crate::stand::controller::GUARDED_ARRIVE_MAX;
+    use crate::stand::port::REPLY_TIMEOUT;
     let p = scratch("stall-time");
     let (bus, mut s) = matched([2048, 2048], &p);
     bus.bus().set_cable_stop(HIGH, raw_at(2048, 0.5), 1);
     s.reach_step(true);
-    let started = std::time::Instant::now();
     assert_eq!(s.jog(Role::Rotation, 1.0).unwrap_err(), STALLED_WORDS);
-    // The stall, then the reads of the limp servo settling.
-    let most = GUARDED_ARRIVE_MAX + 20 * ARRIVAL_POLL;
-    assert!(started.elapsed() < most, "{:?}", started.elapsed());
+    let b = bus.bus();
+    let log: Vec<_> = (b.torque_log().iter()).filter(|t| t.0 == HIGH).collect();
+    let on = log.iter().rposition(|t| t.1).expect("torque went on");
+    let off = log[on + 1..].iter().find(|t| !t.1).expect("then off");
+    let took = off.2 - log[on].2;
+    assert!(took <= GUARDED_ARRIVE_MAX - REPLY_TIMEOUT, "{took:?}");
+}
+
+/// A lost reply in a guarded step's poll is a stall, not a retry
+/// (Norm 202): its torque goes off at once.
+#[test]
+fn a_lost_reply_on_a_guarded_step_is_a_stall() {
+    let p = scratch("lost");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    s.reach_step(true);
+    assert!(s.jog(Role::Rotation, 1.0).unwrap());
+    bus.bus().drop_moving_replies(1);
+    assert_eq!(s.jog(Role::Rotation, 1.0).unwrap_err(), STALLED_WORDS);
+    assert_eq!(bus.bus().torque_on(HIGH), Some(false), "torque off");
+}
+
+/// Only a step back that moved clears a stall (Norm 202): one stopped
+/// before it moved leaves Reach Here refused.
+#[test]
+fn a_step_back_that_doesnt_move_keeps_the_stall() {
+    let p = scratch("back-fails");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    bus.bus().set_cable_stop(HIGH, raw_at(2048, 100.0), 1);
+    s.reach_step(true);
+    assert_eq!(
+        jog_out(&mut s, GUARDED_STEP_MAX_DEG).unwrap_err(),
+        STALLED_WORDS
+    );
+    let stop = std::sync::Arc::new(AtomicBool::new(true));
+    s.bench.controller().stop_on(std::sync::Arc::clone(&stop));
+    assert!(s.jog(Role::Rotation, -1.0).is_err(), "stopped");
+    assert!(s.reach_here().is_err(), "still stalled");
+    stop.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert!(s.jog(Role::Rotation, -1.0).unwrap());
+    assert!(s.reach_here().is_ok());
 }
 
 /// Acceptance 4: an overload bit on a guarded step's reply is a stall.

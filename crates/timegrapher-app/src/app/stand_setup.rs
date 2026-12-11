@@ -122,6 +122,9 @@ enum Answer {
         angles: Option<[f64; 2]>,
         wound: Option<String>,
         guarded: bool,
+        /// On the Reach step at the edge of the jog, why it goes no
+        /// further (Hugh 178).
+        edge: Option<String>,
     },
 }
 
@@ -239,6 +242,8 @@ pub(crate) struct StandSetup {
     wound: Option<String>,
     /// The rotation's jogs are guarded: Slow, and steps of at most 1°.
     guarded: bool,
+    /// On the Reach step at the edge of the jog, why it goes no further.
+    edge: Option<String>,
     /// The held state drawn ([`held_view`]), seen from behind on the right.
     held_drawing: Option<StandDrawing>,
 }
@@ -376,6 +381,7 @@ fn held(s: &SetUp) -> Answer {
         angles: s.held_angles(),
         wound: s.wound_warning(),
         guarded: s.guarded(Role::Rotation),
+        edge: s.reach_edge_words(),
     }
 }
 
@@ -444,6 +450,7 @@ impl StandSetup {
             held_at: None,
             wound: None,
             guarded: false,
+            edge: None,
             held_drawing: None,
         };
         (sheet, asked, answered)
@@ -537,10 +544,12 @@ impl StandSetup {
                     angles,
                     wound,
                     guarded,
+                    edge,
                 } => {
                     self.held_at = angles;
                     self.wound = wound;
                     self.guarded = guarded;
+                    self.edge = edge;
                     self.busy = was;
                 }
                 Answer::Opened(Err(e)) => {
@@ -905,11 +914,17 @@ impl TimegrapherApp {
 /// stand with the held state drawn and read back, and says which it is;
 /// or jogs it to 6 down (on a stand built differently, to where teaching
 /// started) and says so. While the rotation's cable wind isn't known, its
-/// jogs here are guarded (Norm 201): no one turns a servo by hand. Core
-/// words the question, which heads it (Hugh 177).
+/// jogs here are guarded (Norm 201): no one turns a servo by hand. In
+/// order (Hugh 177 section 4): the held state drawn, its read-back, core's
+/// question, the guarded jogs, then the answers.
 fn confirm_line(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
     if s.confirm.is_none() && s.not_known.is_none() {
         return;
+    }
+    // The held state, its read-back, then the question just above its
+    // answers (Hugh 177 section 4).
+    if confirm_drawn(s) {
+        held_view(ui, s, names);
     }
     if let Some(words) = s.not_known.clone() {
         ui.add(egui::Label::new(words).wrap());
@@ -919,11 +934,12 @@ fn confirm_line(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
         ui.add(egui::Label::new(q.words).wrap());
         q.choices
     });
-    if confirm_drawn(s) {
-        held_view(ui, s, names);
-    }
     if s.guarded && !jogs_shown(s.step) {
-        jog_controls(ui, s, &jogs(names)[..1]);
+        let jogs = match s.differently {
+            true => teach_jogs(),
+            false => jogs(names),
+        };
+        jog_controls(ui, s, &jogs[..1]);
     }
     ui.horizontal_wrapped(|ui| {
         // Each answer a button (Walter 205): for the rotation, each turn

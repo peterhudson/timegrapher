@@ -97,9 +97,9 @@ and keeps what is done. Whenever the sheet closes, the servos' torque
 goes off where the stand is.
 
 **The servos move only from the jog buttons.** Never turn the head or a
-servo by hand: the app follows every turn it makes, and a turn it
-doesn't make can't be followed. Only the two manual joints are turned by
-hand.
+servo by hand, even with the power off: a turn made while the app isn't
+reading the stand can't be followed. Only the two manual joints are
+turned by hand.
 
 **Before you start:** if the app can't be sure how far the tilt cable is
 wound, the sheet asks first (see [The Cable Wind](#the-cable-wind)).
@@ -188,9 +188,12 @@ the limits and every jog inside it.
   view; double-click turns it back. Under it the app reads it back, such
   as "Read: rotation +340° (0 full turns), tilt 0°.", and names the
   position when the angles are one.
-- **Jog the rotation** slowly clockwise until the tilt cable is just
-  taut, and press **Reach Here**. Then do the same anticlockwise. Here
-  only the rotation jogs, at **Slow**, **0.1°** or **1°** a step.
+- **Jog the rotation** slowly clockwise, as seen from the front, until
+  the tilt cable is just taut, and press **Reach Here**. Then do the
+  same anticlockwise. Here only the rotation jogs, at **Slow**, **0.1°**
+  or **1°** a step.
+- **The jog goes no further than 350° each way here.** If the tilt
+  cable isn't taut by then, press **Reach Here** there.
 - **If the cable pulls,** the step stops and the servo lets go: the
   sheet says "It stopped: the tilt cable may be taut that way." Jog back
   one step; then **Reach Here** keeps where it is.
@@ -227,7 +230,8 @@ every position and the eight Dynamic Poise stops.
 
 With **My Stand Is Built Differently** chosen, Motors leads to **Reach**
 and then **Teach**, instead of Match, Check and Limits. On Reach the
-angles are from where teaching started.
+angles are from where teaching started. On Reach the jogs are − and +,
+as on Teach.
 
 - Jog the stand to each position in the list and press its **Save
   Here**. The jog buttons are **−** and **+**, by the angle the rows
