@@ -900,6 +900,9 @@ fn a_five_step_plan_runs_down_turning_the_watch_to_a_stop() {
     assert_eq!(cycle.visits.len(), run_turns.len());
     let held = CorePosition::ALL[run_turns.len() - 1].common();
     assert_eq!(cycle.stopped_in.as_deref(), Some(held));
+    // The card names where the watch stopped, for the next take (Vernon
+    // 274).
+    assert_eq!(Some(b.app.bench.take.position), Position::from_name(held));
     assert_eq!(r.position, codes[..run_turns.len()].join(" "));
     // The run begins at the first position: none of its beats is heard
     // before the watch is there.
@@ -1067,6 +1070,9 @@ fn a_run_down_whose_stand_fails_part_way_goes_on_unturned() {
     assert_eq!(r.ending, Ending::ByHand);
     // Stopped by hand, it names no position it stopped in.
     assert_eq!(cycle.stopped_in, None);
+    // The card, and the next take, name where the stand last held the
+    // watch, not the cycle's first position (Vernon 274).
+    assert_eq!(b.app.bench.take.position, Position::DialDown);
 }
 
 /// A plan's Full Wind step runs the list the Bench's 6 | 10 switch sets,

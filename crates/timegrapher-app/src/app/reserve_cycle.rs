@@ -348,6 +348,11 @@ impl TimegrapherApp {
             if !self.plan_running() {
                 self.pause();
                 self.new_session();
+                // A save still busy refuses that: the run ends as a Stop
+                // ends it rather than stay half begun (Felix 48).
+                if self.reserve_running() {
+                    self.stop_listening();
+                }
                 self.error(not_begun(why));
             }
         } else {
@@ -393,11 +398,17 @@ impl TimegrapherApp {
         let Some(rs) = self.bench.test.reserve_stand.take() else {
             return;
         };
-        if let (Some(from), Some(c)) = (
-            rs.turning_from,
-            (self.bench.test.reserve.as_mut()).and_then(|t| t.cycle.as_mut()),
-        ) {
+        let Some(c) = (self.bench.test.reserve.as_mut()).and_then(|t| t.cycle.as_mut()) else {
+            return;
+        };
+        if let Some(from) = rs.turning_from {
             c.lost(from);
+        }
+        // The card, and the next take, name where the stand last held the
+        // watch, not where the cycle began (Vernon 274 on #3114): kept for
+        // what follows, never a move in the ended take's session.
+        if let Some(p) = Position::from_name(c.last_held()) {
+            self.bench.take.position = p;
         }
     }
 

@@ -1481,7 +1481,7 @@ first") and Cancel. Core turns the choice into positions in one place
 has the stand turn the watch to the first position before the run
 begins: no beat counts until it is there, and the take notes that first
 position. Before New Test's run begins, the pane's line says "Wind fully,
-then press Start Test: the stand turns the watch to Crown Left (CL)
+then press Start Test: the stand turns the watch to Crown Left (CL, 6H)
 first, and the run begins there." in place of setting the card. Each
 visit is then the one Settle and the Positions Test's Each Position; a
 turn due to the position already held is skipped, the list going on to
@@ -1500,7 +1500,7 @@ settle.", each position in the user's Position Names (Hour Down: "DU DD
 3D 12D 9D 6D"). Its record, `cycle` in `power-reserve.json`, keeps every
 visit and the position of each pause and of the stop; once ended, the
 Info panel says "The stand turned the watch, 1 min in each position after
-a 20 s settle. The watch stopped in Crown Left (CL)." (the last sentence
+a 20 s settle. The watch stopped in Crown Left (CL, 6H)." (the last sentence
 where the record names a stop position), and `position` lists every
 position visited. A stand that can't turn the watch to the first position
 stops the test before it begins: "The Power Reserve Test stopped before

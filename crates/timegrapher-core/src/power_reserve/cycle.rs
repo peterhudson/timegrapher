@@ -50,7 +50,7 @@ impl Cycled {
     /// The ended run's cycle in words, for its Info, positions in
     /// `names` (Hugh 167 on #3114): "The stand turned the watch, 1 min in
     /// each position after a 20 s settle. The watch stopped in Crown Left
-    /// (CL)." The positions visited are named once, in the sentence
+    /// (CL, 6H)." The positions visited are named once, in the sentence
     /// before it; the last sentence only where the record names the
     /// position it stopped in.
     pub fn text(&self, names: PositionNames) -> String {
