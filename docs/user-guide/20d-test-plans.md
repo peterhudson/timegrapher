@@ -32,13 +32,14 @@ menu, hidden until you show it.
 | Mark | Part | What it shows |
 | --- | --- | --- |
 | 5 | The title line | The plan's name and how many steps it has, and before the start what to do: "Wind the watch fully, put it in the clamp, then Start Plan on the Listen card." |
-| 6 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run". **✓** marks a step done, **▶** the one under way. |
+| 6 | A step's row | Its number, its kind and setting, and at the right where it stands: "Done 10:41 · 1:12:30", "12:05 of 2:00:00", "After step 1", "Due 24 h after winding", "Not run", or "Stopped 23:39 · 0:13" for a step Stop Plan ended. **✓** marks a step done, **▶** the one under way. |
 | 7 | **Start Plan** | On the Listen card once a plan is set up, in Listen's place. Greyed here, because no watch is picked. |
 
 ## Making a Plan
 
-**New Plan…** in the Plan menu opens the **Edit Plan** sheet with one
-step, a Full Wind Positions Test.
+**New Plan…** in the Plan menu opens a sheet titled **New Plan**, with
+one step, a Full Wind Positions Test. **Edit Steps…** opens the same
+sheet for the plan picked, titled **Edit Plan**.
 
 - **Name:** the plan's name, as the Plan menu lists it. Two plans can't
   share a name.
@@ -69,7 +70,7 @@ hover says so.
    hold, as in [chapter 20](20-positions-test.md#on-a-motorised-stand).
    A 24 Hours After step waits for its time, with no take being made.
 5. Each step keeps its own take in the watch. The watch's folder also
-   keeps a record of the run: when each step began and ended, and which
+   keeps a record of the run: when each step began and ended (a step Stop Plan ended has only the run's stop time), and which
    take it kept.
 
 - **Start Plan** is greyed, its hover saying why, with no stand picked

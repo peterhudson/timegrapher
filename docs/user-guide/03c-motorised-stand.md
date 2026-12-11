@@ -120,8 +120,9 @@ The app moves each servo a few degrees each way in turn, and asks what
 it did. That tells it which servo is the rotation servo and which is
 the tilt servo.
 
-- **Nothing Moved**, or the same answer for both, asks you to check the
-  cable and power and press **Move Them Again**.
+- **Nothing Moved** asks you to check the cable and power and press
+  **Move Them Again**. The same answer for both servos asks you to move
+  them again and watch each.
 - **Copy From Another Stand…** shows once a stand is set up: it takes
   that stand's servos and directions now, and its limits for the Limits
   step. Match and Check still run, because each servo horn sits at its
