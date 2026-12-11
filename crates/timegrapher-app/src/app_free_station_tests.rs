@@ -656,3 +656,42 @@ fn a_stopped_take_is_put_away_when_another_watch_is_picked() {
     assert_eq!(app.take_held(), None);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Walter 198 on #3109: the first station listens to Pepsi; Seiko goes
+/// to the second station, then Pepsi is picked there too. The second
+/// station's Listen is greyed and refused with the Watches page's words,
+/// so one watch is never heard on two microphones at once. With Seiko
+/// picked there instead, it listens.
+#[test]
+fn listen_is_refused_for_a_watch_another_station_listens_to() {
+    let (mut app, base) = two("second-take");
+    let _tx = pepsi_listening(&mut app, &base);
+    let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+    app.list_pick(seiko.clone());
+    assert_eq!(app.listen_refused(), None, "Seiko may listen here");
+    app.list_pick(pepsi.clone());
+    assert_eq!(app.shown_station(), Some(1));
+    assert_eq!(app.watches_view.watch_open.as_deref(), Some(pepsi.as_str()));
+    let why = "Station 1 is listening to this watch.";
+    assert_eq!(app.listen_refused().as_deref(), Some(why));
+    app.message = None;
+    app.new_take(NewTake::Listen, false);
+    assert!(!app.running() && !app.opening_input(), "no second take");
+    assert_eq!(app.message.as_ref().map(|(m, _)| m.as_str()), Some(why));
+    app.message = None;
+    app.start_microphone();
+    assert!(!app.running() && !app.opening_input());
+    assert_eq!(app.message.as_ref().map(|(m, _)| m.as_str()), Some(why));
+    // The first station's tab, listening, doesn't keep the refusal said.
+    app.show_bench(0);
+    assert_eq!(app.message, None);
+    app.show_bench(1);
+    // Seiko picked back on the second station isn't refused: Listen goes
+    // on to open its input (none in a test, so that says it can't).
+    app.list_pick(seiko);
+    assert_eq!(app.listen_refused(), None);
+    app.new_take(NewTake::Listen, false);
+    let said = app.message.as_ref().map(|(m, _)| m.as_str()).unwrap_or("");
+    assert!(said.starts_with("Can't open the input."), "{said}");
+    let _ = std::fs::remove_dir_all(&base);
+}
