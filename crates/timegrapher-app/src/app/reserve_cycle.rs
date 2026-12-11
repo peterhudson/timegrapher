@@ -94,9 +94,9 @@ impl TimegrapherApp {
     /// holds now, the six, the Positions Test's list or the ones chosen,
     /// core's one rule ([`RunDownPositions::positions`]).
     pub(super) fn reserve_cycle_positions(&self, p: &RunDownPositions) -> Vec<CorePosition> {
-        let list: Vec<CorePosition> = guided::Kind::Positions
-            .order()
-            .iter()
+        // The Positions Test's list, six or ten, as its Positions menu
+        // sets it (A1b, #3091).
+        let list: Vec<CorePosition> = (self.bench.test.positions_list.order().iter())
             .map(|q| q.core())
             .collect();
         p.positions(self.bench.take.position.core(), &list)

@@ -1033,11 +1033,34 @@ pub fn segmented_in_title<T: PartialEq + Copy>(
     segmented_body(ui, value, choices, TITLE_ROW_H - 4.0)
 }
 
+/// [`segmented_in_title`] in a pane's toolbar, its segments' padding
+/// trimmed so a row keeps to 1000 pt: the Positions Test's 6 | 10
+/// (Hugh 159 on #3091).
+pub fn segmented_in_bar<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    choices: &[(T, &str, &str)],
+) -> bool {
+    segmented_padded(ui, value, choices, (TITLE_ROW_H - 4.0, 4.0))
+}
+
 fn segmented_body<T: PartialEq + Copy>(
     ui: &mut Ui,
     value: &mut T,
     choices: &[(T, &str, &str)],
     h: f32,
+) -> bool {
+    let pad = if h < SEGMENT_H { 6.0 } else { 10.0 };
+    segmented_padded(ui, value, choices, (h, pad))
+}
+
+/// [`segmented_body`] `h` tall, each segment's words `pad` in from its
+/// sides.
+fn segmented_padded<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    choices: &[(T, &str, &str)],
+    (h, pad): (f32, f32),
 ) -> bool {
     let p = pal(ui);
     let mut changed = false;
@@ -1050,9 +1073,9 @@ fn segmented_body<T: PartialEq + Copy>(
                 ui.spacing_mut().item_spacing.x = 2.0;
                 ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.min(h);
                 ui.spacing_mut().button_padding = if h < SEGMENT_H {
-                    Vec2::new(6.0, 0.0)
+                    Vec2::new(pad, 0.0)
                 } else {
-                    Vec2::new(10.0, 2.0)
+                    Vec2::new(pad, 2.0)
                 };
                 let two = choices.len() == 2;
                 for (i, &(v, label, hint)) in choices.iter().enumerate() {

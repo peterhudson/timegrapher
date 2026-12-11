@@ -2740,3 +2740,16 @@ fn an_opened_cycled_run_begins_in_its_first_visits_position() {
     assert_eq!(t.position, Position::CrownLeft);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Cycle the Positions Test's List turns through the list its Positions
+/// menu picks: the ten once it is set to ten (A1b, #3091).
+#[test]
+fn cycling_the_positions_tests_list_follows_its_menu() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let six = app.reserve_cycle_positions(&RunDownPositions::CycleList);
+    assert_eq!(six.len(), 6);
+    app.bench.test.positions_list = crate::guided::List::Ten;
+    let ten = app.reserve_cycle_positions(&RunDownPositions::CycleList);
+    let want: Vec<_> = crate::guided::TEN_ORDER.iter().map(|p| p.core()).collect();
+    assert_eq!(ten, want);
+}

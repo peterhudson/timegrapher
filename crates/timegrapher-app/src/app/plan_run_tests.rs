@@ -1068,3 +1068,56 @@ fn a_run_down_whose_stand_fails_part_way_goes_on_unturned() {
     // Stopped by hand, it names no position it stopped in.
     assert_eq!(cycle.stopped_in, None);
 }
+
+/// A plan's Full Wind step runs the list the Bench's 6 | 10 switch sets,
+/// and its 24 Hours After step the list that full-wind test ran, even
+/// where the switch was turned back to six between them (#3062 A1b,
+/// Vernon 265 on #3091).
+#[test]
+fn a_plans_full_wind_step_runs_the_benchs_list_and_its_24_h_step_the_same() {
+    let plan = Plan {
+        name: "Ten Check".into(),
+        steps: vec![
+            Step::PositionsTest {
+                wind: Wind::FullWind,
+            },
+            Step::PositionsTest {
+                wind: Wind::DayAfter,
+            },
+        ],
+    };
+    let mut b = bench("ten", &[plan]);
+    b.app.bench.test.positions_list = guided::List::Ten;
+    b.app.start_plan_at(T0);
+    b.until(T0, "the full-wind test began", |a| a.guided_running());
+    let test = b.app.bench.test.guided.as_ref().unwrap();
+    assert_eq!(test.order(), guided::TEN_ORDER);
+    assert!(b.app.bench.test.ten_positions, "the card at 10");
+    b.end_test(0, T0 + 600.0);
+
+    // The switch back at six before the 24 h step: the step still runs
+    // the ten its full-wind test ran.
+    b.app.bench.test.positions_list = guided::List::Six;
+    let first = b.run().steps[0].take.clone().unwrap();
+    let mut full = full_wind(T0);
+    full.positions = guided::TEN_ORDER
+        .iter()
+        .map(|p| guided::KeptRow {
+            position: p.code().into(),
+            ..full.positions[0].clone()
+        })
+        .collect();
+    std::fs::write(
+        b.watch_dir
+            .join(library::TAKES)
+            .join(first)
+            .join(guided::RESULTS_FILE),
+        full.to_json(),
+    )
+    .unwrap();
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    b.until(T0 + 24.0 * H, "the 24 h test began", |a| a.guided_running());
+    let test = b.app.bench.test.guided.as_ref().unwrap();
+    assert!(test.full.is_some(), "set against the run's full wind");
+    assert_eq!(test.order(), guided::TEN_ORDER);
+}

@@ -106,7 +106,13 @@ pub fn positions_in(
     earlier: Option<Earlier>,
     order: &[Position],
 ) -> String {
-    positions_of(header, &figures(readings), earlier, order, readings)
+    positions_listed(
+        header,
+        &figures(readings),
+        earlier,
+        (order, &Position::ALL),
+        readings,
+    )
 }
 
 /// [`positions_in`] from each position's figures, as a saved test keeps
@@ -120,13 +126,28 @@ pub fn positions_of(
     order: &[Position],
     readings: &[Reading],
 ) -> String {
+    positions_listed(header, figures, earlier, (order, &Position::ALL), readings)
+}
+
+/// [`positions_of`] with the rows in `order` for a test of `list`: the
+/// six, or another list's stops (#3062, step A1b), whose figures and
+/// largest difference row's name are
+/// [`crate::stop::table::positions_figures`]'s, as the pane shows them.
+pub fn positions_listed(
+    header: &Header,
+    figures: &[SourcedFigures],
+    earlier: Option<Earlier>,
+    (order, list): (&[Position], &[Position]),
+    readings: &[Reading],
+) -> String {
     let mut out = heading("Positions Test", header);
-    let ix = session::sourced_indices_over(None, figures, order);
+    let pf = crate::stop::table::positions_figures(figures, order, list);
+    let ix = pf.ix;
     let name = |p: Position| p.label_in(header.names);
     let mut rows = table_rows(&ix, "From Average", &name);
     rows.push(mean_row(crate::poise_picture::AVERAGE, &ix));
     rows.push(vec![
-        "Largest Difference".into(),
+        pf.largest_label,
         plain(ix.d_rate, base_digits::RATE),
         String::new(),
         plain(ix.d_amplitude, base_digits::AMPLITUDE),

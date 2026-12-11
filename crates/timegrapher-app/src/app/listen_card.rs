@@ -1853,7 +1853,7 @@ impl TimegrapherApp {
     /// Positions Test to be set against the one picked. Searched again
     /// only when the watch, Wind, the minute or its takes have changed
     /// since; a pick no longer among them is dropped. With no watch, the
-    /// half is what Load Full-Wind Results… loads.
+    /// half is what Load Full Wind… loads.
     pub(super) fn find_full_wind(&mut self) {
         self.find_full_wind_at(guided::unix_now());
     }

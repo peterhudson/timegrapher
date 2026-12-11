@@ -80,6 +80,15 @@ impl TimegrapherApp {
         if !self.running() {
             return;
         }
+        // The list this test runs: a 24 hour half its full-wind test's.
+        let list = half
+            .as_ref()
+            .map_or(self.bench.test.positions_list, guided::FullWind::list);
+        // Ten's 45° stops are on the card's ten (Hugh 159: the test's
+        // own list, not the menu's).
+        if kind == guided::Kind::Positions && list == guided::List::Ten {
+            self.bench.test.ten_positions = true;
+        }
         // The Complication Test stays where the card is.
         if let Some(&first) = kind.order().first() {
             if self.bench.take.position != first {
@@ -99,7 +108,7 @@ impl TimegrapherApp {
             (guided::Kind::Poise, _) => guided::Test::poise(),
             (guided::Kind::Complication, _) => guided::Test::complication(self.bench.take.position),
             (_, Some(full)) => guided::Test::after(full),
-            (_, None) => guided::Test::new(),
+            (_, None) => guided::Test::of_list(list),
         };
         self.bench.test.guided = Some(test.timed(
             self.bench.session.settle_len(),
@@ -402,24 +411,97 @@ impl TimegrapherApp {
                 ui,
                 Icon::Listen,
                 "New Test",
-                "Set a Positions Test up on a clear Bench: wind the watch, then press Start \
-                 Test on the Listen card. It begins in Dial Up and leads the watch through the \
-                 six positions.",
+                &format!(
+                    "Set a Positions Test up on a clear Bench: wind the watch, then press Start \
+                     Test on the Listen card. It begins in Dial Up and leads the watch through \
+                     the {} positions.",
+                    self.next_list().0.name().to_lowercase()
+                ),
                 true,
                 None,
             ) {
                 self.new_take(NewTake::Positions, false);
             }
-            theme::bar_gap(ui);
         }
+        // The 6 | 10 switch beside New Test, with no gap of its own, so
+        // the row keeps to 1000 pt (Hugh 159).
+        self.positions_list(ui, running);
+        theme::bar_gap(ui);
         self.positions_wind(ui, running);
         theme::bar_gap(ui);
         self.positions_lengths(ui, running, ("Each Position", guided::Kind::Positions));
         self.positions_results(ui);
     }
 
+    /// The list the next Positions Test runs, and whether it is a 24
+    /// hour half's, which runs the list of its full-wind test (Hugh 159):
+    /// the half is set whenever one is to compare with, as Start Test
+    /// begins it. While one runs, its own list.
+    pub(super) fn next_list(&self) -> (guided::List, bool) {
+        // A Positions Test running: its own list (Walter 195).
+        if let Some(t) = self
+            .bench
+            .test
+            .guided
+            .as_ref()
+            .filter(|t| t.kind == guided::Kind::Positions && t.readings.is_none())
+        {
+            return (
+                guided::List::holding(t.order().iter().copied()),
+                t.full.is_some(),
+            );
+        }
+        // Full-wind results are the next test's half only where they are
+        // compared with: with a watch, in 24 Hours After alone; a pick
+        // left showing in Full Wind runs nothing against it (Walter 195).
+        let half = self
+            .bench
+            .test
+            .guided_earlier
+            .as_ref()
+            .filter(|_| self.bench.test.guided_after || self.open_watch().is_none());
+        match half {
+            Some(full) => (full.list(), true),
+            None => (self.bench.test.positions_list, false),
+        }
+    }
+
+    /// The Positions Test settings' 6 | 10 switch (#3062, step A1b): the
+    /// six or ten positions the next test measures. Fixed while one runs;
+    /// greyed for a 24 hour half, showing the list of the full-wind test
+    /// it is set against.
+    fn positions_list(&mut self, ui: &mut egui::Ui, running: bool) {
+        let (mut pick, after) = self.next_list();
+        let why = if running { FIXED_IN_TEST } else { AFTER_LIST };
+        let names = self.position_names;
+        let hints = guided::List::ALL.map(|l| l.hint(names));
+        let choices: Vec<(guided::List, &str, &str)> = guided::List::ALL
+            .iter()
+            .zip(&hints)
+            .map(|(&l, h)| (l, l.digits(), h.as_str()))
+            .collect();
+        ui.add_enabled_ui(!running && !after, |ui| {
+            // No label in the row: the Current Position card's 6 | 10 (Hugh
+            // 159), named where it folds under "…".
+            theme::bar_item(ui, "Positions", |ui| {
+                if theme::in_toolbar(ui) {
+                    theme::segmented_in_bar(ui, &mut pick, &choices);
+                } else {
+                    theme::row(ui, "Positions", Some(LIST_HINT), |ui| {
+                        theme::segmented(ui, &mut pick, &choices)
+                    });
+                }
+            });
+        })
+        .response
+        .on_disabled_hover_text(why);
+        if !after {
+            self.bench.test.positions_list = pick;
+        }
+    }
+
     /// The Positions Test settings' Wind choice (Full Wind or 24 Hours After)
-    /// with Compare With, or, with no watch open, Load Full-Wind Results….
+    /// with Compare With, or, with no watch open, Load Full Wind….
     fn positions_wind(&mut self, ui: &mut egui::Ui, running: bool) {
         if self.open_watch().is_some() {
             let was = self.bench.test.guided_after;
@@ -469,7 +551,7 @@ impl TimegrapherApp {
             if theme::tool_word_button(
                 ui,
                 Icon::BarrelIn,
-                "Load Full-Wind Results…",
+                "Load Full Wind…",
                 &load_hint,
                 false,
                 None,
@@ -865,6 +947,7 @@ impl TimegrapherApp {
                 self.bench.panes_view.positions_info,
                 self.bench.panes_view.positions_series,
                 self.ready_test() == Some(NewTake::Positions),
+                self.next_list().0,
             ),
         );
         if let Some(action) = action {
@@ -1008,3 +1091,10 @@ pub(super) fn kept_so_far(t: &guided::Test, kept: &str) -> String {
         false => what,
     }
 }
+
+/// What the 6 | 10 switch is, where the toolbar names it.
+const LIST_HINT: &str = "Which positions the next Positions Test measures, in order";
+
+/// Why the 6 | 10 switch is greyed for 24 Hours After.
+const AFTER_LIST: &str =
+    "24 Hours After measures the positions of the full-wind test it is set against.";

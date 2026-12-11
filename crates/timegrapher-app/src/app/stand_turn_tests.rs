@@ -229,6 +229,24 @@ fn the_stand_turns_the_watch_through_a_dynamic_poise() {
     assert_eq!(turns, want);
 }
 
+/// A Positions Test of Ten (#3062, step A1b): the stand turns the watch
+/// to each of its ten stops in the test's order, 45° stops included.
+#[test]
+fn the_stand_turns_the_watch_through_a_test_of_ten() {
+    let log = Log::default();
+    let test = guided::Test::of_list(guided::List::Ten).timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, fake(&log), "ten");
+    run_through(&mut app, 10);
+    let turns: Vec<String> = (log.lock().unwrap().iter())
+        .filter(|l| l.starts_with("turn"))
+        .cloned()
+        .collect();
+    let want: Vec<String> = (guided::TEN_ORDER.iter())
+        .map(|p| format!("turn {}", p.core().code()))
+        .collect();
+    assert_eq!(turns, want);
+}
+
 /// A reading the stand moved during gets core's note under the table;
 /// a reading given up part way (Restart) is ended with no note kept.
 #[test]
