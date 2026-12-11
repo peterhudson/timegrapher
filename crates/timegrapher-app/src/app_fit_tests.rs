@@ -99,7 +99,7 @@ fn the_automatic_gain_warning_is_shown_whole() {
 }
 
 /// Spec test 2: on a screen 1080 pt high or more, no Settings page
-/// scrolls, Microphone with its Automatic Gain warning and Quartz
+/// scrolls, Stations with its Automatic Gain warning and Quartz
 /// Correction with six inputs kept included.
 /// Calibres is its table, which scrolls inside itself as a list.
 #[test]
