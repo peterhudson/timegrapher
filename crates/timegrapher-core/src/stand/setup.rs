@@ -513,11 +513,17 @@ impl SetUp {
         let s = self.roles_kept()?;
         let rotation = self.bench.raw(s.rotation.bus_id)?;
         let tilt = self.bench.raw(s.tilt.bus_id)?;
-        // Refused on the rotation's full turns only: the tilt's wind no
+        // Refused on the rotation's full turns only: the tilt winds no
         // cable round a part, so Match sets it to 0 wherever it reads
-        // (Norm 192's follow-up ruling on #3099).
-        let wound = (self.bench.wind(s.rotation.bus_id)).and_then(|c| s.rotation.angle_of(c));
-        if let Some(deg) = wound.filter(|d| turns_off(*d) != 0) {
+        // (Norm 192's follow-up ruling on #3099). A cable wind waiting
+        // for the person's confirm is the best knowledge there is: Match
+        // takes it like a followed one, so a wound turn isn't forgotten
+        // while the question is open (Vernon 276).
+        let id = s.rotation.bus_id;
+        let counts = self.bench.wind(id).or_else(|| self.bench.to_confirm(id));
+        if let Some(deg) =
+            (counts.and_then(|c| s.rotation.angle_of(c))).filter(|d| turns_off(*d) != 0)
+        {
             return Err(check::wound_words(deg, &self.rest()));
         }
         self.keep(|kept| {
