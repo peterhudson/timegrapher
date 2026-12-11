@@ -22,7 +22,7 @@ behind or from the side.
   cradle and silver tube are on that side too. You sit there, facing the
   stand.
 - **From the front** means you look along the rotation axis at the horn,
-  as you look at a wall clock. At 6D (section 4) you then see the watch's
+  as you look at a wall clock. At 6 down (section 4) you then see the watch's
   dial face on, 12 at the top.
 - **Your left, your right**: your own left and right as you sit at the
   front. Never the watch's left or the stand's left.
@@ -64,11 +64,11 @@ Set Up's Motors step or in the CLI.
 | | Rotation | Tilt |
 |---|---|---|
 | **Turned by** | rotation servo | tilt servo |
-| **Axis** | Level, front to back, through the centre of the rotation servo's horn. It never moves. | Along the silver tube's length. The rotation carries it round: upright at 6D and 12D, level left to right at 3D and 9D. |
+| **Axis** | Level, front to back, through the centre of the rotation servo's horn. It never moves. | Along the silver tube's length. The rotation carries it round: upright at 6 down and 12 down, level left to right at 3 down and 9 down. |
 | **What moves** | The whole head rotates about the rotation axis. | The silver tube turns about its own length, carrying the cradle and the watch. |
-| **+ (positive)** | **Clockwise as seen from the front**: the way a clock's hands go. | **The way that brings the clamp toward you from tilt 0.** At 6D the dial turns to face your left; at 3D it turns to face up; at 9D it turns to face down. |
-| **− (negative)** | **Anticlockwise as seen from the front.** | **The way that takes the clamp away from you from tilt 0.** At 6D the dial turns to face your right; at 3D it turns to face down; at 9D it turns to face up. |
-| **Angle 0** | At 6D (section 4). | The dial faces the front, whatever the rotation. |
+| **+ (positive)** | **Clockwise as seen from the front**: the way a clock's hands go. | **The way that brings the clamp toward you from tilt 0.** At 6 down the dial turns to face your left; at 3 down it turns to face up; at 9 down it turns to face down. |
+| **− (negative)** | **Anticlockwise as seen from the front.** | **The way that takes the clamp away from you from tilt 0.** At 6 down the dial turns to face your right; at 3 down it turns to face down; at 9 down it turns to face up. |
+| **Angle 0** | At 6 down (section 4). | The dial faces the front, whatever the rotation. |
 
 "Clockwise" and "anticlockwise" are said only of the rotation, and always
 with "as seen from the front" the first time in a message. The tilt is
@@ -80,42 +80,42 @@ by clockwise or anticlockwise.
 A **pose** is where both servos are: a rotation angle and a tilt angle.
 A **position** is the watch's position for a measurement. **The app and
 an agent name a position in the user's Position Names setting** (Crown,
-Hour Up, Hour Down or Pendant, #1994): the same pose is CR, 12H, 6D or
+Hour Up, Hour Down or Pendant, #1994): the same pose is CR, 12H, 6 down or
 PR. (The CLI's `stand move` text names a position as it was typed; see
 the agents-only words in section 5b.) **This page writes positions in Hour Down names**,
-the hour at the bottom (the owner's setting): **6D** means the 6 is at
+the hour at the bottom (the owner's setting): **6 down** means the 6 is at
 the bottom. Each upright position is a rotation with tilt 0; Dial Up and
-Dial Down need the rotation at 3D or 9D first and then the tilt.
+Dial Down need the rotation at 3 down or 9 down first and then the tilt.
 
 **Every rotation angle in the table can also be reached a full turn the
-other way** (3D is +90° or −270°; 9D is −90° or +270°). The stand takes
+other way** (3 down is +90° or −270°; 9 down is −90° or +270°). The stand takes
 the one inside its limits, and a read-back names the angle it took:
-"9D at +270°". The table gives the angle nearest 0°.
+"9 down at +270°". The table gives the angle nearest 0°.
 
 | Pose | Rotation | Tilt | Seen from the front |
 |---|---|---|---|
-| **6D** | 0° | 0° | Dial faces you, 12 at the top, 6 at the bottom, clamp on your right, silver tube upright with the brass cap at the top. Set Up keeps 6D as both servos' angle 0. |
-| **4:30D** | +45° | 0° | Dial faces you, 4:30 at the bottom. |
-| **3D** | +90° | 0° | Dial faces you, 3 at the bottom, clamp at the bottom, 12 on your right. |
-| **1:30D** | +135° | 0° | Dial faces you, 1:30 at the bottom. |
-| **12D** | +180° or −180° | 0° | Dial faces you, 12 at the bottom, clamp on your left. |
-| **10:30D** | −135° | 0° | Dial faces you, 10:30 at the bottom. |
-| **9D** | −90° | 0° | Dial faces you, 9 at the bottom, clamp at the top, 12 on your left. |
-| **7:30D** | −45° | 0° | Dial faces you, 7:30 at the bottom. |
-| **DU** (Dial Up) | +90° | +90° | Dial faces up. At rotation +90°, tilt +90°: 12 on your right, clamp toward you. Also reached at rotation −90°, tilt −90°: 12 on your left, clamp away from you. |
-| **DD** (Dial Down) | +90° | −90° | Dial faces down. At rotation +90°, tilt −90°: 12 on your right, clamp away from you. Also reached at rotation −90°, tilt +90°: 12 on your left, clamp toward you. |
+| **6 down** | 0° | 0° | Dial faces you, 12 at the top, 6 at the bottom, clamp on your right, silver tube upright with the brass cap at the top. Set Up keeps 6 down as both servos' angle 0. |
+| **4:30 down** | +45° | 0° | Dial faces you, 4:30 at the bottom. |
+| **3 down** | +90° | 0° | Dial faces you, 3 at the bottom, clamp at the bottom, 12 on your right. |
+| **1:30 down** | +135° | 0° | Dial faces you, 1:30 at the bottom. |
+| **12 down** | +180° or −180° | 0° | Dial faces you, 12 at the bottom, clamp on your left. |
+| **10:30 down** | −135° | 0° | Dial faces you, 10:30 at the bottom. |
+| **9 down** | −90° | 0° | Dial faces you, 9 at the bottom, clamp at the top, 12 on your left. |
+| **7:30 down** | −45° | 0° | Dial faces you, 7:30 at the bottom. |
+| **Dial Up** | +90° | +90° | Dial faces up. At rotation +90°, tilt +90°: 12 on your right, clamp toward you. Also reached at rotation −90°, tilt −90°: 12 on your left, clamp away from you. |
+| **Dial Down** | +90° | −90° | Dial faces down. At rotation +90°, tilt −90°: 12 on your right, clamp away from you. Also reached at rotation −90°, tilt +90°: 12 on your left, clamp toward you. |
 
 - The rule for an upright position: rotating clockwise by an angle brings
   to the bottom the hour that was that angle round from 6 toward 3 (4:30
   for +45°). In degrees, the hour h (h = 7.5 for 7:30) comes to the
   bottom at rotation 180° − 30° × h, give or take full turns.
-- **12D** is the one upright position whose two angles (+180° and −180°)
-  are both within half a turn of 6D, so either can be inside a stand's
+- **12 down** is the one upright position whose two angles (+180° and −180°)
+  are both within half a turn of 6 down, so either can be inside a stand's
   limits; they wind the cables in opposite directions. Always say which:
-  "12D at +180°". For Dial Up and Dial Down, say which way by giving both
+  "12 down at +180°". For Dial Up and Dial Down, say which way by giving both
   angles.
-- **Park** is where the stand waits when it is not in use: **DU at
-  rotation +90°, tilt +90°** (#3125). Park is not 6D. 6D stays both
+- **Park** is where the stand waits when it is not in use: **Dial Up at
+  rotation +90°, tilt +90°** (#3125). Park is not 6 down. 6 down stays both
   servos' angle 0, the pose where the tilt cable is unwound, and the pose
   a person unwinds to by eye when the cable wind is not known. From park
   the stand can also be used by hand: a person turns the manual joints to
@@ -125,7 +125,7 @@ the one inside its limits, and a read-back names the angle it took:
   (section 8). Every pose the servos reach assumes that, and no servo
   moves until a person has checked it against the model picture.
 - Every other naming convention names the same positions; JSON keeps its
-  stable codes. In the app, 6D and every other pose is shown in the
+  stable codes. In the app, 6 down and every other pose is shown in the
   user's Position Names setting, and an agent speaks to a person in that
   person's setting (to the owner, Hour Down). Only the words for angles,
   axes, directions and cables on this page are the same for every user.
@@ -144,10 +144,10 @@ cable".
   as seen from the front, from a + cable wind; clockwise from a − one.
   The microphone cable winds with it too, but it is long and slack; the
   tilt cable is short and springy and is the one at risk.
-- **Reach**: how far the rotation can go each way from 6D, with the tilt
-  cable unwound at 6D, before the tilt cable is taut. It is a fact about
+- **Reach**: how far the rotation can go each way from 6 down, with the tilt
+  cable unwound at 6 down, before the tilt cable is taut. It is a fact about
   the stand, found while following. On the reference stand it is about
-  **340° clockwise and 340° anticlockwise** from 6D, so about 680° from
+  **340° clockwise and 340° anticlockwise** from 6 down, so about 680° from
   one end to the other: almost a full turn each way.
 - **Reach is not limits.** The rotation's limits (section 5b) are chosen
   inside the reach each way, and today they also span less than a full
@@ -164,8 +164,8 @@ cable".
   nothing turned the stand while not followed (a hand move, a move while
   off); otherwise only by following every move (section 7, step 6). **The
   requirement:** if the cable wind is ever not known, nothing moves until a
-  person unwinds the stand by eye to 6D with the tilt cable wrapped round
-  nothing, and the stand is told it is at 6D. A guessed cable wind is
+  person unwinds the stand by eye to 6 down with the tilt cable wrapped round
+  nothing, and the stand is told it is at 6 down. A guessed cable wind is
   never used.
 - **Today, until #3099 lands, nothing keeps the cable wind.** `timegrapher
   stand read` and the app work out a set-up servo's angle from one count,
@@ -173,7 +173,7 @@ cable".
   stand turned a full turn by hand, or while the app was not following it,
   reads as unwound and moves wound. After any hand move or power off, an
   agent treats the cable wind as not known and follows the requirement
-  above, and a person checks by eye that the stand is at 6D with the tilt
+  above, and a person checks by eye that the stand is at 6 down with the tilt
   cable wrapped round nothing before the first move.
 - Words: the **cable wind**; the tilt cable is **wound** (+ clockwise,
   − anticlockwise, with full turns) or **unwound**; it **pulls** or is
@@ -182,12 +182,12 @@ cable".
 
 ### 5b. Angles and limits
 
-- **Rotation angle**: degrees from 6D, + clockwise as seen from the front.
-  It does not wrap: a stand turned clockwise one and a half times from 6D
+- **Rotation angle**: degrees from 6 down, + clockwise as seen from the front.
+  It does not wrap: a stand turned clockwise one and a half times from 6 down
   is at **+540°**, not +180°.
 - **Full turn**: 360° of rotation. Say angles past a full turn with their
-  full turns: "+372°: 1 full turn and 12° clockwise from 6D".
-- **Wound**: see section 5a. "Unwind the cables to 6D" means rotate back
+  full turns: "+372°: 1 full turn and 12° clockwise from 6 down".
+- **Wound**: see section 5a. "Unwind the cables to 6 down" means rotate back
   the way it came until the rotation angle is 0°, not just until the 12
   is at the top.
 - **Tilt angle**: degrees from tilt 0, + the way that brings the clamp
@@ -209,7 +209,7 @@ cable".
 Never said to a user. The servo's **count** is its encoder reading,
 0 to 4095 for one full turn, so it alone can't tell +10° from +370°.
 The **seam** is where the count jumps from 4095 to 0. The **zero** is the
-count a servo reads at 6D. **Direction** says whether the count rises
+count a servo reads at 6 down. **Direction** says whether the count rises
 when the angle goes +. Agents report a servo's place to a person as an
 angle with full turns, never as a count.
 
@@ -218,16 +218,17 @@ The CLI's text names each limit as above: clockwise or anticlockwise
 `past_high_deg` and `short_of_low_deg` keep **high** for the clockwise or
 clamp-toward-you limit and **low** for the anticlockwise or
 clamp-away-from-you one. The CLI's `stand move` text names a position in
-the naming it was typed in (`move 6D` prints "To 6 Down (6D)", `move cr`
+the naming it was typed in (`move 6D` prints "To 6 Down (6D)" today; app and CLI text moving to "6 down" is #3137, `move cr`
 prints "To Crown Right (CR, 12H)"), and JSON's `position` keeps its code.
 An agent gives a person the name in that person's Position Names setting
-(to the owner, the Hour Down name: 6D, 12D), never another code.
+(to the owner, the Hour Down name: 6 down, 12 down), never another code.
 
 ## 6. Never say
 
 | Never | Say instead |
 |---|---|
-| rest, rest pose, home, neutral, origin, start position | **6D** (angle 0), or **park** if you mean where the stand waits |
+| 3D, 6D, 12D or any hour-and-D short form, DU, DD (for a position) | **3 down, 6 down, 12 down, dial up, dial down**, in words. "3D" means the 3D model. |
+| rest, rest pose, home, neutral, origin, start position | **6 down** (angle 0), or **park** if you mean where the stand waits |
 | default position, idle position, standby, for where the stand waits | **park** |
 | hand pivots, pivots (for the stand's joints) | **manual joints** |
 | looking down, from above, from behind, from the side, top view | **from the front** |
@@ -240,8 +241,8 @@ An agent gives a person the name in that person's Position Names setting
 | wind, wound, unwind on their own, about the stand | **cable wind**; **the tilt cable is wound / unwound**. Wind on its own is the watch's mainspring. |
 | the stand's left or right, the watch's left or right | **your left, your right** |
 | a limit, for where a hand move stopped | **how far it went**: an angle with its full turns |
-| count, raw, seam, zero (to a user) | an angle from 6D |
-| a position name in a style other than the person's Position Names setting (to the owner: 12H, CR and other non-Hour-Down names) | the name in their setting (to the owner: 6D, 3D, 12D, 9D, 7:30D …) |
+| count, raw, seam, zero (to a user) | an angle from 6 down |
+| a position name in a style other than the person's Position Names setting (to the owner: 12H, CR and other non-Hour-Down names) | the name in their setting (to the owner: 6 down, 3 down, 12 down, 9 down, 7:30 down …) |
 | "turn the stand" for the tilt | **tilt** |
 | as you look at the dial, looking at the watch | **as seen from the front** |
 | Dial Left, Dial Right as the tilt's ways; arrows (← → ↑ ↓) as a direction | **the clamp comes toward you / goes away from you** for the tilt; **clockwise / anticlockwise, as seen from the front** for the rotation |
@@ -257,7 +258,7 @@ When a person moves the stand by hand or watches it move:
    cradle: those turn the manual joints, which no servo follows.
 3. **Give the direction from the front**, in this page's words, and **how
    far** as a pose or an angle: "Rotate the head clockwise, as seen from the
-   front, until the watch reaches 3D: 3 at the bottom, clamp at the
+   front, until the watch reaches 3 down: 3 at the bottom, clamp at the
    bottom."
 4. **Say what they should see** when the step is done, and the one word to
    reply with.
@@ -279,11 +280,11 @@ A step in full:
 > Step 3 of 9. Hold the tilt servo's black body and rotate the head
 > clockwise, as seen from the front, a quarter turn, until 3 is at the
 > bottom and the clamp is at the bottom. You should see the dial still
-> facing you with 12 on your right. Reply "3D".
+> facing you with 12 on your right. Reply "3 down".
 
 and the read-back:
 
-> Read: rotation +91°, 0 full turns, tilt 0°, joints set. That is 3D.
+> Read: rotation +91°, 0 full turns, tilt 0°, joints set. That is 3 down.
 > [model picture] Does the stand match the picture? Reply "matches" or
 > "mismatch".
 
@@ -298,10 +299,10 @@ then the servos can drive the head into the stand.
   1. the **rotation**: its angle with its full turns (the cable wind);
   2. the **tilt**: its angle;
   3. the **silver tube joint**: how far the cradle end of the silver
-     tube is turned at its seam, 0 to 270° (manual joint). At 6D, seen
+     tube is turned at its seam, 0 to 270° (manual joint). At 6 down, seen
      from the front, turning it first swings the watch toward your left;
   4. the **cradle joint**: how far the cradle is tilted off the pad on
-     the end of the silver tube, 0 to 90° (manual joint). At 6D, seen from
+     the end of the silver tube, 0 to 90° (manual joint). At 6 down, seen from
      the front, the cradle's top comes toward you and the dial tips down.
 
   0° on both is joints set. Each turn is shown with its model picture
@@ -325,7 +326,7 @@ then the servos can drive the head into the stand.
     where the tube goes into the cradle. **Off the pad** (the pad shows):
     the cradle joint is not set.
 
-  Both marks, and the watch agrees: at 6D the dial faces you with 12 at
+  Both marks, and the watch agrees: at 6 down the dial faces you with 12 at
   the top; at park the dial faces up with 12 on your right. **Joints not
   set**: the I mark is split, the cradle is off the pad, or nobody has
   looked since a manual joint was last turned. Only "joints set" lets a
@@ -335,7 +336,7 @@ then the servos can drive the head into the stand.
   set: I mark split; cradle off the pad (the pad shows); and both. Photos
   of the real stand are upright, full width, with an arrow to the I mark
   and one to the pad, each stopping short of what it points at.
-- **Drawing the I mark** (once, in Set Up, at 6D with the dial facing
+- **Drawing the I mark** (once, in Set Up, at 6 down with the dial facing
   you, 12 at the top, and the cradle on the pad): with a marker, draw a
   capital I across the silver tube joint, half on each side of the seam,
   with a cross bar at each end, on the side you can see from the front.
@@ -350,9 +351,9 @@ then the servos can drive the head into the stand.
   doubt. **A mismatch means stop.** Nothing moves; no reading, limit,
   reach, position or calibration is kept from that moment on; the model
   is marked **not known**. The stand goes back to a **known state** one
-  step at a time (section 7): unwind by eye to 6D with the tilt cable
+  step at a time (section 7): unwind by eye to 6 down with the tilt cable
   wrapped round nothing, make the I mark whole and put the cradle on
-  the pad, then check against a new model picture of 6D.
+  the pad, then check against a new model picture of 6 down.
 - **A pose is never given in words alone.** Every pose named to a
   person, in the app, a doc or a message, comes with its model picture.
   Angles like "+90°, +90°" are for the record, never for the person to
