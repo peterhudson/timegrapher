@@ -8,7 +8,7 @@
 body{margin:0;font:15px/1.45 system-ui,sans-serif;background:#ececec;color:#1d1d1f}
 main{max-width:1100px;margin:0 auto;padding:16px}
 h1{font-size:20px;margin:0 0 8px}
-.fig{position:relative;background:#e2e2e2;border-radius:8px;overflow:hidden;touch-action:none;cursor:grab}
+.fig{position:relative;background:#ecece9;border-radius:8px;overflow:hidden;touch-action:none;cursor:grab}
 canvas{display:block;width:100%;height:min(70vh,620px)}
 .row{display:flex;flex-wrap:wrap;gap:8px 20px;margin:12px 0}
 .row label{display:flex;flex-direction:column;min-width:220px;flex:1}
@@ -51,7 +51,7 @@ function draw() {
     raf = 0;
     const k = Math.min(2, devicePixelRatio || 1) * (fast ? 0.5 : 1);
     const w = Math.max(2, Math.round(cv.clientWidth * k)), h = Math.max(2, Math.round(cv.clientHeight * k));
-    const ok = x.draw(st.r, st.t, st.tube, st.crad, st.yaw, st.pitch, st.zoom, w, h, 0xe2e2e2, 0xc8c8c8);
+    const ok = x.draw(st.r, st.t, st.tube, st.crad, st.yaw, st.pitch, st.zoom, w, h, 0xecece9, 0xd6d6d1);
     if (ok < 0) return;
     cv.width = w; cv.height = h;
     const px = new Uint8ClampedArray(x.memory.buffer, x.pixels(), x.pixels_len());

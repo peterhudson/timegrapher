@@ -1,0 +1,268 @@
+//! Where a cable's surface lies inside something: the stand's parts, the
+//! desk, or another cable (Norm 200, #3135, Q3). One rule, used twice: the
+//! solver pushes on every contact it finds here, and the checks report the
+//! deepest one.
+//!
+//! Each piece of the chain is searched along its length for its deepest
+//! point in each thing near it (the depth is convex along a piece against
+//! a capsule, a box or the desk, so a fixed three-way search finds it),
+//! with the cable's true section: round, or the flat cable's stadium,
+//! half its thickness plus the flat part of its width along the piece's
+//! width axis. The first piece (in its plug) and the last (at the far
+//! plug) are left out. Ported from the frozen page (Hugh 172, 11 Dec).
+
+use crate::cables::{Make, Obstacles, Shape};
+use crate::geom::{add, dot, len, mul, sub, V3};
+
+/// Three-way splits that find a piece's deepest point.
+const SPLITS: usize = 30;
+/// Things a piece's bounding reach misses by more than this, mm, are not
+/// searched.
+const NEAR_PAD_MM: f64 = 3.0;
+/// A depth this small or less is no contact.
+const CONTACT_FLOOR: f64 = 1e-9;
+/// Below this a capsule's normal is not defined: straight up instead.
+const NORMAL_FLOOR: f64 = 1e-9;
+
+#[derive(Clone, Copy, Debug)]
+enum Body {
+    Desk,
+    Capsule { a: V3, b: V3, r: f64 },
+    Cuboid { c: V3, axes: [V3; 3], half: V3 },
+}
+
+/// A cable's half size toward a direction: its make and its width axis
+/// at the piece.
+#[derive(Clone, Copy, Debug)]
+struct Section {
+    make: &'static Make,
+    width: V3,
+}
+
+impl Section {
+    fn half(&self, n: V3) -> f64 {
+        let m = self.make;
+        if m.flat {
+            m.thick / 2.0 + (m.width - m.thick) / 2.0 * dot(n, self.width).abs()
+        } else {
+            m.width / 2.0
+        }
+    }
+}
+
+/// One thing a cable can lie in, with how far its own surface reaches
+/// (another cable's piece) and its name for the report.
+#[derive(Clone, Copy, Debug)]
+struct Near {
+    body: Body,
+    big: f64,
+    section: Option<Section>,
+    name: &'static str,
+}
+
+/// Another cable as the one being solved meets it.
+#[derive(Clone, Debug)]
+pub struct Other {
+    pub make: &'static Make,
+    pub shape: Shape,
+    pub name: &'static str,
+}
+
+/// One contact: the piece (from the near plug), where along it (0 to 1),
+/// the outward normal, the depth, mm, the flat cable's arm from its centre
+/// line to the touching edge, and what it lies in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Contact {
+    pub piece: usize,
+    pub at: f64,
+    pub normal: V3,
+    pub depth: f64,
+    pub arm: Option<V3>,
+    pub into: &'static str,
+}
+
+/// The signed distance from `v` to `body` (negative inside) and the
+/// outward normal there.
+fn signed_distance(v: V3, body: &Body) -> (f64, V3) {
+    match *body {
+        Body::Desk => (v[2], [0.0, 0.0, 1.0]),
+        Body::Capsule { a, b, r } => {
+            let ab = sub(b, a);
+            let l2 = dot(ab, ab);
+            let u = if l2 > 0.0 {
+                dot(sub(v, a), ab) / l2
+            } else {
+                0.0
+            };
+            let d = sub(v, add(a, mul(ab, u.clamp(0.0, 1.0))));
+            let l = len(d);
+            let n = if l > NORMAL_FLOOR {
+                mul(d, 1.0 / l)
+            } else {
+                [0.0, 0.0, 1.0]
+            };
+            (l - r, n)
+        }
+        Body::Cuboid { c, axes, half } => {
+            let d = sub(v, c);
+            let local = axes.map(|e| dot(d, e));
+            let e = [0, 1, 2].map(|k| local[k].abs() - half[k]);
+            if e.iter().any(|x| *x > 0.0) {
+                let (mut o, mut n) = (0.0, [0.0; 3]);
+                for k in 0..3 {
+                    if e[k] > 0.0 {
+                        o += e[k] * e[k];
+                        n = add(n, mul(axes[k], local[k].signum() * e[k]));
+                    }
+                }
+                let o = o.sqrt();
+                return (o, mul(n, 1.0 / o));
+            }
+            let mut i = 0;
+            for k in 1..3 {
+                if e[k] > e[i] {
+                    i = k;
+                }
+            }
+            (e[i], mul(axes[i], if local[i] >= 0.0 { 1.0 } else { -1.0 }))
+        }
+    }
+}
+
+/// The things within `pad` + 3 mm of the box `lo`–`hi`: the desk, the
+/// capsules, the boxes, then the other cables' pieces, in that order.
+fn near_parts(o: &Obstacles, lo: V3, hi: V3, pad: f64, others: &[Other]) -> Vec<Near> {
+    let near = |c: V3, e: V3| {
+        (0..3).all(|k| {
+            c[k] + e[k] >= lo[k] - pad - NEAR_PAD_MM && c[k] - e[k] <= hi[k] + pad + NEAR_PAD_MM
+        })
+    };
+    let mut out = vec![Near {
+        body: Body::Desk,
+        big: 0.0,
+        section: None,
+        name: "Desk",
+    }];
+    for &(a, b, r, name) in &o.capsules {
+        let mid = [0, 1, 2].map(|k| (a[k] + b[k]) / 2.0);
+        let ext = [0, 1, 2].map(|k| (a[k] - b[k]).abs() / 2.0 + r);
+        if near(mid, ext) {
+            out.push(Near {
+                body: Body::Capsule { a, b, r },
+                big: 0.0,
+                section: None,
+                name,
+            });
+        }
+    }
+    for &(c, axes, half, name) in &o.boxes {
+        let ext = [0, 1, 2].map(|k| {
+            let mut t = 0.0;
+            for i in 0..3 {
+                t += axes[i][k].abs() * half[i];
+            }
+            t
+        });
+        if near(c, ext) {
+            out.push(Near {
+                body: Body::Cuboid { c, axes, half },
+                big: 0.0,
+                section: None,
+                name,
+            });
+        }
+    }
+    for other in others {
+        let (p, f) = (&other.shape.p, &other.shape.frames);
+        for j in 0..p.len() - 1 {
+            let (a, b) = (p[j], p[j + 1]);
+            let mid = [0, 1, 2].map(|k| (a[k] + b[k]) / 2.0);
+            let ext = [0, 1, 2].map(|k| (a[k] - b[k]).abs() / 2.0 + NEAR_PAD_MM);
+            if !near(mid, ext) {
+                continue;
+            }
+            out.push(Near {
+                body: Body::Capsule { a, b, r: 0.0 },
+                big: other.make.width / 2.0,
+                section: Some(Section {
+                    make: other.make,
+                    width: f[j.min(f.len() - 1)][0],
+                }),
+                name: other.name,
+            });
+        }
+    }
+    out
+}
+
+/// Every piece's deepest point in each thing near the cable `make` laid
+/// as `s`, against the parts `o` and the cables `others`.
+pub fn contacts(make: &'static Make, s: &Shape, o: &Obstacles, others: &[Other]) -> Vec<Contact> {
+    let p = &s.p;
+    let n = p.len();
+    let big = make.width / 2.0;
+    let (mut lo, mut hi) = ([1e9; 3], [-1e9; 3]);
+    for q in p {
+        for k in 0..3 {
+            lo[k] = f64::min(lo[k], q[k]);
+            hi[k] = f64::max(hi[k], q[k]);
+        }
+    }
+    let parts = near_parts(o, lo, hi, big, others);
+    let mut out = Vec::new();
+    for j in 1..=n - 3 {
+        let own = Section {
+            make,
+            width: s.frames[j.min(s.frames.len() - 1)][0],
+        };
+        let (a, b) = (p[j], p[j + 1]);
+        let l = len(sub(b, a));
+        let at = |t: f64| add(a, mul(sub(b, a), t));
+        for q in &parts {
+            let s0 = signed_distance(a, &q.body).0;
+            let s1 = signed_distance(b, &q.body).0;
+            if (s0 + s1 - l) / 2.0 > big + q.big {
+                continue;
+            }
+            let depth = |t: f64| {
+                let (sd, nn) = signed_distance(at(t), &q.body);
+                let theirs = q.section.map_or(0.0, |x| x.half(nn));
+                (own.half(nn) + theirs - sd, nn)
+            };
+            let (mut x0, mut x1) = (0.0_f64, 1.0_f64);
+            for _ in 0..SPLITS {
+                let (m1, m2) = (x0 + (x1 - x0) / 3.0, x1 - (x1 - x0) / 3.0);
+                if depth(m1).0 < depth(m2).0 {
+                    x0 = m1;
+                } else {
+                    x1 = m2;
+                }
+            }
+            let mut tb = (x0 + x1) / 2.0;
+            let mut best = depth(tb);
+            for te in [0.0, 1.0] {
+                let d = depth(te);
+                if d.0 > best.0 {
+                    best = d;
+                    tb = te;
+                }
+            }
+            if best.0 > CONTACT_FLOOR {
+                let arm = make.flat.then(|| {
+                    let w = own.width;
+                    let sg = if dot(best.1, w) < 0.0 { -1.0 } else { 1.0 };
+                    mul(w, sg * (make.width - make.thick) / 2.0)
+                });
+                out.push(Contact {
+                    piece: j,
+                    at: tb,
+                    normal: best.1,
+                    depth: best.0,
+                    arm,
+                    into: q.name,
+                });
+            }
+        }
+    }
+    out
+}

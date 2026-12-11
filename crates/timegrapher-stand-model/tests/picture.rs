@@ -1,7 +1,7 @@
 //! What the picture shows (#3135 spec section 7, tests 1 and 6).
 
 use timegrapher_stand_model::{
-    posed_cables, posed_parts, raster, Scene, State, View, Which, GOLDEN_GROUND,
+    checks, posed_cables, posed_parts, raster, Scene, State, View, Which, GOLDEN_GROUND,
 };
 
 #[test]
@@ -11,13 +11,14 @@ fn the_start_view_at_six_down_shows_the_tilt_cable() {
     let mut scene = Scene::new();
     let s = State::SIX_DOWN;
     let solved = scene.solver.at(&s).unwrap().clone();
+    let report = checks::check(&solved, &s);
     let parts = posed_parts(&scene.model, &s);
     let mut all = parts.clone();
-    all.extend(posed_cables(&solved));
+    all.extend(posed_cables(&solved, &report));
     let mut without = solved.clone();
     without.ropes.0.retain(|(w, _)| *w != Which::Tilt);
     let mut less = parts;
-    less.extend(posed_cables(&without));
+    less.extend(posed_cables(&without, &report));
     let (w, h) = (480, 360);
     let a = raster::draw(&all, &View::from_behind(), w, h, &GOLDEN_GROUND);
     let b = raster::draw(&less, &View::from_behind(), w, h, &GOLDEN_GROUND);

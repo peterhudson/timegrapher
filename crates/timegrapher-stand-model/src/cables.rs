@@ -29,6 +29,7 @@
 //! #3135 comment 7633365656), ported line for line; its contact fix comes
 //! from the frozen page that follows.
 
+use crate::contact::{self, Contact, Other};
 use crate::dims::{self, *};
 use crate::geom::{self, add, cross, dot, len, mul, sub, turn, unit, V3};
 use crate::ink;
@@ -44,15 +45,22 @@ pub const GRID_TENTHS: i32 = 20;
 pub const FIRST_SETTLE: [usize; 2] = [200, 150];
 pub const STEPS_PER_SUBSTEP: usize = 4;
 pub const END_SETTLE: usize = 30;
-/// A servo cable whose far end misses its plug by more than this, mm, is
-/// drawn taut (amber), as on the approved page.
-pub const TAUT_GAP: f64 = 1.5;
+/// A contact deeper than this, mm, earns a cable more solver runs (the
+/// frozen page's, and the checks' surface depth).
+pub const DEEP_MM: f64 = 0.3;
+/// The most extra runs a deep cable gets.
+pub const DEEP_RETRIES: usize = 10;
+/// The microphone cable over the desk's edge: short of the edge by more
+/// than this, mm, it pulls more over; within the give-back gap it tries
+/// giving 1 mm back.
+const EDGE_GAP_MM: f64 = 0.5;
+const GIVE_BACK_GAP_MM: f64 = 0.1;
+const PULL_MIN_MM: f64 = 2.0;
+const PULLS: usize = 8;
+const PULL_STEPS: usize = 6;
 /// A Cholesky pivot this small or less means the step's matrix is not
 /// positive definite: the step is retried with more damping.
 const PIVOT_FLOOR: f64 = 1e-12;
-/// A point inside a part by more than this, mm, is pushed out along the
-/// part's normal (less, and the normal is not defined).
-const CONTACT_FLOOR: f64 = 1e-9;
 
 /// One cable's make: length, cross-section, bend limit and stiffness.
 #[derive(Debug, PartialEq)]
@@ -66,6 +74,10 @@ pub struct Make {
     pub droop: f64,
     /// Twist stiffness over bending stiffness.
     pub twist: f64,
+    /// How much more of itself the cable can pull over a fixed edge, mm
+    /// (the microphone cable over the desk's edge; 0 for a cable plugged
+    /// at both ends).
+    pub spare: f64,
 }
 
 pub const SERVO_CABLE: Make = Make {
@@ -76,6 +88,7 @@ pub const SERVO_CABLE: Make = Make {
     flat: true,
     droop: 5.0,
     twist: 2.0,
+    spare: 0.0,
 };
 
 pub const MIC_CABLE: Make = Make {
@@ -86,6 +99,7 @@ pub const MIC_CABLE: Make = Make {
     flat: false,
     droop: 4.0,
     twist: 0.5,
+    spare: 250.0,
 };
 
 /// A capsule (a segment and a radius) or an oriented box (centre, axes,
@@ -149,6 +163,14 @@ pub fn obstacles(s: &State) -> Obstacles {
     );
     cuboid([0.0, -31.25, 11.0], [27.25, 22.75, 11.0], 0, "Controller");
     cuboid([0.0, 20.135, h], [10.0, 4.14, 10.0], 1, "Rudder plate");
+    // Bracket B's plate, which closes the gap round the rotation axis
+    // between the rudder plate and the bracket (frozen page, patch 10).
+    cuboid(
+        [0.0, 25.27, h],
+        [18.1, 1.0, 10.25],
+        1,
+        "0008 bracket B plate",
+    );
     cuboid([0.0, 33.22, h], [18.1, 6.95, 10.25], 1, "0008 bracket B");
     cuboid([0.0, 48.885, h], [16.0, 22.615, 12.37], 1, "Tilt servo");
     cuboid([0.0, y + 7.7, h], [20.6, 18.2, 10.5], 2, "0007 bracket C");
@@ -317,36 +339,98 @@ pub struct Shape {
 }
 
 /// One weighted misfit: a far-plug point off along `dir`, a contact
-/// depth along `normal`, or the far plug's twist.
+/// depth along `normal` (at point `j`, or at the middle of piece `j` when
+/// `mid`, with a flat cable's `arm` to its touching edge), or the far
+/// plug's twist.
 enum Misfit {
-    Point { j: usize, dir: usize },
-    Contact { j: usize, normal: V3 },
-    Twist { u: V3 },
+    Point {
+        j: usize,
+        dir: usize,
+    },
+    Contact {
+        j: usize,
+        mid: bool,
+        normal: V3,
+        arm: Option<V3>,
+    },
+    Twist {
+        u: V3,
+    },
+    /// A point on the desk off its held place along `dir` (x or y).
+    Slide {
+        j: usize,
+        dir: usize,
+    },
 }
 
 struct Residual {
     what: Misfit,
     r: f64,
     w: f64,
+    /// Its share of the energy: half `w` r² for a spring, the rounded
+    /// friction work for a slide.
+    e: f64,
 }
 
+impl Residual {
+    fn spring(what: Misfit, r: f64, w: f64) -> Residual {
+        Residual {
+            what,
+            r,
+            w,
+            e: 0.5 * w * r * r,
+        }
+    }
+}
+
+/// Plug weights over the bending stiffness: a servo cable's plug, and the
+/// microphone cable's desk edge (frozen page).
+const PLUG_WEIGHT_FLAT: f64 = 40.0;
+const PLUG_WEIGHT_ROUND: f64 = 10.0;
+/// The far plug's twist weight over the twist stiffness.
+const TWIST_WEIGHT: f64 = 4.0;
+/// A contact's weight over the bending stiffness.
+const CONTACT_WEIGHT: f64 = 20.0;
+/// Coulomb friction on the desk (Norm 200, #3144, 7636666390): a point
+/// touching the desk holds where it was at the end of the path's previous
+/// step, and slides only when the sideways force on it passes this times
+/// its share of the cable's weight, then by the excess. An estimate for a
+/// sleeved or PVC cable on a desk, set before any run and never tuned.
+pub const FRICTION_MU: f64 = 0.5;
+/// A point touches the desk within its surface's reach down plus this, mm.
+pub const DESK_TOUCH_MM: f64 = 0.3;
+/// The friction's energy is μ N times the slide's length, rounded off
+/// within this many mm of no slide so the solver's steps have a slope to
+/// follow: a point held by friction may creep by at most this. A numerical
+/// width, not a physical one.
+pub const FRICTION_ROUNDING_MM: f64 = 0.01;
+
 /// One cable as a springy chain of [`POINTS`] points, with the solver's
-/// state (joint angles and damping) that the path carries along.
+/// state (joint angles, damping and length pulled over the desk's edge)
+/// that the path carries along.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rope {
     pub make: &'static Make,
     pub seg: f64,
-    /// Contact radius: a flat cable's half thickness plus 0.5, a round
-    /// cable's radius.
-    pub rad: f64,
+    ei: f64,
     kb: f64,
     kt: f64,
     th_max: f64,
     th: Vec<f64>,
     lam: f64,
+    /// Length pulled over the desk's edge, mm.
+    pub ext: f64,
     pub shape: Shape,
-    /// How far the far end misses its plug, mm, after the last solve.
-    pub gap: f64,
+    /// Whether the cable has been solved or laid at a pose yet (before
+    /// that, the other cables don't meet it).
+    shaped: bool,
+    /// Where the far end misses its plug: plug minus end, mm.
+    pub att: V3,
+    /// The contacts at the last solve's shape.
+    pub contacts: Vec<Contact>,
+    /// The points on the desk at the end of the path's previous step and
+    /// where they were (x, y): friction holds them there.
+    held: Vec<(usize, [f64; 2])>,
 }
 
 impl Rope {
@@ -360,25 +444,67 @@ impl Rope {
         let mut rope = Rope {
             make,
             seg,
-            rad: if make.flat {
-                make.thick / 2.0 + 0.5
-            } else {
-                make.width / 2.0
-            },
+            ei,
             kb,
             kt: kb * make.twist,
             th_max: seg / make.bend_r,
             lam: 1e-3,
+            ext: 0.0,
             shape: Shape {
                 p: Vec::new(),
                 frames: Vec::new(),
                 axes: Vec::new(),
             },
-            gap: 0.0,
+            shaped: false,
+            att: [0.0; 3],
+            contacts: Vec::new(),
+            held: Vec::new(),
             th,
         };
         rope.shape = rope.lay(a, &rope.th);
         rope
+    }
+
+    /// The far end's miss, mm.
+    pub fn gap(&self) -> f64 {
+        len(self.att)
+    }
+
+    /// The deepest contact at the last solve, mm (0 for none).
+    pub fn deepest(&self) -> f64 {
+        self.contacts.iter().fold(0.0, |d, c| d.max(c.depth))
+    }
+
+    /// Whether any contact is deeper than the solver lets stand.
+    fn deep(&self) -> bool {
+        self.contacts.iter().any(|c| c.depth > DEEP_MM)
+    }
+
+    /// The points touching the desk now, and where they are: friction holds
+    /// them there through the next step. The plug pieces are left out.
+    fn hold(&mut self) {
+        let (p, f, m) = (&self.shape.p, &self.shape.frames, self.make);
+        self.held = (2..POINTS - 2)
+            .filter(|&j| {
+                let down = if m.flat {
+                    let w = f[j.min(f.len() - 1)][0];
+                    m.thick / 2.0 + (m.width - m.thick) / 2.0 * w[2].abs()
+                } else {
+                    m.width / 2.0
+                };
+                p[j][2] <= down + DESK_TOUCH_MM
+            })
+            .map(|j| (j, [p[j][0], p[j][1]]))
+            .collect();
+    }
+
+    /// The free length becomes the make's plus `ext`.
+    fn lengthen(&mut self, ext: f64) {
+        self.ext = ext;
+        self.seg = (self.make.length + ext) / (POINTS - 1) as f64;
+        self.kb = self.ei / self.seg;
+        self.kt = self.kb * self.make.twist;
+        self.th_max = self.seg / self.make.bend_r;
     }
 
     fn stiffness(&self, k: usize) -> f64 {
@@ -423,46 +549,78 @@ impl Rope {
         Shape { p, frames, axes }
     }
 
-    fn residuals(&self, s: &Shape, b: End, o: &Obstacles) -> Vec<Residual> {
+    fn residuals(
+        &self,
+        s: &Shape,
+        b: End,
+        o: &Obstacles,
+        others: &[Other],
+    ) -> (Vec<Residual>, Vec<Contact>) {
         let n = POINTS;
         let mut out = Vec::new();
-        let w = self.kb * if self.make.flat { 0.4 } else { 3.0 };
+        let w = self.kb
+            * if self.make.flat {
+                PLUG_WEIGHT_FLAT
+            } else {
+                PLUG_WEIGHT_ROUND
+            };
         let b2 = add(b.at, mul(b.out, self.seg));
         for (j, target) in [(n - 1, b.at), (n - 2, b2)] {
             for (dir, t) in target.iter().enumerate() {
-                out.push(Residual {
-                    what: Misfit::Point { j, dir },
-                    r: s.p[j][dir] - t,
+                out.push(Residual::spring(
+                    Misfit::Point { j, dir },
+                    s.p[j][dir] - t,
                     w,
-                });
+                ));
             }
         }
         if self.make.flat {
             let d1 = s.frames[n - 2][0];
             let u = cross(mul(b.out, -1.0), b.width);
-            out.push(Residual {
-                what: Misfit::Twist { u },
-                r: dot(d1, u),
-                w: self.kt * 4.0,
-            });
+            out.push(Residual::spring(
+                Misfit::Twist { u },
+                dot(d1, u),
+                self.kt * TWIST_WEIGHT,
+            ));
         }
-        for j in 2..n - 2 {
-            let mut v = s.p[j];
-            collide(&mut v, self.rad, o);
-            let push = sub(v, s.p[j]);
-            let d = len(push);
-            if d > CONTACT_FLOOR {
+        let cw = self.kb * CONTACT_WEIGHT;
+        let found = contact::contacts(self.make, s, o, others);
+        for c in &found {
+            out.push(Residual::spring(
+                Misfit::Contact {
+                    j: c.piece,
+                    mid: c.at != 0.0,
+                    normal: c.normal,
+                    arm: c.arm,
+                },
+                -c.depth,
+                cw,
+            ));
+        }
+        // Friction: the energy is μ N φ(d), d the slide, φ(d) = d²/2ε
+        // within ε and d − ε/2 beyond; its slope is μ N Δ / max(d, ε), so
+        // each slide is a spring of weight μ N / max(d, ε) for the step.
+        let normal = self.seg * FRICTION_MU;
+        for &(j, held) in &self.held {
+            let d2 = [s.p[j][0] - held[0], s.p[j][1] - held[1]];
+            let d = geom::hypot2(d2[0], d2[1]);
+            let eps = FRICTION_ROUNDING_MM;
+            let w = normal / d.max(eps);
+            let work = if d < eps {
+                normal * d * d / (2.0 * eps)
+            } else {
+                normal * (d - eps / 2.0)
+            };
+            for (dir, r) in d2.into_iter().enumerate() {
                 out.push(Residual {
-                    what: Misfit::Contact {
-                        j,
-                        normal: mul(push, 1.0 / d),
-                    },
-                    r: -d,
-                    w: self.kb * 5.0,
+                    what: Misfit::Slide { j, dir },
+                    r,
+                    w,
+                    e: if dir == 0 { work } else { 0.0 },
                 });
             }
         }
-        out
+        (out, found)
     }
 
     fn energy(&self, th: &[f64], s: &Shape, res: &[Residual]) -> f64 {
@@ -474,7 +632,7 @@ impl Rope {
             e += self.seg * p[2];
         }
         for r in res {
-            e += 0.5 * r.w * r.r * r.r;
+            e += r.e;
         }
         e
     }
@@ -492,6 +650,63 @@ impl Rope {
                     t[k] *= l / r;
                     t[k + 1] *= l / r;
                 }
+            }
+        }
+    }
+
+    /// One residual's row of the Jacobian (zero past the joints that move
+    /// it), and how many of its entries can be non-zero.
+    fn jacobian_row(&self, s: &Shape, r: &Residual, jac: &mut [f64]) -> usize {
+        let (m, n) = (jac.len(), POINTS);
+        jac.iter_mut().for_each(|x| *x = 0.0);
+        match r.what {
+            Misfit::Twist { u } => {
+                let d1 = s.frames[n - 2][0];
+                for (x, axis) in jac.iter_mut().zip(&s.axes) {
+                    *x = dot(cross(*axis, d1), u);
+                }
+                m
+            }
+            Misfit::Point { j, dir } | Misfit::Slide { j, dir } => {
+                for (k, x) in jac.iter_mut().enumerate() {
+                    let jj = k / 2 + 1;
+                    if jj >= j {
+                        break;
+                    }
+                    *x = cross(s.axes[k], sub(s.p[j], s.p[jj]))[dir];
+                }
+                m.min(2 * (j - 1))
+            }
+            Misfit::Contact {
+                j,
+                mid,
+                normal,
+                arm,
+            } => {
+                let p = &s.p;
+                let pj = if mid {
+                    mul(add(p[j], p[j + 1]), 0.5)
+                } else {
+                    p[j]
+                };
+                let top = if mid { j + 1 } else { j };
+                for (k, x) in jac.iter_mut().enumerate() {
+                    let jj = k / 2 + 1;
+                    if jj >= top {
+                        break;
+                    }
+                    let own = mid && jj == j;
+                    let dp = cross(s.axes[k], sub(if own { p[j + 1] } else { pj }, p[jj]));
+                    let dq = if own { mul(dp, 0.5) } else { dp };
+                    *x = dot(normal, dq);
+                }
+                if let Some(arm) = arm {
+                    for (x, axis) in jac.iter_mut().zip(&s.axes).take(m.min(2 * j)) {
+                        *x -= dot(normal, cross(*axis, arm));
+                    }
+                    return m.min(2 * j);
+                }
+                m.min(2 * (top - 1))
             }
         }
     }
@@ -523,51 +738,30 @@ impl Rope {
         }
         let mut jac = vec![0.0; m];
         for r in res {
-            jac.iter_mut().for_each(|x| *x = 0.0);
-            match r.what {
-                Misfit::Twist { u } => {
-                    let d1 = s.frames[n - 2][0];
-                    for (x, axis) in jac.iter_mut().zip(&s.axes) {
-                        *x = dot(cross(*axis, d1), u);
-                    }
-                }
-                Misfit::Point { j, .. } | Misfit::Contact { j, .. } => {
-                    let pj = s.p[j];
-                    for (k, x) in jac.iter_mut().enumerate() {
-                        let jj = k / 2 + 1;
-                        if jj >= j {
-                            break;
-                        }
-                        let dp = cross(s.axes[k], sub(pj, s.p[jj]));
-                        *x = match r.what {
-                            Misfit::Contact { normal, .. } => dot(normal, dp),
-                            Misfit::Point { dir, .. } => dp[dir],
-                            Misfit::Twist { .. } => 0.0,
-                        };
-                    }
-                }
-            }
-            for a in 0..m {
-                if jac[a] == 0.0 {
+            let top = self.jacobian_row(s, r, &mut jac);
+            for a in 0..top {
+                let ja = jac[a];
+                // Skipped as the page skips a falsy entry: zero, or NaN.
+                if ja == 0.0 || ja.is_nan() {
                     continue;
                 }
-                g[a] += r.w * r.r * jac[a];
-                for bb in 0..m {
-                    if jac[bb] != 0.0 {
-                        h[a * m + bb] += r.w * jac[a] * jac[bb];
-                    }
+                g[a] += r.w * r.r * ja;
+                let wa = r.w * ja;
+                for bb in 0..top {
+                    h[a * m + bb] += wa * jac[bb];
                 }
             }
         }
         (g, h)
     }
 
-    /// `iters` damped Gauss-Newton steps toward rest between `a` and `b`.
-    fn solve(&mut self, a: End, b: End, o: &Obstacles, iters: usize) {
+    /// `iters` damped Gauss-Newton steps toward rest between `a` and `b`,
+    /// meeting the parts `o` and the cables `others`.
+    fn solve(&mut self, a: End, b: End, o: &Obstacles, others: &[Other], iters: usize) {
         let m = self.th.len();
         let mut th = self.th.clone();
         let mut s = self.lay(a, &th);
-        let mut res = self.residuals(&s, b, o);
+        let (mut res, mut found) = self.residuals(&s, b, o, others);
         let mut e = self.energy(&th, &s, &res);
         for _ in 0..iters {
             let (g, h) = self.system(&th, &s, &res);
@@ -585,10 +779,10 @@ impl Rope {
                 let mut t2: Vec<f64> = th.iter().zip(&d).map(|(t, d)| t + d).collect();
                 self.limit(&mut t2);
                 let s2 = self.lay(a, &t2);
-                let r2 = self.residuals(&s2, b, o);
+                let (r2, f2) = self.residuals(&s2, b, o, others);
                 let e2 = self.energy(&t2, &s2, &r2);
                 if e2 <= e {
-                    (th, s, res, e) = (t2, s2, r2, e2);
+                    (th, s, res, found, e) = (t2, s2, r2, f2, e2);
                     self.lam = (self.lam / 3.0).max(1e-6);
                     accepted = true;
                     break;
@@ -599,9 +793,11 @@ impl Rope {
                 break;
             }
         }
-        self.gap = len(sub(s.p[POINTS - 1], b.at));
+        self.att = sub(b.at, s.p[POINTS - 1]);
         self.th = th;
         self.shape = s;
+        self.shaped = true;
+        self.contacts = found;
     }
 
     /// The cable's skin: a flat cable's rounded oblong, or a round one's
@@ -682,11 +878,21 @@ impl Which {
         }
     }
 
-    pub fn ink(self, taut: bool) -> ink::Rgb {
-        match (taut, self) {
+    /// The cable's colour, or amber where the model can't show it.
+    pub fn ink(self, cannot_show: bool) -> ink::Rgb {
+        match (cannot_show, self) {
             (true, _) => ink::TAUT,
-            (false, Which::Microphone) => ink::BLACK,
-            (false, _) => ink::CABLE,
+            (false, Which::Controller) => ink::CONTROLLER_CABLE,
+            (false, Which::Tilt) => ink::TILT_CABLE,
+            (false, Which::Microphone) => ink::MIC_CABLE,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Which::Controller => "Controller cable",
+            Which::Tilt => "Tilt cable",
+            Which::Microphone => "Microphone cable",
         }
     }
 }
@@ -750,7 +956,8 @@ pub fn leg(to: i32) -> Vec<i32> {
 pub struct Ropes(pub Vec<(Which, Rope)>);
 
 impl Ropes {
-    /// The cables laid new at 6 down and settled.
+    /// The cables laid new at 6 down and settled. In the first run a cable
+    /// meets only the cables solved before it.
     pub fn laid() -> Ropes {
         let s = State::SIX_DOWN;
         let e = ends(&s);
@@ -765,17 +972,93 @@ impl Ropes {
         r
     }
 
-    /// `steps` solver steps at `s`.
+    /// Each cable laid from its near plug at `s` as it is bent now, so the
+    /// other cables meet it at the new pose.
+    pub fn lay(&mut self, s: &State) {
+        let e = ends(s);
+        for (which, rope) in &mut self.0 {
+            rope.shape = rope.lay(which.ends(&e).0, &rope.th);
+            rope.shaped = true;
+        }
+    }
+
+    /// The other cables as cable `i` meets them: each one already solved
+    /// or laid, as it stands now (one solved earlier in this run counts
+    /// at its new shape).
+    fn others(&self, i: usize) -> Vec<Other> {
+        (self.0.iter().enumerate())
+            .filter(|(k, (_, r))| *k != i && r.shaped)
+            .map(|(_, (w, r))| Other {
+                make: r.make,
+                shape: r.shape.clone(),
+                name: w.name(),
+            })
+            .collect()
+    }
+
+    /// `steps` solver steps at `s`, cable by cable in order; then, for a
+    /// cable still deeper than [`DEEP_MM`] in anything, up to
+    /// [`DEEP_RETRIES`] more runs of [`STEPS_PER_SUBSTEP`]; then, for the
+    /// microphone cable, more of it over the desk's edge while it is short
+    /// of the edge or deep, and back again while it can spare it.
     pub fn run(&mut self, s: &State, steps: usize) {
         let (e, o) = (ends(s), obstacles(s));
-        for (which, rope) in &mut self.0 {
+        for i in 0..self.0.len() {
+            let others = self.others(i);
+            let (which, rope) = &mut self.0[i];
             let (a, b) = which.ends(&e);
-            rope.solve(a, b, &o, steps);
+            let mut go = |rope: &mut Rope, n: usize| rope.solve(a, b, &o, &others, n);
+            go(rope, steps);
+            for _ in 0..DEEP_RETRIES {
+                if !rope.deep() {
+                    break;
+                }
+                go(rope, STEPS_PER_SUBSTEP);
+            }
+            if rope.make.spare > 0.0 {
+                spare(rope, &mut go);
+            }
         }
+    }
+
+    /// One step of the path: friction takes hold where the cables touch
+    /// the desk now; then they are laid at `s`, and `steps` solver steps.
+    pub fn step(&mut self, s: &State, steps: usize) {
+        for (_, rope) in &mut self.0 {
+            rope.hold();
+        }
+        self.lay(s);
+        self.run(s, steps);
     }
 
     pub fn rope(&self, which: Which) -> &Rope {
         &self.0[which as usize].1
+    }
+}
+
+/// More over the desk's edge, as the frozen page has it: while the end is
+/// short of the edge by more than [`EDGE_GAP_MM`] or the cable is deep, pull
+/// over at least [`PULL_MIN_MM`] (or 1.5 times the gap), up to the spare;
+/// then, if it reaches with room, try giving 1 mm back, and keep that only
+/// if it still reaches and is not deep.
+fn spare(rope: &mut Rope, go: &mut impl FnMut(&mut Rope, usize)) {
+    let most = rope.make.spare;
+    for _ in 0..PULLS {
+        if !((rope.gap() > EDGE_GAP_MM || rope.deep()) && rope.ext < most) {
+            break;
+        }
+        rope.lengthen(most.min(rope.ext + PULL_MIN_MM.max(1.5 * rope.gap())));
+        go(rope, PULL_STEPS);
+    }
+    if rope.ext > 0.0 && rope.gap() < GIVE_BACK_GAP_MM && !rope.deep() {
+        let keep = (rope.th.clone(), rope.ext);
+        rope.lengthen((rope.ext - 1.0).max(0.0));
+        go(rope, STEPS_PER_SUBSTEP);
+        if rope.gap() > EDGE_GAP_MM || rope.deep() {
+            rope.th = keep.0;
+            rope.lengthen(keep.1);
+            go(rope, 2);
+        }
     }
 }
 
@@ -842,7 +1125,7 @@ impl Solver {
                 self.down[have - 1].clone()
             };
             let at = sign * (have as i32 + 1) * GRID_TENTHS;
-            r.run(&State::servos(f64::from(at) / 10.0, 0.0), STEPS_PER_SUBSTEP);
+            r.step(&State::servos(f64::from(at) / 10.0, 0.0), STEPS_PER_SUBSTEP);
             if sign > 0 {
                 self.up.push(r);
             } else {
@@ -888,18 +1171,18 @@ fn finish(mut r: Ropes, t: Tenths) -> Ropes {
         .state()
     };
     if t.rotation != 0 {
-        r.run(&at(t.rotation, 0, 0, 0), STEPS_PER_SUBSTEP);
+        r.step(&at(t.rotation, 0, 0, 0), STEPS_PER_SUBSTEP);
     }
     for g in leg(t.tilt) {
-        r.run(&at(t.rotation, g, 0, 0), STEPS_PER_SUBSTEP);
+        r.step(&at(t.rotation, g, 0, 0), STEPS_PER_SUBSTEP);
     }
     for g in leg(t.tube_joint) {
-        r.run(&at(t.rotation, t.tilt, g, 0), STEPS_PER_SUBSTEP);
+        r.step(&at(t.rotation, t.tilt, g, 0), STEPS_PER_SUBSTEP);
     }
     for g in leg(t.cradle_joint) {
-        r.run(&at(t.rotation, t.tilt, t.tube_joint, g), STEPS_PER_SUBSTEP);
+        r.step(&at(t.rotation, t.tilt, t.tube_joint, g), STEPS_PER_SUBSTEP);
     }
-    r.run(&t.state(), END_SETTLE);
+    r.step(&t.state(), END_SETTLE);
     r
 }
 
@@ -910,7 +1193,7 @@ pub fn cold(s: &State) -> Option<Solved> {
     let mut r = Ropes::laid();
     let rot = leg(t.rotation);
     for &g in rot.iter().take(rot.len().saturating_sub(1)) {
-        r.run(&State::servos(f64::from(g) / 10.0, 0.0), STEPS_PER_SUBSTEP);
+        r.step(&State::servos(f64::from(g) / 10.0, 0.0), STEPS_PER_SUBSTEP);
     }
     Some(Solved {
         at: t,

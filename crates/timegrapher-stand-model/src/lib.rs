@@ -22,6 +22,7 @@
 pub mod approved;
 pub mod cables;
 pub mod checks;
+pub mod contact;
 pub mod dims;
 pub mod geom;
 pub mod golden;
@@ -85,13 +86,13 @@ pub fn posed_parts(model: &Model, s: &State) -> Vec<Painted> {
     out
 }
 
-/// The cables' skins, coloured: a servo cable missing its far plug by
-/// more than [`cables::TAUT_GAP`] is drawn taut, as on the approved page.
-pub fn posed_cables(cables: &Solved) -> Vec<Painted> {
+/// The cables' skins, coloured: a cable the model can't show at this
+/// state (its plug or its depth over the limit in `report`) is amber, as
+/// on the frozen page.
+pub fn posed_cables(cables: &Solved, report: &Report) -> Vec<Painted> {
     let mut out = Vec::new();
     for (which, rope) in &cables.ropes.0 {
-        let taut = *which != Which::Microphone && rope.gap > cables::TAUT_GAP;
-        let ink = which.ink(taut);
+        let ink = which.ink(!report.cable_can_show(*which));
         out.extend(rope.mesh().into_iter().map(|p| (p, ink)));
     }
     out
@@ -143,7 +144,7 @@ impl Scene {
         let held = solved.at.state();
         let report = checks::check(&solved, &held);
         let mut tris = posed_parts(&self.model, &held);
-        tris.extend(posed_cables(&solved));
+        tris.extend(posed_cables(&solved, &report));
         let rgba = raster::draw(&tris, view, width, height, ground);
         Some(Picture {
             width: width.max(2),
@@ -209,8 +210,9 @@ pub fn picture_states() -> Vec<State> {
     ]
 }
 
-/// The ground the golden pictures are drawn on: the page's red desk mat.
+/// The ground the golden pictures are drawn on: the frozen page's neutral
+/// light grey and its desk.
 pub const GOLDEN_GROUND: Ground = Ground {
-    bg: [110, 26, 31],
+    bg: [236, 236, 233],
     desk: ink::MAT,
 };

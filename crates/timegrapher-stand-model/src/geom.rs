@@ -51,10 +51,38 @@ pub fn round(x: f64) -> f64 {
     libm::round(x)
 }
 
-/// The length of (x, y), as `Math.hypot` reads it: a square root of the
-/// sum of squares, exact operations only.
+/// The length of a vector of any size, worked out as a browser's
+/// `Math.hypot` does (V8: each value over the largest, squares summed with
+/// Kahan's compensation, the root times the largest), so the crate's
+/// lengths are the reference page's to the bit. Exact operations only.
+pub fn hypot(v: &[f64]) -> f64 {
+    let mut max = 0.0_f64;
+    for x in v {
+        if x.is_nan() {
+            return f64::NAN;
+        }
+        max = max.max(x.abs());
+    }
+    if max == f64::INFINITY {
+        return max;
+    }
+    if max == 0.0 {
+        return 0.0;
+    }
+    let (mut sum, mut compensation) = (0.0_f64, 0.0_f64);
+    for x in v {
+        let n = x.abs() / max;
+        let summand = n * n - compensation;
+        let preliminary = sum + summand;
+        compensation = (preliminary - sum) - summand;
+        sum = preliminary;
+    }
+    sum.sqrt() * max
+}
+
+/// The length of (x, y), as `Math.hypot(x, y)` reads it.
 pub fn hypot2(x: f64, y: f64) -> f64 {
-    (x * x + y * y).sqrt()
+    hypot(&[x, y])
 }
 
 pub fn add(a: V3, b: V3) -> V3 {
@@ -81,8 +109,9 @@ pub fn cross(a: V3, b: V3) -> V3 {
     ]
 }
 
+/// The length of `a`, as `Math.hypot(...a)` reads it.
 pub fn len(a: V3) -> f64 {
-    dot(a, a).sqrt()
+    hypot(&a)
 }
 
 /// `a` made one long; a zero vector is left as it is.
@@ -168,6 +197,23 @@ pub fn closest_on_segment(v: V3, a: V3, b: V3) -> V3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hypot_is_the_browsers_to_the_bit() {
+        // Bits from Node's `Math.hypot`; the last differs from a plain
+        // root of the sum of squares.
+        for (v, bits) in [
+            (&[0.1, 0.2, 0.3][..], 0x3fd7_f254_dab9_cc3b_u64),
+            (&[3.0, 4.0, 12.0][..], 0x402a_0000_0000_0000),
+            (&[1e-3, 7.123456789, -2.5][..], 0x401e_3299_56a7_4448),
+            (&[123.456, -0.000789, 98.7654321][..], 0x4063_c33d_296d_bbcd),
+            (&[0.7, 0.1][..], 0x3fe6_a09e_667f_3bcd),
+        ] {
+            assert_eq!(hypot(v).to_bits(), bits, "{v:?}");
+        }
+        assert_eq!(hypot(&[0.0, 0.0]), 0.0);
+        assert!(hypot(&[1.0, f64::NAN]).is_nan());
+    }
 
     #[test]
     fn segments_apart_and_crossing() {

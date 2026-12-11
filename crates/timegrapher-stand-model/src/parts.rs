@@ -251,7 +251,7 @@ fn u_path() -> Vec<V3> {
 fn fixed(m: &mut Builder) {
     let (rt, h) = (dims::r(), dims::h());
     m.part("Stand base", 0);
-    m.sweep(&u_path(), U_R, ink::BLACK, 24);
+    m.sweep(&u_path(), U_R, ink::BASE, 24);
     m.part("Controller in its case", 0);
     let v: Vec<f64> = (CONTROLLER.chunks_exact(2))
         .map(|b| f64::from(i16::from_le_bytes([b[0], b[1]])))
@@ -261,7 +261,7 @@ fn fixed(m: &mut Builder) {
         m.tri(q(0), q(3), q(6), ink::CASE);
     }
     m.part("Riser", 0);
-    m.cylinder(2, [0.0, 0.0], [FEET + 15.0, rt], RISER_R, ink::BLACK, 40);
+    m.cylinder(2, [0.0, 0.0], [FEET + 15.0, rt], RISER_R, ink::RISER, 40);
     m.part("0008 bracket A", 0);
     m.cuboid([-10.25, 10.25], [-18.1, 18.1], [rt, rt + 2.0], ink::BRACKET);
     m.cuboid(
@@ -281,7 +281,7 @@ fn fixed(m: &mut Builder) {
         [-12.37, 12.37],
         [-16.0, 16.0],
         [rt + 2.0, rt + 47.23],
-        ink::SERVO,
+        ink::ROTATION_SERVO,
     );
     m.cuboid(
         [-12.6, 12.6],
@@ -289,7 +289,7 @@ fn fixed(m: &mut Builder) {
         [rt + 9.0, rt + 25.0],
         ink::LABEL,
     );
-    m.cylinder(1, [h, 0.0], [-20.1, -16.0], 3.0, ink::SERVO, 20);
+    m.cylinder(1, [h, 0.0], [-20.1, -16.0], 3.0, ink::ROTATION_SERVO, 20);
 }
 
 fn rotating(m: &mut Builder) {
@@ -321,7 +321,7 @@ fn rotating(m: &mut Builder) {
         [-16.0, 16.0],
         [26.27, 71.5],
         [h - 12.37, h + 12.37],
-        ink::SERVO,
+        ink::TILT_SERVO,
     );
     m.cuboid(
         [-16.2, 16.2],
@@ -387,7 +387,7 @@ fn tilting(m: &mut Builder) {
     // cutout; the cradle's edge rests on it when its joint is set.
     m.part("Pad", 2);
     let pad = [ty + PAD_FLAT, ty + PAD_FLAT + 1.6];
-    m.cuboid([-62.0, -46.0], pad, [h - 8.0, h + 8.0], ink::CLAMP);
+    m.cuboid([-62.0, -46.0], pad, [h - 8.0, h + 8.0], ink::PAD);
     m.part("Brass cap", 2);
     let cap = [
         [14.0, 0.0],

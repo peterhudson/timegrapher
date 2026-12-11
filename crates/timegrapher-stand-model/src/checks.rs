@@ -3,9 +3,10 @@
 //! check is a state the model can't show: the app offers no `Matches`
 //! for it and treats it as not known.
 
-use crate::cables::{ends, obstacles, Obstacles, Rope, Solved, Which, POINTS};
+use crate::cables::{ends, obstacles, Obstacles, Solved, Which, POINTS};
+use crate::contact::{self, Other};
 use crate::dims;
-use crate::geom::{self, dot, len, segment_segment, sub, V3};
+use crate::geom::{self, len, sub, V3};
 use crate::pose::State;
 
 /// The most a cable's end may miss its plug, mm, at both ends of each
@@ -43,6 +44,8 @@ pub struct Report {
     pub plug_gap_mm: [f64; 3],
     /// The deepest a cable's surface lies in anything.
     pub deepest: Option<Depth>,
+    /// Each cable's deepest, mm (0 where it lies in nothing).
+    pub depth_mm: [f64; 3],
     /// Each cable's turns round the rotation axis, plug to plug, from its
     /// end that stays put to its end that turns with the rotation (so each
     /// grows by rotation/360°).
@@ -52,6 +55,14 @@ pub struct Report {
 }
 
 impl Report {
+    /// Whether the model can show cable `w` here: its plug within
+    /// [`PLUG_GAP_MM`], its surface no deeper than [`SURFACE_DEPTH_MM`],
+    /// and no NaN. A cable that fails is drawn amber.
+    pub fn cable_can_show(&self, w: Which) -> bool {
+        let i = w as usize;
+        !self.nan && self.plug_gap_mm[i] <= PLUG_GAP_MM && self.depth_mm[i] <= SURFACE_DEPTH_MM
+    }
+
     /// Whether the model can show this state: every plug within
     /// [`PLUG_GAP_MM`], no surface deeper than [`SURFACE_DEPTH_MM`], no NaN.
     pub fn can_show(&self) -> bool {
@@ -64,140 +75,35 @@ impl Report {
     }
 }
 
-fn name(w: Which) -> &'static str {
-    match w {
-        Which::Controller => "Controller cable",
-        Which::Tilt => "Tilt cable",
-        Which::Microphone => "Microphone cable",
-    }
-}
-
-/// The parts each cable plugs into, near end then far: the end pieces
-/// are not checked against the part their plug sits in.
-fn plugged_into(w: Which) -> [&'static str; 2] {
-    match w {
-        Which::Controller => ["Controller", "Rotation servo"],
-        Which::Tilt => ["Rotation servo", "Tilt servo"],
-        Which::Microphone => ["Brass cap", "Desk"],
-    }
-}
-
-/// How far the cable's surface reaches from its centre line toward
-/// direction `n` at piece `j`: a flat cable's rounded oblong (half width
-/// across its width, half thickness across its thickness), a round
-/// cable's radius.
-fn reach(rope: &Rope, j: usize, n: V3) -> f64 {
-    let m = rope.make;
-    if !m.flat {
-        return m.width / 2.0;
-    }
-    let f = rope.shape.frames[j.min(rope.shape.frames.len() - 1)];
-    let r = m.thick / 2.0;
-    let (a, b) = (dot(n, f[0]), dot(n, f[1]));
-    (m.width / 2.0 - r) * a.abs() + r * geom::hypot2(a, b)
-}
-
-/// The unit vector from `from` to `to`, or straight up when they meet.
-fn toward(from: V3, to: V3) -> V3 {
-    let d = sub(to, from);
-    let l = len(d);
-    if l > 1e-12 {
-        [d[0] / l, d[1] / l, d[2] / l]
-    } else {
-        [0.0, 0.0, 1.0]
-    }
-}
-
-/// The signed distance from `p` to an oriented box (negative inside).
-fn box_distance(p: V3, c: V3, axes: &[V3; 3], half: V3) -> f64 {
-    let d = sub(p, c);
-    let q: [f64; 3] = [0, 1, 2].map(|k| dot(d, axes[k]).abs() - half[k]);
-    let out = [q[0].max(0.0), q[1].max(0.0), q[2].max(0.0)];
-    len(out) + q[0].max(q[1]).max(q[2]).min(0.0)
-}
-
-/// The least signed distance from the piece `a`–`b` to a box, and the
-/// point of the piece where it falls: the distance is convex along the
-/// piece, so a fixed number of three-way splits finds it.
-fn piece_box(a: V3, b: V3, c: V3, axes: &[V3; 3], half: V3) -> (f64, V3) {
-    let at = |t: f64| {
-        [
-            a[0] + (b[0] - a[0]) * t,
-            a[1] + (b[1] - a[1]) * t,
-            a[2] + (b[2] - a[2]) * t,
-        ]
-    };
-    let f = |t: f64| box_distance(at(t), c, axes, half);
-    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
-    for _ in 0..80 {
-        let (m1, m2) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
-        if f(m1) <= f(m2) {
-            hi = m2;
-        } else {
-            lo = m1;
-        }
-    }
-    let t = (lo + hi) / 2.0;
-    (f(t), at(t))
-}
-
 /// The deepest any piece of any cable's surface lies in a part, the desk
-/// or another cable.
-fn deepest(cables: &Solved, o: &Obstacles) -> Option<Depth> {
+/// or another cable, each cable met at its final shape: the same contacts
+/// the solver pushes on ([`contact::contacts`]).
+fn deepest(cables: &Solved, o: &Obstacles) -> (Option<Depth>, [f64; 3]) {
     let mut worst: Option<Depth> = None;
-    let mut note = |cable: Which, piece: usize, into: &str, mm: f64| {
-        if worst.as_ref().is_none_or(|w| mm > w.mm) {
-            worst = Some(Depth {
-                cable,
-                piece,
-                into: into.to_string(),
-                mm,
-            });
-        }
-    };
-    for (which, rope) in &cables.ropes.0 {
-        let p = &rope.shape.p;
-        let plugs = plugged_into(*which);
-        for j in 0..POINTS - 1 {
-            let (a, b) = (p[j], p[j + 1]);
-            let skip =
-                |part: &str| (j == 0 && part == plugs[0]) || (j == POINTS - 2 && part == plugs[1]);
-            if !skip("Desk") {
-                let z = a[2].min(b[2]);
-                note(*which, j, "Desk", reach(rope, j, [0.0, 0.0, -1.0]) - z);
-            }
-            for &(c0, c1, r, part) in &o.capsules {
-                if skip(part) {
-                    continue;
-                }
-                let (d, on_piece, on_axis) = segment_segment(a, b, c0, c1);
-                let n = toward(on_piece, on_axis);
-                note(*which, j, part, reach(rope, j, n) - (d - r));
-            }
-            for (c, axes, half, part) in &o.boxes {
-                if skip(part) {
-                    continue;
-                }
-                let (d, at) = piece_box(a, b, *c, axes, *half);
-                let n = toward(at, *c);
-                note(*which, j, part, reach(rope, j, n) - d);
+    let mut each = [0.0_f64; 3];
+    let all = &cables.ropes.0;
+    for (i, (which, rope)) in all.iter().enumerate() {
+        let others: Vec<Other> = (all.iter().enumerate())
+            .filter(|(k, _)| *k != i)
+            .map(|(_, (w, r))| Other {
+                make: r.make,
+                shape: r.shape.clone(),
+                name: w.name(),
+            })
+            .collect();
+        for c in contact::contacts(rope.make, &rope.shape, o, &others) {
+            each[*which as usize] = each[*which as usize].max(c.depth);
+            if worst.as_ref().is_none_or(|w| c.depth > w.mm) {
+                worst = Some(Depth {
+                    cable: *which,
+                    piece: c.piece,
+                    into: c.into.to_string(),
+                    mm: c.depth,
+                });
             }
         }
     }
-    for (i, (wa, ra)) in cables.ropes.0.iter().enumerate() {
-        for (wb, rb) in cables.ropes.0.iter().skip(i + 1) {
-            for j in 0..POINTS - 1 {
-                for k in 0..POINTS - 1 {
-                    let (pa, pb) = (&ra.shape.p, &rb.shape.p);
-                    let (d, qa, qb) = segment_segment(pa[j], pa[j + 1], pb[k], pb[k + 1]);
-                    let n = toward(qa, qb);
-                    let r = reach(ra, j, n) + reach(rb, k, n.map(|v| -v));
-                    note(*wa, j, name(*wb), r - d);
-                }
-            }
-        }
-    }
-    worst
+    (worst, each)
 }
 
 /// A cable's turns round the rotation axis along `points`: the summed
@@ -244,9 +150,11 @@ pub fn check(cables: &Solved, s: &State) -> Report {
         .iter()
         .chain(&wind_turns)
         .any(|v| !v.is_finite());
+    let (deepest, depth_mm) = deepest(cables, &o);
     Report {
         plug_gap_mm,
-        deepest: deepest(cables, &o),
+        deepest,
+        depth_mm,
         wind_turns,
         nan,
     }
@@ -255,29 +163,6 @@ pub fn check(cables: &Solved, s: &State) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_box_is_negative_inside() {
-        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        let d = box_distance([0.0, 0.0, 0.0], [0.0; 3], &axes, [1.0, 2.0, 3.0]);
-        assert_eq!(d, -1.0);
-        let d = box_distance([4.0, 0.0, 0.0], [0.0; 3], &axes, [1.0, 2.0, 3.0]);
-        assert_eq!(d, 3.0);
-    }
-
-    #[test]
-    fn a_piece_through_a_box_with_both_ends_outside_is_found() {
-        // The fault Norm 200 named: both ends clear, the piece inside.
-        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        let (d, _) = piece_box(
-            [-5.0, 0.0, 0.0],
-            [5.0, 0.0, 0.0],
-            [0.0; 3],
-            &axes,
-            [1.0, 1.0, 1.0],
-        );
-        assert!((d + 1.0).abs() < 1e-9, "{d}");
-    }
 
     #[test]
     fn one_loop_round_the_axis_is_one_turn() {
