@@ -818,3 +818,32 @@ fn the_takes_list_keeps_up_with_the_run() {
         plan::words::group_tags(&listed(&b), false, T0 + 900.0)
     );
 }
+
+/// A step that ends with the next one waiting (24 Hours After) is counted
+/// in the Takes list at once: the rescan at a step's end, not only at the
+/// next one's start (Vernon 273 on #3113).
+#[test]
+fn the_takes_list_counts_a_step_while_the_next_one_waits() {
+    let plan = Plan {
+        name: "Wind and Wait".into(),
+        steps: vec![
+            Step::PositionsTest {
+                wind: Wind::FullWind,
+            },
+            Step::PositionsTest {
+                wind: Wind::DayAfter,
+            },
+        ],
+    };
+    let mut b = bench("waits", &[plan]);
+    b.app.start_plan_at(T0);
+    b.end_test(0, T0 + 600.0);
+    assert_eq!(b.run().steps[1].began, None, "step 2 waits");
+    let lib = b.app.library.as_ref().unwrap().as_ref().unwrap();
+    let listed = &lib.find("W").unwrap().plan_runs[0];
+    assert_eq!(listed, b.run());
+    assert_eq!(
+        plan::words::group_tags(listed, false, T0 + 700.0),
+        "1 of 2 steps done"
+    );
+}

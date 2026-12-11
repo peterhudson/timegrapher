@@ -457,11 +457,12 @@ under it its calibre, beat rate, lift angle and added fields, with
   "Stopped · 2 of 5 steps done" or "2 of 5 steps done" after it (nothing
   once it finished); the plan's name in Position, whole (wrapped when
   long); dim dashes for Length and the figures, which are each step's
-  own; and the size of its takes. Its hover gives each step as the Test
+  own; and the size of its takes ("—" while a step records). Its hover gives each step as the Test
   Plan pane words it. A click shows its takes under it (⏷), in step
   order, indented, each tagged "Step <n>", or hides them; closing it
-  drops a take picked there. It stays open while it holds the take on
-  show or recording. Which takes go together is core's
+  drops a take picked there. It stays open while a bench runs the
+  plan, between steps too, and while it holds the take on show or
+  recording. Which takes go together is core's
   (`plan::takes::rows`): a take whose session file names a run the
   watch's `plan-runs/` lacks or can't read (moved in from another
   watch, or added) is listed on its own.

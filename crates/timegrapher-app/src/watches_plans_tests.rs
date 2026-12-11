@@ -342,6 +342,19 @@ fn a_run_a_bench_runs_says_running() {
         "{:?}",
         shown.texts
     );
+    // Between steps, nothing recording or on show while the stand turns:
+    // still open, its takes shown, and a click does nothing (Walter 202).
+    let g = plans::groups(e).next().unwrap();
+    assert!(plans::kept_open(e, &g, &c));
+    assert!(shown.has(&format!("⏷ {}", started("2026-12-11T08:00:00Z"))));
+    assert!(
+        shown.has("Step 1") && shown.has("Step 2"),
+        "{:?}",
+        shown.texts
+    );
+    let t = Table::new();
+    let row = t.frame(e, &c, Vec::new()).at("Running · 2 of 3 steps done");
+    assert_eq!(t.click(e, &c, row, egui::PointerButton::Primary), None);
 }
 
 /// While a step records, the run's Size is a dim "—", as that take's own

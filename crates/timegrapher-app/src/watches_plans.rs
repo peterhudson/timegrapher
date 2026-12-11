@@ -25,12 +25,15 @@ fn holds(e: &WatchEntry, g: &PlanGroup, dir: Option<&Path>) -> bool {
     dir.is_some_and(|d| g.takes.iter().any(|&i| e.take_dir(&e.takes[i]) == d))
 }
 
-/// Whether `g` stays open whatever is clicked: it holds the take being
-/// recorded or the one on the Bench, whose tags must never be hidden.
+/// Whether `g` stays open whatever is clicked: a bench runs it (so it
+/// stays open between steps, while the stand turns: Walter 202), or it
+/// holds the take being recorded or the one on the Bench, whose tags
+/// must never be hidden.
 pub fn kept_open(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> bool {
-    [cx.writing, cx.on_show, cx.held]
-        .into_iter()
-        .any(|d| holds(e, g, d))
+    cx.plans_running.iter().any(|id| id == g.run(e).id())
+        || [cx.writing, cx.on_show, cx.held]
+            .into_iter()
+            .any(|d| holds(e, g, d))
 }
 
 /// Whether `g`'s takes show under its row: opened by a click, kept open
