@@ -112,8 +112,13 @@ impl PositionNames {
 /// The hour at the top of an upright position, in quarter hours from 12
 /// (0 to 47); none lying flat.
 pub(crate) fn top_quarters(p: Position) -> Option<usize> {
-    p.top_deg()
-        .map(|deg| (deg / (360.0 / QUARTERS as f64)).round() as usize % QUARTERS)
+    p.top_deg().map(quarters_of)
+}
+
+/// The quarter hour nearest `deg`, degrees clockwise from 12H, counted
+/// from 12 (0 to 47).
+pub(crate) fn quarters_of(deg: f64) -> usize {
+    (deg.rem_euclid(360.0) / (360.0 / QUARTERS as f64)).round() as usize % QUARTERS
 }
 
 /// The quarter hour at the bottom when `quarters` is at the top.

@@ -199,6 +199,13 @@ impl Position {
         Position::HALF_HOURS.contains(&self)
     }
 
+    /// Whether only a Dynamic Poise test reads this stop: an upright stop
+    /// outside the six of the Positions Test, a 45° stop or a dial stop. A
+    /// take holding one is reported as a poise test.
+    pub fn is_poise_only(self) -> bool {
+        self.is_half_hour() || matches!(self, Position::Dial(_))
+    }
+
     /// Witschi's code: CH and CB lying, and the hour at the top standing,
     /// from [`HOUR_CODES`].
     pub fn code(self) -> &'static str {

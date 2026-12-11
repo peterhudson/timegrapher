@@ -6,7 +6,7 @@
 
 use crate::figure_text::{base_digits, signed_text, true_minus};
 use crate::poise::{self, PoiseFit};
-use crate::position_names::{hour_short_in, PositionNames};
+use crate::position_names::{self, hour_short_in, PositionNames};
 use crate::session::{Position, Reading};
 use serde::Serialize;
 
@@ -281,7 +281,7 @@ pub fn test_labels(name: &str, readings: Option<&[Reading]>) -> [String; 3] {
 pub struct Dot {
     /// The hour at the top, degrees from 12H.
     pub angle_deg: f64,
-    /// Its code: "12H", "1H30", ...
+    /// Its stop's code: "12H", "1H30", and a dial stop's, "12H45".
     pub code: &'static str,
     pub rate_s_per_day: f64,
     pub rate_se: Option<f64>,
@@ -349,7 +349,7 @@ pub fn picture(readings: &[Reading], fit: Option<&PoiseFit>) -> Picture {
         .iter()
         .map(|&(angle_deg, rate, se)| Dot {
             angle_deg,
-            code: poise::hour_code(angle_deg),
+            code: Position::at_quarters(position_names::quarters_of(angle_deg)).code(),
             rate_s_per_day: rate,
             rate_se: se,
             text: dot_text(rate, se),
@@ -520,6 +520,27 @@ mod tests {
         let (lo, hi, _) = scale(&[(0.0, 5.0, Some(2.0)), (45.0, -4.0, None)], None);
         assert!(lo <= -4.0 && hi >= 7.0, "{lo} {hi}");
         assert_eq!(scale(&[], None), crate::chart_scale::round_ends(-1.0, 1.0));
+    }
+
+    #[test]
+    fn a_sixteen_stop_pictures_dots_carry_their_stops_codes() {
+        let stops: Vec<Position> = crate::stop::Stop::poise(16)
+            .unwrap()
+            .iter()
+            .map(|s| s.position().unwrap())
+            .collect();
+        let readings: Vec<Reading> = stops
+            .iter()
+            .map(|&p| upright(p, 1.0, Some(280.0)))
+            .collect();
+        let codes: Vec<&str> = picture(&readings, None)
+            .points
+            .iter()
+            .map(|d| d.code)
+            .collect();
+        let wanted: Vec<&str> = stops.iter().map(|p| p.code()).collect();
+        assert_eq!(codes, wanted);
+        assert!(codes.contains(&"12H45"), "{codes:?}");
     }
 
     /// An upright reading at `position` with `amp`.

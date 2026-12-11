@@ -1393,9 +1393,10 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
         names: s.names,
         ..Default::default()
     };
-    let any = |set: &[Position]| readings.iter().any(|r| set.contains(&r.position));
+    let flat = readings.iter().any(|r| !r.position.is_vertical());
+    let poise = readings.iter().any(|r| r.position.is_poise_only());
     let (mut text, mut csv) = (Vec::new(), Vec::new());
-    if any(&[Position::CH, Position::CB]) || !any(&Position::HALF_HOURS) {
+    if flat || !poise {
         text.push(TextReport {
             file: text_report::POSITIONS_FILE,
             text: text_report::positions(&header, &readings, earlier),
@@ -1406,7 +1407,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
             text: csv_report::positions(&head, &figures, &readings, earlier, &Position::ALL, ','),
         });
     }
-    if any(&Position::HALF_HOURS) {
+    if poise {
         text.push(TextReport {
             file: text_report::POISE_FILE,
             text: text_report::poise(&header, &readings),
