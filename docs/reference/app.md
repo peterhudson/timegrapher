@@ -806,7 +806,7 @@ minutes that listening is still going.
 
 **Positions Test.** The Positions Test pane, a hidden tab beside the Tick
 Tock Profile to begin with (its icon is a die showing six, one face for
-each position), leads through the six positions in the app's order: Dial Up,
+each position), leads through the six (or ten) positions in the app's order: Dial Up,
 Dial Down, Crown Down, Crown Left, Crown Up, Crown Right. Its toolbar
 has **New Test**, which sets a test up on a clear Bench and starts
 nothing (sound not saved is asked about first, and a Quick Listen still
@@ -814,7 +814,7 @@ listening stops once asked): the pane shows, the Position card reads Dial
 Up, where the test begins, and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
-Position card back where it was; so does Throw Away on the test's take. For a
+Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **6 | 10** switch (no label in the row; "Positions" where it folds under "…") picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. For a
 watch, **Wind** picks **Full Wind** (just after winding) or **24 Hours
 After**, set against a full-wind test picked each time in **Compare
 With**: it lists the watch's own full-wind tests from 12 to 36 hours ago,
