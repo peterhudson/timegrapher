@@ -378,7 +378,9 @@ under it its calibre, beat rate, lift angle and added fields, with
   or pick a microphone in +."), when a station already listens to the
   watch on show ("Station 1 is listening to this watch.") or has a
   Power Reserve Test set up for it ("Station 3 has a Power Reserve Test
-  set up for this watch."); on a take's own tab New Take moves to a
+  set up for this watch."). The Bench's Listen, and every other way to
+  listen there, refuse the same watch with the same words, so one watch
+  is never heard on two stations at once (#3109); on a take's own tab New Take moves to a
   free station, and with none free says the take tab's reason. With
   several stations, **Power Reserve Test** asks **Which station?**: a
   menu under its button lists every station as "Station 2 · B Mic", one
