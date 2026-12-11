@@ -1,0 +1,660 @@
+//! Set Up following the cable wind on a simulated controller (Norm 192 on
+//! #3099): hand turns past a whole turn read as what they are, Match is
+//! refused a turn away from 6D, a gap leaves the cable wind not known,
+//! reach bounds the free jog and the limits, and a recentre moves only the
+//! zero. Acceptance tests 1, 3, 4, 7, 8 and 10 of the ruling.
+
+use std::fs;
+use std::time::Duration;
+
+use super::*;
+use crate::position_names::PositionNames;
+use crate::session::Position;
+use crate::stand::controller::{Controller, ARRIVAL_POLL};
+use crate::stand::feetech::sim::{SimBus, SimServo};
+use crate::stand::geometry::counts_of;
+use crate::stand::port::{ControllerInfo, ControllerKey, SharedSim};
+use crate::stand::store;
+use crate::stand::wind::{NotKnownWhy, WindState, REACH_MARGIN_DEG};
+
+const LOW: u8 = 1;
+const HIGH: u8 = 2;
+
+/// The prototype's roles: the rotation servo on bus ID 2.
+const PROTOTYPE: Roles = Roles {
+    rotation: HIGH,
+    tilt: LOW,
+};
+
+const CROWN: PositionNames = PositionNames::Crown;
+
+fn key() -> ControllerKey {
+    ControllerKey::Sim(1)
+}
+
+fn id() -> StandId {
+    StandId::new(key(), LOW, HIGH)
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("otg-follow-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    d.join(store::STORE_FILE)
+}
+
+fn set_up_over(bus: &SharedSim, store: &std::path::Path) -> SetUp {
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let bench = Bench::over(info, Controller::new(Box::new(bus.clone())), store);
+    SetUp::on(bench, id(), store.to_path_buf())
+}
+
+/// A stand, tilt (bus ID 1) and rotation (bus ID 2) at `counts`, its
+/// roles kept and matched at 6D where it stands.
+fn matched(counts: [u16; 2], store: &std::path::Path) -> (SharedSim, SetUp) {
+    let bus = SharedSim::new(SimBus::new(vec![
+        SimServo::new(LOW, counts[0]),
+        SimServo::new(HIGH, counts[1]),
+    ]));
+    let mut s = set_up_over(&bus, store);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    (bus, s)
+}
+
+fn kept(store: &std::path::Path) -> StandSettings {
+    StandStore::load_from(store).unwrap().stands[0].clone()
+}
+
+/// Turn the servo on `id` by hand by `deg` (+ up its counts), its torque
+/// off, at `deg_per_s`, the sheet following each [`ARRIVAL_POLL`].
+fn by_hand(bus: &SharedSim, s: &mut SetUp, id: u8, deg: f64, deg_per_s: f64) {
+    let total = counts_of(deg).round() as i32;
+    let per_read = deg_per_s * ARRIVAL_POLL.as_secs_f64();
+    let reads = (deg.abs() / per_read).ceil() as i32;
+    let start = i32::from(bus.bus().position(id).unwrap());
+    let mut was = start;
+    for n in 1..=reads {
+        let at = start + (f64::from(total) * f64::from(n) / f64::from(reads)).round() as i32;
+        let across = at.div_euclid(4096) - was.div_euclid(4096);
+        let raw = at.rem_euclid(4096) as u16;
+        assert!(bus.bus().turn_by_hand_across(id, raw, across), "torque off");
+        was = at;
+        s.bench.controller().skip(ARRIVAL_POLL);
+        s.tick().unwrap();
+    }
+}
+
+/// Acceptance 1, through Set Up: a hand turn of +540° at 700°/s across
+/// the seam reads +540°, to the count.
+#[test]
+fn a_hand_turn_past_a_whole_turn_reads_as_what_it_is() {
+    let p = scratch("540");
+    let (bus, mut s) = matched([2048, 3900], &p);
+    by_hand(&bus, &mut s, HIGH, 540.0, 700.0);
+    let deg = s.angles().unwrap()[0];
+    assert_eq!(counts_of(deg).round() as i32, counts_of(540.0) as i32);
+    assert_eq!(
+        s.wind_words().unwrap(),
+        "540° clockwise from 6D, as seen from the front (1 full turn and 180°)"
+    );
+    // Kept as it went, every WIND_WRITE_DEG at least.
+    let k = kept(&p).rotation;
+    assert_eq!(k.wind, Some(WindState::Kept));
+    let w = k.wind_counts.unwrap();
+    assert!(
+        f64::from((w - 6144).abs()) <= counts_of(15.0),
+        "kept {w} of 6144"
+    );
+    drop(s);
+    assert_eq!(kept(&p).rotation.wind_counts, Some(6144), "kept on close");
+}
+
+/// Acceptance 3, the 10 Dec case: from 6D, a hand turn to +370°. Set Here
+/// (the angles the sheet shows), Save Here and Finish see +370°, "1 full
+/// turn and 10° clockwise", never +10°, and limits there are refused.
+#[test]
+fn the_10_dec_case_reads_370_degrees_never_10() {
+    let p = scratch("370");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 340.0]);
+        Ok(())
+    })
+    .unwrap();
+    by_hand(&bus, &mut s, HIGH, 370.0, 300.0);
+    // The encoder alone reads about 10°.
+    let raw = bus.bus().position(HIGH).unwrap();
+    assert!((i32::from(raw) - 2048 - 114).abs() <= 1, "{raw}");
+    // Set Here takes the sheet's angles: +370°.
+    let here = s.angles().unwrap();
+    assert!((here[0] - 370.0).abs() < 0.1, "{here:?}");
+    assert_eq!(
+        s.wind_words().unwrap(),
+        "370° clockwise from 6D, as seen from the front (1 full turn and 10°)"
+    );
+    // Limits taken there: refused (a span past a turn, and past the reach).
+    let at_370 = StandLimits {
+        rotation: [-170.0, here[0]],
+        tilt: [-95.0, 95.0],
+    };
+    assert!(s.finish(at_370, CROWN).is_err());
+    // Limits that would read +10° as inside: refused too, the stand being
+    // wound 370°, outside them.
+    let at_10 = StandLimits {
+        rotation: [-170.0, 180.0],
+        tilt: [-95.0, 95.0],
+    };
+    let e = s.finish(at_10, CROWN).unwrap_err();
+    assert!(e.contains("outside these limits"), "{e}");
+    assert_eq!(kept(&p).rotation.limits_deg, None, "nothing kept");
+}
+
+/// Acceptance 3 for Save Here: teaching from where it stands, a hand turn
+/// to +370° is refused with the cable wind's words, never saved as +10°.
+#[test]
+fn save_here_after_a_hand_turn_past_a_turn_is_refused() {
+    let p = scratch("370-teach");
+    let bus = SharedSim::new(SimBus::new(vec![
+        SimServo::new(LOW, 2048),
+        SimServo::new(HIGH, 2048),
+    ]));
+    let mut s = set_up_over(&bus, &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.built_differently().unwrap();
+    s.teach(Position::H12).unwrap();
+    by_hand(&bus, &mut s, HIGH, 370.0, 300.0);
+    let e = s.teach(Position::H3).unwrap_err();
+    assert!(
+        e.contains(
+            "370° clockwise from where teaching started, as seen from the front (1 full turn \
+             and 10°)"
+        ),
+        "{e}"
+    );
+    assert!(kept(&p).taught(Position::H3).is_none(), "not saved");
+    let e = s.finish_taught(CROWN).unwrap_err();
+    assert!(e.contains("370°"), "{e}");
+    // Back the way it came: saved where it truly is.
+    by_hand(&bus, &mut s, HIGH, -280.0, 300.0);
+    s.teach(Position::H3).unwrap();
+    let t = kept(&p).taught(Position::H3).unwrap().at();
+    assert_eq!(t[0], counts_of(90.0).round() as i32);
+}
+
+/// A sleep the steady clock missed (Felix 50 on #3118): the sheet's next
+/// tick finds the servos weren't followed. The re-check (Norm 195) finds
+/// the reading agrees, but at +190° another turn is within reach, so the
+/// person confirms before anything is known: a full turn made while the
+/// laptop slept is never taken as no move.
+#[test]
+fn a_laptop_sleep_asks_before_the_cable_wind_is_known_again() {
+    let p = scratch("sleep");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    by_hand(&bus, &mut s, HIGH, 190.0, 300.0);
+    s.bench.controller().sleep_wall(Duration::from_secs(3600));
+    s.tick().unwrap();
+    assert_eq!(s.angles(), None);
+    assert_eq!(s.bench.wind(HIGH), None, "not followed");
+    assert!(s.bench.to_confirm(HIGH).is_some(), "the person confirms");
+}
+
+/// After a gap in a live process the re-check runs as when the port opens
+/// (Norm 195 on #3118): near 6D with the reach kept, an agreeing reading
+/// is known with nothing to ask.
+#[test]
+fn after_a_gap_a_reading_near_6d_is_known_again() {
+    let p = scratch("gap-near");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 340.0]);
+        Ok(())
+    })
+    .unwrap();
+    s.bench.reload(&p);
+    s.bench.controller().skip(Duration::from_millis(300));
+    assert!(bus.bus().turn_by_hand(HIGH, 2048 + counts_of(2.0) as u16));
+    s.tick().unwrap();
+    let c = s.bench.wind(HIGH).expect("known again");
+    assert!((f64::from(c) - counts_of(2.0)).abs() <= 1.0, "{c}");
+}
+
+/// Acceptance 4: no reply for 300 ms, then a reading 30° off the kept
+/// value: not known, and every move Set Up makes is refused until 6D is
+/// confirmed.
+#[test]
+fn a_gap_then_a_reading_off_leaves_the_cable_wind_not_known() {
+    let p = scratch("gap");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    s.bench.controller().skip(Duration::from_millis(300));
+    assert!(bus.bus().turn_by_hand(HIGH, 2048 + counts_of(30.0) as u16));
+    s.tick().unwrap();
+    assert_eq!(s.angles(), None);
+    let k = kept(&p).rotation;
+    assert_eq!(k.wind, Some(WindState::NotKnown));
+    // The re-check after the gap (Norm 195): 30° off what was kept.
+    assert_eq!(k.not_known_why, Some(NotKnownWhy::Disagrees));
+    let at = bus.bus().position(HIGH).unwrap();
+    assert!(s.check(Role::Rotation).is_err());
+    assert!(s.reach_here().is_err());
+    let limits = StandLimits {
+        rotation: [-170.0, 180.0],
+        tilt: [-95.0, 95.0],
+    };
+    assert!(s.finish(limits, CROWN).is_err());
+    assert_eq!(bus.bus().position(HIGH).unwrap(), at, "nothing moved");
+    // Confirming 6D needs it at 6D: 30° off is refused.
+    assert!(s.confirm_zero().is_err());
+    // Unwound by hand to 6D and confirmed: known again, at 0.
+    assert!(bus.bus().turn_by_hand(HIGH, 2048));
+    s.confirm_zero().unwrap();
+    s.matched().unwrap();
+    assert_eq!(s.angles(), Some([0.0, 0.0]));
+    assert_eq!(kept(&p).rotation.wind, Some(WindState::Kept));
+}
+
+/// Acceptance 7: Match is refused with a followed cable wind of +355°, and
+/// allowed at +3°.
+#[test]
+fn match_is_refused_a_whole_turn_from_6d() {
+    let p = scratch("match");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    by_hand(&bus, &mut s, HIGH, 355.0, 300.0);
+    let e = s.matched().unwrap_err();
+    assert_eq!(
+        e,
+        "the tilt cable is wound 1 full turn clockwise, as seen from the front: rotate it back \
+         to 6D the way it came, then match the stand"
+    );
+    // In the user's Position Names (Hugh 169): Hour Up names 6D "12H".
+    s.names = PositionNames::HourUp;
+    assert!(s
+        .matched()
+        .unwrap_err()
+        .contains("rotate it back to 12H the way"));
+    by_hand(&bus, &mut s, HIGH, -352.0, 300.0);
+    s.matched().unwrap();
+    assert_eq!(s.angles(), Some([0.0, 0.0]), "6D is where it stands now");
+}
+
+/// Acceptance 8: a recentre (a free jog past the seam) moves the zero,
+/// and the cable wind is unchanged.
+#[test]
+fn a_recentre_moves_the_zero_and_not_the_cable_wind() {
+    let p = scratch("recentre");
+    // The rotation servo rests 196 counts short of the seam.
+    let (_bus, mut s) = matched([2048, 3900], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 340.0]);
+        Ok(())
+    })
+    .unwrap();
+    let zero = kept(&p).rotation.zero.unwrap();
+    for _ in 0..3 {
+        assert!(s.jog(Role::Rotation, 15.0).unwrap());
+    }
+    let k = kept(&p).rotation;
+    assert_ne!(k.zero, Some(zero), "recentred: the zero moved");
+    let deg = s.angles().unwrap()[0];
+    let followed = counts_of(deg).round() as i32;
+    assert_eq!(k.wind_counts, Some(followed), "the cable wind as followed");
+    assert!((deg - 45.0).abs() < 0.5, "{deg}");
+}
+
+/// Acceptance 10: a free jog of the rotation stops at the reach less
+/// [`REACH_MARGIN_DEG`], and limits closer to the reach than that are
+/// refused.
+#[test]
+fn the_free_jog_and_the_limits_stay_inside_the_reach() {
+    let p = scratch("reach");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    // Reach recorded by hand: 340° each way, as the owner measured.
+    by_hand(&bus, &mut s, HIGH, 340.0, 300.0);
+    let r = s.reach_here().unwrap();
+    assert!(
+        r[0].is_none() && (r[1].unwrap() - 340.0).abs() < 0.1,
+        "{r:?}"
+    );
+    by_hand(&bus, &mut s, HIGH, -680.0, 300.0);
+    let r = s.reach_here().unwrap();
+    assert!((r[0].unwrap() - 340.0).abs() < 0.1, "{r:?}");
+    assert!(s.kept_reach().is_some());
+    by_hand(&bus, &mut s, HIGH, 340.0, 300.0);
+    // Jogged clockwise as far as it goes: 330°.
+    while s.jog(Role::Rotation, 15.0).unwrap() {}
+    let deg = s.angles().unwrap()[0];
+    let edge = 340.0 - REACH_MARGIN_DEG;
+    assert!((deg - edge).abs() < 0.1, "{deg}");
+    let at = |high: f64| StandLimits {
+        rotation: [high - 345.0, high],
+        tilt: [-95.0, 95.0],
+    };
+    let e = s.finish(at(335.0), CROWN).unwrap_err();
+    assert!(e.contains("inside the reach (−340° to +340°)"), "{e}");
+    // Back to 6D, limits inside the reach less the margin: kept.
+    while s.jog(Role::Rotation, -15.0).unwrap() {
+        if s.angles().unwrap()[0] < 10.0 {
+            break;
+        }
+    }
+    let inside = StandLimits {
+        rotation: [-170.0, 180.0],
+        tilt: [-95.0, 95.0],
+    };
+    s.finish(inside, CROWN).unwrap();
+    assert_eq!(s.kept_limits(), Some(inside));
+    // Finish brought it back to 6D, and the cable wind was kept there.
+    let w = kept(&p).rotation.wind_counts.unwrap();
+    assert!(w.abs() <= 2, "{w}");
+}
+
+/// Before any reach is recorded, a free jog of the rotation stops at
+/// Check's move and one jog step, and Finish asks for the reach first.
+#[test]
+fn without_a_reach_the_rotation_stays_near_6d_and_finish_asks_for_it() {
+    let p = scratch("no-reach");
+    let (_bus, mut s) = matched([2048, 2048], &p);
+    while s.jog(Role::Rotation, -15.0).unwrap() {}
+    let deg = s.angles().unwrap()[0];
+    assert!((deg + UNREACHED_FREE_DEG).abs() < 0.1, "{deg}");
+    let limits = StandLimits {
+        rotation: [-170.0, 180.0],
+        tilt: [-95.0, 95.0],
+    };
+    let e = s.finish(limits, CROWN).unwrap_err();
+    assert!(e.starts_with("record how far the rotation reaches"), "{e}");
+    // The tilt keeps its free jog of most of a turn.
+    while s.jog(Role::Tilt, 15.0).unwrap() {}
+    assert!((s.angles().unwrap()[1] - TILT_FREE_DEG).abs() < 0.1);
+}
+
+/// Opened again near 6D with the reach recorded, the cable wind kept is
+/// known with nothing to ask; opened far from 6D, the person confirms.
+#[test]
+fn opened_again_the_kept_cable_wind_is_rechecked() {
+    let p = scratch("reopen");
+    let (bus, s) = matched([2048, 2048], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 340.0]);
+        Ok(())
+    })
+    .unwrap();
+    drop(s);
+    let s = set_up_over(&bus, &p);
+    assert_eq!(s.bench.wind(HIGH), Some(0), "the rotation: known");
+    // The tilt has no reach: the person confirms, the tilt alone.
+    assert_eq!(
+        s.wind_question().map(|q| q.words).as_deref(),
+        Some("Set Up last saw the tilt at 0°. Does the stand look like that?")
+    );
+    drop(s);
+    let mut s = set_up_over(&bus, &p);
+    s.confirm_wind().unwrap();
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.matched().unwrap();
+    by_hand(&bus, &mut s, HIGH, 200.0, 300.0);
+    drop(s);
+    let s = set_up_over(&bus, &p);
+    assert_eq!(s.bench.wind(HIGH), None, "+200°: another turn within reach");
+    assert_eq!(
+        s.wind_question().map(|q| q.words).as_deref(),
+        Some(
+            "Set Up last saw the rotation at 200° clockwise from 6D, as seen from the front, and \
+             the tilt at 0°. Only the tilt cable shows the full turns: how is it wound?"
+        )
+    );
+    // Each turn within the reach is a choice (Walter 205): +200° or −160°.
+    let labels: Vec<String> = (s.wind_question().unwrap().choices.into_iter())
+        .map(|c| c.label)
+        .collect();
+    assert_eq!(labels, ["200° Clockwise", "160° Anticlockwise"]);
+    // A tilt off 0 says where the clamp went.
+    let mut s = s;
+    s.confirm_wind().unwrap();
+    s.keep_roles(PROTOTYPE).unwrap();
+    by_hand(&bus, &mut s, LOW, 20.0, 300.0);
+    drop(s);
+    let s = set_up_over(&bus, &p);
+    assert_eq!(
+        s.wind_question().map(|q| q.words).as_deref(),
+        Some(
+            "Set Up last saw the rotation at 200° clockwise from 6D, as seen from the front, and \
+             the tilt at +20°, the clamp toward you. Only the tilt cable shows the full turns: \
+             how is it wound?"
+        )
+    );
+}
+
+/// Teaching a stand built differently records its reach as Set Up does
+/// (Norm 195 on #3118): with no reach kept the rotation's free jog stops at
+/// [`UNREACHED_FREE_DEG`]; reach recorded by hand, it jogs on to 3D's +90°.
+#[test]
+fn teaching_records_the_reach_then_jogs_past_check() {
+    let p = scratch("teach-reach");
+    let bus = SharedSim::new(SimBus::new(vec![
+        SimServo::new(LOW, 2048),
+        SimServo::new(HIGH, 2048),
+    ]));
+    let mut s = set_up_over(&bus, &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.built_differently().unwrap();
+    while s.jog(Role::Rotation, 15.0).unwrap() {}
+    assert!((s.angles().unwrap()[0] - UNREACHED_FREE_DEG).abs() < 0.1);
+    by_hand(&bus, &mut s, HIGH, 340.0 - UNREACHED_FREE_DEG, 300.0);
+    s.reach_here().unwrap();
+    by_hand(&bus, &mut s, HIGH, -680.0, 300.0);
+    s.reach_here().unwrap();
+    assert!(s.kept_reach().is_some(), "both ways recorded");
+    by_hand(&bus, &mut s, HIGH, 340.0, 300.0);
+    for _ in 0..6 {
+        s.jog(Role::Rotation, 15.0).unwrap();
+    }
+    assert!(
+        (s.angles().unwrap()[0] - 90.0).abs() < 0.5,
+        "{:?}",
+        s.angles()
+    );
+}
+
+/// The 10 Dec case with the sheet closed (Walter 205 on #3118): Finish at
+/// 6D, a hand turn of +370° while nothing follows, then the sheet opens
+/// again. The person is asked how the tilt cable is wound, +370° among the
+/// answers, and picking it keeps +370°: Match is then refused, never a
+/// kept +10°.
+#[test]
+fn reopened_after_a_full_hand_turn_asks_about_the_cable() {
+    let p = scratch("reopen-370");
+    let (bus, s) = matched([2048, 2048], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 370.0]);
+        Ok(())
+    })
+    .unwrap();
+    drop(s);
+    let raw = (2048 + counts_of(370.0).round() as i32).rem_euclid(4096) as u16;
+    assert!(bus.bus().turn_by_hand_across(HIGH, raw, 1));
+    let mut s = set_up_over(&bus, &p);
+    let q = s.wind_question().expect("asked");
+    let labels: Vec<&str> = q.choices.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "10° Clockwise",
+            "350° Anticlockwise",
+            "370° Clockwise (1 full turn and 10°)"
+        ]
+    );
+    s.confirm_wind_as(&q.choices[2]).unwrap();
+    let c = s.bench.wind(HIGH).unwrap();
+    assert!((f64::from(c) - counts_of(370.0)).abs() <= 1.0, "{c}");
+    assert!(s
+        .matched()
+        .unwrap_err()
+        .contains("wound 1 full turn clockwise"));
+}
+
+/// Match while the cable question waits takes the waiting cable wind
+/// like a followed one (Vernon 276): a stand left a full turn wound,
+/// reopened, is refused Match until the person says how the tilt cable is
+/// wound, and the kept turn isn't forgotten meanwhile.
+#[test]
+fn match_while_the_cable_question_waits_keeps_a_wound_turn() {
+    let p = scratch("match-waits");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 400.0]);
+        Ok(())
+    })
+    .unwrap();
+    by_hand(&bus, &mut s, HIGH, 370.0, 300.0);
+    drop(s);
+    let wound = kept(&p).rotation.wind_counts.unwrap();
+    assert!(
+        (f64::from(wound) - counts_of(370.0)).abs() <= counts_of(15.0),
+        "{wound}"
+    );
+    let mut s = set_up_over(&bus, &p);
+    let q = s.wind_question().expect("asked");
+    assert_eq!(
+        s.matched().unwrap_err(),
+        "the tilt cable may be wound 1 full turn clockwise, as seen from the front: answer the \
+         question above how it is wound first, then match the stand"
+    );
+    assert_eq!(kept(&p).rotation.wind_counts, Some(wound), "still kept");
+    let ten = q
+        .choices
+        .iter()
+        .find(|c| c.label == "10° Clockwise")
+        .unwrap();
+    s.confirm_wind_as(ten).unwrap();
+    s.matched().unwrap();
+    assert_eq!(kept(&p).rotation.wind_counts, Some(0));
+}
+
+/// A choice from a question asked before the stand moved is refused
+/// (Vernon 276): the cable winds to confirm follow the stand, so an
+/// answer to an old question isn't taken. A fresh question's is.
+#[test]
+fn a_choice_from_before_the_stand_moved_is_refused() {
+    let p = scratch("stale-choice");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 400.0]);
+        Ok(())
+    })
+    .unwrap();
+    by_hand(&bus, &mut s, HIGH, 370.0, 300.0);
+    drop(s);
+    let mut s = set_up_over(&bus, &p);
+    let q = s.wind_question().expect("asked");
+    by_hand(&bus, &mut s, HIGH, 30.0, 300.0);
+    assert!(s.confirm_wind_as(&q.choices[0]).is_err());
+    assert_eq!(s.bench.wind(HIGH), None, "not known");
+    let fresh = s.wind_question().expect("asked again");
+    s.confirm_wind_as(&fresh.choices[0]).unwrap();
+    assert!(s.bench.wind(HIGH).is_some());
+}
+
+/// The write-ahead of a planned move (Vernon 276): before the torque goes
+/// on, the store keeps the move's start and goal. The app quitting mid-move
+/// (no arrival, no drop) leaves them there, and reopened with the reading
+/// on the move's way the cable wind is kept (Norm 192, case 6).
+#[test]
+fn a_planned_move_is_written_ahead_and_survives_a_quit_mid_move() {
+    let p = scratch("write-ahead");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([300.0, 300.0]);
+        Ok(())
+    })
+    .unwrap();
+    let travel = counts_of(40.0).round() as i32;
+    s.bench.before_move(HIGH, travel).unwrap();
+    assert_eq!(kept(&p).rotation.moving, Some([0, travel]));
+    // Quit mid-move: nothing more is written.
+    std::mem::forget(s);
+    assert!(bus.bus().turn_by_hand(HIGH, (2048 + travel / 2) as u16));
+    let s = set_up_over(&bus, &p);
+    let c = s.bench.wind(HIGH).expect("kept: stopped on the move's way");
+    assert!((c - travel / 2).abs() <= 1, "{c}");
+}
+
+/// Reach Here's minimum (Vernon 276): 20° from 6D is refused, and nothing
+/// is recorded that way.
+#[test]
+fn reach_here_near_6d_is_refused_and_records_nothing() {
+    let p = scratch("reach-min");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    by_hand(&bus, &mut s, HIGH, 20.0, 300.0);
+    assert!(s.reach_here().is_err());
+    assert_eq!(s.reaching, [None, None]);
+    assert_eq!(kept(&p).reach_deg, None);
+}
+
+/// Teaching doesn't go on with the stand outside the limits it was taught
+/// (Vernon 276): a hand turn 60° past them, followed, then reopened.
+#[test]
+fn teaching_is_not_resumed_outside_the_limits_taught() {
+    let p = scratch("resume-outside");
+    let bus = SharedSim::new(SimBus::new(vec![
+        SimServo::new(LOW, 2048),
+        SimServo::new(HIGH, 2048),
+    ]));
+    let mut s = set_up_over(&bus, &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.built_differently().unwrap();
+    s.teach(Position::H12).unwrap();
+    by_hand(&bus, &mut s, HIGH, 90.0, 300.0);
+    s.teach(Position::H3).unwrap();
+    drop(s);
+    // Closed, the stand stands 60° past the high limit taught, and its
+    // kept cable wind says so: the reading agrees.
+    let k = kept(&p).rotation;
+    let c = counts_of(k.limits_deg.unwrap()[1] + 60.0).round() as i32;
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.wind_counts = Some(c);
+        Ok(())
+    })
+    .unwrap();
+    let raw = (i32::from(k.zero.unwrap()) + c).rem_euclid(4096) as u16;
+    assert!(bus.bus().turn_by_hand(HIGH, raw));
+    let mut s = set_up_over(&bus, &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    if s.wind_question().is_some() {
+        s.confirm_wind().unwrap();
+    }
+    let e = s.built_differently().unwrap_err();
+    assert!(
+        e.contains("the rotation is outside the limits it was taught"),
+        "{e}"
+    );
+    assert!(!s.teaching);
+}
+
+/// A cable wind that isn't known is told as the sheet opens (Walter 205),
+/// and the Motors wiggle while a confirm waits keeps it waiting.
+#[test]
+fn a_wind_not_known_is_told_and_a_wiggle_keeps_a_confirm_waiting() {
+    let p = scratch("told");
+    let (bus, s) = matched([2048, 2048], &p);
+    drop(s);
+    assert!(bus.bus().turn_by_hand(HIGH, 2048 + counts_of(90.0) as u16));
+    let mut s = set_up_over(&bus, &p);
+    let told = s.wind_not_known().expect("told");
+    assert!(
+        told.starts_with(
+            "The tilt cable's wind isn't known (where the servos read doesn't agree with what \
+             was kept). Rotate the head by hand back to 6D the way it came"
+        ),
+        "{told}"
+    );
+    // The tilt waits for a confirm; the Motors wiggle of the tilt keeps it.
+    assert!(s.bench.to_confirm(LOW).is_some());
+    s.show(LOW).unwrap();
+    assert!(s.bench.to_confirm(LOW).is_some(), "still waiting");
+    assert_ne!(kept(&p).tilt.wind, Some(WindState::NotKnown));
+}

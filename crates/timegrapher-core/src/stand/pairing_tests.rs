@@ -103,7 +103,7 @@ fn stands_kept_for_a_controller_are_its_stands_without_a_scan() {
 fn a_finished_taught_stand_is_listed_as_set_up() {
     let infos = [info("sim:1", ControllerKey::Sim(1))];
     let mut taught = kept_on(ControllerKey::Sim(1), 2, 1, true);
-    taught.teach(crate::session::Position::H12, 2048, 2048);
+    taught.teach(crate::session::Position::H12, [0, 0]);
     assert!(taught.stand().is_none(), "no reference geometry");
     let found = stands_on(&infos, &[taught], |_| panic!("scanned"));
     let got: Vec<_> = found.stands.iter().map(|s| s.set_up).collect();

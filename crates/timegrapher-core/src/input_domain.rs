@@ -209,7 +209,7 @@ mod tests {
         for a in [0.0, 5.0, 61.0, f64::NAN, f64::INFINITY] {
             assert_eq!(
                 average_s(a),
-                Err("the averaging time must be one of 2, 4, 10, 20, 30, 60 seconds".into()),
+                Err("the averaging time must be one of 2, 4, 8, 10, 12, 20, 30, 60 seconds".into()),
                 "{a}"
             );
         }
