@@ -30,6 +30,11 @@ Each figure is a TOML file:
   server of the figure's own) for the app to listen to, looping, with
   `[data.stand]` naming a file for each position (the clip is Dial Up),
   or a clip of another take as `DD = { corpus = ..., file = ..., start = ..., seconds = ... }`.
+  `[data.second]` (`corpus`, `file`, `start`, `seconds`) adds a second
+  virtual microphone with that clip playing on it, looping: the two
+  inputs are the ALSA devices `alsa:stand1` and `alsa:stand2` ("Stand Mic
+  1" and "Stand Mic 2"), for `[settings]` to give two stations
+  (`stations = [{ name = "Station 1", mic = "alsa:stand1", mic_set_up = true }, ...]`).
   With no `[data]` the app opens on its welcome screen.
 - `[[watch]]`: a Watches folder for the app to open on, each watch with
   `name`, `calibre`, `bph`, `lift`, `notes` and `[[watch.fields]]`
@@ -72,5 +77,6 @@ again on its last shot, without running the app.
 
 Needs Linux, a built `timegrapher-app` (or `APP_BIN`), Xvfb, openbox,
 xdotool, ImageMagick and pngquant; ffmpeg for `--clips`; PulseAudio
-(`pulseaudio`, `paplay`) for a microphone figure. One run at a time:
+(`pulseaudio`, `paplay`) for a microphone figure, and ALSA's PulseAudio
+plugin (`libasound2-plugins`) for `[data.second]`. One run at a time:
 the screen is display :42.

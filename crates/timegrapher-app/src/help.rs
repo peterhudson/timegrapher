@@ -56,15 +56,14 @@ pub fn line(i: usize, text: &str) -> Line<'_> {
 }
 
 pub const STATIONS: &[&str] = &[
-    "Each station's name and microphone, Add Station, and the level of the station listening.",
+    "Each station's name and microphone, Add Station, and the level of the station on show.",
     "## Stations",
     "- A station is one microphone and the watch on it.",
     "- Add Station adds another, with a microphone no station has yet. Each microphone \
      serves one station: another station's is greyed out in the menu.",
     "- A station's name is yours to change. Empty, it is called by its number.",
     "- Remove Station forgets its name and microphone choice. Nothing recorded is touched.",
-    "- For now only the first station listens. The others are kept until the app listens to \
-     several at once.",
+    "- Each station listens in its own tab. + in the row of tabs opens a station's tab.",
     "## Finding Microphones",
     "- The app looks for microphones only when the microphone menu opens, Rescan is pressed \
      or listening starts.",

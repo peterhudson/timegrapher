@@ -315,8 +315,19 @@ found in each row's name and the line under it is in the accent blue.
 Picking a watch while a Quick Listen is listening, or adding one with
 New Watch…, does what the Watch line does: the Quick Listen is kept in
 the watch, listening goes on, and the watch's page shows, with no
-question (#2107); while a watch's take is listening, picking another is
-refused until it stops. Its toolbar has, left to right, **New Watch…**
+question (#2107). While the bench on show listens to a watch's take,
+picking another watch picks it on the first free station instead
+(#1862): that station's bench becomes the one behind the Watches view,
+its tab added if it had none, and the listening bench goes on with its
+own watch. With no free station, the pick is refused until the take
+stops. A take of another watch on the bench, opened or heard and
+stopped, is put away when a watch is picked, so the card and the status
+bar never name one watch over another's take; marks not yet saved are
+asked about first (#1303, #3104). A station is **free** when its bench neither listens nor reads a
+take, nor (when not on show) has a test set up waiting for Start Test,
+and it has a microphone picked (the bench on show's station may listen to the System Default with none); the first free station is the bench on
+show's, then the stations with a tab in tab order, then the rest in
+station order (app `free_station`). Its toolbar has, left to right, **New Watch…**
 (a watch and a plus), a search (a loupe; in the name, calibre, notes and
 fields), **Sort** by Name, Last Take or Size, and **List Shows** (only while a watch has a field added: otherwise the calibre is its one choice). In a narrow window, Sort and List Shows fold
 into the "…" menu first; New Watch… and the search always stay
@@ -356,9 +367,25 @@ under it its calibre, beat rate, lift angle and added fields, with
   even as can be (three then two, or two, two and one). Each switches to the Bench and
   starts a new take on the microphone there, asked about first when
   there is unsaved sound other than a Quick Listen take's, and saved into
-  the watch when it stops. While a take runs on the Bench, the five are
-  greyed out, and the New Take row says "Stop the take on the Bench
-  first." at its right; that row is always there, so nothing moves.
+  the watch when it stops. With one station, while a take runs on the
+  Bench, the five are greyed out, and the New Take row says "Stop the
+  take on the Bench first." at its right; that row is always there, so
+  nothing moves. With several stations (#1862), New Take starts on the
+  bench on show when it is free, else on the first free station: that
+  station's tab shows, with the watch picked on it. Beside New Take's
+  title the row says where it starts, "On Station 1 · A Mic". The five
+  are greyed when no station is free ("No station is free. Stop a take,
+  or pick a microphone in +."), when a station already listens to the
+  watch on show ("Station 1 is listening to this watch.") or has a
+  Power Reserve Test set up for it ("Station 3 has a Power Reserve Test
+  set up for this watch."); on a take's own tab New Take moves to a
+  free station, and with none free says the take tab's reason. With
+  several stations, **Power Reserve Test** asks **Which station?**: a
+  menu under its button lists every station as "Station 2 · B Mic", one
+  listening, reading a take, with a test set up or with no microphone
+  greyed with why ("Station 2 is reading a take.", "Station 3 has no
+  microphone. Pick one in Settings › Stations."); a pick opens that
+  station's tab and sets the test up there. The other four don't ask.
 - **Takes**, with the count, and **Open** and **…** at the right of its
   title, acting on the take picked (greyed out, their hover says the
   real reason first: "There are no takes here yet", then "Pick a take
@@ -2252,7 +2279,8 @@ station has is greyed, its hover naming that station, so one microphone
 serves one station; a microphone a station keeps that the menu doesn't
 offer is still named: by name and id when it is listed only under Show
 Every Input, else "(not connected)" after it once the inputs are listed)
-**Stand** (#3030: a menu of the motorised stands found, **No Stand**
+**Stand** (#3030; directions, poses and angles in the words of
+[stand-vocabulary.md](stand-vocabulary.md): a menu of the motorised stands found, **No Stand**
 first, each named "Stand A", "Stand B" in the order of their
 controllers and servos, its hover saying which controller and bus IDs;
 a stand another station has is greyed, so one stand serves one
@@ -2281,10 +2309,9 @@ pressed; before that the page only lists the ports, to say whether the
 stands the stations keep are connected. Under it the look says "No
 stand found." when it found none, then why for each controller that
 gave no stand, such as only one servo answering. Until a stand is found
-or a station keeps one, no Stand row shows. Until bench
-tabs (#1862), only the bench's station listens; the others are kept with
-the settings, and each other station's Microphone caption says so ("Kept
-for later. For now only Station 1 listens."). Each station keeps its own name, microphone and whether
+or a station keeps one, no Stand row shows. Each station listens in
+its own bench's tab (see The screen), and every station's Microphone
+caption is "The input the watch sits on.". Each station keeps its own name, microphone and whether
 its microphone is set up (Set Up the Microphone, below); Automatic Gain,
 Reduce USB Whine and the kept clocks stay kept by input, so they follow
 a microphone to whichever station has it. Settings kept before Stations
@@ -2293,7 +2320,7 @@ first station is still written there for those builds; the list of
 stations is written beside it unless there is one station alone, called
 by its number and with no stand. Then **Level**
 (**Input Level**, **Automatic Gain** with its warning in the caption, and
-**Peak** with its shaded band), for the station listening, titled "Level:
+**Peak** with its shaded band), for the station whose tab is on show, titled "Level:
 Station 1" once there are several; **Hearing** (**Output** and
 **Volume**, see Hearing the microphone). **Quartz
 Correction**, a page of its own after Stations (#2965): each input's
