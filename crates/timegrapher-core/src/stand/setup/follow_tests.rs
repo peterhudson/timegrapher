@@ -559,6 +559,82 @@ fn a_choice_from_before_the_stand_moved_is_refused() {
     assert!(s.bench.wind(HIGH).is_some());
 }
 
+/// The write-ahead of a planned move (Vernon 276): before the torque goes
+/// on, the store keeps the move's start and goal. The app quitting mid-move
+/// (no arrival, no drop) leaves them there, and reopened with the reading
+/// on the move's way the cable wind is kept (Norm 192, case 6).
+#[test]
+fn a_planned_move_is_written_ahead_and_survives_a_quit_mid_move() {
+    let p = scratch("write-ahead");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([300.0, 300.0]);
+        Ok(())
+    })
+    .unwrap();
+    let travel = counts_of(40.0).round() as i32;
+    s.bench.before_move(HIGH, travel).unwrap();
+    assert_eq!(kept(&p).rotation.moving, Some([0, travel]));
+    // Quit mid-move: nothing more is written.
+    std::mem::forget(s);
+    assert!(bus.bus().turn_by_hand(HIGH, (2048 + travel / 2) as u16));
+    let s = set_up_over(&bus, &p);
+    let c = s.bench.wind(HIGH).expect("kept: stopped on the move's way");
+    assert!((c - travel / 2).abs() <= 1, "{c}");
+}
+
+/// Reach Here's minimum (Vernon 276): 20° from 6D is refused, and nothing
+/// is recorded that way.
+#[test]
+fn reach_here_near_6d_is_refused_and_records_nothing() {
+    let p = scratch("reach-min");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    by_hand(&bus, &mut s, HIGH, 20.0, 300.0);
+    assert!(s.reach_here().is_err());
+    assert_eq!(s.reaching, [None, None]);
+    assert_eq!(kept(&p).reach_deg, None);
+}
+
+/// Teaching doesn't go on with the stand outside the limits it was taught
+/// (Vernon 276): a hand turn 60° past them, followed, then reopened.
+#[test]
+fn teaching_is_not_resumed_outside_the_limits_taught() {
+    let p = scratch("resume-outside");
+    let bus = SharedSim::new(SimBus::new(vec![
+        SimServo::new(LOW, 2048),
+        SimServo::new(HIGH, 2048),
+    ]));
+    let mut s = set_up_over(&bus, &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    s.built_differently().unwrap();
+    s.teach(Position::H12).unwrap();
+    by_hand(&bus, &mut s, HIGH, 90.0, 300.0);
+    s.teach(Position::H3).unwrap();
+    drop(s);
+    // Closed, the stand stands 60° past the high limit taught, and its
+    // kept cable wind says so: the reading agrees.
+    let k = kept(&p).rotation;
+    let c = counts_of(k.limits_deg.unwrap()[1] + 60.0).round() as i32;
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.wind_counts = Some(c);
+        Ok(())
+    })
+    .unwrap();
+    let raw = (i32::from(k.zero.unwrap()) + c).rem_euclid(4096) as u16;
+    assert!(bus.bus().turn_by_hand(HIGH, raw));
+    let mut s = set_up_over(&bus, &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    if s.wind_question().is_some() {
+        s.confirm_wind().unwrap();
+    }
+    let e = s.built_differently().unwrap_err();
+    assert!(
+        e.contains("the rotation is outside the limits it was taught"),
+        "{e}"
+    );
+    assert!(!s.teaching);
+}
+
 /// A cable wind that isn't known is told as the sheet opens (Walter 205),
 /// and the Motors wiggle while a confirm waits keeps it waiting.
 #[test]
