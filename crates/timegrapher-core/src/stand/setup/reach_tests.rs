@@ -452,3 +452,24 @@ fn confirmed_at_6_down_after_a_lapse_it_jogs_both_ways() {
     assert!(s.jog(Role::Rotation, 1.0).unwrap());
     assert!(rotation(&s) > 0.9, "{}", rotation(&s));
 }
+
+/// A tilt cable on the simulated stand (`OTG_SIM_STAND` has one taut at
+/// 340° each way): a walk out on Reach stalls where it goes taut, each
+/// way, and Reach Here keeps a jog inside that.
+#[test]
+fn a_sim_tilt_cable_stalls_the_reach_both_ways() {
+    let p = scratch("sim-cable");
+    // 2048 + 100°: the seam is 80° clockwise of 6 down.
+    let (bus, mut s) = matched([2048, raw_at(2048, 100.0)], &p);
+    bus.bus()
+        .set_tilt_cable(HIGH, counts_of(90.0).round() as u32);
+    s.reach_step(true);
+    for (way, kept) in [(1.0, 1), (-1.0, 0)] {
+        assert_eq!(jog_out(&mut s, way).unwrap_err(), STALLED_WORDS);
+        let deg = rotation(&s);
+        assert!((deg * way - 90.0).abs() < 1.0, "{deg}");
+        assert!(s.jog(Role::Rotation, -way).unwrap());
+        let r = s.reach_here().unwrap();
+        assert!((r[kept].unwrap() - 89.0).abs() < 1.0, "{r:?}");
+    }
+}

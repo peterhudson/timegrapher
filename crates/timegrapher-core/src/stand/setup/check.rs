@@ -616,8 +616,8 @@ impl SetUp {
         self.kept()?.reach_deg
     }
 
-    /// Reach (Norm 192, section 2): the person has turned the stand by
-    /// hand, its torque off, until the tilt cable is just taut. Keep the
+    /// Reach (Norm 192, section 2; Norm 201): the person has jogged the
+    /// rotation out until the tilt cable is just taut. Keep the
     /// rotation's followed angle as its reach that way (anticlockwise for
     /// an angle below 0, clockwise above). Once both ways are recorded in
     /// this sheet they are kept for the stand. Gives the reach recorded so
