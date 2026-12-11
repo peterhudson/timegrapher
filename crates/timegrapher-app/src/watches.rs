@@ -1352,7 +1352,7 @@ fn take_widths(ui: &egui::Ui, e: &WatchEntry, cx: &TakesContext, w: f32) -> Vec<
         .map(|(i, n)| {
             plans::groups(e)
                 .filter(|_| i != 1)
-                .map(|g| text_w(&plans::plan_cells(e, &g)[i], 12.5) + 18.0)
+                .map(|g| text_w(&plans::plan_cells(e, &g, cx)[i], 12.5) + 18.0)
                 .fold(n, f32::max)
         })
         .collect();
@@ -1360,7 +1360,7 @@ fn take_widths(ui: &egui::Ui, e: &WatchEntry, cx: &TakesContext, w: f32) -> Vec<
     natural[1] = natural[1].max(plans::longest_word(e, |x| text_w(x, 12.5)) + 18.0);
     let (started, name) = plans::groups(e).fold((natural[0], 0.0_f32), |(s, n), g| {
         let (date, tags) = plans::started_parts(e, &g, cx);
-        let cells = plans::plan_cells(e, &g);
+        let cells = plans::plan_cells(e, &g, cx);
         (
             s.max(text_w(&date, 12.5) + tags_w(&tags) + 18.0),
             n.max(text_w(&cells[1], 12.5) + 18.0),

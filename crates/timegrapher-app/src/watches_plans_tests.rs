@@ -344,6 +344,32 @@ fn a_run_a_bench_runs_says_running() {
     );
 }
 
+/// While a step records, the run's Size is a dim "—", as that take's own
+/// row; once it stops, the total of its takes (Hugh 166 on #3113).
+#[test]
+fn a_runs_size_is_a_dash_while_a_step_records() {
+    let l = lib("size");
+    let e = l.lib.find("W").unwrap();
+    let readings = TakeReadings::default();
+    let none = BTreeSet::new();
+    let a = e.take_dir(e.takes.iter().find(|t| t.name == "a").unwrap());
+    let g = plans::groups(e).next().unwrap();
+    let total = size_text(
+        e.takes
+            .iter()
+            .filter(|t| t.name != "c")
+            .map(|t| t.bytes)
+            .sum(),
+    );
+    let stopped = cx(e, &none, &readings);
+    assert_eq!(plans::plan_cells(e, &g, &stopped)[6], total);
+    assert!(Table::new().frame(e, &stopped, Vec::new()).has(&total));
+    let mut recording = cx(e, &none, &readings);
+    recording.writing = Some(&a);
+    assert_eq!(plans::plan_cells(e, &g, &recording)[6], "—");
+    assert!(!Table::new().frame(e, &recording, Vec::new()).has(&total));
+}
+
 /// A long plan name beside long tags, in the Takes table of a 1000-point
 /// window with the watch list showing (655 points): the name wraps only
 /// between words, never inside one, and the date stays whole; the tags

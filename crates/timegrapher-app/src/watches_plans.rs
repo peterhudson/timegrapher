@@ -47,19 +47,30 @@ fn started(e: &WatchEntry, g: &PlanGroup) -> String {
 
 /// A plan run's cells, in [`TAKE_HEADS`]' columns, the ⏵ or ⏷ aside:
 /// its start, the plan's name, dashes for Length and the figures (each
-/// step's take gives its own), and the size of its takes.
-pub fn plan_cells(e: &WatchEntry, g: &PlanGroup) -> [String; 7] {
+/// step's take gives its own), and the size of its takes, a dash while
+/// one records.
+pub fn plan_cells(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> [String; 7] {
     let dash = || "—".to_string();
     let bytes = g.takes.iter().map(|&i| e.takes[i].bytes).sum();
     [
         started(e, g),
-        g.run(e).plan.name.trim().to_string(),
+        name(e, g),
         dash(),
         dash(),
         dash(),
         dash(),
-        size_text(bytes),
+        // A dim "—" while a step records, as its take's own row (Hugh 166).
+        if holds(e, g, cx.writing) {
+            dash()
+        } else {
+            size_text(bytes)
+        },
     ]
+}
+
+/// The name of `g`'s plan, as its row shows it.
+fn name(e: &WatchEntry, g: &PlanGroup) -> String {
+    g.run(e).plan.name.trim().to_string()
 }
 
 /// A plan run's Started cell, `open` or not, and its tags.
@@ -78,7 +89,7 @@ pub fn started_parts(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> (Strin
 /// wrap only between words; the tags then end in "…" (Walter 202 at
 /// 1000).
 pub fn longest_word(e: &WatchEntry, text_w: impl Fn(&str) -> f32) -> f32 {
-    (groups(e).map(|g| plan_cells(e, &g)[1].clone()))
+    (groups(e).map(|g| name(e, &g)))
         .flat_map(|n| n.split_whitespace().map(&text_w).collect::<Vec<_>>())
         .fold(0.0, f32::max)
 }
@@ -107,7 +118,7 @@ pub fn plan_row(
     let run = g.run(e);
     let w = ui.available_width();
     let font = egui::FontId::proportional(12.5);
-    let mut cells = plan_cells(e, g);
+    let mut cells = plan_cells(e, g, cx);
     // The plan's name, whole: wrapped in Position's width when it is
     // longer, the row as tall as it needs (Hugh 166: never cut).
     let name = std::mem::take(&mut cells[1]);
