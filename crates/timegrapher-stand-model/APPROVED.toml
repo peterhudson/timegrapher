@@ -1,0 +1,59 @@
+# The owner's sign-off of the stand model (#3135, spec rev 2, section 6).
+#
+# `[sources]` holds a hash of the model's sources (the crate's manifest with
+# its exact libm pin, its clippy rules and every file in src/). A change to
+# any of them fails the `approved` test until this file is updated in the
+# same PR, so a gate sees it, and a model change can't merge without the
+# owner's sign-off recorded under `[sign_off]`.
+#
+# `[golden]` holds the hashes the native build on every CI system and the
+# wasm build in Node must each reproduce: the f64 bits of every cable point
+# over the 187-state sweep, and the RGBA bytes of 12 states from behind and
+# from the front, 320 x 240. Print new values with
+# `cargo run --release -p timegrapher-stand-model --example approved`.
+
+[sign_off]
+# "pending" until the owner signs off the page generated from this crate
+# (spec section 3, step 4); then "signed", with the commit he saw and a
+# link to his words. The app draws from the crate only once it is signed.
+state = "pending"
+commit = ""
+words = ""
+# What the crate was ported from: the springy-cable model page the owner
+# approved on 11 Dec 2026, 20:14 UTC.
+basis = "https://github.com/peterhudson/timegrapher/issues/3135#issuecomment-7633365656"
+
+[sources]
+libm = "0.2.16"
+sha256 = "a52fa18b8b0e8dcc5fba9652e7b28d8d4194d1e64a5a228e26f9d8da7eae7e6d"
+
+[golden]
+sweep = "916e511b577c3ec92d9415e7d1489bb1ac5e3d19338aa0c9d34af68cf67b7fbe"
+behind = [
+    "74838fd9a578a9a5df035898caf461f0567fc35aef1a1a2b75c145743e5c725c",
+    "458973391b806e03e7f9e7ccc80f0eee6cf3b1f1002c6a7b55010f1b508486e3",
+    "3c3bdf353bd6d1f724a101717a8456b7c86331db73e46fccc26a6feaf72ed049",
+    "69d9cb144b8332b6c3caee42a3691818888bd054705d343861aec615696bf7b3",
+    "1b232a2fa2a99ae52dd2802c581dd73a85e901548f8c7d0ba6420459d3085af6",
+    "19dc5474f28cacbf2f4241a485dc0826d2cd00b4c549e3b418c2a9b50b311625",
+    "4de5dffa493d0d6d3348aa3e53b3dd60193fc6c15af6eb0af7851306231471bd",
+    "639058d4e2e35af7ce7e962134bc4c30a9aa32ea0ea1d8a6a24afe0e3ccaa321",
+    "1e73ff11da33f6f61456b5b1b2ae25dcd9303c06c72514d756927a26b562657c",
+    "85d56dad356dab051159ce4239ee46c4838dc130824912389df72657f0b4668e",
+    "c4d0eed35df2a4df807b3d6332b29bf1137dd27794b5ea1ab54ef4c1a73a9c33",
+    "cc2b2920c0166ac37ab196ce733d3ac254479031185173e030168129c3981661",
+]
+front = [
+    "cc01e7381e0da488c835ac4c29b57eef4c09bcb9fa9c5acad67ab8059bc9e536",
+    "04606bb61ef10698d952973d85f9147a8a119dd431ba74ae9cbe43f6f66edbfa",
+    "075bc5db370cf1a55c3f8f70b6be5d8795e72db47b763607c25b651dc953bbf0",
+    "26d4ae4125bf8f6442587f46f4e5c534589bf206e28a1a765501891a9f7f25a9",
+    "4ccd7aa19ef980f09de25f5bf690d5479f879522a157c568f034f65fc11c9c74",
+    "14246e62f7cd9b7e04564602632972562fb0b739bcdc2d82915ef228b325cdae",
+    "00a1ed636307da8db015b2e2460a9c82d774bcc5e4c96776562549b01e60afe5",
+    "fb8b5975b44b69b3507a031ad3c96447c30e95ad00de81b9ef2d68ea57521a25",
+    "0e983c02534451dae4a6d993187963cd6f5a36970382b41f9a86e2aeb777f309",
+    "6561d43fb36f9f489cb527eb1766a632dfb3dd8011be3b3d0f6a6873b9148424",
+    "d40e2fcd1e6882f9d7f4a1a068094088c3b822668fa8dcf58b28eafef6b84713",
+    "7df6a051958c56636205b9f040ce79701ea5ffec3dd047dd781c68e9d59abe39",
+]

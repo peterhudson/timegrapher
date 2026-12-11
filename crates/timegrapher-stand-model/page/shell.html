@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Servo stand model</title>
+<style>
+body{margin:0;font:15px/1.45 system-ui,sans-serif;background:#ececec;color:#1d1d1f}
+main{max-width:1100px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:0 0 8px}
+.fig{position:relative;background:#e2e2e2;border-radius:8px;overflow:hidden;touch-action:none;cursor:grab}
+canvas{display:block;width:100%;height:min(70vh,620px)}
+.row{display:flex;flex-wrap:wrap;gap:8px 20px;margin:12px 0}
+.row label{display:flex;flex-direction:column;min-width:220px;flex:1}
+input[type=range]{width:100%}
+button{font:inherit;padding:6px 12px;border-radius:6px;border:1px solid #888;background:#fff;cursor:pointer}
+.note{color:#555;font-size:13px}
+.bad{color:#a00;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Servo stand model</h1>
+<div class="row">
+<button type="button" id="behind">From behind</button>
+<button type="button" id="front">From the front</button>
+</div>
+<div class="fig" id="fig"><canvas id="cv"></canvas></div>
+<p id="say" aria-live="polite"></p>
+<div class="row">
+<label>Rotation <output id="rotv">0°</output><input id="rot" type="range" min="-720" max="720" step="1" value="0"></label>
+<label>Tilt <output id="tiltv">0°</output><input id="tilt" type="range" min="-90" max="90" step="1" value="0"></label>
+<label>Silver tube manual joint <output id="tubev">set</output><input id="tube" type="range" min="0" max="270" step="1" value="0"></label>
+<label>Cradle manual joint <output id="cradv">on the pad</output><input id="crad" type="range" min="0" max="90" step="1" value="0"></label>
+</div>
+<p class="note">Drag to turn the view, wheel or pinch to zoom, double-click for the start view. Angles are measured from 6 down; rotation + is clockwise as seen from the front. Every pixel comes from the stand model crate, built for wasm from commit <code>@COMMIT@</code>.</p>
+</main>
+<script>
+(async () => {
+const WASM = '@WASM@';
+const bytes = Uint8Array.from(atob(WASM), (c) => c.charCodeAt(0));
+const { instance } = await WebAssembly.instantiate(bytes, {});
+const x = instance.exports;
+const BEHIND = { yaw: 140, pitch: 25 }, FRONT = { yaw: 30, pitch: 16 };
+const st = { r: 0, t: 0, tube: 0, crad: 0, yaw: BEHIND.yaw, pitch: BEHIND.pitch, zoom: 1.55 };
+const cv = document.getElementById('cv'), fig = document.getElementById('fig'), say = document.getElementById('say');
+let fast = false, raf = 0;
+function draw() {
+  if (raf) return;
+  raf = requestAnimationFrame(() => {
+    raf = 0;
+    const k = Math.min(2, devicePixelRatio || 1) * (fast ? 0.5 : 1);
+    const w = Math.max(2, Math.round(cv.clientWidth * k)), h = Math.max(2, Math.round(cv.clientHeight * k));
+    const ok = x.draw(st.r, st.t, st.tube, st.crad, st.yaw, st.pitch, st.zoom, w, h, 0xe2e2e2, 0xc8c8c8);
+    if (ok < 0) return;
+    cv.width = w; cv.height = h;
+    const px = new Uint8ClampedArray(x.memory.buffer, x.pixels(), x.pixels_len());
+    cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px), w, h), 0, 0);
+    say.className = ok ? '' : 'bad';
+    say.textContent = ok ? '' : 'The model can’t show this state: a cable is off its plug or inside a part.';
+  });
+}
+const bind = (id, key, out, word) => {
+  const el = document.getElementById(id), o = document.getElementById(out);
+  el.addEventListener('input', () => { st[key] = +el.value; o.textContent = word(st[key]); draw(); });
+};
+bind('rot', 'r', 'rotv', (v) => (v > 0 ? '+' : '') + v + '°');
+bind('tilt', 't', 'tiltv', (v) => (v > 0 ? '+' : '') + v + '°');
+bind('tube', 'tube', 'tubev', (v) => (v ? v + '°, I mark split' : 'set'));
+bind('crad', 'crad', 'cradv', (v) => (v ? v + '° off the pad' : 'on the pad'));
+const view = (v) => { st.yaw = v.yaw; st.pitch = v.pitch; st.zoom = 1.55; draw(); };
+document.getElementById('behind').onclick = () => view(BEHIND);
+document.getElementById('front').onclick = () => view(FRONT);
+fig.addEventListener('dblclick', () => view(BEHIND));
+let drag = null;
+fig.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, yaw: st.yaw, pitch: st.pitch }; fig.setPointerCapture(e.pointerId); fast = true; });
+fig.addEventListener('pointermove', (e) => { if (!drag) return; st.yaw = drag.yaw - (e.clientX - drag.x) * 0.4; st.pitch = Math.max(-5, Math.min(80, drag.pitch + (e.clientY - drag.y) * 0.3)); draw(); });
+const end = () => { if (drag) { drag = null; fast = false; draw(); } };
+fig.addEventListener('pointerup', end); fig.addEventListener('pointercancel', end);
+fig.addEventListener('wheel', (e) => { e.preventDefault(); st.zoom = Math.max(0.8, Math.min(4, st.zoom * Math.exp(-e.deltaY * 0.0012))); draw(); }, { passive: false });
+new ResizeObserver(draw).observe(fig);
+})();
+</script>
+</body>
+</html>
