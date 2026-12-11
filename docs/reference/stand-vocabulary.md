@@ -119,8 +119,9 @@ the one inside its limits, and a read-back names the angle it took:
   the stand can also be used by hand: a person turns the manual joints to
   move the watch through positions and leaves the servos alone. Before
   the servos move a watch, the manual joints go back so that, at park,
-  the dial faces up with 12 on your right. Every pose the servos reach
-  assumes that.
+  the dial faces up with 12 on your right: the joints are **set**
+  (section 8). Every pose the servos reach assumes that, and no servo
+  moves until a person has checked it against the model picture.
 - Every other naming convention names the same positions; JSON keeps its
   stable codes. In the app, 6D and every other pose is shown in the
   user's Position Names setting, and an agent speaks to a person in that
@@ -249,7 +250,9 @@ When a person moves the stand by hand or watches it move:
 
 1. **One physical step per message.** Never a list of moves.
 2. **Name the part** to hold and the part that moves: "Hold the tilt
-   servo and rotate the head" or "Hold the cradle and tilt it".
+   servo and rotate the head" or "Hold the tilt servo's body and turn its
+   bracket". A hand tilt step never says to turn the silver tube or the
+   cradle: those turn the manual joints, which no servo follows.
 3. **Give the direction from the front**, in this page's words, and **how
    far** as a pose or an angle: "Rotate the head clockwise, as seen from the
    front, until the watch reaches 3D: 3 at the bottom, clamp at the
@@ -263,7 +266,11 @@ When a person moves the stand by hand or watches it move:
    half a turn). An angle, a full turn count or a limit is never worked
    out from where a move ended.
 7. **Read it back** after each step as an angle with its full turns, in
-   these words, and stop if it is not what the step asked for.
+   these words, **with the model picture** of that read-back (section 8),
+   and stop if it is not what the step asked for.
+8. **Check the match** (section 8): the person compares the stand with the
+   picture and replies "matches" or "mismatch". The next step waits for
+   "matches".
 
 A step in full:
 
@@ -274,4 +281,73 @@ A step in full:
 
 and the read-back:
 
-> Read: rotation +91°, 0 full turns, tilt 0°. That is 3D.
+> Read: rotation +91°, 0 full turns, tilt 0°, joints set. That is 3D.
+> [model picture] Does the stand match the picture? Reply "matches" or
+> "mismatch".
+
+## 8. The model and the stand always match
+
+The owner's rule (#3135): **the stand's state in the software and the real
+stand are the same at every step. Zero divergence.** A difference that is
+carried forward can be saved into Set Up, limits or a calibration, and
+then the servos can drive the head into the stand.
+
+- **The stand's state** is four things:
+  1. the **rotation**: its angle with its full turns (the cable wind);
+  2. the **tilt**: its angle;
+  3. the **silver tube joint**: how the silver tube sits in the tilt
+     servo's bracket (manual joint);
+  4. the **cradle joint**: how the cradle sits on the silver tube (manual
+     joint).
+
+  The servos read 1 and 2. Nothing reads 3 and 4: the software knows them
+  only from a person's check against the model picture.
+- **The model**: the software's own copy of the stand's state, all four
+  parts, and the 3D drawing made from it. The app, the CLI and an agent
+  each keep one model per stand. **The model picture** is that drawing,
+  seen from the front, made from the state the software holds, never from
+  the state it intends or expects.
+- **Joints set**: both manual joints are where the model has them for
+  servo work. Seen on the watch: at 6D the dial faces you with 12 at the
+  top; at park the dial faces up with 12 on your right. **Joints not
+  set**: a manual joint was turned since the last match, or nobody knows.
+  Only "joints set" lets a servo move.
+- **Matches**: a person has looked at the real stand and at the model
+  picture of that moment, from the front, and every part is where the
+  picture shows it: the way the dial faces, the hour at the bottom (or
+  where 12 points), the side the clamp is on, the way the silver tube and
+  brass cap point, and the tilt cable wound the same way. Only a person
+  says "matches", after looking. Software and agents never assume it.
+- **Mismatch**: any difference between the stand and the picture, or any
+  doubt. **A mismatch means stop.** Nothing moves; no reading, limit,
+  reach, position or calibration is kept from that moment on; the model
+  is marked **not known**. The stand goes back to a **known state** one
+  step at a time (section 7): unwind by eye to 6D with the tilt cable
+  wrapped round nothing, set the manual joints so the dial faces you with
+  12 at the top, then check against a new model picture of 6D.
+- **Known state**: the model names the pose, the cable wind is known, the
+  joints are set, and the last check said "matches".
+
+**Before any servo move, every time:**
+
+1. The software shows the model picture of where the stand is now.
+2. The person looks at the stand and answers "matches" or "mismatch".
+3. On "matches", it names where the move ends (pose, angles and full
+   turns), and the move starts.
+4. After the move, it reads both servos, redraws the model from the
+   readings, and the person checks again (step 2).
+
+The app always shows the check of step 2 before the first servo move after
+any of these: the app opens, the stand parks, Stop, an error, power off,
+any hand move, or the person says a manual joint was turned. An agent at
+the bench does it after every step (section 7).
+
+**Words for the model and the match:** the model, the model picture,
+matches, mismatch, known state, not known, joints set, joints not set.
+
+| Never | Say instead |
+|---|---|
+| should be at, probably, roughly, close enough, near enough, I think it's at, it's fine, assume, presumably (about the stand's state) | **matches** (a person checked it against the model picture) or **mismatch: stop** |
+| where it should be, the usual place, where it was (for the manual joints) | **joints set** (seen as: dial faces you with 12 at the top at 6D; dial up with 12 on your right at park) or **joints not set** |
+| the stand is at X, said without a reading and a picture | **Read: rotation …, tilt …, joints set. That is X.** with the model picture |
+
