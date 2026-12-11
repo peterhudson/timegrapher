@@ -338,8 +338,8 @@ then the servos can drive the head into the stand.
   reach, position or calibration is kept from that moment on; the model
   is marked **not known**. The stand goes back to a **known state** one
   step at a time (section 7): unwind by eye to 6D with the tilt cable
-  wrapped round nothing, set the manual joints so the dial faces you with
-  12 at the top, then check against a new model picture of 6D.
+  wrapped round nothing, make the tube line whole and put the cradle on
+  the pad, then check against a new model picture of 6D.
 - **A pose is never given in words alone.** Every pose named to a
   person, in the app, a doc or a message, comes with its model picture.
   Angles like "+90°, +90°" are for the record, never for the person to
