@@ -2036,12 +2036,14 @@ fn a_poise_takes_row_shows_the_average_its_pane_shows() {
         power_reserve: None,
         wind_h: None,
         notes: None,
+        plan_run: None,
     };
     let e = library::WatchEntry {
         dir: watch.clone(),
         watch: library::Watch::new("Pepsi"),
         takes: vec![take.clone()],
         photos: Vec::new(),
+        plan_runs: Vec::new(),
     };
     let dir = e.take_dir(&take);
     let mut fresh = TimegrapherApp::with_devices(Vec::new(), None);

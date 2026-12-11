@@ -409,6 +409,7 @@ fn watch_with(names: &[&str], poise: &[&str], trials: &[&str]) -> (Scratch, Watc
                 power_reserve: None,
                 wind_h: None,
                 notes: None,
+                plan_run: None,
             }
         })
         .collect();
@@ -417,6 +418,7 @@ fn watch_with(names: &[&str], poise: &[&str], trials: &[&str]) -> (Scratch, Watc
         watch: Watch::new("W"),
         takes,
         photos: Vec::new(),
+        plan_runs: Vec::new(),
     };
     (dir, entry)
 }

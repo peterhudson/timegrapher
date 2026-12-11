@@ -223,6 +223,7 @@ fn a_tests_facts_leave_out_its_last_window() {
         power_reserve: None,
         wind_h: None,
         notes: None,
+        plan_run: None,
     };
     assert_eq!(
         t.facts(None),
@@ -1477,6 +1478,7 @@ fn a_takes_facts_read_show_its_own_reading() {
         power_reserve: None,
         wind_h: None,
         notes: None,
+        plan_run: None,
     };
     let reading = Reading {
         position: Some("DU".into()),

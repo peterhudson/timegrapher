@@ -64,8 +64,9 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// take kept as its parts alone, its save never finished, reads to its
 /// last part (2c of #1514). 6: a take whose clock a scan left for later
 /// ([`Clocks::Later`]) is listed as such (#2413). 7: a take gained its
-/// note, `notes` (#2222).
-const CACHE_FORMAT: u32 = 7;
+/// note, `notes` (#2222). 8: a take gained its Test Plan run, `plan_run`
+/// (#3062).
+const CACHE_FORMAT: u32 = 8;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
@@ -679,6 +680,11 @@ pub struct Take {
     /// ([`crate::take_note::take_notes`]): none where it has none (#2222).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// The Test Plan run this take is a step of, as its session file
+    /// names it (#3062): the Takes list groups a run's takes by it
+    /// ([`crate::plan::takes::rows`]). None where no plan made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_run: Option<crate::plan::PlanLink>,
 }
 
 impl Take {
@@ -877,6 +883,10 @@ pub struct WatchEntry {
     pub takes: Vec<Take>,
     /// Images in `photos/`, by name; the first is the thumbnail.
     pub photos: Vec<PathBuf>,
+    /// The Test Plan runs kept in `plan-runs/` that could be read
+    /// (#3062); one that can't is left out, so its takes are listed on
+    /// their own ([`crate::plan::takes::rows`]).
+    pub plan_runs: Vec<crate::plan::Run>,
 }
 
 impl WatchEntry {
@@ -1156,11 +1166,13 @@ impl Library {
                 .filter(|p| is_image(p))
                 .collect();
             photos.sort();
+            let plan_runs = crate::plan::store::load_runs(&dir);
             self.watches.push(WatchEntry {
                 dir,
                 watch,
                 takes,
                 photos,
+                plan_runs,
             });
         }
         self.unsorted = unsorted_entry(&self.root);
@@ -1772,6 +1784,7 @@ fn unsorted_entry(root: &Path) -> WatchEntry {
         },
         takes: Vec::new(),
         photos: Vec::new(),
+        plan_runs: Vec::new(),
     }
 }
 
@@ -2356,6 +2369,7 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
             .map(|r| r.summary()),
         wind_h: manifest.as_ref().and_then(crate::full_wind::take_wind_h),
         notes: manifest.as_ref().and_then(crate::take_note::take_notes),
+        plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),
     };
     Ok((take, unread.get()))
 }

@@ -61,8 +61,10 @@ so.
 
 ## Running a Plan
 
-1. Pick the watch in the Watches view, show the Test Plan pane, pick the
-   plan and press **New Test**.
+1. Pick the watch in the Watches view and press **Test Plan** under
+   **New Take** (with several stations, pick the one with the stand), or
+   show the Test Plan pane and press **New Test**. Pick the plan in the
+   pane's **Plan** menu.
 2. Wind the watch fully and put it in the stand's clamp.
 3. Press **Start Plan** on the Listen card. The watch counts as fully
    wound from that moment.
@@ -72,6 +74,9 @@ so.
 5. Each step keeps its own take in the watch. The watch's folder also
    keeps a record of the run: when each step began and ended (a step Stop Plan ended has only the run's stop time), and which
    take it kept.
+   In the Watches view, the run's takes sit under one row: when the
+   plan started, how many steps are done and the plan's name. Click the
+   row to show or hide them.
 
 - **Start Plan** is greyed, its hover saying why, with no stand picked
   for the station, a 24 Hours After step with no Full Wind step before
