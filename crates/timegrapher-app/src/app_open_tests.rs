@@ -447,6 +447,7 @@ fn a_positions_test_take_lists_its_measured_stretches() {
         settle_s: None,
         measure_s: None,
         positions: Vec::new(),
+        stops: Vec::new(),
     };
     let mut half = guided::Test::after(full);
     half.tick(0.0);

@@ -338,6 +338,7 @@ fn full_wind(began: f64) -> guided::FullWind {
         wind_h: None,
         against: None,
         listened: false,
+        stops: Vec::new(),
     }
 }
 
@@ -826,6 +827,65 @@ fn a_plans_full_wind_step_runs_the_benchs_list_and_its_24_h_step_the_same() {
     let test = b.app.bench.test.guided.as_ref().unwrap();
     assert!(test.full.is_some(), "set against the run's full wind");
     assert_eq!(test.order(), guided::TEN_ORDER);
+}
+
+/// A plan's Full Wind step with My List picked runs My List's stops in
+/// its order, the card at its first stop and on ten for its 45° stop, and
+/// its 24 h step runs the same stops after the list was changed (#3062,
+/// step A1c).
+#[test]
+fn a_plans_full_wind_step_runs_my_list_and_its_24_h_step_the_same() {
+    use timegrapher_core::stop::Stop;
+    let plan = Plan {
+        name: "Mine".into(),
+        steps: vec![
+            Step::PositionsTest {
+                wind: Wind::FullWind,
+            },
+            Step::PositionsTest {
+                wind: Wind::DayAfter,
+            },
+        ],
+    };
+    let order = [Position::CrownUp, Position::Up7h30, Position::DialUp];
+    let stops: Vec<Stop> = order.iter().map(|p| p.core().into()).collect();
+    let mut b = bench("mine", &[plan]);
+    b.app.my_list.stops = stops.clone();
+    b.app.bench.test.positions_list = guided::List::Mine;
+    b.app.start_plan_at(T0);
+    b.until(T0, "the full-wind test began", |a| a.guided_running());
+    let test = b.app.bench.test.guided.as_ref().unwrap();
+    assert_eq!(test.order(), order);
+    assert_eq!(b.app.bench.take.position, Position::CrownUp);
+    assert!(b.app.bench.test.ten_positions, "the card at 10");
+    b.end_test(0, T0 + 600.0);
+
+    // My List changed before the 24 h step: the step still runs the
+    // stops its full-wind test ran.
+    b.app.my_list.stops = vec![Position::DialDown.core().into()];
+    let first = b.run().steps[0].take.clone().unwrap();
+    let mut full = full_wind(T0);
+    full.positions = order
+        .iter()
+        .map(|p| guided::KeptRow {
+            position: p.code().into(),
+            ..full.positions[0].clone()
+        })
+        .collect();
+    full.stops = stops;
+    std::fs::write(
+        b.watch_dir
+            .join(library::TAKES)
+            .join(first)
+            .join(guided::RESULTS_FILE),
+        full.to_json(),
+    )
+    .unwrap();
+    b.app.plan_tick_at(T0 + 24.0 * H);
+    b.until(T0 + 24.0 * H, "the 24 h test began", |a| a.guided_running());
+    let test = b.app.bench.test.guided.as_ref().unwrap();
+    assert!(test.full.is_some(), "set against the run's full wind");
+    assert_eq!(test.order(), order);
 }
 
 /// The Takes list's copy of a run keeps up with the bench: after a step

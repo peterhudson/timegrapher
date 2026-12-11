@@ -505,6 +505,7 @@ fn results_loaded_from_a_file_stay_while_the_test_waits() {
             beat_error_source: None,
             ses: timegrapher_core::session::FigureSes::NONE,
         }],
+        stops: Vec::new(),
     };
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.new_take(NewTake::Positions, false);
@@ -541,6 +542,7 @@ fn a_cancelled_test_leaves_no_full_wind_results() {
         settle_s: None,
         measure_s: None,
         positions: Vec::new(),
+        stops: Vec::new(),
     };
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.new_take(NewTake::Positions, false);
@@ -589,6 +591,7 @@ fn full_wind_results_load_and_the_next_test_is_set_against_them() {
                 ses: timegrapher_core::session::FigureSes::NONE,
             })
             .collect(),
+        stops: Vec::new(),
     };
     let path = base.join(guided::RESULTS_FILE);
     std::fs::write(&path, full.to_json()).unwrap();
@@ -695,6 +698,7 @@ fn an_opened_24_hour_half_brings_back_its_results() {
         wind_h: None,
         against: None,
         listened: false,
+        stops: Vec::new(),
     };
     let half = guided::FullWind {
         wind_h: Some(24.0),
