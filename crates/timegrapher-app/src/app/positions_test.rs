@@ -544,7 +544,7 @@ impl TimegrapherApp {
                 if theme::in_toolbar(ui) {
                     menu(ui);
                 } else {
-                    theme::row(ui, "Positions", Some(LIST_HINT), |ui| menu(ui));
+                    theme::row(ui, "Positions", Some(LIST_HINT), menu);
                 }
             });
         })
