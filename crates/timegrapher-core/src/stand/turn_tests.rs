@@ -594,6 +594,8 @@ fn a_stand_says_why_it_cant_turn_the_watch() {
     let id = StandId::new(key.clone(), TILT, ROTATION);
     let mut store = StandStore::default();
     assert_eq!(unready_in(&store, false, &id), Some(Unready::NotSetUp));
+    // Unreadable, an empty store as `load_store` gives (Vernon 281).
+    assert_eq!(unready_in(&store, true, &id), None);
     let mut kept = StandSettings::new(key, ROTATION, TILT);
     for servo in [&mut kept.rotation, &mut kept.tilt] {
         servo.direction = Some(Direction::Forward);
@@ -607,7 +609,7 @@ fn a_stand_says_why_it_cant_turn_the_watch() {
     assert_eq!(unready_in(&store, false, &id), None);
     assert_eq!(unready_in(&store, true, &id), None);
     // Taught: a position saved, Finish done.
-    kept.teach(Position::CH, MID_POSITION, MID_POSITION);
+    kept.teach(Position::CH, [i32::from(MID_POSITION); 2]);
     store.set(kept.clone());
     assert_eq!(unready_in(&store, false, &id), Some(Unready::Taught));
     assert_eq!(
