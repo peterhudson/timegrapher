@@ -324,6 +324,11 @@ impl Controller {
         self.clock.paused(d);
     }
 
+    /// `d` passed while this thread waited on something else.
+    pub(crate) fn waited(&mut self, d: Duration) {
+        self.clock.paused(d);
+    }
+
     /// The servo on `id`'s followed counts and their epoch, if it is
     /// followed now: read, and with no gap since.
     pub(crate) fn followed(&self, id: u8) -> Option<(u32, i64)> {

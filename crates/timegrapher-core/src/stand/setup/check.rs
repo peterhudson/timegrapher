@@ -683,7 +683,7 @@ impl SetUp {
             return Ok(());
         }
         let id = self.id.clone();
-        StandStore::update_at(&self.store, |st| {
+        self.bench.write_store(&self.store, |st| {
             let kept = (st.stands.iter_mut())
                 .find(|k| k.id() == id)
                 .ok_or("the stand's settings went away")?;
@@ -694,7 +694,6 @@ impl SetUp {
             servo.direction = servo.direction.map(Direction::flipped);
             Ok(())
         })?;
-        self.bench.reload(&self.store);
         Ok(())
     }
 
@@ -814,7 +813,7 @@ impl SetUp {
         };
         self.keep_roles(roles)?;
         let id = self.id.clone();
-        StandStore::update_at(&self.store, |st| {
+        self.bench.write_store(&self.store, |st| {
             let kept = (st.stands.iter_mut())
                 .find(|k| k.id() == id)
                 .ok_or("the stand's settings went away")?;
@@ -822,7 +821,6 @@ impl SetUp {
             kept.tilt.direction = other.tilt.direction;
             Ok(())
         })?;
-        self.bench.reload(&self.store);
         let limits = StandLimits {
             rotation: other.rotation.limits_deg.ok_or("no rotation limits")?,
             tilt: other.tilt.limits_deg.ok_or("no tilt limits")?,

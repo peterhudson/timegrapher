@@ -385,7 +385,7 @@ impl SetUp {
         if ids != id.bus_ids {
             return Err("those aren't this stand's servos".into());
         }
-        StandStore::update_at(&self.store, |s| {
+        self.bench.write_store(&self.store, |s| {
             let old = s.get(&id).cloned();
             let servo = |bus_id: u8| {
                 (old.iter())
@@ -423,7 +423,6 @@ impl SetUp {
             s.set(new);
             Ok(())
         })?;
-        self.bench.reload(&self.store);
         // The stand matches again before Check and Limits, or is taught
         // again.
         self.matched = false;
@@ -433,16 +432,15 @@ impl SetUp {
 
     /// Change this stand's kept settings by `change`, under the store's
     /// lock, and drive the stand by them from here.
-    fn keep(&mut self, change: impl FnOnce(&mut StandSettings)) -> Result<(), String> {
+    fn keep(&mut self, change: impl FnOnce(&mut StandSettings) + Send) -> Result<(), String> {
         let id = self.id.clone();
-        StandStore::update_at(&self.store, |st| {
+        self.bench.write_store(&self.store, |st| {
             let kept = (st.stands.iter_mut())
                 .find(|k| k.id() == id)
                 .ok_or("the stand's settings went away")?;
             change(kept);
             Ok(())
         })?;
-        self.bench.reload(&self.store);
         Ok(())
     }
 

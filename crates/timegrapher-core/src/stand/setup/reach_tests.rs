@@ -373,3 +373,26 @@ fn string_literals(src: &str) -> Vec<String> {
     }
     out
 }
+
+/// Walter 211 on #3145: a held Slow jog on Reach said, part way out, that
+/// the stand wasn't followed for a moment, though nothing but the jog
+/// moved it. Each jog keeps its cable wind in the settings file, and while
+/// that write took longer than [`crate::stand::wind::FOLLOW_GAP_MAX`] (a
+/// loaded disk: 400 ms seen) no servo was read, so following lapsed.
+/// Reads go on through every settings write.
+#[test]
+fn a_slow_settings_write_never_loses_the_cable_wind() {
+    let p = scratch("slow-write");
+    let (_bus, mut s) = matched([2048, 2048], &p);
+    s.reach_step(true);
+    s.bench.slow_writes(std::time::Duration::from_millis(250));
+    let tick = Speed::Slow.tick_deg();
+    for _ in 0..6 {
+        assert!(s.jog(Role::Rotation, tick).unwrap());
+        s.bench.tick().unwrap();
+        assert_eq!(s.wind_not_known(), None, "at {}°", rotation(&s));
+    }
+    s.bench.slow_writes(std::time::Duration::ZERO);
+    assert!(rotation(&s) > 5.0 * tick, "{}", rotation(&s));
+    assert!(kept(&p).rotation.kept_wind().is_ok());
+}

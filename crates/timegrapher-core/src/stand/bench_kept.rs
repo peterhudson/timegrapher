@@ -185,9 +185,9 @@ impl Bench {
     pub(crate) fn keep_servo(
         &mut self,
         id: u8,
-        change: impl Fn(&mut ServoSettings),
+        change: impl Fn(&mut ServoSettings) + Send,
     ) -> Result<(), String> {
-        self.update_kept(|s| {
+        self.update_kept(move |s| {
             if let Some(servo) = s.servo_mut(id) {
                 change(servo);
             }

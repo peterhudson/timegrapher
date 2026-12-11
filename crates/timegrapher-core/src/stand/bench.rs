@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::controller::{ControlError, Controller, Pace};
+use super::controller::{ControlError, Controller, Pace, ARRIVAL_POLL};
 use super::feetech::{Status, MAX_ID};
 use super::geometry::{
     self, Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
@@ -626,6 +626,9 @@ pub struct Bench {
     confirms: Vec<kept::Wound>,
     /// Servos whose last guarded step stalled ([`guard`]).
     stalls: Vec<guard::Stall>,
+    /// How long each settings write takes (tests: a loaded disk).
+    #[cfg(test)]
+    slow_writes: Duration,
 }
 
 impl Bench {
@@ -650,6 +653,8 @@ impl Bench {
             wound: Vec::new(),
             confirms: Vec::new(),
             stalls: Vec::new(),
+            #[cfg(test)]
+            slow_writes: Duration::ZERO,
         };
         bench.follow_stands();
         Ok(bench)
@@ -669,6 +674,7 @@ impl Bench {
             wound: Vec::new(),
             confirms: Vec::new(),
             stalls: Vec::new(),
+            slow_writes: Duration::ZERO,
         };
         b.reload(store);
         b
@@ -683,6 +689,12 @@ impl Bench {
     pub(super) fn wait(&mut self, d: Duration) {
         self.ctl.wait(d);
         let _ = self.keep_winds(false);
+    }
+
+    /// Each settings write from here on takes `d` (a loaded disk).
+    #[cfg(test)]
+    pub(super) fn slow_writes(&mut self, d: Duration) {
+        self.slow_writes = d;
     }
 
     /// The controller, for a test to let time pass on it.
@@ -965,19 +977,61 @@ impl Bench {
 
     /// Change every stand kept for this controller by `change`, in the
     /// store and here.
-    fn update_kept(&mut self, change: impl Fn(&mut StandSettings)) -> Result<(), String> {
+    fn update_kept(&mut self, change: impl Fn(&mut StandSettings) + Send) -> Result<(), String> {
         let key = self.info.key.clone();
         if let Some(p) = self.store.clone() {
-            StandStore::update_at(&p, |st| {
+            self.write_store(&p, move |st| {
                 st.stands
                     .iter_mut()
                     .filter(|s| s.controller == key)
                     .for_each(&change);
                 Ok(())
             })?;
-            self.reload(&p);
         }
         Ok(())
+    }
+
+    /// Change the store file `p` by `change`, under its lock, and drive
+    /// the stand by what it then keeps. The file is written on a thread of
+    /// its own while every servo followed is read here each
+    /// [`ARRIVAL_POLL`]: a write a busy disk holds up (400 ms seen) never
+    /// stops the reads, so following never lapses over one (Walter 211 on
+    /// #3145).
+    pub(super) fn write_store<T: Send>(
+        &mut self,
+        p: &std::path::Path,
+        change: impl FnOnce(&mut StandStore) -> Result<T, String> + Send,
+    ) -> Result<T, String> {
+        use std::sync::mpsc::{channel, RecvTimeoutError};
+        #[cfg(test)]
+        let slow = self.slow_writes;
+        let (sent, written) = channel();
+        let (t, s) = std::thread::scope(|sc| {
+            sc.spawn(move || {
+                let r = StandStore::update_at(p, change);
+                #[cfg(test)]
+                std::thread::sleep(slow);
+                let _ = sent.send(r);
+            });
+            loop {
+                match written.recv_timeout(ARRIVAL_POLL) {
+                    Ok(r) => break r,
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.ctl.waited(ARRIVAL_POLL);
+                        self.ctl.follow_now();
+                    }
+                    Err(RecvTimeoutError::Disconnected) => {
+                        break Err("the settings write stopped part way".into())
+                    }
+                }
+            }
+        })?;
+        self.stands = (s.stands.into_iter())
+            .filter(|s| s.controller == self.info.key)
+            .collect();
+        self.store = Some(p.to_path_buf());
+        self.store_error = None;
+        Ok(t)
     }
 
     /// Set Up's free step: turn the servo on `id` by `travel_counts` along
