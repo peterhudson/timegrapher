@@ -851,7 +851,10 @@ or cycling through positions, after which no step starts. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
 wound then; it is greyed, its hover saying why, with no stand picked for
 the station, a 24 Hours After step with nothing to pair with, a step this
-build doesn't run (a Run Down, or a Dynamic Poise of 12 or 16 stops), or
+build doesn't run (a Run Down, or a Dynamic Poise of 12 or 16 stops), a
+stand that isn't set up or was set up by Teach (core's
+`stand::turn::Turner::unready`, the check `Turner::open` makes; hovers
+`plan::words::STAND_NOT_SET_UP` and `STAND_TAUGHT`), or
 no watch picked. Each step runs as core's `plan::next` says: a test
 through the bench's guided test, its stand turning the watch; a hold by
 the stand turning the watch there, torque off, and a take listening until

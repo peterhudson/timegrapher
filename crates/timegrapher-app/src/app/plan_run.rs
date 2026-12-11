@@ -148,16 +148,21 @@ impl TimegrapherApp {
     /// Why Start Plan can't start the plan set up, if it can't.
     /// In this order (Hugh 160 on #3095): no stand; a 24 Hours After
     /// step with no Full Wind Positions Test before it to pair with; a
-    /// step this build doesn't run; no watch picked.
+    /// step this build doesn't run; the stand not set up, or set up by
+    /// Teach, as a test begun on it would refuse it (#3107); no watch
+    /// picked.
     pub(super) fn start_plan_why_not(&self) -> Option<String> {
-        if self.station().stand.is_none() {
+        let Some(stand) = &self.station().stand else {
             return Some(plan::words::NEEDS_STAND.into());
-        }
+        };
         if let Some(i) = self.plan_picked().and_then(plan::first_unpaired) {
             return Some(plan::words::needs_full_wind_hover(i));
         }
         if !self.plan_picked().is_some_and(runs_every_step) {
             return Some(NOT_YET.into());
+        }
+        if let Some(why) = stand_turn::unready(stand) {
+            return Some(plan::words::unready_hover(why).into());
         }
         // A Run Down cycling My List with no named position to turn to
         // (Hugh 167 on #3114).
