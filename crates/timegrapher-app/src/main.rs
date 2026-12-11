@@ -44,6 +44,7 @@ mod session;
 mod settings;
 mod settings_window;
 mod size_wait;
+mod soak;
 mod span;
 mod sparkline;
 mod steady;

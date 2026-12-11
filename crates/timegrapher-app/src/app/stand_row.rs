@@ -59,8 +59,10 @@ const STAND_HINT: &str =
 
 const WIGGLE_HINT: &str = "Turn this stand a few degrees and back, to see which one it is";
 
-const SET_UP_HINT: &str =
-    "Tell the app which servo does what and where the stand's rest pose is, step by step";
+/// Set Up's hint; `zero` is 6D as the user names positions.
+fn set_up_hint(zero: &str) -> String {
+    format!("Tell the app which servo does what and where {zero} is, step by step")
+}
 
 const LOOK_HINT: &str = "Look for motorised stands, after plugging a stand's controller in.";
 
@@ -341,6 +343,7 @@ impl TimegrapherApp {
             _ => WIGGLE_HINT.into(),
         };
         let set_up_off = self.set_up_refused(i);
+        let names = self.position_names;
         let (mut wiggle, mut set_up) = (false, None);
         g.row_under("Stand", caption, STAND_HINT, |ui| {
             ui.horizontal(|ui| {
@@ -369,10 +372,11 @@ impl TimegrapherApp {
                     .on_hover_text(wiggle_hint)
                     .on_disabled_hover_text(wiggle_off)
                     .clicked();
+                let hint = set_up_hint(&timegrapher_core::stand::setup::rest_name(names));
                 if ui
                     .add_enabled(set_up_off.is_none(), egui::Button::new("Set Up…"))
-                    .on_hover_text(SET_UP_HINT)
-                    .on_disabled_hover_text(set_up_off.unwrap_or(SET_UP_HINT))
+                    .on_hover_text(&hint)
+                    .on_disabled_hover_text(set_up_off.unwrap_or(&hint))
                     .clicked()
                 {
                     set_up = Some(ui.ctx().clone());

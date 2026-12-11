@@ -30,7 +30,7 @@ use timegrapher_core::session::Position;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup::{
     self, Copied, Did, Role, Roles, RolesFault, Seen, SetUp, Speed, StandLimits, TaughtRow,
-    ANTICLOCKWISE, CHECKS, CLOCKWISE, DIAL_LEFT, DIAL_RIGHT, JOG_STEPS_DEG,
+    ANTICLOCKWISE, CHECKS, CLAMP_AWAY_FROM_YOU, CLAMP_TOWARD_YOU, CLOCKWISE, JOG_STEPS_DEG,
 };
 
 #[path = "stand_checks.rs"]
@@ -39,7 +39,7 @@ use checks::{check_step, finished_lines, finished_step, limits_step, outside_ste
 
 #[path = "stand_teach.rs"]
 mod teach;
-use teach::{differently_button, taught_finished_step, teach_step, TEACH_JOGS, TEACH_STEPS};
+use teach::{differently_button, taught_finished_step, teach_jogs, teach_step, TEACH_STEPS};
 
 /// What the sheet asks its thread to do.
 #[derive(Debug, PartialEq)]
@@ -204,13 +204,15 @@ const MATCH_WORDS: &str = "Jog the stand until it looks like the drawing: the si
      upright, the cradle level below it, the crown in the clamp, the dial toward you with 12 at \
      the top.";
 
-/// The words once It Matches keeps the zeros.
-fn matched_words(rest: &str) -> String {
-    format!("The stand's rest pose, {rest}, is kept. Check and Limits come next.")
+/// The words once It Matches keeps the zeros; `zero` is 6D as the user
+/// names positions.
+fn matched_words(zero: &str) -> String {
+    format!("{zero} is kept as angle 0 for both servos. Check and Limits come next.")
 }
 
-const CHECK_HINT: &str = "Turn each servo 45° from rest in turn, to see it goes the way the \
-     drawing shows";
+fn check_hint(zero: &str) -> String {
+    format!("Move each servo 45° from {zero} in turn, to see it goes the way the drawing shows")
+}
 
 const KEYS_WORDS: &str = "Arrow keys jog too. Space stops.";
 
@@ -550,44 +552,57 @@ fn key_jog(key: egui::Key) -> Option<(Role, f64)> {
 }
 
 /// A jog button's words and its hint.
-type JogWay = (&'static str, &'static str);
+type JogWay = (&'static str, String);
 
 /// The jog rows: each role, its name and its two ways, − then +.
 type Jogs = [(Role, &'static str, [JogWay; 2]); 2];
 
-/// The jog buttons: each role's two ways, as the user sees them at rest
-/// (#3030, Jog; Norm 166: at 6D the tilt's + turns the dial to face your
-/// left, and dial up and down are where 3D is).
-const JOGS: Jogs = [
-    (
-        Role::Rotation,
-        "Rotation",
-        [
-            (
-                ANTICLOCKWISE,
-                "Turn the watch anticlockwise as you look at the dial (←)",
-            ),
-            (
-                CLOCKWISE,
-                "Turn the watch clockwise as you look at the dial (→)",
-            ),
-        ],
-    ),
-    (
-        Role::Tilt,
-        "Tilt",
-        [
-            (
-                DIAL_RIGHT,
-                "Tilt the dial to face your right (↓). From 3D this tilts it dial down.",
-            ),
-            (
-                DIAL_LEFT,
-                "Tilt the dial to face your left (↑). From 3D this tilts it dial up.",
-            ),
-        ],
-    ),
-];
+/// The jog buttons: each role's two ways, in the words of
+/// docs/reference/stand-vocabulary.md (section 3): the rotation clockwise
+/// or anticlockwise as seen from the front, the tilt's + way the clamp
+/// toward you, which at 6D turns the dial to face your left and at 3D to
+/// face up (Norm 166). Positions are named in `names`; each hint gives the
+/// arrow key that jogs that way.
+fn jogs(names: PositionNames) -> Jogs {
+    let zero = setup::rest_name(names);
+    let three = Position::H9.short_in(names);
+    [
+        (
+            Role::Rotation,
+            "Rotation",
+            [
+                (
+                    ANTICLOCKWISE,
+                    "Rotate the watch anticlockwise, as seen from the front (← key)".into(),
+                ),
+                (
+                    CLOCKWISE,
+                    "Rotate the watch clockwise, as seen from the front (→ key)".into(),
+                ),
+            ],
+        ),
+        (
+            Role::Tilt,
+            "Tilt",
+            [
+                (
+                    CLAMP_AWAY_FROM_YOU,
+                    format!(
+                        "Tilt the watch so the clamp goes away from you (↓ key). At {zero} the \
+                         dial turns to face your right; at {three}, to face down."
+                    ),
+                ),
+                (
+                    CLAMP_TOWARD_YOU,
+                    format!(
+                        "Tilt the watch so the clamp comes toward you (↑ key). At {zero} the \
+                         dial turns to face your left; at {three}, to face up."
+                    ),
+                ),
+            ],
+        ),
+    ]
+}
 
 impl TimegrapherApp {
     /// Why station `i`'s stand can't be set up now, if it can't: as for a
@@ -667,11 +682,11 @@ impl TimegrapherApp {
             steps_line(ui, s.step, s.differently);
             ui.add_space(4.0);
             match s.step {
-                Step::Outside => outside_step(ui, s),
+                Step::Outside => outside_step(ui, s, names),
                 Step::Motors(n) => motors(ui, s, n, &copies),
                 Step::Match => match_step(ui, s, names),
                 Step::Matched => matched(ui, s, names),
-                Step::Check(n) => check_step(ui, s, n),
+                Step::Check(n) => check_step(ui, s, n, names),
                 Step::Limits => limits_step(ui, s, names),
                 Step::Teach => teach_step(ui, s, names),
                 Step::Finished if s.differently => taught_finished_step(ui, s),
@@ -871,14 +886,14 @@ fn match_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
     let drawing = s.drawing.get_or_insert_with(|| StandDrawing::new(ui.ctx()));
     let size = Vec2::new(SETUP_W, s.drawing_h);
     drawing.show(ui, pose, size).on_hover_text(format!(
-        "The stand at rest, {rest_name}. Drag to turn the view; double-click to turn it back."
+        "The stand at {rest_name}. Drag to turn the view; double-click to turn it back."
     ));
-    jog_controls(ui, s, &JOGS);
+    jog_controls(ui, s, &jogs(names));
     let idle = s.busy.is_none();
     if ui
         .add_enabled(idle, theme::primary(ui, "It Matches"))
         .on_hover_text(format!(
-            "Keep where both servos are now as the stand's rest pose, {rest_name}"
+            "Keep where both servos are now as {rest_name}, angle 0 for both servos"
         ))
         .clicked()
     {
@@ -890,9 +905,10 @@ fn match_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
 fn jog_controls(ui: &mut egui::Ui, s: &mut StandSetup, jogs: &Jogs) {
     let pal = theme::pal(ui);
     jog_keys(ui, s);
-    for &(role, name, ways) in jogs {
+    for (role, name, ways) in jogs {
+        let role = *role;
         ui.horizontal(|ui| {
-            ui.add_sized([70.0, 20.0], egui::Label::new(name));
+            ui.add_sized([70.0, 20.0], egui::Label::new(*name));
             for (k, (words, hint)) in ways.iter().enumerate() {
                 let sign = if k == 0 { -1.0 } else { 1.0 };
                 jog_button(ui, s, role, sign, words, hint);
@@ -999,11 +1015,12 @@ fn jog_keys(ui: &mut egui::Ui, s: &mut StandSetup) {
 
 /// After It Matches: Check starts on a press, so nothing moves on its own.
 fn matched(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
-    ui.label(matched_words(&setup::rest_name(names)));
+    let zero = setup::rest_name(names);
+    ui.label(matched_words(&zero));
     let idle = s.busy.is_none();
     if ui
         .add_enabled(idle, theme::primary(ui, "Check"))
-        .on_hover_text(CHECK_HINT)
+        .on_hover_text(check_hint(&zero))
         .clicked()
     {
         s.check(0);

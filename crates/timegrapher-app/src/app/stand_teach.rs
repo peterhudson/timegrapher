@@ -30,37 +30,43 @@ const FINISH_HINT: &str =
 
 /// Teach's jog buttons: by the sign of the angle the rows show, since on
 /// a stand built differently no one has checked which way a servo turns
-/// the watch (Hugh 154 on #3073). Match keeps the ways the user sees.
-pub(super) const TEACH_JOGS: Jogs = [
-    (
-        Role::Rotation,
-        "Rotation",
-        [
-            (
-                MINUS,
-                "Turn the rotation servo so its angle in the rows below goes down (←)",
-            ),
-            (
-                PLUS,
-                "Turn the rotation servo so its angle in the rows below goes up (→)",
-            ),
-        ],
-    ),
-    (
-        Role::Tilt,
-        "Tilt",
-        [
-            (
-                MINUS,
-                "Turn the tilt servo so its angle in the rows below goes down (↓)",
-            ),
-            (
-                PLUS,
-                "Turn the tilt servo so its angle in the rows below goes up (↑)",
-            ),
-        ],
-    ),
-];
+/// the watch (Hugh 154 on #3073). Match keeps the ways the user sees. Each
+/// hint gives the arrow key that jogs that way.
+pub(super) fn teach_jogs() -> Jogs {
+    [
+        (
+            Role::Rotation,
+            "Rotation",
+            [
+                (
+                    MINUS,
+                    "Move the rotation servo so its angle in the rows below gets smaller (← key)"
+                        .into(),
+                ),
+                (
+                    PLUS,
+                    "Move the rotation servo so its angle in the rows below gets larger (→ key)"
+                        .into(),
+                ),
+            ],
+        ),
+        (
+            Role::Tilt,
+            "Tilt",
+            [
+                (
+                    MINUS,
+                    "Move the tilt servo so its angle in the rows below gets smaller (↓ key)"
+                        .into(),
+                ),
+                (
+                    PLUS,
+                    "Move the tilt servo so its angle in the rows below gets larger (↑ key)".into(),
+                ),
+            ],
+        ),
+    ]
+}
 
 const NOT_YET: &str = "Not yet";
 
@@ -113,7 +119,7 @@ pub(super) fn teach_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionN
         .size(12.5)
         .color(pal.text_secondary);
     ui.add(egui::Label::new(words).wrap());
-    jog_controls(ui, s, &TEACH_JOGS);
+    jog_controls(ui, s, &teach_jogs());
     ui.add_space(4.0);
     let idle = s.busy.is_none();
     let mut save = None;

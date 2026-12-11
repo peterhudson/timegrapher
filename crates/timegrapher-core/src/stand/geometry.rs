@@ -56,8 +56,9 @@ const _: () = assert!(MIN_GAP_DEG > 2.0 * EDGE_SLACK_DEG);
 
 const DEG_PER_TURN: f64 = 360.0;
 
-/// The rest pose, 6D: dial toward you, 12 at the top, which is 12H in
-/// Witschi's naming. Rotation 0 and tilt 0.
+/// The pose where both servos' angles are 0: 6D in Hour Down names, dial
+/// toward you, 12 at the top, which is 12H in Witschi's naming
+/// (docs/reference/stand-vocabulary.md, section 4).
 pub(crate) const REST: Position = Position::H12;
 
 /// What a servo does on the stand (#3030 terms). These are roles, not bus
@@ -71,14 +72,40 @@ pub enum Role {
     Tilt,
 }
 
+impl Role {
+    /// The names of its two limits, the − end's then the + end's, as
+    /// docs/reference/stand-vocabulary.md (section 5b) gives them: the
+    /// rotation's anticlockwise and clockwise limits, the tilt's
+    /// clamp-away-from-you and clamp-toward-you limits.
+    pub fn limit_names(self) -> [&'static str; 2] {
+        match self {
+            Role::Rotation => ["anticlockwise", "clockwise"],
+            Role::Tilt => ["clamp-away-from-you", "clamp-toward-you"],
+        }
+    }
+
+    /// Its two ways of turning, the − way's then the + way's, in the
+    /// words of docs/reference/stand-vocabulary.md (section 3), for a line
+    /// that tells someone which way to jog.
+    pub fn way_names(self) -> [&'static str; 2] {
+        match self {
+            Role::Rotation => [
+                "anticlockwise, as seen from the front",
+                "clockwise, as seen from the front",
+            ],
+            Role::Tilt => ["the clamp away from you", "the clamp toward you"],
+        }
+    }
+}
+
 /// Which way the stand turns as the servo's count rises.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Direction {
-    /// Rising counts turn the watch clockwise (rotation) or the tilt's +
-    /// way (toward dial up at 3D).
+    /// Rising counts turn the watch clockwise as seen from the front
+    /// (rotation) or the tilt's + way (the clamp toward you).
     Forward,
-    /// Rising counts turn it anticlockwise or toward dial down.
+    /// Rising counts turn it anticlockwise, or the clamp away from you.
     Reversed,
 }
 

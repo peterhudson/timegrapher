@@ -131,6 +131,7 @@ fn run(app: &Mutex<TimegrapherApp>, stop: &AtomicBool) {
     let mut blocks = 0usize;
     let mut behind = false;
     let mut awake = Awake::default();
+    let mut soak = crate::soak::Soak::start();
     while !stop.load(Ordering::Relaxed) {
         // Straight on while there is a backlog, letting the window in
         // between; otherwise a short rest.
@@ -157,6 +158,9 @@ fn run(app: &Mutex<TimegrapherApp>, stop: &AtomicBool) {
             (a.any_running(), a.heard_s(), a.any_wants_awake())
         };
         awake.hold(want_awake);
+        if let Some(s) = soak.as_mut() {
+            s.tick(app, Instant::now());
+        }
         behind = taken > 0 && started.elapsed() >= crate::app::PUMP_BUDGET;
         blocks += taken;
         if !listening {
@@ -180,6 +184,7 @@ impl eframe::App for Shell {
         let waited = asked.elapsed();
         app.update(ctx, frame);
         drop(app);
+        crate::soak::frame(asked.elapsed());
         if frame_log() {
             let parts: Vec<String> = PARTS.with(|p| p.borrow_mut().drain(..).collect());
             applog::info(&format!(
