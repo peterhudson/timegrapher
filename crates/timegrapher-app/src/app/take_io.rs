@@ -1347,6 +1347,7 @@ impl TimegrapherApp {
         let h = reserve::run_h(&r.hours, false, self.bench.panes_view.reserve_series);
         t.results = Some(r);
         self.bench.test.reserve = Some(t);
+        self.reserve_cycle_card();
         self.reveal_pane(Pane::PowerReserve);
         // The run's charts and table, not the line before a test.
         grow_row(
@@ -2542,6 +2543,7 @@ impl TimegrapherApp {
             recorded,
             self.bench.take.position,
         );
+        self.reserve_cycle_card();
         self.bench.take.opened_positions = Some(self.positions_now());
         // An opened take is never listened to again (only a paused
         // Listen resumes), so it never looks for the whine (Vernon 228).

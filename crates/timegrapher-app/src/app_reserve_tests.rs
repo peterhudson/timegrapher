@@ -2738,6 +2738,9 @@ fn an_opened_cycled_run_begins_in_its_first_visits_position() {
     app.load_reserve(&dir);
     let t = app.bench.test.reserve.as_ref().expect("the run opened");
     assert_eq!(t.position, Position::CrownLeft);
+    // The card, its toolbar line and a New Test name where it stopped,
+    // its last visit (Walter 203).
+    assert_eq!(app.bench.take.position, Position::DialUp);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

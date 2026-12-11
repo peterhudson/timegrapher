@@ -421,6 +421,16 @@ impl TimegrapherApp {
         Position::from_name(t.cycle.as_ref()?.last_held())
     }
 
+    /// An ended cycled run opened or kept: the card, the toolbar's line,
+    /// the strip's chip and a New Test name where it left the watch, as
+    /// the card shows it, not the session's first position (Walter 203
+    /// on #3114).
+    pub(super) fn reserve_cycle_card(&mut self) {
+        if let Some(p) = self.reserve_cycle_left() {
+            self.bench.take.position = p;
+        }
+    }
+
     /// Where an ended cycled run on show left the watch: its last visit's
     /// position, which the card shows in place of the take's session
     /// (whose stretches name only the first), as the Info panel and the
