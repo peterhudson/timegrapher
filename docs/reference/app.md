@@ -360,20 +360,23 @@ under it its calibre, beat rate, lift angle and added fields, with
 **Edit…** and **Add Photos…** at the right. Then, in this order:
 
 - **New Take**: **Listen** (the blue one, the default), **Positions
-  Test**, **Dynamic Poise Test**, **Power Reserve Test** and **Complication
-  Test**, five equal buttons, each with a line under it saying what it
-  does: in one row where the window is wide enough for every name and
-  line to show whole, else as few to a row as that takes, the rows as
-  even as can be (three then two, or two, two and one). Each switches to the Bench and
+  Test**, **Dynamic Poise Test**, **Power Reserve Test**, **Complication
+  Test** and **Test Plan** ("Several tests, on a stand", #3062), six
+  equal buttons, each with a line under it saying what it does: in one
+  row where the window is wide enough for every name and line to show
+  whole, else as few to a row as that takes, the rows as even as can be
+  (three and three, or two, two and two). Test Plan sets the Test Plan
+  pane up on the Bench for the watch, as Positions Test sets its test
+  up. Each switches to the Bench and
   starts a new take on the microphone there, asked about first when
   there is unsaved sound other than a Quick Listen take's, and saved into
   the watch when it stops. With one station, while a take runs on the
-  Bench, the five are greyed out, and the New Take row says "Stop the
+  Bench, the six are greyed out, and the New Take row says "Stop the
   take on the Bench first." at its right; that row is always there, so
   nothing moves. With several stations (#1862), New Take starts on the
   bench on show when it is free, else on the first free station: that
   station's tab shows, with the watch picked on it. Beside New Take's
-  title the row says where it starts, "On Station 1 · A Mic". The five
+  title the row says where it starts, "On Station 1 · A Mic". The six
   are greyed when no station is free ("No station is free. Stop a take,
   or pick a microphone in +."), when a station already listens to the
   watch on show ("Station 1 is listening to this watch.") or has a
@@ -382,8 +385,9 @@ under it its calibre, beat rate, lift angle and added fields, with
   listen there, refuse the same watch with the same words, so one watch
   is never heard on two stations at once (#3109); on a take's own tab New Take moves to a
   free station, and with none free says the take tab's reason. With
-  several stations, **Power Reserve Test** asks **Which station?**: a
-  menu under its button lists every station as "Station 2 · B Mic", one
+  several stations, **Power Reserve Test** and **Test Plan** ask
+  **Which station?** (a plan needs the station with the stand): a
+  menu under the button lists every station as "Station 2 · B Mic", one
   listening, reading a take, with a test set up or with no microphone
   greyed with why ("Station 2 is reading a take.", "Station 3 has no
   microphone. Pick one in Settings › Stations."); a pick opens that
@@ -448,6 +452,19 @@ under it its calibre, beat rate, lift angle and added fields, with
   while a take runs on the Bench. A Positions Test stopped before any
   position was measured shows a dim "—" for its figures, as it has none
   (#2007).
+- **A test plan's takes** sit under one row of their own (#3062): ⏵
+  and when the plan started, with "Running · 2 of 5 steps done",
+  "Stopped · 2 of 5 steps done" or "2 of 5 steps done" after it (nothing
+  once it finished); the plan's name in Position, whole (wrapped when
+  long); dim dashes for Length and the figures, which are each step's
+  own; and the size of its takes. Its hover gives each step as the Test
+  Plan pane words it. A click shows its takes under it (⏷), in step
+  order, indented, each tagged "Step <n>", or hides them; closing it
+  drops a take picked there. It stays open while it holds the take on
+  show or recording. Which takes go together is core's
+  (`plan::takes::rows`): a take whose session file names a run the
+  watch's `plan-runs/` lacks or can't read (moved in from another
+  watch, or added) is listed on its own.
 - **Details**: the fields added to the watch and its notes.
 - **Photos**: a strip of thumbnails (clicking one opens it in the
   computer's own viewer; right-clicking offers **Open**, **Show in
