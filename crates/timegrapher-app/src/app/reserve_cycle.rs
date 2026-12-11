@@ -67,6 +67,13 @@ pub(super) fn turns_no_more(why: &str) -> String {
 
 /// The Current Position card's hover while the stand turns the run's
 /// watch, and after a turn failed part way (Hugh 167 on #3114).
+/// Why "Cycle the Positions Test's List" can't run with My List picked:
+/// none of its stops is a named position (Hugh 167 on #3114).
+pub(super) const NO_NAMED_STOP: &str =
+    "My List has no named position for the stand to turn the watch to";
+/// Why a run-down leaves My List's other stops out.
+const ONLY_NAMED: &str = "a run-down turns only to named positions";
+
 pub(super) const CARD_CYCLING: &str =
     "The stand turns the watch for this Power Reserve Test: Stop Test to change the positions.";
 pub(super) const CARD_LOST: &str = "The stand stopped part way from that position, so the watch \
@@ -145,6 +152,67 @@ impl TimegrapherApp {
         Position::of_core(first).map(|p| p.label_in(self.position_names))
     }
 
+    /// With My List picked for the Positions Test, the short names of its
+    /// stops a run-down leaves out (none of them named positions), in
+    /// the user's Position Names, and whether it has a named position at
+    /// all. `None` with Six or Ten.
+    fn my_list_left(&self) -> Option<(Vec<String>, bool)> {
+        if self.bench.test.positions_list != guided::List::Mine {
+            return None;
+        }
+        let stops = &self.my_list.stops;
+        let named = stops
+            .iter()
+            .any(|s| matches!(s, timegrapher_core::stop::Stop::Position(_)));
+        let left = stops
+            .iter()
+            .filter(|s| !matches!(s, timegrapher_core::stop::Stop::Position(_)))
+            .map(|s| s.short_in(self.position_names))
+            .collect();
+        Some((left, named))
+    }
+
+    /// Whether "Cycle the Positions Test's List" can't run: My List
+    /// picked with no named position.
+    pub(super) fn cycle_list_unnamed(&self) -> bool {
+        self.my_list_left().is_some_and(|(_, named)| !named)
+    }
+
+    /// The hover of "Cycle the Positions Test's List" in the Positions
+    /// menu where it differs from the menu's own (Hugh 167 on #3114):
+    /// greyed, why; with My List's other stops left out, which.
+    pub(super) fn cycle_list_hover(&self) -> Option<String> {
+        let (left, named) = self.my_list_left()?;
+        if !named {
+            return Some(format!("{NO_NAMED_STOP}: {ONLY_NAMED}"));
+        }
+        (!left.is_empty()).then(|| {
+            format!(
+                "Turns the watch through My List's named positions, in its order, leaving out \
+                 {}: {ONLY_NAMED}",
+                left.join(", ")
+            )
+        })
+    }
+
+    /// Whether the Positions kept for a run can't run: a stand on the
+    /// station, "Cycle the Positions Test's List" picked, and My List
+    /// with no named position. Start Test is greyed, saying so.
+    pub(super) fn reserve_positions_blocked(&self) -> bool {
+        self.station().stand.is_some()
+            && self.bench.test.reserve_positions == RunDownPositions::CycleList
+            && self.cycle_list_unnamed()
+    }
+
+    /// The pane's line before a run: [`reserve::set_up_words`], or why
+    /// the Positions picked can't run.
+    pub(super) fn reserve_set_up_line(&self, card: &str) -> String {
+        if self.reserve_positions_blocked() {
+            return format!("{NO_NAMED_STOP}. Pick other Positions, then press Start Test.");
+        }
+        crate::reserve::set_up_words(card, self.reserve_first_turn())
+    }
+
     /// The Power Reserve pane's toolbar, with a stand on the station: the
     /// Positions menu, greyed while a run goes on.
     pub(super) fn reserve_positions_menu(&mut self, ui: &mut egui::Ui, running: bool) {
@@ -157,6 +225,8 @@ impl TimegrapherApp {
             RunDownPositions::CycleSix,
             RunDownPositions::CycleList,
         ];
+        let unnamed = self.cycle_list_unnamed();
+        let list_hover = self.cycle_list_hover();
         let mut picked = None;
         let mut choose = false;
         let hint = if running {
@@ -172,7 +242,15 @@ impl TimegrapherApp {
                         let chosen = matches!(now, RunDownPositions::Chosen(_)).then_some(&now);
                         for p in items.iter().chain(chosen) {
                             let words = words::run_down_item(p, current, names);
-                            if ui.selectable_label(*p == now, words).clicked() {
+                            let list = *p == RunDownPositions::CycleList;
+                            let live = !(list && unnamed);
+                            let mut item = ui
+                                .add_enabled_ui(live, |ui| ui.selectable_label(*p == now, words))
+                                .inner;
+                            if let Some(h) = list_hover.as_deref().filter(|_| list) {
+                                item = item.on_hover_text(h).on_disabled_hover_text(h);
+                            }
+                            if item.clicked() {
                                 picked = Some(p.clone());
                             }
                         }

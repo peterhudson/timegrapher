@@ -159,6 +159,21 @@ impl TimegrapherApp {
         if !self.plan_picked().is_some_and(runs_every_step) {
             return Some(NOT_YET.into());
         }
+        // A Run Down cycling My List with no named position to turn to
+        // (Hugh 167 on #3114).
+        let cycles_list = |p: &plan::Plan| {
+            p.steps.iter().any(|s| {
+                matches!(
+                    s,
+                    Step::RunDown {
+                        positions: plan::RunDownPositions::CycleList
+                    }
+                )
+            })
+        };
+        if self.plan_picked().is_some_and(cycles_list) && self.cycle_list_unnamed() {
+            return Some(reserve_cycle::NO_NAMED_STOP.into());
+        }
         if self.open_watch().is_none() {
             return Some(NEEDS_WATCH.into());
         }

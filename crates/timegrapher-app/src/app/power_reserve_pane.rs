@@ -879,15 +879,13 @@ impl TimegrapherApp {
         } else {
             self.bench.panes_view.pane_need.remove(&Pane::PowerReserve);
         }
+        let set_up = self.reserve_set_up_line(self.bench.test.position_card_title);
         reserve::pane_first(
             ui,
             self.bench.test.reserve.as_ref(),
             free,
-            (self.bench.test.position_card_title, &watch),
-            (
-                self.ready_test() == Some(NewTake::PowerReserve),
-                self.reserve_first_turn(),
-            ),
+            &watch,
+            (self.ready_test() == Some(NewTake::PowerReserve), &set_up),
             (self.bench.panes_view.reserve_info, shown),
         );
     }

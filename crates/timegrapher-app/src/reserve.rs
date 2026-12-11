@@ -214,22 +214,23 @@ pub fn pane(
     ready: bool,
     (info, shown): (bool, [bool; 3]),
 ) {
-    pane_first(ui, test, free, (card, watch), (ready, None), (info, shown));
+    let set_up = set_up_words(card, None);
+    pane_first(ui, test, free, watch, (ready, &set_up), (info, shown));
 }
 
-/// [`pane`], `first` the position a stand turns the watch to before a run
-/// begins, if one does.
+/// [`pane`], `set_up` the line before a run: [`set_up_words`], or why the
+/// run set up can't start.
 pub fn pane_first(
     ui: &mut egui::Ui,
     test: Option<&Test>,
     free: Option<(u64, u64)>,
-    (card, watch): (&str, &str),
-    (ready, first): (bool, Option<&str>),
+    watch: &str,
+    (ready, set_up): (bool, &str),
     (info, shown): (bool, [bool; 3]),
 ) {
     ui.spacing_mut().item_spacing.y = 6.0;
     let Some(t) = test else {
-        before_line(ui, free, &set_up_words(card, first), ready);
+        before_line(ui, free, set_up, ready);
         return;
     };
     let pal = theme::pal(ui);

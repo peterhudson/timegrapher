@@ -2801,3 +2801,55 @@ fn the_line_before_a_cycled_run_names_the_stands_first_position() {
         "Wind fully, set the position on the Current Position card, then press Start Test."
     );
 }
+
+/// My List with no named position: "Cycle the Positions Test's List" is
+/// greyed saying why; kept, the line before the run and Start Test say
+/// it; a mixed list's hover names the stops left out (Hugh 167 on #3114).
+#[test]
+fn a_my_list_with_no_named_position_cant_be_cycled() {
+    use timegrapher_core::session::Position as Core;
+    use timegrapher_core::stop::Stop;
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let stand: timegrapher_core::stand::pairing::StandId =
+        serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
+    app.station_mut().stand = Some(stand);
+    app.bench.test.positions_list = crate::guided::List::Mine;
+    app.my_list.stops = vec![Stop::Dial { quarters: 1 }, Stop::Dial { quarters: 3 }];
+    assert!(app.cycle_list_unnamed());
+    assert_eq!(
+        app.cycle_list_hover().as_deref(),
+        Some(
+            "My List has no named position for the stand to turn the watch to: a run-down \
+             turns only to named positions"
+        )
+    );
+    app.bench.test.reserve_positions = RunDownPositions::CycleList;
+    assert!(app.reserve_positions_blocked());
+    assert_eq!(
+        app.reserve_set_up_line("Current Position"),
+        "My List has no named position for the stand to turn the watch to. Pick other \
+         Positions, then press Start Test."
+    );
+    app.new_take(NewTake::PowerReserve, false);
+    assert_eq!(
+        app.start_test_why_not().as_deref(),
+        Some("My List has no named position for the stand to turn the watch to")
+    );
+    // A mixed list: live, its hover naming what is left out.
+    app.my_list.stops = vec![
+        Stop::Position(Core::H6),
+        Stop::Dial { quarters: 1 },
+        Stop::Position(Core::CH),
+    ];
+    assert!(!app.reserve_positions_blocked());
+    assert_eq!(
+        app.cycle_list_hover().as_deref(),
+        Some(
+            "Turns the watch through My List's named positions, in its order, leaving out \
+             12H15: a run-down turns only to named positions"
+        )
+    );
+    // Six: the menu's own hover.
+    app.bench.test.positions_list = crate::guided::List::Six;
+    assert_eq!(app.cycle_list_hover(), None);
+}

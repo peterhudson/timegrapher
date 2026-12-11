@@ -1487,7 +1487,7 @@ Every pane reads the take as any other.
 station, the toolbar's "Runs in …" line becomes a **Positions** menu:
 "Current Position Only (DU)" (today's run, the default, naming the card's
 position), "Cycle DU DD CD CL CU CR", "Cycle the Positions Test's List"
-(the six or ten its Positions menu picks, or My List's named positions), the positions last chosen, then **Choose Positions…**. Without a
+(the six or ten its Positions menu picks, or My List's named positions: a My List with none greys it, hover "My List has no named position for the stand to turn the watch to: a run-down turns only to named positions", and kept so it greys Start Test and Start Plan; a mixed list's hover names the stops it leaves out), the positions last chosen, then **Choose Positions…**. Without a
 stand the line stays as above. The menu is kept in the settings (none for
 Current Position Only; a choice a build can't read is Current Position
 Only). Choose Positions… is a sheet: its first line, "The positions the

@@ -1119,6 +1119,26 @@ fn a_run_down_stopped_mid_turn_ends_the_visit_it_left() {
     assert_eq!(cycle.stopped_in, None);
 }
 
+/// A plan's Run Down cycling the Positions Test's List, My List picked
+/// with no named position: Start Plan is greyed, saying why (Hugh 167 on
+/// #3114).
+#[test]
+fn start_plan_is_greyed_for_a_run_down_through_a_my_list_with_no_named_position() {
+    let plan = Plan {
+        name: "Dial Run".into(),
+        steps: vec![Step::RunDown {
+            positions: RunDownPositions::CycleList,
+        }],
+    };
+    let mut b = bench("dial-list", &[plan]);
+    b.app.bench.test.positions_list = guided::List::Mine;
+    b.app.my_list.stops = vec![timegrapher_core::stop::Stop::Dial { quarters: 1 }];
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some("My List has no named position for the stand to turn the watch to")
+    );
+}
+
 /// The stand failing part way through a run-down: the run goes on where
 /// it stopped, turned no more, saying so; the visit it left ends where
 /// the turn began, and the record names no position after it.
