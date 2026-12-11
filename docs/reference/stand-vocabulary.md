@@ -50,6 +50,7 @@ behind or from the side.
 | **tilt cable** | Cable 2: from the rotation servo to the tilt servo. The rotation carries its tilt servo end round, so it winds (section 5a). |
 | **microphone cable** | Cable 3: from the brass cap to the computer. |
 | **head** | Everything the rotation servo carries round: tilt servo, silver tube, cradle, clamp and watch. |
+| **hand pivots** | The silver tube's own rotation in the tilt servo's bracket and the cradle's own tilt pivot. A person moves them by hand; no servo turns or follows them. |
 
 To a user, a servo is named by what it does (rotation servo, tilt
 servo), never by number. The **bus ID** (the number a servo answers to on
@@ -111,6 +112,13 @@ the one inside its limits, and a read-back names the angle it took:
   limits; they wind the cables in opposite directions. Always say which:
   "12D at +180°". For Dial Up and Dial Down, say which way by giving both
   angles.
+- **Park** is where the stand waits when it is not in use: **DU at
+  rotation +90°, tilt +90°** (#3125). From there the stand also works as
+  a hand stand: a person moves the watch through positions with the hand
+  pivots and leaves the servos alone. Park is not 6D. 6D stays both
+  servos' angle 0, the pose where the tilt cable is unwound, and the pose
+  a person unwinds to by eye when the cable wind is not known. Before a
+  servo test, the hand pivots go back to where Set Up found them.
 - Every other naming convention names the same positions; JSON keeps its
   stable codes. In the app, 6D and every other pose is shown in the
   user's Position Names setting, and an agent speaks to a person in that
@@ -214,7 +222,7 @@ An agent gives a person the name in that person's Position Names setting
 
 | Never | Say instead |
 |---|---|
-| rest, rest pose, home, neutral, park, origin, start position | **6D** |
+| rest, rest pose, home, neutral, origin, start position, default position | **6D** for angle 0; **park** for where the stand waits (DU at +90°/+90°) |
 | looking down, from above, from behind, from the side, top view | **from the front** |
 | CW, CCW, counter-clockwise, counterclockwise | **clockwise / anticlockwise, as seen from the front** |
 | left, right, up or down, for a direction of rotation | **clockwise / anticlockwise, as seen from the front** |
