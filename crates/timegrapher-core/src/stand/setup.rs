@@ -25,8 +25,10 @@
 //! it, so no angle moves. A free jog of the rotation stops
 //! [`super::wind::REACH_MARGIN_DEG`] inside the reach recorded each way, or
 //! before any is recorded, at Check's move and one jog step
-//! ([`SetUp::free_reach`]). **Reach** is recorded by hand, the torque off:
-//! the person turns the stand each way until the tilt cable is just taut.
+//! ([`SetUp::free_reach`]). **Reach** is recorded on the Reach step by
+//! powered jogs (Norm 201): the person jogs the rotation slowly each way,
+//! its steps guarded ([`SetUp::guarded`]), until the tilt cable is just
+//! taut.
 //! **Finish** keeps the limits, which must lie inside the reach, puts each
 //! servo's seam in the middle of its gap, and brings the stand back to
 //! rest.
@@ -707,7 +709,7 @@ impl SetUp {
         Ok(())
     }
 
-    /// The person turned the stand by hand to 6D (or, on a stand built
+    /// The person jogged the stand to 6 down (or, on a stand built
     /// differently, to where teaching started), with the tilt cable
     /// wrapped round nothing, and confirms it: each cable wind is 0. Each
     /// reading must lie within [`WIND_AGREE_DEG`] of its zero, give or take

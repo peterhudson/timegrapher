@@ -305,25 +305,42 @@ fn a_recentre_moves_the_zero_and_not_the_cable_wind() {
     assert!((deg - 45.0).abs() < 0.5, "{deg}");
 }
 
+/// Jog the rotation guarded to `deg`, 1° steps then 0.1° near it.
+fn guarded_to(s: &mut SetUp, deg: f64) {
+    loop {
+        let gap = deg - s.angles().unwrap()[0];
+        if gap.abs() < 0.05 {
+            return;
+        }
+        let step: f64 = if gap.abs() > 1.0 { 1.0 } else { 0.1 };
+        s.jog(Role::Rotation, step.copysign(gap)).unwrap();
+    }
+}
+
 /// Acceptance 10: a free jog of the rotation stops at the reach less
 /// [`REACH_MARGIN_DEG`], and limits closer to the reach than that are
 /// refused.
 #[test]
 fn the_free_jog_and_the_limits_stay_inside_the_reach() {
     let p = scratch("reach");
-    let (bus, mut s) = matched([2048, 2048], &p);
-    // Reach recorded by hand: 340° each way, as the owner measured.
-    by_hand(&bus, &mut s, HIGH, 340.0, 300.0);
+    let (_bus, mut s) = matched([2048, 2048], &p);
+    // Reach recorded on the Reach step by guarded jogs (Norm 201): 340°
+    // each way, as the owner measured.
+    s.reach_step(true);
+    guarded_to(&mut s, 340.0);
     let r = s.reach_here().unwrap();
     assert!(
         r[0].is_none() && (r[1].unwrap() - 340.0).abs() < 0.1,
         "{r:?}"
     );
-    by_hand(&bus, &mut s, HIGH, -680.0, 300.0);
+    guarded_to(&mut s, -340.0);
     let r = s.reach_here().unwrap();
     assert!((r[0].unwrap() - 340.0).abs() < 0.1, "{r:?}");
     assert!(s.kept_reach().is_some());
-    by_hand(&bus, &mut s, HIGH, 340.0, 300.0);
+    s.reach_step(false);
+    while s.angles().unwrap()[0] < 0.0 {
+        s.jog(Role::Rotation, 15.0).unwrap();
+    }
     // Jogged clockwise as far as it goes: 330°.
     while s.jog(Role::Rotation, 15.0).unwrap() {}
     let deg = s.angles().unwrap()[0];
