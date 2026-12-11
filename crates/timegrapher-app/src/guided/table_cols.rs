@@ -188,8 +188,8 @@ fn free_duration_cells(t: &Table) -> Vec<String> {
     let Some(m) = t.free.as_ref() else {
         return Vec::new();
     };
-    let unread = Kind::Poise
-        .order()
+    let unread = t
+        .order
         .iter()
         .map(|p| Kind::Poise.row_label(p.core()))
         .filter(|label| !t.rows.iter().any(|r| r.0 == *label))

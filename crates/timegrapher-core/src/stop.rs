@@ -78,7 +78,7 @@ impl Stop {
     /// The stops of a Dynamic Poise test of `count` ([`POISE_STOPS`]),
     /// evenly round the dial in the order the stand turns them, 9H first,
     /// as [`Position::UPRIGHT`] does; none for another count.
-    pub(crate) fn poise(count: usize) -> Option<Vec<Stop>> {
+    pub fn poise(count: usize) -> Option<Vec<Stop>> {
         if !POISE_STOPS.contains(&count) {
             return None;
         }

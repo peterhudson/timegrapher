@@ -167,8 +167,7 @@ pub fn reading_unfitted_text(readings: &[crate::session::Reading], done: bool) -
 /// of 16. Adding a stop only narrows a gap or adds an angle, so that n
 /// holds from the first stop until the wave shows. Where the list can't
 /// close the gap, the gap it leaves ([`gap_text`]).
-#[cfg_attr(not(test), allow(dead_code))] // the app's running test says it (#3062, A2b)
-pub(crate) fn pending_text_for(stops: &[crate::session::Position]) -> String {
+pub fn pending_text_for(stops: &[crate::session::Position]) -> String {
     let points: Vec<Point> = stops
         .iter()
         .filter_map(|p| {

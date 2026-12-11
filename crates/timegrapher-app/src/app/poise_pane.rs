@@ -121,10 +121,13 @@ struct Picture<'a> {
 type Stop = timegrapher_core::session::Position;
 
 /// The stop drawn at `deg` round from 12H: core's upright position whose
-/// top is there.
+/// top is there, one of the eight or a dial stop of 12 or 16 (#3062,
+/// step A2); none off the quarter hours.
 fn stop_at(deg: f64) -> Option<Stop> {
     let deg = deg.rem_euclid(360.0);
-    Stop::UPRIGHT.into_iter().find(|p| p.top_deg() == Some(deg))
+    Stop::upright_round()
+        .into_iter()
+        .find(|p| p.top_deg() == Some(deg))
 }
 
 /// Where the picture keeps the stop under the pointer this frame.
@@ -312,6 +315,8 @@ impl TimegrapherApp {
             }
             theme::bar_gap(ui);
         }
+        self.poise_stops_menu(ui, running);
+        theme::bar_gap(ui);
         if self.open_watch().is_some() {
             self.poise_wind_and_compare(ui, running);
             theme::bar_gap(ui);
@@ -561,9 +566,18 @@ fn poise_body_marked(
         // With every view off, core's words go under the table (#1863).
         under: !view.contains(&true),
     };
-    // A take that is done (no test on the Bench and no sound coming in,
-    // Trevor on #1622): no more stops will come.
-    let unfitted = poise::unfitted_text(poise::reading_angles(readings), done);
+    // A test under way says how many of its own stops fit the wave (5 of
+    // 8, 7 of 12, 9 of 16); one ended, or a take that is done (no test on
+    // the Bench and no sound coming in, Trevor on #1622), the gap its stops
+    // leave round the dial, where one is over 180° (Hugh 171 on #3062).
+    let unfitted = match test {
+        Some(t) if t.readings.is_none() => {
+            let stops: Vec<_> = t.order().iter().map(|p| p.core()).collect();
+            poise::pending_text_for(&stops)
+        }
+        Some(_) => poise::reading_unfitted_text(readings, true),
+        None => poise::reading_unfitted_text(readings, done),
+    };
     let pressed = std::cell::Cell::new(None);
     // The other test's fit and mean, where one is set against this.
     let second = compared.map(|c| Second {
@@ -1085,7 +1099,7 @@ fn two_words(ui: &mut egui::Ui, fit: Option<&PoiseFit>, second: &Second<'_>, unf
     };
     let other = match &second.fit {
         Some(f) => f.wave_line(),
-        None => poise::unfitted_text(poise::reading_angles(second.readings), true),
+        None => poise::reading_unfitted_text(second.readings, true),
     };
     let lines = if second.compared.this_full {
         [(other, false), (this, true)]

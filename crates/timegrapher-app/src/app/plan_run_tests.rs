@@ -398,18 +398,15 @@ fn stop_plan_keeps_the_take_under_way_and_starts_nothing_more() {
     assert_eq!(b.run().steps[1].began, None);
 }
 
-/// Start Plan is greyed, saying why: with no stand, for a step this build
-/// doesn't run yet (12 or 16 poise stops), and with no watch picked to
-/// keep the takes with.
+/// Start Plan is greyed, saying why: with no stand, and with no watch
+/// picked to keep the takes with. A Dynamic Poise of 12 or 16 stops runs
+/// (#3062, step A2), so it greys nothing.
 #[test]
 fn start_plan_says_why_it_cant_start() {
     let mut down = four_steps();
     down.steps.push(Step::DynamicPoise { stops: 12 });
     let mut b = bench("why", &[down]);
-    assert_eq!(
-        b.app.start_plan_why_not().as_deref(),
-        Some(plan_run::NOT_YET)
-    );
+    assert_eq!(b.app.start_plan_why_not().as_deref(), None);
     b.app.plans.kept.as_mut().unwrap().plans[0] = four_steps();
     assert_eq!(b.app.start_plan_why_not().as_deref(), None);
     b.app.watches_view.watch_open = None;

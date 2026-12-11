@@ -1178,6 +1178,39 @@ fn a_saved_poise_take_reads_the_same_in_the_app_and_the_cli() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// A saved take of a 16 stop Dynamic Poise test opens with each of its
+/// 16 stops, the dial stops among them, read as `timegrapher session`
+/// reads them: none is shown settling, and none folded into another
+/// stop's row (#3136, Walter 210 on #3128).
+#[test]
+fn a_saved_sixteen_stop_take_opens_with_every_stop() {
+    let order = guided::Test::poise_of(16).order().to_vec();
+    assert_eq!(order.len(), 16);
+    let (app, base) = saved_and_opened_each("sixteen", &order, 30.0);
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let read: Vec<_> = t.upright.0.iter().map(|r| r.position).collect();
+    for p in &order {
+        assert_eq!(
+            read.iter().filter(|r| **r == p.core()).count(),
+            1,
+            "{} in {read:?}",
+            p.code()
+        );
+    }
+    // Each stop its own 30 s, so 10H30 is not given the one after it.
+    for r in &t.upright.0 {
+        assert!(
+            r.duration_s < 31.0,
+            "{} {}",
+            r.position.code(),
+            r.duration_s
+        );
+    }
+    assert!(t.short.is_empty(), "{:?}", t.short);
+    assert_eq!(reads_as_the_cli(&app).len(), 16);
+    let _ = std::fs::remove_dir_all(base);
+}
+
 /// A take of one stop is a plain take, not a test: its edge falls inside
 /// a window, and the app keeps that window by the midpoint rule and
 /// borrows from the take around it, as the CLI does (Norm and Trevor on
