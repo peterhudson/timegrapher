@@ -73,6 +73,16 @@ pub fn started_parts(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> (Strin
     )
 }
 
+/// The width, by `text_w`, of the longest word in `e`'s plan names: so
+/// much Position needs before Started's tags get room, for a name to
+/// wrap only between words; the tags then end in "…" (Walter 202 at
+/// 1000).
+pub fn longest_word(e: &WatchEntry, text_w: impl Fn(&str) -> f32) -> f32 {
+    (groups(e).map(|g| plan_cells(e, &g)[1].clone()))
+        .flat_map(|n| n.split_whitespace().map(&text_w).collect::<Vec<_>>())
+        .fold(0.0, f32::max)
+}
+
 /// `rect` and `widths` with Started `indent` points in from the left.
 pub fn indented(rect: egui::Rect, widths: &[f32], indent: f32) -> (egui::Rect, Vec<f32>) {
     let mut w = widths.to_vec();

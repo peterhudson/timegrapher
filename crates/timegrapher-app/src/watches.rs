@@ -1356,6 +1356,8 @@ fn take_widths(ui: &egui::Ui, e: &WatchEntry, cx: &TakesContext, w: f32) -> Vec<
                 .fold(n, f32::max)
         })
         .collect();
+    // Position first takes a name's longest word (Walter 202 at 1000).
+    natural[1] = natural[1].max(plans::longest_word(e, |x| text_w(x, 12.5)) + 18.0);
     let (started, name) = plans::groups(e).fold((natural[0], 0.0_f32), |(s, n), g| {
         let (date, tags) = plans::started_parts(e, &g, cx);
         let cells = plans::plan_cells(e, &g);

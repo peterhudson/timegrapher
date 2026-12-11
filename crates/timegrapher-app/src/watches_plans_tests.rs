@@ -37,6 +37,11 @@ fn take(dir: &Path, started: &str, step: Option<u32>) {
 }
 
 fn lib(tag: &str) -> Lib {
+    lib_named(tag, "Morning Check")
+}
+
+/// [`lib`] with the plan named `name`.
+fn lib_named(tag: &str, name: &str) -> Lib {
     let root = std::env::temp_dir().join(format!("otg-watches-plans-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let mut lib = Library::create(&root).unwrap();
@@ -46,7 +51,7 @@ fn lib(tag: &str) -> Lib {
     take(&takes.join("b"), "2026-12-11T08:30:00Z", Some(2));
     take(&takes.join("c"), "2026-12-10T08:00:00Z", None);
     let plan = Plan {
-        name: "Morning Check".into(),
+        name: name.into(),
         steps: vec![
             Step::PositionsTest {
                 wind: Wind::FullWind
@@ -87,13 +92,14 @@ impl Shown {
 /// list of events, in one context.
 struct Table {
     ctx: egui::Context,
+    width: f32,
 }
 
 impl Table {
     fn new() -> Self {
         let ctx = egui::Context::default();
         theme::install(&ctx);
-        Table { ctx }
+        Table { ctx, width: 1000.0 }
     }
 
     fn frame(&self, e: &WatchEntry, cx: &TakesContext, events: Vec<egui::Event>) -> Shown {
@@ -101,7 +107,7 @@ impl Table {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                Vec2::new(1000.0, 700.0),
+                Vec2::new(self.width, 700.0),
             )),
             events,
             ..Default::default()
@@ -334,6 +340,61 @@ fn a_run_a_bench_runs_says_running() {
     assert!(
         shown.has("Running · 2 of 3 steps done"),
         "{:?}",
+        shown.texts
+    );
+}
+
+/// A long plan name beside long tags, in the Takes table of a 1000-point
+/// window with the watch list showing (655 points): the name wraps only
+/// between words, never inside one, and the date stays whole; the tags
+/// give way (Walter 202 on #3113).
+#[test]
+fn a_long_name_wraps_between_words_when_the_tags_are_long() {
+    const NAME: &str = "Service Check After Regulation and Cleaning";
+    let l = lib_named("long", NAME);
+    let e = l.lib.find("W").unwrap();
+    let readings = TakeReadings::default();
+    let none = BTreeSet::new();
+    let running = [RUN.to_string()];
+    let mut c = cx(e, &none, &readings);
+    c.plans_running = &running;
+    let mut t = Table::new();
+    t.width = 655.0;
+    let out = t.ctx.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(t.width, 700.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                takes_table(ui, e, &c, None);
+            });
+        },
+    );
+    let name = (out.shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == NAME => Some(t.galley.clone()),
+            _ => None,
+        })
+        .expect("the name drawn");
+    let lines: Vec<String> = (name.rows.iter())
+        .map(|r| r.glyphs.iter().map(|g| g.chr).collect::<String>())
+        .map(|l| l.trim().to_string())
+        .collect();
+    assert!(lines.len() > 1, "wrapped: {lines:?}");
+    for line in &lines {
+        for word in line.split_whitespace() {
+            assert!(NAME.split(' ').any(|w| w == word), "{word} cut: {lines:?}");
+        }
+    }
+    let shown = t.frame(e, &c, Vec::new());
+    assert!(
+        shown.has(&format!("⏷ {}", started("2026-12-11T08:00:00Z")))
+            || shown.has(&format!("⏵ {}", started("2026-12-11T08:00:00Z"))),
+        "date whole: {:?}",
         shown.texts
     );
 }
