@@ -282,6 +282,12 @@ impl SimBus {
         self.faults.push_back(fault);
     }
 
+    /// Drop every reply fault still queued.
+    #[cfg(test)]
+    pub(crate) fn clear_faults(&mut self) {
+        self.faults.clear();
+    }
+
     /// Every packet sent to the bus so far.
     pub(crate) fn sent(&self) -> &[Vec<u8>] {
         &self.sent

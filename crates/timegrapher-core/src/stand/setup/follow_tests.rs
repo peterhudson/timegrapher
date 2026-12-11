@@ -779,3 +779,32 @@ fn a_hand_tilt_past_a_turn_reads_as_what_it_is() {
     assert!(e.contains("outside these limits"), "{e}");
     assert_eq!(kept(&p).tilt.limits_deg, None, "nothing kept");
 }
+
+/// A servo that didn't answer as the bench opened isn't followed: a move
+/// of it leaves its kept cable wind not known, never kept as it was
+/// (Vernon 276, m21).
+#[test]
+fn a_move_of_a_servo_silent_at_open_leaves_its_wind_not_known() {
+    let p = scratch("silent-at-open");
+    let bus = finished(&p);
+    assert_eq!(kept(&p).tilt.wind, Some(WindState::Kept));
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let mut bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
+    // Silent while the bench opens: every reply lost.
+    for _ in 0..64 {
+        bus.bus()
+            .queue_fault(crate::stand::feetech::sim::Fault::Drop);
+    }
+    bench.follow_stands();
+    assert_eq!(bench.wind(LOW), None, "not followed");
+    bus.bus().clear_faults();
+    bench.jog(LOW, 5.0).unwrap();
+    let t = kept(&p).tilt;
+    assert_eq!(t.wind, Some(WindState::NotKnown));
+    assert_eq!(t.not_known_why, Some(NotKnownWhy::UnfollowedMove));
+}
