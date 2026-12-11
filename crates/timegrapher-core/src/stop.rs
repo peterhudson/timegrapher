@@ -143,7 +143,7 @@ impl Stop {
 
     /// The named position, for a stop that is one; none for a dial stop
     /// or typed angles, which no position figure takes in.
-    pub(crate) fn position(&self) -> Option<Position> {
+    pub fn position(&self) -> Option<Position> {
         match self {
             Stop::Position(p) => Some(*p),
             _ => None,
@@ -358,7 +358,7 @@ struct StoredTyped {
 }
 
 #[path = "stop_table.rs"]
-pub(crate) mod table;
+pub mod table;
 
 #[cfg(test)]
 #[path = "stop_tests.rs"]

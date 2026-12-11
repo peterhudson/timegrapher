@@ -9,15 +9,85 @@
 
 use super::Stop;
 use crate::session::{
-    has_mean, judge_readings_lock, mean_se, read_row, sourced, sourced_indices, spread,
-    BeatErrorSource, FigureSes, Measurement, Position, TakeRead,
+    has_mean, judge_readings_lock, mean_se, read_row, sourced_indices, spread, BeatErrorSource,
+    FigureSes, Measurement, Position, TakeRead,
 };
 use crate::stream::BeatLog;
+
+/// The largest difference row's name over the six named positions, and
+/// over any test not a list of stops (Dynamic Poise, 24 Hours After).
+pub const LARGEST_DIFFERENCE: &str = "Largest Difference";
 
 /// The largest difference row's name over `stops` stops: "Largest
 /// Difference over 5 stops".
 pub(crate) fn largest_difference_name(stops: usize) -> String {
     format!("Largest Difference over {stops} stops")
+}
+
+/// What a table over `list` calls its largest difference row (#3062,
+/// step A1b): "Largest Difference" for the six named positions, each
+/// once, the NIHS figure every Positions Test table has given, and for
+/// any list while fewer than two of its stops have a rate, so no largest
+/// difference yet (Hugh 159); otherwise it names its count, "Largest
+/// Difference over 10 stops", from the rate's `figures` (each figure's
+/// own count where they differ is [`ListFigures::counts_hover`]).
+pub fn largest_difference_label(list: &[Stop], figures: &ListFigures) -> String {
+    if is_the_six(list) || figures.rate.stops < 2 {
+        LARGEST_DIFFERENCE.into()
+    } else {
+        largest_difference_name(figures.rate.stops)
+    }
+}
+
+/// A Positions Test's figures as every surface shows them (#3062, step
+/// A1b; Norm 189): its state indices over `order` (the rows, those read)
+/// and its largest difference row's name, for a test of `list`. For the
+/// six, [`crate::session::sourced_indices_over`] and "Largest
+/// Difference", as every Positions Test has given; for any other list,
+/// the Average, largest differences and vertical less horizontal are
+/// [`list_figures`]'s over the stops read, the row named for their count.
+#[derive(Debug, Clone)]
+pub struct PositionsFigures {
+    pub ix: crate::session::StateIndices,
+    /// The largest difference row's name ([`largest_difference_label`]).
+    pub largest_label: String,
+    /// Each figure's count where they differ ([`ListFigures::counts_hover`]).
+    pub counts: Option<String>,
+}
+
+/// [`PositionsFigures`] of `figures` over `order`, for a test of `list`.
+pub fn positions_figures(
+    figures: &[crate::session::SourcedFigures],
+    order: &[Position],
+    list: &[Position],
+) -> PositionsFigures {
+    let mut ix = crate::session::sourced_indices_over(None, figures, order);
+    let list: Vec<Stop> = list.iter().map(|&p| p.into()).collect();
+    if is_the_six(&list) {
+        return PositionsFigures {
+            ix,
+            largest_label: LARGEST_DIFFERENCE.into(),
+            counts: None,
+        };
+    }
+    let read: Vec<StopFigures> = figures
+        .iter()
+        .map(|&(p, rate, amp, be, source, ses)| (Some(p), rate, amp, be, source, ses))
+        .collect();
+    let lf = list_figures(&list, &read);
+    ix.x = lf.rate.mean;
+    ix.amplitude_mean = lf.amplitude.mean;
+    ix.beat_error_mean = lf.beat_error.mean;
+    ix.d_rate = lf.rate.largest_difference;
+    ix.d_amplitude = lf.amplitude.largest_difference;
+    ix.d_beat_error = lf.beat_error.largest_difference;
+    ix.dvh_rate = lf.groups.dvh_rate;
+    ix.dvh_amplitude = lf.groups.dvh_amplitude;
+    PositionsFigures {
+        ix,
+        largest_label: largest_difference_label(&list, &lf),
+        counts: lf.counts_hover(),
+    }
 }
 
 /// One stop's row: the stop, its seconds measured (after settling, less
@@ -32,27 +102,123 @@ pub(crate) struct StopRow {
 /// One figure over the list's stops: the mean (with its ±) and the
 /// largest difference (max − min), each over `stops` stops.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub(crate) struct OverStops {
-    pub(crate) mean: Option<f64>,
-    pub(crate) mean_se: Option<f64>,
-    pub(crate) largest_difference: Option<f64>,
+pub struct OverStops {
+    pub mean: Option<f64>,
+    pub mean_se: Option<f64>,
+    pub largest_difference: Option<f64>,
     /// The stops the figures are over: those with this figure read (for a
     /// beat error, of the one source chosen).
-    pub(crate) stops: usize,
+    pub stops: usize,
 }
 
 /// The standard figures of the named positions, each only when every
 /// position it is of is in the list: horizontal (DU, DD), vertical (CD,
 /// CL, CU, CR), vertical minus horizontal, and Di (CL − DU).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub(crate) struct GroupFigures {
-    pub(crate) xh: Option<f64>,
-    pub(crate) xv: Option<f64>,
-    pub(crate) dh_rate: Option<f64>,
-    pub(crate) dv_rate: Option<f64>,
-    pub(crate) dvh_rate: Option<f64>,
-    pub(crate) dvh_amplitude: Option<f64>,
-    pub(crate) di: Option<f64>,
+pub struct GroupFigures {
+    pub xh: Option<f64>,
+    pub xv: Option<f64>,
+    pub dh_rate: Option<f64>,
+    pub dv_rate: Option<f64>,
+    pub dvh_rate: Option<f64>,
+    pub dvh_amplitude: Option<f64>,
+    pub di: Option<f64>,
+}
+
+/// Whether `list` is the six named positions, each once, in any order:
+/// the standard Positions Test, whose table keeps its figures over the
+/// six as `session` gives them ([`crate::session::sourced_indices`]).
+pub fn is_the_six(list: &[Stop]) -> bool {
+    list.len() == Position::ALL.len() && Position::ALL.iter().all(|p| list.iter().any(|s| s == p))
+}
+
+/// One read stop's figures: the named position the stop is (none for a
+/// dial stop or typed angles), its rate, amplitude, beat error and that
+/// beat error's source, and their ±s, as core `session::sourced` gives
+/// a reading's.
+pub type StopFigures = (
+    Option<Position>,
+    Option<f64>,
+    Option<f64>,
+    Option<f64>,
+    Option<BeatErrorSource>,
+    FigureSes,
+);
+
+/// A read stop's figures from its `m`.
+fn figures_of(stop: &Stop, m: &Measurement) -> StopFigures {
+    (
+        stop.position(),
+        m.rate_s_per_day,
+        m.amplitude_deg,
+        m.beat_error(),
+        m.beat_error_source,
+        FigureSes::of(m),
+    )
+}
+
+/// The figures over a list's stops, from each stop's figures as read or
+/// as a saved test kept them: the one rule a list's table and a running
+/// Positions Test's table take them by ([`list_figures`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ListFigures {
+    pub rate: OverStops,
+    pub amplitude: OverStops,
+    pub beat_error: OverStops,
+    /// The beat error's source the figures are of.
+    pub beat_error_source: Option<BeatErrorSource>,
+    pub groups: GroupFigures,
+}
+
+impl ListFigures {
+    /// Each figure's count, for the largest difference row's hover,
+    /// where they differ: "Rate over 10 stops, amplitude over 9, beat
+    /// error over 10." None where every figure with a largest difference
+    /// is over the same stops, which the row's label then names.
+    pub fn counts_hover(&self) -> Option<String> {
+        let shown = [self.rate, self.amplitude, self.beat_error];
+        let counts: Vec<usize> = shown
+            .iter()
+            .filter(|f| f.largest_difference.is_some())
+            .map(|f| f.stops)
+            .collect();
+        if counts.windows(2).all(|w| w[0] == w[1]) {
+            return None;
+        }
+        Some(format!(
+            "Rate over {} stops, amplitude over {}, beat error over {}.",
+            self.rate.stops, self.amplitude.stops, self.beat_error.stops
+        ))
+    }
+}
+
+/// The figures over `list` from `read`, each read stop's figures in the
+/// list's order (a named stop's position with them): the Average and
+/// largest difference over the stops read, each with its own count, and
+/// the horizontal and vertical figures only when every position they are
+/// of is in `list` (Norm 175 Q6a; Norm 178 on #3067).
+pub fn list_figures(list: &[Stop], read: &[StopFigures]) -> ListFigures {
+    let figure = |of: &dyn Fn(&StopFigures) -> Option<WithSe>| {
+        let got: Vec<WithSe> = read.iter().filter_map(of).collect();
+        over(&got)
+    };
+    let rate = figure(&|f| f.1.map(|v| (v, f.5.rate)));
+    let amplitude = figure(&|f| f.2.map(|v| (v, f.5.amplitude)));
+    let selected = crate::session::select_beat_errors(read.iter().map(|f| f.3.zip(f.4)));
+    let beat_error = over(
+        &selected
+            .values
+            .iter()
+            .map(|&(i, v)| (v, read[i].5.beat_error))
+            .collect::<Vec<_>>(),
+    );
+    ListFigures {
+        rate,
+        amplitude,
+        beat_error,
+        beat_error_source: selected.beat_error_source,
+        groups: groups(list, read),
+    }
 }
 
 /// A table over a list of stops.
@@ -100,31 +266,19 @@ pub(crate) fn stop_table(
 impl StopTable {
     /// The table of `rows`, its figures over them.
     fn of_rows(rows: Vec<StopRow>) -> StopTable {
-        let read: Vec<&Measurement> = rows.iter().filter_map(|r| r.measurement.as_ref()).collect();
-        let figure = |of: &dyn Fn(&Measurement) -> Option<WithSe>| {
-            let got: Vec<WithSe> = read.iter().filter_map(|m| of(m)).collect();
-            over(&got)
-        };
-        let rate = figure(&|m| m.rate_s_per_day.map(|v| (v, FigureSes::of(m).rate)));
-        let amplitude = figure(&|m| m.amplitude_deg.map(|v| (v, FigureSes::of(m).amplitude)));
-        let selected = crate::session::select_beat_errors(
-            read.iter().map(|m| m.beat_error().zip(m.beat_error_source)),
-        );
-        let beat_error = over(
-            &selected
-                .values
-                .iter()
-                .map(|&(i, v)| (v, FigureSes::of(read[i]).beat_error))
-                .collect::<Vec<_>>(),
-        );
-        let groups = groups(&rows);
+        let list: Vec<Stop> = rows.iter().map(|r| r.stop.clone()).collect();
+        let read: Vec<StopFigures> = rows
+            .iter()
+            .filter_map(|r| Some(figures_of(&r.stop, r.measurement.as_ref()?)))
+            .collect();
+        let f = list_figures(&list, &read);
         StopTable {
             rows,
-            rate,
-            amplitude,
-            beat_error,
-            beat_error_source: selected.beat_error_source,
-            groups,
+            rate: f.rate,
+            amplitude: f.amplitude,
+            beat_error: f.beat_error,
+            beat_error_source: f.beat_error_source,
+            groups: f.groups,
         }
     }
 
@@ -158,20 +312,16 @@ fn over(values: &[WithSe]) -> OverStops {
     }
 }
 
-/// The standard figures from the rows that are named positions, as
+/// The standard figures from the read stops that are named positions, as
 /// [`sourced_indices`] gives them (repeats of a position averaged), each
-/// kept only when all its positions are in the list (`rows`, one per
-/// stop, read or not).
-fn groups(rows: &[StopRow]) -> GroupFigures {
-    let named: Vec<_> = rows
+/// kept only when all its positions are in `list` (read or not).
+fn groups(list: &[Stop], read: &[StopFigures]) -> GroupFigures {
+    let named: Vec<_> = read
         .iter()
-        .filter_map(|r| Some(sourced(r.stop.position()?, r.measurement.as_ref()?)))
+        .filter_map(|&(p, rate, amp, be, source, ses)| Some((p?, rate, amp, be, source, ses)))
         .collect();
     let ix = sourced_indices(None, &named);
-    let all_in = |ps: &[Position]| {
-        ps.iter()
-            .all(|p| rows.iter().any(|r| r.stop.position() == Some(*p)))
-    };
+    let all_in = |ps: &[Position]| ps.iter().all(|p| list.iter().any(|s| s == p));
     let horizontal = all_in(&[Position::CH, Position::CB]);
     let vertical = all_in(&[Position::H9, Position::H6, Position::H3, Position::H12]);
     let both = horizontal && vertical;

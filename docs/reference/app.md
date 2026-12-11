@@ -847,7 +847,7 @@ app is open.
 
 **Positions Test.** The Positions Test pane, a hidden tab beside the Tick
 Tock Profile to begin with (its icon is a die showing six, one face for
-each position), leads through the six positions in the app's order: Dial Up,
+each position), leads through the six (or ten) positions in the app's order: Dial Up,
 Dial Down, Crown Down, Crown Left, Crown Up, Crown Right. Its toolbar
 has **New Test**, which sets a test up on a clear Bench and starts
 nothing (sound not saved is asked about first, and a Quick Listen still
@@ -855,7 +855,7 @@ listening stops once asked): the pane shows, the Position card reads Dial
 Up, where the test begins, and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
-Position card back where it was; so does Throw Away on the test's take. For a
+Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **6 | 10** switch (no label in the row; "Positions" where it folds under "…") picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. For a
 watch, **Wind** picks **Full Wind** (just after winding) or **24 Hours
 After**, set against a full-wind test picked each time in **Compare
 With**: it lists the watch's own full-wind tests from 12 to 36 hours ago,
@@ -863,7 +863,7 @@ newest first, each with when it began and what it measured ("6
 positions", or "Dial Up only" for a test stopped early), and **From a
 File…** below them loads saved results instead. Start Test is greyed
 out, its hover saying why, until one is picked. With no watch, **Load
-Full-Wind Results…** loads the full-wind half from a file. Then **Settle** and **Each Position** (the seconds the watch
+Full Wind…** loads the full-wind half from a file. Then **Settle** and **Each Position** (the seconds the watch
 settles after each turn and is then measured: 20 s and 60 s unless set
 otherwise, kept between runs, 5 to 600 s and 20 to 3600 s; each is a
 field to type in with a menu of common times beside it, 10, 20, 30 and
@@ -1053,7 +1053,7 @@ full-wind test against it. They are greyed with
 keeps the same results as `positions-test.json` in its folder. 24 hours
 after winding, with the watch neither wound nor worn since, pick that
 test in Compare With (or, from a file, **From a File…** there, or **Load
-Full-Wind Results…** with no watch; a take picked there is read at its
+Full Wind…** with no watch; a take picked there is read at its
 own beat rate, never the Bench's, and at the lift on show where it is of
 the same watch, kept in its folder or named for it; a take of another
 watch keeps its own lift, core `library::beside_settings`, #2879): the
@@ -1074,7 +1074,7 @@ test's results as `positions-test.json` too, with `wind_h` and `against`
 (below), so the take opens on This Test, N h After Full Wind and the
 Full Wind Against N Hours table again, built from the saved figures
 alone, and Watches lists it as a Positions Test (#1347). Compare With
-never offers such a file, and Load Full-Wind Results… refuses one.
+never offers such a file, and Load Full Wind… refuses one.
 
 `positions-test.json` (format `timegrapher.positions-test/1`; later
 versions add keys) holds `format`, `began_utc` and `began_unix` (when the

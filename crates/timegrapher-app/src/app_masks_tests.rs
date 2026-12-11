@@ -510,7 +510,7 @@ fn results_loaded_from_a_file_stay_while_the_test_waits() {
     app.new_take(NewTake::Positions, false);
     let now = guided::unix_now();
     app.find_full_wind_at(now);
-    // As Load Full-Wind Results… leaves it.
+    // As Load Full Wind… leaves it.
     app.bench.test.guided_earlier = Some(full.clone());
     app.bench.test.guided_earlier_file = true;
     for later in [60.0, 120.0, 3600.0] {
@@ -557,7 +557,7 @@ fn a_cancelled_test_leaves_no_full_wind_results() {
     assert_eq!(app.bench.test.guided_earlier, None);
 }
 
-/// Load Full-Wind Results… reads the results the test just after
+/// Load Full Wind… reads the results the test just after
 /// winding saved, and the next test runs set against them; a file
 /// that isn't such results says so and loads nothing.
 #[test]
@@ -603,7 +603,7 @@ fn full_wind_results_load_and_the_next_test_is_set_against_them() {
         .message
         .as_ref()
         .is_some_and(|(m, error)| *error && m.contains("other.json")));
-    // Loaded through Load Full-Wind Results…'s dialog: a file that isn't
+    // Loaded through Load Full Wind…'s dialog: a file that isn't
     // results loads nothing, then the results load, from a file.
     for (pick, loaded) in [(bad, false), (path, true)] {
         app.load_earlier();
@@ -711,7 +711,7 @@ fn an_opened_24_hour_half_brings_back_its_results() {
     app.load_reserve(&take);
     assert!(app.bench.test.positions_take);
     assert_eq!(app.bench.test.guided_saved, None);
-    // Load Full-Wind Results… takes no 24 hour half.
+    // Load Full Wind… takes no 24 hour half.
     let file = dir.join("half.json");
     std::fs::write(&file, half.to_json()).unwrap();
     assert!(app.read_full_wind(&file).is_none());

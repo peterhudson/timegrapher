@@ -587,13 +587,15 @@ pub const SCOPE: &[&str] = &[
 
 pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     worded(vec![
-        "Leads the watch through the six positions and measures each in turn.".into(),
+        "Leads the watch through the six or ten positions set by its 6 | 10 switch, and \
+         measures each in turn."
+            .into(),
         "## Steps".into(),
         "1. New Test sets the test up on a clear Bench. Start Test on the Listen card \
      starts it."
             .into(),
-        "2. Turn the watch to the position the banner names: dial up, dial down, crown \
-     down, crown left, crown up, then crown right."
+        "2. Turn the watch to the position the banner names, in the order set by the \
+     6 | 10 switch (its hovers list them)."
             .into(),
         format!(
             "3. It settles for the time under Settle ({} unless set otherwise).",
@@ -604,7 +606,7 @@ pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
      otherwise). Start Measurement goes on once the watch is turned.",
             duration_text(crate::guided::MEASURE_S)
         ),
-        "5. After the sixth position the test ends by itself and keeps the take.".into(),
+        "5. After the last position the test ends by itself and keeps the take.".into(),
         "## What It Shows".into(),
         "- The table fills in as each position is measured: its rate, its difference from \
      the mean, amplitude and beat error, the same figures the command line gives."
@@ -630,7 +632,7 @@ pub static POSITIONS_TEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "2. Leave the watch unwound and off the wrist. 24 hours later, without winding or \
      wearing it in between, set Wind to 24 Hours After and pick that test in Compare With."
             .into(),
-        "3. With no watch, load its results with Load Full-Wind Results… instead. Then \
+        "3. With no watch, load its results with Load Full Wind… instead. Then \
      press New Test and start the test."
             .into(),
         "- The pane shows the earlier results, this test's, and both side by side with the \

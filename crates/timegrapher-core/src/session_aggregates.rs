@@ -785,7 +785,21 @@ pub fn comparison(
         sourced_indices(Some(hours), later),
     ];
     let report = evaluate_states(states, Vec::new());
-    let (first, last) = (report.states.first()?, report.states.last()?);
+    // Im and Ie are over the six (NIHS 95-10, `evaluate_states`); the rows
+    // are of every position both read, the 45° stops of a Ten test too
+    // (#3062, step A1b; Walter 195), each its own position's figures.
+    let over: Vec<Position> = Position::ALL
+        .into_iter()
+        .chain(
+            Position::TEN
+                .into_iter()
+                .filter(|p| !Position::ALL.contains(p)),
+        )
+        .collect();
+    let (first, last) = (
+        &sourced_indices_over(Some(0.0), full, &over),
+        &sourced_indices_over(Some(hours), later, &over),
+    );
     let change = |x: Option<f64>, y: Option<f64>| y.zip(x).map(|(y, x)| y - x);
     let lifts = LiftGap::of(lifts);
     let rows = later
@@ -1561,5 +1575,26 @@ mod tests {
         assert_eq!(ix.beat_error_mean, None);
         assert_eq!(count(&ix, BeatError), 0);
         assert_eq!(count(&ix, Rate), 2);
+    }
+
+    /// A Ten pair compares every position both read, the 45° stops too;
+    /// Im stays over the six (Walter 195 on #3091).
+    #[test]
+    fn a_ten_pair_compares_its_ten() {
+        let at = |p: Position, rate: f64| (p, Some(rate), Some(270.0), None, None, FigureSes::NONE);
+        let full: Vec<SourcedFigures> = Position::TEN.into_iter().map(|p| at(p, 1.0)).collect();
+        let later: Vec<SourcedFigures> = Position::TEN
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| at(p, i as f64))
+            .collect();
+        let c = comparison(&full, 24.0, &later, [Some(52.0); 2]).unwrap();
+        assert_eq!(c.rows.len(), 10);
+        assert!(Position::TEN
+            .iter()
+            .all(|p| c.rows.iter().any(|r| r.0 == *p)));
+        let six = comparison(&full[..6], 24.0, &later[..6], [Some(52.0); 2]).unwrap();
+        assert_eq!(six.rows.len(), 6);
+        assert_eq!(c.im, six.im);
     }
 }
