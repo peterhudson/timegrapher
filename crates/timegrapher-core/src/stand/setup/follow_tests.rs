@@ -562,3 +562,120 @@ fn a_wind_not_known_is_told_and_a_wiggle_keeps_a_confirm_waiting() {
     assert!(s.bench.to_confirm(HIGH).is_some(), "still waiting");
     assert_ne!(kept(&p).rotation.wind, Some(WindState::NotKnown));
 }
+
+/// Norm 192's tilt ruling (#3099): a stand set up on the sim, rotation
+/// −150° to +150° and tilt ±95°, closed at 6D. Gives the bus.
+fn finished(p: &std::path::Path) -> SharedSim {
+    let (bus, mut s) = matched([2048, 2048], p);
+    StandStore::update_at(p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 340.0]);
+        Ok(())
+    })
+    .unwrap();
+    let limits = StandLimits {
+        rotation: [-150.0, 150.0],
+        tilt: [-95.0, 95.0],
+    };
+    s.finish(limits, CROWN).unwrap();
+    bus
+}
+
+/// Turn the servo on `id` by hand, the sheet closed, to `deg` from its
+/// kept zero.
+fn hand_to(bus: &SharedSim, p: &std::path::Path, id: u8, deg: f64) {
+    let k = kept(p);
+    let servo = if id == LOW { k.tilt } else { k.rotation };
+    let sign = servo.direction.map_or(1, |d| d.sign());
+    let raw = i32::from(servo.zero.unwrap()) + sign * counts_of(deg).round() as i32;
+    assert!(bus.bus().turn_by_hand(id, raw.rem_euclid(4096) as u16));
+}
+
+/// A test's Turner on the stand kept in `p`, its bench opened over the
+/// sim as the app opens it.
+fn turner(bus: &SharedSim, p: &std::path::Path) -> crate::stand::turn::Turner {
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let mut bench = Bench::over(info, Controller::new(Box::new(bus.clone())), p);
+    bench.follow_stands();
+    let stand = kept(p).stand().unwrap();
+    crate::stand::turn::Turner::new(bench, stand, LOW, HIGH)
+}
+
+/// Test 1: the tilt kept at +20° and reading so, the rotation known: a
+/// test turn goes ahead with nothing asked.
+#[test]
+fn a_tilt_kept_and_agreeing_lets_a_test_turn_go_ahead() {
+    let p = scratch("turn-tilt-agrees");
+    let bus = finished(&p);
+    hand_to(&bus, &p, LOW, 20.0);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].tilt.wind_counts = Some(counts_of(20.0).round() as i32);
+        Ok(())
+    })
+    .unwrap();
+    let mut t = turner(&bus, &p);
+    t.turn(Position::H9).unwrap();
+}
+
+/// Test 2: the tilt reading 40° off its kept cable wind, inside its
+/// limits: placed by its reading, nothing asked, and the turn goes ahead.
+#[test]
+fn a_tilt_reading_off_its_kept_wind_is_placed_and_a_test_turn_goes_ahead() {
+    let p = scratch("turn-tilt-off");
+    let bus = finished(&p);
+    hand_to(&bus, &p, LOW, 40.0);
+    let mut t = turner(&bus, &p);
+    t.turn(Position::H9).unwrap();
+    assert_eq!(kept(&p).tilt.wind, Some(WindState::Kept));
+}
+
+/// Test 4: the rotation's cable wind not known, the tilt fine: a test
+/// turn is refused and nothing moves.
+#[test]
+fn a_rotation_wind_not_known_refuses_a_test_turn() {
+    let p = scratch("turn-rot-unknown");
+    let bus = finished(&p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.wind = Some(WindState::NotKnown);
+        st.stands[0].rotation.not_known_why = Some(NotKnownWhy::LostRead);
+        Ok(())
+    })
+    .unwrap();
+    let before = bus.bus().position(HIGH);
+    let mut t = turner(&bus, &p);
+    let e = t.turn(Position::H9).unwrap_err();
+    assert!(e.contains("the tilt cable's wind isn't known"), "{e}");
+    assert_eq!(bus.bus().position(HIGH), before, "nothing moved");
+}
+
+/// Test 5: in Set Up, a hand tilt to +370° is followed and reads +370°,
+/// never +10°, and Set Here there is refused.
+#[test]
+fn a_hand_tilt_past_a_turn_reads_as_what_it_is() {
+    let p = scratch("tilt-370");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 340.0]);
+        Ok(())
+    })
+    .unwrap();
+    by_hand(&bus, &mut s, LOW, 370.0, 300.0);
+    let here = s.angles().unwrap();
+    assert!((here[1] - 370.0).abs() < 0.1, "{here:?}");
+    let at_370 = StandLimits {
+        rotation: [-150.0, 150.0],
+        tilt: [-95.0, here[1]],
+    };
+    assert!(s.finish(at_370, CROWN).is_err());
+    let at_10 = StandLimits {
+        rotation: [-150.0, 150.0],
+        tilt: [-95.0, 95.0],
+    };
+    let e = s.finish(at_10, CROWN).unwrap_err();
+    assert!(e.contains("outside these limits"), "{e}");
+    assert_eq!(kept(&p).tilt.limits_deg, None, "nothing kept");
+}

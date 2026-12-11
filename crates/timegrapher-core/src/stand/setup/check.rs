@@ -318,25 +318,6 @@ pub(super) fn waiting_words(deg: f64) -> String {
     )
 }
 
-/// Where a tilt of `deg` takes the clamp (stand vocabulary, section 3).
-fn clamp_way(deg: f64) -> &'static str {
-    if deg < 0.0 {
-        "away from you"
-    } else {
-        "toward you"
-    }
-}
-
-/// A tilt angle in words: "0°", or "+20°, the clamp toward you" (Hugh 169
-/// on #3099).
-pub(super) fn tilt_words(deg: f64) -> String {
-    let words = angle_words(deg);
-    match words.as_str() {
-        "0°" => words,
-        _ => format!("{words}, the clamp {}", clamp_way(deg)),
-    }
-}
-
 impl SetUp {
     /// Refused before Match, and once a servo is no longer followed:
     /// Check moves from 6D.

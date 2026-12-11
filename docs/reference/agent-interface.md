@@ -773,6 +773,7 @@ timegrapher stand move POSITION | --tilt DEG --rotation DEG [--id N] [--controll
 timegrapher stand release [--id N]... [--all-ids] [--controller C]
 timegrapher stand set-bus-id N TO [--controller C]
 timegrapher stand wiggle [--id N] [--times K] [--controller C]
+timegrapher stand wind [--id N] [--confirm DEG | --at-6d] [--controller C]
 ```
 
 A motorised stand (#3030) is a USB controller board (the reference
@@ -797,6 +798,21 @@ by at most 15° a jog, and never across its encoder's seam (count 4095 to
 do from where the servo reads (from the gap: jog back the other way,
 toward the limit it names). An interrupted command can leave a servo
 holding with its torque on: `release` switches it off.
+
+A matched stand's rotation winds the tilt cable (the cable from the
+rotation servo to the tilt servo) as it turns, past a whole turn each
+way, so its angle can't be told from one reading. The stand keeps its
+cable wind: each servo is followed through every turn while a command
+or the app has the port open, and where it was is kept in the store as
+it goes. A `jog` or `move` of a stand waits until its rotation's cable
+wind is known (#3099): when the reading doesn't agree with what was kept
+it is refused, and says to rotate the head by hand back to 6D with the
+tilt cable wrapped round nothing and run `stand wind --at-6d`; when it
+agrees but another whole turn is within the stand's reach, it is
+refused until `stand wind --confirm DEG` says which one the tilt cable
+shows. The tilt winds no cable round a part: its reading inside its
+limits places it, and it is never asked about. `wiggle` (5° and back)
+isn't held back.
 
 - `read`: the servos on the IDs given (`--id`, repeatable; every one
   given must answer, or the read is refused), else each answering on 0 to 20, or 0 to 253 with `--all-ids` (about 25 s on a real
@@ -835,10 +851,20 @@ holding with its torque on: `release` switches it off.
   the front, or the clamp toward you) when set up, up its counts when not,
   unless a limit or the seam is that way. A refusal from the gap names the
   limit to jog back toward whose way doesn't pass the seam.
+- `wind`: each matched stand's rotation cable wind (with `--id`, the
+  stand with a servo on N): known, with its angle from 6D (clockwise as
+  seen from the front is +, full turns counted); to confirm, with the
+  angles the tilt cable may show; or not known, and why. Moves nothing.
+  `--confirm DEG` says the tilt cable shows DEG, one of the angles
+  listed to confirm. `--at-6d` says the head was rotated by hand to 6D,
+  the tilt cable wrapped round nothing: both servos' cable winds are
+  kept as 0.
 
 Stands are kept in `stands.json` (schema `timegrapher.stands/1`) in the
-settings folder beside `clocks.json`. Only `set-bus-id` writes it, under
-the store's lock, replacing the file whole. Set Up in the app (#3030)
+settings folder beside `clocks.json`. `set-bus-id` and `wind` write it,
+and so does every command that opens a port to a matched stand, keeping
+its cable winds; each write is under the store's lock and replaces the
+file whole. Set Up in the app (#3030)
 makes a stand's entries; until then its servos can only be jogged and wiggled. When the file
 can't be read (cut short, or written by a newer version), `list`, `read`
 and `release` still work, without roles or angles, and add `store_error`
@@ -847,7 +873,7 @@ servo's limits, and `set-bus-id` too, since it couldn't check or update a
 stand kept with the servo.
 
 `--json` prints `timegrapher.stand/1` with `action` (`list`, `read`,
-`jog`, `move`, `release`, `set-bus-id` or `wiggle`) and `input.controller`
+`jog`, `move`, `release`, `set-bus-id`, `wiggle` or `wind`) and `input.controller`
 (the `--controller` given, else null):
 
 - `list`: `controllers`, each `port`, `serial_number` (null when the
@@ -864,8 +890,9 @@ stand kept with the servo.
   the gap) and `outside` (`past_high_deg`, `short_of_low_deg`; null
   unless set up and in the gap; high is the clockwise or
   clamp-toward-you limit, low the anticlockwise or clamp-away-from-you
-  one, as the text names them); `store_error` only when the store can't
-  be read.
+  one, as the text names them), and on a matched stand's rotation servo
+  `cable_wind` (as in `wind`'s `servos`); `store_error` only when the
+  store can't be read.
 - `jog`, `move` and `wiggle`: `controller`, `position` (the position's
   code for a `move` to one, else null), `wiggles` (0 but for a wiggle)
   and `moves` in the order made (a jog's one; a move's tilt, rotation
@@ -876,6 +903,13 @@ stand kept with the servo.
   was already there and nothing was sent).
 - `release`: `controller` and `released`, the bus IDs switched off.
 - `set-bus-id`: `controller`, `from`, `to` and `store_updated`.
+- `wind`: `controller`, `confirmed` (`seen` after `--confirm`, `at_6d`
+  after `--at-6d`, else null) and `servos`, one per matched stand's
+  rotation servo, each `bus_id`, `state` (`known`, `to_confirm` or
+  `not_known`), `angle_deg` (its cable wind from 6D in degrees, through
+  every turn; null when not known), `why` (null unless not known) and
+  `choices_deg` (the angles `--confirm` takes, nearest the kept one
+  first; empty unless to confirm).
 
 ## Building without sound input
 

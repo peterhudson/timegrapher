@@ -682,6 +682,26 @@ impl Bench {
         b
     }
 
+    /// A bench on `ctl` with no store and no stands: a test's Turner.
+    #[cfg(test)]
+    pub(super) fn bare(ctl: Controller) -> Bench {
+        Bench {
+            info: ControllerInfo {
+                port: "sim:1".into(),
+                key: ControllerKey::Serial("bare".into()),
+                product: None,
+                usb_ids: None,
+            },
+            ctl,
+            stands: Vec::new(),
+            store: None,
+            store_error: None,
+            wound: Vec::new(),
+            confirms: Vec::new(),
+            guarded: false,
+        }
+    }
+
     /// Follow the servos on `ids` from now on.
     pub(super) fn ctl_follow(&mut self, ids: &[u8]) {
         self.ctl.follow(ids);
@@ -693,8 +713,8 @@ impl Bench {
         let _ = self.keep_winds(false);
     }
 
-    /// The controller, for a test to let time pass on it.
-    #[cfg(test)]
+    /// The controller: for the Turner to drive, and a test to let time
+    /// pass on.
     pub(super) fn controller(&mut self) -> &mut Controller {
         &mut self.ctl
     }
@@ -1083,7 +1103,7 @@ impl Bench {
     /// before anything moves (#3099): a refusal moves nothing, and the
     /// moves kept are cleared after. `raws` are the tilt's then the
     /// rotation's readings.
-    fn kept_ordered_move(
+    pub(super) fn kept_ordered_move(
         &mut self,
         stand: &Stand,
         ids: Ids,

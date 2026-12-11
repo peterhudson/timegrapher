@@ -6,6 +6,12 @@ schema string
 servos array
 servos[].angle_deg number
 servos[].bus_id number
+servos[].cable_wind object
+servos[].cable_wind.angle_deg number
+servos[].cable_wind.bus_id number
+servos[].cable_wind.choices_deg array
+servos[].cable_wind.state string
+servos[].cable_wind.why null
 servos[].faults array
 servos[].outside object
 servos[].outside.past_high_deg number

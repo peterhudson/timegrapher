@@ -41,7 +41,7 @@ use crate::position_names::PositionNames;
 use crate::session::Position;
 use crate::stop::Stop;
 
-use super::bench::load_store;
+use super::bench::{load_store, Bench};
 use super::controller::{ControlError, Controller, Pace};
 use super::geometry::{
     upright, Angles, Axis, Limits, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
@@ -85,6 +85,9 @@ pub(crate) enum TurnError {
     /// No reading is open to end, or none can start before the stand has
     /// turned the watch to a position.
     NoReading,
+    /// The rotation's cable wind isn't known, so nothing moves (#3099), or
+    /// it couldn't be kept: why, and what to do.
+    Wind(String),
 }
 
 /// A [`TurnError`] with its positions named in `names`, as the user
@@ -143,6 +146,7 @@ impl std::fmt::Display for Worded<'_> {
             }
             TurnError::Reading => write!(f, "the stand doesn't move while a reading is taken"),
             TurnError::NoReading => write!(f, "no reading is being taken on this stand"),
+            TurnError::Wind(why) => write!(f, "{why}"),
         }
     }
 }
@@ -222,7 +226,9 @@ struct Start {
 
 /// One station's stand, turning the watch through a guided test.
 pub struct Turner {
-    controller: Controller,
+    /// The controller, following both servos and keeping the cable wind
+    /// (#3099).
+    bench: Bench,
     stand: Stand,
     tilt_id: u8,
     rotation_id: u8,
@@ -235,11 +241,11 @@ pub struct Turner {
 }
 
 impl Turner {
-    /// The stand `stand` on `controller`, its tilt servo on bus ID
-    /// `tilt_id` and its rotation servo on `rotation_id`. Moves nothing.
-    pub(crate) fn new(controller: Controller, stand: Stand, tilt_id: u8, rotation_id: u8) -> Self {
+    /// The stand `stand` on `bench`, its tilt servo on bus ID `tilt_id`
+    /// and its rotation servo on `rotation_id`. Moves nothing.
+    pub(crate) fn new(bench: Bench, stand: Stand, tilt_id: u8, rotation_id: u8) -> Self {
         Turner {
-            controller,
+            bench,
             stand,
             tilt_id,
             rotation_id,
@@ -268,11 +274,11 @@ impl Turner {
             return Err(format!("the stands' settings can't be read: {e}"));
         }
         let (stand, tilt, rotation) = set_up(&store, id)?;
-        let mut controller = Controller::open(info).map_err(|e| e.to_string())?;
-        controller.stop_on(stop);
+        let mut bench = Bench::open(Some(&info.port))?;
+        bench.controller().stop_on(stop);
         Ok(Turner {
             names,
-            ..Turner::new(controller, stand, tilt, rotation)
+            ..Turner::new(bench, stand, tilt, rotation)
         })
     }
 
@@ -306,6 +312,13 @@ impl Turner {
         }
     }
 
+    /// While the test waits, read both servos so every turn is followed,
+    /// and keep the cable wind that moved (#3099): the test's thread calls
+    /// this each [`super::setup::FOLLOW_EVERY`].
+    pub fn tick(&mut self) -> Result<(), String> {
+        self.bench.tick()
+    }
+
     fn id(&self, role: Role) -> u8 {
         match role {
             Role::Tilt => self.tilt_id,
@@ -333,7 +346,7 @@ impl Turner {
         self.at = None;
         let turned = self.legs(stop);
         if turned.is_err() {
-            let _ = self.controller.release();
+            let _ = self.bench.controller().release();
         }
         let angles = turned?;
         self.at = Some(stop.clone());
@@ -367,8 +380,15 @@ impl Turner {
 
     /// The moves to `stop`, made in order by [`ordered_move`].
     fn legs(&mut self, stop: &Stop) -> Result<Angles, TurnError> {
-        let tilt = self.controller.read(self.tilt_id)?;
-        let rotation = self.controller.read(self.rotation_id)?;
+        // Nothing moves while the rotation's cable wind isn't known (#3099,
+        // Norm 192's follow-up ruling: the rotation alone).
+        let rest = super::setup::rest_name(self.names);
+        (self
+            .bench
+            .wind_refusal(self.rotation_id, &rest, "in Set Up"))
+        .map_err(TurnError::Wind)?;
+        let tilt = self.bench.controller().read(self.tilt_id)?;
+        let rotation = self.bench.controller().read(self.rotation_id)?;
         // Both read inside, and the limits reach a named position, before
         // anything moves; [`ordered_move`] checks every stop the same way.
         if let Stop::Position(p) = stop {
@@ -379,7 +399,11 @@ impl Turner {
             tilt: self.tilt_id,
             rotation: self.rotation_id,
         };
-        ordered_move(&mut self.controller, &self.stand, ids, to).map_err(|e| match e {
+        let moved = (self
+            .bench
+            .kept_ordered_move(&self.stand, ids, [tilt, rotation], to))
+        .map_err(TurnError::Wind)?;
+        moved.map_err(|e| match e {
             Refused::Plan(role, e) => match (stop, e) {
                 (Stop::Position(p), e) => {
                     TurnError::Stand(stand_error(e, role, *p, self.stand.axis(role)))
@@ -412,7 +436,8 @@ impl Turner {
 
     /// The angle the servo playing `role` reads now.
     fn angle(&mut self, role: Role) -> Result<f64, TurnError> {
-        let raw = self.controller.read(self.id(role))?;
+        let id = self.id(role);
+        let raw = self.bench.controller().read(id)?;
         match self.stand.axis(role).reading(raw) {
             Reading::Inside { deg } => Ok(deg),
             Reading::Outside {
@@ -437,8 +462,8 @@ impl Turner {
             return Err(TurnError::Reading);
         }
         self.reading = Some(Start {
-            tilt: self.controller.read(self.tilt_id)?,
-            rotation: self.controller.read(self.rotation_id)?,
+            tilt: self.bench.controller().read(self.tilt_id)?,
+            rotation: self.bench.controller().read(self.rotation_id)?,
         });
         Ok(())
     }
@@ -450,8 +475,8 @@ impl Turner {
         let (Some(start), Some(position)) = (self.reading.take(), self.at.clone()) else {
             return Err(TurnError::NoReading);
         };
-        let tilt = self.controller.read(self.tilt_id)?;
-        let rotation = self.controller.read(self.rotation_id)?;
+        let tilt = self.bench.controller().read(self.tilt_id)?;
+        let rotation = self.bench.controller().read(self.rotation_id)?;
         Ok(ReadBack {
             position,
             tilt_moved_deg: moved(self.stand.axis(Role::Tilt), start.tilt, tilt),
@@ -464,7 +489,7 @@ impl Turner {
     /// turner does the same.
     pub(crate) fn release(&mut self) -> Result<(), TurnError> {
         self.reading = None;
-        self.controller.release().map_err(TurnError::from)
+        self.bench.controller().release().map_err(TurnError::from)
     }
 }
 
