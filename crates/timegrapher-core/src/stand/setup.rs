@@ -69,6 +69,11 @@ const _: () =
     assert!(super::controller::GUARDED_STEP_MAX_DEG >= SLOW_DEG_PER_S * HOLD_TICK.as_secs_f64());
 const _: () = assert!(super::controller::GUARDED_STEP_MAX_DEG <= JOG_STEPS_DEG[1]);
 
+/// The jog steps offered where the rotation's jogs are guarded (Norm 201
+/// on #3099): those of [`JOG_STEPS_DEG`] no larger than a guarded step.
+pub const GUARDED_STEPS_DEG: [f64; 2] = [JOG_STEPS_DEG[0], JOG_STEPS_DEG[1]];
+const _: () = assert!(GUARDED_STEPS_DEG[1] <= super::controller::GUARDED_STEP_MAX_DEG);
+
 // A held jog's steps stay inside the largest step a servo not set up takes.
 const _: () = assert!(JOG_STEPS_DEG[3] <= super::bench::MAX_UNSET_JOG_DEG);
 

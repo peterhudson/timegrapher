@@ -45,7 +45,7 @@ fn matched() -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
 }
 
 #[test]
-fn check_moves_rotation_then_tilt_then_limits() {
+fn check_moves_rotation_then_tilt_then_reach_then_limits() {
     let (mut s, asked, answer) = matched();
     s.check(0);
     assert_eq!(asks(&asked), vec![Ask::Check(Role::Rotation)]);
@@ -61,7 +61,16 @@ fn check_moves_rotation_then_tilt_then_limits() {
     done(&mut s, &answer);
     s.seen(Role::Tilt, Seen::Yes);
     done(&mut s, &answer);
-    assert_eq!(asks(&asked), vec![Ask::Seen(Role::Tilt, Seen::Yes)]);
+    // Then the Reach step (#3099, Norm 201), and Limits after it.
+    assert_eq!(
+        asks(&asked),
+        vec![Ask::Seen(Role::Tilt, Seen::Yes), Ask::ReachStep(true)]
+    );
+    done(&mut s, &answer);
+    assert_eq!((s.step, s.busy), (Step::Reach, None));
+    s.enter(Step::Limits);
+    assert_eq!(asks(&asked), vec![Ask::ReachStep(false)]);
+    done(&mut s, &answer);
     assert_eq!((s.step, s.busy), (Step::Limits, None));
 }
 
