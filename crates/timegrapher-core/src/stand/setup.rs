@@ -518,13 +518,22 @@ impl SetUp {
         // (Norm 192's follow-up ruling on #3099). A cable wind waiting
         // for the person's confirm is the best knowledge there is: Match
         // takes it like a followed one, so a wound turn isn't forgotten
-        // while the question is open (Vernon 276).
+        // while the question is open (Vernon 276), in words that don't
+        // say to unwind it: it may have been unwound by hand already
+        // (Hugh 169).
         let id = s.rotation.bus_id;
-        let counts = self.bench.wind(id).or_else(|| self.bench.to_confirm(id));
+        let (counts, waits) = match self.bench.wind(id) {
+            Some(c) => (Some(c), false),
+            None => (self.bench.to_confirm(id), true),
+        };
         if let Some(deg) =
             (counts.and_then(|c| s.rotation.angle_of(c))).filter(|d| turns_off(*d) != 0)
         {
-            return Err(check::wound_words(deg, &self.rest()));
+            return Err(if waits {
+                check::waiting_words(deg)
+            } else {
+                check::wound_words(deg, &self.rest())
+            });
         }
         self.keep(|kept| {
             for (servo, raw) in [(&mut kept.rotation, rotation), (&mut kept.tilt, tilt)] {
