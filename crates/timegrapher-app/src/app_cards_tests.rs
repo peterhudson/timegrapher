@@ -757,8 +757,8 @@ fn each_position_has_witschis_code_and_its_hour_up() {
 /// Every pane has one place in the icon bar's groups: the core panes
 /// with Watches first, Analysis (the charts, the distributions, the
 /// Steadiness views and Isochronism) and Tests. At 1280 points, with one
-/// station, every icon fits beside the menus and the Bench | Watches
-/// switch; at 1000 and narrower, the largest group, Analysis, folds into
+/// station, every icon fits beside the menus and the tab row
+/// (Watches, the station's tab, +); at 1000 and narrower, the largest group, Analysis, folds into
 /// a menu (the top of the window spec, #1000), and the Tests still show:
 /// as icons at 1000, folded too at 760.
 #[test]

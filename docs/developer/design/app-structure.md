@@ -19,7 +19,7 @@ Audio files and folders of recordings are second class. They live in the File me
 
 From the top down, each level holds the next:
 
-1. **The window.** One top row and one status bar. The top row holds the menus (on Windows and Linux; the Mac uses its system menu bar), the Bench | Watches switch, the pane icons, Tests and the Settings gear.
+1. **The window.** One top row and one status bar. The top row holds the menus (on Windows and Linux; the Mac uses its system menu bar), the tab row (**Watches**, a tab per station, **+**), the pane icons, Tests and the Settings gear.
 2. **Two views:** **Bench** and **Watches**. They take turns filling the window between the top row and the status bar.
 3. **Panes.** The readings cards, the Paper Strip, Profile and Scope, the analysis panes and the tests. The user places them, and the arrangement is remembered between sessions. Each pane shows one take, and the Bench has one take at a time.
 4. **The take.** Live or opened, it's what every pane on the Bench shows.
@@ -28,12 +28,12 @@ Watches sits at level 2 because it's about many takes and many watches, not one 
 
 ## 3. The views
 
-### The Bench | Watches switch
+### The tab row
 
-- A two-way segmented control, **Bench | Watches**, on the top row: after the menus on Windows and Linux, at the start of the row on the Mac, and before the pane icons (guide, section 2). It is there at every size down to 800 × 600. A view's own toolbar is not on this row: it sits at the top of the view's card, as a pane's toolbar does.
-- ⌘1 (Ctrl+1) shows the Bench and ⌘2 (Ctrl+2) shows Watches. The View menu lists both at its top with those keys. Keys are covered in section 7.
+- A row of segments: **Watches**, then one tab per station's bench, named for its station, then **+**, which opens a station's tab or a saved take in a tab of its own ([app reference](../../reference/app.md), "The screen"). It is on the top row: after the menus on Windows and Linux, at the start of the row on the Mac, and before the pane icons (guide, section 2). It is there at every size down to 800 × 600. A view's own toolbar is not on this row: it sits at the top of the view's card, as a pane's toolbar does.
+- ⌘1 (Ctrl+1) shows the bench on show and ⌘2 (Ctrl+2) shows Watches. The View menu lists both at its top with those keys. Keys are covered in section 7.
 - The Watches icon leaves the pane icon bar, and Watches leaves the pane list in the View menu.
-- The app always opens on the Bench.
+- The app always opens on the first station's bench.
 
 ### What carries across both views
 
@@ -69,7 +69,7 @@ Picking a row in the list only selects it and shows its details. It never change
 
 ![The Watches view filling the window, marks 1 and 2](structure/watches-view.png)
 
-- **(1)** The Bench | Watches switch, showing Watches.
+- **(1)** The tab row, with Watches on show. The picture was drawn before the tab row and still shows the Bench | Watches switch it replaced.
 - **(2)** The status bar, still showing the take running on the Bench.
 
 The view's content is the redesign in the guide's addendum, "The guide applied to Watches":
@@ -140,7 +140,7 @@ Card order stays as decided: Position, Calibre (now with its Watch line), Listen
 
 For the Desktop app:
 
-1. The window gets the Bench | Watches switch, on the top row, and a second top-level view. The status bar is shared by both views.
+1. The window gets the tab row (Watches, a tab per station, +) on the top row, and a second top-level view. The status bar is shared by both views.
 2. The Watches pane leaves the pane system. Its icon leaves the icon bar, and its entry leaves the View menu's pane list.
 3. The Watches view uses the guide's addendum design, laid out for the whole window.
 4. The Calibre card gains the Watch line and its menu.
@@ -150,7 +150,7 @@ For the Desktop app:
    - The View menu starts with Bench (⌘1) and Watches (⌘2), then the panes. Watches leaves its pane list.
    - The menu bar's Watches menu drops Show/Hide Watches and its list of every watch (the Watch line's menu already lists recent ones). It also drops Quick Listen (No Watch): the Watch line's menu starts with No Watch (Quick Listen). It keeps New Watch… and Find in Watches…, and its hints stop saying "in the Watches pane". Going to Watches is View > Watches (⌘2) only, so the command lives in one place.
    - **In the Watches view, the icon bar keeps everything that isn't a pane:** the Settings gear stays, in exactly the place it has on the Bench. Only the pane icons (Readings to Tests, and their group labels) are hidden, and their space stays empty, so the gear never moves when the view changes. The menus stay, with Bench-only items dimmed. Any icon added later that isn't a pane (Help, for example) follows the gear.
-   - The app always opens on the Bench.
+   - The app always opens on the first station's bench.
 8. **Keys:**
    - The position keys 1 to 6 work only as bare digits: never with ⌘, Ctrl, Alt or Shift held. Today they ignore modifiers (`app.rs` ~13958), so ⌘1 would also move the watch to DU.
    - They are off in the Watches view and while any text field has focus.
