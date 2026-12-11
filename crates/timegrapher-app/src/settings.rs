@@ -10,6 +10,7 @@ use crate::steady;
 use crate::strip::StripView;
 use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
+use timegrapher_core::plan::RunDownPositions;
 use timegrapher_core::stand::pairing::StandId;
 
 /// Where the settings sit in eframe's storage.
@@ -74,11 +75,23 @@ pub struct Settings {
     /// The Current Position card's 6 | 10: ten offers the four 45° stops
     /// too. One setting with the Dynamic Poise pane's.
     pub ten_positions: bool,
+    /// The Power Reserve pane's Positions with a stand (#3062, pick 2A):
+    /// none for Current Position Only. Read leniently: a choice this
+    /// build can't read is none, and never costs the rest of the
+    /// settings.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "kept")]
+    pub reserve_positions: Option<RunDownPositions>,
     /// The Positions Test's Positions menu: which stops it measures,
     /// "six" or "ten" (#3062). Six where an older app kept none, or a
     /// later one kept a list this build can't read.
     #[serde(deserialize_with = "kept_list")]
     pub positions_list: crate::guided::List,
+    /// My List's stops, in order (#3062, step A1c): named positions and
+    /// typed angles, as core stores a `Stop`. Kept as written: a list
+    /// this build can't read (a later build's stop) is written back as it
+    /// was until a list is saved here (Felix 49), and never stops the
+    /// other settings being read. Empty where an older app kept none.
+    pub my_list: serde_json::Value,
     /// Calibres the watchmaker entered by hand, as earlier versions kept
     /// them: read once and moved to the user calibre file, never written.
     pub custom_calibres: Vec<CustomCalibre>,
@@ -199,7 +212,10 @@ pub struct PaneSettings {
     /// The Complication pane's Info panel.
     pub complication_info: bool,
     pub scope: scope::View,
-    #[serde(deserialize_with = "tree_by_value")]
+    /// Read leniently ([`kept`]): a layout this build can't read (one
+    /// holding a later build's pane) is none, the default layout, and
+    /// never costs the rest of the settings (#3075).
+    #[serde(deserialize_with = "kept")]
     pub panes: Option<egui_tiles::Tree<Pane>>,
     /// The rows and columns of `panes` whose divider was dragged by hand.
     pub panes_dragged: Vec<egui_tiles::TileId>,
@@ -214,14 +230,16 @@ pub struct PaneSettings {
     pub readings_pinned: bool,
 }
 
-/// The panes' tile tree, read through a JSON value: flattened into
-/// [`Settings`], serde hands it over buffered, and a buffered map key
-/// (the tree's tile ids, strings in JSON) can't be read as a number.
-fn tree_by_value<'de, D: serde::Deserializer<'de>>(
+/// A kept setting, `None` where this build can't read it (a later
+/// build's), so it never costs the rest of the settings. Read through a
+/// JSON value: flattened into [`Settings`], serde hands a field over
+/// buffered, and a buffered map key (the panes' tile ids, strings in
+/// JSON) can't be read as a number.
+fn kept<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
     d: D,
-) -> Result<Option<egui_tiles::Tree<Pane>>, D::Error> {
+) -> Result<Option<T>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
-    serde_json::from_value(value).map_err(serde::de::Error::custom)
+    Ok(serde_json::from_value(value).ok())
 }
 
 /// One station as the settings keep it (#1862, #3030): a microphone and
@@ -260,17 +278,20 @@ pub struct Station {
     pub panes: Option<PaneSettings>,
 }
 
-/// A station's kept pane layout, `None` where this build can't read it.
+/// A station's kept pane layout, `None` where this build can't read it,
+/// its tile tree included: the station's next bench then starts from the
+/// bench on show's, never from switches without their layout.
 fn kept_panes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PaneSettings>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
-    Ok(serde_json::from_value(value).ok())
+    let tree_kept = value.get("panes").is_some_and(|t| !t.is_null());
+    let read: Option<PaneSettings> = kept(value).map_err(serde::de::Error::custom)?;
+    Ok(read.filter(|p| p.panes.is_some() || !tree_kept))
 }
 
 /// The kept Positions menu, Six where this build can't read it (a later
 /// build's list), so the other settings stay (Felix 45).
 fn kept_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::guided::List, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    Ok(serde_json::from_value(value).unwrap_or_default())
+    Ok(kept(d)?.unwrap_or_default())
 }
 
 /// A station's kept stand, `None` where this build can't read it.
@@ -347,7 +368,9 @@ impl Default for Settings {
             positions_settle_s: crate::guided::SETTLE_S,
             positions_measure_s: crate::guided::MEASURE_S,
             ten_positions: false,
+            reserve_positions: None,
             positions_list: crate::guided::List::Six,
+            my_list: serde_json::Value::Array(Vec::new()),
             custom_calibres: Vec::new(),
             recent_calibres: Vec::new(),
             short_added: Vec::new(),

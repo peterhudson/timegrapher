@@ -194,7 +194,7 @@ card's control, with a peak meter marked at the −10 dBFS target and the
   clipping. macOS shows no setting for a USB microphone's own automatic
   gain (the C-Media stands turn it on at every plug-in);
   `timegrapher devices --agc-off` turns it off over USB, and the desktop
-  app's Automatic Gain switch (Settings › Microphone) does the same each
+  app's Automatic Gain switch (Settings › Stations) does the same each
   time it opens the microphone. On the project's stand it took the Mac
   from clipping on every beat at the lowest input volume to a clean
   signal.

@@ -1033,17 +1033,6 @@ pub fn segmented_in_title<T: PartialEq + Copy>(
     segmented_body(ui, value, choices, TITLE_ROW_H - 4.0)
 }
 
-/// [`segmented_in_title`] in a pane's toolbar, its segments' padding
-/// trimmed so a row keeps to 1000 pt: the Positions Test's 6 | 10
-/// (Hugh 159 on #3091).
-pub fn segmented_in_bar<T: PartialEq + Copy>(
-    ui: &mut Ui,
-    value: &mut T,
-    choices: &[(T, &str, &str)],
-) -> bool {
-    segmented_padded(ui, value, choices, (TITLE_ROW_H - 4.0, 4.0))
-}
-
 fn segmented_body<T: PartialEq + Copy>(
     ui: &mut Ui,
     value: &mut T,

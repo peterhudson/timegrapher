@@ -947,10 +947,12 @@ impl TimegrapherApp {
     /// The position track along the strip and the stretches painted with
     /// the Position Brush.
     fn strip_tracks(&self) -> (StripTrack, Vec<(f64, f64)>) {
-        let track: StripTrack = self
-            .bench
-            .session
-            .position_spans(self.bench.take.position)
+        // A cycled run's positions are its visits, not the session's
+        // stretches (Walter 203 on #3114).
+        let spans = self
+            .reserve_cycle_track()
+            .unwrap_or_else(|| self.bench.session.position_spans(self.bench.take.position));
+        let track: StripTrack = spans
             .into_iter()
             .map(|(a, b, p)| {
                 let n = self.position_names;

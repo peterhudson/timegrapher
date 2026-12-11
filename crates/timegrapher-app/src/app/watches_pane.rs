@@ -110,21 +110,28 @@ impl TimegrapherApp {
                 .zip(&hints)
                 .map(|(t, hint)| (t.1, hint.as_str(), t.3))
                 .collect();
-            // With several stations, Power Reserve Test asks which.
+            // With several stations, the long tests ask which: Power
+            // Reserve Test, and Test Plan, which needs the station with
+            // the stand (A8).
             let rows = self.station_rows();
             let mut asked = None;
-            let mut menu = |ui: &mut egui::Ui| {
-                asked = asked.or(free_station::station_menu(ui, &rows));
+            let mut menu = |i: usize, ui: &mut egui::Ui| {
+                asked =
+                    asked.or(free_station::station_menu(ui, &rows, NEW_TAKES[i].0).map(|s| (i, s)));
                 asked.is_some()
             };
-            let reserve = NEW_TAKES
-                .iter()
-                .position(|t| t.0 == NewTake::PowerReserve)
-                .filter(|_| self.reserve_asks());
-            let ask = reserve.map(|i| (i, &mut menu as &mut dyn FnMut(&mut egui::Ui) -> bool));
+            let asking: Vec<usize> = (NEW_TAKES.iter().enumerate())
+                .filter(|(_, t)| free_station::asks_station(t.0))
+                .map(|(i, _)| i)
+                .filter(|_| self.reserve_asks())
+                .collect();
+            let ask = (!asking.is_empty()).then_some((
+                asking.as_slice(),
+                &mut menu as &mut dyn FnMut(usize, &mut egui::Ui) -> bool,
+            ));
             let pressed = watches::new_take_tiles(ui, &names, why.as_deref(), ask);
-            if let Some(s) = asked {
-                self.new_take_on(NewTake::PowerReserve, Some(s));
+            if let Some((i, s)) = asked {
+                self.new_take_on(NEW_TAKES[i].0, Some(s));
             } else if let Some(i) = pressed {
                 self.new_take_on(NEW_TAKES[i].0, None);
             }
@@ -411,6 +418,8 @@ impl TimegrapherApp {
         let held = self.take_held();
         let writing = self.take_writing();
         let picked = self.bench.keeping.take_picked.clone();
+        let now_unix = plan_run::plan_clock();
+        let plans_running = self.plans_running(now_unix);
         let cx = watches::TakesContext {
             others: &others,
             writable,
@@ -421,6 +430,9 @@ impl TimegrapherApp {
             held: held.as_deref(),
             writing: writing.as_deref(),
             readings: &self.watches_view.take_readings,
+            plans_open: &self.watches_view.plans_open,
+            plans_running: &plans_running,
+            now_unix,
         };
         let mut act = None;
         watches::title_row(ui, "Takes", Some(e.takes.len()), |ui| {
@@ -436,6 +448,20 @@ impl TimegrapherApp {
     pub(super) fn take_action(&mut self, act: Option<watches::TakeAction>) {
         match act {
             Some(watches::TakeAction::Pick(dir)) => self.bench.keeping.take_picked = Some(dir),
+            Some(watches::TakeAction::ShowPlan {
+                run,
+                open,
+                drop_pick,
+            }) => {
+                if drop_pick {
+                    self.bench.keeping.take_picked = None;
+                }
+                if open {
+                    self.watches_view.plans_open.insert(run);
+                } else {
+                    self.watches_view.plans_open.remove(&run);
+                }
+            }
             // The take on show is not read again.
             Some(watches::TakeAction::Open(dir)) if self.take_on_show().as_ref() == Some(&dir) => {
                 self.bench.keeping.take_picked = Some(dir);

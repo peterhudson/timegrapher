@@ -28,6 +28,31 @@ View menu.
 | 6 | **Copy** | The same, on the clipboard, with tabs between the columns. | To paste into a note or a message. |
 | 7 | **i** (Info) | Opens the Info panel: the run in full ("No beat heard since 17 Nov 22:42" when it ended that way), where the take is kept, the beats' pauses, and what grey means in the table. | For the whole story behind the title's short form. |
 
+## On a Motorised Stand
+
+With a stand on the station, mark 2 is a **Positions** menu instead of
+the line naming the card's position:
+
+- **Current Position Only (DU)**: the run in the one position on the
+  card, as without a stand. The default.
+- **Cycle DU DD CD CL CU CR** and **Cycle the Positions Test's List**:
+  the stand turns the watch through those positions in turn, round and
+  round, until it stops.
+- **Choose Positions…**: pick your own positions and their order. Rows
+  have **↑**, **↓** and **Remove**; **Add a Position** adds one at the
+  end; **Use Positions** keeps the list, and it joins the menu.
+
+A cycled run starts once the stand has turned the watch to the first
+position. Each visit is the Positions Test's one Settle and Each
+Position. The stand turns the watch on only while it is heard, so a turn
+never shakes a just-stopped watch back to life; after 30 s with no beat
+it holds the position, and the run ends as any run does. The stand's
+motors are off between moves. The Current Position card shows where the
+stand last held the watch, and the Info panel says the positions it turns
+through, in your Position Names, and, once the watch stops, the position
+it stopped in. If the stand fails part way, the run goes on with the
+watch where the stand left it, in no named position.
+
 ## Running a Test
 
 1. Wind the watch fully and set its position on the Current Position

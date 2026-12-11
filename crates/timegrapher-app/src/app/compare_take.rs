@@ -92,6 +92,9 @@ pub(super) fn full_wind_of_take(
         wind_h: None,
         against: None,
         listened: false,
+        // A plain take keeps no list: its positions as its table reads
+        // them.
+        stops: Vec::new(),
     })
 }
 

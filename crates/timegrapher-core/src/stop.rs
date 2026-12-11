@@ -13,8 +13,8 @@
 //! angles, `{"name": "Wrist Out", "tilt_deg": 30.0, "rotation_deg": 90.0}`.
 //!
 //! The app's stand thread asks its stand to turn to a `Stop` (#3062,
-//! step A1a). The app's My List, Stops 8 / 12 / 16 and the table over a
-//! list call the rest (steps A1b, A1c, A2); until then only tests do.
+//! step A1a), and its My List builds typed stops (step A1c). Stops 8 /
+//! 12 / 16 and the table over a list call the rest (steps A1b, A2).
 #![cfg_attr(not(test), allow(dead_code))]
 
 use crate::position_names::{self, PositionNames, QUARTERS};
@@ -112,7 +112,7 @@ impl Stop {
     /// a dial stop (it would sit beside that position's row under the
     /// same name, Hugh 151 on #3067), or with an angle that is not a
     /// number.
-    pub(crate) fn typed(name: &str, tilt_deg: f64, rotation_deg: f64) -> Result<Stop, String> {
+    pub fn typed(name: &str, tilt_deg: f64, rotation_deg: f64) -> Result<Stop, String> {
         if Stop::parse(name.trim()).is_some() {
             return Err(format!(
                 "\u{201c}{}\u{201d} names a position: give the typed angles another name",
@@ -177,7 +177,7 @@ impl Stop {
 
     /// The short name in `names`: a position's, a dial stop's "12H45" or
     /// in Hour Down "6:45D"; typed angles' own name.
-    pub(crate) fn short_in(&self, names: PositionNames) -> String {
+    pub fn short_in(&self, names: PositionNames) -> String {
         match self {
             Stop::Position(p) => p.short_in(names),
             Stop::Dial { quarters } => position_names::hour_short(*quarters, names),
@@ -198,7 +198,7 @@ impl Stop {
     /// The label a table row gives the stop in `names`: a position's
     /// ([`Position::label_in`]), a dial stop's words with its short name,
     /// "12:45 Up (12H45)", "6:45 Down (6:45D)"; typed angles' own name.
-    pub(crate) fn label_in(&self, names: PositionNames) -> String {
+    pub fn label_in(&self, names: PositionNames) -> String {
         match self {
             Stop::Position(p) => p.label_in(names),
             Stop::Dial { .. } => format!("{} ({})", self.words_in(names), self.short_in(names)),
@@ -233,7 +233,7 @@ impl Stop {
 
     /// The line under a My List row's name: "Position" for a named stop,
     /// "Typed: tilt 30°, rotation 90°" for typed angles (#3062 spec 3A).
-    pub(crate) fn kind_line(&self) -> String {
+    pub fn kind_line(&self) -> String {
         match self {
             Stop::Typed {
                 tilt_deg,

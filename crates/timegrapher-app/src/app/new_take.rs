@@ -47,7 +47,7 @@ impl NewTake {
     }
 }
 
-pub(super) const NEW_TAKES: [(NewTake, &str, &str, &str); 5] = [
+pub(super) const NEW_TAKES: [(NewTake, &str, &str, &str); 6] = [
     (
         NewTake::Listen,
         "Listen",
@@ -58,9 +58,9 @@ pub(super) const NEW_TAKES: [(NewTake, &str, &str, &str); 5] = [
     (
         NewTake::Positions,
         "Positions Test",
-        "The six or ten positions set by its 6 | 10 switch, one after another, settled and \
-         measured in turn, saved into the watch",
-        "Six or ten, guided",
+        "The stops picked in the menu beside its New Test (Six, Ten or My List), one after \
+         another, settled and measured in turn, saved into the watch",
+        "Six, Ten or My List, guided",
     ),
     (
         NewTake::Poise,
@@ -81,6 +81,13 @@ pub(super) const NEW_TAKES: [(NewTake, &str, &str, &str); 5] = [
         "One position with a complication off, on, then off again, settled and measured in \
          turn: how much it lowers the amplitude, saved into the watch",
         "Off, on, then off again",
+    ),
+    (
+        NewTake::TestPlan,
+        "Test Plan",
+        "A saved plan's steps one after another, the stand turning the watch for each, each \
+         step's take saved into the watch",
+        "Several tests, on a stand",
     ),
 ];
 

@@ -24,6 +24,7 @@ fn a_takes_hover_names_the_engine_that_read_it() {
         power_reserve: None,
         wind_h: None,
         notes: None,
+        plan_run: None,
     };
     let dir = PathBuf::from("watch/test");
     let read = Reading {
@@ -48,6 +49,9 @@ fn a_takes_hover_names_the_engine_that_read_it() {
             held: None,
             writing: None,
             readings: &readings,
+            plans_open: &crate::watches::NO_PLANS_OPEN,
+            plans_running: &[],
+            now_unix: 0.0,
         };
         take_hover(&take, &cx, &dir, None, readings.reading(&dir))
     };
@@ -81,6 +85,7 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         power_reserve: None,
         wind_h: None,
         notes: None,
+        plan_run: None,
     };
     let read = Reading {
         position: Some("CU".into()),
@@ -105,6 +110,9 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
             held: None,
             writing: None,
             readings: &readings,
+            plans_open: &crate::watches::NO_PLANS_OPEN,
+            plans_running: &[],
+            now_unix: 0.0,
         };
         take_hover(t, &cx, &dir, None, readings.reading(&dir))
     };
@@ -150,6 +158,9 @@ fn a_takes_hover_names_the_position_its_figures_are_of() {
         held: None,
         writing: None,
         readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
     };
     let h = take_hover(&take, &cx, &dir, Some(2), readings.reading(&dir));
     assert!(!h.contains("after settling"), "{h}");
@@ -185,6 +196,7 @@ fn a_take_line_says_what_it_measured_with_beat_error_as_a_size() {
         power_reserve: None,
         wind_h: None,
         notes: None,
+        plan_run: None,
     };
     let reading = Reading {
         position: Some("CL".into()),
@@ -260,6 +272,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
                     ses: timegrapher_core::session::FigureSes::NONE,
                 })
                 .collect(),
+            stops: Vec::new(),
         };
         std::fs::write(dir.join(RESULTS_FILE), full.to_json()).unwrap();
         let readings = TakeReadings::default();
@@ -273,6 +286,9 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             held: None,
             writing: None,
             readings: &readings,
+            plans_open: &crate::watches::NO_PLANS_OPEN,
+            plans_running: &[],
+            now_unix: 0.0,
         };
         let take = Take {
             name: "test".into(),
@@ -287,6 +303,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
             power_reserve: None,
             wind_h: None,
             notes: None,
+            plan_run: None,
         };
         let hover = take_hover(&take, &cx, &dir, Some(3), None);
         assert!(hover.contains("Rate and Amplitude: Mean of the 3 positions measured"));
@@ -346,6 +363,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
                     ses: timegrapher_core::session::FigureSes::NONE,
                 })
                 .collect(),
+            stops: Vec::new(),
         };
         std::fs::write(dir.join(RESULTS_FILE), full.to_json()).unwrap();
         let readings = TakeReadings::default();
@@ -359,6 +377,9 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             held: None,
             writing: None,
             readings: &readings,
+            plans_open: &crate::watches::NO_PLANS_OPEN,
+            plans_running: &[],
+            now_unix: 0.0,
         };
         let take = Take {
             name: "test".into(),
@@ -373,6 +394,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
             power_reserve: None,
             wind_h: None,
             notes: None,
+            plan_run: None,
         };
         let hover = take_hover(&take, &cx, &dir, Some(3), None);
         assert!(hover.contains("Rate and Amplitude: Mean of the 3 positions measured"));
@@ -404,12 +426,14 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
         power_reserve: None,
         wind_h: None,
         notes: None,
+        plan_run: None,
     };
     let e = WatchEntry {
         dir: "/nowhere/Pepsi".into(),
         watch: timegrapher_core::library::Watch::new("Pepsi"),
         takes: vec![take.clone()],
         photos: Vec::new(),
+        plan_runs: Vec::new(),
     };
     let dir = e.take_dir(&take);
     let readings = TakeReadings::default();
@@ -423,6 +447,9 @@ fn the_take_on_the_bench_is_tagged_on_show_while_its_session_writes_it() {
         held,
         writing: None,
         readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
     };
     for (on_show, held) in [(Some(dir.as_path()), None), (None, Some(dir.as_path()))] {
         let cx = cx(on_show, held);
@@ -452,12 +479,14 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
         power_reserve: None,
         wind_h: None,
         notes: None,
+        plan_run: None,
     };
     let e = WatchEntry {
         dir: "/nowhere/Pepsi".into(),
         watch: timegrapher_core::library::Watch::new("Pepsi"),
         takes: vec![take.clone()],
         photos: Vec::new(),
+        plan_runs: Vec::new(),
     };
     let dir = e.take_dir(&take);
     let read = Reading {
@@ -475,6 +504,9 @@ fn a_take_still_being_recorded_shows_no_first_write_figures() {
         held: Some(dir.as_path()),
         writing,
         readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
     };
     let rec = cx(Some(dir.as_path()));
     assert_eq!(take_tags(&e, &take, &rec), "Recording");
@@ -510,12 +542,14 @@ fn a_watchs_size_waits_while_a_take_records_into_it() {
         power_reserve: None,
         wind_h: None,
         notes: None,
+        plan_run: None,
     };
     let e = WatchEntry {
         dir: "/nowhere/Pepsi".into(),
         watch: timegrapher_core::library::Watch::new("Pepsi"),
         takes: vec![take.clone()],
         photos: Vec::new(),
+        plan_runs: Vec::new(),
     };
     let dir = e.take_dir(&take);
     let what = "Show this watch's details and takes.";
@@ -551,6 +585,7 @@ fn open_greyed_out_gives_the_real_reason() {
         watch: timegrapher_core::library::Watch::new("Unsorted"),
         takes: Vec::new(),
         photos: Vec::new(),
+        plan_runs: Vec::new(),
     };
     assert_eq!(open_why(&e, false, bench), Some(NO_TAKES));
     assert_eq!(open_why(&e, false, None), Some(NO_TAKES));
@@ -567,6 +602,7 @@ fn open_greyed_out_gives_the_real_reason() {
         power_reserve: None,
         wind_h: None,
         notes: None,
+        plan_run: None,
     });
     assert_eq!(open_why(&e, false, bench), Some("Pick a take first"));
     assert_eq!(open_why(&e, true, bench), bench);
@@ -591,6 +627,7 @@ fn a_positions_test_with_nothing_measured_shows_a_dash() {
         power_reserve: None,
         wind_h: None,
         notes: None,
+        plan_run: None,
     };
     let none = Some((TakeTest::Positions, [None; 3]));
     assert!(dashed(&take, none));
@@ -625,6 +662,7 @@ fn poise_take(name: &str) -> (PathBuf, Take) {
         power_reserve: None,
         wind_h: None,
         notes: None,
+        plan_run: None,
     };
     (dir, take)
 }
@@ -646,6 +684,9 @@ fn poise_row(take: &Take, dir: &Path, state: Option<PoiseRow>) -> ([String; 7], 
         held: None,
         writing: None,
         readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
     };
     let (cells, dim) = row_cells(take, dir, &cx);
     (cells, dim, take_hover(take, &cx, dir, None, None))

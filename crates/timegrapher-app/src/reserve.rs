@@ -20,6 +20,7 @@ use timegrapher_core::confidence::Figure;
 use timegrapher_core::csv;
 use timegrapher_core::figure_text::{base_digits, figure, fixed_text, true_minus};
 use timegrapher_core::library::length_text;
+use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::power_reserve::{self, Ending, Heard, Results};
 use timegrapher_core::recorder::STORED_BITS;
 use timegrapher_core::session::{beat_error_source_label, BeatErrorSource};
@@ -49,6 +50,10 @@ pub fn gb(bytes: u64) -> String {
 /// of it, not only the day the Bench keeps (about 80 MB at most).
 pub const RUN_BEATS_KEPT: usize =
     (power_reserve::LIMIT_S as usize + power_reserve::STOP_AFTER_S as usize) * 12;
+
+/// Where a cycled run's watch is after a turn that failed part way: in
+/// no position the cycle names (Hugh 167 on #3114).
+const CYCLE_LOST: &str = "no named position, where the stand stopped turning it";
 
 /// A test under way or finished.
 #[derive(Debug, Clone)]
@@ -92,6 +97,14 @@ pub struct Test {
     /// began: a stop found later lets the watch's wind go, never the
     /// take's (#2001).
     pub wind_h: Option<f64>,
+    /// A run the station's stand turns through several positions (#3062,
+    /// pick 2A): the cycle and where it has been, kept into its results
+    /// as it ends ([`power_reserve::cycle`]). None for a run in one
+    /// position.
+    pub cycle: Option<power_reserve::cycle::Cycle>,
+    /// A cycled run waiting for the stand to turn the watch to its first
+    /// position, where the run begins: that position.
+    pub first_turn: Option<Position>,
 }
 
 impl Test {
@@ -113,6 +126,8 @@ impl Test {
             unwritten: None,
             bph: None,
             wind_h: None,
+            cycle: None,
+            first_turn: None,
         }
     }
 
@@ -164,6 +179,11 @@ impl Test {
             self.keep_sound,
             to_true,
         );
+        // A cycled run names every position it was in, each pause's and
+        // the stop's (core's record).
+        if let (Some(c), Some(r)) = (&self.cycle, self.results.as_mut()) {
+            c.keep(r);
+        }
         self.results.as_ref()
     }
 
@@ -185,6 +205,7 @@ impl Test {
 /// `info`. `card` is the position card's title as drawn, `watch` the
 /// watch the take is kept in (none: Unsorted), and `ready` whether a run
 /// is set up, waiting for Start Test on the Listen card.
+#[cfg(test)]
 pub fn pane(
     ui: &mut egui::Ui,
     test: Option<&Test>,
@@ -193,9 +214,23 @@ pub fn pane(
     ready: bool,
     (info, shown): (bool, [bool; 3]),
 ) {
+    let set_up = set_up_words(card, None);
+    pane_first(ui, test, free, watch, (ready, &set_up), (info, shown));
+}
+
+/// [`pane`], `set_up` the line before a run: [`set_up_words`], or why the
+/// run set up can't start.
+pub fn pane_first(
+    ui: &mut egui::Ui,
+    test: Option<&Test>,
+    free: Option<(u64, u64)>,
+    watch: &str,
+    (ready, set_up): (bool, &str),
+    (info, shown): (bool, [bool; 3]),
+) {
     ui.spacing_mut().item_spacing.y = 6.0;
     let Some(t) = test else {
-        before_line(ui, free, card, ready);
+        before_line(ui, free, set_up, ready);
         return;
     };
     let pal = theme::pal(ui);
@@ -219,7 +254,7 @@ pub fn pane(
         // In the position names chosen (#1994).
         |ui, h| {
             let names = crate::app::position::names(ui.ctx());
-            let lines: Vec<String> = info_lines(t, watch, hours)
+            let lines: Vec<String> = info_lines_in(t, watch, hours, names)
                 .iter()
                 .map(|l| names.rename(l))
                 .collect();
@@ -270,10 +305,40 @@ fn run_title(t: &Test) -> String {
 /// The Info panel's paragraphs, in Hugh's order (#1528): the run in
 /// full, where its take is kept, the beats' pauses, then what the grey
 /// cells mean. `hours` are those the pane shows.
+#[cfg(test)]
 fn info_lines(t: &Test, watch: &str, hours: &[power_reserve::Hour]) -> Vec<String> {
+    info_lines_in(t, watch, hours, PositionNames::Crown)
+}
+
+/// [`info_lines`], a cycled run's positions in `names`.
+pub(crate) fn info_lines_in(
+    t: &Test,
+    watch: &str,
+    hours: &[power_reserve::Hour],
+    names: PositionNames,
+) -> Vec<String> {
     let mut lines = Vec::new();
-    let position = t.position.label();
-    if t.running() {
+    // A cycled run: the position the stand holds now, and once ended
+    // every position it was in.
+    let position = match (&t.cycle, &t.results) {
+        // Ended or opened: the record's cycle, as an opened run has no
+        // live one (Vernon 274 on #3114).
+        (_, Some(r)) if !t.running() && r.cycle.is_some() => {
+            power_reserve::cycle::codes_in(&r.position, names)
+        }
+        (Some(c), _) => c
+            .here()
+            .and_then(Position::from_name)
+            .map_or_else(|| CYCLE_LOST.to_string(), |p| p.label_in(names).to_string()),
+        _ => t.position.label_in(names).to_string(),
+    };
+    let position = position.as_str();
+    if let (true, Some(first)) = (t.running(), t.first_turn) {
+        lines.push(format!(
+            "Waiting for the stand to turn the watch to {}: the run begins there.",
+            first.label_in(names)
+        ));
+    } else if t.running() {
         let mut run = "The run so far, from the first beat heard to now.".to_string();
         if t.heard
             .silent_s(t.now_s)
@@ -285,6 +350,9 @@ fn info_lines(t: &Test, watch: &str, hours: &[power_reserve::Hour]) -> Vec<Strin
             );
         }
         lines.push(format!("Running in {position}. {run}"));
+        if let Some(c) = &t.cycle {
+            lines.push(c.text(names));
+        }
     } else {
         let sentence = t.results.as_ref().map_or_else(
             || {
@@ -302,6 +370,9 @@ fn info_lines(t: &Test, watch: &str, hours: &[power_reserve::Hour]) -> Vec<Strin
         lines.push(format!(
             "{sentence} The run is from the first beat heard to the last, in true time."
         ));
+        if let Some(c) = t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
+            lines.push(c.text(names));
+        }
     }
     if t.saving {
         lines.push("Saving the take\u{2026}".to_string());
@@ -342,13 +413,26 @@ fn info_panel(ui: &mut egui::Ui, lines: &[String], max_h: f32) {
     theme::info_text(ui, id, ("Run", lines), max_h);
 }
 
+/// What to do before a run: set the position on the card `card`, or, with
+/// a stand turning the watch, where it turns it to first (Walter 203 on
+/// #3114).
+pub(crate) fn set_up_words(card: &str, first: Option<&str>) -> String {
+    match first {
+        Some(p) => format!(
+            "Wind fully, then press Start Test: the stand turns the watch to {p} first, and \
+             the run begins there."
+        ),
+        None => format!("Wind fully, set the position on the {card} card, then press Start Test."),
+    }
+}
+
 /// Before a run: what to do, whole and wrapping, with a warning when the
 /// disk where the take is kept has too little room for a long run. Its
 /// room is the taller of its two forms at the pane's width, so the
 /// warning under it stays put as the words change (#2965).
-fn before_line(ui: &mut egui::Ui, free: Option<(u64, u64)>, card: &str, ready: bool) {
+fn before_line(ui: &mut egui::Ui, free: Option<(u64, u64)>, set_up: &str, ready: bool) {
     let pal = theme::pal(ui);
-    let set_up = format!("Wind fully, set the position on the {card} card, then press Start Test.");
+    let set_up = set_up.to_string();
     let not_yet = "New Test sets a run up on a clear Bench.".to_string();
     let w = ui.available_width();
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -2763,5 +2847,59 @@ mod tests {
         for want in ["−12.3 s/d", "247°", "0.40 ms", "5–6 h · read 97%"] {
             assert!(texts.iter().any(|t| t.0 == want), "{want}: {texts:?}");
         }
+    }
+
+    /// A cycled run's Info, whole, in the user's Position Names (Hugh 167
+    /// on #3114): waiting for the stand's first turn, it says where the
+    /// run begins; running, where the stand holds the watch and the
+    /// positions it turns through as the Positions menu names them; after
+    /// a turn lost part way, no named position.
+    #[test]
+    fn a_cycled_runs_info_names_its_positions_as_the_menu_does() {
+        use timegrapher_core::power_reserve::cycle::Cycle;
+        use timegrapher_core::session::Position as Core;
+        let mut t = Test::new(Position::DialUp, true, String::new(), 0.0);
+        t.first_turn = Some(Position::CrownLeft);
+        assert_eq!(
+            info_lines_in(&t, "", &[], PositionNames::HourDown)[0],
+            "Waiting for the stand to turn the watch to 12 Down (12D): the run begins there."
+        );
+        t.first_turn = None;
+        t.cycle = Cycle::start(&Core::ALL, 20.0, 60.0, 0.0);
+        let lines = info_lines_in(&t, "", &[], PositionNames::HourDown);
+        assert!(
+            lines[0].starts_with("Running in Dial Up (DU). "),
+            "{}",
+            lines[0]
+        );
+        assert_eq!(
+            lines[1],
+            "The stand turns the watch through DU DD 3D 12D 9D 6D, 1 min in each after a 20 s \
+             settle."
+        );
+        t.cycle.as_mut().unwrap().lost(30.0);
+        assert!(info_lines_in(&t, "", &[], PositionNames::Crown)[0]
+            .starts_with("Running in no named position, where the stand stopped turning it. "));
+        // Ended, as kept and opened: the run in the positions visited,
+        // then the cycle and where the watch stopped (Vernon 274).
+        let mut ended = finished_run(3);
+        let mut r = ended.results.take().unwrap();
+        let mut c = Cycle::start(&[Core::CH, Core::H9], 20.0, 60.0, 0.0).unwrap();
+        c.turned(80.0, 83.0);
+        r.ending = Ending::Stopped;
+        r.last_beat_s = 100.0;
+        c.keep(&mut r);
+        ended.results = Some(r);
+        let lines = info_lines_in(&ended, "", &[], PositionNames::HourDown);
+        assert_eq!(
+            lines[0],
+            "Power reserve 31 s in DU 3D. No beat heard for 10 min. The run is from the first \
+             beat heard to the last, in true time."
+        );
+        assert_eq!(
+            lines[1],
+            "The stand turned the watch, 1 min in each position after a 20 s settle. The watch \
+             stopped in 3 Down (3D)."
+        );
     }
 }

@@ -126,14 +126,7 @@ impl Sheet {
 
     /// Step `i` moved up, down or taken out.
     pub(super) fn ask_row(&mut self, i: usize, a: RowAsk) {
-        match a {
-            RowAsk::Up if i > 0 => self.steps.swap(i, i - 1),
-            RowAsk::Down if i + 1 < self.steps.len() => self.steps.swap(i, i + 1),
-            RowAsk::Remove if i < self.steps.len() => {
-                self.steps.remove(i);
-            }
-            _ => {}
-        }
+        ask_rows(&mut self.steps, i, a);
     }
 
     /// Save Plan: the plan kept in the store at `path` in place of the one
@@ -228,7 +221,7 @@ fn sheet_body(ui: &mut egui::Ui, sheet: &mut Sheet, names: position::Names) -> O
                 ui.label(RichText::new(format!("{}", i + 1)).color(pal.text_secondary));
                 step_kind_menu(ui, i, step);
                 step_setting_menus(ui, i, step, names);
-                if let Some(a) = row_buttons(ui, i, n) {
+                if let Some(a) = row_buttons(ui, i, n, ("step", "plan")) {
                     asked = Some((i, a));
                 }
                 ui.end_row();
@@ -412,17 +405,41 @@ pub(super) fn hold_choices(
     lengths.into_iter().map(|s| (s, words(s))).collect()
 }
 
-/// Row `i` of `n`'s ↑, ↓ and Remove.
-fn row_buttons(ui: &mut egui::Ui, i: usize, n: usize) -> Option<RowAsk> {
+/// Row `i` of `rows` moved up, down or taken out, as a sheet's ↑, ↓ and
+/// Remove ask: the Edit Plan sheet's steps, My List's stops.
+pub(super) fn ask_rows<T>(rows: &mut Vec<T>, i: usize, a: RowAsk) {
+    match a {
+        RowAsk::Up if i > 0 => rows.swap(i, i - 1),
+        RowAsk::Down if i + 1 < rows.len() => rows.swap(i, i + 1),
+        RowAsk::Remove if i < rows.len() => {
+            rows.remove(i);
+        }
+        _ => {}
+    }
+}
+
+/// Row `i` of `n`'s ↑, ↓ and Remove, their hovers naming a row `what`
+/// ("step") of `of` ("plan").
+pub(super) fn row_buttons(
+    ui: &mut egui::Ui,
+    i: usize,
+    n: usize,
+    (what, of): (&str, &str),
+) -> Option<RowAsk> {
     let mut asked = None;
     ui.horizontal(|ui| {
         let buttons = [
-            (RowAsk::Up, "↑", "Move the step up", i > 0),
-            (RowAsk::Down, "↓", "Move the step down", i + 1 < n),
+            (RowAsk::Up, "↑", format!("Move the {what} up"), i > 0),
+            (
+                RowAsk::Down,
+                "↓",
+                format!("Move the {what} down"),
+                i + 1 < n,
+            ),
             (
                 RowAsk::Remove,
                 "Remove",
-                "Take the step out of the plan",
+                format!("Take the {what} out of the {of}"),
                 true,
             ),
         ];

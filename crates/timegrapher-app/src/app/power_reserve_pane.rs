@@ -86,6 +86,20 @@ impl TimegrapherApp {
     /// the Current Position card), the keeping, and Start Test.
     pub(super) fn reserve_settings(&mut self, ui: &mut egui::Ui) {
         let running = self.reserve_running();
+        // With a stand, a Positions menu (#3062, pick 2A); without one,
+        // the run's one position, as before.
+        if self.station().stand.is_some() {
+            self.reserve_positions_menu(ui, running);
+        } else {
+            self.reserve_position_line(ui, running);
+        }
+        theme::bar_gap(ui);
+        self.reserve_keep_and_start(ui, running);
+    }
+
+    /// Without a stand, the toolbar's line naming the one position the
+    /// run is in, set on the Current Position card.
+    fn reserve_position_line(&mut self, ui: &mut egui::Ui, running: bool) {
         let pal = theme::pal(ui);
         let (p, n) = (self.bench.take.position, self.position_names);
         let words = if running {
@@ -112,7 +126,11 @@ impl TimegrapherApp {
                 self.bench.test.position_card_title
             )
         });
-        theme::bar_gap(ui);
+    }
+
+    /// The Power Reserve pane's toolbar after its positions: the keeping,
+    /// New Test or Cancel Test, and the results' buttons.
+    fn reserve_keep_and_start(&mut self, ui: &mut egui::Ui, running: bool) {
         ui.add_enabled_ui(!running, |ui| {
             theme::tool_choice(
                 ui,
@@ -294,6 +312,9 @@ impl TimegrapherApp {
         self.bench.test.reserve = Some(t);
         self.bench.test.reserve_read_s = now;
         self.bench.test.reserve_hours_s = f64::NEG_INFINITY;
+        // With a stand and a cycle, it turns the watch to the first
+        // position, and the run begins there.
+        self.reserve_stand_begins();
         applog::info(&format!(
             "power reserve test started in {}, {}",
             pos.code(),
@@ -337,12 +358,18 @@ impl TimegrapherApp {
         self.reserve_write_again();
         self.kept_follow();
         if !self.reserve_running() {
+            self.reserve_stand_ends();
             return;
         }
         let Some(live) = self.bench.recording.live.as_ref() else {
             return;
         };
         let now = live.duration_s();
+        // Its stand first: no beat is read until the watch is in the
+        // cycle's first position.
+        if self.reserve_stand_follow(now) || !self.reserve_running() {
+            return;
+        }
         if now - self.bench.test.reserve_read_s < 2.0 {
             return;
         }
@@ -361,6 +388,7 @@ impl TimegrapherApp {
             self.end_reserve();
             return;
         }
+        self.reserve_cycle_turn(now, beat_s);
         // The hours so far, about once a minute: the whole hours kept,
         // the newest measured again.
         if now - self.bench.test.reserve_hours_s < power_reserve::READ_AGAIN_S {
@@ -566,6 +594,7 @@ impl TimegrapherApp {
     /// The ended test's results, hour by hour as `timegrapher session`
     /// reads each stretch, with room in the pane for its charts and table.
     fn finish_reserve(&mut self) {
+        self.reserve_stand_ends();
         let to_true = self.to_true();
         let Some(t) = self.bench.test.reserve.as_mut() else {
             return;
@@ -850,12 +879,13 @@ impl TimegrapherApp {
         } else {
             self.bench.panes_view.pane_need.remove(&Pane::PowerReserve);
         }
-        reserve::pane(
+        let set_up = self.reserve_set_up_line(self.bench.test.position_card_title);
+        reserve::pane_first(
             ui,
             self.bench.test.reserve.as_ref(),
             free,
-            (self.bench.test.position_card_title, &watch),
-            self.ready_test() == Some(NewTake::PowerReserve),
+            &watch,
+            (self.ready_test() == Some(NewTake::PowerReserve), &set_up),
             (self.bench.panes_view.reserve_info, shown),
         );
     }

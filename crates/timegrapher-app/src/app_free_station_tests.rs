@@ -223,6 +223,72 @@ fn power_reserve_sets_up_on_the_station_picked() {
     assert_eq!(rows[0].busy.as_deref(), Some("Station 1 is listening."));
 }
 
+/// "Which station?" says what picking a free one sets up, by the test's
+/// own name (Vernon 273 on #3113).
+#[test]
+fn which_station_names_the_test_it_sets_up() {
+    assert_eq!(
+        free_station::station_hover("Station 2", NewTake::TestPlan),
+        "Open Station 2's tab and set the Test Plan up there"
+    );
+    assert_eq!(
+        free_station::station_hover("Station 2", NewTake::PowerReserve),
+        "Open Station 2's tab and set the Power Reserve Test up there"
+    );
+}
+
+/// Test Plan (A8, #3062) is New Take's sixth button, last, with its
+/// caption and hover; like Power Reserve Test it asks which station
+/// with several (a plan needs the station with the stand), and the one
+/// picked shows with the Test Plan pane set up for the watch.
+#[test]
+fn test_plan_asks_which_station_and_sets_the_plan_up_there() {
+    let last = NEW_TAKES[NEW_TAKES.len() - 1];
+    assert_eq!(
+        last,
+        (
+            NewTake::TestPlan,
+            "Test Plan",
+            "A saved plan's steps one after another, the stand turning the watch for each, \
+             each step's take saved into the watch",
+            "Several tests, on a stand"
+        )
+    );
+    let asking: Vec<NewTake> = (NEW_TAKES.iter().map(|t| t.0))
+        .filter(|&k| free_station::asks_station(k))
+        .collect();
+    assert_eq!(asking, [NewTake::PowerReserve, NewTake::TestPlan]);
+    let (mut app, _base) = two("plan");
+    let pepsi = watch_id(&app, "Pepsi");
+    app.list_pick(pepsi.clone());
+    assert!(app.reserve_asks());
+    app.new_take_on(NewTake::TestPlan, Some(1));
+    assert_eq!(app.shown_station(), Some(1));
+    assert_eq!(app.watches_view.view, View::Bench);
+    assert_eq!(app.watches_view.watch_open.as_deref(), Some(pepsi.as_str()));
+    assert_eq!(app.ready_test(), Some(NewTake::TestPlan));
+    assert!(pane_visible(
+        &app.bench.panes_view.panes.tiles,
+        Pane::TestPlan
+    ));
+    assert_eq!(app.bench.take.watch, "Pepsi");
+}
+
+/// With one station, Test Plan sets the plan up on the Bench at once, as
+/// the Positions Test button does.
+#[test]
+fn with_one_station_test_plan_sets_the_plan_up_at_once() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    assert!(!app.reserve_asks());
+    app.new_take_on(NewTake::TestPlan, None);
+    assert_eq!(app.ready_test(), Some(NewTake::TestPlan));
+    assert_eq!(app.watches_view.view, View::Bench);
+    assert!(pane_visible(
+        &app.bench.panes_view.panes.tiles,
+        Pane::TestPlan
+    ));
+}
+
 /// A take's own tab on show: New Take starts on the first free station,
 /// moving to its tab; with none free it stays greyed with the take tab's
 /// refusal, which points to +.
@@ -500,9 +566,11 @@ fn a_busy_row_in_the_question_is_greyed() {
         };
         ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                picked
-                    .borrow_mut()
-                    .extend(free_station::station_menu(ui, &rows));
+                picked.borrow_mut().extend(free_station::station_menu(
+                    ui,
+                    &rows,
+                    NewTake::PowerReserve,
+                ));
             });
         })
     };

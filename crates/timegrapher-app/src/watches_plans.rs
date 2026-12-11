@@ -1,0 +1,171 @@
+//! A plan run's row in the Takes table (A8, #3062; Hugh 166's rulings):
+//! when it started, the plan's name in Position, dim dashes for the
+//! figures (each step's take has its own), the size of its takes; its
+//! takes shown or hidden under it. Which takes go together is core's
+//! ([`timegrapher_core::plan::takes::rows`]).
+
+use super::*;
+use timegrapher_core::plan::takes::PlanGroup;
+
+/// How far a plan's takes sit in from the table's left.
+pub const INDENT: f32 = 16.0;
+
+/// The plan run groups of `e`'s takes, in the table's order.
+pub fn groups(e: &WatchEntry) -> impl Iterator<Item = PlanGroup> {
+    timegrapher_core::plan::takes::rows(e)
+        .into_iter()
+        .filter_map(|r| match r {
+            TakesRow::Plan(g) => Some(g),
+            TakesRow::Take(_) => None,
+        })
+}
+
+/// Whether `g` holds the take in `dir`.
+fn holds(e: &WatchEntry, g: &PlanGroup, dir: Option<&Path>) -> bool {
+    dir.is_some_and(|d| g.takes.iter().any(|&i| e.take_dir(&e.takes[i]) == d))
+}
+
+/// Whether `g` stays open whatever is clicked: a bench runs it (so it
+/// stays open between steps, while the stand turns: Walter 202), or it
+/// holds the take being recorded or the one on the Bench, whose tags
+/// must never be hidden.
+pub fn kept_open(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> bool {
+    cx.plans_running.iter().any(|id| id == g.run(e).id())
+        || [cx.writing, cx.on_show, cx.held]
+            .into_iter()
+            .any(|d| holds(e, g, d))
+}
+
+/// Whether `g`'s takes show under its row: opened by a click, kept open
+/// ([`kept_open`]), or holding the picked take (picked from outside the
+/// list, as the Bench's take is: closing a group drops its pick).
+pub fn shown_open(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> bool {
+    cx.plans_open.contains(g.run(e).id()) || kept_open(e, g, cx) || holds(e, g, cx.picked)
+}
+
+/// The run's start, as a take's row gives its own ([`started_words`]).
+fn started(e: &WatchEntry, g: &PlanGroup) -> String {
+    timegrapher_core::library::date_time_text(g.run(e).started()).unwrap_or_else(|| "—".into())
+}
+
+/// A plan run's cells, in [`TAKE_HEADS`]' columns, the ⏵ or ⏷ aside:
+/// its start, the plan's name, dashes for Length and the figures (each
+/// step's take gives its own), and the size of its takes, a dash while
+/// one records.
+pub fn plan_cells(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> [String; 7] {
+    let dash = || "—".to_string();
+    let bytes = g.takes.iter().map(|&i| e.takes[i].bytes).sum();
+    [
+        started(e, g),
+        name(e, g),
+        dash(),
+        dash(),
+        dash(),
+        dash(),
+        // A dim "—" while a step records, as its take's own row (Hugh 166).
+        if holds(e, g, cx.writing) {
+            dash()
+        } else {
+            size_text(bytes)
+        },
+    ]
+}
+
+/// The name of `g`'s plan, as its row shows it.
+fn name(e: &WatchEntry, g: &PlanGroup) -> String {
+    g.run(e).plan.name.trim().to_string()
+}
+
+/// A plan run's Started cell, `open` or not, and its tags.
+pub fn started_parts(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> (String, String) {
+    let run = g.run(e);
+    let mark = if shown_open(e, g, cx) { "⏷" } else { "⏵" };
+    let running = cx.plans_running.iter().any(|id| id == run.id());
+    (
+        format!("{mark} {}", started(e, g)),
+        words::group_tags(run, running, cx.now_unix),
+    )
+}
+
+/// The width, by `text_w`, of the longest word in `e`'s plan names: so
+/// much Position needs before Started's tags get room, for a name to
+/// wrap only between words; the tags then end in "…" (Walter 202 at
+/// 1000).
+pub fn longest_word(e: &WatchEntry, text_w: impl Fn(&str) -> f32) -> f32 {
+    (groups(e).map(|g| name(e, &g)))
+        .flat_map(|n| n.split_whitespace().map(&text_w).collect::<Vec<_>>())
+        .fold(0.0, f32::max)
+}
+
+/// `rect` and `widths` with Started `indent` points in from the left.
+pub fn indented(rect: egui::Rect, widths: &[f32], indent: f32) -> (egui::Rect, Vec<f32>) {
+    let mut w = widths.to_vec();
+    w[0] -= indent;
+    let mut r = rect;
+    r.min.x += indent;
+    (r, w)
+}
+
+/// A plan run's row, `open` or not: a click shows or hides its takes,
+/// except while [`kept_open`]; a double click is one click; a right-click
+/// does nothing. It picks no take: Open and "…" are for takes.
+pub fn plan_row(
+    ui: &mut egui::Ui,
+    e: &WatchEntry,
+    g: &PlanGroup,
+    cx: &TakesContext,
+    widths: &[f32],
+    open: bool,
+) -> Option<TakeAction> {
+    let pal = theme::pal(ui);
+    let run = g.run(e);
+    let w = ui.available_width();
+    let font = egui::FontId::proportional(12.5);
+    let mut cells = plan_cells(e, g, cx);
+    // The plan's name, whole: wrapped in Position's width when it is
+    // longer, the row as tall as it needs (Hugh 166: never cut).
+    let name = std::mem::take(&mut cells[1]);
+    let name = ui
+        .painter()
+        .layout(name, font.clone(), pal.text, (widths[1] - 18.0).max(0.0));
+    let h = TAKE_ROW_H.max(name.size().y + 10.0);
+    let (whole, r) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+    let rect = egui::Rect::from_min_size(whole.min, Vec2::new(w, TAKE_ROW_H));
+    if r.hovered() {
+        ui.painter().rect_filled(whole, 4.0, pal.control_hover);
+    }
+    let at = egui::pos2(
+        whole.left() + 6.0 + widths[0],
+        rect.center().y - font.size * 0.5 - 2.0,
+    );
+    ui.painter_at(whole).galley(at, name, pal.text);
+    // Started keeps its date whole first, cut short only when it alone
+    // doesn't fit, as a take's.
+    let (date, tags) = started_parts(e, g, cx);
+    cells[0] = fit_text(ui.ctx(), &date, widths[0] - 18.0, &font, pal.text);
+    draw_cells(
+        ui,
+        rect,
+        &cells,
+        widths,
+        pal.text,
+        Some(pal.text_tertiary),
+        &font,
+    );
+    let date_w = text_width(ui.ctx(), &cells[0], 12.5, pal.text);
+    started_tags(ui, rect, date_w, widths[0] - 28.0 - date_w, &tags);
+    let names = crate::app::position::names(ui.ctx());
+    let r = r.on_hover_text(words::group_hover(run, cx.now_unix, names));
+    if !r.clicked() || r.double_clicked() || kept_open(e, g, cx) {
+        return None;
+    }
+    Some(TakeAction::ShowPlan {
+        run: run.id().to_string(),
+        open: !open,
+        drop_pick: open && holds(e, g, cx.picked),
+    })
+}
+
+#[cfg(test)]
+#[path = "watches_plans_tests.rs"]
+mod tests;
