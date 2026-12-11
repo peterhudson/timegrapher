@@ -166,8 +166,12 @@ jobs:
     # Time limits count from when a runner starts the job, not the queue, and
     # sit above the slowest recent run so a hung job fails within the hour
     # instead of GitHub's six. The CI watchdog does not re-run a job that
-    # hits one.
-    timeout-minutes: 45
+    # hits one. 60 minutes, not 45 (#3130): only Windows 1/2 saves the rust
+    # cache, so a half cancelled at its limit leaves the next attempt cold,
+    # and a cold build of about 16 minutes plus about 27 minutes of tests no
+    # longer fit in 45 (#3118, 11 Dec). The build's "about 4 minutes" above
+    # is with a warm cache.
+    timeout-minutes: 60
     # No debug info in CI's release builds, as release.yml already builds the
     # downloads (Cargo.toml's [profile.release] keeps debug = 1 for local
     # builds). Measured locally, a warm build of the tests was about 9%
