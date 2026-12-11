@@ -160,7 +160,7 @@ enum Step {
     /// Showing the servo at this index of the two, and asking what it did.
     Motors(usize),
     Match,
-    /// Both zeros kept: Check and Limits come next.
+    /// Both zeros kept: Check, Reach and Limits come next.
     Matched,
     /// Check's move of the servo at this index of [`CHECKS`].
     Check(usize),
@@ -206,6 +206,9 @@ pub(crate) struct StandSetup {
     stop: Arc<AtomicBool>,
     busy: Option<Busy>,
     fault: Option<String>,
+    /// The fault is Motors' move refused, not a jog's (Walter 211 on
+    /// #3145): the answers wait for a move that went.
+    show_refused: bool,
     jog_step: f64,
     speed: Speed,
     held: Option<Held>,
@@ -269,7 +272,7 @@ const MATCH_WORDS: &str = "Jog the stand until it looks like the drawing: the si
 /// The words once It Matches keeps the zeros; `zero` is 6D as the user
 /// names positions.
 fn matched_words(zero: &str) -> String {
-    format!("{zero} is kept as angle 0 for both servos. Check and Limits come next.")
+    format!("{zero} is kept as angle 0 for both servos. Check, Reach and Limits come next.")
 }
 
 fn check_hint(zero: &str) -> String {
@@ -444,6 +447,7 @@ impl StandSetup {
             stop: Arc::new(AtomicBool::new(false)),
             busy: Some(Busy::Opening),
             fault: None,
+            show_refused: false,
             jog_step: JOG_STEPS_DEG[1],
             speed: Speed::Medium,
             held: None,
@@ -470,6 +474,7 @@ impl StandSetup {
 
     fn ask(&mut self, ask: Ask, busy: Busy) {
         self.fault = None;
+        self.show_refused = false;
         match self.asks.send(ask) {
             Ok(()) => self.busy = Some(busy),
             Err(_) => self.fault = Some("The stand's controller closed.".into()),
@@ -567,7 +572,10 @@ impl StandSetup {
                 Answer::Opened(Err(e)) => {
                     self.fault = Some(format!("Couldn't open the stand: {e}."))
                 }
-                Answer::Done(Err(e)) => self.refusal(&e),
+                Answer::Done(Err(e)) => {
+                    self.refusal(&e);
+                    self.show_refused = matches!(was, Some(Busy::Showing(_)));
+                }
                 Answer::Done(Ok(())) => self.done(was),
             }
         }
@@ -652,6 +660,7 @@ impl StandSetup {
             Err(f) => {
                 self.did = [None, None];
                 self.fault = Some(roles_fault_words(f));
+                self.show_refused = true;
             }
         }
     }
@@ -687,7 +696,7 @@ impl StandSetup {
     /// Motors' answers gave no roles (or a servo couldn't move): only
     /// Move Them Again goes on, from the first servo.
     fn refused(&self) -> bool {
-        self.fault.is_some() && self.did.iter().all(Option::is_none)
+        self.show_refused && self.did.iter().all(Option::is_none)
     }
 
     fn moving(&self) -> bool {
