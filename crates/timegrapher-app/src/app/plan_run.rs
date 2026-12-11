@@ -146,9 +146,10 @@ fn runs_every_step(p: &plan::Plan) -> bool {
 
 impl TimegrapherApp {
     /// Why Start Plan can't start the plan set up, if it can't.
-    /// In this order (Hugh 160 on #3095): no stand; a 24 Hours After
-    /// step with no Full Wind Positions Test before it to pair with; a
-    /// step this build doesn't run; the stand not set up, or set up by
+    /// In this order (Hugh 160 on #3095, Hugh 175 on #3129): no stand; a
+    /// 24 Hours After step with no Full Wind Positions Test before it to
+    /// pair with; a step this build doesn't run; a Run Down cycling My
+    /// List with no named position; the stand not set up, or set up by
     /// Teach, as a test begun on it would refuse it (#3107); no watch
     /// picked.
     pub(super) fn start_plan_why_not(&self) -> Option<String> {
@@ -160,9 +161,6 @@ impl TimegrapherApp {
         }
         if !self.plan_picked().is_some_and(runs_every_step) {
             return Some(NOT_YET.into());
-        }
-        if let Some(why) = stand_turn::unready(stand) {
-            return Some(plan::words::unready_hover(why).into());
         }
         // A Run Down cycling My List with no named position to turn to
         // (Hugh 167 on #3114).
@@ -178,6 +176,9 @@ impl TimegrapherApp {
         };
         if self.plan_picked().is_some_and(cycles_list) && self.cycle_list_unnamed() {
             return Some(reserve_cycle::NO_NAMED_STOP.into());
+        }
+        if let Some(why) = stand_turn::unready(stand) {
+            return Some(plan::words::unready_hover(why).into());
         }
         if self.open_watch().is_none() {
             return Some(NEEDS_WATCH.into());
