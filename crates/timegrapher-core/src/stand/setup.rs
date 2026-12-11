@@ -511,11 +511,13 @@ impl SetUp {
         let rotation = self.bench.raw(s.rotation.bus_id)?;
         let tilt = self.bench.raw(s.tilt.bus_id)?;
         for (role, servo) in [(Role::Rotation, &s.rotation), (Role::Tilt, &s.tilt)] {
-            let Some(deg) = self
-                .bench
-                .wind(servo.bus_id)
-                .and_then(|c| servo.angle_of(c))
-            else {
+            // A cable wind waiting for the person's confirm is the best
+            // knowledge there is: Match takes it like a followed one, so a
+            // wound turn isn't forgotten while the question is open
+            // (Vernon 276).
+            let id = servo.bus_id;
+            let counts = self.bench.wind(id).or_else(|| self.bench.to_confirm(id));
+            let Some(deg) = counts.and_then(|c| servo.angle_of(c)) else {
                 continue;
             };
             if turns_off(deg) != 0 {

@@ -497,6 +497,41 @@ fn reopened_after_a_full_hand_turn_asks_about_the_cable() {
         .contains("wound 1 full turn clockwise"));
 }
 
+/// Match while the cable question waits takes the waiting cable wind
+/// like a followed one (Vernon 276): a stand left a full turn wound,
+/// reopened, is refused Match until the person says how the tilt cable is
+/// wound, and the kept turn isn't forgotten meanwhile.
+#[test]
+fn match_while_the_cable_question_waits_keeps_a_wound_turn() {
+    let p = scratch("match-waits");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 400.0]);
+        Ok(())
+    })
+    .unwrap();
+    by_hand(&bus, &mut s, HIGH, 370.0, 300.0);
+    drop(s);
+    let wound = kept(&p).rotation.wind_counts.unwrap();
+    assert!(
+        (f64::from(wound) - counts_of(370.0)).abs() <= counts_of(15.0),
+        "{wound}"
+    );
+    let mut s = set_up_over(&bus, &p);
+    let q = s.wind_question().expect("asked");
+    let e = s.matched().unwrap_err();
+    assert!(e.contains("wound 1 full turn clockwise"), "{e}");
+    assert_eq!(kept(&p).rotation.wind_counts, Some(wound), "still kept");
+    let ten = q
+        .choices
+        .iter()
+        .find(|c| c.label == "10° Clockwise")
+        .unwrap();
+    s.confirm_wind_as(ten).unwrap();
+    s.matched().unwrap();
+    assert_eq!(kept(&p).rotation.wind_counts, Some(0));
+}
+
 /// A cable wind that isn't known is told as the sheet opens (Walter 205),
 /// and the Motors wiggle while a confirm waits keeps it waiting.
 #[test]
