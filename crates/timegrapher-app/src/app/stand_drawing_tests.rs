@@ -219,7 +219,7 @@ fn with_the_manual_joints_set_the_i_mark_is_whole_and_faces_you() {
     let i: Vec<_> = inked(ink::MARK)
         .into_iter()
         .map(off)
-        .filter(|&(_, r, _)| r > 12.1)
+        .filter(|&(_, r, _)| r > 12.4)
         .collect();
     assert!(!i.is_empty(), "no I mark drawn");
     for &(_, _, f) in &i {

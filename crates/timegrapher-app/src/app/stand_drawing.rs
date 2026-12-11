@@ -441,11 +441,13 @@ fn tube_end(m: &mut Mesh, axis: f64) {
     use dims::*;
     let h = axis;
     let ty = TUBE_Y;
-    m.cylinder(0, [ty, h], [SEAM - 0.3, SEAM], 12.05, ink::MARK, 40);
-    let y = [ty + 11.8, ty + 12.3];
-    m.cuboid([SEAM - 6.0, SEAM + 6.0], y, [h - 0.7, h + 0.7], ink::MARK);
-    for x in [[SEAM - 6.0, SEAM - 4.8], [SEAM + 4.8, SEAM + 6.0]] {
-        m.cuboid(x, y, [h - 2.5, h + 2.5], ink::MARK);
+    // Lines at least 2 mm wide, so they stay a pixel or more across in
+    // Set Up's smallest drawing.
+    m.cylinder(0, [ty, h], [SEAM - 1.0, SEAM + 1.0], 12.3, ink::MARK, 40);
+    let y = [ty + 11.8, ty + 12.6];
+    m.cuboid([SEAM - 6.0, SEAM + 6.0], y, [h - 1.0, h + 1.0], ink::MARK);
+    for x in [[SEAM - 6.0, SEAM - 4.0], [SEAM + 4.0, SEAM + 6.0]] {
+        m.cuboid(x, y, [h - 3.5, h + 3.5], ink::MARK);
     }
     let d: Vec<[f64; 2]> = (0..40)
         .map(|i| {
