@@ -817,3 +817,34 @@ fn the_public_turn_takes_any_stop() {
     // A named position still goes as it did.
     t.turn(Position::CH).unwrap();
 }
+
+/// My List's check as typed angles are entered refuses exactly the angles
+/// a turn refuses, in the same words, and passes those a turn reaches,
+/// whole turns apart included (#3062, step A1c).
+#[test]
+fn typed_angles_are_refused_as_entered_as_a_turn_refuses_them() {
+    let (mut t, _, stand) = wide();
+    for (tilt, rotation) in [
+        (0.0, 305.0),
+        (0.0, 665.0),
+        (-100.0, 90.0),
+        (100.0, 400.0),
+        (30.0, 90.0),
+        (0.0, 300.0),
+        (-95.0, -50.0),
+        (0.0, 420.0),
+    ] {
+        let stop = Stop::typed("Wrist Out", tilt, rotation).unwrap();
+        let entered = reach(&stand, &stop).map_err(|e| e.to_string());
+        let turned = t.turn_to_stop(&stop).map(|_| ()).map_err(|e| e.to_string());
+        assert_eq!(entered, turned, "tilt {tilt}, rotation {rotation}");
+    }
+    let stop = Stop::typed("Wrist Out", -100.0, 305.0).unwrap();
+    assert_eq!(
+        reach(&stand, &stop).unwrap_err().to_string(),
+        "the stand's rotation servo can't reach Wrist Out: it needs +305°, and its limits stop \
+         at +300°"
+    );
+    // A named position or a dial stop is the turn's to check.
+    assert!(reach(&stand, &Position::CB.into()).is_ok());
+}

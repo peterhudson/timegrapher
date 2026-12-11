@@ -37,6 +37,7 @@ fn halves() -> FullWind {
         wind_h: None,
         against: None,
         listened: false,
+        stops: Vec::new(),
     };
     FullWind {
         began_unix: full.began_unix + 24.1 * 3600.0,

@@ -58,9 +58,9 @@ pub(super) const NEW_TAKES: [(NewTake, &str, &str, &str); 5] = [
     (
         NewTake::Positions,
         "Positions Test",
-        "The six or ten positions set by its 6 | 10 switch, one after another, settled and \
-         measured in turn, saved into the watch",
-        "Six or ten, guided",
+        "The positions set in its Positions menu, six, ten or My List, one after another, \
+         settled and measured in turn, saved into the watch",
+        "Six, ten or My List, guided",
     ),
     (
         NewTake::Poise,

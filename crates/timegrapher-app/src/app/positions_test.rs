@@ -84,15 +84,37 @@ impl TimegrapherApp {
         let list = half
             .as_ref()
             .map_or(self.bench.test.positions_list, guided::FullWind::list);
-        // Ten's 45° stops are on the card's ten (Hugh 159: the test's
-        // own list, not the menu's).
-        if kind == guided::Kind::Positions && list == guided::List::Ten {
+        let test = match (kind, half.clone()) {
+            (guided::Kind::Poise, _) => guided::Test::poise(),
+            (guided::Kind::Complication, _) => guided::Test::complication(self.bench.take.position),
+            (_, Some(full)) => guided::Test::after(full),
+            (_, None) if list == guided::List::Mine => {
+                // My List of typed angles can't be measured yet (step
+                // A1d): its choice is greyed, so only a list changed under
+                // it gets here.
+                let Some(t) = guided::Test::of_stops(&self.my_list.stops) else {
+                    let why = self.my_list.why_not().unwrap_or_default();
+                    self.info_msg(format!("The test didn't start: {why}"));
+                    return;
+                };
+                t
+            }
+            (_, None) => guided::Test::of_list(list),
+        };
+        // A list with a 45° stop puts them on the card's ten (Hugh 159:
+        // the test's own list, not the menu's).
+        if kind == guided::Kind::Positions
+            && !test.order().iter().all(|p| guided::ORDER.contains(p))
+        {
             self.bench.test.ten_positions = true;
         }
-        // The Complication Test stays where the card is.
-        if let Some(&first) = kind.order().first() {
-            if self.bench.take.position != first {
-                self.change_position(first);
+        // The Complication Test stays where the card is; the others begin
+        // at their first stop.
+        if kind != guided::Kind::Complication {
+            if let Some(&first) = test.order().first() {
+                if self.bench.take.position != first {
+                    self.change_position(first);
+                }
             }
         }
         // The Positions Test's full-wind step begins at full wind.
@@ -104,12 +126,6 @@ impl TimegrapherApp {
         if kind == guided::Kind::Poise {
             self.poise_started(fresh);
         }
-        let test = match (kind, half) {
-            (guided::Kind::Poise, _) => guided::Test::poise(),
-            (guided::Kind::Complication, _) => guided::Test::complication(self.bench.take.position),
-            (_, Some(full)) => guided::Test::after(full),
-            (_, None) => guided::Test::of_list(list),
-        };
         self.bench.test.guided = Some(test.timed(
             self.bench.session.settle_len(),
             self.bench.test.guided_measure_s,
@@ -423,7 +439,7 @@ impl TimegrapherApp {
                 self.new_take(NewTake::Positions, false);
             }
         }
-        // The 6 | 10 switch beside New Test, with no gap of its own, so
+        // The Positions menu beside New Test, with no gap of its own, so
         // the row keeps to 1000 pt (Hugh 159).
         self.positions_list(ui, running);
         theme::bar_gap(ui);
@@ -446,10 +462,7 @@ impl TimegrapherApp {
             .as_ref()
             .filter(|t| t.kind == guided::Kind::Positions && t.readings.is_none())
         {
-            return (
-                guided::List::holding(t.order().iter().copied()),
-                t.full.is_some(),
-            );
+            return (t.list(), t.full.is_some());
         }
         // Full-wind results are the next test's half only where they are
         // compared with: with a watch, in 24 Hours After alone; a pick
@@ -466,37 +479,58 @@ impl TimegrapherApp {
         }
     }
 
-    /// The Positions Test settings' 6 | 10 switch (#3062, step A1b): the
-    /// six or ten positions the next test measures. Fixed while one runs;
-    /// greyed for a 24 hour half, showing the list of the full-wind test
-    /// it is set against.
+    /// The Positions Test settings' Positions menu (#3062, steps A1b and
+    /// A1c): the six, the ten or My List, the next test measures, then
+    /// Edit My List…. Fixed while one runs; greyed for a 24 hour half,
+    /// showing the list of the full-wind test it is set against. My List
+    /// is greyed while it can't run ([`my_list::MyList::why_not`]).
     fn positions_list(&mut self, ui: &mut egui::Ui, running: bool) {
         let (mut pick, after) = self.next_list();
         let why = if running { FIXED_IN_TEST } else { AFTER_LIST };
         let names = self.position_names;
-        let hints = guided::List::ALL.map(|l| l.hint(names));
-        let choices: Vec<(guided::List, &str, &str)> = guided::List::ALL
-            .iter()
-            .zip(&hints)
-            .map(|(&l, h)| (l, l.digits(), h.as_str()))
-            .collect();
+        let mine = self.my_list.name();
+        // The menu shows the list as the card's switch does, 6 or 10, or
+        // My List with its count, and is as wide as that.
+        let shown = match pick {
+            guided::List::Mine => mine.clone(),
+            l => l.digits().to_string(),
+        };
+        let w = theme::text_w(ui, &shown) + MENU_ROOM;
+        let mut edit = false;
         ui.add_enabled_ui(!running && !after, |ui| {
-            // No label in the row: the Current Position card's 6 | 10 (Hugh
-            // 159), named where it folds under "…".
             theme::bar_item(ui, "Positions", |ui| {
-                if theme::in_toolbar(ui) {
-                    theme::segmented_in_bar(ui, &mut pick, &choices);
-                } else {
-                    theme::row(ui, "Positions", Some(LIST_HINT), |ui| {
-                        theme::segmented(ui, &mut pick, &choices)
-                    });
-                }
+                egui::ComboBox::from_id_salt("positions list")
+                    .selected_text(shown)
+                    .width(w)
+                    .show_ui(ui, |ui| {
+                        for l in guided::List::ALL {
+                            ui.selectable_value(&mut pick, l, l.name())
+                                .on_hover_text(l.hint(names));
+                        }
+                        let can = self.my_list.why_not().is_none();
+                        let hint = self.my_list.hint(names);
+                        ui.add_enabled_ui(can, |ui| {
+                            ui.selectable_value(&mut pick, guided::List::Mine, &mine)
+                                .on_hover_text(&hint)
+                                .on_disabled_hover_text(&hint);
+                        });
+                        ui.separator();
+                        edit = ui
+                            .button("Edit My List\u{2026}")
+                            .on_hover_text("Change the stops of My List, and their order")
+                            .clicked();
+                    })
+                    .response
+                    .on_hover_text(LIST_HINT);
             });
         })
         .response
         .on_disabled_hover_text(why);
         if !after {
             self.bench.test.positions_list = pick;
+        }
+        if edit {
+            self.edit_my_list();
         }
     }
 
@@ -1092,9 +1126,13 @@ pub(super) fn kept_so_far(t: &guided::Test, kept: &str) -> String {
     }
 }
 
-/// What the 6 | 10 switch is, where the toolbar names it.
+/// Room in the Positions menu's button beside its words, for its arrow,
+/// points.
+const MENU_ROOM: f32 = 22.0;
+
+/// What the Positions menu is.
 const LIST_HINT: &str = "Which positions the next Positions Test measures, in order";
 
-/// Why the 6 | 10 switch is greyed for 24 Hours After.
+/// Why the Positions menu is greyed for 24 Hours After.
 const AFTER_LIST: &str =
     "24 Hours After measures the positions of the full-wind test it is set against.";

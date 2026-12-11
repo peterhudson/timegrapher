@@ -260,6 +260,7 @@ fn positions_take_hover_explains_the_actual_beat_error_mean() {
                     ses: timegrapher_core::session::FigureSes::NONE,
                 })
                 .collect(),
+            stops: Vec::new(),
         };
         std::fs::write(dir.join(RESULTS_FILE), full.to_json()).unwrap();
         let readings = TakeReadings::default();
@@ -346,6 +347,7 @@ fn positions_take_hover_has_no_beat_error_lines_when_none_was_read() {
                     ses: timegrapher_core::session::FigureSes::NONE,
                 })
                 .collect(),
+            stops: Vec::new(),
         };
         std::fs::write(dir.join(RESULTS_FILE), full.to_json()).unwrap();
         let readings = TakeReadings::default();

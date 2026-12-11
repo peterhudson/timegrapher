@@ -2898,6 +2898,7 @@ mod tests {
             settle_s: None,
             measure_s: None,
             positions: vec![row("DU", 2.0), row("DD", 4.0), row("CD", -6.0)],
+            stops: Vec::new(),
         };
         std::fs::write(dir.join(crate::guided::RESULTS_FILE), full.to_json()).unwrap();
         let t = crate::guided::kept_table(&full);

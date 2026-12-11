@@ -50,6 +50,7 @@ fn the_full_wind_tests_offered_are_those_from_12_to_36_hours_ago() {
                 beat_error_source: None,
                 ses: timegrapher_core::session::FigureSes::NONE,
             }],
+            stops: Vec::new(),
         };
         std::fs::write(take.join(RESULTS_FILE), f.to_json()).unwrap();
     };
@@ -95,6 +96,7 @@ fn a_full_wind_choice_says_when_and_what_it_measured() {
         settle_s: None,
         measure_s: None,
         positions: vec![row("DU")],
+        stops: Vec::new(),
     };
     assert_eq!(
         choice_text(&f, Default::default()),
@@ -1293,6 +1295,7 @@ fn an_opened_24_hour_half_shows_its_table_and_comparison() {
         wind_h: None,
         against: None,
         listened: false,
+        stops: Vec::new(),
     };
     let later = FullWind {
         began_unix: full.began_unix + 24.5 * 3600.0,
@@ -1346,6 +1349,7 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
         wind_h: None,
         against: None,
         listened: false,
+        stops: Vec::new(),
     };
     let later = FullWind {
         wind_h: Some(24.5),
@@ -1366,7 +1370,7 @@ fn an_opened_24_hour_half_shows_no_empty_table_line() {
 }
 
 /// Six positions, 10 s each, read from one synthetic watch.
-fn six_readings() -> Vec<Reading> {
+pub(super) fn six_readings() -> Vec<Reading> {
     let cfg = SynthConfig {
         duration_s: 61.0,
         rate_s_per_day: 3.0,
@@ -2238,6 +2242,7 @@ fn wound(wind_h: f64) -> Option<(FullWind, f64)> {
         settle_s: None,
         measure_s: None,
         positions: Vec::new(),
+        stops: Vec::new(),
     };
     Some((full, wind_h))
 }
@@ -2781,7 +2786,7 @@ fn a_test_of_ten_runs_its_ten_stops() {
 
 /// Ten synthetic readings in Ten's order, each 10 s of one watch, the
 /// later ones running faster.
-fn ten_readings() -> Vec<Reading> {
+pub(super) fn ten_readings() -> Vec<Reading> {
     let mut six = six_readings();
     let more: Vec<Reading> = six.iter().take(4).cloned().collect();
     six.extend(more);

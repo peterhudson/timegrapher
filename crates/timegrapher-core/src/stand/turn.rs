@@ -276,6 +276,21 @@ impl Turner {
         })
     }
 
+    /// Whether the limits Set Up gave stand `id` reach `stop`, read from
+    /// the stands' settings without opening its controller: My List
+    /// refuses typed angles as they are entered (#3062, step A1c), in the
+    /// words a turn to them would refuse them with ([`reach`]). Refused
+    /// too when the settings can't be read or Set Up hasn't given both
+    /// servos their limits. A refusal names positions in `names`.
+    pub fn reaches(id: &StandId, stop: &Stop, names: PositionNames) -> Result<(), String> {
+        let (_, store, unreadable) = load_store();
+        if let Some(e) = unreadable {
+            return Err(format!("the stands' settings can't be read: {e}"));
+        }
+        let (stand, _, _) = set_up(&store, id)?;
+        reach(&stand, stop).map_err(|e| e.in_names(names).to_string())
+    }
+
     /// The test's turn step: [`Turner::turn_to_stop`] to any stop, a named
     /// position among them, its refusal worded in the user's position
     /// names.
@@ -506,6 +521,29 @@ fn beyond(stop: &Stop, role: Role, deg: f64, limits: Limits) -> TurnError {
         need_deg: deg,
         limits,
     }
+}
+
+/// Whether `stand`'s limits reach typed angles `stop`, give or take
+/// whole turns, as [`ordered_move`] plans them: the rotation first, then
+/// the tilt, the first a limit misses refused as a turn to it is
+/// ([`TurnError::Beyond`]). A named position or a dial stop is the
+/// turn's to check, against where the stand is then.
+fn reach(stand: &Stand, stop: &Stop) -> Result<(), TurnError> {
+    let Stop::Typed {
+        tilt_deg,
+        rotation_deg,
+        ..
+    } = stop
+    else {
+        return Ok(());
+    };
+    for (role, deg) in [(Role::Rotation, *rotation_deg), (Role::Tilt, *tilt_deg)] {
+        let limits = stand.axis(role).limits();
+        if limits.place(deg).is_none() {
+            return Err(beyond(stop, role, deg, limits));
+        }
+    }
+    Ok(())
 }
 
 /// A stand's two bus IDs.

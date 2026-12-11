@@ -79,6 +79,11 @@ pub struct Settings {
     /// later one kept a list this build can't read.
     #[serde(deserialize_with = "kept_list")]
     pub positions_list: crate::guided::List,
+    /// My List's stops, in order (#3062, step A1c): named positions and
+    /// typed angles. Empty where an older app kept none, or where this
+    /// build can't read the list, so the other settings stay.
+    #[serde(deserialize_with = "kept_my_list")]
+    pub my_list: Vec<timegrapher_core::stop::Stop>,
     /// Calibres the watchmaker entered by hand, as earlier versions kept
     /// them: read once and moved to the user calibre file, never written.
     pub custom_calibres: Vec<CustomCalibre>,
@@ -273,6 +278,15 @@ fn kept_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::guided::Li
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+/// The kept My List, empty where this build can't read it (a later
+/// build's stop), so the other settings stay.
+fn kept_my_list<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<timegrapher_core::stop::Stop>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
 /// A station's kept stand, `None` where this build can't read it.
 fn kept_stand<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<StandId>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
@@ -348,6 +362,7 @@ impl Default for Settings {
             positions_measure_s: crate::guided::MEASURE_S,
             ten_positions: false,
             positions_list: crate::guided::List::Six,
+            my_list: Vec::new(),
             custom_calibres: Vec::new(),
             recent_calibres: Vec::new(),
             short_added: Vec::new(),
