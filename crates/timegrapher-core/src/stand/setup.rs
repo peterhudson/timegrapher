@@ -522,11 +522,26 @@ impl SetUp {
         speed: Speed,
         stop: &AtomicBool,
     ) -> Result<(), String> {
+        self.hold_seen(role, step_deg, speed, stop, |_| {})
+    }
+
+    /// [`SetUp::hold`], calling `seen` after each step and each wait, so
+    /// the sheet's picture of the held stand moves with it (Walter 211 on
+    /// #3145).
+    pub fn hold_seen(
+        &mut self,
+        role: Role,
+        step_deg: f64,
+        speed: Speed,
+        stop: &AtomicBool,
+        mut seen: impl FnMut(&SetUp),
+    ) -> Result<(), String> {
         // Toward a taut cable only at Slow (Norm 201).
         if self.guarded(role) && speed != Speed::Slow {
             return Err("here a held jog goes at Slow only".into());
         }
         let moved = self.jog(role, step_deg)?;
+        seen(self);
         let pressed = Instant::now();
         while pressed.elapsed() < HOLD_DELAY {
             if stop.load(Ordering::Relaxed) {
@@ -540,6 +555,7 @@ impl SetUp {
         while moving && !stop.load(Ordering::Relaxed) {
             let started = Instant::now();
             moving = self.jog(role, tick)?;
+            seen(self);
             if let Some(rest) = HOLD_TICK.checked_sub(started.elapsed()) {
                 self.bench.wait(rest);
             }

@@ -343,7 +343,19 @@ fn run(
                 role,
                 step_deg,
                 speed,
-            } => Answer::Done(s.hold(role, step_deg, speed, &stop)),
+            } => {
+                // The picture moves with the stand through the hold
+                // (Walter 211 on #3145).
+                let seen = |s: &SetUp| {
+                    if (s.angles(), s.held_angles()) != at {
+                        at = (s.angles(), s.held_angles());
+                        let _ = answers.send(Answer::At(at.0));
+                        let _ = answers.send(held(s));
+                        ctx.request_repaint();
+                    }
+                };
+                Answer::Done(s.hold_seen(role, step_deg, speed, &stop, seen))
+            }
             Ask::Match => Answer::Done(s.matched()),
             Ask::Check(role) => Answer::Done(s.check(role)),
             Ask::Seen(role, seen) => Answer::Done(s.seen(role, seen)),

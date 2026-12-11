@@ -396,3 +396,24 @@ fn a_slow_settings_write_never_loses_the_cable_wind() {
     assert!(rotation(&s) > 5.0 * tick, "{}", rotation(&s));
     assert!(kept(&p).rotation.kept_wind().is_ok());
 }
+
+/// Walter 211 on #3145: through a held jog the sheet is told where the
+/// stand is after every step, not only once it is let go.
+#[test]
+fn a_held_jog_is_seen_at_every_step() {
+    let p = scratch("hold-seen");
+    let (_bus, mut s) = matched([2048, 2048], &p);
+    s.reach_step(true);
+    let stop = AtomicBool::new(false);
+    let mut seen = Vec::new();
+    s.hold_seen(Role::Rotation, 1.0, Speed::Slow, &stop, |s| {
+        seen.push(rotation(s));
+        if seen.len() == 8 {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    })
+    .unwrap();
+    assert_eq!(seen.len(), 8);
+    assert!(seen.windows(2).all(|w| w[1] > w[0]), "{seen:?}");
+    assert_eq!(seen.last().copied(), Some(rotation(&s)));
+}
