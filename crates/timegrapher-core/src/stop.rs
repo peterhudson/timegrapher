@@ -134,6 +134,13 @@ impl Stop {
         }
     }
 
+    /// The named position the stop is, one of the ten: none for a dial
+    /// stop ([`Position::Dial`]) or typed angles. A stand turns to it by
+    /// its own ways, and a run-down cycles only through these.
+    pub fn named(&self) -> Option<Position> {
+        self.position().filter(|p| !matches!(p, Position::Dial(_)))
+    }
+
     /// Quarter hours from 12 at the top, upright; none lying flat or typed.
     fn quarters(&self) -> Option<usize> {
         match self {
