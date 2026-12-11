@@ -5,6 +5,7 @@
 
 use super::*;
 use timegrapher_core::stand::setup::{angle_words, reach, JOG_NAMES};
+use timegrapher_core::stand::wind;
 
 /// The limits as the sheet holds them, as typed: rotation then tilt, each
 /// low then high.
@@ -206,7 +207,7 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
             }
         });
     jog_controls(ui, s, &jogs(names));
-    reach_line(ui, s, idle);
+    reach_line(ui, s, idle, &rest);
     let limits = s.ends.limits();
     let said = match limits.map(|l| reach(&l, names)) {
         None => vec!["Type a number of degrees for each limit.".to_string()],
@@ -239,28 +240,65 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
 
 /// Reach (#3099, Norm 192 section 2): the person turns the rotation by
 /// hand each way until the tilt cable is just taut and presses Reach
-/// Here; Finish needs both. The words say what is kept so far.
-fn reach_line(ui: &mut egui::Ui, s: &mut StandSetup, idle: bool) {
+/// Here; Finish needs both. The words say what is kept so far, and how,
+/// while an end is missing (Hugh 169). `rest` is 6D in the user's names.
+pub(super) fn reach_line(ui: &mut egui::Ui, s: &mut StandSetup, idle: bool, rest: &str) {
     let pal = theme::pal(ui);
-    let way = |d: Option<f64>| d.map_or("not yet".to_string(), |d| format!("{d:.0}°"));
-    let words = format!(
-        "Rotation reach: anticlockwise {}, clockwise {}. Turn the stand by hand \
-         until the tilt cable is just taut, then press Reach Here; do it both ways.",
+    let words = RichText::new(reach_words(s, rest))
+        .size(12.0)
+        .color(pal.text_secondary);
+    ui.add(egui::Label::new(words).wrap());
+    if s.reach.contains(&None) {
+        let how = RichText::new(REACH_HOW)
+            .size(12.0)
+            .color(pal.text_secondary);
+        ui.add(egui::Label::new(how).wrap());
+    }
+    reach_button(ui, s, idle);
+}
+
+/// How to record the reach, while an end is missing (Hugh 169).
+const REACH_HOW: &str = "Rotate the head by hand until the tilt cable is just taut, then press \
+                         Reach Here. Do it clockwise and anticlockwise.";
+
+/// The reach recorded so far, from `rest`.
+fn reach_words(s: &StandSetup, rest: &str) -> String {
+    let way = |d: Option<f64>| {
+        d.map_or("not yet".to_string(), |d| {
+            format!("{:.0}°{}", d.round(), wind::turns_words(d))
+        })
+    };
+    format!(
+        "Reach from {rest}, as seen from the front: anticlockwise {}, clockwise {}.",
         way(s.reach[0]),
         way(s.reach[1])
-    );
-    let words = RichText::new(words).size(12.0).color(pal.text_secondary);
-    ui.add(egui::Label::new(words).wrap());
+    )
+}
+
+/// Reach Here: keep where the rotation is now as its reach that way.
+fn reach_button(ui: &mut egui::Ui, s: &mut StandSetup, idle: bool) {
+    let b = theme::secondary(ui, "Reach Here");
     if ui
-        .add_enabled(
-            idle && s.angles.is_some(),
-            theme::secondary(ui, "Reach Here"),
-        )
+        .add_enabled(idle && s.angles.is_some(), b)
         .on_hover_text("Keep where the rotation is now as how far it reaches that way")
         .clicked()
     {
         s.ask(Ask::Reach, Busy::Reaching);
     }
+}
+
+/// [`reach_line`] in one row, where the sheet is short of room (Teach):
+/// the button, then what is recorded, how in its hover.
+pub(super) fn reach_row(ui: &mut egui::Ui, s: &mut StandSetup, idle: bool, rest: &str) {
+    let pal = theme::pal(ui);
+    ui.horizontal_wrapped(|ui| {
+        reach_button(ui, s, idle);
+        let words = RichText::new(reach_words(s, rest))
+            .size(12.0)
+            .color(pal.text_secondary);
+        ui.add(egui::Label::new(words).wrap())
+            .on_hover_text(REACH_HOW);
+    });
 }
 
 /// After Finish: set up, and anything the limits miss.

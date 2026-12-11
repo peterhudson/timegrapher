@@ -623,7 +623,7 @@ pub struct Bench {
     wound: Vec<kept::Wound>,
     /// Cable winds that wait for the person's confirm: the servo and its
     /// counts from the zero.
-    confirms: Vec<(u8, i32)>,
+    confirms: Vec<kept::Wound>,
 }
 
 impl Bench {

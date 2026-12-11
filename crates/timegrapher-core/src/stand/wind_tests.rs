@@ -86,6 +86,28 @@ fn a_gap_longer_than_the_most_starts_following_again() {
     assert_eq!(f.epoch(), 2);
 }
 
+/// A laptop that slept with the port open (Felix 50 on #3118): the steady
+/// clock says 20 ms, the wall clock an hour, so the servo was not
+/// followed, and a full turn made meanwhile is never taken as no move. A
+/// wall clock set back starts again too.
+#[test]
+fn a_sleep_the_steady_clock_missed_starts_following_again() {
+    let mut f = Follower::start(2048, Duration::ZERO);
+    let slept = Stamp {
+        mono: POLL,
+        wall: POLL + Duration::from_secs(3600),
+    };
+    assert!(f.lapsed(slept));
+    assert_eq!(f.read(2048, slept), Read::Restarted);
+    let back = Stamp {
+        mono: POLL * 2,
+        wall: POLL,
+    };
+    assert!(f.lapsed(back));
+    assert_eq!(f.read(2048, back), Read::Restarted);
+    assert_eq!(f.epoch(), 2);
+}
+
 /// While driven, a read on the move's way is taken as it lies, however far
 /// (a simulated servo arrives at once); off the way the rule holds.
 #[test]
@@ -95,6 +117,11 @@ fn a_driven_read_on_the_moves_way_is_taken_as_it_lies() {
     assert_eq!(f.counts(), 3000, "up its counts, not the short way round");
     // Off the way: a bad reply is dropped as ever.
     assert_eq!(f.driven(1000, POLL * 2, 3000, 3100), Read::Dropped);
+    // Norm 195: a move from 50 up to 4040, pushed back 14° across the seam
+    // as the torque comes on, reads 3990: that is −156 counts, never +3940.
+    let mut f = Follower::start(50, Duration::ZERO);
+    assert_eq!(f.driven(3990, POLL, 50, 4040), Read::Followed(-156));
+    assert_eq!(f.counts(), 50 - 156);
 }
 
 /// A recentre moves every count the servo reads; the counts followed stay.
@@ -234,13 +261,27 @@ fn match_is_refused_nearer_a_whole_turn() {
 
 #[test]
 fn the_cable_wind_is_worded_with_its_full_turns() {
+    // Hugh 169 on #3118: "as seen from the front", the turns in brackets.
     assert_eq!(
         wind_words(370.0, "6D"),
-        "370° clockwise from 6D, 1 full turn"
+        "370° clockwise from 6D, as seen from the front (1 full turn and 10°)"
     );
-    assert_eq!(wind_words(-90.0, "6D"), "90° anticlockwise from 6D");
+    assert_eq!(
+        wind_words(-90.0, "6D"),
+        "90° anticlockwise from 6D, as seen from the front"
+    );
     assert_eq!(
         wind_words(-725.0, "12H"),
-        "725° anticlockwise from 12H, 2 full turns"
+        "725° anticlockwise from 12H, as seen from the front (2 full turns and 5°)"
     );
+    assert_eq!(
+        wind_words(360.0, "6D"),
+        "360° clockwise from 6D, as seen from the front (1 full turn)"
+    );
+    // Rounded first (Norm 195): the turns and the way are what is shown.
+    assert_eq!(
+        wind_words(359.6, "6D"),
+        "360° clockwise from 6D, as seen from the front (1 full turn)"
+    );
+    assert_eq!(wind_words(-0.3, "6D"), "0° from 6D");
 }

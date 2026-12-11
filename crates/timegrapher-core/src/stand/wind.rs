@@ -112,12 +112,30 @@ pub(crate) enum Read {
     Restarted,
 }
 
+/// When a read was taken: by the steady clock, and by the wall clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    /// Steady time since the controller opened.
+    pub(crate) mono: Duration,
+    /// Wall-clock time since the Unix epoch.
+    pub(crate) wall: Duration,
+}
+
+/// A steady time with the wall clock moving with it (tests).
+impl From<Duration> for Stamp {
+    fn from(t: Duration) -> Self {
+        Stamp { mono: t, wall: t }
+    }
+}
+
 /// One servo followed: its counts through every turn since following
 /// started (its epoch), from an origin of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Follower {
     last_raw: u16,
     last_good: Duration,
+    /// The wall-clock time of the last good read.
+    last_wall: Duration,
     counts: i64,
     epoch: u32,
     /// Lost on purpose ([`Follower::lose`]): the next read starts again.
@@ -126,10 +144,12 @@ pub(crate) struct Follower {
 
 impl Follower {
     /// Start following at raw count `raw`, read at `t`.
-    pub(crate) fn start(raw: u16, t: Duration) -> Self {
+    pub(crate) fn start(raw: u16, t: impl Into<Stamp>) -> Self {
+        let t = t.into();
         Follower {
             last_raw: raw,
-            last_good: t,
+            last_good: t.mono,
+            last_wall: t.wall,
             counts: i64::from(raw),
             epoch: 0,
             lost: false,
@@ -148,12 +168,18 @@ impl Follower {
     }
 
     /// Whether the last good read is more than [`FOLLOW_GAP_MAX`] before
-    /// `t`: the servo isn't followed now.
-    pub(crate) fn lapsed(&self, t: Duration) -> bool {
-        self.lost || t.saturating_sub(self.last_good) > FOLLOW_GAP_MAX
+    /// `t` by either clock, or the wall clock went back: the servo isn't
+    /// followed now. The wall clock counts time the computer slept, which
+    /// the steady one may not (Felix 50 on #3118).
+    pub(crate) fn lapsed(&self, t: impl Into<Stamp>) -> bool {
+        let t = t.into();
+        self.lost
+            || t.mono.saturating_sub(self.last_good) > FOLLOW_GAP_MAX
+            || t.wall < self.last_wall
+            || t.wall - self.last_wall > FOLLOW_GAP_MAX
     }
 
-    fn restart(&mut self, raw: u16, t: Duration) -> Read {
+    fn restart(&mut self, raw: u16, t: Stamp) -> Read {
         *self = Follower {
             epoch: self.epoch.wrapping_add(1),
             ..Follower::start(raw, t)
@@ -161,20 +187,22 @@ impl Follower {
         Read::Restarted
     }
 
-    fn keep(&mut self, step: i32, raw: u16, t: Duration) -> Read {
+    fn keep(&mut self, step: i32, raw: u16, t: Stamp) -> Read {
         self.counts += i64::from(step);
         self.last_raw = raw;
-        self.last_good = t;
+        self.last_good = t.mono;
+        self.last_wall = t.wall;
         Read::Followed(step)
     }
 
     /// A read of raw count `raw` at `t` (the rule in the module's header).
-    pub(crate) fn read(&mut self, raw: u16, t: Duration) -> Read {
+    pub(crate) fn read(&mut self, raw: u16, t: impl Into<Stamp>) -> Read {
+        let t = t.into();
         if self.lapsed(t) {
             return self.restart(raw, t);
         }
         let step = nearest_step(raw, self.last_raw);
-        if f64::from(step.abs()) > most_counts(t.saturating_sub(self.last_good)) {
+        if f64::from(step.abs()) > most_counts(t.mono.saturating_sub(self.last_good)) {
             return Read::Dropped;
         }
         self.keep(step, raw, t)
@@ -183,16 +211,23 @@ impl Follower {
     /// A read of raw count `raw` at `t` while the servo drives, torque on,
     /// along its counts from `from` to `goal`: one on that way is taken as
     /// it lies, any other by [`Follower::read`].
-    pub(crate) fn driven(&mut self, raw: u16, t: Duration, from: u16, goal: u16) -> Read {
+    pub(crate) fn driven(&mut self, raw: u16, t: impl Into<Stamp>, from: u16, goal: u16) -> Read {
+        let t = t.into();
         if self.lapsed(t) {
             return self.restart(raw, t);
         }
+        // The read rule first: a step the speed bound allows is the nearest
+        // one, so a back-drive across the seam counts as the few degrees it
+        // is, never as most of a turn the other way (Norm 195). Only a step
+        // too fast for any servo, which the simulated servo's arrival at
+        // once makes, is taken as the move's own way.
+        let ruled = self.read(raw, t);
         let on_way = (from.min(goal)..=from.max(goal)).contains(&raw)
             && (from.min(goal)..=from.max(goal)).contains(&self.last_raw);
-        if on_way {
-            return self.keep(i32::from(raw) - i32::from(self.last_raw), raw, t);
+        match ruled {
+            Read::Dropped if on_way => self.keep(i32::from(raw) - i32::from(self.last_raw), raw, t),
+            r => r,
         }
-        self.read(raw, t)
     }
 
     /// The servo was recentred: every count it reads moved by `shift`.
@@ -305,16 +340,37 @@ pub(crate) fn recheck(
             c
         }
     };
-    let out_of_reach = |counts: i32| {
-        reach.is_some_and(|[less, more]| {
-            let deg = deg_in(i64::from(sign * counts));
-            deg < -(less + REACH_SLOP_DEG) || deg > more + REACH_SLOP_DEG
-        })
-    };
+    let out_of_reach = |counts: i32| beyond_reach(counts, reach, sign);
     match out_of_reach(c - TURN) && out_of_reach(c + TURN) {
         true => Recheck::Known(c),
         false => Recheck::Confirm(c),
     }
+}
+
+/// Whether a cable wind of `counts` lies beyond `reach` and its slop:
+/// no hand can turn the stand there. Never, with no reach recorded.
+fn beyond_reach(counts: i32, reach: Option<[f64; 2]>, sign: i32) -> bool {
+    reach.is_some_and(|[less, more]| {
+        let deg = deg_in(i64::from(sign * counts));
+        deg < -(less + REACH_SLOP_DEG) || deg > more + REACH_SLOP_DEG
+    })
+}
+
+/// The cable winds a reading `c` counts from the zero may be, for the
+/// person to pick from (Walter 205 on #3118): `c` first, then each other
+/// turn within `reach`, nearest first; with no reach recorded, one turn
+/// each way.
+pub(crate) fn candidates(c: i32, reach: Option<[f64; 2]>, sign: i32) -> Vec<i32> {
+    let most = if reach.is_some() { 2 } else { 1 };
+    let mut out = vec![c];
+    for k in 1..=most {
+        for other in [c - k * TURN, c + k * TURN] {
+            if !beyond_reach(other, reach, sign) {
+                out.push(other);
+            }
+        }
+    }
+    out
 }
 
 /// The whole turns a cable wind of `deg` (the user's angle) is nearer
@@ -324,23 +380,43 @@ pub(crate) fn turns_off(deg: f64) -> i32 {
     (deg / 360.0).round() as i32
 }
 
-/// A rotation's cable wind in words, as seen from the front: "370°
-/// clockwise from 6D, 1 full turn" (#3099). `rest` is 6D as the user names
-/// positions.
+/// A rotation's cable wind in words, as seen from the front (#3099, Hugh
+/// 169): "90° anticlockwise from 6D, as seen from the front", or past a
+/// turn "370° clockwise from 6D, as seen from the front (1 full turn and
+/// 10°)". `rest` is 6D as the user names positions.
 pub fn wind_words(deg: f64, rest: &str) -> String {
-    let way = if deg < 0.0 {
+    // Rounded first, to the degree (#1576): the way and the turns come
+    // from what is shown (Norm 195).
+    let shown = deg.round();
+    let size = shown.abs();
+    if size == 0.0 {
+        return format!("0° from {rest}");
+    }
+    let way = if shown < 0.0 {
         "anticlockwise"
     } else {
         "clockwise"
     };
+    format!(
+        "{size}° {way} from {rest}, as seen from the front{}",
+        turns_words(size)
+    )
+}
+
+/// The full turns in `deg` (either way), in brackets after a space: " (1
+/// full turn and 10°)", " (2 full turns)"; empty under a turn.
+pub fn turns_words(deg: f64) -> String {
     let size = deg.abs().round();
-    let turns = (deg.abs() / 360.0).floor() as i64;
-    let turns_words = match turns {
-        0 => String::new(),
-        1 => ", 1 full turn".to_string(),
-        n => format!(", {n} full turns"),
-    };
-    format!("{size}° {way} from {rest}{turns_words}")
+    let turns = (size / 360.0).floor();
+    let past = size - 360.0 * turns;
+    let s = if turns == 1.0 { "" } else { "s" };
+    if turns == 0.0 {
+        String::new()
+    } else if past == 0.0 {
+        format!(" ({turns} full turn{s})")
+    } else {
+        format!(" ({turns} full turn{s} and {past}°)")
+    }
 }
 
 #[cfg(test)]

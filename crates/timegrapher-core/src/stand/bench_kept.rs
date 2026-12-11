@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::stand::store::ServoSettings;
-use crate::stand::wind::{recheck, NotKnownWhy, Recheck, WIND_WRITE_DEG};
+use crate::stand::wind::{candidates, recheck, NotKnownWhy, Recheck, WIND_WRITE_DEG};
 
 /// One servo's cable wind, followed: its follower's epoch, the followed
 /// counts at its zero, and the counts from the zero last kept.
@@ -47,42 +47,107 @@ impl Bench {
         let ids: Vec<u8> = servos.iter().map(|(s, _)| s.bus_id).collect();
         self.ctl.follow(&ids);
         for (servo, reach) in servos {
-            let id = servo.bus_id;
-            if self.wind(id).is_some() {
-                continue;
-            }
-            let (Some(zero), Ok(raw)) = (servo.zero, self.ctl.read(id)) else {
-                continue;
-            };
-            let sign = servo.direction.map_or(1, |d| d.sign());
-            let kept = servo.kept_wind();
-            self.confirms.retain(|c| c.0 != id);
-            match recheck(from_zero(raw, zero), kept, reach, sign) {
-                Recheck::Known(c) => {
-                    let _ = self.set_wind(id, c);
-                }
-                Recheck::Confirm(c) => self.confirms.push((id, c)),
-                Recheck::NotKnown(why) => {
-                    if kept.is_ok() || kept.err() != Some(why) {
-                        let _ = self.keep_servo(id, |s| s.lose_wind(why));
-                    }
-                }
+            if self.wind(servo.bus_id).is_none() {
+                let _ = self.recheck_one(&servo, reach);
             }
         }
+    }
+
+    /// Re-check one servo's reading against its kept cable wind (Norm 192,
+    /// section 3): as the bench opens, and after a gap in following (Norm
+    /// 195). A servo that doesn't answer is left as it is when the bench
+    /// opens; after a gap it isn't known.
+    fn recheck_one(
+        &mut self,
+        servo: &ServoSettings,
+        reach: Option<[f64; 2]>,
+    ) -> Result<(), String> {
+        let id = servo.bus_id;
+        let Some(zero) = servo.zero else {
+            return Ok(());
+        };
+        let raw = self.ctl.read(id).map_err(control)?;
+        let sign = servo.direction.map_or(1, |d| d.sign());
+        let kept = servo.kept_wind();
+        self.confirms.retain(|c| c.id != id);
+        match recheck(from_zero(raw, zero), kept, reach, sign) {
+            Recheck::Known(c) => self.set_wind(id, c),
+            Recheck::Confirm(c) => {
+                // Followed while it waits, so a move of the sheet's own
+                // (the Motors wiggle) carries it along (Walter 205).
+                if let Some((epoch, now)) = self.ctl.followed(id) {
+                    self.confirms.push(Wound {
+                        id,
+                        epoch,
+                        base: now - i64::from(c),
+                        written: None,
+                    });
+                }
+                Ok(())
+            }
+            Recheck::NotKnown(why) if kept.is_ok() || kept.err() != Some(why) => {
+                self.keep_servo(id, |s| s.lose_wind(why))
+            }
+            Recheck::NotKnown(_) => Ok(()),
+        }
+    }
+
+    /// After a gap in following the servo on `id`: [`Bench::recheck_one`],
+    /// and not known if it can't be read.
+    fn recheck_after_gap(&mut self, id: u8) -> Result<(), String> {
+        let found = self.zeroed().into_iter().find(|(s, _)| s.bus_id == id);
+        let Some((servo, reach)) = found else {
+            return Ok(());
+        };
+        if self.recheck_one(&servo, reach).is_err() {
+            self.keep_servo(id, |s| s.lose_wind(NotKnownWhy::LostRead))?;
+        }
+        Ok(())
     }
 
     /// The servo on `id`'s cable wind, counts from its zero, while it is
     /// followed from a known cable wind.
     pub(crate) fn wind(&self, id: u8) -> Option<i32> {
-        let w = self.wound.iter().find(|w| w.id == id)?;
+        self.followed_from(&self.wound, id)
+    }
+
+    /// The counts from its zero of the servo on `id` among `of`, while it
+    /// is followed in the same epoch.
+    fn followed_from(&self, of: &[Wound], id: u8) -> Option<i32> {
+        let w = of.iter().find(|w| w.id == id)?;
         let (epoch, counts) = self.ctl.followed(id)?;
         (epoch == w.epoch).then(|| (counts - w.base) as i32)
     }
 
     /// The cable wind the re-check found agreeing with the kept one, but
-    /// with another turn within reach: it waits for the person's confirm.
+    /// with another turn within reach: it waits for the person's confirm,
+    /// followed meanwhile.
     pub(crate) fn to_confirm(&self, id: u8) -> Option<i32> {
-        self.confirms.iter().find(|c| c.0 == id).map(|c| c.1)
+        self.followed_from(&self.confirms, id)
+    }
+
+    /// The cable winds the person may confirm for the servo on `id` (Walter
+    /// 205): the one nearest what was kept first, then each other turn
+    /// within the rotation's reach.
+    pub(crate) fn wind_choices(&self, id: u8) -> Vec<i32> {
+        let Some(c) = self.to_confirm(id) else {
+            return Vec::new();
+        };
+        let reach = self.zeroed().into_iter().find(|(s, _)| s.bus_id == id);
+        let sign = reach
+            .as_ref()
+            .and_then(|(s, _)| s.direction)
+            .map_or(1, |d| d.sign());
+        candidates(c, reach.and_then(|(_, r)| r), sign)
+    }
+
+    /// The person says the servo on `id` stands at `counts` from its zero,
+    /// one of [`Bench::wind_choices`]: it is known from here.
+    pub(crate) fn confirm_wind_as(&mut self, id: u8, counts: i32) -> Result<(), String> {
+        if !self.wind_choices(id).contains(&counts) {
+            return Err("that cable wind isn't one to confirm".into());
+        }
+        self.set_wind(id, counts)
     }
 
     /// The person confirmed that the servo on `id` looks as its kept cable
@@ -104,7 +169,7 @@ impl Bench {
         }
         let (epoch, now) = (self.ctl.followed(id))
             .ok_or_else(|| format!("servo on bus ID {id} isn't answering"))?;
-        self.confirms.retain(|c| c.0 != id);
+        self.confirms.retain(|c| c.id != id);
         self.wound.retain(|w| w.id != id);
         self.wound.push(Wound {
             id,
@@ -159,8 +224,15 @@ impl Bench {
                 }
                 None => {
                     self.wound.retain(|k| k.id != w.id);
-                    self.keep_servo(w.id, |s| s.lose_wind(NotKnownWhy::LostRead))?;
+                    self.recheck_after_gap(w.id)?;
                 }
+            }
+        }
+        let waiting: Vec<u8> = self.confirms.iter().map(|c| c.id).collect();
+        for id in waiting {
+            if self.to_confirm(id).is_none() {
+                self.confirms.retain(|c| c.id != id);
+                self.recheck_after_gap(id)?;
             }
         }
         Ok(())
@@ -177,6 +249,9 @@ impl Bench {
             Some(c) => self.keep_servo(id, |s| {
                 s.keep_wind(c, Some([c, c + travel_counts]));
             }),
+            // Waiting for the person's confirm, it is followed: the kept
+            // cable wind stands until they answer (Walter 205).
+            None if self.to_confirm(id).is_some() => Ok(()),
             None => {
                 let known = self.servo(id).is_some_and(|(role, st)| {
                     let sv = match role {
@@ -185,7 +260,7 @@ impl Bench {
                     };
                     sv.kept_wind().is_ok()
                 });
-                self.confirms.retain(|c| c.0 != id);
+                self.confirms.retain(|c| c.id != id);
                 match known {
                     true => self.keep_servo(id, |s| s.lose_wind(NotKnownWhy::UnfollowedMove)),
                     false => Ok(()),

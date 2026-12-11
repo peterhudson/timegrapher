@@ -22,11 +22,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+#[cfg(not(test))]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::feetech::{self, Bus, Torque, MAX_POSITION};
 use super::geometry::{self, Axis, Move, PlanError, Reading};
 use super::port::{self, ControllerInfo, PortError, Stream};
-use super::wind::Follower;
+use super::wind::{Follower, Stamp};
 
 /// How often a moving servo is asked whether it has arrived.
 pub(crate) const ARRIVAL_POLL: Duration = Duration::from_millis(20);
@@ -185,6 +187,9 @@ struct Clock {
     start: Instant,
     #[cfg(test)]
     now: Duration,
+    /// How far the test's wall clock is ahead of its steady one.
+    #[cfg(test)]
+    wall_ahead: Duration,
 }
 
 impl Clock {
@@ -194,15 +199,23 @@ impl Clock {
             start: Instant::now(),
             #[cfg(test)]
             now: Duration::ZERO,
+            #[cfg(test)]
+            wall_ahead: Duration::ZERO,
         }
     }
 
-    /// The time now, without moving it.
-    fn peek(&self) -> Duration {
+    /// The time now by both clocks, without moving it.
+    fn peek(&self) -> Stamp {
         #[cfg(not(test))]
-        return self.start.elapsed();
+        return Stamp {
+            mono: self.start.elapsed(),
+            wall: (SystemTime::now().duration_since(UNIX_EPOCH)).unwrap_or_default(),
+        };
         #[cfg(test)]
-        self.now
+        Stamp {
+            mono: self.now,
+            wall: self.now + self.wall_ahead,
+        }
     }
 
     /// A pause of `d` passed.
@@ -313,6 +326,13 @@ impl Controller {
     #[cfg(test)]
     pub(crate) fn skip(&mut self, d: Duration) {
         self.clock.now += d;
+    }
+
+    /// The wall clock jumps `d` ahead while the steady one stands, as
+    /// over a laptop's sleep (tests).
+    #[cfg(test)]
+    pub(crate) fn sleep_wall(&mut self, d: Duration) {
+        self.clock.wall_ahead += d;
     }
 
     /// From now on, a move stops where the servo is, its torque off, once

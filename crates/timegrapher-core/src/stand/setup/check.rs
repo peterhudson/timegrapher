@@ -102,7 +102,18 @@ pub const TILT_FREE_DEG: f64 = 360.0 - MIN_GAP_DEG;
 /// The farthest a free jog takes the rotation from 6D before its reach is
 /// recorded, degrees, either way: Check's move and one jog step (Norm 192
 /// on #3099).
-pub const UNREACHED_FREE_DEG: f64 = CHECK_DEG + JOG_STEPS_DEG[3];
+pub const UNREACHED_FREE_DEG: f64 = CHECK_DEG + LARGEST_STEP_DEG;
+
+/// The largest jog step, degrees.
+const LARGEST_STEP_DEG: f64 = JOG_STEPS_DEG[JOG_STEPS_DEG.len() - 1];
+
+const _: () = {
+    let mut i = 0;
+    while i < JOG_STEPS_DEG.len() {
+        assert!(JOG_STEPS_DEG[i] <= LARGEST_STEP_DEG);
+        i += 1;
+    }
+};
 
 /// The most steps one free move takes: a whole turn in the largest steps,
 /// and some over for steps that stop short.
@@ -275,26 +286,41 @@ pub(super) fn deg_of_counts(counts: i32) -> f64 {
 /// Why Match is refused: the servo playing `role` is followed at `deg`,
 /// nearer a whole turn than 0 (Norm 192, section 3), in the words of
 /// docs/reference/stand-vocabulary.md (sections 3 and 5a).
-pub(super) fn wound_words(role: Role, deg: f64) -> String {
+pub(super) fn wound_words(role: Role, deg: f64, rest: &str) -> String {
     let turns = super::turns_off(deg).unsigned_abs();
     let s = if turns == 1 { "" } else { "s" };
     match role {
         Role::Rotation => {
             format!(
-            "the tilt cable is wound {turns} full turn{s} {}: unwind it to 6D the way it came, \
-             then match the stand",
+            "the tilt cable is wound {turns} full turn{s} {}, as seen from the front: rotate it \
+             back to {rest} the way it came, then match the stand",
             if deg < 0.0 { "anticlockwise" } else { "clockwise" }
         )
         }
         Role::Tilt => format!(
-            "the tilt has turned {turns} full turn{s} with the clamp {}: turn it back to 6D the \
-             way it came, then match the stand",
-            if deg < 0.0 {
-                "away from you"
-            } else {
-                "toward you"
-            }
+            "the tilt has gone {turns} full turn{s} the way that takes the clamp {}: tilt it back \
+             the way it came until the dial faces the front, then match the stand",
+            clamp_way(deg)
         ),
+    }
+}
+
+/// Where a tilt of `deg` takes the clamp (stand vocabulary, section 3).
+fn clamp_way(deg: f64) -> &'static str {
+    if deg < 0.0 {
+        "away from you"
+    } else {
+        "toward you"
+    }
+}
+
+/// A tilt angle in words: "0°", or "+20°, the clamp toward you" (Hugh 169
+/// on #3099).
+pub(super) fn tilt_words(deg: f64) -> String {
+    let words = angle_words(deg);
+    match words.as_str() {
+        "0°" => words,
+        _ => format!("{words}, the clamp {}", clamp_way(deg)),
     }
 }
 
@@ -341,10 +367,10 @@ impl SetUp {
         ])
     }
 
-    /// The rotation's cable wind in words ("370° clockwise from 6D, 1 full
-    /// turn"), after Match; `rest` is 6D as the user names positions.
-    pub fn wind_words(&self, rest: &str) -> Option<String> {
-        self.angles().map(|a| wind_words(a[0], rest))
+    /// The rotation's cable wind in words, after Match.
+    #[cfg(test)]
+    pub(super) fn wind_words(&self) -> Option<String> {
+        self.angles().map(|a| wind_words(a[0], &self.rest()))
     }
 
     /// Turn the servo that plays `role` by `counts` raw counts, in steps a
@@ -461,9 +487,9 @@ impl SetUp {
         })?;
         if deg.abs() < CHECK_DEG {
             return Err(format!(
-                "turn the stand further by hand, until the tilt cable is just taut: it is \
-                 {} from 6D",
-                angle_words(deg)
+                "rotate the head further by hand, until the tilt cable is just taut: it is only \
+                 {} now",
+                wind_words(deg, &self.angles_from())
             ));
         }
         let side = usize::from(deg > 0.0);
@@ -550,10 +576,12 @@ impl SetUp {
         let [low, high] = limits.rotation;
         if low < -(less - REACH_MARGIN_DEG) || high > more - REACH_MARGIN_DEG {
             return Err(format!(
-                "Rotation: the limits must lie at least {REACH_MARGIN_DEG:.0}° inside its reach, \
-                 {} to {}.",
+                "Rotation: each limit must lie at least {REACH_MARGIN_DEG:.0}° inside the reach \
+                 ({} to {}), so from {} to {}.",
                 angle_words(-less),
-                angle_words(more)
+                angle_words(more),
+                angle_words(-(less - REACH_MARGIN_DEG)),
+                angle_words(more - REACH_MARGIN_DEG)
             ));
         }
         // After Match each servo's angle is followed through the turns: one

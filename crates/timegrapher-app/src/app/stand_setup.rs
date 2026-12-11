@@ -30,7 +30,8 @@ use timegrapher_core::session::Position;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup::{
     self, Copied, Did, Role, Roles, RolesFault, Seen, SetUp, Speed, StandLimits, TaughtRow,
-    ANTICLOCKWISE, CHECKS, CLAMP_AWAY_FROM_YOU, CLAMP_TOWARD_YOU, CLOCKWISE, JOG_STEPS_DEG,
+    WindChoice, WindQuestion, ANTICLOCKWISE, CHECKS, CLAMP_AWAY_FROM_YOU, CLAMP_TOWARD_YOU,
+    CLOCKWISE, JOG_STEPS_DEG,
 };
 
 #[path = "stand_checks.rs"]
@@ -68,8 +69,8 @@ enum Ask {
     /// Finish a stand built differently: keep its limits, put each seam
     /// in its gap.
     FinishTaught(PositionNames),
-    /// The person says the stand looks as its kept cable wind says.
-    ConfirmWind,
+    /// The person answered how the stand's kept cable wind stands.
+    ConfirmWind(WindChoice),
     /// The person turned the stand by hand to 6D (or where teaching
     /// started), the tilt cable unwound.
     ConfirmZero,
@@ -98,9 +99,9 @@ enum Answer {
     At(Option<[f64; 2]>),
     /// The positions to teach, each saved or not yet.
     Taught(Vec<TaughtRow>),
-    /// What the person is asked to confirm of the kept cable wind, if
-    /// anything (#3099).
-    Confirm(Option<String>),
+    /// What the person is asked of the kept cable winds, and each one
+    /// that isn't known, if any (#3099).
+    Winds(Option<WindQuestion>, Option<String>),
     /// The rotation's reach recorded so far, anticlockwise then
     /// clockwise from 6D.
     Reached(Result<[Option<f64>; 2], String>),
@@ -202,7 +203,9 @@ pub(crate) struct StandSetup {
     taught: Vec<TaughtRow>,
     /// What the person is asked to confirm of the kept cable wind, until
     /// they do (#3099).
-    confirm: Option<String>,
+    confirm: Option<WindQuestion>,
+    /// Each kept cable wind that isn't known, and what to do (Walter 205).
+    not_known: Option<String>,
     /// The rotation's reach, anticlockwise then clockwise from 6D, as
     /// far as it is recorded (#3099).
     pub(super) reach: [Option<f64>; 2],
@@ -224,7 +227,7 @@ const DIDS: [(Did, &str); 3] = [
 
 const MATCH_WORDS: &str = "Jog the stand until it looks like the drawing: the silver tube \
      upright, the cradle level below it, the crown in the clamp, the dial toward you with 12 at \
-     the top.";
+     the top, and the tilt cable unwound.";
 
 /// The words once It Matches keeps the zeros; `zero` is 6D as the user
 /// names positions.
@@ -253,7 +256,7 @@ fn run(
     stop: Arc<AtomicBool>,
     ctx: egui::Context,
 ) {
-    let mut s = match SetUp::open(&id) {
+    let mut s = match SetUp::open(&id, names) {
         Ok(s) => s,
         Err(e) => {
             let _ = answers.send(Answer::Opened(Err(e)));
@@ -269,7 +272,7 @@ fn run(
         limits: s.kept_limits(),
     });
     let _ = answers.send(Answer::WasTaught(s.is_taught()));
-    let _ = answers.send(Answer::Confirm(s.wind_to_confirm(names)));
+    let _ = answers.send(Answer::Winds(s.wind_question(), s.wind_not_known()));
     let kept = s.kept_reach().map_or([None; 2], |r| r.map(Some));
     let _ = answers.send(Answer::Reached(Ok(kept)));
     let _ = answers.send(Answer::Opened(Ok(s.servos())));
@@ -312,7 +315,7 @@ fn run(
             Ask::BuiltDifferently => Answer::Done(s.built_differently()),
             Ask::Teach(p) => Answer::Done(s.teach(p)),
             Ask::FinishTaught(names) => Answer::Finished(s.finish_taught(names)),
-            Ask::ConfirmWind => Answer::Done(s.confirm_wind()),
+            Ask::ConfirmWind(choice) => Answer::Done(s.confirm_wind_as(&choice)),
             Ask::ConfirmZero => Answer::Done(s.confirm_zero()),
             Ask::Reach => Answer::Reached(s.reach_here()),
         };
@@ -320,6 +323,7 @@ fn run(
         if answers.send(answer).is_err()
             || answers.send(Answer::At(s.angles())).is_err()
             || answers.send(Answer::Taught(s.taught())).is_err()
+            || (answers.send(Answer::Winds(s.wind_question(), s.wind_not_known()))).is_err()
         {
             break;
         }
@@ -388,6 +392,7 @@ impl StandSetup {
             differently: false,
             taught: Vec::new(),
             confirm: None,
+            not_known: None,
             reach: [None; 2],
         };
         (sheet, asked, answered)
@@ -462,8 +467,9 @@ impl StandSetup {
                     self.taught = rows;
                     self.busy = was;
                 }
-                Answer::Confirm(words) => {
-                    self.confirm = words;
+                Answer::Winds(question, not_known) => {
+                    self.confirm = question;
+                    self.not_known = not_known;
                     self.busy = was;
                 }
                 Answer::Reached(Ok(reach)) => {
@@ -817,32 +823,49 @@ impl TimegrapherApp {
 /// Asked when the sheet opens, while the person hasn't answered (#3099,
 /// Norm 192 section 3): the kept cable wind agrees with where the servos
 /// read, but another turn is within reach, so the person says whether the
-/// stand looks like that, or turns it by hand to 6D and says so.
+/// stand looks like that, or rotates it by hand to 6D (on a stand built
+/// differently, to where teaching started) and says so. Core words the
+/// question.
 fn confirm_line(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
-    let Some(words) = s.confirm.clone() else {
+    if s.confirm.is_none() && s.not_known.is_none() {
         return;
-    };
-    let rest = setup::rest_name(names);
-    ui.add(
-        egui::Label::new(format!(
-            "Set Up last saw the stand at {words}. Does it look like that?"
-        ))
-        .wrap(),
-    );
+    }
+    if let Some(words) = s.not_known.clone() {
+        ui.add(egui::Label::new(words).wrap());
+    }
     let idle = s.busy.is_none() && s.servos.is_some();
-    ui.horizontal(|ui| {
-        if ui
-            .add_enabled(idle, theme::secondary(ui, "It Looks Like That"))
-            .on_hover_text("Go on from the turns Set Up kept")
-            .clicked()
-        {
-            s.ask(Ask::ConfirmWind, Busy::Confirming);
+    let choices = s.confirm.clone().map_or(Vec::new(), |q| {
+        ui.add(egui::Label::new(q.words).wrap());
+        q.choices
+    });
+    ui.horizontal_wrapped(|ui| {
+        // Each answer a button (Walter 205): for the rotation, each turn
+        // within its reach.
+        for choice in choices {
+            if ui
+                .add_enabled(idle, theme::secondary(ui, &choice.label))
+                .on_hover_text("Go on from this cable wind")
+                .clicked()
+            {
+                s.ask(Ask::ConfirmWind(choice), Busy::Confirming);
+            }
         }
-        let unwound = format!("It's at {rest}, Cable Unwound");
+        // Hugh 169: a stand built differently goes back to where teaching
+        // started, not to 6D.
+        let (unwound, place) = match s.differently {
+            true => (
+                "It's Where Teaching Started, Cable Unwound".to_string(),
+                "where teaching started".to_string(),
+            ),
+            false => {
+                let rest = setup::rest_name(names);
+                (format!("It's at {rest}, Cable Unwound"), rest)
+            }
+        };
         if ui
             .add_enabled(idle, theme::secondary(ui, &unwound))
             .on_hover_text(format!(
-                "You turned it by hand to {rest}, with the tilt cable wrapped round nothing"
+                "You rotated it by hand to {place}, with the tilt cable wrapped round nothing"
             ))
             .clicked()
         {
