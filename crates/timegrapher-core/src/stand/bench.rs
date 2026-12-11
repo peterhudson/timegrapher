@@ -257,6 +257,10 @@ pub struct ServoRow {
     faults: Vec<&'static str>,
     /// `rotation` or `tilt` when a stand in the store has this servo.
     role: Option<&'static str>,
+    /// The stand's rotation cable wind, on its rotation servo's row once
+    /// matched (#3099); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cable_wind: Option<kept::WindRow>,
     /// Whether that stand has set it up (direction, zero, limits).
     set_up: bool,
     /// The angle inside its limits, degrees; null when not set up or in
@@ -291,6 +295,9 @@ impl fmt::Display for ServoRow {
         }
         if !self.faults.is_empty() {
             write!(f, ", faults: {}", self.faults.join(", "))?;
+        }
+        if let Some(w) = &self.cable_wind {
+            write!(f, "\n  {w}")?;
         }
         Ok(())
     }
@@ -624,6 +631,9 @@ pub struct Bench {
     /// Cable winds that wait for the person's confirm: the servo and its
     /// counts from the zero.
     confirms: Vec<kept::Wound>,
+    /// Jogs and moves of a matched stand wait on its rotation's cable
+    /// wind (#3099): all but Set Up's own.
+    pub(super) guarded: bool,
 }
 
 impl Bench {
@@ -647,6 +657,7 @@ impl Bench {
             store_error,
             wound: Vec::new(),
             confirms: Vec::new(),
+            guarded: true,
         };
         bench.follow_stands();
         Ok(bench)
@@ -665,6 +676,7 @@ impl Bench {
             store_error: None,
             wound: Vec::new(),
             confirms: Vec::new(),
+            guarded: false,
         };
         b.reload(store);
         b
@@ -792,6 +804,9 @@ impl Bench {
                 torque_on,
                 faults: faults(status),
                 role: role.map(role_name),
+                cable_wind: (role == Some(Role::Rotation))
+                    .then(|| self.wind_row(id))
+                    .flatten(),
                 set_up: axis.is_some(),
                 angle_deg,
                 outside,
@@ -879,8 +894,20 @@ impl Bench {
         Ok((present, mv))
     }
 
+    /// Refused while guarded and the rotation cable wind of the stand
+    /// with a servo on `id` isn't known, in `timegrapher stand`'s words.
+    fn guard(&self, id: u8) -> Result<(), String> {
+        if !self.guarded {
+            return Ok(());
+        }
+        let rest = super::setup::rest_name(crate::position_names::PositionNames::HourDown);
+        self.wind_refusal(id, &rest, "with `timegrapher stand wind`")
+    }
+
     /// Jog the servo on `id` by `step_deg` and switch its torque off.
+    /// Refused, guarded, while its stand's rotation cable wind isn't known.
     pub fn jog(&mut self, id: u8, step_deg: f64) -> Result<Moved, String> {
+        self.guard(id)?;
         let (present, mv) = self.plan_jog(id, step_deg)?;
         let row = self.make(id, present, &mv, Pace::Top)?;
         Ok(self.moved(None, 0, vec![row]))
@@ -1082,6 +1109,7 @@ impl Bench {
     pub fn move_to(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {
         self.need_store()?;
         let s = self.stand_for(id)?.clone();
+        self.guard(s.rotation.bus_id)?;
         let stand = s.stand().expect("stand_for gives a stand set up");
         let ids = Ids {
             tilt: s.tilt.bus_id,
@@ -1393,6 +1421,7 @@ fn pick(infos: &[ControllerInfo], which: Option<&str>) -> Result<ControllerInfo,
 
 #[path = "bench_kept.rs"]
 mod kept;
+pub use kept::{WindConfirm, WindRow, Winds};
 
 #[cfg(test)]
 #[path = "bench_tests.rs"]

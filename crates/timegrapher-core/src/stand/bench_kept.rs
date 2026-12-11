@@ -11,8 +11,13 @@
 //! until Set Up's Match (an eye confirmation of 6D) sets it again.
 
 use super::*;
+use crate::position_names::PositionNames;
+use crate::stand::setup;
 use crate::stand::store::ServoSettings;
-use crate::stand::wind::{candidates, nearest_turn, recheck, NotKnownWhy, Recheck, WIND_WRITE_DEG};
+use crate::stand::wind::{
+    candidates, nearest_turn, recheck, whole_counts, wind_words, NotKnownWhy, Recheck,
+    WIND_AGREE_DEG, WIND_WRITE_DEG,
+};
 
 /// One servo's cable wind, followed: its follower's epoch, the followed
 /// counts at its zero, and the counts from the zero last kept.
@@ -311,5 +316,236 @@ impl Drop for Bench {
     /// The port is let go: each cable wind followed is kept as it is.
     fn drop(&mut self) {
         let _ = self.keep_winds(true);
+    }
+}
+
+/// A stand's rotation cable wind as `timegrapher stand wind` and `stand
+/// read` show it (#3099).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct WindRow {
+    /// The rotation servo's bus ID.
+    bus_id: u8,
+    /// `known`, `to_confirm` (it agrees with what was kept, but another
+    /// turn is within reach) or `not_known`.
+    state: &'static str,
+    /// The cable wind, degrees from 6D through every full turn, clockwise
+    /// as seen from the front positive: known, or as last seen when to
+    /// confirm; null when not known.
+    angle_deg: Option<f64>,
+    /// Why it isn't known; null otherwise.
+    why: Option<&'static str>,
+    /// What it may be, to confirm one (`stand wind --confirm`), degrees:
+    /// empty unless to confirm.
+    choices_deg: Vec<f64>,
+}
+
+impl WindRow {
+    /// Whether moves may go ahead (Norm 192's follow-up ruling: on the
+    /// rotation's cable wind alone).
+    pub(crate) fn known(&self) -> bool {
+        self.state == "known"
+    }
+}
+
+impl fmt::Display for WindRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let rest = setup::rest_name(PositionNames::HourDown);
+        let at = |d: f64| wind_words(d, &rest);
+        write!(f, "Rotation (bus ID {}): ", self.bus_id)?;
+        match (self.state, self.angle_deg) {
+            ("known", Some(d)) => write!(f, "the tilt cable's wind is {}", at(d)),
+            ("to_confirm", Some(d)) => {
+                let others: Vec<String> = (self.choices_deg.iter().skip(1))
+                    .map(|c| format!("{c:.0}"))
+                    .collect();
+                write!(
+                    f,
+                    "last seen at {}; another turn is within reach. Say how the tilt cable is \
+                     wound with --confirm {d:.0}, or one of {}",
+                    at(d),
+                    others.join(", ")
+                )
+            }
+            _ => write!(
+                f,
+                "the tilt cable's wind isn't known ({}): rotate the head by hand back to {rest} \
+                 the way it came, with the tilt cable wrapped round nothing, then run it again \
+                 with --at-6d",
+                self.why.unwrap_or("it was never set")
+            ),
+        }
+    }
+}
+
+/// The stands' cable winds on one controller, and what was confirmed.
+#[derive(Debug, Serialize)]
+pub struct Winds {
+    controller: String,
+    /// `seen` or `at_6d` when this command confirmed it; null otherwise.
+    confirmed: Option<&'static str>,
+    servos: Vec<WindRow>,
+}
+
+impl fmt::Display for Winds {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.controller)?;
+        if self.servos.is_empty() {
+            write!(f, "\nNo stand on it has been matched yet (Set Up).")?;
+        }
+        for s in &self.servos {
+            write!(f, "\n{s}")?;
+        }
+        Ok(())
+    }
+}
+
+/// What `timegrapher stand wind` confirms.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WindConfirm {
+    /// Show it, confirming nothing.
+    Show,
+    /// The person sees the tilt cable wound as this cable wind, degrees
+    /// (one of [`WindRow`]'s choices, to the degree).
+    Seen(f64),
+    /// The person rotated the head by hand to 6D, the tilt cable wrapped
+    /// round nothing: both cable winds are 0.
+    AtRest,
+}
+
+impl Bench {
+    /// The rotation's cable wind of the stand whose servo is on `id`, as
+    /// [`WindRow`] shows it; None when that servo isn't in a stand with
+    /// its zeros.
+    pub(crate) fn wind_row(&self, id: u8) -> Option<WindRow> {
+        let (_, stand) = self.servo(id)?;
+        let servo = &stand.rotation;
+        servo.zero?;
+        let rid = servo.bus_id;
+        let angle = |c: i32| servo.angle_of(c);
+        let row = |state, angle_deg, why, choices_deg| WindRow {
+            bus_id: rid,
+            state,
+            angle_deg,
+            why,
+            choices_deg,
+        };
+        Some(match (self.wind(rid), self.to_confirm(rid)) {
+            (Some(c), _) => row("known", angle(c), None, Vec::new()),
+            (None, Some(c)) => {
+                let choices = (self.wind_choices(rid).into_iter())
+                    .filter_map(angle)
+                    .map(f64::round)
+                    .collect();
+                row("to_confirm", angle(c), None, choices)
+            }
+            (None, None) => {
+                let why = servo.kept_wind().err().unwrap_or(NotKnownWhy::LostRead);
+                row("not_known", None, Some(why.words()), Vec::new())
+            }
+        })
+    }
+
+    /// Refused while the rotation's cable wind of the stand whose servo is
+    /// on `id` isn't known (Norm 192, and its follow-up: moves wait on the
+    /// rotation alone), in words that say what to do: `how` is where the
+    /// person answers ("in Set Up"). A servo in no matched stand moves.
+    pub(crate) fn wind_refusal(&self, id: u8, rest: &str, how: &str) -> Result<(), String> {
+        let Some(row) = self.wind_row(id).filter(|r| !r.known()) else {
+            return Ok(());
+        };
+        Err(match row.angle_deg {
+            Some(d) => format!(
+                "the stand was last seen at {}, and another turn is within its reach: say how \
+                 the tilt cable is wound {how} first",
+                wind_words(d, rest)
+            ),
+            None => format!(
+                "the tilt cable's wind isn't known ({}): rotate the head by hand back to {rest} \
+                 the way it came, with the tilt cable wrapped round nothing, and say so {how} \
+                 first",
+                row.why.unwrap_or("it was never set")
+            ),
+        })
+    }
+
+    /// `timegrapher stand wind`: each matched stand's rotation cable wind
+    /// (or the one with a servo on `id`), confirming it as `how` says.
+    pub fn winds(&mut self, how: WindConfirm, id: Option<u8>) -> Result<Winds, String> {
+        self.need_store()?;
+        let stands: Vec<StandSettings> = (self.stands.iter())
+            .filter(|s| s.rotation.zero.is_some())
+            .filter(|s| id.is_none_or(|i| s.rotation.bus_id == i || s.tilt.bus_id == i))
+            .cloned()
+            .collect();
+        let confirmed = match how {
+            WindConfirm::Show => None,
+            _ => {
+                let [s] = stands.as_slice() else {
+                    return Err(match stands.len() {
+                        0 => "no stand on this controller has been matched (Set Up)".into(),
+                        _ => "several stands are matched: say which with --id".into(),
+                    });
+                };
+                self.confirm_as(s, how)?;
+                Some(match how {
+                    WindConfirm::AtRest => "at_6d",
+                    _ => "seen",
+                })
+            }
+        };
+        Ok(Winds {
+            controller: self.info.port.clone(),
+            confirmed,
+            servos: (stands.iter())
+                .filter_map(|s| self.wind_row(s.rotation.bus_id))
+                .collect(),
+        })
+    }
+
+    fn confirm_as(&mut self, s: &StandSettings, how: WindConfirm) -> Result<(), String> {
+        let rid = s.rotation.bus_id;
+        match how {
+            WindConfirm::Show => Ok(()),
+            WindConfirm::Seen(deg) => {
+                let pick = (self.wind_choices(rid).into_iter()).find(|c| {
+                    s.rotation
+                        .angle_of(*c)
+                        .is_some_and(|a| (a - deg).abs() < 0.5)
+                });
+                let c = pick.ok_or_else(|| match self.to_confirm(rid) {
+                    Some(_) => format!("{deg}° isn't one of the cable winds to confirm"),
+                    None => "there is no cable wind to confirm".to_string(),
+                })?;
+                self.set_wind(rid, c)
+            }
+            WindConfirm::AtRest => self.confirm_zero(s).map_err(|role| {
+                format!(
+                    "the {} servo doesn't read as it did at 6D: match the stand again in Set Up",
+                    role_name(role)
+                )
+            }),
+        }
+    }
+
+    /// The person rotated the head by hand to 6D (or where teaching
+    /// started), the tilt cable wrapped round nothing: each cable wind of
+    /// stand `s` is 0. Each reading must lie within [`WIND_AGREE_DEG`] of its
+    /// zero, give or take whole turns; if not, the kept zero is stale
+    /// (Norm 192, section 3), and the servo that doesn't is given.
+    pub(crate) fn confirm_zero(&mut self, s: &StandSettings) -> Result<(), Role> {
+        let turn = i32::from(geometry::COUNTS_PER_TURN);
+        let servos = [(Role::Rotation, &s.rotation), (Role::Tilt, &s.tilt)];
+        for (role, servo) in servos {
+            let zero = servo.zero.ok_or(role)?;
+            let raw = self.read_one(servo.bus_id).map_err(|_| role)?;
+            let from_zero = (i32::from(raw) - i32::from(zero)).rem_euclid(turn);
+            if nearest_turn(from_zero, 0).abs() > whole_counts(WIND_AGREE_DEG) {
+                return Err(role);
+            }
+        }
+        for (role, servo) in servos {
+            self.set_wind(servo.bus_id, 0).map_err(|_| role)?;
+        }
+        Ok(())
     }
 }

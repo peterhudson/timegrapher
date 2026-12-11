@@ -53,7 +53,7 @@ use super::bench::{load_store, Bench};
 use super::geometry::{ways, Direction, REST};
 use super::port;
 use super::store::{ServoSettings, StandId, StandSettings, StandStore};
-use super::wind::{nearest_turn, turns_off, whole_counts, wind_words, NotKnownWhy, WIND_AGREE_DEG};
+use super::wind::{turns_off, wind_words, NotKnownWhy};
 use crate::position_names::PositionNames;
 
 pub use super::geometry::Role;
@@ -272,6 +272,9 @@ impl SetUp {
     }
 
     fn on(mut bench: Bench, id: StandId, store: PathBuf) -> SetUp {
+        // Set Up rules its own moves while a cable wind isn't known: the
+        // Match step's jogs go, Check, Reach and Finish wait (Norm 195).
+        bench.guarded = false;
         bench.reload(&store);
         bench.follow_stands();
         let mut s = SetUp {
@@ -649,26 +652,15 @@ impl SetUp {
     /// matched again instead (Norm 192, section 3).
     pub fn confirm_zero(&mut self) -> Result<(), String> {
         let s = self.roles_kept()?;
-        let turn = i32::from(super::geometry::COUNTS_PER_TURN);
-        let mut ids = Vec::new();
-        for (role, servo) in [(Role::Rotation, &s.rotation), (Role::Tilt, &s.tilt)] {
-            let zero = servo
-                .zero
-                .ok_or("match the stand to the drawing first (Match)")?;
-            let raw = self.bench.raw(servo.bus_id)?;
-            let from_zero = (i32::from(raw) - i32::from(zero)).rem_euclid(turn);
-            if nearest_turn(from_zero, 0).abs() > whole_counts(WIND_AGREE_DEG) {
-                return Err(format!(
-                    "the {} doesn't read as it did there: match the stand again (Match)",
-                    check::role_words(role).to_lowercase()
-                ));
-            }
-            ids.push(servo.bus_id);
+        if s.rotation.zero.is_none() || s.tilt.zero.is_none() {
+            return Err("match the stand to the drawing first (Match)".into());
         }
-        for id in ids {
-            self.bench.set_wind(id, 0)?;
-        }
-        Ok(())
+        self.bench.confirm_zero(&s).map_err(|role| {
+            format!(
+                "the {} doesn't read as it did there: match the stand again (Match)",
+                check::role_words(role).to_lowercase()
+            )
+        })
     }
 }
 
