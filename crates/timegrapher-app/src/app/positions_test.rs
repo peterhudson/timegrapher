@@ -479,13 +479,13 @@ impl TimegrapherApp {
         }
     }
 
-    /// The Positions menu's button: the next list's name, My List with
+    /// The Positions menu's button: the next list's 6 or 10, My List with
     /// the count of the stops it runs: a running test's, a 24 hour half's
     /// kept stops, else My List's now (Hugh 168).
     pub(super) fn positions_menu_label(&self) -> String {
         let (list, half) = self.next_list();
         if list != guided::List::Mine {
-            return list.name().to_string();
+            return list.digits().to_string();
         }
         let running = (self.bench.test.guided.as_ref())
             .filter(|t| t.kind == guided::Kind::Positions && t.readings.is_none())
@@ -519,7 +519,7 @@ impl TimegrapherApp {
                 .wrap_mode(egui::TextWrapMode::Extend)
                 .show_ui(ui, |ui| {
                     for l in guided::List::ALL {
-                        ui.selectable_value(&mut pick, l, l.name())
+                        ui.selectable_value(&mut pick, l, l.digits())
                             .on_hover_text(l.hint(names));
                     }
                     let can = self.my_list.why_not().is_none();

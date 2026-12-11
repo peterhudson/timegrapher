@@ -302,7 +302,7 @@ impl List {
     /// The lists the app gives; My List is the user's.
     pub const ALL: [List; 2] = [List::Six, List::Ten];
 
-    /// Its name in the Positions menu.
+    /// Its name in words, as the help and New Take say it.
     pub fn name(self) -> &'static str {
         match self {
             List::Six => "Six",
@@ -311,10 +311,10 @@ impl List {
         }
     }
 
-    /// Its count in digits, as the Current Position card's 6 | 10 says
-    /// it. The Positions menu shows names since step A1c (Hugh 168); A1b's
-    /// test of the lists still reads it.
-    #[cfg(test)]
+    /// Its label in the Positions menu, its count in digits as the
+    /// Current Position card's 6 | 10 says it: one word for each choice,
+    /// and the row keeps to 1000 pt on 10 (Hugh 168). Words in a sentence
+    /// use [`List::name`].
     pub fn digits(self) -> &'static str {
         match self {
             List::Six => "6",

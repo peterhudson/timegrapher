@@ -25,8 +25,9 @@ pub(super) const ALREADY_IN: &str = "Already in the list";
 pub(super) const EMPTY: &str = "My List has no stops yet: Edit My List… adds them";
 /// The My List choice's hover and the sheet's second line, where the
 /// settings hold a list this build can't read (Felix 49).
-pub(super) const UNREAD: &str = "My List was kept by a later version of the app and can't be read \
-     here: it stays as it was until you save a list here";
+pub(super) const UNREAD: &str =
+    "My List was saved by a later version of the app and can't be read \
+     here. Saving a list here replaces it.";
 /// The My List choice's hover, greyed, with typed angles in the list.
 pub(super) const TYPED_NOT_YET: &str =
     "My List holds typed angles, which a Positions Test can't measure yet";

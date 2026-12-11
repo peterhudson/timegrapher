@@ -294,16 +294,16 @@ fn my_list_is_kept_in_the_settings() {
     assert!(back.my_list.stops.is_empty());
 }
 
-/// The menu's button names the list the next test runs: Six or Ten, or
+/// The menu's button names the list the next test runs: 6 or 10, or
 /// My List with the count of the stops it runs. A 24 hour half shows its
 /// full-wind test's kept count, not My List's now (Hugh 168's break case:
 /// My List of CU, DU, CR, then changed to five stops).
 #[test]
 fn the_menu_shows_the_count_the_next_test_runs() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
-    assert_eq!(app.positions_menu_label(), "Six");
+    assert_eq!(app.positions_menu_label(), "6");
     app.bench.test.positions_list = guided::List::Ten;
-    assert_eq!(app.positions_menu_label(), "Ten");
+    assert_eq!(app.positions_menu_label(), "10");
     let three: Vec<Stop> = [Position::CrownUp, Position::DialUp, Position::CrownRight]
         .iter()
         .map(|p| p.core().into())
