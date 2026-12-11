@@ -264,7 +264,11 @@ impl Bench {
     /// Before a planned move of the servo on `id` by `travel_counts`: keep
     /// its start and goal ([`ServoSettings::moving`]) if its cable wind is
     /// known; if it isn't, the move leaves the kept cable wind not known.
-    pub(super) fn before_move(&mut self, id: u8, travel_counts: i32) -> Result<(), String> {
+    pub(in crate::stand) fn before_move(
+        &mut self,
+        id: u8,
+        travel_counts: i32,
+    ) -> Result<(), String> {
         if travel_counts == 0 || self.servo(id).is_none() {
             return Ok(());
         }
