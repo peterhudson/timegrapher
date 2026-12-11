@@ -88,9 +88,9 @@
      "defaults": 0
     },
     "crates/timegrapher-app/src/app/stand_cables.rs": {
-     "bounds": 6,
+     "bounds": 5,
      "comparisons": 1,
-     "constants": 14,
+     "constants": 11,
      "defaults": 0
     },
     "crates/timegrapher-app/src/app/stand_drawing.rs": {
@@ -305,9 +305,9 @@
     }
    },
    "total": {
-    "bounds": 113,
+    "bounds": 112,
     "comparisons": 93,
-    "constants": 126,
+    "constants": 123,
     "defaults": 2
    }
   },
