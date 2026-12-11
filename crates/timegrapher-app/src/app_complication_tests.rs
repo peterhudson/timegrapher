@@ -961,6 +961,8 @@ fn new_take_rows_keep_every_name_and_caption_whole() {
     let row = |ui: &egui::Ui, window: f32| watches::new_take_row(ui, &names, tiles(side(window)));
     let _ = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
+            // All six whole in one row at 2560 (Hugh 166, #3062).
+            assert_eq!(row(ui, 2560.0), 6, "2560");
             assert_eq!(row(ui, 1280.0), 3, "1280");
             assert_eq!(row(ui, 1000.0), 3, "1000");
             assert_eq!(row(ui, 800.0), 3, "800");

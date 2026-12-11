@@ -103,7 +103,7 @@ pub fn plan_row(
     let name = std::mem::take(&mut cells[1]);
     let name = ui
         .painter()
-        .layout(name, font.clone(), pal.text, (widths[1] - 18.0).max(24.0));
+        .layout(name, font.clone(), pal.text, (widths[1] - 18.0).max(0.0));
     let h = TAKE_ROW_H.max(name.size().y + 10.0);
     let (whole, r) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     let rect = egui::Rect::from_min_size(whole.min, Vec2::new(w, TAKE_ROW_H));
