@@ -73,8 +73,9 @@ const NOT_YET: &str = "Not yet";
 /// The words once a stand built differently is finished.
 const TAUGHT_FINISHED_WORDS: &str = "The positions saved are kept. The stand is set up.";
 
-/// The rows' height in the sheet: a short window scrolls them.
-const ROWS_H: f32 = 250.0;
+/// The rows' height in the sheet: a short window scrolls them. Less the
+/// Reach row's height (#3099), so the sheet still fits 800 x 600.
+const ROWS_H: f32 = 220.0;
 
 /// The width of a row's position name.
 const NAME_W: f32 = 70.0;
@@ -120,8 +121,11 @@ pub(super) fn teach_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionN
         .color(pal.text_secondary);
     ui.add(egui::Label::new(words).wrap());
     jog_controls(ui, s, &teach_jogs());
-    ui.add_space(4.0);
     let idle = s.busy.is_none();
+    // A stand built differently records its reach the same way (Norm 195
+    // on #3099): the rotation's free jog stops near its start until then.
+    super::checks::reach_row(ui, s, idle, "where teaching started");
+    ui.add_space(4.0);
     let mut save = None;
     theme::scroll(egui::ScrollArea::vertical())
         .id_salt("taught positions")
