@@ -420,7 +420,10 @@ jobs:
     # Already tested step); test-macos-result then says where.
     if: ${{ needs.mode.outputs.full == 'true' && needs.mode.outputs.macos_tested_at == '' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # 60 minutes, not 45 (#3130), as the Windows halves: on 11 Dec #3132's
+    # macOS 2/2 was cancelled at 45 with a full cache hit and its tests still
+    # finishing, with no test hung.
+    timeout-minutes: 60
     # Where test-macos-result runs (the Summary runner step).
     outputs:
       summary_runner: ${{ steps.summary.outputs.quick }}
