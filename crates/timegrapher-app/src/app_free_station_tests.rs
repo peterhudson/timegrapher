@@ -685,6 +685,11 @@ fn listen_is_refused_for_a_watch_another_station_listens_to() {
     // The first station's tab, listening, doesn't keep the refusal said.
     app.show_bench(0);
     assert_eq!(app.message, None);
+    assert_eq!(
+        app.listen_refused(),
+        None,
+        "Station 1 isn't refused by its own listening"
+    );
     app.show_bench(1);
     // Seiko picked back on the second station isn't refused: Listen goes
     // on to open its input (none in a test, so that says it can't).
