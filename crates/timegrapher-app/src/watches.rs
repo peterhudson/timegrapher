@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use timegrapher_core::figure_text::true_minus;
 use timegrapher_core::library::{length_text, size_text, Reading, TakeTest};
 use timegrapher_core::library::{Field, FieldKind, FromCalibre, Library, Take, Watch, WatchEntry};
+use timegrapher_core::plan::takes::TakesRow;
+use timegrapher_core::plan::words;
 use timegrapher_core::session::Position;
 
 pub const HELP: &[&str] = &[
@@ -30,7 +32,8 @@ pub const HELP: &[&str] = &[
     "- Its calibre, lift angle and beat rate set up each new take of it, and can be changed \
      for one take without changing the watch.",
     "- Pick a watch, then Listen, Positions Test, Dynamic Poise Test, Power Reserve Test or \
-     Complication Test: each is a new take on the microphone, saved into the watch when it stops.",
+     Complication Test: each is a new take on the microphone, saved into the watch when it stops. \
+     Test Plan runs a saved plan's steps one after another on a stand, each step its own take.",
     "## Photos",
     "- Add Photos… copies photos of the picked watch into its folder, each kept as it is \
      (JPEG, PNG, TIFF, or HEIC as an iPhone takes them).",
@@ -41,6 +44,8 @@ pub const HELP: &[&str] = &[
     "## Takes",
     "- Each take is a row of the Takes table: when it started, its positions, its length, its \
      own reading as the command line reads it, and the space it uses.",
+    "- A test plan's takes are grouped under one row: when it started, the plan's name and how \
+     many steps are done. Click the row to show or hide them.",
     "- The reading is worked out the first time it is shown, then kept.",
     "- Clicking a row picks it. Open, at the right of the Takes title, or a double click opens \
      it on the Bench, and the take already on show is not read again.",
@@ -584,6 +589,14 @@ pub enum TakeAction {
     SetWind(PathBuf, Option<f64>),
     /// Note…: open the Take Note window on this take (#2222).
     Note(PathBuf),
+    /// Show (`open`) or hide a plan run's takes under its row (A8); hiding
+    /// the picked take drops the pick (`drop_pick`), so Open never acts on
+    /// a row out of sight.
+    ShowPlan {
+        run: String,
+        open: bool,
+        drop_pick: bool,
+    },
 }
 
 /// What the takes list needs besides the watch: the other watches (id,
@@ -605,6 +618,11 @@ pub struct TakesContext<'a> {
     pub writing: Option<&'a std::path::Path>,
     /// The takes' own readings, as far as they are worked out.
     pub readings: &'a TakeReadings,
+    /// The plan runs whose takes are shown under their row (A8), by id;
+    /// the ones a bench runs now; and now, Unix seconds, for their words.
+    pub plans_open: &'a std::collections::BTreeSet<String>,
+    pub plans_running: &'a [String],
+    pub now_unix: f64,
 }
 
 impl TakesContext<'_> {
@@ -621,6 +639,11 @@ impl TakesContext<'_> {
         self.writing == Some(dir)
     }
 }
+
+/// No plan run shown open: a [`TakesContext`] for a test.
+#[cfg(test)]
+pub(crate) static NO_PLANS_OPEN: std::collections::BTreeSet<String> =
+    std::collections::BTreeSet::new();
 
 pub use crate::take_readings::poise_rows::PoiseRow;
 pub use crate::take_readings::{TakeReading, TakeReadings};
@@ -773,16 +796,17 @@ pub fn new_take_buttons(
     new_take_tiles(ui, names, why, None)
 }
 
-/// A question a New Take button asks before it starts: the button's
-/// index, and the menu's contents, which say whether a pick was made
-/// (the menu then closes).
-pub type NewTakeAsk<'a> = (usize, &'a mut dyn FnMut(&mut egui::Ui) -> bool);
+/// A question New Take buttons ask before they start: the buttons'
+/// indices, and the menu's contents for the button of that index, which
+/// say whether a pick was made (the menu then closes).
+pub type NewTakeAsk<'a> = (&'a [usize], &'a mut dyn FnMut(usize, &mut egui::Ui) -> bool);
 
 /// New Take's buttons (name, hover, caption), equal, each with its caption
 /// under it, as many to a row as [`new_take_row`] says (#1634); Listen, the default, is the blue
 /// one. Which was pressed, if any. While `why` says so, they are greyed
 /// out with that reason. The button `ask` names opens its menu instead
-/// of being pressed (#1862, M9: Power Reserve Test asks which station).
+/// of being pressed (#1862, M9: Power Reserve Test and Test Plan ask
+/// which station).
 pub fn new_take_tiles(
     ui: &mut egui::Ui,
     names: &[(&str, &str, &str)],
@@ -802,12 +826,15 @@ pub fn new_take_tiles(
                 ui.spacing_mut().item_spacing.x = gap;
                 for (k, &b) in chunk.iter().enumerate() {
                     let i = row * row_n + k;
-                    let menu = match &mut ask {
-                        Some((at, menu)) if *at == i => {
-                            Some(menu as &mut dyn FnMut(&mut egui::Ui) -> bool)
+                    let mut asked = match &mut ask {
+                        Some((at, menu)) if at.contains(&i) => {
+                            Some(move |ui: &mut egui::Ui| menu(i, ui))
                         }
                         _ => None,
                     };
+                    let menu = asked
+                        .as_mut()
+                        .map(|m| m as &mut dyn FnMut(&mut egui::Ui) -> bool);
                     if new_take_button(ui, (i, b), w, why, menu) {
                         pressed = Some(i);
                     }
@@ -1248,87 +1275,24 @@ pub fn takes_table(
     panel(ui, |ui| {
         let w = ui.available_width();
         let widths = take_widths(ui, e, cx, w);
-        let tags_of = |t: &Take| take_tags(e, t, cx);
-        let ctx = ui.ctx().clone();
-        let text_w = |t: &str, size: f32| text_width(&ctx, t, size, pal.text);
-        let fit = |t: &str, room: f32, font: &egui::FontId| fit_text(&ctx, t, room, font, pal.text);
-        let row_h = 24.0;
-        let font = egui::FontId::proportional(12.5);
-        let draw = |ui: &egui::Ui, rect, cells: &[String], color, dim, font: &egui::FontId| {
-            draw_cells(ui, rect, cells, &widths, color, dim, font);
-        };
-        take_heads(ui, &widths, row_h, pal.text_secondary);
-        for t in &e.takes {
-            let dir = e.take_dir(t);
-            let picked = cx.picked == Some(dir.as_path());
-            let means = positions_means(&dir);
-            // A note goes under the figures, wrapped in full (#2222).
-            let note = t
-                .notes
-                .as_deref()
-                .map(|n| crate::take_note::note_galley(ui, n, w - 12.0, pal.text_secondary));
-            let note_h = note.as_ref().map_or(0.0, |g| g.size().y + 4.0);
-            let (whole, r) = ui.allocate_exact_size(Vec2::new(w, row_h + note_h), Sense::click());
-            let rect = egui::Rect::from_min_size(whole.min, Vec2::new(w, row_h));
-            if picked {
-                ui.painter().rect_filled(whole, 4.0, pal.control_active);
-            } else if r.hovered() {
-                ui.painter().rect_filled(whole, 4.0, pal.control_hover);
-            }
-            if let Some(g) = note {
-                let at = egui::pos2(whole.left() + 6.0, rect.bottom() - 2.0);
-                ui.painter_at(whole).galley(at, g, pal.text_secondary);
-            }
-            let reading = cx.readings.reading(&dir);
-            let (mut cells, dim) = row_cells(t, &dir, cx);
-            // Date and tags share Started's room, never the columns after
-            // it: the date, which tells takes apart, comes first, cut short
-            // with "…" only when it alone doesn't fit; the tags take what
-            // is left, cut short too, or are left out when too little is.
-            let tags = tags_of(t);
-            let room = widths[0] - 18.0;
-            cells[0] = fit(&cells[0], room, &font);
-            draw(
-                ui,
-                rect,
-                &cells,
-                pal.text,
-                dim.then_some(pal.text_tertiary),
-                &font,
-            );
-            let date_w = text_w(&cells[0], 12.5);
-            let tags_room = room - date_w - 10.0;
-            let small = egui::FontId::proportional(11.0);
-            let tags = if tags_room < 24.0 {
-                String::new()
-            } else {
-                fit(&tags, tags_room, &small)
-            };
-            if !tags.is_empty() {
-                ui.painter_at(rect).text(
-                    egui::pos2(rect.left() + 6.0 + date_w + 10.0, rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    tags,
-                    small,
-                    pal.text_secondary,
-                );
-            }
-            // Its lines in the position names chosen (#1994).
-            let hover = take_hover(t, cx, &dir, means.map(|m| m.0), reading);
-            let hover = crate::app::position::names(&r.ctx).rename(&hover);
-            let r = r.on_hover_text(hover);
-            if r.double_clicked() && busy.is_none() {
-                act = Some(TakeAction::Open(dir.clone()));
-            } else if r.clicked() || r.secondary_clicked() {
-                // A right-click picks the row too, so the menu acts on the
-                // take that is marked.
-                act = Some(TakeAction::Pick(dir.clone()));
-            }
-            r.context_menu(|ui| {
-                if let Some(a) = take_menu(ui, e, t, cx, busy) {
-                    act = Some(a);
+        take_heads(ui, &widths, TAKE_ROW_H, pal.text_secondary);
+        // A plan run's takes go under its row, in step order (A8, core's
+        // one rule); every other take on its own.
+        for row in timegrapher_core::plan::takes::rows(e) {
+            let a = match row {
+                TakesRow::Take(i) => take_row(ui, e, &e.takes[i], cx, busy, &widths, None),
+                TakesRow::Plan(g) => {
+                    let open = plans::shown_open(e, &g, cx);
+                    let mut a = plans::plan_row(ui, e, &g, cx, &widths, open);
+                    for &i in g.takes.iter().filter(|_| open) {
+                        let t = &e.takes[i];
+                        let step = t.plan_run.as_ref().map(|l| l.step);
+                        a = take_row(ui, e, t, cx, busy, &widths, step).or(a);
+                    }
+                    a
                 }
-            });
+            };
+            act = a.or(act.take());
         }
     });
     // A take whose sound is being removed: under the table, never between
@@ -1378,6 +1342,30 @@ fn take_widths(ui: &egui::Ui, e: &WatchEntry, cx: &TakesContext, w: f32) -> Vec<
                 + 18.0
         })
         .collect();
+    // A plan run's row (A8): its size counts. Its name widens Position
+    // only into what Started can spare beyond its widest date and tags,
+    // and wraps there, whole, when longer: a long name never squeezes the
+    // dates (Hugh 166, Walter's 800 check).
+    let mut natural: Vec<f32> = natural
+        .into_iter()
+        .enumerate()
+        .map(|(i, n)| {
+            plans::groups(e)
+                .filter(|_| i != 1)
+                .map(|g| text_w(&plans::plan_cells(e, &g)[i], 12.5) + 18.0)
+                .fold(n, f32::max)
+        })
+        .collect();
+    let (started, name) = plans::groups(e).fold((natural[0], 0.0_f32), |(s, n), g| {
+        let (date, tags) = plans::started_parts(e, &g, cx);
+        let cells = plans::plan_cells(e, &g);
+        (
+            s.max(text_w(&date, 12.5) + tags_w(&tags) + 18.0),
+            n.max(text_w(&cells[1], 12.5) + 18.0),
+        )
+    });
+    let spare = w - started - natural[1..].iter().sum::<f32>();
+    natural[1] += (name - natural[1]).clamp(0.0, spare.max(0.0));
     let others: f32 = natural[1..].iter().sum();
     // Started gives way when the figures need the room, so Size never
     // runs past the table; a name cut short ends in "…".
@@ -2320,6 +2308,7 @@ mod tests {
             power_reserve: None,
             wind_h: None,
             notes: None,
+            plan_run: None,
         };
         assert_eq!(keep_refused(&whole, &dir, (true, false), "read only"), None);
         assert_eq!(
@@ -2529,6 +2518,7 @@ mod tests {
             power_reserve: None,
             wind_h: None,
             notes: None,
+            plan_run: None,
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -2633,6 +2623,7 @@ mod tests {
             }),
             wind_h: None,
             notes: None,
+            plan_run: None,
         };
         assert_eq!(take_cells(&t, None, None)[2], "1:53");
         assert!(take_line(&t, None, None).starts_with("Power Reserve 1 min 53 s"));
@@ -2661,6 +2652,7 @@ mod tests {
             power_reserve: None,
             wind_h: None,
             notes: None,
+            plan_run: None,
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -2680,6 +2672,7 @@ mod tests {
                 take("2026-10-27 09.10 Dial Up", false),
             ],
             photos: Vec::new(),
+            plan_runs: Vec::new(),
         };
         let readings = TakeReadings::known(
             e.takes
@@ -2696,6 +2689,9 @@ mod tests {
             held: None,
             writing: None,
             readings: &readings,
+            plans_open: &crate::watches::NO_PLANS_OPEN,
+            plans_running: &[],
+            now_unix: 0.0,
         };
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
@@ -2805,6 +2801,7 @@ mod tests {
             power_reserve: None,
             wind_h: None,
             notes: None,
+            plan_run: None,
         };
         assert_eq!(take_cells(&t, None, None)[1], "DU");
         assert_eq!(
@@ -2840,6 +2837,7 @@ mod tests {
             power_reserve: None,
             wind_h: None,
             notes: None,
+            plan_run: None,
         };
         assert_eq!(row_test(&dir), None);
         assert!(TakeReadings::read_for(&t, &dir));
@@ -2944,6 +2942,7 @@ mod tests {
             power_reserve: None,
             wind_h: None,
             notes: None,
+            plan_run: None,
         };
         let at = |name: &str| {
             lib.watches
@@ -2975,6 +2974,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+/// One take's row of the takes table, split from this file by concern.
+#[path = "watches_rows.rs"]
+mod rows;
+use rows::{started_tags, take_row, TAKE_ROW_H};
+
+/// A plan run's row in the takes table (A8), split from this file by
+/// concern.
+#[path = "watches_plans.rs"]
+mod plans;
 
 /// The Takes title row's Open and "…", split from this file by concern.
 #[path = "watches_buttons.rs"]

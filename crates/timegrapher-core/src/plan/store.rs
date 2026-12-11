@@ -215,6 +215,28 @@ pub fn load_run(p: &Path) -> Result<Run, String> {
     Ok(run)
 }
 
+/// The runs kept in the watch folder `watch_dir`, by id. A run file that
+/// can't be read is left out, never an error: its takes are then listed
+/// on their own (Felix 41 on #3068), as a take that names a run this
+/// folder lacks is. Part files (named with a leading dot) are skipped.
+pub fn load_runs(watch_dir: &Path) -> Vec<Run> {
+    let mut runs: Vec<Run> = fs::read_dir(watch_dir.join(RUNS))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let id = name.strip_suffix(".json")?;
+            // Only a file named for its run: a copy under another name
+            // would group the same takes twice.
+            let p = run_path(watch_dir, id).ok()?;
+            load_run(&p).ok().filter(|r| r.id == id)
+        })
+        .collect();
+    runs.sort_by(|a, b| a.id.cmp(&b.id));
+    runs
+}
+
 /// Change the run file `p` under its lock: read, changed by `change`,
 /// checked and written back whole; an error leaves it as it was. Gives
 /// the run as written.

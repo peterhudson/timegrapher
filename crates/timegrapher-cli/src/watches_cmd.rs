@@ -331,6 +331,7 @@ mod tests {
             }),
             wind_h: None,
             notes: None,
+            plan_run: None,
         };
         assert_eq!(
             take_line(&t, None, None),

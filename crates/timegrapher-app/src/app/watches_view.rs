@@ -46,6 +46,9 @@ pub(super) struct WatchesView {
     pub(super) thumbs: photos::Thumbs,
     /// Watches view groups folded down to their caption.
     pub(super) folded: std::collections::BTreeSet<String>,
+    /// The plan runs whose takes the Takes table shows under their row
+    /// (A8), by run id: in memory only, never kept.
+    pub(super) plans_open: std::collections::BTreeSet<String>,
 }
 
 impl Default for WatchesView {
@@ -68,6 +71,7 @@ impl Default for WatchesView {
             take_readings: watches::TakeReadings::default(),
             thumbs: Default::default(),
             folded: Default::default(),
+            plans_open: Default::default(),
         }
     }
 }

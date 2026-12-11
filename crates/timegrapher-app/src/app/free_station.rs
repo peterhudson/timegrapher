@@ -202,7 +202,8 @@ impl TimegrapherApp {
         ))
     }
 
-    /// Whether Power Reserve Test asks which station: there are several.
+    /// Whether Power Reserve Test and Test Plan ask which station
+    /// ([`asks_station`]): there are several.
     pub(super) fn reserve_asks(&self) -> bool {
         self.stations.len() > 1
     }
@@ -261,9 +262,17 @@ fn test_name(kind: NewTake) -> &'static str {
     NEW_TAKES.iter().find(|t| t.0 == kind).map_or("", |t| t.1)
 }
 
-/// The Power Reserve Test's question as a menu: each station's row,
-/// greyed with why where it isn't free. Returns the station picked.
-pub(super) fn station_menu(ui: &mut egui::Ui, rows: &[StationRow]) -> Option<usize> {
+/// Whether New Take's `kind` asks which station, with several: the long
+/// tests, Power Reserve Test and Test Plan (A8: a plan needs the station
+/// with the stand, often not the first free one).
+pub(super) fn asks_station(kind: NewTake) -> bool {
+    matches!(kind, NewTake::PowerReserve | NewTake::TestPlan)
+}
+
+/// The question of New Take's `kind` ([`asks_station`]) as a menu: each
+/// station's row, greyed with why where it isn't free. Returns the
+/// station picked.
+pub(super) fn station_menu(ui: &mut egui::Ui, rows: &[StationRow], kind: NewTake) -> Option<usize> {
     ui.weak(WHICH_STATION);
     let mut picked = None;
     for row in rows {
@@ -271,8 +280,9 @@ pub(super) fn station_menu(ui: &mut egui::Ui, rows: &[StationRow]) -> Option<usi
         let r = ui.add_enabled(row.busy.is_none(), egui::Button::new(label));
         let r = match &row.busy {
             None => r.on_hover_text(format!(
-                "Open {}'s tab and set the Power Reserve Test up there",
-                row.title
+                "Open {}'s tab and set the {} up there",
+                row.title,
+                test_name(kind)
             )),
             Some(why) => r.on_disabled_hover_text(why),
         };
