@@ -725,6 +725,16 @@ fn a_dial_stop_out_of_reach_moves_nothing() {
         r => panic!("{r:?}"),
     }
     assert_eq!(at(), before);
+    // Its refusal names the stop in the user's names (Vernon 271 on
+    // #3110): Hour Down's, never Witschi's.
+    t.names = PositionNames::HourDown;
+    let e = t.turn(missed.clone()).unwrap_err();
+    let down = missed.short_in(PositionNames::HourDown);
+    let up = missed.short_in(PositionNames::HourUp);
+    assert_ne!(down, up);
+    assert!(e.contains(&format!("can't reach {down}:")), "{e}");
+    assert!(!e.contains(&up), "{e}");
+    assert_eq!(at(), before);
 }
 
 /// From the gap, typed angles move nothing either: the stand says which
