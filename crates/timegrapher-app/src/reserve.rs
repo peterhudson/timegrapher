@@ -320,7 +320,11 @@ fn info_lines_in(
     // A cycled run: the position the stand holds now, and once ended
     // every position it was in.
     let position = match (&t.cycle, &t.results) {
-        (Some(_), Some(r)) if !t.running() => power_reserve::cycle::codes_in(&r.position, names),
+        // Ended or opened: the record's cycle, as an opened run has no
+        // live one (Vernon 274 on #3114).
+        (_, Some(r)) if !t.running() && r.cycle.is_some() => {
+            power_reserve::cycle::codes_in(&r.position, names)
+        }
         (Some(c), _) => c
             .here()
             .and_then(Position::from_name)
@@ -2875,5 +2879,26 @@ mod tests {
         t.cycle.as_mut().unwrap().lost(30.0);
         assert!(info_lines_in(&t, "", &[], PositionNames::Crown)[0]
             .starts_with("Running in no named position, where the stand stopped turning it. "));
+        // Ended, as kept and opened: the run in the positions visited,
+        // then the cycle and where the watch stopped (Vernon 274).
+        let mut ended = finished_run(3);
+        let mut r = ended.results.take().unwrap();
+        let mut c = Cycle::start(&[Core::CH, Core::H9], 20.0, 60.0, 0.0).unwrap();
+        c.turned(80.0, 83.0);
+        r.ending = Ending::Stopped;
+        r.last_beat_s = 100.0;
+        c.keep(&mut r);
+        ended.results = Some(r);
+        let lines = info_lines_in(&ended, "", &[], PositionNames::HourDown);
+        assert_eq!(
+            lines[0],
+            "Power reserve 31 s in DU 3D. No beat heard for 10 min. The run is from the first \
+             beat heard to the last, in true time."
+        );
+        assert_eq!(
+            lines[1],
+            "The stand turned the watch, 1 min in each position after a 20 s settle. The watch \
+             stopped in 3 Down (3D)."
+        );
     }
 }
