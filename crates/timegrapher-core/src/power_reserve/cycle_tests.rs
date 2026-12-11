@@ -135,6 +135,33 @@ fn one_position_never_turns() {
     assert!(Cycle::start(&[], SETTLE, EACH, 0.0).is_none());
 }
 
+/// Norm 193 on #3114: a turn to the position already held is no turn. A
+/// list that ends where it begins, CL 4H30 DD CL, goes from its last CL
+/// on to 4H30, never CL to CL with a fresh Settle; a list of one position
+/// twice never turns.
+#[test]
+fn a_turn_to_the_position_held_is_skipped() {
+    let list = [Position::H6, Position::H4h30, Position::CB, Position::H6];
+    let mut c = Cycle::start(&list, SETTLE, EACH, 0.0).unwrap();
+    let mut at = 0.0;
+    let mut order = Vec::new();
+    for _ in 0..5 {
+        let due = at + SETTLE + EACH;
+        let h = heard(&beats(&[(0.0, due)]), BEAT_S);
+        let Next::Turn(p) = c.next(&h, due, BEAT_S) else {
+            panic!("a turn is due at {due}");
+        };
+        order.push(p.common());
+        c.turned(due, due + 3.0);
+        at = due + 3.0;
+    }
+    assert_eq!(order, ["4H30", "DD", "CL", "4H30", "DD"]);
+    assert!(c.visits.windows(2).all(|v| v[0].position != v[1].position));
+    let twice = Cycle::start(&[Position::H6, Position::H6], SETTLE, EACH, 0.0).unwrap();
+    let h = heard(&beats(&[(0.0, 500.0)]), BEAT_S);
+    assert_eq!(twice.next(&h, 500.0, BEAT_S), Next::Stay);
+}
+
 /// A cycle with visits: DU from 0, a turn 80 to 83, DD from 83, a turn
 /// 163 to 166, CD from 166 on.
 fn three_visits() -> Cycle {
@@ -238,22 +265,36 @@ fn a_lost_turn_ends_its_visit_and_names_no_position_after() {
     assert_eq!(kept.visits.len(), 2);
 }
 
-/// The cycle's words for the run's Info, whole: the positions in turn,
-/// the visit, and the position the watch stopped in where the record
-/// names one.
+/// The cycle's words for the run's Info, whole, in the user's Position
+/// Names (Hugh 167 on #3114): running, the positions it turns through,
+/// as the Positions menu names them; ended, the visit and the position
+/// the watch stopped in where the record names one.
 #[test]
 fn the_cycle_says_its_positions_visit_and_stop_whole() {
+    use crate::position_names::PositionNames;
     let c = six(0.0);
-    let said = "Turned on the stand through DU DD CD CL CU CR, 1 min in each after a 20 s settle.";
-    assert_eq!(c.text(), said);
+    assert_eq!(
+        c.text(PositionNames::Crown),
+        "The stand turns the watch through DU DD CD CL CU CR, 1 min in each after a 20 s settle."
+    );
+    assert_eq!(
+        c.text(PositionNames::HourDown),
+        "The stand turns the watch through DU DD 3D 12D 9D 6D, 1 min in each after a 20 s settle."
+    );
+    let ended = "The stand turned the watch, 1 min in each position after a 20 s settle.";
     let mut r = results(30.0, Ending::Stopped, &[]);
     c.keep(&mut r);
     let kept = r.cycle.unwrap();
     assert_eq!(
-        kept.text(),
-        format!("{said} The watch stopped in Dial Up (DU).")
+        kept.text(PositionNames::Crown),
+        format!("{ended} The watch stopped in Dial Up (DU).")
     );
     let mut r = results(30.0, Ending::ByHand, &[]);
     c.keep(&mut r);
-    assert_eq!(r.cycle.unwrap().text(), said);
+    assert_eq!(r.cycle.unwrap().text(PositionNames::Crown), ended);
+    assert_eq!(
+        codes_in("DU DD CD CL", PositionNames::HourDown),
+        "DU DD 3D 12D"
+    );
+    assert_eq!(c.last_held(), "DU");
 }

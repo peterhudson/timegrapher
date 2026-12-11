@@ -115,8 +115,9 @@ pub(super) const INPUT_LOST: &str = "The input stopped or didn't open.";
 /// on the first line, which the status bar shows (Hugh 160 on #3095).
 pub(super) fn stand_stopped(why: &str) -> String {
     format!(
-        "{}\nThe stand couldn't turn the watch: {why}.",
-        plan::words::PLAN_STOPPED
+        "{}\n{}",
+        plan::words::PLAN_STOPPED,
+        reserve_cycle::couldnt_turn(why)
     )
 }
 
@@ -574,6 +575,10 @@ impl TimegrapherApp {
         }
         r.stopping = Some(now);
         let doing = r.doing.take();
+        // A Run Down step's choice that no run took (its input never
+        // opened) goes with the plan, so a run started by hand later turns
+        // as the pane's menu says (Felix 48 on #3114).
+        self.bench.test.reserve_plan_positions = None;
         if self.plan_take_under_way_in(doing.as_ref()) {
             match doing {
                 Some(Doing::Test { .. }) => self.stop_test(),

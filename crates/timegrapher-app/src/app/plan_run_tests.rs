@@ -947,6 +947,69 @@ fn a_run_down_whose_first_turn_fails_stops_the_plan_saying_why() {
     assert!(!b.app.reserve_running());
 }
 
+/// The Power Reserve pane's own run, its first turn failing: the run never
+/// began, so it keeps no take and asks nothing, listening stops, and the
+/// stand's reason stays on the status bar (Walter 203 on #3114).
+#[test]
+fn a_cycled_runs_first_turn_failing_in_the_pane_keeps_no_take_and_says_why() {
+    let mut b = bench("pane-first-fails", &[]);
+    open_fakes_failing_at(&b.log, CorePosition::CH);
+    b.app.new_take(NewTake::PowerReserve, false);
+    b.app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+    b.app.start_reserve_asked(true);
+    b.until(T0, "the run's input opened", |a| a.reserve_running());
+    for _ in 0..5000 {
+        b.app.reserve_follow();
+        b.app.poll();
+        if !b.app.reserve_running() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(!b.app.reserve_running(), "{:?}", b.app.message);
+    assert_eq!(b.turns(), [turn(Position::DialUp)]);
+    for _ in 0..50 {
+        b.app.poll();
+    }
+    assert_eq!(
+        b.app.message.as_ref().map(|m| m.0.as_str()),
+        Some(
+            "The Power Reserve Test stopped before it began\nThe stand couldn't turn the watch: \
+             the stand's tilt servo is outside its limits."
+        )
+    );
+    assert!(b.app.bench.test.reserve.is_none(), "no run to show");
+    assert_eq!(b.app.bench.test.test_keep, None, "no take to keep");
+    assert!(!b.app.running(), "listening stopped");
+}
+
+/// A plan's Run Down whose input never opens: the plan stops, and its
+/// choice of positions goes with it, so a run started by hand on the pane
+/// afterwards stays in the one position its menu names (Felix 48 on
+/// #3114).
+#[test]
+fn a_run_downs_positions_go_with_a_plan_that_stops_before_its_run() {
+    let mut b = bench("run-down-no-input", &[run_down_only()]);
+    b.app.start_plan_at(T0);
+    opening_fails(&mut b, T0, "the device is busy");
+    assert_eq!(b.app.bench.test.reserve_plan_positions, None);
+    assert_eq!(
+        b.app.bench.test.reserve_positions,
+        RunDownPositions::Current
+    );
+    b.app.new_take(NewTake::PowerReserve, false);
+    b.app.start_reserve_asked(true);
+    b.until(T0, "the run's input opened", |a| a.reserve_running());
+    b.app.reserve_follow();
+    assert!(
+        b.app.bench.test.reserve_stand.is_none(),
+        "no stand turns it"
+    );
+    assert!(b.turns().is_empty());
+    let t = b.app.bench.test.reserve.as_ref().unwrap();
+    assert!(t.cycle.is_none() && t.first_turn.is_none(), "one position");
+}
+
 /// The stand failing part way through a run-down: the run goes on where
 /// it stopped, turned no more, saying so; the visit it left ends where
 /// the turn began, and the record names no position after it.
@@ -964,10 +1027,25 @@ fn a_run_down_whose_stand_fails_part_way_goes_on_unturned() {
         b.app.message.as_ref().map(|m| m.0.as_str()),
         Some(
             "The stand stopped turning the watch\nThe stand couldn't turn the watch: the \
-             stand's tilt servo is outside its limits. The run goes on where it stopped, and \
-             names no position from there."
+             stand's tilt servo is outside its limits. The run goes on with the watch where the \
+             stand left it, in no named position."
         )
     );
+    // The card keeps the position the stand last held, its hover saying
+    // the watch is in no named position now (Hugh 167).
+    assert_eq!(b.app.shown_position(), Position::DialDown);
+    assert_eq!(
+        b.app.position_lock_words(),
+        "The stand stopped part way from that position, so the watch is in no named position \
+         now: Stop Test to end the run."
+    );
+    // The strip's track is the visits: DU, then DD up to the turn that
+    // failed, and no named position after it (Walter 203).
+    let track = b.app.reserve_cycle_track().expect("a cycled run's track");
+    let named: Vec<Position> = track.iter().map(|v| v.2).collect();
+    assert_eq!(named, [Position::DialUp, Position::DialDown]);
+    assert!(track[0].1 <= track[1].0, "no position over the turn");
+    assert!(track[1].1 < b.app.latest_s(), "the visit left ends");
     let turned = b.turns().len();
     hear_run(&mut b, 10, 0, T0);
     assert_eq!(b.turns().len(), turned, "turned no more");

@@ -59,8 +59,7 @@ impl TimegrapherApp {
     /// Why the Position card's buttons can't be pressed now.
     pub(super) fn position_lock_words(&self) -> &'static str {
         if self.reserve_cycled() {
-            "The stand turns the watch for this Power Reserve Test: Stop Test to change its \
-             positions."
+            self.reserve_cycle_lock_words()
         } else if self.reserve_running() {
             "A Power Reserve Test runs in this one position: Stop Test to change it."
         } else if self.test_listening() {

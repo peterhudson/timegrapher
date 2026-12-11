@@ -2690,6 +2690,10 @@ fn choose_positions_gives_the_cycle_its_positions_in_order() {
     app.use_chosen_positions();
     assert!(app.bench.test.reserve_choose.is_some(), "none: still open");
     assert_eq!(app.bench.test.reserve_positions, RunDownPositions::Current);
+    // The six in their order are the six's own item (Hugh 167).
+    app.bench.test.reserve_choose = Some(Core::ALL.to_vec());
+    app.use_chosen_positions();
+    assert_eq!(app.bench.test.reserve_positions, RunDownPositions::CycleSix);
     app.bench.test.reserve_choose = Some(vec![Core::H3, Core::CH, Core::H3]);
     app.use_chosen_positions();
     assert!(app.bench.test.reserve_choose.is_none());
@@ -2711,4 +2715,28 @@ fn choose_positions_gives_the_cycle_its_positions_in_order() {
         app.reserve_cycle_positions(&RunDownPositions::CycleList),
         guided::ORDER.map(|p| p.core())
     );
+}
+
+/// A cycled run's take opened: its pane shows the run in the first
+/// visit's position, not the card's, as `position` names several (Felix
+/// 48 on #3114).
+#[test]
+fn an_opened_cycled_run_begins_in_its_first_visits_position() {
+    use timegrapher_core::power_reserve::cycle::Cycle;
+    use timegrapher_core::session::Position as Core;
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.position = Position::DialDown;
+    let mut r = reserve::finished_run(3).results.unwrap();
+    let mut c = Cycle::start(&[Core::H6, Core::CH], 20.0, 60.0, 0.0).unwrap();
+    c.turned(80.0, 83.0);
+    c.keep(&mut r);
+    assert_eq!(r.position, "CL DU");
+    let dir = std::env::temp_dir().join(format!("tg-app-cycled-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(power_reserve::FILE), r.to_json()).unwrap();
+    app.load_reserve(&dir);
+    let t = app.bench.test.reserve.as_ref().expect("the run opened");
+    assert_eq!(t.position, Position::CrownLeft);
+    let _ = std::fs::remove_dir_all(&dir);
 }

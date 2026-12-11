@@ -48,10 +48,10 @@ Position. The stand turns the watch on only while it is heard, so a turn
 never shakes a just-stopped watch back to life; after 30 s with no beat
 it holds the position, and the run ends as any run does. The stand's
 motors are off between moves. The Current Position card shows where the
-stand holds the watch, and the Info panel says the positions it turns
-through and, once the watch stops, the position it stopped in. If the
-stand fails part way, the run goes on where it stopped and names no
-position from there.
+stand last held the watch, and the Info panel says the positions it turns
+through, in your Position Names, and, once the watch stops, the position
+it stopped in. If the stand fails part way, the run goes on with the
+watch where the stand left it, in no named position.
 
 ## Running a Test
 

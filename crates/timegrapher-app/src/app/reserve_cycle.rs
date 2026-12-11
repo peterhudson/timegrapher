@@ -24,9 +24,8 @@ use timegrapher_core::power_reserve::cycle::{Cycle, Next};
 use timegrapher_core::session::Position as CorePosition;
 
 /// The Positions menu's hover.
-const POSITIONS_HINT: &str = "Where the watch runs down: in the one position held now, or \
-     turned by the stand through several in turn, one visit each, round and round, until it \
-     stops";
+const POSITIONS_HINT: &str = "Where the watch runs down: in the position held now, or \
+     turned by the stand through several, round and round, until it stops";
 /// Its hover while the run goes on.
 const POSITIONS_RUNNING_HINT: &str = "Where the watch runs down. Stop Test to change it.";
 /// The Choose Positions sheet's title, first line, Add a Position menu,
@@ -40,22 +39,38 @@ const NEEDS_A_POSITION: &str = "Add a position first";
 /// The Choose Positions sheet's width, points.
 const CHOOSE_W: f32 = 360.0;
 
+/// The one sentence for a stand that couldn't turn the watch, `why` as
+/// the stand gives it: a plan's stop, a run that can't begin and a run
+/// that turns no more all say it (Hugh 167 on #3114).
+pub(super) fn couldnt_turn(why: &str) -> String {
+    format!("The stand couldn't turn the watch: {why}.")
+}
+
 /// Why a cycled run can't begin: its first turn failed. Said once, on
 /// the status bar.
 pub(super) fn not_begun(why: &str) -> String {
     format!(
-        "The Power Reserve Test stopped before it began\nThe stand couldn't turn the watch: {why}."
+        "The Power Reserve Test stopped before it began\n{}",
+        couldnt_turn(why)
     )
 }
 
-/// Why a cycled run stops turning part way: it goes on where the stand
-/// stopped.
+/// Why a cycled run stops turning part way: it goes on with the watch
+/// where the stand left it.
 pub(super) fn turns_no_more(why: &str) -> String {
     format!(
-        "The stand stopped turning the watch\nThe stand couldn't turn the watch: {why}. The run \
-         goes on where it stopped, and names no position from there."
+        "The stand stopped turning the watch\n{} The run goes on with the watch where the stand \
+         left it, in no named position.",
+        couldnt_turn(why)
     )
 }
+
+/// The Current Position card's hover while the stand turns the run's
+/// watch, and after a turn failed part way (Hugh 167 on #3114).
+pub(super) const CARD_CYCLING: &str =
+    "The stand turns the watch for this Power Reserve Test: Stop Test to change the positions.";
+pub(super) const CARD_LOST: &str = "The stand stopped part way from that position, so the watch \
+     is in no named position now: Stop Test to end the run.";
 
 /// The Positions setting as the settings keep it: none for Current
 /// Position Only.
@@ -85,6 +100,41 @@ impl TimegrapherApp {
             .map(|q| q.core())
             .collect();
         p.positions(self.bench.take.position.core(), &list)
+    }
+
+    /// The Paper Strip's position track for a cycled run, running, ended
+    /// or opened: one stretch per visit, from its arrival to the start of
+    /// the turn away (the last to the strip's end), and none over a turn.
+    /// `None` for a run in one position, whose track is the session's
+    /// (Walter 203 on #3114).
+    pub(super) fn reserve_cycle_track(&self) -> Option<Vec<(f64, f64, Position)>> {
+        let t = self.bench.test.reserve.as_ref()?;
+        let visits = match t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
+            Some(c) => &c.visits[..],
+            None => t.cycle.as_ref()?.visits(),
+        };
+        let end = self.latest_s();
+        let track = visits
+            .iter()
+            .filter_map(|v| {
+                let p = Position::from_name(&v.position)?;
+                Some((v.from_s, v.to_s.unwrap_or(end).max(v.from_s), p))
+            })
+            .collect();
+        Some(track)
+    }
+
+    /// The position the stand turns the watch to before a run begins, in
+    /// the user's Position Names: none without a stand or with Current
+    /// Position Only. What the pane's line before a run names.
+    pub(super) fn reserve_first_turn(&self) -> Option<&'static str> {
+        self.station().stand.as_ref()?;
+        let choice = &self.bench.test.reserve_positions;
+        if *choice == RunDownPositions::Current {
+            return None;
+        }
+        let first = *self.reserve_cycle_positions(choice).first()?;
+        Position::of_core(first).map(|p| p.label_in(self.position_names))
     }
 
     /// The Power Reserve pane's toolbar, with a stand on the station: the
@@ -175,8 +225,13 @@ impl TimegrapherApp {
             self.bench.test.reserve_choose = Some(list);
             return;
         }
-        let codes = list.iter().map(|p| p.code().to_string()).collect();
-        self.bench.test.reserve_positions = RunDownPositions::Chosen(codes);
+        // The six in their order are the six's own item, never a copy
+        // with the same words (Hugh 167).
+        self.bench.test.reserve_positions = if list == CorePosition::ALL {
+            RunDownPositions::CycleSix
+        } else {
+            RunDownPositions::Chosen(list.iter().map(|p| p.code().to_string()).collect())
+        };
     }
 
     /// The run just begun: with a stand on the station and its choice
@@ -210,6 +265,9 @@ impl TimegrapherApp {
         ));
         let mut stand = stand_turn::TestStand::open(id, self.position_names);
         stand.turn(first.into());
+        if let Some(t) = self.bench.test.reserve.as_mut() {
+            t.first_turn = Position::of_core(first);
+        }
         self.bench.test.reserve_stand = Some(ReserveStand {
             stand: Some(stand),
             first: Some(positions),
@@ -252,6 +310,7 @@ impl TimegrapherApp {
             return;
         };
         // Beats before the watch is there don't count.
+        t.first_turn = None;
         t.began_s = now;
         t.now_s = now;
         t.cycle = Cycle::start(&positions, settle_s, each_s, now);
@@ -282,9 +341,14 @@ impl TimegrapherApp {
         }
         self.bench.test.reserve_fault = Some(why.to_string());
         if first {
+            // A run that never began keeps no take: its 0 s are thrown
+            // away as Throw Away would, with no question, and the stand's
+            // reason stays on the status bar (Walter 203 on #3114). A plan
+            // stops itself, saying why.
             if !self.plan_running() {
+                self.pause();
+                self.new_session();
                 self.error(not_begun(why));
-                self.stop_listening();
             }
         } else {
             self.error(turns_no_more(why));
@@ -337,15 +401,25 @@ impl TimegrapherApp {
         }
     }
 
-    /// The position the stand holds the running cycled run's watch in,
-    /// for the Current Position card: none outside such a run, or while
-    /// the stand turns it.
+    /// Where the stand last held the running cycled run's watch, for the
+    /// Current Position card: still during the turn after (as the Info
+    /// panel names it) and after a turn that failed part way (Hugh 167 on
+    /// #3114). None outside such a run.
     pub(super) fn reserve_cycle_here(&self) -> Option<Position> {
         let t = self.bench.test.reserve.as_ref().filter(|t| t.running())?;
-        let here = t.cycle.as_ref()?.here()?;
-        let turning =
-            (self.bench.test.reserve_stand.as_ref()).is_some_and(|r| r.turning_from.is_some());
-        (!turning).then(|| Position::from_name(here)).flatten()
+        Position::from_name(t.cycle.as_ref()?.last_held())
+    }
+
+    /// The card's hover for a cycled run: turning, or stopped part way.
+    pub(super) fn reserve_cycle_lock_words(&self) -> &'static str {
+        let lost = (self.bench.test.reserve.as_ref())
+            .and_then(|t| t.cycle.as_ref())
+            .is_some_and(|c| c.here().is_none());
+        if lost {
+            CARD_LOST
+        } else {
+            CARD_CYCLING
+        }
     }
 
     /// Whether the running Power Reserve Test is one the stand turns.
@@ -435,10 +509,10 @@ fn choose_body(
             DialogButton::new(
                 Role::Default,
                 "Use Positions",
-                "Turn the watch through these positions as it runs down",
+                "Run down through these positions, in this order, round and round",
             )
             .enabled_unless(!none, NEEDS_A_POSITION),
-            DialogButton::new(Role::Cancel, "Cancel", "Leave the Positions as they were"),
+            DialogButton::new(Role::Cancel, "Cancel", "Leave the Positions menu as it was"),
         ],
     )
 }
