@@ -147,7 +147,7 @@ fn drawn_with(
                     20.0,
                     false,
                     None,
-                    ("Current Position", false, [true; 3], false),
+                    ("Current Position", false, [true; 3], false, List::Six),
                 );
             });
         });
@@ -1224,7 +1224,7 @@ fn drawn_empty(info: bool) -> Vec<String> {
         };
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let card = ("Current Position", info, [true; 3], false);
+                let card = ("Current Position", info, [true; 3], false, List::Six);
                 pane(
                     ui, None, None, None, None, None, None, 20.0, false, None, card,
                 );
@@ -2044,7 +2044,7 @@ fn a_click_on_the_banner_never_scrolls_the_pane() {
         let mut action = None;
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let card = ("Current Position", false, [true; 3], false);
+                let card = ("Current Position", false, [true; 3], false, List::Six);
                 action = pane(
                     ui,
                     Some(&test),

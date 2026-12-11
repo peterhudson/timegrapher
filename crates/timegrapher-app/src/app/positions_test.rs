@@ -451,7 +451,16 @@ impl TimegrapherApp {
                 t.full.is_some(),
             );
         }
-        match &self.bench.test.guided_earlier {
+        // Full-wind results are the next test's half only where they are
+        // compared with: with a watch, in 24 Hours After alone; a pick
+        // left showing in Full Wind runs nothing against it (Walter 195).
+        let half = self
+            .bench
+            .test
+            .guided_earlier
+            .as_ref()
+            .filter(|_| self.bench.test.guided_after || self.open_watch().is_none());
+        match half {
             Some(full) => (full.list(), true),
             None => (self.bench.test.positions_list, false),
         }
@@ -922,7 +931,7 @@ impl TimegrapherApp {
             .as_ref()
             .map(|f| self.free_marks(f))
             .unwrap_or_default();
-        let action = guided::pane_listed(
+        let action = guided::pane(
             ui,
             self.bench.test.guided.as_ref().filter(|t| ours(t)),
             phase,

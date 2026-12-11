@@ -1063,3 +1063,20 @@ fn a_24_hour_half_runs_its_full_wind_tests_list_not_the_menus() {
     app.bench.session.discard_recording();
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// With a watch, a full-wind Ten pick is the next test's list only in 24
+/// Hours After: back in Full Wind, with the pick still shown, the 6 | 10
+/// switch is live and shows the list the next test and a plan's Full
+/// Wind step run (Walter 195 on #3091).
+#[test]
+fn back_in_full_wind_the_switch_shows_the_list_the_next_test_runs() {
+    let (mut app, base) = with_watch("list-follows-wind", "Seiko 5");
+    assert!(app.open_watch().is_some());
+    app.bench.test.positions_list = guided::List::Six;
+    app.bench.test.guided_after = true;
+    app.bench.test.guided_earlier = Some(full_over(&guided::TEN_ORDER));
+    assert_eq!(app.next_list(), (guided::List::Ten, true));
+    app.bench.test.guided_after = false;
+    assert_eq!(app.next_list(), (guided::List::Six, false));
+    let _ = std::fs::remove_dir_all(base);
+}

@@ -2287,44 +2287,12 @@ fn earlier_line(full: &FullWind) -> String {
     parts.join(" · ")
 }
 
-/// [`pane_listed`] with the six as the next test's list, as the pane was
-/// before the Positions menu (#3062).
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub fn pane(
-    ui: &mut egui::Ui,
-    test: Option<&Test>,
-    phase: Option<Phase>,
-    earlier: Option<&FullWind>,
-    saved: Option<&FullWind>,
-    free: Option<(&FreeTable, &FreeMarks)>,
-    live: Option<&FreeCell>,
-    settle_s: f64,
-    watch: bool,
-    note: Option<&str>,
-    (card, info, shown, ready): (&str, bool, [bool; 3], bool),
-) -> Option<Action> {
-    pane_listed(
-        ui,
-        test,
-        phase,
-        earlier,
-        saved,
-        free,
-        live,
-        settle_s,
-        watch,
-        note,
-        (card, info, shown, ready, List::Six),
-    )
-}
-
 /// The pane's body under its toolbar: the banner while the test runs,
 /// the table filling in as each position is measured, and with earlier
 /// results loaded, those results and both tests side by side. Returns
 /// what a button asked for.
 #[allow(clippy::too_many_arguments)]
-pub fn pane_listed(
+pub fn pane(
     ui: &mut egui::Ui,
     test: Option<&Test>,
     phase: Option<Phase>,
