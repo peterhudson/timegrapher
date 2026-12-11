@@ -184,7 +184,7 @@ fn roles_kept_again_keep_each_servos_settings_and_taught_counts() {
     s.keep_roles(PROTOTYPE).unwrap();
     StandStore::update_at(&p, |st| {
         st.stands[0].tilt.zero = Some(100);
-        st.stands[0].teach(crate::session::Position::H12, 11, 22);
+        st.stands[0].teach(crate::session::Position::H12, [22, 11]);
         Ok(())
     })
     .unwrap();
@@ -202,10 +202,7 @@ fn roles_kept_again_keep_each_servos_settings_and_taught_counts() {
         "the zero stays with its servo"
     );
     assert_eq!(kept[0].tilt.zero, None);
-    assert_eq!(
-        (kept[0].taught[0].tilt, kept[0].taught[0].rotation),
-        (22, 11)
-    );
+    assert_eq!(kept[0].taught[0].at(), [11, 22]);
     assert!(s
         .keep_roles(Roles {
             rotation: LOW,

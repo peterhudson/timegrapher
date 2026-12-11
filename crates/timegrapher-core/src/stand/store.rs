@@ -1,7 +1,9 @@
 //! The stands set up on this computer: for each, which controller and
 //! which two servos it is, and what Set Up learnt about it (#3030): each
 //! servo's role, direction, zero and limits, and the positions taught by
-//! hand on a stand built differently.
+//! hand on a stand built differently, and the cable wind followed for
+//! each servo (#3099, [`super::wind`]): how far it has turned from its
+//! zero through every full turn, and whether that is known.
 //!
 //! The store is one file, `stands.json` in the settings folder (beside
 //! `clocks.json`), read whole and replaced whole: a change is read,
@@ -23,6 +25,7 @@ use super::feetech::MAX_ID;
 use super::geometry::{Axis, Direction, Limits, Role, Stand, COUNTS_PER_TURN};
 use super::port::ControllerKey;
 use super::setup::StandLimits;
+use super::wind::{deg_in, whole_counts, Kept, NotKnownWhy, WindState};
 use crate::session::Position;
 
 /// The store's schema name.
@@ -46,6 +49,23 @@ pub(crate) struct ServoSettings {
     /// Low and high limits, degrees in the stand's frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) limits_deg: Option<[f64; 2]>,
+    /// The cable wind (#3099): signed counts from the zero, followed
+    /// through every turn, in the servo's own counts (the angle is its
+    /// direction's sign times these).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) wind_counts: Option<i32>,
+    /// Whether [`ServoSettings::wind_counts`] is known: kept (followed up
+    /// to the last write) or not known. None: never set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) wind: Option<WindState>,
+    /// Why the cable wind isn't known, while it isn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) not_known_why: Option<NotKnownWhy>,
+    /// A planned move under way when the cable wind was last kept: its
+    /// start and goal, counts from the zero. Written before the torque
+    /// goes on and cleared at arrival.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) moving: Option<[i32; 2]>,
 }
 
 impl ServoSettings {
@@ -56,7 +76,48 @@ impl ServoSettings {
             direction: None,
             zero: None,
             limits_deg: None,
+            wind_counts: None,
+            wind: None,
+            not_known_why: None,
+            moving: None,
         }
+    }
+
+    /// The cable wind kept for this servo, or why it isn't known.
+    pub(crate) fn kept_wind(&self) -> Result<Kept, NotKnownWhy> {
+        match (self.wind, self.wind_counts) {
+            (Some(WindState::Kept), Some(counts)) => Ok(Kept {
+                counts,
+                moving: self.moving,
+            }),
+            (Some(WindState::NotKnown), _) => {
+                Err(self.not_known_why.unwrap_or(NotKnownWhy::NeverSet))
+            }
+            _ => Err(NotKnownWhy::NeverSet),
+        }
+    }
+
+    /// Keep the cable wind as followed: `counts` from the zero, with the
+    /// move under way, if any.
+    pub(crate) fn keep_wind(&mut self, counts: i32, moving: Option<[i32; 2]>) {
+        self.wind_counts = Some(counts);
+        self.wind = Some(WindState::Kept);
+        self.not_known_why = None;
+        self.moving = moving;
+    }
+
+    /// Keep the cable wind as not known, and why. The last counts kept
+    /// stay, for the person to see, but nothing goes by them.
+    pub(crate) fn lose_wind(&mut self, why: NotKnownWhy) {
+        self.wind = Some(WindState::NotKnown);
+        self.not_known_why = Some(why);
+        self.moving = None;
+    }
+
+    /// The servo's angle at `counts` from its zero, the way the user sees
+    /// it, degrees; None before its direction is known.
+    pub(crate) fn angle_of(&self, counts: i32) -> Option<f64> {
+        Some(deg_in(i64::from(self.direction?.sign() * counts)))
     }
 
     /// The servo's geometry as `role`, once Set Up has given it a
@@ -88,18 +149,52 @@ impl ServoSettings {
         if let Some([low, high]) = self.limits_deg {
             Limits::new(low, high).map_err(|e| format!("{role} servo: limits {e:?}"))?;
         }
+        match (self.wind, self.wind_counts, self.not_known_why) {
+            (Some(WindState::Kept), None, _) => {
+                return Err(format!("{role} servo: a cable wind kept with no counts"))
+            }
+            (Some(WindState::Kept), _, Some(_)) | (None, _, Some(_)) => {
+                return Err(format!("{role} servo: a reason with a known cable wind"))
+            }
+            (Some(WindState::NotKnown), _, None) => {
+                return Err(format!(
+                    "{role} servo: a cable wind not known with no reason"
+                ))
+            }
+            _ => {}
+        }
+        if self.moving.is_some() && self.wind != Some(WindState::Kept) {
+            return Err(format!("{role} servo: a move kept with no cable wind"));
+        }
         Ok(())
     }
 }
 
-/// A position taught by hand (#3030 variant B): both servos' raw counts.
+/// A position taught by hand (#3030 variant B): both servos' followed
+/// counts from their zeros (Norm 192 on #3099, section 4), so a position
+/// reached through an extra turn keeps that turn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Taught {
     /// Witschi's code for the position ([`Position::code`]).
     pub(crate) position: String,
-    pub(crate) tilt: u16,
-    pub(crate) rotation: u16,
+    /// Counts from each zero, rotation then tilt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) counts: Option<[i32; 2]>,
+    /// A store written before #3099 kept raw counts of one turn here; each
+    /// is turned into counts from the zero once, as it is read
+    /// ([`StandSettings::convert_taught`]), and never written again.
+    #[serde(default, skip_serializing)]
+    pub(crate) tilt: Option<u16>,
+    #[serde(default, skip_serializing)]
+    pub(crate) rotation: Option<u16>,
+}
+
+impl Taught {
+    /// Counts from each zero, rotation then tilt.
+    pub(crate) fn at(&self) -> [i32; 2] {
+        self.counts.unwrap_or_default()
+    }
 }
 
 /// One stand's settings.
@@ -117,6 +212,12 @@ pub(crate) struct StandSettings {
     /// position is saved (Hugh 154, Felix 43). Finish and Match clear it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) teaching: bool,
+    /// How far the rotation can turn from 6D, its tilt cable unwound,
+    /// before the cable is just taut: anticlockwise then clockwise, degrees
+    /// as positive numbers (Norm 192 on #3099, section 2). Recorded by Set
+    /// Up while a hand turns the stand, followed; never by a move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reach_deg: Option<[f64; 2]>,
 }
 
 /// Who a stand is: its controller and its two servos' bus IDs, lower ID
@@ -146,6 +247,7 @@ impl StandSettings {
             tilt: ServoSettings::new(tilt_id),
             taught: Vec::new(),
             teaching: false,
+            reach_deg: None,
         }
     }
 
@@ -205,15 +307,52 @@ impl StandSettings {
             .find(|t| Position::parse(&t.position) == Some(p))
     }
 
-    /// Keep `tilt` and `rotation` as the counts for `p`, over any taught
-    /// before.
-    pub(crate) fn teach(&mut self, p: Position, tilt: u16, rotation: u16) {
+    /// Keep `counts` (from each zero, rotation then tilt) as `p`, over
+    /// any taught before.
+    pub(crate) fn teach(&mut self, p: Position, counts: [i32; 2]) {
         self.taught
             .retain(|t| Position::parse(&t.position) != Some(p));
         self.taught.push(Taught {
             position: p.code().to_string(),
-            tilt,
-            rotation,
+            counts: Some(counts),
+            tilt: None,
+            rotation: None,
+        });
+    }
+
+    /// Turn positions taught in a store written before #3099 (raw counts of
+    /// one turn) into counts from each zero, once: each raw count is read
+    /// through its servo's kept axis, whose limits span less than a turn,
+    /// so it has one angle. A position either of whose counts reads
+    /// outside, or whose servo has no axis, is dropped: it shows as not
+    /// taught (Norm 192, section 4).
+    pub(crate) fn convert_taught(&mut self) {
+        let axes = [
+            self.rotation.axis(Role::Rotation),
+            self.tilt.axis(Role::Tilt),
+        ];
+        let from = |axis: &Option<Axis>, raw: u16| match axis.as_ref()?.reading(raw) {
+            super::geometry::Reading::Inside { deg } => {
+                Some(axis.as_ref()?.direction().sign() * whole_counts(deg))
+            }
+            super::geometry::Reading::Outside { .. } => None,
+        };
+        self.taught.retain_mut(|t| {
+            if t.counts.is_some() || (t.rotation.is_none() && t.tilt.is_none()) {
+                // Counted from the zero already, or nothing to turn: the
+                // check refuses one with no counts.
+                t.tilt = None;
+                t.rotation = None;
+                return true;
+            }
+            let counts = match (t.rotation, t.tilt) {
+                (Some(r), Some(tl)) => from(&axes[0], r).zip(from(&axes[1], tl)),
+                _ => None,
+            };
+            t.counts = counts.map(|(r, tl)| [r, tl]);
+            t.tilt = None;
+            t.rotation = None;
+            t.counts.is_some()
         });
     }
 
@@ -227,35 +366,32 @@ impl StandSettings {
             if servo.bus_id == bus_id {
                 servo.zero = None;
                 servo.limits_deg = None;
+                servo.lose_wind(NotKnownWhy::LostRead);
                 self.taught.clear();
             }
         }
     }
 
     /// The servo on `bus_id` was recentred: every count it reads moved by
-    /// `shift`. Its zero and the counts taught for it move with them, so
-    /// every angle and taught position stays where it was (Norm 164 on
-    /// #3034). A servo not of this stand changes nothing.
+    /// `shift`. Its zero moves with them, so every angle stays where it
+    /// was (Norm 164 on #3034); the cable wind and the positions taught,
+    /// counted from the zero, don't move (Norm 192 on #3099). A servo not
+    /// of this stand changes nothing.
     pub(crate) fn shift(&mut self, bus_id: u8, shift: i32) {
         let turn = i32::from(COUNTS_PER_TURN);
         let moved = |c: u16| (i32::from(c) + shift).rem_euclid(turn) as u16;
-        let tilt = if self.tilt.bus_id == bus_id {
-            true
-        } else if self.rotation.bus_id == bus_id {
-            false
-        } else {
-            return;
-        };
-        let servo = if tilt {
-            &mut self.tilt
-        } else {
-            &mut self.rotation
-        };
-        servo.zero = servo.zero.map(moved);
-        for t in &mut self.taught {
-            let c = if tilt { &mut t.tilt } else { &mut t.rotation };
-            *c = moved(*c);
+        for servo in [&mut self.tilt, &mut self.rotation] {
+            if servo.bus_id == bus_id {
+                servo.zero = servo.zero.map(moved);
+            }
         }
+    }
+
+    /// The settings of the servo on `bus_id`, if it is this stand's.
+    pub(crate) fn servo_mut(&mut self, bus_id: u8) -> Option<&mut ServoSettings> {
+        [&mut self.rotation, &mut self.tilt]
+            .into_iter()
+            .find(|s| s.bus_id == bus_id)
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -274,13 +410,15 @@ impl StandSettings {
             if seen.contains(&p) {
                 return Err(format!("position {} taught twice", p.code()));
             }
-            if t.tilt >= COUNTS_PER_TURN || t.rotation >= COUNTS_PER_TURN {
-                return Err(format!(
-                    "position {}: a count is outside one turn",
-                    p.code()
-                ));
+            if t.counts.is_none() {
+                return Err(format!("position {}: no counts", p.code()));
             }
             seen.push(p);
+        }
+        if let Some(reach) = self.reach_deg {
+            if !reach.iter().all(|r| r.is_finite() && *r > 0.0) {
+                return Err("the reach is not two positive angles".into());
+            }
         }
         Ok(())
     }
@@ -321,8 +459,12 @@ impl StandStore {
     pub(crate) fn load_from(p: &Path) -> Result<StandStore, String> {
         match fs::read_to_string(p) {
             Ok(text) => {
-                let store: StandStore =
+                let mut store: StandStore =
                     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
+                store
+                    .stands
+                    .iter_mut()
+                    .for_each(StandSettings::convert_taught);
                 store
                     .validate()
                     .map_err(|e| format!("{}: {e}", p.display()))?;

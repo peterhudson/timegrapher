@@ -50,6 +50,22 @@ fn set_up_over(bus: &SharedSim, store: &std::path::Path) -> SetUp {
     SetUp::on(bench, id(), store.to_path_buf())
 }
 
+/// The reference stand's reach (#3099, the owner's measurement): about
+/// 340° each way from 6D before the tilt cable is taut.
+const REACH: [f64; 2] = [340.0, 340.0];
+
+/// Keep [`REACH`] for the stand, as Set Up's Reach step records it, so free
+/// jogs and limits may go past Check's move (Norm 192 on #3099).
+fn reach_kept(store: &std::path::Path) {
+    StandStore::update_at(store, |st| {
+        for s in &mut st.stands {
+            s.reach_deg = Some(REACH);
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// A stand with its tilt servo (bus ID 1) at `counts[0]` and its rotation
 /// servo (bus ID 2) at `counts[1]`, its roles kept and teaching started.
 fn teaching(counts: [u16; 2], store: &std::path::Path) -> (SharedSim, SetUp) {
@@ -59,6 +75,7 @@ fn teaching(counts: [u16; 2], store: &std::path::Path) -> (SharedSim, SetUp) {
     ]));
     let mut s = set_up_over(&bus, store);
     s.keep_roles(PROTOTYPE).unwrap();
+    reach_kept(store);
     s.built_differently().unwrap();
     (bus, s)
 }
@@ -121,10 +138,11 @@ fn each_position_keeps_both_servos_counts_and_angles() {
     let k = kept(&p);
     let ch = k.taught(Position::CH).unwrap();
     let b = bus.bus();
+    let from_zero = |id: u8| i32::from(b.position(id).unwrap()) - 2048;
     assert_eq!(
-        (ch.tilt, ch.rotation),
-        (b.position(LOW).unwrap(), b.position(HIGH).unwrap()),
-        "the counts are where each servo stood"
+        ch.at(),
+        [from_zero(HIGH), from_zero(LOW)],
+        "the counts are where each servo stood, from its zero"
     );
     assert_eq!(k.rotation.zero, Some(2048), "teaching started here");
     assert_eq!(k.rotation.direction, Some(Direction::Forward));
@@ -187,6 +205,9 @@ fn teaching_goes_on_where_it_stopped() {
     // from where the stand stands.
     let mut s = set_up_over(&bus, &p);
     s.keep_roles(PROTOTYPE).unwrap();
+    // Opened again: the cable winds kept agree, and the person confirms
+    // what they see (Norm 192 on #3099, section 3).
+    s.confirm_wind().unwrap();
     s.built_differently().unwrap();
     assert!(near(angles_of(&s, Position::CH), [90.0, 90.0]));
     jog_by(&mut s, Role::Rotation, -180.0);
@@ -267,6 +288,7 @@ fn a_reversed_servo_goes_on_at_the_angle_it_was_left_at() {
     s.keep_roles(PROTOTYPE).unwrap();
     s.keep(|k| k.rotation.direction = Some(Direction::Reversed))
         .unwrap();
+    reach_kept(&p);
     s.built_differently().unwrap();
     jog_by(&mut s, Role::Rotation, 90.0);
     s.teach(Position::H9).unwrap();
@@ -275,12 +297,18 @@ fn a_reversed_servo_goes_on_at_the_angle_it_was_left_at() {
     drop(s);
     let mut s = set_up_over(&bus, &p);
     s.keep_roles(PROTOTYPE).unwrap();
+    // Opened again: the cable winds kept agree, and the person confirms
+    // what they see (Norm 192 on #3099, section 3).
+    s.confirm_wind().unwrap();
     s.built_differently().unwrap();
     let after = s.angles().unwrap();
     assert!(near(after, before), "{before:?} then {after:?}");
     s.jog(Role::Rotation, 1.0).unwrap();
     let up = s.angles().unwrap();
-    assert!((up[0] - before[0] - 1.0).abs() < 0.1, "{up:?}");
+    assert!(
+        (up[0] - before[0] - 1.0).abs() < 0.1,
+        "{before:?} {after:?} {up:?}"
+    );
 }
 
 #[test]
@@ -288,26 +316,28 @@ fn a_jog_that_would_leave_too_little_of_a_turn_is_refused_and_moves_nothing() {
     let p = scratch("wide");
     let (bus, mut s) = teaching([2048, 2048], &p);
     s.teach(Position::H12).unwrap();
-    // 23 steps of 15°: the limits then span 345.7° and the slack.
-    jog_by(&mut s, Role::Rotation, 345.0);
-    let before = kept(&p).rotation.limits_deg.unwrap();
-    let at = position(&bus, HIGH);
-    let e = s.jog(Role::Rotation, 15.0).unwrap_err();
-    let turned = angles_of_now(&s)[0];
+    // The tilt: the rotation's free jog now stops inside its reach (Norm
+    // 192 on #3099), short of this. 23 steps of 15°: the limits then span
+    // 345.7° and the slack.
+    jog_by(&mut s, Role::Tilt, 345.0);
+    let before = kept(&p).tilt.limits_deg.unwrap();
+    let at = position(&bus, LOW);
+    let e = s.jog(Role::Tilt, 15.0).unwrap_err();
+    let turned = angles_of_now(&s)[1];
     assert_eq!(
         e,
         format!(
-            "the rotation can't turn further this way: it has turned through {turned:.0}° since \
+            "the tilt can't turn further this way: it has turned through {turned:.0}° since \
              teaching started, and it can turn through at most 348°. Take a smaller step, or \
              reach the position the other way round"
         )
     );
     assert_eq!(MOST_TURN_DEG, 348.0);
-    assert_eq!(position(&bus, HIGH), at, "nothing moved");
-    assert_eq!(kept(&p).rotation.limits_deg, Some(before), "nothing kept");
-    // The other way still goes, and H3 saves where it is.
-    s.jog(Role::Rotation, -15.0).unwrap();
-    s.teach(Position::H3).unwrap();
+    assert_eq!(position(&bus, LOW), at, "nothing moved");
+    assert_eq!(kept(&p).tilt.limits_deg, Some(before), "nothing kept");
+    // The other way still goes, and CB saves where it is.
+    s.jog(Role::Tilt, -15.0).unwrap();
+    s.teach(Position::CB).unwrap();
 }
 
 /// Norm 183 on #3073: a sheet closed with the servo jogged far from what
@@ -325,6 +355,7 @@ fn a_sheet_closed_far_from_what_was_saved_goes_on_at_the_true_angle() {
         let mut s = set_up_over(&bus, &p);
         assert_eq!(s.outside("Stand B").unwrap(), None, "{start}: inside");
         s.keep_roles(PROTOTYPE).unwrap();
+        s.confirm_wind().unwrap();
         s.built_differently().unwrap();
         let back = angles_of_now(&s)[1];
         assert!((back - wound).abs() < 1.0, "{start}: {back} for {wound}");
@@ -397,6 +428,7 @@ fn a_stand_left_half_taught_is_not_set_up_until_finish() {
     let mut s = set_up_over(&bus, &p);
     assert!(s.is_taught(), "Set Up opens on Teach");
     s.keep_roles(PROTOTYPE).unwrap();
+    s.confirm_wind().unwrap();
     s.built_differently().unwrap();
     assert!(near(angles_of(&s, Position::H12), [0.0, 0.0]), "it goes on");
     s.finish_taught(HOUR_UP).unwrap();
@@ -479,7 +511,7 @@ fn a_taught_stand_is_set_up_once_its_seams_sit_in_its_gaps() {
         servo.limits_deg = Some([-1.0, 91.0]);
     }
     assert!(s.stand().is_some(), "untaught: the reference design");
-    s.teach(Position::H12, 2048, 2048);
+    s.teach(Position::H12, [0, 0]);
     assert!(s.stand().is_none());
     assert!(s.set_up());
     // Zero near the seam: the limits hold count 0.

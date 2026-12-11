@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::stand::geometry::Reading;
+use crate::stand::wind::{Kept, NotKnownWhy};
 
 fn scratch(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("otg-stands-{name}-{}", std::process::id()));
@@ -78,12 +79,12 @@ fn set_axis_keeps_a_centred_zero() {
 fn a_taught_position_is_kept_once() {
     use crate::session::Position;
     let mut s = set_up();
-    s.teach(Position::CH, 3000, 2048);
-    s.teach(Position::H3, 2048, 3072);
-    s.teach(Position::CH, 3010, 2050);
+    s.teach(Position::CH, [0, 952]);
+    s.teach(Position::H3, [1024, 0]);
+    s.teach(Position::CH, [2, 962]);
     assert_eq!(s.taught.len(), 2);
     let du = s.taught(Position::CH).unwrap();
-    assert_eq!((du.tilt, du.rotation), (3010, 2050));
+    assert_eq!(du.at(), [2, 962]);
     assert_eq!(du.position, "CH");
     assert!(s.taught(Position::CB).is_none());
 }
@@ -174,8 +175,9 @@ fn a_store_that_breaks_a_rule_is_refused_on_load() {
             Box::new(|s| {
                 s.stands[0].taught.push(Taught {
                     position: "sideways".into(),
-                    tilt: 0,
-                    rotation: 0,
+                    counts: Some([0, 0]),
+                    tilt: None,
+                    rotation: None,
                 })
             }),
         ),
@@ -184,8 +186,9 @@ fn a_store_that_breaks_a_rule_is_refused_on_load() {
             Box::new(|s| {
                 let t = Taught {
                     position: "CH".into(),
-                    tilt: 0,
-                    rotation: 0,
+                    counts: Some([0, 0]),
+                    tilt: None,
+                    rotation: None,
                 };
                 s.stands[0].taught = vec![
                     t.clone(),
@@ -197,12 +200,13 @@ fn a_store_that_breaks_a_rule_is_refused_on_load() {
             }),
         ),
         (
-            "outside one turn",
+            "no counts",
             Box::new(|s| {
                 s.stands[0].taught.push(Taught {
                     position: "CB".into(),
-                    tilt: 4096,
-                    rotation: 0,
+                    counts: None,
+                    tilt: None,
+                    rotation: None,
                 })
             }),
         ),
@@ -308,4 +312,110 @@ fn a_servo_belongs_to_one_stand() {
         .unwrap_err()
         .contains("share bus ID"));
     let _ = fs::remove_dir_all(&d);
+}
+
+/// Acceptance 9 (Norm 192 on #3099): a `stands/1` file written before
+/// #3099, with taught raw counts of one turn, reads them as counts from
+/// each zero at the same angles; one that reads outside its servo's limits
+/// becomes not taught. Written back, only the counts are kept.
+#[test]
+fn taught_raw_counts_from_an_older_store_turn_into_counts_from_the_zero() {
+    let d = scratch("old-taught");
+    let p = d.join(STORE_FILE);
+    fs::create_dir_all(&d).unwrap();
+    // Rotation zero 2048 Forward, limits -45..300; tilt zero 1024
+    // Reversed, limits -95..95. H3 at rotation +270 (count 2048 + 3072,
+    // round the turn: 1024) and tilt 0; CH at rotation +90 (3072) and tilt
+    // +90 (reversed: 1024 - 1024 = 0); CB with the rotation in its gap
+    // (310°: count 1479, between 300° and −45°).
+    let text = r#"{
+  "schema": "timegrapher.stands/1",
+  "stands": [
+    {
+      "controller": { "serial": "5A7B012345" },
+      "rotation": { "bus_id": 2, "direction": "forward", "zero": 2048, "limits_deg": [-45.0, 300.0] },
+      "tilt": { "bus_id": 1, "direction": "reversed", "zero": 1024, "limits_deg": [-95.0, 95.0] },
+      "taught": [
+        { "position": "@H3", "tilt": 1024, "rotation": 1024 },
+        { "position": "CH", "tilt": 0, "rotation": 3072 },
+        { "position": "CB", "tilt": 2048, "rotation": 1479 }
+      ]
+    }
+  ]
+}
+"#
+    .replace("@H3", Position::H3.code());
+    fs::write(&p, text).unwrap();
+    let st = StandStore::load_from(&p).unwrap();
+    let s = &st.stands[0];
+    assert_eq!(s.taught.len(), 2, "CB reads outside: not taught");
+    let h3 = s.taught(Position::H3).unwrap();
+    assert_eq!(h3.at(), [3072, 0], "+270° kept as +270°, not −90°");
+    assert_eq!(s.rotation.angle_of(h3.at()[0]), Some(270.0));
+    let ch = s.taught(Position::CH).unwrap();
+    assert_eq!(ch.at(), [1024, -1024]);
+    assert_eq!(s.tilt.angle_of(ch.at()[1]), Some(90.0));
+    assert!(s.taught(Position::CB).is_none());
+    // Kept once: written back with counts only, and read the same.
+    StandStore::update_at(&p, |_| Ok(())).unwrap();
+    let written = fs::read_to_string(&p).unwrap();
+    assert!(written.contains("\"counts\""), "{written}");
+    assert!(!written.contains("\"rotation\": 1024"), "{written}");
+    assert_eq!(StandStore::load_from(&p).unwrap(), st);
+}
+
+/// The cable wind kept per servo (Norm 192, section 3) round-trips, and
+/// the store refuses a state that can't be.
+#[test]
+fn the_cable_wind_is_kept_and_checked() {
+    let d = scratch("wind");
+    let p = d.join(STORE_FILE);
+    let mut s = set_up();
+    s.rotation.keep_wind(4500, Some([4500, 5000]));
+    s.tilt.lose_wind(NotKnownWhy::Disagrees);
+    s.reach_deg = Some([340.0, 335.0]);
+    StandStore::update_at(&p, |st| {
+        st.set(s.clone());
+        Ok(())
+    })
+    .unwrap();
+    let back = StandStore::load_from(&p).unwrap();
+    assert_eq!(back.stands[0], s);
+    assert_eq!(
+        back.stands[0].rotation.kept_wind(),
+        Ok(Kept {
+            counts: 4500,
+            moving: Some([4500, 5000])
+        })
+    );
+    assert_eq!(back.stands[0].tilt.kept_wind(), Err(NotKnownWhy::Disagrees));
+    assert_eq!(
+        StandSettings::new(urt2(), 2, 1).rotation.kept_wind(),
+        Err(NotKnownWhy::NeverSet)
+    );
+    type Break = Box<dyn Fn(&mut StandSettings)>;
+    let bad: [(&str, Break); 4] = [
+        (
+            "kept, no counts",
+            Box::new(|s| s.rotation.wind_counts = None),
+        ),
+        (
+            "not known, no reason",
+            Box::new(|s| s.tilt.not_known_why = None),
+        ),
+        (
+            "a move, not known",
+            Box::new(|s| s.tilt.moving = Some([0, 1])),
+        ),
+        ("reach", Box::new(|s| s.reach_deg = Some([-1.0, 340.0]))),
+    ];
+    for (what, change) in bad {
+        let mut b = s.clone();
+        change(&mut b);
+        let r = StandStore::update_at(&p, |st| {
+            st.set(b);
+            Ok(())
+        });
+        assert!(r.is_err(), "{what}");
+    }
 }

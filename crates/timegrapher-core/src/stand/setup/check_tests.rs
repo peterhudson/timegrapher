@@ -55,10 +55,27 @@ fn set_up(counts: [u16; 2], store: &std::path::Path) -> (SharedSim, SetUp) {
     (bus, SetUp::on(bench, id(), store.to_path_buf()))
 }
 
+/// The reference stand's reach (#3099, the owner's measurement): about
+/// 340° each way from 6D before the tilt cable is taut.
+const REACH: [f64; 2] = [340.0, 340.0];
+
+/// Keep [`REACH`] for the stand, as Set Up's Reach step records it, so free
+/// jogs and limits may go past Check's move (Norm 192 on #3099).
+fn reach_kept(store: &std::path::Path) {
+    StandStore::update_at(store, |st| {
+        for s in &mut st.stands {
+            s.reach_deg = Some(REACH);
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// [`set_up`], with the roles kept and the stand matched where it is.
 fn matched(counts: [u16; 2], store: &std::path::Path) -> (SharedSim, SetUp) {
     let (bus, mut s) = set_up(counts, store);
     s.keep_roles(PROTOTYPE).unwrap();
+    reach_kept(store);
     s.matched().unwrap();
     (bus, s)
 }
@@ -183,7 +200,7 @@ fn a_free_jog_reads_past_half_a_turn() {
 }
 
 #[test]
-fn a_free_jog_ignores_old_limits_and_stops_short_of_a_whole_turn() {
+fn a_free_jog_ignores_old_limits_and_stops_where_no_reach_is_kept() {
     let p = scratch("free-reach");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
@@ -199,7 +216,9 @@ fn a_free_jog_ignores_old_limits_and_stops_short_of_a_whole_turn() {
     assert_eq!(position(&bus, HIGH), 2048 + 57, "past the old limit");
     while s.jog(Role::Rotation, 15.0).unwrap() {}
     let deg = s.angles().unwrap()[0];
-    assert!((deg - FREE_REACH_DEG).abs() < 0.1, "{deg}");
+    // No reach recorded yet: Check's move and one jog step (Norm 192 on
+    // #3099, section 2), where FREE_REACH_DEG let it run on to 350°.
+    assert!((deg - UNREACHED_FREE_DEG).abs() < 0.1, "{deg}");
 }
 
 #[test]
@@ -357,6 +376,7 @@ fn copy_from_another_stand_keeps_match_and_check() {
     s.check(Role::Rotation).unwrap();
     assert_eq!(position(&bus, LOW), 2048 - check_counts());
     s.seen(Role::Rotation, Seen::Yes).unwrap();
+    reach_kept(&p);
     s.finish(copied.limits, PositionNames::Crown).unwrap();
     assert_eq!(s.kept_limits(), Some(copied.limits));
     assert!(s.copies().contains(&from));
@@ -457,10 +477,11 @@ fn a_stand_outside_its_limits_is_asked_back() {
 fn a_recentred_servo_keeps_its_taught_counts_where_they_were() {
     let mut s = StandSettings::new(key(), HIGH, LOW);
     s.rotation.zero = Some(4000);
-    s.teach(Position::H3, 100, 4090);
+    s.teach(Position::H3, [-1000, 90]);
     s.shift(HIGH, 200);
     assert_eq!(s.rotation.zero, Some(104));
-    assert_eq!((s.taught[0].tilt, s.taught[0].rotation), (100, 194));
+    // Counted from the zero, which moved with the counts (Norm 192).
+    assert_eq!(s.taught[0].at(), [-1000, 90]);
     s.shift(9, 50);
     assert_eq!(s.rotation.zero, Some(104), "another servo changes nothing");
 }
@@ -534,6 +555,7 @@ fn failing_matched(
     let bench = Bench::over(info, Controller::new(Box::new(stream)), store);
     let mut s = SetUp::on(bench, id(), store.to_path_buf());
     s.keep_roles(PROTOTYPE).unwrap();
+    reach_kept(store);
     s.matched().unwrap();
     (bus, left, s)
 }
