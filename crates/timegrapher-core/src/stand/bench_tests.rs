@@ -130,7 +130,18 @@ fn a_jog_from_the_gap_across_the_seam_says_which_way_back_not_set_up_first() {
     let bus = sim(&[(TILT, 2048), (ROTATION, count(170.0))]);
     let mut b = bench(&bus, vec![stand()], None);
     let e = b.jog(ROTATION, 15.0).unwrap_err();
-    assert!(e.contains("toward its high limit"), "{e}");
+    assert!(
+        e.contains("jog it − (anticlockwise, as seen from the front), back to its clockwise limit at +150°"),
+        "{e}"
+    );
+    // Each limit by its name in the stand vocabulary, never high or low.
+    assert!(e.contains("20.0° past its clockwise limit"), "{e}");
+    assert!(e.contains("40.0° short of its anticlockwise one"), "{e}");
+    let read = b.read(&[ROTATION], false).unwrap().to_string();
+    assert!(
+        read.contains("20.0° past its clockwise limit, 40.0° short of its anticlockwise one"),
+        "{read}"
+    );
     assert!(!e.contains("set up its limits"), "{e}");
     assert!(writes(&bus).is_empty(), "a refusal sends nothing");
     // The other way stays in the gap and stops at the high limit.
@@ -227,7 +238,13 @@ fn a_move_with_a_servo_in_the_gap_moves_neither() {
         e.contains("tilt servo (bus ID 1) is outside its limits"),
         "{e}"
     );
-    assert!(e.contains("toward its high limit"), "{e}");
+    // The way to jog first, then where it ends (Walter 200 on #3110).
+    assert!(
+        e.contains(
+            "jog it − (the clamp away from you), back to its clamp-toward-you limit at +95°"
+        ),
+        "{e}"
+    );
     assert!(writes(&bus).is_empty());
 }
 
@@ -449,16 +466,29 @@ fn a_move_of_one_angle_with_the_other_servo_in_the_gap_moves_neither() {
     assert!(writes(&bus).is_empty());
 }
 
+/// The text names the position in the names it was typed in (stand
+/// vocabulary, section 4; Max 139 on #3098): `move 3D` says "3 Down
+/// (3D)", never Witschi's 9H; `move CD` keeps the Crown label. The JSON
+/// keeps the code.
 #[test]
-fn a_move_to_a_position_names_it_as_the_text_does() {
+fn a_move_to_a_position_names_it_as_it_was_typed() {
     let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
     let mut b = bench(&bus, vec![stand()], None);
     let m = b.move_to(Target::Position("3D"), None).unwrap();
+    let text = m.to_string();
+    assert!(text.contains("To 3 Down (3D):"), "{text}");
+    assert!(!text.contains("9H"), "{text}");
+    assert_eq!(m.position, Some("9H"));
+    let m = b.move_to(Target::Position("CD"), None).unwrap();
     let text = m.to_string();
     assert!(
         text.contains(&format!("To {}:", Position::H9.display_label())),
         "{text}"
     );
+    // A refusal names it the same way: limits ±150° miss 12D.
+    let e = b.move_to(Target::Position("12D"), None).unwrap_err();
+    assert!(e.contains("don't reach 12 Down (12D):"), "{e}");
+    assert!(!e.contains("6H"), "{e}");
 }
 
 #[test]
@@ -562,9 +592,15 @@ fn from_the_gap_a_move_names_the_limit_whose_way_misses_the_seam() {
     let bus = sim(&[(TILT, 2048), (ROTATION, at)]);
     let mut b = bench(&bus, vec![s], None);
     let e = b.move_to(Target::Position("6D"), None).unwrap_err();
-    assert!(e.contains("toward its low limit"), "{e}");
+    assert!(
+        e.contains("jog it + (clockwise, as seen from the front), back to its anticlockwise limit at −150°"),
+        "{e}"
+    );
     let e = b.wiggle(Some(ROTATION), 1).unwrap_err();
-    assert!(e.contains("toward its low limit"), "{e}");
+    assert!(
+        e.contains("jog it + (clockwise, as seen from the front), back to its anticlockwise limit at −150°"),
+        "{e}"
+    );
     assert!(writes(&bus).is_empty(), "a refusal sends nothing");
     // And that way the jog goes.
     b.jog(ROTATION, 50.0).unwrap();
@@ -587,7 +623,10 @@ fn from_the_gap_below_a_move_names_the_high_limit_when_low_is_past_the_seam() {
     let bus = sim(&[(TILT, 2048), (ROTATION, at)]);
     let mut b = bench(&bus, vec![s], None);
     let e = b.move_to(Target::Position("6D"), None).unwrap_err();
-    assert!(e.contains("toward its high limit"), "{e}");
+    assert!(
+        e.contains("jog it − (anticlockwise, as seen from the front), back to its clockwise limit at +150°"),
+        "{e}"
+    );
     assert!(writes(&bus).is_empty(), "a refusal sends nothing");
     b.jog(ROTATION, -50.0).unwrap();
     assert_eq!(
@@ -778,4 +817,27 @@ fn a_move_goes_at_the_turn_speed_and_a_jog_or_wiggle_at_the_top() {
     let from = bus.bus().sent().len();
     b.free_step(ROTATION, 20).unwrap();
     assert_eq!(speeds_after(&bus, from), vec![vec![0, 0]]);
+}
+
+/// Walter 200 on #3110: a tilt turned by hand to +10°, under its
+/// clamp-away-from-you limit at +20°, is told to jog the clamp toward
+/// you, the way that brings it back, before the limit is named.
+#[test]
+fn from_below_the_low_limit_the_way_back_is_named_before_the_limit() {
+    let mut s = stand();
+    s.tilt = servo(TILT, 2048, 20.0, 100.0);
+    let bus = sim(&[(TILT, count(10.0)), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![s], None);
+    let e = b.move_to(Target::Position("6D"), None).unwrap_err();
+    assert!(
+        e.ends_with(
+            "jog it + (the clamp toward you), back to its clamp-away-from-you limit at +20°"
+        ),
+        "{e}"
+    );
+    assert!(writes(&bus).is_empty(), "a refusal sends nothing");
+    // And that way it goes back.
+    b.jog(TILT, 15.0).unwrap();
+    let at = b.read(&[TILT], false).unwrap().servos[0].angle_deg;
+    assert_eq!(at.map(f64::round), Some(20.0));
 }

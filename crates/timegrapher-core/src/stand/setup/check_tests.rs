@@ -237,7 +237,7 @@ fn finish_refuses_limits_it_cant_keep_and_keeps_nothing() {
         ..ROOMY
     };
     let e = s.finish(bad, PositionNames::Crown).unwrap_err();
-    assert_eq!(e, "Tilt: the low limit must be below the high one.");
+    assert_eq!(e, "Tilt: the clamp-away-from-you limit must be a smaller angle than the clamp-toward-you one.");
     let small_gap = StandLimits {
         rotation: [-180.0, 175.0],
         ..ROOMY
@@ -289,7 +289,7 @@ fn the_reach_check_names_what_the_limits_miss() {
     };
     assert_eq!(
         reach(&no_rest, PositionNames::HourDown),
-        Err("Tilt: the limits must include rest, 6D (0°).".to_string())
+        Err("Tilt: the limits must include 6D (0°).".to_string())
     );
     assert_eq!(rest_name(PositionNames::Crown), "CR");
 }
@@ -447,8 +447,8 @@ fn a_stand_outside_its_limits_is_asked_back() {
     assert_eq!(
         s.outside("Stand B").unwrap().as_deref(),
         Some(
-            "Stand B is outside its limits, probably turned by hand while off. Press Dial Right \
-             to bring the tilt back between them."
+            "Stand B is outside its limits, probably turned by hand while off. Press Clamp Away From \
+             You to bring the tilt back between them."
         )
     );
 }
