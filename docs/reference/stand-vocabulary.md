@@ -325,6 +325,10 @@ then the servos can drive the head into the stand.
   step at a time (section 7): unwind by eye to 6D with the tilt cable
   wrapped round nothing, set the manual joints so the dial faces you with
   12 at the top, then check against a new model picture of 6D.
+- **A pose is never given in words alone.** Every pose named to a
+  person, in the app, a doc or a message, comes with its model picture.
+  Angles like "+90°, +90°" are for the record, never for the person to
+  turn in their head.
 - **Known state**: the model names the pose, the cable wind is known, the
   joints are set, and the last check said "matches".
 
