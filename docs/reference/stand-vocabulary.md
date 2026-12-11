@@ -117,7 +117,8 @@ the one inside its limits, and a read-back names the angle it took:
 - **Park** is where the stand waits when it is not in use: **Dial Up at
   rotation +90°, tilt +90°** (#3125). Park is not 6 down. 6 down stays both
   servos' angle 0, the pose where the tilt cable is unwound, and the pose
-  a person unwinds to by eye when the cable wind is not known. From park
+  a person jogs back to (guarded jogs, section 5a) when the cable wind is
+  not known. From park
   the stand can also be used by hand: a person turns the manual joints to
   move the watch through positions and leaves the servos alone. Before
   the servos move a watch, the manual joints go back so that, at park,
@@ -146,7 +147,8 @@ cable".
   tilt cable is short and springy and is the one at risk.
 - **Reach**: how far the rotation can go each way from 6 down, with the tilt
   cable unwound at 6 down, before the tilt cable is taut. It is a fact about
-  the stand, found while following. On the reference stand it is about
+  the stand, found while following, on Set Up's Reach step, with guarded
+  jogs (below). On the reference stand it is about
   **340° clockwise and 340° anticlockwise** from 6 down, so about 680° from
   one end to the other: almost a full turn each way.
 - **Reach is not limits.** The rotation's limits (section 5b) are chosen
@@ -163,18 +165,24 @@ cable".
   count only inside set limits (less than a full turn) and only if
   nothing turned the stand while not followed (a hand move, a move while
   off); otherwise only by following every move (section 7, step 6). **The
-  requirement:** if the cable wind is ever not known, nothing moves until a
-  person unwinds the stand by eye to 6 down with the tilt cable wrapped round
-  nothing, and the stand is told it is at 6 down. A guessed cable wind is
-  never used.
+  requirement:** if the cable wind is ever not known, the only moves are
+  guarded jogs of the rotation (and tilt jogs). The person jogs it back the
+  way it came to 6 down, watching that the tilt cable is wrapped round
+  nothing, then tells the stand it is at 6 down with the cable unwound. A
+  guessed cable wind is never used. Nobody turns a servo by hand.
+- **Guarded jog**: a jog at Slow, 1° or less a step, that must arrive
+  quickly (#3099, Norm 201). If a step does not arrive, or a servo reports
+  a fault, the torque goes off at once: the jog has **stalled**. A stall
+  means the tilt cable went taut: you were turning the wrong way. After a
+  stall only jogs back toward 6 down are allowed. Reach is recorded and
+  the cable wind is recovered only with guarded jogs.
 - **Today, until #3099 lands, nothing keeps the cable wind.** `timegrapher
   stand read` and the app work out a set-up servo's angle from one count,
   placed inside its limits; only a reading in the gap stops a move. So a
-  stand turned a full turn by hand, or while the app was not following it,
-  reads as unwound and moves wound. After any hand move or power off, an
-  agent treats the cable wind as not known and follows the requirement
-  above, and a person checks by eye that the stand is at 6 down with the tilt
-  cable wrapped round nothing before the first move.
+  stand turned a full turn while the app was not following it,
+  reads as unwound and moves wound. After any unfollowed turn or power
+  off, an agent treats the cable wind as not known and follows the
+  requirement above: guarded jogs back to 6 down before the first move.
 - Words: the **cable wind**; the tilt cable is **wound** (+ clockwise,
   − anticlockwise, with full turns) or **unwound**; it **pulls** or is
   **taut**; it is **wrapped round** the riser or the controller cable; it
@@ -201,7 +209,7 @@ cable".
 - **Gap**: the part of a full turn between a servo's two limits that the
   stand never enters.
 - A limit is set only by Set Up, from a pose the app followed all the way
-  there (#3099). Where a hand move ended is **how far it went**, not a
+  there (#3099). Where a jog stopped or stalled is **how far it went**, not a
   limit, and is given as an angle with its full turns.
 
 ### Words for agents and developers only
@@ -240,7 +248,7 @@ An agent gives a person the name in that person's Position Names setting
 | servo cable, the cable, the wire | **controller cable, tilt cable, microphone cable, USB cable** |
 | wind, wound, unwind on their own, about the stand | **cable wind**; **the tilt cable is wound / unwound**. Wind on its own is the watch's mainspring. |
 | the stand's left or right, the watch's left or right | **your left, your right** |
-| a limit, for where a hand move stopped | **how far it went**: an angle with its full turns |
+| a limit, for where a jog stopped or stalled | **how far it went**: an angle with its full turns |
 | count, raw, seam, zero (to a user) | an angle from 6 down |
 | a position name in a style other than the person's Position Names setting (to the owner: 12H, CR and other non-Hour-Down names) | the name in their setting (to the owner: 6 down, 3 down, 12 down, 9 down, 7:30 down …) |
 | "turn the stand" for the tilt | **tilt** |
@@ -371,8 +379,9 @@ then the servos can drive the head into the stand.
   doubt. **A mismatch means stop.** Nothing moves; no reading, limit,
   reach, position or calibration is kept from that moment on; the model
   is marked **not known**. The stand goes back to a **known state** one
-  step at a time (section 7): unwind by eye to 6 down with the tilt cable
-  wrapped round nothing, make the I mark whole and put the cradle on
+  step at a time (section 7): guarded jogs back to 6 down with the tilt
+  cable wrapped round nothing (section 5a), make the I mark whole and put
+  the cradle on
   the pad, then check against a new model picture of 6 down.
 - **A pose is never given in words alone.** Every pose named to a
   person, in the app, a doc or a message, comes with its model picture.
