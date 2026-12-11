@@ -804,15 +804,19 @@ rotation servo to the tilt servo) as it turns, past a whole turn each
 way, so its angle can't be told from one reading. The stand keeps its
 cable wind: each servo is followed through every turn while a command
 or the app has the port open, and where it was is kept in the store as
-it goes. A `jog` or `move` of a stand waits until its rotation's cable
-wind is known (#3099): when the reading doesn't agree with what was kept
-it is refused, and says to rotate the head by hand back to 6D with the
-tilt cable wrapped round nothing and run `stand wind --at-6d`; when it
-agrees but another whole turn is within the stand's reach, it is
-refused until `stand wind --confirm DEG` says which one the tilt cable
-shows. The tilt winds no cable round a part: its reading inside its
-limits places it, and it is never asked about. `wiggle` (5° and back)
-isn't held back.
+it goes. A stand's moves wait until its rotation's cable wind is known
+(#3099). When the reading doesn't agree with what was kept, `move` and
+a `wiggle` of the rotation are refused, and the rotation jogs only
+guarded steps (Norm 201): at most 1° each, slowly, and a step that
+doesn't arrive within 300 ms, as when the tilt cable goes taut, stops
+with its torque off, after which it jogs only back the way it came. Jog
+the rotation back to 6D that way, with the tilt cable wrapped round
+nothing, and run `stand wind --at-6d`. Nobody turns a servo by hand.
+When the reading agrees but another whole turn is within the stand's
+reach, moves are refused until `stand wind --confirm DEG` says which one
+the tilt cable shows. The tilt winds no cable round a part: its reading
+inside its limits places it, it is never asked about, and it jogs and
+wiggles as ever.
 
 - `read`: the servos on the IDs given (`--id`, repeatable; every one
   given must answer, or the read is refused), else each answering on 0 to 20, or 0 to 253 with `--all-ids` (about 25 s on a real
@@ -822,7 +826,8 @@ isn't held back.
   clockwise as seen from the front (rotation) or the way that brings the
   clamp toward you (tilt), and a jog stops at a limit; from the gap it
   stops at the first limit it reaches. Not set up: positive is rising
-  counts.
+  counts. The rotation of a stand whose cable wind isn't known jogs
+  only guarded steps of at most 1° (above).
 - `move`: a stand set up, to a position (`DU`, `DD`, `12D`, `3D`, `6D`,
   `9D`, a poise stop such as `1H30`, or Witschi's names) or to `--tilt`
   and `--rotation` angles in degrees (0 at 6D: dial toward you, 12 at the
@@ -856,7 +861,7 @@ isn't held back.
   seen from the front is +, full turns counted); to confirm, with the
   angles the tilt cable may show; or not known, and why. Moves nothing.
   `--confirm DEG` says the tilt cable shows DEG, one of the angles
-  listed to confirm. `--at-6d` says the head was rotated by hand to 6D,
+  listed to confirm. `--at-6d` says the rotation was jogged back to 6D,
   the tilt cable wrapped round nothing: both servos' cable winds are
   kept as 0.
 

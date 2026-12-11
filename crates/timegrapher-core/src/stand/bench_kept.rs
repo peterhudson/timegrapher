@@ -372,10 +372,12 @@ impl fmt::Display for WindRow {
             }
             _ => write!(
                 f,
-                "the tilt cable's wind isn't known ({}): rotate the head by hand back to {rest} \
-                 the way it came, with the tilt cable wrapped round nothing, then run it again \
-                 with --at-6d",
-                self.why.unwrap_or("it was never set")
+                "the tilt cable's wind isn't known ({}): jog the rotation back to {rest} the way \
+                 it came, at most {GUARDED_STEP_MAX_DEG}° a step (`timegrapher stand jog --id {} \
+                 -1`, or 1 the other way), with the tilt cable wrapped round nothing, then run \
+                 this again with --at-6d",
+                self.why.unwrap_or("it was never set"),
+                self.bus_id
             ),
         }
     }
@@ -464,9 +466,8 @@ impl Bench {
                 wind_words(d, rest)
             ),
             None => format!(
-                "the tilt cable's wind isn't known ({}): rotate the head by hand back to {rest} \
-                 the way it came, with the tilt cable wrapped round nothing, and say so {how} \
-                 first",
+                "the tilt cable's wind isn't known ({}): jog the rotation back to {rest} the \
+                 way it came, with the tilt cable wrapped round nothing, and say so {how} first",
                 row.why.unwrap_or("it was never set")
             ),
         })

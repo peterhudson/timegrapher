@@ -808,3 +808,56 @@ fn a_move_of_a_servo_silent_at_open_leaves_its_wind_not_known() {
     assert_eq!(t.wind, Some(WindState::NotKnown));
     assert_eq!(t.not_known_why, Some(NotKnownWhy::UnfollowedMove));
 }
+
+/// `timegrapher stand jog` while the rotation's cable wind isn't known
+/// (Norm 201, section 4): the rotation jogs only guarded steps of at most
+/// 1°, stops at a taut cable with its torque off, then jogs only back the
+/// way it came; the tilt jogs as ever, and moves are refused.
+#[test]
+fn a_cli_jog_while_the_rotation_is_not_known_is_guarded() {
+    let p = scratch("cli-guarded");
+    let bus = finished(&p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.wind = Some(WindState::NotKnown);
+        st.stands[0].rotation.not_known_why = Some(NotKnownWhy::LostRead);
+        Ok(())
+    })
+    .unwrap();
+    let k = kept(&p).rotation;
+    let zero = i32::from(k.zero.unwrap());
+    let sign = k.direction.map_or(1, |d| d.sign());
+    let stop = (zero + sign * counts_of(2.5).round() as i32).rem_euclid(4096) as u16;
+    bus.bus().set_cable_stop(HIGH, stop, sign);
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let mut bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
+    bench.guarded = true;
+    bench.follow_stands();
+    assert!(bench
+        .move_to(
+            crate::stand::bench::Target::Angles {
+                tilt_deg: None,
+                rotation_deg: Some(30.0)
+            },
+            None
+        )
+        .is_err());
+    assert!(bench.jog(HIGH, 5.0).unwrap_err().contains("at most 1°"));
+    let mut stalled = None;
+    for _ in 0..6 {
+        if let Err(e) = bench.jog(HIGH, 1.0) {
+            stalled = Some(e);
+            break;
+        }
+    }
+    let e = stalled.expect("stopped at the taut cable");
+    assert!(e.contains("taut"), "{e}");
+    assert_eq!(bus.bus().torque_on(HIGH), Some(false));
+    assert!(bench.jog(HIGH, 1.0).is_err(), "not further that way");
+    bench.jog(HIGH, -1.0).unwrap();
+    bench.jog(LOW, 5.0).unwrap();
+}

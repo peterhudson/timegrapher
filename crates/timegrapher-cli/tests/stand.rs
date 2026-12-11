@@ -293,27 +293,42 @@ fn a_tilt_in_the_gap_is_outside_and_a_jog_goes_back_to_the_nearer_limit() {
     assert!((a - 95.0).abs() < 0.1, "stopped at the nearer limit: {a}");
 }
 
-/// The rotation's cable wind never set, the tilt's fine: every jog and
-/// move is refused until it is said, then they go ahead (test 4).
+/// The rotation's cable wind never set, the tilt's fine: every move and
+/// any unguarded rotation step is refused (Norm 192's tilt ruling, test 4).
+/// The rotation still jogs a guarded step of at most 1°, so it can be
+/// brought back to 6D under power, and the tilt jogs as ever (Norm 201,
+/// section 4); then `stand wind --at-6d` makes it known.
 #[test]
 fn a_rotation_wind_not_known_refuses_every_move_until_it_is_said() {
     let f = Fixture::new("rot-unknown").stand_with(2048, None, Some(0));
     for args in [
         &["move", "9H"][..],
         &["move", "--tilt", "30"],
-        &["jog", "--id", "1", "5"],
-        &["jog", "--id", "2", "5"],
+        &["wiggle", "--id", "2"],
     ] {
         let out = f.run("1", args);
         assert_eq!(out.status.code(), Some(1), "{args:?}");
         let e = String::from_utf8_lossy(&out.stderr);
         assert!(e.contains("timegrapher stand wind"), "{args:?}: {e}");
+        assert!(e.contains("at most 1° a step"), "{args:?}: {e}");
+        assert!(!e.contains("by hand"), "{args:?}: {e}");
     }
+    let out = f.run("1", &["jog", "--id", "2", "5"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("at most 1°"));
+    let doc = f.json("1", &["jog", "--id", "2", "-1"]);
+    assert_eq!(doc["moves"][0]["moved"], true);
+    f.json("1", &["jog", "--id", "1", "5"]);
     let doc = f.json("1", &["wind"]);
     assert_eq!(doc["action"], "wind");
     let rot = &doc["servos"][0];
     assert_eq!(rot["bus_id"], 2);
     assert_eq!(rot["state"], "not_known");
+    let text = String::from_utf8_lossy(&f.run("1", &["wind"]).stdout).to_string();
+    assert!(
+        text.contains("stand jog --id 2 -1") && !text.contains("by hand"),
+        "{text}"
+    );
     let doc = f.json("1", &["wind", "--at-6d"]);
     assert_eq!(doc["confirmed"], "at_6d");
     assert_eq!(doc["servos"][0]["state"], "known");

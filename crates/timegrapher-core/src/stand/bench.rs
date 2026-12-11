@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::controller::{ControlError, Controller, Pace};
+use super::controller::{ControlError, Controller, Pace, GUARDED_STEP_MAX_DEG};
 use super::feetech::{Status, MAX_ID};
 use super::geometry::{
     self, Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
@@ -931,19 +931,41 @@ impl Bench {
     }
 
     /// Refused while guarded and the rotation cable wind of the stand
-    /// with a servo on `id` isn't known, in `timegrapher stand`'s words.
+    /// with a servo on `id` isn't known, in `timegrapher stand`'s words,
+    /// which say how the rotation may still jog (Norm 201).
     fn guard(&self, id: u8) -> Result<(), String> {
         if !self.guarded {
             return Ok(());
         }
         let rest = super::setup::rest_name(crate::position_names::PositionNames::HourDown);
         self.wind_refusal(id, &rest, "with `timegrapher stand wind`")
+            .map_err(|e| match self.servo(id) {
+                Some((_, s)) => format!(
+                    "{e}. Until then the rotation jogs at most {GUARDED_STEP_MAX_DEG}° a step \
+                     (`timegrapher stand jog --id {} 1`, or -1 the other way), and stops if the \
+                     tilt cable goes taut",
+                    s.rotation.bus_id
+                ),
+                None => e,
+            })
+    }
+
+    /// Whether the servo on `id` is the rotation of a stand whose
+    /// rotation cable wind isn't known, while guarded: it jogs only by
+    /// [`Bench::guarded_jog`] (Norm 201).
+    fn rotation_unknown(&self, id: u8) -> bool {
+        self.guarded
+            && matches!(self.servo(id), Some((Role::Rotation, _)))
+            && self.guard(id).is_err()
     }
 
     /// Jog the servo on `id` by `step_deg` and switch its torque off.
-    /// Refused, guarded, while its stand's rotation cable wind isn't known.
+    /// Guarded, while its stand's rotation cable wind isn't known: the
+    /// rotation jogs only a guarded step (Norm 201), the tilt as ever.
     pub fn jog(&mut self, id: u8, step_deg: f64) -> Result<Moved, String> {
-        self.guard(id)?;
+        if self.rotation_unknown(id) {
+            return self.guarded_jog(id, step_deg);
+        }
         let (present, mv) = self.plan_jog(id, step_deg)?;
         let row = self.make(id, present, &mv, Pace::Top)?;
         Ok(self.moved(None, 0, vec![row]))
@@ -1375,6 +1397,11 @@ impl Bench {
         };
         if !(1..=MAX_WIGGLES).contains(&times) {
             return Err(format!("a wiggle is made 1 to {MAX_WIGGLES} times"));
+        }
+        // A wiggle isn't a guarded step: the rotation, while its cable
+        // wind isn't known, jogs only by guarded steps (Norm 201).
+        if self.rotation_unknown(id) {
+            self.guard(id)?;
         }
         self.found(&[id], false)?;
         let (_, axis) = self.axis(id);
