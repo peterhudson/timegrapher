@@ -988,3 +988,97 @@ fn named_stops_show_the_wave_from_any_five_and_a_repeat_counts_once() {
     let twice = [up[0], up[0], up[2], up[4], up[6]];
     assert!(shown_fit(twice.iter().map(|&p| (p, &m))).is_none());
 }
+
+/// Hugh 171 on #3062 (a): a done take with five angles or more and a gap
+/// round the dial over 180° says the gap, in whole degrees rounded up,
+/// so 180.4° reads 181°; five with a gap of exactly 180° fits; four
+/// angles keep the count line; a take still recording keeps the pending
+/// line.
+#[test]
+fn a_done_take_with_a_gap_over_180_says_the_gap() {
+    let gap = "Needs no gap over 180° round the dial to fit; this take has a gap of";
+    let text = |a: &[f64], done| unfitted_points_text(&at_angles(a), done);
+    // 0, 30 … 120°: the gap from 120° round to 0° is 240°.
+    let bunched = [0.0, 30.0, 60.0, 90.0, 120.0];
+    assert_eq!(text(&bunched, true), format!("{gap} 240°"));
+    assert_eq!(widest_gap_deg(&at_angles(&bunched)), Some(240.0));
+    // A gap of 180.4° is over the limit, and never reads as 180°.
+    assert_eq!(
+        text(&[0.0, 45.0, 90.0, 135.0, 179.6], true),
+        format!("{gap} 181°")
+    );
+    // 181°: the gap line; exactly 180°: the wave shows, so no line.
+    assert_eq!(
+        text(&[0.0, 45.0, 90.0, 135.0, 179.0], true),
+        format!("{gap} 181°")
+    );
+    assert!(covers(&at_angles(&[0.0, 45.0, 90.0, 135.0, 180.0])));
+    // Four angles: the count first, gap or not.
+    assert_eq!(
+        text(&[0.0, 30.0, 60.0, 90.0], true),
+        "Needs 5 upright positions to fit; this take has 4"
+    );
+    // Still recording: the pending line.
+    assert_eq!(text(&bunched, false), pending_text());
+    assert_eq!(text(&[], true), pending_text());
+    assert_eq!(widest_gap_deg(&[]), None);
+}
+
+/// Hugh 171 on #3062 (b): a running test's pending line counts the
+/// positions its own stops need, in the order measured, before the gap
+/// closes: 5 of 8 (today's line), 7 of 12, 9 of 16; a list whose stops
+/// can't close the gap says the gap at once.
+#[test]
+fn the_pending_line_counts_what_the_test_of_8_12_or_16_needs() {
+    let list = |n| -> Vec<crate::session::Position> {
+        crate::stop::Stop::poise(n)
+            .unwrap()
+            .iter()
+            .map(|s| s.position().unwrap())
+            .collect()
+    };
+    for (n, need) in [(8, 5), (12, 7), (16, 9)] {
+        assert_eq!(
+            pending_text_for(&list(n)),
+            format!("Fitted once {need} positions are measured"),
+            "{n} stops"
+        );
+    }
+    assert_eq!(pending_text_for(&list(8)), pending_text());
+    // Five stops on one side of the dial, 30° apart: never closes.
+    let one_side: Vec<_> = (0..5)
+        .map(|i| crate::session::Position::at_quarters(i * 4))
+        .collect();
+    assert_eq!(
+        pending_text_for(&one_side),
+        "Needs no gap over 180° round the dial to fit; this take has a gap of 240°"
+    );
+}
+
+/// A 16 stop test's dial stops are upright positions the fit takes at
+/// their own angle (#3062, A2a): all sixteen fit the wave; the first
+/// eight in turn order leave a gap over 180° and don't; every second
+/// one, the eight named stops, do.
+#[test]
+fn a_sixteen_stop_test_fits_at_each_stops_angle() {
+    let s = crate::scenarios::steady_red(330.0, 0.0, 7);
+    let log = crate::scenarios::beat_log(&s, 7);
+    let m = crate::session::measure(&log, None, 0.0, log.duration_s);
+    let sixteen: Vec<crate::session::Position> = crate::stop::Stop::poise(16)
+        .unwrap()
+        .iter()
+        .map(|s| s.position().unwrap())
+        .collect();
+    assert_eq!(sixteen.len(), 16);
+    assert_eq!(
+        sixteen.iter().filter_map(|p| p.top_deg()).count(),
+        16,
+        "every stop is upright"
+    );
+    let fit = |ps: &[crate::session::Position]| shown_fit(ps.iter().map(|&p| (p, &m)));
+    assert!(fit(&sixteen).is_some());
+    assert!(fit(&sixteen[..8]).is_none());
+    let named: Vec<_> = sixteen.iter().copied().step_by(2).collect();
+    assert_eq!(named, crate::session::Position::UPRIGHT);
+    assert!(fit(&named).is_some());
+}

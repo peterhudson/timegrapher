@@ -126,8 +126,12 @@ fn the_parser_takes_every_name_shown() {
     assert_eq!(P::parse("7:30d"), Some(P::H1h30));
     assert_eq!(P::parse("12D"), Some(P::H6));
     assert_eq!(P::parse("3 up"), Some(P::H3));
-    assert_eq!(P::parse("1d"), None);
-    assert_eq!(P::parse("2up"), None);
+    // A 12 stop test's hours are dial stops now (#3062, Hugh 151); an
+    // hour off the quarter-hour grid is no position.
+    assert_eq!(P::parse("1d"), Some(P::at_quarters(28)));
+    assert_eq!(P::parse("2up"), Some(P::at_quarters(8)));
+    assert_eq!(P::parse("1:10d"), None);
+    assert_eq!(P::parse("2:20up"), None);
 }
 
 /// A choice reads back from its flag or its title.
@@ -470,4 +474,60 @@ fn a_position_is_labelled_as_it_was_typed() {
         Position::CH.display_label()
     );
     assert_eq!(p.label_as_typed("something else"), p.display_label());
+}
+
+/// A dial stop of a 12 or 16 stop Dynamic Poise test is a position
+/// (#3062, A2a; names Hugh 151): made only by `at_quarters`, which gives
+/// the named position on every 45° multiple; named in each choice as the
+/// clock time at the top to the quarter hour, with no H in Hour Down;
+/// written as its code, which every name of it reads back; its angle is
+/// its quarter hours.
+#[test]
+fn a_dial_stop_is_a_position_named_by_the_quarter_hour() {
+    for q in 0..QUARTERS {
+        let p = Position::at_quarters(q);
+        assert_eq!(p.top_deg(), Some(q as f64 * 7.5), "{q}");
+        assert_eq!(top_quarters(p), Some(q));
+        if q % 6 == 0 {
+            assert!(Position::UPRIGHT.contains(&p), "{q}");
+        } else {
+            assert!(matches!(p, Position::Dial(_)), "{q}");
+            assert!(p.is_vertical());
+        }
+        assert_eq!(p.code(), quarter_code(q));
+        for n in PositionNames::ALL {
+            assert_eq!(Position::parse(&p.short_in(n)), Some(p), "{q} {n:?}");
+            assert_eq!(Position::parse(&p.words_in(n)), Some(p), "{q} {n:?}");
+            if q % 6 != 0 {
+                assert!(n != HourDown || !p.label_in(n).contains('H'), "{q}");
+            }
+        }
+        assert_eq!(
+            serde_json::to_string(&p).unwrap(),
+            format!("\"{}\"", p.code())
+        );
+    }
+    assert_eq!(Position::at_quarters(48 + 3), Position::at_quarters(3));
+}
+
+/// A 16 and a 12 stop test's dial stops, whole, in each choice (Hugh
+/// 151), and the names they read back from.
+#[test]
+fn a_dial_stop_is_named_whole_in_each_choice() {
+    let q3 = Position::at_quarters(3);
+    assert_eq!(q3.label_in(Crown), "12:45 Up (12H45)");
+    assert_eq!(q3.label_in(HourUp), "12:45 Up (12H45)");
+    assert_eq!(q3.label_in(Pendant), "12:45 Up (12H45)");
+    assert_eq!(q3.label_in(HourDown), "6:45 Down (6:45D)");
+    assert_eq!(q3.poise_label_in(Crown), "12:45 Up (12H45)");
+    assert_eq!(q3.label(), "12:45 Up (12H45)");
+    assert_eq!(q3.description(), "12:45 up");
+    let q4 = Position::at_quarters(4);
+    assert_eq!(q4.label_in(Crown), "1 Up (1H)");
+    assert_eq!(q4.label_in(HourDown), "7 Down (7D)");
+    assert_eq!(Position::parse("12h45"), Some(q3));
+    assert_eq!(Position::parse("6:45 down"), Some(q3));
+    assert_eq!(Position::parse("1H"), Some(q4));
+    // File names still read only the named positions' codes.
+    assert_eq!(Position::from_file_name("run_12H45.flac"), None);
 }

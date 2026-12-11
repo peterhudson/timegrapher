@@ -854,6 +854,10 @@ fn a_slope_is_taken_off_each_test_and_said_once() {
     assert!(plain.spots.iter().all(|s| s.common == [0.0; 2]));
 }
 
+/// A test that lacks positions with five or more lacks them for a gap
+/// round the dial (Hugh 171 on #3062, (c)).
+const GAPPED: &str = "has a gap over 180° round the dial, and it needs every gap 180° or less.";
+
 /// Every line that is not a share, said whole (Hugh 79 on #2676): Done
 /// names the latest test, the range reaching 0, no bracketing screws, and
 /// each reason for no share.
@@ -891,7 +895,7 @@ fn every_other_line_is_said_whole() {
         ),
         (
             fit(Test::After, Lacks::Positions),
-            format!("{lead}: the test after the trial has 8 upright positions, and it needs 5."),
+            format!("{lead}: the test after the trial {GAPPED}"),
         ),
         (
             fit(Test::After, Lacks::Amplitude),
@@ -908,7 +912,7 @@ fn every_other_line_is_said_whole() {
             }),
             format!(
                 "{lead}: the positions scatter more than their ± allow, so what the trial did \
-                 can't be measured. Eight positions in each test can show why."
+                 can't be measured."
             ),
         ),
         (
@@ -1603,4 +1607,41 @@ fn moved_out_and_slot_turned_in_count_as_adds() {
     ] {
         assert_eq!(trial(b.clone()).removes(), removes, "{b:?}");
     }
+}
+
+/// Hugh 171 on #3062: a test with fewer than five positions lacks them by
+/// count, said as before (c); with fewer than eight, the scatter words
+/// still ask for eight (e).
+#[test]
+fn with_fewer_positions_the_count_and_the_ask_for_eight_stay() {
+    let mut rng = Rng::new(9705);
+    let c = Case { se: 0.3, ..BASE };
+    let before = c.state(&mut rng, 0, polar(c.u0, c.psi_deg), 3.0);
+    let after = c.state(&mut rng, 1, c.u1(), -5.0);
+    let mut r = correct(&before, &after, None, &c.trial(), None, None);
+    let lead = "Can't say how much to correct";
+    r.after.positions = 4;
+    r.outcome = Outcome::NoShare {
+        why: NoShare::NoFit {
+            test: Test::After,
+            lacks: Lacks::Positions,
+        },
+    };
+    assert_eq!(
+        r.sentence(),
+        format!("{lead}: the test after the trial has 4 upright positions, and it needs 5.")
+    );
+    r.outcome = Outcome::NoShare {
+        why: NoShare::Scatter {
+            chi2: 30.0,
+            dof: 10,
+        },
+    };
+    assert_eq!(
+        r.sentence(),
+        format!(
+            "{lead}: the positions scatter more than their ± allow, so what the trial did \
+             can't be measured. Eight positions in each test can show why."
+        )
+    );
 }

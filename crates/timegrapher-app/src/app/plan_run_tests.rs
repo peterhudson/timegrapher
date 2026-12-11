@@ -1187,7 +1187,9 @@ fn start_plan_is_greyed_for_a_run_down_through_a_my_list_with_no_named_position(
     };
     let mut b = bench("dial-list", &[plan]);
     b.app.bench.test.positions_list = guided::List::Mine;
-    b.app.my_list.stops = vec![timegrapher_core::stop::Stop::Dial { quarters: 1 }];
+    b.app.my_list.stops = vec![timegrapher_core::stop::Stop::Position(
+        timegrapher_core::session::Position::at_quarters(1),
+    )];
     assert_eq!(
         b.app.start_plan_why_not().as_deref(),
         Some("My List has no named position for the stand to turn the watch to")
