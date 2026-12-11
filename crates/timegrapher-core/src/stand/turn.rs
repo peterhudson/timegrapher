@@ -264,10 +264,7 @@ impl Turner {
             .find(|i| i.key == id.controller)
             .ok_or_else(|| format!("its controller isn't connected ({})", id.detail()))?;
         let (_, store, unreadable) = load_store();
-        if let Some(e) = unreadable {
-            return Err(format!("the stands' settings can't be read: {e}"));
-        }
-        let (stand, tilt, rotation) = set_up(&store, id)?;
+        let (stand, tilt, rotation) = kept_set_up(&store, unreadable, id)?;
         let mut controller = Controller::open(info).map_err(|e| e.to_string())?;
         controller.stop_on(stop);
         Ok(Turner {
@@ -284,11 +281,7 @@ impl Turner {
     /// servos their limits. A refusal names positions in `names`.
     pub fn reaches(id: &StandId, stop: &Stop, names: PositionNames) -> Result<(), String> {
         let (_, store, unreadable) = load_store();
-        if let Some(e) = unreadable {
-            return Err(format!("the stands' settings can't be read: {e}"));
-        }
-        let (stand, _, _) = set_up(&store, id)?;
-        reach(&stand, stop).map_err(|e| e.in_names(names).to_string())
+        reaches_in(&store, unreadable, id, stop, names)
     }
 
     /// The test's turn step: [`Turner::turn_to_stop`] to any stop, a named
@@ -481,6 +474,32 @@ impl Turner {
         self.reading = None;
         self.controller.release().map_err(TurnError::from)
     }
+}
+
+/// Stand `id` as the stands' settings keep it, set up
+/// ([`set_up`]): refused when the settings couldn't be read
+/// (`unreadable`), as [`Turner::open`] and [`Turner::reaches`] refuse.
+fn kept_set_up(
+    store: &StandStore,
+    unreadable: Option<String>,
+    id: &StandId,
+) -> Result<(Stand, u8, u8), String> {
+    if let Some(e) = unreadable {
+        return Err(format!("the stands' settings can't be read: {e}"));
+    }
+    Ok(set_up(store, id)?)
+}
+
+/// [`Turner::reaches`] in the stands' settings `store`, as read.
+fn reaches_in(
+    store: &StandStore,
+    unreadable: Option<String>,
+    id: &StandId,
+    stop: &Stop,
+    names: PositionNames,
+) -> Result<(), String> {
+    let (stand, _, _) = kept_set_up(store, unreadable, id)?;
+    reach(&stand, stop).map_err(|e| e.in_names(names).to_string())
 }
 
 /// Stand `id` as `store` keeps it, once Set Up has given both servos

@@ -13,7 +13,8 @@ use crate::stand::feetech::sim::{SimBus, SimServo};
 use crate::stand::feetech::{register, ByteStream, MID_POSITION};
 use crate::stand::geometry::tests::posed;
 use crate::stand::geometry::{Direction, Limits, COUNTS_PER_TURN};
-use crate::stand::port::SharedSim;
+use crate::stand::port::{ControllerKey, SharedSim};
+use crate::stand::store::{self, StandSettings};
 use crate::stop::Stop;
 
 const TILT: u8 = 1;
@@ -847,4 +848,54 @@ fn typed_angles_are_refused_as_entered_as_a_turn_refuses_them() {
     );
     // A named position or a dial stop is the turn's to check.
     assert!(reach(&stand, &Position::CB.into()).is_ok());
+}
+
+/// My List's check of typed angles reads the stand from the stands'
+/// settings: one Set Up gave tilt limits of ±95° refuses tilt 100° in a
+/// turn's words and takes tilt 30°; one not set up, or settings that
+/// can't be read, refuse whatever the angles (Vernon 275).
+#[test]
+fn typed_angles_are_checked_against_the_kept_stand() {
+    let id = StandId::new(ControllerKey::Sim(1), ROTATION, TILT);
+    let servo = |bus_id, low, high| {
+        let mut s = store::ServoSettings::new(bus_id);
+        s.direction = Some(Direction::Forward);
+        s.zero = Some(2048);
+        s.limits_deg = Some([low, high]);
+        s
+    };
+    let mut kept = StandSettings::new(ControllerKey::Sim(1), ROTATION, TILT);
+    kept.rotation = servo(ROTATION, -150.0, 150.0);
+    kept.tilt = servo(TILT, -95.0, 95.0);
+    let mut store = StandStore::default();
+    store.set(kept.clone());
+    let names = PositionNames::default();
+    let check = |store: &StandStore, unreadable: Option<&str>, tilt| {
+        let stop = Stop::typed("Wrist Out", tilt, 90.0).unwrap();
+        reaches_in(store, unreadable.map(String::from), &id, &stop, names)
+    };
+    assert_eq!(check(&store, None, 30.0), Ok(()));
+    assert_eq!(
+        check(&store, None, 100.0),
+        Err(
+            "the stand's tilt servo can't reach Wrist Out: it needs +100°, and its limits stop \
+             at +95°"
+                .to_string()
+        )
+    );
+    assert_eq!(
+        check(&StandStore::default(), None, 30.0),
+        Err(NOT_SET_UP.to_string())
+    );
+    let mut no_limits = StandStore::default();
+    no_limits.set({
+        let mut k = kept;
+        k.tilt.limits_deg = None;
+        k
+    });
+    assert_eq!(check(&no_limits, None, 30.0), Err(NOT_SET_UP.to_string()));
+    assert_eq!(
+        check(&store, Some("bad JSON"), 30.0),
+        Err("the stands' settings can't be read: bad JSON".to_string())
+    );
 }
