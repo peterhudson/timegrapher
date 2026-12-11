@@ -9,11 +9,15 @@ use crate::beats::Beat;
 /// Over when the list ran 2, 4, 10 s, so a reading shown as 10 s or longer
 /// never rests on less than a 4 s reading does (Norm 119 on #2731; 32
 /// beats at 28,800, Norm 88 on #2696). Kept at 4 s when 8 s joined the
-/// list (#3127): 8 s is read as a short reading, under [`SHORT_SPAN_S`]. A watch lost early in a long window, or just back after a
-/// dropout, leaves a fit on a second or two of beats, which reads several
-/// s/d off the watch's own rate. The same for every Average Over of 10 s
+/// list (#3127, Norm 199 on #3134): 8 s is read as a short reading,
+/// under [`SHORT_SPAN_S`]. A watch lost early in a long window, or just
+/// back after a dropout, leaves a fit on a second or two of beats, which
+/// reads several s/d off the watch's own rate. The same for every Average Over of 10 s
 /// or more, and a time, not a count of beats.
 pub const LEAST_FIT_SPAN_S: f64 = 4.0;
+
+// The floor is shorter than the readings it holds back (Norm 199 on #3134).
+const _: () = assert!(LEAST_FIT_SPAN_S < SHORT_SPAN_S);
 
 /// The first and last of `beats` that the rate fit over them keeps
 /// ([`crate::timing::fit_keeps`]), s: the beats a reading's rate rests
@@ -52,13 +56,13 @@ mod tests {
     use super::*;
 
     /// The floor is the 4 s Average Over (Norm 119 on #2731), one the app
-    /// offers and shorter than the readings it holds back; 8 s joining the
-    /// list (#3127) leaves it at 4 s.
+    /// offers; 8 s joining the list (#3127) leaves it at 4 s. That it is
+    /// shorter than the readings it holds back is checked at compile time,
+    /// beside the constant.
     #[test]
     fn the_least_fit_span_is_the_4_s_average() {
         assert_eq!(LEAST_FIT_SPAN_S, 4.0);
         assert!(crate::live::AVERAGES.contains(&LEAST_FIT_SPAN_S));
-        assert!(LEAST_FIT_SPAN_S < SHORT_SPAN_S);
     }
 
     /// From 10 s on, a fit under 4 s of beats gives no figures; shorter
