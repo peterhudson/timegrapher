@@ -340,6 +340,33 @@ fn the_menu_shows_the_count_the_next_test_runs() {
     );
 }
 
+/// While a test of My List runs, the menu shows it, My List and its
+/// count, even where its stops are the ten's kind (a 45° stop) and My
+/// List has changed since it began (Vernon 275).
+#[test]
+fn the_menu_shows_my_list_while_its_test_runs() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let three: Vec<Stop> = [Position::CrownUp, Position::DialUp, Position::Up7h30]
+        .iter()
+        .map(|p| p.core().into())
+        .collect();
+    app.my_list.stops = three.clone();
+    app.bench.test.positions_list = guided::List::Mine;
+    let test = guided::Test::of_stops(&three).unwrap();
+    assert_eq!(test.kind, guided::Kind::Positions);
+    assert!(test.readings.is_none());
+    app.bench.test.guided = Some(test);
+    assert_eq!(app.next_list(), (guided::List::Mine, false));
+    assert_eq!(app.positions_menu_label(), "My List (3)");
+    app.my_list.stops = guided::List::Ten.order()[..5]
+        .iter()
+        .map(|p| p.core().into())
+        .collect();
+    app.bench.test.positions_list = guided::List::Six;
+    assert_eq!(app.next_list(), (guided::List::Mine, false));
+    assert_eq!(app.positions_menu_label(), "My List (3)");
+}
+
 /// The status lines when My List can't run, keyed on the reason (Hugh
 /// 168).
 #[test]
