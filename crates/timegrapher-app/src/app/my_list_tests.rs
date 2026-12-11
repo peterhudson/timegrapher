@@ -80,38 +80,38 @@ fn refused_angles_say_why_and_add_nothing() {
         )
     };
     let cases: [(&str, &str, &str, &str); 6] = [
-        ("  ", "30", "90", "Not added: A typed stop needs a name"),
+        ("  ", "30", "90", "A typed stop needs a name"),
         (
             "Wrist In",
             "thirty",
             "90",
-            "Not added: Wrist In: tilt and rotation must be numbers",
+            "Wrist In: tilt and rotation must be numbers",
         ),
         (
             "Wrist In",
             "inf",
             "90",
-            "Not added: Wrist In: tilt and rotation must be numbers",
+            "Wrist In: tilt and rotation must be numbers",
         ),
         (
             "Crown Up",
             "30",
             "90",
-            "Not added: \u{201c}Crown Up\u{201d} names a position: give the typed angles another \
+            "\u{201c}Crown Up\u{201d} names a position: give the typed angles another \
              name",
         ),
         (
             " wrist out",
             "10",
             "20",
-            "Not added: \u{201c}wrist out\u{201d} is in the list already: give the typed \
+            "\u{201c}wrist out\u{201d} is in the list already: give the typed \
              angles another name",
         ),
         (
             "Wrist In",
             "100",
             "90",
-            "Not added: the stand's tilt servo can't reach Wrist In: it needs +100°, and its \
+            "The stand's tilt servo can't reach Wrist In: it needs +100°, and its \
              limits stop at +95°",
         ),
     ];
@@ -150,7 +150,7 @@ fn angles_are_read_as_typed() {
 #[test]
 fn my_list_names_its_stops_or_why_it_cant_run() {
     let mut m = MyList::default();
-    assert_eq!(m.name(), "My List (0)");
+    assert_eq!(name_of(m.stops.len()), "My List (0)");
     assert_eq!(m.why_not(), Some(EMPTY));
     assert_eq!(
         m.hint(Names::Crown),
@@ -161,7 +161,7 @@ fn my_list_names_its_stops_or_why_it_cant_run() {
         Position::DialUp.core().into(),
         Position::Up7h30.core().into(),
     ];
-    assert_eq!(m.name(), "My List (3)");
+    assert_eq!(name_of(m.stops.len()), "My List (3)");
     assert_eq!(m.why_not(), None);
     assert_eq!(
         m.hint(Names::Crown),
@@ -172,7 +172,7 @@ fn my_list_names_its_stops_or_why_it_cant_run() {
         "The stops of My List, in this order: 9D, DU, 1:30D"
     );
     m.stops.push(Stop::typed("Wrist Out", 30.0, 90.0).unwrap());
-    assert_eq!(m.name(), "My List (4)");
+    assert_eq!(name_of(m.stops.len()), "My List (4)");
     assert_eq!(m.why_not(), Some(TYPED_NOT_YET));
     assert_eq!(
         m.hint(Names::Crown),
@@ -216,16 +216,14 @@ fn save_list_keeps_the_stops_and_cancel_doesnt() {
     assert_eq!(app.bench.test.positions_list, guided::List::Six);
     assert_eq!(
         app.message.as_ref().map(|m| m.0.as_str()),
-        Some(
-            "My List holds typed angles, which a Positions Test can't measure yet: the \
-             Positions Test is set to Six"
-        )
+        Some("My List holds typed angles, so the Positions Test is set to Six")
     );
 }
 
 /// My List is kept in the settings with its typed angles, and picked; a
-/// list this build can't read is empty and every other setting stays
-/// (Felix 45's rule for the menu, kept for the list).
+/// list this build can't read shows no stops, every other setting stays,
+/// and it is written back as it was until a list is saved here (Felix
+/// 49).
 #[test]
 fn my_list_is_kept_in_the_settings() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -236,7 +234,7 @@ fn my_list_is_kept_in_the_settings() {
     let json = serde_json::to_string(&app.settings()).unwrap();
     assert!(
         json.contains(
-            "\"my_list\":[\"CB\",{\"name\":\"Wrist Out\",\"tilt_deg\":30.0,\"rotation_deg\":90.0}]"
+            "\"my_list\":[\"CB\",{\"name\":\"Wrist Out\",\"rotation_deg\":90.0,\"tilt_deg\":30.0}]"
         ),
         "{json}"
     );
@@ -254,19 +252,116 @@ fn my_list_is_kept_in_the_settings() {
     back.apply_settings(serde_json::from_str(&json).unwrap());
     assert_eq!(back.bench.test.positions_list, guided::List::Mine);
 
-    // A later build's stop: the list is empty, picked reads as Six, and
-    // the other settings stay.
-    let later = json.replace("\"my_list\":[\"CB\"]", "\"my_list\":[{\"dial_deg\":7.0}]");
+    // A later build's stop: this build shows no stops and opens on Six,
+    // the other settings stay, and the list is written back byte for
+    // byte, not over (Felix 49), until a list is saved here.
+    let later = json.replace(
+        "\"my_list\":[\"CB\"]",
+        "\"my_list\":[\"CB\",{\"dial_deg\":7.0}]",
+    );
     assert_ne!(later, json);
     let mut back = TimegrapherApp::with_devices(Vec::new(), None);
     back.apply_settings(serde_json::from_str(&later).unwrap());
     assert!(back.my_list.stops.is_empty());
+    assert_eq!(back.my_list.why_not(), Some(UNREAD));
     assert_eq!(back.bench.test.positions_list, guided::List::Six);
     assert!(back.bench.test.ten_positions);
+    let again = serde_json::to_string(&back.settings()).unwrap();
+    assert!(
+        again.contains("\"my_list\":[\"CB\",{\"dial_deg\":7.0}]"),
+        "{again}"
+    );
+    let kept_later: serde_json::Value = serde_json::from_str(&later).unwrap();
+    let kept_again: serde_json::Value = serde_json::from_str(&again).unwrap();
+    assert_eq!(kept_again["my_list"], kept_later["my_list"]);
+    back.edit_my_list();
+    back.my_list
+        .sheet
+        .as_mut()
+        .unwrap()
+        .add_position(Position::DialUp);
+    back.save_my_list();
+    assert_eq!(back.my_list.why_not(), None);
+    assert_eq!(
+        serde_json::to_value(back.settings()).unwrap()["my_list"],
+        serde_json::json!(["CH"])
+    );
 
     // An older app's settings keep no list.
     let older = json.replace(",\"my_list\":[\"CB\"]", "");
     assert!(!older.contains("my_list\":["), "{older}");
     back.apply_settings(serde_json::from_str(&older).unwrap());
     assert!(back.my_list.stops.is_empty());
+}
+
+/// The menu's button names the list the next test runs: Six or Ten, or
+/// My List with the count of the stops it runs. A 24 hour half shows its
+/// full-wind test's kept count, not My List's now (Hugh 168's break case:
+/// My List of CU, DU, CR, then changed to five stops).
+#[test]
+fn the_menu_shows_the_count_the_next_test_runs() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    assert_eq!(app.positions_menu_label(), "Six");
+    app.bench.test.positions_list = guided::List::Ten;
+    assert_eq!(app.positions_menu_label(), "Ten");
+    let three: Vec<Stop> = [Position::CrownUp, Position::DialUp, Position::CrownRight]
+        .iter()
+        .map(|p| p.core().into())
+        .collect();
+    app.my_list.stops = three.clone();
+    app.bench.test.positions_list = guided::List::Mine;
+    assert_eq!(app.positions_menu_label(), "My List (3)");
+
+    // The full-wind test of those three kept, then My List changed to five.
+    let mut t = guided::Test::of_stops(&three).unwrap();
+    t.readings = Some(Vec::new());
+    let about = guided::About {
+        watch: "W".into(),
+        calibre: String::new(),
+        bph: Some(28800),
+        lift_angle_deg: 52.0,
+        names: Default::default(),
+    };
+    let full = t.kept(&about).unwrap();
+    assert_eq!(full.stops, three);
+    app.my_list.stops = guided::List::Ten.order()[..5]
+        .iter()
+        .map(|p| p.core().into())
+        .collect();
+    assert_eq!(app.positions_menu_label(), "My List (5)");
+    // Set against it, with no watch open, the next test is its half.
+    app.bench.test.guided_earlier = Some(full.clone());
+    assert_eq!(app.next_list(), (guided::List::Mine, true));
+    assert_eq!(app.positions_menu_label(), "My List (3)");
+    let half = guided::Test::after(full);
+    assert_eq!(
+        half.order(),
+        [Position::CrownUp, Position::DialUp, Position::CrownRight]
+    );
+}
+
+/// The status lines when My List can't run, keyed on the reason (Hugh
+/// 168).
+#[test]
+fn my_list_says_why_it_cant_run_in_the_status_bar() {
+    assert_eq!(
+        Lack::Empty.set_six(),
+        "My List is empty, so the Positions Test is set to Six"
+    );
+    assert_eq!(
+        Lack::Typed.set_six(),
+        "My List holds typed angles, so the Positions Test is set to Six"
+    );
+    assert_eq!(
+        Lack::Empty.not_started(),
+        "The test didn't start: My List is empty"
+    );
+    assert_eq!(
+        Lack::Typed.not_started(),
+        "The test didn't start: a Positions Test can't measure typed angles yet"
+    );
+    let mut m = MyList::default();
+    assert_eq!(m.lack(), Some(Lack::Empty));
+    m.stops = vec![Stop::typed("Wrist Out", 30.0, 90.0).unwrap()];
+    assert_eq!(m.lack(), Some(Lack::Typed));
 }

@@ -1033,17 +1033,6 @@ pub fn segmented_in_title<T: PartialEq + Copy>(
     segmented_body(ui, value, choices, TITLE_ROW_H - 4.0)
 }
 
-/// The width of `text` in a button's font, points: the Positions Test's
-/// Positions menu is as wide as the list it shows (#3062, step A1c).
-pub fn text_w(ui: &Ui, text: &str) -> f32 {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    ui.fonts_mut(|f| {
-        f.layout_no_wrap(text.to_owned(), font, Color32::WHITE)
-            .size()
-            .x
-    })
-}
-
 fn segmented_body<T: PartialEq + Copy>(
     ui: &mut Ui,
     value: &mut T,

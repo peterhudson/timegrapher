@@ -93,8 +93,8 @@ impl TimegrapherApp {
                 // A1d): its choice is greyed, so only a list changed under
                 // it gets here.
                 let Some(t) = guided::Test::of_stops(&self.my_list.stops) else {
-                    let why = self.my_list.why_not().unwrap_or_default();
-                    self.info_msg(format!("The test didn't start: {why}"));
+                    let lack = self.my_list.lack().unwrap_or(my_list::Lack::Empty);
+                    self.info_msg(lack.not_started().to_string());
                     return;
                 };
                 t
@@ -479,6 +479,23 @@ impl TimegrapherApp {
         }
     }
 
+    /// The Positions menu's button: the next list's name, My List with
+    /// the count of the stops it runs: a running test's, a 24 hour half's
+    /// kept stops, else My List's now (Hugh 168).
+    pub(super) fn positions_menu_label(&self) -> String {
+        let (list, half) = self.next_list();
+        if list != guided::List::Mine {
+            return list.name().to_string();
+        }
+        let running = (self.bench.test.guided.as_ref())
+            .filter(|t| t.kind == guided::Kind::Positions && t.readings.is_none())
+            .map(|t| t.order().len());
+        let kept = (self.bench.test.guided_earlier.as_ref())
+            .filter(|_| half)
+            .map(|f| f.stops.len());
+        my_list::name_of(running.or(kept).unwrap_or(self.my_list.stops.len()))
+    }
+
     /// The Positions Test settings' Positions menu (#3062, steps A1b and
     /// A1c): the six, the ten or My List, the next test measures, then
     /// Edit My List…. Fixed while one runs; greyed for a 24 hour half,
@@ -488,40 +505,47 @@ impl TimegrapherApp {
         let (mut pick, after) = self.next_list();
         let why = if running { FIXED_IN_TEST } else { AFTER_LIST };
         let names = self.position_names;
-        let mine = self.my_list.name();
-        // The menu shows the list as the card's switch does, 6 or 10, or
-        // My List with its count, and is as wide as that.
-        let shown = match pick {
-            guided::List::Mine => mine.clone(),
-            l => l.digits().to_string(),
-        };
-        let w = theme::text_w(ui, &shown) + MENU_ROOM;
+        let mine = my_list::name_of(self.my_list.stops.len());
+        let shown = self.positions_menu_label();
         let mut edit = false;
+        let mut menu = |ui: &mut egui::Ui| {
+            // Its words 4 pt in from its sides, as the 6 | 10 switch's
+            // were, so the row keeps to 1000 pt (Hugh 159).
+            ui.spacing_mut().button_padding.x = MENU_PAD;
+            egui::ComboBox::from_id_salt("positions list")
+                .selected_text(shown.as_str())
+                // As wide as its words and arrow, never cut (Hugh 168).
+                .width(0.0)
+                .wrap_mode(egui::TextWrapMode::Extend)
+                .show_ui(ui, |ui| {
+                    for l in guided::List::ALL {
+                        ui.selectable_value(&mut pick, l, l.name())
+                            .on_hover_text(l.hint(names));
+                    }
+                    let can = self.my_list.why_not().is_none();
+                    let hint = self.my_list.hint(names);
+                    ui.add_enabled_ui(can, |ui| {
+                        ui.selectable_value(&mut pick, guided::List::Mine, &mine)
+                            .on_hover_text(&hint)
+                            .on_disabled_hover_text(&hint);
+                    });
+                    ui.separator();
+                    edit = ui
+                        .button("Edit My List\u{2026}")
+                        .on_hover_text("Change the stops of My List, and their order")
+                        .clicked();
+                })
+                .response
+                .on_hover_text(LIST_HINT);
+        };
         ui.add_enabled_ui(!running && !after, |ui| {
+            // No label in the row; named where it folds under "…".
             theme::bar_item(ui, "Positions", |ui| {
-                egui::ComboBox::from_id_salt("positions list")
-                    .selected_text(shown)
-                    .width(w)
-                    .show_ui(ui, |ui| {
-                        for l in guided::List::ALL {
-                            ui.selectable_value(&mut pick, l, l.name())
-                                .on_hover_text(l.hint(names));
-                        }
-                        let can = self.my_list.why_not().is_none();
-                        let hint = self.my_list.hint(names);
-                        ui.add_enabled_ui(can, |ui| {
-                            ui.selectable_value(&mut pick, guided::List::Mine, &mine)
-                                .on_hover_text(&hint)
-                                .on_disabled_hover_text(&hint);
-                        });
-                        ui.separator();
-                        edit = ui
-                            .button("Edit My List\u{2026}")
-                            .on_hover_text("Change the stops of My List, and their order")
-                            .clicked();
-                    })
-                    .response
-                    .on_hover_text(LIST_HINT);
+                if theme::in_toolbar(ui) {
+                    menu(ui);
+                } else {
+                    theme::row(ui, "Positions", Some(LIST_HINT), |ui| menu(ui));
+                }
             });
         })
         .response
@@ -1126,9 +1150,8 @@ pub(super) fn kept_so_far(t: &guided::Test, kept: &str) -> String {
     }
 }
 
-/// Room in the Positions menu's button beside its words, for its arrow,
-/// points.
-const MENU_ROOM: f32 = 22.0;
+/// The Positions menu's button's padding beside its words, points.
+const MENU_PAD: f32 = 4.0;
 
 /// What the Positions menu is.
 const LIST_HINT: &str = "Which positions the next Positions Test measures, in order";

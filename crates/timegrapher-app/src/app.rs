@@ -1715,7 +1715,7 @@ impl TimegrapherApp {
             positions_settle_s: self.bench.session.settle_len(),
             ten_positions: self.bench.test.ten_positions,
             positions_list: self.bench.test.positions_list,
-            my_list: self.my_list.stops.clone(),
+            my_list: self.my_list.kept(),
             positions_measure_s: self.bench.test.guided_measure_s,
             // Drop legacy entries only after their user-catalogue save succeeds.
             custom_calibres: self.cal.pending_legacy().to_vec(),
@@ -1781,7 +1781,8 @@ impl TimegrapherApp {
         self.usb_whine_on = usb_whine_on;
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
-        (self.bench.test.positions_list, self.my_list.stops) = (positions_list, my_list);
+        self.bench.test.positions_list = positions_list;
+        self.my_list = my_list::MyList::of_kept(my_list);
         // My List kept picked but unable to run (empty, or a later
         // build's stops this one can't read) opens on Six.
         if positions_list == guided::List::Mine && self.my_list.why_not().is_some() {

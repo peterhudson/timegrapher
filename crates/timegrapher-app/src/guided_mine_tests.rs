@@ -36,7 +36,9 @@ fn a_my_list_test_runs_and_keeps_its_stops() {
         [Position::CrownUp, Position::DialUp, Position::Up7h30]
     );
     assert_eq!(t.stops(), stops);
-    assert_eq!(turn_title(&t, 2), "All 3 stops of My List measured");
+    assert_eq!(turn_title(&t, 2), "All 3 stops measured");
+    let one = Test::of_stops(&stops[..1]).unwrap();
+    assert_eq!(turn_title(&one, 0), "The test's one stop measured");
     assert!(Test::of_stops(&[]).is_none());
     let mut typed = stops.clone();
     typed.push(Stop::typed("Wrist Out", 30.0, 90.0).unwrap());
@@ -68,7 +70,8 @@ fn a_my_list_test_runs_and_keeps_its_stops() {
     let none = (false, false, false);
     assert_eq!(
         about_text_for(None, Some(&full), none, List::Six),
-        "Start Test runs the stops of My List again and sets them against these results."
+        "Start Test runs the same stops again, in the same order, and sets them against these \
+         results."
     );
     assert_eq!(
         about_text_for(None, None, none, List::Mine),
@@ -82,4 +85,24 @@ fn a_my_list_test_runs_and_keeps_its_stops() {
     assert!(kept.stops.is_empty());
     assert!(!kept.to_json().contains("stops"));
     assert_eq!(Test::after(kept).list(), List::Six);
+}
+
+/// A results file whose `stops` this build can't read (a later build's
+/// stop) still opens, its positions the list (Felix 49).
+#[test]
+fn a_later_builds_stops_leave_the_results_readable() {
+    let (_, t) = my_list_test();
+    let about = About {
+        watch: "W".into(),
+        calibre: String::new(),
+        bph: Some(28800),
+        lift_angle_deg: 52.0,
+        names: Default::default(),
+    };
+    let json = t.kept(&about).unwrap().to_json();
+    let later = json.replace("\"7H30\"\n  ]", "\"7H30\",\n    {\"dial_deg\": 7.0}\n  ]");
+    assert_ne!(later, json);
+    let back: FullWind = serde_json::from_str(&later).unwrap();
+    assert!(back.stops.is_empty());
+    assert_eq!(back.positions.len(), 3);
 }

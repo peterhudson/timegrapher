@@ -23,6 +23,10 @@ pub(super) const NEEDS_STAND: &str = "Typed angles need a stand: set one up on t
 pub(super) const ALREADY_IN: &str = "Already in the list";
 /// The My List choice's hover, greyed, with no stops in the list.
 pub(super) const EMPTY: &str = "My List has no stops yet: Edit My List… adds them";
+/// The My List choice's hover and the sheet's second line, where the
+/// settings hold a list this build can't read (Felix 49).
+pub(super) const UNREAD: &str = "My List was kept by a later version of the app and can't be read \
+     here: it stays as it was until you save a list here";
 /// The My List choice's hover, greyed, with typed angles in the list.
 pub(super) const TYPED_NOT_YET: &str =
     "My List holds typed angles, which a Positions Test can't measure yet";
@@ -38,25 +42,67 @@ const ANGLE_W: f32 = 60.0;
 pub(super) struct MyList {
     /// The stops, as kept in the settings.
     pub(super) stops: Vec<Stop>,
+    /// The list as the settings kept it, where this build can't read it:
+    /// written back as it was until a list is saved here, so a later
+    /// build's list is never lost (Felix 49).
+    unread: Option<serde_json::Value>,
     pub(super) sheet: Option<Sheet>,
 }
 
 impl MyList {
-    /// Why a Positions Test of My List can't be picked, if it can't: no
-    /// stops, or typed angles ([`guided::Test::of_stops`]).
-    pub(super) fn why_not(&self) -> Option<&'static str> {
-        if self.stops.is_empty() {
-            Some(EMPTY)
+    /// My List as the settings keep it: its stops, or, where this build
+    /// can't read them, none, the list kept as it was.
+    pub(super) fn of_kept(kept: serde_json::Value) -> MyList {
+        if kept.is_null() {
+            return MyList::default();
+        }
+        match serde_json::from_value(kept.clone()) {
+            Ok(stops) => MyList {
+                stops,
+                ..MyList::default()
+            },
+            Err(_) => MyList {
+                unread: Some(kept),
+                ..MyList::default()
+            },
+        }
+    }
+
+    /// My List for the settings: as it was kept where this build couldn't
+    /// read it and no list was saved here since, else its stops.
+    pub(super) fn kept(&self) -> serde_json::Value {
+        self.unread.clone().unwrap_or_else(|| {
+            serde_json::to_value(&self.stops).unwrap_or(serde_json::Value::Array(Vec::new()))
+        })
+    }
+
+    /// Whether the settings hold a list this build can't read.
+    pub(super) fn unread(&self) -> bool {
+        self.unread.is_some()
+    }
+
+    /// What keeps a Positions Test of My List from running, if anything:
+    /// a list this build can't read, no stops, or typed angles
+    /// ([`guided::Test::of_stops`]).
+    pub(super) fn lack(&self) -> Option<Lack> {
+        if self.unread() {
+            Some(Lack::Unread)
+        } else if self.stops.is_empty() {
+            Some(Lack::Empty)
         } else if guided::Test::of_stops(&self.stops).is_none() {
-            Some(TYPED_NOT_YET)
+            Some(Lack::Typed)
         } else {
             None
         }
     }
 
-    /// Its name in the Positions choice: "My List (5)".
-    pub(super) fn name(&self) -> String {
-        format!("My List ({})", self.stops.len())
+    /// Why My List is greyed in the Positions menu, its hover, if it is.
+    pub(super) fn why_not(&self) -> Option<&'static str> {
+        self.lack().map(|l| match l {
+            Lack::Unread => UNREAD,
+            Lack::Empty => EMPTY,
+            Lack::Typed => TYPED_NOT_YET,
+        })
     }
 
     /// Its hover in the Positions choice: its stops in `names`, in order,
@@ -68,6 +114,41 @@ impl MyList {
         let shown: Vec<String> = self.stops.iter().map(|s| short_of(s, names)).collect();
         format!("The stops of My List, in this order: {}", shown.join(", "))
     }
+}
+
+/// What keeps a Positions Test of My List from running.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Lack {
+    /// The settings hold a list this build can't read.
+    Unread,
+    Empty,
+    /// It holds typed angles, measured from step A1d.
+    Typed,
+}
+
+impl Lack {
+    /// The status line when a list saved while picked can't run, and
+    /// the menu goes back to Six (Hugh 168).
+    pub(super) fn set_six(self) -> &'static str {
+        match self {
+            Lack::Typed => "My List holds typed angles, so the Positions Test is set to Six",
+            Lack::Empty | Lack::Unread => "My List is empty, so the Positions Test is set to Six",
+        }
+    }
+
+    /// The status line when a test of My List didn't start (Hugh 168).
+    pub(super) fn not_started(self) -> &'static str {
+        match self {
+            Lack::Typed => "The test didn't start: a Positions Test can't measure typed angles yet",
+            Lack::Empty | Lack::Unread => "The test didn't start: My List is empty",
+        }
+    }
+}
+
+/// Its name in the Positions menu, for a list of `n` stops: "My List
+/// (5)".
+pub(super) fn name_of(n: usize) -> String {
+    format!("My List ({n})")
 }
 
 /// A stop's short name in `names`: a position's code, typed angles' own
@@ -145,7 +226,7 @@ impl Sheet {
                 self.stops.push(stop);
                 self.angles = None;
             }
-            Err(e) => a.error = Some(format!("Not added: {e}")),
+            Err(e) => a.error = Some(capitalised(&e)),
         }
     }
 
@@ -153,6 +234,14 @@ impl Sheet {
     pub(super) fn ask_row(&mut self, i: usize, a: RowAsk) {
         ask_rows(&mut self.stops, i, a);
     }
+}
+
+/// Core's refusal as the sheet shows it alone under the fields, its first
+/// letter capitalised (Hugh 168).
+fn capitalised(words: &str) -> String {
+    let mut c = words.chars();
+    c.next()
+        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
 /// Whether `stop` is typed angles named `name`, case and spaces aside.
@@ -181,6 +270,7 @@ impl TimegrapherApp {
     pub(super) fn my_list_dialog(&mut self, ctx: &egui::Context) {
         let names = self.position_names;
         let stand = self.station().stand.clone();
+        let unread = self.my_list.unread();
         let Some(sheet) = self.my_list.sheet.as_mut() else {
             return;
         };
@@ -188,7 +278,7 @@ impl TimegrapherApp {
         let mut fields = Fields::None;
         theme::sheet(egui::Id::new("edit my list")).show(ctx, |ui| {
             ui.set_width(SHEET_W);
-            (choice, fields) = sheet_body(ui, sheet, names, stand.is_some());
+            (choice, fields) = sheet_body(ui, sheet, names, (stand.is_some(), unread));
         });
         if fields == Fields::Cancel {
             sheet.angles = None;
@@ -211,13 +301,16 @@ impl TimegrapherApp {
     pub(super) fn save_my_list(&mut self) {
         if let Some(sheet) = self.my_list.sheet.take() {
             self.my_list.stops = sheet.stops;
+            // A list saved here takes the place of one this build
+            // couldn't read.
+            self.my_list.unread = None;
         }
         // My List picked, then left unable to run, goes back to Six, and
         // says so.
         if self.bench.test.positions_list == guided::List::Mine {
-            if let Some(why) = self.my_list.why_not() {
+            if let Some(lack) = self.my_list.lack() {
                 self.bench.test.positions_list = guided::List::Six;
-                self.info_msg(format!("{why}: the Positions Test is set to Six"));
+                self.info_msg(lack.set_six().to_string());
             }
         }
     }
@@ -238,12 +331,15 @@ fn sheet_body(
     ui: &mut egui::Ui,
     sheet: &mut Sheet,
     names: position::Names,
-    stand: bool,
+    (stand, unread): (bool, bool),
 ) -> (Option<usize>, Fields) {
     let pal = theme::pal(ui);
     ui.label(RichText::new("Edit My List").font(theme::semibold(15.0)));
     ui.add_space(4.0);
     ui.add(egui::Label::new(RichText::new(FIRST_LINE).color(pal.text_secondary)).wrap());
+    if unread {
+        ui.add(egui::Label::new(RichText::new(UNREAD).color(pal.text_secondary)).wrap());
+    }
     ui.add_space(8.0);
     let mut asked = None;
     let n = sheet.stops.len();
@@ -275,12 +371,16 @@ fn sheet_body(
     ui.horizontal(|ui| {
         add_position_menu(ui, sheet, names);
         let open = sheet.angles.is_none();
-        if ui
+        let button = ui
             .add_enabled(stand && open, egui::Button::new("Add Angles\u{2026}"))
-            .on_hover_text("Add a stop at tilt and rotation angles you type")
-            .on_disabled_hover_text(if stand { "" } else { NEEDS_STAND })
-            .clicked()
-        {
+            .on_hover_text("Add a stop at tilt and rotation angles you type");
+        // Greyed while its fields are open, it needs no hover then.
+        let button = if stand {
+            button
+        } else {
+            button.on_disabled_hover_text(NEEDS_STAND)
+        };
+        if button.clicked() {
             sheet.angles = Some(Angles::default());
         }
     });

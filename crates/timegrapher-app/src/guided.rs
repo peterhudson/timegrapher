@@ -96,9 +96,22 @@ pub struct FullWind {
     pub listened: bool,
     /// The stops of a test of My List, in its order (#3062, step A1c):
     /// its 24 hour half runs them again. Absent for the six or ten, and
-    /// from every file saved before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// from every file saved before; read as absent where this build
+    /// can't read them (a later build's stop), so the file still opens
+    /// and its positions are the list (Felix 49).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "kept_stops"
+    )]
     pub stops: Vec<Stop>,
+}
+
+/// A results file's `stops`, none where this build can't read them.
+fn kept_stops<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Stop>, D::Error> {
+    use serde::Deserialize;
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// One position's figures from the full-wind test.
@@ -298,8 +311,10 @@ impl List {
         }
     }
 
-    /// Its segment on the Positions Test's 6 | 10 switch, as the Current
-    /// Position card's.
+    /// Its count in digits, as the Current Position card's 6 | 10 says
+    /// it. The Positions menu shows names since step A1c (Hugh 168); A1b's
+    /// test of the lists still reads it.
+    #[cfg(test)]
     pub fn digits(self) -> &'static str {
         match self {
             List::Six => "6",
@@ -1364,9 +1379,10 @@ fn turn_title(test: &Test, i: usize) -> String {
             p.name_in(test.names),
             p.code_in(test.names)
         ),
-        (None, Kind::Positions) if test.list == List::Mine => {
-            format!("All {} stops of My List measured", test.order().len())
-        }
+        (None, Kind::Positions) if test.list == List::Mine => match test.order().len() {
+            1 => "The test's one stop measured".to_string(),
+            n => format!("All {n} stops measured"),
+        },
         (None, Kind::Positions) => format!(
             "All {} positions measured",
             List::holding(test.order().iter().copied())
@@ -2740,7 +2756,8 @@ fn about_text_for(
                 "Start Test runs the ten positions again and sets them against these results."
             }
             List::Mine => {
-                "Start Test runs the stops of My List again and sets them against these results."
+                "Start Test runs the same stops again, in the same order, and sets them against \
+                 these results."
             }
         },
         (Some(t), _) if t.readings.iter().any(|r| !r.is_empty()) && t.full.is_none() && watch => {
