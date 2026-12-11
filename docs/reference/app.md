@@ -2543,8 +2543,8 @@ back between its limits." and **Go On to Motors**. The sheet follows
 the cable wind (#3099) every `FOLLOW_EVERY` and core keeps it. When the
 sheet opens on a kept cable wind that another turn could also explain,
 core's question heads the sheet over the held state drawn and read back,
-with a button per turn within reach and **It's at 6D, Cable Unwound**
-(6D in the user's names; "It's Where Teaching Started, Cable Unwound" on
+with a button per turn within reach and **It's at …, Cable Unwound**
+(naming 6 down in the user's names; "It's Where Teaching Started, Cable Unwound" on
 a stand built differently); while the rotation's cable wind isn't known,
 core's words say so and the rotation's guarded jogs show there, to jog it
 back before that button. Close, or Settings closing, ends the

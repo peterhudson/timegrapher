@@ -52,7 +52,7 @@ fn set_up_over(bus: &SharedSim, store: &std::path::Path) -> SetUp {
 }
 
 /// A stand, tilt (bus ID 1) and rotation (bus ID 2) at `counts`, its
-/// roles kept and matched at 6D where it stands.
+/// roles kept and matched at 6 down where it stands.
 fn matched(counts: [u16; 2], store: &std::path::Path) -> (SharedSim, SetUp) {
     let bus = SharedSim::new(SimBus::new(vec![
         SimServo::new(LOW, counts[0]),
@@ -76,7 +76,7 @@ fn jog_out(s: &mut SetUp, step: f64) -> Result<(), String> {
     Ok(())
 }
 
-/// The rotation's followed angle from 6D, degrees.
+/// The rotation's followed angle from 6 down, degrees.
 fn rotation(s: &SetUp) -> f64 {
     s.angles().unwrap()[0]
 }
@@ -89,7 +89,7 @@ fn rotation(s: &SetUp) -> f64 {
 #[test]
 fn a_slow_jog_out_crosses_the_seam_followed_and_ends_at_350() {
     let p = scratch("350");
-    // 2958: the seam is 100° clockwise of 6D.
+    // 2958: the seam is 100° clockwise of 6 down.
     let (bus, mut s) = matched([2048, 2958], &p);
     s.reach_step(true);
     while rotation(&s) < 90.0 {
@@ -230,9 +230,9 @@ fn an_overload_bit_on_a_guarded_step_is_a_stall() {
 
 /// Acceptance 5: with the rotation's cable wind not known, planned moves
 /// and unguarded jogs are refused; guarded rotation jogs go, with the
-/// stall stop; It's at 6D makes the cable wind known at 0.
+/// stall stop; It's at 6 down makes the cable wind known at 0.
 #[test]
-fn not_known_the_rotation_jogs_guarded_back_to_6d() {
+fn not_known_the_rotation_jogs_guarded_back_to_6_down() {
     let p = scratch("not-known");
     let (bus, mut s) = matched([2048, 2048], &p);
     s.bench
@@ -254,7 +254,7 @@ fn not_known_the_rotation_jogs_guarded_back_to_6d() {
     assert_eq!(s.jog(Role::Rotation, -1.0).unwrap_err(), STALLED_WORDS);
     bus.bus().set_status(HIGH, 0);
     assert!(s.jog(Role::Rotation, 1.0).unwrap());
-    // Jogged back to 6D, a degree at a time, and confirmed there.
+    // Jogged back to 6 down, a degree at a time, and confirmed there.
     for _ in 0..31 {
         s.jog(Role::Rotation, -1.0).unwrap();
     }

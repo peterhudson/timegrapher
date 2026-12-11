@@ -78,7 +78,7 @@ enum Ask {
     FinishTaught(PositionNames),
     /// The person answered how the stand's kept cable wind stands.
     ConfirmWind(WindChoice),
-    /// The person jogged the stand to 6D (or where teaching started),
+    /// The person jogged the stand to 6 down (or where teaching started),
     /// the tilt cable unwound.
     ConfirmZero,
     /// The person jogged the rotation slowly until the tilt cable is just
@@ -114,7 +114,7 @@ enum Answer {
     /// The rotation's reach recorded so far, anticlockwise then
     /// clockwise from 6D.
     Reached(Result<[Option<f64>; 2], String>),
-    /// Where the software holds the stand, rotation then tilt from 6D
+    /// Where the software holds the stand, rotation then tilt from 6 down
     /// with their full turns, if it is known or waits for a confirm;
     /// what to do while the rotation is wound a full turn or more; and
     /// whether the rotation's jogs are guarded (Norm 201).
@@ -903,7 +903,7 @@ impl TimegrapherApp {
 /// Norm 192 section 3): the kept cable wind agrees with where the servos
 /// read, but another turn is within reach, so the person compares the
 /// stand with the held state drawn and read back, and says which it is;
-/// or jogs it to 6D (on a stand built differently, to where teaching
+/// or jogs it to 6 down (on a stand built differently, to where teaching
 /// started) and says so. While the rotation's cable wind isn't known, its
 /// jogs here are guarded (Norm 201): no one turns a servo by hand. Core
 /// words the question, which heads it (Hugh 177).

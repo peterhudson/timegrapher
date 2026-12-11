@@ -106,7 +106,7 @@ pub const TILT_FREE_DEG: f64 = 360.0 - MIN_GAP_DEG;
 /// on #3099).
 pub const UNREACHED_FREE_DEG: f64 = CHECK_DEG + LARGEST_STEP_DEG;
 
-/// The farthest a rotation jog goes from 6D on the Reach step, degrees,
+/// The farthest a rotation jog goes from 6 down on the Reach step, degrees,
 /// either way, on a side whose reach isn't recorded in the sheet yet: as
 /// far as any limits could ever lie (a gap of [`MIN_GAP_DEG`] left), so a
 /// stand whose tilt cable reaches further keeps this as its reach, never
@@ -189,7 +189,7 @@ pub fn angle_words(deg: f64) -> String {
 /// rotation +340° (0 full turns), tilt 0°." and, where both angles name a
 /// position within [`READBACK_DEG`] (the rotation give or take whole
 /// turns), " That is 6 Down." in `names`. `angles` are rotation then tilt,
-/// degrees from 6D with their full turns.
+/// degrees from 6 down with their full turns.
 pub fn read_back_words(angles: [f64; 2], names: PositionNames) -> String {
     let [rotation, tilt] = angles;
     let turns = (rotation.abs().round() / 360.0).floor();
@@ -564,7 +564,7 @@ impl SetUp {
     }
 
     /// Where the software holds the stand now, rotation then tilt, degrees
-    /// from 6D with their full turns: each servo's followed cable wind, or
+    /// from 6 down with their full turns: each servo's followed cable wind, or
     /// one kept and waiting for the person's confirm. None while either
     /// isn't known or the stand has no zeros.
     pub fn held_angles(&self) -> Option<[f64; 2]> {
@@ -576,7 +576,7 @@ impl SetUp {
         Some([at(&s.rotation)?, at(&s.tilt)?])
     }
 
-    /// After Match, a rotation wound a full turn or more from 6D: what to
+    /// After Match, a rotation wound a full turn or more from 6 down: what to
     /// do, before limits are kept (#3099, item 3). None under a turn.
     pub fn wound_warning(&self) -> Option<String> {
         let [deg, _] = self.angles()?;

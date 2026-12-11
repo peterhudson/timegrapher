@@ -1,6 +1,6 @@
 //! Set Up's Reach step (#3099, Norm 201): the rotation is jogged slowly
 //! each way until the tilt cable is just taut, and **Reach Here** keeps how
-//! far it went from 6D, with its full turns. Nobody turns a servo by hand:
+//! far it went from 6 down, with its full turns. Nobody turns a servo by hand:
 //! on this step the rotation's jogs are guarded (Slow, steps of at most
 //! 1°), and a step into a taut cable stops, its torque off, until it is
 //! jogged back. The held state is drawn from behind on the right, where
@@ -61,7 +61,7 @@ pub(super) fn reach_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionN
     }
 }
 
-/// Where angles are from: 6D in the user's names, or where teaching
+/// Where angles are from: 6 down in the user's names, or where teaching
 /// started on a stand built differently.
 fn from_words(s: &StandSetup, names: PositionNames) -> String {
     match s.differently {
@@ -123,7 +123,7 @@ fn reach_button(ui: &mut egui::Ui, s: &mut StandSetup, idle: bool) {
 }
 
 /// On Limits: the reach kept on the Reach step, and what to do while the
-/// cable is wound a full turn or more. `rest` is 6D in the user's names.
+/// cable is wound a full turn or more. `rest` is 6 down in the user's names.
 pub(super) fn reach_summary(ui: &mut egui::Ui, s: &StandSetup, rest: &str) {
     let words = RichText::new(reach_words(s, rest))
         .size(12.0)

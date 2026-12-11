@@ -35,7 +35,7 @@ fn at_reach() -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
 
 /// The sheet drawn in a window of `size` a few frames; the texts it shows,
 /// its rect and the window's.
-/// (The test app names positions in Crown names: 6D is "CR".)
+/// (The test app names positions in Crown names: 6 down is "CR".)
 fn drawn(app: &mut TimegrapherApp, size: Vec2) -> (Vec<String>, egui::Rect, egui::Rect) {
     let ctx = themed();
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
@@ -165,8 +165,9 @@ fn next_waits_for_both_ways_then_goes_on_to_limits() {
 #[test]
 fn a_cable_wound_a_full_turn_says_to_jog_back_and_limits_show_the_reach() {
     let (mut s, _asked, answer) = at_reach();
-    let wound = "The tilt cable is wound 400° clockwise from 6D, as seen from the front (1 full \
-                 turn and 40°). Jog the rotation back to 6D the way it came before you keep a \
+    let wound =
+        "The tilt cable is wound 400° clockwise from 6 down, as seen from the front (1 full \
+                 turn and 40°). Jog the rotation back to 6 down the way it came before you keep a \
                  reach or limits.";
     answer
         .send(Answer::Held {
