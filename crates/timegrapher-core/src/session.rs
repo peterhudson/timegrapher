@@ -50,6 +50,25 @@ pub enum Position {
     H7h30,
     /// Half past ten up (10H30), between 9H and 12H.
     H10h30,
+    /// Upright with the hour at the top between the 45° stops: a stop of
+    /// a 12 or 16 stop Dynamic Poise test (#3062, Hugh 151), "1H",
+    /// "12H45", named by the clock time at the top to the quarter hour.
+    /// Built only by [`Position::at_quarters`], so a stop on a 45°
+    /// multiple is always that named position.
+    Dial(Quarters),
+}
+
+/// The hour at the top of a [`Position::Dial`] stop, in quarter hours
+/// from 12H (7.5° each), never on a 45° stop: only
+/// [`Position::at_quarters`] makes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Quarters(u8);
+
+impl Quarters {
+    /// Quarter hours from 12H, 1 to 47.
+    pub fn get(self) -> usize {
+        usize::from(self.0)
+    }
 }
 
 /// The hour at the top on each half hour, from 12H at 0° clockwise in
@@ -144,8 +163,35 @@ impl Position {
             Position::H7h30 => 15,
             Position::H9 => 18,
             Position::H10h30 => 21,
+            Position::Dial(q) => {
+                return Some(q.get() as f64 * 360.0 / crate::position_names::QUARTERS as f64)
+            }
         };
         Some(15.0 * f64::from(half_hours))
+    }
+
+    /// Every upright position on the quarter-hour grid, in the order the
+    /// stand turns a Dynamic Poise test, 9H first (#3062): the rows a
+    /// poise table or report draws from, those read kept, so a 12 or 16
+    /// stop test's dial stops take their places among the named ones,
+    /// which keep [`Position::UPRIGHT`]'s order.
+    pub fn upright_round() -> Vec<Position> {
+        let quarters = crate::position_names::QUARTERS;
+        let first = crate::position_names::top_quarters(Position::UPRIGHT[0]).unwrap_or(0);
+        (0..quarters)
+            .map(|i| Position::at_quarters(first + quarters - i))
+            .collect()
+    }
+
+    /// The upright position with the hour `quarters` quarter hours from
+    /// 12H at the top: the named one on a 45° multiple, else a
+    /// [`Position::Dial`] stop (#3062). The one way a dial stop is made.
+    pub fn at_quarters(quarters: usize) -> Position {
+        let q = quarters % crate::position_names::QUARTERS;
+        Position::UPRIGHT
+            .into_iter()
+            .find(|p| crate::position_names::top_quarters(*p) == Some(q))
+            .unwrap_or(Position::Dial(Quarters(q as u8)))
     }
 
     /// Whether this is one of the four 45° stops.
@@ -159,6 +205,7 @@ impl Position {
         match self {
             Position::CH => "CH",
             Position::CB => "CB",
+            Position::Dial(q) => crate::position_names::dial_texts(q).code,
             p => p
                 .top_deg()
                 .map_or("", |deg| HOUR_CODES[(deg / 15.0) as usize]),
@@ -177,6 +224,7 @@ impl Position {
             Position::H4h30 => "4:30 up",
             Position::H7h30 => "7:30 up",
             Position::H10h30 => "10:30 up",
+            Position::Dial(q) => crate::position_names::dial_texts(q).description,
         }
     }
 
@@ -193,6 +241,7 @@ impl Position {
             Position::H4h30 => "4:30 Up",
             Position::H7h30 => "7:30 Up",
             Position::H10h30 => "10:30 Up",
+            Position::Dial(q) => crate::position_names::dial_texts(q).name,
         }
     }
 

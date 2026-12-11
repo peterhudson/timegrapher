@@ -350,6 +350,14 @@ start_s = 600
 | 3H | CU | PU | crown up |
 | 12H | CR | PR | crown right |
 
+The upright stops between them are named by the hour at the top: the
+four 45° stops 1H30, 4H30, 7H30 and 10H30, and the stops of a 12 or 16
+stop Dynamic Poise test by the clock time to the quarter hour, such as
+1H or 12H45 (in words "1 Up", "12:45 Up"; Hour Down "7D", "6:45D"). A
+reading's `position` in the JSON is that code. Such a stop counts in a
+test's poise wave at its own angle, never in the figures of the named
+positions.
+
 Names match in any case and also as words ("crown left"). In file names
 the letter forms match in any case; 3H, 6H, 9H and 12H only in capitals,
 so that `_2h` or `_12h` (a duration) is not taken for a position.

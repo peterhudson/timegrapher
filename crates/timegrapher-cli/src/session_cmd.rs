@@ -1413,7 +1413,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
         });
         csv.push(TextReport {
             file: csv_report::POISE_FILE,
-            text: csv_report::poise(&head, &readings, &Position::UPRIGHT, ','),
+            text: csv_report::poise(&head, &readings, &Position::upright_round(), ','),
         });
     }
     (text, csv)

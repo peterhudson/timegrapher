@@ -174,7 +174,7 @@ pub fn rest_top_deg_heard(
 /// `sourced_indices_over`, repeat readings of a position averaged first).
 pub fn mean(readings: &[Reading]) -> Option<f64> {
     let figures = crate::text_report::figures(readings);
-    crate::session::sourced_indices_over(None, &figures, &Position::UPRIGHT).x
+    crate::session::sourced_indices_over(None, &figures, &Position::upright_round()).x
 }
 
 /// The rates a picture must hold: each point with its ±, and the wave.
