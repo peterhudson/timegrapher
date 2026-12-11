@@ -665,7 +665,7 @@ Steadiness then covers the whole night.
 **Readings.** The **Calibre** card gives the beats per hour the
 readings use: found from the beats while its beat rate is Auto ("Auto
 28800"), or the one set there or by the calibre. Rate (seconds per day gained, +, or lost, −), amplitude (degrees) and beat error (ms), each a
-fit over the last few seconds of beats (10 s by default, or 2, 4, 20, 30
+fit over the last few seconds of beats (10 s by default, or 2, 4, 8, 12, 20, 30
 or 60 s; the setting is Average Over, on the Listen card). Early in a session, or after a break in listening or a gap of
 more than 2 s with no beats, there are fewer seconds of beats than asked
 for: the readings are fitted to the beats there are, and the rate's hover says so
