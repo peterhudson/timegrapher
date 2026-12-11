@@ -164,3 +164,39 @@ fn a_drawing_is_the_size_asked_with_the_stand_in_it() {
     // Parts and their shadow cover a good part of the picture, not all.
     assert!(stand > 160 * 120 / 20 && stand < 160 * 120, "{stand}");
 }
+
+/// Every point of the parts drawn in `ink`, placed at rest.
+fn inked(ink: ink::Rgb) -> Vec<V3> {
+    let m = Model::reference();
+    (m.levels[2].iter())
+        .filter(|t| t.ink == ink)
+        .flat_map(|t| t.p.map(|v| rest().place(v, 2)))
+        .collect()
+}
+
+#[test]
+fn at_rest_the_crown_is_on_your_right_with_the_clamp_on_its_end() {
+    // The owner, 11 Dec: the crown should show which way the watch faces.
+    let (c, _) = dial();
+    let centre = at(rest(), c);
+    let crown = inked(ink::CROWN);
+    assert!(!crown.is_empty(), "no crown drawn");
+    let reach = crown.iter().map(|p| p[0]).fold(f64::MIN, f64::max) - centre[0];
+    assert!(
+        (reach - (20.0 + CROWN_OUT)).abs() < 1e-6,
+        "crown reaches {reach}"
+    );
+    for p in &crown {
+        assert!(p[0] - centre[0] > 20.0, "crown not on the right: {p:?}");
+        assert!(
+            (p[2] - centre[2]).abs() < 3.7,
+            "crown not level with the dial: {p:?}"
+        );
+    }
+    let clamp = inked(ink::CLAMP);
+    let near_edge = clamp.iter().map(|p| p[0]).fold(f64::MAX, f64::min) - centre[0];
+    assert!(
+        (near_edge - reach).abs() < 1e-6,
+        "clamp at {near_edge}, crown to {reach}"
+    );
+}
