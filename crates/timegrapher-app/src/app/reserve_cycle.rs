@@ -421,6 +421,16 @@ impl TimegrapherApp {
         Position::from_name(t.cycle.as_ref()?.last_held())
     }
 
+    /// Where an ended cycled run on show left the watch: its last visit's
+    /// position, which the card shows in place of the take's session
+    /// (whose stretches name only the first), as the Info panel and the
+    /// strip do (Walter 203 on #3114). None for any other run.
+    pub(super) fn reserve_cycle_left(&self) -> Option<Position> {
+        let t = self.bench.test.reserve.as_ref().filter(|t| !t.running())?;
+        let c = t.results.as_ref()?.cycle.as_ref()?;
+        Position::from_name(&c.visits.last()?.position)
+    }
+
     /// The card's hover for a cycled run: turning, or stopped part way.
     pub(super) fn reserve_cycle_lock_words(&self) -> &'static str {
         let lost = (self.bench.test.reserve.as_ref())

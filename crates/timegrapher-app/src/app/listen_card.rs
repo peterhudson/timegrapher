@@ -80,6 +80,10 @@ impl TimegrapherApp {
         if self.position_editable() || self.running() {
             return self.bench.take.position;
         }
+        // An ended cycled run: where the stand left the watch.
+        if let Some(p) = self.reserve_cycle_left() {
+            return p;
+        }
         let at = self.latest_s();
         self.bench
             .session
