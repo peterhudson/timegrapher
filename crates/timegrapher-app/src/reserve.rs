@@ -50,6 +50,10 @@ pub fn gb(bytes: u64) -> String {
 pub const RUN_BEATS_KEPT: usize =
     (power_reserve::LIMIT_S as usize + power_reserve::STOP_AFTER_S as usize) * 12;
 
+/// Where a cycled run's watch is while the stand turns it, or after a
+/// turn that failed part way: in no position the cycle names.
+const CYCLE_TURNING: &str = "no named position (the stand turning it, or stopped part way)";
+
 /// A test under way or finished.
 #[derive(Debug, Clone)]
 pub struct Test {
@@ -92,6 +96,11 @@ pub struct Test {
     /// began: a stop found later lets the watch's wind go, never the
     /// take's (#2001).
     pub wind_h: Option<f64>,
+    /// A run the station's stand turns through several positions (#3062,
+    /// pick 2A): the cycle and where it has been, kept into its results
+    /// as it ends ([`power_reserve::cycle`]). None for a run in one
+    /// position.
+    pub cycle: Option<power_reserve::cycle::Cycle>,
 }
 
 impl Test {
@@ -113,6 +122,7 @@ impl Test {
             unwritten: None,
             bph: None,
             wind_h: None,
+            cycle: None,
         }
     }
 
@@ -164,6 +174,11 @@ impl Test {
             self.keep_sound,
             to_true,
         );
+        // A cycled run names every position it was in, each pause's and
+        // the stop's (core's record).
+        if let (Some(c), Some(r)) = (&self.cycle, self.results.as_mut()) {
+            c.keep(r);
+        }
         self.results.as_ref()
     }
 
@@ -272,7 +287,17 @@ fn run_title(t: &Test) -> String {
 /// cells mean. `hours` are those the pane shows.
 fn info_lines(t: &Test, watch: &str, hours: &[power_reserve::Hour]) -> Vec<String> {
     let mut lines = Vec::new();
-    let position = t.position.label();
+    // A cycled run: the position the stand holds now, and once ended
+    // every position it was in.
+    let position = match (&t.cycle, &t.results) {
+        (Some(_), Some(r)) if !t.running() => r.position.clone(),
+        (Some(c), _) => c
+            .here()
+            .and_then(Position::from_name)
+            .map_or_else(|| CYCLE_TURNING.to_string(), |p| p.label().to_string()),
+        _ => t.position.label().to_string(),
+    };
+    let position = position.as_str();
     if t.running() {
         let mut run = "The run so far, from the first beat heard to now.".to_string();
         if t.heard
@@ -285,6 +310,9 @@ fn info_lines(t: &Test, watch: &str, hours: &[power_reserve::Hour]) -> Vec<Strin
             );
         }
         lines.push(format!("Running in {position}. {run}"));
+        if let Some(c) = &t.cycle {
+            lines.push(c.text());
+        }
     } else {
         let sentence = t.results.as_ref().map_or_else(
             || {
@@ -302,6 +330,9 @@ fn info_lines(t: &Test, watch: &str, hours: &[power_reserve::Hour]) -> Vec<Strin
         lines.push(format!(
             "{sentence} The run is from the first beat heard to the last, in true time."
         ));
+        if let Some(c) = t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
+            lines.push(c.text());
+        }
     }
     if t.saving {
         lines.push("Saving the take\u{2026}".to_string());

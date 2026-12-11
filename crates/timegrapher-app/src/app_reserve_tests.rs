@@ -2645,3 +2645,70 @@ fn a_pause_is_not_counted_as_silence() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The Power Reserve pane's Positions are kept in the settings (#3062,
+/// pick 2A): Current Position Only as nothing at all, a cycle or chosen
+/// positions as they are; a choice this build can't read is Current
+/// Position Only, never the loss of the rest of the settings.
+#[test]
+fn the_reserve_positions_are_kept_in_the_settings() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let json = serde_json::to_value(app.settings()).unwrap();
+    assert!(
+        json.get("reserve_positions").is_none(),
+        "Current kept as none"
+    );
+    let chosen = timegrapher_core::plan::RunDownPositions::Chosen(vec!["6H".into(), "CH".into()]);
+    app.bench.test.reserve_positions = chosen.clone();
+    let mut again = TimegrapherApp::with_devices(Vec::new(), None);
+    again.apply_settings(app.settings());
+    assert_eq!(again.bench.test.reserve_positions, chosen);
+    let mut json = serde_json::to_value(app.settings()).unwrap();
+    json["reserve_positions"] = serde_json::json!({"from-a-later-build": 3});
+    json["ten_positions"] = serde_json::json!(true);
+    let read: crate::settings::Settings = serde_json::from_value(json).unwrap();
+    assert!(read.ten_positions, "the rest kept");
+    again.apply_settings(read);
+    assert_eq!(
+        again.bench.test.reserve_positions,
+        timegrapher_core::plan::RunDownPositions::Current
+    );
+}
+
+/// Choose Positions… opens on the positions the menu has, none for
+/// Current Position Only; Use Positions takes them in their order, and
+/// with none keeps the sheet open, the menu as it was. The cycle runs
+/// through the chosen ones; the Positions Test's list is its six.
+#[test]
+fn choose_positions_gives_the_cycle_its_positions_in_order() {
+    use timegrapher_core::plan::RunDownPositions;
+    use timegrapher_core::session::Position as Core;
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.take.position = Position::CrownLeft;
+    app.open_choose_positions();
+    assert_eq!(app.bench.test.reserve_choose, Some(Vec::new()));
+    app.use_chosen_positions();
+    assert!(app.bench.test.reserve_choose.is_some(), "none: still open");
+    assert_eq!(app.bench.test.reserve_positions, RunDownPositions::Current);
+    app.bench.test.reserve_choose = Some(vec![Core::H3, Core::CH, Core::H3]);
+    app.use_chosen_positions();
+    assert!(app.bench.test.reserve_choose.is_none());
+    let p = app.bench.test.reserve_positions.clone();
+    assert_eq!(
+        app.reserve_cycle_positions(&p),
+        [Core::H3, Core::CH, Core::H3]
+    );
+    app.open_choose_positions();
+    assert_eq!(
+        app.bench.test.reserve_choose,
+        Some(vec![Core::H3, Core::CH, Core::H3])
+    );
+    assert_eq!(
+        app.reserve_cycle_positions(&RunDownPositions::Current),
+        [Core::H6]
+    );
+    assert_eq!(
+        app.reserve_cycle_positions(&RunDownPositions::CycleList),
+        guided::ORDER.map(|p| p.core())
+    );
+}

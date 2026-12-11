@@ -10,6 +10,7 @@ use crate::steady;
 use crate::strip::StripView;
 use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
+use timegrapher_core::plan::RunDownPositions;
 use timegrapher_core::stand::pairing::StandId;
 
 /// Where the settings sit in eframe's storage.
@@ -74,6 +75,15 @@ pub struct Settings {
     /// The Current Position card's 6 | 10: ten offers the four 45° stops
     /// too. One setting with the Dynamic Poise pane's.
     pub ten_positions: bool,
+    /// The Power Reserve pane's Positions with a stand (#3062, pick 2A):
+    /// none for Current Position Only. Read leniently: a choice this
+    /// build can't read is none, and never costs the rest of the
+    /// settings.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "kept_positions"
+    )]
+    pub reserve_positions: Option<RunDownPositions>,
     /// Calibres the watchmaker entered by hand, as earlier versions kept
     /// them: read once and moved to the user calibre file, never written.
     pub custom_calibres: Vec<CustomCalibre>,
@@ -261,6 +271,15 @@ fn kept_panes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PaneSetti
     Ok(serde_json::from_value(value).ok())
 }
 
+/// The Power Reserve pane's kept Positions, `None` where this build
+/// can't read them.
+fn kept_positions<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<RunDownPositions>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
 /// A station's kept stand, `None` where this build can't read it.
 fn kept_stand<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<StandId>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
@@ -335,6 +354,7 @@ impl Default for Settings {
             positions_settle_s: crate::guided::SETTLE_S,
             positions_measure_s: crate::guided::MEASURE_S,
             ten_positions: false,
+            reserve_positions: None,
             custom_calibres: Vec::new(),
             recent_calibres: Vec::new(),
             short_added: Vec::new(),

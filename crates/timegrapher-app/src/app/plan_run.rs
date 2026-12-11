@@ -4,7 +4,9 @@
 //! Poise through the bench's guided test, its stand turning the watch as
 //! for any test (#3052); a Hold a Position by the stand turning the watch
 //! there, torque off, and a take listening until its time is up; a 24
-//! Hours After step waiting for its time. Each step keeps its own take in
+//! Hours After step waiting for its time; a Run Down by the bench's
+//! Power Reserve Test, its stand turning the watch through the step's
+//! positions (A5). Each step keeps its own take in
 //! the watch, its session file naming the run ([`plan::PlanLink`]), and
 //! the run file in the watch's folder notes when each step began and
 //! ended and which take it kept ([`plan::store`]). Stop Plan… asks first;
@@ -25,10 +27,10 @@ pub(super) const NEEDS_WATCH: &str =
     "A plan keeps each step's take with a watch: pick the watch in Watches first";
 
 /// Start Plan's hover, greyed, for a plan with a step this build doesn't
-/// run yet: a Run Down (A5) or a Dynamic Poise of 12 or 16 stops (A2).
+/// run yet: a Dynamic Poise of 12 or 16 stops (A2).
 pub(super) const NOT_YET: &str =
-    "This build runs Positions Test, Hold a Position and 8-stop Dynamic Poise steps. Run Down \
-     and 12 or 16 stops come in a later build";
+    "This build runs Positions Test, Hold a Position, Run Down and 8-stop Dynamic Poise steps. \
+     12 or 16 stops come in a later build";
 
 /// The step a plan runs now, as the app runs it.
 enum Doing {
@@ -42,12 +44,15 @@ enum Doing {
         stand: Option<stand_turn::TestStand>,
         ending: bool,
     },
+    /// A Run Down: the bench's Power Reserve Test, its stand turning the
+    /// watch through the step's positions (A5).
+    RunDown { i: usize },
 }
 
 impl Doing {
     fn step(&self) -> usize {
         match self {
-            Doing::Test { i } | Doing::Hold { i, .. } => *i,
+            Doing::Test { i } | Doing::Hold { i, .. } | Doing::RunDown { i } => *i,
         }
     }
 }
@@ -122,11 +127,10 @@ fn utc_of(unix: f64) -> String {
     )
 }
 
-/// Whether this build runs every step of `p`: no Run Down (A5), and a
-/// Dynamic Poise only of 8 stops (A2).
+/// Whether this build runs every step of `p`: a Dynamic Poise only of 8
+/// stops (A2).
 fn runs_every_step(p: &plan::Plan) -> bool {
     p.steps.iter().all(|s| match s {
-        Step::RunDown { .. } => false,
         Step::DynamicPoise { stops } => *stops == plan::POISE_STOPS[0],
         _ => true,
     })
@@ -257,6 +261,7 @@ impl TimegrapherApp {
         match r.doing.take() {
             Some(Doing::Test { i }) => self.follow_plan_test(i, now),
             Some(Doing::Hold { i, stand, ending }) => self.follow_plan_hold(i, stand, ending, now),
+            Some(Doing::RunDown { i }) => self.follow_plan_run_down(i, now),
             None => {
                 if let Next::Start(i) = plan::next(&r.run, now) {
                     self.begin_plan_step(i, now);
@@ -290,6 +295,29 @@ impl TimegrapherApp {
             self.end_plan_step(i, now);
         } else if let Some(r) = self.bench.test.plan_run.as_mut() {
             r.doing = Some(Doing::Test { i });
+        }
+    }
+
+    /// Step `i`, a Run Down: the Power Reserve Test, ended when the watch
+    /// stopped (or by Stop Plan), its take kept. The stand failing to turn
+    /// the watch to the first position stops the plan saying why, as for
+    /// any step; failing part way, the run goes on where it stopped.
+    fn follow_plan_run_down(&mut self, i: usize, now: f64) {
+        let t = self.bench.test.reserve.as_ref();
+        let never_turned = t.is_some_and(|t| t.cycle.is_none());
+        if let Some(why) = (self.bench.test.reserve_fault.clone()).filter(|_| never_turned) {
+            self.plan_doing(Doing::RunDown { i });
+            return self.stop_plan_because(now, stand_stopped(&why));
+        }
+        let begun = t.is_some();
+        if !begun && self.plan_input_lost() {
+            return self.stop_plan_because(now, self.input_stopped());
+        }
+        let ended = begun && !self.reserve_running() && !self.running() && !self.plan_saving();
+        if ended {
+            self.end_plan_step(i, now);
+        } else {
+            self.plan_doing(Doing::RunDown { i });
         }
     }
 
@@ -459,8 +487,13 @@ impl TimegrapherApp {
                     ending: false,
                 });
             }
-            // Refused at Start Plan in this build (A5).
-            Step::RunDown { .. } => self.stop_plan_at(now),
+            Step::RunDown { positions } => {
+                self.plan_take(i);
+                self.bench.test.reserve = None;
+                self.bench.test.reserve_plan_positions = Some(positions);
+                self.plan_doing(Doing::RunDown { i });
+                self.start_reserve_asked(true);
+            }
         }
     }
 
@@ -616,6 +649,7 @@ impl TimegrapherApp {
                 ending: false,
                 ..
             }) => self.running(),
+            Some(Doing::RunDown { .. }) => self.reserve_running(),
             _ => false,
         }
     }

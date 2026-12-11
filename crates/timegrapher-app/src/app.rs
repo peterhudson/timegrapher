@@ -41,6 +41,7 @@ use timegrapher_core::live::{profile_span_s, LiveAnalyzer, LiveConfig, LiveReadi
 use timegrapher_core::measure::Caveat;
 use timegrapher_core::mixer::{self, InputGain};
 use timegrapher_core::periodicity::Wheel;
+use timegrapher_core::plan::RunDownPositions;
 use timegrapher_core::power_reserve;
 use timegrapher_core::profile::TickProfile;
 use timegrapher_core::steadiness::SeriesKind;
@@ -93,6 +94,7 @@ mod power_reserve_pane;
 mod readings_strip;
 mod readouts;
 mod recording;
+mod reserve_cycle;
 mod result_keys;
 mod results;
 use readouts::caveat_facts;
@@ -1711,6 +1713,7 @@ impl TimegrapherApp {
             theme: self.theme,
             positions_settle_s: self.bench.session.settle_len(),
             ten_positions: self.bench.test.ten_positions,
+            reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
             positions_measure_s: self.bench.test.guided_measure_s,
             // Drop legacy entries only after their user-catalogue save succeeds.
             custom_calibres: self.cal.pending_legacy().to_vec(),
@@ -1750,6 +1753,7 @@ impl TimegrapherApp {
             positions_settle_s,
             positions_measure_s,
             ten_positions,
+            reserve_positions,
             custom_calibres,
             recent_calibres,
             short_added,
@@ -1774,6 +1778,7 @@ impl TimegrapherApp {
         self.usb_whine_on = usb_whine_on;
         self.settings_last = Tab::from_key(&settings_section);
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
+        self.bench.test.reserve_positions = reserve_positions.unwrap_or(RunDownPositions::Current);
         (self.library_dir, self.watches_view.watch_list_shows) = (library, watch_list_shows);
         (self.watches_view.folded, self.position_names) = (folded.into_iter().collect(), names);
         (self.check_at_start, self.keep_awake) = (check_updates, keep_awake);
@@ -3099,6 +3104,7 @@ impl eframe::App for TimegrapherApp {
         self.stop_test_dialog(ctx);
         self.stop_plan_dialog(ctx);
         self.plan_sheet_dialog(ctx);
+        self.choose_positions_dialog(ctx);
         self.open_ask_dialog(ctx);
         self.setup_sheet_dialog(ctx);
         self.take_ask_dialog(ctx);

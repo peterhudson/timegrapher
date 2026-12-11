@@ -10,6 +10,20 @@ pub(super) struct GuidedTest {
     /// The keeping picked for the next Power Reserve Test. It runs in the
     /// Current Position card's position: there is no second setting.
     pub(super) reserve_keep_sound: bool,
+    /// The Power Reserve pane's Positions (#3062, pick 2A): the one
+    /// position held, or a cycle the station's stand turns the watch
+    /// through. Only with a stand; kept in the settings.
+    pub(super) reserve_positions: RunDownPositions,
+    /// A plan's Run Down step's positions, for the run its step starts:
+    /// taken as that run begins, in place of `reserve_positions`.
+    pub(super) reserve_plan_positions: Option<RunDownPositions>,
+    /// The stand turning a cycled run, from its start until it ends.
+    pub(super) reserve_stand: Option<reserve_cycle::ReserveStand>,
+    /// Why the stand stopped turning the run's watch, until the next run.
+    pub(super) reserve_fault: Option<String>,
+    /// The Choose Positions sheet, while it is open: the positions in
+    /// their order.
+    pub(super) reserve_choose: Option<Vec<timegrapher_core::session::Position>>,
     /// When the running test last read the beats, audio seconds.
     pub(super) reserve_read_s: f64,
     /// When the running Power Reserve Test's hours were last measured,
@@ -108,6 +122,11 @@ impl Default for GuidedTest {
         Self {
             reserve: None,
             reserve_keep_sound: true,
+            reserve_positions: RunDownPositions::Current,
+            reserve_plan_positions: None,
+            reserve_stand: None,
+            reserve_fault: None,
+            reserve_choose: None,
             reserve_read_s: 0.0,
             reserve_hours_s: f64::NEG_INFINITY,
             complication_saved: None,

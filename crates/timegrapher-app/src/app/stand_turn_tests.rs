@@ -30,6 +30,19 @@ pub(crate) fn open_fakes(log: &Log) {
     });
 }
 
+/// Stands opened on this thread are `fake`s noting to `log` that fail
+/// every turn to `at`, as a stand outside its limits does (#3062, A5).
+pub(crate) fn open_fakes_failing_at(log: &Log, at: StandPosition) {
+    let log = Arc::clone(log);
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            let mut f = fake(&log);
+            f.fail_at = Some(at);
+            Ok(Box::new(f) as Box<dyn Drive>)
+        }));
+    });
+}
+
 /// A stand in a test: it notes every ask, fails a turn to `fail_at`, and
 /// notes the reading of `noted` as moved.
 struct Fake {

@@ -6,10 +6,13 @@
 //! After step waits for its time; Stop Plan keeps the take under way.
 
 use super::*;
-use crate::app::stand_turn::tests::{open_fakes, Log, OPENER};
+use crate::app::stand_turn::tests::{open_fakes, open_fakes_failing_at, Log, OPENER};
 use crate::app::tests::quiet_input;
 use timegrapher_core::plan::{store, Plan, RunDownPositions, Step, Wind};
+use timegrapher_core::power_reserve::{self as core_reserve, Ending};
+use timegrapher_core::session::Position as CorePosition;
 use timegrapher_core::stand::pairing::StandId;
+use timegrapher_core::synth::{generate, SynthConfig};
 
 const H: f64 = 3600.0;
 
@@ -378,14 +381,12 @@ fn stop_plan_keeps_the_take_under_way_and_starts_nothing_more() {
 }
 
 /// Start Plan is greyed, saying why: with no stand, for a step this build
-/// doesn't run yet (a Run Down, 12 or 16 poise stops), and with no watch
-/// picked to keep the takes with.
+/// doesn't run yet (12 or 16 poise stops), and with no watch picked to
+/// keep the takes with.
 #[test]
 fn start_plan_says_why_it_cant_start() {
     let mut down = four_steps();
-    down.steps.push(Step::RunDown {
-        positions: RunDownPositions::Current,
-    });
+    down.steps.push(Step::DynamicPoise { stops: 12 });
     let mut b = bench("why", &[down]);
     assert_eq!(
         b.app.start_plan_why_not().as_deref(),
@@ -773,4 +774,219 @@ fn an_input_stop_names_the_inputs_fault_not_a_stale_error() {
         b.app.input_stopped(),
         "The plan stopped\nThe input stopped or didn't open."
     );
+}
+
+/// The spec's five steps (#3062, "Tests asked for"): [`four_steps`], then
+/// a run-down turned through the six.
+fn five_steps() -> Plan {
+    let mut p = four_steps();
+    p.steps.push(Step::RunDown {
+        positions: RunDownPositions::CycleSix,
+    });
+    p
+}
+
+/// The watch heard (21,600 bph, 280°) for `ticks_s` seconds, then nothing
+/// for `silent_s`, sent on the take's input a second at a time; after each
+/// second the run's beats are read as the window reads them and the plan
+/// ticks at `now`. Stops once the run has ended in the silence. Gives the
+/// stand's turns as they stood when the silence began.
+fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
+    let tx = b.input.clone().expect("the run-down's input");
+    let cfg = SynthConfig {
+        duration_s: ticks_s as f64,
+        bph: 21_600,
+        ..Default::default()
+    };
+    let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
+    let silence = vec![0.0f32; 48_000];
+    let mut turns_at_silence = 0;
+    for k in 0..ticks_s + silent_s {
+        if k == ticks_s {
+            turns_at_silence = b.turns().len();
+        }
+        let samples = ticks.chunks(48_000).nth(k).unwrap_or(&silence).to_vec();
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
+        tx.send(Event::Audio(timegrapher_core::capture::Block {
+            samples,
+            at,
+        }))
+        .unwrap();
+        let to = b.app.heard_s() + 0.9;
+        for _ in 0..500 {
+            b.app.poll_for(std::time::Duration::from_millis(50));
+            if b.app.heard_s() >= to {
+                break;
+            }
+        }
+        assert!(b.app.heard_s() >= to, "second {k} not taken in");
+        b.app.bench.recording.audio_at = Some(Instant::now());
+        b.app.reserve_follow();
+        b.app.plan_tick_at(now);
+        // The stand's thread answers a turn at once; it is taken in on the
+        // next second's read.
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        if k > ticks_s && !b.app.reserve_running() {
+            break;
+        }
+    }
+    turns_at_silence
+}
+
+/// The kept results of the run-down step `i` kept.
+fn run_down_results(b: &Bench, i: usize) -> core_reserve::Results {
+    let take = b.run().steps[i].take.clone().expect("the run-down's take");
+    let dir = b.watch_dir.join(library::TAKES).join(take);
+    let text = std::fs::read_to_string(dir.join(core_reserve::FILE)).unwrap();
+    core_reserve::Results::from_json(&text).unwrap()
+}
+
+/// The spec's headless run (#3062, "Tests asked for"; A5): a five-step
+/// plan through its 24 Hours After step and a run-down turned through the
+/// six, to a stop. Each step keeps its own take naming the run; the stand
+/// turns the watch to the cycle's first position before the run begins
+/// and on after each visit, never while the watch is silent; and the
+/// position it holds at the stop is the one the record names.
+#[test]
+fn a_five_step_plan_runs_down_turning_the_watch_to_a_stop() {
+    let mut b = bench("five", &[five_steps()]);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the first test began", |a| a.guided_running());
+    b.end_test(0, T0 + 600.0);
+    b.until(T0 + 600.0, "the poise test began", |a| a.guided_running());
+    b.end_test(1, T0 + 1200.0);
+    hold_an_hour_in_crown_left(&mut b, T0 + 1200.0);
+    day_after(&mut b, T0 + 1200.0 + H);
+    let before = b.turns().len();
+
+    // 5: the run-down, each visit the one Settle and Each Position.
+    b.app.set_positions_times(5.0, 20.0);
+    let now = T0 + 24.3 * H;
+    b.app.plan_tick_at(now);
+    b.until(now, "the run-down began", |a| a.reserve_running());
+    assert_eq!(b.app.plan_step(), Some(4));
+    let silent_from = hear_run(&mut b, 70, 700, now);
+    b.until(now, "the run-down kept its take", |a| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[4]
+            .take
+            .is_some()
+    });
+    assert_eq!(b.kept_take(4).step, 5);
+    assert!(!b.app.plan_running_at(now), "the plan is done");
+
+    // Turned to Dial Up before the run, then on in the six's order, and
+    // never once the watch went silent.
+    let run_turns: Vec<String> = b.turns()[before..].to_vec();
+    assert!(run_turns.len() >= 3, "{run_turns:?}");
+    let six: Vec<String> = CorePosition::ALL
+        .iter()
+        .map(|p| format!("turn {}", p.code()))
+        .collect();
+    assert_eq!(run_turns, six[..run_turns.len()], "in the six's order");
+    assert_eq!(
+        b.turns().len(),
+        silent_from,
+        "no turn while the watch was silent"
+    );
+
+    // The record: a stop, cycled through the six, stopped in the position
+    // the stand held, each visit kept.
+    let r = run_down_results(&b, 4);
+    assert_eq!(r.ending, Ending::Stopped);
+    let cycle = r.cycle.expect("the cycle kept");
+    let codes: Vec<&str> = CorePosition::ALL.iter().map(|p| p.common()).collect();
+    assert_eq!(cycle.positions, codes);
+    assert_eq!((cycle.settle_s, cycle.each_s), (5.0, 20.0));
+    assert_eq!(cycle.visits.len(), run_turns.len());
+    let held = CorePosition::ALL[run_turns.len() - 1].common();
+    assert_eq!(cycle.stopped_in.as_deref(), Some(held));
+    assert_eq!(r.position, codes[..run_turns.len()].join(" "));
+    // The run begins at the first position: none of its beats is heard
+    // before the watch is there.
+    assert!(r.first_beat_s >= cycle.visits[0].from_s);
+}
+
+/// A plan whose one step is a run-down turned through the six.
+fn run_down_only() -> Plan {
+    Plan {
+        name: "Run Down".into(),
+        steps: vec![Step::RunDown {
+            positions: RunDownPositions::CycleSix,
+        }],
+    }
+}
+
+/// The stand failing to turn the watch to the cycle's first position
+/// stops the plan saying why, as for any step: no run begins.
+#[test]
+fn a_run_down_whose_first_turn_fails_stops_the_plan_saying_why() {
+    let mut b = bench("first-fails", &[run_down_only()]);
+    open_fakes_failing_at(&b.log, CorePosition::CH);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down's input opened", |a| a.reserve_running());
+    // The stand's answer is read as the run's beats are.
+    for _ in 0..5000 {
+        b.app.reserve_follow();
+        b.app.poll();
+        b.app.plan_tick_at(T0);
+        if b.run().stopped.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(b.run().stopped.is_some(), "{:?}", b.app.message);
+    assert_eq!(b.turns(), [turn(Position::DialUp)]);
+    let r = b.app.bench.test.plan_run.as_ref().unwrap();
+    assert_eq!(
+        r.stopped_why(),
+        Some(
+            "The plan stopped\nThe stand couldn't turn the watch: the stand's tilt servo is \
+             outside its limits."
+        )
+    );
+    assert!(!b.app.reserve_running());
+}
+
+/// The stand failing part way through a run-down: the run goes on where
+/// it stopped, turned no more, saying so; the visit it left ends where
+/// the turn began, and the record names no position after it.
+#[test]
+fn a_run_down_whose_stand_fails_part_way_goes_on_unturned() {
+    let mut b = bench("part-way", &[run_down_only()]);
+    open_fakes_failing_at(&b.log, CorePosition::H9);
+    b.app.set_positions_times(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 70, 0, T0);
+    assert!(b.app.reserve_running(), "the run goes on");
+    assert!(b.app.plan_running_at(T0), "and the plan with it");
+    assert_eq!(
+        b.app.message.as_ref().map(|m| m.0.as_str()),
+        Some(
+            "The stand stopped turning the watch\nThe stand couldn't turn the watch: the \
+             stand's tilt servo is outside its limits. The run goes on where it stopped, and \
+             names no position from there."
+        )
+    );
+    let turned = b.turns().len();
+    hear_run(&mut b, 10, 0, T0);
+    assert_eq!(b.turns().len(), turned, "turned no more");
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until(T0 + 600.0, "the run-down kept its take", |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    let r = run_down_results(&b, 0);
+    let cycle = r.cycle.expect("the cycle kept");
+    assert_eq!(cycle.visits.len(), 2, "DU, DD, then the failed turn to CD");
+    assert!(cycle.visits[1].to_s.is_some(), "the visit left ends");
+    assert_eq!(r.ending, Ending::ByHand);
+    // Stopped by hand, it names no position it stopped in.
+    assert_eq!(cycle.stopped_in, None);
 }

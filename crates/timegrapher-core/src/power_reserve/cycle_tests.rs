@@ -216,3 +216,44 @@ fn the_cycle_is_kept_in_the_results_file() {
     assert_eq!(back, r);
     assert!(back.cycle.is_some());
 }
+
+/// A turn that fails part way ends the visit before it where the turn
+/// began; the watch is then in no position the cycle names, so a stop
+/// after it names none, and the visits kept say where each position was.
+#[test]
+fn a_lost_turn_ends_its_visit_and_names_no_position_after() {
+    let mut c = six(0.0);
+    assert_eq!(c.here(), Some("DU"));
+    c.turned(80.0, 83.0);
+    assert_eq!(c.here(), Some("DD"));
+    c.lost(163.0);
+    assert_eq!(c.here(), None);
+    assert_eq!(c.position_at(100.0), Some("DD"));
+    assert_eq!(c.position_at(170.0), None);
+    let mut r = results(200.0, Ending::Stopped, &[]);
+    c.keep(&mut r);
+    let kept = r.cycle.unwrap();
+    assert_eq!(kept.stopped_in, None, "stopped after the lost turn");
+    assert_eq!(kept.visits[1].to_s, Some(163.0));
+    assert_eq!(kept.visits.len(), 2);
+}
+
+/// The cycle's words for the run's Info, whole: the positions in turn,
+/// the visit, and the position the watch stopped in where the record
+/// names one.
+#[test]
+fn the_cycle_says_its_positions_visit_and_stop_whole() {
+    let c = six(0.0);
+    let said = "Turned on the stand through DU DD CD CL CU CR, 1 min in each after a 20 s settle.";
+    assert_eq!(c.text(), said);
+    let mut r = results(30.0, Ending::Stopped, &[]);
+    c.keep(&mut r);
+    let kept = r.cycle.unwrap();
+    assert_eq!(
+        kept.text(),
+        format!("{said} The watch stopped in Dial Up (DU).")
+    );
+    let mut r = results(30.0, Ending::ByHand, &[]);
+    c.keep(&mut r);
+    assert_eq!(r.cycle.unwrap().text(), said);
+}

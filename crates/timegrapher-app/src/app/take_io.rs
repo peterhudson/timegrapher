@@ -1336,7 +1336,11 @@ impl TimegrapherApp {
                 ))
             }
         };
-        let position = Position::from_name(&r.position).unwrap_or(self.bench.take.position);
+        // A cycled run names several positions there: it began in its
+        // first visit's (Felix 39 on #3066).
+        let first = (r.cycle.as_ref()).and_then(|c| c.visits.first());
+        let named = first.map_or(r.position.as_str(), |v| v.position.as_str());
+        let position = Position::from_name(named).unwrap_or(self.bench.take.position);
         let mut t = reserve::Test::new(position, r.sound_kept, r.started_utc.clone(), 0.0);
         t.ending = Some(r.ending);
         t.saved = Some(dir.to_path_buf());

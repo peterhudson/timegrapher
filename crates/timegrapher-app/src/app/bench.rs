@@ -263,6 +263,7 @@ impl TimegrapherApp {
         b.session.set_settle_s(self.bench.session.settle_len());
         b.test.guided_measure_s = self.bench.test.guided_measure_s;
         b.test.ten_positions = self.bench.test.ten_positions;
+        b.test.reserve_positions = self.bench.test.reserve_positions.clone();
         let average_s = self.bench.take.average_s;
         self.hidden.push(b);
         let i = self.bench_count() - 1;
