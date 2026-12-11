@@ -35,9 +35,10 @@ pub(crate) mod dims {
     /// The U's corner radius, at the tube's centre line.
     pub const CORNER: f64 = 20.0;
     /// The riser's radius, and its length above the back tube with the
-    /// owner's 44 mm spacer (54 without).
+    /// owner's 44 mm spacer (54 without). The spacer stack sits 0.57 taller
+    /// than 98 in place: the owner measured the horn at 154.7 on 11 Dec.
+    pub const RISER_L: f64 = 98.57;
     pub const RISER_R: f64 = 7.0;
-    pub const RISER_L: f64 = 98.0;
     /// Bracket seating and tolerances, calibrated to the owner's 110.13.
     pub const FIT: f64 = 2.4;
     /// The rotation axis above bracket A's top: h = R + 2 + S1_OUT.
@@ -53,6 +54,13 @@ pub(crate) mod dims {
     pub const CRADLE_BOTTOM: f64 = 46.0;
     /// The cradle's flat, from its axis.
     pub const FLAT: f64 = 14.0;
+    /// The silver tube's manual joint (the seam), estimated from photos.
+    pub const SEAM: f64 = -16.0;
+    /// The flat at the tube's end, from its axis, where the pad sits.
+    pub const PAD_FLAT: f64 = 9.0;
+    pub const PAD_T: f64 = 1.6;
+    /// The cutout in the cradle where the tube goes in.
+    pub const SLOT_W: f64 = 26.0;
 
     /// Bracket A's seat: the riser's top.
     pub fn r() -> f64 {
@@ -79,6 +87,8 @@ pub(crate) mod ink {
     pub const CLAMP: Rgb = [0.07, 0.07, 0.08];
     pub const STEEL: Rgb = [0.83, 0.84, 0.86];
     pub const CROWN: Rgb = [0.93, 0.94, 0.96];
+    pub const MARK: Rgb = [0.05, 0.05, 0.06];
+    pub const PAD: Rgb = [0.06, 0.06, 0.07];
     pub const DIAL: Rgb = [0.2, 0.22, 0.25];
     pub const HAND: Rgb = [0.95, 0.95, 0.95];
     pub const LABEL: Rgb = [0.85, 0.62, 0.12];
@@ -385,7 +395,8 @@ fn level2() -> Mesh {
         ink::BRACKET,
     );
     m.cylinder(1, [h, 0.0], [y + 18.8, y + 23.9], 5.0, ink::HORN, 6);
-    m.cylinder(0, [ty, h], [-45.0, 14.0], 12.0, ink::ALUMINIUM, 40);
+    m.cylinder(0, [ty, h], [-40.0, 14.0], 12.0, ink::ALUMINIUM, 40);
+    tube_end(&mut m, h);
     let cap = [
         [14.0, 0.0],
         [14.0, 12.8],
@@ -399,19 +410,7 @@ fn level2() -> Mesh {
         [33.0, 0.0],
     ];
     m.lathe(0, ty, h, &cap, ink::BRASS, 24);
-    let flat: Vec<[f64; 2]> = (0..64)
-        .map(|i| {
-            let th = f64::from(i) / 64.0 * std::f64::consts::TAU;
-            [21.0 * th.cos(), FLAT.min(21.0 * th.sin())]
-        })
-        .collect();
-    m.extrude(
-        2,
-        [cx, ty],
-        &flat,
-        [h - CRADLE_BOTTOM, h + CRADLE_TOP],
-        ink::CRADLE,
-    );
+    cradle(&mut m, h);
     let pz = h + CRADLE_TOP - 3.0;
     m.cuboid(
         [cx - 7.5, cx + 7.5],
@@ -433,6 +432,60 @@ fn level2() -> Mesh {
     );
     watch(&mut m, cx, fy, wz);
     m
+}
+
+/// The silver tube's end, with both manual joints set: the seam and its
+/// I mark (serifs at both ends, whole across the seam), the flat at the
+/// end inside the cradle, and the pad on that flat.
+fn tube_end(m: &mut Mesh, axis: f64) {
+    use dims::*;
+    let h = axis;
+    let ty = TUBE_Y;
+    m.cylinder(0, [ty, h], [SEAM - 0.3, SEAM], 12.05, ink::MARK, 40);
+    let y = [ty + 11.8, ty + 12.3];
+    m.cuboid([SEAM - 6.0, SEAM + 6.0], y, [h - 0.7, h + 0.7], ink::MARK);
+    for x in [[SEAM - 6.0, SEAM - 4.8], [SEAM + 4.8, SEAM + 6.0]] {
+        m.cuboid(x, y, [h - 2.5, h + 2.5], ink::MARK);
+    }
+    let d: Vec<[f64; 2]> = (0..40)
+        .map(|i| {
+            let th = f64::from(i) / 40.0 * std::f64::consts::TAU;
+            [PAD_FLAT.min(12.0 * th.cos()), 12.0 * th.sin()]
+        })
+        .collect();
+    m.extrude(0, [ty, h], &d, [CRADLE_X + 4.0, -40.0], ink::ALUMINIUM);
+    m.cuboid(
+        [-62.0, -46.0],
+        [ty + PAD_FLAT, ty + PAD_FLAT + PAD_T],
+        [h - 8.0, h + 8.0],
+        ink::PAD,
+    );
+}
+
+/// The cradle: round with a flat, and a cutout where the tube goes in,
+/// its edge resting on the pad.
+fn cradle(m: &mut Mesh, axis: f64) {
+    use dims::*;
+    let h = axis;
+    use std::f64::consts::PI;
+    let at = |th: f64| [21.0 * th.cos(), FLAT.min(21.0 * th.sin())];
+    let full: Vec<[f64; 2]> = (0..64)
+        .map(|i| at(f64::from(i) / 64.0 * std::f64::consts::TAU))
+        .collect();
+    let c = [CRADLE_X, TUBE_Y];
+    let sw = SLOT_W / 2.0;
+    m.extrude(2, c, &full, [h - CRADLE_BOTTOM, h - sw], ink::CRADLE);
+    m.extrude(2, c, &full, [h + sw, h + CRADLE_TOP], ink::CRADLE);
+    // Beside the cutout: above the pad, and the back away from the tube.
+    let ta = ((PAD_FLAT + PAD_T) / 21.0).asin();
+    let tb = (12.0_f64 / 21.0).acos();
+    let arc = |a0: f64, a1: f64| -> Vec<[f64; 2]> {
+        (0..=32)
+            .map(|i| at(a0 + (a1 - a0) * f64::from(i) / 32.0))
+            .collect()
+    };
+    m.extrude(2, c, &arc(ta, PI - ta), [h - sw, h + sw], ink::CRADLE);
+    m.extrude(2, c, &arc(PI - tb, PI + tb), [h - sw, h + sw], ink::CRADLE);
 }
 
 /// How far the crown stands out from the case: a 1.5 mm neck, then a

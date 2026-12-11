@@ -42,8 +42,8 @@ fn near(a: V3, b: V3) -> bool {
 
 #[test]
 fn the_rotation_axis_is_where_the_owner_measured_it() {
-    // 110.13 measured with the 54 riser, so 154.13 with the 98.
-    assert!((dims::h() - 154.13).abs() < 0.01, "{}", dims::h());
+    // 110.13 measured with the 54 riser; 154.7 measured with the spacer.
+    assert!((dims::h() - 154.7).abs() < 0.01, "{}", dims::h());
 }
 
 #[test]
@@ -199,4 +199,42 @@ fn at_rest_the_crown_is_on_your_right_with_the_clamp_on_its_end() {
         (near_edge - reach).abs() < 1e-6,
         "clamp at {near_edge}, crown to {reach}"
     );
+}
+
+#[test]
+fn with_the_manual_joints_set_the_i_mark_is_whole_and_faces_you() {
+    // The owner, 11 Dec: the I is whole when the tube's joint is set, and
+    // the cradle sits on the pad.
+    use dims::*;
+    let h = h();
+    let a0 = at(rest(), [SEAM, TUBE_Y, h]);
+    let along = unit(sub(at(rest(), [SEAM + 1.0, TUBE_Y, h]), a0));
+    let toward = facing(rest());
+    let off = |p: V3| {
+        let d = sub(p, a0);
+        let s = dot(d, along);
+        let r = sub(d, along.map(|c| c * s));
+        (s, dot(r, r).sqrt(), dot(d, toward))
+    };
+    let i: Vec<_> = inked(ink::MARK)
+        .into_iter()
+        .map(off)
+        .filter(|&(_, r, _)| r > 12.1)
+        .collect();
+    assert!(!i.is_empty(), "no I mark drawn");
+    for &(_, _, f) in &i {
+        assert!(f > 11.0, "I mark not toward you: {f}");
+    }
+    let lo = i.iter().map(|q| q.0).fold(f64::MAX, f64::min);
+    let hi = i.iter().map(|q| q.0).fold(f64::MIN, f64::max);
+    assert!(
+        lo < -5.9 && hi > 5.9,
+        "I mark not across the seam: {lo}..{hi}"
+    );
+    let pad = inked(ink::PAD);
+    assert!(!pad.is_empty(), "no pad drawn");
+    for p in pad {
+        let (_, _, f) = off(p);
+        assert!(f > PAD_FLAT - 1e-9, "pad not on the flat toward you: {f}");
+    }
 }
