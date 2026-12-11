@@ -137,6 +137,7 @@ fn take(name: &str, notes: Option<&str>) -> Take {
         power_reserve: None,
         wind_h: None,
         notes: notes.map(Into::into),
+        plan_run: None,
     }
 }
 
@@ -153,6 +154,9 @@ fn painted(e: &WatchEntry, w: f32) -> Vec<(String, egui::Rect)> {
         held: None,
         writing: None,
         readings: &readings,
+        plans_open: &crate::watches::NO_PLANS_OPEN,
+        plans_running: &[],
+        now_unix: 0.0,
     };
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
@@ -202,6 +206,7 @@ fn a_takes_note_is_a_second_line_wrapped_in_full() {
             take("2026-10-27 09.10", None),
         ],
         photos: Vec::new(),
+        plan_runs: Vec::new(),
     };
     let mut heights = Vec::new();
     for w in [2560.0, 1000.0, 800.0] {

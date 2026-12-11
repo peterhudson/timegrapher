@@ -22,6 +22,7 @@
 //! They are different quantities (Norm 175 on #3062, Q5).
 
 pub mod store;
+pub mod takes;
 pub mod words;
 
 use crate::full_wind::unix_of_utc;
@@ -310,6 +311,16 @@ impl Run {
         };
         run.check()?;
         Ok(run)
+    }
+
+    /// The run's id, as its takes name it ([`PlanLink::run`]).
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// When Start Plan was pressed, UTC.
+    pub fn started(&self) -> &str {
+        &self.started
     }
 
     /// The wound moment, Unix seconds (checked readable on load).
