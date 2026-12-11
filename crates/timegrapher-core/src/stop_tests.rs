@@ -764,3 +764,38 @@ fn a_tests_figures_are_its_lists() {
     assert_eq!(ten.ix.dvh_rate, f.groups.dvh_rate);
     assert_eq!(ten.largest_label, "Largest Difference over 10 stops");
 }
+
+/// A list's Average needs two stops read, as its largest difference
+/// does: a Ten test after its first stop gives none, where the session's
+/// own Average of the one reading would give it (Vernon 263 on #3091,
+/// mutants 1 and 2).
+#[test]
+fn a_lists_average_waits_for_two_stops() {
+    let sourced = |p: Position, rate: f64| {
+        let (_, r, a, b, s, e) = read_at(Some(p), rate, Some(280.0));
+        (p, r, a, b, s, e)
+    };
+    let one = [sourced(Position::CH, 5.0)];
+    let f = positions_figures(&one, &Position::TEN, &Position::TEN);
+    assert_eq!((f.ix.x, f.ix.amplitude_mean), (None, None));
+    let two = [one[0], sourced(Position::CB, 7.0)];
+    let f = positions_figures(&two, &Position::TEN, &Position::TEN);
+    assert_eq!(f.ix.x, Some(6.0));
+    assert!(f.ix.amplitude_mean.is_some());
+}
+
+/// A figure read at no stop has no largest difference, so it never
+/// makes the counts differ: no hover (Vernon 263 on #3091, mutant 9).
+#[test]
+fn a_figure_read_nowhere_gives_no_counts_hover() {
+    let ten: Vec<Stop> = Position::TEN.into_iter().map(Stop::from).collect();
+    let read: Vec<StopFigures> = Position::TEN
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| read_at(Some(p), i as f64, None))
+        .collect();
+    let f = list_figures(&ten, &read);
+    assert_eq!((f.rate.stops, f.amplitude.stops), (10, 0));
+    assert_eq!(f.amplitude.largest_difference, None);
+    assert_eq!(f.counts_hover(), None);
+}
