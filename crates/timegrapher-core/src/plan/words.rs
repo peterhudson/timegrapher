@@ -154,6 +154,29 @@ fn run_down_line(positions: &RunDownPositions, names: PositionNames) -> String {
     }
 }
 
+/// The Power Reserve pane's Positions menu's last item: it opens the
+/// Choose Positions sheet (#3062 spec, pick 2A).
+pub const CHOOSE_POSITIONS: &str = "Choose Positions\u{2026}";
+
+/// A Positions menu item on the Power Reserve pane, positions in `names`
+/// (#3062 spec, pick 2A): "Current Position Only (CL)", naming `current`,
+/// the position held now; else as a Run Down step's settings line says
+/// it ("Cycle DU DD CD CL CU CR", "Cycle the Positions Test's List").
+pub fn run_down_item(
+    positions: &RunDownPositions,
+    current: Position,
+    names: PositionNames,
+) -> String {
+    match positions {
+        RunDownPositions::Current => format!(
+            "{} ({})",
+            run_down_line(positions, names),
+            current.short_in(names)
+        ),
+        _ => run_down_line(positions, names),
+    }
+}
+
 /// The Edit Plan sheet's small line under a 24 Hours After step: with no
 /// Full Wind Positions Test before it, [`NEEDS_FULL_WIND`] alone (Hugh
 /// 160 on #3095); else where the holds before it push it past 24 h after

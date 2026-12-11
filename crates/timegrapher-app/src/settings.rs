@@ -10,6 +10,7 @@ use crate::steady;
 use crate::strip::StripView;
 use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
+use timegrapher_core::plan::RunDownPositions;
 use timegrapher_core::stand::pairing::StandId;
 
 /// Where the settings sit in eframe's storage.
@@ -74,6 +75,15 @@ pub struct Settings {
     /// The Current Position card's 6 | 10: ten offers the four 45° stops
     /// too. One setting with the Dynamic Poise pane's.
     pub ten_positions: bool,
+    /// The Power Reserve pane's Positions with a stand (#3062, pick 2A):
+    /// none for Current Position Only. Read leniently: a choice this
+    /// build can't read is none, and never costs the rest of the
+    /// settings.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "kept_positions"
+    )]
+    pub reserve_positions: Option<RunDownPositions>,
     /// The Positions Test's Positions menu: which stops it measures,
     /// "six" or "ten" (#3062). Six where an older app kept none, or a
     /// later one kept a list this build can't read.
@@ -272,6 +282,15 @@ fn kept_panes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PaneSetti
     Ok(serde_json::from_value(value).ok())
 }
 
+/// The Power Reserve pane's kept Positions, `None` where this build
+/// can't read them.
+fn kept_positions<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<RunDownPositions>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
 /// The kept Positions menu, Six where this build can't read it (a later
 /// build's list), so the other settings stay (Felix 45).
 fn kept_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::guided::List, D::Error> {
@@ -353,6 +372,7 @@ impl Default for Settings {
             positions_settle_s: crate::guided::SETTLE_S,
             positions_measure_s: crate::guided::MEASURE_S,
             ten_positions: false,
+            reserve_positions: None,
             positions_list: crate::guided::List::Six,
             my_list: serde_json::Value::Array(Vec::new()),
             custom_calibres: Vec::new(),

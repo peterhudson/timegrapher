@@ -1483,6 +1483,60 @@ and, like a Positions Test's take, without its last window's figures,
 which don't stand for the test.
 Every pane reads the take as any other.
 
+**Run-down in several positions** (#3062, pick 2A). With a stand on the
+station, the toolbar's "Runs in …" line becomes a **Positions** menu:
+"Current Position Only (DU)" (today's run, the default, naming the card's
+position), "Cycle DU DD CD CL CU CR", "Cycle the Positions Test's List"
+(the six or ten its Positions menu picks, or My List's named positions: a My List with none greys it, hover "My List has no named position for the stand to turn the watch to: a run-down turns only to named positions", and kept so it greys Start Test and Start Plan; a mixed list's hover names the stops it leaves out), the positions last chosen, then **Choose Positions…**. Without a
+stand the line stays as above. The menu is kept in the settings (none for
+Current Position Only; a choice a build can't read is Current Position
+Only). Choose Positions… is a sheet: its first line, "The positions the
+stand turns the watch through as it runs down, in this order, round and
+round.", one row per position with ↑, ↓ and Remove, **Add a Position**
+(the ten), and **Use Positions** (greyed with none: "Add a position
+first") and Cancel. Core turns the choice into positions in one place
+(`plan::RunDownPositions::positions`). With a cycle picked, Start Test
+has the stand turn the watch to the first position before the run
+begins: no beat counts until it is there, and the take notes that first
+position. Before New Test's run begins, the pane's line says "Wind fully,
+then press Start Test: the stand turns the watch to Crown Left (CL, 6H)
+first, and the run begins there." in place of setting the card. Each
+visit is then the one Settle and the Positions Test's Each Position; a
+turn due to the position already held is skipped, the list going on to
+the next (Norm 193); what comes next is core's (`power_reserve::cycle::Cycle::next`,
+Norm 175 Q4): a due turn starts only while the watch is heard (its last
+beat, up to the second the beats are final to, no more than one and a half
+beats old), after 30 s of silence the position is held, and the run ends
+by the rule above. The stand's torque is off from the end of each move.
+While it runs the Current Position card shows where the stand last held
+the watch, its hover "The stand turns the watch for this Power Reserve
+Test: Stop Test to change the positions.". Until the first turn ends the
+Info panel says "Waiting for the stand to turn the watch to Dial Up (DU):
+the run begins there."; then it says where the run is and "The stand
+turns the watch through DU DD CD CL CU CR, 1 min in each after a 20 s
+settle.", each position in the user's Position Names (Hour Down: "DU DD
+3D 12D 9D 6D"). Its record, `cycle` in `power-reserve.json`, keeps every
+visit and the position of each pause and of the stop; once ended, the
+Info panel says "The stand turned the watch, 1 min in each position after
+a 20 s settle. The watch stopped in Crown Left (CL, 6H)." (the last sentence
+where the record names a stop position), and `position` lists every
+position visited. A stand that can't turn the watch to the first position
+stops the test before it begins: "The Power Reserve Test stopped before
+it began" over "The stand couldn't turn the watch: {why}.", and its 0 s
+take is thrown away with no question. One that
+fails part way leaves the run going, turned no more, and says on the
+status bar "The stand stopped turning the watch" over "The stand couldn't
+turn the watch: {why}. The run goes on with the watch where the stand
+left it, in no named position."; the card's hover becomes "The stand
+stopped part way from that position, so the watch is in no named
+position now: Stop Test to end the run.", the Info panel says the run is
+in "no named position, where the stand stopped turning it", and the
+record names no position from there. Use Positions with the six in their
+order is the "Cycle DU DD CD CL CU CR" item. The turns are kept in the run's record, not as moves
+in the take's session; the Paper Strip's position band follows the
+visits, a band per visit and none over a turn. A plan's Run Down step runs the same way with the
+step's own choice.
+
 A take opened whole that isn't a Power Reserve Test, in one position, with
 six hours or more from its first beat heard to its last (core
 `power_reserve::from_long_take`), fills the pane the same way: the stop
