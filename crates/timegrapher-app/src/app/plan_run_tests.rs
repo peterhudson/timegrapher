@@ -109,6 +109,19 @@ impl Bench {
     /// Frames at `now`, the sound taken in, until `done` holds: an input
     /// opening for a step's take opens on one of the test's own.
     fn until(&mut self, now: f64, what: &str, done: impl Fn(&TimegrapherApp) -> bool) {
+        self.until_within(now, what, 10, done);
+    }
+
+    /// [`Self::until`] waiting up to `cap_s` seconds of wall clock: a
+    /// run-down's take is minutes of sound, and its save can take longer
+    /// than 10 s on a busy machine (Felix 48 on #3114).
+    fn until_within(
+        &mut self,
+        now: f64,
+        what: &str,
+        cap_s: u64,
+        done: impl Fn(&TimegrapherApp) -> bool,
+    ) {
         CLOCK.with(|c| c.set(Some(now)));
         let began = std::time::Instant::now();
         while !done(&self.app) {
@@ -119,7 +132,7 @@ impl Bench {
                 self.input = Some(tx);
             }
             assert!(
-                began.elapsed() < std::time::Duration::from_secs(10),
+                began.elapsed() < std::time::Duration::from_secs(cap_s),
                 "{what}: never; {:?}",
                 self.app.message
             );
@@ -866,7 +879,7 @@ fn a_five_step_plan_runs_down_turning_the_watch_to_a_stop() {
     b.until(now, "the run-down began", |a| a.reserve_running());
     assert_eq!(b.app.plan_step(), Some(4));
     let silent_from = hear_run(&mut b, 70, 700, now);
-    b.until(now, "the run-down kept its take", |a| {
+    b.until_within(now, "the run-down kept its take", 120, |a| {
         a.bench.test.plan_run.as_ref().unwrap().run.steps[4]
             .take
             .is_some()
@@ -1053,7 +1066,7 @@ fn a_run_down_whose_stand_fails_part_way_goes_on_unturned() {
     hear_run(&mut b, 10, 0, T0);
     assert_eq!(b.turns().len(), turned, "turned no more");
     b.app.stop_plan_at(T0 + 600.0);
-    b.until(T0 + 600.0, "the run-down kept its take", |a| {
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, |a| {
         a.bench
             .test
             .plan_run
