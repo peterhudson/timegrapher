@@ -223,6 +223,20 @@ fn power_reserve_sets_up_on_the_station_picked() {
     assert_eq!(rows[0].busy.as_deref(), Some("Station 1 is listening."));
 }
 
+/// "Which station?" says what picking a free one sets up, by the test's
+/// own name (Vernon 273 on #3113).
+#[test]
+fn which_station_names_the_test_it_sets_up() {
+    assert_eq!(
+        free_station::station_hover("Station 2", NewTake::TestPlan),
+        "Open Station 2's tab and set the Test Plan up there"
+    );
+    assert_eq!(
+        free_station::station_hover("Station 2", NewTake::PowerReserve),
+        "Open Station 2's tab and set the Power Reserve Test up there"
+    );
+}
+
 /// Test Plan (A8, #3062) is New Take's sixth button, last, with its
 /// caption and hover; like Power Reserve Test it asks which station
 /// with several (a plan needs the station with the stand), and the one

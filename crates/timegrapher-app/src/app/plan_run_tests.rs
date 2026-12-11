@@ -774,3 +774,47 @@ fn an_input_stop_names_the_inputs_fault_not_a_stale_error() {
         "The plan stopped\nThe input stopped or didn't open."
     );
 }
+
+/// The Takes list's copy of a run keeps up with the bench: after a step
+/// ends, and after Stop Plan, it reads as the run does (Vernon 273 on
+/// #3113).
+#[test]
+fn the_takes_list_keeps_up_with_the_run() {
+    let mut b = bench("listed", &[four_steps()]);
+    let listed = |b: &Bench| {
+        let lib = b.app.library.as_ref().unwrap().as_ref().unwrap();
+        let runs = &lib.find("W").unwrap().plan_runs;
+        assert_eq!(runs.len(), 1, "one run listed");
+        runs[0].clone()
+    };
+    b.app.start_plan_at(T0);
+    b.end_test(0, T0 + 600.0);
+    assert_eq!(&listed(&b), b.run());
+    assert_eq!(
+        plan::words::group_tags(&listed(&b), false, T0 + 700.0),
+        "1 of 4 steps done"
+    );
+    b.until(T0 + 700.0, "step 2 began", |a| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[1]
+            .began
+            .is_some()
+    });
+    assert_eq!(&listed(&b), b.run());
+    b.app.stop_plan_at(T0 + 800.0);
+    b.until(T0 + 800.0, "the stop noted", |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    assert_eq!(&listed(&b), b.run());
+    assert!(
+        plan::words::group_tags(&listed(&b), false, T0 + 900.0).starts_with("Stopped"),
+        "{}",
+        plan::words::group_tags(&listed(&b), false, T0 + 900.0)
+    );
+}

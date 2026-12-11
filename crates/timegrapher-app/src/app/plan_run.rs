@@ -441,6 +441,7 @@ impl TimegrapherApp {
             }
         }
         let step = r.run.plan.steps[i].clone();
+        self.scan_library();
         applog::info(&format!(
             "test plan: step {} begins, {}",
             i + 1,
@@ -533,7 +534,11 @@ impl TimegrapherApp {
         r.doing = None;
         let at = utc_of(now);
         match store::update_run(&r.path, |run| run.end(i, &at, take.as_deref())) {
-            Ok(run) => r.run = run,
+            Ok(run) => {
+                r.run = run;
+                // The Takes list's copy of the run keeps up (Vernon 273).
+                self.scan_library();
+            }
             Err(e) => {
                 self.error(format!("Couldn't note the plan's step {}: {e}", i + 1));
                 self.stop_plan_at(now);
@@ -598,8 +603,13 @@ impl TimegrapherApp {
             Ok(run) => r.run = run,
             Err(e) => return self.error(format!("Couldn't note that the plan stopped: {e}")),
         }
-        if let Some(why) = r.stop_why.take() {
+        let why = r.stop_why.take();
+        if let Some(why) = &why {
             r.stopped_why = Some(why.clone());
+        }
+        // The Takes list's copy of the run keeps up (Vernon 273).
+        self.scan_library();
+        if let Some(why) = why {
             self.error(why);
         }
     }
