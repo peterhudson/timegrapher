@@ -5,10 +5,11 @@ use super::SHORT_SPAN_S;
 use crate::beats::Beat;
 
 /// The least span, s, of the beats a reading over [`SHORT_SPAN_S`] or more
-/// must be fitted on to give its figures: the next shorter Average Over,
-/// so a reading shown as 10 s or longer never rests on less than a 4 s
-/// reading does (Norm 119 on #2731; 32 beats at 28,800, Norm 88 on
-/// #2696). A watch lost early in a long window, or just back after a
+/// must be fitted on to give its figures: 4 s, the next shorter Average
+/// Over when the list ran 2, 4, 10 s, so a reading shown as 10 s or longer
+/// never rests on less than a 4 s reading does (Norm 119 on #2731; 32
+/// beats at 28,800, Norm 88 on #2696). Kept at 4 s when 8 s joined the
+/// list (#3127): 8 s is read as a short reading, under [`SHORT_SPAN_S`]. A watch lost early in a long window, or just back after a
 /// dropout, leaves a fit on a second or two of beats, which reads several
 /// s/d off the watch's own rate. The same for every Average Over of 10 s
 /// or more, and a time, not a count of beats.
@@ -50,14 +51,14 @@ pub fn enough(average_s: f64, fitted_ends: Option<(f64, f64)>) -> bool {
 mod tests {
     use super::*;
 
-    /// The floor is the next shorter Average Over (Norm 119 on #2731).
+    /// The floor is the 4 s Average Over (Norm 119 on #2731), one the app
+    /// offers and shorter than the readings it holds back; 8 s joining the
+    /// list (#3127) leaves it at 4 s.
     #[test]
-    fn the_least_fit_span_is_the_next_shorter_average() {
-        let a = crate::live::AVERAGES;
-        assert_eq!(
-            a[a.partition_point(|&t| t < SHORT_SPAN_S) - 1],
-            LEAST_FIT_SPAN_S
-        );
+    fn the_least_fit_span_is_the_4_s_average() {
+        assert_eq!(LEAST_FIT_SPAN_S, 4.0);
+        assert!(crate::live::AVERAGES.contains(&LEAST_FIT_SPAN_S));
+        assert!(LEAST_FIT_SPAN_S < SHORT_SPAN_S);
     }
 
     /// From 10 s on, a fit under 4 s of beats gives no figures; shorter
