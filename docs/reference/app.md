@@ -806,6 +806,45 @@ of it when the beats just after the hole are too ragged to show the step.
 The same check follows a change of position. The app's log notes every ten
 minutes that listening is still going.
 
+**Test Plan.** The Test Plan pane (#3062), hidden to begin with, first
+under Tests in the icon bar and the View menu (its icon dominoes), runs
+several tests in turn on a station's stand after one full wind. Its
+toolbar has **Plan** (the plans kept on this computer, app-wide, in
+`plans.json` beside the settings; **New Plan…** makes one), **Edit
+Steps…**, and **New Test**, which sets the plan up on a clear Bench and
+starts nothing (**Cancel Test** in its place until it starts), then its
+"?". The body is the plan's title line ("Morning Check · 5 steps") and a
+row per step, its kind and setting, its state at the right at 2560 and
+1000 points wide and under the settings line below 1000: "Done 10:41 ·
+1:12:30", "12:05 of 2:00:00", "After step 3", "Due 24 h after winding",
+"Never starts: after a Run Down", "Not run", with ✓ for a step done and
+▶ for the one under way; before the start it says "Wind the watch fully,
+put it in the clamp, then Start Plan on the Listen card.". The **Edit
+Plan** sheet (titled New Plan for a new one) has **Name**, a
+row per step (its kind, its setting, ↑, ↓ and **Remove**), **Add Step**,
+**Save Plan** (refused without a name or a step, or with another plan's
+name) and **Cancel**. Steps: **Positions Test** at **Full Wind** or **24
+Hours After** (due 24 h after Start Plan; a plan with one and no Full
+Wind Positions Test before it is kept but can't start), with the
+Positions Test's own Settle and Each Position; **Dynamic Poise** of 8,
+12 or 16 stops; **Hold a Position**, a position for 1, 2, 4, 8 or 12 h
+or until 24 h after winding; **Run Down**, in the current position only
+or cycling through positions, after which no step starts. **Start Plan**
+on the Listen card starts the plan set up, the watch counting as fully
+wound then; it is greyed, its hover saying why, with no stand picked for
+the station, a 24 Hours After step with nothing to pair with, a step this
+build doesn't run (a Run Down, or a Dynamic Poise of 12 or 16 stops), or
+no watch picked. Each step runs as core's `plan::next` says: a test
+through the bench's guided test, its stand turning the watch; a hold by
+the stand turning the watch there, torque off, and a take listening until
+its time is up; a 24 Hours After step waiting for its time. Each step
+keeps its own take in the watch, its session file naming the run, and
+the run file in the watch's folder notes when each step began and ended
+and which take it kept. **Stop Plan…** asks "Stop the Test Plan?", Keep
+Measuring the default (Keep Waiting while no take is being made); stopping
+keeps every step's take and starts no more. The plan runs only while the
+app is open.
+
 **Positions Test.** The Positions Test pane, a hidden tab beside the Tick
 Tock Profile to begin with (its icon is a die showing six, one face for
 each position), leads through the six (or ten) positions in the app's order: Dial Up,
@@ -1324,6 +1363,27 @@ note on the method and the ±, in short paragraphs. The key under the
 plots drops whole parts, last first, where the pane is narrow; over the
 table, the plots keep a fixed height so the table shows under them.
 Copy writes the watch, the position, the table and the findings.
+
+**A stand turns the watch.** With a stand picked for the station and set
+up (Set Up a stand, below), Start Test on a Positions Test or a Dynamic
+Poise doesn't wait for the watch to be turned by hand (#3030, `app/stand_turn.rs`):
+the stand turns it to the first position before the test begins, and on
+to the next once each is measured, the step panel saying "The stand is
+turning the watch to …. It settles there, then is measured.". Each move
+ends with its servos' torque off; into Dial Up or Dial Down the stand
+rotates first, then tilts, and leaving them tilts back first; a servo
+within 1° of where it is to go isn't driven. Both servos are read as each
+measurement starts and ends, and a reading either moved more than 1°
+during, left its limits during, or couldn't be read back after, gets
+core's note under the test's table (in Info for the Dynamic Poise), not
+yet kept with the take (#3053). Stop Test, the test's end, quitting or a
+failure stops a move where the stand is, torque off. When the stand
+can't turn the watch (not set up, taught position by position, a stop
+outside its limits, its controller gone), the step panel says "The stand
+can't turn the watch for this test." and why, and the test goes on by
+hand; one not begun yet waits paused for the watch to be put in its
+first position. The Complication Test stays in one position and doesn't
+move the stand.
 
 **Power Reserve.** The Power Reserve pane, a hidden tab beside the
 Positions Test to begin with (its icon a fuel gauge near empty), runs the
@@ -2290,7 +2350,10 @@ station; a stand a station keeps is "Kept Stand" until a look names
 it, and "Kept Stand (not connected)" when its controller isn't plugged
 in; then **Wiggle**, which turns the station's stand a few degrees and
 back so you see which it is, only for a stand connected, one stand at
-a time, never while that station listens or a look runs. The caption
+a time, never while that station listens or a look runs; and **Set
+Up…**, which opens the Set Up sheet for the station's stand (Set Up a
+stand, below), refused as Wiggle is and while another stand is being
+set up, its hover saying why. The caption
 says "Not set up yet.", "Set up.", "Wiggling…", "Not connected:" and
 the controller and bus IDs, or "Couldn't wiggle:" and why in a few
 words, the whole of it in Wiggle's hover and the log. A station keeps
@@ -2333,6 +2396,65 @@ category it was last left on, kept with the app's settings across
 restarts. **Done**, at the top right, Escape or a click outside closes it. What belongs to
 the take on show (its calibre, lift angle, beat rate, position and
 Average Over) stays on the readings' cards, beside what it sets.
+
+**Set Up a stand.** Set Up… on a station's Stand row (#3030; every
+direction, pose and angle in the words of
+[stand-vocabulary.md](stand-vocabulary.md)) opens a sheet over Settings,
+titled with the stand and the station ("Set Up Stand A · Station 1"),
+one at a time. Its thread opens the stand's controller at once and holds
+it until the sheet closes, when the servos' torque goes off where the
+stand is; every move is core's (`stand::setup`), and nothing moves
+until a button asks. Its steps are named across the top, **Motors ·
+Match · Check · Limits** (or **Motors · Teach**), the one under way in
+the text colour, those done in the secondary, those to come faint.
+**Motors** moves each servo a few degrees each way in turn ("Servo on
+bus ID 1 is moving now, a few degrees each way.") and asks what it did:
+**Tilted the Watch**, **Turned It on Its Dial** or **Nothing Moved**,
+with **Move It Again**; two answers that give no roles (a servo that
+didn't move, or both the same) say why and leave only **Move Them
+Again**. **Copy From Another Stand…**, once a stand is set up, takes that
+stand's roles and directions now and its limits for Limits; Match and
+Check still run. **My Stand Is Built Differently** (a toggle) makes
+Motors lead to Teach. **Match** draws the reference stand at 6D (in the
+user's Position Names setting), to scale from the dimensioned model on
+#3030, its three cables simulated (`stand_cables.rs`), the view turned by
+a drag and back by a double-click; the stand is jogged until it matches
+and **It Matches** keeps where both servos are as their 0°. **Jog**: a
+row per servo, Rotation (**Anticlockwise**, **Clockwise**) and Tilt
+(**Clamp Away From You**, **Clamp Toward You**); **Step** 0.1°, 1°, 5° or
+15° a press; **Speed** Slow, Medium or Fast for a button or arrow key
+held, which keeps moving until let go (← and → the rotation, ↑ and ↓ the
+tilt; Space stops). **Check** turns the rotation 45° clockwise, as seen
+from the front, then the tilt 45° clamp toward you, the drawing showing
+where each should be, and asks: **Yes** goes on; **It Went the Other
+Way** turns it back, flips that servo's direction and moves it again;
+**Something Else** goes back to Motors. **Limits** keeps each servo's two
+ends, each a field typed in degrees from 6D or filled by its **Set
+Here** from where the servo is now (**Now**), with the jog rows; under
+them core's reach check names each position and Dynamic Poise stop the
+limits miss, or says "These limits reach every position and poise
+stop."; **Finish** (greyed until all four are numbers the reach check
+takes) keeps them, puts each servo's encoder seam in the middle of its
+gap and turns the stand back to 6D; the sheet then says it is set up and
+**Close** becomes **Done**. After Match, jogs go freely past any limits
+kept before, along each servo's counts. Each servo's limits span less
+than a full turn, leaving a gap of at least 10° (`MIN_GAP_DEG`), because
+the app reads one turn of the encoder; the stand's reach can be wider
+(about 340° each way on the reference stand). **Teach**, for a stand
+built differently: the jog rows' buttons are **−** and **+**, by the
+angle the rows show; a row per position (the ten, in the user's Position
+Names setting), each **Saved** with both servos' angles or **Not yet**,
+with **Save Here**; **Finish**, once one is saved, keeps them. A stand
+taught this way doesn't turn the watch in a test yet: a test begun on it
+says the stand can't turn the watch and goes on by hand. A stand set up
+before that now reads outside its limits opens on that first: core's
+words naming the button that brings it back, the jog rows, then "It is
+back between its limits." and **Go On to Motors**. The app keeps no
+cable wind yet (#3099): a servo's angle is worked out from one reading
+placed inside its limits, so a stand turned a full turn while not
+followed reads as unwound. Close, or Settings closing, ends the
+sheet and keeps what was done; the stands' settings file is written as
+each step is answered.
 
 **The Watches folder.** The watches and their takes are kept in one
 folder, `Timegrapher Data` in the home folder unless another is chosen:
