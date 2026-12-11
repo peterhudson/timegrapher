@@ -238,3 +238,54 @@ fn with_the_manual_joints_set_the_i_mark_is_whole_and_faces_you() {
         assert!(f > PAD_FLAT - 1e-9, "pad not on the flat toward you: {f}");
     }
 }
+
+#[test]
+fn at_rest_the_numerals_read_12_3_6_9_the_right_way_round() {
+    // The owner, 11 Dec: numbers on the dial show which way it faces.
+    // Numerals sit farther from the centre than the hands reach.
+    let (c, _) = dial();
+    let centre = at(rest(), c);
+    let ink: Vec<V3> = inked(ink::HAND)
+        .into_iter()
+        .map(|p| sub(p, centre))
+        .filter(|d| (d[0] * d[0] + d[2] * d[2]).sqrt() > 9.5)
+        .collect();
+    let group = |keep: &dyn Fn(&V3) -> bool| -> Vec<V3> {
+        ink.iter().copied().filter(|d| keep(d)).collect()
+    };
+    let span = |g: &[V3], k: usize| {
+        let lo = g.iter().map(|d| d[k]).fold(f64::MAX, f64::min);
+        let hi = g.iter().map(|d| d[k]).fold(f64::MIN, f64::max);
+        (lo, hi)
+    };
+    let lowest_x = |g: &[V3]| {
+        let (z0, _) = span(g, 2);
+        let row: Vec<f64> = g.iter().filter(|d| d[2] < z0 + 0.5).map(|d| d[0]).collect();
+        row.iter().sum::<f64>() / row.len() as f64
+    };
+    // 12 at the top: two glyphs, the 2's base on the right, lowest.
+    let top = group(&|d| d[2] > 8.0);
+    assert!(!top.is_empty(), "nothing at 12");
+    let (x0, x1) = span(&top, 0);
+    assert!(x1 - x0 > 5.0, "one glyph at 12, not two: {x0}..{x1}");
+    let mid = (x0 + x1) / 2.0;
+    assert!(lowest_x(&top) > mid, "12 reads backwards or upside down");
+    // 3 on the right: its bottom curve's low point is central.
+    let right = group(&|d| d[0] > 8.0);
+    let (r0, r1) = span(&right, 0);
+    assert!(
+        (lowest_x(&right) - (r0 + r1) / 2.0).abs() < 0.5,
+        "not a 3 on the right"
+    );
+    // 9 on the left: its tail ends low on the left.
+    let left = group(&|d| d[0] < -8.0);
+    let (l0, l1) = span(&left, 0);
+    assert!(
+        lowest_x(&left) < (l0 + l1) / 2.0 - 0.6,
+        "not a 9 on the left"
+    );
+    // 6 at the bottom: one glyph.
+    let bottom = group(&|d| d[2] < -8.0);
+    let (b0, b1) = span(&bottom, 0);
+    assert!(b1 - b0 < 4.0, "not one glyph at 6: {b0}..{b1}");
+}
