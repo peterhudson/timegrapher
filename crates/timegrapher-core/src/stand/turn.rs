@@ -357,11 +357,11 @@ impl Turner {
     /// typed. [`ordered_move`] takes each into the limits, give or take
     /// whole turns, or refuses.
     fn target(&self, stop: &Stop) -> Result<Angles, TurnError> {
+        if let Some(p) = stop.named() {
+            return (self.stand.angles(p)).map_err(|u| StandError::Unreached(u).into());
+        }
         match stop {
-            Stop::Position(p) => {
-                (self.stand.angles(*p)).map_err(|u| StandError::Unreached(u).into())
-            }
-            Stop::Dial { .. } => Ok(upright(stop.top_deg().unwrap_or(0.0))),
+            Stop::Position(_) => Ok(upright(stop.top_deg().unwrap_or(0.0))),
             Stop::Typed {
                 tilt_deg,
                 rotation_deg,
@@ -379,8 +379,8 @@ impl Turner {
         let rotation = self.controller.read(self.rotation_id)?;
         // Both read inside, and the limits reach a named position, before
         // anything moves; [`ordered_move`] checks every stop the same way.
-        if let Stop::Position(p) = stop {
-            self.stand.plan(tilt, rotation, *p)?;
+        if let Some(p) = stop.named() {
+            self.stand.plan(tilt, rotation, p)?;
         }
         let to = self.target(stop)?;
         let ids = Ids {
@@ -388,10 +388,8 @@ impl Turner {
             rotation: self.rotation_id,
         };
         ordered_move(&mut self.controller, &self.stand, ids, to).map_err(|e| match e {
-            Refused::Plan(role, e) => match (stop, e) {
-                (Stop::Position(p), e) => {
-                    TurnError::Stand(stand_error(e, role, *p, self.stand.axis(role)))
-                }
+            Refused::Plan(role, e) => match (stop.named(), e) {
+                (Some(p), e) => TurnError::Stand(stand_error(e, role, p, self.stand.axis(role))),
                 (_, PlanError::Unreachable { deg }) => {
                     beyond(stop, role, deg, self.stand.axis(role).limits())
                 }

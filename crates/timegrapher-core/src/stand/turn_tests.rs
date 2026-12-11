@@ -715,7 +715,7 @@ fn a_dial_stop_out_of_reach_moves_nothing() {
         .find(|s| {
             let rotation = upright(s.top_deg().unwrap()).rotation_deg;
             let limits = Limits::new(-10.0, 170.0).unwrap();
-            matches!(s, Stop::Dial { .. }) && limits.place(rotation).is_none()
+            matches!(s, Stop::Position(Position::Dial(_))) && limits.place(rotation).is_none()
         })
         .unwrap();
     match t.turn_to_stop(missed) {

@@ -116,7 +116,6 @@ fn named(stop: &Stop) -> String {
     match stop {
         Stop::Position(p) => p.code().into(),
         Stop::Typed { name, .. } => name.clone(),
-        Stop::Dial { quarters } => format!("dial {quarters}"),
     }
 }
 
