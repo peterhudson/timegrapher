@@ -338,12 +338,11 @@ impl TimegrapherApp {
         };
         self.hidden.insert(back, was);
         self.shown_at = i;
-        // A take tab's refusal is that tab's, and a refusal for the watch
-        // picked that bench's (#3109): not true of the one now shown.
-        let now = self.listen_refused();
+        // A take tab's refusal, or a refusal for the watch picked there
+        // (#3109), answered a press on the bench left: the one now shown
+        // says its own on its greyed Listen.
         let said = |m: &(String, bool)| {
-            TAKE_TAB_LISTENS_NOT.contains(&m.0.as_str())
-                || refused.as_deref() == Some(m.0.as_str()) && now != refused
+            TAKE_TAB_LISTENS_NOT.contains(&m.0.as_str()) || refused.as_deref() == Some(m.0.as_str())
         };
         if self.message.as_ref().is_some_and(said) {
             self.message = None;

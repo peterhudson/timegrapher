@@ -695,3 +695,58 @@ fn listen_is_refused_for_a_watch_another_station_listens_to() {
     assert!(said.starts_with("Can't open the input."), "{said}");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The Listen button on the second station, with Pepsi picked there while
+/// the first station listens to it, is greyed: a press does nothing and
+/// says nothing (Vernon 272). With Seiko picked there instead, the same
+/// press goes on to listen.
+#[test]
+fn listen_is_greyed_for_a_watch_another_station_listens_to() {
+    let (mut app, base) = two("greyed");
+    let _tx = pepsi_listening(&mut app, &base);
+    let (pepsi, seiko) = (watch_id(&app, "Pepsi"), watch_id(&app, "Seiko"));
+    app.list_pick(seiko.clone());
+    app.list_pick(pepsi);
+    assert_eq!(app.shown_station(), Some(1));
+    let ctx = themed();
+    let frame = |app: &mut TimegrapherApp, t: f64, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            time: Some(t),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.listen_go(ui, None));
+        });
+    };
+    let at = egui::pos2(8.0 + LISTEN_BUTTON / 2.0, 8.0 + LISTEN_BUTTON / 2.0);
+    let press = vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        },
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        },
+    ];
+    app.message = None;
+    frame(&mut app, 0.0, Vec::new());
+    frame(&mut app, 1.0, Vec::new());
+    frame(&mut app, 2.0, press.clone());
+    assert_eq!(app.message, None, "greyed: the press did nothing");
+    assert!(!app.running() && !app.opening_input());
+    // Seiko picked there: the same press listens (no input in a test, so
+    // it says it can't open one).
+    app.list_pick(seiko);
+    frame(&mut app, 3.0, Vec::new());
+    frame(&mut app, 4.0, press);
+    let said = app.message.as_ref().map(|(m, _)| m.as_str()).unwrap_or("");
+    assert!(said.starts_with("Can't open the input."), "{said}");
+    let _ = std::fs::remove_dir_all(&base);
+}
