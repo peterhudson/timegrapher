@@ -1,14 +1,13 @@
-//! A stop a guided test measures (#3062, Norm 175 Q6a, Hugh 151): one of
-//! the named [`Position`]s, a dial stop of a 12 or 16 stop Dynamic Poise
-//! test that falls between them, or tilt and rotation angles typed for a
-//! stand. A position keeps its name and its stored form; a dial stop is
-//! named by the hour at its top on the quarter-hour grid, through the
-//! same naming rules as the positions ([`crate::position_names`]); a typed
-//! stop is never counted as a named position, even where its angles land
-//! on one (no snapping).
+//! A stop a guided test measures (#3062, Norm 175 Q6a, Hugh 151): a
+//! [`Position`], one of the named ones or a dial stop of a 12 or 16 stop
+//! Dynamic Poise test that falls between them ([`Position::Dial`],
+//! named by the hour at its top on the quarter-hour grid through the same
+//! naming rules, [`crate::position_names`]), or tilt and rotation angles
+//! typed for a stand. A typed stop is never counted as a position, even
+//! where its angles land on one (no snapping).
 //!
-//! Stored, a position is its code as today ("3H", "CH"); a dial stop is
-//! its angle with its Crown-form code beside it,
+//! Stored, a named position is its code as today ("3H", "CH"); a dial
+//! stop is its angle with its Crown-form code beside it,
 //! `{"dial_deg": 22.5, "code": "12H45"}`; a typed stop its name and
 //! angles, `{"name": "Wrist Out", "tilt_deg": 30.0, "rotation_deg": 90.0}`.
 //!
@@ -24,9 +23,6 @@ use serde::{Deserialize, Serialize, Serializer};
 /// Degrees of dial between quarter hours.
 const QUARTER_DEG: f64 = 360.0 / QUARTERS as f64;
 
-/// Quarter hours between the named upright positions (45°).
-const NAMED_EVERY: usize = 6;
-
 /// How near a whole quarter hour an angle must be to be one: float
 /// rounding only, never a tolerance on what the user meant.
 const ON_GRID: f64 = 1e-9;
@@ -38,12 +34,9 @@ pub(crate) const POISE_STOPS: [usize; 3] = [8, 12, 16];
 /// A stop a test measures.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stop {
-    /// One of the named positions.
+    /// A position: one of the named ones, or a 12 or 16 stop test's dial
+    /// stop ([`Position::Dial`]).
     Position(Position),
-    /// Upright with this many quarter hours from 12 at the top, on no
-    /// named position (never a multiple of 45°: those are
-    /// [`Stop::Position`]).
-    Dial { quarters: usize },
     /// Angles typed for a stand, with the name the user gave them.
     Typed {
         name: String,
@@ -76,19 +69,10 @@ impl Stop {
         ((q - whole).abs() < ON_GRID).then(|| Stop::of_quarters(whole as usize % QUARTERS))
     }
 
-    /// The upright stop `quarters` from 12 at the top.
+    /// The upright stop `quarters` from 12 at the top
+    /// ([`Position::at_quarters`]).
     fn of_quarters(quarters: usize) -> Stop {
-        let q = quarters % QUARTERS;
-        if q.is_multiple_of(NAMED_EVERY) {
-            let deg = q as f64 * QUARTER_DEG;
-            if let Some(p) = Position::UPRIGHT
-                .into_iter()
-                .find(|p| p.top_deg() == Some(deg))
-            {
-                return Stop::Position(p);
-            }
-        }
-        Stop::Dial { quarters: q }
+        Stop::Position(Position::at_quarters(quarters))
     }
 
     /// The stops of a Dynamic Poise test of `count` ([`POISE_STOPS`]),
@@ -141,8 +125,8 @@ impl Stop {
         })
     }
 
-    /// The named position, for a stop that is one; none for a dial stop
-    /// or typed angles, which no position figure takes in.
+    /// The position, for a stop that is one, named or a dial stop; none
+    /// for typed angles, which no position figure takes in.
     pub fn position(&self) -> Option<Position> {
         match self {
             Stop::Position(p) => Some(*p),
@@ -150,11 +134,17 @@ impl Stop {
         }
     }
 
+    /// The named position the stop is, one of the ten: none for a dial
+    /// stop ([`Position::Dial`]) or typed angles. A stand turns to it by
+    /// its own ways, and a run-down cycles only through these.
+    pub fn named(&self) -> Option<Position> {
+        self.position().filter(|p| !matches!(p, Position::Dial(_)))
+    }
+
     /// Quarter hours from 12 at the top, upright; none lying flat or typed.
     fn quarters(&self) -> Option<usize> {
         match self {
             Stop::Position(p) => p.top_deg().map(|_| quarters_of(*p)),
-            Stop::Dial { quarters } => Some(*quarters),
             Stop::Typed { .. } => None,
         }
     }
@@ -170,7 +160,6 @@ impl Stop {
     pub(crate) fn code(&self) -> Option<String> {
         match self {
             Stop::Position(p) => Some(p.code().to_string()),
-            Stop::Dial { quarters } => Some(position_names::quarter_code(*quarters)),
             Stop::Typed { .. } => None,
         }
     }
@@ -180,7 +169,6 @@ impl Stop {
     pub fn short_in(&self, names: PositionNames) -> String {
         match self {
             Stop::Position(p) => p.short_in(names),
-            Stop::Dial { quarters } => position_names::hour_short(*quarters, names),
             Stop::Typed { name, .. } => name.clone(),
         }
     }
@@ -190,7 +178,6 @@ impl Stop {
     pub(crate) fn words_in(&self, names: PositionNames) -> String {
         match self {
             Stop::Position(p) => p.words_in(names),
-            Stop::Dial { quarters } => position_names::hour_words(*quarters, names),
             Stop::Typed { name, .. } => name.clone(),
         }
     }
@@ -201,7 +188,6 @@ impl Stop {
     pub fn label_in(&self, names: PositionNames) -> String {
         match self {
             Stop::Position(p) => p.label_in(names),
-            Stop::Dial { .. } => format!("{} ({})", self.words_in(names), self.short_in(names)),
             Stop::Typed { name, .. } => name.clone(),
         }
     }
@@ -212,7 +198,7 @@ impl Stop {
     pub(crate) fn poise_label_in(&self, names: PositionNames) -> String {
         match self {
             Stop::Position(p) => p.poise_label_in(names),
-            _ => self.label_in(names),
+            Stop::Typed { .. } => self.label_in(names),
         }
     }
 
@@ -222,11 +208,6 @@ impl Stop {
     pub(crate) fn also_in(&self, names: PositionNames) -> Option<String> {
         match self {
             Stop::Position(p) => p.also_in(names),
-            Stop::Dial { .. } => position_names::also(
-                &[self.label_in(names)],
-                PositionNames::ALL.map(|n| self.words_in(n)),
-                PositionNames::ALL.map(|n| self.short_in(n)),
-            ),
             Stop::Typed { .. } => None,
         }
     }
@@ -252,17 +233,7 @@ impl Stop {
     /// dial stop's code or hour, "12h45", "12:45 up", "6:45d", "6:45
     /// down", "1H", "7D", ignoring case, spaces, hyphens and underscores.
     pub(crate) fn parse(s: &str) -> Option<Stop> {
-        if let Some(p) = Position::parse(s) {
-            return Some(Stop::Position(p));
-        }
-        let k: String = s
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .map(|c| c.to_ascii_lowercase())
-            .collect();
-        position_names::parse_quarters(&k)
-            .filter(|q| !q.is_multiple_of(NAMED_EVERY))
-            .map(|quarters| Stop::Dial { quarters })
+        Position::parse(s).map(Stop::Position)
     }
 }
 
@@ -284,12 +255,12 @@ fn degrees(deg: f64) -> String {
 impl Serialize for Stop {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self {
-            Stop::Position(p) => p.serialize(s),
-            Stop::Dial { quarters } => Stored::Dial(StoredDial {
-                dial_deg: *quarters as f64 * QUARTER_DEG,
-                code: Some(position_names::quarter_code(*quarters)),
+            Stop::Position(p @ Position::Dial(q)) => Stored::Dial(StoredDial {
+                dial_deg: q.get() as f64 * QUARTER_DEG,
+                code: Some(p.code().to_string()),
             })
             .serialize(s),
+            Stop::Position(p) => p.serialize(s),
             Stop::Typed {
                 name,
                 tilt_deg,

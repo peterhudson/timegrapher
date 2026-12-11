@@ -55,7 +55,7 @@ fn the_quarter_code_on_each_half_hour_is_the_hour_code() {
 #[test]
 fn each_new_stop_is_named_in_all_four_choices() {
     for (q, up, down) in NEW {
-        let s = Stop::Dial { quarters: q };
+        let s = Stop::Position(Position::at_quarters(q));
         for n in [Crown, HourUp, Pendant] {
             assert_eq!(s.label_in(n), up, "{q} {n:?}");
             assert_eq!(s.poise_label_in(n), up, "{q} {n:?}");
@@ -63,7 +63,7 @@ fn each_new_stop_is_named_in_all_four_choices() {
         assert_eq!(s.label_in(HourDown), down, "{q}");
         assert!(!s.label_in(HourDown).contains('H'), "{q}");
     }
-    let s = Stop::Dial { quarters: 3 };
+    let s = Stop::Position(Position::at_quarters(3));
     assert_eq!(s.short_in(Crown), "12H45");
     assert_eq!(s.short_in(HourDown), "6:45D");
     assert_eq!(s.words_in(HourUp), "12:45 Up");
@@ -74,7 +74,7 @@ fn each_new_stop_is_named_in_all_four_choices() {
 /// label already holds.
 #[test]
 fn a_dial_stops_hover_names_the_other_choices_once() {
-    let s = Stop::Dial { quarters: 3 };
+    let s = Stop::Position(Position::at_quarters(3));
     assert_eq!(s.also_in(Crown).as_deref(), Some("Also: 6:45 Down, 6:45D"));
     assert_eq!(s.also_in(HourUp).as_deref(), Some("Also: 6:45 Down, 6:45D"));
     assert_eq!(
@@ -127,12 +127,24 @@ fn the_poise_stops_go_round_from_9h() {
 fn a_dial_angle_is_named_on_the_quarter_hours_only() {
     assert_eq!(Stop::dial(90.0), Some(Stop::Position(Position::H3)));
     assert_eq!(Stop::dial(-90.0), Some(Stop::Position(Position::H9)));
-    assert_eq!(Stop::dial(22.5), Some(Stop::Dial { quarters: 3 }));
-    assert_eq!(Stop::dial(30.0), Some(Stop::Dial { quarters: 4 }));
-    assert_eq!(Stop::dial(382.5), Some(Stop::Dial { quarters: 3 }));
+    assert_eq!(
+        Stop::dial(22.5),
+        Some(Stop::Position(Position::at_quarters(3)))
+    );
+    assert_eq!(
+        Stop::dial(30.0),
+        Some(Stop::Position(Position::at_quarters(4)))
+    );
+    assert_eq!(
+        Stop::dial(382.5),
+        Some(Stop::Position(Position::at_quarters(3)))
+    );
     assert_eq!(Stop::dial(10.0), None);
     assert_eq!(Stop::dial(22.6), None);
-    assert_eq!(Stop::Dial { quarters: 3 }.top_deg(), Some(22.5));
+    assert_eq!(
+        Stop::Position(Position::at_quarters(3)).top_deg(),
+        Some(22.5)
+    );
     assert_eq!(Stop::Position(Position::CH).top_deg(), None);
 }
 
@@ -156,7 +168,10 @@ fn typed_angles_are_never_a_named_position() {
         "Typed: tilt -22.5°, rotation 180°"
     );
     assert_eq!(Stop::Position(Position::CH).kind_line(), "Position");
-    assert_eq!(Stop::Dial { quarters: 3 }.kind_line(), "Position");
+    assert_eq!(
+        Stop::Position(Position::at_quarters(3)).kind_line(),
+        "Position"
+    );
     assert_eq!(
         Stop::typed("  ", 0.0, 0.0),
         Err("A typed stop needs a name".into())
@@ -189,7 +204,7 @@ fn typed_angles_are_never_a_named_position() {
 /// are still the positions.
 #[test]
 fn the_new_names_are_parsed() {
-    let q3 = Some(Stop::Dial { quarters: 3 });
+    let q3 = Some(Stop::Position(Position::at_quarters(3)));
     for s in [
         "12h45",
         "12H45",
@@ -201,7 +216,11 @@ fn the_new_names_are_parsed() {
         assert_eq!(Stop::parse(s), q3, "{s}");
     }
     for s in ["1H", "1 up", "7D", "7 down"] {
-        assert_eq!(Stop::parse(s), Some(Stop::Dial { quarters: 4 }), "{s}");
+        assert_eq!(
+            Stop::parse(s),
+            Some(Stop::Position(Position::at_quarters(4))),
+            "{s}"
+        );
     }
     assert_eq!(Stop::parse("CU"), Some(Stop::Position(Position::H3)));
     assert_eq!(Stop::parse("7:30D"), Some(Stop::Position(Position::H1h30)));
@@ -220,7 +239,7 @@ fn stops_are_stored_and_read_back() {
         (Stop::Position(Position::H3), r#""3H""#),
         (Stop::Position(Position::CH), r#""CH""#),
         (
-            Stop::Dial { quarters: 3 },
+            Stop::Position(Position::at_quarters(3)),
             r#"{"dial_deg":22.5,"code":"12H45"}"#,
         ),
         (
@@ -238,7 +257,7 @@ fn stops_are_stored_and_read_back() {
         Stop::Position(Position::H3)
     );
     let refused = |json: &str| serde_json::from_str::<Stop>(json).unwrap_err().to_string();
-    assert!(refused(r#""12H45""#).contains("names no position"));
+    assert!(refused(r#""12H40""#).contains("names no position"));
     assert!(refused(r#"{"dial_deg":10.0}"#).contains("not on a quarter hour"));
     assert!(refused(r#"{"dial_deg":22.5,"code":"12H30"}"#).contains("is not 22.5°'s 12H45"));
     assert!(refused(r#"{"name":"","tilt_deg":1.0,"rotation_deg":2.0}"#).contains("needs a name"));

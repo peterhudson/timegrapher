@@ -268,6 +268,36 @@ fn positions_csv_is_the_sessions_own(dir: &Path, doc: &Value, order: &[&str]) {
     );
 }
 
+/// A twelve stop Dynamic Poise test (12H, 1H, ... 11H: no 45° stop, its
+/// dial stops off the eight) is a poise test too (Norm on #3128): it
+/// writes the poise report with a row for each of its twelve stops, and
+/// no Positions Test report.
+#[test]
+fn a_twelve_stop_session_writes_its_poise_report() {
+    let dir = scratch("poise-twelve");
+    let mut toml = String::from("bph = 28800\nlift = 52\n\n");
+    let codes: Vec<String> = (0..12)
+        .map(|h| format!("{}H", if h == 0 { 12 } else { h }))
+        .collect();
+    for (i, pos) in codes.iter().enumerate() {
+        let rate = 5.0 * f64::to_radians(30.0 * i as f64).cos();
+        let f = format!("{}.wav", pos.to_lowercase());
+        watch_wav(&dir.join(&f), rate, 200.0, i as u64 + 41);
+        toml += &entry(&f, pos, 0.0);
+    }
+    let doc = session(&dir, &toml);
+    assert_eq!(doc["poise"][0]["fit"]["positions"], 12, "{doc}");
+    let text = report(&doc, "poise-report.txt").expect("a poise report");
+    assert!(report(&doc, "positions-report.txt").is_none());
+    let csv = csv_report(&dir, &doc, "poise-report.csv").expect("a poise CSV");
+    assert!(csv_report(&dir, &doc, "positions-report.csv").is_none());
+    for code in &codes {
+        let named = format!("({code})");
+        assert_eq!(text.matches(&named).count(), 1, "{code}: {text}");
+        assert_eq!(csv.matches(&named).count(), 1, "{code}: {csv}");
+    }
+}
+
 /// A session with the four 45° stops gives the Dynamic Poise report: the
 /// eight stops in the pane's order, named as the pane names them (core
 /// `Position::label`, Hugh on #2128), the Average row and core's sentence,
