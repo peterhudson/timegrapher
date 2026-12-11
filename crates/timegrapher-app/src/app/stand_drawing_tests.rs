@@ -231,12 +231,68 @@ fn with_the_manual_joints_set_the_i_mark_is_whole_and_faces_you() {
         lo < -5.9 && hi > 5.9,
         "I mark not across the seam: {lo}..{hi}"
     );
+    // The stem alone (within 1 mm of the line round the tube that faces
+    // you, so not the serifs) crosses the seam both ways.
+    let across = unit(sub(at(rest(), [SEAM, TUBE_Y, h + 1.0]), a0));
+    let stem: Vec<f64> = inked(ink::MARK)
+        .into_iter()
+        .filter(|&p| off(p).1 > 12.4 && dot(sub(p, a0), across).abs() < 1.0 + 1e-9)
+        .map(|p| off(p).0)
+        .collect();
+    let s_lo = stem.iter().copied().fold(f64::MAX, f64::min);
+    let s_hi = stem.iter().copied().fold(f64::MIN, f64::max);
+    assert!(
+        s_lo < -4.0 && s_hi > 4.0,
+        "I's stem not whole across the seam: {s_lo}..{s_hi}"
+    );
     let pad = inked(ink::PAD);
     assert!(!pad.is_empty(), "no pad drawn");
     for p in pad {
         let (_, _, f) = off(p);
         assert!(f > PAD_FLAT - 1e-9, "pad not on the flat toward you: {f}");
     }
+    // The pad sits on the tube's flat: no tube under the pad's footprint
+    // stands toward you past the flat.
+    for p in inked(ink::ALUMINIUM) {
+        let (s, _, f) = off(p);
+        let x = SEAM + s;
+        let z = dot(sub(p, a0), across);
+        if (-62.0..=-46.0).contains(&x) && z.abs() <= 8.0 {
+            assert!(
+                f < PAD_FLAT + 1e-9,
+                "tube stands past its flat under the pad: {f}"
+            );
+        }
+    }
+    // The cradle rests on the pad: within the cutout, on the tube's side,
+    // no cradle lies toward you closer than the pad's face, and some lies
+    // right on it (the cutout's edge).
+    let c0 = at(rest(), [CRADLE_X, TUBE_Y, h]);
+    // Triangle centres, as the pieces beside the cutout have corners only
+    // at its two sides.
+    let m = Model::reference();
+    let rest_on: Vec<f64> = (m.levels[2].iter())
+        .filter(|t| t.ink == ink::CRADLE)
+        .map(|t| {
+            let q = t.p.map(|v| rest().place(v, 2));
+            [0, 1, 2].map(|k| (q[0][k] + q[1][k] + q[2][k]) / 3.0)
+        })
+        .filter(|&p| {
+            let d = sub(p, c0);
+            dot(d, across).abs() < SLOT_W / 2.0 - 1e-6 && dot(d, along) > -12.0 + 1e-6
+        })
+        .map(|p| dot(sub(p, c0), toward))
+        .collect();
+    assert!(!rest_on.is_empty(), "no cradle beside the cutout");
+    let low = rest_on.iter().copied().fold(f64::MAX, f64::min);
+    assert!(
+        low > PAD_FLAT + PAD_T - 1e-6,
+        "cradle sunk below the pad's face: {low}"
+    );
+    assert!(
+        low < PAD_FLAT + PAD_T + 1e-6,
+        "cradle's edge not on the pad: {low}"
+    );
 }
 
 #[test]
