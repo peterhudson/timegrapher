@@ -6,8 +6,12 @@
 //! After step waits for its time; Stop Plan keeps the take under way.
 
 use super::*;
-use crate::app::stand_turn::tests::{open_fakes, open_fakes_failing_at, Log, OPENER};
+use crate::app::stand_turn::tests::{
+    open_fakes, open_fakes_failing_at, open_fakes_holding, Log, OPENER,
+};
 use crate::app::tests::quiet_input;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use timegrapher_core::plan::{store, Plan, RunDownPositions, Step, Wind};
 use timegrapher_core::power_reserve::{self as core_reserve, Ending};
 use timegrapher_core::session::Position as CorePosition;
@@ -1024,6 +1028,84 @@ fn a_run_downs_positions_go_with_a_plan_that_stops_before_its_run() {
     assert!(b.turns().is_empty());
     let t = b.app.bench.test.reserve.as_ref().unwrap();
     assert!(t.cycle.is_none() && t.first_turn.is_none(), "one position");
+}
+
+/// The run begins where the stand's first turn arrives: beats heard
+/// while the stand still turns the watch there don't count (Vernon 274 on
+/// #3114).
+#[test]
+fn a_run_down_counts_no_beat_before_the_stand_arrives() {
+    let mut b = bench("first-slow", &[run_down_only()]);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CH, &release);
+    b.app.set_positions_times(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down's input opened", |a| a.reserve_running());
+    hear_run(&mut b, 10, 0, T0);
+    assert!(
+        (b.app.bench.test.reserve.as_ref()).is_some_and(|t| t.first_turn.is_some()),
+        "still waiting for the stand"
+    );
+    release.store(true, Ordering::Relaxed);
+    hear_run(&mut b, 15, 0, T0);
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    let r = run_down_results(&b, 0);
+    let cycle = r.cycle.expect("the cycle kept");
+    let arrived = cycle.visits[0].from_s;
+    assert!(arrived >= 9.0, "the stand arrived at {arrived}");
+    assert!(
+        r.first_beat_s >= arrived,
+        "{} before {arrived}",
+        r.first_beat_s
+    );
+}
+
+/// A run stopped while the stand turns the watch from one position to the
+/// next: the visit it left ends where the turn began, and the record
+/// names no position after it (Vernon 274 on #3114).
+#[test]
+fn a_run_down_stopped_mid_turn_ends_the_visit_it_left() {
+    let mut b = bench("stop-mid-turn", &[run_down_only()]);
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&b.log, CorePosition::CB, &release);
+    b.app.set_positions_times(5.0, 20.0);
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 40, 0, T0);
+    assert_eq!(
+        b.turns(),
+        [turn(Position::DialUp), turn(Position::DialDown)],
+        "turning to DD"
+    );
+    // Let the stand's thread go as Stop lets the stand go.
+    release.store(true, Ordering::Relaxed);
+    b.app.stop_plan_at(T0 + 600.0);
+    b.until_within(T0 + 600.0, "the run-down kept its take", 120, |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    let r = run_down_results(&b, 0);
+    let cycle = r.cycle.expect("the cycle kept");
+    assert_eq!(cycle.visits.len(), 1, "DU only: DD never arrived");
+    let left = cycle.visits[0].to_s.expect("the visit left ends");
+    assert!(left < r.last_beat_s, "it ends at the turn's start, {left}");
+    assert_eq!(cycle.stopped_in, None);
 }
 
 /// The stand failing part way through a run-down: the run goes on where
