@@ -318,8 +318,15 @@ then the servos can drive the head into the stand.
   intends or expects. It shows all four parts: both servos and both
   manual joints, with the I mark and the pad in view. When one view
   can't show all four, it is several views, the first from the front.
-- **The visual check**: a person looks at the real stand and at the model
-  picture, and says whether they match exactly. The app and agents never
+- **The live model**: for the visual check, the model picture is the
+  live 3D model of the held state, which the person can turn and zoom to
+  see it from any side, with the state locked: only the view moves,
+  never a servo or a joint in the model. Where a live model can't be
+  shown, an animation that circles the held state is used instead. A
+  still picture alone is never enough for the check. (Still pictures
+  explain words in docs like this one.)
+- **The visual check**: a person looks at the real stand and at the live
+  model, and says whether they match exactly. The app and agents never
   use a photo of the stand to judge its state: the deployed app has no
   one to read a photo, so agents practise the same way. The person's eyes
   on the real stand and the model picture are the whole check.
@@ -373,8 +380,9 @@ then the servos can drive the head into the stand.
 
 **Before any servo move, every time:**
 
-1. The software shows the model picture of the state it holds now: both
-   servos and both manual joints, in as many views as it takes.
+1. The software shows the live model of the state it holds now (both
+   servos and both manual joints), which the person can turn to look from
+   any side.
 2. The visual check: the person looks at the real stand and answers
    "matches" or "mismatch".
 3. On "matches", it names where the move ends (pose, angles and full
@@ -387,7 +395,7 @@ any of these: the app opens, the stand parks, Stop, an error, power off,
 any hand move, or the person says a manual joint was turned. An agent at
 the bench does it after every step (section 7).
 
-**Words for the model and the match:** the model, the model picture, the visual check,
+**Words for the model and the match:** the model, the model picture, the live model, the visual check,
 matches, mismatch, known state, not known, joints set, joints not set.
 
 | Never | Say instead |
