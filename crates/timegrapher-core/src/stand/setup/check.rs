@@ -11,14 +11,19 @@ use crate::stand::geometry::{
 };
 use crate::stand::store::{StandId, StandSettings, StandStore};
 
-/// How far each Check move turns its servo from rest, degrees (#3030, Set
+/// How far each Check move turns its servo from 6D, degrees (#3030, Set
 /// Up step 3: "tilt 45° ..., rotation 45° clockwise").
 pub const CHECK_DEG: f64 = 45.0;
 
 /// The jog buttons' names, as the sheet shows them: for each servo of
-/// [`CHECKS`], its − way then its + way (#3030, Jog; Norm 166: at rest
-/// the tilt's + turns the dial to face your left).
-pub const JOG_NAMES: [[&str; 2]; 2] = [[ANTICLOCKWISE, CLOCKWISE], [DIAL_RIGHT, DIAL_LEFT]];
+/// [`CHECKS`], its − way then its + way, in the words of
+/// docs/reference/stand-vocabulary.md (section 3): the rotation
+/// anticlockwise or clockwise as seen from the front, the tilt's clamp
+/// away from you or toward you.
+pub const JOG_NAMES: [[&str; 2]; 2] = [
+    [ANTICLOCKWISE, CLOCKWISE],
+    [CLAMP_AWAY_FROM_YOU, CLAMP_TOWARD_YOU],
+];
 
 /// The jog buttons' names on a stand built differently (variant B, S8):
 /// each servo's − way then its + way, by the sign of the angle Teach's
@@ -44,21 +49,21 @@ pub fn jog_names(taught: bool) -> [[&'static str; 2]; 2] {
 pub const ANTICLOCKWISE: &str = "Anticlockwise";
 /// The rotation's + way's button.
 pub const CLOCKWISE: &str = "Clockwise";
-/// The tilt's − way's button.
-pub const DIAL_RIGHT: &str = "Dial Right";
-/// The tilt's + way's button.
-pub const DIAL_LEFT: &str = "Dial Left";
+/// The tilt's − way's button: the clamp goes away from you.
+pub const CLAMP_AWAY_FROM_YOU: &str = "Clamp Away From You";
+/// The tilt's + way's button: the clamp comes toward you.
+pub const CLAMP_TOWARD_YOU: &str = "Clamp Toward You";
 
-/// The rest pose's name, as the user names positions: 6D in Hour Up
-/// names.
+/// The name of the pose where both angles are 0, as the user names
+/// positions: 6D in Hour Down names, 12H in Hour Up.
 pub fn rest_name(names: PositionNames) -> String {
     REST.short_in(names)
 }
 
 /// The servos Check moves, in turn: the rotation first, 45° clockwise as
-/// you look at the dial; then the tilt, 45° its + way, which at rest turns
-/// the dial to face your left (Norm 166 on #3030). Both start from rest,
-/// where the drawing shows them, and go back there.
+/// seen from the front; then the tilt, 45° its + way, the clamp toward
+/// you, which at 6D turns the dial to face your left (Norm 166 on #3030).
+/// Both start from 6D, where the drawing shows them, and go back there.
 pub const CHECKS: [Role; 2] = [Role::Rotation, Role::Tilt];
 
 /// The pose the drawing shows for the Check move of `role`.
@@ -87,7 +92,7 @@ pub enum Seen {
     SomethingElse,
 }
 
-/// The farthest a free jog takes a servo from rest, degrees, either way:
+/// The farthest a free jog takes a servo from 6D, degrees, either way:
 /// any limits leave a gap of at least [`MIN_GAP_DEG`], so no end lies
 /// farther.
 pub const FREE_REACH_DEG: f64 = 360.0 - MIN_GAP_DEG;
@@ -152,7 +157,10 @@ fn limits_words(role: Role, e: LimitsError) -> String {
     let r = role_words(role);
     match e {
         LimitsError::NotFinite => format!("{r}: a limit isn't a number."),
-        LimitsError::Empty => format!("{r}: the low limit must be below the high one."),
+        LimitsError::Empty => {
+            let [low, high] = role.limit_names();
+            format!("{r}: the {low} limit must be a smaller angle than the {high} one.")
+        }
         LimitsError::GapTooSmall { gap_deg } => format!(
             "{r}: the limits leave {gap_deg:.0}° of the turn. Leave at least {MIN_GAP_DEG:.0}° \
              the stand never enters."
@@ -191,7 +199,7 @@ fn unreached_words(u: &Unreached, names: PositionNames) -> String {
 /// the limits can't be kept.
 pub fn reach(limits: &StandLimits, names: PositionNames) -> Result<Vec<String>, String> {
     let stand = limits_stand(limits)?;
-    // Finish ends at rest, so limits that leave it out are refused before
+    // Finish ends at 6D, so limits that leave it out are refused before
     // anything is kept (Walter 187).
     for role in CHECKS {
         let [low, high] = limits.of(role);
@@ -200,7 +208,7 @@ pub fn reach(limits: &StandLimits, names: PositionNames) -> Result<Vec<String>, 
             .any(|r| (low..=high).contains(r))
         {
             return Err(format!(
-                "{}: the limits must include rest, {} (0°).",
+                "{}: the limits must include {} (0°).",
                 role_words(role),
                 rest_name(names)
             ));
@@ -258,7 +266,7 @@ pub(super) fn deg_of_counts(counts: i32) -> f64 {
 }
 
 impl SetUp {
-    /// Refused before Match: Check moves from rest.
+    /// Refused before Match: Check moves from 6D.
     fn since_match(&self) -> Result<(), String> {
         match self.from_zero {
             Some(_) => Ok(()),
@@ -285,7 +293,7 @@ impl SetUp {
         }
     }
 
-    /// Both servos' angles from rest after Match, rotation then tilt,
+    /// Both servos' angles from 6D after Match, rotation then tilt,
     /// degrees the way the user sees them; `None` before Match.
     pub fn angles(&self) -> Option<[f64; 2]> {
         let counts = self.from_zero?;
@@ -375,7 +383,7 @@ impl SetUp {
     }
 
     /// A jog after Match (see the module's header): `step_deg` the way the
-    /// user sees it, up to [`FREE_REACH_DEG`] from rest. Whether it moved.
+    /// user sees it, up to [`FREE_REACH_DEG`] from 6D. Whether it moved.
     pub(super) fn free_jog(&mut self, role: Role, step_deg: f64) -> Result<bool, String> {
         if !step_deg.is_finite() || step_deg.abs() > MAX_UNSET_JOG_DEG {
             return Err(format!("a jog step is at most {MAX_UNSET_JOG_DEG}°"));
@@ -393,7 +401,7 @@ impl SetUp {
         Ok(true)
     }
 
-    /// Check: turn the servo that plays `role` [`CHECK_DEG`] from rest,
+    /// Check: turn the servo that plays `role` [`CHECK_DEG`] from 6D,
     /// the + way as its direction says, and leave it there for the user
     /// to compare with the drawing ([`check_pose`]).
     pub fn check(&mut self, role: Role) -> Result<(), String> {
@@ -409,7 +417,7 @@ impl SetUp {
         self.free_counts(role, sign * counts_of(deg).round() as i32)
     }
 
-    /// Turn the servo that plays `role` back to rest, its zero.
+    /// Turn the servo that plays `role` back to 6D, its zero.
     fn back(&mut self, role: Role) -> Result<(), String> {
         let id = self.bus_id(role)?;
         let at = self.read_from_zero(role, id)?;
@@ -417,7 +425,7 @@ impl SetUp {
     }
 
     /// What the user saw the Check move of `role` do. The servo goes back
-    /// to rest whatever it was; It Went the Other Way flips its direction
+    /// to 6D whatever it was; It Went the Other Way flips its direction
     /// (the sheet then repeats the move).
     pub fn seen(&mut self, role: Role, seen: Seen) -> Result<(), String> {
         self.since_match()?;
@@ -451,7 +459,7 @@ impl SetUp {
     }
 
     /// Finish: keep `limits`, put each servo's seam in the middle of its
-    /// gap, and bring the stand back to rest. Refused, with nothing kept,
+    /// gap, and bring the stand back to 6D. Refused, with nothing kept,
     /// when the limits can't be kept or a servo now lies outside them.
     /// Gives the reach check's words for what the limits miss.
     pub fn finish(

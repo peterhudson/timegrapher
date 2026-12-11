@@ -4,7 +4,7 @@
 //! ([`timegrapher_core::stand::setup`]); these only show them and ask.
 
 use super::*;
-use timegrapher_core::stand::setup::{angle_words, reach};
+use timegrapher_core::stand::setup::{angle_words, reach, JOG_NAMES};
 
 /// The limits as the sheet holds them, as typed: rotation then tilt, each
 /// low then high.
@@ -55,15 +55,16 @@ impl Ends {
 }
 
 /// Check's words for each servo of [`CHECKS`]: while it moves, then the
-/// question.
+/// question, in the words of docs/reference/stand-vocabulary.md.
 const CHECK_WORDS: [(&str, &str); 2] = [
     (
-        "Turning the watch 45° clockwise…",
-        "Did the watch turn 45° clockwise as you look at the dial, as the drawing shows?",
+        "Rotating the watch 45° clockwise, as seen from the front…",
+        "Did the watch rotate 45° clockwise, as seen from the front, as the drawing shows?",
     ),
     (
-        "Tilting the dial 45° to face your left…",
-        "Did the dial turn 45° to face your left, as the drawing shows?",
+        "Tilting the watch 45°, the clamp toward you…",
+        "Did the clamp come 45° toward you, the dial turning to face your left, as the drawing \
+         shows?",
     ),
 ];
 
@@ -82,11 +83,12 @@ const SEENS: [(Seen, &str, &str); 3] = [
     ),
 ];
 
-/// Limits' words, rest named as the user names positions (Hugh 149).
-fn limits_words(rest: &str) -> String {
+/// Limits' words, 6D named as the user names positions (Hugh 149).
+fn limits_words(zero: &str) -> String {
     format!(
         "Jog each servo to each end its cables allow and press Set Here, or type the angles. \
-         Angles are from rest, {rest}: rotation clockwise, tilt toward Dial Left."
+         Angles are from {zero}: rotation + clockwise, as seen from the front; tilt + with the \
+         clamp toward you."
     )
 }
 
@@ -95,20 +97,20 @@ const LIMIT_W: f32 = 58.0;
 
 const SET_HERE_HINT: &str = "Take where this servo is now as this limit";
 
-fn finish_hint(rest: &str) -> String {
-    format!("Keep these limits and turn the stand back to rest, {rest}")
+fn finish_hint(zero: &str) -> String {
+    format!("Keep these limits and move the stand back to {zero}")
 }
 
 /// The words after Finish.
-pub(super) fn finished_words(rest: &str) -> String {
-    format!("The limits are kept and the stand is back at rest, {rest}. It is set up.")
+pub(super) fn finished_words(zero: &str) -> String {
+    format!("The limits are kept and the stand is back at {zero}. It is set up.")
 }
 
 const BACK_WORDS: &str = "It is back between its limits.";
 
 /// Check: the drawing at the pose the move should reach, and, once it
 /// stops there, what did it do.
-pub(super) fn check_step(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
+pub(super) fn check_step(ui: &mut egui::Ui, s: &mut StandSetup, n: usize, names: PositionNames) {
     let role = CHECKS[n];
     let to = setup::check_pose(role);
     let pose = Pose {
@@ -127,7 +129,7 @@ pub(super) fn check_step(ui: &mut egui::Ui, s: &mut StandSetup, n: usize) {
             return;
         }
         Some(Busy::Returning(..)) => {
-            ui.label("Turning it back to rest…");
+            ui.label(format!("Moving it back to {}…", setup::rest_name(names)));
             return;
         }
         _ => {}
@@ -171,7 +173,10 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
                     Role::Tilt => "Tilt",
                 };
                 ui.label(name);
-                for (end, label) in ["Low", "High"].into_iter().enumerate() {
+                // Each end named as its jog button is: the rotation's
+                // anticlockwise and clockwise limits, the tilt's clamp
+                // away from you and toward you (stand vocabulary, 5b).
+                for (end, label) in JOG_NAMES[k].into_iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(label).color(pal.text_secondary));
                         ui.add(
@@ -188,7 +193,7 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
                         s.ends.set(k, end, deg);
                     }
                 }
-                // Labelled as Low and High are (Hugh 149).
+                // Labelled as each end is (Hugh 149).
                 ui.horizontal(|ui| {
                     if let Some(a) = s.angles {
                         ui.label(RichText::new("Now").color(pal.text_secondary));
@@ -196,11 +201,11 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
                     }
                 })
                 .response
-                .on_hover_text("Where this servo is now, from rest");
+                .on_hover_text(format!("Where this servo is now, from {rest}"));
                 ui.end_row();
             }
         });
-    jog_controls(ui, s, &JOGS);
+    jog_controls(ui, s, &jogs(names));
     let limits = s.ends.limits();
     let said = match limits.map(|l| reach(&l, names)) {
         None => vec!["Type a number of degrees for each limit.".to_string()],
@@ -215,7 +220,9 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
         ui.add(egui::Label::new(words).wrap());
     }
     if s.busy == Some(Busy::Finishing) {
-        ui.label("Keeping the limits and turning the stand back to rest…");
+        ui.label(format!(
+            "Keeping the limits and moving the stand back to {rest}…"
+        ));
     }
     let ok = limits.filter(|l| reach(l, names).is_ok());
     if ui
@@ -247,7 +254,7 @@ pub(super) fn finished_lines(ui: &mut egui::Ui, words: &str, missed: &[String]) 
 
 /// A stand outside its limits: why, and the jog controls until it is
 /// back between them; then Motors goes on at a press.
-pub(super) fn outside_step(ui: &mut egui::Ui, s: &mut StandSetup) {
+pub(super) fn outside_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
     if s.busy == Some(Busy::Looking) {
         ui.label("Reading the stand…");
     }
@@ -257,10 +264,10 @@ pub(super) fn outside_step(ui: &mut egui::Ui, s: &mut StandSetup) {
             // A stand taught position by position names its jogs as
             // Teach does, and the words above name those (Felix 43).
             let jogs = match s.differently {
-                true => &TEACH_JOGS,
-                false => &JOGS,
+                true => teach_jogs(),
+                false => jogs(names),
             };
-            jog_controls(ui, s, jogs);
+            jog_controls(ui, s, &jogs);
         }
         None => {
             ui.label(BACK_WORDS);

@@ -217,7 +217,7 @@ fn finish_marks_the_stand_set_up_and_says_what_its_limits_miss() {
     let out = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
     spot(
         &out,
-        "The limits are kept and the stand is back at rest, CR. It is set up.",
+        "The limits are kept and the stand is back at CR. It is set up.",
     );
     let s = app.stands.setup.as_ref().expect("still open");
     assert_eq!(
@@ -334,4 +334,45 @@ fn the_copy_menu_shows_over_the_sheet_and_copies() {
     let item = spot(&out.unwrap(), "Stand 2");
     frame(1.0, click(item));
     assert_eq!(asks(&asked), vec![Ask::Copy(sim_stand(2))]);
+}
+
+/// Limits names each end as its jog button does (stand vocabulary,
+/// section 5b), never Low and High, and its words name 6D in the user's
+/// Position Names: from the front, + clockwise, tilt + the clamp toward
+/// you.
+#[test]
+fn limits_name_each_end_by_its_way_and_6d_in_the_users_names() {
+    let ctx = themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let (mut s, _asked, _answer) = matched();
+    s.step = Step::Limits;
+    s.ends = Ends::from(COPIED);
+    s.angles = Some([12.5, -3.0]);
+    app.stands.setup = Some(s);
+    app.position_names = PositionNames::HourDown;
+    let _ = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
+    let out = ctx.run(Default::default(), |ctx| app.stand_setup_dialog(ctx));
+    let texts: Vec<String> = (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect();
+    let drawn = |w: &str| texts.iter().filter(|t| *t == w).count();
+    // Each end's label, and its jog button.
+    for w in [
+        "Anticlockwise",
+        "Clockwise",
+        "Clamp Away From You",
+        "Clamp Toward You",
+    ] {
+        assert_eq!(drawn(w), 2, "{w} in {texts:?}");
+    }
+    for w in ["Low", "High", "Dial Left", "Dial Right"] {
+        assert_eq!(drawn(w), 0, "{w} in {texts:?}");
+    }
+    let words = texts.iter().find(|t| t.starts_with("Jog each servo"));
+    let words = words.expect("Limits' words");
+    assert!(words.contains("Angles are from 6D: rotation + clockwise, as seen from the front; tilt + with the clamp toward you."), "{words}");
+    assert!(!words.contains("rest"), "{words}");
 }

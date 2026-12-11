@@ -117,9 +117,11 @@ impl TimegrapherApp {
     }
 
     /// The station whose bench listens to the watch `id`, or, not on
-    /// show, has a test of it set up; and that test, if so.
-    fn listening_to(&self, id: &str) -> Option<(usize, Option<NewTake>)> {
+    /// show, has a test of it set up; and that test, if so. The bench on
+    /// show counts unless `others` (only other benches).
+    fn listening_to(&self, id: &str, others: bool) -> Option<(usize, Option<NewTake>)> {
         (0..self.bench_count())
+            .filter(|&i| !(others && i == self.shown_at))
             .map(|i| (i, self.bench_at(i)))
             .filter(|(i, b)| !b.take_only && (b.running() || self.set_up_elsewhere(*i).is_some()))
             .find(|(i, b)| {
@@ -130,6 +132,26 @@ impl TimegrapherApp {
                 picked == Some(id)
             })
             .map(|(i, b)| (b.station, self.set_up_elsewhere(i)))
+    }
+
+    /// The words for the watch picked when a station listens to it, or
+    /// has a test of it set up ([`Self::listening_to`]).
+    fn listening_words(&self, others: bool) -> Option<String> {
+        let id = self.watches_view.watch_open.as_deref()?;
+        self.listening_to(id, others).map(|(s, set_up)| {
+            let title = self.station_title(s);
+            match set_up {
+                None => format!("{title} is listening to this watch."),
+                Some(kind) => format!("{title} has a {} set up for this watch.", test_name(kind)),
+            }
+        })
+    }
+
+    /// Why the bench on show can't listen to the watch picked on it:
+    /// another station listens to it, or has a test of it set up, in the
+    /// Watches page's words. One watch, one station listening (#3109).
+    pub(super) fn watch_taken_why(&self) -> Option<String> {
+        self.listening_words(true)
     }
 
     /// The Unsorted Takes row clicked in the Watches list. Already picked
@@ -163,14 +185,7 @@ impl TimegrapherApp {
                 .unwrap_or(EVERY_STATION_BUSY);
             return Some(why.to_string());
         }
-        let id = self.watches_view.watch_open.as_deref()?;
-        self.listening_to(id).map(|(s, set_up)| {
-            let title = self.station_title(s);
-            match set_up {
-                None => format!("{title} is listening to this watch."),
-                Some(kind) => format!("{title} has a {} set up for this watch.", test_name(kind)),
-            }
-        })
+        self.listening_words(false)
     }
 
     /// With several stations, the station New Take starts on, said beside

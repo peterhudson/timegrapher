@@ -187,6 +187,25 @@ fn pendant(p: Position) -> Option<(&'static str, &'static str)> {
 }
 
 impl Position {
+    /// The label in the names `typed` is written in, for a line that
+    /// answers a position the user typed (`stand move 6D`): "6 Down (6D)"
+    /// for 6D, "12 Up (12H)" for 12H, "Crown Right (CR, 12H)" for CR.
+    /// A name no convention's short name or words match, ignoring case,
+    /// spaces and punctuation, gives [`Position::display_label`].
+    pub fn label_as_typed(self, typed: &str) -> String {
+        let key = |t: &str| -> String {
+            t.chars()
+                .filter(char::is_ascii_alphanumeric)
+                .map(|c| c.to_ascii_lowercase())
+                .collect()
+        };
+        let k = key(typed);
+        PositionNames::ALL
+            .into_iter()
+            .find(|n| key(&self.short_in(*n)) == k || key(&self.words_in(*n)) == k)
+            .map_or_else(|| self.display_label(), |n| self.label_in(n))
+    }
+
     /// The short name in `names`: "CU", "3H", "9D", "PU"; "1H30" or
     /// "7:30D" for a 45° stop; "DU" or (Hour Up) "CH" lying flat.
     pub fn short_in(self, names: PositionNames) -> String {

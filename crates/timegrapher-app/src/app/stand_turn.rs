@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::turn::Turner;
 use timegrapher_core::stop::Stop;
@@ -136,7 +137,8 @@ pub(crate) struct TestStand {
 
 impl TestStand {
     /// Open stand `id` for a test: its thread opens the controller now.
-    pub(super) fn open(id: StandId) -> TestStand {
+    /// A refusal names positions in `names`, the user's Position Names.
+    pub(super) fn open(id: StandId, names: PositionNames) -> TestStand {
         let stop = Arc::new(AtomicBool::new(false));
         #[cfg(test)]
         if let Some(open) = tests::OPENER.with(|o| o.borrow().clone()) {
@@ -144,7 +146,7 @@ impl TestStand {
         }
         let flag = Arc::clone(&stop);
         TestStand::with(stop, move || {
-            Turner::open(&id, flag).map(|t| Box::new(t) as Box<dyn Drive>)
+            Turner::open(&id, flag, names).map(|t| Box::new(t) as Box<dyn Drive>)
         })
     }
 
@@ -232,7 +234,7 @@ impl TimegrapherApp {
             return;
         }
         applog::info(&format!("stand turns the test's watch: {}", id.detail()));
-        self.test_stand_turns(TestStand::open(id));
+        self.test_stand_turns(TestStand::open(id, self.position_names));
     }
 
     /// `stand` turns the watch to the first stop of the test just begun,

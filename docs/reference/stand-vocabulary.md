@@ -78,8 +78,8 @@ A **pose** is where both servos are: a rotation angle and a tilt angle.
 A **position** is the watch's position for a measurement. **The app and
 an agent name a position in the user's Position Names setting** (Crown,
 Hour Up, Hour Down or Pendant, #1994): the same pose is CR, 12H, 6D or
-PR. (The CLI's `stand` text prints its own codes; see the agents-only
-words in section 5b.) **This page writes positions in Hour Down names**,
+PR. (The CLI's `stand move` text names a position as it was typed; see
+the agents-only words in section 5b.) **This page writes positions in Hour Down names**,
 the hour at the bottom (the owner's setting): **6D** means the 6 is at
 the bottom. Each upright position is a rotation with tilt 0; Dial Up and
 Dial Down need the rotation at 3D or 9D first and then the tilt.
@@ -200,13 +200,15 @@ count a servo reads at 6D. **Direction** says whether the count rises
 when the angle goes +. Agents report a servo's place to a person as an
 angle with full turns, never as a count.
 
-The CLI's **high limit** is the clockwise limit (rotation) or the
-clamp-toward-you limit (tilt); its **low limit** is the anticlockwise or
-clamp-away-from-you limit. JSON's `past_high_deg` and `short_of_low_deg`
-use the same two. The CLI names a position by its code and Witschi name
-(`move 6D` prints "To Crown Right (CR, 12H)"; a refusal for 12D names
-6H): an agent gives a person the name in that person's Position Names
-setting (to the owner, the Hour Down name: 6D, 12D), never another code.
+The CLI's text names each limit as above: clockwise or anticlockwise
+(rotation), clamp-toward-you or clamp-away-from-you (tilt). JSON's
+`past_high_deg` and `short_of_low_deg` keep **high** for the clockwise or
+clamp-toward-you limit and **low** for the anticlockwise or
+clamp-away-from-you one. The CLI's `stand move` text names a position in
+the naming it was typed in (`move 6D` prints "To 6 Down (6D)", `move cr`
+prints "To Crown Right (CR, 12H)"), and JSON's `position` keeps its code.
+An agent gives a person the name in that person's Position Names setting
+(to the owner, the Hour Down name: 6D, 12D), never another code.
 
 ## 6. Never say
 

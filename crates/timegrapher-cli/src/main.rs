@@ -946,7 +946,8 @@ enum StandAction {
         which: StandController,
     },
     /// Turn one servo by a step and switch its torque off. Set up: inside
-    /// its limits, positive toward dial up (tilt) or clockwise (rotation).
+    /// its limits, positive clockwise as seen from the front (rotation) or
+    /// the way that brings the clamp toward you (tilt).
     /// Not set up: along its raw counts, positive rising, at most 15°,
     /// never across the encoder's seam.
     Jog {
@@ -968,10 +969,12 @@ enum StandAction {
         /// or Witschi's names.
         #[arg(value_parser = parse_position, conflicts_with_all = ["tilt", "rotation"], required_unless_present_any = ["tilt", "rotation"])]
         position: Option<String>,
-        /// Tilt angle, degrees (0 at rest, positive toward dial up).
+        /// Tilt angle, degrees (0 at 6D, positive the way that brings the
+        /// clamp toward you).
         #[arg(long, allow_hyphen_values = true, value_parser = parse_finite)]
         tilt: Option<f64>,
-        /// Rotation angle, degrees (0 at rest, positive clockwise).
+        /// Rotation angle, degrees (0 at 6D, positive clockwise as seen
+        /// from the front).
         #[arg(long, allow_hyphen_values = true, value_parser = parse_finite)]
         rotation: Option<f64>,
         /// One of the stand's servos' bus IDs, when several stands on the

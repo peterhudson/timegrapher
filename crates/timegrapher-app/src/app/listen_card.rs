@@ -738,7 +738,7 @@ impl TimegrapherApp {
                 ui_b.ctx().request_repaint(); // so the count starts unprompted
             }
             let armed = tap.1;
-            let refused = self.mic_refused();
+            let refused = self.listen_refused();
             let listen = ui_b
                 .add_enabled_ui(
                     !self.running() && self.bench.recording.batch.is_none() && refused.is_none(),
@@ -756,7 +756,8 @@ impl TimegrapherApp {
                 )
                 .inner
                 .on_hover_text(hint);
-            // A take's own tab says why it doesn't listen.
+            // A take's own tab, or a watch another station listens to,
+            // says why it doesn't listen.
             let listen = match refused {
                 Some(why) => listen.on_disabled_hover_text(why),
                 None => listen,
