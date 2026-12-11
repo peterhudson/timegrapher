@@ -459,7 +459,9 @@ fn start_plan_is_greyed_for_a_stand_that_cant_turn_the_watch() {
     };
     let mut b = bench("unready-list", &[plan]);
     b.app.bench.test.positions_list = guided::List::Mine;
-    b.app.my_list.stops = vec![timegrapher_core::stop::Stop::Dial { quarters: 1 }];
+    b.app.my_list.stops = vec![timegrapher_core::stop::Stop::Position(
+        timegrapher_core::session::Position::at_quarters(1),
+    )];
     UNREADY.with(|u| u.set(Some(Unready::Taught)));
     assert_eq!(
         b.app.start_plan_why_not().as_deref(),
