@@ -301,14 +301,25 @@ impl TimegrapherApp {
         self.bench.take_only.then_some(TAKE_TAB_LISTENS_NOT[alone])
     }
 
-    /// Whether the bench on show refuses to open a microphone
-    /// ([`Self::mic_refused`]); the status line says why when it does.
+    /// Why the bench on show can't listen now, if it can't: a take's own
+    /// tab ([`Self::mic_refused`]), or a watch another station listens to
+    /// ([`Self::watch_taken_why`], #3109). Every way to listen asks this
+    /// first, through [`Self::refuse_mic`].
+    pub(super) fn listen_refused(&self) -> Option<String> {
+        self.mic_refused()
+            .map(str::to_string)
+            .or_else(|| self.watch_taken_why())
+    }
+
+    /// Whether the bench on show refuses to listen
+    /// ([`Self::listen_refused`]); the status line says why when it does.
     pub(super) fn refuse_mic(&mut self) -> bool {
-        let why = self.mic_refused();
+        let why = self.listen_refused();
+        let refused = why.is_some();
         if let Some(why) = why {
-            self.info_msg(why.into());
+            self.info_msg(why);
         }
-        why.is_some()
+        refused
     }
 
     /// Show bench `i` (in tab order); the one on show till now waits in its
@@ -317,6 +328,7 @@ impl TimegrapherApp {
         if i == self.shown_at || i >= self.bench_count() {
             return;
         }
+        let refused = self.listen_refused();
         let h = self.hidden_index(i);
         self.swap_bench(h);
         let was = self.hidden.remove(h);
@@ -326,12 +338,13 @@ impl TimegrapherApp {
         };
         self.hidden.insert(back, was);
         self.shown_at = i;
-        // A take tab's refusal is that tab's, not true of the one now shown.
-        if self
-            .message
-            .as_ref()
-            .is_some_and(|m| TAKE_TAB_LISTENS_NOT.contains(&m.0.as_str()))
-        {
+        // A take tab's refusal, or a refusal for the watch picked there
+        // (#3109), answered a press on the bench left: the one now shown
+        // says its own on its greyed Listen.
+        let said = |m: &(String, bool)| {
+            TAKE_TAB_LISTENS_NOT.contains(&m.0.as_str()) || refused.as_deref() == Some(m.0.as_str())
+        };
+        if self.message.as_ref().is_some_and(said) {
             self.message = None;
         }
     }
