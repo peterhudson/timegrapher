@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::stand::store::ServoSettings;
-use crate::stand::wind::{candidates, recheck, NotKnownWhy, Recheck, WIND_WRITE_DEG};
+use crate::stand::wind::{candidates, nearest_turn, recheck, NotKnownWhy, Recheck, WIND_WRITE_DEG};
 
 /// One servo's cable wind, followed: its follower's epoch, the followed
 /// counts at its zero, and the counts from the zero last kept.
@@ -27,6 +27,20 @@ pub(super) struct Wound {
 /// The counts from a servo's zero its reading `raw` gives, any turn.
 fn from_zero(raw: u16, zero: u16) -> i32 {
     (i32::from(raw) - i32::from(zero)).rem_euclid(i32::from(geometry::COUNTS_PER_TURN))
+}
+
+/// The tilt's counts from its zero for a reading `raw` (`from_zero` from
+/// its zero, any turn), never asked about (Norm 192's follow-up ruling on
+/// #3099, option c: a tilt winds no cable round a part). Set up, the one
+/// angle inside its limits ([`Axis::reading`]); before that, or reading in
+/// the gap, the turn nearest the counts kept (0 if none).
+fn tilt_placed(from_zero: i32, raw: u16, axis: Option<&Axis>, servo: &ServoSettings) -> i32 {
+    let sign = servo.direction.map_or(1, |d| d.sign());
+    let near = match axis.map(|a| a.reading(raw)) {
+        Some(Reading::Inside { deg }) => sign * geometry::counts_of(deg).round() as i32,
+        _ => servo.wind_counts.unwrap_or(0),
+    };
+    nearest_turn(from_zero, near)
 }
 
 impl Bench {
@@ -70,6 +84,10 @@ impl Bench {
         let sign = servo.direction.map_or(1, |d| d.sign());
         let kept = servo.kept_wind();
         self.confirms.retain(|c| c.id != id);
+        if let (Some(Role::Tilt), axis) = self.axis(id) {
+            let c = tilt_placed(from_zero(raw, zero), raw, axis.as_ref(), servo);
+            return self.set_wind(id, c);
+        }
         match recheck(from_zero(raw, zero), kept, reach, sign) {
             Recheck::Known(c) => self.set_wind(id, c),
             Recheck::Confirm(c) => {

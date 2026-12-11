@@ -283,26 +283,21 @@ pub(super) fn deg_of_counts(counts: i32) -> f64 {
     f64::from(counts) * 360.0 / counts_of(360.0)
 }
 
-/// Why Match is refused: the servo playing `role` is followed at `deg`,
-/// nearer a whole turn than 0 (Norm 192, section 3), in the words of
+/// Why Match is refused: the rotation is followed at `deg`, nearer a
+/// whole turn than 0 (Norm 192, section 3), in the words of
 /// docs/reference/stand-vocabulary.md (sections 3 and 5a).
-pub(super) fn wound_words(role: Role, deg: f64, rest: &str) -> String {
+pub(super) fn wound_words(deg: f64, rest: &str) -> String {
     let turns = super::turns_off(deg).unsigned_abs();
     let s = if turns == 1 { "" } else { "s" };
-    match role {
-        Role::Rotation => {
-            format!(
-            "the tilt cable is wound {turns} full turn{s} {}, as seen from the front: rotate it \
-             back to {rest} the way it came, then match the stand",
-            if deg < 0.0 { "anticlockwise" } else { "clockwise" }
-        )
+    format!(
+        "the tilt cable is wound {turns} full turn{s} {}, as seen from the front: rotate it back \
+         to {rest} the way it came, then match the stand",
+        if deg < 0.0 {
+            "anticlockwise"
+        } else {
+            "clockwise"
         }
-        Role::Tilt => format!(
-            "the tilt has gone {turns} full turn{s} the way that takes the clamp {}: tilt it back \
-             the way it came until the dial faces the front, then match the stand",
-            clamp_way(deg)
-        ),
-    }
+    )
 }
 
 /// Where a tilt of `deg` takes the clamp (stand vocabulary, section 3).
@@ -488,7 +483,7 @@ impl SetUp {
         if deg.abs() < CHECK_DEG {
             return Err(format!(
                 "rotate the head further by hand, until the tilt cable is just taut: it is only \
-                 {} now",
+                 {}",
                 wind_words(deg, &self.angles_from())
             ));
         }

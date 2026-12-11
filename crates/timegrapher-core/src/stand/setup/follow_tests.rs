@@ -373,7 +373,9 @@ fn without_a_reach_the_rotation_stays_near_6d_and_finish_asks_for_it() {
 }
 
 /// Opened again near 6D with the reach recorded, the cable wind kept is
-/// known with nothing to ask; opened far from 6D, the person confirms.
+/// known with nothing to ask; opened far from 6D, the person picks how the
+/// tilt cable is wound. The tilt is never asked about: it is placed where
+/// it reads, nearest what was kept (Norm 192's follow-up ruling, option c).
 #[test]
 fn opened_again_the_kept_cable_wind_is_rechecked() {
     let p = scratch("reopen");
@@ -384,27 +386,22 @@ fn opened_again_the_kept_cable_wind_is_rechecked() {
     })
     .unwrap();
     drop(s);
-    let s = set_up_over(&bus, &p);
-    assert_eq!(s.bench.wind(HIGH), Some(0), "the rotation: known");
-    // The tilt has no reach: the person confirms, the tilt alone.
-    assert_eq!(
-        s.wind_question().map(|q| q.words).as_deref(),
-        Some("Set Up last saw the tilt at 0°. Does the stand look like that?")
-    );
-    drop(s);
     let mut s = set_up_over(&bus, &p);
-    s.confirm_wind().unwrap();
+    assert_eq!(s.bench.wind(HIGH), Some(0), "the rotation: known");
+    assert_eq!(s.bench.wind(LOW), Some(0), "the tilt: placed, not asked");
+    assert_eq!(s.wind_question(), None, "nothing to ask");
     s.keep_roles(PROTOTYPE).unwrap();
     s.matched().unwrap();
     by_hand(&bus, &mut s, HIGH, 200.0, 300.0);
+    by_hand(&bus, &mut s, LOW, 20.0, 300.0);
     drop(s);
     let s = set_up_over(&bus, &p);
     assert_eq!(s.bench.wind(HIGH), None, "+200°: another turn within reach");
     assert_eq!(
         s.wind_question().map(|q| q.words).as_deref(),
         Some(
-            "Set Up last saw the rotation at 200° clockwise from 6D, as seen from the front, and \
-             the tilt at 0°. Only the tilt cable shows the full turns: how is it wound?"
+            "Set Up last saw the rotation at 200° clockwise from 6D, as seen from the front. Only \
+             the tilt cable shows the full turns: how is it wound?"
         )
     );
     // Each turn within the reach is a choice (Walter 205): +200° or −160°.
@@ -412,21 +409,8 @@ fn opened_again_the_kept_cable_wind_is_rechecked() {
         .map(|c| c.label)
         .collect();
     assert_eq!(labels, ["200° Clockwise", "160° Anticlockwise"]);
-    // A tilt off 0 says where the clamp went.
-    let mut s = s;
-    s.confirm_wind().unwrap();
-    s.keep_roles(PROTOTYPE).unwrap();
-    by_hand(&bus, &mut s, LOW, 20.0, 300.0);
-    drop(s);
-    let s = set_up_over(&bus, &p);
-    assert_eq!(
-        s.wind_question().map(|q| q.words).as_deref(),
-        Some(
-            "Set Up last saw the rotation at 200° clockwise from 6D, as seen from the front, and \
-             the tilt at +20°, the clamp toward you. Only the tilt cable shows the full turns: \
-             how is it wound?"
-        )
-    );
+    let tilt = f64::from(s.bench.wind(LOW).expect("the tilt: placed"));
+    assert!((tilt - counts_of(20.0)).abs() <= 1.0, "{tilt}");
 }
 
 /// Teaching a stand built differently records its reach as Set Up does
@@ -498,25 +482,45 @@ fn reopened_after_a_full_hand_turn_asks_about_the_cable() {
 }
 
 /// A cable wind that isn't known is told as the sheet opens (Walter 205),
-/// and the Motors wiggle while a confirm waits keeps it waiting.
+/// naming the button; the tilt never is. The Motors wiggle while the
+/// rotation's confirm waits keeps it waiting.
 #[test]
 fn a_wind_not_known_is_told_and_a_wiggle_keeps_a_confirm_waiting() {
     let p = scratch("told");
     let (bus, s) = matched([2048, 2048], &p);
     drop(s);
     assert!(bus.bus().turn_by_hand(HIGH, 2048 + counts_of(90.0) as u16));
-    let mut s = set_up_over(&bus, &p);
-    let told = s.wind_not_known().expect("told");
-    assert!(
-        told.starts_with(
+    assert!(bus.bus().turn_by_hand(LOW, 2048 + counts_of(40.0) as u16));
+    let s = set_up_over(&bus, &p);
+    assert_eq!(
+        s.wind_not_known().as_deref(),
+        Some(
             "The tilt cable's wind isn't known (where the servos read doesn't agree with what \
-             was kept). Rotate the head by hand back to 6D the way it came"
-        ),
-        "{told}"
+             was kept). Rotate the head by hand back to 6D the way it came, with the tilt cable \
+             wrapped round nothing, then press It's at 6D, Cable Unwound."
+        )
     );
-    // The tilt waits for a confirm; the Motors wiggle of the tilt keeps it.
-    assert!(s.bench.to_confirm(LOW).is_some());
-    s.show(LOW).unwrap();
-    assert!(s.bench.to_confirm(LOW).is_some(), "still waiting");
-    assert_ne!(kept(&p).tilt.wind, Some(WindState::NotKnown));
+    // The tilt 40° off what was kept: placed where it reads, not asked.
+    let tilt = f64::from(s.bench.wind(LOW).expect("the tilt: placed"));
+    assert!((tilt - counts_of(40.0)).abs() <= 1.0, "{tilt}");
+    drop(s);
+    // Followed to +200° with the reach kept, then opened again: the
+    // rotation waits for a confirm, and its wiggle keeps it waiting.
+    assert!(bus.bus().turn_by_hand(HIGH, 2048));
+    assert!(bus.bus().turn_by_hand(LOW, 2048));
+    let mut s = set_up_over(&bus, &p);
+    s.confirm_zero().unwrap();
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 340.0]);
+        Ok(())
+    })
+    .unwrap();
+    s.bench.reload(&p);
+    by_hand(&bus, &mut s, HIGH, 200.0, 300.0);
+    drop(s);
+    let mut s = set_up_over(&bus, &p);
+    assert!(s.bench.to_confirm(HIGH).is_some());
+    s.show(HIGH).unwrap();
+    assert!(s.bench.to_confirm(HIGH).is_some(), "still waiting");
+    assert_ne!(kept(&p).rotation.wind, Some(WindState::NotKnown));
 }

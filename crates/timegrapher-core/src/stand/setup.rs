@@ -510,17 +510,12 @@ impl SetUp {
         let s = self.roles_kept()?;
         let rotation = self.bench.raw(s.rotation.bus_id)?;
         let tilt = self.bench.raw(s.tilt.bus_id)?;
-        for (role, servo) in [(Role::Rotation, &s.rotation), (Role::Tilt, &s.tilt)] {
-            let Some(deg) = self
-                .bench
-                .wind(servo.bus_id)
-                .and_then(|c| servo.angle_of(c))
-            else {
-                continue;
-            };
-            if turns_off(deg) != 0 {
-                return Err(check::wound_words(role, deg, &self.rest()));
-            }
+        // Refused on the rotation's full turns only: the tilt's wind no
+        // cable round a part, so Match sets it to 0 wherever it reads
+        // (Norm 192's follow-up ruling on #3099).
+        let wound = (self.bench.wind(s.rotation.bus_id)).and_then(|c| s.rotation.angle_of(c));
+        if let Some(deg) = wound.filter(|d| turns_off(*d) != 0) {
+            return Err(check::wound_words(deg, &self.rest()));
         }
         self.keep(|kept| {
             for (servo, raw) in [(&mut kept.rotation, rotation), (&mut kept.tilt, tilt)] {
@@ -541,30 +536,17 @@ impl SetUp {
 }
 
 impl SetUp {
-    /// What the person is asked of the kept cable winds when the sheet
-    /// opens (Norm 192, section 3, case 3): each agrees with its reading,
-    /// but another turn is within reach. For the rotation only the tilt
-    /// cable shows the turns, so they pick how it is wound from every turn
-    /// within reach (Walter 205); a tilt alone, they say whether it looks
-    /// like that. In one sentence (Hugh 169). None with nothing to ask.
+    /// What the person is asked of the rotation's kept cable wind when the
+    /// sheet opens (Norm 192, section 3, case 3): it agrees with its
+    /// reading, but another turn is within reach. Only the tilt cable shows
+    /// the turns, so they pick how it is wound from every turn within reach
+    /// (Walter 205), in one sentence (Hugh 169). The tilt is never asked
+    /// about (Norm 192's follow-up ruling). None with nothing to ask.
     pub fn wind_question(&self) -> Option<WindQuestion> {
         let s = self.roles_kept().ok()?;
         let rest = self.angles_from_stand(&s);
-        let (rid, tid) = (s.rotation.bus_id, s.tilt.bus_id);
-        let tilt = (self.bench.to_confirm(tid))
-            .and_then(|c| s.tilt.angle_of(c))
-            .map(|d| format!("the tilt at {}", check::tilt_words(d)));
-        let rotation = (self.bench.to_confirm(rid)).and_then(|c| s.rotation.angle_of(c));
-        let Some(deg) = rotation else {
-            return Some(WindQuestion {
-                words: format!("Set Up last saw {}. Does the stand look like that?", tilt?),
-                choices: vec![WindChoice {
-                    label: "It Looks Like That".into(),
-                    rotation: None,
-                }],
-            });
-        };
-        let and_tilt = tilt.map_or(String::new(), |t| format!(", and {t}"));
+        let rid = s.rotation.bus_id;
+        let deg = (self.bench.to_confirm(rid)).and_then(|c| s.rotation.angle_of(c))?;
         let choices = (self.bench.wind_choices(rid).into_iter())
             .filter_map(|c| {
                 let d = s.rotation.angle_of(c)?;
@@ -576,42 +558,43 @@ impl SetUp {
             .collect();
         Some(WindQuestion {
             words: format!(
-                "Set Up last saw the rotation at {}{and_tilt}. Only the tilt cable shows the full \
-                 turns: how is it wound?",
+                "Set Up last saw the rotation at {}. Only the tilt cable shows the full turns: how \
+                 is it wound?",
                 wind_words(deg, &rest)
             ),
             choices,
         })
     }
 
-    /// Each cable wind that isn't known as the sheet opens, and what to
-    /// do (Walter 205): None when each is known or waits for a confirm.
+    /// The rotation's cable wind, when it isn't known as the sheet opens,
+    /// and what to do (Walter 205): None when it is known or waits for a
+    /// confirm. The tilt is never not known for moves (Norm 192's
+    /// follow-up ruling), so it is never told.
     pub fn wind_not_known(&self) -> Option<String> {
         let s = self.roles_kept().ok()?;
-        let rest = self.angles_from_stand(&s);
-        let mut lines = Vec::new();
-        for (role, servo) in [(Role::Rotation, &s.rotation), (Role::Tilt, &s.tilt)] {
-            let id = servo.bus_id;
-            let waits = self.bench.wind(id).is_some() || self.bench.to_confirm(id).is_some();
-            if servo.zero.is_none() || waits {
-                continue;
-            }
-            let why = servo.kept_wind().err().unwrap_or(NotKnownWhy::LostRead);
-            lines.push(match role {
-                Role::Rotation => format!(
-                    "The tilt cable's wind isn't known ({}). Rotate the head by hand back to \
-                     {rest} the way it came, with the tilt cable wrapped round nothing, then say \
-                     so.",
-                    why.words()
-                ),
-                Role::Tilt => format!(
-                    "The tilt's turns aren't known ({}). Tilt it back the way it came until the \
-                     dial faces the front, then say so.",
-                    why.words()
-                ),
-            });
+        let servo = &s.rotation;
+        let id = servo.bus_id;
+        let waits = self.bench.wind(id).is_some() || self.bench.to_confirm(id).is_some();
+        if servo.zero.is_none() || waits {
+            return None;
         }
-        (!lines.is_empty()).then(|| lines.join(" "))
+        let why = servo.kept_wind().err().unwrap_or(NotKnownWhy::LostRead);
+        let (place, button) = match s.taught_way() {
+            true => (
+                "where teaching started".to_string(),
+                "It's Where Teaching Started, Cable Unwound".to_string(),
+            ),
+            false => {
+                let rest = self.rest();
+                let button = format!("It's at {rest}, Cable Unwound");
+                (rest, button)
+            }
+        };
+        Some(format!(
+            "The tilt cable's wind isn't known ({}). Rotate the head by hand back to {place} the \
+             way it came, with the tilt cable wrapped round nothing, then press {button}.",
+            why.words()
+        ))
     }
 
     /// Where the rotation's angles are from on stand `s`: 6D, or where
