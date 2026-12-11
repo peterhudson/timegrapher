@@ -309,12 +309,19 @@ then the servos can drive the head into the stand.
   next to the set picture; never in words alone.
 
   The servos read 1 and 2. Nothing reads 3 and 4: the software knows them
-  only from a person's check against the model picture.
+  only from the visual check (below).
 - **The model**: the software's own copy of the stand's state, all four
   parts, and the 3D drawing made from it. The app, the CLI and an agent
   each keep one model per stand. **The model picture** is that drawing,
-  seen from the front, made from the state the software holds, never from
-  the state it intends or expects.
+  rendered from the state the software holds, never from the state it
+  intends or expects. It shows all four parts: both servos and both
+  manual joints, with the I mark and the pad in view. When one view
+  can't show all four, it is several views, the first from the front.
+- **The visual check**: a person looks at the real stand and at the model
+  picture, and says whether they match exactly. The app and agents never
+  use a photo of the stand to judge its state: the deployed app has no
+  one to read a photo, so agents practise the same way. The person's eyes
+  on the real stand and the model picture are the whole check.
 - **Joints set**: both manual joints are where the model has them for
   servo work. Two marks on the stand show it, one per joint:
   - **the I mark is whole**: one I, a cross bar at each end, straight
@@ -331,11 +338,13 @@ then the servos can drive the head into the stand.
   set**: the I mark is split, the cradle is off the pad, or nobody has
   looked since a manual joint was last turned. Only "joints set" lets a
   servo move.
-  Every place that asks for this check shows a picture of joints set
-  (I mark whole, cradle on the pad) beside each way they can be not
-  set: I mark split; cradle off the pad (the pad shows); and both. Photos
-  of the real stand are upright, full width, with an arrow to the I mark
-  and one to the pad, each stopping short of what it points at.
+  Every place that asks for this check shows the model picture of joints
+  set (I mark whole, cradle on the pad) beside the model pictures of each
+  way they can be not set: I mark split; cradle off the pad (the pad
+  shows); and both. A guide may add photos of a real stand to show what
+  the marks look like (upright, full width, an arrow to the I mark and
+  one to the pad, each stopping short of what it points at), but no
+  check uses a photo.
 - **Drawing the I mark** (once, in Set Up, at 6 down with the dial facing
   you, 12 at the top, and the cradle on the pad): with a marker, draw a
   capital I across the silver tube joint, half on each side of the seam,
@@ -363,8 +372,10 @@ then the servos can drive the head into the stand.
 
 **Before any servo move, every time:**
 
-1. The software shows the model picture of where the stand is now.
-2. The person looks at the stand and answers "matches" or "mismatch".
+1. The software shows the model picture of the state it holds now: both
+   servos and both manual joints, in as many views as it takes.
+2. The visual check: the person looks at the real stand and answers
+   "matches" or "mismatch".
 3. On "matches", it names where the move ends (pose, angles and full
    turns), and the move starts.
 4. After the move, it reads both servos, redraws the model from the
@@ -375,7 +386,7 @@ any of these: the app opens, the stand parks, Stop, an error, power off,
 any hand move, or the person says a manual joint was turned. An agent at
 the bench does it after every step (section 7).
 
-**Words for the model and the match:** the model, the model picture,
+**Words for the model and the match:** the model, the model picture, the visual check,
 matches, mismatch, known state, not known, joints set, joints not set.
 
 | Never | Say instead |
