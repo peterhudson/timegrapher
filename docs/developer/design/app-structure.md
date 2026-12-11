@@ -69,7 +69,7 @@ Picking a row in the list only selects it and shows its details. It never change
 
 ![The Watches view filling the window, marks 1 and 2](structure/watches-view.png)
 
-- **(1)** Where the tab row is, showing Watches. The picture is older than the tab row: it still shows the Bench | Watches switch that the tab row replaced.
+- **(1)** The tab row, with Watches on show. The picture was drawn before the tab row and still shows the Bench | Watches switch it replaced.
 - **(2)** The status bar, still showing the take running on the Bench.
 
 The view's content is the redesign in the guide's addendum, "The guide applied to Watches":
