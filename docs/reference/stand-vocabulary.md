@@ -323,6 +323,9 @@ then the servos can drive the head into the stand.
   set**: the tube line is split, the cradle is off the pad, or nobody has
   looked since a manual joint was last turned. Only "joints set" lets a
   servo move.
+  Every place that asks for this check shows both: a picture of joints
+  set (tube line whole, cradle on the pad) and a picture of joints not
+  set (tube line split, cradle off the pad with the pad showing).
 - **Drawing the tube line** (once, in Set Up, at 6D with the dial facing
   you, 12 at the top, and the cradle on the pad): draw a straight line
   with a marker across the silver tube joint, on the side you can see
