@@ -509,8 +509,13 @@ jobs:
   # The stand model built for wasm, as the model page and the blog run it
   # (#3135, spec section 6): its golden hashes in Node must equal
   # APPROVED.toml's bit for bit, as the native tests must on all three
-  # systems. Also uploads the generated page. Not a required check.
+  # systems. Also uploads the generated page. Not a required check. A
+  # one-entry matrix, as mcp-renderer is: made after `mode`.
   stand-model-wasm:
+    name: ${{ matrix.job }}
+    strategy:
+      matrix:
+        job: [stand-model-wasm]
     needs: mode
     if: *full-suite
     runs-on: ubuntu-24.04
