@@ -152,8 +152,8 @@ fn a_stop_read_twice_covers_on_null_and_gapped_seeds() {
 /// A knock masked by hand stays out of every stop's ± (#1624): with
 /// [`MASKS`] over a knock, each row's amplitude and beat error ± are
 /// within 15% of the same take's with no knock, seeds 1 to 6. A pool cut
-/// only by the time between 12H's visits, not by the take's own masks,
-/// reads the knock and widens the 6H, 3H and 9H ±s by up to 80%.
+/// by no masks at all reads the knock and widens the 3H, 6H and 9H ±s by
+/// up to 83%.
 #[test]
 fn a_knock_masked_by_hand_stays_out_of_every_stops_pm() {
     for seed in 1..=6u64 {
@@ -189,4 +189,30 @@ fn a_position_read_twice_in_the_table_keeps_its_pm() {
     let (amp, beat_error, ..) = pms(&table.rows, Position::CH);
     assert!(amp.se.is_some(), "{amp:?}");
     assert!(beat_error.se.is_some(), "{beat_error:?}");
+}
+
+/// The rate's pool is cut as the amplitude's is (Vernon on #3123): 12H
+/// read twice borrows as many rate values as 3H, read once, does; and
+/// with [`MASKS`], every row's pool holds fewer than with none, as the
+/// masked windows are left out of it.
+#[test]
+fn a_stop_read_twice_borrows_its_rate_noise_as_a_stop_read_once() {
+    let log = take(3069, false);
+    let pool = |masked: &[(f64, f64)], p: Position| {
+        let rows = rows(&log, masked, Position::H12);
+        let m = rows
+            .iter()
+            .find(|r| r.position == p)
+            .and_then(|r| r.measurement.as_ref())
+            .expect("read");
+        m.confidence.expect("a watch heard").rate_pool_values
+    };
+    assert_eq!(pool(&[], Position::H12), pool(&[], Position::H3));
+    for p in [Position::H12, Position::H3, Position::H6, Position::H9] {
+        let (with, without) = (pool(&MASKS, p), pool(&[], p));
+        assert!(
+            with < without,
+            "{p:?}: {with} with masks, {without} without"
+        );
+    }
 }
