@@ -34,6 +34,9 @@ pub(super) const TYPED_NOT_YET: &str =
 
 /// The sheet's width, points.
 const SHEET_W: f32 = 520.0;
+/// The width of a row's name and kind, points: the sheet's less the
+/// number and the ↑, ↓ and Remove buttons (Hugh 168).
+pub(super) const ROW_TEXT_W: f32 = 320.0;
 /// Add Angles…'s fields' widths, points.
 const NAME_W: f32 = 180.0;
 const ANGLE_W: f32 = 60.0;
@@ -351,17 +354,19 @@ fn sheet_body(
         .show(ui, |ui| {
             for (i, stop) in sheet.stops.iter().enumerate() {
                 ui.label(RichText::new(format!("{}", i + 1)).color(pal.text_secondary));
-                // Each on one line: a cell of the grid has no width of its
-                // own to wrap to (Walter 204).
+                // A width of their own, as a cell of the grid has none to
+                // wrap to (Walter 204): a name that fits on one line, a
+                // long typed one wrapped inside the sheet (Hugh 168).
                 ui.vertical(|ui| {
-                    ui.add(egui::Label::new(stop.label_in(names)).extend());
+                    ui.set_width(ROW_TEXT_W);
+                    ui.add(egui::Label::new(stop.label_in(names)).wrap());
                     ui.add(
                         egui::Label::new(
                             RichText::new(stop.kind_line())
                                 .small()
                                 .color(pal.text_secondary),
                         )
-                        .extend(),
+                        .wrap(),
                     );
                 });
                 if let Some(a) = row_buttons(ui, i, n, ("stop", "list")) {
@@ -449,6 +454,10 @@ fn angles_fields(ui: &mut egui::Ui, a: &mut Angles, stand: bool) -> Fields {
         ui.label("°  Rotation");
         ui.add(egui::TextEdit::singleline(&mut a.rotation).desired_width(ANGLE_W));
         ui.label("°");
+    });
+    // Its buttons on a line of their own: with them, the fields' line
+    // was wider than the sheet (Hugh 168).
+    ui.horizontal(|ui| {
         if ui
             .add_enabled(stand, egui::Button::new("Add"))
             .on_hover_text("Add these angles at the end of the list")
@@ -456,7 +465,13 @@ fn angles_fields(ui: &mut egui::Ui, a: &mut Angles, stand: bool) -> Fields {
         {
             asked = Fields::Add;
         }
-        if ui.button("Cancel").on_hover_text("Add no angles").clicked() {
+        // Not "Cancel": the sheet's Cancel, below, drops every change to
+        // the list (Hugh 168).
+        if ui
+            .button("Don't Add")
+            .on_hover_text("Close these fields and add nothing")
+            .clicked()
+        {
             asked = Fields::Cancel;
         }
     });

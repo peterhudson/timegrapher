@@ -402,7 +402,7 @@ fn the_sheet_shows_each_stop_on_one_line() {
     let ctx = crate::app::tests::themed();
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     app.edit_my_list();
-    let mut draw = |app: &mut TimegrapherApp| {
+    let draw = |app: &mut TimegrapherApp| {
         let mut out = None;
         for _ in 0..3 {
             let input = egui::RawInput {
@@ -423,7 +423,42 @@ fn the_sheet_shows_each_stop_on_one_line() {
     let sheet = app.my_list.sheet.as_mut().unwrap();
     sheet.add_position(Position::Up7h30);
     sheet.stops.push(Stop::typed("Wrist In", 3.0, 5.0).unwrap());
+    // A 60-character typed name wraps inside the sheet (Hugh 168).
+    let long = "Wrist Out, strap side down, after an hour on the wrist, flat";
+    assert_eq!(long.chars().count(), 60);
+    sheet.stops.push(Stop::typed(long, 3.0, 5.0).unwrap());
+    sheet.angles = Some(Angles::default());
     let out = draw(&mut app);
+    let texts: Vec<(String, egui::Rect)> = out
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect();
+    let at = |text: &str| {
+        (texts.iter().find(|(t, _)| t == text))
+            .unwrap_or_else(|| panic!("{text:?} not drawn"))
+            .1
+    };
+    let right = at("Edit My List").left() + SHEET_W;
+    for (t, r) in &texts {
+        assert!(
+            r.right() <= right + 0.5,
+            "{t:?} at {r:?} past the sheet's edge at {right}"
+        );
+    }
+    assert!(
+        at(long).height() > at("Wrist In").height(),
+        "the long name wrapped"
+    );
+    // The fields' button isn't a second Cancel.
+    assert!(texts.iter().any(|(t, _)| t == "Don't Add"));
+    assert_eq!(texts.iter().filter(|(t, _)| t == "Cancel").count(), 1);
     let rows = |text: &str| {
         out.shapes
             .iter()
