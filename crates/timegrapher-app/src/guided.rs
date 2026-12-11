@@ -2377,7 +2377,7 @@ pub fn pane(
     settle_s: f64,
     watch: bool,
     note: Option<&str>,
-    (card, info, shown, ready, list): (&str, bool, [bool; 3], bool, List),
+    (card, info, shown, ready, list): (&str, bool, [bool; 3], bool, (List, &str)),
 ) -> Option<Action> {
     // When the banner comes or goes (a test starts, stops or finishes),
     // the pane starts again from its top, not where it was scrolled.
@@ -2411,7 +2411,8 @@ pub fn pane(
         note,
         card,
         ready,
-        list,
+        list: list.0,
+        first: list.1,
     };
     let lines = body.lines(shown);
     let mut action = None;
@@ -2439,6 +2440,8 @@ struct Body<'a> {
     ready: bool,
     /// The list the next Positions Test runs (#3062).
     list: List,
+    /// Its first stop's name, where a test set up by New Test begins.
+    first: &'a str,
 }
 
 impl Body<'_> {
@@ -2494,7 +2497,7 @@ impl Body<'_> {
             self.test,
             self.earlier,
             (self.watch, self.saved.is_some(), self.ready),
-            self.list,
+            (self.list, self.first),
         );
         if !about.is_empty() {
             ui.add(egui::Label::new(RichText::new(about).color(pal.text_secondary)).wrap());
@@ -2726,22 +2729,26 @@ fn about_text(
     test: Option<&Test>,
     earlier: Option<&FullWind>,
     flags: (bool, bool, bool),
-) -> &'static str {
-    about_text_for(test, earlier, flags, List::Six)
+) -> std::borrow::Cow<'static, str> {
+    about_text_for(test, earlier, flags, (List::Six, "Dial Up"))
 }
 
 /// [`about_text`] naming `list`, the list the next test runs: the menu's,
-/// or with full-wind results loaded, theirs (Walter 195).
+/// or with full-wind results loaded, theirs (Walter 195), and `first`,
+/// the name of the stop a test set up by New Test begins in (Walter 204).
 fn about_text_for(
     test: Option<&Test>,
     earlier: Option<&FullWind>,
     (watch, saved, ready): (bool, bool, bool),
-    list: List,
-) -> &'static str {
-    match (test, earlier) {
+    (list, first): (List, &str),
+) -> std::borrow::Cow<'static, str> {
+    let text = match (test, earlier) {
         (None, None) if saved => "",
         (None, None) if ready => {
-            "Wind the watch, then press Start Test on the Listen card. It begins in Dial Up."
+            return format!(
+                "Wind the watch, then press Start Test on the Listen card. It begins in {first}."
+            )
+            .into();
         }
         (None, None) => match list {
             List::Six => "New Test leads you through the six positions.",
@@ -2769,7 +2776,8 @@ fn about_text_for(
                  Results for 24 Hours\u{2026} on the toolbar. \"?\" has the steps."
         }
         _ => "",
-    }
+    };
+    text.into()
 }
 
 /// How long each position settles and is measured, and how to read and

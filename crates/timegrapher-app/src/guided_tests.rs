@@ -149,7 +149,13 @@ fn drawn_with(
                     20.0,
                     false,
                     None,
-                    ("Current Position", false, [true; 3], false, List::Six),
+                    (
+                        "Current Position",
+                        false,
+                        [true; 3],
+                        false,
+                        (List::Six, "Dial Up"),
+                    ),
                 );
             });
         });
@@ -1226,7 +1232,13 @@ fn drawn_empty(info: bool) -> Vec<String> {
         };
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let card = ("Current Position", info, [true; 3], false, List::Six);
+                let card = (
+                    "Current Position",
+                    info,
+                    [true; 3],
+                    false,
+                    (List::Six, "Dial Up"),
+                );
                 pane(
                     ui, None, None, None, None, None, None, 20.0, false, None, card,
                 );
@@ -2048,7 +2060,13 @@ fn a_click_on_the_banner_never_scrolls_the_pane() {
         let mut action = None;
         let out = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let card = ("Current Position", false, [true; 3], false, List::Six);
+                let card = (
+                    "Current Position",
+                    false,
+                    [true; 3],
+                    false,
+                    (List::Six, "Dial Up"),
+                );
                 action = pane(
                     ui,
                     Some(&test),
@@ -2929,11 +2947,11 @@ fn a_ten_tests_pane_report_and_csv_agree() {
 fn the_pane_names_the_list_the_next_test_runs() {
     let none = (false, false, false);
     assert_eq!(
-        about_text_for(None, None, none, List::Ten),
+        about_text_for(None, None, none, (List::Ten, "Dial Up")),
         "New Test leads you through the ten positions."
     );
     assert_eq!(
-        about_text_for(None, None, none, List::Six),
+        about_text_for(None, None, none, (List::Six, "Dial Up")),
         "New Test leads you through the six positions."
     );
     let mut t = Test::of_list(List::Ten);
@@ -2947,7 +2965,7 @@ fn the_pane_names_the_list_the_next_test_runs() {
     };
     let full = t.kept(&about).expect("a Positions Test keeps its results");
     assert_eq!(
-        about_text_for(None, Some(&full), none, List::Six),
+        about_text_for(None, Some(&full), none, (List::Six, "Dial Up")),
         "Start Test runs the ten positions again and sets them against these results."
     );
 }

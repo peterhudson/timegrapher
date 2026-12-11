@@ -105,7 +105,13 @@ fn drawn_along(
                     20.0,
                     true,
                     None,
-                    ("Current Position", false, [true; 3], false, List::Six),
+                    (
+                        "Current Position",
+                        false,
+                        [true; 3],
+                        false,
+                        (List::Six, "Dial Up"),
+                    ),
                 );
             });
         }));
@@ -346,7 +352,13 @@ fn the_lane_worked_on_is_lit_in_every_chart() {
                         20.0,
                         true,
                         None,
-                        ("Current Position", false, [true; 3], false, List::Six),
+                        (
+                            "Current Position",
+                            false,
+                            [true; 3],
+                            false,
+                            (List::Six, "Dial Up"),
+                        ),
                     );
                 });
             }));

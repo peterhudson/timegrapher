@@ -69,13 +69,19 @@ fn a_my_list_test_runs_and_keeps_its_stops() {
     assert!(half.full.is_some());
     let none = (false, false, false);
     assert_eq!(
-        about_text_for(None, Some(&full), none, List::Six),
+        about_text_for(None, Some(&full), none, (List::Six, "Dial Up")),
         "Start Test runs the same stops again, in the same order, and sets them against these \
          results."
     );
     assert_eq!(
-        about_text_for(None, None, none, List::Mine),
+        about_text_for(None, None, none, (List::Mine, "Crown Up")),
         "New Test leads you through the stops of My List."
+    );
+    // Set up by New Test, it names the stop the test begins in (Walter
+    // 204).
+    assert_eq!(
+        about_text_for(None, None, (true, false, true), (List::Mine, "Crown Up")),
+        "Wind the watch, then press Start Test on the Listen card. It begins in Crown Up."
     );
 
     // The six and ten keep no stops, as every file before.

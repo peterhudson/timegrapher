@@ -479,6 +479,20 @@ impl TimegrapherApp {
         }
     }
 
+    /// The name of the stop the next Positions Test begins in: its
+    /// list's first, My List's too (Walter 204). Empty where My List
+    /// can't run, as no test is set up then.
+    pub(super) fn next_first_stop(&self) -> &'static str {
+        let names = self.position_names;
+        let first = match self.next_list().0 {
+            guided::List::Mine => {
+                guided::Test::of_stops(&self.my_list.stops).and_then(|t| t.order().first().copied())
+            }
+            list => list.order().first().copied(),
+        };
+        first.map_or("", |p| p.name_in(names))
+    }
+
     /// The Positions menu's button: the next list's 6 or 10, My List with
     /// the count of the stops it runs: a running test's, a 24 hour half's
     /// kept stops, else My List's now (Hugh 168).
@@ -1005,7 +1019,7 @@ impl TimegrapherApp {
                 self.bench.panes_view.positions_info,
                 self.bench.panes_view.positions_series,
                 self.ready_test() == Some(NewTake::Positions),
-                self.next_list().0,
+                (self.next_list().0, self.next_first_stop()),
             ),
         );
         if let Some(action) = action {

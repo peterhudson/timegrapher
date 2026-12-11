@@ -392,3 +392,72 @@ fn my_list_says_why_it_cant_run_in_the_status_bar() {
     m.stops = vec![Stop::typed("Wrist Out", 30.0, 90.0).unwrap()];
     assert_eq!(m.lack(), Some(Lack::Typed));
 }
+
+/// Each row of Edit My List shows its stop's name on one line and its
+/// kind on the line under it, never wrapped, rows added while the sheet
+/// is open too (Walter 204: from an empty list, Add a Position ›
+/// Crown Up).
+#[test]
+fn the_sheet_shows_each_stop_on_one_line() {
+    let ctx = crate::app::tests::themed();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.edit_my_list();
+    let mut draw = |app: &mut TimegrapherApp| {
+        let mut out = None;
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 820.0),
+                )),
+                ..Default::default()
+            };
+            out = Some(ctx.run(input, |ctx| app.my_list_dialog(ctx)));
+        }
+        out.unwrap()
+    };
+    draw(&mut app);
+    let sheet = app.my_list.sheet.as_mut().unwrap();
+    sheet.add_position(Position::CrownUp);
+    draw(&mut app);
+    let sheet = app.my_list.sheet.as_mut().unwrap();
+    sheet.add_position(Position::Up7h30);
+    sheet.stops.push(Stop::typed("Wrist In", 3.0, 5.0).unwrap());
+    let out = draw(&mut app);
+    let rows = |text: &str| {
+        out.shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => Some(t.galley.rows.len()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{text:?} not drawn"))
+    };
+    for text in [
+        "Crown Up (CU, 3H)",
+        "7:30 Up (7H30)",
+        "Wrist In",
+        "Position",
+        "Typed: tilt 3°, rotation 5°",
+    ] {
+        assert_eq!(rows(text), 1, "{text:?} on one line");
+    }
+}
+
+/// The ready line names the stop the next test begins in: My List's
+/// first, or Dial Up for the six and ten (Walter 204).
+#[test]
+fn the_next_test_begins_in_its_lists_first_stop() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    assert_eq!(app.next_first_stop(), "Dial Up");
+    app.bench.test.positions_list = guided::List::Ten;
+    assert_eq!(app.next_first_stop(), "Dial Up");
+    app.my_list.stops = [Position::CrownUp, Position::DialUp, Position::Up7h30]
+        .iter()
+        .map(|p| p.core().into())
+        .collect();
+    app.bench.test.positions_list = guided::List::Mine;
+    assert_eq!(app.next_first_stop(), "Crown Up");
+    app.my_list.stops = vec![Stop::typed("Wrist In", 3.0, 5.0).unwrap()];
+    assert_eq!(app.next_first_stop(), "");
+}

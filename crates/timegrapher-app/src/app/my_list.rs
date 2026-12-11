@@ -351,12 +351,17 @@ fn sheet_body(
         .show(ui, |ui| {
             for (i, stop) in sheet.stops.iter().enumerate() {
                 ui.label(RichText::new(format!("{}", i + 1)).color(pal.text_secondary));
+                // Each on one line: a cell of the grid has no width of its
+                // own to wrap to (Walter 204).
                 ui.vertical(|ui| {
-                    ui.label(stop.label_in(names));
-                    ui.label(
-                        RichText::new(stop.kind_line())
-                            .small()
-                            .color(pal.text_secondary),
+                    ui.add(egui::Label::new(stop.label_in(names)).extend());
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(stop.kind_line())
+                                .small()
+                                .color(pal.text_secondary),
+                        )
+                        .extend(),
                     );
                 });
                 if let Some(a) = row_buttons(ui, i, n, ("stop", "list")) {
