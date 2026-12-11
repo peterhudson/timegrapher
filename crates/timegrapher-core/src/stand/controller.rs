@@ -12,6 +12,12 @@
 //! middle of the gap with the servo's own recentring (the ST table,
 //! address 40, "calibrate any current position to 2048"), after which no
 //! move crosses it. Set Up does that once a servo's limits are known.
+//!
+//! **Following** (#3099, [`super::wind`]). Every servo named by
+//! [`Controller::follow`] is followed for as long as the controller is
+//! open: each read of its position goes through its [`Follower`], the
+//! other servos are read at each poll of a move, and an owner with
+//! nothing to do calls [`Controller::follow_now`] each [`ARRIVAL_POLL`].
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -20,6 +26,7 @@ use std::time::{Duration, Instant};
 use super::feetech::{self, Bus, Torque, MAX_POSITION};
 use super::geometry::{self, Axis, Move, PlanError, Reading};
 use super::port::{self, ControllerInfo, PortError, Stream};
+use super::wind::Follower;
 
 /// How often a moving servo is asked whether it has arrived.
 pub(crate) const ARRIVAL_POLL: Duration = Duration::from_millis(20);
@@ -159,6 +166,52 @@ pub(crate) struct Controller {
     /// didn't finish: written back, not read afresh, on the next try, as
     /// the one read then may be the recentre's (Norm 174 on #3052).
     kept: Vec<(u8, u16)>,
+    /// The servos followed ([`Controller::follow`]), each with its
+    /// follower once it has been read.
+    followed: Vec<(u8, Option<Follower>)>,
+    /// The move under way: the servo, the count it started from and its
+    /// goal.
+    driving: Option<(u8, u16, u16)>,
+    clock: Clock,
+}
+
+/// The time reads are taken at. In this crate's tests it moves only at
+/// each pause of the controller ([`Controller::pause`]) and when a test
+/// lets time pass ([`Controller::skip`]), so a test follows a hand turn at
+/// a speed it chooses and no loaded test runner makes a gap.
+#[derive(Debug)]
+struct Clock {
+    #[cfg(not(test))]
+    start: Instant,
+    #[cfg(test)]
+    now: Duration,
+}
+
+impl Clock {
+    fn new() -> Self {
+        Clock {
+            #[cfg(not(test))]
+            start: Instant::now(),
+            #[cfg(test)]
+            now: Duration::ZERO,
+        }
+    }
+
+    /// The time now, without moving it.
+    fn peek(&self) -> Duration {
+        #[cfg(not(test))]
+        return self.start.elapsed();
+        #[cfg(test)]
+        self.now
+    }
+
+    /// A pause of `d` passed.
+    fn paused(&mut self, _d: Duration) {
+        #[cfg(test)]
+        {
+            self.now += _d;
+        }
+    }
 }
 
 impl Controller {
@@ -169,7 +222,97 @@ impl Controller {
             stop: None,
             left: Vec::new(),
             kept: Vec::new(),
+            followed: Vec::new(),
+            driving: None,
+            clock: Clock::new(),
         }
+    }
+
+    /// Follow the servos on `ids` from now on, as well as any followed
+    /// already.
+    pub(crate) fn follow(&mut self, ids: &[u8]) {
+        for &id in ids {
+            if !self.followed.iter().any(|f| f.0 == id) {
+                self.followed.push((id, None));
+            }
+        }
+    }
+
+    /// Read every servo followed, but `but`: an owner with nothing else to
+    /// do calls this each [`ARRIVAL_POLL`]. A read that fails is a read
+    /// missed: following lapses only once [`super::wind::FOLLOW_GAP_MAX`]
+    /// passes without a good one.
+    pub(crate) fn follow_now(&mut self) {
+        self.follow_but(None);
+    }
+
+    fn follow_but(&mut self, but: Option<u8>) {
+        let ids: Vec<u8> = (self.followed.iter())
+            .map(|f| f.0)
+            .filter(|id| Some(*id) != but)
+            .collect();
+        for id in ids {
+            let _ = self.read(id);
+        }
+    }
+
+    /// Wait `d`, reading every servo followed each [`ARRIVAL_POLL`].
+    pub(crate) fn wait(&mut self, d: Duration) {
+        let started = Instant::now();
+        while let Some(left) = d.checked_sub(started.elapsed()) {
+            self.pause(left.min(ARRIVAL_POLL));
+            self.follow_now();
+        }
+    }
+
+    /// Sleep `d`, which the clock reads take their time from sees too.
+    fn pause(&mut self, d: Duration) {
+        std::thread::sleep(d);
+        self.clock.paused(d);
+    }
+
+    /// The servo on `id`'s followed counts and their epoch, if it is
+    /// followed now: read, and with no gap since.
+    pub(crate) fn followed(&self, id: u8) -> Option<(u32, i64)> {
+        let t = self.clock.peek();
+        let f = self.followed.iter().find(|f| f.0 == id)?.1.as_ref()?;
+        (!f.lapsed(t)).then(|| (f.epoch(), f.counts()))
+    }
+
+    /// The followed servo on `id`, if it has been read.
+    fn follower(&mut self, id: u8) -> Option<&mut Follower> {
+        self.followed.iter_mut().find(|f| f.0 == id)?.1.as_mut()
+    }
+
+    /// Following of the servo on `id` is lost: the next read starts again.
+    pub(crate) fn lose(&mut self, id: u8) {
+        if let Some(f) = self.follower(id) {
+            f.lose();
+        }
+    }
+
+    /// A good read of `raw` from the servo on `id`, for its follower.
+    fn note(&mut self, id: u8, raw: u16) {
+        let driving = self.driving.filter(|d| d.0 == id);
+        let Some(slot) = self.followed.iter_mut().find(|f| f.0 == id) else {
+            return;
+        };
+        let t = self.clock.peek();
+        match (&mut slot.1, driving) {
+            (None, _) => slot.1 = Some(Follower::start(raw, t)),
+            (Some(f), Some((_, from, goal))) => {
+                f.driven(raw, t, from, goal);
+            }
+            (Some(f), None) => {
+                f.read(raw, t);
+            }
+        }
+    }
+
+    /// Time passes with no read: as if `d` went by (tests).
+    #[cfg(test)]
+    pub(crate) fn skip(&mut self, d: Duration) {
+        self.clock.now += d;
     }
 
     /// From now on, a move stops where the servo is, its torque off, once
@@ -220,10 +363,12 @@ impl Controller {
     /// The raw count the servo on `id` reads, 0 to 4095. Moves nothing.
     pub(crate) fn read(&mut self, id: u8) -> Result<u16> {
         let value = self.again(|b| b.present_position(id))?.value;
-        u16::try_from(value)
+        let raw = u16::try_from(value)
             .ok()
             .filter(|v| *v <= MAX_POSITION)
-            .ok_or(ControlError::BadReading { id, value })
+            .ok_or(ControlError::BadReading { id, value })?;
+        self.note(id, raw);
+        Ok(raw)
     }
 
     /// Whether the servo on `id` has its torque on, and the fault bits it
@@ -296,7 +441,8 @@ impl Controller {
         let started = Instant::now();
         let mut last = self.read(id)?;
         loop {
-            std::thread::sleep(ARRIVAL_POLL);
+            self.pause(ARRIVAL_POLL);
+            self.follow_but(Some(id));
             let now = self.read(id)?;
             if now == last || started.elapsed() > SAG_WAIT {
                 return Ok(now);
@@ -317,6 +463,15 @@ impl Controller {
         };
         self.again(|b| b.set_goal_speed(id, speed))?;
         self.again(|b| b.set_goal_position(id, present))?;
+        self.driving = Some((id, present, goal));
+        let driven = self.drive_to(id, goal);
+        self.driving = None;
+        driven
+    }
+
+    /// [`Controller::drive`] from the torque on: its reads are on the
+    /// move's way ([`Follower::driven`]).
+    fn drive_to(&mut self, id: u8, goal: u16) -> Result<()> {
         self.again(|b| b.set_torque(id, Torque::On))?;
         self.again(|b| b.set_goal_position(id, goal))?;
         let started = Instant::now();
@@ -326,6 +481,7 @@ impl Controller {
             // so a flag read before the servo starts isn't taken for arrival.
             let moving = self.again(|b| b.is_moving(id))?.value;
             let now = self.read(id)?;
+            self.follow_but(Some(id));
             if !moving && last == Some(now) {
                 return Ok(());
             }
@@ -336,7 +492,7 @@ impl Controller {
             if started.elapsed() > MOVE_TIMEOUT {
                 return Err(ControlError::NotArrived { id });
             }
-            std::thread::sleep(ARRIVAL_POLL);
+            self.pause(ARRIVAL_POLL);
         }
     }
 
@@ -370,6 +526,9 @@ impl Controller {
         let mut tries = 1;
         while let Err(e) = self.bus.forget_turns(id, correction) {
             if tries == FORGET_TRIES {
+                // The reading may have moved with a correction not put
+                // back: its counts can't be followed through that.
+                self.lose(id);
                 return Err(e.into());
             }
             tries += 1;
@@ -463,11 +622,25 @@ impl Controller {
             self.turns_known(id)?;
         }
         let raw = self.read(id)?;
-        let value = self.bus.centre_here(id)?.value;
-        let mid = u16::try_from(value)
-            .ok()
-            .filter(|v| *v <= MAX_POSITION)
-            .ok_or(ControlError::BadReading { id, value })?;
+        let centred = self.bus.centre_here(id).map_err(ControlError::from);
+        let mid = centred.and_then(|a| {
+            u16::try_from(a.value)
+                .ok()
+                .filter(|v| *v <= MAX_POSITION)
+                .ok_or(ControlError::BadReading { id, value: a.value })
+        });
+        let mid = match mid {
+            Ok(mid) => mid,
+            // It may have recentred without its answer coming back: its
+            // counts can't be followed through that.
+            Err(e) => {
+                self.lose(id);
+                return Err(e);
+            }
+        };
+        if let Some(f) = self.follower(id) {
+            f.shift(i32::from(mid) - i32::from(raw));
+        }
         // A recentre clears the servo's turn count too (#3056).
         self.leave(id, mid);
         Ok((raw, mid))

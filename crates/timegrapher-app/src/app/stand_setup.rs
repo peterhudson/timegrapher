@@ -68,6 +68,14 @@ enum Ask {
     /// Finish a stand built differently: keep its limits, put each seam
     /// in its gap.
     FinishTaught(PositionNames),
+    /// The person says the stand looks as its kept cable wind says.
+    ConfirmWind,
+    /// The person turned the stand by hand to 6D (or where teaching
+    /// started), the tilt cable unwound.
+    ConfirmZero,
+    /// The person turned the rotation by hand until the tilt cable is
+    /// just taut: keep that as its reach that way (#3099).
+    Reach,
 }
 
 /// What the thread answers: the stand opened (its two servos), or the
@@ -90,6 +98,12 @@ enum Answer {
     At(Option<[f64; 2]>),
     /// The positions to teach, each saved or not yet.
     Taught(Vec<TaughtRow>),
+    /// What the person is asked to confirm of the kept cable wind, if
+    /// anything (#3099).
+    Confirm(Option<String>),
+    /// The rotation's reach recorded so far, anticlockwise then
+    /// clockwise from 6D.
+    Reached(Result<[Option<f64>; 2], String>),
 }
 
 /// What the thread is doing now.
@@ -110,6 +124,8 @@ enum Busy {
     Starting,
     /// Saving where the stand stands as this position.
     Saving(Position),
+    Confirming,
+    Reaching,
 }
 
 /// The sheet's step.
@@ -184,6 +200,12 @@ pub(crate) struct StandSetup {
     differently: bool,
     /// The positions to teach, each saved or not yet.
     taught: Vec<TaughtRow>,
+    /// What the person is asked to confirm of the kept cable wind, until
+    /// they do (#3099).
+    confirm: Option<String>,
+    /// The rotation's reach, anticlockwise then clockwise from 6D, as
+    /// far as it is recorded (#3099).
+    pub(super) reach: [Option<f64>; 2],
 }
 
 /// The sheet's width, and the drawing's heights in it: the tallest that
@@ -225,7 +247,7 @@ const DONE_HINT: &str = "Close Set Up. The stand is set up.";
 /// The thread that holds the stand's controller while the sheet is open.
 fn run(
     id: StandId,
-    name: String,
+    (name, names): (String, PositionNames),
     asks: Receiver<Ask>,
     answers: Sender<Answer>,
     stop: Arc<AtomicBool>,
@@ -247,9 +269,32 @@ fn run(
         limits: s.kept_limits(),
     });
     let _ = answers.send(Answer::WasTaught(s.is_taught()));
+    let _ = answers.send(Answer::Confirm(s.wind_to_confirm(names)));
+    let kept = s.kept_reach().map_or([None; 2], |r| r.map(Some));
+    let _ = answers.send(Answer::Reached(Ok(kept)));
     let _ = answers.send(Answer::Opened(Ok(s.servos())));
     ctx.request_repaint();
-    for ask in asks {
+    let mut at = s.angles();
+    loop {
+        // Waiting for the person, the stand is read every tick, so a hand
+        // turn is followed through every full turn (#3099).
+        let ask = match asks.recv_timeout(setup::FOLLOW_EVERY) {
+            Ok(ask) => ask,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Err(e) = s.tick() {
+                    applog::info(&format!("stand set up: {e}"));
+                }
+                if s.angles() != at {
+                    at = s.angles();
+                    if answers.send(Answer::At(at)).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
         let answer = match ask {
             Ask::Show(bus_id) => Answer::Done(s.show(bus_id)),
             Ask::KeepRoles(r) => Answer::Done(s.keep_roles(r)),
@@ -267,7 +312,11 @@ fn run(
             Ask::BuiltDifferently => Answer::Done(s.built_differently()),
             Ask::Teach(p) => Answer::Done(s.teach(p)),
             Ask::FinishTaught(names) => Answer::Finished(s.finish_taught(names)),
+            Ask::ConfirmWind => Answer::Done(s.confirm_wind()),
+            Ask::ConfirmZero => Answer::Done(s.confirm_zero()),
+            Ask::Reach => Answer::Reached(s.reach_here()),
         };
+        at = s.angles();
         if answers.send(answer).is_err()
             || answers.send(Answer::At(s.angles())).is_err()
             || answers.send(Answer::Taught(s.taught())).is_err()
@@ -295,13 +344,18 @@ fn roles_fault_words(f: RolesFault) -> String {
 impl StandSetup {
     /// Open stand `id`, titled `title`: the thread opens its controller
     /// now.
-    fn open(ctx: &egui::Context, id: StandId, title: String, name: String) -> StandSetup {
+    fn open(
+        ctx: &egui::Context,
+        id: StandId,
+        title: String,
+        (name, names): (String, PositionNames),
+    ) -> StandSetup {
         let (mut sheet, asked, answered) = StandSetup::new(title);
         sheet.id = Some(id.clone());
         let (stop, ctx) = (Arc::clone(&sheet.stop), ctx.clone());
         std::thread::Builder::new()
             .name("stand set up".into())
-            .spawn(move || run(id, name, asked, answered, stop, ctx))
+            .spawn(move || run(id, (name, names), asked, answered, stop, ctx))
             .ok();
         sheet
     }
@@ -333,6 +387,8 @@ impl StandSetup {
             missed: Vec::new(),
             differently: false,
             taught: Vec::new(),
+            confirm: None,
+            reach: [None; 2],
         };
         (sheet, asked, answered)
     }
@@ -406,6 +462,20 @@ impl StandSetup {
                     self.taught = rows;
                     self.busy = was;
                 }
+                Answer::Confirm(words) => {
+                    self.confirm = words;
+                    self.busy = was;
+                }
+                Answer::Reached(Ok(reach)) => {
+                    self.reach = reach;
+                    self.busy = if was == Some(Busy::Reaching) {
+                        None
+                    } else {
+                        was
+                    };
+                    self.fault = None;
+                }
+                Answer::Reached(Err(e)) => self.refusal(&e),
                 Answer::Opened(Err(e)) => {
                     self.fault = Some(format!("Couldn't open the stand: {e}."))
                 }
@@ -434,6 +504,7 @@ impl StandSetup {
                 self.ask(Ask::Outside, Busy::Looking)
             }
             Some(Busy::Returning(role, seen)) => self.returned(role, seen),
+            Some(Busy::Confirming) => self.confirm = None,
             _ => {}
         }
     }
@@ -627,7 +698,8 @@ impl TimegrapherApp {
         let named = self.stand_name(&id).unwrap_or_else(|| "Stand".into());
         let title = format!("Set Up {named} · {}", self.station_title(i));
         applog::info(&format!("{title}: {}", id.detail()));
-        self.stands.setup = Some(StandSetup::open(ctx, id, title, named));
+        let names = self.position_names;
+        self.stands.setup = Some(StandSetup::open(ctx, id, title, (named, names)));
     }
 
     /// The name the last look gave stand `id`, if it found it.
@@ -681,6 +753,7 @@ impl TimegrapherApp {
             ui.label(RichText::new(&s.title).font(theme::semibold(16.0)));
             steps_line(ui, s.step, s.differently);
             ui.add_space(4.0);
+            confirm_line(ui, s, names);
             match s.step {
                 Step::Outside => outside_step(ui, s, names),
                 Step::Motors(n) => motors(ui, s, n, &copies),
@@ -739,6 +812,44 @@ impl TimegrapherApp {
             self.stand_set_up(&id, false);
         }
     }
+}
+
+/// Asked when the sheet opens, while the person hasn't answered (#3099,
+/// Norm 192 section 3): the kept cable wind agrees with where the servos
+/// read, but another turn is within reach, so the person says whether the
+/// stand looks like that, or turns it by hand to 6D and says so.
+fn confirm_line(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionNames) {
+    let Some(words) = s.confirm.clone() else {
+        return;
+    };
+    let rest = setup::rest_name(names);
+    ui.add(
+        egui::Label::new(format!(
+            "Set Up last saw the stand at {words}. Does it look like that?"
+        ))
+        .wrap(),
+    );
+    let idle = s.busy.is_none() && s.servos.is_some();
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(idle, theme::secondary(ui, "It Looks Like That"))
+            .on_hover_text("Go on from the turns Set Up kept")
+            .clicked()
+        {
+            s.ask(Ask::ConfirmWind, Busy::Confirming);
+        }
+        let unwound = format!("It's at {rest}, Cable Unwound");
+        if ui
+            .add_enabled(idle, theme::secondary(ui, &unwound))
+            .on_hover_text(format!(
+                "You turned it by hand to {rest}, with the tilt cable wrapped round nothing"
+            ))
+            .clicked()
+        {
+            s.ask(Ask::ConfirmZero, Busy::Confirming);
+        }
+    });
+    ui.add_space(4.0);
 }
 
 /// The steps across the top, the one shown in the text colour, those

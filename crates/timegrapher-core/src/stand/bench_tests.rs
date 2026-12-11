@@ -64,6 +64,8 @@ fn bench(bus: &SharedSim, stands: Vec<StandSettings>, store: Option<PathBuf>) ->
         stands,
         store,
         store_error: None,
+        wound: Vec::new(),
+        confirms: Vec::new(),
     }
 }
 

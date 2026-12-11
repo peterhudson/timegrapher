@@ -206,6 +206,7 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
             }
         });
     jog_controls(ui, s, &jogs(names));
+    reach_line(ui, s, idle);
     let limits = s.ends.limits();
     let said = match limits.map(|l| reach(&l, names)) {
         None => vec!["Type a number of degrees for each limit.".to_string()],
@@ -233,6 +234,32 @@ pub(super) fn limits_step(ui: &mut egui::Ui, s: &mut StandSetup, names: Position
         if let Some(l) = ok {
             s.ask(Ask::Finish(l, names), Busy::Finishing);
         }
+    }
+}
+
+/// Reach (#3099, Norm 192 section 2): the person turns the rotation by
+/// hand each way until the tilt cable is just taut and presses Reach
+/// Here; Finish needs both. The words say what is kept so far.
+fn reach_line(ui: &mut egui::Ui, s: &mut StandSetup, idle: bool) {
+    let pal = theme::pal(ui);
+    let way = |d: Option<f64>| d.map_or("not yet".to_string(), |d| format!("{d:.0}°"));
+    let words = format!(
+        "Rotation reach: anticlockwise {}, clockwise {}. Turn the stand by hand \
+         until the tilt cable is just taut, then press Reach Here; do it both ways.",
+        way(s.reach[0]),
+        way(s.reach[1])
+    );
+    let words = RichText::new(words).size(12.0).color(pal.text_secondary);
+    ui.add(egui::Label::new(words).wrap());
+    if ui
+        .add_enabled(
+            idle && s.angles.is_some(),
+            theme::secondary(ui, "Reach Here"),
+        )
+        .on_hover_text("Keep where the rotation is now as how far it reaches that way")
+        .clicked()
+    {
+        s.ask(Ask::Reach, Busy::Reaching);
     }
 }
 

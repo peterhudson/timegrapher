@@ -619,6 +619,11 @@ pub struct Bench {
     store: Option<PathBuf>,
     /// Why the store file can't be read, if it can't.
     store_error: Option<String>,
+    /// The cable winds followed ([`kept`]).
+    wound: Vec<kept::Wound>,
+    /// Cable winds that wait for the person's confirm: the servo and its
+    /// counts from the zero.
+    confirms: Vec<(u8, i32)>,
 }
 
 impl Bench {
@@ -630,7 +635,7 @@ impl Bench {
         let info = pick(&infos, which)?;
         let (store, s, store_error) = load_store();
         let ctl = Controller::open(&info).map_err(|e| e.to_string())?;
-        Ok(Bench {
+        let mut bench = Bench {
             stands: s
                 .stands
                 .into_iter()
@@ -640,7 +645,11 @@ impl Bench {
             ctl,
             store,
             store_error,
-        })
+            wound: Vec::new(),
+            confirms: Vec::new(),
+        };
+        bench.follow_stands();
+        Ok(bench)
     }
 
     /// A bench on the controller `info` reached through `ctl`, with the
@@ -654,9 +663,28 @@ impl Bench {
             stands: Vec::new(),
             store: None,
             store_error: None,
+            wound: Vec::new(),
+            confirms: Vec::new(),
         };
         b.reload(store);
         b
+    }
+
+    /// Follow the servos on `ids` from now on.
+    pub(super) fn ctl_follow(&mut self, ids: &[u8]) {
+        self.ctl.follow(ids);
+    }
+
+    /// Wait `d`, following every servo, and keep any cable wind that moved.
+    pub(super) fn wait(&mut self, d: Duration) {
+        self.ctl.wait(d);
+        let _ = self.keep_winds(false);
+    }
+
+    /// The controller, for a test to let time pass on it.
+    #[cfg(test)]
+    pub(super) fn controller(&mut self) -> &mut Controller {
+        &mut self.ctl
     }
 
     /// Read the stands kept for this controller again from the store file
@@ -782,7 +810,10 @@ impl Bench {
         let (role, axis) = self.axis(id);
         let moved = mv.travel_counts != 0;
         let to_raw = if moved {
-            self.ctl.run(id, mv, pace).map_err(control)?
+            self.before_move(id, mv.travel_counts)?;
+            let ran = self.ctl.run(id, mv, pace).map_err(control);
+            self.after_move(id)?;
+            ran?
         } else {
             from_raw
         };
@@ -900,6 +931,7 @@ impl Bench {
             // The servo may have recentred without its answer coming back:
             // its counts can't be trusted, so they are dropped (Felix 38).
             Err(e) => {
+                self.wind_lost(id);
                 self.update_kept(|s| s.forget(id))?;
                 Err(format!(
                     "{}, so the stand no longer knows where 6D is, nor its limits: set it up \
@@ -974,9 +1006,11 @@ impl Bench {
         if shift != 0 {
             self.shift_kept(id, shift)?;
         }
+        self.after_move(id)?;
         // A failed step may have come after a recentring the servo made but
         // never answered: its counts can't be trusted, so they are dropped.
         if let Err(e) = centred {
+            self.wind_lost(id);
             self.update_kept(|s| s.forget(id))?;
             return Err(format!(
                 "{}, so the stand no longer knows where 6D is, nor its limits: set it up \
@@ -1018,6 +1052,33 @@ impl Bench {
     /// test's turns are: the rotation turns only with the tilt at 0, and
     /// every move is planned before any is made, so a refusal moves
     /// nothing.
+    /// [`turn::ordered_move`] with each servo's way to its angle kept
+    /// before anything moves (#3099): a refusal moves nothing, and the
+    /// moves kept are cleared after. `raws` are the tilt's then the
+    /// rotation's readings.
+    fn kept_ordered_move(
+        &mut self,
+        stand: &Stand,
+        ids: Ids,
+        raws: [u16; 2],
+        to: Angles,
+    ) -> Result<Result<Vec<Leg>, Refused>, String> {
+        let ways = [
+            (Role::Tilt, raws[0], to.tilt_deg),
+            (Role::Rotation, raws[1], to.rotation_deg),
+        ];
+        for (role, raw, deg) in ways {
+            if let Ok(mv) = stand.axis(role).plan(raw, deg) {
+                self.before_move(ids.of(role), mv.travel_counts)?;
+            }
+        }
+        let legs = turn::ordered_move(&mut self.ctl, stand, ids, to);
+        for id in [ids.tilt, ids.rotation] {
+            self.after_move(id)?;
+        }
+        Ok(legs)
+    }
+
     pub fn move_to(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {
         self.need_store()?;
         let s = self.stand_for(id)?.clone();
@@ -1106,7 +1167,8 @@ impl Bench {
                 )
             }
         };
-        let legs = turn::ordered_move(&mut self.ctl, &stand, ids, to).map_err(|e| match e {
+        let legs = self.kept_ordered_move(&stand, ids, raws, to)?;
+        let legs = legs.map_err(|e| match e {
             Refused::Plan(role, e) => refusal(role, e),
             Refused::Seam(role) => {
                 seam_refusal(ids.of(role), Some(stand.axis(role)), raw_of(role), 0.0)
@@ -1242,7 +1304,7 @@ impl Bench {
         let mut last = Vec::new();
         for n in 0..times {
             if n > 0 {
-                std::thread::sleep(WIGGLE_PAUSE);
+                self.ctl.wait(WIGGLE_PAUSE);
             }
             let start = if n == 0 { first } else { self.read_one(id)? };
             let there = match &axis {
@@ -1328,6 +1390,9 @@ fn pick(infos: &[ControllerInfo], which: Option<&str>) -> Result<ControllerInfo,
         },
     }
 }
+
+#[path = "bench_kept.rs"]
+mod kept;
 
 #[cfg(test)]
 #[path = "bench_tests.rs"]
