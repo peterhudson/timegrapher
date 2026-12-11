@@ -249,42 +249,43 @@ An agent gives a person the name in that person's Position Names setting
 
 ## 7. Giving a step at the bench
 
-When a person moves the stand by hand or watches it move:
+**The servos move only under power, from jog controls, like a CNC
+pendant.** No one turns a servo by hand: back-driving it strains its
+gears, and a turn the software did not command can go unfollowed. The app
+never asks for it. The only parts a person turns by hand are the manual
+joints (section 8). When a person jogs the stand or watches it move:
 
 1. **One physical step per message.** Never a list of moves.
-2. **Name the part** to hold and the part that moves: "Hold the tilt
-   servo and rotate the head" or "Hold the tilt servo's body and turn its
-   bracket". A hand tilt step never says to turn the silver tube or the
-   cradle: those turn the manual joints, which no servo follows.
+2. **Name the control and the axis**: "Jog the rotation" or "Jog the
+   tilt", never "turn the head".
 3. **Give the direction from the front**, in this page's words, and **how
-   far** as a pose or an angle: "Rotate the head clockwise, as seen from the
-   front, until the watch reaches 3 down: 3 at the bottom, clamp at the
-   bottom."
+   far** as a pose or an angle: "Jog the rotation clockwise, as seen from
+   the front, until the watch reaches 3 down: 3 at the bottom, clamp at
+   the bottom."
 4. **Say what they should see** when the step is done, and the one word to
    reply with.
 5. **A rotation step names the tilt cable**: "stop if the tilt cable
    pulls or starts to wrap round the riser or the controller cable".
-6. **The positions are followed all the time** while a hand moves the
-   stand (read often enough that no hand turn between two reads comes near
-   half a turn). An angle, a full turn count or a limit is never worked
-   out from where a move ended.
+6. **The positions are followed all the time** while the stand moves. An
+   angle, a full turn count or a limit is never worked out from where a
+   move ended.
 7. **Read it back** after each step as an angle with its full turns, in
    these words, **with the model picture** of that read-back (section 8),
    and stop if it is not what the step asked for.
-8. **Check the match** (section 8): the person compares the stand with the
-   picture and replies "matches" or "mismatch". The next step waits for
-   "matches".
+8. **The visual check** (section 8): the person compares the stand with
+   the model picture and replies "matches" or "mismatch". The next step
+   waits for "matches".
 
 A step in full:
 
-> Step 3 of 9. Hold the tilt servo's black body and rotate the head
-> clockwise, as seen from the front, a quarter turn, until 3 is at the
-> bottom and the clamp is at the bottom. You should see the dial still
-> facing you with 12 on your right. Reply "3 down".
+> Step 3 of 9. Jog the rotation clockwise, as seen from the front, a
+> quarter turn, until 3 is at the bottom and the clamp is at the bottom.
+> You should see the dial still facing you with 12 on your right. Reply
+> "3 down".
 
 and the read-back:
 
-> Read: rotation +91°, 0 full turns, tilt 0°, joints set. That is 3 down.
+> Read: rotation +90°, 0 full turns, tilt 0°, joints set. That is 3 down.
 > [model picture] Does the stand match the picture? Reply "matches" or
 > "mismatch".
 
