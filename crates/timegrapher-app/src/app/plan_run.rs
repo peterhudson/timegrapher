@@ -76,6 +76,13 @@ pub(super) struct Running {
 }
 
 impl Running {
+    /// Whether the plan runs at `now`: a step under way or still to
+    /// come, Stop Plan not pressed.
+    fn runs_at(&self, now: f64) -> bool {
+        self.stopping.is_none()
+            && (self.doing.is_some() || plan::next(&self.run, now) != Next::Done)
+    }
+
     /// Why the plan stopped on its own, once noted; none for Stop Plan.
     pub(super) fn stopped_why(&self) -> Option<&str> {
         self.stopped_why.as_deref()
@@ -206,9 +213,21 @@ impl TimegrapherApp {
     }
 
     fn plan_running_at(&self, now: f64) -> bool {
-        self.bench.test.plan_run.as_ref().is_some_and(|r| {
-            r.stopping.is_none() && (r.doing.is_some() || plan::next(&r.run, now) != Next::Done)
-        })
+        self.bench
+            .test
+            .plan_run
+            .as_ref()
+            .is_some_and(|r| r.runs_at(now))
+    }
+
+    /// The runs some bench runs at `now`, by id: the Takes table says
+    /// Running on their rows (A8).
+    pub(super) fn plans_running(&self, now: f64) -> Vec<String> {
+        (self.benches())
+            .filter_map(|b| b.test.plan_run.as_ref())
+            .filter(|r| r.runs_at(now))
+            .map(|r| r.run.id().to_string())
+            .collect()
     }
 
     /// The step the plan running is at (from 0): the one under way, else
@@ -422,6 +441,7 @@ impl TimegrapherApp {
             }
         }
         let step = r.run.plan.steps[i].clone();
+        self.scan_library();
         applog::info(&format!(
             "test plan: step {} begins, {}",
             i + 1,
@@ -514,7 +534,11 @@ impl TimegrapherApp {
         r.doing = None;
         let at = utc_of(now);
         match store::update_run(&r.path, |run| run.end(i, &at, take.as_deref())) {
-            Ok(run) => r.run = run,
+            Ok(run) => {
+                r.run = run;
+                // The Takes list's copy of the run keeps up (Vernon 273).
+                self.scan_library();
+            }
             Err(e) => {
                 self.error(format!("Couldn't note the plan's step {}: {e}", i + 1));
                 self.stop_plan_at(now);
@@ -579,8 +603,13 @@ impl TimegrapherApp {
             Ok(run) => r.run = run,
             Err(e) => return self.error(format!("Couldn't note that the plan stopped: {e}")),
         }
-        if let Some(why) = r.stop_why.take() {
+        let why = r.stop_why.take();
+        if let Some(why) = &why {
             r.stopped_why = Some(why.clone());
+        }
+        // The Takes list's copy of the run keeps up (Vernon 273).
+        self.scan_library();
+        if let Some(why) = why {
             self.error(why);
         }
     }

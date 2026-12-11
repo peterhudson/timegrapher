@@ -887,3 +887,76 @@ fn a_plans_full_wind_step_runs_my_list_and_its_24_h_step_the_same() {
     assert!(test.full.is_some(), "set against the run's full wind");
     assert_eq!(test.order(), order);
 }
+
+/// The Takes list's copy of a run keeps up with the bench: after a step
+/// ends, and after Stop Plan, it reads as the run does (Vernon 273 on
+/// #3113).
+#[test]
+fn the_takes_list_keeps_up_with_the_run() {
+    let mut b = bench("listed", &[four_steps()]);
+    let listed = |b: &Bench| {
+        let lib = b.app.library.as_ref().unwrap().as_ref().unwrap();
+        let runs = &lib.find("W").unwrap().plan_runs;
+        assert_eq!(runs.len(), 1, "one run listed");
+        runs[0].clone()
+    };
+    b.app.start_plan_at(T0);
+    b.end_test(0, T0 + 600.0);
+    assert_eq!(&listed(&b), b.run());
+    assert_eq!(
+        plan::words::group_tags(&listed(&b), false, T0 + 700.0),
+        "1 of 4 steps done"
+    );
+    b.until(T0 + 700.0, "step 2 began", |a| {
+        a.bench.test.plan_run.as_ref().unwrap().run.steps[1]
+            .began
+            .is_some()
+    });
+    assert_eq!(&listed(&b), b.run());
+    b.app.stop_plan_at(T0 + 800.0);
+    b.until(T0 + 800.0, "the stop noted", |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    assert_eq!(&listed(&b), b.run());
+    assert!(
+        plan::words::group_tags(&listed(&b), false, T0 + 900.0).starts_with("Stopped"),
+        "{}",
+        plan::words::group_tags(&listed(&b), false, T0 + 900.0)
+    );
+}
+
+/// A step that ends with the next one waiting (24 Hours After) is counted
+/// in the Takes list at once: the rescan at a step's end, not only at the
+/// next one's start (Vernon 273 on #3113).
+#[test]
+fn the_takes_list_counts_a_step_while_the_next_one_waits() {
+    let plan = Plan {
+        name: "Wind and Wait".into(),
+        steps: vec![
+            Step::PositionsTest {
+                wind: Wind::FullWind,
+            },
+            Step::PositionsTest {
+                wind: Wind::DayAfter,
+            },
+        ],
+    };
+    let mut b = bench("waits", &[plan]);
+    b.app.start_plan_at(T0);
+    b.end_test(0, T0 + 600.0);
+    assert_eq!(b.run().steps[1].began, None, "step 2 waits");
+    let lib = b.app.library.as_ref().unwrap().as_ref().unwrap();
+    let listed = &lib.find("W").unwrap().plan_runs[0];
+    assert_eq!(listed, b.run());
+    assert_eq!(
+        plan::words::group_tags(listed, false, T0 + 700.0),
+        "1 of 2 steps done"
+    );
+}

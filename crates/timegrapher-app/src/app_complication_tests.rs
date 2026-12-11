@@ -843,7 +843,8 @@ fn new_take_offers_every_take_with_its_own_caption() {
             NewTake::Positions,
             NewTake::Poise,
             NewTake::PowerReserve,
-            NewTake::Complication
+            NewTake::Complication,
+            NewTake::TestPlan
         ]
     );
     let caption = |k: NewTake| NEW_TAKES.iter().find(|t| t.0 == k).map(|t| t.3);
@@ -854,6 +855,10 @@ fn new_take_offers_every_take_with_its_own_caption() {
     assert_eq!(
         caption(NewTake::PowerReserve),
         Some("From full wind to a stop")
+    );
+    assert_eq!(
+        caption(NewTake::TestPlan),
+        Some("Several tests, on a stand")
     );
     let names: Vec<(&str, &str, &str)> = NEW_TAKES.iter().map(|t| (t.1, t.2, t.3)).collect();
     let ctx = egui::Context::default();
@@ -933,9 +938,10 @@ fn new_takes_last_button_starts_the_last_take_in_one_row_or_more() {
 
 /// New Take's names and captions are whole at every width (#1634): at
 /// the app's narrowest, 800, the watch's side has the window to itself
-/// and New Take goes three then two; at 1000, beside the list, three then
-/// two; at 1280, one row. A side too narrow for a third of "Power Reserve
-/// Test" goes two to a row, never cutting it.
+/// and New Take's six go three and three; at 1000, beside the list,
+/// three and three; at 1280 too, six being too many for one row there
+/// (A8). A side too narrow for a third of "Power Reserve Test" goes two
+/// to a row, never cutting it.
 #[test]
 fn new_take_rows_keep_every_name_and_caption_whole() {
     let ctx = egui::Context::default();
@@ -955,7 +961,9 @@ fn new_take_rows_keep_every_name_and_caption_whole() {
     let row = |ui: &egui::Ui, window: f32| watches::new_take_row(ui, &names, tiles(side(window)));
     let _ = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            assert_eq!(row(ui, 1280.0), 5, "1280");
+            // All six whole in one row at 2560 (Hugh 166, #3062).
+            assert_eq!(row(ui, 2560.0), 6, "2560");
+            assert_eq!(row(ui, 1280.0), 3, "1280");
             assert_eq!(row(ui, 1000.0), 3, "1000");
             assert_eq!(row(ui, 800.0), 3, "800");
             // A side too narrow for a third: two to a row.

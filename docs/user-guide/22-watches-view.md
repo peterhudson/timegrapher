@@ -40,10 +40,10 @@ station, or none free, it is refused until the take stops.
 | 7 | The header | The name; under it the calibre, beat rate, lift angle and added fields. | To check the settings its takes will start with. |
 | 8 | **Edit…** | The same form as New Watch, filled in. | To change a detail, add a field, or set the calibre. |
 | 9 | **Add Photos…** | Copies the photos picked into the watch (JPEG, PNG, TIFF or HEIC), each kept as it is. | The dial, the movement or a part, as it came in. |
-| 10 | **New Take** | **Listen**, **Positions Test**, **Dynamic Poise Test** (eight upright, 45° apart), **Complication Test** or **Power Reserve Test**. Each goes to a bench and saves into this watch when it stops. Listen starts on the microphone at once; a test is set up and waits for **Start Test** on the Listen card. With one station, greyed out while a take runs on the bench; with several, it starts on a free station (below). | To add to the watch's history. |
+| 10 | **New Take** | **Listen**, **Positions Test**, **Dynamic Poise Test** (eight upright, 45° apart), **Complication Test**, **Power Reserve Test** or **Test Plan** (several tests on a stand, [chapter 20d](20d-test-plans.md)). Each goes to a bench and saves into this watch when it stops. Listen starts on the microphone at once; a test is set up and waits for **Start Test** on the Listen card (**Start Plan** for a plan). With one station, greyed out while a take runs on the bench; with several, it starts on a free station (below). | To add to the watch's history. |
 | 11 | **Takes**, **Open** and **…** | How many takes; Open and the take menu act on the take picked. | Open takes it to the Bench, read whole. |
 | 12 | A take | Click to pick it; double-click to open it. **Analysis Only**, **Incomplete** or **On Show** follows the date when it is one. A take still being recorded shows **Recording**, with a dim "—" for its position, length, figures and size until it stops. | |
-| 13 | The columns | **Started**, **Position** (DU; DU, CU; All 6; or Positions Test, Dynamic Poise Test or Power Reserve), **Length**, **Rate** (s/d), **Amplitude** (°), **Beat Error** (ms, as a size) and **Size** (kB, MB or GB, as fits). | To compare takes without opening each one. |
+| 13 | The columns | **Started**, **Position** (DU; DU, CU; All 6; Positions Test, Dynamic Poise Test or Power Reserve; or a test plan's name on its row), **Length**, **Rate** (s/d), **Amplitude** (°), **Beat Error** (ms, as a size) and **Size** (kB, MB or GB, as fits). | To compare takes without opening each one. |
 | 14 | **Details** | The added fields and the notes. | |
 | 15 | **Photos** | The photos as thumbnails. Click one to open it in the computer's viewer; right-click to show it in its folder or delete it. | |
 
@@ -67,11 +67,12 @@ is still being timed.
   listening to this watch." when a station is already timing it, or
   "Station 3 has a Power Reserve Test set up for this watch." when one
   has its test waiting.
-- **Power Reserve Test asks "Which station?"** with several stations:
+- **Power Reserve Test and Test Plan ask "Which station?"** with several stations
+  (a plan needs the station with the stand):
   a menu under the button lists each station with its microphone, such
   as "Station 2 · Stand Mic 2 (alsa:stand2)", one that isn't free greyed with why. The
-  station picked opens and the test is set up there. The other New Take
-  buttons take the first free station.
+  station picked opens and the test or plan is set up there. The other
+  New Take buttons take the first free station.
 
 **Each row's figures** are the take's own: its last position, all of it
 (a take kept in ten-minute files included), read from its sound on the
