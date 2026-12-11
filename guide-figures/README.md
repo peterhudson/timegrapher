@@ -48,6 +48,13 @@ Each figure is a TOML file:
   Settings' Quartz Correction lists them: `device`, `ppm`, `ppm_sd`,
   `span_s`, `measured_utc` and `source`, as `timegrapher clock list`
   shows each.
+- `[config]`: files written to the app's settings folder before it
+  starts, each key a file name and its value the file's JSON, such as
+  `plans.json` for the Test Plan pane's plans.
+- `[env]`: more variables for the app's environment, such as
+  `OTG_SIM_STAND = "1"` for one simulated motorised stand.
+- `crop`: `[x, y, w, h]` in the screen's pixels, to keep only that part
+  of the screen, such as one drawing, in place of the whole window.
 - `[window]`: `size` in points, on a 1920x1080 screen.
 - `[settings]`: the app's settings, over the base ones: light, the strip
   across, the microphone already set up, no listening at launch, Keep

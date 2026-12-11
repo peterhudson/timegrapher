@@ -15,6 +15,8 @@ guide explains what each fact means and where it can mislead.
 2. [Your First Take](02-your-first-take.md): Quick Listen, from install to a saved take
 3. [Setting Up the Microphone](03-setting-up-the-microphone.md): stations, the input, the level, clipping, automatic gain and Quartz Correction
     - 3b. [Using a Weishi-Type Stand](03b-weishi-type-stand.md): the "1000" and "1900" stands' GX16 plug, the adapter cable, the input and the level
+    - 3c. [A Motorised Stand](03c-motorised-stand.md): the words for its directions, pairing it with a station, and Set Up: which servo does what, 6D, its ways and its limits
+    - 3d. [The Reference Stand](03d-diy-reference-stand.md): the motorised stand the app draws, its parts, how it goes together and its cables
 
 **The App**
 
@@ -40,9 +42,10 @@ guide explains what each fact means and where it can mislead.
 **Tests and History**
 
 19. [Isochronism](19-isochronism.md): the rate at each amplitude, as the curve or the walk
-20. [Positions Test](20-positions-test.md): the six positions, guided, and full wind against 24 hours
+20. [Positions Test](20-positions-test.md): the six positions, guided or turned by a motorised stand, and full wind against 24 hours
     - 20b. [Dynamic Poise Test](20b-dynamic-poise-test.md): the eight upright positions, 45° apart, the once-round wave and the heavy spot
     - 20c. [Complication Test](20c-complication-test.md): a chronograph or other complication off, on, then off again, and what it changes
+    - 20d. [Test Plans](20d-test-plans.md): several tests in turn on a motorised stand, after one full wind
 21. [Power Reserve Test](21-power-reserve-test.md): how long a full wind lasts, hour by hour
 22. [The Watches View](22-watches-view.md): your watches, their details, every take, and starting one on a free station
 23. [Takes and Sound Files](23-takes-and-sound-files.md): keeping, opening and what is in a take
