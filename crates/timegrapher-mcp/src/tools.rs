@@ -137,7 +137,7 @@ const AVERAGE: Param = p(
     Arg::Flag("--trend-average"),
     false,
     "Seconds each point of the charts over time is averaged over, as the app's Average \
-     Over: 2, 4, 10, 20, 30 or 60 (10 if left out). Changes only the charts.",
+     Over: 2, 4, 8, 10, 12, 20, 30 or 60 (10 if left out). Changes only the charts.",
 );
 const CALIBRE: Param = p(
     "calibre",
