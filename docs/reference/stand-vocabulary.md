@@ -50,7 +50,7 @@ behind or from the side.
 | **tilt cable** | Cable 2: from the rotation servo to the tilt servo. The rotation carries its tilt servo end round, so it winds (section 5a). |
 | **microphone cable** | Cable 3: from the brass cap to the computer. |
 | **head** | Everything the rotation servo carries round: tilt servo, silver tube, cradle, clamp and watch. |
-| **hand pivots** | The silver tube's own rotation in the tilt servo's bracket and the cradle's own tilt pivot. A person moves them by hand; no servo turns or follows them. |
+| **manual joints** | The two joints a person turns by hand: the silver tube turning in the tilt servo's bracket, and the cradle's joint on the silver tube. No servo turns or follows them. |
 
 To a user, a servo is named by what it does (rotation servo, tilt
 servo), never by number. The **bus ID** (the number a servo answers to on
@@ -113,12 +113,14 @@ the one inside its limits, and a read-back names the angle it took:
   "12D at +180°". For Dial Up and Dial Down, say which way by giving both
   angles.
 - **Park** is where the stand waits when it is not in use: **DU at
-  rotation +90°, tilt +90°** (#3125). From there the stand also works as
-  a hand stand: a person moves the watch through positions with the hand
-  pivots and leaves the servos alone. Park is not 6D. 6D stays both
+  rotation +90°, tilt +90°** (#3125). Park is not 6D. 6D stays both
   servos' angle 0, the pose where the tilt cable is unwound, and the pose
-  a person unwinds to by eye when the cable wind is not known. Before a
-  servo test, the hand pivots go back to where Set Up found them.
+  a person unwinds to by eye when the cable wind is not known. From park
+  the stand can also be used by hand: a person turns the manual joints to
+  move the watch through positions and leaves the servos alone. Before
+  the servos move a watch, the manual joints go back so that, at park,
+  the dial faces up with 12 on your right. Every pose the servos reach
+  assumes that.
 - Every other naming convention names the same positions; JSON keeps its
   stable codes. In the app, 6D and every other pose is shown in the
   user's Position Names setting, and an agent speaks to a person in that
@@ -222,7 +224,9 @@ An agent gives a person the name in that person's Position Names setting
 
 | Never | Say instead |
 |---|---|
-| rest, rest pose, home, neutral, origin, start position, default position | **6D** for angle 0; **park** for where the stand waits (DU at +90°/+90°) |
+| rest, rest pose, home, neutral, origin, start position | **6D** (angle 0), or **park** if you mean where the stand waits |
+| default position, idle position, standby, for where the stand waits | **park** |
+| hand pivots, pivots (for the stand's joints) | **manual joints** |
 | looking down, from above, from behind, from the side, top view | **from the front** |
 | CW, CCW, counter-clockwise, counterclockwise | **clockwise / anticlockwise, as seen from the front** |
 | left, right, up or down, for a direction of rotation | **clockwise / anticlockwise, as seen from the front** |
