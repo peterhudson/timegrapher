@@ -424,6 +424,37 @@ impl TimegrapherApp {
         !answered && self.unsaved_s() > 5.0 && !self.quick_unsaved()
     }
 
+    /// Each bench's figures for a soak note, in tab order, taking the
+    /// counts each input gathered since the last ([`crate::soak`]).
+    pub(crate) fn soak_rows(&mut self) -> Vec<crate::soak::BenchRow> {
+        let named: Vec<(String, Option<(usize, String)>)> = (0..self.bench_count())
+            .map(|i| {
+                let b = self.bench_at(i);
+                let station = (!b.take_only).then(|| (b.station, self.station_title(b.station)));
+                (self.tab_name(i), station)
+            })
+            .collect();
+        let mut rows = Vec::new();
+        for (i, (tab, station)) in named.into_iter().enumerate() {
+            let b = match i == self.shown_at {
+                true => &mut self.bench,
+                false => {
+                    let h = self.hidden_index(i);
+                    &mut self.hidden[h]
+                }
+            };
+            rows.push(crate::soak::BenchRow {
+                tab,
+                station,
+                input: b.recording.source_label.clone(),
+                listening: b.running(),
+                kept_s: b.session.recorder.as_ref().map_or(0.0, |r| r.duration_s()),
+                counts: std::mem::take(&mut b.recording.counts),
+            });
+        }
+        rows
+    }
+
     /// Whether any bench wants the computer held awake now
     /// ([`Self::wants_awake`]).
     pub(crate) fn any_wants_awake(&mut self) -> bool {
