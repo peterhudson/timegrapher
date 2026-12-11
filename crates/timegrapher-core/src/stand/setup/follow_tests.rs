@@ -535,6 +535,30 @@ fn match_while_the_cable_question_waits_keeps_a_wound_turn() {
     assert_eq!(kept(&p).rotation.wind_counts, Some(0));
 }
 
+/// A choice from a question asked before the stand moved is refused
+/// (Vernon 276): the cable winds to confirm follow the stand, so an
+/// answer to an old question isn't taken. A fresh question's is.
+#[test]
+fn a_choice_from_before_the_stand_moved_is_refused() {
+    let p = scratch("stale-choice");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 400.0]);
+        Ok(())
+    })
+    .unwrap();
+    by_hand(&bus, &mut s, HIGH, 370.0, 300.0);
+    drop(s);
+    let mut s = set_up_over(&bus, &p);
+    let q = s.wind_question().expect("asked");
+    by_hand(&bus, &mut s, HIGH, 30.0, 300.0);
+    assert!(s.confirm_wind_as(&q.choices[0]).is_err());
+    assert_eq!(s.bench.wind(HIGH), None, "not known");
+    let fresh = s.wind_question().expect("asked again");
+    s.confirm_wind_as(&fresh.choices[0]).unwrap();
+    assert!(s.bench.wind(HIGH).is_some());
+}
+
 /// A cable wind that isn't known is told as the sheet opens (Walter 205),
 /// and the Motors wiggle while a confirm waits keeps it waiting.
 #[test]
