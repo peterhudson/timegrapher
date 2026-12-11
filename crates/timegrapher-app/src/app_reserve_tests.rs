@@ -2756,3 +2756,36 @@ fn cycling_the_positions_tests_list_follows_its_menu() {
     let want: Vec<_> = crate::guided::TEN_ORDER.iter().map(|p| p.core()).collect();
     assert_eq!(ten, want);
 }
+
+/// The line before a run names the position the stand turns the watch to
+/// first, with a stand and a cycle picked; otherwise it asks for the card
+/// (Walter 203, Vernon 274 on #3114).
+#[test]
+fn the_line_before_a_cycled_run_names_the_stands_first_position() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+    assert_eq!(app.reserve_first_turn(), None, "no stand");
+    let stand: timegrapher_core::stand::pairing::StandId =
+        serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
+    app.station_mut().stand = Some(stand);
+    app.bench.test.reserve_positions = RunDownPositions::Current;
+    assert_eq!(app.reserve_first_turn(), None, "Current Position Only");
+    app.bench.test.reserve_positions = RunDownPositions::Chosen(vec!["CL".into(), "DU".into()]);
+    let first = app.reserve_first_turn();
+    assert_eq!(
+        first,
+        Some(Position::CrownLeft.label_in(app.position_names))
+    );
+    assert_eq!(
+        reserve::set_up_words("Current Position", first),
+        format!(
+            "Wind fully, then press Start Test: the stand turns the watch to {} first, and the \
+             run begins there.",
+            Position::CrownLeft.label_in(app.position_names)
+        )
+    );
+    assert_eq!(
+        reserve::set_up_words("Current Position", None),
+        "Wind fully, set the position on the Current Position card, then press Start Test."
+    );
+}

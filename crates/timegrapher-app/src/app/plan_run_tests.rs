@@ -1049,6 +1049,15 @@ fn a_run_down_counts_no_beat_before_the_stand_arrives() {
     );
     release.store(true, Ordering::Relaxed);
     hear_run(&mut b, 15, 0, T0);
+    // Arrived: the wait is over and the Info says where the run is.
+    let t = b.app.bench.test.reserve.as_ref().unwrap();
+    assert_eq!(t.first_turn, None);
+    let info = crate::reserve::info_lines_in(t, "", &[], b.app.position_names);
+    assert!(
+        info[0].starts_with("Running in Dial Up (DU). "),
+        "{}",
+        info[0]
+    );
     b.app.stop_plan_at(T0 + 600.0);
     b.until_within(T0 + 600.0, "the run-down kept its take", 120, |a| {
         a.bench

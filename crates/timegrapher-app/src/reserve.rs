@@ -310,7 +310,7 @@ fn info_lines(t: &Test, watch: &str, hours: &[power_reserve::Hour]) -> Vec<Strin
 }
 
 /// [`info_lines`], a cycled run's positions in `names`.
-fn info_lines_in(
+pub(crate) fn info_lines_in(
     t: &Test,
     watch: &str,
     hours: &[power_reserve::Hour],
@@ -415,7 +415,7 @@ fn info_panel(ui: &mut egui::Ui, lines: &[String], max_h: f32) {
 /// What to do before a run: set the position on the card `card`, or, with
 /// a stand turning the watch, where it turns it to first (Walter 203 on
 /// #3114).
-fn set_up_words(card: &str, first: Option<&str>) -> String {
+pub(crate) fn set_up_words(card: &str, first: Option<&str>) -> String {
     match first {
         Some(p) => format!(
             "Wind fully, then press Start Test: the stand turns the watch to {p} first, and \
