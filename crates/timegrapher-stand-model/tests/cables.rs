@@ -37,11 +37,25 @@ fn states() -> Vec<State> {
     ]
 }
 
-#[test]
-fn a_cached_answer_equals_a_cold_solve_bit_for_bit() {
-    // One solver, its cache warmed in an order unlike the path's.
+/// The states normal CI checks the cache on, near 6 down; the slow job
+/// checks all twenty.
+fn quick_states() -> Vec<State> {
+    vec![
+        State::SIX_DOWN,
+        State::servos(2.0, 0.0),
+        State::servos(3.3, -1.7),
+        State {
+            cradle_joint_deg: 30.0,
+            ..State::SIX_DOWN
+        },
+    ]
+}
+
+/// One solver, its cache warmed in an order unlike the path's, against a
+/// cold solve of each of `states`.
+fn cache_matches_cold(states: Vec<State>) {
     let mut solver = Solver::new();
-    let mut order = states();
+    let mut order = states;
     order.reverse();
     let cached: Vec<Vec<u8>> = order
         .iter()
@@ -54,6 +68,30 @@ fn a_cached_answer_equals_a_cold_solve_bit_for_bit() {
 }
 
 #[test]
+fn a_cached_answer_equals_a_cold_solve_near_six_down() {
+    cache_matches_cold(quick_states());
+}
+
+#[test]
+#[ignore = "slow (hours): the stand-model-slow CI job runs it"]
+fn a_cached_answer_equals_a_cold_solve_bit_for_bit() {
+    cache_matches_cold(states());
+}
+
+#[test]
+fn the_same_held_state_near_six_down_draws_the_same_cables() {
+    let s = State::servos(3.3, -1.7);
+    let mut a = Solver::new();
+    let first = cable_bits(a.at(&s).unwrap());
+    let mut b = Solver::new();
+    for other in [State::servos(-4.0, 2.0), State::servos(6.0, -2.0)] {
+        b.at(&other);
+    }
+    assert!(cable_bits(b.at(&s).unwrap()) == first);
+}
+
+#[test]
+#[ignore = "slow (hours): the stand-model-slow CI job runs it"]
 fn the_same_held_state_draws_the_same_cables_whatever_came_before() {
     let s = State::servos(133.37, 12.04);
     let mut a = Solver::new();
