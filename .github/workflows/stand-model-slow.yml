@@ -8,7 +8,17 @@ name: Stand model slow
 # pull requests that touch the crate, and by hand. The sweep is not run
 # here: it is longer than a hosted runner allows, and is run by hand
 # (`cargo test --release -p timegrapher-stand-model --test sweep --
-# --ignored`). Not a required check.
+# --ignored`).
+#
+# Norm 200's conditions for the split (#3144, 7654619203): the full native
+# set runs on Linux, macOS and Windows (nightly, and on every pull request
+# that changes APPROVED.toml or the crate); the quick sample runs on all
+# three in normal CI (ci.yml's test jobs); a red nightly opens a type:bug
+# issue (the last step); and these checks are required of every pull
+# request that touches the crate: the Gates workflow waits for them there
+# (.github/ci/gates.py, PATH_CHECKS), since a path-filtered workflow would
+# hang every other pull request as a ruleset check. Keep the job names in
+# step with PATH_CHECKS.
 
 on:
   schedule:
@@ -21,6 +31,7 @@ on:
 
 permissions:
   contents: read
+  issues: write  # a red nightly opens an issue
 
 concurrency:
   group: stand-model-slow-${{ github.event.pull_request.number || github.ref }}
@@ -28,7 +39,12 @@ concurrency:
 
 jobs:
   native:
-    runs-on: ubuntu-24.04
+    name: stand-model-slow native (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 340
     steps:
       - uses: actions/checkout@v7
@@ -39,6 +55,7 @@ jobs:
         run: cargo test --locked --release -p timegrapher-stand-model -- --ignored --skip the_sweep
 
   wasm:
+    name: stand-model-slow wasm
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     steps:
@@ -55,3 +72,20 @@ jobs:
         run: crates/timegrapher-stand-model/page/build.sh "$RUNNER_TEMP/stand-model.html"
       - name: All 25 golden hashes in wasm
         run: node crates/timegrapher-stand-model/page/golden.mjs target/wasm32-unknown-unknown/release/timegrapher_stand_model.wasm crates/timegrapher-stand-model/APPROVED.toml
+
+  # A red nightly opens a type:bug issue (Norm 200's condition 3).
+  report:
+    needs: [native, wasm]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="Stand model slow tests failed on main ($(date -u +%Y-%m-%d))" \
+            -f body="The nightly run of stand-model-slow.yml failed: $RUN_URL. A golden hash, the cache against a cold solve, or another slow test of crates/timegrapher-stand-model no longer holds on main." \
+            -f "labels[]=type:bug" -f "labels[]=area:app" -f "labels[]=found:ci"

@@ -110,6 +110,22 @@ DEFAULT_REQUIRED_CHECKS = (
     "regress (mcp)",
 )
 
+# Checks required only of pull requests that touch these paths: the stand
+# model's slow job (stand-model-slow.yml), path-filtered, so it would hang
+# every other pull request as a ruleset check (Norm 200 on #3144,
+# 7654619203, condition 1; Cody's call).
+PATH_CHECKS = {
+    (
+        "crates/timegrapher-stand-model/",
+        ".github/workflows/stand-model-slow.yml",
+    ): (
+        "stand-model-slow native (ubuntu-24.04)",
+        "stand-model-slow native (macos-latest)",
+        "stand-model-slow native (windows-latest)",
+        "stand-model-slow wasm",
+    ),
+}
+
 COMPARE_FILE_CAP = 300  # the compare API lists at most this many files
 
 SPEAKER_LEAD = re.compile(r"^\s*([A-Z][a-z]+) \d+:")
@@ -261,6 +277,15 @@ def required_gates(labels, posted, files):
         if any(path.startswith(prefixes) for path in files):
             need.add(gate)
     return need
+
+
+def path_checks(required, files):
+    """The required checks plus those the pull request's paths add."""
+    out = list(required)
+    for prefixes, names in PATH_CHECKS.items():
+        if any(path.startswith(prefixes) for path in files):
+            out.extend(n for n in names if n not in out)
+    return out
 
 
 def gate_state(need, at_head):
@@ -491,6 +516,7 @@ def evaluate(api, repo, owner, number, required, auto, log, summary):
     need = required_gates(labels, posted, files)
     state, parts = gate_state(need, at_head)
 
+    required = path_checks(required, files)
     checks_ok, checks_bad, behind, merge_state = False, list(required), [], "unknown"
     if state == "success" and not pr["draft"]:
         runs = api.pages(f"/repos/{repo}/commits/{head}/check-runs", key="check_runs", limit=5)

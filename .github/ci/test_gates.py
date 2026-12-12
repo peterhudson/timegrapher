@@ -188,6 +188,24 @@ class AtHead(unittest.TestCase):
         self.assertEqual(at, {"code": "CLEAR"})
 
 
+class PathChecks(unittest.TestCase):
+    REQ = ("a", "b")
+
+    def test_other_paths_add_nothing(self):
+        self.assertEqual(gates.path_checks(self.REQ, ["crates/timegrapher-app/src/ui.rs"]), ["a", "b"])
+
+    def test_the_stand_model_adds_its_slow_checks(self):
+        got = gates.path_checks(self.REQ, ["crates/timegrapher-stand-model/src/rest.rs"])
+        self.assertEqual(got[:2], ["a", "b"])
+        self.assertIn("stand-model-slow wasm", got)
+        self.assertIn("stand-model-slow native (windows-latest)", got)
+        self.assertEqual(len(got), 6)
+
+    def test_the_slow_workflow_itself_adds_them(self):
+        got = gates.path_checks(self.REQ, [".github/workflows/stand-model-slow.yml"])
+        self.assertEqual(len(got), 6)
+
+
 class Needed(unittest.TestCase):
     def test_code_review_always(self):
         self.assertEqual(gates.required_gates(set(), set(), ["docs/x.md"]), {"code"})
