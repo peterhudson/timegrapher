@@ -21,8 +21,8 @@
 //! - the loudest microphone must hear the moves above its own chance;
 //! - it must be louder than every other microphone on every move (a
 //!   door or a cough on one move can't carry a pairing);
-//! - its rise must beat the next microphone's by more than both their
-//!   chances together.
+//! - its rise must beat every other microphone's by more than both their
+//!   chances together; the one that comes nearest is named the next.
 //!
 //! Anything less is "Couldn't tell", and the user pairs with Wiggle or the
 //! menus. The app (S6b) moves one stand at a time and passes each move's
@@ -96,7 +96,8 @@ pub(crate) enum Doubt {
         other: usize,
         moves_lost: usize,
     },
-    /// The loudest beat the next by no more than their chances together.
+    /// The loudest beat another microphone, `next`, by no more than their
+    /// chances together.
     NoClearMargin {
         input: usize,
         next: usize,
@@ -106,7 +107,8 @@ pub(crate) enum Doubt {
     },
 }
 
-/// The next loudest microphone, when there is one.
+/// The other microphone that came nearest to the margin, when there is
+/// one.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Next {
     pub input: usize,
@@ -294,7 +296,7 @@ pub(crate) fn hear(inputs: &[&Audio], moves: &[Range<f64>]) -> Result<Vec<Heard>
 
 /// Find's rule on what each microphone heard (see the module's words).
 pub(crate) fn decide(heard: &[Heard]) -> Finding {
-    let Some(w) = loudest(heard, None) else {
+    let Some(w) = loudest(heard) else {
         return Finding::CouldntTell(Doubt::NoMicrophone);
     };
     let h = &heard[w];
@@ -320,13 +322,20 @@ pub(crate) fn decide(heard: &[Heard]) -> Finding {
             });
         }
     }
-    let next = loudest(heard, Some(w)).map(|j| Next {
-        input: j,
-        rise_db: heard[j].rise_db,
-        margin_db: h.chance_db + heard[j].chance_db,
-    });
+    // The other microphone that comes nearest to the margin: the one each
+    // rule is held against, and named as the next.
+    let next = heard
+        .iter()
+        .enumerate()
+        .filter(|(o, _)| *o != w)
+        .map(|(o, other)| Next {
+            input: o,
+            rise_db: other.rise_db,
+            margin_db: h.chance_db + other.chance_db,
+        })
+        .min_by(|a, b| slack(h, a).total_cmp(&slack(h, b)));
     if let Some(n) = &next {
-        if h.rise_db - n.rise_db <= n.margin_db {
+        if slack(h, n) <= 0.0 {
             return Finding::CouldntTell(Doubt::NoClearMargin {
                 input: w,
                 next: n.input,
@@ -344,13 +353,16 @@ pub(crate) fn decide(heard: &[Heard]) -> Finding {
     })
 }
 
-/// The microphone with the largest rise, leaving out `but`; the first
-/// of equals.
-fn loudest(heard: &[Heard], but: Option<usize>) -> Option<usize> {
+/// How far `h`'s rise beats `n`'s past their margin, dB.
+fn slack(h: &Heard, n: &Next) -> f64 {
+    h.rise_db - n.rise_db - n.margin_db
+}
+
+/// The microphone with the largest rise; the first of equals.
+fn loudest(heard: &[Heard]) -> Option<usize> {
     heard
         .iter()
         .enumerate()
-        .filter(|(i, _)| Some(*i) != but)
         .fold(None, |best: Option<(usize, f64)>, (i, h)| match best {
             Some((_, b)) if h.rise_db <= b => best,
             _ => Some((i, h.rise_db)),

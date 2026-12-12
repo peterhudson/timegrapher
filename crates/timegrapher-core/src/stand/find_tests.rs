@@ -361,6 +361,33 @@ fn the_rules_edges_equal_is_never_enough() {
         decide(&[h(&three, 1.5), h(&one_loud, 1.5)]),
         Finding::CouldntTell(Doubt::NoClearMargin { input: 1, .. })
     ));
+    // The margin holds against every other microphone, not only the next
+    // loudest: a quieter one whose quiet sound wanders more (Norm 206's
+    // probe: 10/1, 5/1, 4.5/6 dB) can come within it.
+    let wide = decide(&[h(&[10.0; 6], 1.0), h(&[5.0; 6], 1.0), h(&[4.5; 6], 6.0)]);
+    assert_eq!(
+        wide,
+        Finding::CouldntTell(Doubt::NoClearMargin {
+            input: 0,
+            next: 2,
+            rise_db: 10.0,
+            next_db: 4.5,
+            margin_db: 7.0
+        })
+    );
+    // Paired, the next is the one that came nearest, not the loudest.
+    let near = decide(&[h(&[10.0; 6], 1.0), h(&[5.0; 6], 1.0), h(&[4.5; 6], 3.0)]);
+    let Finding::Paired(p) = near else {
+        panic!("{near:?}")
+    };
+    assert_eq!(
+        p.next,
+        Some(Next {
+            input: 2,
+            rise_db: 4.5,
+            margin_db: 4.0
+        })
+    );
     // The next is the loudest of the rest, not the first of them.
     let f = decide(&[h(&[1.0; 6], 0.5), h(&six, 0.5), h(&[5.5; 6], 0.5)]);
     assert!(
