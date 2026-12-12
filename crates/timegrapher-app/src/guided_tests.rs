@@ -1166,6 +1166,42 @@ fn the_poise_banner_turns_the_watch_45_degrees_by_the_hour() {
     assert_eq!(Kind::Positions.code(Position::CrownLeft), "CL");
 }
 
+/// A test of 12 or 16 stops says to turn the watch its own step, 30° or
+/// 22.5°, to its next stop by its names; all its stops measured, it
+/// counts them (Hugh 171 on #3148).
+#[test]
+fn a_poise_test_of_12_or_16_turns_by_its_own_step() {
+    use crate::app::position::Names;
+    let words = |n: usize, names: Names| {
+        let mut t = Test::poise_of(n).timed(1.0, 2.0);
+        t.names = names;
+        phase_words_at(&t, 0, Phase::Turn).1
+    };
+    assert_eq!(
+        words(12, Names::Crown),
+        "Turn the watch 30°, to 8 Up (8H) at the top, then press Start 8H Measurement. \
+         Until then the strip marks it Not Used."
+    );
+    assert_eq!(
+        words(12, Names::HourDown),
+        "Turn the watch 30°, to 2 Down (2D), then press Start 2D Measurement. \
+         Until then the strip marks it Not Used."
+    );
+    assert_eq!(
+        words(16, Names::Crown),
+        "Turn the watch 22.5°, to 8:15 Up (8H15) at the top, then press Start 8H15 \
+         Measurement. Until then the strip marks it Not Used."
+    );
+    for (n, all) in [
+        (8, "All 8 positions measured"),
+        (12, "All 12 positions measured"),
+        (16, "All 16 positions measured"),
+    ] {
+        let t = Test::poise_of(n);
+        assert_eq!(turn_title(&t, n - 1), all);
+    }
+}
+
 /// Whether `s` holds an hour code's H: a digit beside an H, "1H30", "9H".
 fn has_hour_h(s: &str) -> bool {
     s.as_bytes()

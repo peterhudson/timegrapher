@@ -10,7 +10,7 @@ use crate::steady;
 use crate::strip::StripView;
 use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
-use timegrapher_core::plan::RunDownPositions;
+use timegrapher_core::plan::{RunDownPositions, POISE_STOPS};
 use timegrapher_core::stand::pairing::StandId;
 
 /// Where the settings sit in eframe's storage.
@@ -86,6 +86,11 @@ pub struct Settings {
     /// later one kept a list this build can't read.
     #[serde(deserialize_with = "kept_list")]
     pub positions_list: crate::guided::List,
+    /// The Dynamic Poise toolbar's Stops: how many stops the next test
+    /// measures, 8, 12 or 16 (#3062, step A2). 8 where an older app kept
+    /// none, or another count was kept.
+    #[serde(deserialize_with = "kept_poise_stops")]
+    pub poise_stops: u8,
     /// My List's stops, in order (#3062, step A1c): named positions and
     /// typed angles, as core stores a `Stop`. Kept as written: a list
     /// this build can't read (a later build's stop) is written back as it
@@ -294,6 +299,14 @@ fn kept_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::guided::Li
     Ok(kept(d)?.unwrap_or_default())
 }
 
+/// The kept Stops of Dynamic Poise: one of core's counts, else 8.
+fn kept_poise_stops<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let stops: Option<u8> = kept(d)?;
+    Ok(stops
+        .filter(|n| POISE_STOPS.contains(n))
+        .unwrap_or(POISE_STOPS[0]))
+}
+
 /// A station's kept stand, `None` where this build can't read it.
 fn kept_stand<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<StandId>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
@@ -370,6 +383,7 @@ impl Default for Settings {
             ten_positions: false,
             reserve_positions: None,
             positions_list: crate::guided::List::Six,
+            poise_stops: POISE_STOPS[0],
             my_list: serde_json::Value::Array(Vec::new()),
             custom_calibres: Vec::new(),
             recent_calibres: Vec::new(),

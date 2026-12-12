@@ -333,6 +333,15 @@ fn a_poise_stops_state_is_the_first_that_holds() {
     assert!(!m.upright_marked(), "Dial Up is no Dynamic Poise stop");
     m.settling = Some((p, 3.0));
     assert!(m.upright_marked());
+    // A dial stop of a 12 or 16 stop test, or of a My List, is upright
+    // too: settling, or ended in its Settle (#3062 step A2; Vernon 291's
+    // mutant on #3148).
+    let dial = session::Position::at_quarters(3);
+    m.settling = Some((dial, 3.0));
+    assert!(m.upright_marked(), "12H45 settling");
+    m.settling = None;
+    m.ended = vec![(1.0, 2.0, dial)];
+    assert!(m.upright_marked(), "12H45 ended in its Settle");
 }
 
 /// One reading at the first Dynamic Poise stop, +4.0 s/d and 270°.

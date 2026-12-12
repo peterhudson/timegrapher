@@ -29,7 +29,7 @@ The words this guide uses, each with where to read more.
 | **dBFS** (decibels relative to full scale) | Loudness against the loudest the input can record, which is 0 dBFS. | Chapter 3 |
 | **Drop** | The third sound of a beat: an escape-wheel tooth landing on the other pallet stone. Usually the loudest. | Chapter 1 |
 | **DU, DD, CU, CD, CL, CR** | The six positions: dial up, dial down, and crown up, down, left and right. Also written CH, CB, 3H, 6H, 9H, 12H. | Chapters 5, 20 |
-| **Dynamic Poise Test** | The rate in the eight upright positions, 45° apart, fitted with the wave it makes once round. | Chapter 20b, M13 |
+| **Dynamic Poise Test** | The rate in 8, 12 or 16 upright positions evenly round the dial, fitted with the wave it makes once round. | Chapter 20b, M13 |
 | **FFT** (Fast Fourier Transform) | The standard way to split a series into the regular swings it holds. The FFT view gives the size of each period's swing over the whole take. | Chapter 16, M11 |
 | **FLAC** (Free Lossless Audio Codec) | A sound file format that keeps every sample in less space than WAV. | Chapter 23 |
 | **From the front** | How every direction on a motorised stand is given: from the side the rotation servo's horn faces, as you look at a wall clock. Clockwise is the rotation's + way. | Chapter 3c |

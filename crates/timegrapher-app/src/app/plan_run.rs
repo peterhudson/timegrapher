@@ -26,12 +26,6 @@ use timegrapher_core::plan::{self, store, Next, Run, Step, Wind};
 pub(super) const NEEDS_WATCH: &str =
     "A plan keeps each step's take with a watch: pick the watch in Watches first";
 
-/// Start Plan's hover, greyed, for a plan with a step this build doesn't
-/// run yet: a Dynamic Poise of 12 or 16 stops (A2).
-pub(super) const NOT_YET: &str =
-    "This build runs Positions Test, Hold a Position, Run Down and 8-stop Dynamic Poise steps. \
-     12 or 16 stops come in a later build";
-
 /// The step a plan runs now, as the app runs it.
 enum Doing {
     /// A Positions Test or a Dynamic Poise: the bench's guided test.
@@ -135,32 +129,20 @@ fn utc_of(unix: f64) -> String {
     )
 }
 
-/// Whether this build runs every step of `p`: a Dynamic Poise only of 8
-/// stops (A2).
-fn runs_every_step(p: &plan::Plan) -> bool {
-    p.steps.iter().all(|s| match s {
-        Step::DynamicPoise { stops } => *stops == plan::POISE_STOPS[0],
-        _ => true,
-    })
-}
-
 impl TimegrapherApp {
     /// Why Start Plan can't start the plan set up, if it can't.
     /// In this order (Hugh 160 on #3095, Hugh 175 on #3129): no stand; a
     /// 24 Hours After step with no Full Wind Positions Test before it to
-    /// pair with; a step this build doesn't run; a Run Down cycling My
-    /// List with no named position; the stand not set up, or set up by
-    /// Teach, as a test begun on it would refuse it (#3107); no watch
-    /// picked.
+    /// pair with; a Run Down cycling My List with no named position; the
+    /// stand not set up, or set up by Teach, as a test begun on it would
+    /// refuse it (#3107); no watch picked. Every step runs (12 and 16 stop
+    /// Dynamic Poise since #3062 step A2).
     pub(super) fn start_plan_why_not(&self) -> Option<String> {
         let Some(stand) = &self.station().stand else {
             return Some(plan::words::NEEDS_STAND.into());
         };
         if let Some(i) = self.plan_picked().and_then(plan::first_unpaired) {
             return Some(plan::words::needs_full_wind_hover(i));
-        }
-        if !self.plan_picked().is_some_and(runs_every_step) {
-            return Some(NOT_YET.into());
         }
         // A Run Down cycling My List with no named position to turn to
         // (Hugh 167 on #3114).
@@ -510,8 +492,10 @@ impl TimegrapherApp {
                 self.start_guided(half);
                 self.plan_doing(Doing::Test { i });
             }
-            Step::DynamicPoise { .. } => {
+            Step::DynamicPoise { stops } => {
                 self.plan_take(i);
+                // The step's stops, shown on the pane's Stops as it runs.
+                self.bench.test.poise_stops = stops;
                 self.start_poise();
                 self.plan_doing(Doing::Test { i });
             }

@@ -91,6 +91,9 @@ pub(super) struct GuidedTest {
     /// The Positions Test's Positions menu: the stops the next test
     /// measures (#3062, step A1b), kept in the settings.
     pub(super) positions_list: guided::List,
+    /// The Dynamic Poise toolbar's Stops: how many stops the next test
+    /// measures, 8, 12 or 16 (#3062, step A2), kept in the settings.
+    pub(super) poise_stops: u8,
     /// The guided test to begin once the ask before listening is
     /// answered, and for the Positions Test whether just after winding
     /// (`None`) or the 24 hour half.
@@ -153,6 +156,7 @@ impl Default for GuidedTest {
             ten_positions: false,
             guided_measure_s: guided::MEASURE_S,
             positions_list: guided::List::Six,
+            poise_stops: timegrapher_core::plan::POISE_STOPS[0],
             guided_after_ask: None,
             poise_trial: Default::default(),
             poise_compare: Default::default(),
