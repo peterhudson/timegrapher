@@ -95,7 +95,7 @@ impl TimegrapherApp {
 
     /// Show station `s`'s bench, adding its tab first if it has none. The
     /// view stays as it is.
-    fn show_station(&mut self, s: usize) {
+    pub(super) fn show_station(&mut self, s: usize) {
         if let Some(i) = self.tab_of_station(s).or_else(|| self.add_bench(s)) {
             self.show_bench(i);
         }

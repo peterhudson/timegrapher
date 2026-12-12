@@ -66,6 +66,11 @@ pub(crate) const WIND_WRITE_DEG: f64 = 15.0;
 /// torque off. Provisional: set from the sag log of the next bench session
 /// (Norm 186, #3080) and never tuned after.
 pub(crate) const WIND_AGREE_DEG: f64 = 5.0;
+/// The longest wall-clock gap over which a cable wind known as the last
+/// process let the port go is carried to the next open with nothing asked
+/// (Norm 204 on #3143): a chain of CLI commands, or an app test after one,
+/// counts as one session. Set by ruling, never tuned.
+pub(crate) const CARRY_GAP_MAX: Duration = Duration::from_secs(300);
 
 /// How far inside the recorded reach each rotation limit, and each free
 /// jog, must stay, degrees (Norm 192).

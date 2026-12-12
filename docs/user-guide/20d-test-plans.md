@@ -93,6 +93,30 @@ Dynamic Poise pane's **Stops** to them as it runs.
   doesn't go on by hand. The takes made so far are kept.
 - **Keep the app open** until the plan ends: the plan runs only while
   the app does.
+- **If the app stops while a plan runs** (the computer loses power, or
+  the app is closed or crashes), the next launch asks, for example:
+  "Test Plan "Morning Check" on Bench Watch was interrupted at step 2 of
+  5 because the app wasn't running. The plan was still running at 03:00
+  on 10 Dec." The time is one when the plan was still running; it may
+  have run on a while after it. **Resume** takes the plan up again on
+  the Bench: a test that was under way is measured again from the start
+  in a new take, its hours since full wind counted from the resume; a
+  hold under way turns the watch back and listens, in a new take, until
+  its time is up, and one whose time ran out meanwhile ends where its
+  take was last heard; a 24 Hours After step that fell due meanwhile
+  starts now. **Not Now** leaves the plan as it is and asks again at the
+  next launch. **Stop Plan** ends the plan as it was when the app
+  stopped, keeping the take under way. With more than one station, a
+  **Station** menu picks where Resume sets the plan up, starting at the
+  first free station whose stand can turn the watch. Resume is greyed,
+  its hover saying why, when the computer's clock reads earlier than the
+  time in the question, when the station picked is already running a
+  plan, listening or reading a take (a plan resumed a moment ago, say), when the station
+  picked has no stand ready, as for Start Plan, and, not yet, for a Run
+  Down that was under way. Listening the app started on its own at
+  launch stops when Resume is pressed. A second
+  copy of the app, opened while the first has the Watches folder, never
+  asks.
 
 ## What It Can't Tell You
 
