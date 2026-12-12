@@ -2247,6 +2247,43 @@ mod tests {
         assert!(!start.iter().any(|t| has_h_code(t)), "{start:?}");
     }
 
+    /// Before a test of 12 or 16 Stops, the about text gives that count,
+    /// its step and the count core fits the wave at; 8 reads as before
+    /// (Walter 212, Vernon 291 on #3148).
+    #[test]
+    fn the_about_text_follows_the_stops_picked() {
+        use super::super::position::Names;
+        for (count, words) in [
+            (
+                12,
+                [
+                    "the 12 upright positions, 30° apart",
+                    "fitted once 7 positions",
+                ],
+            ),
+            (
+                16,
+                [
+                    "the 16 upright positions, 22.5° apart",
+                    "fitted once 9 positions",
+                ],
+            ),
+            (
+                8,
+                [
+                    "the eight upright positions, 45° apart",
+                    "fitted once 5 positions",
+                ],
+            ),
+        ] {
+            let about = about_text_in(20.0, 60.0, false, Names::Crown, count);
+            for w in words {
+                assert!(about.contains(w), "{count}: {w}: {about}");
+            }
+            assert!(about.contains("After the last the test ends"), "{about}");
+        }
+    }
+
     /// The pane's "?" follows the Position Names the window holds
     /// (#2978): in Hour Down step 2 begins "from 3 Down (3D)", as the step
     /// panel names the first stop; in Crown, as before.

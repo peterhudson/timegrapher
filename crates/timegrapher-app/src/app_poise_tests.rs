@@ -552,6 +552,34 @@ fn the_pane_says_the_fit_waits_for_five_stops_in_both_views() {
     assert!(!positions.contains("Crown Down (CD, 9H)"), "{positions}");
 }
 
+/// A 12 stop test part way, before seven stops are in, says it waits for
+/// seven, as core counts them for its stops, never the gap words of a
+/// take that is done (Vernon 291's mutant on #3148).
+#[test]
+fn a_twelve_stop_test_part_way_waits_for_seven() {
+    let mut app = synthetic_varying(30.0, 0.0, |_| 0.0);
+    app.bench.test.guided = Some(guided::Test::poise_of(12).timed(1.0, 5.0));
+    let drawn = draw(&mut app, Pane::DynamicPoise);
+    assert!(
+        drawn.contains("Fitted once 7 positions are measured"),
+        "{drawn}"
+    );
+    assert!(!drawn.contains("gap"), "{drawn}");
+}
+
+/// Before any test, the line over the picture is the next test's: the
+/// Stops picked, 9 for 16 and 5 for 8 (Walter 212, Vernon 291 on #3148).
+#[test]
+fn before_a_test_the_pending_line_is_for_the_stops_picked() {
+    for (stops, n) in [(16_u8, 9), (8, 5)] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.test.poise_stops = stops;
+        let drawn = draw(&mut app, Pane::DynamicPoise);
+        let line = format!("Fitted once {n} positions are measured");
+        assert!(drawn.contains(&line), "{stops}: {drawn}");
+    }
+}
+
 /// Info opens core's note on the band near 220°.
 #[test]
 fn info_shows_cores_note_on_the_band() {
