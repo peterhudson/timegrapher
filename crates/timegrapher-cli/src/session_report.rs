@@ -61,7 +61,7 @@ fn position_line_svg(line: &PositionLine, refs: &[(Position, f64)], id: &str) ->
         } else {
             LANE_GAP + NAME_ROW
         };
-    let groups = [PositionGroup::Horizontal, PositionGroup::Vertical];
+    let groups = PositionGroup::ALL;
     let rows: usize = groups
         .iter()
         .filter(|g| line.lanes.iter().any(|l| l.group == **g))

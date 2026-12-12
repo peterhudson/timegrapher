@@ -1051,7 +1051,7 @@ fn the_pending_line_counts_what_the_test_of_8_12_or_16_needs() {
         .collect();
     assert_eq!(
         pending_text_for(&one_side),
-        "Needs no gap over 180° round the dial to fit; this take has a gap of 240°"
+        "Needs no gap over 180° round the dial to fit; this list leaves a gap of 240°"
     );
 }
 

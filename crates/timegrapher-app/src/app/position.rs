@@ -7,6 +7,7 @@
 use eframe::egui;
 pub use timegrapher_core::position_names::PositionNames as Names;
 use timegrapher_core::session::{Position as Core, Quarters};
+use timegrapher_core::stop::typed::Typed;
 
 /// The names positions are shown in, as Settings › General › Position
 /// Names sets them (#1994): kept in the window's context each frame, so
@@ -43,6 +44,10 @@ pub enum Position {
     /// Upright with this quarter hour at the top, off the eight (core's
     /// [`Core::Dial`]).
     Dial(Quarters),
+    /// Angles typed for a stand, a My List stop (#3062, step A1d2): its
+    /// own row, never one of the named positions (core's
+    /// [`Core::Typed`]). The card has no button for it.
+    Typed(Typed),
 }
 
 impl Position {
@@ -97,6 +102,7 @@ impl Position {
     pub(crate) fn of_core(p: Core) -> Option<Position> {
         match p {
             Core::Dial(q) => Some(Position::Dial(q)),
+            Core::Typed(t) => Some(Position::Typed(t)),
             p => Position::TEN.into_iter().find(|q| q.core() == p),
         }
     }
@@ -138,13 +144,16 @@ impl Position {
             Position::Up7h30 => Core::H7h30,
             Position::Up10h30 => Core::H10h30,
             Position::Dial(q) => Core::Dial(q),
+            Position::Typed(t) => Core::Typed(t),
         }
     }
 
     /// The short code on its button: DU … CR, and 1H30 … for the 45°
     /// stops, which have no other.
     pub fn code(self) -> &'static str {
-        self.core().common()
+        // Typed angles' code names them with their angles, "Wrist Out
+        // (tilt 30°, rotation 90°)", as the session file keeps them.
+        self.core().file_code()
     }
 
     /// Witschi's name: the hour that points up standing, CH and CB (cadran
@@ -160,6 +169,9 @@ impl Position {
     /// "Crown Up (CU, 3H)", "Dial Up (DU)", "1:30 Up (1H30)": core's
     /// display label, made once so the strip's bands can keep it.
     pub fn label(self) -> &'static str {
+        if let Position::Typed(t) = self {
+            return t.name();
+        }
         static LABELS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
         let labels = LABELS.get_or_init(|| {
             Position::every()
@@ -204,6 +216,9 @@ impl Position {
     /// Core's code, name, label and other names in `names`, made once each
     /// so the strip's bands can keep them.
     fn shown(self, names: Names) -> &'static [String; 4] {
+        if let Position::Typed(t) = self {
+            return typed_shown(t);
+        }
         static SHOWN: std::sync::OnceLock<Vec<[String; 4]>> = std::sync::OnceLock::new();
         let shown = SHOWN.get_or_init(|| {
             Names::ALL
@@ -234,15 +249,25 @@ impl Position {
     /// and a guided test's step drawing: core's pose
     /// ([`timegrapher_core::pose::pose`]), the face seen and the hour at
     /// the top.
-    pub(crate) fn lying(self) -> crate::icons::Lying {
+    /// None for typed angles, which no such picture shows: they are
+    /// named and given as angles instead.
+    pub(crate) fn lying(self) -> Option<crate::icons::Lying> {
         use crate::icons::Lying;
         use timegrapher_core::pose::{pose, Face};
+        if self.is_typed() {
+            return None;
+        }
         let seen = pose(self.core());
-        match (seen.face, seen.top_deg) {
+        Some(match (seen.face, seen.top_deg) {
             (_, Some(deg)) => Lying::Top(deg as f32),
             (Face::Dial, None) => Lying::DialUp,
             (Face::Back, None) => Lying::DialDown,
-        }
+        })
+    }
+
+    /// Whether this is typed angles, not a position the app names.
+    pub fn is_typed(self) -> bool {
+        matches!(self, Position::Typed(_))
     }
 
     /// The key that puts the watch here (Peter's pick, 12 Nov): U and D
@@ -252,8 +277,9 @@ impl Position {
         match self {
             Position::DialUp => "U",
             Position::DialDown => "D",
-            // No key: a dial stop is turned to by its test alone.
-            Position::Dial(_) => "",
+            // No key: a dial stop or typed angles are turned to by their
+            // test alone.
+            Position::Dial(_) | Position::Typed(_) => "",
             p => {
                 let code = p.witschi();
                 let hour = code.split('H').next().unwrap_or(code);
@@ -270,6 +296,27 @@ impl Position {
     pub fn of_key(key: egui::Key) -> Option<Position> {
         Position::TEN.into_iter().find(|p| p.key() == Some(key))
     }
+}
+
+/// Typed angles' code, name, label and other names: their own name, in
+/// every choice, and no other names; made once for each typed stop.
+fn typed_shown(t: Typed) -> &'static [String; 4] {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static SHOWN: OnceLock<Mutex<HashMap<Typed, &'static [String; 4]>>> = OnceLock::new();
+    let mut shown = SHOWN
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    shown.entry(t).or_insert_with(|| {
+        let c = Core::Typed(t);
+        Box::leak(Box::new([
+            c.short_in(Names::Crown),
+            c.words_in(Names::Crown),
+            c.label_in(Names::Crown),
+            String::new(),
+        ]))
+    })
 }
 
 impl super::TimegrapherApp {

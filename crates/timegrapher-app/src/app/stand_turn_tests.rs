@@ -73,6 +73,8 @@ struct Fake {
     slow: Option<Arc<AtomicBool>>,
     /// A turn to this position arrives once the flag is set.
     hold: Option<(StandPosition, Arc<AtomicBool>)>,
+    /// How many times the thread followed the stand while it waited.
+    ticks: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Drive for Fake {
@@ -105,6 +107,9 @@ impl Drive for Fake {
             _ => Ok(()),
         }
     }
+    fn tick(&mut self) {
+        self.ticks.fetch_add(1, Ordering::Relaxed);
+    }
     fn reading_starts(&mut self) -> Result<(), String> {
         self.log.lock().unwrap().push("start".into());
         Ok(())
@@ -130,6 +135,7 @@ fn fake(log: &Log) -> Fake {
         noted: None,
         slow: None,
         hold: None,
+        ticks: Arc::default(),
     }
 }
 
@@ -574,4 +580,22 @@ fn the_stands_thread_turns_to_any_stop() {
             Answer::Failed("the stand's tilt servo is outside its limits".into()),
         ]
     );
+}
+
+/// Vernon 295 on #3143: while the test waits, its stand's thread follows
+/// the stand every [`setup::FOLLOW_EVERY`], so a turn made meanwhile is
+/// followed through every full turn (#3099).
+#[test]
+fn a_waiting_stand_is_followed() {
+    let log = Log::default();
+    let stand = fake(&log);
+    let ticks = Arc::clone(&stand.ticks);
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "ticks");
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    let began = Instant::now();
+    while ticks.load(Ordering::Relaxed) == 0 {
+        assert!(began.elapsed() < Duration::from_secs(5), "never followed");
+        std::thread::sleep(setup::FOLLOW_EVERY);
+    }
 }

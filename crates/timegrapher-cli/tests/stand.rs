@@ -319,6 +319,13 @@ fn a_rotation_wind_not_known_refuses_every_move_until_it_is_said() {
     let doc = f.json("1", &["jog", "--id", "2", "-1"]);
     assert_eq!(doc["moves"][0]["moved"], true);
     f.json("1", &["jog", "--id", "1", "5"]);
+    // The tilt wiggles as ever (Vernon 295 on #3143).
+    f.json("1", &["wiggle", "--id", "1"]);
+    // Only the rotation's row carries the cable wind.
+    let doc = f.json("1", &["read"]);
+    for row in doc["servos"].as_array().unwrap() {
+        assert_eq!(row["cable_wind"].is_object(), row["bus_id"] == 2, "{row}");
+    }
     let doc = f.json("1", &["wind"]);
     assert_eq!(doc["action"], "wind");
     let rot = &doc["servos"][0];
@@ -329,7 +336,10 @@ fn a_rotation_wind_not_known_refuses_every_move_until_it_is_said() {
         text.contains("stand jog --id 2 -1") && !text.contains("by hand"),
         "{text}"
     );
-    let doc = f.json("1", &["wind", "--at-6-down"]);
+    // Either servo's bus ID names the stand.
+    let doc = f.json("1", &["wind", "--id", "1"]);
+    assert_eq!(doc["servos"][0]["bus_id"], 2);
+    let doc = f.json("1", &["wind", "--at-6-down", "--id", "1"]);
     assert_eq!(doc["confirmed"], "at_6_down");
     assert_eq!(doc["servos"][0]["state"], "known");
     assert_eq!(doc["servos"][0]["angle_deg"], 0.0);
@@ -369,4 +379,29 @@ fn a_confirm_carries_to_the_next_command() {
     let deg = r["wind_counts"].as_f64().unwrap() * 360.0 / 4096.0;
     assert!((deg - 110.0).abs() < 0.5, "{deg}");
     assert!(r["released_raw"].is_u64(), "{r}");
+}
+
+/// Vernon 295 on #3143: with two stands matched on one controller, a
+/// confirm must say which with --id; without it, nothing is kept.
+#[test]
+fn with_two_stands_a_confirm_says_which() {
+    let f = Fixture::new("two-stands").stand_with(2048, None, Some(0));
+    let path = f.0.join("stands.json");
+    let mut store: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut other = store["stands"][0].clone();
+    other["rotation"]["bus_id"] = json!(4);
+    other["tilt"]["bus_id"] = json!(3);
+    store["stands"].as_array_mut().unwrap().push(other);
+    std::fs::write(&path, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+    let out = f.run("1", &["wind", "--at-6-down"]);
+    assert_eq!(out.status.code(), Some(1));
+    let e = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        e.contains("several stands are matched: say which with --id"),
+        "{e}"
+    );
+    let after: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for st in after["stands"].as_array().unwrap() {
+        assert!(st["rotation"]["wind"].is_null(), "nothing kept: {st}");
+    }
 }

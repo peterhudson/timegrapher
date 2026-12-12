@@ -335,13 +335,7 @@ fn record(o: &Options) -> Result<(Options, Report, serde_json::Value), String> {
         o.seconds = power_reserve::LIMIT_S;
     }
     // Checked before anything is made.
-    Position::parse(&o.position).ok_or_else(|| {
-        format!(
-            "'{}' is not a position; use {}",
-            o.position,
-            Position::accepted_names()
-        )
-    })?;
+    recorded_position(&o.position)?;
     if let Some(p) = &o.stop_file {
         stop_file_free(p).map_err(|e| format!("--stop-file {e}"))?;
     }
@@ -388,19 +382,31 @@ fn watch_set_aside_note(set: &Settings, why: Option<&str>) -> Option<String> {
     Some(format!("note: {}, {read}", why?))
 }
 
+/// The position a take is recorded in, as core's `Position::parse`
+/// reads it; never typed angles, which only a stand turns the watch to
+/// and `record` turns none, and which its session couldn't name again
+/// (#3062, step A1d2).
+pub(crate) fn recorded_position(text: &str) -> Result<Position, String> {
+    match Position::parse(text) {
+        Some(p) if p.is_typed() => Err(format!(
+            "'{text}' is typed angles, which need a stand; record takes a position: use {}",
+            Position::accepted_names()
+        )),
+        Some(p) => Ok(p),
+        None => Err(format!(
+            "'{text}' is not a position; use {}",
+            Position::accepted_names()
+        )),
+    }
+}
+
 fn record_in(
     o: &Options,
     library_watch: Option<String>,
     reserve_take: Option<&str>,
     watch_aside: Option<&str>,
 ) -> Result<(Report, serde_json::Value), String> {
-    let pos = Position::parse(&o.position).ok_or_else(|| {
-        format!(
-            "'{}' is not a position; use {}",
-            o.position,
-            Position::accepted_names()
-        )
-    })?;
+    let pos = recorded_position(&o.position)?;
     fs::create_dir_all(o.dir()).map_err(|e| format!("{}: {e}", o.dir().display()))?;
     let set = settings(o)?;
     say_watch_set_aside(&set, watch_aside);

@@ -571,12 +571,14 @@ impl SetUp {
         role == Role::Rotation && (self.reach_step || self.rotation_not_known())
     }
 
-    /// The rotation has a zero kept, but its cable wind isn't known, a
-    /// confirm waiting included: its jogs are guarded, by the rule the
-    /// CLI's are ([`Bench::rotation_guarded`], Norm 204 on #3143).
+    /// The rotation's cable wind isn't known: its zero kept but the wind
+    /// not known, a confirm waiting included, by the rule the CLI's jogs
+    /// go by ([`Bench::rotation_guarded`], Norm 204 on #3143); or no zero
+    /// kept yet (before the first Match), when nothing of the wind is
+    /// known either (Norm 202, #3147).
     fn rotation_not_known(&self) -> bool {
         self.roles_kept()
-            .is_ok_and(|s| self.bench.rotation_guarded(&s.rotation))
+            .is_ok_and(|s| s.rotation.zero.is_none() || self.bench.rotation_guarded(&s.rotation))
     }
 
     /// `servo` has a zero kept, but its cable wind is neither known nor
