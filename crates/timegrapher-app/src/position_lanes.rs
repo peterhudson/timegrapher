@@ -327,14 +327,19 @@ pub fn beside<R>(
     out
 }
 
+/// A test's figures and the list it ran, as core's [`test_lines`] takes
+/// them.
+pub type Listed<'a> = (&'a [SourcedFigures], &'a [Position]);
+
 /// The position lines the pane draws, one for each measure `shown` that
-/// has a figure: core's [`test_lines`] for this test's `figures` at
-/// `wind_h`, the 45° stops in `more`, and the full-wind test's `full`.
+/// has a figure: core's [`test_lines`] for this test's `figures` of its
+/// list at `wind_h`, the 45° stops in `more`, and the full-wind test's
+/// `full` of its own list, each state its table's (Norm 203 on #3150).
 /// Their lanes go in the tables' order ([`in_card_order`]).
 pub fn lines(
-    figures: &[SourcedFigures],
+    figures: Listed,
     more: &[SourcedFigures],
-    (wind_h, full, lifts): (Option<f64>, Option<&[SourcedFigures]>, [Option<f64>; 2]),
+    (wind_h, full, lifts): (Option<f64>, Option<Listed>, [Option<f64>; 2]),
     shown: [bool; 3],
 ) -> Vec<PositionLine> {
     let all = test_lines(wind_h, figures, more, full, lifts);
@@ -781,7 +786,7 @@ mod tests {
             .map(|p| p.common())
             .collect();
         assert_eq!(table, ["DU", "DD", "CU", "CD", "CL", "CR"]);
-        for line in lines(&six, &more, (None, None, [None; 2]), [true; 3]) {
+        for line in lines((&six, &P::ALL), &more, (None, None, [None; 2]), [true; 3]) {
             let lanes: Vec<&str> = line.lanes.iter().map(|l| l.position).collect();
             assert_eq!(lanes[..6], table[..], "{lanes:?}");
             let stops: Vec<&str> = P::HALF_HOURS.iter().map(|p| p.common()).collect();
@@ -906,7 +911,7 @@ mod tests {
         // The bars in the rate's ink, and the dots' centres.
         let drawn = |pm: Option<f64>| {
             let lines = lines(
-                &figures(pm),
+                (&figures(pm), &Position::ALL),
                 &[],
                 (None, None, [None; 2]),
                 [true, false, false],
