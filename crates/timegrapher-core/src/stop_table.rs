@@ -72,7 +72,7 @@ pub fn positions_figures(
     }
     let read: Vec<StopFigures> = figures
         .iter()
-        .map(|&(p, rate, amp, be, source, ses)| (Some(p), rate, amp, be, source, ses))
+        .map(|&(p, rate, amp, be, source, ses)| (p.named(), rate, amp, be, source, ses))
         .collect();
     let lf = list_figures(&list, &read);
     ix.x = lf.rate.mean;
@@ -318,7 +318,7 @@ fn over(values: &[WithSe]) -> OverStops {
 pub(crate) fn group_in(list: &[Stop], group: PositionGroup) -> bool {
     Position::ALL
         .iter()
-        .filter(|&&p| PositionGroup::of(p) == group)
+        .filter(|&&p| group.holds(p))
         .all(|p| list.iter().any(|s| s == p))
 }
 

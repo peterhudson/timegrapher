@@ -9,10 +9,15 @@ fn the_accepted_names_are_the_positions_own() {
     assert_eq!(
         text,
         "DU, DD, CD, CL, CU, CR, 1H30, 4H30, 7H30 or 10H30 \
-         (or Witschi's CH = DU, CB = DD, 9H = CD, 6H = CL, 3H = CU, 12H = CR)"
+         (or Witschi's CH = DU, CB = DD, 9H = CD, 6H = CL, 3H = CU, 12H = CR), \
+         or a dial stop by the hour at its top, such as 12H45"
     );
+    let words = [
+        "or", "Witschi", "s", "a", "dial", "stop", "by", "the", "hour", "at", "its", "top", "such",
+        "as",
+    ];
     for name in text.split(|c: char| !c.is_ascii_alphanumeric()) {
-        if !name.is_empty() && !["or", "Witschi", "s"].contains(&name) {
+        if !name.is_empty() && !words.contains(&name) {
             assert!(Position::parse(name).is_some(), "{name}");
         }
     }
