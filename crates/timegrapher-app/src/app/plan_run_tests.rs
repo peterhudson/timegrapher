@@ -1481,7 +1481,11 @@ fn a_copy_that_only_reads_the_library_starts_no_plan() {
         Ok(Some(l)) => l.read_only = Some(why.clone()),
         _ => panic!("no library"),
     }
+    assert_eq!(b.app.start_plan_why_not(), Some(why.clone()));
+    // First of Start Plan's reasons: said even with no stand.
+    let stand = b.app.station_mut().stand.take();
     assert_eq!(b.app.start_plan_why_not(), Some(why));
+    b.app.station_mut().stand = stand;
     b.app.start_plan_at(T0);
     assert!(b.app.bench.test.plan_run.is_none());
     let runs = b.watch_dir.join(store::RUNS);
