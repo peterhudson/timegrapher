@@ -302,7 +302,7 @@ fn a_held_jog_that_would_pass_the_seam_is_refused() {
     // At Slow: before Match the rotation's held jog is guarded (#3147),
     // so Fast would be refused for that, not for the seam.
     let e = s.hold(Role::Rotation, 1.0, Speed::Slow, &stop).unwrap_err();
-    assert!(!e.contains("Slow only"), "{e}");
+    assert!(e.contains("encoder's seam"), "{e}");
     assert!(position(&bus, HIGH) <= 4095);
     assert!(torque_off(&bus));
 }
