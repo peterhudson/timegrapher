@@ -89,11 +89,13 @@ impl TimegrapherApp {
             (guided::Kind::Complication, _) => guided::Test::complication(self.bench.take.position),
             (_, Some(full)) => guided::Test::after(full),
             (_, None) if list == guided::List::Mine => {
-                // My List of typed angles can't be measured yet (step
-                // A1d): its choice is greyed, so only a list changed under
-                // it gets here.
-                let Some(t) = guided::Test::of_stops(&self.my_list.stops) else {
-                    let lack = self.my_list.lack().unwrap_or(my_list::Lack::Empty);
+                // My List with typed angles needs a stand to turn to them
+                // (step A1d2): its choice is greyed without one, so only a
+                // list or station changed under it gets here.
+                let stand = self.station().stand.is_some();
+                let test = guided::Test::of_stops(&self.my_list.stops);
+                let (Some(t), None) = (test, self.my_list.lack(stand)) else {
+                    let lack = self.my_list.lack(stand).unwrap_or(my_list::Lack::Empty);
                     self.info_msg(lack.not_started().to_string());
                     return;
                 };
@@ -362,12 +364,14 @@ impl TimegrapherApp {
 
     /// A guided test's take opened from `dir`: a 24 hour half's saved
     /// results, so its pane shows the run's table and comparison again,
+    /// or a test of My List's, whose stops (typed angles among them) only
+    /// its own table has rows for (#3062 step A1d2, Walter 213 on #2348);
     /// and the test's marks, so its strip shows it as it ran (#1957).
     pub(super) fn load_saved_test(&mut self, dir: &Path) {
         self.bench.test.guided_saved = std::fs::read_to_string(dir.join(guided::RESULTS_FILE))
             .ok()
             .and_then(|t| guided::FullWind::from_json(&t).ok())
-            .filter(|f| f.against.is_some());
+            .filter(|f| f.against.is_some() || f.list() == guided::List::Mine);
         self.load_test_marks(dir);
     }
 
@@ -536,8 +540,9 @@ impl TimegrapherApp {
                         ui.selectable_value(&mut pick, l, l.digits())
                             .on_hover_text(l.hint(names));
                     }
-                    let can = self.my_list.why_not().is_none();
-                    let hint = self.my_list.hint(names);
+                    let stand = self.station().stand.is_some();
+                    let can = self.my_list.why_not(stand).is_none();
+                    let hint = self.my_list.hint(names, stand);
                     ui.add_enabled_ui(can, |ui| {
                         ui.selectable_value(&mut pick, guided::List::Mine, &mine)
                             .on_hover_text(&hint)
@@ -859,8 +864,8 @@ impl TimegrapherApp {
             .map(|t| timegrapher_core::csv_report::file_text(&t))
     }
 
-    /// An opened 24 hour half's saved results, as the pane shows them with
-    /// no test on the Bench (#1706).
+    /// An opened 24 hour half's or My List test's saved results, as the
+    /// pane shows them with no test on the Bench (#1706, #3062).
     pub(super) fn positions_saved(&self) -> Option<&guided::FullWind> {
         self.bench
             .test
@@ -1048,6 +1053,17 @@ impl TimegrapherApp {
         let Some(mut test) = self.bench.test.guided.take() else {
             return;
         };
+        // Typed angles the stand can no longer turn the watch to: not
+        // by hand either, so no going on to them (Hugh 180).
+        let stand_only = match action {
+            guided::Action::Next => test.stand_only(test.step + 1),
+            guided::Action::Resume => test.began_s().is_none() && test.stand_only(test.step),
+            _ => false,
+        };
+        if stand_only {
+            self.bench.test.guided = Some(test);
+            return;
+        }
         match action {
             // Noted in the take like a position picked by hand, so its
             // session.json follows the test. After the last stop there is

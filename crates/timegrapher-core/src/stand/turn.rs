@@ -397,6 +397,7 @@ impl Turner {
             return (self.stand.angles(p)).map_err(|u| StandError::Unreached(u).into());
         }
         match stop {
+            Stop::Position(p @ Position::Typed(_)) => Ok(crate::stand::geometry::ways(*p)[0]),
             Stop::Position(_) => Ok(upright(stop.top_deg().unwrap_or(0.0))),
             Stop::Typed {
                 tilt_deg,

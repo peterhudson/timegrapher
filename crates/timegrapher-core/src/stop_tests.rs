@@ -818,3 +818,159 @@ fn a_figure_read_nowhere_gives_no_counts_hover() {
     assert_eq!(f.amplitude.largest_difference, None);
     assert_eq!(f.counts_hover(), None);
 }
+
+/// Typed angles' key (#3062, step A1d2): one per name and angles, written
+/// with them, and read back to the same key with nothing else to look up;
+/// text not in the written form is no typed stop.
+#[test]
+fn typed_angles_are_a_key_of_their_own() {
+    let wrist = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
+    let key = wrist.key().expect("typed angles have a key");
+    assert!(key.is_typed());
+    assert_eq!(key.code(), "Wrist Out (tilt 30°, rotation 90°)");
+    assert_eq!(key.file_code(), "Wrist Out (tilt 30°, rotation 90°)");
+    assert_eq!(Position::parse(key.code()), Some(key));
+    assert_eq!(Stop::from(key), wrist);
+    assert_eq!(wrist.position(), None);
+    assert_eq!(Stop::Position(key).position(), None);
+    // The same name and angles are one key, −0 and 0 alike; another angle
+    // or name is another.
+    let again = Stop::typed(" Wrist Out ", 30.0, 90.0).unwrap();
+    assert_eq!(again.key(), Some(key));
+    let zero = |deg: f64| Stop::typed("Level", deg, 0.0).unwrap().key();
+    assert_eq!(zero(-0.0), zero(0.0));
+    assert_ne!(
+        Stop::typed("Wrist Out", 30.5, 90.0).unwrap().key(),
+        Some(key)
+    );
+    assert_ne!(
+        Stop::typed("Wrist In", 30.0, 90.0).unwrap().key(),
+        Some(key)
+    );
+    // Angles that aren't whole read back exactly.
+    let odd = Stop::typed("Odd", 22.25, -0.1).unwrap().key().unwrap();
+    assert_eq!(odd.code(), "Odd (tilt 22.25°, rotation -0.1°)");
+    assert_eq!(Position::parse(odd.code()), Some(odd));
+}
+
+/// −0 and 0 are one stop whichever comes first: a name first kept at 0
+/// then typed at −0 reads back to the same key and written form (Vernon
+/// 293).
+#[test]
+fn typed_angles_at_minus_zero_after_zero_are_one_key() {
+    let key = |tilt: f64, rotation: f64| {
+        Stop::typed("Zero Then Minus Zero", tilt, rotation)
+            .ok()
+            .and_then(|s| s.key())
+    };
+    let zero = key(0.0, 0.0).expect("a key");
+    assert_eq!(key(-0.0, -0.0), Some(zero));
+    assert_eq!(key(0.0, -0.0), Some(zero));
+    assert_eq!(zero.code(), "Zero Then Minus Zero (tilt 0°, rotation 0°)");
+}
+
+/// Typed angles' angles alone, as the Current Position card gives them
+/// under the name (Hugh 180).
+#[test]
+fn typed_angles_give_their_angles_alone() {
+    let words = |tilt: f64, rotation: f64| match Stop::typed("Wrist Out", tilt, rotation)
+        .ok()
+        .and_then(|s| s.key())
+    {
+        Some(Position::Typed(t)) => t.angle_words(),
+        _ => String::new(),
+    };
+    assert_eq!(words(30.0, 90.0), "tilt 30°, rotation 90°");
+    assert_eq!(words(22.25, -0.0), "tilt 22.25°, rotation 0°");
+}
+
+/// Typed angles are never a named position, even on one's angles; in
+/// neither group; named by their own name in every choice; and held by a
+/// stand as typed (#3062, step A1d2).
+#[test]
+fn typed_angles_are_named_and_held_as_their_own() {
+    let key = Stop::typed("Wrist Out", 30.0, 90.0).unwrap().key().unwrap();
+    // On dial up's angles (rotation +90°, tilt +90°), never dial up.
+    let flat = Stop::typed("Flat", 90.0, 90.0).unwrap().key().unwrap();
+    assert_ne!(flat, Position::CH);
+    assert_ne!(Stop::from(flat), Position::CH);
+    assert!(!key.is_vertical() && !key.is_horizontal());
+    assert!(!crate::session::PositionGroup::Vertical.holds(key));
+    assert!(!crate::session::PositionGroup::Horizontal.holds(key));
+    assert_eq!(key.top_deg(), None);
+    assert!(!key.is_poise_only());
+    for names in [Crown, HourUp, HourDown, Pendant] {
+        assert_eq!(key.short_in(names), "Wrist Out");
+        assert_eq!(key.words_in(names), "Wrist Out");
+        assert_eq!(key.label_in(names), "Wrist Out");
+        assert_eq!(key.poise_label_in(names), "Wrist Out");
+        assert_eq!(key.also_in(names), None);
+    }
+    assert_eq!(key.display_label(), "Wrist Out");
+    // A position's name, or text not in the written form, is no typed stop.
+    for text in [
+        "Crown Up",
+        "Wrist Out",
+        "Wrist Out (tilt 30°)",
+        "Wrist Out (tilt x°, rotation 90°)",
+        " (tilt 30°, rotation 90°)",
+    ] {
+        assert!(
+            Position::parse(text).is_none_or(|p| !p.is_typed()),
+            "{text}"
+        );
+    }
+    // A stand holds them as typed, never as lying flat.
+    let ways = crate::stand::geometry::ways(key);
+    assert_eq!(
+        (ways.len(), ways[0].tilt_deg, ways[0].rotation_deg),
+        (1, 30.0, 90.0)
+    );
+}
+
+/// A session file's entry for typed angles reads back to their key, so
+/// a take of them is read by the same rows as a position's (#3062, step
+/// A1d2).
+#[test]
+fn a_session_entry_of_typed_angles_reads_back() {
+    let key = Stop::typed("Wrist Out", 30.0, 90.0).unwrap().key().unwrap();
+    let text = format!(
+        "[[recording]]\nfile = \".\"\nposition = \"{}\"\nstart_s = 10.0\nend_s = 70.0\n",
+        key.file_code()
+    );
+    let m: crate::session::Manifest = toml::from_str(&text).unwrap();
+    let entry = &m.recordings[0];
+    assert_eq!(
+        entry.position.as_deref().and_then(Position::parse),
+        Some(key)
+    );
+    let written = toml::to_string(&m).unwrap();
+    assert!(
+        written.contains("Wrist Out (tilt 30°, rotation 90°)"),
+        "{written}"
+    );
+}
+
+/// The six's figures leave typed angles out of every group, as a list's
+/// do: a take of dial up, dial down and typed angles has its horizontal
+/// figures over the two and no vertical one (#3062, step A1d2).
+#[test]
+fn typed_angles_count_in_no_group_of_the_six() {
+    let key = Stop::typed("Wrist Out", 30.0, 90.0).unwrap().key().unwrap();
+    let at = |p: Position, rate: f64| {
+        let (_, r, a, b, s, e) = read_at(Some(p), rate, Some(280.0));
+        (p, r, a, b, s, e)
+    };
+    let figures = vec![at(Position::CH, 2.0), at(Position::CB, 4.0), at(key, 30.0)];
+    let ix =
+        crate::session::sourced_indices_over(None, &figures, &[Position::CH, Position::CB, key]);
+    assert_eq!(ix.xh, Some(3.0));
+    assert_eq!(ix.xv, None);
+    let listed = positions_figures(
+        &figures,
+        &[Position::CH, Position::CB, key],
+        &[Position::CH, Position::CB, key],
+    );
+    assert_eq!(listed.ix.x, Some(12.0));
+    assert_eq!(listed.largest_label, "Largest Difference over 3 stops");
+}

@@ -545,10 +545,13 @@ impl SetUp {
         role == Role::Rotation && (self.reach_step || self.rotation_not_known())
     }
 
-    /// The rotation has a zero kept, but its cable wind is neither known
-    /// nor waiting for the person's confirm.
+    /// The rotation's cable wind is neither known nor waiting for the
+    /// person's confirm: its zero kept but the wind lost, or no zero kept
+    /// yet (before the first Match), when nothing of the wind is known
+    /// either (Norm 202, #3147).
     fn rotation_not_known(&self) -> bool {
-        self.roles_kept().is_ok_and(|s| self.wind_lost(&s.rotation))
+        self.roles_kept()
+            .is_ok_and(|s| s.rotation.zero.is_none() || self.wind_lost(&s.rotation))
     }
 
     /// `servo` has a zero kept, but its cable wind is neither known nor
