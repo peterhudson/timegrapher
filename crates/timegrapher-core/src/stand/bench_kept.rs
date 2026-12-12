@@ -71,18 +71,18 @@ impl Bench {
         let kept = servo.kept_wind();
         self.confirms.retain(|c| c.id != id);
         match recheck(from_zero(raw, zero), kept, reach, sign) {
-            Recheck::Known(c) => self.set_wind(id, c),
+            Recheck::Known(c) => self.set_wind_at(id, c, raw),
             Recheck::Confirm(c) => {
                 // Followed while it waits, so a move of the sheet's own
-                // (the Motors wiggle) carries it along (Walter 205).
-                if let Some((epoch, now)) = self.ctl.followed(id) {
-                    self.confirms.push(Wound {
-                        id,
-                        epoch,
-                        base: now - i64::from(c),
-                        written: None,
-                    });
-                }
+                // (the Motors wiggle) carries it along (Walter 205); from
+                // the reading the re-check took (#3157).
+                let (epoch, now) = self.ctl.stand_on(id, raw);
+                self.confirms.push(Wound {
+                    id,
+                    epoch,
+                    base: now - i64::from(c),
+                    written: None,
+                });
                 Ok(())
             }
             Recheck::NotKnown(why) if kept.is_ok() || kept.err() != Some(why) => {
@@ -169,12 +169,28 @@ impl Bench {
         }
         let (epoch, now) = (self.ctl.followed(id))
             .ok_or_else(|| format!("servo on bus ID {id} isn't answering"))?;
+        self.wind_from(id, epoch, now - i64::from(counts))
+    }
+
+    /// The servo on `id` stands at `counts` from its zero where it read raw
+    /// count `raw` just now (Match, teaching's start, the confirm at 6
+    /// down, the re-check): follow it from that reading, and keep it. Not
+    /// from the follower's last kept reading, which a read too fast to
+    /// follow leaves behind the stand (#3157).
+    pub(crate) fn set_wind_at(&mut self, id: u8, counts: i32, raw: u16) -> Result<(), String> {
+        let (epoch, now) = self.ctl.stand_on(id, raw);
+        self.wind_from(id, epoch, now - i64::from(counts))
+    }
+
+    /// Follow the servo on `id` from `base` in `epoch`, its cable wind
+    /// known, and keep it.
+    fn wind_from(&mut self, id: u8, epoch: u32, base: i64) -> Result<(), String> {
         self.confirms.retain(|c| c.id != id);
         self.wound.retain(|w| w.id != id);
         self.wound.push(Wound {
             id,
             epoch,
-            base: now - i64::from(counts),
+            base,
             written: None,
         });
         self.keep_winds(true)
