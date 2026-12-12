@@ -111,7 +111,7 @@ Dynamic Poise pane's **Stops** to them as it runs.
   first free station whose stand can turn the watch. Resume is greyed,
   its hover saying why, when the computer's clock reads earlier than the
   time in the question, when the station picked is already running a
-  plan or a take (a plan resumed a moment ago, say), when the station
+  plan, listening or reading a take (a plan resumed a moment ago, say), when the station
   picked has no stand ready, as for Start Plan, and, not yet, for a Run
   Down that was under way. Listening the app started on its own at
   launch stops when Resume is pressed. A second

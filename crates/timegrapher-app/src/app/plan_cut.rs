@@ -150,7 +150,7 @@ impl TimegrapherApp {
     /// Why Resume can't take up the first run found at `now`, if it
     /// can't, in this order: this computer's clock reads earlier than the
     /// prompt's time (Felix 42 on #3072); a Run Down was under way (A7b);
-    /// the station picked already runs a plan or a take (code review on
+    /// the station picked already runs a plan, listens or reads a take (code review on
     /// #3160); the station picked has no stand, or one that can't turn the watch
     /// in a test, as for Start Plan.
     pub(super) fn plan_resume_why_not(&self, now: f64) -> Option<&'static str> {

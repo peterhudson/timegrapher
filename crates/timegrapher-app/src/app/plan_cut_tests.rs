@@ -415,7 +415,10 @@ fn a_second_resume_on_a_station_running_a_plan_is_greyed_and_does_nothing() {
     assert_eq!(b.app.plan_cuts[0].station, 0, "no free station to start at");
     assert_eq!(
         b.app.plan_resume_why_not(now),
-        Some(plan::words::STATION_BUSY)
+        Some(
+            "This station is already running a plan, listening or reading a take. \
+             Not Now asks again at the next launch."
+        )
     );
     b.app.resume_plan_cut_at(now);
     assert_eq!(b.app.plan_cuts.len(), 1, "the prompt stays up");

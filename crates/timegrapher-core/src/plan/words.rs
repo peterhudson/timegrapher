@@ -136,7 +136,8 @@ pub const RESUME_RUN_DOWN_NOT_YET: &str =
 /// already runs a plan, or listens to a take other than the launch's
 /// Quick Listen: resuming there would stop it (code review on #3160).
 pub const STATION_BUSY: &str =
-    "This station is already running a plan or a take. Not Now asks again at the next launch.";
+    "This station is already running a plan, listening or reading a take. \
+     Not Now asks again at the next launch.";
 
 /// A step kind's name, as the sheet's step menu and the pane's rows give
 /// it, and the status bar's short name for the step.
