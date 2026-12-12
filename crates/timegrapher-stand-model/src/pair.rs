@@ -17,7 +17,7 @@
 use crate::cables::{Rope, Shape, POINTS};
 use crate::contact::{signed_distance, Body};
 use crate::geom::{add, cross, dot, len, mul, sub};
-use crate::rest::{joint, Row, CONTACT_MARGIN_MM, CONTACT_WEIGHT};
+use crate::rest::{joint, Key, Row, CONTACT_MARGIN_MM, CONTACT_WEIGHT};
 
 /// One cable of the pair: the cable, its shape and where its angles start
 /// among the joint solve's.
@@ -26,6 +26,8 @@ pub(crate) struct Side<'a> {
     pub(crate) rope: &'a Rope,
     pub(crate) s: &'a Shape,
     pub(crate) at: usize,
+    /// Its place in the joint solve.
+    pub(crate) cable: usize,
 }
 
 /// Where the pair's energy, gradient and contact rows go (all but the
@@ -42,6 +44,10 @@ struct Touch<'a> {
     d: f64,
     /// The depth's slope (index, value).
     jac: &'a [(usize, f64)],
+    /// The point: `a`'s piece `j`, core point `k`, against `b`'s piece `jj`.
+    j: usize,
+    k: usize,
+    jj: usize,
 }
 
 /// The pair term of cables `a` and `b`, added to `out`; with `full`, its
@@ -72,8 +78,14 @@ fn one_way(a: Side, b: Side, full: bool, out: &mut Sink) {
         if !full {
             return;
         }
-        out.rows.push(Row { w: cw, d: t.d, jac: t.jac.to_vec() });
+        out.rows.push(Row { w: cw, d: t.d, jac: t.jac.to_vec(), cable: a.cable, key: key(&b, t.j, t.k, t.jj) });
     });
+}
+
+/// The multiplier's key of `a`'s piece `j`, core point `k`, against `b`'s
+/// piece `jj`.
+fn key(b: &Side, j: usize, k: usize, jj: usize) -> Key {
+    Key::Cable { j: j as u8, k: k as u8, other: b.cable as u8, jj: jj as u8 }
 }
 
 /// Below this distance, mm, the normal is not defined: straight up.
@@ -104,7 +116,7 @@ fn scan(a: Side, b: Side, full: bool, take: &mut impl FnMut(Touch)) {
             }
             let (ab, w) = (sub(q, p), b.s.frames[jj][0]);
             let l2 = dot(ab, ab);
-            for y in a.rope.core(a.s, j) {
+            for (k, y) in a.rope.core(a.s, j).enumerate() {
                 // The nearest point of the piece's core: along the piece
                 // and across its width, each clamped (the two are square).
                 let py = sub(y, p);
@@ -114,7 +126,10 @@ fn scan(a: Side, b: Side, full: bool, take: &mut impl FnMut(Touch)) {
                 let z = add(add(p, mul(ab, u)), mul(w, v * reach));
                 let gap = sub(y, z);
                 let dist = len(gap);
-                let d = rr - dist;
+                // The depth shifted by the point's multiplier (the
+                // augmented Lagrangian, as for the parts).
+                let lam = a.rope.push.get(&key(&b, j, k, jj)).copied().unwrap_or(0.0);
+                let d = rr - dist + lam / (a.rope.kb * CONTACT_WEIGHT);
                 if d <= 0.0 && !(full && d > -CONTACT_MARGIN_MM) {
                     continue;
                 }
@@ -133,7 +148,7 @@ fn scan(a: Side, b: Side, full: bool, take: &mut impl FnMut(Touch)) {
                         jac.push((b.at + c, dot(nn, dz)));
                     }
                 }
-                take(Touch { d, jac: &jac });
+                take(Touch { d, jac: &jac, j, k, jj });
             }
         }
     }

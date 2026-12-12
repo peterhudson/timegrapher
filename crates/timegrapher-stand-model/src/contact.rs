@@ -80,6 +80,9 @@ pub(crate) struct Near {
     pub(crate) big: f64,
     pub(crate) section: Option<Section>,
     pub(crate) name: &'static str,
+    /// Which part it is: the desk 0, then each capsule, then each box, in
+    /// the stand's fixed order (another cable's piece: `usize::MAX`).
+    pub(crate) id: usize,
 }
 
 /// Another cable as the one being solved meets it.
@@ -200,8 +203,9 @@ pub(crate) fn near_parts(o: &Obstacles, lo: V3, hi: V3, pad: f64, others: &[Othe
         big: 0.0,
         section: None,
         name: "Desk",
+        id: 0,
     }];
-    for &(a, b, r, name) in &o.capsules {
+    for (i, &(a, b, r, name)) in o.capsules.iter().enumerate() {
         let mid = [0, 1, 2].map(|k| (a[k] + b[k]) / 2.0);
         let ext = [0, 1, 2].map(|k| (a[k] - b[k]).abs() / 2.0 + r);
         if near(mid, ext) {
@@ -210,10 +214,11 @@ pub(crate) fn near_parts(o: &Obstacles, lo: V3, hi: V3, pad: f64, others: &[Othe
                 big: 0.0,
                 section: None,
                 name,
+                id: 1 + i,
             });
         }
     }
-    for &(c, axes, half, name) in &o.boxes {
+    for (i, &(c, axes, half, name)) in o.boxes.iter().enumerate() {
         let ext = [0, 1, 2].map(|k| {
             let mut t = 0.0;
             for i in 0..3 {
@@ -227,6 +232,7 @@ pub(crate) fn near_parts(o: &Obstacles, lo: V3, hi: V3, pad: f64, others: &[Othe
                 big: 0.0,
                 section: None,
                 name,
+                id: 1 + o.capsules.len() + i,
             });
         }
     }
@@ -247,6 +253,7 @@ pub(crate) fn near_parts(o: &Obstacles, lo: V3, hi: V3, pad: f64, others: &[Othe
                     width: f[j.min(f.len() - 1)][0],
                 }),
                 name: other.name,
+                id: usize::MAX,
             });
         }
     }

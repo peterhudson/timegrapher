@@ -335,6 +335,9 @@ pub struct Rope {
     /// The points on the desk at the end of the path's previous step and
     /// where they were (x, y): friction holds them there.
     pub(crate) held: Vec<(usize, [f64; 2])>,
+    /// Each contact point's multiplier, carried along the path (the
+    /// augmented Lagrangian, Norm 200 on #3144, 7643766125).
+    pub(crate) push: crate::rest::Push,
     /// Whether every solve on the way here came to rest.
     pub rested: bool,
 }
@@ -364,6 +367,7 @@ impl Rope {
             att: [0.0; 3],
             contacts: Vec::new(),
             held: Vec::new(),
+            push: crate::rest::Push::new(),
             rested: true,
             lam: 1e-3,
             th,

@@ -73,6 +73,10 @@ const REACH_CUT: f64 = 4.0;
 /// The bend limit's stiffness past θ_max, k_lim = this × kb / θ_max
 /// (Norm 200 on #3144, 7642675603).
 pub(crate) const LIMIT_STIFFNESS: f64 = 1000.0;
+/// The augmented Lagrangian's rounds, and the depth, mm, below which no
+/// more are needed (Norm 200 on #3144, 7643766125).
+const PUSH_ROUNDS: usize = 20;
+const PUSH_DEPTH_MM: f64 = 0.1;
 const HALVINGS: usize = 40;
 /// Marquardt's damping of the Newton step: first this, raised this much
 /// while the full step fails Armijo's test, eased this much after each
@@ -124,7 +128,23 @@ pub(crate) struct Row {
     pub(crate) w: f64,
     pub(crate) d: f64,
     pub(crate) jac: Vec<(usize, f64)>,
+    /// The scoring cable (its place in the joint solve) and the point.
+    pub(crate) cable: usize,
+    pub(crate) key: Key,
 }
+
+/// A contact point, kept as the cable slides (Hugh 172 on #3144,
+/// 7643763567): its fixed point along the piece (piece `j`, core point
+/// `k`) and what it meets, a part by its id or another cable's piece `jj`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Key {
+    Part { j: u8, k: u8, id: usize },
+    Cable { j: u8, k: u8, other: u8, jj: u8 },
+}
+
+/// Each contact point's multiplier λ ≥ 0, mm of depth times weight; a
+/// point with none has 0. A sorted map, so every sum runs in one order.
+pub(crate) type Push = std::collections::BTreeMap<Key, f64>;
 
 /// Each dof's joint (its pivot is that point of the chain).
 pub(crate) fn joint(a: usize) -> usize {
@@ -340,9 +360,12 @@ impl Rope {
                 if (s0 + s1 - l) / 2.0 > big + CONTACT_MARGIN_MM {
                     continue;
                 }
-                for y in self.core(s, j) {
+                for (k, y) in self.core(s, j).enumerate() {
                     let (sd, nn, _) = contact::field(y, &q.body);
-                    let d = r - sd;
+                    let key = Key::Part { j: j as u8, k: k as u8, id: q.id };
+                    // The depth shifted by the point's multiplier: the
+                    // augmented Lagrangian's ½ w max(0, d + λ/w)².
+                    let d = r - sd + self.push.get(&key).copied().unwrap_or(0.0) / cw;
                     if d > 0.0 {
                         ev.e += 0.5 * cw * d * d;
                     }
@@ -358,7 +381,7 @@ impl Rope {
                         }
                         row.push((a, x));
                     }
-                    ev.rows.push(Row { w: cw, d, jac: row });
+                    ev.rows.push(Row { w: cw, d, jac: row, cable: 0, key });
                 }
             }
         }
@@ -510,8 +533,8 @@ impl<'a> Joint<'a> {
         }
         for i in 0..self.ropes.len() {
             for k in i + 1..self.ropes.len() {
-                let a = Side { rope: self.ropes[i], s: &shapes[i], at: self.at[i] };
-                let b = Side { rope: self.ropes[k], s: &shapes[k], at: self.at[k] };
+                let a = Side { rope: self.ropes[i], s: &shapes[i], at: self.at[i], cable: i };
+                let b = Side { rope: self.ropes[k], s: &shapes[k], at: self.at[k], cable: k };
                 out.push((format!("pair {i}{k}"), crate::pair::pair_energy(a, b)));
             }
         }
@@ -536,6 +559,7 @@ impl<'a> Joint<'a> {
                     for x in &mut row.jac {
                         x.0 += at;
                     }
+                    row.cable = i;
                     ev.rows.push(row);
                 }
                 let (k, at) = (one.g.len(), self.at[i]);
@@ -552,6 +576,7 @@ impl<'a> Joint<'a> {
             rope: self.ropes[i],
             s: &shapes[i],
             at: self.at[i],
+            cable: i,
         };
         for i in 0..self.ropes.len() {
             for k in i + 1..self.ropes.len() {
@@ -930,23 +955,64 @@ fn moved(a: &[Shape], b: &[Shape]) -> f64 {
 /// iterations used.
 pub(crate) fn rest(ropes: &mut Ropes, st: &State, cap: usize, stop: bool) -> (Stop, usize) {
     let o = obstacles(st);
-    let (th, shapes, end, used) = Joint::new(ropes, st, &o).solve(cap, stop);
     let e = ends(st);
-    let mut at = 0;
-    for ((which, rope), shape) in ropes.0.iter_mut().zip(shapes) {
-        let k = rope.th.len();
-        rope.th = th[at..at + k].to_vec();
-        at += k;
-        rope.att = sub(which.ends(&e).1.at, shape.p[POINTS - 1]);
-        rope.shape = shape;
-        rope.shaped = true;
+    let mut used_all = 0;
+    let mut end = Stop::NotAtRest;
+    // The augmented Lagrangian on contact (Norm 200 on #3144, 7643766125):
+    // each round solves to rest with the multipliers held, then moves each
+    // to max(0, λ + w·depth), until no point is deeper than
+    // [`PUSH_DEPTH_MM`]; after [`PUSH_ROUNDS`] rounds the state can't be
+    // shown. Without `stop`, one solve with the multipliers as they are.
+    for round in 0..if stop { PUSH_ROUNDS } else { 1 } {
+        let (th, shapes, ended, used, rows) = {
+            let j = Joint::new(ropes, st, &o);
+            let (th, shapes, ended, used) = j.solve(cap, stop);
+            let rows = if stop && ended == Stop::Rest { j.evaluate(&th, &j.lay(&th), true).rows } else { Vec::new() };
+            (th, shapes, ended, used, rows)
+        };
+        used_all += used;
+        let mut at = 0;
+        for ((which, rope), shape) in ropes.0.iter_mut().zip(shapes) {
+            let k = rope.th.len();
+            rope.th = th[at..at + k].to_vec();
+            at += k;
+            rope.att = sub(which.ends(&e).1.at, shape.p[POINTS - 1]);
+            rope.shape = shape;
+            rope.shaped = true;
+        }
+        end = ended;
+        if !stop || ended != Stop::Rest {
+            break;
+        }
+        // Each row's depth is shifted by its multiplier; its true depth
+        // is the row's less λ/w, and the new multiplier w·max(0, row's).
+        let deepest = rows.iter().fold(0.0_f64, |m, r| {
+            let lam = ropes.0[r.cable].1.push.get(&r.key).copied().unwrap_or(0.0);
+            m.max(r.d - lam / r.w)
+        });
+        if std::env::var("STAND_DEBUG").is_ok() { eprintln!("DBG push round {round}: deepest {deepest:.4}"); }
+        if deepest <= PUSH_DEPTH_MM {
+            break;
+        }
+        if round + 1 == PUSH_ROUNDS {
+            end = Stop::NotAtRest;
+            break;
+        }
+        for (_, rope) in &mut ropes.0 {
+            rope.push.clear();
+        }
+        for r in &rows {
+            if r.d > 0.0 {
+                ropes.0[r.cable].1.push.insert(r.key, r.w * r.d);
+            }
+        }
     }
     for i in 0..ropes.0.len() {
         let others = ropes.others(i);
         let rope = &mut ropes.0[i].1;
         rope.contacts = contact::contacts(rope.make, &rope.shape, &o, &others);
     }
-    (end, used)
+    (end, used_all)
 }
 
 /// Add w·r rᵀ to the `c` × `c` matrix `mat`, r sparse.
@@ -1256,10 +1322,39 @@ mod joint_tests {
         for (_, r) in &mut ropes.0 {
             r.hold();
         }
+        gradient_matches(&ropes);
+    }
+
+    /// The same with every contact point carrying a multiplier, so the
+    /// augmented Lagrangian's shifted depths are in the energy and its
+    /// slope alike, for the parts and between cables.
+    #[test]
+    fn the_gradient_holds_with_multipliers() {
+        let mut ropes = laid();
         let s = State::SIX_DOWN;
         let o = obstacles(&s);
-        let j = Joint::new(&ropes, &s, &o);
-        let th = joint_angles(&ropes);
+        let rows = {
+            let j = Joint::new(&ropes, &s, &o);
+            let th = joint_angles(&ropes);
+            j.evaluate(&th, &j.lay(&th), true).rows
+        };
+        for (_, r) in &mut ropes.0 {
+            r.push.clear();
+        }
+        for r in &rows {
+            ropes.0[r.cable].1.push.insert(r.key, r.w * 0.3);
+        }
+        let all: Vec<Key> = ropes.0.iter().flat_map(|(_, r)| r.push.keys().copied()).collect();
+        assert!(all.iter().any(|k| matches!(k, Key::Part { .. })), "the test needs a part contact");
+        assert!(all.iter().any(|k| matches!(k, Key::Cable { .. })), "the test needs a contact between cables");
+        gradient_matches(&ropes);
+    }
+
+    fn gradient_matches(ropes: &Ropes) {
+        let s = State::SIX_DOWN;
+        let o = obstacles(&s);
+        let j = Joint::new(ropes, &s, &o);
+        let th = joint_angles(ropes);
         let ev = j.evaluate(&th, &j.lay(&th), true);
         assert!(ev.rows.iter().any(|r| r.d > 0.0), "the test needs contacts");
         // Contact makes the energy stiff: a step this small keeps the
@@ -1282,7 +1377,6 @@ mod joint_tests {
         }
         assert!(worst.0 <= 1.0, "worst gradient error over its allowance {worst:?}");
     }
-
 
     /// Each contact point's depth slope, over both cables' angles for a
     /// point between two cables, against a central difference of that
@@ -1342,7 +1436,7 @@ mod joint_tests {
         let j = Joint::new(&ropes, &s, &o);
         let th = joint_angles(&ropes);
         let (shapes, _) = j.lay(&th);
-        let side = |i: usize| Side { rope: j.ropes[i], s: &shapes[i], at: j.at[i] };
+        let side = |i: usize| Side { rope: j.ropes[i], s: &shapes[i], at: j.at[i], cable: i };
         let mut touching = 0;
         for i in 0..3 {
             for k in i + 1..3 {
