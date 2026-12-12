@@ -43,6 +43,16 @@ impl Biquad {
         )
     }
 
+    pub fn lowpass(fs: f64, f0: f64, q: f64) -> Self {
+        let w0 = 2.0 * PI * f0 / fs;
+        let (s, c) = w0.sin_cos();
+        let alpha = s / (2.0 * q);
+        Self::normalized(
+            [(1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0],
+            [1.0 + alpha, -2.0 * c, 1.0 - alpha],
+        )
+    }
+
     pub fn notch(fs: f64, f0: f64, q: f64) -> Self {
         let w0 = 2.0 * PI * f0 / fs;
         let (s, c) = w0.sin_cos();
@@ -140,6 +150,13 @@ pub const BUTTERWORTH4_Q: [f64; 2] = [0.541_196_1, 1.306_563];
 /// 4th-order Butterworth high-pass, zero phase.
 pub fn highpass4(x: &mut [f32], fs: f64, f0: f64) {
     highpass4_from(x, 0, fs, f0);
+}
+
+/// 4th-order Butterworth low-pass, zero phase.
+pub fn lowpass4(x: &mut [f32], fs: f64, f0: f64) {
+    for q in BUTTERWORTH4_Q {
+        Biquad::lowpass(fs, f0, q).filtfilt(x);
+    }
 }
 
 /// [`highpass4`] of `x`, whose sample i is sample `start + i` of a stream:
@@ -510,6 +527,21 @@ mod tests {
         // An octave below, 8th order: 48 dB down, 1/256 in amplitude.
         assert!(gain(f0 / 2.0) < 1.0 / 200.0, "{}", gain(f0 / 2.0));
         assert!(gain(50.0) < 1e-6, "{}", gain(50.0));
+    }
+
+    /// The low-pass mirrors the high-pass: down 6 dB at its corner, keeps
+    /// what is well below it and takes out what is an octave above.
+    #[test]
+    fn the_lowpass_keeps_whats_below_its_corner_and_takes_out_whats_above() {
+        let f0 = 4000.0;
+        let gain = |f: f64| {
+            let mut x = sine(f, 48_000);
+            lowpass4(&mut x, FS, f0);
+            rms_mid(&x) / std::f64::consts::FRAC_1_SQRT_2
+        };
+        assert!((gain(f0) - 0.5).abs() < 0.01, "{}", gain(f0));
+        assert!((gain(f0 / 8.0) - 1.0).abs() < 0.001, "{}", gain(f0 / 8.0));
+        assert!(gain(2.0 * f0) < 1.0 / 200.0, "{}", gain(2.0 * f0));
     }
 
     /// Forward then back, nothing is moved in time: a click's peak stays
