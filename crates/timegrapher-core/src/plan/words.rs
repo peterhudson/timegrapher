@@ -6,6 +6,7 @@ use chrono::{Local, TimeZone};
 use super::{Plan, RowState, Run, RunDownPositions, Step, Wind};
 use crate::position_names::PositionNames;
 use crate::session::Position;
+use crate::stand::turn::Unready;
 use crate::take_length::length_text;
 
 /// The pane's line before a plan starts, under its title.
@@ -21,6 +22,27 @@ pub const NOT_WHILE_RUNNING: &str = "Not while the plan runs";
 
 /// Start Plan's hover, greyed, on a station with no stand set up.
 pub const NEEDS_STAND: &str = "A plan turns the watch: set up a stand on this station first";
+
+/// Start Plan's hover, greyed, on a station whose stand isn't set up yet
+/// (#3107).
+pub const STAND_NOT_SET_UP: &str =
+    "A plan turns the watch: set up this station's stand first, in Settings > Stations";
+
+/// Start Plan's hover, greyed, on a station whose stand was set up by
+/// Teach (#3107): a test doesn't turn to taught positions yet (guide
+/// chapter 3c; Walter 199).
+pub const STAND_TAUGHT: &str =
+    "A plan turns the watch: a taught stand doesn't turn the watch in a test yet";
+
+/// Start Plan's hover, greyed, for a station's stand that can't turn
+/// the watch in a test, as
+/// [`crate::stand::turn::Turner::unready`] says why.
+pub fn unready_hover(why: Unready) -> &'static str {
+    match why {
+        Unready::NotSetUp => STAND_NOT_SET_UP,
+        Unready::Taught => STAND_TAUGHT,
+    }
+}
 
 /// A 24 Hours After step's row and sheet line with no Full Wind
 /// Positions Test before it (Hugh 160 on #3095).

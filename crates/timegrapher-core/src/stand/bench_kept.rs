@@ -94,18 +94,18 @@ impl Bench {
             return self.set_wind(id, c);
         }
         match recheck(from_zero(raw, zero), kept, reach, sign) {
-            Recheck::Known(c) => self.set_wind(id, c),
+            Recheck::Known(c) => self.set_wind_at(id, c, raw),
             Recheck::Confirm(c) => {
                 // Followed while it waits, so a move of the sheet's own
-                // (the Motors wiggle) carries it along (Walter 205).
-                if let Some((epoch, now)) = self.ctl.followed(id) {
-                    self.confirms.push(Wound {
-                        id,
-                        epoch,
-                        base: now - i64::from(c),
-                        written: None,
-                    });
-                }
+                // (the Motors wiggle) carries it along (Walter 205); from
+                // the reading the re-check took (#3157).
+                let (epoch, now) = self.ctl.stand_on(id, raw);
+                self.confirms.push(Wound {
+                    id,
+                    epoch,
+                    base: now - i64::from(c),
+                    written: None,
+                });
                 Ok(())
             }
             Recheck::NotKnown(why) if kept.is_ok() || kept.err() != Some(why) => {
@@ -192,12 +192,28 @@ impl Bench {
         }
         let (epoch, now) = (self.ctl.followed(id))
             .ok_or_else(|| format!("servo on bus ID {id} isn't answering"))?;
+        self.wind_from(id, epoch, now - i64::from(counts))
+    }
+
+    /// The servo on `id` stands at `counts` from its zero where it read raw
+    /// count `raw` just now (Match, teaching's start, the confirm at 6
+    /// down, the re-check): follow it from that reading, and keep it. Not
+    /// from the follower's last kept reading, which a read too fast to
+    /// follow leaves behind the stand (#3157).
+    pub(crate) fn set_wind_at(&mut self, id: u8, counts: i32, raw: u16) -> Result<(), String> {
+        let (epoch, now) = self.ctl.stand_on(id, raw);
+        self.wind_from(id, epoch, now - i64::from(counts))
+    }
+
+    /// Follow the servo on `id` from `base` in `epoch`, its cable wind
+    /// known, and keep it.
+    fn wind_from(&mut self, id: u8, epoch: u32, base: i64) -> Result<(), String> {
         self.confirms.retain(|c| c.id != id);
         self.wound.retain(|w| w.id != id);
         self.wound.push(Wound {
             id,
             epoch,
-            base: now - i64::from(counts),
+            base,
             written: None,
         });
         self.keep_winds(true)
@@ -208,9 +224,9 @@ impl Bench {
     pub(crate) fn keep_servo(
         &mut self,
         id: u8,
-        change: impl Fn(&mut ServoSettings),
+        change: impl Fn(&mut ServoSettings) + Send,
     ) -> Result<(), String> {
-        self.update_kept(|s| {
+        self.update_kept(move |s| {
             if let Some(servo) = s.servo_mut(id) {
                 change(servo);
             }
@@ -532,24 +548,27 @@ impl Bench {
         }
     }
 
-    /// The person rotated the head by hand to 6D (or where teaching
-    /// started), the tilt cable wrapped round nothing: each cable wind of
-    /// stand `s` is 0. Each reading must lie within [`WIND_AGREE_DEG`] of its
-    /// zero, give or take whole turns; if not, the kept zero is stale
-    /// (Norm 192, section 3), and the servo that doesn't is given.
+    /// The person jogged the head to 6D (or where teaching started), the
+    /// tilt cable wrapped round nothing: each cable wind of stand `s` is
+    /// where it reads from its zero. Each reading must lie within
+    /// [`WIND_AGREE_DEG`] of its zero, give or take whole turns; if not, the
+    /// kept zero is stale (Norm 192, section 3), and the servo that doesn't
+    /// is given. Up to that off its zero is a stand drawn there, not at 0°
+    /// (Norm 204). Set Up's It's at 6D and `timegrapher stand wind --at-6d`.
     pub(crate) fn confirm_zero(&mut self, s: &StandSettings) -> Result<(), Role> {
         let turn = i32::from(geometry::COUNTS_PER_TURN);
-        let servos = [(Role::Rotation, &s.rotation), (Role::Tilt, &s.tilt)];
-        for (role, servo) in servos {
+        let mut found = Vec::new();
+        for (role, servo) in [(Role::Rotation, &s.rotation), (Role::Tilt, &s.tilt)] {
             let zero = servo.zero.ok_or(role)?;
             let raw = self.read_one(servo.bus_id).map_err(|_| role)?;
-            let from_zero = (i32::from(raw) - i32::from(zero)).rem_euclid(turn);
-            if nearest_turn(from_zero, 0).abs() > whole_counts(WIND_AGREE_DEG) {
+            let off = nearest_turn((i32::from(raw) - i32::from(zero)).rem_euclid(turn), 0);
+            if off.abs() > whole_counts(WIND_AGREE_DEG) {
                 return Err(role);
             }
+            found.push((role, servo.bus_id, raw, off));
         }
-        for (role, servo) in servos {
-            self.set_wind(servo.bus_id, 0).map_err(|_| role)?;
+        for (role, id, raw, off) in found {
+            self.set_wind_at(id, off, raw).map_err(|_| role)?;
         }
         Ok(())
     }

@@ -3,12 +3,12 @@
 //! cable (Set Up's Reach step, and the rotation's jogs while its cable
 //! wind isn't known) goes at [`Pace::Guarded`]: at most
 //! [`GUARDED_STEP_MAX_DEG`], and if it doesn't arrive within
-//! [`GUARDED_ARRIVE_MAX`] or reports a fault, its torque goes off and it
-//! has **stalled**. After a stall a servo steps only back the way it came
+//! [`crate::stand::controller::GUARDED_ARRIVE_MAX`] or reports a fault,
+//! its torque goes off and it has **stalled**. After a stall a servo steps only back the way it came
 //! (the other raw sign); the first step back that moves clears the stall.
 
 use super::*;
-use crate::stand::controller::{GUARDED_ARRIVE_MAX, GUARDED_STEP_MAX_DEG};
+use crate::stand::controller::GUARDED_STEP_MAX_DEG;
 
 /// A stall kept for one servo: the raw sign of the step that stalled.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,14 +31,14 @@ impl Bench {
     pub(crate) fn guarded_jog(&mut self, id: u8, step_deg: f64) -> Result<Moved, String> {
         guarded_size(step_deg)?;
         let (present, mv) = self.plan_jog(id, step_deg)?;
-        self.guarded_move(id, present, &mv)?;
+        self.guarded_move(id, &mv)?;
         let row = self.guarded_make(id, present, &mv)?;
         Ok(self.moved(None, 0, vec![row]))
     }
 
     /// Refused if a step of `travel_counts` on `id` goes the way it last
     /// stalled.
-    pub(super) fn guarded_move(&mut self, id: u8, _present: u16, mv: &Move) -> Result<(), String> {
+    pub(super) fn guarded_move(&mut self, id: u8, mv: &Move) -> Result<(), String> {
         match self.stalled(id) {
             Some(s) if mv.travel_counts.signum() == s => Err(STALLED_WORDS.into()),
             _ => Ok(()),
@@ -89,6 +89,3 @@ const STALLED_MARK: &str = "stalled before it arrived";
 /// the person as the cable going taut).
 pub(crate) const STALLED_WORDS: &str = "it stopped: the tilt cable may be taut that way. Jog back \
      the way it came";
-
-// A stall is seen within its time.
-const _: () = assert!(GUARDED_ARRIVE_MAX.as_millis() > 0);

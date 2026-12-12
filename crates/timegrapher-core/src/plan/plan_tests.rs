@@ -1053,3 +1053,19 @@ fn the_reserve_positions_menu_says_each_item_whole() {
     );
     assert_eq!(words::CHOOSE_POSITIONS, "Choose Positions…");
 }
+
+/// Start Plan's hover for a station's stand that can't turn the watch:
+/// one for each reason, the taught stand's saying what is true (#3107,
+/// Walter 199).
+#[test]
+fn start_plan_says_why_the_stand_cant_turn_the_watch() {
+    use crate::stand::turn::Unready;
+    assert_eq!(
+        words::unready_hover(Unready::NotSetUp),
+        "A plan turns the watch: set up this station's stand first, in Settings > Stations"
+    );
+    assert_eq!(
+        words::unready_hover(Unready::Taught),
+        "A plan turns the watch: a taught stand doesn't turn the watch in a test yet"
+    );
+}

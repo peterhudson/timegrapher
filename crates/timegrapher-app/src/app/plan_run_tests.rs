@@ -398,18 +398,15 @@ fn stop_plan_keeps_the_take_under_way_and_starts_nothing_more() {
     assert_eq!(b.run().steps[1].began, None);
 }
 
-/// Start Plan is greyed, saying why: with no stand, for a step this build
-/// doesn't run yet (12 or 16 poise stops), and with no watch picked to
-/// keep the takes with.
+/// Start Plan is greyed, saying why: with no stand, and with no watch
+/// picked to keep the takes with. A Dynamic Poise of 12 or 16 stops runs
+/// (#3062, step A2), so it greys nothing.
 #[test]
 fn start_plan_says_why_it_cant_start() {
     let mut down = four_steps();
     down.steps.push(Step::DynamicPoise { stops: 12 });
     let mut b = bench("why", &[down]);
-    assert_eq!(
-        b.app.start_plan_why_not().as_deref(),
-        Some(plan_run::NOT_YET)
-    );
+    assert_eq!(b.app.start_plan_why_not().as_deref(), None);
     b.app.plans.kept.as_mut().unwrap().plans[0] = four_steps();
     assert_eq!(b.app.start_plan_why_not().as_deref(), None);
     b.app.watches_view.watch_open = None;
@@ -425,6 +422,63 @@ fn start_plan_says_why_it_cant_start() {
     // Greyed, it starts nothing.
     b.app.start_plan_at(T0);
     assert!(b.app.bench.test.plan_run.is_none());
+}
+
+/// Start Plan is greyed for a stand picked but not set up, and for one
+/// set up by Teach, each hover saying which in core's words; greyed, it
+/// starts nothing; set up, it starts (#3107). A fault in the plan's own
+/// content comes first: a Run Down cycling My List with no named
+/// position on a taught stand says My List's (Hugh 175 on #3129).
+#[test]
+fn start_plan_is_greyed_for_a_stand_that_cant_turn_the_watch() {
+    use crate::app::stand_turn::tests::UNREADY;
+    use timegrapher_core::plan::words;
+    use timegrapher_core::stand::turn::Unready;
+    let mut b = bench("unready", &[four_steps()]);
+    for (why, hover) in [
+        (Unready::NotSetUp, words::STAND_NOT_SET_UP),
+        (Unready::Taught, words::STAND_TAUGHT),
+    ] {
+        UNREADY.with(|u| u.set(Some(why)));
+        assert_eq!(b.app.start_plan_why_not().as_deref(), Some(hover));
+        b.app.start_plan_at(T0);
+        assert!(b.app.bench.test.plan_run.is_none(), "{why:?}");
+    }
+    UNREADY.with(|u| u.set(None));
+    assert_eq!(b.app.start_plan_why_not().as_deref(), None);
+    b.app.start_plan_at(T0);
+    assert!(b.app.bench.test.plan_run.is_some());
+    let plan = Plan {
+        name: "Dial Run".into(),
+        steps: vec![Step::RunDown {
+            positions: RunDownPositions::CycleList,
+        }],
+    };
+    let mut b = bench("unready-list", &[plan]);
+    b.app.bench.test.positions_list = guided::List::Mine;
+    b.app.my_list.stops = vec![timegrapher_core::stop::Stop::Position(
+        timegrapher_core::session::Position::at_quarters(1),
+    )];
+    UNREADY.with(|u| u.set(Some(Unready::Taught)));
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some("My List has no named position for the stand to turn the watch to")
+    );
+    UNREADY.with(|u| u.set(None));
+}
+
+/// Through core's own check of the stands' settings: a stand that isn't
+/// kept there, never set up, greys Start Plan (#3107).
+#[test]
+fn start_plan_reads_the_stands_settings() {
+    let mut b = bench("unready-kept", &[four_steps()]);
+    crate::app::stand_turn::tests::OPENER.with(|o| *o.borrow_mut() = None);
+    b.app.station_mut().stand =
+        Some(serde_json::from_str(r#"{"controller":{"sim":97},"bus_ids":[1,2]}"#).unwrap());
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some(timegrapher_core::plan::words::STAND_NOT_SET_UP)
+    );
 }
 
 /// While a plan runs the status bar names it and its step, and the pane's
@@ -1132,7 +1186,9 @@ fn start_plan_is_greyed_for_a_run_down_through_a_my_list_with_no_named_position(
     };
     let mut b = bench("dial-list", &[plan]);
     b.app.bench.test.positions_list = guided::List::Mine;
-    b.app.my_list.stops = vec![timegrapher_core::stop::Stop::Dial { quarters: 1 }];
+    b.app.my_list.stops = vec![timegrapher_core::stop::Stop::Position(
+        timegrapher_core::session::Position::at_quarters(1),
+    )];
     assert_eq!(
         b.app.start_plan_why_not().as_deref(),
         Some("My List has no named position for the stand to turn the watch to")
@@ -1385,4 +1441,26 @@ fn the_takes_list_counts_a_step_while_the_next_one_waits() {
         plan::words::group_tags(listed, false, T0 + 700.0),
         "1 of 2 steps done"
     );
+}
+
+/// A plan's Dynamic Poise step of 12 or 16 runs its own stops, whatever
+/// Stops was at, and Stops reads the step's count as it runs (#3062,
+/// step A2; Vernon 291's mutant on #3148: without it the step ran 8).
+#[test]
+fn a_plan_poise_step_runs_its_own_count_of_stops() {
+    for stops in [12_u8, 16] {
+        let plan = Plan {
+            name: "Poise".into(),
+            steps: vec![Step::DynamicPoise { stops }],
+        };
+        let mut b = bench(&format!("poise{stops}"), &[plan]);
+        b.app.bench.test.poise_stops = 8;
+        b.app.start_plan_at(T0);
+        b.until(T0, "the poise test began", |a| a.guided_running());
+        let test = b.app.bench.test.guided.as_ref().unwrap();
+        assert_eq!(test.kind, guided::Kind::Poise);
+        assert_eq!(test.order(), guided::Test::poise_of(stops.into()).order());
+        assert_eq!(test.order().len(), usize::from(stops));
+        assert_eq!(b.app.bench.test.poise_stops, stops);
+    }
 }

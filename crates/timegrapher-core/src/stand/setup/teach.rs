@@ -177,8 +177,8 @@ impl SetUp {
             kept.taught.clear();
             kept.teaching = true;
         })?;
-        self.bench.set_wind(s.rotation.bus_id, 0)?;
-        self.bench.set_wind(s.tilt.bus_id, 0)?;
+        self.bench.set_wind_at(s.rotation.bus_id, 0, rotation)?;
+        self.bench.set_wind_at(s.tilt.bus_id, 0, tilt)?;
         self.matched = true;
         self.teaching = true;
         Ok(())
@@ -330,6 +330,7 @@ impl SetUp {
             kept.teaching = false;
         })?;
         self.matched = false;
+        self.lapsed = false;
         self.teaching = false;
         self.bench.centre(s.tilt.bus_id)?;
         self.bench.centre(s.rotation.bus_id)?;

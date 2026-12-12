@@ -203,24 +203,71 @@ fn a_taut_cable_stalls_the_step_and_reach_waits_for_a_jog_back() {
     assert!(kept <= 200.0 && kept > 198.0, "{r:?}");
 }
 
-/// The stall is seen in its time (Norm 202): from the torque going on to
-/// its going off, no more than [`GUARDED_ARRIVE_MAX`] less a reply's
-/// timeout, as the sim's replies take no time.
+/// The moving-flag reads sent to the rotation between its last torque
+/// on and the torque off after it: a guarded step's polls.
+fn polls_of_last_step(bus: &SharedSim) -> usize {
+    use crate::stand::feetech::register;
+    let b = bus.bus();
+    let torque = |on: u8| {
+        move |p: &&Vec<u8>| {
+            p[2] == HIGH && p[4] == 0x03 && p[5] == register::TORQUE_ENABLE && p[6] == on
+        }
+    };
+    let sent: Vec<&Vec<u8>> = b.sent().iter().collect();
+    let on = sent.iter().rposition(torque(1)).expect("torque on");
+    let off = on + sent[on..].iter().position(torque(0)).expect("then off");
+    (sent[on..off].iter())
+        .filter(|p| p[2] == HIGH && p[4] == 0x02 && p[5] == register::MOVING)
+        .count()
+}
+
+/// The stall is seen in its time (Norm 202 on #3145): held at a taut
+/// cable, the step stalls before the first bus command whose reply, lost,
+/// would end past [`GUARDED_ARRIVE_MAX`], on the controller's clock (in
+/// tests it moves only at each pause, so the poll is exact whatever the
+/// computer's load), sends nothing more to the servo, and its torque goes
+/// off.
 #[test]
 fn a_stall_is_stopped_in_its_time() {
-    use crate::stand::controller::GUARDED_ARRIVE_MAX;
+    use crate::stand::controller::{ARRIVAL_POLL, GUARDED_ARRIVE_MAX};
     use crate::stand::port::REPLY_TIMEOUT;
     let p = scratch("stall-time");
     let (bus, mut s) = matched([2048, 2048], &p);
     bus.bus().set_cable_stop(HIGH, raw_at(2048, 0.5), 1);
     s.reach_step(true);
     assert_eq!(s.jog(Role::Rotation, 1.0).unwrap_err(), STALLED_WORDS);
-    let b = bus.bus();
-    let log: Vec<_> = (b.torque_log().iter()).filter(|t| t.0 == HIGH).collect();
-    let on = log.iter().rposition(|t| t.1).expect("torque went on");
-    let off = log[on + 1..].iter().find(|t| !t.1).expect("then off");
-    let took = off.2 - log[on].2;
-    assert!(took <= GUARDED_ARRIVE_MAX - REPLY_TIMEOUT, "{took:?}");
+    // Polls go at each ARRIVAL_POLL from the torque on; the first whose
+    // command could end past the bound (here 220 ms) isn't sent.
+    let in_time = (GUARDED_ARRIVE_MAX - REPLY_TIMEOUT).as_millis() / ARRIVAL_POLL.as_millis() + 1;
+    let tick = ARRIVAL_POLL * u32::try_from(in_time).unwrap();
+    assert_eq!(s.bench.controller().stalled_after(), Some(tick));
+    assert_eq!(polls_of_last_step(&bus), usize::try_from(in_time).unwrap());
+    assert_eq!(bus.bus().torque_on(HIGH), Some(false), "torque off");
+}
+
+/// Norm 202 on #3145: a pause that wakes late (a loaded computer) past
+/// the time a command's reply could take: the next thing sent to the
+/// servo is the torque off, not another poll.
+#[test]
+fn a_late_wake_turns_the_torque_off_next() {
+    use std::time::Duration;
+    let p = scratch("late-wake");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    bus.bus().set_cable_stop(HIGH, raw_at(2048, 0.5), 1);
+    s.reach_step(true);
+    // The step's first pause wakes at 230 ms, not 20 ms.
+    s.bench.controller().wake_late(Duration::from_millis(210));
+    assert_eq!(s.jog(Role::Rotation, 1.0).unwrap_err(), STALLED_WORDS);
+    assert_eq!(
+        s.bench.controller().stalled_after(),
+        Some(Duration::from_millis(230))
+    );
+    assert_eq!(
+        polls_of_last_step(&bus),
+        1,
+        "only the poll before the pause"
+    );
+    assert_eq!(bus.bus().torque_on(HIGH), Some(false), "torque off");
 }
 
 /// A lost reply in a guarded step's poll is a stall, not a retry
@@ -372,4 +419,233 @@ fn string_literals(src: &str) -> Vec<String> {
         out.push(s);
     }
     out
+}
+
+/// Walter 211 on #3145: a held Slow jog on Reach said, part way out, that
+/// the stand wasn't followed for a moment, though nothing but the jog
+/// moved it. Each jog keeps its cable wind in the settings file, and while
+/// that write took longer than [`crate::stand::wind::FOLLOW_GAP_MAX`] (a
+/// loaded disk: 400 ms seen) no servo was read, so following lapsed.
+/// Reads go on through every settings write.
+#[test]
+fn a_slow_settings_write_never_loses_the_cable_wind() {
+    let p = scratch("slow-write");
+    let (_bus, mut s) = matched([2048, 2048], &p);
+    s.reach_step(true);
+    s.bench.slow_writes(std::time::Duration::from_millis(250));
+    let tick = Speed::Slow.tick_deg();
+    for _ in 0..6 {
+        assert!(s.jog(Role::Rotation, tick).unwrap());
+        s.bench.tick().unwrap();
+        assert_eq!(s.wind_not_known(), None, "at {}°", rotation(&s));
+    }
+    s.bench.slow_writes(std::time::Duration::ZERO);
+    assert!(rotation(&s) > 5.0 * tick, "{}", rotation(&s));
+    assert!(kept(&p).rotation.kept_wind().is_ok());
+}
+
+/// Walter 211 on #3145: through a held jog the sheet is told where the
+/// stand is after every step, not only once it is let go.
+#[test]
+fn a_held_jog_is_seen_at_every_step() {
+    let p = scratch("hold-seen");
+    let (_bus, mut s) = matched([2048, 2048], &p);
+    s.reach_step(true);
+    let stop = AtomicBool::new(false);
+    let mut seen = Vec::new();
+    s.hold_seen(Role::Rotation, 1.0, Speed::Slow, &stop, |s| {
+        seen.push(rotation(s));
+        if seen.len() == 8 {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    })
+    .unwrap();
+    assert_eq!(seen.len(), 8);
+    assert!(seen.windows(2).all(|w| w[1] > w[0]), "{seen:?}");
+    assert_eq!(seen.last().copied(), Some(rotation(&s)));
+}
+
+/// Walter 211 on #3145: following lapsed on the Reach step with the zero
+/// a count past the seam; jogged back to 6 down and confirmed there, the
+/// rotation must jog both ways again, not be refused anticlockwise as a
+/// servo not set up.
+#[test]
+fn confirmed_at_6_down_after_a_lapse_it_jogs_both_ways() {
+    let p = scratch("lapse-seam");
+    let (bus, mut s) = matched([2048, 1], &p);
+    s.reach_step(true);
+    for _ in 0..3 {
+        assert!(s.jog(Role::Rotation, 1.0).unwrap());
+    }
+    s.bench
+        .controller()
+        .skip(std::time::Duration::from_millis(300));
+    assert!(s.jog(Role::Rotation, 1.0).is_err());
+    assert!(s.wind_not_known().is_some());
+    // Guarded jogs back, by the servo's own counts, to 6 down.
+    let raw = |bus: &SharedSim| {
+        let b = bus.bus();
+        (b.position(HIGH).unwrap() + b.offset(HIGH).unwrap()) % 4096
+    };
+    while raw(&bus) != 1 {
+        let step = if raw(&bus) > 12 { -1.0 } else { -0.1 };
+        s.jog(Role::Rotation, step).unwrap();
+    }
+    s.confirm_zero().unwrap();
+    assert_eq!(s.wind_not_known(), None);
+    assert!(s.jog(Role::Rotation, -1.0).unwrap());
+    assert!(rotation(&s) < -0.9, "{}", rotation(&s));
+    assert!(s.jog(Role::Rotation, 1.0).unwrap());
+    assert!(s.jog(Role::Rotation, 1.0).unwrap());
+    assert!(rotation(&s) > 0.9, "{}", rotation(&s));
+}
+
+/// A tilt cable on the simulated stand (`OTG_SIM_STAND` has one taut at
+/// 340° each way): a walk out on Reach stalls where it goes taut, each
+/// way, and Reach Here keeps a jog inside that.
+#[test]
+fn a_sim_tilt_cable_stalls_the_reach_both_ways() {
+    let p = scratch("sim-cable");
+    // 2048 + 100°: the seam is 80° clockwise of 6 down.
+    let (bus, mut s) = matched([2048, raw_at(2048, 100.0)], &p);
+    bus.bus()
+        .set_tilt_cable(HIGH, counts_of(90.0).round() as u32);
+    s.reach_step(true);
+    for (way, kept) in [(1.0, 1), (-1.0, 0)] {
+        assert_eq!(jog_out(&mut s, way).unwrap_err(), STALLED_WORDS);
+        let deg = rotation(&s);
+        assert!((deg * way - 90.0).abs() < 1.0, "{deg}");
+        assert!(s.jog(Role::Rotation, -way).unwrap());
+        let r = s.reach_here().unwrap();
+        assert!((r[kept].unwrap() - 89.0).abs() < 1.0, "{r:?}");
+    }
+}
+
+/// Hugh 178 on #3145: one angle reads the same in the read-back, the
+/// question and its answers: each rounds to the degree first (Norm 195).
+#[test]
+fn the_read_back_rounds_as_the_question_does() {
+    assert_eq!(
+        read_back_words([0.5, -0.4], PositionNames::HourDown),
+        "Read: rotation +1° (0 full turns), tilt 0°. That is 6 Down."
+    );
+    assert_eq!(
+        crate::stand::wind::wind_words(0.5, "6 down"),
+        "1° clockwise from 6 down, as seen from the front"
+    );
+    assert_eq!(
+        read_back_words([359.6, 0.0], PositionNames::HourDown),
+        "Read: rotation +360° (1 full turn), tilt 0°. That is 6 Down."
+    );
+    assert_eq!(
+        read_back_words([-0.3, 0.2], PositionNames::HourDown),
+        "Read: rotation 0° (0 full turns), tilt 0°. That is 6 Down."
+    );
+}
+
+/// Walter 211 on #3145 (Norm 201 case 5): with the rotation's cable wind
+/// not known, Motors' sway of it is no planned move but guarded steps of
+/// at most 1°, stopped at a stall, and it ends where it started.
+#[test]
+fn not_known_motors_sways_the_rotation_guarded() {
+    let p = scratch("sway");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    s.bench
+        .controller()
+        .skip(std::time::Duration::from_millis(300));
+    // 30° off what was kept after the gap: not known.
+    assert!(bus.bus().turn_by_hand(HIGH, raw_at(2048, 30.0)));
+    s.tick().unwrap();
+    assert_eq!(kept(&p).rotation.wind, Some(WindState::NotKnown));
+    let before = bus.bus().position(HIGH).unwrap();
+    let longest = bus.bus().longest_way(HIGH).unwrap();
+    let sent = bus.bus().sent().len();
+    s.show(HIGH).unwrap();
+    let b = bus.bus();
+    assert_eq!(b.position(HIGH), Some(before), "back where it started");
+    // It swayed to each side, as far as the sway goes (Vernon 290, mutant
+    // D): the goals it was sent reach about ±WIGGLE_DEG.
+    let goals: Vec<i32> = (b.sent()[sent..].iter())
+        .filter(|p| {
+            p[2] == HIGH && p[4] == 0x03 && p[5] == crate::stand::feetech::register::GOAL_POSITION
+        })
+        .map(|p| i32::from(u16::from_le_bytes([p[6], p[7]])) - i32::from(before))
+        .collect();
+    let wiggle = counts_of(crate::stand::bench::WIGGLE_DEG).round() as i32;
+    let near = |c: i32| (c - wiggle).abs() <= 2;
+    assert!(goals.iter().any(|&g| near(g)), "{goals:?}");
+    assert!(goals.iter().any(|&g| near(-g)), "{goals:?}");
+    let step = counts_of(GUARDED_STEP_MAX_DEG).round() as u32;
+    assert!(b.longest_way(HIGH).unwrap() <= longest.max(step + 1));
+    drop(b);
+    // A stall stops it, its torque off.
+    bus.bus().set_status(HIGH, OVERLOAD);
+    assert_eq!(s.show(HIGH).unwrap_err(), STALLED_WORDS);
+    assert_eq!(bus.bus().torque_on(HIGH), Some(false));
+    bus.bus().set_status(HIGH, 0);
+    // The tilt sways as before.
+    s.show(LOW).unwrap();
+}
+
+/// Vernon 290 (mutant A): a step back that comes back without moving
+/// (the servo answers but doesn't turn) keeps the stall: Reach Here and
+/// the step out stay refused until a step back moves.
+#[test]
+fn a_step_back_that_comes_back_unmoved_keeps_the_stall() {
+    let p = scratch("back-unmoved");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    bus.bus().set_cable_stop(HIGH, raw_at(2048, 60.0), 1);
+    s.reach_step(true);
+    assert_eq!(
+        jog_out(&mut s, GUARDED_STEP_MAX_DEG).unwrap_err(),
+        STALLED_WORDS
+    );
+    bus.bus().set_stuck(HIGH, true);
+    let at = bus.bus().position(HIGH);
+    let _ = s.jog(Role::Rotation, -1.0).unwrap();
+    assert_eq!(bus.bus().position(HIGH), at);
+    assert!(s.reach_here().is_err(), "still stalled");
+    assert_eq!(s.jog(Role::Rotation, 1.0).unwrap_err(), STALLED_WORDS);
+    bus.bus().set_stuck(HIGH, false);
+    assert!(s.jog(Role::Rotation, -1.0).unwrap());
+    assert!(s.reach_here().is_ok());
+}
+
+/// Vernon 290 (mutant B): a cable wind waiting for the person's confirm
+/// isn't lost: off the Reach step the rotation isn't guarded, and no
+/// not-known words are shown.
+#[test]
+fn a_wind_waiting_for_a_confirm_isnt_lost() {
+    let p = scratch("waits");
+    let (bus, s) = matched([2048, 2048], &p);
+    store::StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 370.0]);
+        Ok(())
+    })
+    .unwrap();
+    drop(s);
+    assert!(bus.bus().turn_by_hand_across(HIGH, raw_at(2048, 370.0), 1));
+    let s = set_up_over(&bus, &p);
+    assert!(s.bench.to_confirm(HIGH).is_some(), "waits for the confirm");
+    assert!(!s.guarded(Role::Rotation));
+    assert_eq!(s.wind_not_known(), None);
+}
+
+/// Vernon 290 (mutant C): on the Reach step, a jog back out toward a
+/// side already kept stops [`REACH_MARGIN_DEG`] inside it.
+#[test]
+fn on_the_step_a_kept_side_keeps_its_margin() {
+    let p = scratch("step-margin");
+    let (_bus, mut s) = matched([2048, 2048], &p);
+    s.reach_step(true);
+    while rotation(&s) > -60.0 {
+        s.jog(Role::Rotation, -1.0).unwrap();
+    }
+    let kept = s.reach_here().unwrap()[0].expect("anticlockwise kept");
+    while rotation(&s) < -40.0 {
+        s.jog(Role::Rotation, 1.0).unwrap();
+    }
+    jog_out(&mut s, -GUARDED_STEP_MAX_DEG).unwrap();
+    let edge = kept - REACH_MARGIN_DEG;
+    assert!((rotation(&s) + edge).abs() < 0.1, "{}", rotation(&s));
 }

@@ -659,6 +659,14 @@ pub(super) fn dial_grid(
             painter.galley(name_at, galley, ink);
         }
     }
+    // A dial stop being read, between the hours named: its own name, lit,
+    // out along its bearing as a lit hour's is.
+    if let Some((deg, name)) = lit.and_then(|d| Some((d, dial_stop_name(d, chosen)?))) {
+        let galley = painter.layout_no_wrap(name.to_owned(), small, ON_TEAL);
+        let name_at = hour_name_box(dial, deg, galley.size()).min;
+        let out = (dial.at(deg, dial.outer) - dial.centre).normalized() * LIT_OUT;
+        crate::position_lanes::lit_galley(painter, name_at + out, galley, pal);
+    }
 }
 
 /// How far a lit hour name moves out along its spoke, points: past its

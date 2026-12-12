@@ -112,7 +112,7 @@ pub const UNREACHED_FREE_DEG: f64 = CHECK_DEG + LARGEST_STEP_DEG;
 /// stand whose tilt cable reaches further keeps this as its reach, never
 /// more than the true reach. The jog goes at Slow only (#3099; owner, 11
 /// Dec: the servos move only under power, from the jogs, never by hand).
-/// Provisional until the math gate rules on #3099.
+/// Ruled by Norm 201 on #3099 (issuecomment-7635547912): out to 350°.
 pub(crate) const REACH_JOG_MAX_DEG: f64 = 360.0 - MIN_GAP_DEG;
 
 // Short of a whole turn, so the Reach step never winds the tilt cable a
@@ -191,7 +191,9 @@ pub fn angle_words(deg: f64) -> String {
 /// turns), " That is 6 Down." in `names`. `angles` are rotation then tilt,
 /// degrees from 6 down with their full turns.
 pub fn read_back_words(angles: [f64; 2], names: PositionNames) -> String {
-    let [rotation, tilt] = angles;
+    // Rounded first, to the degree, as the question and its answers are
+    // (Norm 195, Hugh 178 on #3145): one angle reads the same in each.
+    let [rotation, tilt] = angles.map(f64::round);
     let turns = (rotation.abs().round() / 360.0).floor();
     let s = if turns == 1.0 { "" } else { "s" };
     let read = format!(
@@ -443,6 +445,7 @@ impl SetUp {
                 // Set Up goes back to Match.
                 if self.read_zero(role).is_none() {
                     self.matched = false;
+                    self.lapsed = false;
                 }
                 return Err(e);
             }
@@ -582,8 +585,8 @@ impl SetUp {
         self.kept()?.reach_deg
     }
 
-    /// Reach (Norm 192, section 2): the person has turned the stand by
-    /// hand, its torque off, until the tilt cable is just taut. Keep the
+    /// Reach (Norm 192, section 2; Norm 201): the person has jogged the
+    /// rotation out until the tilt cable is just taut. Keep the
     /// rotation's followed angle as its reach that way (anticlockwise for
     /// an angle below 0, clockwise above). Once both ways are recorded in
     /// this sheet they are kept for the stand. Gives the reach recorded so
@@ -650,7 +653,7 @@ impl SetUp {
             return Ok(());
         }
         let id = self.id.clone();
-        StandStore::update_at(&self.store, |st| {
+        self.bench.write_store(&self.store, |st| {
             let kept = (st.stands.iter_mut())
                 .find(|k| k.id() == id)
                 .ok_or("the stand's settings went away")?;
@@ -661,7 +664,6 @@ impl SetUp {
             servo.direction = servo.direction.map(Direction::flipped);
             Ok(())
         })?;
-        self.bench.reload(&self.store);
         Ok(())
     }
 
@@ -736,6 +738,7 @@ impl SetUp {
         }
         self.keep(|kept| kept.keep_limits(&limits))?;
         self.matched = false;
+        self.lapsed = false;
         // The tilt first, then level, so the rotation turns with the tilt
         // at 0 (the move order of a test's turn).
         let level = Target::Angles {
@@ -781,7 +784,7 @@ impl SetUp {
         };
         self.keep_roles(roles)?;
         let id = self.id.clone();
-        StandStore::update_at(&self.store, |st| {
+        self.bench.write_store(&self.store, |st| {
             let kept = (st.stands.iter_mut())
                 .find(|k| k.id() == id)
                 .ok_or("the stand's settings went away")?;
@@ -789,7 +792,6 @@ impl SetUp {
             kept.tilt.direction = other.tilt.direction;
             Ok(())
         })?;
-        self.bench.reload(&self.store);
         let limits = StandLimits {
             rotation: other.rotation.limits_deg.ok_or("no rotation limits")?,
             tilt: other.tilt.limits_deg.ok_or("no tilt limits")?,

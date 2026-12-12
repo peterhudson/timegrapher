@@ -68,6 +68,7 @@ fn bench(bus: &SharedSim, stands: Vec<StandSettings>, store: Option<PathBuf>) ->
         confirms: Vec::new(),
         guarded: false,
         stalls: Vec::new(),
+        slow_writes: std::time::Duration::ZERO,
     }
 }
 

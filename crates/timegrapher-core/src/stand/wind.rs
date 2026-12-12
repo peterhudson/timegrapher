@@ -179,6 +179,18 @@ impl Follower {
             || t.wall - self.last_wall > FOLLOW_GAP_MAX
     }
 
+    /// Follow from raw count `raw` at `t`, a reading the caller took and
+    /// knows the stand by (a confirm, Match, the re-check): unless this
+    /// follower stands on that reading now, it starts again there. A read
+    /// too fast to follow (dropped) leaves it on the one before, which the
+    /// stand no longer reads (#3157).
+    pub(crate) fn stand_on(&mut self, raw: u16, t: impl Into<Stamp>) {
+        let t = t.into();
+        if self.lapsed(t) || self.last_raw != raw {
+            self.restart(raw, t);
+        }
+    }
+
     fn restart(&mut self, raw: u16, t: Stamp) -> Read {
         *self = Follower {
             epoch: self.epoch.wrapping_add(1),
