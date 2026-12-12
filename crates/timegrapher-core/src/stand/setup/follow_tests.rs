@@ -719,3 +719,54 @@ fn a_confirm_a_little_off_the_zero_keeps_where_it_reads() {
     assert_eq!(s.angles(), Some([off, 0.0]));
     assert_eq!(kept(&p).rotation.wind_counts, Some(45));
 }
+
+/// #3157, the confirm at 6 down alone: after a read too fast to follow,
+/// the confirm keeps the cable wind from the reading it checked, with no
+/// Match after it to cover for it (Vernon 293).
+#[test]
+fn a_confirm_alone_after_a_reading_too_fast_to_follow_keeps_where_it_reads() {
+    let p = scratch("too-fast-confirm");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    s.bench.controller().skip(Duration::from_millis(300));
+    assert!(bus.bus().turn_by_hand(HIGH, 2048 + counts_of(30.0) as u16));
+    s.tick().unwrap();
+    assert_eq!(kept(&p).rotation.wind, Some(WindState::NotKnown));
+    assert!(bus.bus().turn_by_hand(HIGH, 2048));
+    s.confirm_zero().unwrap();
+    s.bench.controller().skip(Duration::from_millis(150));
+    s.tick().unwrap();
+    assert_eq!(s.angles(), Some([0.0, 0.0]));
+    assert_eq!(kept(&p).rotation.wind_counts, Some(0));
+}
+
+/// #3157, Match alone: the stand turned 30° between two reads (too fast
+/// to follow, so the follower stays at 6 down), then matched there. It
+/// reads 0° at its new zero, never 30° off (Vernon 293).
+#[test]
+fn a_match_after_a_reading_too_fast_to_follow_keeps_where_it_reads() {
+    let p = scratch("too-fast-match");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    assert!(bus.bus().turn_by_hand(HIGH, 2048 + counts_of(30.0) as u16));
+    s.matched().unwrap();
+    assert_eq!(s.angles(), Some([0.0, 0.0]));
+    s.bench.controller().skip(Duration::from_millis(150));
+    s.tick().unwrap();
+    assert_eq!(s.angles(), Some([0.0, 0.0]));
+    assert_eq!(kept(&p).rotation.wind_counts, Some(0));
+}
+
+/// #3157, teaching's start alone: the same read too fast to follow, then
+/// My Stand Is Built Differently starts teaching there. It reads 0° where
+/// teaching started (Vernon 293).
+#[test]
+fn teaching_started_after_a_reading_too_fast_to_follow_keeps_where_it_reads() {
+    let p = scratch("too-fast-teach");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    assert!(bus.bus().turn_by_hand(HIGH, 2048 + counts_of(30.0) as u16));
+    s.built_differently().unwrap();
+    assert_eq!(s.angles(), Some([0.0, 0.0]));
+    s.bench.controller().skip(Duration::from_millis(150));
+    s.tick().unwrap();
+    assert_eq!(s.angles(), Some([0.0, 0.0]));
+    assert_eq!(kept(&p).rotation.wind_counts, Some(0));
+}
