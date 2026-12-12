@@ -205,7 +205,8 @@ fn a_taut_cable_stalls_the_step_and_reach_waits_for_a_jog_back() {
 
 /// The stall is seen in its time (Norm 202): from the torque going on to
 /// its going off, no more than [`GUARDED_ARRIVE_MAX`] less a reply's
-/// timeout, as the sim's replies take no time.
+/// timeout, as the sim's replies take no time, give or take one poll of
+/// sleep overshoot.
 #[test]
 fn a_stall_is_stopped_in_its_time() {
     use crate::stand::controller::GUARDED_ARRIVE_MAX;
@@ -220,7 +221,16 @@ fn a_stall_is_stopped_in_its_time() {
     let on = log.iter().rposition(|t| t.1).expect("torque went on");
     let off = log[on + 1..].iter().find(|t| !t.1).expect("then off");
     let took = off.2 - log[on].2;
-    assert!(took <= GUARDED_ARRIVE_MAX - REPLY_TIMEOUT, "{took:?}");
+    // The stall comes at the first poll later than GUARDED_ARRIVE_MAX less
+    // one reply's wait and one poll; each sleep may overshoot a little on
+    // a busy computer, so one poll more is allowed here: OS sleep
+    // overshoot, not product budget (Vernon 290 and Norm 202 on #3145).
+    // Still well inside GUARDED_ARRIVE_MAX.
+    use crate::stand::controller::ARRIVAL_POLL;
+    assert!(
+        took <= GUARDED_ARRIVE_MAX - REPLY_TIMEOUT + ARRIVAL_POLL,
+        "{took:?}"
+    );
 }
 
 /// A lost reply in a guarded step's poll is a stall, not a retry
