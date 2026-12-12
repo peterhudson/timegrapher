@@ -892,6 +892,10 @@ pub static ISOCHRONISM: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "- Each position has its own colour and marker, named in the key row under the plot. \
      In the walk, each dot is one visit."
             .into(),
+        format!(
+            "- In the curve, each position's bar is set a little apart within its \
+     {ISO_BIN_DEG:.0}° step, so none hides another."
+        ),
     ])
 });
 

@@ -251,7 +251,7 @@ impl TimegrapherApp {
     pub(super) fn heard_key(&self) -> results::HeardKey {
         results::HeardKey {
             left_out: self.heard().left_out(),
-            heard: self.heard_runs().read,
+            heard: self.steady_heard(),
         }
     }
 
@@ -279,8 +279,7 @@ impl TimegrapherApp {
         // joined: 5 minutes of them, not of sound, starts the tests, and
         // only more of them reads them again, so silence or the stand's
         // noise never does (#2451).
-        let runs = self.heard_runs();
-        let heard: f64 = runs.read.iter().map(|(a, b)| b - a).sum();
+        let heard: f64 = self.steady_heard().iter().map(|(a, b)| b - a).sum();
         let clock = Self::rate_clock(&self.bench.take.take_clock).cloned();
         let joined = !self.bench.session.stretches().is_empty();
         let need = self.steady_need(ctx.cumulative_pass_nr());
@@ -302,11 +301,10 @@ impl TimegrapherApp {
         // now: none starts on readings not yet read again (Vernon on #2477).
         let fresh = self.trend_current();
         if self.bench.results.steady_job.is_none() && fresh && due && heard >= steady::MIN_S {
-            if let Some((log, breaks)) = self.steady_read(&self.current_runs(), clock.as_ref()) {
+            if let Some((log, breaks, clock, positions)) = self.steady_input(visits, clock, joined)
+            {
                 let wheels = self.calibre_wheels();
                 let meshes = self.calibre_meshes();
-                let positions = visits.and_then(|v| self.positions_read(v, clock.clone()));
-                let clock = clock.filter(|_| !joined); // A joined log is on it.
                 let (tx, rx) = std::sync::mpsc::channel();
                 let ctx = ctx.clone();
                 let stage = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
@@ -573,7 +571,45 @@ impl TimegrapherApp {
     /// and their wait alike (Vernon on #2449): the length of
     /// [`Self::heard_runs`].
     pub(super) fn heard_in_position(&self) -> f64 {
-        self.heard_runs().read.iter().map(|(a, b)| b - a).sum()
+        self.steady_heard().iter().map(|(a, b)| b - a).sum()
+    }
+
+    /// The stretches a watch was heard in that the steadiness tests read:
+    /// in the position the watch is in now ([`Self::heard_runs`]), or, for
+    /// a run-down turned through positions, the whole take, since the
+    /// position now names only its last visit and the take notes only the
+    /// run's first move (Vernon 297 on #3163).
+    fn steady_heard(&self) -> Vec<(f64, f64)> {
+        if self.reserve_visits().is_none() {
+            return self.heard_runs().read;
+        }
+        let end = self.heard().end_s;
+        self.heard().within(&[(0.0, end)])
+    }
+
+    /// What a steadiness run reads: the log, its cuts and the clock it is
+    /// on, and for a run-down turned through positions (`visits`), that
+    /// read for its positions too. A run-down turned through positions is
+    /// read whole on its own time and `clock` ([`Self::positions_read`]),
+    /// tests and positions alike; any other take as the position now's
+    /// runs ([`Self::steady_read`]), the `clock` dropped when they are
+    /// `joined`, as a joined log is on it.
+    fn steady_input(
+        &self,
+        visits: Option<Vec<timegrapher_core::power_reserve::Visit>>,
+        clock: Option<timegrapher_core::clock::ClockFit>,
+        joined: bool,
+    ) -> Option<SteadyInput> {
+        match visits {
+            Some(v) => {
+                let p = self.positions_read(v, clock)?;
+                Some((p.log.clone(), p.breaks.clone(), p.clock.clone(), Some(p)))
+            }
+            None => {
+                let (log, breaks) = self.steady_read(&self.current_runs(), clock.as_ref())?;
+                Some((log, breaks, clock.filter(|_| !joined), None))
+            }
+        }
     }
 
     /// What the steadiness tests wait for, in the terms of what is being
@@ -626,7 +662,9 @@ impl TimegrapherApp {
     /// in beats heard, not sound (#2451); nothing while the first run is
     /// under way; else what the tests wait for.
     pub(super) fn steady_status(&self) -> String {
-        let of = if self.bench.session.stretches().is_empty() {
+        // A run-down turned through positions is read whole.
+        let whole = self.bench.session.stretches().is_empty() || self.reserve_visits().is_some();
+        let of = if whole {
             String::new()
         } else {
             format!("{} ", self.bench.take.position.name_in(self.position_names))
@@ -642,7 +680,8 @@ impl TimegrapherApp {
     /// time is the take's span, the strip's; a position's stretches joined
     /// end to end are on a clock of their own, named on the axis (#1256).
     pub(super) fn steady_opts(&self, view: steady::View) -> steady::Opts {
-        let joined = !self.bench.session.stretches().is_empty();
+        // A run-down turned through positions is read on the take's clock.
+        let joined = !self.bench.session.stretches().is_empty() && self.reserve_visits().is_none();
         steady::Opts {
             periods_db: self.bench.panes_view.periods_db,
             fft_timing: self.bench.panes_view.fft_timing,
@@ -655,6 +694,14 @@ impl TimegrapherApp {
         }
     }
 }
+
+/// What a steadiness run reads ([`TimegrapherApp::steady_input`]).
+type SteadyInput = (
+    BeatLog,
+    Vec<timegrapher_core::breaks::Break>,
+    Option<timegrapher_core::clock::ClockFit>,
+    Option<steady::PositionsRead>,
+);
 
 /// The spinner's size beside what the steadiness tests are doing.
 const SPINNER: f32 = 12.0;

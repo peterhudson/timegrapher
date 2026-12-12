@@ -175,12 +175,17 @@ fn curves(ui: &mut egui::Ui, rows: &[PositionRow<'_>], h: f32, frame: Frame) {
     let (h, centre) = shaped(ui, h - head - foot - keys * key_row_h(ui), frame.gutter);
     ui.add_space(centre + head);
     let styles: Vec<_> = (0..rows.len()).map(|i| style(ui, i)).collect();
+    let step_deg = rows
+        .iter()
+        .find_map(|r| r.read.curve.as_ref().ok().map(|c| c.bin_deg))
+        .unwrap_or(timegrapher_core::steadiness::ISO_BIN_DEG);
     let resp =
         chart_plot("isochronism by position", &grid, (h, frame.gutter), x, y).show(ui, |p| {
             grid.draw(p, pal);
-            for (r, &(colour, shape)) in rows.iter().zip(&styles) {
+            let shift = shifts(rows.len(), step_deg, p.transform());
+            for ((r, &(colour, shape)), dx) in rows.iter().zip(&styles).zip(shift) {
                 if let Ok(c) = &r.read.curve {
-                    curve_items(p, &c.bins, &r.name, colour, shape);
+                    curve_items(p, &c.bins, &r.name, (colour, shape), dx);
                 }
             }
         });
@@ -189,7 +194,8 @@ fn curves(ui: &mut egui::Ui, rows: &[PositionRow<'_>], h: f32, frame: Frame) {
         .ctx()
         .pointer_hover_pos()
         .filter(|_| resp.response.hovered());
-    if let Some((r, b)) = at.and_then(|at| nearest_bin(rows, &resp.transform, at)) {
+    let shift = shifts(rows.len(), step_deg, &resp.transform);
+    if let Some((r, b)) = at.and_then(|at| nearest_bin(rows, &shift, &resp.transform, at)) {
         let text = iso_position_hover(&r.name, &iso_bin_hover(b));
         resp.response.on_hover_text_at_pointer(text);
     }
@@ -197,29 +203,28 @@ fn curves(ui: &mut egui::Ui, rows: &[PositionRow<'_>], h: f32, frame: Frame) {
     key(ui, &keyed);
 }
 
-/// One position's bars and medians.
+/// One position's bars and medians in its `(colour, marker)`, each set
+/// `dx` degrees from its step's middle ([`shifts`]).
 fn curve_items(
     p: &mut egui_plot::PlotUi,
     bins: &[AmplitudeBin],
     name: &str,
-    colour: Color32,
-    shape: MarkerShape,
+    (colour, shape): (Color32, MarkerShape),
+    dx: f64,
 ) {
     for b in bins {
+        let a = b.amplitude_deg + dx;
         p.line(
-            Line::new(
-                name,
-                vec![[b.amplitude_deg, b.rate_q25], [b.amplitude_deg, b.rate_q75]],
-            )
-            .color(colour)
-            .width(strength::DATA_W),
+            Line::new(name, vec![[a, b.rate_q25], [a, b.rate_q75]])
+                .color(colour)
+                .width(strength::DATA_W),
         );
     }
     p.points(
         Points::new(
             name,
             bins.iter()
-                .map(|b| [b.amplitude_deg, b.rate_s_per_day])
+                .map(|b| [b.amplitude_deg + dx, b.rate_s_per_day])
                 .collect::<Vec<_>>(),
         )
         .color(colour)
@@ -229,21 +234,56 @@ fn curve_items(
     );
 }
 
+/// How far apart the positions' marks in one step are drawn, points
+/// (Hugh 181).
+const SET_APART_PT: f32 = 5.0;
+/// The most of a step's width the set-apart marks span, so none crosses
+/// into the next step.
+const SET_APART_SHARE: f32 = 0.6;
+
+/// Each of `n` positions' offset within a step `step_pt` wide on screen,
+/// points, in first-measured order: `(i − (n−1)/2) × gap`, the gap
+/// [`SET_APART_PT`] or less, so the marks span at most
+/// [`SET_APART_SHARE`] of the step (Hugh 181 on #3163).
+fn set_apart(n: usize, step_pt: f32) -> Vec<f32> {
+    let spaces = n.saturating_sub(1) as f32;
+    let gap = if spaces > 0.0 {
+        SET_APART_PT.min(SET_APART_SHARE * step_pt / spaces)
+    } else {
+        0.0
+    };
+    (0..n).map(|i| (i as f32 - spaces / 2.0) * gap).collect()
+}
+
+/// [`set_apart`] in degrees of amplitude on the plot `t`, for `n`
+/// positions in steps of `step_deg`: worked out from the plot each frame,
+/// so it holds at every width.
+fn shifts(n: usize, step_deg: f64, t: &PlotTransform) -> Vec<f64> {
+    let per_deg = t.dpos_dvalue_x();
+    set_apart(n, (step_deg * per_deg) as f32)
+        .into_iter()
+        .map(|pt| f64::from(pt) / per_deg)
+        .collect()
+}
+
 /// A position marker's radius on the plot, points.
 const MARKER_R: f32 = 3.5;
 
-/// The bin nearest the pointer `at` among every position's, within
-/// [`HOVER_PX`], with its position.
+/// The bin nearest the pointer `at` among every position's, where it is
+/// drawn (each position `shift`ed, degrees), within [`HOVER_PX`], with
+/// its position: its hover keeps the step's true amplitude.
 fn nearest_bin<'r, 'a>(
     rows: &'r [PositionRow<'a>],
+    shift: &[f64],
     t: &PlotTransform,
     at: Pos2,
 ) -> Option<(&'r PositionRow<'a>, &'a AmplitudeBin)> {
     rows.iter()
-        .filter_map(|r| Some((r, r.read.curve.as_ref().ok()?)))
-        .flat_map(|(r, c)| c.bins.iter().map(move |b| (r, b)))
-        .map(|(r, b)| {
-            let p = t.position_from_point(&PlotPoint::new(b.amplitude_deg, b.rate_s_per_day));
+        .zip(shift)
+        .filter_map(|(r, &dx)| Some((r, dx, r.read.curve.as_ref().ok()?)))
+        .flat_map(|(r, dx, c)| c.bins.iter().map(move |b| (r, dx, b)))
+        .map(|(r, dx, b)| {
+            let p = t.position_from_point(&PlotPoint::new(b.amplitude_deg + dx, b.rate_s_per_day));
             (r, b, p.distance(at))
         })
         .filter(|&(_, _, d)| d <= HOVER_PX)

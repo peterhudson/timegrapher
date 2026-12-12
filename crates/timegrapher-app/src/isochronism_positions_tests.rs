@@ -122,3 +122,89 @@ fn the_walk_key_names_thin_and_off_scale_dots() {
     // The Curve's key has no notes.
     assert_eq!(entries(&[row(&thin)], false, Notes::default()).len(), 1);
 }
+
+/// One position's reading with a curve of `bins` (amplitude, median
+/// rate).
+fn read_curve(code: &str, bins: &[(f64, f64)]) -> PositionIsochronism {
+    use timegrapher_core::steadiness::{AmplitudeBin, IsochronismCurve};
+    PositionIsochronism {
+        position: code.into(),
+        visits: 2,
+        curve: Ok(IsochronismCurve {
+            step_s: 10.0,
+            bin_deg: 2.0,
+            bins: bins
+                .iter()
+                .map(|&(a, r)| AmplitudeBin {
+                    amplitude_deg: a,
+                    readings: 12,
+                    rate_s_per_day: r,
+                    rate_q25: r - 1.0,
+                    rate_q75: r + 1.0,
+                    from_h: 0.0,
+                    to_h: 1.0,
+                    from_wind_h: None,
+                    to_wind_h: None,
+                })
+                .collect(),
+            amplitude_from_deg: 0.0,
+            amplitude_to_deg: 0.0,
+            s_per_day_per_deg: None,
+            s_per_day_per_deg_se: None,
+            rate_change_s_per_day: None,
+            reliability: None,
+            headline: String::new(),
+        }),
+        walk: None,
+    }
+}
+
+/// The positions' marks in one step are set apart by 5 pt, centred on
+/// the step, shrunk so they span no more than 60% of a narrow step.
+#[test]
+fn marks_in_one_step_are_set_apart_within_it() {
+    assert_eq!(set_apart(1, 40.0), [0.0]);
+    assert_eq!(set_apart(2, 40.0), [-2.5, 2.5]);
+    assert_eq!(set_apart(3, 40.0), [-5.0, 0.0, 5.0]);
+    // Six in a 10 pt step: 0.6 × 10 / 5 = 1.2 pt apart, 6 pt in all.
+    let six = set_apart(6, 10.0);
+    assert!((six[5] - six[0] - 6.0).abs() < 1e-4, "{six:?}");
+    assert!((six[0] + six[5]).abs() < 1e-4);
+}
+
+/// Two positions with a bin in the same step, on an 800 pt plot: drawn
+/// at two different x, both inside that step, and the hover at each mark
+/// names its own position (Hugh 181 on #3163).
+#[test]
+fn two_positions_in_one_step_draw_apart_and_hover_their_own() {
+    let t = PlotTransform::new(
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0)),
+        egui_plot::PlotBounds::from_min_max([230.0, -10.0], [262.0, 10.0]),
+        egui::Vec2b::new(false, false),
+    );
+    let a = read_curve("CL", &[(246.0, 1.0)]);
+    let b = read_curve("DU", &[(246.0, 1.0)]);
+    let rows = [
+        PositionRow {
+            name: "Crown Left".into(),
+            read: &a,
+            walk: None,
+        },
+        PositionRow {
+            name: "Dial Up".into(),
+            read: &b,
+            walk: None,
+        },
+    ];
+    let shift = shifts(2, 2.0, &t);
+    let x = |dx: f64| t.position_from_point(&PlotPoint::new(246.0 + dx, 1.0));
+    let (xa, xb) = (x(shift[0]), x(shift[1]));
+    assert!(xb.x - xa.x > 4.0, "{xa:?} {xb:?}");
+    let (lo, hi) = (x(-1.0).x, x(1.0).x);
+    for p in [xa, xb] {
+        assert!(p.x > lo && p.x < hi, "{p:?} outside {lo}..{hi}");
+    }
+    let named = |at: Pos2| nearest_bin(&rows, &shift, &t, at).map(|(r, _)| r.name.clone());
+    assert_eq!(named(xa).as_deref(), Some("Crown Left"));
+    assert_eq!(named(xb).as_deref(), Some("Dial Up"));
+}

@@ -277,6 +277,8 @@ fn stepped(seconds: f64, step_s: f64, turn_s: f64) -> TimegrapherApp {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
     let bph = SynthConfig::default().bph;
     app.bench.take.bph = Some(bph);
+    // Before the run the watch was in a position it never visits.
+    app.bench.take.position = Position::DialDown;
     app.reset_session(48000, "stepped".into());
     app.bench.session.listen();
     let amp = move |t: f64| 300.0 - 16.0 * t / seconds;
@@ -308,7 +310,9 @@ fn stepped(seconds: f64, step_s: f64, turn_s: f64) -> TimegrapherApp {
 /// own time, even though the run's first turn noted a move and the
 /// steadiness tests read the joined runs (Norm 207 on #3163): with
 /// Crown Left at +12 s/d and Dial Up at +42 s/d, no bin of either holds
-/// the other's rate, live and opened alike.
+/// the other's rate, live and opened alike. Opened, the card names the
+/// last visit's position (`reserve_cycle_card`), in which the take's
+/// session holds no seconds: the run is still read, whole (Vernon 297).
 #[test]
 fn each_position_reads_only_its_own_seconds_of_the_take() {
     let ctx = super::tests::themed();
@@ -334,6 +338,14 @@ fn each_position_reads_only_its_own_seconds_of_the_take() {
             t.cycle = Some(c);
         }
         app.bench.test.reserve = Some(t);
+        if opened {
+            app.reserve_cycle_card();
+            assert_eq!(app.bench.take.position, Position::DialUp);
+            assert!(
+                app.current_runs().read.is_empty(),
+                "the session holds Dial Up"
+            );
+        }
         read_until(&mut app, &ctx, true);
         let read = app.iso_positions_shown().expect("each position's");
         let curve = |code: &str| {
