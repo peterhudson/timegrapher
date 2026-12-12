@@ -1,6 +1,6 @@
 //! Set Up, variant B (#3030, S8): a stand built differently is taught each
 //! position. **My Stand Is Built Differently**, on Motors, leads from the
-//! roles to Teach: the user jogs to each position and presses its **Save
+//! roles through Reach (`stand_reach.rs`) to Teach: the user jogs to each position and presses its **Save
 //! Here**; each row shows the position saved, with both servos' angles
 //! from where teaching started, or Not yet. **Finish** keeps them. What is
 //! saved, the limits and the seams are core's
@@ -11,7 +11,7 @@ use timegrapher_core::stand::setup::{angle_words, MINUS, PLUS};
 
 /// The steps of a stand built differently, as the sheet's header names
 /// them.
-pub(super) const TEACH_STEPS: [&str; 2] = ["Motors", "Teach"];
+pub(super) const TEACH_STEPS: [&str; 3] = ["Motors", "Reach", "Teach"];
 
 const DIFFERENTLY: &str = "My Stand Is Built Differently";
 
@@ -73,8 +73,8 @@ const NOT_YET: &str = "Not yet";
 /// The words once a stand built differently is finished.
 const TAUGHT_FINISHED_WORDS: &str = "The positions saved are kept. The stand is set up.";
 
-/// The rows' height in the sheet: a short window scrolls them. Less the
-/// Reach row's height (#3099), so the sheet still fits 800 x 600.
+/// The rows' height in the sheet: a short window scrolls them, so the
+/// sheet still fits 800 x 600.
 const ROWS_H: f32 = 220.0;
 
 /// The width of a row's position name.
@@ -122,9 +122,6 @@ pub(super) fn teach_step(ui: &mut egui::Ui, s: &mut StandSetup, names: PositionN
     ui.add(egui::Label::new(words).wrap());
     jog_controls(ui, s, &teach_jogs());
     let idle = s.busy.is_none();
-    // A stand built differently records its reach the same way (Norm 195
-    // on #3099): the rotation's free jog stops near its start until then.
-    super::checks::reach_row(ui, s, idle, "where teaching started");
     ui.add_space(4.0);
     let mut save = None;
     theme::scroll(egui::ScrollArea::vertical())

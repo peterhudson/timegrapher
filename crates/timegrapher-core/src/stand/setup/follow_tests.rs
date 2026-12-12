@@ -267,15 +267,15 @@ fn match_is_refused_a_whole_turn_from_6d() {
     let e = s.matched().unwrap_err();
     assert_eq!(
         e,
-        "the tilt cable is wound 1 full turn clockwise, as seen from the front: rotate it back \
-         to 6D the way it came, then match the stand"
+        "the tilt cable is wound 1 full turn clockwise, as seen from the front: jog the \
+         rotation back to 6D the way it came, then match the stand"
     );
     // In the user's Position Names (Hugh 169): Hour Up names 6D "12H".
     s.names = PositionNames::HourUp;
     assert!(s
         .matched()
         .unwrap_err()
-        .contains("rotate it back to 12H the way"));
+        .contains("jog the rotation back to 12H the way"));
     by_hand(&bus, &mut s, HIGH, -352.0, 300.0);
     s.matched().unwrap();
     assert_eq!(s.angles(), Some([0.0, 0.0]), "6D is where it stands now");
@@ -305,25 +305,42 @@ fn a_recentre_moves_the_zero_and_not_the_cable_wind() {
     assert!((deg - 45.0).abs() < 0.5, "{deg}");
 }
 
+/// Jog the rotation guarded to `deg`, 1° steps then 0.1° near it.
+fn guarded_to(s: &mut SetUp, deg: f64) {
+    loop {
+        let gap = deg - s.angles().unwrap()[0];
+        if gap.abs() < 0.05 {
+            return;
+        }
+        let step: f64 = if gap.abs() > 1.0 { 1.0 } else { 0.1 };
+        s.jog(Role::Rotation, step.copysign(gap)).unwrap();
+    }
+}
+
 /// Acceptance 10: a free jog of the rotation stops at the reach less
 /// [`REACH_MARGIN_DEG`], and limits closer to the reach than that are
 /// refused.
 #[test]
 fn the_free_jog_and_the_limits_stay_inside_the_reach() {
     let p = scratch("reach");
-    let (bus, mut s) = matched([2048, 2048], &p);
-    // Reach recorded by hand: 340° each way, as the owner measured.
-    by_hand(&bus, &mut s, HIGH, 340.0, 300.0);
+    let (_bus, mut s) = matched([2048, 2048], &p);
+    // Reach recorded on the Reach step by guarded jogs (Norm 201): 340°
+    // each way, as the owner measured.
+    s.reach_step(true);
+    guarded_to(&mut s, 340.0);
     let r = s.reach_here().unwrap();
     assert!(
         r[0].is_none() && (r[1].unwrap() - 340.0).abs() < 0.1,
         "{r:?}"
     );
-    by_hand(&bus, &mut s, HIGH, -680.0, 300.0);
+    guarded_to(&mut s, -340.0);
     let r = s.reach_here().unwrap();
     assert!((r[0].unwrap() - 340.0).abs() < 0.1, "{r:?}");
     assert!(s.kept_reach().is_some());
-    by_hand(&bus, &mut s, HIGH, 340.0, 300.0);
+    s.reach_step(false);
+    while s.angles().unwrap()[0] < 0.0 {
+        s.jog(Role::Rotation, 15.0).unwrap();
+    }
     // Jogged clockwise as far as it goes: 330°.
     while s.jog(Role::Rotation, 15.0).unwrap() {}
     let deg = s.angles().unwrap()[0];
@@ -648,7 +665,7 @@ fn a_wind_not_known_is_told_and_a_wiggle_keeps_a_confirm_waiting() {
     assert!(
         told.starts_with(
             "The tilt cable's wind isn't known (where the servos read doesn't agree with what \
-             was kept). Rotate the head by hand back to 6D the way it came"
+             was kept). Jog the rotation back to 6D the way it came"
         ),
         "{told}"
     );

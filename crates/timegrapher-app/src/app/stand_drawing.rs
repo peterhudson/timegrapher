@@ -718,6 +718,14 @@ pub(crate) const FRONT_RIGHT: View = View {
 const YAW: f64 = 30.0;
 const PITCH: f64 = 16.0;
 
+/// From behind, on the user's right, and above: the held state drawn for
+/// the person to compare, where the tilt cable shows (Hugh 177 on #3099;
+/// from the front the silver tube hides it).
+pub(crate) const FROM_BEHIND_RIGHT: View = View {
+    yaw_deg: 140.0,
+    pitch_deg: 25.0,
+};
+
 /// The eye's distance from what it looks at, mm, and the lens's zoom (as
 /// a fraction of the image's smaller side): the preview's.
 const EYE_MM: f64 = 560.0;
@@ -959,12 +967,20 @@ pub(crate) struct StandDrawing {
     shown: Option<(Ask, egui::TextureHandle)>,
     /// The view, turned by dragging.
     pub(crate) view: View,
+    /// The view a double click turns it back to.
+    home: View,
 }
 
 impl StandDrawing {
     /// Start the drawing thread; it ends when this is dropped. `ctx` is
     /// asked to repaint when an image is ready.
     pub(crate) fn new(ctx: &egui::Context) -> StandDrawing {
+        StandDrawing::from_view(ctx, FRONT_RIGHT)
+    }
+
+    /// [`StandDrawing::new`], seen from `home` first and after a double
+    /// click.
+    pub(crate) fn from_view(ctx: &egui::Context, home: View) -> StandDrawing {
         let (asks, asked) = mpsc::channel::<Ask>();
         let (made, images) = mpsc::channel();
         let ctx = ctx.clone();
@@ -993,7 +1009,8 @@ impl StandDrawing {
             images,
             asked: None,
             shown: None,
-            view: FRONT_RIGHT,
+            view: home,
+            home,
         }
     }
 
@@ -1007,7 +1024,7 @@ impl StandDrawing {
             self.view.pitch_deg = (self.view.pitch_deg + f64::from(d.y) * 0.3).clamp(-5.0, 80.0);
         }
         if resp.double_clicked() {
-            self.view = FRONT_RIGHT;
+            self.view = self.home;
         }
         let ppp = ui.ctx().pixels_per_point();
         let px = |v: f32| ((v * ppp).round() as usize).max(2);

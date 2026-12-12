@@ -45,6 +45,10 @@ pub(crate) const MAX_SIM_CONTROLLERS: usize = 8;
 /// The rotation servo is on bus ID 2, as on the prototype (#3030).
 pub(crate) const SIM_TILT_ID: u8 = 1;
 pub(crate) const SIM_ROTATION_ID: u8 = 2;
+/// How far a simulated stand's rotation turns either way from where its
+/// tilt cable is unwound before the cable is taut: the reference stand's
+/// (#3099).
+pub(crate) const SIM_CABLE_REACH_DEG: f64 = 340.0;
 
 /// How a controller is known, kept with a stand's settings.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -256,10 +260,16 @@ fn sim_bus(n: usize) -> Arc<Mutex<SimBus>> {
     buses
         .entry(n)
         .or_insert_with(|| {
-            Arc::new(Mutex::new(SimBus::new(vec![
+            let mut bus = SimBus::new(vec![
                 SimServo::new(SIM_TILT_ID, MID_POSITION),
                 SimServo::new(SIM_ROTATION_ID, MID_POSITION),
-            ])))
+            ]);
+            // Its tilt cable is unwound where the rotation starts, and goes
+            // taut as the reference stand's does, so a walk out on Reach
+            // stalls there.
+            let reach = super::geometry::counts_of(SIM_CABLE_REACH_DEG).round() as u32;
+            bus.set_tilt_cable(SIM_ROTATION_ID, reach);
+            Arc::new(Mutex::new(bus))
         })
         .clone()
 }

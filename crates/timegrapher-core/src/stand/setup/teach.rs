@@ -100,8 +100,8 @@ fn span(angles: &[[f64; 2]]) -> Result<StandLimits, String> {
 
 /// Why teaching can't go on: the cable wind isn't known.
 const TEACH_NOT_KNOWN: &str = "how far the stand has turned since teaching started isn't known, \
-     so the positions taught can't be used yet: confirm what you see first, or turn the stand by \
-     hand to where teaching started and confirm that";
+     so the positions taught can't be used yet: confirm what you see first, or jog the rotation \
+     back, slowly, to where teaching started and confirm that";
 
 /// Why Save Here or Finish is refused: the servo playing `role` is
 /// followed at `deg`, past what teaching can hold.
@@ -113,7 +113,7 @@ fn too_far_words(role: Role, deg: f64) -> String {
     };
     format!(
         "the {} is at {at}, further than teaching can hold (it can turn through at most \
-         {MOST_TURN_DEG:.0}°): turn it back the way it came",
+         {MOST_TURN_DEG:.0}°): jog it back the way it came",
         role_words(role).to_lowercase()
     )
 }
@@ -330,6 +330,7 @@ impl SetUp {
             kept.teaching = false;
         })?;
         self.matched = false;
+        self.lapsed = false;
         self.teaching = false;
         self.bench.centre(s.tilt.bus_id)?;
         self.bench.centre(s.rotation.bus_id)?;

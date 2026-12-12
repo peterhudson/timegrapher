@@ -784,7 +784,9 @@ port (`/dev/ttyACM0`, `COM3`, `sim:1`) or its USB serial number, or the
 only one found. `OTG_SIM_STAND=N` (1 to 8) lists N simulated controllers
 too, each with servos on bus IDs 1 (tilt) and 2 (rotation) at count
 2048. A simulated stand lives only as long as the command, so each
-command starts from count 2048.
+command starts from count 2048. Its rotation winds a tilt cable that is
+unwound at the start and goes taut 340° either way from there, as the
+reference stand's does: driven further, the rotation stops at the cable.
 
 Nothing moves unless the action says so: `list`, `read`, `release` and
 `set-bus-id` move nothing. Every move starts from where the servo reads

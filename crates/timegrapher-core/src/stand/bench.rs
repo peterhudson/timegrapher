@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::controller::{ControlError, Controller, Pace};
+use super::controller::{ControlError, Controller, Pace, ARRIVAL_POLL};
 use super::feetech::{Status, MAX_ID};
 use super::geometry::{
     self, Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
@@ -624,6 +624,11 @@ pub struct Bench {
     /// Cable winds that wait for the person's confirm: the servo and its
     /// counts from the zero.
     confirms: Vec<kept::Wound>,
+    /// Servos whose last guarded step stalled ([`guard`]).
+    stalls: Vec<guard::Stall>,
+    /// How long each settings write takes (tests: a loaded disk).
+    #[cfg(test)]
+    slow_writes: Duration,
 }
 
 impl Bench {
@@ -647,6 +652,9 @@ impl Bench {
             store_error,
             wound: Vec::new(),
             confirms: Vec::new(),
+            stalls: Vec::new(),
+            #[cfg(test)]
+            slow_writes: Duration::ZERO,
         };
         bench.follow_stands();
         Ok(bench)
@@ -665,6 +673,8 @@ impl Bench {
             store_error: None,
             wound: Vec::new(),
             confirms: Vec::new(),
+            stalls: Vec::new(),
+            slow_writes: Duration::ZERO,
         };
         b.reload(store);
         b
@@ -679,6 +689,12 @@ impl Bench {
     pub(super) fn wait(&mut self, d: Duration) {
         self.ctl.wait(d);
         let _ = self.keep_winds(false);
+    }
+
+    /// Each settings write from here on takes `d` (a loaded disk).
+    #[cfg(test)]
+    pub(super) fn slow_writes(&mut self, d: Duration) {
+        self.slow_writes = d;
     }
 
     /// The controller, for a test to let time pass on it.
@@ -807,6 +823,17 @@ impl Bench {
     /// Make `mv` on the servo on `id` from `from_raw`, or nothing when it
     /// travels no count.
     fn make(&mut self, id: u8, from_raw: u16, mv: &Move, pace: Pace) -> Result<MoveRow, String> {
+        self.make_paced(id, from_raw, mv, pace)
+    }
+
+    /// [`Bench::make`]: one move of the servo on `id` at `pace`.
+    fn make_paced(
+        &mut self,
+        id: u8,
+        from_raw: u16,
+        mv: &Move,
+        pace: Pace,
+    ) -> Result<MoveRow, String> {
         let (role, axis) = self.axis(id);
         let moved = mv.travel_counts != 0;
         let to_raw = if moved {
@@ -950,19 +977,61 @@ impl Bench {
 
     /// Change every stand kept for this controller by `change`, in the
     /// store and here.
-    fn update_kept(&mut self, change: impl Fn(&mut StandSettings)) -> Result<(), String> {
+    fn update_kept(&mut self, change: impl Fn(&mut StandSettings) + Send) -> Result<(), String> {
         let key = self.info.key.clone();
         if let Some(p) = self.store.clone() {
-            StandStore::update_at(&p, |st| {
+            self.write_store(&p, move |st| {
                 st.stands
                     .iter_mut()
                     .filter(|s| s.controller == key)
                     .for_each(&change);
                 Ok(())
             })?;
-            self.reload(&p);
         }
         Ok(())
+    }
+
+    /// Change the store file `p` by `change`, under its lock, and drive
+    /// the stand by what it then keeps. The file is written on a thread of
+    /// its own while every servo followed is read here each
+    /// [`ARRIVAL_POLL`]: a write a busy disk holds up (400 ms seen) never
+    /// stops the reads, so following never lapses over one (Walter 211 on
+    /// #3145).
+    pub(super) fn write_store<T: Send>(
+        &mut self,
+        p: &std::path::Path,
+        change: impl FnOnce(&mut StandStore) -> Result<T, String> + Send,
+    ) -> Result<T, String> {
+        use std::sync::mpsc::{channel, RecvTimeoutError};
+        #[cfg(test)]
+        let slow = self.slow_writes;
+        let (sent, written) = channel();
+        let (t, s) = std::thread::scope(|sc| {
+            sc.spawn(move || {
+                let r = StandStore::update_at(p, change);
+                #[cfg(test)]
+                std::thread::sleep(slow);
+                let _ = sent.send(r);
+            });
+            loop {
+                match written.recv_timeout(ARRIVAL_POLL) {
+                    Ok(r) => break r,
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.ctl.waited(ARRIVAL_POLL);
+                        self.ctl.follow_now();
+                    }
+                    Err(RecvTimeoutError::Disconnected) => {
+                        break Err("the settings write stopped part way".into())
+                    }
+                }
+            }
+        })?;
+        self.stands = (s.stands.into_iter())
+            .filter(|s| s.controller == self.info.key)
+            .collect();
+        self.store = Some(p.to_path_buf());
+        self.store_error = None;
+        Ok(t)
     }
 
     /// Set Up's free step: turn the servo on `id` by `travel_counts` along
@@ -971,6 +1040,16 @@ impl Bench {
     /// the servo is recentred first ([`Bench::recentre`]), so the step
     /// never crosses it. Gives the counts it turned, signed.
     pub(super) fn free_step(&mut self, id: u8, travel_counts: i32) -> Result<i32, String> {
+        self.free_step_at(id, travel_counts, false)
+    }
+
+    /// [`Bench::free_step`], `guarded` ([`guard`]) or not.
+    pub(super) fn free_step_at(
+        &mut self,
+        id: u8,
+        travel_counts: i32,
+        guarded: bool,
+    ) -> Result<i32, String> {
         if f64::from(travel_counts.abs()) > geometry::counts_of(MAX_UNSET_JOG_DEG).round() {
             return Err(format!(
                 "a step is at most {MAX_UNSET_JOG_DEG}° while Set Up runs"
@@ -985,7 +1064,13 @@ impl Bench {
             present = self.read_one(id)?;
             mv = geometry::raw_move(present, travel_counts);
         }
-        let row = self.make(id, present, &mv, Pace::Top)?;
+        let row = match guarded {
+            true => {
+                self.guarded_move(id, &mv)?;
+                self.guarded_make(id, present, &mv)?
+            }
+            false => self.make(id, present, &mv, Pace::Top)?,
+        };
         Ok(i32::from(row.to_raw) - i32::from(present))
     }
 
@@ -1391,8 +1476,13 @@ fn pick(infos: &[ControllerInfo], which: Option<&str>) -> Result<ControllerInfo,
     }
 }
 
+#[path = "bench_guard.rs"]
+mod guard;
 #[path = "bench_kept.rs"]
 mod kept;
+pub(crate) use guard::guarded_size;
+#[cfg(test)]
+pub(crate) use guard::STALLED_WORDS;
 
 #[cfg(test)]
 #[path = "bench_tests.rs"]
