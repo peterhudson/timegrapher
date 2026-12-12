@@ -234,14 +234,7 @@ impl TimegrapherApp {
         }
         let worked = self.dist_plot(reading, short);
         let color = series_color(reading, pal);
-        // The title line: the series, and the one position counted when
-        // the take has positions, as the toolbar doesn't name it (#1528).
-        let only = (!self.bench.session.stretches().is_empty())
-            .then(|| self.bench.take.position.name_in(self.position_names));
-        let title = match only {
-            Some(p) => format!("{} \u{b7} {p} only", steady::title(reading)),
-            None => steady::title(reading).to_string(),
-        };
+        let title = self.dist_title(reading);
         ui.label(theme::caption(&title).color(pal.text_secondary));
         if let Some((what, remedy)) = no_room {
             let short = no_room_short(what);
@@ -302,6 +295,20 @@ impl TimegrapherApp {
             return cumulative_plot(ui, plot, (&worked.pts, [x_lo, x_hi]), color, facts);
         }
         probability_paper(ui, plot, (&worked, [x_lo, x_hi]), color, facts);
+    }
+
+    /// The title line: the series, and the one position counted when the
+    /// take has positions, as the toolbar doesn't name it (#1528). A run
+    /// turned through positions on a stand counts every position's
+    /// readings, the position now naming only its last visit: no "only"
+    /// (Hugh 181 on #3167).
+    pub(super) fn dist_title(&self, reading: SeriesKind) -> String {
+        let only = (!self.bench.session.stretches().is_empty() && self.reserve_visits().is_none())
+            .then(|| self.bench.take.position.name_in(self.position_names));
+        match only {
+            Some(p) => format!("{} \u{b7} {p} only", steady::title(reading)),
+            None => steady::title(reading).to_string(),
+        }
     }
 
     /// What `reading`'s plot is worked out from ([`PlotKey`]).

@@ -618,3 +618,18 @@ fn a_cycled_runs_steadiness_wait_counts_after_each_settle() {
         "Needs 5 minutes of beats, counted after each Settle; none heard so far."
     );
 }
+
+/// Distributions names the one position it counts when the take has
+/// positions; a run turned through positions counts every position's
+/// readings, so it names none (Hugh 181 on #3167).
+#[test]
+fn a_cycled_runs_distributions_name_no_one_position() {
+    let rate = SeriesKind::Rate;
+    let mut app = super::tests::silent(19);
+    app.bench.session.listen();
+    app.set_position(Position::CrownLeft);
+    assert!(!app.bench.session.stretches().is_empty(), "no move noted");
+    assert_eq!(app.dist_title(rate), "Rate \u{b7} Crown Left only");
+    cycled(&mut app, 200.0);
+    assert_eq!(app.dist_title(rate), "Rate");
+}
