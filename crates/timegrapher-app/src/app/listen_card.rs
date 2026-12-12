@@ -19,6 +19,11 @@ pub(super) const CLOSES_OPENED_HINT: &str =
 pub(super) const OPENING_STOP_HINT: &str = "Stop opening the microphone. Nothing is listened to.";
 /// The size of the 10 card's position name, points.
 pub(super) const POSITION_NAME_TEN_PT: f32 = 15.0;
+/// The size of the 6 card's position name, points.
+const POSITION_NAME_PT: f32 = 17.0;
+/// The smallest a long name (typed angles') is set to fit the card,
+/// points: below it, it folds onto more lines (Hugh 180).
+const POSITION_NAME_MIN_PT: f32 = 11.0;
 
 impl TimegrapherApp {
     /// The controls on the readings' cards, each in the rows its card
@@ -216,29 +221,52 @@ impl TimegrapherApp {
     /// buttons.
     fn position_lines(&mut self, ui: &mut egui::Ui, rows: &CardRows, pic: egui::Rect, codes: &str) {
         let pal = theme::pal(ui);
-        let x = pic.right() + theme::GAP;
+        let here = self.shown_position();
+        // Typed angles have no picture: their name takes its room too.
+        let x = if here.is_typed() {
+            pic.left()
+        } else {
+            pic.right() + theme::GAP
+        };
         let fig = egui::Rect::from_x_y_ranges(
             x..=rows.inner.right(),
             rows.title.bottom()..=rows.controls.top(),
         );
-        let name_font = theme::semibold(17.0);
-        let code_font = egui::FontId::proportional(12.0);
-        let high = ui.fonts_mut(|f| f.row_height(&name_font) + f.row_height(&code_font));
-        let clip = ui.painter().with_clip_rect(fig);
-        let name = clip.text(
-            egui::pos2(fig.left(), fig.center().y - high / 2.0),
-            egui::Align2::LEFT_TOP,
-            self.shown_position().name_in(self.position_names),
-            name_font,
-            pal.text,
-        );
-        clip.text(
-            name.left_bottom(),
-            egui::Align2::LEFT_TOP,
-            codes,
-            code_font,
+        // Each folds onto another line where it is wider than the room,
+        // never cut; a name too tall to fit as a position's name and
+        // codes do is set smaller (Hugh 180: typed angles' names run
+        // long).
+        let room = ui.fonts_mut(|f| {
+            f.row_height(&theme::semibold(POSITION_NAME_PT))
+                + f.row_height(&egui::FontId::proportional(12.0))
+        });
+        let painter = ui.painter();
+        let codes = painter.layout(
+            codes.to_string(),
+            egui::FontId::proportional(12.0),
             pal.text_secondary,
+            fig.width(),
         );
+        let named = here.name_in(self.position_names);
+        let lay = |pt: f32| {
+            painter.layout(
+                named.to_string(),
+                theme::semibold(pt),
+                pal.text,
+                fig.width(),
+            )
+        };
+        let mut pt = POSITION_NAME_PT;
+        let mut name = lay(pt);
+        while pt > POSITION_NAME_MIN_PT && name.size().y + codes.size().y > room {
+            pt -= 1.0;
+            name = lay(pt);
+        }
+        let high = name.size().y + codes.size().y;
+        let top = egui::pos2(fig.left(), (fig.center().y - high / 2.0).max(fig.top()));
+        let name_h = name.size().y;
+        painter.galley(top, name, pal.text);
+        painter.galley(top + Vec2::new(0.0, name_h), codes, pal.text_secondary);
     }
 
     /// The Current Position card at 10: the title row across the card,
@@ -275,15 +303,42 @@ impl TimegrapherApp {
         // The name and code on one line, centred between the title and the
         // buttons and clear of both by the gap between the buttons' two
         // rows; the card is tall enough for it ([`Self::readings_card_h`]).
-        let left = pic.right() + 10.0;
+        // Typed angles have no picture: their name takes its room too.
+        let left = if here.is_typed() {
+            pic.left()
+        } else {
+            pic.right() + 10.0
+        };
         let (top, clear) = (
             title.bottom() + POSITION_TEN_GAP,
             first.top() - POSITION_TEN_GAP,
         );
         let line = egui::Rect::from_x_y_ranges(left..=rows.inner.right(), top..=clear);
-        let name_font = theme::semibold(POSITION_NAME_TEN_PT);
-        let high = ui.fonts_mut(|f| f.row_height(&name_font));
-        let clip = ui.painter().with_clip_rect(line);
+        // The name, then its code beside it where both fit the line's
+        // width; else the code under the name, each folding onto another
+        // line, never cut (Hugh 180: typed angles' names run long).
+        let room = line.width();
+        let painter = ui.painter().clone();
+        let named = here.name_in(self.position_names);
+        let code_font = egui::FontId::proportional(12.0);
+        let one = painter.layout_no_wrap(codes.to_string(), code_font.clone(), pal.text_secondary);
+        let under = painter.layout(codes.to_string(), code_font, pal.text_secondary, room);
+        let lay = |pt: f32| painter.layout(named.to_string(), theme::semibold(pt), pal.text, room);
+        let mut pt = POSITION_NAME_TEN_PT;
+        let mut name = lay(pt);
+        // Under the name, set smaller until both fit between the title and
+        // the buttons.
+        let beside = name.rows.len() == 1 && name.size().x + 8.0 + one.size().x <= room;
+        while !beside && pt > POSITION_NAME_MIN_PT && name.size().y + under.size().y > clear - top {
+            pt -= 1.0;
+            name = lay(pt);
+        }
+        let codes = if beside { one } else { under };
+        let high = if beside {
+            name.size().y
+        } else {
+            name.size().y + codes.size().y
+        };
         let name_top = (line.center().y - high / 2.0).max(top);
         // The picture centred on the name (Hugh), kept clear of the title
         // and the buttons.
@@ -295,20 +350,18 @@ impl TimegrapherApp {
             pic.translate(Vec2::new(0.0, mid - pic.center().y)),
             settle,
         );
-        let name = clip.text(
-            egui::pos2(line.left(), name_top),
-            egui::Align2::LEFT_TOP,
-            here.name_in(self.position_names),
-            name_font,
-            pal.text,
-        );
-        clip.text(
-            egui::pos2(name.right() + 8.0, name.center().y + 1.0),
-            egui::Align2::LEFT_CENTER,
-            codes,
-            egui::FontId::proportional(12.0),
-            pal.text_secondary,
-        );
+        let at = egui::pos2(line.left(), name_top);
+        let name_size = name.size();
+        let codes_at = if beside {
+            egui::pos2(
+                at.x + name_size.x + 8.0,
+                at.y + name_size.y / 2.0 + 1.0 - codes.size().y / 2.0,
+            )
+        } else {
+            at + Vec2::new(0.0, name_size.y)
+        };
+        painter.galley(at, name, pal.text);
+        painter.galley(codes_at, codes, pal.text_secondary);
         for track in [first, second] {
             ui.painter().rect_filled(
                 track,
@@ -326,6 +379,40 @@ impl TimegrapherApp {
                 self.change_position(p);
             }
         }
+    }
+
+    /// A compact card's code for the position shown, beside the picture
+    /// `pic` from `x`, in `ink`, set smaller where it is wider than `room`, so a
+    /// 45° stop's longer code ("10H30") fits whole: where it is drawn.
+    fn position_code_compact(
+        &self,
+        painter: &egui::Painter,
+        rows: &CardRows,
+        (x, room): (f32, f32),
+        pic: egui::Rect,
+        ink: egui::Color32,
+    ) -> egui::Rect {
+        let here = self.shown_position();
+        let wide = painter
+            .layout_no_wrap(
+                here.code_in(self.position_names).to_string(),
+                theme::semibold(20.0),
+                ink,
+            )
+            .size()
+            .x;
+        let size = if wide > room {
+            20.0 * room / wide
+        } else {
+            20.0
+        };
+        painter.with_clip_rect(rows.figure).text(
+            egui::pos2(x, pic.center().y),
+            egui::Align2::LEFT_CENTER,
+            here.code_in(self.position_names),
+            theme::semibold(size),
+            ink,
+        )
     }
 
     /// The card's caption in `rect`, with its 6 | 10 switch and help at
@@ -380,26 +467,23 @@ impl TimegrapherApp {
         // ("10H30") is set smaller to fit whole.
         let x = pic.right() + 8.0;
         let room = rows.figure.right() - x;
-        let wide = painter
-            .layout_no_wrap(
-                here.code_in(self.position_names).to_string(),
-                theme::semibold(20.0),
+        // Typed angles have no code and no picture: their name in the
+        // picture's room and the code's, folding onto more lines as it
+        // needs, never cut or shrunk to nothing (Hugh 180).
+        let code = if here.is_typed() {
+            let name = painter.layout(
+                here.name_in(self.position_names).to_string(),
+                theme::semibold(13.0),
                 pal.text,
-            )
-            .size()
-            .x;
-        let size = if wide > room {
-            20.0 * room / wide
+                rows.figure.right() - pic.left(),
+            );
+            let at = egui::pos2(pic.left(), pic.center().y - name.size().y / 2.0);
+            let drawn = egui::Rect::from_min_size(at, name.size());
+            painter.galley(at, name, pal.text);
+            drawn
         } else {
-            20.0
+            self.position_code_compact(&painter, rows, (x, room), pic, pal.text)
         };
-        let code = painter.with_clip_rect(rows.figure).text(
-            egui::pos2(x, pic.center().y),
-            egui::Align2::LEFT_CENTER,
-            here.code_in(self.position_names),
-            theme::semibold(size),
-            pal.text,
-        );
         ui.interact(code, ui.id().with("position code"), egui::Sense::hover())
             .on_hover_text(with_also(
                 format!("{} ({codes})", here.name_in(self.position_names)),
@@ -2824,7 +2908,10 @@ fn card_fact(ui: &mut egui::Ui, label: &str, value: String, why: &str, w: f32) {
 /// The codes the card gives a position: Crown's with Witschi's beside
 /// it, "CU · 3H", as before; another choice's alone, "9D" (#1994).
 fn position_codes(p: Position, names: super::position::Names) -> String {
-    if names != super::position::Names::Crown {
+    // Typed angles' name is the line above: the angles alone (Hugh 180).
+    if let Position::Typed(t) = p {
+        t.angle_words()
+    } else if names != super::position::Names::Crown {
         p.code_in(names).to_string()
     } else if p.code() == p.witschi() {
         p.code().to_string()

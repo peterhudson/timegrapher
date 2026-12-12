@@ -728,4 +728,22 @@ fn a_session_with_typed_angles_reports_them_as_rows() {
         csv.contains("\nLargest Difference over 4 stops,30.0,"),
         "{csv}"
     );
+    // The JSON report stays over the named positions (Max 146): the
+    // typed readings are in neither its states nor its position lines.
+    let state = &doc["report"]["states"][0];
+    let held: Vec<&str> = state["positions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["position"].as_str().unwrap())
+        .collect();
+    assert_eq!(held, ["CH", "CB"], "{state}");
+    assert!((state["x"].as_f64().unwrap() - 4.0).abs() < 0.1, "{state}");
+    let lanes: Vec<&str> = doc["report"]["position_lines"][0]["rate"]["lanes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["position"].as_str().unwrap())
+        .collect();
+    assert_eq!(lanes, ["DU", "DD"]);
 }

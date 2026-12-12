@@ -1393,7 +1393,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
         names: s.names,
         ..Default::default()
     };
-    let flat = readings.iter().any(|r| !r.position.is_vertical());
+    let flat = readings.iter().any(|r| r.position.is_horizontal());
     let poise = readings.iter().any(|r| r.position.is_poise_only());
     let (mut text, mut csv) = (Vec::new(), Vec::new());
     // A take holding typed angles (#3062, step A1d2) is reported as a
@@ -1401,7 +1401,7 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
     // reports a test of My List; one of the named positions alone, over
     // the six.
     let listed = readings.iter().any(|r| r.position.is_typed());
-    if flat || !poise {
+    if flat || listed || !poise {
         let figures = text_report::figures(&readings);
         let mut list: Vec<Position> = Vec::new();
         for r in readings.iter().filter(|_| listed) {

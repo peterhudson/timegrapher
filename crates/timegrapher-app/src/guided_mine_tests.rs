@@ -199,3 +199,81 @@ fn a_my_list_with_typed_angles_runs_and_keeps_them() {
     let text = saved_report_text(&back, &about, true, None);
     assert!(text.contains("Wrist Out"), "{text}");
 }
+
+/// Once the stand can't turn the watch, a test of My List goes on by
+/// hand only as far as its typed angles: no one can put a watch at
+/// them, so the panel says only the stand can, and Start or Resume for
+/// them can't be pressed (Hugh 180, Norm 201 on #3099). A named stop
+/// still goes on by hand as before.
+#[test]
+fn a_stand_fault_stops_short_of_typed_angles() {
+    let wrist = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
+    let du: Stop = Position::DialUp.core().into();
+    let fault = "the stand's controller isn't answering";
+    let said = "The stand can't turn the watch for this test. The stand's controller \
+                isn't answering.";
+    let only = "Only the stand can turn the watch to Wrist Out (tilt 30°, rotation 90°), \
+                so this test can't go on by hand. Stop Test… ends it.";
+
+    // Typed angles first, the fault before the test began.
+    let mut first = Test::of_stops(&[wrist.clone(), du.clone()]).expect("runs");
+    assert!(!first.stand_only(0));
+    first.stand_fault = Some(fault.into());
+    assert!(first.stand_only(0));
+    assert!(!first.stand_only(1));
+    let (title, detail, _) = phase_words_at(&first, 0, Phase::Paused);
+    assert_eq!(title, "Wrist Out (1 of 2)");
+    assert_eq!(detail, format!("{said} {only}"));
+
+    // Typed angles next, the fault once the stop before was measured.
+    let mut next = Test::of_stops(&[du.clone(), wrist]).expect("runs");
+    next.stand_fault = Some(fault.into());
+    assert!(next.stand_only(1));
+    let (title, detail, _) = phase_words_at(&next, 0, Phase::Turn);
+    assert_eq!(title, "Next: Wrist Out");
+    assert_eq!(detail, format!("{said} {only}"));
+    assert_eq!(
+        STAND_ONLY_HINT,
+        "Only the stand can turn the watch to typed angles"
+    );
+
+    // A named stop first still goes on by hand.
+    let mut named = Test::of_stops(&[du, Position::CrownUp.core().into()]).expect("runs");
+    named.stand_fault = Some(fault.into());
+    assert!(!named.stand_only(0));
+    let (_, detail, _) = phase_words_at(&named, 0, Phase::Paused);
+    assert!(
+        detail.contains("Put the watch in Dial Up by hand"),
+        "{detail}"
+    );
+}
+
+/// Measuring typed angles again, the watch stays where the stand holds
+/// it: "leave the watch at", never "put the watch back at" (Hugh 180);
+/// a named stop's words are as before.
+#[test]
+fn typed_angles_measured_again_leave_the_watch_there() {
+    let wrist = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
+    let t = Test::of_stops(&[Position::DialUp.core().into(), wrist]).expect("runs");
+    assert_eq!(
+        again_words(&t, 1),
+        "To measure Wrist Out again, leave the watch at Wrist Out (tilt 30°, rotation 90°) \
+         and press Restart Wrist Out Measurement."
+    );
+    assert_eq!(
+        restart_hint(&t, 1),
+        "The Wrist Out measurement was disturbed (a knock, a noise): leave the watch at \
+         Wrist Out (tilt 30°, rotation 90°) and settle and measure it again"
+    );
+    assert_eq!(
+        restart_last_hint(&t, 1),
+        "The Wrist Out measurement was disturbed (a knock, a noise): leave the watch at \
+         Wrist Out (tilt 30°, rotation 90°), and listening carries on in this take to \
+         settle and measure it again"
+    );
+    assert_eq!(
+        restart_hint(&t, 0),
+        "The Dial Up measurement was disturbed (a knock, a noise): put the watch back \
+         dial up and settle and measure it again"
+    );
+}

@@ -47,10 +47,21 @@ fn written_deg(deg: f64) -> String {
     format!("{}", deg + 0.0)
 }
 
+/// The most characters a name for typed angles takes where it is typed
+/// (the app's Add Angles), so every place that shows one has a known
+/// longest name to fit (Hugh 180 on #3152).
+pub const NAME_MAX_CHARS: usize = 24;
+
 /// The written form of typed angles: "Wrist Out (tilt 30°, rotation 90°)".
 fn written(name: &str, tilt_deg: f64, rotation_deg: f64) -> String {
+    format!("{name} ({})", angle_words(tilt_deg, rotation_deg))
+}
+
+/// The angles alone, as the written form gives them: "tilt 30°,
+/// rotation 90°".
+fn angle_words(tilt_deg: f64, rotation_deg: f64) -> String {
     format!(
-        "{name} (tilt {}°, rotation {}°)",
+        "tilt {}°, rotation {}°",
         written_deg(tilt_deg),
         written_deg(rotation_deg)
     )
@@ -104,6 +115,12 @@ impl Typed {
     /// The written form, "Wrist Out (tilt 30°, rotation 90°)".
     pub fn code(self) -> &'static str {
         self.get().code
+    }
+
+    /// The angles alone, without the name: "tilt 30°, rotation 90°".
+    pub fn angle_words(self) -> String {
+        let (tilt, rotation) = self.angles();
+        angle_words(tilt, rotation)
     }
 
     /// The typed angles a written form gives: a name, then " (tilt <t>°,

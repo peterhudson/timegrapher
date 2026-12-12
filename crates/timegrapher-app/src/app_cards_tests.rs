@@ -2383,3 +2383,83 @@ fn a_moves_settle_counts_by_the_sound() {
     drop(tx);
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// Typed angles on the Current Position card (Hugh 180): their name,
+/// then under it their angles alone, "tilt 30°, rotation 90°", never
+/// the name twice; at 6 and at 10, wide and narrow, and compact, every
+/// line drawn whole inside its clip, folding where it doesn't fit.
+#[test]
+fn the_position_card_gives_typed_angles_name_then_angles_whole() {
+    let ctx = themed();
+    let name = "Crown Up Tilted 30 Right";
+    let core = timegrapher_core::stop::Stop::typed(name, 30.0, 90.0)
+        .ok()
+        .and_then(|s| s.key())
+        .expect("typed angles have a key");
+    let typed = Position::of_core(core).expect("an app position");
+    for ten in [false, true] {
+        for w in [1610.0, 1280.0, 1000.0, 800.0] {
+            let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+            app.bench.take.position = typed;
+            app.bench.test.ten_positions = ten;
+            let mut drawn = Vec::new();
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(w, 800.0),
+                    )),
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| app.panels(ctx));
+                drawn = out
+                    .shapes
+                    .iter()
+                    .filter_map(|c| match &c.shape {
+                        egui::Shape::Text(t) => Some((
+                            t.galley.text().to_string(),
+                            t.galley.rect.translate(t.pos.to_vec2()),
+                            c.clip_rect,
+                        )),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+            }
+            let at = format!("ten {ten} at {w}");
+            let compact = drawn.iter().any(|(t, ..)| t == "Position");
+            let (_, rect, clip) = drawn
+                .iter()
+                .find(|(t, ..)| t == name)
+                .unwrap_or_else(|| panic!("{at}: the name, whole: {drawn:?}"));
+            assert!(
+                clip.contains_rect(rect.shrink(0.5)),
+                "{at}: name {rect:?} cut by {clip:?}"
+            );
+            let clear = |of: &str, rect: egui::Rect| {
+                for (t, r, _) in &drawn {
+                    assert!(
+                        t == of || !r.shrink(0.5).intersects(rect.shrink(0.5)),
+                        "{at}: {of} {rect:?} over {t} {r:?}"
+                    );
+                }
+            };
+            clear(name, *rect);
+            assert!(
+                !drawn.iter().any(|(t, ..)| t.contains("(tilt 30°")),
+                "{at}: {drawn:?}"
+            );
+            if compact {
+                continue;
+            }
+            let (_, rect, clip) = drawn
+                .iter()
+                .find(|(t, ..)| t == "tilt 30°, rotation 90°")
+                .unwrap_or_else(|| panic!("{at}: the angles, whole: {drawn:?}"));
+            assert!(
+                clip.contains_rect(rect.shrink(0.5)),
+                "{at}: angles {rect:?} cut by {clip:?}"
+            );
+            clear("tilt 30°, rotation 90°", *rect);
+        }
+    }
+}

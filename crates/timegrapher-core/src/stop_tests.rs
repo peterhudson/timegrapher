@@ -853,6 +853,21 @@ fn typed_angles_are_a_key_of_their_own() {
     assert_eq!(Position::parse(odd.code()), Some(odd));
 }
 
+/// Typed angles' angles alone, as the Current Position card gives them
+/// under the name (Hugh 180).
+#[test]
+fn typed_angles_give_their_angles_alone() {
+    let words = |tilt: f64, rotation: f64| match Stop::typed("Wrist Out", tilt, rotation)
+        .ok()
+        .and_then(|s| s.key())
+    {
+        Some(Position::Typed(t)) => t.angle_words(),
+        _ => String::new(),
+    };
+    assert_eq!(words(30.0, 90.0), "tilt 30°, rotation 90°");
+    assert_eq!(words(22.25, -0.0), "tilt 22.25°, rotation 0°");
+}
+
 /// Typed angles are never a named position, even on one's angles; in
 /// neither group; named by their own name in every choice; and held by a
 /// stand as typed (#3062, step A1d2).

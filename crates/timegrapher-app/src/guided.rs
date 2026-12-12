@@ -769,6 +769,24 @@ impl Test {
             .unwrap_or_else(|| format!("in {}", self.step_name(i)))
     }
 
+    /// Whether step `i` is typed angles once the stand can't turn the
+    /// watch: no one can put a watch at them by hand, so the test can't
+    /// go on to them (Hugh 180, Norm 201 on #3099).
+    pub fn stand_only(&self, i: usize) -> bool {
+        self.stand_fault.is_some() && self.order().get(i).is_some_and(|p| p.is_typed())
+    }
+
+    /// What to do with the watch to measure step `i` again: "put the
+    /// watch back dial up", or for typed angles, where the stand holds
+    /// it, "leave the watch at Wrist Out (tilt 30°, rotation 90°)"
+    /// (Hugh 180).
+    fn again_place(&self, i: usize) -> String {
+        match self.typed_at(i) {
+            Some(at) => format!("leave the watch {at}"),
+            None => format!("put the watch back {}", self.step_state(i)),
+        }
+    }
+
     /// Typed angles' place for step `i`, named with its angles; none for
     /// a position.
     fn typed_at(&self, i: usize) -> Option<String> {
@@ -1448,9 +1466,9 @@ fn finished_title(test: &Test) -> String {
 /// again (#3012, Hugh 139).
 fn again_words(test: &Test, last: usize) -> String {
     format!(
-        "To measure {} again, put the watch back {} and press Restart {} Measurement.",
+        "To measure {} again, {} and press Restart {} Measurement.",
         test.step_name(last),
-        test.step_state(last),
+        test.again_place(last),
         test.step_code(last)
     )
 }
@@ -1459,6 +1477,14 @@ fn again_words(test: &Test, last: usize) -> String {
 /// it did, while the test runs on by hand.
 fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f32) {
     let (title, detail, done) = step_words_at(test, step, phase);
+    // Typed angles the stand can no longer turn the watch to: nothing to
+    // do by hand (Hugh 180).
+    let stand_only = match phase {
+        Phase::Paused if test.began.is_none() => test.stand_only(step).then_some(step),
+        Phase::Turn => test.stand_only(step + 1).then_some(step + 1),
+        _ => None,
+    };
+    let detail = stand_only.map_or(detail, |i| stand_only_words(test, i));
     match (&test.stand_fault, phase) {
         (Some(why), p) if p != Phase::Finished => {
             (title, format!("{} {detail}", fault_words(why)), done)
@@ -1479,6 +1505,20 @@ fn fault_words(why: &str) -> String {
         why.push('.');
     }
     format!("The stand can't turn the watch for this test. {why}")
+}
+
+/// The hover on Resume or Start where only the stand can turn the
+/// watch to the step's typed angles (Hugh 180).
+pub(crate) const STAND_ONLY_HINT: &str = "Only the stand can turn the watch to typed angles";
+
+/// What the step panel says, after why the stand stopped, where step
+/// `i` is typed angles it can no longer turn the watch to (Hugh 180).
+fn stand_only_words(test: &Test, i: usize) -> String {
+    format!(
+        "Only the stand can turn the watch to {}, so this test can't go on by hand. \
+         Stop Test… ends it.",
+        test.order().get(i).map_or("", |p| p.core().code())
+    )
 }
 
 /// What the step panel says while the stand turns the watch at step
@@ -1632,13 +1672,18 @@ fn slot_widths(ui: &egui::Ui, test: &Test) -> (f32, f32) {
 
 /// A button at its own width at the left of a slot `w` wide.
 fn slot(ui: &mut egui::Ui, w: f32, b: egui::Button<'_>) -> egui::Response {
+    slot_if(ui, w, true, b)
+}
+
+/// [`slot`]'s button, greyed unless `can`.
+fn slot_if(ui: &mut egui::Ui, w: f32, can: bool, b: egui::Button<'_>) -> egui::Response {
     let size = Vec2::new(w, 26.0);
     ui.allocate_ui_with_layout(
         size,
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_min_size(size);
-            ui.add(b)
+            ui.add_enabled(can, b)
         },
     )
     .inner
@@ -1665,17 +1710,16 @@ fn step_buttons(
                 no_first(ui);
             } else {
                 let (next, next_hint) = test.start_button();
-                if slot(ui, first_w, theme::primary(ui, &next))
+                let can = !test.stand_only(test.step + 1);
+                if slot_if(ui, first_w, can, theme::primary(ui, &next))
                     .on_hover_text(next_hint)
+                    .on_disabled_hover_text(STAND_ONLY_HINT)
                     .clicked()
                 {
                     action = Some(Action::Next);
                 }
             }
-            let hint = format!(
-                "The {name} measurement was disturbed (a knock, a noise): put the \
-                 watch back {state} and settle and measure it again"
-            );
+            let hint = restart_hint(test, test.step);
             if restart(ui, restart_w, test, test.step, hint) {
                 action = Some(Action::Redo);
             }
@@ -1687,7 +1731,9 @@ fn step_buttons(
             ui.add_space(restart_w + ui.spacing().item_spacing.x);
         }
         Phase::Paused => {
-            if slot(ui, first_w, theme::primary(ui, "Resume"))
+            let can = test.began_s().is_some() || !test.stand_only(test.step);
+            if slot_if(ui, first_w, can, theme::primary(ui, "Resume"))
+                .on_disabled_hover_text(STAND_ONLY_HINT)
                 .on_hover_text(match test.began_s() {
                     Some(_) => {
                         format!("Settle and measure {name} again from now, with the watch {state}")
@@ -1722,13 +1768,7 @@ fn step_buttons(
         Phase::Finished => match test.last_again() {
             Some(last) => {
                 no_first(ui);
-                let hint = format!(
-                    "The {} measurement was disturbed (a knock, a noise): put the watch \
-                     back {}, and listening carries on in this take to settle and \
-                     measure it again",
-                    test.step_name(last),
-                    test.step_state(last)
-                );
+                let hint = restart_last_hint(test, last);
                 if restart(ui, restart_w, test, last, hint) {
                     action = Some(Action::Redo);
                 }
@@ -1739,6 +1779,27 @@ fn step_buttons(
         },
     }
     action
+}
+
+/// Restart's hover once step `i` is measured, before the next starts.
+fn restart_hint(test: &Test, i: usize) -> String {
+    format!(
+        "The {} measurement was disturbed (a knock, a noise): {} and settle and \
+         measure it again",
+        test.step_name(i),
+        test.again_place(i)
+    )
+}
+
+/// Restart's hover once the test has ended whole and its last step
+/// `last` can be measured again (#3012).
+fn restart_last_hint(test: &Test, last: usize) -> String {
+    format!(
+        "The {} measurement was disturbed (a knock, a noise): {}, and listening \
+         carries on in this take to settle and measure it again",
+        test.step_name(last),
+        test.again_place(last)
+    )
 }
 
 /// Restart for step `i` in Restart's slot, `w` wide, with its hover

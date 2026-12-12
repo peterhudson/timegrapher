@@ -57,8 +57,23 @@ pub(crate) fn draw(ui: &mut egui::Ui, (p, turn): (Position, Option<Turn>)) -> Re
     // The hour at the top, or in Hour Down the position's own name, which
     // has no H (#1994).
     let names = crate::app::position::names(ui.ctx());
+    // Typed angles have no picture: their name over the whole tile,
+    // centred, folding onto as many lines as it needs (Hugh 180; Add
+    // Angles keeps a name to core's `NAME_MAX_CHARS` characters).
+    if p.is_typed() {
+        let mut job = egui::text::LayoutJob::simple(
+            p.name_in(names).to_string(),
+            theme::semibold(10.5),
+            pal.positions,
+            SIZE - 2.0 * WATCH_INSET,
+        );
+        job.halign = egui::Align::Center;
+        let name = painter.layout_job(job);
+        let at = Pos2::new(tile.center().x, tile.center().y - name.size().y / 2.0);
+        painter.galley(at, name, pal.positions);
+        return tile;
+    }
     let tag = match names {
-        _ if p.is_typed() => Some(p.code_in(names)),
         crate::app::position::Names::HourDown => seen.top_code.map(|_| p.code_in(names)),
         _ => seen.top_code,
     };

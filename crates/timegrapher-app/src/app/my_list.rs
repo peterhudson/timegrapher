@@ -449,7 +449,11 @@ fn angles_fields(ui: &mut egui::Ui, a: &mut Angles, stand: bool) -> Fields {
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.label("Name");
-        ui.add(egui::TextEdit::singleline(&mut a.name).desired_width(NAME_W));
+        ui.add(
+            egui::TextEdit::singleline(&mut a.name)
+                .char_limit(timegrapher_core::stop::typed::NAME_MAX_CHARS)
+                .desired_width(NAME_W),
+        );
         ui.label("Tilt");
         ui.add(egui::TextEdit::singleline(&mut a.tilt).desired_width(ANGLE_W));
         ui.label("°  Rotation");
