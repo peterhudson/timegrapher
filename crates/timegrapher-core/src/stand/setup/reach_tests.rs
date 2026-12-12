@@ -495,3 +495,34 @@ fn the_read_back_rounds_as_the_question_does() {
         "Read: rotation 0° (0 full turns), tilt 0°. That is 6 Down."
     );
 }
+
+/// Walter 211 on #3145 (Norm 201 case 5): with the rotation's cable wind
+/// not known, Motors' sway of it is no planned move but guarded steps of
+/// at most 1°, stopped at a stall, and it ends where it started.
+#[test]
+fn not_known_motors_sways_the_rotation_guarded() {
+    let p = scratch("sway");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    s.bench
+        .controller()
+        .skip(std::time::Duration::from_millis(300));
+    // 30° off what was kept after the gap: not known.
+    assert!(bus.bus().turn_by_hand(HIGH, raw_at(2048, 30.0)));
+    s.tick().unwrap();
+    assert_eq!(kept(&p).rotation.wind, Some(WindState::NotKnown));
+    let before = bus.bus().position(HIGH).unwrap();
+    let longest = bus.bus().longest_way(HIGH).unwrap();
+    s.show(HIGH).unwrap();
+    let b = bus.bus();
+    assert_eq!(b.position(HIGH), Some(before), "back where it started");
+    let step = counts_of(GUARDED_STEP_MAX_DEG).round() as u32;
+    assert!(b.longest_way(HIGH).unwrap() <= longest.max(step + 1));
+    drop(b);
+    // A stall stops it, its torque off.
+    bus.bus().set_status(HIGH, OVERLOAD);
+    assert_eq!(s.show(HIGH).unwrap_err(), STALLED_WORDS);
+    assert_eq!(bus.bus().torque_on(HIGH), Some(false));
+    bus.bus().set_status(HIGH, 0);
+    // The tilt sways as before.
+    s.show(LOW).unwrap();
+}

@@ -377,7 +377,46 @@ impl SetUp {
         if !self.id.bus_ids.contains(&bus_id) {
             return Err(format!("bus ID {bus_id} isn't one of this stand's servos"));
         }
+        let rotation = self.roles_kept().ok().map(|k| k.rotation.bus_id);
+        if rotation == Some(bus_id) && self.rotation_not_known() {
+            return self.guarded_sway(bus_id);
+        }
         self.bench.sway(bus_id).map(|_| ())
+    }
+
+    /// Motors' sway of the rotation while its cable wind isn't known
+    /// (Walter 211 on #3145, Norm 201 case 5): no planned move, but
+    /// guarded steps of [`GUARDED_STEP_MAX_DEG`] out to
+    /// [`super::bench::WIGGLE_DEG`] each way and back, each stopped at a
+    /// stall. A way that can't start (the seam) is left out, as the sway
+    /// leaves it out; refused only if neither way moved.
+    fn guarded_sway(&mut self, id: u8) -> Result<(), String> {
+        use super::controller::GUARDED_STEP_MAX_DEG as STEP;
+        let steps = (super::bench::WIGGLE_DEG / STEP).round() as usize;
+        let mut refused = None;
+        let mut swayed = false;
+        for way in [STEP, -STEP] {
+            let mut out = 0;
+            for _ in 0..steps {
+                match self.bench.guarded_jog(id, way) {
+                    Ok(m) if m.any_moved() => out += 1,
+                    Ok(_) => break,
+                    Err(e) if out == 0 && self.bench.stalled(id).is_none() => {
+                        refused = Some(e);
+                        break;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            for _ in 0..out {
+                self.bench.guarded_jog(id, -way)?;
+            }
+            swayed |= out > 0;
+        }
+        match (swayed, refused) {
+            (false, Some(e)) => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// Keep `roles`. Each servo keeps what Set Up learnt of it before
