@@ -1613,8 +1613,10 @@ bins' bars or its visits joined in order in that colour; the title line
 says "Rate · one curve for each position" (or "one walk for each
 position, a dot for each visit"); there is no facts box and no figure
 that compares the positions. A key row under the plot names each
-position in your Position Names with its dots ("Dial Up (14)"), or says
-it has "no curve yet" or "no walk yet"; a dot's hover starts with its
+position in your Position Names, or says it has "no curve yet" or "no
+walk yet", and in the Walk, as the single walk's does, what a faded dot
+is ("Thin: under 60% read") and how many dots fall off the plot; a dot's
+hover starts with its
 position; **i** gives each position's visits and its slope or why it has
 no curve. The run's visits come from its kept results, else its cycle so
 far; an answer read before the run's results were opened is read again

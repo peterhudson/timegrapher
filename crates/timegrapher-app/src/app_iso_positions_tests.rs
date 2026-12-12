@@ -252,8 +252,8 @@ fn each_position_is_drawn_in_its_own_colour() {
     let set = crate::theme::palette(ctx.style().visuals.dark_mode).position_series;
     let [first, second] = [set[0], set[1]];
     for (view, counts) in [
-        (isochronism::View::Curve, ["Crown Left (3)", "Dial Up (4)"]),
-        (isochronism::View::Walk, ["Crown Left (3)", "Dial Up (3)"]),
+        (isochronism::View::Curve, ["Crown Left", "Dial Up"]),
+        (isochronism::View::Walk, ["Crown Left", "Dial Up"]),
     ] {
         app.bench.panes_view.iso_view = view;
         let (texts, colours) = drawn(&mut app, &ctx);

@@ -3,8 +3,8 @@
 //! [`isochronism_by_position`](timegrapher_core::steadiness::isochronism_by_position),
 //! each position in a colour and a marker of its own, named in a key row
 //! under the plot and never on it (#1507), all on one amplitude axis
-//! shared by both views. Nothing compares the positions: the curves side
-//! by side are the comparison (Norm 175). Nothing is computed here.
+//! shared by both views. Nothing compares the positions: the curves
+//! together are the comparison (Norm 175). Nothing is computed here.
 
 use super::{
     axes, axis_names, chart_plot, curve_bounds, dot_at, info_open, info_panel, key_row_h, name_row,
@@ -17,9 +17,9 @@ use egui_plot::{Line, MarkerShape, PlotPoint, PlotTransform, Points};
 use timegrapher_core::figure_text::{fixed_text, true_minus};
 use timegrapher_core::steadiness::{AmplitudeBin, PositionIsochronism};
 use timegrapher_core::steady_views::{
-    iso_bin_hover, iso_position_hover, iso_position_info, iso_position_key, WalkView,
-    ISO_BY_POSITION, ISO_POSITIONS_ABOUT, ISO_POSITIONS_NONE, ISO_POSITIONS_WALK, ISO_TITLE,
-    ISO_WALK_BY_POSITION,
+    iso_bin_hover, iso_position_hover, iso_position_info, iso_position_key, walk_off_scale,
+    walk_thin_key, WalkDot, WalkView, ISO_BY_POSITION, ISO_POSITIONS_ABOUT, ISO_POSITIONS_NONE,
+    ISO_POSITIONS_WALK, ISO_TITLE, ISO_WALK_BY_POSITION,
 };
 
 /// One position as the pane draws it: its name in the user's Position
@@ -165,12 +165,13 @@ fn walk_rates(rows: &[PositionRow<'_>]) -> Option<Span> {
 /// median, in the position's colour and marker.
 fn curves(ui: &mut egui::Ui, rows: &[PositionRow<'_>], h: f32, frame: Frame) {
     let (Some(x), Some(y)) = (frame.amp, curve_rates(rows)) else {
-        return key(ui, rows, false);
+        return key(ui, &entries(rows, false, Notes::default()));
     };
     let pal = theme::pal(ui);
     let (x, y, grid) = axes(x, y);
     let (head, foot) = (name_row(ui), name_row(ui));
-    let keys = key_lines(ui, rows, false);
+    let keyed = entries(rows, false, Notes::default());
+    let keys = key_lines(ui, &keyed);
     let (h, centre) = shaped(ui, h - head - foot - keys * key_row_h(ui), frame.gutter);
     ui.add_space(centre + head);
     let styles: Vec<_> = (0..rows.len()).map(|i| style(ui, i)).collect();
@@ -193,7 +194,7 @@ fn curves(ui: &mut egui::Ui, rows: &[PositionRow<'_>], h: f32, frame: Frame) {
         resp.response.on_hover_text_at_pointer(text);
     }
     ui.add_space(foot);
-    key(ui, rows, false);
+    key(ui, &keyed);
 }
 
 /// One position's bars and medians.
@@ -255,12 +256,13 @@ fn nearest_bin<'r, 'a>(
 /// joins them; a thin dot, and a step to or from it, faded.
 fn walks(ui: &mut egui::Ui, rows: &[PositionRow<'_>], h: f32, frame: Frame) {
     let (Some(x), Some(y)) = (frame.amp, walk_rates(rows)) else {
-        return key(ui, rows, true);
+        return key(ui, &entries(rows, true, walk_notes(rows, None)));
     };
     let pal = theme::pal(ui);
     let (x, y, grid) = axes(x, y);
     let (head, foot) = (name_row(ui), name_row(ui));
-    let keys = key_lines(ui, rows, true);
+    let keyed = entries(rows, true, walk_notes(rows, Some((x, y))));
+    let keys = key_lines(ui, &keyed);
     let (h, centre) = shaped(ui, h - head - foot - keys * key_row_h(ui), frame.gutter);
     ui.add_space(centre + head);
     let resp = chart_plot(
@@ -286,7 +288,7 @@ fn walks(ui: &mut egui::Ui, rows: &[PositionRow<'_>], h: f32, frame: Frame) {
         resp.response.on_hover_text_at_pointer(text);
     }
     ui.add_space(foot);
-    key(ui, rows, true);
+    key(ui, &keyed);
 }
 
 /// One position's walk: the steps between its joined visits, then its
@@ -398,35 +400,95 @@ fn marker(p: &egui::Painter, at: Pos2, shape: MarkerShape, colour: Color32) {
     }
 }
 
-/// Each position's words in the key row ([`iso_position_key`]): its dots
-/// drawn, or that it has none yet.
-fn key_texts(rows: &[PositionRow<'_>], walking: bool) -> Vec<String> {
-    rows.iter()
-        .map(|r| {
-            let dots = if walking {
-                r.walk.as_ref().map(|w| w.dots.len())
+/// What the Walk's key row adds after the positions, as the single walk
+/// has them: what a faded dot means, and how many dots fall off the plot.
+#[derive(Debug, Default, PartialEq)]
+struct Notes {
+    /// Core's [`walk_thin_key`], when any position has a thin dot.
+    thin: Option<String>,
+    /// Core's [`walk_off_scale`] over every position's dots.
+    off: Option<String>,
+}
+
+/// The Walk's [`Notes`]: the thin key when any position's walk has one,
+/// and, given the plot's axes `(x, y)`, its dots off them.
+fn walk_notes(rows: &[PositionRow<'_>], axes: Option<(Span, Span)>) -> Notes {
+    let walks = || rows.iter().filter_map(|r| r.walk.as_ref());
+    let thin = walks()
+        .find_map(|w| w.thin_key.as_ref())
+        .map(|_| walk_thin_key());
+    let off = axes.and_then(|(x, y)| {
+        let dots: Vec<WalkDot> = walks().flat_map(|w| w.dots.iter().cloned()).collect();
+        walk_off_scale(&dots, x, y)
+    });
+    Notes { thin, off }
+}
+
+/// One entry of the key row.
+#[derive(Debug, PartialEq)]
+enum Entry {
+    /// The `i`th position's marker and words ([`iso_position_key`]).
+    Position(usize, String),
+    /// A full marker beside a faded one, then what a faded dot is.
+    Thin(String),
+    /// Words alone.
+    Words(String),
+}
+
+impl Entry {
+    fn text(&self) -> &str {
+        match self {
+            Entry::Position(_, t) | Entry::Thin(t) | Entry::Words(t) => t,
+        }
+    }
+
+    /// The room drawn before its words, points.
+    fn mark_w(&self) -> f32 {
+        match self {
+            Entry::Position(..) => KEY_MARK_W,
+            Entry::Thin(_) => KEY_THIN_W,
+            Entry::Words(_) => 0.0,
+        }
+    }
+}
+
+/// The key row's entries: each position's name, or that it has none yet
+/// ([`iso_position_key`]), then the Walk's `notes`.
+fn entries(rows: &[PositionRow<'_>], walking: bool, notes: Notes) -> Vec<Entry> {
+    let mut out: Vec<Entry> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let drawn = if walking {
+                r.walk.is_some()
             } else {
-                r.read.curve.as_ref().ok().map(|c| c.bins.len())
+                r.read.curve.is_ok()
             };
-            iso_position_key(&r.name, dots, walking)
+            Entry::Position(i, iso_position_key(&r.name, drawn, walking))
         })
-        .collect()
+        .collect();
+    out.extend(notes.thin.map(Entry::Thin));
+    out.extend(notes.off.map(Entry::Words));
+    out
 }
 
 /// The room before a key entry's words for its marker, points.
 const KEY_MARK_W: f32 = 12.0;
+/// The room before the thin key's words for its two markers, points.
+const KEY_THIN_W: f32 = 22.0;
 /// The gap between key entries, points.
 const KEY_GAP: f32 = 14.0;
 
 /// How many lines the key row takes at the pane's width: never cut, it
 /// wraps between entries.
-fn key_lines(ui: &egui::Ui, rows: &[PositionRow<'_>], walking: bool) -> f32 {
+fn key_lines(ui: &egui::Ui, entries: &[Entry]) -> f32 {
     let font = egui::TextStyle::Small.resolve(ui.style());
-    let widths: Vec<f32> = key_texts(rows, walking)
-        .into_iter()
-        .map(|t| {
+    let widths: Vec<f32> = entries
+        .iter()
+        .map(|e| {
+            let t = e.text().to_string();
             let w = ui.fonts_mut(|f| f.layout_no_wrap(t, font.clone(), Color32::WHITE).size().x);
-            KEY_MARK_W + ui.spacing().item_spacing.x + w
+            e.mark_w() + ui.spacing().item_spacing.x + w
         })
         .collect();
     lines_for(&widths, KEY_GAP, ui.available_width()) as f32
@@ -447,20 +509,40 @@ fn lines_for(widths: &[f32], gap: f32, room: f32) -> usize {
     lines
 }
 
-/// The key row: each position's marker in its colour, then its words in
-/// the text colour, wrapping between entries.
-fn key(ui: &mut egui::Ui, rows: &[PositionRow<'_>], walking: bool) {
+/// The key row: each position's marker in its colour, then its name in
+/// the text colour; then, in the Walk, a full marker beside a faded one
+/// with what a faded dot is, and the dots off the plot; wrapping between
+/// entries.
+fn key(ui: &mut egui::Ui, entries: &[Entry]) {
     let pal = theme::pal(ui);
-    let texts = key_texts(rows, walking);
     ui.horizontal_wrapped(|ui| {
-        for (i, t) in texts.iter().enumerate() {
-            if i > 0 {
+        for (k, e) in entries.iter().enumerate() {
+            if k > 0 {
                 ui.add_space(KEY_GAP - ui.spacing().item_spacing.x);
             }
-            let (colour, shape) = style(ui, i);
-            let (r, _) = ui.allocate_exact_size(egui::vec2(KEY_MARK_W, 12.0), egui::Sense::hover());
-            marker(ui.painter(), r.center(), shape, colour);
-            ui.label(RichText::new(t).small().color(pal.text_secondary));
+            if e.mark_w() > 0.0 {
+                let (r, _) =
+                    ui.allocate_exact_size(egui::vec2(e.mark_w(), 12.0), egui::Sense::hover());
+                match e {
+                    Entry::Position(i, _) => {
+                        let (colour, shape) = style(ui, *i);
+                        marker(ui.painter(), r.center(), shape, colour);
+                    }
+                    _ => {
+                        let c = pal.text_secondary;
+                        let at = |dx: f32| r.left_center() + egui::vec2(dx, 0.0);
+                        marker(ui.painter(), at(MARKER_R), MarkerShape::Circle, c);
+                        let faint = c.gamma_multiply(THIN_ALPHA);
+                        marker(
+                            ui.painter(),
+                            at(e.mark_w() - MARKER_R),
+                            MarkerShape::Circle,
+                            faint,
+                        );
+                    }
+                }
+            }
+            ui.label(RichText::new(e.text()).small().color(pal.text_secondary));
         }
     });
 }

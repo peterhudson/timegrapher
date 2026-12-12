@@ -17,7 +17,7 @@ pub const ISO_WALK_BY_POSITION: &str = "one walk for each position, a dot for ea
 pub const ISO_POSITIONS_ABOUT: &str =
     "The run-down turned through positions on the stand. Each position's rate in each step \
      of amplitude is read from its own readings, after each Settle, never joined to another \
-     position's. The curves side by side on one amplitude axis are the comparison: no figure \
+     position's. The curves together on one amplitude axis are the comparison: no figure \
      compares the positions.";
 
 /// The Walk view's line on what a dot is, in "i".
@@ -28,13 +28,14 @@ pub const ISO_POSITIONS_WALK: &str =
 /// The pane's note while no position has been measured yet.
 pub const ISO_POSITIONS_NONE: &str = "No position measured yet: each is read after its Settle.";
 
-/// A position's name in the key row: "Dial Up (14)", the dots drawn for
-/// it, or why it has none yet.
-pub fn iso_position_key(name: &str, dots: Option<usize>, walk: bool) -> String {
-    match (dots, walk) {
-        (Some(n), _) => format!("{name} ({n})"),
-        (None, false) => format!("{name}: no curve yet"),
-        (None, true) => format!("{name}: no walk yet"),
+/// A position's name in the key row, or, when nothing of it is `drawn`
+/// in the view, that it has no curve or walk yet. Its visits are in "i"
+/// ([`iso_position_info`]), not here (Hugh 181).
+pub fn iso_position_key(name: &str, drawn: bool, walk: bool) -> String {
+    match (drawn, walk) {
+        (true, _) => name.to_string(),
+        (false, false) => format!("{name}: no curve yet"),
+        (false, true) => format!("{name}: no walk yet"),
     }
 }
 
@@ -64,14 +65,14 @@ mod tests {
 
     #[test]
     fn a_position_with_no_curve_says_so_in_the_key_and_why_in_info() {
-        assert_eq!(iso_position_key("Dial Up", Some(14), false), "Dial Up (14)");
-        assert_eq!(iso_position_key("Dial Up", Some(3), true), "Dial Up (3)");
+        assert_eq!(iso_position_key("Dial Up", true, false), "Dial Up");
+        assert_eq!(iso_position_key("Dial Up", true, true), "Dial Up");
         assert_eq!(
-            iso_position_key("Dial Up", None, false),
+            iso_position_key("Dial Up", false, false),
             "Dial Up: no curve yet"
         );
         assert_eq!(
-            iso_position_key("Dial Up", None, true),
+            iso_position_key("Dial Up", false, true),
             "Dial Up: no walk yet"
         );
         let short = PositionIsochronism {

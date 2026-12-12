@@ -127,7 +127,8 @@ Test's Full Wind against 24 Hours (chapter 20) gives the figures.
   motorised stand (chapter 21) is the exception: it draws one curve and
   one walk for each position, each from that position's own readings, in
   a colour and marker of its own named in the key row. Nothing compares
-  the positions for you: the curves side by side are the comparison.
+  the positions for you: the curves together on one plot are the
+  comparison.
 - **The wheel cycle.** A cycle of a few minutes that moves the rate and
   amplitude together is in the Steadiness views (chapters 11 and 12), not
   here.
