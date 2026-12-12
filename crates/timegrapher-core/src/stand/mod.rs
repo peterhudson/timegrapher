@@ -16,6 +16,8 @@
 //! - [`bench`]: what `timegrapher stand` does with them.
 //! - [`setup`]: Set Up's Motors and Match steps: which servo does what,
 //!   jogs, and the rest pose kept as both zeros.
+//! - [`find`]: Find, which free microphone hears a stand's wiggle, by a
+//!   margin set from each microphone's own quiet sound.
 //! - [`turn`]: a station's stand turning the watch through a guided
 //!   test, and the read-back that flags a reading it moved during. The
 //!   app's guided tests call it (S9b).
@@ -32,6 +34,7 @@
 pub mod bench;
 pub(crate) mod controller;
 pub(crate) mod feetech;
+pub(crate) mod find;
 pub(crate) mod geometry;
 pub mod pairing;
 pub(crate) mod port;
