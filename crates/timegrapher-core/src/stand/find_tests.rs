@@ -68,6 +68,20 @@ fn add_servo(a: &mut Audio, moves: &[Range<f64>], db: f64, seed: u64) {
     }
 }
 
+/// A steady tone of `hz` added to `a` over each of `moves`, `db` over the
+/// noise RMS: a thump on the desk, say.
+fn add_tone(a: &mut Audio, moves: &[Range<f64>], hz: f64, db: f64) {
+    let fs = f64::from(a.sample_rate);
+    let level = noise_rms() * 10f64.powf(db / 20.0);
+    for m in moves {
+        let (i0, i1) = ((m.start * fs) as usize, (m.end * fs) as usize);
+        for i in i0..i1.min(a.samples.len()) {
+            let t = (i - i0) as f64 / fs;
+            a.samples[i] += (level * (2.0 * std::f64::consts::PI * hz * t).sin()) as f32;
+        }
+    }
+}
+
 /// A knock: a short, loud, band-wide click at `t` on `a`.
 fn knock(a: &mut Audio, t: f64, db: f64) {
     noise_burst(a, t, db, 0.06, 0.02);
@@ -278,6 +292,72 @@ fn a_quiet_stretch_below_the_floor_counts_toward_the_chance() {
             "{gain}: {f:?}"
         );
     }
+}
+
+/// Only 1-4 kHz counts: a low thump the neighbour hears on every move,
+/// far louder than the servo on the own microphone, never pairs the
+/// neighbour (Vernon 296).
+#[test]
+fn a_low_thump_on_a_neighbour_is_out_of_the_band() {
+    let (moves, len) = schedule(4);
+    let own = mic(1, &moves, len, Some(6.0));
+    let mut n = mic(2, &moves, len, None);
+    add_tone(&mut n, &moves, 150.0, 20.0 * 30f64.log10());
+    assert_eq!(paired(&find(&[&own, &n], &moves)), Some(0));
+}
+
+/// A pop where the capture opens is left out with the sound's first
+/// frames: it moves neither a microphone's chance nor the finding
+/// (Vernon 296).
+#[test]
+fn a_pop_as_the_sound_starts_changes_nothing() {
+    let (moves, len) = schedule(4);
+    let own = mic(1, &moves, len, Some(6.0));
+    let n = mic(2, &moves, len, None);
+    let mut popped = n.clone();
+    knock(&mut popped, 0.0, 40.0);
+    let calm = hear(&[&own, &n], &moves).unwrap();
+    let pop = hear(&[&own, &popped], &moves).unwrap();
+    assert!(
+        (pop[1].chance_db - calm[1].chance_db).abs() < 0.1,
+        "{pop:?} {calm:?}"
+    );
+    assert_eq!(decide(&pop), decide(&calm));
+}
+
+/// The quiet sound is cut into windows as long as a move, end to end, not
+/// slid along it: `schedule(4)`'s sound gives 28 (moves of 3 frames; 3.55
+/// s of quiet before them and 1.65 s after, less the guard and edges).
+#[test]
+fn the_quiet_sound_is_cut_into_windows_not_slid() {
+    let (moves, len) = schedule(4);
+    let own = mic(1, &moves, len, Some(6.0));
+    assert_eq!(hear(&[&own], &moves).unwrap()[0].quiet_windows, 28);
+}
+
+/// The floor comes from the quiet frames only: with long moves filling
+/// most of the sound, it stays where the same microphone's is with no
+/// servo at all (Vernon 296).
+#[test]
+fn the_floor_comes_from_the_quiet_frames_only() {
+    let mut t = 3.6;
+    let moves: Vec<Range<f64>> = (0..16)
+        .map(|_| {
+            let m = t..t + 0.6;
+            t += 0.6 + 0.4;
+            m
+        })
+        .collect();
+    let len = t + 3.6;
+    let loud = mic(1, &moves, len, Some(6.0));
+    let none = mic(1, &moves, len, None);
+    let with = hear(&[&loud], &moves).unwrap();
+    let without = hear(&[&none], &moves).unwrap();
+    assert!(with[0].quiet_windows >= MIN_QUIET_WINDOWS, "{with:?}");
+    assert!(
+        (with[0].floor_db - without[0].floor_db).abs() < 0.5,
+        "{with:?} {without:?}"
+    );
 }
 
 /// Too little to decide on: no microphone, too few moves inside the

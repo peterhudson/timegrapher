@@ -429,13 +429,9 @@ fn levels(a: &Audio) -> Vec<f64> {
         .collect()
 }
 
+/// The median of `v`; NaN when there are none ([`median`]).
 fn median_or_nan(v: impl Iterator<Item = f64>) -> f64 {
-    let mut w: Vec<f64> = v.collect();
-    if w.is_empty() {
-        f64::NAN
-    } else {
-        median(&mut w)
-    }
+    median(&mut v.collect::<Vec<f64>>())
 }
 
 #[cfg(test)]
