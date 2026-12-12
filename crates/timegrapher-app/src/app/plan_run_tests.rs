@@ -1469,3 +1469,22 @@ fn a_plan_poise_step_runs_its_own_count_of_stops() {
         assert_eq!(b.app.bench.test.poise_stops, stops);
     }
 }
+
+/// A copy of the app that only reads the library (another copy holds its
+/// lock) can't start a plan: Start Plan says the library's reason, and no
+/// run file is written (#3162).
+#[test]
+fn a_copy_that_only_reads_the_library_starts_no_plan() {
+    let mut b = bench("read-only", &[four_steps()]);
+    let why = "Another copy of the app has the Watches folder open".to_string();
+    match &mut b.app.library {
+        Ok(Some(l)) => l.read_only = Some(why.clone()),
+        _ => panic!("no library"),
+    }
+    assert_eq!(b.app.start_plan_why_not(), Some(why));
+    b.app.start_plan_at(T0);
+    assert!(b.app.bench.test.plan_run.is_none());
+    let runs = b.watch_dir.join(store::RUNS);
+    let written = std::fs::read_dir(&runs).map_or(0, |d| d.count());
+    assert_eq!(written, 0, "nothing in {}", runs.display());
+}

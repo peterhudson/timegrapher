@@ -131,13 +131,21 @@ pub(super) fn utc_of(unix: f64) -> String {
 
 impl TimegrapherApp {
     /// Why Start Plan can't start the plan set up, if it can't.
-    /// In this order (Hugh 160 on #3095, Hugh 175 on #3129): no stand; a
+    /// In this order (Hugh 160 on #3095, Hugh 175 on #3129): the library
+    /// only read, its reason as the hover (#3162); no stand; a
     /// 24 Hours After step with no Full Wind Positions Test before it to
     /// pair with; a Run Down cycling My List with no named position; the
     /// stand not set up, or set up by Teach, as a test begun on it would
     /// refuse it (#3107); no watch picked. Every step runs (12 and 16 stop
     /// Dynamic Poise since #3062 step A2).
     pub(super) fn start_plan_why_not(&self) -> Option<String> {
+        // A copy that only reads the library (another copy holds its lock)
+        // writes no run into it (Felix 52, #3162).
+        if let Ok(Some(l)) = &self.library {
+            if let Some(why) = &l.read_only {
+                return Some(why.clone());
+            }
+        }
         let Some(stand) = &self.station().stand else {
             return Some(plan::words::NEEDS_STAND.into());
         };
