@@ -21,7 +21,7 @@ pub(super) fn stops_hint(count: u8, names: position::Names) -> String {
         .filter_map(|s| s.position().and_then(position::Position::of_core))
         .map(|p| p.code_in(names))
         .collect();
-    let step = 360.0 / f64::from(count);
+    let step = crate::guided::poise_step(count.into());
     format!("Every {step}°, in this order: {}", codes.join(", "))
 }
 

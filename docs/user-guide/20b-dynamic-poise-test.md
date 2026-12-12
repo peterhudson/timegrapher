@@ -2,8 +2,8 @@
 
 ![A saved Dynamic Poise Test in Dial view, marks 1 to 8](images/dynamic-poise.png)
 
-**What it shows:** the rate in the eight upright positions, 45° apart, as
-the watch is turned once round in its own plane; the wave that rate makes
+**What it shows:** the rate in 8, 12 or 16 upright positions evenly round
+the dial (**Stops**), as the watch is turned once round in its own plane; the wave that rate makes
 once round, with its size and its fastest hour; and, where the amplitude
 allows, which way the balance's heavy spot hangs.
 
@@ -19,7 +19,7 @@ you compare after.
 The Dynamic Poise pane is a hidden tab beside the Positions Test, its
 icon a Ferris wheel (each seat comes to the top in turn), under **Tests**
 in the icon bar and the View menu. It needs a stand that holds the watch
-upright at 45° steps.
+upright at the steps Stops sets: 45°, 30° or 22.5°.
 
 The picture is a saved test of a calibre 3235 (28,800 beats an hour, lift
 angle 53°), part let down, at 156° to 176° amplitude, with **Each
@@ -36,7 +36,7 @@ once round, 7 ± 1° each way, so part of the wave may be isochronism."
 | 1 | **View** | **Plot**, **Dial** and **Balance**, each on or off: the rate along a line, the hour at the top across it; round a watch face turned as the watch sits in the stand, the stop being read, or last read, at the top (12H when none is), further out when faster; and the balance seen from the back (below). Those on sit side by side, the Dial and the Balance square, where the pane is wide enough, else one over the other. With all off, the table and the words stand alone. Kept between runs. | Plot to read the numbers; Dial to see at a glance which side of the watch is fast; Balance to see where to correct, as the balance lies on the bench. |
 | | **Balance**, **Screw Count** and **Record Trial…** | While Balance is on, with a watch: the balance's kind, its count of screws, nuts or weights, and a trial correction (see The Balance, Seen From the Back, below). | To set the balance as it really is, and record a correction. |
 | | **New Test** | Sets the test up on a clear Bench at 9H at the top, and starts nothing; **Start Test** on the Listen card starts it. **Cancel Test** takes its place until then. | To begin. |
-| | **Stops** | **8**, **12** or **16**: how many stops the next test measures, evenly round the dial, 9H first: every 45° (9H, 7H30, 6H …), every 30° (9H, 8H, 7H …, each hour) or every 22.5° (9H, 8H15, 7H30 …). Each stop's hover in the menu lists them in the names chosen in Settings. 8 at first. Kept between runs; fixed while a test runs, and a plan's Dynamic Poise step sets it to its own. | More stops give the wave more points; 8 is quickest. |
+| | **Stops** | **8**, **12** or **16**: how many stops the next test measures, evenly round the dial, 9H first: every 45° (9H, 7H30, 6H …), every 30° (9H, 8H, 7H …, each hour) or every 22.5° (9H, 8H15, 7H30 …). Each count's hover in the menu lists its stops in the names chosen in Settings. 8 at first. Kept between runs; fixed while a test runs, and a plan's Dynamic Poise step sets it to its own. | More stops give the wave more points; 8 is quickest. |
 | | **Wind** | With a watch picked in Watches: **Full Wind** (Start Test sets the watch's wind to now) or **Let Down** (its wind is left as it is). Kept with the take. | To test the same balance at two amplitudes. |
 | | **Compare With** | With a watch picked: **None**, or one of the watch's Dynamic Poise tests at the other wind, newest first, such as "2026-11-29 10.02 · 8 positions · 258–268°"; or **From a File…**. Kept with the take, so it opens again with the comparison. | To see whether one heavy spot explains both (below). |
 | | **Settle** and **Each Position** | The seconds the watch settles after each turn, and the seconds each position is measured. Every guided test shares these two (chapter 20): changing them here changes them in the Positions Test and the Complication Test too. | Longer gives a smaller ± (M7), which the fit needs. |
@@ -59,12 +59,13 @@ same test up for the watch picked there, and saves the take into it
 3. **Start Test** on the Listen card. The status bar reads "Dynamic Poise
    Test · … · 7H30, 2 of 8" as it goes.
 4. When a position is done, the banner names the next one by the hour at
-   the top: "Turn the watch 45°, to 7:30 Up (7H30) at the top". Turn it,
-   then press **Start 7H30 Measurement**.
-5. The order is 9H, 7H30, 6H, 4H30, 3H, 1H30, 12H, 10H30: the same way
-   round each time, as the Positions Test turns the watch.
-6. After the eighth, the test reads the eight together and stops
-   listening, as Stop does.
+   the top: "Turn the watch 45°, to 7:30 Up (7H30) at the top" (30° or
+   22.5° with 12 or 16 **Stops**). Turn it, then press **Start 7H30
+   Measurement**.
+5. With 8 Stops, the order is 9H, 7H30, 6H, 4H30, 3H, 1H30, 12H, 10H30:
+   the same way round each time, as the Positions Test turns the watch.
+6. After the last stop, the test reads them together and stops listening,
+   as Stop does.
 
 On the Paper Strip (mark 8), each position's name sits over the stretch
 it was measured in, with **Settling** over the time after each turn.
@@ -83,7 +84,7 @@ minutes for the two.
 
 With a motorised stand picked and set up for the station
 ([chapter 3c](03c-motorised-stand.md)), the stand turns the watch to
-each of the eight stops in the same order, 45° at a time, and you press
+each of its stops in the same order, and you press
 nothing between them. It works as in the Positions Test
 ([chapter 20](20-positions-test.md#on-a-motorised-stand)): torque off
 while each stop is measured, the stand read back, and a note in **Info**
@@ -124,7 +125,7 @@ from its saved positions.
 
 | Mark | Part | What it shows |
 | --- | --- | --- |
-| 2 | The table | The eight positions in the stand's order, each in its own row whether read or not (a stop marked under 10 s says "Under 10 s"), each with its **Duration** (the time read, less settling and masked time), **Rate** (s/d), **From Average** (its rate less the average), **Amplitude** (°) and **Beat Error** (ms), each but From Average with its ± where it has one, then an **Average** row. Each stop is named by the hour, as on its buttons: "Crown Down (9H)", "7:30 Up (7H30)". There is no Largest Difference: that is the six positions' figure (M8). |
+| 2 | The table | The test's stops in the stand's order (a take opened again: the fewest of 8, 12 or 16 that hold every stop it read), each in its own row whether read or not (a stop marked under 10 s says "Under 10 s"), each with its **Duration** (the time read, less settling and masked time), **Rate** (s/d), **From Average** (its rate less the average), **Amplitude** (°) and **Beat Error** (ms), each but From Average with its ± where it has one, then an **Average** row. Each stop is named by the hour, as on its buttons: "Crown Down (9H)", "7:30 Up (7H30)". There is no Largest Difference: that is the six positions' figure (M8). |
 | | The picture | Each rate at the hour that was at the top, with its ± (one standard error), in magenta. In Plot, along a line from 12H to 12H with a mark every 45° ("Hour at the top"). In Dial, round a watch face, further out when faster, turned so the stop being read is at the top, as the watch sits in the stand facing you; it stays at the last stop read, and a right-click offers Turn to 12H at the Top. With Position Names set to Hour Down, each rate is drawn at the hour that was at the bottom, so the stop being read is marked at the bottom (3D beside the 3 o'clock), and the right-click offers Turn to 6D at the Bottom. |
 | 6 | The average | A dotted line in Plot, a dotted ring in Dial, named with its rate. |
 | 5 | The fitted wave | Once five positions are in, the wave the rate makes once round, in grey, with a line to its fastest hour. Until then, while a test runs, the space reads "Fitted once 5 positions are measured". A take opened again with fewer upright positions, such as a Positions Test's four, reads "Needs 5 upright positions to fit; this take has 4". |

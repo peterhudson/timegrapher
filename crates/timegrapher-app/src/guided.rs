@@ -1407,7 +1407,7 @@ fn turn_title(test: &Test, i: usize) -> String {
                 .name()
                 .to_lowercase()
         ),
-        (None, Kind::Poise) => "All eight positions measured".to_string(),
+        (None, Kind::Poise) => format!("All {} positions measured", test.order().len()),
         (None, Kind::Complication) => "All three stretches measured".to_string(),
     }
 }
@@ -1536,8 +1536,9 @@ fn step_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f32
             Some(p) if test.kind == Kind::Poise && !test.poise_by_top() => (
                 turn_title(test, step),
                 format!(
-                    "Turn the watch 45°, to {}, then press Start {} Measurement. Until \
+                    "Turn the watch {}°, to {}, then press Start {} Measurement. Until \
                      then the strip marks it Not Used.",
+                    poise_step(test.order().len()),
                     p.label_in(test.names),
                     p.code_in(test.names),
                 ),
@@ -1546,8 +1547,9 @@ fn step_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f32
             Some(p) if test.kind == Kind::Poise => (
                 turn_title(test, step),
                 format!(
-                    "Turn the watch 45°, to {} ({}) at the top, then press Start {} \
+                    "Turn the watch {}°, to {} ({}) at the top, then press Start {} \
                      Measurement. Until then the strip marks it Not Used.",
+                    poise_step(test.order().len()),
                     p.name(),
                     p.witschi(),
                     p.witschi(),
@@ -2887,6 +2889,13 @@ pub fn table(readings: &[Reading], kind: Kind) -> Table {
         Kind::Poise => table_in(readings, kind, &poise_order(readings)),
         _ => table_in(readings, kind, kind.order()),
     }
+}
+
+/// The turn between the stops of a Dynamic Poise test of `count` stops,
+/// evenly round the dial, in degrees as its words give it: "45", "30",
+/// "22.5".
+pub fn poise_step(count: usize) -> String {
+    format!("{}", 360.0 / count.max(1) as f64)
 }
 
 /// The stops a Dynamic Poise table of `readings` is over, in the order

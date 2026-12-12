@@ -2222,17 +2222,17 @@ mod tests {
         set_names(&ctx, Names::HourDown);
         assert_eq!(
             step(poise_help(&ctx)),
-            "2. Turn the watch the same way round each time, from 3 Down (3D): 3D, 1:30D, \
+            "2. With 8 Stops, turn the watch the same way round each time, from 3 Down (3D): 3D, 1:30D, \
              12D, 10:30D, 9D, 7:30D, 6D and 4:30D."
         );
         assert!(step(poise_help(&ctx)).starts_with(&format!(
-            "2. Turn the watch the same way round each time, from {}:",
+            "2. With 8 Stops, turn the watch the same way round each time, from {}:",
             super::super::position::Position::CrownDown.label_in(Names::HourDown)
         )));
         set_names(&ctx, Names::Crown);
         assert_eq!(
             step(poise_help(&ctx)),
-            "2. Turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
+            "2. With 8 Stops, turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
              6H, 4H30, 3H, 1H30, 12H and 10H30."
         );
     }
