@@ -25,6 +25,23 @@ pub(super) fn stops_hint(count: u8, names: position::Names) -> String {
     format!("Every {step}°, in this order: {}", codes.join(", "))
 }
 
+/// The Stops the next test measures, as the pane last set it in the
+/// window's context each frame, so its words before a test say that
+/// test's count: 8 until set.
+pub(super) fn next(ctx: &egui::Context) -> usize {
+    ctx.data(|d| d.get_temp::<u8>(next_id()))
+        .map_or(POISE_STOPS[0].into(), usize::from)
+}
+
+/// Set the Stops [`next`] gives.
+pub(super) fn set_next(ctx: &egui::Context, stops: u8) {
+    ctx.data_mut(|d| d.insert_temp(next_id(), stops));
+}
+
+fn next_id() -> egui::Id {
+    egui::Id::new("poise stops next")
+}
+
 impl TimegrapherApp {
     /// The toolbar's Stops: 8, 12 or 16 (#3062, step A2). Fixed while a
     /// test runs.

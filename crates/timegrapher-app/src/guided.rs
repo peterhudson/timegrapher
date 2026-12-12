@@ -2895,7 +2895,7 @@ pub fn table(readings: &[Reading], kind: Kind) -> Table {
 /// evenly round the dial, in degrees as its words give it: "45", "30",
 /// "22.5".
 pub fn poise_step(count: usize) -> String {
-    format!("{}", 360.0 / count.max(1) as f64)
+    format!("{}", Stop::poise_step_deg(count))
 }
 
 /// The stops a Dynamic Poise table of `readings` is over, in the order

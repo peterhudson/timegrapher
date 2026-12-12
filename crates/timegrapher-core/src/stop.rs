@@ -91,6 +91,12 @@ impl Stop {
         )
     }
 
+    /// The turn between the stops of a Dynamic Poise test of `count`
+    /// ([`Stop::poise`]), degrees: 45, 30 or 22.5.
+    pub fn poise_step_deg(count: usize) -> f64 {
+        360.0 / count.max(1) as f64
+    }
+
     /// Typed angles named `name` as the user enters them, refused
     /// without a name, with a name [`Stop::parse`] reads as a position or
     /// a dial stop (it would sit beside that position's row under the

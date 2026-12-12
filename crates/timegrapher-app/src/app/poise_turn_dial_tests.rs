@@ -649,3 +649,71 @@ fn clearing_the_bench_turns_the_dial_back_to_twelve() {
     assert!(top(&ctx) < 1e-9, "{}", top(&ctx));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Each text drawn on the Plot (`plot`) or the Dial of `pic` in a 600 pt
+/// square, with `lit` the stop being worked on, in `names`.
+fn drawn_lit(
+    pic: &Picture<'_>,
+    plot: bool,
+    names: PositionNames,
+    lit: Stop,
+) -> Vec<(String, egui::Rect, f32)> {
+    let ctx = egui::Context::default();
+    DialTurn::default().put(&ctx);
+    crate::app::position::set_names(&ctx, names);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(600.0));
+    let mut out = None;
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(rect),
+            time: Some(10.0),
+            ..Default::default()
+        };
+        out = Some(ctx.run(input, |ctx| {
+            crate::position_lanes::set_now(ctx, Some(lit));
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    if plot {
+                        draw_plot(ui, rect, pic);
+                    } else {
+                        draw_dial(ui, rect, pic);
+                    }
+                });
+        }));
+    }
+    texts_and_dots(&out.expect("drawn").shapes).0
+}
+
+/// A 12 or 16 stop test at a dial stop between the 45° hours (8H, 8H15)
+/// has that stop's own name drawn on the Plot and on the Dial, in the
+/// names chosen, and none while a 45° hour is read, which is lit as it
+/// was (Vernon 291 on #3148, Hugh 129 on #2967).
+#[test]
+fn a_dial_stop_being_read_is_named_on_the_plot_and_the_dial() {
+    let pic = eight_points();
+    for (quarters, names) in [
+        (32, PositionNames::Crown),
+        (33, PositionNames::Crown),
+        (33, PositionNames::HourDown),
+    ] {
+        let stop = Stop::at_quarters(quarters);
+        let name = AppPosition::of_core(stop)
+            .expect("a dial stop")
+            .code_in(names);
+        for plot in [false, true] {
+            let texts = drawn_lit(&pic, plot, names, stop);
+            assert_eq!(
+                texts.iter().filter(|(t, _, _)| t == name).count(),
+                1,
+                "plot {plot}, {name}: {texts:?}"
+            );
+        }
+    }
+    // At 7H30, a 45° hour, nothing more is drawn than the hours' names.
+    for plot in [false, true] {
+        let at_hour = drawn_lit(&pic, plot, PositionNames::Crown, Stop::at_quarters(30));
+        let between = drawn_lit(&pic, plot, PositionNames::Crown, Stop::at_quarters(32));
+        assert_eq!(at_hour.len() + 1, between.len(), "plot {plot}");
+    }
+}

@@ -168,7 +168,26 @@ pub fn reading_unfitted_text(readings: &[crate::session::Reading], done: bool) -
 /// holds from the first stop until the wave shows. Where the list can't
 /// close the gap, the gap it leaves ([`gap_text`]).
 pub fn pending_text_for(stops: &[crate::session::Position]) -> String {
-    let points: Vec<Point> = stops
+    match fitted_once(stops) {
+        Some(n) => pending_text_of(n),
+        None => widest_gap_deg(&stop_points(stops)).map_or_else(pending_text, gap_text),
+    }
+}
+
+/// How many positions a test of the upright `stops`, in the order
+/// measured, has in once its wave can be fitted (the n of
+/// [`pending_text_for`]): 5 of 8 stops, 7 of 12, 9 of 16. None where the
+/// list never closes its gap.
+pub fn fitted_once(stops: &[crate::session::Position]) -> Option<usize> {
+    let points = stop_points(stops);
+    (1..=points.len())
+        .find(|&i| covers(&points[..i]))
+        .map(|i| angles(&points[..i]))
+}
+
+/// A point at each upright stop of `stops`, for the coverage rule alone.
+fn stop_points(stops: &[crate::session::Position]) -> Vec<Point> {
+    stops
         .iter()
         .filter_map(|p| {
             Some(Point {
@@ -179,11 +198,7 @@ pub fn pending_text_for(stops: &[crate::session::Position]) -> String {
                 amplitude_se: None,
             })
         })
-        .collect();
-    match (1..=points.len()).find(|&i| covers(&points[..i])) {
-        Some(i) => pending_text_of(angles(&points[..i])),
-        None => widest_gap_deg(&points).map_or_else(pending_text, gap_text),
-    }
+        .collect()
 }
 
 /// What a pane says with no fit: on a take that is done (`done`, opened

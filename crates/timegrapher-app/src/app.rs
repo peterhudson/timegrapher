@@ -619,9 +619,9 @@ impl Pane {
                  against the one just after"
             }
             Pane::DynamicPoise => {
-                "The eight upright positions, 45° apart, settled and measured in turn: the \
-                 once-round wave in the rate as the watch turns, and where the balance's heavy \
-                 spot is"
+                "8, 12 or 16 upright positions evenly round the dial, settled and measured in \
+                 turn: the once-round wave in the rate as the watch turns, and where the \
+                 balance's heavy spot is"
             }
             Pane::Complication => {
                 "One position with a complication off, on, then off again, settled and \

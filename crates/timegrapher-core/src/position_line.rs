@@ -475,6 +475,16 @@ pub fn state_lines_over(states: &[StateIndices], every: &[StateIndices]) -> Vec<
         .collect()
 }
 
+/// The positions a test's lanes are over: the ten, then each dial stop
+/// of `figures` round the dial from 9H (a My List holding one, #3062
+/// step A2).
+fn lane_positions(figures: &[SourcedFigures]) -> Vec<Position> {
+    let dial = Position::upright_round()
+        .into_iter()
+        .filter(|p| matches!(p, Position::Dial(_)) && figures.iter().any(|f| f.0 == *p));
+    Position::TEN.into_iter().chain(dial).collect()
+}
+
 /// One Positions Test's position lines (#1729): `figures` over the six
 /// for the averages, with `more` (the 45° stops) given lanes too, and
 /// the full-wind test `full` compared when this test's wind is known
@@ -498,10 +508,10 @@ pub fn test_lines(
     let (mut states, mut lanes) = (Vec::new(), Vec::new());
     if let Some(f) = full {
         states.push(over(Some(0.0), f, &Position::ALL));
-        lanes.push(over(Some(0.0), f, &Position::TEN));
+        lanes.push(over(Some(0.0), f, &lane_positions(f)));
     }
     states.push(over(wind_h, figures, &Position::ALL));
-    lanes.push(over(wind_h, &every, &Position::TEN));
+    lanes.push(over(wind_h, &every, &lane_positions(&every)));
     let mut lines = state_lines_over(&states, &lanes)
         .pop()
         .expect("this test's state is always there");
@@ -1017,5 +1027,25 @@ mod tests {
         );
         assert_eq!(bare["figure_pm"], bare["figure"]);
         assert_eq!(bare["figure_pm"], "+4.0");
+    }
+
+    /// A test holding a dial stop (a My List of 12H45, #3062 step A2)
+    /// draws it a lane of its own, after the ten, named as the table
+    /// names it (Walter 212 on #3148).
+    #[test]
+    fn a_dial_stop_gets_a_lane_of_its_own() {
+        let dial = Position::at_quarters(3);
+        let mut more = six(0.0);
+        more.push((dial, Some(7.0), Some(260.0), None, None, FigureSes::NONE));
+        let lines = test_lines(None, &six(0.0), &more, None, [None; 2]);
+        let lane = lines
+            .rate
+            .lanes
+            .iter()
+            .find(|l| l.position == "12H45")
+            .expect("a lane for 12H45");
+        assert_eq!(lane.value, Some(7.0));
+        assert_eq!(lane.name, dial.display_label());
+        assert_eq!(lines.rate.lanes.last().map(|l| l.position), Some("12H45"));
     }
 }
