@@ -296,16 +296,22 @@ impl Controller {
     /// missed: following lapses only once [`super::wind::FOLLOW_GAP_MAX`]
     /// passes without a good one.
     pub(crate) fn follow_now(&mut self) {
-        self.follow_but(None);
+        self.follow_but(None, false);
     }
 
-    fn follow_but(&mut self, but: Option<u8>) {
+    /// Read every servo followed but `but`. With `once`, the reads stop
+    /// at the first that fails: a guarded poll's bound leaves room for one
+    /// lost reply, however many servos the controller follows (Vernon 290
+    /// on #3145); a read missed is a read missed already.
+    fn follow_but(&mut self, but: Option<u8>, once: bool) {
         let ids: Vec<u8> = (self.followed.iter())
             .map(|f| f.0)
             .filter(|id| Some(*id) != but)
             .collect();
         for id in ids {
-            let _ = self.read(id);
+            if self.read(id).is_err() && once {
+                break;
+            }
         }
     }
 
@@ -508,7 +514,7 @@ impl Controller {
         let mut last = self.read(id)?;
         loop {
             self.pause(ARRIVAL_POLL);
-            self.follow_but(Some(id));
+            self.follow_but(Some(id), false);
             let now = self.read(id)?;
             if now == last || started.elapsed() > SAG_WAIT {
                 return Ok(now);
@@ -573,7 +579,7 @@ impl Controller {
             }
             let moving = answer.value;
             let now = self.read(id)?;
-            self.follow_but(Some(id));
+            self.follow_but(Some(id), guarded.is_some());
             if !moving && last == Some(now) {
                 return Ok(());
             }

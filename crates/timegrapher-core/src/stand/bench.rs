@@ -1066,7 +1066,7 @@ impl Bench {
         }
         let row = match guarded {
             true => {
-                self.guarded_move(id, present, &mv)?;
+                self.guarded_move(id, &mv)?;
                 self.guarded_make(id, present, &mv)?
             }
             false => self.make(id, present, &mv, Pace::Top)?,

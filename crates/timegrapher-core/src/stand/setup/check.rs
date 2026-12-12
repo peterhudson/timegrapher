@@ -112,7 +112,7 @@ pub const UNREACHED_FREE_DEG: f64 = CHECK_DEG + LARGEST_STEP_DEG;
 /// stand whose tilt cable reaches further keeps this as its reach, never
 /// more than the true reach. The jog goes at Slow only (#3099; owner, 11
 /// Dec: the servos move only under power, from the jogs, never by hand).
-/// Provisional until the math gate rules on #3099.
+/// Ruled by Norm 201 on #3099 (issuecomment-7635547912): out to 350°.
 pub(crate) const REACH_JOG_MAX_DEG: f64 = 360.0 - MIN_GAP_DEG;
 
 // Short of a whole turn, so the Reach step never winds the tilt cable a

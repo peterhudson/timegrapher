@@ -828,3 +828,32 @@ fn the_speed_is_written_before_the_goal_and_sent_again_when_its_reply_is_lost() 
     assert_eq!(speed_writes, 2);
     assert_eq!(bus.bus().last_speed(ROTATION), Some(7));
 }
+
+/// Vernon 290 on #3145: a guarded step's poll leaves room for one lost
+/// reply before its stall bound, so its follow reads stop at the first
+/// that is lost, however many servos the controller follows (two stands
+/// on one board follow four). Here IDs 5 and 6 never answer.
+#[test]
+fn a_guarded_poll_stops_its_follow_reads_at_the_first_lost_one() {
+    let bus = sim(2048);
+    let mut c = controller(&bus);
+    c.follow(&[TILT, ROTATION, 5, 6]);
+    let to_6 = |bus: &SharedSim| bus.bus().sent().iter().filter(|p| p[2] == 6).count();
+    c.run(ROTATION, &to(2050), Pace::Guarded).unwrap();
+    // From the torque on to the torque off: the step's polls.
+    let b = bus.bus();
+    let torque = |on: u8| {
+        move |p: &&Vec<u8>| {
+            p[2] == ROTATION && p[4] == 0x03 && p[5] == register::TORQUE_ENABLE && p[6] == on
+        }
+    };
+    let sent: Vec<&Vec<u8>> = b.sent().iter().collect();
+    let on = sent.iter().position(torque(1)).expect("torque on");
+    let off = on + sent[on..].iter().position(torque(0)).expect("then off");
+    let polled = sent[on..off].iter().filter(|p| p[2] == 6).count();
+    drop(b);
+    assert_eq!(polled, 0, "nothing read past the first lost reply");
+    // Unguarded, every servo followed is read.
+    c.follow_now();
+    assert!(to_6(&bus) > 0);
+}

@@ -548,13 +548,15 @@ impl SetUp {
     /// The rotation has a zero kept, but its cable wind is neither known
     /// nor waiting for the person's confirm.
     fn rotation_not_known(&self) -> bool {
-        let Ok(s) = self.roles_kept() else {
-            return false;
-        };
-        let id = s.rotation.bus_id;
-        s.rotation.zero.is_some()
-            && self.bench.wind(id).is_none()
-            && self.bench.to_confirm(id).is_none()
+        self.roles_kept().is_ok_and(|s| self.wind_lost(&s.rotation))
+    }
+
+    /// `servo` has a zero kept, but its cable wind is neither known nor
+    /// waiting for the person's confirm: the one rule the guarded jogs and
+    /// the not-known words both go by (Vernon 290 on #3145).
+    fn wind_lost(&self, servo: &ServoSettings) -> bool {
+        let id = servo.bus_id;
+        servo.zero.is_some() && self.bench.wind(id).is_none() && self.bench.to_confirm(id).is_none()
     }
 
     /// A jog button pressed: one step of `step_deg`, then while it is held
@@ -712,9 +714,7 @@ impl SetUp {
         let rest = self.angles_from_stand(&s);
         let mut lines = Vec::new();
         for (role, servo) in [(Role::Rotation, &s.rotation), (Role::Tilt, &s.tilt)] {
-            let id = servo.bus_id;
-            let waits = self.bench.wind(id).is_some() || self.bench.to_confirm(id).is_some();
-            if servo.zero.is_none() || waits {
+            if !self.wind_lost(servo) {
                 continue;
             }
             let why = servo.kept_wind().err().unwrap_or(NotKnownWhy::LostRead);
