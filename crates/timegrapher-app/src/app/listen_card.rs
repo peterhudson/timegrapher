@@ -2277,14 +2277,10 @@ impl TimegrapherApp {
         // A 45° stop turns the card to 10, so it has a button for it.
         self.bench.test.ten_positions |= pos.is_half_hour();
         if let Some(r) = self.bench.session.recorder.as_mut() {
-            // note appends in memory before writing session.json, so the
-            // change is kept and written next time even if this write
+            // moved_to keeps the change in memory before writing
+            // session.json, so it is written next time even if this write
             // fails; the last good file stays as it was (#1639).
-            let noted = r.note(&format!(
-                "{}{}",
-                timegrapher_core::recorder::MOVED_TO,
-                pos.code()
-            ));
+            let noted = r.moved_to(pos.code());
             self.bench.session.note_metadata_change();
             if let Err(e) = noted {
                 self.session_write_failed(&e);
