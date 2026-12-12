@@ -413,11 +413,11 @@ fn start_plan_is_greyed_saying_a_plan_needs_a_stand() {
         serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
     app.station_mut().stand = Some(stand);
     // The spec's five steps hold 12 poise stops, which run since #3062
-    // step A2, and their Run Down (A5): with a stand, only the watch to
-    // keep the takes with is wanting.
+    // step A2, and their Run Down (A5): with a stand picked, the next
+    // reason is that it isn't set up yet (#3107).
     assert_eq!(
         app.start_plan_why_not().as_deref(),
-        Some(plan_run::NEEDS_WATCH)
+        Some(words::STAND_NOT_SET_UP)
     );
 }
 

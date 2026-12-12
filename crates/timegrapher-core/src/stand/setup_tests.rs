@@ -6,6 +6,7 @@
 use std::fs;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::stand::controller::Controller;
@@ -76,6 +77,37 @@ const PROTOTYPE: Roles = Roles {
     rotation: HIGH,
     tilt: LOW,
 };
+
+/// The let-go of a held jog, driven by what the bus shows, not by the
+/// wall clock (#3138): a thread watches servo `id` and sets `stop` once
+/// `ready` holds for its position, then after `after`. A hold's delay
+/// starts only once its first jog has returned, so a let-go timed from
+/// its own start raced a loaded runner. If `ready` never holds, it lets
+/// go after a long wait, so a broken hold fails its test, never hangs.
+fn let_go_when(
+    bus: &SharedSim,
+    id: u8,
+    ready: impl Fn(u16) -> bool + Send + 'static,
+    after: Duration,
+) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let later = Arc::clone(&stop);
+    let bus = bus.clone();
+    let let_go = std::thread::spawn(move || {
+        let since = Instant::now();
+        while !ready(position(&bus, id)) && since.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(after);
+        later.store(true, Ordering::Relaxed);
+    });
+    (stop, let_go)
+}
+
+/// Counts in one tick of a held jog at [`Speed::Fast`].
+fn fast_tick() -> u16 {
+    crate::stand::geometry::counts_of(Speed::Fast.tick_deg()).round() as u16
+}
 
 #[test]
 fn the_roles_come_from_what_each_servo_did() {
@@ -218,17 +250,14 @@ fn a_held_jog_moves_on_until_let_go() {
     let p = scratch("hold");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    let stop = Arc::new(AtomicBool::new(false));
-    let later = Arc::clone(&stop);
-    let let_go = std::thread::spawn(move || {
-        std::thread::sleep(HOLD_DELAY + HOLD_TICK * 3);
-        later.store(true, Ordering::Relaxed);
-    });
+    let tick = fast_tick();
+    // Let go once the bus shows two ticks past the 0.1° step: counted
+    // ticks, not wall time (#3138).
+    let (stop, let_go) = let_go_when(&bus, HIGH, move |at| at > 2048 + 2 * tick, Duration::ZERO);
     s.hold(Role::Rotation, 0.1, Speed::Fast, &stop).unwrap();
     let_go.join().unwrap();
     let moved = position(&bus, HIGH) - 2048;
     // One 0.1° step, then ticks of 4° until let go: a few ticks at most.
-    let tick = crate::stand::geometry::counts_of(Speed::Fast.tick_deg()).round() as u16;
     assert!(moved > tick, "kept moving after the first step: {moved}");
     assert!(moved < 10 * tick, "stopped when let go: {moved}");
     assert!(torque_off(&bus));
@@ -317,12 +346,9 @@ fn a_press_let_go_before_the_hold_delay_makes_one_step() {
     let p = scratch("delay");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    let stop = Arc::new(AtomicBool::new(false));
-    let later = Arc::clone(&stop);
-    let let_go = std::thread::spawn(move || {
-        std::thread::sleep(HOLD_DELAY / 2);
-        later.store(true, Ordering::Relaxed);
-    });
+    // Let go a quarter of the delay after the bus shows the first step,
+    // which is when the hold's delay starts (#3138).
+    let (stop, let_go) = let_go_when(&bus, HIGH, |at| at != 2048, HOLD_DELAY / 4);
     s.hold(Role::Rotation, 1.0, Speed::Fast, &stop).unwrap();
     let_go.join().unwrap();
     assert_eq!(position(&bus, HIGH), 2048 + 11, "one step, no ticks");
@@ -333,12 +359,9 @@ fn a_held_jog_the_other_way_ticks_on_that_way() {
     let p = scratch("down");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    let stop = Arc::new(AtomicBool::new(false));
-    let later = Arc::clone(&stop);
-    let let_go = std::thread::spawn(move || {
-        std::thread::sleep(HOLD_DELAY + HOLD_TICK * 3);
-        later.store(true, Ordering::Relaxed);
-    });
+    let tick = fast_tick();
+    // Let go once the bus shows two ticks below the first step (#3138).
+    let (stop, let_go) = let_go_when(&bus, HIGH, move |at| at < 2048 - 11 - tick, Duration::ZERO);
     s.hold(Role::Rotation, -1.0, Speed::Fast, &stop).unwrap();
     let_go.join().unwrap();
     assert!(position(&bus, HIGH) < 2048 - 11, "on below the first step");

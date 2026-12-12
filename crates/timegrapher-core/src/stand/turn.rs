@@ -55,6 +55,32 @@ use super::store::{StandId, StandStore};
 const NOT_SET_UP: &str =
     "the stand isn't set up yet: Set Up gives both its servos their zeros and limits";
 
+/// Why a stand set up by Teach, position by position, can't turn the
+/// watch: a test doesn't turn to taught positions yet (guide chapter 3c;
+/// Walter 199 on #3107).
+const TAUGHT: &str = "a taught stand doesn't turn the watch in a test yet";
+
+/// Why a stand kept in the stands' settings can't turn the watch in a
+/// test ([`Turner::unready`]), as [`Turner::open`] refuses it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unready {
+    /// Set Up hasn't given both servos their zeros and limits.
+    NotSetUp,
+    /// Set up by Teach, position by position: a test doesn't turn to
+    /// taught positions yet.
+    Taught,
+}
+
+impl Unready {
+    /// The refusal's words, as a test begun on the stand gives them.
+    fn why(self) -> &'static str {
+        match self {
+            Unready::NotSetUp => NOT_SET_UP,
+            Unready::Taught => TAUGHT,
+        }
+    }
+}
+
 /// How far a servo may move while a reading is taken before the reading
 /// is flagged, degrees: #3030's "if either moved more than 1°".
 pub(crate) const READBACK_DEG: f64 = 1.0;
@@ -284,6 +310,16 @@ impl Turner {
         reaches_in(&store, unreadable, id, stop, names)
     }
 
+    /// Why stand `id` can't turn the watch in a test, read from the
+    /// stands' settings without opening its controller, by the check
+    /// [`Turner::open`] makes: none once Set Up has matched it to the
+    /// reference design. Start Plan is greyed by it (#3107). None too
+    /// when the settings can't be read: the test's own refusal says so.
+    pub fn unready(id: &StandId) -> Option<Unready> {
+        let (_, store, unreadable) = load_store();
+        unready_in(&store, unreadable.is_some(), id)
+    }
+
     /// The test's turn step: [`Turner::turn_to_stop`] to any stop, a named
     /// position among them, its refusal worded in the user's position
     /// names.
@@ -504,9 +540,28 @@ fn reaches_in(
 /// their zeros and limits: its geometry, and its tilt and rotation
 /// servos' bus IDs.
 fn set_up(store: &StandStore, id: &StandId) -> Result<(Stand, u8, u8), &'static str> {
-    let kept = store.get(id).ok_or(NOT_SET_UP)?;
-    let stand = kept.stand().ok_or(NOT_SET_UP)?;
-    Ok((stand, kept.tilt.bus_id, kept.rotation.bus_id))
+    kept_stand(store, id).map_err(Unready::why)
+}
+
+/// [`Turner::unready`] in the stands' settings `store`, as read, and
+/// whether they couldn't be read (`unreadable`).
+fn unready_in(store: &StandStore, unreadable: bool, id: &StandId) -> Option<Unready> {
+    if unreadable {
+        return None;
+    }
+    kept_stand(store, id).err()
+}
+
+/// The one check: stand `id` as `store` keeps it, matched to the
+/// reference design with both servos' zeros and limits, or why not. A
+/// stand with no geometry that Set Up still counts as set up was taught.
+fn kept_stand(store: &StandStore, id: &StandId) -> Result<(Stand, u8, u8), Unready> {
+    let kept = store.get(id).ok_or(Unready::NotSetUp)?;
+    match kept.stand() {
+        Some(stand) => Ok((stand, kept.tilt.bus_id, kept.rotation.bus_id)),
+        None if kept.set_up() => Err(Unready::Taught),
+        None => Err(Unready::NotSetUp),
+    }
 }
 
 /// A [`PlanError`] of the servo playing `role` on the way to `p`, as a
