@@ -874,8 +874,11 @@ naming the watch): **Resume**, the default, **Not Now** (asks again at
 the next launch) or **Stop Plan**. A copy that only reads the library
 (another copy holds its lock) finds none, and the prompt writes nothing
 once the lock has gone. With more than one station a **Station** menu
-picks where Resume sets the plan up, first the first station whose stand
-can turn the watch. Resume shows that station, picks the run's watch,
+picks where Resume sets the plan up, first the first station that is
+free (no plan running there, even one waiting, no take being read, and
+listening only to the launch's Quick Listen, which Resume stops) and
+whose stand can turn the watch; each prompt in turn starts afresh, so a
+second run goes to a station the first left free. Resume shows that station, picks the run's watch,
 sets a Test Plan up as New Take does, notes the cut (`plan::Run::resume`)
 and takes the run up: a guided test under way is measured again from the
 resume in a new take, its hours since full wind from there
@@ -884,7 +887,8 @@ listens in a new take until its time (from when it began) is up; one
 whose time ran out ends at the cut with its take. Resume is greyed with
 `plan::words::CLOCK_BEHIND` (also said under the prompt) when this
 computer's clock reads earlier than the prompt's time,
-`RESUME_RUN_DOWN_NOT_YET` for a Run Down under way (A7b), and as Start
+`RESUME_RUN_DOWN_NOT_YET` for a Run Down under way (A7b),
+`STATION_BUSY` while the station picked is taken as above, and as Start
 Plan for the station picked's stand. Stop Plan notes the stop at the
 cut, naming the take under way.
 

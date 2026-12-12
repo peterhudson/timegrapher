@@ -77,7 +77,7 @@ pub(super) struct Running {
 impl Running {
     /// Whether the plan runs at `now`: a step under way or still to
     /// come, Stop Plan not pressed.
-    fn runs_at(&self, now: f64) -> bool {
+    pub(super) fn runs_at(&self, now: f64) -> bool {
         self.stopping.is_none()
             && (self.doing.is_some() || plan::next(&self.run, now) != Next::Done)
     }

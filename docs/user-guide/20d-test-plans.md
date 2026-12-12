@@ -108,10 +108,13 @@ Dynamic Poise pane's **Stops** to them as it runs.
   next launch. **Stop Plan** ends the plan as it was when the app
   stopped, keeping the take under way. With more than one station, a
   **Station** menu picks where Resume sets the plan up, starting at the
-  first station whose stand can turn the watch. Resume is greyed, its
-  hover saying why, when the computer's clock reads earlier than the time
-  in the question, when the station picked has no stand ready, as for
-  Start Plan, and, not yet, for a Run Down that was under way. A second
+  first free station whose stand can turn the watch. Resume is greyed,
+  its hover saying why, when the computer's clock reads earlier than the
+  time in the question, when the station picked is already running a
+  plan or a take (a plan resumed a moment ago, say), when the station
+  picked has no stand ready, as for Start Plan, and, not yet, for a Run
+  Down that was under way. Listening the app started on its own at
+  launch stops when Resume is pressed. A second
   copy of the app, opened while the first has the Watches folder, never
   asks.
 

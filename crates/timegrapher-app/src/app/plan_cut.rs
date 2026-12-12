@@ -72,7 +72,7 @@ impl TimegrapherApp {
         if l.read_only.is_some() {
             return;
         }
-        let station = self.plan_cut_station();
+        let station = self.plan_cut_station(now);
         self.plan_cuts = (l.watches.iter())
             .flat_map(|e| {
                 e.plan_runs
@@ -92,16 +92,45 @@ impl TimegrapherApp {
             .collect();
     }
 
-    /// The station a resumed plan goes on, at first: the first whose
-    /// stand can turn the watch in a test, else the one on show (Hugh 171
-    /// on #3160).
-    fn plan_cut_station(&self) -> usize {
+    /// The station a resumed plan goes on, at first: the first that is
+    /// free ([`Self::plan_cut_taken`]) and whose stand can turn the watch in
+    /// a test, else the first whose stand can, else the one on show (Hugh
+    /// 171 and code review on #3160).
+    fn plan_cut_station(&self, now: f64) -> usize {
         let ready = |s: &Station| {
             s.stand
                 .as_ref()
                 .is_some_and(|st| stand_turn::unready(st).is_none())
         };
-        (self.stations.iter().position(ready)).unwrap_or(self.bench.station)
+        let mut stations = self.stations.iter().enumerate();
+        (stations.clone())
+            .find(|(i, s)| ready(s) && !self.plan_cut_taken(*i, now))
+            .or_else(|| stations.find(|(_, s)| ready(s)))
+            .map_or(self.bench.station, |(i, _)| i)
+    }
+
+    /// Whether station `i` is taken at `now`, for Resume: its bench runs
+    /// a plan, even one waiting for its next step, reads a take, or
+    /// listens to anything but a Quick Listen. The launch's Listen When the
+    /// App Opens starts a Quick Listen, which keeps nothing until asked,
+    /// so Resume stops it (Walter 212 and code review on #3160).
+    pub(super) fn plan_cut_taken(&self, i: usize, now: f64) -> bool {
+        self.bench_of_station(i).is_some_and(|b| {
+            b.test.plan_run.as_ref().is_some_and(|r| r.runs_at(now))
+                || b.recording.batch.is_some()
+                || b.running() && !b.recording.quick_listen
+        })
+    }
+
+    /// The run asked about is answered: the next one is asked about,
+    /// its Station menu starting at a free station, now that the last
+    /// Resume may have taken one.
+    fn next_plan_cut(&mut self, now: f64) {
+        self.plan_cuts.remove(0);
+        let station = self.plan_cut_station(now);
+        if let Some(c) = self.plan_cuts.first_mut() {
+            c.station = station;
+        }
     }
 
     /// The prompt for the first run found, in core's words: "Test Plan
@@ -121,7 +150,8 @@ impl TimegrapherApp {
     /// Why Resume can't take up the first run found at `now`, if it
     /// can't, in this order: this computer's clock reads earlier than the
     /// prompt's time (Felix 42 on #3072); a Run Down was under way (A7b);
-    /// the station picked has no stand, or one that can't turn the watch
+    /// the station picked already runs a plan or a take (code review on
+    /// #3160); the station picked has no stand, or one that can't turn the watch
     /// in a test, as for Start Plan.
     pub(super) fn plan_resume_why_not(&self, now: f64) -> Option<&'static str> {
         let c = self.plan_cuts.first()?;
@@ -132,6 +162,9 @@ impl TimegrapherApp {
         let run_down = matches!(c.run.plan.steps[c.found.step], Step::RunDown { .. });
         if run_down && s.began.is_some() && s.ended.is_none() {
             return Some(words::RESUME_RUN_DOWN_NOT_YET);
+        }
+        if self.plan_cut_taken(c.station, now) {
+            return Some(words::STATION_BUSY);
         }
         let stand = self.stations.get(c.station).and_then(|s| s.stand.as_ref());
         let Some(stand) = stand else {
@@ -233,8 +266,7 @@ impl TimegrapherApp {
             return;
         };
         if choice == Choice::NotNow {
-            self.plan_cuts.remove(0);
-            return;
+            return self.next_plan_cut(now);
         }
         if choice == Choice::Resume && self.plan_resume_why_not(now).is_some() {
             return;
@@ -275,7 +307,7 @@ impl TimegrapherApp {
             "test plan \"{}\" stopped after the app stopped",
             c.run.plan.name.trim()
         ));
-        self.plan_cuts.remove(0);
+        self.next_plan_cut(plan_run::plan_clock());
         self.scan_library();
     }
 
@@ -307,7 +339,6 @@ impl TimegrapherApp {
             Ok(run) => run,
             Err(e) => return self.error(format!("Couldn't resume the plan\n{e}")),
         };
-        self.plan_cuts.remove(0);
         self.resume_run_at(
             Resumed {
                 run,
@@ -319,6 +350,7 @@ impl TimegrapherApp {
             },
             now,
         );
+        self.next_plan_cut(now);
     }
 }
 

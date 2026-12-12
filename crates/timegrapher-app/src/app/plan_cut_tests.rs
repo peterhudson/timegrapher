@@ -378,7 +378,7 @@ fn resume_from_an_app_listening_at_launch_keeps_the_take_in_the_watch() {
     let now = T0 + 2.0 * H;
     // As launch leaves it: no watch picked, Quick Listen listening.
     b.app.watches_view.watch_open = None;
-    b.app.new_take(NewTake::Listen, true);
+    b.app.quick_listen(false);
     b.until(now, "listening at launch", |a| a.running());
     assert!(b.app.open_watch().is_none());
     b.app.find_plan_cuts_at(now);
@@ -388,4 +388,77 @@ fn resume_from_an_app_listening_at_launch_keeps_the_take_in_the_watch() {
     assert_eq!(id.as_deref(), Some(w.as_str()), "the run's watch picked");
     b.end_test(0, now + 60.0);
     assert_eq!(b.kept_take(0), b.run().link(0));
+}
+
+/// Two runs left running in one library, on one station: once the
+/// first is resumed and measuring, the second's Resume is greyed saying
+/// why, and pressing it changes nothing: the first plan still runs its
+/// test, and the second's run file is as it was (code review on #3160).
+#[test]
+fn a_second_resume_on_a_station_running_a_plan_is_greyed_and_does_nothing() {
+    let mut b = bench("cut-two-one-station", &[four_steps()]);
+    let one = left_running(&mut b, &four_steps(), &[]);
+    let two = left_running(&mut b, &four_steps(), &[]);
+    let now = T0 + 2.0 * H;
+    b.app.find_plan_cuts_at(now);
+    assert_eq!(b.app.plan_cuts.len(), 2);
+    b.app.resume_plan_cut_at(now);
+    b.until(now, "measuring", |a| a.guided_running());
+    let first = b.app.plans_running(now);
+    assert_eq!(first.len(), 1);
+    let (first_id, second) = if first[0] == one.id() {
+        (one.id(), &two)
+    } else {
+        (two.id(), &one)
+    };
+    assert_eq!(b.app.plan_cuts.len(), 1);
+    assert_eq!(b.app.plan_cuts[0].station, 0, "no free station to start at");
+    assert_eq!(
+        b.app.plan_resume_why_not(now),
+        Some(plan::words::STATION_BUSY)
+    );
+    b.app.resume_plan_cut_at(now);
+    assert_eq!(b.app.plan_cuts.len(), 1, "the prompt stays up");
+    assert!(
+        b.app.guided_running(),
+        "the first plan's test still measures"
+    );
+    assert_eq!(b.app.plans_running(now), vec![first_id.to_string()]);
+    assert_eq!(kept(&b, second), *second, "the second run file untouched");
+    let step = &kept(
+        &b,
+        &store::load_run(&store::run_path(&b.watch_dir, first_id).unwrap()).unwrap(),
+    )
+    .steps[0];
+    assert!(
+        step.began.is_some() && step.ended.is_none(),
+        "step 1 still measured"
+    );
+}
+
+/// With a second station holding a ready stand, the second prompt's
+/// Station menu starts there, and Resume runs it there: both plans run
+/// (code review on #3160).
+#[test]
+fn a_second_resume_starts_at_a_free_station_and_both_plans_run() {
+    let mut b = bench("cut-two-stations", &[four_steps()]);
+    let one = left_running(&mut b, &four_steps(), &[]);
+    let two = left_running(&mut b, &four_steps(), &[]);
+    let stand = b.app.station().stand.clone();
+    b.app.add_station();
+    b.app.stations[1].stand = stand;
+    let now = T0 + 2.0 * H;
+    b.app.find_plan_cuts_at(now);
+    assert_eq!(b.app.plan_cuts[0].station, 0);
+    b.app.resume_plan_cut_at(now);
+    assert_eq!(b.app.plans_running(now).len(), 1, "{:?}", b.app.message);
+    assert_eq!(b.app.plan_cuts[0].station, 1, "starts at the free station");
+    assert_eq!(b.app.plan_resume_why_not(now), None);
+    b.app.resume_plan_cut_at(now);
+    assert_eq!(b.app.plan_cut_prompt(), None, "{:?}", b.app.message);
+    let mut running = b.app.plans_running(now);
+    running.sort();
+    let mut both = vec![one.id().to_string(), two.id().to_string()];
+    both.sort();
+    assert_eq!(running, both);
 }
