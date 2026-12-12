@@ -2284,6 +2284,21 @@ mod tests {
         }
     }
 
+    /// New Test's hover gives the Stops picked: their step and count
+    /// (Vernon 291's mutant on #3148).
+    #[test]
+    fn new_tests_hover_follows_the_stops_picked() {
+        use super::super::position::Names;
+        for (count, words) in [
+            (12, "30° at a time through the 12 upright positions"),
+            (16, "22.5° at a time through the 16 upright positions"),
+            (8, "45° at a time through the 8 upright positions"),
+        ] {
+            let hint = poise_new_test_hint(Names::Crown, count);
+            assert!(hint.contains(words), "{count}: {hint}");
+        }
+    }
+
     /// The pane's "?" follows the Position Names the window holds
     /// (#2978): in Hour Down step 2 begins "from 3 Down (3D)", as the step
     /// panel names the first stop; in Crown, as before.
