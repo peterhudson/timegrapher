@@ -7,8 +7,8 @@
 //! (and a flat cable twists) against a spring, never bends tighter than the
 //! cable's smallest radius, and a flat cable has no joint that bends
 //! across its width. The shape is where the springs, gravity, the far plug
-//! and contact with the stand and the desk balance, found by damped
-//! Gauss-Newton steps from wherever the cable was.
+//! and contact with the stand, the desk and each other balance: the three
+//! cables brought to rest together as one energy (see [`crate::rest`]).
 //!
 //! The owner's numbers (9 and 11 Dec): servo cables 8 in, sleeved flat
 //! 5.5 × 2.5, bend no tighter than R7 the easy way and not at all the
@@ -20,7 +20,8 @@
 //! walks one fixed path: rotation at tilt 0 through the 2° grid points 0,
 //! ±2, … to the last one short of the held rotation, one sub-step to it;
 //! then tilt the same way; then the tube's joint, then the cradle's; then
-//! [`END_SETTLE`]. Iteration counts are fixed; nothing depends on time or
+//! the end settle at the held state. Each step is solved to rest within a
+//! fixed cap ([`rest::STEP_CAP`], [`rest::HELD_CAP`]); nothing depends on time or
 //! on how the app reached the state. The rotation leg is the same for
 //! every state, so [`Solver`] keeps it as a ring of cached shapes; a
 //! cached answer equals a cold solve bit for bit.
@@ -29,7 +30,8 @@
 //! #3135 comment 7633365656), ported line for line; its contact fix comes
 //! from the frozen page that follows.
 
-use crate::contact::{self, Contact, Other};
+use crate::contact::{Contact, Other};
+use crate::{frozen, rest};
 use crate::dims::{self, *};
 use crate::geom::{self, add, cross, dot, len, mul, sub, turn, unit, V3};
 use crate::ink;
@@ -40,16 +42,9 @@ use crate::pose::{self, State};
 pub const POINTS: usize = 40;
 /// The grid the fixed path walks, tenths of a degree (2°).
 pub const GRID_TENTHS: i32 = 20;
-/// Solver steps: to lay a cable new (two runs, so a run that stalls on a
-/// rejected step starts again), per grid step, and to settle at the end.
-pub const FIRST_SETTLE: [usize; 2] = [200, 150];
-pub const STEPS_PER_SUBSTEP: usize = 4;
-pub const END_SETTLE: usize = 30;
-/// A contact deeper than this, mm, earns a cable more solver runs (the
-/// frozen page's, and the checks' surface depth).
+/// A contact deeper than this, mm, pulls more microphone cable over the
+/// desk's edge (the frozen page's; the checks' surface depth).
 pub const DEEP_MM: f64 = 0.3;
-/// The most extra runs a deep cable gets.
-pub const DEEP_RETRIES: usize = 10;
 /// The microphone cable over the desk's edge: short of the edge by more
 /// than this, mm, it pulls more over; within the give-back gap it tries
 /// giving 1 mm back.
@@ -57,10 +52,6 @@ const EDGE_GAP_MM: f64 = 0.5;
 const GIVE_BACK_GAP_MM: f64 = 0.1;
 const PULL_MIN_MM: f64 = 2.0;
 const PULLS: usize = 8;
-const PULL_STEPS: usize = 6;
-/// A Cholesky pivot this small or less means the step's matrix is not
-/// positive definite: the step is retried with more damping.
-const PIVOT_FLOOR: f64 = 1e-12;
 
 /// One cable's make: length, cross-section, bend limit and stiffness.
 #[derive(Debug, PartialEq)]
@@ -290,45 +281,6 @@ pub fn collide(v: &mut V3, rad: f64, o: &Obstacles) {
     }
 }
 
-/// Solve `h x = g` for a symmetric positive-definite `h` (`m` × `m`), or
-/// `None` when it isn't.
-fn cholesky_solve(h: &[f64], g: &[f64], m: usize) -> Option<Vec<f64>> {
-    let mut l = vec![0.0; m * m];
-    for i in 0..m {
-        for j in 0..=i {
-            let mut s = h[i * m + j];
-            for k in 0..j {
-                s -= l[i * m + k] * l[j * m + k];
-            }
-            if i == j {
-                if s <= PIVOT_FLOOR {
-                    return None;
-                }
-                l[i * m + i] = s.sqrt();
-            } else {
-                l[i * m + j] = s / l[j * m + j];
-            }
-        }
-    }
-    let mut y = vec![0.0; m];
-    for i in 0..m {
-        let mut s = g[i];
-        for k in 0..i {
-            s -= l[i * m + k] * y[k];
-        }
-        y[i] = s / l[i * m + i];
-    }
-    let mut x = vec![0.0; m];
-    for i in (0..m).rev() {
-        let mut s = y[i];
-        for k in i + 1..m {
-            s -= l[k * m + i] * x[k];
-        }
-        x[i] = s / l[i * m + i];
-    }
-    Some(x)
-}
-
 /// A chain laid out from its plug: points, each piece's frame (width,
 /// thickness, along), and each joint angle's axis.
 #[derive(Clone, Debug, PartialEq)]
@@ -338,59 +290,6 @@ pub struct Shape {
     pub axes: Vec<V3>,
 }
 
-/// One weighted misfit: a far-plug point off along `dir`, a contact
-/// depth along `normal` (at point `j`, or at the middle of piece `j` when
-/// `mid`, with a flat cable's `arm` to its touching edge), or the far
-/// plug's twist.
-enum Misfit {
-    Point {
-        j: usize,
-        dir: usize,
-    },
-    Contact {
-        j: usize,
-        mid: bool,
-        normal: V3,
-        arm: Option<V3>,
-    },
-    Twist {
-        u: V3,
-    },
-    /// A point on the desk off its held place along `dir` (x or y).
-    Slide {
-        j: usize,
-        dir: usize,
-    },
-}
-
-struct Residual {
-    what: Misfit,
-    r: f64,
-    w: f64,
-    /// Its share of the energy: half `w` r² for a spring, the rounded
-    /// friction work for a slide.
-    e: f64,
-}
-
-impl Residual {
-    fn spring(what: Misfit, r: f64, w: f64) -> Residual {
-        Residual {
-            what,
-            r,
-            w,
-            e: 0.5 * w * r * r,
-        }
-    }
-}
-
-/// Plug weights over the bending stiffness: a servo cable's plug, and the
-/// microphone cable's desk edge (frozen page).
-const PLUG_WEIGHT_FLAT: f64 = 40.0;
-const PLUG_WEIGHT_ROUND: f64 = 10.0;
-/// The far plug's twist weight over the twist stiffness.
-const TWIST_WEIGHT: f64 = 4.0;
-/// A contact's weight over the bending stiffness.
-const CONTACT_WEIGHT: f64 = 20.0;
 /// Coulomb friction on the desk (Norm 200, #3144, 7636666390): a point
 /// touching the desk holds where it was at the end of the path's previous
 /// step, and slides only when the sideways force on it passes this times
@@ -406,35 +305,38 @@ pub const DESK_TOUCH_MM: f64 = 0.3;
 pub const FRICTION_ROUNDING_MM: f64 = 0.01;
 
 /// One cable as a springy chain of [`POINTS`] points, with the solver's
-/// state (joint angles, damping and length pulled over the desk's edge)
+/// state (joint angles and length pulled over the desk's edge)
 /// that the path carries along.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rope {
     pub make: &'static Make,
     pub seg: f64,
     ei: f64,
-    kb: f64,
-    kt: f64,
-    th_max: f64,
-    th: Vec<f64>,
-    lam: f64,
+    pub(crate) kb: f64,
+    pub(crate) kt: f64,
+    pub(crate) th_max: f64,
+    pub(crate) th: Vec<f64>,
+    /// The frozen page's damping, used only while laying the cables new.
+    pub(crate) lam: f64,
     /// Length pulled over the desk's edge, mm.
     pub ext: f64,
     pub shape: Shape,
     /// Whether the cable has been solved or laid at a pose yet (before
     /// that, the other cables don't meet it).
-    shaped: bool,
+    pub(crate) shaped: bool,
     /// Where the far end misses its plug: plug minus end, mm.
     pub att: V3,
     /// The contacts at the last solve's shape.
     pub contacts: Vec<Contact>,
     /// The points on the desk at the end of the path's previous step and
     /// where they were (x, y): friction holds them there.
-    held: Vec<(usize, [f64; 2])>,
+    pub(crate) held: Vec<(usize, [f64; 2])>,
+    /// Whether every solve on the way here came to rest.
+    pub rested: bool,
 }
 
 impl Rope {
-    fn new(make: &'static Make, a: End) -> Rope {
+    pub(crate) fn new(make: &'static Make, a: End) -> Rope {
         let seg = make.length / (POINTS - 1) as f64;
         // Stiffness from the sag of 100 mm held out level, gravity 1 per
         // mm of cable: EI = q L^4 / (8 sag).
@@ -448,7 +350,6 @@ impl Rope {
             kb,
             kt: kb * make.twist,
             th_max: seg / make.bend_r,
-            lam: 1e-3,
             ext: 0.0,
             shape: Shape {
                 p: Vec::new(),
@@ -459,6 +360,8 @@ impl Rope {
             att: [0.0; 3],
             contacts: Vec::new(),
             held: Vec::new(),
+            rested: true,
+            lam: 1e-3,
             th,
         };
         rope.shape = rope.lay(a, &rope.th);
@@ -476,13 +379,13 @@ impl Rope {
     }
 
     /// Whether any contact is deeper than the solver lets stand.
-    fn deep(&self) -> bool {
+    pub(crate) fn deep(&self) -> bool {
         self.contacts.iter().any(|c| c.depth > DEEP_MM)
     }
 
     /// The points touching the desk now, and where they are: friction holds
     /// them there through the next step. The plug pieces are left out.
-    fn hold(&mut self) {
+    pub(crate) fn hold(&mut self) {
         let (p, f, m) = (&self.shape.p, &self.shape.frames, self.make);
         self.held = (2..POINTS - 2)
             .filter(|&j| {
@@ -507,7 +410,7 @@ impl Rope {
         self.th_max = self.seg / self.make.bend_r;
     }
 
-    fn stiffness(&self, k: usize) -> f64 {
+    pub(crate) fn stiffness(&self, k: usize) -> f64 {
         if self.make.flat && k.is_multiple_of(2) {
             self.kt
         } else {
@@ -515,7 +418,7 @@ impl Rope {
         }
     }
 
-    fn lay(&self, a: End, th: &[f64]) -> Shape {
+    pub(crate) fn lay(&self, a: End, th: &[f64]) -> Shape {
         let s = self.seg;
         let mut d3 = unit(a.out);
         let mut d1 = unit(sub(a.width, mul(d3, dot(a.width, d3))));
@@ -547,257 +450,6 @@ impl Rope {
             p.push(add(p[j], mul(d3, s)));
         }
         Shape { p, frames, axes }
-    }
-
-    fn residuals(
-        &self,
-        s: &Shape,
-        b: End,
-        o: &Obstacles,
-        others: &[Other],
-    ) -> (Vec<Residual>, Vec<Contact>) {
-        let n = POINTS;
-        let mut out = Vec::new();
-        let w = self.kb
-            * if self.make.flat {
-                PLUG_WEIGHT_FLAT
-            } else {
-                PLUG_WEIGHT_ROUND
-            };
-        let b2 = add(b.at, mul(b.out, self.seg));
-        for (j, target) in [(n - 1, b.at), (n - 2, b2)] {
-            for (dir, t) in target.iter().enumerate() {
-                out.push(Residual::spring(
-                    Misfit::Point { j, dir },
-                    s.p[j][dir] - t,
-                    w,
-                ));
-            }
-        }
-        if self.make.flat {
-            let d1 = s.frames[n - 2][0];
-            let u = cross(mul(b.out, -1.0), b.width);
-            out.push(Residual::spring(
-                Misfit::Twist { u },
-                dot(d1, u),
-                self.kt * TWIST_WEIGHT,
-            ));
-        }
-        let cw = self.kb * CONTACT_WEIGHT;
-        let found = contact::contacts(self.make, s, o, others);
-        for c in &found {
-            out.push(Residual::spring(
-                Misfit::Contact {
-                    j: c.piece,
-                    mid: c.at != 0.0,
-                    normal: c.normal,
-                    arm: c.arm,
-                },
-                -c.depth,
-                cw,
-            ));
-        }
-        // Friction: the energy is μ N φ(d), d the slide, φ(d) = d²/2ε
-        // within ε and d − ε/2 beyond; its slope is μ N Δ / max(d, ε), so
-        // each slide is a spring of weight μ N / max(d, ε) for the step.
-        let normal = self.seg * FRICTION_MU;
-        for &(j, held) in &self.held {
-            let d2 = [s.p[j][0] - held[0], s.p[j][1] - held[1]];
-            let d = geom::hypot2(d2[0], d2[1]);
-            let eps = FRICTION_ROUNDING_MM;
-            let w = normal / d.max(eps);
-            let work = if d < eps {
-                normal * d * d / (2.0 * eps)
-            } else {
-                normal * (d - eps / 2.0)
-            };
-            for (dir, r) in d2.into_iter().enumerate() {
-                out.push(Residual {
-                    what: Misfit::Slide { j, dir },
-                    r,
-                    w,
-                    e: if dir == 0 { work } else { 0.0 },
-                });
-            }
-        }
-        (out, found)
-    }
-
-    fn energy(&self, th: &[f64], s: &Shape, res: &[Residual]) -> f64 {
-        let mut e = 0.0;
-        for (k, t) in th.iter().enumerate() {
-            e += 0.5 * self.stiffness(k) * t * t;
-        }
-        for p in &s.p[2..] {
-            e += self.seg * p[2];
-        }
-        for r in res {
-            e += r.e;
-        }
-        e
-    }
-
-    /// Keep each joint within the bend limit (a flat cable's easy bend;
-    /// a round cable's bend either way).
-    fn limit(&self, t: &mut [f64]) {
-        let l = self.th_max;
-        for k in (0..t.len()).step_by(2) {
-            if self.make.flat {
-                t[k + 1] = t[k + 1].clamp(-l, l);
-            } else {
-                let r = geom::hypot2(t[k], t[k + 1]);
-                if r > l {
-                    t[k] *= l / r;
-                    t[k + 1] *= l / r;
-                }
-            }
-        }
-    }
-
-    /// One residual's row of the Jacobian (zero past the joints that move
-    /// it), and how many of its entries can be non-zero.
-    fn jacobian_row(&self, s: &Shape, r: &Residual, jac: &mut [f64]) -> usize {
-        let (m, n) = (jac.len(), POINTS);
-        jac.iter_mut().for_each(|x| *x = 0.0);
-        match r.what {
-            Misfit::Twist { u } => {
-                let d1 = s.frames[n - 2][0];
-                for (x, axis) in jac.iter_mut().zip(&s.axes) {
-                    *x = dot(cross(*axis, d1), u);
-                }
-                m
-            }
-            Misfit::Point { j, dir } | Misfit::Slide { j, dir } => {
-                for (k, x) in jac.iter_mut().enumerate() {
-                    let jj = k / 2 + 1;
-                    if jj >= j {
-                        break;
-                    }
-                    *x = cross(s.axes[k], sub(s.p[j], s.p[jj]))[dir];
-                }
-                m.min(2 * (j - 1))
-            }
-            Misfit::Contact {
-                j,
-                mid,
-                normal,
-                arm,
-            } => {
-                let p = &s.p;
-                let pj = if mid {
-                    mul(add(p[j], p[j + 1]), 0.5)
-                } else {
-                    p[j]
-                };
-                let top = if mid { j + 1 } else { j };
-                for (k, x) in jac.iter_mut().enumerate() {
-                    let jj = k / 2 + 1;
-                    if jj >= top {
-                        break;
-                    }
-                    let own = mid && jj == j;
-                    let dp = cross(s.axes[k], sub(if own { p[j + 1] } else { pj }, p[jj]));
-                    let dq = if own { mul(dp, 0.5) } else { dp };
-                    *x = dot(normal, dq);
-                }
-                if let Some(arm) = arm {
-                    for (x, axis) in jac.iter_mut().zip(&s.axes).take(m.min(2 * j)) {
-                        *x -= dot(normal, cross(*axis, arm));
-                    }
-                    return m.min(2 * j);
-                }
-                m.min(2 * (top - 1))
-            }
-        }
-    }
-
-    /// The energy's gradient and Gauss-Newton matrix at `th`.
-    fn system(&self, th: &[f64], s: &Shape, res: &[Residual]) -> (Vec<f64>, Vec<f64>) {
-        let (m, n) = (th.len(), POINTS);
-        let mut g = vec![0.0; m];
-        let mut h = vec![0.0; m * m];
-        for k in 0..m {
-            let kk = self.stiffness(k);
-            g[k] += kk * th[k];
-            h[k * m + k] += kk;
-        }
-        // Gravity: each joint's angles move every point beyond it.
-        let (mut f, mut moment) = ([0.0; 3], [0.0; 3]);
-        for j in (1..n).rev() {
-            if j >= 2 {
-                let fj = [0.0, 0.0, self.seg];
-                f = add(f, fj);
-                moment = add(moment, cross(s.p[j], fj));
-            }
-            if j <= n - 2 {
-                let torque = sub(moment, cross(s.p[j], f));
-                for k in [2 * (j - 1), 2 * (j - 1) + 1] {
-                    g[k] += dot(s.axes[k], torque);
-                }
-            }
-        }
-        let mut jac = vec![0.0; m];
-        for r in res {
-            let top = self.jacobian_row(s, r, &mut jac);
-            for a in 0..top {
-                let ja = jac[a];
-                // Skipped as the page skips a falsy entry: zero, or NaN.
-                if ja == 0.0 || ja.is_nan() {
-                    continue;
-                }
-                g[a] += r.w * r.r * ja;
-                let wa = r.w * ja;
-                for bb in 0..top {
-                    h[a * m + bb] += wa * jac[bb];
-                }
-            }
-        }
-        (g, h)
-    }
-
-    /// `iters` damped Gauss-Newton steps toward rest between `a` and `b`,
-    /// meeting the parts `o` and the cables `others`.
-    fn solve(&mut self, a: End, b: End, o: &Obstacles, others: &[Other], iters: usize) {
-        let m = self.th.len();
-        let mut th = self.th.clone();
-        let mut s = self.lay(a, &th);
-        let (mut res, mut found) = self.residuals(&s, b, o, others);
-        let mut e = self.energy(&th, &s, &res);
-        for _ in 0..iters {
-            let (g, h) = self.system(&th, &s, &res);
-            let mut accepted = false;
-            for _ in 0..8 {
-                let mut hl = h.clone();
-                for k in 0..m {
-                    hl[k * m + k] += self.lam * (h[k * m + k] + 1.0);
-                }
-                let neg: Vec<f64> = g.iter().map(|v| -v).collect();
-                let Some(d) = cholesky_solve(&hl, &neg, m) else {
-                    self.lam *= 10.0;
-                    continue;
-                };
-                let mut t2: Vec<f64> = th.iter().zip(&d).map(|(t, d)| t + d).collect();
-                self.limit(&mut t2);
-                let s2 = self.lay(a, &t2);
-                let (r2, f2) = self.residuals(&s2, b, o, others);
-                let e2 = self.energy(&t2, &s2, &r2);
-                if e2 <= e {
-                    (th, s, res, found, e) = (t2, s2, r2, f2, e2);
-                    self.lam = (self.lam / 3.0).max(1e-6);
-                    accepted = true;
-                    break;
-                }
-                self.lam *= 4.0;
-            }
-            if !accepted {
-                break;
-            }
-        }
-        self.att = sub(b.at, s.p[POINTS - 1]);
-        self.th = th;
-        self.shape = s;
-        self.shaped = true;
-        self.contacts = found;
     }
 
     /// The cable's skin: a flat cable's rounded oblong, or a round one's
@@ -956,8 +608,8 @@ pub fn leg(to: i32) -> Vec<i32> {
 pub struct Ropes(pub Vec<(Which, Rope)>);
 
 impl Ropes {
-    /// The cables laid new at 6 down and settled. In the first run a cable
-    /// meets only the cables solved before it.
+    /// The cables laid new at 6 down by the frozen page's own laying,
+    /// then brought to rest together.
     pub fn laid() -> Ropes {
         let s = State::SIX_DOWN;
         let e = ends(&s);
@@ -966,9 +618,8 @@ impl Ropes {
                 .map(|&w| (w, Rope::new(w.make(), w.ends(&e).0)))
                 .collect(),
         );
-        for steps in FIRST_SETTLE {
-            r.run(&s, steps);
-        }
+        frozen::lay(&mut r, &s);
+        r.run(&s, rest::HELD_CAP);
         r
     }
 
@@ -985,7 +636,7 @@ impl Ropes {
     /// The other cables as cable `i` meets them: each one already solved
     /// or laid, as it stands now (one solved earlier in this run counts
     /// at its new shape).
-    fn others(&self, i: usize) -> Vec<Other> {
+    pub(crate) fn others(&self, i: usize) -> Vec<Other> {
         (self.0.iter().enumerate())
             .filter(|(k, (_, r))| *k != i && r.shaped)
             .map(|(_, (w, r))| Other {
@@ -996,39 +647,47 @@ impl Ropes {
             .collect()
     }
 
-    /// `steps` solver steps at `s`, cable by cable in order; then, for a
-    /// cable still deeper than [`DEEP_MM`] in anything, up to
-    /// [`DEEP_RETRIES`] more runs of [`STEPS_PER_SUBSTEP`]; then, for the
-    /// microphone cable, more of it over the desk's edge while it is short
-    /// of the edge or deep, and back again while it can spare it.
-    pub fn run(&mut self, s: &State, steps: usize) {
-        let (e, o) = (ends(s), obstacles(s));
-        for i in 0..self.0.len() {
-            let others = self.others(i);
-            let (which, rope) = &mut self.0[i];
-            let (a, b) = which.ends(&e);
-            let mut go = |rope: &mut Rope, n: usize| rope.solve(a, b, &o, &others, n);
-            go(rope, steps);
-            for _ in 0..DEEP_RETRIES {
-                if !rope.deep() {
-                    break;
-                }
-                go(rope, STEPS_PER_SUBSTEP);
-            }
-            if rope.make.spare > 0.0 {
-                spare(rope, &mut go);
-            }
+    /// The cables brought to rest at `s` together within `cap`
+    /// iterations. The microphone cable is also pulled further over the
+    /// desk's edge while it is short of the edge or deep, and gives it back
+    /// while it can spare it, each change solved again from the same
+    /// budget. If any solve does not come to rest, every cable is marked:
+    /// the model can't show the state.
+    pub fn run(&mut self, s: &State, cap: usize) {
+        let mut left = cap;
+        let mut go = |r: &mut Ropes, _: Leg| {
+            let (stop, used) = rest::rest(r, s, left, true);
+            left -= used;
+            stop.at_rest()
+        };
+        let mut ok = go(self, Leg::Pull);
+        if self.0.iter().any(|(_, r)| r.make.spare > 0.0) {
+            ok = spare(self, &mut go).unwrap_or(ok) && ok;
+        }
+        for (_, rope) in &mut self.0 {
+            rope.rested &= ok;
         }
     }
 
     /// One step of the path: friction takes hold where the cables touch
-    /// the desk now; then they are laid at `s`, and `steps` solver steps.
-    pub fn step(&mut self, s: &State, steps: usize) {
+    /// the desk now; then they are laid at `s` and brought to rest.
+    pub fn step(&mut self, s: &State, cap: usize) {
         for (_, rope) in &mut self.0 {
             rope.hold();
         }
         self.lay(s);
-        self.run(s, steps);
+        self.run(s, cap);
+    }
+
+    /// Exactly `iterations` more iterations at `s` with no stop (the
+    /// sweep's convergence check).
+    pub fn more(&mut self, s: &State, iterations: usize) {
+        rest::rest(self, s, iterations, false);
+    }
+
+    /// Whether every cable came to rest on every solve of the path.
+    pub fn rested(&self) -> bool {
+        self.0.iter().all(|(_, r)| r.rested)
     }
 
     pub fn rope(&self, which: Which) -> &Rope {
@@ -1036,28 +695,83 @@ impl Ropes {
     }
 }
 
+/// Which solve of the desk-edge slide: a pull of more cable over the
+/// edge, a give-back of 1 mm, or the solve after undoing a give-back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Leg {
+    Pull,
+    GiveBack,
+    Undo,
+}
+
 /// More over the desk's edge, as the frozen page has it: while the end is
 /// short of the edge by more than [`EDGE_GAP_MM`] or the cable is deep, pull
 /// over at least [`PULL_MIN_MM`] (or 1.5 times the gap), up to the spare;
 /// then, if it reaches with room, try giving 1 mm back, and keep that only
-/// if it still reaches and is not deep.
-fn spare(rope: &mut Rope, go: &mut impl FnMut(&mut Rope, usize)) {
-    let most = rope.make.spare;
+/// if it still reaches and is not deep. Returns whether the last solve came
+/// to rest, or `None` if it solved nothing.
+pub(crate) fn spare<T: Spare>(t: &mut T, go: &mut impl FnMut(&mut T, Leg) -> bool) -> Option<bool> {
+    let most = t.rope().make.spare;
+    let mut last = None;
     for _ in 0..PULLS {
+        let rope = t.rope();
         if !((rope.gap() > EDGE_GAP_MM || rope.deep()) && rope.ext < most) {
             break;
         }
         rope.lengthen(most.min(rope.ext + PULL_MIN_MM.max(1.5 * rope.gap())));
-        go(rope, PULL_STEPS);
+        last = Some(go(t, Leg::Pull));
     }
+    let rope = t.rope();
     if rope.ext > 0.0 && rope.gap() < GIVE_BACK_GAP_MM && !rope.deep() {
-        let keep = (rope.th.clone(), rope.ext);
+        let keep = t.keep();
+        let rope = t.rope();
         rope.lengthen((rope.ext - 1.0).max(0.0));
-        go(rope, STEPS_PER_SUBSTEP);
+        last = Some(go(t, Leg::GiveBack));
+        let rope = t.rope();
         if rope.gap() > EDGE_GAP_MM || rope.deep() {
-            rope.th = keep.0;
-            rope.lengthen(keep.1);
-            go(rope, 2);
+            t.restore(keep);
+            last = Some(go(t, Leg::Undo));
+        }
+    }
+    last
+}
+
+/// What the desk-edge slide works on: one cable (laying new, the page's
+/// way) or all three (the joint solve), with the one that has spare.
+pub(crate) trait Spare {
+    /// The cable with spare length.
+    fn rope(&mut self) -> &mut Rope;
+    /// What a give-back that fails is undone to.
+    fn keep(&mut self) -> Vec<(Vec<f64>, f64)>;
+    fn restore(&mut self, keep: Vec<(Vec<f64>, f64)>);
+}
+
+impl Spare for Rope {
+    fn rope(&mut self) -> &mut Rope {
+        self
+    }
+    fn keep(&mut self) -> Vec<(Vec<f64>, f64)> {
+        vec![(self.th.clone(), self.ext)]
+    }
+    fn restore(&mut self, keep: Vec<(Vec<f64>, f64)>) {
+        let (th, ext) = keep.into_iter().next().unwrap_or_default();
+        self.th = th;
+        self.lengthen(ext);
+    }
+}
+
+impl Spare for Ropes {
+    fn rope(&mut self) -> &mut Rope {
+        let i = self.0.iter().position(|(_, r)| r.make.spare > 0.0).unwrap_or(0);
+        &mut self.0[i].1
+    }
+    fn keep(&mut self) -> Vec<(Vec<f64>, f64)> {
+        self.0.iter().map(|(_, r)| (r.th.clone(), r.ext)).collect()
+    }
+    fn restore(&mut self, keep: Vec<(Vec<f64>, f64)>) {
+        for ((_, r), (th, ext)) in self.0.iter_mut().zip(keep) {
+            r.th = th;
+            r.lengthen(ext);
         }
     }
 }
@@ -1070,14 +784,45 @@ pub struct Solved {
 }
 
 /// The solver, with the rotation leg's grid cached: the shapes after each
-/// grid point, from 0 out to the farthest reached, each way.
+/// grid point, from 0 out to the farthest reached, each way; and, for the
+/// last rotation asked for, its tilt leg's grid the same way.
 #[derive(Clone, Debug)]
 pub struct Solver {
     laid: Option<Ropes>,
     /// `up[k]` is after grid point +(k+1)·2°; `down[k]` after −(k+1)·2°.
     up: Vec<Ropes>,
     down: Vec<Ropes>,
+    tilt: Option<Grid>,
     last: Option<Solved>,
+}
+
+/// A leg's grid from where it starts: `up[k]` after grid point
+/// +(k+1)·2°, `down[k]` after −(k+1)·2°.
+#[derive(Clone, Debug)]
+struct Grid {
+    /// The rotation (tenths) the tilt leg runs at.
+    at: i32,
+    start: Ropes,
+    up: Vec<Ropes>,
+    down: Vec<Ropes>,
+}
+
+/// The cables after grid point `g` (tenths, a multiple of the grid; 0 for
+/// the leg's start) of a leg whose grid is `up` and `down` from `start`,
+/// each grid point `g` solved with `step(ropes, g)` as needed.
+fn walk(start: &Ropes, up: &mut Vec<Ropes>, down: &mut Vec<Ropes>, g: i32, step: impl Fn(&mut Ropes, i32)) -> Ropes {
+    if g == 0 {
+        return start.clone();
+    }
+    let k = (g.unsigned_abs() / GRID_TENTHS as u32) as usize;
+    let sign = g.signum();
+    let side = if sign > 0 { up } else { down };
+    while side.len() < k {
+        let mut r = side.last().unwrap_or(start).clone();
+        step(&mut r, sign * (side.len() as i32 + 1) * GRID_TENTHS);
+        side.push(r);
+    }
+    side[k - 1].clone()
 }
 
 impl Default for Solver {
@@ -1092,6 +837,7 @@ impl Solver {
             laid: None,
             up: Vec::new(),
             down: Vec::new(),
+            tilt: None,
             last: None,
         }
     }
@@ -1103,40 +849,28 @@ impl Solver {
     /// The cables after rotation grid point `g` (tenths, a multiple of the
     /// grid, 0 for the laid cables), solving the leg out to it if needed.
     fn grid(&mut self, g: i32) -> Ropes {
-        if g == 0 {
-            return self.laid().clone();
+        let start = self.laid().clone();
+        walk(&start, &mut self.up, &mut self.down, g, |r, at| {
+            r.step(&State::servos(f64::from(at) / 10.0, 0.0), rest::STEP_CAP);
+        })
+    }
+
+    /// The cables at rotation `rot` (tenths) and tilt 0 after the
+    /// rotation leg, then after tilt grid point `g`.
+    fn tilt_grid(&mut self, rot: i32, g: i32) -> Ropes {
+        if self.tilt.as_ref().map(|l| l.at) != Some(rot) {
+            let start = rotated(self.grid(before(rot)), rot);
+            self.tilt = Some(Grid {
+                at: rot,
+                start,
+                up: Vec::new(),
+                down: Vec::new(),
+            });
         }
-        let k = (g.unsigned_abs() / GRID_TENTHS as u32) as usize;
-        let sign = g.signum();
-        loop {
-            let have = if sign > 0 {
-                self.up.len()
-            } else {
-                self.down.len()
-            };
-            if have >= k {
-                break;
-            }
-            let mut r = if have == 0 {
-                self.laid().clone()
-            } else if sign > 0 {
-                self.up[have - 1].clone()
-            } else {
-                self.down[have - 1].clone()
-            };
-            let at = sign * (have as i32 + 1) * GRID_TENTHS;
-            r.step(&State::servos(f64::from(at) / 10.0, 0.0), STEPS_PER_SUBSTEP);
-            if sign > 0 {
-                self.up.push(r);
-            } else {
-                self.down.push(r);
-            }
-        }
-        if sign > 0 {
-            self.up[k - 1].clone()
-        } else {
-            self.down[k - 1].clone()
-        }
+        let l = self.tilt.as_mut().expect("set above");
+        walk(&l.start, &mut l.up, &mut l.down, g, |r, at| {
+            r.step(&held(rot, at, 0, 0), rest::STEP_CAP);
+        })
     }
 
     /// The cables at the held state `s`, or `None` for a state with an
@@ -1144,45 +878,58 @@ impl Solver {
     pub fn at(&mut self, s: &State) -> Option<&Solved> {
         let t = Tenths::of(s)?;
         if self.last.as_ref().map(|l| l.at) != Some(t) {
-            let rot = leg(t.rotation);
-            let before = if rot.len() >= 2 {
-                rot[rot.len() - 2]
-            } else {
-                0
-            };
-            let ropes = finish(self.grid(before), t);
+            let r = self.tilt_grid(t.rotation, before(t.tilt));
+            let ropes = finish(r, t);
             self.last = Some(Solved { at: t, ropes });
         }
         self.last.as_ref()
     }
 }
 
-/// From the cables at the rotation grid point just short of `t`'s
-/// rotation, the rest of the fixed path: the last rotation sub-step, the
-/// tilt leg, the manual joints' legs, and the end settle.
-fn finish(mut r: Ropes, t: Tenths) -> Ropes {
-    let at = |rot: i32, tilt: i32, tube: i32, cradle: i32| {
-        Tenths {
-            rotation: rot,
-            tilt,
-            tube_joint: tube,
-            cradle_joint: cradle,
-        }
-        .state()
-    };
-    if t.rotation != 0 {
-        r.step(&at(t.rotation, 0, 0, 0), STEPS_PER_SUBSTEP);
+/// The last grid point of a leg to `to` short of its end (0 for none).
+fn before(to: i32) -> i32 {
+    let l = leg(to);
+    if l.len() >= 2 {
+        l[l.len() - 2]
+    } else {
+        0
     }
-    for g in leg(t.tilt) {
-        r.step(&at(t.rotation, g, 0, 0), STEPS_PER_SUBSTEP);
+}
+
+/// The state at these angles, in tenths of a degree.
+fn held(rotation: i32, tilt: i32, tube_joint: i32, cradle_joint: i32) -> State {
+    Tenths {
+        rotation,
+        tilt,
+        tube_joint,
+        cradle_joint,
+    }
+    .state()
+}
+
+/// From the cables at the rotation grid point just short of `rot`, the
+/// last rotation sub-step to it.
+fn rotated(mut r: Ropes, rot: i32) -> Ropes {
+    if rot != 0 {
+        r.step(&held(rot, 0, 0, 0), rest::STEP_CAP);
+    }
+    r
+}
+
+/// From the cables at the tilt grid point just short of `t`'s tilt (after
+/// the rotation leg), the rest of the fixed path: the last tilt sub-step,
+/// the manual joints' legs, and the end settle.
+fn finish(mut r: Ropes, t: Tenths) -> Ropes {
+    if t.tilt != 0 {
+        r.step(&held(t.rotation, t.tilt, 0, 0), rest::STEP_CAP);
     }
     for g in leg(t.tube_joint) {
-        r.step(&at(t.rotation, t.tilt, g, 0), STEPS_PER_SUBSTEP);
+        r.step(&held(t.rotation, t.tilt, g, 0), rest::STEP_CAP);
     }
     for g in leg(t.cradle_joint) {
-        r.step(&at(t.rotation, t.tilt, t.tube_joint, g), STEPS_PER_SUBSTEP);
+        r.step(&held(t.rotation, t.tilt, t.tube_joint, g), rest::STEP_CAP);
     }
-    r.step(&t.state(), END_SETTLE);
+    r.step(&t.state(), rest::HELD_CAP);
     r
 }
 
@@ -1191,9 +938,11 @@ fn finish(mut r: Ropes, t: Tenths) -> Ropes {
 pub fn cold(s: &State) -> Option<Solved> {
     let t = Tenths::of(s)?;
     let mut r = Ropes::laid();
-    let rot = leg(t.rotation);
-    for &g in rot.iter().take(rot.len().saturating_sub(1)) {
-        r.step(&State::servos(f64::from(g) / 10.0, 0.0), STEPS_PER_SUBSTEP);
+    for g in leg(t.rotation) {
+        r.step(&held(g, 0, 0, 0), rest::STEP_CAP);
+    }
+    for g in leg(t.tilt).into_iter().filter(|&g| g != t.tilt) {
+        r.step(&held(t.rotation, g, 0, 0), rest::STEP_CAP);
     }
     Some(Solved {
         at: t,

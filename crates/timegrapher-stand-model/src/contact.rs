@@ -23,9 +23,29 @@ const NEAR_PAD_MM: f64 = 3.0;
 const CONTACT_FLOOR: f64 = 1e-9;
 /// Below this a capsule's normal is not defined: straight up instead.
 const NORMAL_FLOOR: f64 = 1e-9;
+/// Every obstacle box's edges are rounded this much, mm (Hugh 172 on #3144,
+/// 7637406252: the real brackets are 2 mm bent sheet and the servo cases
+/// are moulded, so no real edge is sharper). It makes the distance to a box
+/// smooth outside it, as the rest solver needs.
+pub const EDGE_RADIUS_MM: f64 = 1.0;
+/// A flat cable's stadium half-size uses √((n·w)² + this²) for |n·w|, so it
+/// has no corner where the normal is square to the width (Hugh 172, same
+/// comment).
+pub const STADIUM_SMOOTHING: f64 = 0.01;
+
+/// √(u² + [`STADIUM_SMOOTHING`]²), the smooth |u|, and its slope.
+pub(crate) fn smooth_abs(u: f64) -> (f64, f64) {
+    let v = (u * u + STADIUM_SMOOTHING * STADIUM_SMOOTHING).sqrt();
+    (v, u / v)
+}
+
+/// A 3 × 3 matrix, by rows.
+pub(crate) type M3 = [V3; 3];
+
+pub(crate) const ZERO3: M3 = [[0.0; 3]; 3];
 
 #[derive(Clone, Copy, Debug)]
-enum Body {
+pub(crate) enum Body {
     Desk,
     Capsule { a: V3, b: V3, r: f64 },
     Cuboid { c: V3, axes: [V3; 3], half: V3 },
@@ -34,16 +54,18 @@ enum Body {
 /// A cable's half size toward a direction: its make and its width axis
 /// at the piece.
 #[derive(Clone, Copy, Debug)]
-struct Section {
-    make: &'static Make,
-    width: V3,
+pub(crate) struct Section {
+    pub(crate) make: &'static Make,
+    pub(crate) width: V3,
 }
 
 impl Section {
-    fn half(&self, n: V3) -> f64 {
+    /// The half-size toward `n`: round, or the flat cable's smooth
+    /// stadium.
+    pub(crate) fn half(&self, n: V3) -> f64 {
         let m = self.make;
         if m.flat {
-            m.thick / 2.0 + (m.width - m.thick) / 2.0 * dot(n, self.width).abs()
+            m.thick / 2.0 + (m.width - m.thick) / 2.0 * smooth_abs(dot(n, self.width)).0
         } else {
             m.width / 2.0
         }
@@ -53,11 +75,11 @@ impl Section {
 /// One thing a cable can lie in, with how far its own surface reaches
 /// (another cable's piece) and its name for the report.
 #[derive(Clone, Copy, Debug)]
-struct Near {
-    body: Body,
-    big: f64,
-    section: Option<Section>,
-    name: &'static str,
+pub(crate) struct Near {
+    pub(crate) body: Body,
+    pub(crate) big: f64,
+    pub(crate) section: Option<Section>,
+    pub(crate) name: &'static str,
 }
 
 /// Another cable as the one being solved meets it.
@@ -83,9 +105,17 @@ pub struct Contact {
 
 /// The signed distance from `v` to `body` (negative inside) and the
 /// outward normal there.
-fn signed_distance(v: V3, body: &Body) -> (f64, V3) {
+pub(crate) fn signed_distance(v: V3, body: &Body) -> (f64, V3) {
+    let (d, n, _) = field(v, body);
+    (d, n)
+}
+
+/// The signed distance from `v` to `body`, its slope (the outward normal)
+/// and its curvature (how the normal turns as `v` moves). A box's edges are
+/// rounded by [`EDGE_RADIUS_MM`].
+pub(crate) fn field(v: V3, body: &Body) -> (f64, V3, M3) {
     match *body {
-        Body::Desk => (v[2], [0.0, 0.0, 1.0]),
+        Body::Desk => (v[2], [0.0, 0.0, 1.0], ZERO3),
         Body::Capsule { a, b, r } => {
             let ab = sub(b, a);
             let l2 = dot(ab, ab);
@@ -94,19 +124,27 @@ fn signed_distance(v: V3, body: &Body) -> (f64, V3) {
             } else {
                 0.0
             };
+            let along = u > 0.0 && u < 1.0;
             let d = sub(v, add(a, mul(ab, u.clamp(0.0, 1.0))));
             let l = len(d);
-            let n = if l > NORMAL_FLOOR {
-                mul(d, 1.0 / l)
-            } else {
-                [0.0, 0.0, 1.0]
-            };
-            (l - r, n)
+            if l <= NORMAL_FLOOR {
+                return (l - r, [0.0, 0.0, 1.0], ZERO3);
+            }
+            let n = mul(d, 1.0 / l);
+            let axis = if along { mul(ab, 1.0 / l2.sqrt()) } else { [0.0; 3] };
+            let m = [0, 1, 2].map(|i| {
+                [0, 1, 2].map(|k| {
+                    let eye = if i == k { 1.0 } else { 0.0 };
+                    (eye - n[i] * n[k] - axis[i] * axis[k]) / l
+                })
+            });
+            (l - r, n, m)
         }
         Body::Cuboid { c, axes, half } => {
+            let rr = EDGE_RADIUS_MM;
             let d = sub(v, c);
             let local = axes.map(|e| dot(d, e));
-            let e = [0, 1, 2].map(|k| local[k].abs() - half[k]);
+            let e = [0, 1, 2].map(|k| local[k].abs() - (half[k] - rr));
             if e.iter().any(|x| *x > 0.0) {
                 let (mut o, mut n) = (0.0, [0.0; 3]);
                 for k in 0..3 {
@@ -116,7 +154,19 @@ fn signed_distance(v: V3, body: &Body) -> (f64, V3) {
                     }
                 }
                 let o = o.sqrt();
-                return (o, mul(n, 1.0 / o));
+                let n = mul(n, 1.0 / o);
+                let m = [0, 1, 2].map(|i| {
+                    [0, 1, 2].map(|k| {
+                        let mut span = 0.0;
+                        for (q, ax) in e.iter().zip(&axes) {
+                            if *q > 0.0 {
+                                span += ax[i] * ax[k];
+                            }
+                        }
+                        (span - n[i] * n[k]) / o
+                    })
+                });
+                return (o - rr, n, m);
             }
             let mut i = 0;
             for k in 1..3 {
@@ -124,14 +174,22 @@ fn signed_distance(v: V3, body: &Body) -> (f64, V3) {
                     i = k;
                 }
             }
-            (e[i], mul(axes[i], if local[i] >= 0.0 { 1.0 } else { -1.0 }))
+            let n = mul(axes[i], if local[i] >= 0.0 { 1.0 } else { -1.0 });
+            (e[i] - rr, n, ZERO3)
         }
     }
 }
 
+/// Whether `p` lies inside any of the parts `o` (the desk not counted).
+pub fn inside(o: &Obstacles, p: V3) -> bool {
+    (o.capsules.iter()).any(|&(a, b, r, _)| signed_distance(p, &Body::Capsule { a, b, r }).0 < 0.0)
+        || (o.boxes.iter())
+            .any(|&(c, axes, half, _)| signed_distance(p, &Body::Cuboid { c, axes, half }).0 < 0.0)
+}
+
 /// The things within `pad` + 3 mm of the box `lo`–`hi`: the desk, the
 /// capsules, the boxes, then the other cables' pieces, in that order.
-fn near_parts(o: &Obstacles, lo: V3, hi: V3, pad: f64, others: &[Other]) -> Vec<Near> {
+pub(crate) fn near_parts(o: &Obstacles, lo: V3, hi: V3, pad: f64, others: &[Other]) -> Vec<Near> {
     let near = |c: V3, e: V3| {
         (0..3).all(|k| {
             c[k] + e[k] >= lo[k] - pad - NEAR_PAD_MM && c[k] - e[k] <= hi[k] + pad + NEAR_PAD_MM

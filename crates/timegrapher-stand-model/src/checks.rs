@@ -5,9 +5,9 @@
 
 use crate::cables::{ends, obstacles, Obstacles, Solved, Which, POINTS};
 use crate::contact::{self, Other};
-use crate::dims;
-use crate::geom::{self, len, sub, V3};
-use crate::pose::State;
+use crate::geom::{len, sub, V3};
+use crate::parts::Model;
+use crate::topology::{self, Word};
 
 /// The most a cable's end may miss its plug, mm, at both ends of each
 /// cable, after the solve (Norm 200, Q3: 0.25% of a servo cable, which
@@ -16,14 +16,16 @@ pub const PLUG_GAP_MM: f64 = 0.5;
 /// The most a cable's surface may lie inside a part or another cable,
 /// mm, measured piece by piece (Norm 200, Q3).
 pub const SURFACE_DEPTH_MM: f64 = 0.3;
-/// Over one 2° step, no cable point may move more than the larger of this
-/// and [`SNAP_PART_FACTOR`] times the largest move of any part vertex in
-/// that step (Norm 200, Q3).
+/// Over one 2° step, no checked cable point may move more than the larger
+/// of this and [`SNAP_PART_FACTOR`] times the largest move of any part
+/// vertex in that step (Norm 200, Q3).
 pub const SNAP_FLOOR_MM: f64 = 3.0;
 pub const SNAP_PART_FACTOR: f64 = 1.5;
-/// A cable's wind round the rotation axis must equal its 6-down value
-/// plus rotation/360° within this many turns (Norm 200, Q2).
-pub const WIND_TOLERANCE_TURNS: f64 = 0.5;
+/// The convergence check (Norm 200 on #3144, 7636666390 item 4): this
+/// many more iterations after the solve ...
+pub const SETTLE_ITERATIONS: usize = 30;
+/// ... move no checked point more than this, mm.
+pub const SETTLE_MM: f64 = 0.1;
 
 /// How deep a cable's surface lies in one thing, and where.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,32 +48,36 @@ pub struct Report {
     pub deepest: Option<Depth>,
     /// Each cable's deepest, mm (0 where it lies in nothing).
     pub depth_mm: [f64; 3],
-    /// Each cable's turns round the rotation axis, plug to plug, from its
-    /// end that stays put to its end that turns with the rotation (so each
-    /// grows by rotation/360°).
-    pub wind_turns: [f64; 3],
+    /// Whether each cable came to rest on every solve of its path.
+    pub rested: [bool; 3],
+    /// How far [`SETTLE_ITERATIONS`] more iterations move each cable's
+    /// checked points, mm.
+    pub settle_mm: [f64; 3],
+    /// The first piece of the microphone cable's faded run.
+    pub faded_from: usize,
+    /// The cables' topology word.
+    pub word: Word,
     /// Whether any point is not a number.
     pub nan: bool,
 }
 
 impl Report {
-    /// Whether the model can show cable `w` here: its plug within
+    /// Whether the model can show cable `w` here: at rest, its plug within
     /// [`PLUG_GAP_MM`], its surface no deeper than [`SURFACE_DEPTH_MM`],
-    /// and no NaN. A cable that fails is drawn amber.
+    /// settled within [`SETTLE_MM`], and no NaN. A cable that fails is
+    /// drawn amber.
     pub fn cable_can_show(&self, w: Which) -> bool {
         let i = w as usize;
-        !self.nan && self.plug_gap_mm[i] <= PLUG_GAP_MM && self.depth_mm[i] <= SURFACE_DEPTH_MM
+        !self.nan
+            && self.rested[i]
+            && self.plug_gap_mm[i] <= PLUG_GAP_MM
+            && self.depth_mm[i] <= SURFACE_DEPTH_MM
+            && self.settle_mm[i] <= SETTLE_MM
     }
 
-    /// Whether the model can show this state: every plug within
-    /// [`PLUG_GAP_MM`], no surface deeper than [`SURFACE_DEPTH_MM`], no NaN.
+    /// Whether the model can show this state: every cable can.
     pub fn can_show(&self) -> bool {
-        !self.nan
-            && self.plug_gap_mm.iter().all(|g| *g <= PLUG_GAP_MM)
-            && self
-                .deepest
-                .as_ref()
-                .is_none_or(|d| d.mm <= SURFACE_DEPTH_MM)
+        Which::ALL.iter().all(|w| self.cable_can_show(*w))
     }
 }
 
@@ -106,73 +112,47 @@ fn deepest(cables: &Solved, o: &Obstacles) -> (Option<Depth>, [f64; 3]) {
     (worst, each)
 }
 
-/// A cable's turns round the rotation axis along `points`: the summed
-/// change of its angle about the axis, over a full turn, + clockwise as
-/// seen from the front (the way + rotation turns).
-pub fn wind(points: &[V3]) -> f64 {
-    let h = dims::h();
-    let angle = |p: V3| geom::atan2(p[0], p[2] - h);
-    let mut sum = 0.0;
-    for w in points.windows(2) {
-        let mut d = angle(w[1]) - angle(w[0]);
-        while d > geom::PI {
-            d -= geom::TAU;
-        }
-        while d < -geom::PI {
-            d += geom::TAU;
-        }
-        sum += d;
-    }
-    sum / geom::TAU
-}
-
-/// The checks on `cables`, solved for `s`.
-pub fn check(cables: &Solved, s: &State) -> Report {
-    let o = obstacles(s);
-    let e = ends(s);
+/// The checks on `cables` (solved for the state they hold), with the
+/// stand's parts `model` for the faded run.
+pub fn check(model: &Model, cables: &Solved) -> Report {
+    let s = cables.at.state();
+    let o = obstacles(&s);
+    let e = ends(&s);
     let mut plug_gap_mm = [0.0; 3];
-    let mut wind_turns = [0.0; 3];
+    let mut rested = [false; 3];
     let mut nan = false;
     for (which, rope) in &cables.ropes.0 {
         let (_, far) = which.ends(&e);
         let i = *which as usize;
         plug_gap_mm[i] = len(sub(rope.shape.p[POINTS - 1], far.at));
-        wind_turns[i] = if *which == Which::Microphone {
-            let mut p = rope.shape.p.clone();
-            p.reverse();
-            wind(&p)
-        } else {
-            wind(&rope.shape.p)
-        };
+        rested[i] = rope.rested;
         nan |= rope.shape.p.iter().flatten().any(|v| !v.is_finite());
     }
-    nan |= plug_gap_mm
-        .iter()
-        .chain(&wind_turns)
-        .any(|v| !v.is_finite());
+    nan |= plug_gap_mm.iter().any(|v| !v.is_finite());
+    let mic = &cables.ropes.rope(Which::Microphone).shape.p;
+    let faded_from = topology::faded_from(model, &s, mic);
+    let mut more = cables.ropes.clone();
+    more.more(&s, SETTLE_ITERATIONS);
+    let after = Solved {
+        at: cables.at,
+        ropes: more,
+    };
+    let (a, b) = (topology::checked(cables, faded_from), topology::checked(&after, faded_from));
+    let settle_mm = [0, 1, 2].map(|i| largest_move(a[i], b[i]));
     let (deepest, depth_mm) = deepest(cables, &o);
     Report {
         plug_gap_mm,
         deepest,
         depth_mm,
-        wind_turns,
+        rested,
+        settle_mm,
+        faded_from,
+        word: topology::word(cables, &o, faded_from),
         nan,
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn one_loop_round_the_axis_is_one_turn() {
-        let h = dims::h();
-        let pts: Vec<V3> = (0..=36)
-            .map(|i| {
-                let a = f64::from(i) / 36.0 * geom::TAU;
-                [10.0 * geom::sin(a), f64::from(i), h + 10.0 * geom::cos(a)]
-            })
-            .collect();
-        assert!((wind(&pts) - 1.0).abs() < 1e-12);
-    }
+/// The largest distance between matching points of `a` and `b`, mm.
+pub fn largest_move(a: &[V3], b: &[V3]) -> f64 {
+    (a.iter().zip(b)).fold(0.0, |m, (p, q)| m.max(len(sub(*p, *q))))
 }

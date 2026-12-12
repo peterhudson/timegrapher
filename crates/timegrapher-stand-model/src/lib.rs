@@ -24,19 +24,24 @@ pub mod cables;
 pub mod checks;
 pub mod contact;
 pub mod dims;
+mod frozen;
 pub mod geom;
 pub mod golden;
 pub mod ink;
+mod pair;
 pub mod parts;
 pub mod pose;
 pub mod raster;
+pub mod rest;
 pub mod sha256;
+pub mod topology;
 #[cfg(target_arch = "wasm32")]
 #[allow(unsafe_code, reason = "the page calls the exported functions by name")]
 mod wasm;
 
 pub use cables::{Solved, Solver, Which};
 pub use checks::Report;
+pub use cables::Obstacles;
 pub use parts::Model;
 pub use pose::State;
 pub use raster::{Ground, Painted, View};
@@ -142,7 +147,7 @@ impl Scene {
     ) -> Option<Picture> {
         let solved = self.solver.at(s)?.clone();
         let held = solved.at.state();
-        let report = checks::check(&solved, &held);
+        let report = checks::check(&self.model, &solved);
         let mut tris = posed_parts(&self.model, &held);
         tris.extend(posed_cables(&solved, &report));
         let rgba = raster::draw(&tris, view, width, height, ground);

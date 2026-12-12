@@ -11,7 +11,7 @@ fn the_start_view_at_six_down_shows_the_tilt_cable() {
     let mut scene = Scene::new();
     let s = State::SIX_DOWN;
     let solved = scene.solver.at(&s).unwrap().clone();
-    let report = checks::check(&solved, &s);
+    let report = checks::check(&scene.model, &solved);
     let parts = posed_parts(&scene.model, &s);
     let mut all = parts.clone();
     all.extend(posed_cables(&solved, &report));
