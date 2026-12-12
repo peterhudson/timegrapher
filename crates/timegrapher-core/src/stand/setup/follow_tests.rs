@@ -1355,3 +1355,36 @@ fn a_confirm_keeps_the_choice_it_names() {
     let kept_deg = r.angle_of(r.wind_counts.unwrap()).unwrap();
     assert!((kept_deg + 240.0).abs() < 0.5, "{kept_deg}");
 }
+
+/// Norm 204 on #3143 (with #3147, Norm 202): a stand's rotation with no
+/// zero kept yet is guarded in the CLI as in Set Up: a jog over 1° is
+/// refused, and a 1° step goes.
+#[test]
+fn a_cli_jog_of_a_rotation_with_no_zero_is_guarded() {
+    let p = scratch("cli-no-zero");
+    let bus = finished(&p);
+    StandStore::update_at(&p, |st| {
+        let r = &mut st.stands[0].rotation;
+        r.zero = None;
+        r.limits_deg = None;
+        r.wind = None;
+        r.wind_counts = None;
+        r.forget_release();
+        Ok(())
+    })
+    .unwrap();
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let mut bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
+    bench.guarded = true;
+    bench.follow_stands();
+    let at = bus.bus().position(HIGH);
+    let e = bench.jog(HIGH, 5.0).unwrap_err();
+    assert!(e.contains("at most 1°"), "{e}");
+    assert_eq!(bus.bus().position(HIGH), at, "nothing moved");
+    assert!(bench.jog(HIGH, 1.0).unwrap().any_moved());
+}

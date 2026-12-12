@@ -972,13 +972,14 @@ impl Bench {
             && matches!(self.servo(id), Some((Role::Rotation, s)) if self.rotation_guarded(&s.rotation))
     }
 
-    /// Whether rotation `servo`, its zero kept, jogs only guarded steps:
-    /// its cable wind isn't known, a confirm waiting included, since its
-    /// angle is then known only to a full turn and the stall stop is the
-    /// only bound (Norm 204 on #3143, Norm 201). The one rule for Set Up
-    /// and the CLI.
+    /// Whether rotation `servo` jogs only guarded steps: its cable wind
+    /// isn't known, a confirm waiting included, since its angle is then
+    /// known only to a full turn and the stall stop is the only bound
+    /// (Norm 204 on #3143, Norm 201); or no zero is kept yet (before the
+    /// first Match), when nothing of the wind is known either (Norm 202,
+    /// #3147). The one rule for Set Up and the CLI.
     pub(crate) fn rotation_guarded(&self, servo: &super::store::ServoSettings) -> bool {
-        servo.zero.is_some() && self.wind(servo.bus_id).is_none()
+        servo.zero.is_none() || self.wind(servo.bus_id).is_none()
     }
 
     /// Jog the servo on `id` by `step_deg` and switch its torque off.
