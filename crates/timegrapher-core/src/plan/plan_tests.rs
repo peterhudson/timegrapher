@@ -1156,3 +1156,22 @@ fn a_step_under_way_at_a_cut_restarts_at_the_resume() {
     run.end(1, &utc(4.0), Some("after the resume")).unwrap();
     assert_eq!(run.restarted_unix(1), Some(at(3.0)));
 }
+
+/// A step measured again after a cut, then cut again before the
+/// re-measure's take was first saved (a flickering supply): the watch
+/// holds only the take from before the first cut, which the re-measure
+/// replaces, so none is named, and the cut is the resume (code review on
+/// #3160).
+#[test]
+fn a_second_cut_before_the_re_measure_saved_names_no_take() {
+    let plan = morning();
+    let mut run = run_of(&plan, None);
+    ran(&mut run, &[1.0]);
+    run.begin(1, &utc(1.0)).unwrap();
+    run.resume(&utc(1.5), &utc(3.0)).unwrap();
+    let takes = [take_of(&run, 1, "before the cut", 1.0, 0.5 * H)];
+    let found = interrupted(&run, &takes, at(9.0)).unwrap();
+    assert_eq!(found.step, 1);
+    assert_eq!(found.take, None);
+    assert!((found.at_unix - at(3.0)).abs() < 1e-6);
+}
