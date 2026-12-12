@@ -820,9 +820,8 @@ fn a_figure_read_nowhere_gives_no_counts_hover() {
 }
 
 /// Typed angles' key (#3062, step A1d2): one per name and angles, written
-/// with them, read back to the same key with nothing else to look up,
-/// never a named position even on one's angles, in neither group, named
-/// by its own name in every choice, and held by a stand as typed.
+/// with them, and read back to the same key with nothing else to look up;
+/// text not in the written form is no typed stop.
 #[test]
 fn typed_angles_are_a_key_of_their_own() {
     let wrist = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
@@ -852,6 +851,14 @@ fn typed_angles_are_a_key_of_their_own() {
     let odd = Stop::typed("Odd", 22.25, -0.1).unwrap().key().unwrap();
     assert_eq!(odd.code(), "Odd (tilt 22.25°, rotation -0.1°)");
     assert_eq!(Position::parse(odd.code()), Some(odd));
+}
+
+/// Typed angles are never a named position, even on one's angles; in
+/// neither group; named by their own name in every choice; and held by a
+/// stand as typed (#3062, step A1d2).
+#[test]
+fn typed_angles_are_named_and_held_as_their_own() {
+    let key = Stop::typed("Wrist Out", 30.0, 90.0).unwrap().key().unwrap();
     // On dial up's angles (rotation +90°, tilt +90°), never dial up.
     let flat = Stop::typed("Flat", 90.0, 90.0).unwrap().key().unwrap();
     assert_ne!(flat, Position::CH);
