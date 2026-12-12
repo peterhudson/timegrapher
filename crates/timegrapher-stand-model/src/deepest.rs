@@ -166,6 +166,51 @@ fn normal(y: V3, z: V3, dist: f64) -> V3 {
     }
 }
 
+/// The signed distance from the point `y` to the thing's core (negative
+/// only inside a box's inner box), the core's nearest point and the
+/// distance's slope over `y`: the one pointwise distance of each feature,
+/// used by the deepest point's candidates and by the integrated penalty
+/// ([`crate::integral`]).
+pub(crate) fn distance(y: V3, m: &Meet) -> (f64, V3, V3) {
+    match *m {
+        Meet::Desk => (y[2], [y[0], y[1], 0.0], [0.0, 0.0, 1.0]),
+        Meet::Axis { a, b, .. } => {
+            let z = crate::geom::closest_on_segment(y, a, b);
+            let d = len(sub(y, z));
+            (d, z, normal(y, z, d))
+        }
+        Meet::Piece { core, .. } => {
+            let (t, u) = core.nearest(y);
+            let z = core.at(t, u);
+            let d = len(sub(y, z));
+            (d, z, normal(y, z, d))
+        }
+        Meet::Inner { c, axes, half, .. } => box_point(y, c, axes, half),
+    }
+}
+
+/// The point `y` against the box (centre `c`, `axes`, `half`): outside,
+/// the distance to its clamped point; inside, the largest face distance
+/// (first face on a tie) and that face's normal.
+fn box_point(y: V3, c: V3, axes: [V3; 3], half: V3) -> (f64, V3, V3) {
+    let l = axes.map(|e| dot(sub(y, c), e));
+    let e = [0, 1, 2].map(|k| l[k].abs() - half[k]);
+    if e.iter().any(|x| *x > 0.0) {
+        let k = [0, 1, 2].map(|k| l[k].clamp(-half[k], half[k]));
+        let z = add(c, add(add(mul(axes[0], k[0]), mul(axes[1], k[1])), mul(axes[2], k[2])));
+        let d = len(sub(y, z));
+        return (d, z, normal(y, z, d));
+    }
+    let mut i = 0;
+    for k in 1..3 {
+        if e[k] > e[i] {
+            i = k;
+        }
+    }
+    let n = mul(axes[i], if l[i] >= 0.0 { 1.0 } else { -1.0 });
+    (e[i], sub(y, mul(n, e[i])), n)
+}
+
 /// The deepest point of the piece `own` in the thing `m`.
 pub(crate) fn deepest(own: &Core, m: &Meet) -> Deep {
     match *m {
@@ -277,12 +322,8 @@ fn inner(own: &Core, c: V3, axes: [V3; 3], half: V3) -> Deep {
     if let Some(d) = inside(own, c, axes, half) {
         return d;
     }
-    let local = |x: V3| axes.map(|e| dot(sub(x, c), e));
     let world = |l: V3| add(c, add(add(mul(axes[0], l[0]), mul(axes[1], l[1])), mul(axes[2], l[2])));
-    let clamp = |x: V3| {
-        let l = local(x);
-        world([0, 1, 2].map(|k| l[k].clamp(-half[k], half[k])))
-    };
+    let clamp = |x: V3| box_point(x, c, axes, half).1;
     let mut best = None;
     // The core's corners to the box, and its edges against the box's.
     let corners: Vec<V3> = (0..8)

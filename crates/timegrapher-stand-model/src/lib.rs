@@ -26,6 +26,7 @@ pub mod contact;
 pub mod dims;
 mod deepest;
 mod frozen;
+mod integral;
 pub mod geom;
 pub mod golden;
 pub mod ink;
