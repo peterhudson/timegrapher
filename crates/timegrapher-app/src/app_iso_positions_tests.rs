@@ -246,7 +246,10 @@ fn each_position_is_drawn_in_its_own_colour() {
             walk: None,
             upto_s: 1.0,
             heard_s: f64::INFINITY,
-            by_position: Some(read),
+            by_position: Some(steady::ByPosition {
+                visits: Vec::new(),
+                read,
+            }),
         },
     ));
     let set = crate::theme::palette(ctx.style().visuals.dark_mode).position_series;
@@ -262,5 +265,110 @@ fn each_position_is_drawn_in_its_own_colour() {
         }
         assert!(colours.contains(&first), "{view:?}: no first colour");
         assert!(colours.contains(&second), "{view:?}: no second colour");
+    }
+}
+
+/// A take heard for `seconds`, its amplitude falling from 300° to 284°,
+/// at +12 s/d until `step_s` then +42 s/d; at `turn_s` the stand's first
+/// turn notes the move to Crown Left as the run does
+/// (`reserve_turned`), so the session's position runs are joined.
+fn stepped(seconds: f64, step_s: f64, turn_s: f64) -> TimegrapherApp {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    let bph = SynthConfig::default().bph;
+    app.bench.take.bph = Some(bph);
+    app.reset_session(48000, "stepped".into());
+    app.bench.session.listen();
+    let amp = move |t: f64| 300.0 - 16.0 * t / seconds;
+    let piece = |from: f64, to: f64, rate: f64| {
+        let cfg = SynthConfig {
+            duration_s: to - from,
+            rate_s_per_day: rate,
+            ..Default::default()
+        };
+        generate(&cfg, move |t| amp(from + t), |_| 0.0).samples
+    };
+    let push = |app: &mut TimegrapherApp, samples: Vec<f32>| {
+        let live = app.bench.recording.live.as_mut().unwrap();
+        for b in samples.chunks(960) {
+            live.push(b);
+        }
+    };
+    push(&mut app, piece(0.0, turn_s, 12.0));
+    app.set_position(Position::CrownLeft);
+    app.bench.session.start_settle(turn_s);
+    push(&mut app, piece(turn_s, step_s, 12.0));
+    push(&mut app, piece(step_s, seconds, 42.0));
+    app.poll();
+    app.refresh_trend();
+    app
+}
+
+/// Each position reads only its own seconds of the take, on the take's
+/// own time, even though the run's first turn noted a move and the
+/// steadiness tests read the joined runs (Norm 207 on #3163): with
+/// Crown Left at +12 s/d and Dial Up at +42 s/d, no bin of either holds
+/// the other's rate, live and opened alike.
+#[test]
+fn each_position_reads_only_its_own_seconds_of_the_take() {
+    let ctx = super::tests::themed();
+    let (seconds, turn_s, step_s) = (1200.0, 50.0, 600.0);
+    let mut app = stepped(seconds, step_s, turn_s);
+    assert!(
+        !app.bench.session.stretches().is_empty(),
+        "the first turn noted no move"
+    );
+    for opened in [false, true] {
+        let mut t = reserve::finished_run(3);
+        let mut c = Cycle::start(&[Core::H6, Core::CH], 20.0, 60.0, turn_s).unwrap();
+        c.turned(step_s, step_s + 3.0);
+        if opened {
+            // The run kept: its results' visits, read afresh.
+            let mut r = t.results.take().unwrap();
+            c.keep(&mut r);
+            t.results = Some(r);
+            app.bench.results.bg.isochronism = None;
+            app.bench.results.steady = None;
+        } else {
+            t.results = None;
+            t.cycle = Some(c);
+        }
+        app.bench.test.reserve = Some(t);
+        read_until(&mut app, &ctx, true);
+        let read = app.iso_positions_shown().expect("each position's");
+        let curve = |code: &str| {
+            let p = read.iter().find(|p| p.position == code).expect(code);
+            p.curve
+                .as_ref()
+                .unwrap_or_else(|e| panic!("{code}: {e:?}"))
+                .clone()
+        };
+        for (code, rate) in [("CL", 12.0), ("DU", 42.0)] {
+            let c = curve(code);
+            for b in &c.bins {
+                assert!(
+                    (b.rate_s_per_day - rate).abs() < 3.0,
+                    "opened {opened}: {code} at {}° reads {} s/d",
+                    b.amplitude_deg,
+                    b.rate_s_per_day
+                );
+            }
+        }
+        // Each curve ends where its visits do: Crown Left's lowest step
+        // no lower than its amplitude at the turn, Dial Up reaching the
+        // take's end.
+        let at = |t: f64| 300.0 - 16.0 * t / seconds;
+        let cl = curve("CL");
+        let du = curve("DU");
+        let lowest = cl.bins.first().unwrap().amplitude_deg;
+        assert!(
+            lowest >= at(step_s) - 1.0,
+            "opened {opened}: CL down to {lowest}°"
+        );
+        let du_low = du.bins.first().unwrap().amplitude_deg;
+        assert!(
+            du_low <= at(seconds) + 2.0,
+            "opened {opened}: DU only to {du_low}°"
+        );
     }
 }

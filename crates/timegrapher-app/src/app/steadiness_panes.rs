@@ -175,8 +175,8 @@ impl TimegrapherApp {
     /// positions on a stand (#3062).
     pub(super) fn iso_positions_shown(&self) -> Option<&[PositionIsochronism]> {
         match self.iso_newest()? {
-            Ok(a) => a.by_position.as_deref(),
-            Err(t) => t.by_position.as_deref(),
+            Ok(a) => a.by_position.as_ref().map(|b| &b.read[..]),
+            Err(t) => t.by_position.as_ref().map(|b| &b.read[..]),
         }
     }
 
@@ -284,16 +284,17 @@ impl TimegrapherApp {
         let clock = Self::rate_clock(&self.bench.take.take_clock).cloned();
         let joined = !self.bench.session.stretches().is_empty();
         let need = self.steady_need(ctx.cumulative_pass_nr());
-        // A run-down's visits, read once they are known: an answer read
-        // before a kept run's results were opened is read again (#3062).
+        // A run-down's visits, read again whenever they change: an answer
+        // read before a kept run's results were opened, or before a turn.
         let visits = self.reserve_visits().map(<[_]>::to_vec);
-        let cycled = self.iso_newest().map(|n| match n {
-            Ok(a) => a.by_position.is_some(),
-            Err(t) => t.by_position.is_some(),
+        let read_for = self.iso_newest().map(|n| match n {
+            Ok(a) => a.by_position.as_ref().map(|b| &b.visits),
+            Err(t) => t.by_position.as_ref().map(|b| &b.visits),
         });
+        let moved = read_for.is_some_and(|v| v != visits.as_ref());
         let due = match self.steady_upto(need) {
             None => true,
-            Some(_) if cycled.is_some_and(|c| c != visits.is_some()) => true,
+            Some(_) if moved => true,
             Some(u) if self.running() => heard - u >= steady::RERUN_S,
             Some(u) => heard - u > 1.0,
         };
@@ -304,6 +305,7 @@ impl TimegrapherApp {
             if let Some((log, breaks)) = self.steady_read(&self.current_runs(), clock.as_ref()) {
                 let wheels = self.calibre_wheels();
                 let meshes = self.calibre_meshes();
+                let positions = visits.and_then(|v| self.positions_read(v, clock.clone()));
                 let clock = clock.filter(|_| !joined); // A joined log is on it.
                 let (tx, rx) = std::sync::mpsc::channel();
                 let ctx = ctx.clone();
@@ -316,7 +318,7 @@ impl TimegrapherApp {
                         &breaks,
                         wheels,
                         clock.as_ref(),
-                        visits.as_deref(),
+                        positions.as_ref(),
                         &stage,
                     );
                     match &mut a {
@@ -396,6 +398,35 @@ impl TimegrapherApp {
         clock: Option<&timegrapher_core::clock::ClockFit>,
     ) -> (BeatLog, Vec<timegrapher_core::breaks::Break>) {
         self.read_cut(log, runs, None, clock)
+    }
+
+    /// What each position of a run-down turned through positions is read
+    /// from (#3062): the whole take on its own time and `clock`, cut only
+    /// where no watch is heard, as `visits` (audio seconds) name its
+    /// seconds; never the position's runs joined, which shift the time
+    /// (Norm 207).
+    fn positions_read(
+        &self,
+        visits: Vec<timegrapher_core::power_reserve::Visit>,
+        clock: Option<timegrapher_core::clock::ClockFit>,
+    ) -> Option<steady::PositionsRead> {
+        let log = steady::log_of(self.bench.recording.live.as_ref()?)?;
+        let opened = self.bench.take.take_breaks.clone().unwrap_or_default();
+        let breaks = steady::reading_breaks(opened, &log);
+        let r = timegrapher_core::heard_read::heard_read(
+            log,
+            breaks,
+            Vec::new(),
+            None::<&timegrapher_core::take_context::Stretches<Position>>,
+            Some(self.heard()),
+            clock.as_ref(),
+        );
+        Some(steady::PositionsRead {
+            log: r.log,
+            breaks: r.breaks,
+            clock,
+            visits,
+        })
     }
 
     /// What the steadiness tests read of `log` (as `steady_log`), read

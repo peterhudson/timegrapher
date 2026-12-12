@@ -252,7 +252,23 @@ pub struct Steadiness {
     /// isochronism from its own readings (core
     /// [`steadiness::isochronism_by_position`], #3062); `None` for any
     /// other take.
-    pub by_position: Option<Vec<PositionIsochronism>>,
+    pub by_position: Option<ByPosition>,
+}
+
+/// A run-down's take as each position is read from it: the whole take on
+/// its own time, cut only where no watch is heard, its clock and the
+/// run's visits (audio seconds).
+pub struct PositionsRead {
+    pub log: BeatLog,
+    pub breaks: Vec<timegrapher_core::breaks::Break>,
+    pub clock: Option<timegrapher_core::clock::ClockFit>,
+    pub visits: Vec<Visit>,
+}
+
+/// Each position's isochronism and the visits it was read for.
+pub struct ByPosition {
+    pub visits: Vec<Visit>,
+    pub read: Vec<PositionIsochronism>,
 }
 
 /// The breaks a reading of `log` is cut at: those the take lists
@@ -374,7 +390,7 @@ pub struct IsochronismAlone {
     /// Seconds of beats heard in what it read, as [`Steadiness::heard_s`].
     pub heard_s: f64,
     /// Each position's, as [`Steadiness::by_position`].
-    pub by_position: Option<Vec<PositionIsochronism>>,
+    pub by_position: Option<ByPosition>,
 }
 
 /// What a run read, for what was [`Need`]ed.
@@ -384,22 +400,30 @@ pub enum Answer {
 }
 
 /// What `need` wants of `log`, as [`compute_with`] reads it; the
-/// isochronism alone without the long-run analysis or the tests. Given the
-/// `visits` of a run-down turned through positions (audio seconds of the
-/// take), each position's isochronism is read beside it, on the same log,
-/// clock and breaks ([`steadiness::isochronism_by_position`]).
+/// isochronism alone without the long-run analysis or the tests. Given a
+/// run-down turned through positions (`positions`), each position's
+/// isochronism is read beside it from that read of the take
+/// ([`steadiness::isochronism_by_position`]).
 pub fn compute_for(
     need: Need,
     log: &BeatLog,
     breaks: &[timegrapher_core::breaks::Break],
     wheels: Option<Vec<Wheel>>,
     clock: Option<&timegrapher_core::clock::ClockFit>,
-    visits: Option<&[Visit]>,
+    positions: Option<&PositionsRead>,
     stage: &std::sync::atomic::AtomicU8,
 ) -> Answer {
     let by_position = || {
-        visits
-            .map(|v| steadiness::isochronism_by_position(log, clock, breaks, v, &Config::default()))
+        positions.map(|p| ByPosition {
+            visits: p.visits.clone(),
+            read: steadiness::isochronism_by_position(
+                &p.log,
+                p.clock.as_ref(),
+                &p.breaks,
+                &p.visits,
+                &Config::default(),
+            ),
+        })
     };
     if need > Need::Isochronism {
         let maps = need == Need::Maps;
