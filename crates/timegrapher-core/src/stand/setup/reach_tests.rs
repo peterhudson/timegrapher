@@ -612,8 +612,9 @@ fn a_step_back_that_comes_back_unmoved_keeps_the_stall() {
 }
 
 /// Vernon 290 (mutant B): a cable wind waiting for the person's confirm
-/// isn't lost: off the Reach step the rotation isn't guarded, and no
-/// not-known words are shown.
+/// isn't lost: no not-known words are shown. Its angle is known only to a
+/// full turn, though, so the rotation jogs guarded, as the CLI's does
+/// (Norm 204 on #3143): a 5° jog is refused.
 #[test]
 fn a_wind_waiting_for_a_confirm_isnt_lost() {
     let p = scratch("waits");
@@ -625,10 +626,14 @@ fn a_wind_waiting_for_a_confirm_isnt_lost() {
     .unwrap();
     drop(s);
     assert!(bus.bus().turn_by_hand_across(HIGH, raw_at(2048, 370.0), 1));
-    let s = set_up_over(&bus, &p);
+    let mut s = set_up_over(&bus, &p);
     assert!(s.bench.to_confirm(HIGH).is_some(), "waits for the confirm");
-    assert!(!s.guarded(Role::Rotation));
+    assert!(s.guarded(Role::Rotation));
     assert_eq!(s.wind_not_known(), None);
+    let at = bus.bus().position(HIGH);
+    let e = s.jog(Role::Rotation, 5.0).unwrap_err();
+    assert!(e.contains("at most 1°"), "{e}");
+    assert_eq!(bus.bus().position(HIGH), at, "nothing moved");
 }
 
 /// Vernon 290 (mutant C): on the Reach step, a jog back out toward a
