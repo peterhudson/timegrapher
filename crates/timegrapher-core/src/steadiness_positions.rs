@@ -16,10 +16,6 @@
 //! No figure between positions is read: the curves side by side on one
 //! amplitude axis are the comparison.
 
-// The Isochronism panes read it per position in #3062's step A6; until
-// then it is called by its tests alone.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use super::readings::{curve_or_null, pane_config, series_readings};
 use super::*;
 use crate::power_reserve::Visit;
@@ -30,7 +26,7 @@ use crate::walk::{cells_in, walk_over, IsochronismWalk, Spans};
 pub struct PositionIsochronism {
     /// The position, as its visits name it.
     pub position: String,
-    /// Its visits with a measured stretch.
+    /// Its visits with a reading in their measured stretch.
     pub visits: usize,
     /// Its curve, or which gate stopped it.
     #[serde(serialize_with = "curve_or_null")]
@@ -44,7 +40,7 @@ pub struct PositionIsochronism {
 /// from the run's `visits` (audio seconds of the take): positions in the
 /// order first measured. A visit with no time after its Settle measures
 /// nothing; the last visit, still open, runs to the take's end.
-pub(crate) fn isochronism_by_position(
+pub fn isochronism_by_position(
     log: &BeatLog,
     clock: Option<&ClockFit>,
     breaks: &[crate::breaks::Break],
@@ -92,14 +88,24 @@ fn by_stretches(
                 .filter(|s| s.0 == p)
                 .map(|s| (s.1, s.2))
                 .collect();
+            let heard = only_in(rate, &own);
             PositionIsochronism {
                 position: p.into(),
-                visits: own.len(),
-                curve: isochronism_curve(&only_in(rate, &own), &only_in(paired, &own), noise, cfg),
+                visits: own.iter().filter(|s| read_in(&heard, s.0, s.1)).count(),
+                curve: isochronism_curve(&heard, &only_in(paired, &own), noise, cfg),
                 walk: walk_over(rate, amp, cfg.wind_h, Spans::Visits(&own)),
             }
         })
         .collect()
+}
+
+/// Whether `g` holds a reading lying wholly inside `from..to`: a visit
+/// whose measured stretch holds none (the watch stopped before it, or it
+/// was not heard) is no visit of its position (Walter 215 on #3163).
+fn read_in(g: &Grid, from: f64, to: f64) -> bool {
+    cells_in(g, from, to)
+        .filter_map(|i| usize::try_from(i).ok())
+        .any(|i| g.y.get(i).is_some_and(|v| v.is_finite()))
 }
 
 /// `g` with every reading not lying wholly inside one of `own` masked.

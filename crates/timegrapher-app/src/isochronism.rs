@@ -19,6 +19,9 @@ use timegrapher_core::steady_views::{
     WALK_AMP_NAME, WALK_HINT, WALK_KEY_START, WALK_SINCE, WALK_START,
 };
 
+#[path = "isochronism_positions.rs"]
+pub mod positions;
+
 /// Room for the vertical axis labels, as on the Steadiness pane.
 const GUTTER: f32 = 64.0;
 /// Room beside the widest rate label for its tick.

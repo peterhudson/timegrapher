@@ -40,6 +40,9 @@ pub struct Palette {
     pub tock: Color32,
     /// The watch's position: the track, the brush and the Positions Test.
     pub positions: Color32,
+    /// Each position's colour where several share a plot (core's
+    /// `Palette::position_series`).
+    pub position_series: [Color32; 8],
     /// A failure's icon, never text.
     pub bad: Color32,
     /// The dot beside "Listening to …".
@@ -140,6 +143,16 @@ const fn from_core(p: &core_palette::Palette, track: [f32; 3]) -> Palette {
         tick: c(p.tick),
         tock: c(p.tock),
         positions: c(p.positions),
+        position_series: [
+            c(p.position_series[0]),
+            c(p.position_series[1]),
+            c(p.position_series[2]),
+            c(p.position_series[3]),
+            c(p.position_series[4]),
+            c(p.position_series[5]),
+            c(p.position_series[6]),
+            c(p.position_series[7]),
+        ],
         bad: c(p.bad),
         live: c(p.live),
         unlock: c(p.callout),
@@ -158,6 +171,13 @@ const fn from_core(p: &core_palette::Palette, track: [f32; 3]) -> Palette {
 
 pub const DARK: Palette = from_core(&core_palette::DARK, [0.62, 0.48, 0.24]);
 pub const LIGHT: Palette = from_core(&core_palette::LIGHT, [0.80, 0.62, 0.36]);
+
+/// The `i`th position's colour in the theme on show's
+/// [`Palette::position_series`].
+pub fn position_series(ui: &Ui, i: usize) -> Color32 {
+    let set = &pal(ui).position_series;
+    set[i % set.len()]
+}
 
 pub fn palette(dark: bool) -> &'static Palette {
     if dark {

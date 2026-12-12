@@ -3321,6 +3321,10 @@ mod corpus_tests;
 mod steady_tests;
 
 #[cfg(test)]
+#[path = "app_iso_positions_tests.rs"]
+mod iso_positions_tests;
+
+#[cfg(test)]
 #[path = "app_lift_tests.rs"]
 mod lift_tests;
 

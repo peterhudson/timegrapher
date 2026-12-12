@@ -434,6 +434,7 @@ fn the_isochronism_pane_shows_the_newer_answer() {
                 walk: Some(IsochronismWalk::default()),
                 upto_s: alone_upto,
                 heard_s: alone_upto,
+                by_position: None,
             },
         ));
         let (_, walk) = app.isochronism_shown().expect("an answer");

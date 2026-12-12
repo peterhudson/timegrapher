@@ -123,7 +123,12 @@ Test's Full Wind against 24 Hours (chapter 20) gives the figures.
 - **Much on a short take.** Over a few degrees, the steps are mostly
   noise. It is made for a run-down of many hours.
 - **A mix of positions.** A take in several positions mixes them, and the
-  pane says so.
+  pane says so. A Power Reserve run cycled through positions on a
+  motorised stand (chapter 21) is the exception: it draws one curve and
+  one walk for each position, each from that position's own readings, in
+  a colour and marker of its own named in the key row. Nothing compares
+  the positions for you: the curves together on one plot are the
+  comparison.
 - **The wheel cycle.** A cycle of a few minutes that moves the rate and
   amplitude together is in the Steadiness views (chapters 11 and 12), not
   here.
