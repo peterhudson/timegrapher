@@ -632,20 +632,24 @@ impl TimegrapherApp {
                 .to_string();
         }
         let heard = self.heard_in_position();
+        // A run-down turned through positions counts every position's
+        // measured stretches (Hugh 181 on #3163).
+        let needs = if self.reserve_visits().is_some() {
+            "Needs 5 minutes of beats, counted after each Settle"
+        } else {
+            "Needs 5 minutes of beats in one position"
+        };
         // The cards read a watch the readings at this Average Over don't
         // cover whole yet (Walter on #2449): no count, rather than "none".
         // Nor while the readings are still being read again after a
         // change: their count is at the old footing (Vernon on #2477).
         if !self.trend_current() || (heard <= 0.0 && self.cards_unheard().is_none()) {
-            return "Needs 5 minutes of beats in one position.".to_string();
+            return format!("{needs}.");
         }
         if heard > 0.0 {
-            format!(
-                "Needs 5 minutes of beats in one position; {} heard so far.",
-                length_text(heard)
-            )
+            format!("{needs}; {} heard so far.", length_text(heard))
         } else {
-            "Needs 5 minutes of beats in one position; none heard so far.".to_string()
+            format!("{needs}; none heard so far.")
         }
     }
 

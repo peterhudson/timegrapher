@@ -578,3 +578,32 @@ fn each_position_is_read_on_the_takes_clock_while_heard() {
     let at_stop = 300.0 - 16.0 * stop_s / seconds;
     assert!(low >= at_stop - 2.0, "DU read down to {low}°");
 }
+
+/// While a run turned through positions is on the bench, the Steadiness
+/// wait counts every position's measured seconds, and says so; any
+/// other take still waits for beats in one position (Hugh 181 on #3163).
+#[test]
+fn a_cycled_runs_steadiness_wait_counts_after_each_settle() {
+    let mut app = running_down(90.0);
+    let one = app.steady_wait();
+    assert!(
+        one.starts_with("Needs 5 minutes of beats in one position"),
+        "{one}"
+    );
+    cycled(&mut app, 200.0);
+    let heard = app.heard_in_position();
+    assert!(heard > 0.0, "nothing heard after the Settle");
+    assert_eq!(
+        app.steady_wait(),
+        format!(
+            "Needs 5 minutes of beats, counted after each Settle; {} heard so far.",
+            length_text(heard)
+        )
+    );
+    let mut silent = super::tests::silent(19);
+    cycled(&mut silent, 200.0);
+    assert_eq!(
+        silent.steady_wait(),
+        "Needs 5 minutes of beats, counted after each Settle; none heard so far."
+    );
+}
