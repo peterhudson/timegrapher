@@ -53,7 +53,7 @@ pub(crate) fn add_pair(a: Side, b: Side, full: bool, out: &mut Sink) {
 }
 
 /// The pair term's value alone.
-#[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn pair_energy(a: Side, b: Side) -> f64 {
     let mut e = 0.0;
     add_pair(a, b, false, &mut Sink { e: &mut e, g: &mut [], rows: &mut Vec::new() });

@@ -81,10 +81,6 @@ const DAMP_LEAST: f64 = 1e-4;
 const DAMP_RAISE: f64 = 10.0;
 const DAMP_EASE: f64 = 3.0;
 const DAMP_MOST: f64 = 1e8;
-/// A step's matrix that is not positive definite gets this times its
-/// largest diagonal entry added, ten times more each time it still isn't.
-const SHIFT_START: f64 = 1e-10;
-const SHIFT_MOST: f64 = 1e6;
 /// A Newton step promising to save at most this fraction of the energy is
 /// below the arithmetic's resolution (f64 keeps about 16 digits; a sum of a
 /// few hundred terms loses two or three).
@@ -490,6 +486,38 @@ impl<'a> Joint<'a> {
 
     /// The joint energy: each cable's own terms in turn, then each pair's
     /// contact (0–1, 0–2, 1–2), always in that order.
+    /// Debug: each term's energy at `th`.
+    fn breakdown(&self, th: &[f64]) -> Vec<(String, f64)> {
+        let (shapes, near) = self.lay(th);
+        let mut out = Vec::new();
+        for (i, r) in self.ropes.iter().enumerate() {
+            let t = self.part(th, i);
+            let s = &shapes[i];
+            let mut ev = Eval { e: 0.0, g: Vec::new(), h: Vec::new(), rows: Vec::new() };
+            r.bend_terms(t, false, &mut ev);
+            out.push((format!("c{i} bend"), ev.e));
+            out.push((format!("c{i} grav"), s.p[2..].iter().map(|p| r.seg * p[2]).sum()));
+            let (miss, _) = r.plug_rows(s, self.ends[i].1);
+            let (w, wt) = (r.plug_weight(), r.kt * TWIST_WEIGHT);
+            out.push((format!("c{i} plug"), miss.iter().enumerate().map(|(q, x)| 0.5 * if q < 6 { w } else { wt } * x * x).sum()));
+            let mut ev = Eval { e: 0.0, g: Vec::new(), h: Vec::new(), rows: Vec::new() };
+            let mut motion = vec![[0.0; 3]; t.len()];
+            r.contact_terms(s, &near[i], false, &mut ev, &mut motion);
+            out.push((format!("c{i} parts"), ev.e));
+            let mut ev = Eval { e: 0.0, g: Vec::new(), h: Vec::new(), rows: Vec::new() };
+            r.friction_terms(s, false, &mut ev, &mut motion);
+            out.push((format!("c{i} friction"), ev.e));
+        }
+        for i in 0..self.ropes.len() {
+            for k in i + 1..self.ropes.len() {
+                let a = Side { rope: self.ropes[i], s: &shapes[i], at: self.at[i] };
+                let b = Side { rope: self.ropes[k], s: &shapes[k], at: self.at[k] };
+                out.push((format!("pair {i}{k}"), crate::pair::pair_energy(a, b)));
+            }
+        }
+        out
+    }
+
     fn evaluate(&self, th: &[f64], (shapes, near): &Laid, full: bool) -> Eval {
         let _t = timer(if full { 1 } else { 2 });
         let m = self.m;
@@ -532,7 +560,7 @@ impl<'a> Joint<'a> {
                     g: &mut ev.g,
                     rows: &mut ev.rows,
                 };
-                if std::env::var("STAND_NOPAIR").is_err() { add_pair(side(i), side(k), full, &mut sink); }
+                add_pair(side(i), side(k), full, &mut sink);
             }
         }
         ev
@@ -583,7 +611,7 @@ impl<'a> Joint<'a> {
         let mut x = Vec::new();
         for _ in 0..MODEL_PASSES {
             PASSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            x = shifted_solve(&mat, &rhs, c, scale)?;
+            x = modified_solve(&mat, &rhs, c, PIVOT_LEAST * scale)?;
             let mut changed = false;
             for (k, r) in rows.iter().enumerate() {
                 let now = r.1 + r.2.iter().map(|&(i, v)| v * x[i]).sum::<f64>() > 0.0;
@@ -717,7 +745,7 @@ impl<'a> Joint<'a> {
         loop {
             let quiet = moves.iter().rev().take(REST_RUN).all(|v| *v <= REST_MOVE_MM);
             // The undamped step: for the rest test, and the first try.
-            let step = if (stop && quiet) || damp == 0.0 { self.newton(&ev, 0.0, false) } else { None };
+            let step = if (stop && quiet) || damp == 0.0 { self.newton(&ev, 0.0, true) } else { None };
             if stop && quiet {
                 if let Some(d) = &step {
                     if self.below_resolution(&th, d, &ev, &laid.0) {
@@ -737,7 +765,7 @@ impl<'a> Joint<'a> {
             let mut found = None;
             let mut how = "plain";
             if damp == 0.0 {
-                let plain = step.clone().or_else(|| self.newton(&ev, 0.0, false));
+                let plain = step.clone().or_else(|| self.newton(&ev, 0.0, true));
                 if let Some(mut d) = plain {
                     // Within the reach; the full step, then with its
                     // correction. The reach grows after one passes and is
@@ -811,7 +839,7 @@ impl<'a> Joint<'a> {
                         self.ropes[i].evaluate(self.part(&t2, i), &lt.0[i], self.ends[i].1, &[], false);
                         TERMS.store(false, std::sync::atomic::Ordering::Relaxed);
                     }
-                    for alpha in [1e-3, 1e-2, 0.1, 0.3, 1.0, 2.0, 4.0] {
+                    for alpha in [1e-3, 1e-2, 0.03, 0.1, 0.3, 0.6, 1.0] {
                         let t2: Vec<f64> = th.iter().zip(&d).map(|(t, d)| t + alpha * d).collect();
                         let lt = self.lay(&t2);
                         let e2 = self.evaluate(&t2, &lt, false).e;
@@ -824,6 +852,30 @@ impl<'a> Joint<'a> {
                             parts += &format!(" c{i} free {:.3e} parts {:.3e}", b1 - b0, (a1 - b1) - (a0 - b0));
                         }
                         eprintln!("   alpha {alpha}: de {:.4e} model {:.4e} |{parts}", e2 - ev.e, alpha * gd + 0.5 * alpha * alpha * (hd + rd));
+                    }
+                }
+            }
+            if std::env::var("STAND_DEBUG").as_deref() == Ok("9") && used == cap {
+                if let Some(d) = self.newton(&ev, 0.0, false) {
+                    let at = |a: f64| -> Vec<f64> { th.iter().zip(&d).map(|(t, d)| t + a * d).collect() };
+                    let h = 0.05;
+                    let (b0, bp, bm) = (self.breakdown(&th), self.breakdown(&at(h)), self.breakdown(&at(-h)));
+                    let mut gn = String::new();
+                    for (i, r) in self.ropes.iter().enumerate() {
+                        let (_, jac) = r.plug_rows(&laid.0[i], self.ends[i].1);
+                        let (w, wt) = (r.plug_weight(), r.kt * TWIST_WEIGHT);
+                        let v: f64 = jac.iter().enumerate().map(|(q, j)| {
+                            let jd: f64 = j.iter().zip(self.part(&d, i)).map(|(a, b)| a * b).sum();
+                            (if q < 6 { w } else { wt }) * jd * jd
+                        }).sum();
+                        gn += &format!(" c{i} plugGN {v:.3e}");
+                    }
+                    let rows: f64 = ev.rows.iter().filter(|r| r.d > 0.0).map(|r| { let j: f64 = r.jac.iter().map(|&(i, v)| v * d[i]).sum(); r.w * j * j }).sum();
+                    eprintln!("   BREAK rowsGN(all touching) {rows:.3e}{gn}");
+                    for ((n, e0), ((_, ep), (_, em))) in b0.iter().zip(bp.iter().zip(&bm)) {
+                        let second = (ep + em - 2.0 * e0) / (h * h);
+                        let first = (ep - em) / (2.0 * h);
+                        eprintln!("   BREAK {n}: slope {first:.3e} curvature {second:.3e}");
                     }
                 }
             }
@@ -907,34 +959,6 @@ fn outer(mat: &mut [f64], c: usize, w: f64, r: &[(usize, f64)]) {
     }
 }
 
-/// Solve `mat x = rhs`, with the smallest shift of the diagonal (none,
-/// then from [`SHIFT_START`] of `scale`, ten times more each try) that
-/// makes `mat` positive definite; `None` if none up to [`SHIFT_MOST`] does.
-fn shifted_solve(mat: &[f64], rhs: &[f64], c: usize, scale: f64) -> Option<Vec<f64>> {
-    if std::env::var("STAND_UNIFORM").is_ok() {
-    let mut shift = 0.0;
-    loop {
-        let mut hs = mat.to_vec();
-        for i in 0..c {
-            hs[i * c + i] += shift;
-        }
-        if let Some(x) = cholesky_solve(&hs, rhs, c, 0.0) {
-            if shift > 0.0 { SHIFTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); LASTSHIFT.store(shift.to_bits(), std::sync::atomic::Ordering::Relaxed); }
-            return Some(x);
-        }
-        shift = if shift == 0.0 {
-            SHIFT_START * scale
-        } else {
-            shift * 10.0
-        };
-        if shift > SHIFT_MOST * scale {
-            return None;
-        }
-    }
-    }
-    modified_solve(mat, rhs, c, PIVOT_LEAST * scale)
-}
-
 /// Solve `h x = g` with Gill, Murray and Wright's modified Cholesky
 /// (L D Lᵀ): each pivot is raised to at least `least`, to its own size, and
 /// to what keeps L's entries bounded by β (β² the larger of the largest
@@ -970,9 +994,6 @@ fn modified_solve(h: &[f64], g: &[f64], m: usize, least: f64) -> Option<Vec<f64>
         if !dj.is_finite() || dj <= PIVOT_FLOOR {
             return None;
         }
-        if std::env::var("STAND_PIV").is_ok() && (c[j] < least || dj > 10.0 * c[j].abs()) {
-            PIVLOG.with(|p| p.borrow_mut().push((j, c[j], dj, h[j * m + j])));
-        }
         d[j] = dj;
         l[j * m + j] = 1.0;
         for i in j + 1..m {
@@ -998,21 +1019,10 @@ fn modified_solve(h: &[f64], g: &[f64], m: usize, least: f64) -> Option<Vec<f64>
         }
         x[i] = v;
     }
-    if std::env::var("STAND_PIV").is_ok() {
-        let big = x.iter().fold(0.0_f64, |a, v| a.max(v.abs()));
-        let arg = x.iter().enumerate().fold((0, 0.0_f64), |(bi, bv), (i, v)| if v.abs() > bv { (i, v.abs()) } else { (bi, bv) }).0;
-        PIVLOG.with(|p| {
-            let p = std::mem::take(&mut *p.borrow_mut());
-            if big > 1.0 {
-                eprintln!("PIV |x| {big:.2e} at {arg} least {least:.2e} beta2 {beta2:.2e} fixed {:?}", p.iter().take(8).map(|(j, c, d, hd)| format!("{j}:{c:.2e}->{d:.2e} (h {hd:.2e})")).collect::<Vec<_>>());
-            }
-        });
-    }
     Some(x)
 }
 
 
-thread_local! { static PIVLOG: std::cell::RefCell<Vec<(usize, f64, f64, f64)>> = const { std::cell::RefCell::new(Vec::new()) }; }
 
 /// Solve `h x = g` for a symmetric positive-definite `h` (`m` × `m`), or
 /// `None` when it isn't.
