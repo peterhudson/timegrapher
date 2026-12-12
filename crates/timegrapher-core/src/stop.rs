@@ -45,9 +45,21 @@ pub enum Stop {
     },
 }
 
+/// A position's stop: typed angles' key ([`Position::Typed`]) gives
+/// the typed stop back, every other position its own stop.
 impl From<Position> for Stop {
     fn from(p: Position) -> Stop {
-        Stop::Position(p)
+        match p {
+            Position::Typed(t) => {
+                let (tilt_deg, rotation_deg) = t.angles();
+                Stop::Typed {
+                    name: t.name().into(),
+                    tilt_deg,
+                    rotation_deg,
+                }
+            }
+            p => Stop::Position(p),
+        }
     }
 }
 
@@ -135,8 +147,24 @@ impl Stop {
     /// for typed angles, which no position figure takes in.
     pub fn position(&self) -> Option<Position> {
         match self {
-            Stop::Position(p) => Some(*p),
+            Stop::Position(p) => p.named(),
             _ => None,
+        }
+    }
+
+    /// The key a test's rows, readings and files take the stop by (#3062,
+    /// step A1d2): its position, or typed angles' own
+    /// [`Position::Typed`], never a named position's. None only for typed
+    /// angles with no name or an angle that is not a number, which
+    /// [`Stop::typed`] and a file's reading refuse.
+    pub fn key(&self) -> Option<Position> {
+        match self {
+            Stop::Position(p) => Some(*p),
+            Stop::Typed {
+                name,
+                tilt_deg,
+                rotation_deg,
+            } => typed::Typed::of(name, *tilt_deg, *rotation_deg).map(Position::Typed),
         }
     }
 
@@ -336,6 +364,9 @@ struct StoredTyped {
 
 #[path = "stop_table.rs"]
 pub mod table;
+
+#[path = "stop_typed.rs"]
+pub mod typed;
 
 #[cfg(test)]
 #[path = "stop_tests.rs"]

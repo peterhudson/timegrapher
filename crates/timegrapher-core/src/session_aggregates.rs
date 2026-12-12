@@ -148,7 +148,7 @@ pub fn sourced_indices_over(
     };
     let all = |_: Position| true;
     let vert = |p: Position| p.is_vertical();
-    let hor = |p: Position| !p.is_vertical();
+    let hor = |p: Position| p.is_horizontal();
     use crate::steadiness::SeriesKind::{Amplitude, BeatError, Rate};
     let xh = group_mean(&positions, Rate, Some(PositionGroup::Horizontal));
     let xv = group_mean(&positions, Rate, Some(PositionGroup::Vertical));
@@ -274,11 +274,12 @@ pub enum PositionGroup {
 }
 
 impl PositionGroup {
-    pub fn of(p: Position) -> Self {
-        if p.is_vertical() {
-            PositionGroup::Vertical
-        } else {
-            PositionGroup::Horizontal
+    /// Whether `p` is in the group: typed angles are in neither
+    /// ([`Position::Typed`]).
+    pub fn holds(self, p: Position) -> bool {
+        match self {
+            PositionGroup::Horizontal => p.is_horizontal(),
+            PositionGroup::Vertical => p.is_vertical(),
         }
     }
 
@@ -338,7 +339,7 @@ fn group_values(
     group: Option<PositionGroup>,
 ) -> Option<Vec<f64>> {
     use crate::steadiness::SeriesKind;
-    let inside = |v: &PositionValue| group.is_none_or(|g| PositionGroup::of(v.position) == g);
+    let inside = |v: &PositionValue| group.is_none_or(|g| g.holds(v.position));
     let kept = positions.iter().filter(|v| inside(v));
     match kind {
         SeriesKind::Rate => Some(kept.filter_map(|v| v.rate_s_per_day).collect()),

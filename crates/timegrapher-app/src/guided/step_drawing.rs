@@ -28,12 +28,19 @@ pub(crate) fn shown(test: &Test, phase: Phase) -> Option<(Position, Option<Turn>
         return None;
     }
     let here = test.position();
+    // No arrow to or from typed angles: no hand turn reaches them, and
+    // a picture of one would show another pose.
+    let turn = |next: Position| {
+        (!here.is_typed() && !next.is_typed())
+            .then(|| pose::turn(here.core(), next.core()))
+            .flatten()
+    };
     match (phase, test.next_position()) {
-        (Phase::Turn, Some(next)) => Some((next, pose::turn(here.core(), next.core()))),
+        (Phase::Turn, Some(next)) => Some((next, turn(next))),
         // The stand turning it on from a position measured, as the user
         // would.
         (Phase::Moving, Some(next)) if test.stretches().len() > test.step => {
-            Some((next, pose::turn(here.core(), next.core())))
+            Some((next, turn(next)))
         }
         _ => Some((here, None)),
     }
@@ -51,6 +58,7 @@ pub(crate) fn draw(ui: &mut egui::Ui, (p, turn): (Position, Option<Turn>)) -> Re
     // has no H (#1994).
     let names = crate::app::position::names(ui.ctx());
     let tag = match names {
+        _ if p.is_typed() => Some(p.code_in(names)),
         crate::app::position::Names::HourDown => seen.top_code.map(|_| p.code_in(names)),
         _ => seen.top_code,
     };
@@ -64,14 +72,17 @@ pub(crate) fn draw(ui: &mut egui::Ui, (p, turn): (Position, Option<Turn>)) -> Re
         );
     }
     let watch = watch_rect(tile);
-    crate::icons::watch(
-        &painter,
-        watch.shrink(WATCH_INSET),
-        p.lying(),
-        pal.positions,
-        pal.text,
-        pal.card,
-    );
+    // Typed angles have no such picture: the step's words give them.
+    if let Some(lying) = p.lying() {
+        crate::icons::watch(
+            &painter,
+            watch.shrink(WATCH_INSET),
+            lying,
+            pal.positions,
+            pal.text,
+            pal.card,
+        );
+    }
     if let Some(t) = turn {
         arrow(&painter, watch, seen.crown_deg, t, pal.accent);
     }

@@ -26,7 +26,7 @@ fn my_list_test() -> (Vec<Stop>, Test) {
 /// A test of My List runs its stops in its order, names itself by its
 /// count when done, and keeps the stops with its results, so its 24 hour
 /// half runs them again in that order and its kept table rows are its
-/// own; none for no stops, or for typed angles until step A1d.
+/// own; none for no stops.
 #[test]
 fn a_my_list_test_runs_and_keeps_its_stops() {
     let (stops, t) = my_list_test();
@@ -40,9 +40,11 @@ fn a_my_list_test_runs_and_keeps_its_stops() {
     let one = Test::of_stops(&stops[..1]).unwrap();
     assert_eq!(turn_title(&one, 0), "The test's one stop measured");
     assert!(Test::of_stops(&[]).is_none());
+    // Typed angles run too, since step A1d2 (more in
+    // `a_my_list_with_typed_angles_runs_and_keeps_them`).
     let mut typed = stops.clone();
     typed.push(Stop::typed("Wrist Out", 30.0, 90.0).unwrap());
-    assert!(Test::of_stops(&typed).is_none());
+    assert_eq!(Test::of_stops(&typed).unwrap().stops(), typed);
 
     let about = About {
         watch: "W".into(),
@@ -111,4 +113,89 @@ fn a_later_builds_stops_leave_the_results_readable() {
     let back: FullWind = serde_json::from_str(&later).unwrap();
     assert!(back.stops.is_empty());
     assert_eq!(back.positions.len(), 3);
+}
+
+/// A My List holding typed angles runs (#3062, step A1d2): each typed
+/// stop a row of its own, never a named position even on one's angles,
+/// named in its steps with its angles, kept in the results file by its
+/// name and angles and read back to the same stop, so the kept table,
+/// the 24 hour half and the reports have its row.
+#[test]
+fn a_my_list_with_typed_angles_runs_and_keeps_them() {
+    let wrist = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
+    // On dial up's angles (rotation +90°, tilt +90°), never dial up.
+    let flat = Stop::typed("Flat", 90.0, 90.0).unwrap();
+    let stops: Vec<Stop> = vec![
+        Position::CrownUp.core().into(),
+        wrist.clone(),
+        Position::DialUp.core().into(),
+        flat,
+    ];
+    let mut t = Test::of_stops(&stops).expect("typed angles run");
+    assert_eq!(t.stops(), stops);
+    let typed = t.order()[1];
+    assert!(typed.is_typed());
+    assert_eq!(typed.code(), "Wrist Out (tilt 30°, rotation 90°)");
+    for names in crate::app::position::Names::ALL {
+        assert_eq!(typed.label_in(names), "Wrist Out");
+        assert_eq!(typed.code_in(names), "Wrist Out");
+    }
+    assert!(t.order()[3].is_typed());
+    assert_ne!(t.order()[3], Position::DialUp);
+    assert_ne!(t.order()[3].core(), timegrapher_core::session::Position::CH);
+
+    // Its steps name it once, and give its angles where the watch goes.
+    assert_eq!(step_title_at(&t, 1), "Wrist Out (2 of 4)");
+    assert_eq!(turn_title(&t, 0), "Next: Wrist Out");
+    assert_eq!(turn_title(&t, 1), "Next: Dial Up (DU)");
+    assert_eq!(t.step_state(1), "at Wrist Out (tilt 30°, rotation 90°)");
+    assert_eq!(t.step_place(1), "at Wrist Out (tilt 30°, rotation 90°)");
+    assert_eq!(t.step_place(0), "in Crown Up");
+
+    let readings: Vec<Reading> = ten_readings()
+        .into_iter()
+        .take(4)
+        .zip(t.order().to_vec())
+        .map(|(mut r, p)| {
+            r.position = p.core();
+            r.label = p.code().into();
+            r
+        })
+        .collect();
+    t.readings = Some(readings);
+    let about = About {
+        watch: "W".into(),
+        calibre: String::new(),
+        bph: Some(28800),
+        lift_angle_deg: 52.0,
+        names: Default::default(),
+    };
+    let full = t.kept(&about).expect("a Positions Test keeps its results");
+    let codes: Vec<&str> = full.positions.iter().map(|k| k.position.as_str()).collect();
+    assert_eq!(
+        codes,
+        [
+            "CU",
+            "Wrist Out (tilt 30°, rotation 90°)",
+            "DU",
+            "Flat (tilt 90°, rotation 90°)"
+        ]
+    );
+    let back: FullWind = serde_json::from_str(&full.to_json()).unwrap();
+    assert_eq!(back, full);
+    assert_eq!(back.stops, stops);
+    let table = kept_table(&back);
+    assert_eq!(table.order, t.order());
+    let half = Test::after(back.clone());
+    assert_eq!(half.order(), t.order());
+
+    // The reports have its row, by its name, and the largest difference
+    // is over the four stops.
+    let csv = export_text(&t, &about, ',');
+    assert!(csv.contains("Wrist Out,"), "{csv}");
+    assert!(csv.contains("Largest Difference over 4 stops"), "{csv}");
+    let saved = saved_export_text(&back, &about, ',');
+    assert!(saved.contains("Wrist Out,"), "{saved}");
+    let text = saved_report_text(&back, &about, true, None);
+    assert!(text.contains("Wrist Out"), "{text}");
 }

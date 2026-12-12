@@ -192,14 +192,10 @@ impl TimegrapherApp {
     fn position_picture(&self, ui: &mut egui::Ui, pic: egui::Rect, settle: &str) {
         let pal = theme::pal(ui);
         let here = self.shown_position();
-        crate::icons::watch(
-            ui.painter(),
-            pic,
-            here.lying(),
-            pal.positions,
-            pal.text,
-            pal.card,
-        );
+        // Typed angles have no such picture: the hover names them.
+        if let Some(lying) = here.lying() {
+            crate::icons::watch(ui.painter(), pic, lying, pal.positions, pal.text, pal.card);
+        }
         ui.interact(pic, ui.id().with("position picture"), egui::Sense::hover())
             .on_hover_text(if self.position_editable() {
                 format!(

@@ -118,7 +118,8 @@ fn kept_stops<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Stop>, D::Er
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KeptRow {
     /// The position's code as the app writes it in session.toml and
-    /// session.json: DU, DD, CD, CL, CU, CR.
+    /// session.json: DU, DD, CD, CL, CU, CR; typed angles' written form
+    /// (core `Position::file_code`).
     pub position: String,
     pub rate_s_per_day: Option<f64>,
     pub amplitude_deg: Option<f64>,
@@ -471,9 +472,8 @@ pub struct Test {
     /// list, the Dynamic Poise test's stops, or the Complication Test's
     /// one position three times.
     stops: Vec<Stop>,
-    /// The named position of each stop, in order. Every stop is one: My
-    /// List's typed angles (step A1d) and the 12 and 16 poise stops (A2)
-    /// bring stops that are not.
+    /// The position of each stop, in order: typed angles are their own
+    /// ([`Position::Typed`], step A1d2).
     order: Vec<Position>,
     /// The Positions Test's list it runs: Six for the other tests.
     list: List,
@@ -607,13 +607,13 @@ impl Test {
         .over(list.order().to_vec())
     }
 
-    /// A Positions Test of My List's `stops`, in its order (#3062, step
-    /// A1c). None for no stops, or for a list holding typed angles, which
-    /// can't be measured yet (step A1d).
+    /// A Positions Test of My List's `stops`, in its order (#3062, steps
+    /// A1c, A1d2): typed angles each a row of their own ([`Stop::key`]).
+    /// None for no stops, or for typed angles with no name.
     pub fn of_stops(stops: &[Stop]) -> Option<Self> {
         let order: Vec<Position> = stops
             .iter()
-            .map(|s| s.position().and_then(Position::of_core))
+            .map(|s| s.key().and_then(Position::of_core))
             .collect::<Option<_>>()?;
         (!order.is_empty()).then(|| {
             Test {
@@ -748,14 +748,32 @@ impl Test {
     }
 
     /// How the watch is for step `i`, after "once the watch is" or "with":
-    /// "dial up", or "the complication on".
+    /// "dial up", "the complication on", or typed angles named with their
+    /// angles, "at Wrist Out (tilt 30°, rotation 90°)".
     fn step_state(&self, i: usize) -> String {
         match self.kind {
             Kind::Complication => {
                 format!("the complication {}", self.step_code(i).to_lowercase())
             }
-            _ => self.step_name(i).to_lowercase(),
+            _ => match self.typed_at(i) {
+                Some(at) => at,
+                None => self.step_name(i).to_lowercase(),
+            },
         }
+    }
+
+    /// Where the watch is put for step `i`, after "Put the watch": "in
+    /// Dial Up", or typed angles' "at Wrist Out (tilt 30°, rotation 90°)".
+    fn step_place(&self, i: usize) -> String {
+        self.typed_at(i)
+            .unwrap_or_else(|| format!("in {}", self.step_name(i)))
+    }
+
+    /// Typed angles' place for step `i`, named with its angles; none for
+    /// a position.
+    fn typed_at(&self, i: usize) -> Option<String> {
+        let p = self.order.get(i).filter(|p| p.is_typed())?;
+        Some(format!("at {}", p.core().code()))
     }
 
     /// The same test with its own settling and measuring times, seconds.
@@ -802,7 +820,7 @@ impl Test {
             positions: readings
                 .iter()
                 .map(|r| KeptRow {
-                    position: r.position.common().to_string(),
+                    position: r.position.file_code().to_string(),
                     rate_s_per_day: r.measurement.rate_s_per_day,
                     amplitude_deg: r.measurement.amplitude_deg,
                     beat_error_ms: r.measurement.beat_error(),
@@ -1273,8 +1291,10 @@ impl Test {
 fn step_title_at(test: &Test, step: usize) -> String {
     let i = step.min(test.order().len() - 1);
     let (name, n, of) = (test.step_name(i), step + 1, test.order().len());
+    // Typed angles' code is their name, said once (#3062, A1d2).
     let code = match test.kind {
         Kind::Complication => String::new(),
+        _ if test.order()[i].is_typed() => String::new(),
         _ => format!("{}, ", test.step_code(i)),
     };
     match test.wind_h() {
@@ -1392,6 +1412,7 @@ fn turn_title(test: &Test, i: usize) -> String {
             )
         }
         (Some(_), Kind::Poise) => format!("Done: {}", step_title_at(test, i)),
+        (Some(p), Kind::Positions) if p.is_typed() => format!("Next: {}", p.name_in(test.names)),
         (Some(p), Kind::Positions) => format!(
             "Next: {} ({})",
             p.name_in(test.names),
@@ -1501,9 +1522,9 @@ fn step_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f32
         Phase::Paused if test.began.is_none() => (
             step_title_at(test, step),
             format!(
-                "Put the watch in {} by hand, then press Resume. Until then the strip \
+                "Put the watch {} by hand, then press Resume. Until then the strip \
                  marks the time {BEFORE_TEST}.",
-                test.step_name(step)
+                test.step_place(step)
             ),
             0.0,
         ),
@@ -2541,7 +2562,8 @@ impl Body<'_> {
         if let Some(t) = self.test {
             this_test(ui, t, self.phase, self.live);
         }
-        // An opened 24 hour half shows the run as saved, not read again.
+        // An opened 24 hour half, or test of My List, shows the run as
+        // saved, not read again.
         match (self.test, self.saved) {
             (None, Some(s)) => saved_test(ui, s),
             (None, None) => {

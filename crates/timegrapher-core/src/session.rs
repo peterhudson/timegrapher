@@ -56,6 +56,12 @@ pub enum Position {
     /// Built only by [`Position::at_quarters`], so a stop on a 45°
     /// multiple is always that named position.
     Dial(Quarters),
+    /// Angles typed for a stand, by the name the user gave them (#3062,
+    /// step A1d2): a row of its own, never one of the named positions
+    /// whatever its angles (no snapping), in no horizontal or vertical
+    /// figure and no Dynamic Poise fit. Written "Wrist Out (tilt 30°,
+    /// rotation 90°)" ([`crate::stop::typed`]).
+    Typed(crate::stop::typed::Typed),
 }
 
 /// The hour at the top of a [`Position::Dial`] stop, in quarter hours
@@ -154,7 +160,7 @@ impl Position {
     /// lying flat.
     pub fn top_deg(self) -> Option<f64> {
         let half_hours = match self {
-            Position::CH | Position::CB => return None,
+            Position::CH | Position::CB | Position::Typed(_) => return None,
             Position::H12 => 0,
             Position::H1h30 => 3,
             Position::H3 => 6,
@@ -213,6 +219,7 @@ impl Position {
             Position::CH => "CH",
             Position::CB => "CB",
             Position::Dial(q) => crate::position_names::dial_texts(q).code,
+            Position::Typed(t) => t.code(),
             p => p
                 .top_deg()
                 .map_or("", |deg| HOUR_CODES[(deg / 15.0) as usize]),
@@ -232,6 +239,7 @@ impl Position {
             Position::H7h30 => "7:30 up",
             Position::H10h30 => "10:30 up",
             Position::Dial(q) => crate::position_names::dial_texts(q).description,
+            Position::Typed(t) => t.name(),
         }
     }
 
@@ -249,6 +257,7 @@ impl Position {
             Position::H7h30 => "7:30 Up",
             Position::H10h30 => "10:30 Up",
             Position::Dial(q) => crate::position_names::dial_texts(q).name,
+            Position::Typed(t) => t.name(),
         }
     }
 
@@ -256,6 +265,9 @@ impl Position {
     /// at 3 o'clock, so crown up is 3H, crown left 6H, crown down 9H and
     /// crown right 12H.
     pub fn label(self) -> String {
+        if let Position::Typed(t) = self {
+            return t.name().to_string();
+        }
         format!("{} ({})", self.name(), self.code())
     }
 
@@ -264,6 +276,9 @@ impl Position {
     /// where Witschi's is a letter code, or "1:30 Up (1H30)" where the two
     /// are one. JSON keeps [`Position::label`].
     pub fn display_label(self) -> String {
+        if let Position::Typed(t) = self {
+            return t.name().to_string();
+        }
         if self.common() != self.code() && self.code().starts_with(|c: char| c.is_ascii_digit()) {
             format!("{} ({}, {})", self.name(), self.common(), self.code())
         } else {
@@ -281,12 +296,42 @@ impl Position {
             Position::H6 => "CL",
             Position::H3 => "CU",
             Position::H12 => "CR",
+            Position::Typed(t) => t.name(),
             p => p.code(),
         }
     }
 
+    /// The code the app writes a position by in its files (session.toml,
+    /// its results): [`Position::common`], "DU", "1H30"; typed angles'
+    /// written form, "Wrist Out (tilt 30°, rotation 90°)", which reads
+    /// back to the same stop ([`Position::parse`]).
+    pub fn file_code(self) -> &'static str {
+        match self {
+            Position::Typed(t) => t.code(),
+            p => p.common(),
+        }
+    }
+
+    /// Upright: a crown position or any upright stop. Typed angles are
+    /// neither this nor [`Position::is_horizontal`].
     pub fn is_vertical(self) -> bool {
-        !matches!(self, Position::CH | Position::CB)
+        !matches!(self, Position::CH | Position::CB | Position::Typed(_))
+    }
+
+    /// Lying flat: dial up or dial down.
+    pub fn is_horizontal(self) -> bool {
+        matches!(self, Position::CH | Position::CB)
+    }
+
+    /// Whether this is typed angles ([`Position::Typed`]), not a position
+    /// the app names.
+    pub fn is_typed(self) -> bool {
+        matches!(self, Position::Typed(_))
+    }
+
+    /// The position, where it is one the app names: none for typed angles.
+    pub fn named(self) -> Option<Position> {
+        (!self.is_typed()).then_some(self)
     }
 
     /// Any of Witschi's names, the common ones (DU, DD, CU, CD, CL, CR),
@@ -294,6 +339,9 @@ impl Position {
     /// or the words ("crown left", "9 down", "3 up"),
     /// ignoring case, spaces, hyphens and underscores.
     pub fn parse(s: &str) -> Option<Position> {
+        if let Some(t) = crate::stop::typed::Typed::parse(s) {
+            return Some(Position::Typed(t));
+        }
         let k: String = s
             .chars()
             .filter(|c| c.is_ascii_alphanumeric())
@@ -329,8 +377,10 @@ impl Position {
     /// the common ones first, then Witschi's where they differ, each with
     /// the common one it means, so CH is not read as "crown high" (#2096):
     /// "DU, DD, CD, CL, CU, CR, 1H30, 4H30, 7H30 or 10H30 (or Witschi's
-    /// CH = DU, CB = DD, 9H = CD, 6H = CL, 3H = CU, 12H = CR)".
-    /// [`Position::parse`] takes these and more (#1492).
+    /// CH = DU, CB = DD, 9H = CD, 6H = CL, 3H = CU, 12H = CR), or a dial
+    /// stop by the hour at its top, such as 12H45": the last since
+    /// [`Position::parse`] takes a 12 or 16 stop test's dial stops (Max
+    /// 143 on #3128). It takes these and more (#1492).
     pub fn accepted_names() -> String {
         let (common, _) = Position::name_groups();
         let common = match common.split_last() {
@@ -341,7 +391,11 @@ impl Position {
         let witschi: Vec<String> = Position::witschi_only()
             .map(|p| format!("{} = {}", p.code(), p.common()))
             .collect();
-        format!("{common} (or Witschi's {})", witschi.join(", "))
+        let dial = Position::at_quarters(3).code();
+        format!(
+            "{common} (or Witschi's {}), or a dial stop by the hour at its top, such as {dial}",
+            witschi.join(", ")
+        )
     }
 
     /// The position named in a file name such as `ym42_DU_48000-01.flac`.

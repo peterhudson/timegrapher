@@ -240,7 +240,11 @@ impl Position {
 
     /// The short name in `names`: "CU", "3H", "9D", "PU"; "1H30" or
     /// "7:30D" for a 45° stop; "DU" or (Hour Up) "CH" lying flat.
+    /// Typed angles' own name in every choice.
     pub fn short_in(self, names: PositionNames) -> String {
+        if self.is_typed() {
+            return self.common().to_string();
+        }
         match names {
             PositionNames::Crown => self.common().to_string(),
             PositionNames::HourUp => self.code().to_string(),
@@ -271,8 +275,10 @@ impl Position {
     /// The label as the app and the text report show it in `names`: the
     /// words with the short name, "9 Down (9D)". Crown keeps
     /// [`Position::display_label`], "Crown Up (CU, 3H)", as before.
+    /// Typed angles' own name in every choice.
     pub fn label_in(self, names: PositionNames) -> String {
         match names {
+            _ if self.is_typed() => self.display_label(),
             PositionNames::Crown => self.display_label(),
             n => format!("{} ({})", self.words_in(n), self.short_in(n)),
         }

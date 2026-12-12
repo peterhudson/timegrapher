@@ -1793,8 +1793,9 @@ impl TimegrapherApp {
         self.bench.test.poise_stops = poise_stops;
         self.my_list = my_list::MyList::of_kept(my_list);
         // My List kept picked but unable to run (empty, or a later
-        // build's stops this one can't read) opens on Six.
-        if positions_list == guided::List::Mine && self.my_list.why_not().is_some() {
+        // build's stops this one can't read) opens on Six. A stand for
+        // its typed angles is asked for when the test starts.
+        if positions_list == guided::List::Mine && self.my_list.why_not(true).is_some() {
             self.bench.test.positions_list = guided::List::Six;
         }
         (self.library_dir, self.watches_view.watch_list_shows) = (library, watch_list_shows);

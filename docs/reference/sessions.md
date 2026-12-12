@@ -361,6 +361,13 @@ reading's `position` in the JSON is that code. Such a stop counts in a
 test's poise wave at its own angle, never in the figures of the named
 positions.
 
+Angles typed for a stand (a My List stop in the app) are written by
+their name with the tilt and rotation, `position = "Wrist Out (tilt 30°,
+rotation 90°)"`, and a reading's `position` in the JSON is that text.
+Each is a row of its own, never taken for a named position even on one's
+angles, in no horizontal or vertical figure and no poise wave; the
+tables name it by its name alone, "Wrist Out".
+
 Names match in any case and also as words ("crown left"). In file names
 the letter forms match in any case; 3H, 6H, 9H and 12H only in capitals,
 so that `_2h` or `_12h` (a duration) is not taken for a position.

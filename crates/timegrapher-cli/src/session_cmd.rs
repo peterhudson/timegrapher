@@ -1396,15 +1396,50 @@ fn text_reports(s: &Session, base: &Path) -> (Vec<TextReport>, Vec<TextReport>) 
     let flat = readings.iter().any(|r| !r.position.is_vertical());
     let poise = readings.iter().any(|r| r.position.is_poise_only());
     let (mut text, mut csv) = (Vec::new(), Vec::new());
+    // A take holding typed angles (#3062, step A1d2) is reported as a
+    // list of its stops in the order read, each its own row, as the app
+    // reports a test of My List; one of the named positions alone, over
+    // the six.
+    let listed = readings.iter().any(|r| r.position.is_typed());
     if flat || !poise {
+        let figures = text_report::figures(&readings);
+        let mut list: Vec<Position> = Vec::new();
+        for r in readings.iter().filter(|_| listed) {
+            if !list.contains(&r.position) {
+                list.push(r.position);
+            }
+        }
+        let (text_of, csv_of) = if listed {
+            (
+                text_report::positions_listed(
+                    &header,
+                    &figures,
+                    earlier,
+                    (&list, &list),
+                    &readings,
+                ),
+                csv_report::positions_listed(
+                    &head,
+                    &figures,
+                    &readings,
+                    earlier,
+                    (&list, &list),
+                    ',',
+                ),
+            )
+        } else {
+            (
+                text_report::positions(&header, &readings, earlier),
+                csv_report::positions(&head, &figures, &readings, earlier, &Position::ALL, ','),
+            )
+        };
         text.push(TextReport {
             file: text_report::POSITIONS_FILE,
-            text: text_report::positions(&header, &readings, earlier),
+            text: text_of,
         });
-        let figures = text_report::figures(&readings);
         csv.push(TextReport {
             file: csv_report::POSITIONS_FILE,
-            text: csv_report::positions(&head, &figures, &readings, earlier, &Position::ALL, ','),
+            text: csv_of,
         });
     }
     if poise {

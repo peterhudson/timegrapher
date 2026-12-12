@@ -226,7 +226,7 @@ fn average_lines(state: &StateIndices, kind: SeriesKind) -> Vec<AverageLine> {
             state
                 .positions
                 .iter()
-                .filter(|v| group.is_none_or(|g| PositionGroup::of(v.position) == g))
+                .filter(|v| group.is_none_or(|g| g.holds(v.position)))
                 .map(|v| figure(v, kind)),
         )
     })
@@ -311,11 +311,7 @@ pub fn position_line_over(
 ) -> PositionLine {
     let mut lanes = Vec::new();
     for group in [PositionGroup::Horizontal, PositionGroup::Vertical] {
-        for v in every
-            .positions
-            .iter()
-            .filter(|v| PositionGroup::of(v.position) == group)
-        {
+        for v in every.positions.iter().filter(|v| group.holds(v.position)) {
             let value = figure(v, kind);
             let earlier = full_wind.and_then(|f| {
                 f.positions
@@ -477,12 +473,18 @@ pub fn state_lines_over(states: &[StateIndices], every: &[StateIndices]) -> Vec<
 
 /// The positions a test's lanes are over: the ten, then each dial stop
 /// of `figures` round the dial from 9H (a My List holding one, #3062
-/// step A2).
+/// step A2), then each of its typed stops in the order read (step A1d2).
 fn lane_positions(figures: &[SourcedFigures]) -> Vec<Position> {
     let dial = Position::upright_round()
         .into_iter()
         .filter(|p| matches!(p, Position::Dial(_)) && figures.iter().any(|f| f.0 == *p));
-    Position::TEN.into_iter().chain(dial).collect()
+    let mut lanes: Vec<Position> = Position::TEN.into_iter().chain(dial).collect();
+    for f in figures.iter().filter(|f| f.0.is_typed()) {
+        if !lanes.contains(&f.0) {
+            lanes.push(f.0);
+        }
+    }
+    lanes
 }
 
 /// One Positions Test's position lines (#1729): `figures` over the six

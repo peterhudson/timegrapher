@@ -5,9 +5,9 @@
 //! and take them out; Add a Position and Add Angles… add them; Save List
 //! keeps them. Typed angles are core's [`Stop::typed`], refused as they
 //! are entered when the station's stand can't reach them, in the words a
-//! turn to them would refuse them with ([`Turner::reaches`]). A list
-//! holding typed angles is kept, but a test of it can't start until
-//! they can be measured (step A1d).
+//! turn to them would refuse them with ([`Turner::reaches`]). A test of
+//! a list holding typed angles needs a stand on the station, which turns
+//! the watch to them (step A1d2).
 
 use super::plan_sheet::{ask_rows, row_buttons, RowAsk};
 use super::*;
@@ -28,9 +28,6 @@ pub(super) const EMPTY: &str = "My List has no stops yet: Edit My List… adds t
 pub(super) const UNREAD: &str =
     "My List was saved by a later version of the app and can't be read \
      here. Saving a list here replaces it.";
-/// The My List choice's hover, greyed, with typed angles in the list.
-pub(super) const TYPED_NOT_YET: &str =
-    "My List holds typed angles, which a Positions Test can't measure yet";
 
 /// The sheet's width, points.
 const SHEET_W: f32 = 520.0;
@@ -86,33 +83,34 @@ impl MyList {
     }
 
     /// What keeps a Positions Test of My List from running, if anything:
-    /// a list this build can't read, no stops, or typed angles
-    /// ([`guided::Test::of_stops`]).
-    pub(super) fn lack(&self) -> Option<Lack> {
+    /// a list this build can't read, no stops, or typed angles with no
+    /// stand on the station (`stand`) to turn the watch to them.
+    pub(super) fn lack(&self, stand: bool) -> Option<Lack> {
         if self.unread() {
             Some(Lack::Unread)
-        } else if self.stops.is_empty() {
+        } else if self.stops.is_empty() || guided::Test::of_stops(&self.stops).is_none() {
             Some(Lack::Empty)
-        } else if guided::Test::of_stops(&self.stops).is_none() {
-            Some(Lack::Typed)
+        } else if !stand && self.stops.iter().any(|s| matches!(s, Stop::Typed { .. })) {
+            Some(Lack::Stand)
         } else {
             None
         }
     }
 
-    /// Why My List is greyed in the Positions menu, its hover, if it is.
-    pub(super) fn why_not(&self) -> Option<&'static str> {
-        self.lack().map(|l| match l {
+    /// Why My List is greyed in the Positions menu, its hover, if it is,
+    /// with or without a `stand` on the station.
+    pub(super) fn why_not(&self, stand: bool) -> Option<&'static str> {
+        self.lack(stand).map(|l| match l {
             Lack::Unread => UNREAD,
             Lack::Empty => EMPTY,
-            Lack::Typed => TYPED_NOT_YET,
+            Lack::Stand => NEEDS_STAND,
         })
     }
 
     /// Its hover in the Positions choice: its stops in `names`, in order,
     /// as the six's and ten's hovers list their codes.
-    pub(super) fn hint(&self, names: position::Names) -> String {
-        if let Some(why) = self.why_not() {
+    pub(super) fn hint(&self, names: position::Names, stand: bool) -> String {
+        if let Some(why) = self.why_not(stand) {
             return why.to_string();
         }
         let shown: Vec<String> = self.stops.iter().map(|s| short_of(s, names)).collect();
@@ -126,8 +124,9 @@ pub(super) enum Lack {
     /// The settings hold a list this build can't read.
     Unread,
     Empty,
-    /// It holds typed angles, measured from step A1d.
-    Typed,
+    /// It holds typed angles, and the station has no stand to turn the
+    /// watch to them.
+    Stand,
 }
 
 impl Lack {
@@ -135,7 +134,9 @@ impl Lack {
     /// the menu goes back to Six (Hugh 168).
     pub(super) fn set_six(self) -> &'static str {
         match self {
-            Lack::Typed => "My List holds typed angles, so the Positions Test is set to Six",
+            Lack::Stand => {
+                "My List holds typed angles, which need a stand, so the Positions Test is set to Six"
+            }
             Lack::Empty | Lack::Unread => "My List is empty, so the Positions Test is set to Six",
         }
     }
@@ -143,7 +144,7 @@ impl Lack {
     /// The status line when a test of My List didn't start (Hugh 168).
     pub(super) fn not_started(self) -> &'static str {
         match self {
-            Lack::Typed => "The test didn't start: a Positions Test can't measure typed angles yet",
+            Lack::Stand => "The test didn't start: typed angles need a stand on this station",
             Lack::Empty | Lack::Unread => "The test didn't start: My List is empty",
         }
     }
@@ -312,7 +313,7 @@ impl TimegrapherApp {
         // My List picked, then left unable to run, goes back to Six, and
         // says so.
         if self.bench.test.positions_list == guided::List::Mine {
-            if let Some(lack) = self.my_list.lack() {
+            if let Some(lack) = self.my_list.lack(self.station().stand.is_some()) {
                 self.bench.test.positions_list = guided::List::Six;
                 self.info_msg(lack.set_six().to_string());
             }

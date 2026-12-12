@@ -737,7 +737,7 @@ fn each_position_has_witschis_code_and_its_hour_up() {
     );
     // The picture turns the hour at the top up: 30° an hour.
     for p in Position::TEN {
-        match p.lying() {
+        match p.lying().expect("a named position has its picture") {
             Lying::Top(deg) => {
                 let (h, half) = p
                     .witschi()

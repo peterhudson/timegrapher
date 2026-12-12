@@ -134,8 +134,20 @@ pub fn widest_gap_deg(points: &[Point]) -> Option<f64> {
 /// never reads as the limit. "Needs no gap over 180° round the dial to
 /// fit; this take has a gap of 240°".
 fn gap_text(gap_deg: f64) -> String {
+    gap_text_of("this take has", gap_deg)
+}
+
+/// [`gap_text`] of a list of stops not yet measured, which never closes
+/// its gap (Hugh 171's nit on #3128, for #3062 step A1d2): "Needs no gap
+/// over 180° round the dial to fit; this list leaves a gap of 240°".
+fn list_gap_text(gap_deg: f64) -> String {
+    gap_text_of("this list leaves", gap_deg)
+}
+
+/// The gap line, of what `has` the gap.
+fn gap_text_of(has: &str, gap_deg: f64) -> String {
     format!(
-        "Needs no gap over {}° round the dial to fit; this take has a gap of {}°",
+        "Needs no gap over {}° round the dial to fit; {has} a gap of {}°",
         fixed_text(MAX_STOP_GAP_DEG, 0),
         fixed_text(gap_deg.ceil(), 0)
     )
@@ -170,7 +182,7 @@ pub fn reading_unfitted_text(readings: &[crate::session::Reading], done: bool) -
 pub fn pending_text_for(stops: &[crate::session::Position]) -> String {
     match fitted_once(stops) {
         Some(n) => pending_text_of(n),
-        None => widest_gap_deg(&stop_points(stops)).map_or_else(pending_text, gap_text),
+        None => widest_gap_deg(&stop_points(stops)).map_or_else(pending_text, list_gap_text),
     }
 }
 
