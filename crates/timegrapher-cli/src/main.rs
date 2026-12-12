@@ -1021,9 +1021,10 @@ enum StandAction {
         which: StandController,
     },
     /// The tilt cable's wind: how far each matched stand's rotation has
-    /// turned from 6D through every full turn, clockwise as seen from the
-    /// front positive. Jogs and moves of a stand wait until it is known.
-    /// Moves nothing.
+    /// turned from 6 down through every full turn, clockwise as seen from
+    /// the front positive. Until it is known, a stand's moves wait and its
+    /// rotation jogs only guarded steps of at most 1°; the tilt jogs as
+    /// ever. Moves nothing.
     Wind {
         /// One of the stand's servos' bus IDs, when several stands on the
         /// controller are matched.
@@ -1031,12 +1032,12 @@ enum StandAction {
         id: Option<u8>,
         /// The cable wind you see, degrees: one of those listed to
         /// confirm (the tilt cable shows the full turns).
-        #[arg(long, allow_hyphen_values = true, value_parser = parse_finite, conflicts_with = "at_6d")]
+        #[arg(long, allow_hyphen_values = true, value_parser = parse_finite, conflicts_with = "at_6_down")]
         confirm: Option<f64>,
-        /// You rotated the head by hand to 6D, the tilt cable wrapped
-        /// round nothing: the cable wind is 0.
-        #[arg(long = "at-6d")]
-        at_6d: bool,
+        /// You jogged the rotation back to 6 down (at most 1° a step),
+        /// the tilt cable wrapped round nothing: the cable wind is 0.
+        #[arg(long = "at-6-down")]
+        at_6_down: bool,
         #[command(flatten)]
         which: StandController,
     },
@@ -1688,10 +1689,10 @@ fn stand_command(action: StandAction, json: bool) -> Result<(), String> {
         StandAction::Wind {
             id,
             confirm,
-            at_6d,
+            at_6_down,
             which,
         } => {
-            let how = match (confirm, at_6d) {
+            let how = match (confirm, at_6_down) {
                 (Some(deg), _) => WindConfirm::Seen(deg),
                 (None, true) => WindConfirm::AtRest,
                 (None, false) => WindConfirm::Show,

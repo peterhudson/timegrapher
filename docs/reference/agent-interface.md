@@ -773,7 +773,7 @@ timegrapher stand move POSITION | --tilt DEG --rotation DEG [--id N] [--controll
 timegrapher stand release [--id N]... [--all-ids] [--controller C]
 timegrapher stand set-bus-id N TO [--controller C]
 timegrapher stand wiggle [--id N] [--times K] [--controller C]
-timegrapher stand wind [--id N] [--confirm DEG | --at-6d] [--controller C]
+timegrapher stand wind [--id N] [--confirm DEG | --at-6-down] [--controller C]
 ```
 
 A motorised stand (#3030) is a USB controller board (the reference
@@ -812,8 +812,8 @@ a `wiggle` of the rotation are refused, and the rotation jogs only
 guarded steps (Norm 201): at most 1° each, slowly, and a step that
 doesn't arrive within 300 ms, as when the tilt cable goes taut, stops
 with its torque off, after which it jogs only back the way it came. Jog
-the rotation back to 6D that way, with the tilt cable wrapped round
-nothing, and run `stand wind --at-6d`. Nobody turns a servo by hand.
+the rotation back to 6 down that way, with the tilt cable wrapped round
+nothing, and run `stand wind --at-6-down`. Nobody turns a servo by hand.
 When the reading agrees but another whole turn is within the stand's
 reach, moves are refused until `stand wind --confirm DEG` says which one
 the tilt cable shows. The tilt winds no cable round a part: its reading
@@ -859,11 +859,11 @@ wiggles as ever.
   unless a limit or the seam is that way. A refusal from the gap names the
   limit to jog back toward whose way doesn't pass the seam.
 - `wind`: each matched stand's rotation cable wind (with `--id`, the
-  stand with a servo on N): known, with its angle from 6D (clockwise as
+  stand with a servo on N): known, with its angle from 6 down (clockwise as
   seen from the front is +, full turns counted); to confirm, with the
   angles the tilt cable may show; or not known, and why. Moves nothing.
   `--confirm DEG` says the tilt cable shows DEG, one of the angles
-  listed to confirm. `--at-6d` says the rotation was jogged back to 6D,
+  listed to confirm. `--at-6-down` says the rotation was jogged back to 6 down,
   the tilt cable wrapped round nothing: both servos' cable winds are
   kept as 0.
 
@@ -910,10 +910,10 @@ stand kept with the servo.
   was already there and nothing was sent).
 - `release`: `controller` and `released`, the bus IDs switched off.
 - `set-bus-id`: `controller`, `from`, `to` and `store_updated`.
-- `wind`: `controller`, `confirmed` (`seen` after `--confirm`, `at_6d`
-  after `--at-6d`, else null) and `servos`, one per matched stand's
+- `wind`: `controller`, `confirmed` (`seen` after `--confirm`, `at_6_down`
+  after `--at-6-down`, else null) and `servos`, one per matched stand's
   rotation servo, each `bus_id`, `state` (`known`, `to_confirm` or
-  `not_known`), `angle_deg` (its cable wind from 6D in degrees, through
+  `not_known`), `angle_deg` (its cable wind from 6 down in degrees, through
   every turn; null when not known), `why` (null unless not known) and
   `choices_deg` (the angles `--confirm` takes, nearest the kept one
   first; empty unless to confirm).

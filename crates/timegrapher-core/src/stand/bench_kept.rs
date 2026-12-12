@@ -91,7 +91,7 @@ impl Bench {
         self.confirms.retain(|c| c.id != id);
         if let (Some(Role::Tilt), axis) = self.axis(id) {
             let c = tilt_placed(from_zero(raw, zero), raw, axis.as_ref(), servo);
-            return self.set_wind(id, c);
+            return self.set_wind_at(id, c, raw);
         }
         match recheck(from_zero(raw, zero), kept, reach, sign) {
             Recheck::Known(c) => self.set_wind_at(id, c, raw),
@@ -369,7 +369,7 @@ impl WindRow {
 
 impl fmt::Display for WindRow {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let rest = setup::rest_name(PositionNames::HourDown);
+        let rest = setup::rest_words(PositionNames::HourDown);
         let at = |d: f64| wind_words(d, &rest);
         write!(f, "Rotation (bus ID {}): ", self.bus_id)?;
         match (self.state, self.angle_deg) {
@@ -388,10 +388,10 @@ impl fmt::Display for WindRow {
             }
             _ => write!(
                 f,
-                "the tilt cable's wind isn't known ({}): jog the rotation back to {rest} the way \
+                "the tilt cable's wind isn't known ({}). Jog the rotation back to {rest} the way \
                  it came, at most {GUARDED_STEP_MAX_DEG}° a step (`timegrapher stand jog --id {} \
                  -1`, or 1 the other way), with the tilt cable wrapped round nothing, then run \
-                 this again with --at-6d",
+                 this again with --at-6-down.",
                 self.why.unwrap_or("it was never set"),
                 self.bus_id
             ),
@@ -403,7 +403,7 @@ impl fmt::Display for WindRow {
 #[derive(Debug, Serialize)]
 pub struct Winds {
     controller: String,
-    /// `seen` or `at_6d` when this command confirmed it; null otherwise.
+    /// `seen` or `at_6_down` when this command confirmed it; null otherwise.
     confirmed: Option<&'static str>,
     servos: Vec<WindRow>,
 }
@@ -429,9 +429,31 @@ pub enum WindConfirm {
     /// The person sees the tilt cable wound as this cable wind, degrees
     /// (one of [`WindRow`]'s choices, to the degree).
     Seen(f64),
-    /// The person rotated the head by hand to 6D, the tilt cable wrapped
-    /// round nothing: both cable winds are 0.
+    /// The rotation was jogged back to 6 down under power (Norm 201), the
+    /// tilt cable wrapped round nothing: both cable winds are 0.
     AtRest,
+}
+
+/// Why [`Bench::confirm_zero`] kept nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ConfirmZero {
+    /// This servo doesn't read within [`WIND_AGREE_DEG`] of its zero, or
+    /// has none: its kept zero is stale, and the stand is matched again.
+    Off(Role),
+    /// A servo couldn't be read, or the store written: its own words, not
+    /// a stale zero (Norm 204 on #3143).
+    Failed(String),
+}
+
+/// The words of [`Bench::wind_refusal`] once the cable wind isn't known,
+/// for one answered by a command: jog back to `rest`, and say so `how`.
+pub(crate) fn say_so<'a>(rest: &'a str, how: &'a str) -> impl FnOnce(&str) -> String + 'a {
+    move |why| {
+        format!(
+            "the tilt cable's wind isn't known ({why}). Jog the rotation back to {rest} the way \
+             it came, with the tilt cable wrapped round nothing, and say so {how} first"
+        )
+    }
 }
 
 impl Bench {
@@ -470,8 +492,16 @@ impl Bench {
     /// Refused while the rotation's cable wind of the stand whose servo is
     /// on `id` isn't known (Norm 192, and its follow-up: moves wait on the
     /// rotation alone), in words that say what to do: `how` is where the
-    /// person answers ("in Set Up"). A servo in no matched stand moves.
-    pub(crate) fn wind_refusal(&self, id: u8, rest: &str, how: &str) -> Result<(), String> {
+    /// person answers ("in Set Up"), and `not_known` the words, from core's
+    /// why, once the cable wind isn't known at all ([`say_so`] for the CLI).
+    /// A servo in no matched stand moves.
+    pub(crate) fn wind_refusal(
+        &self,
+        id: u8,
+        rest: &str,
+        how: &str,
+        not_known: impl FnOnce(&str) -> String,
+    ) -> Result<(), String> {
         let Some(row) = self.wind_row(id).filter(|r| !r.known()) else {
             return Ok(());
         };
@@ -481,11 +511,7 @@ impl Bench {
                  the tilt cable is wound {how} first",
                 wind_words(d, rest)
             ),
-            None => format!(
-                "the tilt cable's wind isn't known ({}): jog the rotation back to {rest} the \
-                 way it came, with the tilt cable wrapped round nothing, and say so {how} first",
-                row.why.unwrap_or("it was never set")
-            ),
+            None => not_known(row.why.unwrap_or("it was never set")),
         })
     }
 
@@ -509,7 +535,7 @@ impl Bench {
                 };
                 self.confirm_as(s, how)?;
                 Some(match how {
-                    WindConfirm::AtRest => "at_6d",
+                    WindConfirm::AtRest => "at_6_down",
                     _ => "seen",
                 })
             }
@@ -539,11 +565,13 @@ impl Bench {
                 })?;
                 self.set_wind(rid, c)
             }
-            WindConfirm::AtRest => self.confirm_zero(s).map_err(|role| {
-                format!(
-                    "the {} servo doesn't read as it did at 6D: match the stand again in Set Up",
-                    role_name(role)
-                )
+            WindConfirm::AtRest => self.confirm_zero(s).map_err(|e| match e {
+                ConfirmZero::Off(role) => format!(
+                    "the {} servo doesn't read as it did at {}: match the stand again in Set Up",
+                    role_name(role),
+                    setup::rest_words(PositionNames::HourDown)
+                ),
+                ConfirmZero::Failed(why) => why,
             }),
         }
     }
@@ -554,21 +582,22 @@ impl Bench {
     /// [`WIND_AGREE_DEG`] of its zero, give or take whole turns; if not, the
     /// kept zero is stale (Norm 192, section 3), and the servo that doesn't
     /// is given. Up to that off its zero is a stand drawn there, not at 0°
-    /// (Norm 204). Set Up's It's at 6D and `timegrapher stand wind --at-6d`.
-    pub(crate) fn confirm_zero(&mut self, s: &StandSettings) -> Result<(), Role> {
+    /// (Norm 204). Set Up's It's at 6D and `timegrapher stand wind --at-6-down`.
+    pub(crate) fn confirm_zero(&mut self, s: &StandSettings) -> Result<(), ConfirmZero> {
         let turn = i32::from(geometry::COUNTS_PER_TURN);
         let mut found = Vec::new();
         for (role, servo) in [(Role::Rotation, &s.rotation), (Role::Tilt, &s.tilt)] {
-            let zero = servo.zero.ok_or(role)?;
-            let raw = self.read_one(servo.bus_id).map_err(|_| role)?;
+            let zero = servo.zero.ok_or(ConfirmZero::Off(role))?;
+            let raw = self.read_one(servo.bus_id).map_err(ConfirmZero::Failed)?;
             let off = nearest_turn((i32::from(raw) - i32::from(zero)).rem_euclid(turn), 0);
             if off.abs() > whole_counts(WIND_AGREE_DEG) {
-                return Err(role);
+                return Err(ConfirmZero::Off(role));
             }
-            found.push((role, servo.bus_id, raw, off));
+            found.push((servo.bus_id, raw, off));
         }
-        for (role, id, raw, off) in found {
-            self.set_wind_at(id, off, raw).map_err(|_| role)?;
+        for (id, raw, off) in found {
+            self.set_wind_at(id, off, raw)
+                .map_err(ConfirmZero::Failed)?;
         }
         Ok(())
     }

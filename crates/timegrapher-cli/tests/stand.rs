@@ -296,8 +296,8 @@ fn a_tilt_in_the_gap_is_outside_and_a_jog_goes_back_to_the_nearer_limit() {
 /// The rotation's cable wind never set, the tilt's fine: every move and
 /// any unguarded rotation step is refused (Norm 192's tilt ruling, test 4).
 /// The rotation still jogs a guarded step of at most 1°, so it can be
-/// brought back to 6D under power, and the tilt jogs as ever (Norm 201,
-/// section 4); then `stand wind --at-6d` makes it known.
+/// brought back to 6 down under power, and the tilt jogs as ever (Norm 201,
+/// section 4); then `stand wind --at-6-down` makes it known.
 #[test]
 fn a_rotation_wind_not_known_refuses_every_move_until_it_is_said() {
     let f = Fixture::new("rot-unknown").stand_with(2048, None, Some(0));
@@ -329,13 +329,13 @@ fn a_rotation_wind_not_known_refuses_every_move_until_it_is_said() {
         text.contains("stand jog --id 2 -1") && !text.contains("by hand"),
         "{text}"
     );
-    let doc = f.json("1", &["wind", "--at-6d"]);
-    assert_eq!(doc["confirmed"], "at_6d");
+    let doc = f.json("1", &["wind", "--at-6-down"]);
+    assert_eq!(doc["confirmed"], "at_6_down");
     assert_eq!(doc["servos"][0]["state"], "known");
     assert_eq!(doc["servos"][0]["angle_deg"], 0.0);
     f.json("1", &["move", "9H"]);
     assert_eq!(
-        f.run("1", &["wind", "--at-6d", "--confirm", "0"])
+        f.run("1", &["wind", "--at-6-down", "--confirm", "0"])
             .status
             .code(),
         Some(2)

@@ -211,6 +211,29 @@ fn not_followed(rest: &str) -> String {
     )
 }
 
+/// What to do once the rotation's cable wind of stand `s` isn't known,
+/// `why` core's words for it: jog back to `rest` (6D as the user names
+/// positions), or where teaching started, then press Set Up's button for
+/// it. Set Up's own line, and with `in_set_up` a test's refused turn, which
+/// says where (Hugh 180 on #3143): one set of words, so the two can't drift.
+pub(crate) fn wind_lost_words(why: &str, s: &StandSettings, rest: &str, in_set_up: bool) -> String {
+    let (place, button) = match s.taught_way() {
+        true => (
+            "where teaching started".to_string(),
+            "It's Where Teaching Started, Cable Unwound".to_string(),
+        ),
+        false => (rest.to_string(), format!("It's at {rest}, Cable Unwound")),
+    };
+    let jog = match in_set_up {
+        true => "In Set Up, jog",
+        false => "Jog",
+    };
+    format!(
+        "The tilt cable's wind isn't known ({why}). {jog} the rotation back to {place} the way it \
+         came, with the tilt cable wrapped round nothing, then press {button}."
+    )
+}
+
 /// What Set Up asks of a kept cable wind as it opens (#3099).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindQuestion {
@@ -548,15 +571,18 @@ impl SetUp {
         role == Role::Rotation && (self.reach_step || self.rotation_not_known())
     }
 
-    /// The rotation has a zero kept, but its cable wind is neither known
-    /// nor waiting for the person's confirm.
+    /// The rotation has a zero kept, but its cable wind isn't known, a
+    /// confirm waiting included: its jogs are guarded, by the rule the
+    /// CLI's are ([`Bench::rotation_guarded`], Norm 204 on #3143).
     fn rotation_not_known(&self) -> bool {
-        self.roles_kept().is_ok_and(|s| self.wind_lost(&s.rotation))
+        self.roles_kept()
+            .is_ok_and(|s| self.bench.rotation_guarded(&s.rotation))
     }
 
     /// `servo` has a zero kept, but its cable wind is neither known nor
-    /// waiting for the person's confirm: the one rule the guarded jogs and
-    /// the not-known words both go by (Vernon 290 on #3145).
+    /// waiting for the person's confirm: when the not-known words show
+    /// (Vernon 290 on #3145). Not shown while the question is open, though
+    /// the jogs are guarded then too ([`Self::guarded`]).
     fn wind_lost(&self, servo: &ServoSettings) -> bool {
         let id = servo.bus_id;
         servo.zero.is_some() && self.bench.wind(id).is_none() && self.bench.to_confirm(id).is_none()
@@ -707,22 +733,7 @@ impl SetUp {
             return None;
         }
         let why = servo.kept_wind().err().unwrap_or(NotKnownWhy::LostRead);
-        let (place, button) = match s.taught_way() {
-            true => (
-                "where teaching started".to_string(),
-                "It's Where Teaching Started, Cable Unwound".to_string(),
-            ),
-            false => {
-                let rest = self.rest();
-                let button = format!("It's at {rest}, Cable Unwound");
-                (rest, button)
-            }
-        };
-        Some(format!(
-            "The tilt cable's wind isn't known ({}). Jog the rotation back to {place} the way it \
-             came, with the tilt cable wrapped round nothing, then press {button}.",
-            why.words()
-        ))
+        Some(wind_lost_words(why.words(), &s, &self.rest(), false))
     }
 
     /// Where the rotation's angles are from on stand `s`: 6D, or where
@@ -793,11 +804,12 @@ impl SetUp {
         if s.rotation.zero.is_none() || s.tilt.zero.is_none() {
             return Err("match the stand to the drawing first (Match)".into());
         }
-        self.bench.confirm_zero(&s).map_err(|role| {
-            format!(
+        self.bench.confirm_zero(&s).map_err(|e| match e {
+            super::bench::ConfirmZero::Off(role) => format!(
                 "the {} doesn't read as it did there: match the stand again (Match)",
                 check::role_words(role).to_lowercase()
-            )
+            ),
+            super::bench::ConfirmZero::Failed(why) => why,
         })?;
         self.take_up_match(&s);
         Ok(())

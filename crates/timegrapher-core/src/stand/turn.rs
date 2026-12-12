@@ -281,6 +281,12 @@ impl Turner {
         }
     }
 
+    /// This Turner, naming positions in `names`, for a test.
+    #[cfg(test)]
+    pub(crate) fn in_names_of(self, names: PositionNames) -> Self {
+        Turner { names, ..self }
+    }
+
     /// Open the controller of stand `id`, wherever it is plugged in now,
     /// for a test: a move stops part way, its torque off, once `stop` is
     /// set. Moves nothing. Refused when the stand isn't connected, its
@@ -426,10 +432,15 @@ impl Turner {
     fn legs(&mut self, stop: &Stop) -> Result<Angles, TurnError> {
         // Nothing moves while the rotation's cable wind isn't known (#3099,
         // Norm 192's follow-up ruling: the rotation alone).
+        // Refused in Set Up's own words, after where (Hugh 180 on #3143).
         let rest = super::setup::rest_name(self.names);
+        let lost = |why: &str| match self.bench.servo(self.rotation_id) {
+            Some((_, s)) => super::setup::wind_lost_words(why, s, &rest, true),
+            None => super::bench::say_so(&rest, "in Set Up")(why),
+        };
         (self
             .bench
-            .wind_refusal(self.rotation_id, &rest, "in Set Up"))
+            .wind_refusal(self.rotation_id, &rest, "in Set Up", lost))
         .map_err(TurnError::Wind)?;
         let tilt = self.bench.controller().read(self.tilt_id)?;
         let rotation = self.bench.controller().read(self.rotation_id)?;

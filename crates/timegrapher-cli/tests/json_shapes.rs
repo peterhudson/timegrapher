@@ -630,7 +630,7 @@ fn stand_keeps_its_fields() {
     check("stand_release", &stand(&["release"]));
     store(2048);
     check("stand_wind", &stand(&["wind"]));
-    check("stand_wind_confirmed", &stand(&["wind", "--at-6d"]));
+    check("stand_wind_confirmed", &stand(&["wind", "--at-6-down"]));
     check("stand_set_bus_id", &stand(&["set-bus-id", "2", "3"]));
     let _ = std::fs::remove_dir_all(&config);
 }

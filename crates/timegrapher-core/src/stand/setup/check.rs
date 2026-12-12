@@ -63,6 +63,12 @@ pub fn rest_name(names: PositionNames) -> String {
     REST.short_in(names)
 }
 
+/// The same pose in words, as the CLI and agents write it: "6 down" in
+/// Hour Down names, never its code (#3137, Hugh 180 on #3143).
+pub fn rest_words(names: PositionNames) -> String {
+    REST.words_in(names).to_lowercase()
+}
+
 /// The servos Check moves, in turn: the rotation first, 45° clockwise as
 /// seen from the front; then the tilt, 45° its + way, the clamp toward
 /// you, which at 6D turns the dial to face your left (Norm 166 on #3030).

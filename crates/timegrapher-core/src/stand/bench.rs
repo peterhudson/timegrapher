@@ -760,7 +760,7 @@ impl Bench {
     }
 
     /// The stand that has the servo on `id`, and its role there.
-    fn servo(&self, id: u8) -> Option<(Role, &StandSettings)> {
+    pub(in crate::stand) fn servo(&self, id: u8) -> Option<(Role, &StandSettings)> {
         self.stands.iter().find_map(|s| {
             if s.rotation.bus_id == id {
                 Some((Role::Rotation, s))
@@ -950,12 +950,13 @@ impl Bench {
         if !self.guarded {
             return Ok(());
         }
-        let rest = super::setup::rest_name(crate::position_names::PositionNames::HourDown);
-        self.wind_refusal(id, &rest, "with `timegrapher stand wind`")
+        let rest = super::setup::rest_words(crate::position_names::PositionNames::HourDown);
+        let how = "with `timegrapher stand wind`";
+        self.wind_refusal(id, &rest, how, kept::say_so(&rest, how))
             .map_err(|e| match self.servo(id) {
                 Some((_, s)) => format!(
                     "{e}. Until then the rotation jogs at most {GUARDED_STEP_MAX_DEG}° a step \
-                     (`timegrapher stand jog --id {} 1`, or -1 the other way), and stops if the \
+                     (`timegrapher stand jog --id {} -1`, or 1 the other way), and stops if the \
                      tilt cable goes taut",
                     s.rotation.bus_id
                 ),
@@ -968,8 +969,16 @@ impl Bench {
     /// [`Bench::guarded_jog`] (Norm 201).
     fn rotation_unknown(&self, id: u8) -> bool {
         self.guarded
-            && matches!(self.servo(id), Some((Role::Rotation, _)))
-            && self.guard(id).is_err()
+            && matches!(self.servo(id), Some((Role::Rotation, s)) if self.rotation_guarded(&s.rotation))
+    }
+
+    /// Whether rotation `servo`, its zero kept, jogs only guarded steps:
+    /// its cable wind isn't known, a confirm waiting included, since its
+    /// angle is then known only to a full turn and the stall stop is the
+    /// only bound (Norm 204 on #3143, Norm 201). The one rule for Set Up
+    /// and the CLI.
+    pub(crate) fn rotation_guarded(&self, servo: &super::store::ServoSettings) -> bool {
+        servo.zero.is_some() && self.wind(servo.bus_id).is_none()
     }
 
     /// Jog the servo on `id` by `step_deg` and switch its torque off.
@@ -1560,6 +1569,7 @@ mod kept;
 pub(crate) use guard::guarded_size;
 #[cfg(test)]
 pub(crate) use guard::STALLED_WORDS;
+pub(crate) use kept::{say_so, ConfirmZero};
 pub use kept::{WindConfirm, WindRow, Winds};
 
 #[cfg(test)]

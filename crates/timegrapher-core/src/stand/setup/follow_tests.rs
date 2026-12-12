@@ -710,6 +710,16 @@ fn hand_to(bus: &SharedSim, p: &std::path::Path, id: u8, deg: f64) {
 /// A test's Turner on the stand kept in `p`, its bench opened over the
 /// sim as the app opens it.
 fn turner(bus: &SharedSim, p: &std::path::Path) -> crate::stand::turn::Turner {
+    turner_of(bus, p, kept(p).stand().unwrap())
+}
+
+/// [`turner`] turning stand geometry `stand`, as read before a change to
+/// what is kept in `p`.
+fn turner_of(
+    bus: &SharedSim,
+    p: &std::path::Path,
+    stand: crate::stand::geometry::Stand,
+) -> crate::stand::turn::Turner {
     let info = ControllerInfo {
         port: "sim:1".into(),
         key: key(),
@@ -718,7 +728,6 @@ fn turner(bus: &SharedSim, p: &std::path::Path) -> crate::stand::turn::Turner {
     };
     let mut bench = Bench::over(info, Controller::new(Box::new(bus.clone())), p);
     bench.follow_stands();
-    let stand = kept(p).stand().unwrap();
     crate::stand::turn::Turner::new(bench, stand, LOW, HIGH)
 }
 
@@ -751,22 +760,44 @@ fn a_tilt_reading_off_its_kept_wind_is_placed_and_a_test_turn_goes_ahead() {
 }
 
 /// Test 4: the rotation's cable wind not known, the tilt fine: a test
-/// turn is refused and nothing moves.
+/// turn is refused and nothing moves. The refusal says where and what to
+/// press, in Set Up's own words (Hugh 180 on #3143): 6D, or where
+/// teaching started on a stand being taught.
 #[test]
 fn a_rotation_wind_not_known_refuses_a_test_turn() {
-    let p = scratch("turn-rot-unknown");
-    let bus = finished(&p);
-    StandStore::update_at(&p, |st| {
-        st.stands[0].rotation.wind = Some(WindState::NotKnown);
-        st.stands[0].rotation.not_known_why = Some(NotKnownWhy::LostRead);
-        Ok(())
-    })
-    .unwrap();
-    let before = bus.bus().position(HIGH);
-    let mut t = turner(&bus, &p);
-    let e = t.turn(Position::H9).unwrap_err();
-    assert!(e.contains("the tilt cable's wind isn't known"), "{e}");
-    assert_eq!(bus.bus().position(HIGH), before, "nothing moved");
+    for (teaching, place, button) in [
+        (false, "6D", "It's at 6D, Cable Unwound"),
+        (
+            true,
+            "where teaching started",
+            "It's Where Teaching Started, Cable Unwound",
+        ),
+    ] {
+        let p = scratch(&format!("turn-rot-unknown-{teaching}"));
+        let bus = finished(&p);
+        // A stand being taught has no geometry of its own: the one read
+        // before turns.
+        let stand = kept(&p).stand().unwrap();
+        StandStore::update_at(&p, |st| {
+            st.stands[0].rotation.wind = Some(WindState::NotKnown);
+            st.stands[0].rotation.not_known_why = Some(NotKnownWhy::LostRead);
+            st.stands[0].teaching = teaching;
+            Ok(())
+        })
+        .unwrap();
+        let before = bus.bus().position(HIGH);
+        let mut t = turner_of(&bus, &p, stand).in_names_of(PositionNames::HourDown);
+        let e = t.turn(Position::H9).unwrap_err();
+        assert_eq!(
+            e,
+            format!(
+                "The tilt cable's wind isn't known (the servos weren't read for a moment). In \
+                 Set Up, jog the rotation back to {place} the way it came, with the tilt cable \
+                 wrapped round nothing, then press {button}."
+            )
+        );
+        assert_eq!(bus.bus().position(HIGH), before, "nothing moved");
+    }
 }
 
 /// Test 5: in Set Up, a hand tilt to +370° is followed and reads +370°,
@@ -824,6 +855,38 @@ fn a_move_of_a_servo_silent_at_open_leaves_its_wind_not_known() {
     let t = kept(&p).tilt;
     assert_eq!(t.wind, Some(WindState::NotKnown));
     assert_eq!(t.not_known_why, Some(NotKnownWhy::UnfollowedMove));
+}
+
+/// Norm 204 on #3143: a servo that doesn't answer at the confirm at 6
+/// down gives the read's own error, not a stale zero that sends the person
+/// to Match; nothing is kept.
+#[test]
+fn a_servo_silent_at_the_confirm_gives_the_read_error() {
+    let p = scratch("silent-at-confirm");
+    let bus = finished(&p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.wind = Some(WindState::NotKnown);
+        st.stands[0].rotation.not_known_why = Some(NotKnownWhy::LostRead);
+        Ok(())
+    })
+    .unwrap();
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let mut bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
+    bench.follow_stands();
+    for _ in 0..64 {
+        bus.bus()
+            .queue_fault(crate::stand::feetech::sim::Fault::Drop);
+    }
+    let e = (bench.winds(crate::stand::bench::WindConfirm::AtRest, None)).unwrap_err();
+    bus.bus().clear_faults();
+    assert!(!e.contains("match the stand again"), "{e}");
+    assert!(!e.contains("doesn't read as it did"), "{e}");
+    assert_eq!(kept(&p).rotation.wind, Some(WindState::NotKnown));
 }
 
 /// `timegrapher stand jog` while the rotation's cable wind isn't known
