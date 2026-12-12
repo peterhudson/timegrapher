@@ -701,3 +701,21 @@ fn a_confirm_after_a_reading_too_fast_to_follow_keeps_where_it_reads() {
     assert_eq!(s.angles(), Some([0.0, 0.0]));
     assert_eq!(kept(&p).rotation.wind_counts, Some(0));
 }
+
+/// Norm 204: a confirm at 6 down accepts a reading up to 5° off the zero,
+/// with no whole turn. The model then draws the stand where it reads,
+/// 45 counts off, not at 0°.
+#[test]
+fn a_confirm_a_little_off_the_zero_keeps_where_it_reads() {
+    let p = scratch("a-little-off");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    s.bench.controller().skip(Duration::from_millis(300));
+    assert!(bus.bus().turn_by_hand(HIGH, 2048 + 45));
+    s.tick().unwrap();
+    s.confirm_zero().unwrap();
+    let off = 45.0 * 360.0 / 4096.0;
+    assert_eq!(s.angles(), Some([off, 0.0]));
+    s.tick().unwrap();
+    assert_eq!(s.angles(), Some([off, 0.0]));
+    assert_eq!(kept(&p).rotation.wind_counts, Some(45));
+}

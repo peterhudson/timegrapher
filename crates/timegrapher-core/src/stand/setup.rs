@@ -813,10 +813,12 @@ impl SetUp {
                     check::role_words(role).to_lowercase()
                 ));
             }
-            ids.push((servo.bus_id, raw));
+            // No whole turn, but where it reads: up to 5° off its zero
+            // is a stand the model draws there, not at 0° (Norm 204).
+            ids.push((servo.bus_id, raw, nearest_turn(from_zero, 0)));
         }
-        for (id, raw) in ids {
-            self.bench.set_wind_at(id, 0, raw)?;
+        for (id, raw, off) in ids {
+            self.bench.set_wind_at(id, off, raw)?;
         }
         self.take_up_match(&s);
         Ok(())
