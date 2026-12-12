@@ -218,6 +218,8 @@ pub(crate) struct Controller {
     stalled_after: Option<Duration>,
     #[cfg(test)]
     wake_late: Option<Duration>,
+    #[cfg(test)]
+    slow_reply: Option<(u8, bool, Duration)>,
 }
 
 /// The time reads are taken at. In this crate's tests it moves only at
@@ -286,6 +288,8 @@ impl Controller {
             stalled_after: None,
             #[cfg(test)]
             wake_late: None,
+            #[cfg(test)]
+            slow_reply: None,
         }
     }
 
@@ -343,6 +347,26 @@ impl Controller {
         #[cfg(test)]
         if let Some(late) = self.wake_late.take() {
             self.clock.now += late;
+        }
+    }
+
+    /// The next reply from the servo on `id` to a moving-flag read
+    /// (`moving`) or a position read takes `took` on the controller's clock
+    /// (tests: a slow reply).
+    #[cfg(test)]
+    pub(crate) fn slow_reply(&mut self, id: u8, moving: bool, took: Duration) {
+        self.slow_reply = Some((id, moving, took));
+    }
+
+    /// A reply came from `id` (`moving`: to a moving-flag read): one made
+    /// slow ([`Self::slow_reply`]) takes its time (tests).
+    fn replied(&mut self, _id: u8, _moving: bool) {
+        #[cfg(test)]
+        if let Some((id, moving, took)) = self.slow_reply {
+            if (id, moving) == (_id, _moving) {
+                self.slow_reply = None;
+                self.clock.now += took;
+            }
         }
     }
 
@@ -458,6 +482,7 @@ impl Controller {
     /// The raw count the servo on `id` reads, 0 to 4095. Moves nothing.
     pub(crate) fn read(&mut self, id: u8) -> Result<u16> {
         let value = self.again(|b| b.present_position(id))?.value;
+        self.replied(id, false);
         let raw = u16::try_from(value)
             .ok()
             .filter(|v| *v <= MAX_POSITION)
@@ -602,6 +627,7 @@ impl Controller {
             // Stopped means: not moving, and the same count twice running,
             // so a flag read before the servo starts isn't taken for arrival.
             let answer = self.again(|b| b.is_moving(id))?;
+            self.replied(id, true);
             if guarded.is_some() && !answer.status.is_clear() {
                 return Err(ControlError::Stalled { id });
             }

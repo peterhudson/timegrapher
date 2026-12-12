@@ -857,3 +857,57 @@ fn a_guarded_poll_stops_its_follow_reads_at_the_first_lost_one() {
     c.follow_now();
     assert!(to_6(&bus) > 0);
 }
+
+/// Sends to `id` reading `register`, from the rotation's last torque on
+/// to its torque off: what a guarded step sent while its torque was on.
+fn reads_in_step(bus: &SharedSim, id: u8, register: u8) -> usize {
+    let b = bus.bus();
+    let torque = |on: u8| {
+        move |p: &&Vec<u8>| {
+            p[2] == ROTATION && p[4] == 0x03 && p[5] == register::TORQUE_ENABLE && p[6] == on
+        }
+    };
+    let sent: Vec<&Vec<u8>> = b.sent().iter().collect();
+    let on = sent.iter().rposition(torque(1)).expect("torque on");
+    let off = on + sent[on..].iter().position(torque(0)).expect("then off");
+    (sent[on..off].iter())
+        .filter(|p| p[2] == id && p[4] == 0x02 && p[5] == register)
+        .count()
+}
+
+/// Norm 202 on #3145 (Vernon 290's mutants): the bound is checked before
+/// each command in a guarded poll. A moving-flag reply that comes back at
+/// 210 ms leaves no time for the servo's own read: it isn't sent, and
+/// the torque goes off next.
+#[test]
+fn a_slow_moving_reply_turns_the_torque_off_before_the_read() {
+    let bus = sim(2048);
+    let mut c = controller(&bus);
+    c.slow_reply(ROTATION, true, Duration::from_millis(210));
+    let e = c.run(ROTATION, &to(2060), Pace::Guarded).unwrap_err();
+    assert!(matches!(e, ControlError::Stalled { id: ROTATION }), "{e:?}");
+    assert_eq!(c.stalled_after(), Some(Duration::from_millis(210)));
+    assert_eq!(reads_in_step(&bus, ROTATION, register::MOVING), 1);
+    assert_eq!(reads_in_step(&bus, ROTATION, register::PRESENT_POSITION), 0);
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+}
+
+/// The same before each follow read: a followed servo's reply at 210 ms
+/// leaves no time for the next one's.
+#[test]
+fn a_slow_follow_reply_turns_the_torque_off_before_the_next_read() {
+    let bus = SharedSim::new(SimBus::new(vec![
+        SimServo::new(TILT, 2048),
+        SimServo::new(ROTATION, 2048),
+        SimServo::new(3, 2048),
+    ]));
+    let mut c = controller(&bus);
+    c.follow(&[TILT, ROTATION, 3]);
+    c.slow_reply(TILT, false, Duration::from_millis(210));
+    let e = c.run(ROTATION, &to(2060), Pace::Guarded).unwrap_err();
+    assert!(matches!(e, ControlError::Stalled { id: ROTATION }), "{e:?}");
+    assert_eq!(c.stalled_after(), Some(Duration::from_millis(210)));
+    assert_eq!(reads_in_step(&bus, TILT, register::PRESENT_POSITION), 1);
+    assert_eq!(reads_in_step(&bus, 3, register::PRESENT_POSITION), 0);
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+}
