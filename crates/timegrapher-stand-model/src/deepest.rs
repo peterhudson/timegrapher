@@ -44,7 +44,10 @@ pub(crate) struct Core {
 
 impl Core {
     pub(crate) fn at(&self, t: f64, u: f64) -> V3 {
-        add(add(self.a, mul(sub(self.b, self.a), t)), mul(self.w, u * self.reach))
+        add(
+            add(self.a, mul(sub(self.b, self.a), t)),
+            mul(self.w, u * self.reach),
+        )
     }
 
     fn flat(&self) -> bool {
@@ -57,8 +60,16 @@ impl Core {
         let ab = sub(self.b, self.a);
         let l2 = dot(ab, ab);
         let ax = sub(x, self.a);
-        let t = if l2 > 0.0 { (dot(ax, ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
-        let u = if self.flat() { (dot(ax, self.w) / self.reach).clamp(-1.0, 1.0) } else { 0.0 };
+        let t = if l2 > 0.0 {
+            (dot(ax, ab) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let u = if self.flat() {
+            (dot(ax, self.w) / self.reach).clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
         (t, u)
     }
 
@@ -87,7 +98,12 @@ pub(crate) enum Meet {
     Axis { a: V3, b: V3, r: f64 },
     /// A box: its centre, axes, the half sizes of its inner box (the box
     /// less its edge rounding) and that rounding.
-    Inner { c: V3, axes: [V3; 3], half: V3, r: f64 },
+    Inner {
+        c: V3,
+        axes: [V3; 3],
+        half: V3,
+        r: f64,
+    },
     /// Another cable's piece: its core and radius.
     Piece { core: Core, r: f64 },
 }
@@ -189,6 +205,71 @@ pub(crate) fn distance(y: V3, m: &Meet) -> (f64, V3, V3) {
     }
 }
 
+/// The curvature of [`distance`] over `y` (its matrix of second
+/// derivatives): (I − n nᵀ − T) / dist outside the core, T the projector
+/// onto the directions the nearest core point slides in (the feature's
+/// own: none at a corner, its line along an edge, its plane on a face);
+/// zero inside a box, on the desk, and where the cores cross.
+pub(crate) fn curvature(y: V3, m: &Meet) -> [[f64; 3]; 3] {
+    let (dist, _, n) = distance(y, m);
+    let mut slides: Vec<V3> = Vec::new();
+    match *m {
+        Meet::Desk => return [[0.0; 3]; 3],
+        Meet::Axis { a, b, .. } => {
+            let ab = sub(b, a);
+            let l2 = dot(ab, ab);
+            let t = if l2 > 0.0 {
+                dot(sub(y, a), ab) / l2
+            } else {
+                0.0
+            };
+            if t > 0.0 && t < 1.0 {
+                slides.push(mul(ab, 1.0 / l2.sqrt()));
+            }
+        }
+        Meet::Piece { core, .. } => {
+            let ab = sub(core.b, core.a);
+            let l2 = dot(ab, ab);
+            let ax = sub(y, core.a);
+            let t = if l2 > 0.0 { dot(ax, ab) / l2 } else { 0.0 };
+            if t > 0.0 && t < 1.0 {
+                slides.push(mul(ab, 1.0 / l2.sqrt()));
+            }
+            if core.flat() {
+                let u = dot(ax, core.w) / core.reach;
+                if u > -1.0 && u < 1.0 {
+                    slides.push(core.w);
+                }
+            }
+        }
+        Meet::Inner { c, axes, half, .. } => {
+            let l = axes.map(|e| dot(sub(y, c), e));
+            if (0..3).all(|k| l[k].abs() <= half[k]) {
+                return [[0.0; 3]; 3];
+            }
+            for k in 0..3 {
+                if l[k].abs() < half[k] {
+                    slides.push(axes[k]);
+                }
+            }
+        }
+    }
+    if dist <= NORMAL_FLOOR {
+        return [[0.0; 3]; 3];
+    }
+    let mut out = [[0.0; 3]; 3];
+    for (i, row) in out.iter_mut().enumerate() {
+        for (k, v) in row.iter_mut().enumerate() {
+            let mut x = if i == k { 1.0 } else { 0.0 } - n[i] * n[k];
+            for e in &slides {
+                x -= e[i] * e[k];
+            }
+            *v = x / dist;
+        }
+    }
+    out
+}
+
 /// The point `y` against the box (centre `c`, `axes`, `half`): outside,
 /// the distance to its clamped point; inside, the largest face distance
 /// (first face on a tie) and that face's normal.
@@ -197,7 +278,13 @@ fn box_point(y: V3, c: V3, axes: [V3; 3], half: V3) -> (f64, V3, V3) {
     let e = [0, 1, 2].map(|k| l[k].abs() - half[k]);
     if e.iter().any(|x| *x > 0.0) {
         let k = [0, 1, 2].map(|k| l[k].clamp(-half[k], half[k]));
-        let z = add(c, add(add(mul(axes[0], k[0]), mul(axes[1], k[1])), mul(axes[2], k[2])));
+        let z = add(
+            c,
+            add(
+                add(mul(axes[0], k[0]), mul(axes[1], k[1])),
+                mul(axes[2], k[2]),
+            ),
+        );
         let d = len(sub(y, z));
         return (d, z, normal(y, z, d));
     }
@@ -234,11 +321,27 @@ fn desk(own: &Core) -> Deep {
     for t in [0.0, 1.0] {
         for &u in us {
             let y = own.at(t, u);
-            keep(&mut best, Pick { dist: y[2], t, u, y, z: [y[0], y[1], 0.0] });
+            keep(
+                &mut best,
+                Pick {
+                    dist: y[2],
+                    t,
+                    u,
+                    y,
+                    z: [y[0], y[1], 0.0],
+                },
+            );
         }
     }
     let p = best.expect("a core has corners");
-    Deep { dist: p.dist, t: p.t, u: p.u, y: p.y, z: p.z, n: [0.0, 0.0, 1.0] }
+    Deep {
+        dist: p.dist,
+        t: p.t,
+        u: p.u,
+        y: p.y,
+        z: p.z,
+        n: [0.0, 0.0, 1.0],
+    }
 }
 
 /// Every closest pair of the segment `p`–`q` and the core `c`: the
@@ -278,12 +381,30 @@ fn segment(own: &Core, a: V3, b: V3) -> Deep {
     if own.flat() {
         segment_core(a, b, own, &mut |s, t, u, dist| {
             let z = add(a, mul(sub(b, a), s));
-            keep(&mut best, Pick { dist, t, u, y: own.at(t, u), z });
+            keep(
+                &mut best,
+                Pick {
+                    dist,
+                    t,
+                    u,
+                    y: own.at(t, u),
+                    z,
+                },
+            );
         });
     } else {
         let (t, s) = segment_params(own.a, own.b, a, b);
         let (y, z) = (own.at(t, 0.0), add(a, mul(sub(b, a), s)));
-        keep(&mut best, Pick { dist: len(sub(y, z)), t, u: 0.0, y, z });
+        keep(
+            &mut best,
+            Pick {
+                dist: len(sub(y, z)),
+                t,
+                u: 0.0,
+                y,
+                z,
+            },
+        );
     }
     finish(best)
 }
@@ -296,7 +417,16 @@ fn cores(own: &Core, other: &Core) -> Deep {
         let (p, q) = (own.at(t0, u0), own.at(t1, u1));
         segment_core(p, q, other, &mut |s, ot, ou, dist| {
             let (t, u) = (t0 + (t1 - t0) * s, u0 + (u1 - u0) * s);
-            keep(&mut best, Pick { dist, t, u, y: own.at(t, u), z: other.at(ot, ou) });
+            keep(
+                &mut best,
+                Pick {
+                    dist,
+                    t,
+                    u,
+                    y: own.at(t, u),
+                    z: other.at(ot, ou),
+                },
+            );
         });
     }
     // Each of the other's edges against the piece's core (a round piece
@@ -305,7 +435,16 @@ fn cores(own: &Core, other: &Core) -> Deep {
         for ((t0, u0), (t1, u1)) in other.edges() {
             let (p, q) = (other.at(t0, u0), other.at(t1, u1));
             segment_core(p, q, own, &mut |s, t, u, dist| {
-                keep(&mut best, Pick { dist, t, u, y: own.at(t, u), z: add(p, mul(sub(q, p), s)) });
+                keep(
+                    &mut best,
+                    Pick {
+                        dist,
+                        t,
+                        u,
+                        y: own.at(t, u),
+                        z: add(p, mul(sub(q, p), s)),
+                    },
+                );
             });
         }
     }
@@ -314,7 +453,14 @@ fn cores(own: &Core, other: &Core) -> Deep {
 
 fn finish(best: Option<Pick>) -> Deep {
     let p = best.expect("a core has an edge");
-    Deep { dist: p.dist, t: p.t, u: p.u, y: p.y, z: p.z, n: normal(p.y, p.z, p.dist) }
+    Deep {
+        dist: p.dist,
+        t: p.t,
+        u: p.u,
+        y: p.y,
+        z: p.z,
+        n: normal(p.y, p.z, p.dist),
+    }
 }
 
 /// The piece against a box's inner box (centre `c`, `axes`, `half`).
@@ -322,7 +468,15 @@ fn inner(own: &Core, c: V3, axes: [V3; 3], half: V3) -> Deep {
     if let Some(d) = inside(own, c, axes, half) {
         return d;
     }
-    let world = |l: V3| add(c, add(add(mul(axes[0], l[0]), mul(axes[1], l[1])), mul(axes[2], l[2])));
+    let world = |l: V3| {
+        add(
+            c,
+            add(
+                add(mul(axes[0], l[0]), mul(axes[1], l[1])),
+                mul(axes[2], l[2]),
+            ),
+        )
+    };
     let clamp = |x: V3| box_point(x, c, axes, half).1;
     let mut best = None;
     // The core's corners to the box, and its edges against the box's.
@@ -334,7 +488,16 @@ fn inner(own: &Core, c: V3, axes: [V3; 3], half: V3) -> Deep {
         for (s, (t, u)) in [(0.0, (t0, u0)), (1.0, (t1, u1))] {
             let y = if s == 0.0 { p } else { q };
             let z = clamp(y);
-            keep(&mut best, Pick { dist: len(sub(y, z)), t, u, y, z });
+            keep(
+                &mut best,
+                Pick {
+                    dist: len(sub(y, z)),
+                    t,
+                    u,
+                    y,
+                    z,
+                },
+            );
         }
         for i in 0..8 {
             for k in 0..3 {
@@ -345,7 +508,16 @@ fn inner(own: &Core, c: V3, axes: [V3; 3], half: V3) -> Deep {
                 let (s, r) = segment_params(p, q, e0, e1);
                 let (t, u) = (t0 + (t1 - t0) * s, u0 + (u1 - u0) * s);
                 let (y, z) = (own.at(t, u), add(e0, mul(sub(e1, e0), r)));
-                keep(&mut best, Pick { dist: len(sub(y, z)), t, u, y, z });
+                keep(
+                    &mut best,
+                    Pick {
+                        dist: len(sub(y, z)),
+                        t,
+                        u,
+                        y,
+                        z,
+                    },
+                );
             }
         }
     }
@@ -354,7 +526,16 @@ fn inner(own: &Core, c: V3, axes: [V3; 3], half: V3) -> Deep {
         for &z in &corners {
             let (t, u) = own.nearest(z);
             let y = own.at(t, u);
-            keep(&mut best, Pick { dist: len(sub(y, z)), t, u, y, z });
+            keep(
+                &mut best,
+                Pick {
+                    dist: len(sub(y, z)),
+                    t,
+                    u,
+                    y,
+                    z,
+                },
+            );
         }
     }
     finish(best)
@@ -370,7 +551,11 @@ fn inside(own: &Core, c: V3, axes: [V3; 3], half: V3) -> Option<Deep> {
     let mut f = [[0.0; 3]; 6];
     for k in 0..3 {
         for (i, sg) in [1.0, -1.0].into_iter().enumerate() {
-            f[2 * k + i] = [sg * dot(a0, axes[k]) - half[k], sg * dot(ab, axes[k]), sg * dot(aw, axes[k])];
+            f[2 * k + i] = [
+                sg * dot(a0, axes[k]) - half[k],
+                sg * dot(ab, axes[k]),
+                sg * dot(aw, axes[k]),
+            ];
         }
     }
     let worst = |t: f64, u: f64| {
@@ -383,7 +568,58 @@ fn inside(own: &Core, c: V3, axes: [V3; 3], half: V3) -> Option<Deep> {
         }
         m
     };
-    let (ulo, uhi) = if own.flat() { (-1.0, 1.0) } else { (0.0, 0.0) };
+    let cand = vertices(&f, own.flat());
+    let mut best: Option<(f64, f64, f64, usize)> = None;
+    for (t, u) in cand {
+        let (v, i) = worst(t, u);
+        let better = match best {
+            None => true,
+            Some((bv, bt, bu, _)) => v < bv - TIE_MM || (v <= bv + TIE_MM && (t, u) < (bt, bu)),
+        };
+        if better {
+            best = Some((v, t, u, i));
+        }
+    }
+    let (v, t, u, i) = best.expect("the square has corners");
+    if v > 0.0 {
+        return None;
+    }
+    let face = |i: usize| mul(axes[i / 2], if i.is_multiple_of(2) { 1.0 } else { -1.0 });
+    // The programme's value moves with the piece by its dual weights: the
+    // active faces' mix that balances along each free direction of the
+    // (t, u) square (LP sensitivity; one face alone where none is free).
+    let mut free = Vec::new();
+    if t > 0.0 && t < 1.0 {
+        free.push(1);
+    }
+    if own.flat() && u > -1.0 && u < 1.0 {
+        free.push(2);
+    }
+    let active: Vec<usize> = (0..6)
+        .filter(|&k| f[k][0] + f[k][1] * t + f[k][2] * u >= v - ACTIVE_MM)
+        .collect();
+    let mix = weights(&f, &free, &active).unwrap_or_else(|| vec![(i, 1.0)]);
+    let n = mix
+        .iter()
+        .fold([0.0; 3], |acc, &(k, m)| add(acc, mul(face(k), m)));
+    let y = own.at(t, u);
+    // The nearest point of the inner box's surface along the deepest face.
+    Some(Deep {
+        dist: v,
+        t,
+        u,
+        y,
+        z: sub(y, mul(face(i), v)),
+        n,
+    })
+}
+
+/// The vertices of the face distances' upper envelope over the (t, u)
+/// square (u fixed at 0 for a round core): its corners, where two face
+/// distances cross along a side, and, for a flat core, where three cross
+/// inside.
+fn vertices(f: &[[f64; 3]; 6], flat: bool) -> Vec<(f64, f64)> {
+    let (ulo, uhi) = if flat { (-1.0, 1.0) } else { (0.0, 0.0) };
     let mut cand: Vec<(f64, f64)> = Vec::new();
     for t in [0.0, 1.0] {
         for u in [ulo, uhi] {
@@ -403,7 +639,7 @@ fn inside(own: &Core, c: V3, axes: [V3; 3], half: V3) -> Option<Deep> {
                     }
                 }
             }
-            if own.flat() {
+            if flat {
                 for t in [0.0, 1.0] {
                     if d[2] != 0.0 {
                         let u = -(d[0] + d[1] * t) / d[2];
@@ -416,7 +652,7 @@ fn inside(own: &Core, c: V3, axes: [V3; 3], half: V3) -> Option<Deep> {
         }
     }
     // Inside the square, where three cross.
-    if own.flat() {
+    if flat {
         for i in 0..6 {
             for k in i + 1..6 {
                 for l in k + 1..6 {
@@ -435,38 +671,7 @@ fn inside(own: &Core, c: V3, axes: [V3; 3], half: V3) -> Option<Deep> {
             }
         }
     }
-    let mut best: Option<(f64, f64, f64, usize)> = None;
-    for (t, u) in cand {
-        let (v, i) = worst(t, u);
-        let better = match best {
-            None => true,
-            Some((bv, bt, bu, _)) => v < bv - TIE_MM || (v <= bv + TIE_MM && (t, u) < (bt, bu)),
-        };
-        if better {
-            best = Some((v, t, u, i));
-        }
-    }
-    let (v, t, u, i) = best.expect("the square has corners");
-    if v > 0.0 {
-        return None;
-    }
-    let face = |i: usize| mul(axes[i / 2], if i % 2 == 0 { 1.0 } else { -1.0 });
-    // The programme's value moves with the piece by its dual weights: the
-    // active faces' mix that balances along each free direction of the
-    // (t, u) square (LP sensitivity; one face alone where none is free).
-    let mut free = Vec::new();
-    if t > 0.0 && t < 1.0 {
-        free.push(1);
-    }
-    if own.flat() && u > -1.0 && u < 1.0 {
-        free.push(2);
-    }
-    let active: Vec<usize> = (0..6).filter(|&k| f[k][0] + f[k][1] * t + f[k][2] * u >= v - ACTIVE_MM).collect();
-    let mix = weights(&f, &free, &active).unwrap_or_else(|| vec![(i, 1.0)]);
-    let n = mix.iter().fold([0.0; 3], |acc, &(k, m)| add(acc, mul(face(k), m)));
-    let y = own.at(t, u);
-    // The nearest point of the inner box's surface along the deepest face.
-    Some(Deep { dist: v, t, u, y, z: sub(y, mul(face(i), v)), n })
+    cand
 }
 
 /// The dual weights of the active face distances `active` (each α + β t +
@@ -495,21 +700,29 @@ fn weights(f: &[[f64; 3]; 6], free: &[usize], active: &[usize]) -> Option<Vec<(u
             for r in 0..size {
                 if r != c {
                     let q = m[r][c] / m[c][c];
-                    for k in c..=size {
-                        m[r][k] -= q * m[c][k];
+                    let pivot = m[c].clone();
+                    for (x, p) in m[r][c..].iter_mut().zip(&pivot[c..]) {
+                        *x -= q * p;
                     }
                 }
             }
         }
         let mu: Vec<f64> = (0..size).map(|c| m[c][size] / m[c][c]).collect();
-        mu.iter().all(|&x| x >= -1e-12).then(|| idx.iter().zip(mu).map(|(&k, x)| (k, x.max(0.0))).collect())
+        mu.iter()
+            .all(|&x| x >= -1e-12)
+            .then(|| idx.iter().zip(mu).map(|(&k, x)| (k, x.max(0.0))).collect())
     };
     let n = active.len();
     match size {
         1 => active.first().map(|&k| vec![(k, 1.0)]),
-        2 => (0..n).flat_map(|a| (a + 1..n).map(move |b| [active[a], active[b]])).find_map(|s| pick(&s)),
+        2 => (0..n)
+            .flat_map(|a| (a + 1..n).map(move |b| [active[a], active[b]]))
+            .find_map(|s| pick(&s)),
         _ => (0..n)
-            .flat_map(|a| (a + 1..n).flat_map(move |b| (b + 1..n).map(move |c| [active[a], active[b], active[c]])))
+            .flat_map(|a| {
+                (a + 1..n)
+                    .flat_map(move |b| (b + 1..n).map(move |c| [active[a], active[b], active[c]]))
+            })
             .find_map(|s| pick(&s)),
     }
 }
@@ -522,7 +735,11 @@ mod tests {
     /// (Norm 200, 7645270790, item 1).
     fn grid(own: &Core, m: &Meet, sd: &impl Fn(V3) -> f64) -> f64 {
         let mut best = f64::INFINITY;
-        let ks: Vec<f64> = if own.flat() { (0..=20).map(|k| -1.0 + k as f64 / 10.0).collect() } else { vec![0.0] };
+        let ks: Vec<f64> = if own.flat() {
+            (0..=20).map(|k| -1.0 + k as f64 / 10.0).collect()
+        } else {
+            vec![0.0]
+        };
         for i in 0..=200 {
             for &u in &ks {
                 best = best.min(sd(own.at(i as f64 / 200.0, u)));
@@ -534,7 +751,9 @@ mod tests {
 
     /// A fixed, deterministic spread of numbers in −1..1.
     fn spread(seed: &mut u64) -> f64 {
-        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((*seed >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0
     }
 
@@ -548,14 +767,22 @@ mod tests {
         let d = sub(b, a);
         let w0 = cross(d, v3(seed, 1.0));
         let w = mul(w0, 1.0 / len(w0));
-        Core { a, b, w, reach: if flat { 2.5 } else { 0.0 } }
+        Core {
+            a,
+            b,
+            w,
+            reach: if flat { 2.5 } else { 0.0 },
+        }
     }
 
     fn point_box(x: V3, c: V3, axes: [V3; 3], half: V3) -> f64 {
         let l = axes.map(|e| dot(sub(x, c), e));
         let e = [0, 1, 2].map(|k| l[k].abs() - half[k]);
         if e.iter().any(|x| *x > 0.0) {
-            e.iter().map(|x| x.max(0.0) * x.max(0.0)).sum::<f64>().sqrt()
+            e.iter()
+                .map(|x| x.max(0.0) * x.max(0.0))
+                .sum::<f64>()
+                .sqrt()
         } else {
             e[0].max(e[1]).max(e[2])
         }
@@ -582,28 +809,59 @@ mod tests {
             let half = [3.0, 2.0 + spread(&mut seed), 4.0];
             let meets = [
                 (Meet::Desk, Box::new(|x: V3| x[2]) as Box<dyn Fn(V3) -> f64>),
-                (Meet::Axis { a, b, r: 1.0 }, Box::new(move |x: V3| len(sub(x, crate::geom::closest_on_segment(x, a, b))))),
-                (Meet::Inner { c, axes, half, r: 1.0 }, Box::new(move |x: V3| point_box(x, c, axes, half))),
-                (Meet::Piece { core: other, r: 1.0 }, Box::new(move |x: V3| {
-                    let (t, u) = other.nearest(x);
-                    len(sub(x, other.at(t, u)))
-                })),
+                (
+                    Meet::Axis { a, b, r: 1.0 },
+                    Box::new(move |x: V3| len(sub(x, crate::geom::closest_on_segment(x, a, b)))),
+                ),
+                (
+                    Meet::Inner {
+                        c,
+                        axes,
+                        half,
+                        r: 1.0,
+                    },
+                    Box::new(move |x: V3| point_box(x, c, axes, half)),
+                ),
+                (
+                    Meet::Piece {
+                        core: other,
+                        r: 1.0,
+                    },
+                    Box::new(move |x: V3| {
+                        let (t, u) = other.nearest(x);
+                        len(sub(x, other.at(t, u)))
+                    }),
+                ),
             ];
             for (m, sd) in &meets {
                 let d = deepest(&own, m);
                 let g = grid(&own, m, sd);
                 deep_in += usize::from(matches!(m, Meet::Inner { .. }) && d.dist < 0.0);
                 crossing += usize::from(!matches!(m, Meet::Inner { .. }) && d.dist == 0.0);
-                assert!(d.dist <= g + 1e-9, "case {case} {m:?}: exact {} grid {g}", d.dist);
-                assert!((sd(own.at(d.t, d.u)) - d.dist).abs() < 1e-9, "case {case} {m:?}: point off");
+                assert!(
+                    d.dist <= g + 1e-9,
+                    "case {case} {m:?}: exact {} grid {g}",
+                    d.dist
+                );
+                assert!(
+                    (sd(own.at(d.t, d.u)) - d.dist).abs() < 1e-9,
+                    "case {case} {m:?}: point off"
+                );
                 assert!(len(sub(own.at(d.t, d.u), d.y)) < 1e-9);
                 // The distance is 1-Lipschitz, so the grid misses by at
                 // most half a cell's diagonal.
                 let cell = crate::geom::hypot2(len(sub(own.b, own.a)) / 200.0, own.reach / 10.0);
-                assert!(g - d.dist <= cell / 2.0 + 1e-9, "case {case} {m:?}: exact {} grid {g}", d.dist);
+                assert!(
+                    g - d.dist <= cell / 2.0 + 1e-9,
+                    "case {case} {m:?}: exact {} grid {g}",
+                    d.dist
+                );
             }
         }
-        assert!(deep_in > 10 && crossing > 3, "too few cores inside: {deep_in} {crossing}");
+        assert!(
+            deep_in > 10 && crossing > 3,
+            "too few cores inside: {deep_in} {crossing}"
+        );
     }
 
     /// The distance's slope as the piece moves is its normal's
@@ -628,16 +886,29 @@ mod tests {
             let meets = [
                 Meet::Desk,
                 Meet::Axis { a, b, r: 1.0 },
-                Meet::Inner { c, axes, half, r: 1.0 },
-                Meet::Piece { core: other, r: 1.0 },
+                Meet::Inner {
+                    c,
+                    axes,
+                    half,
+                    r: 1.0,
+                },
+                Meet::Piece {
+                    core: other,
+                    r: 1.0,
+                },
             ];
             for m in &meets {
                 let d = deepest(&own, m);
                 for k in 0..3 {
                     let mut e = [0.0; 3];
                     e[k] = h;
-                    let moved = |sg: f64| Core { a: add(own.a, mul(e, sg)), b: add(own.b, mul(e, sg)), ..own };
-                    let num = (deepest(&moved(1.0), m).dist - deepest(&moved(-1.0), m).dist) / (2.0 * h);
+                    let moved = |sg: f64| Core {
+                        a: add(own.a, mul(e, sg)),
+                        b: add(own.b, mul(e, sg)),
+                        ..own
+                    };
+                    let num =
+                        (deepest(&moved(1.0), m).dist - deepest(&moved(-1.0), m).dist) / (2.0 * h);
                     worst = worst.max((num - d.n[k]).abs());
                 }
             }

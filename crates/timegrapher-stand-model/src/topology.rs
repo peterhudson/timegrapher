@@ -176,9 +176,10 @@ pub fn faded_from(model: &Model, s: &State, mic: &[V3]) -> usize {
         }
     }
     let r = r + MIC_RADIUS_MM;
-    let inside =
-        |p: V3| p[1] >= y0 && p[1] <= y1 && crate::geom::hypot2(p[0], p[2] - h) <= r;
-    let last = (0..mic.len() - 1).rev().find(|&j| inside(mic[j]) || inside(mic[j + 1]));
+    let inside = |p: V3| p[1] >= y0 && p[1] <= y1 && crate::geom::hypot2(p[0], p[2] - h) <= r;
+    let last = (0..mic.len() - 1)
+        .rev()
+        .find(|&j| inside(mic[j]) || inside(mic[j + 1]));
     last.map_or(0, |j| j + 1).min(POINTS - 1)
 }
 
@@ -222,7 +223,10 @@ pub fn word(cables: &Solved, o: &Obstacles, faded: usize) -> Word {
             .map(|(n, s)| format!("{n}{}", if *s > 0 { '+' } else { '-' }))
             .collect();
         words.extend(over(p, &pts, ci, &cables.ropes.0));
-        out.push(CableWord { hub: count, sides: words });
+        out.push(CableWord {
+            hub: count,
+            sides: words,
+        });
     }
     Word(out)
 }
@@ -311,6 +315,9 @@ mod tests {
                 thin.push((y, d));
             }
         }
-        assert!(thin.is_empty(), "the hub's span is thinner than {HUB_SOLID_MM} mm at {thin:?}");
+        assert!(
+            thin.is_empty(),
+            "the hub's span is thinner than {HUB_SOLID_MM} mm at {thin:?}"
+        );
     }
 }

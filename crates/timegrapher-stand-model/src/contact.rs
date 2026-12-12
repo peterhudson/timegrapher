@@ -136,7 +136,11 @@ pub(crate) fn field(v: V3, body: &Body) -> (f64, V3, M3) {
                 return (l - r, [0.0, 0.0, 1.0], ZERO3);
             }
             let n = mul(d, 1.0 / l);
-            let axis = if along { mul(ab, 1.0 / l2.sqrt()) } else { [0.0; 3] };
+            let axis = if along {
+                mul(ab, 1.0 / l2.sqrt())
+            } else {
+                [0.0; 3]
+            };
             let m = [0, 1, 2].map(|i| {
                 [0, 1, 2].map(|k| {
                     let eye = if i == k { 1.0 } else { 0.0 };
@@ -274,11 +278,16 @@ pub(crate) fn near_parts(o: &Obstacles, lo: V3, hi: V3, pad: f64, others: &[Othe
     out
 }
 
-/// The frozen page's own contact search, used only by its laying at 6
-/// down ([`crate::frozen`]): each piece's centre line searched by
-/// three-way splits, with the cable's smooth stadium section. Everything
-/// else uses [`contacts`].
-pub(crate) fn page_contacts(make: &'static Make, s: &Shape, o: &Obstacles, others: &[Other]) -> Vec<Contact> {
+/// For each piece `j` of the cable `make` laid as `s` and each thing near
+/// it (the parts `o` and the cables `others`) that its ends' distances
+/// don't rule out, `each(j, thing)`: the contacts it finds.
+fn near_pieces(
+    make: &'static Make,
+    s: &Shape,
+    o: &Obstacles,
+    others: &[Other],
+    mut each: impl FnMut(usize, &Near) -> Option<Contact>,
+) -> Vec<Contact> {
     let p = &s.p;
     let n = p.len();
     let big = make.width / 2.0;
@@ -292,60 +301,77 @@ pub(crate) fn page_contacts(make: &'static Make, s: &Shape, o: &Obstacles, other
     let parts = near_parts(o, lo, hi, big, others);
     let mut out = Vec::new();
     for j in 1..=n - 3 {
-        let own = Section {
-            make,
-            width: s.frames[j.min(s.frames.len() - 1)][0],
-        };
         let (a, b) = (p[j], p[j + 1]);
         let l = len(sub(b, a));
-        let at = |t: f64| add(a, mul(sub(b, a), t));
         for q in &parts {
             let s0 = signed_distance(a, &q.body).0;
             let s1 = signed_distance(b, &q.body).0;
             if (s0 + s1 - l) / 2.0 > big + q.big {
                 continue;
             }
-            let depth = |t: f64| {
-                let (sd, nn) = signed_distance(at(t), &q.body);
-                let theirs = q.section.map_or(0.0, |x| x.half(nn));
-                (own.half(nn) + theirs - sd, nn)
-            };
-            let (mut x0, mut x1) = (0.0_f64, 1.0_f64);
-            for _ in 0..SPLITS {
-                let (m1, m2) = (x0 + (x1 - x0) / 3.0, x1 - (x1 - x0) / 3.0);
-                if depth(m1).0 < depth(m2).0 {
-                    x0 = m1;
-                } else {
-                    x1 = m2;
-                }
-            }
-            let mut tb = (x0 + x1) / 2.0;
-            let mut best = depth(tb);
-            for te in [0.0, 1.0] {
-                let d = depth(te);
-                if d.0 > best.0 {
-                    best = d;
-                    tb = te;
-                }
-            }
-            if best.0 > CONTACT_FLOOR {
-                let arm = make.flat.then(|| {
-                    let w = own.width;
-                    let sg = if dot(best.1, w) < 0.0 { -1.0 } else { 1.0 };
-                    mul(w, sg * (make.width - make.thick) / 2.0)
-                });
-                out.push(Contact {
-                    piece: j,
-                    at: tb,
-                    normal: best.1,
-                    depth: best.0,
-                    arm,
-                    into: q.name,
-                });
-            }
+            out.extend(each(j, q));
         }
     }
     out
+}
+
+/// The frozen page's own contact search, used only by its laying at 6
+/// down ([`crate::frozen`]): each piece's centre line searched by
+/// three-way splits, with the cable's smooth stadium section. Everything
+/// else uses [`contacts`].
+pub(crate) fn page_contacts(
+    make: &'static Make,
+    s: &Shape,
+    o: &Obstacles,
+    others: &[Other],
+) -> Vec<Contact> {
+    let p = &s.p;
+    near_pieces(make, s, o, others, |j, q| {
+        let own = Section {
+            make,
+            width: s.frames[j.min(s.frames.len() - 1)][0],
+        };
+        let (a, b) = (p[j], p[j + 1]);
+        let at = |t: f64| add(a, mul(sub(b, a), t));
+        let depth = |t: f64| {
+            let (sd, nn) = signed_distance(at(t), &q.body);
+            let theirs = q.section.map_or(0.0, |x| x.half(nn));
+            (own.half(nn) + theirs - sd, nn)
+        };
+        let (mut x0, mut x1) = (0.0_f64, 1.0_f64);
+        for _ in 0..SPLITS {
+            let (m1, m2) = (x0 + (x1 - x0) / 3.0, x1 - (x1 - x0) / 3.0);
+            if depth(m1).0 < depth(m2).0 {
+                x0 = m1;
+            } else {
+                x1 = m2;
+            }
+        }
+        let mut tb = (x0 + x1) / 2.0;
+        let mut best = depth(tb);
+        for te in [0.0, 1.0] {
+            let d = depth(te);
+            if d.0 > best.0 {
+                best = d;
+                tb = te;
+            }
+        }
+        (best.0 > CONTACT_FLOOR).then(|| {
+            let arm = make.flat.then(|| {
+                let w = own.width;
+                let sg = if dot(best.1, w) < 0.0 { -1.0 } else { 1.0 };
+                mul(w, sg * (make.width - make.thick) / 2.0)
+            });
+            Contact {
+                piece: j,
+                at: tb,
+                normal: best.1,
+                depth: best.0,
+                arm,
+                into: q.name,
+            }
+        })
+    })
 }
 
 /// Every piece's deepest point in each thing near the cable `make` laid
@@ -353,41 +379,17 @@ pub(crate) fn page_contacts(make: &'static Make, s: &Shape, o: &Obstacles, other
 /// ([`crate::deepest`]): the one depth the rest solver pushes on and the
 /// sweep checks (Norm 200 on #3144, 7645270790).
 pub fn contacts(make: &'static Make, s: &Shape, o: &Obstacles, others: &[Other]) -> Vec<Contact> {
-    let p = &s.p;
-    let n = p.len();
-    let big = make.width / 2.0;
-    let (mut lo, mut hi) = ([1e9; 3], [-1e9; 3]);
-    for q in p {
-        for k in 0..3 {
-            lo[k] = f64::min(lo[k], q[k]);
-            hi[k] = f64::max(hi[k], q[k]);
-        }
-    }
-    let parts = near_parts(o, lo, hi, big, others);
-    let mut out = Vec::new();
-    for j in 1..=n - 3 {
+    near_pieces(make, s, o, others, |j, q| {
         let core = make.core(s, j);
-        let (a, b) = (p[j], p[j + 1]);
-        let l = len(sub(b, a));
-        for q in &parts {
-            let s0 = signed_distance(a, &q.body).0;
-            let s1 = signed_distance(b, &q.body).0;
-            if (s0 + s1 - l) / 2.0 > big + q.big {
-                continue;
-            }
-            let deep = deepest(&core, &q.meet);
-            let depth = deep.depth(make.radius(), &q.meet);
-            if depth > CONTACT_FLOOR {
-                out.push(Contact {
-                    piece: j,
-                    at: deep.t,
-                    normal: deep.n,
-                    depth,
-                    arm: make.flat.then(|| mul(core.w, deep.u * core.reach)),
-                    into: q.name,
-                });
-            }
-        }
-    }
-    out
+        let deep = deepest(&core, &q.meet);
+        let depth = deep.depth(make.radius(), &q.meet);
+        (depth > CONTACT_FLOOR).then(|| Contact {
+            piece: j,
+            at: deep.t,
+            normal: deep.n,
+            depth,
+            arm: make.flat.then(|| mul(core.w, deep.u * core.reach)),
+            into: q.name,
+        })
+    })
 }

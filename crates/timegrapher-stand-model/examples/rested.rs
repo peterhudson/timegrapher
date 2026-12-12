@@ -8,7 +8,10 @@ fn main() {
     let model = Model::reference();
     for line in std::io::stdin().lock().lines() {
         let line = line.unwrap();
-        let v: Vec<f64> = line.split_whitespace().map(|x| x.parse().unwrap()).collect();
+        let v: Vec<f64> = line
+            .split_whitespace()
+            .map(|x| x.parse().unwrap())
+            .collect();
         let s = State {
             rotation_deg: v[0],
             tilt_deg: v[1],

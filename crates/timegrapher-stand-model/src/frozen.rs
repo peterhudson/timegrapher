@@ -65,40 +65,10 @@ const TWIST_WEIGHT: f64 = 4.0;
 const CONTACT_WEIGHT: f64 = 20.0;
 
 fn cholesky_solve(h: &[f64], g: &[f64], m: usize) -> Option<Vec<f64>> {
-    let mut l = vec![0.0; m * m];
-    for i in 0..m {
-        for j in 0..=i {
-            let mut s = h[i * m + j];
-            for k in 0..j {
-                s -= l[i * m + k] * l[j * m + k];
-            }
-            if i == j {
-                if s <= PAGE_PIVOT_FLOOR {
-                    return None;
-                }
-                l[i * m + i] = s.sqrt();
-            } else {
-                l[i * m + j] = s / l[j * m + j];
-            }
-        }
-    }
-    let mut y = vec![0.0; m];
-    for i in 0..m {
-        let mut s = g[i];
-        for k in 0..i {
-            s -= l[i * m + k] * y[k];
-        }
-        y[i] = s / l[i * m + i];
-    }
-    let mut x = vec![0.0; m];
-    for i in (0..m).rev() {
-        let mut s = y[i];
-        for k in i + 1..m {
-            s -= l[k * m + i] * x[k];
-        }
-        x[i] = s / l[i * m + i];
-    }
-    Some(x)
+    // A pivot that is not a number goes on, as the page's did.
+    crate::rest::cholesky(h, g, m, |s| {
+        (s.is_nan() || s > PAGE_PIVOT_FLOOR).then_some(s)
+    })
 }
 
 impl Rope {
@@ -338,11 +308,10 @@ pub(crate) fn lay(ropes: &mut crate::cables::Ropes, s: &crate::pose::State) {
     let o = crate::cables::obstacles(s);
     let mut lam = [1e-3; 3];
     for steps in PAGE_RUNS {
-        for i in 0..ropes.0.len() {
+        for (i, l) in lam.iter_mut().enumerate().take(ropes.0.len()) {
             let others = ropes.others(i);
             let (which, rope) = &mut ropes.0[i];
             let (a, b) = which.ends(&e);
-            let l = &mut lam[i];
             let mut go = |rope: &mut Rope, n: usize| {
                 rope.lam = *l;
                 rope.page_solve(a, b, &o, &others, n);
@@ -359,11 +328,14 @@ pub(crate) fn lay(ropes: &mut crate::cables::Ropes, s: &crate::pose::State) {
                 // The page's steps for a pull over the edge, a give-back,
                 // and the solve after undoing a give-back.
                 crate::cables::spare(rope, &mut |r: &mut Rope, leg| {
-                    go(r, match leg {
-                        Leg::Pull => 6,
-                        Leg::GiveBack => 4,
-                        Leg::Undo => 2,
-                    });
+                    go(
+                        r,
+                        match leg {
+                            Leg::Pull => 6,
+                            Leg::GiveBack => 4,
+                            Leg::Undo => 2,
+                        },
+                    );
                     true
                 });
             }

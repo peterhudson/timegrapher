@@ -23,13 +23,13 @@ pub mod approved;
 pub mod cables;
 pub mod checks;
 pub mod contact;
-pub mod dims;
 mod deepest;
+pub mod dims;
 mod frozen;
-mod integral;
 pub mod geom;
 pub mod golden;
 pub mod ink;
+mod integral;
 mod pair;
 pub mod parts;
 pub mod pose;
@@ -41,9 +41,9 @@ pub mod topology;
 #[allow(unsafe_code, reason = "the page calls the exported functions by name")]
 mod wasm;
 
+pub use cables::Obstacles;
 pub use cables::{Solved, Solver, Which};
 pub use checks::Report;
-pub use cables::Obstacles;
 pub use parts::Model;
 pub use pose::State;
 pub use raster::{Ground, Painted, View};

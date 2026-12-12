@@ -32,20 +32,21 @@
 //! from the frozen page that follows.
 
 use crate::contact::{Contact, Other};
-use crate::{frozen, rest};
 use crate::dims::{self, *};
 use crate::geom::{self, add, cross, dot, len, mul, sub, turn, unit, V3};
 use crate::ink;
 use crate::parts::Moves;
 use crate::pose::{self, State};
+use crate::{frozen, rest};
 
 /// Points per cable.
 pub const POINTS: usize = 40;
 /// The grid the fixed path caches, tenths of a degree (2°).
 pub const GRID_TENTHS: i32 = 20;
-/// The fixed path's step, tenths of a degree (1°; Norm 200 on #3144,
-/// 7642675603: half the grid, so each solve meets half the change).
-pub const PATH_TENTHS: i32 = 10;
+/// The fixed path's step, tenths of a degree (2°, the grid's own; Norm 200
+/// on #3144, 7646521242, item 4: if the full sweep caps any step, the
+/// whole path goes back to 1°).
+pub const PATH_TENTHS: i32 = 20;
 /// A contact deeper than this, mm, pulls more microphone cable over the
 /// desk's edge (the frozen page's; the checks' surface depth).
 pub const DEEP_MM: f64 = 0.3;
@@ -56,6 +57,30 @@ const EDGE_GAP_MM: f64 = 0.5;
 const GIVE_BACK_GAP_MM: f64 = 0.1;
 const PULL_MIN_MM: f64 = 2.0;
 const PULLS: usize = 8;
+
+/// The undamped step's fallbacks from the exact matrix (it was not
+/// definite) to the step matrix, over the solves of a path.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fallbacks {
+    /// Solves (each rest solve of each step, the multiplier rounds and the
+    /// desk-edge legs counted apart).
+    pub solves: usize,
+    /// Solves with at least one fallback.
+    pub with: usize,
+    /// Fallbacks in all.
+    pub total: usize,
+    /// The most in one solve.
+    pub most: usize,
+}
+
+impl Fallbacks {
+    pub(crate) fn add(&mut self, n: usize) {
+        self.solves += 1;
+        self.with += usize::from(n > 0);
+        self.total += n;
+        self.most = self.most.max(n);
+    }
+}
 
 /// One cable's make: length, cross-section, bend limit and stiffness.
 #[derive(Debug, PartialEq)]
@@ -372,6 +397,13 @@ pub struct Rope {
     pub(crate) push: crate::rest::Push,
     /// Whether every solve on the way here came to rest.
     pub rested: bool,
+    /// How often the undamped step fell back from the exact matrix to the
+    /// step matrix on the way here (Norm 200 on #3144, 7647263626).
+    pub fallbacks: Fallbacks,
+    /// A shift of the far plug, mm: zero, except where the sweep's
+    /// sensitivity check moves the desk's edge (Norm 200 on #3144,
+    /// 7637319718 item 5).
+    pub far_shift: V3,
 }
 
 impl Rope {
@@ -401,11 +433,20 @@ impl Rope {
             held: Vec::new(),
             push: crate::rest::Push::new(),
             rested: true,
+            fallbacks: Fallbacks::default(),
+            far_shift: [0.0; 3],
             lam: 1e-3,
             th,
         };
         rope.shape = rope.lay(a, &rope.th);
         rope
+    }
+
+    /// Cable `which`'s far plug at the ends `e`, moved by [`Self::far_shift`].
+    pub fn far(&self, which: Which, e: &Ends) -> End {
+        let mut f = which.ends(e).1;
+        f.at = add(f.at, self.far_shift);
+        f
     }
 
     /// The far end's miss, mm.
@@ -684,6 +725,15 @@ impl Ropes {
     /// then brought to rest together.
     pub fn laid() -> Ropes {
         let s = State::SIX_DOWN;
+        let mut r = Ropes::page_laid();
+        r.run(&s, rest::HELD_CAP);
+        r
+    }
+
+    /// The cables laid new at 6 down by the frozen page's own laying
+    /// alone.
+    pub(crate) fn page_laid() -> Ropes {
+        let s = State::SIX_DOWN;
         let e = ends(&s);
         let mut r = Ropes(
             (Which::ALL.iter())
@@ -691,7 +741,6 @@ impl Ropes {
                 .collect(),
         );
         frozen::lay(&mut r, &s);
-        r.run(&s, rest::HELD_CAP);
         r
     }
 
@@ -726,9 +775,13 @@ impl Ropes {
     /// budget. If any solve does not come to rest, every cable is marked:
     /// the model can't show the state.
     pub fn run(&mut self, s: &State, cap: usize) {
+        self.run_until(s, cap, rest::Until::Rest);
+    }
+
+    fn run_until(&mut self, s: &State, cap: usize, until: rest::Until) {
         let mut left = cap;
         let mut go = |r: &mut Ropes, _: Leg| {
-            let (stop, used) = rest::rest(r, s, left, true);
+            let (stop, used) = rest::rest(r, s, left, until);
             left -= used;
             stop.at_rest()
         };
@@ -744,17 +797,27 @@ impl Ropes {
     /// One step of the path: friction takes hold where the cables touch
     /// the desk now; then they are laid at `s` and brought to rest.
     pub fn step(&mut self, s: &State, cap: usize) {
+        self.step_until(s, cap, rest::Until::Rest);
+    }
+
+    /// [`Self::step`] for a path step that is neither a held state nor a
+    /// grid node the path keeps: it stops by the looser rule.
+    pub fn step_near(&mut self, s: &State, cap: usize) {
+        self.step_until(s, cap, rest::Until::Near);
+    }
+
+    fn step_until(&mut self, s: &State, cap: usize, until: rest::Until) {
         for (_, rope) in &mut self.0 {
             rope.hold();
         }
         self.lay(s);
-        self.run(s, cap);
+        self.run_until(s, cap, until);
     }
 
     /// Exactly `iterations` more iterations at `s` with no stop (the
     /// sweep's convergence check).
     pub fn more(&mut self, s: &State, iterations: usize) {
-        rest::rest(self, s, iterations, false);
+        rest::rest(self, s, iterations, rest::Until::Count);
     }
 
     /// Whether every cable came to rest on every solve of the path.
@@ -834,7 +897,11 @@ impl Spare for Rope {
 
 impl Spare for Ropes {
     fn rope(&mut self) -> &mut Rope {
-        let i = self.0.iter().position(|(_, r)| r.make.spare > 0.0).unwrap_or(0);
+        let i = self
+            .0
+            .iter()
+            .position(|(_, r)| r.make.spare > 0.0)
+            .unwrap_or(0);
         &mut self.0[i].1
     }
     fn keep(&mut self) -> Vec<(Vec<f64>, f64)> {
@@ -882,7 +949,13 @@ struct Grid {
 /// The cables after grid point `g` (tenths, a multiple of the grid; 0 for
 /// the leg's start) of a leg whose grid is `up` and `down` from `start`,
 /// each path point `p` on the way solved with `step(ropes, p)` as needed.
-fn walk(start: &Ropes, up: &mut Vec<Ropes>, down: &mut Vec<Ropes>, g: i32, step: impl Fn(&mut Ropes, i32)) -> Ropes {
+fn walk(
+    start: &Ropes,
+    up: &mut Vec<Ropes>,
+    down: &mut Vec<Ropes>,
+    g: i32,
+    step: impl Fn(&mut Ropes, i32),
+) -> Ropes {
     if g == 0 {
         return start.clone();
     }
@@ -996,13 +1069,13 @@ fn rotated(mut r: Ropes, rot: i32) -> Ropes {
 /// the manual joints' legs, and the end settle.
 fn finish(mut r: Ropes, t: Tenths) -> Ropes {
     for p in steps(before(t.tilt), t.tilt) {
-        r.step(&held(t.rotation, p, 0, 0), rest::STEP_CAP);
+        r.step_near(&held(t.rotation, p, 0, 0), rest::STEP_CAP);
     }
     for g in steps(0, t.tube_joint) {
-        r.step(&held(t.rotation, t.tilt, g, 0), rest::STEP_CAP);
+        r.step_near(&held(t.rotation, t.tilt, g, 0), rest::STEP_CAP);
     }
     for g in steps(0, t.cradle_joint) {
-        r.step(&held(t.rotation, t.tilt, t.tube_joint, g), rest::STEP_CAP);
+        r.step_near(&held(t.rotation, t.tilt, t.tube_joint, g), rest::STEP_CAP);
     }
     r.step(&t.state(), rest::HELD_CAP);
     r
@@ -1033,8 +1106,9 @@ mod tests {
     fn legs_stop_short_then_reach() {
         assert_eq!(leg(0), Vec::<i32>::new());
         assert_eq!(leg(15), vec![15]);
-        assert_eq!(steps(0, 45), vec![10, 20, 30, 40, 45]);
-        assert_eq!(steps(40, 20), vec![30, 20]);
+        // 2° steps (Norm 200 on #3144, 7646521242, item 4).
+        assert_eq!(steps(0, 45), vec![20, 40, 45]);
+        assert_eq!(steps(60, 20), vec![40, 20]);
         assert_eq!(steps(0, -5), vec![-5]);
         assert_eq!(steps(3, 3), Vec::<i32>::new());
         assert_eq!(leg(20), vec![20]);

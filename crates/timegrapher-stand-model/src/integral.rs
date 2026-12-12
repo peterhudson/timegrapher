@@ -49,34 +49,21 @@ const GAUSS4: [(f64, f64); 4] = [
     (0.930_568_155_797_026_3, 0.173_927_422_568_726_93),
 ];
 
-/// Eight-point Gauss–Legendre on 0..1, across a flat core: each interval
-/// there ends where the depth's extent does, as a square root, so it
-/// takes more points than along.
+/// Eight-point Gauss–Legendre on 0..1.
 const GAUSS8: [(f64, f64); 8] = [
-    (0.019_855_071_751_231_912, 0.050_614_268_145_188_53),
-    (0.101_666_761_293_186_64, 0.111_190_517_226_687_21),
-    (0.237_233_795_041_835_5, 0.156_853_322_938_943_44),
-    (0.408_282_678_752_175_1, 0.181_341_891_689_180_83),
-    (0.591_717_321_247_824_8, 0.181_341_891_689_180_83),
-    (0.762_766_204_958_164_5, 0.156_853_322_938_943_44),
-    (0.898_333_238_706_813_4, 0.111_190_517_226_687_21),
-    (0.980_144_928_248_768_1, 0.050_614_268_145_188_53),
+    (0.019855071751231912, 0.05061426814518853),
+    (0.10166676129318664, 0.11119051722668721),
+    (0.2372337950418355, 0.15685332293894344),
+    (0.4082826787521751, 0.18134189168918083),
+    (0.5917173212478248, 0.18134189168918083),
+    (0.7627662049581645, 0.15685332293894344),
+    (0.8983332387068134, 0.11119051722668721),
+    (0.9801449282487681, 0.05061426814518853),
 ];
 
-/// Ten-point Gauss–Legendre on 0..1.
-const GAUSS10: [(f64, f64); 10] = [
-    (0.013046735741414128, 0.03333567215434407),
-    (0.06746831665550773, 0.0747256745752902),
-    (0.16029521585048778, 0.109543181257991),
-    (0.2833023029353764, 0.13463335965499826),
-    (0.4255628305091844, 0.1477621123573764),
-    (0.5744371694908156, 0.1477621123573764),
-    (0.7166976970646236, 0.13463335965499826),
-    (0.8397047841495122, 0.109543181257991),
-    (0.9325316833444923, 0.0747256745752902),
-    (0.9869532642585859, 0.03333567215434407),
-];
-/// Sixteen-point Gauss–Legendre on 0..1.
+/// Sixteen-point Gauss–Legendre on 0..1, across a flat core: each
+/// interval there ends where the depth's extent does, as a square root,
+/// and fewer points let the energy jump as breakpoints come and go.
 const GAUSS16: [(f64, f64); 16] = [
     (0.005299532504175031, 0.013576229705877088),
     (0.0277124884633837, 0.031126761969323728),
@@ -111,9 +98,14 @@ pub(crate) struct Node {
 /// The points that integrate max(0, c − sd)² and its slopes over the
 /// piece `own` against the thing `m`: only where the depth is positive.
 pub(crate) fn integrate(own: &Core, m: &Meet, c: f64) -> Vec<Node> {
-    let along: &[(f64, f64)] = match std::env::var("DBG_ALONG").ok().as_deref() { Some("10") => &GAUSS10, Some("16") => &GAUSS16, _ => &GAUSS4 };
-    let across: &[(f64, f64)] = match std::env::var("DBG_ACROSS").ok().as_deref() { Some("10") => &GAUSS10, Some("8") => &GAUSS8, _ => &GAUSS16 };
-    rule(own, m, c, along, across)
+    rule(own, m, c, &GAUSS8, &GAUSS16)
+}
+
+/// Fewer points for the step's model, each a row: four along and four
+/// across. The model needs the curvature only roughly; the energy and its
+/// slope take [`integrate`]'s.
+pub(crate) fn model_points(own: &Core, m: &Meet, c: f64) -> Vec<Node> {
+    rule(own, m, c, &GAUSS4, &GAUSS4)
 }
 
 fn rule(own: &Core, m: &Meet, c: f64, along: &[(f64, f64)], across: &[(f64, f64)]) -> Vec<Node> {
@@ -125,24 +117,17 @@ fn rule(own: &Core, m: &Meet, c: f64, along: &[(f64, f64)], across: &[(f64, f64)
         let (sd, z, n) = distance(y, m);
         let d = c - sd;
         if d > 0.0 && q > 0.0 {
-            out.push(Node { q: q / area, d, y, z, n });
+            out.push(Node {
+                q: q / area,
+                d,
+                y,
+                z,
+                n,
+            });
         }
     };
-    let lines = cuts(own, m);
+    let cells = parts(own, m);
     if flat {
-        let mut cells = vec![vec![[0.0, -1.0], [1.0, -1.0], [1.0, 1.0], [0.0, 1.0]]];
-        for l in &lines {
-            let mut next = Vec::with_capacity(cells.len() + 1);
-            for cell in cells {
-                for side in [1.0, -1.0] {
-                    let part = clip(&cell, [side * l[0], side * l[1], side * l[2]]);
-                    if part.len() >= 3 && area_of(&part) > CELL_FLOOR {
-                        next.push(part);
-                    }
-                }
-            }
-            cells = next;
-        }
         for cell in &cells {
             match shape(own, m, cell) {
                 Cell::Affine(sd) => {
@@ -162,27 +147,15 @@ fn rule(own: &Core, m: &Meet, c: f64, along: &[(f64, f64)], across: &[(f64, f64)
                         }
                     }
                 }
-                Cell::Quadratic(e) => quadratic_cell(cell, &e, c, along, across, &mut |t, u, w| node(t, u, w, &mut out)),
+                Cell::Quadratic(e) => quadratic_cell(cell, &e, c, along, across, &mut |t, u, w| {
+                    node(t, u, w, &mut out)
+                }),
             }
         }
     } else {
-        let mut ts: Vec<f64> = vec![0.0, 1.0];
-        for l in &lines {
-            if l[1] != 0.0 {
-                let t = -l[0] / l[1];
-                if t > 0.0 && t < 1.0 {
-                    ts.push(t);
-                }
-            }
-        }
-        ts.sort_by(f64::total_cmp);
-        for w in ts.windows(2) {
-            let (t0, t1) = (w[0], w[1]);
-            if t1 - t0 <= SPAN_FLOOR {
-                continue;
-            }
-            let seg = vec![[t0, 0.0], [t1, 0.0]];
-            match shape(own, m, &seg) {
+        for seg in &cells {
+            let (t0, t1) = (seg[0][0], seg[1][0]);
+            match shape(own, m, seg) {
                 Cell::Affine(sd) => {
                     // c − sd ≥ 0 on part of the interval: two Gauss points
                     // there, exact for the cubic it carries.
@@ -215,12 +188,54 @@ fn rule(own: &Core, m: &Meet, c: f64, along: &[(f64, f64)], across: &[(f64, f64)
     out
 }
 
+/// The pieces of the piece's (t, u) domain on which the distance to the
+/// thing keeps one formula: polygons for a flat piece, spans of t (two
+/// corners at u = 0) for a round one.
+fn parts(own: &Core, m: &Meet) -> Vec<Vec<[f64; 2]>> {
+    let lines = cuts(own, m);
+    if own.reach > 0.0 {
+        let mut cells = vec![vec![[0.0, -1.0], [1.0, -1.0], [1.0, 1.0], [0.0, 1.0]]];
+        for l in &lines {
+            let mut next = Vec::with_capacity(cells.len() + 1);
+            for cell in cells {
+                for side in [1.0, -1.0] {
+                    let part = clip(&cell, [side * l[0], side * l[1], side * l[2]]);
+                    if part.len() >= 3 && area_of(&part) > CELL_FLOOR {
+                        next.push(part);
+                    }
+                }
+            }
+            cells = next;
+        }
+        cells
+    } else {
+        let mut ts: Vec<f64> = vec![0.0, 1.0];
+        for l in &lines {
+            if l[1] != 0.0 {
+                let t = -l[0] / l[1];
+                if t > 0.0 && t < 1.0 {
+                    ts.push(t);
+                }
+            }
+        }
+        ts.sort_by(f64::total_cmp);
+        ts.windows(2)
+            .filter(|w| w[1] - w[0] > SPAN_FLOOR)
+            .map(|w| vec![[w[0], 0.0], [w[1], 0.0]])
+            .collect()
+    }
+}
+
 /// The lines across which the distance from the core point y(t, u) to
 /// the thing changes formula.
 fn cuts(own: &Core, m: &Meet) -> Vec<Line> {
     // An affine function g·y + h of the core point, as a line in (t, u).
     let line = |g: V3, h: f64| -> Line {
-        [dot(g, own.a) + h, dot(g, sub(own.b, own.a)), dot(g, mul(own.w, own.reach))]
+        [
+            dot(g, own.a) + h,
+            dot(g, sub(own.b, own.a)),
+            dot(g, mul(own.w, own.reach)),
+        ]
     };
     let segment = |p: V3, q: V3| -> Vec<Line> {
         let d = sub(q, p);
@@ -279,20 +294,37 @@ enum Cell {
 fn shape(own: &Core, m: &Meet, cell: &[P2]) -> Cell {
     let pts: Vec<P2> = if cell.len() == 2 {
         let (a, b) = (cell[0][0], cell[1][0]);
-        [0.25, 0.5, 0.75].iter().map(|x| [a + (b - a) * x, 0.0]).collect()
+        [0.25, 0.5, 0.75]
+            .iter()
+            .map(|x| [a + (b - a) * x, 0.0])
+            .collect()
     } else {
         // The cell's largest fan triangle, so the three points are well
         // apart.
         let k = (1..cell.len() - 1)
-            .max_by(|&i, &j| tri_area(cell[0], cell[i], cell[i + 1]).total_cmp(&tri_area(cell[0], cell[j], cell[j + 1])))
+            .max_by(|&i, &j| {
+                tri_area(cell[0], cell[i], cell[i + 1]).total_cmp(&tri_area(
+                    cell[0],
+                    cell[j],
+                    cell[j + 1],
+                ))
+            })
             .unwrap_or(1);
         let (a, b, c) = (cell[0], cell[k], cell[k + 1]);
         [(4.0, 1.0, 1.0), (1.0, 4.0, 1.0), (1.0, 1.0, 4.0)]
             .iter()
-            .map(|(x, y, z)| [(x * a[0] + y * b[0] + z * c[0]) / 6.0, (x * a[1] + y * b[1] + z * c[1]) / 6.0])
+            .map(|(x, y, z)| {
+                [
+                    (x * a[0] + y * b[0] + z * c[0]) / 6.0,
+                    (x * a[1] + y * b[1] + z * c[1]) / 6.0,
+                ]
+            })
             .collect()
     };
-    let at: Vec<(f64, V3, V3)> = pts.iter().map(|p| distance(own.at(p[0], p[1]), m)).collect();
+    let at: Vec<(f64, V3, V3)> = pts
+        .iter()
+        .map(|p| distance(own.at(p[0], p[1]), m))
+        .collect();
     let affine = match *m {
         Meet::Desk => true,
         // Inside, or in one face's region (the slope the same at all
@@ -319,15 +351,13 @@ fn shape(own: &Core, m: &Meet, cell: &[P2]) -> Cell {
         return Cell::Affine(solve(at[0].0, at[1].0, at[2].0));
     }
     // E = y − z, affine per coordinate.
-    let mut e = [[0.0; 3]; 3];
-    for k in 0..3 {
-        let g: Vec<f64> = (0..3).map(|i| own.at(pts[i][0], pts[i][1])[k] - at[i].1[k]).collect();
-        let s = solve(g[0], g[1], g[2]);
-        e[0][k] = s[0];
-        e[1][k] = s[1];
-        e[2][k] = s[2];
-    }
-    Cell::Quadratic(e)
+    let cols = [0, 1, 2].map(|k| {
+        let g: Vec<f64> = (0..3)
+            .map(|i| own.at(pts[i][0], pts[i][1])[k] - at[i].1[k])
+            .collect();
+        solve(g[0], g[1], g[2])
+    });
+    Cell::Quadratic([0, 1, 2].map(|r| [0, 1, 2].map(|k| cols[k][r])))
 }
 
 /// Whether all three points' slopes agree (one face's region).
@@ -387,8 +417,19 @@ fn support(a: f64, b: f64, k: f64, c: f64, t0: f64, t1: f64) -> Vec<(f64, f64)> 
 
 /// A quadratic cell: across (u) between breakpoints, each interval's ends
 /// eased; along (t), the cell's slice split by [`support`].
-fn quadratic_cell(cell: &[P2], e: &[V3; 3], c: f64, along_rule: &[(f64, f64)], across: &[(f64, f64)], take: &mut impl FnMut(f64, f64, f64)) {
-    let (umin, umax) = cell.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
+fn quadratic_cell(
+    cell: &[P2],
+    e: &[V3; 3],
+    c: f64,
+    along_rule: &[(f64, f64)],
+    across: &[(f64, f64)],
+    take: &mut impl FnMut(f64, f64, f64),
+) {
+    let (umin, umax) = cell
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p[1]), hi.max(p[1]))
+        });
     let mut us: Vec<f64> = cell.iter().map(|p| p[1]).collect();
     let mut push = |u: f64| {
         if u > umin && u < umax {
@@ -398,7 +439,13 @@ fn quadratic_cell(cell: &[P2], e: &[V3; 3], c: f64, along_rule: &[(f64, f64)], a
     // Where the depth's extent across ends: the least sd² along t, a
     // quadratic in u, reaches c².
     let et2 = dot(e[1], e[1]);
-    let perp = |v: V3| if et2 > FLAT_FLOOR { sub(v, mul(e[1], dot(v, e[1]) / et2)) } else { v };
+    let perp = |v: V3| {
+        if et2 > FLAT_FLOOR {
+            sub(v, mul(e[1], dot(v, e[1]) / et2))
+        } else {
+            v
+        }
+    };
     let (p0, pu) = (perp(e[0]), perp(e[2]));
     for r in roots(dot(pu, pu), 2.0 * dot(p0, pu), dot(p0, p0) - c * c) {
         push(r);
@@ -408,7 +455,12 @@ fn quadratic_cell(cell: &[P2], e: &[V3; 3], c: f64, along_rule: &[(f64, f64)], a
     if pu2 > FLAT_FLOOR {
         let mid = -dot(p0, pu) / pu2;
         push(mid);
-        for u in graded(umin, umax, mid, ((dot(p0, p0) - dot(p0, pu).powi(2) / pu2).max(0.0) / pu2).sqrt()) {
+        for u in graded(
+            umin,
+            umax,
+            mid,
+            ((dot(p0, p0) - dot(p0, pu) * dot(p0, pu) / pu2).max(0.0) / pu2).sqrt(),
+        ) {
             push(u);
         }
     }
@@ -434,7 +486,9 @@ fn quadratic_cell(cell: &[P2], e: &[V3; 3], c: f64, along_rule: &[(f64, f64)], a
             // Eased: u = u0 + (u1 − u0)(3s² − 2s³).
             let u = u0 + (u1 - u0) * s * s * (3.0 - 2.0 * s);
             let du = (u1 - u0) * 6.0 * s * (1.0 - s) * ws;
-            let Some((t0, t1)) = slice(cell, u) else { continue };
+            let Some((t0, t1)) = slice(cell, u) else {
+                continue;
+            };
             let (a, b, k) = sd2_along(e, u);
             for (lo, hi) in support(a, b, k, c, t0, t1) {
                 for &(x, w) in along_rule {
@@ -523,7 +577,9 @@ fn tri_area(a: P2, b: P2, c: P2) -> f64 {
 }
 
 fn area_of(p: &[P2]) -> f64 {
-    (1..p.len() - 1).map(|k| tri_area(p[0], p[k], p[k + 1])).sum()
+    (1..p.len() - 1)
+        .map(|k| tri_area(p[0], p[k], p[k + 1]))
+        .sum()
 }
 
 #[cfg(test)]
@@ -532,7 +588,9 @@ mod tests {
     use crate::geom::{cross, len};
 
     fn spread(seed: &mut u64) -> f64 {
-        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((*seed >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0
     }
 
@@ -544,7 +602,12 @@ mod tests {
         let a = v3(seed, 3.0);
         let b = add(a, v3(seed, 4.0));
         let w0 = cross(sub(b, a), v3(seed, 1.0));
-        Core { a, b, w: mul(w0, 1.0 / len(w0)), reach: if flat { 2.0 } else { 0.0 } }
+        Core {
+            a,
+            b,
+            w: mul(w0, 1.0 / len(w0)),
+            reach: if flat { 2.0 } else { 0.0 },
+        }
     }
 
     fn meets(seed: &mut u64) -> Vec<Meet> {
@@ -554,10 +617,25 @@ mod tests {
         let ey = mul(t0, 1.0 / len(t0));
         vec![
             Meet::Desk,
-            Meet::Axis { a: v3(seed, 6.0), b: v3(seed, 6.0), r: 1.0 },
-            Meet::Inner { c: v3(seed, 4.0), axes: [ex, ey, cross(ex, ey)], half: [2.0, 1.5, 3.0], r: 1.0 },
-            Meet::Piece { core: core(seed, false), r: 1.0 },
-            Meet::Piece { core: core(seed, true), r: 1.0 },
+            Meet::Axis {
+                a: v3(seed, 6.0),
+                b: v3(seed, 6.0),
+                r: 1.0,
+            },
+            Meet::Inner {
+                c: v3(seed, 4.0),
+                axes: [ex, ey, cross(ex, ey)],
+                half: [2.0, 1.5, 3.0],
+                r: 1.0,
+            },
+            Meet::Piece {
+                core: core(seed, false),
+                r: 1.0,
+            },
+            Meet::Piece {
+                core: core(seed, true),
+                r: 1.0,
+            },
         ]
     }
 
@@ -581,7 +659,11 @@ mod tests {
             let line = |u: f64| {
                 simpson(n, |t| {
                     let d = c - distance(own.at(t, u), m).0;
-                    if d > 0.0 { d * d } else { 0.0 }
+                    if d > 0.0 {
+                        d * d
+                    } else {
+                        0.0
+                    }
                 })
             };
             if own.reach > 0.0 {
@@ -613,11 +695,20 @@ mod tests {
                 if want <= 1e-6 {
                     continue;
                 }
+                // The oracle's own error estimate stays small, so the slack
+                // it grants is small too (Norm 200, 7646034807).
+                assert!(
+                    slack < 1e-4 * want,
+                    "case {case} {m:?}: the oracle's estimate {slack} of {want}"
+                );
                 touching += 1;
                 let got = integral(&own, &m, c);
                 let err = ((got - want).abs() - slack).max(0.0) / want;
                 if err > worst.0 {
-                    worst = (err, format!("case {case} {m:?}: {got} vs {want} own {own:?}"));
+                    worst = (
+                        err,
+                        format!("case {case} {m:?}: {got} vs {want} own {own:?}"),
+                    );
                 }
             }
         }
@@ -648,8 +739,13 @@ mod tests {
                 for k in 0..3 {
                     let mut e = [0.0; 3];
                     e[k] = h;
-                    let moved = |sg: f64| Core { a: add(own.a, mul(e, sg)), b: add(own.b, mul(e, sg)), ..own };
-                    let num = (integral(&moved(1.0), &m, c) - integral(&moved(-1.0), &m, c)) / (2.0 * h);
+                    let moved = |sg: f64| Core {
+                        a: add(own.a, mul(e, sg)),
+                        b: add(own.b, mul(e, sg)),
+                        ..own
+                    };
+                    let num =
+                        (integral(&moved(1.0), &m, c) - integral(&moved(-1.0), &m, c)) / (2.0 * h);
                     let mine: f64 = nodes.iter().map(|n| -2.0 * n.q * n.d * n.n[k]).sum();
                     let err = (num - mine).abs() / num.abs().max(base);
                     if err > worst.0 {
@@ -660,27 +756,125 @@ mod tests {
         }
         assert!(worst.0 <= 1e-5, "worst {worst:?}");
     }
-}
 
-#[cfg(test)]
-mod dbg_smooth {
-    use super::*;
+    /// The integral is smooth as the piece moves, so the solver's fine
+    /// energy tests can read it: the second difference scales as h², and
+    /// what doesn't (breakpoints coming and going) stays under 1e-8 of
+    /// the integral.
     #[test]
-    fn dbg() {
-        let own = Core { a: [-0.027841300108025102, 1.309994041019049, 2.4687287771826023], b: [-3.6209767179806747, 2.356407322016513, 2.4652732006653464], w: [0.18818277518247525, 0.6437255776109441, -0.7417577932546977], reach: 2.0 };
-        let m = Meet::Piece { core: Core { a: [-2.270176827905016, 0.6022426815791846, 2.723506903023213], b: [-0.9882559295925537, -1.2019345137224295, -1.1389569125613788], w: [-0.7184280629197733, -0.6904991710139, 0.08409526287763774], reach: 0.0 }, r: 1.0 };
-        let f = |x: f64| integrate(&Core { a: add(own.a, [x, 0.0, 0.0]), b: add(own.b, [x, 0.0, 0.0]), ..own }, &m, 1.5);
-        let h = 1e-5;
-        let mut prev = Vec::new();
-        for i in 0..60 {
-            let x = i as f64 * h;
-            let n = f(x);
-            let v: f64 = n.iter().map(|n| n.q * n.d * n.d).sum();
-            prev.push((v, n.len()));
+    fn the_integral_is_smooth_as_the_piece_moves() {
+        let mut seed = 9;
+        let mut worst = 0.0_f64;
+        for case in 0..24 {
+            let own = core(&mut seed, case % 2 == 0);
+            for m in meets(&mut seed) {
+                let f = |x: f64| {
+                    integral(
+                        &Core {
+                            a: add(own.a, [x, 0.0, 0.0]),
+                            b: add(own.b, [x, 0.0, 0.0]),
+                            ..own
+                        },
+                        &m,
+                        1.5,
+                    )
+                };
+                let base = f(0.0);
+                if base < 1e-6 {
+                    continue;
+                }
+                for i in 0..40 {
+                    let x = i as f64 * 3.1e-5;
+                    let d2 = |h: f64| f(x + h) - 2.0 * f(x) + f(x - h);
+                    worst = worst.max((d2(2e-5) - 4.0 * d2(1e-5)).abs() / base);
+                }
+            }
         }
-        for i in 1..59 {
-            let d2 = prev[i + 1].0 - 2.0 * prev[i].0 + prev[i - 1].0;
-            eprintln!("i {i} v {:.15} nodes {} d2 {:e}", prev[i].0, prev[i].1, d2 / prev[i].0);
+        assert!(worst <= 1e-8, "worst {worst:e}");
+    }
+
+    /// Where a breakpoint of the rule appears or goes (the cells or their
+    /// breakpoints change), the integral does not jump: over each change
+    /// found along a move of the piece, pinned down to a few ulps, the two
+    /// sides differ by at most 1e-12 × max(|I|, 1) of that integral I
+    /// (Norm 200, 7646034807; the bound from 7648807459: panel edges move
+    /// the rule's truncation error by that much, and the sweep's contact
+    /// share s ≤ 0.1 carries it to 1e-13 of the whole energy).
+    #[test]
+    fn a_breakpoint_coming_or_going_does_not_jump() {
+        let mut seed = 13;
+        let (mut changes, mut worst) = (0, 0.0_f64);
+        for case in 0..12 {
+            let own = core(&mut seed, case % 2 == 0);
+            let dir = v3(&mut seed, 1.0);
+            for m in meets(&mut seed) {
+                let at = |x: f64| Core {
+                    a: add(own.a, mul(dir, x)),
+                    b: add(own.b, mul(dir, x)),
+                    ..own
+                };
+                let count = |x: f64| parts(&at(x), &m).len();
+                let f = |x: f64| integral(&at(x), &m, 1.5);
+                let n = 100;
+                let counts: Vec<usize> =
+                    (0..=n).map(|i| count(i as f64 / n as f64 - 0.5)).collect();
+                for i in 0..n {
+                    let (mut lo, mut hi) =
+                        (i as f64 / n as f64 - 0.5, (i + 1) as f64 / n as f64 - 0.5);
+                    let (clo, chi) = (counts[i], counts[i + 1]);
+                    if clo == chi {
+                        continue;
+                    }
+                    for _ in 0..60 {
+                        let mid = 0.5 * (lo + hi);
+                        if count(mid) == clo {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    changes += 1;
+                    let (elo, ehi) = (f(lo), f(hi));
+                    worst = worst.max((ehi - elo).abs() / elo.abs().max(1.0));
+                }
+            }
         }
+        assert!(changes > 10, "only {changes} changes found");
+        assert!(worst <= 1e-12, "worst jump {worst:e} of max(|I|, 1)");
+    }
+
+    /// The worst case of the oracle check (a round core against a flat
+    /// piece, two cores crossing), against Simpson on 2 × 10⁷ points: the
+    /// rule agrees to 12 digits (Norm 200, 7646034807). Long: run with
+    /// `--ignored` in release.
+    #[test]
+    #[ignore = "long (2 × 10⁷ points): run with --ignored in release"]
+    fn the_worst_case_agrees_to_twelve_digits() {
+        let own = Core {
+            a: [-2.695720124587311, -1.356181810738253, 0.47078149392820445],
+            b: [0.4070330111405607, 2.4798963306766533, 0.497746549225736],
+            w: [0.0; 3],
+            reach: 0.0,
+        };
+        let m = Meet::Piece {
+            core: Core {
+                a: [-1.4554211885921757, 0.6072818739639023, 1.4006706329250378],
+                b: [0.3434919872658535, -0.6211898379804366, -2.083406314123317],
+                w: [0.5629867775455758, -0.6441446198335906, 0.5178065247254879],
+                reach: 2.0,
+            },
+            r: 1.0,
+        };
+        let c = 1.5;
+        let want = simpson(20_000_000, |t| {
+            let d = c - distance(own.at(t, 0.0), &m).0;
+            if d > 0.0 {
+                d * d
+            } else {
+                0.0
+            }
+        });
+        let got = integral(&own, &m, c);
+        assert!((got - want).abs() <= 1e-12 * want, "{got} against {want}");
     }
 }

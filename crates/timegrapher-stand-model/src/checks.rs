@@ -5,8 +5,9 @@
 
 use crate::cables::{ends, obstacles, Obstacles, Solved, Which, POINTS};
 use crate::contact::{self, Other};
-use crate::geom::{len, sub, V3};
+use crate::geom::{len, mul, sub, unit, V3};
 use crate::parts::Model;
+use crate::pose::State;
 use crate::topology::{self, Word};
 
 /// The most a cable's end may miss its plug, mm, at both ends of each
@@ -26,6 +27,18 @@ pub const SNAP_PART_FACTOR: f64 = 1.5;
 pub const SETTLE_ITERATIONS: usize = 30;
 /// ... move no checked point more than this, mm.
 pub const SETTLE_MM: f64 = 0.1;
+
+/// The sensitivity check (Norm 200 on #3144, 7637319718 item 5): the desk's
+/// edge moved by this many mm, and separately each angle of the held state
+/// by this many degrees, ...
+pub const NUDGE: f64 = 1e-6;
+/// ... moves no checked point more than this, mm, against the same
+/// cables run the same iterations unmoved. More is a fork in the cable's
+/// shape: the state can't be shown.
+pub const SENSITIVITY_MM: f64 = 0.01;
+/// The iterations each side runs: the exact Newton step meets a change
+/// this small in one or two.
+pub const SENSITIVITY_ITERATIONS: usize = 4;
 
 /// The most any joint may bend past its limit, as a share of the limit
 /// (Norm 200 on #3144, 7642675603: the limit is a stiff cubic, not a wall).
@@ -133,7 +146,7 @@ pub fn check(model: &Model, cables: &Solved) -> Report {
     let mut bend_over = [0.0; 3];
     for (which, rope) in &cables.ropes.0 {
         bend_over[*which as usize] = rope.bend_over();
-        let (_, far) = which.ends(&e);
+        let far = rope.far(*which, &e);
         let i = *which as usize;
         plug_gap_mm[i] = len(sub(rope.shape.p[POINTS - 1], far.at));
         rested[i] = rope.rested;
@@ -148,7 +161,10 @@ pub fn check(model: &Model, cables: &Solved) -> Report {
         at: cables.at,
         ropes: more,
     };
-    let (a, b) = (topology::checked(cables, faded_from), topology::checked(&after, faded_from));
+    let (a, b) = (
+        topology::checked(cables, faded_from),
+        topology::checked(&after, faded_from),
+    );
     let settle_mm = [0, 1, 2].map(|i| largest_move(a[i], b[i]));
     let (deepest, depth_mm) = deepest(cables, &o);
     Report {
@@ -162,6 +178,53 @@ pub fn check(model: &Model, cables: &Solved) -> Report {
         nan,
         bend_over,
     }
+}
+
+/// The sensitivity of `cables` with the microphone cable's run from
+/// piece `faded` left out: for each nudge (the desk's edge, then each of
+/// the four angles), how far its checked points move, mm, from the same
+/// cables run [`SENSITIVITY_ITERATIONS`] iterations unnudged.
+pub fn sensitivity(cables: &Solved, faded: usize) -> [(&'static str, f64); 5] {
+    let s = cables.at.state();
+    let run = |ropes: &mut crate::cables::Ropes, at: &State| {
+        ropes.more(at, SENSITIVITY_ITERATIONS);
+    };
+    let mut base = cables.ropes.clone();
+    run(&mut base, &s);
+    let base = Solved {
+        at: cables.at,
+        ropes: base,
+    };
+    let a = topology::checked(&base, faded);
+    let moved = |ropes: crate::cables::Ropes| {
+        let after = Solved {
+            at: cables.at,
+            ropes,
+        };
+        let b = topology::checked(&after, faded);
+        (0..3).fold(0.0_f64, |m, i| m.max(largest_move(a[i], b[i])))
+    };
+    let desk = {
+        let mut r = cables.ropes.clone();
+        let out = ends(&s).desk.out;
+        r.0[Which::Microphone as usize].1.far_shift = mul(unit(out), NUDGE);
+        run(&mut r, &s);
+        moved(r)
+    };
+    let angle = |f: fn(&mut State)| {
+        let mut at = s;
+        f(&mut at);
+        let mut r = cables.ropes.clone();
+        run(&mut r, &at);
+        moved(r)
+    };
+    [
+        ("desk edge", desk),
+        ("rotation", angle(|t| t.rotation_deg += NUDGE)),
+        ("tilt", angle(|t| t.tilt_deg += NUDGE)),
+        ("tube joint", angle(|t| t.tube_joint_deg += NUDGE)),
+        ("cradle joint", angle(|t| t.cradle_joint_deg += NUDGE)),
+    ]
 }
 
 /// The largest distance between matching points of `a` and `b`, mm.
