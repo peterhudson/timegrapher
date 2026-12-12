@@ -1295,6 +1295,13 @@ pub fn iso_info(c: &crate::steadiness::IsochronismCurve, walk: bool) -> Vec<Stri
     ]
 }
 
+#[path = "steady_views_positions.rs"]
+mod positions;
+pub use positions::{
+    iso_position_hover, iso_position_info, iso_position_key, ISO_BY_POSITION, ISO_POSITIONS_ABOUT,
+    ISO_POSITIONS_NONE, ISO_POSITIONS_WALK, ISO_WALK_BY_POSITION,
+};
+
 #[cfg(test)]
 mod tests {
     #[test]

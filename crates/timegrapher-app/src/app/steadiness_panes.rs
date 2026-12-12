@@ -1,7 +1,7 @@
 //! The Steadiness and Isochronism panes: their settings, jobs and drawing.
 
 use super::*;
-use timegrapher_core::steadiness::{IsoShort, IsochronismCurve};
+use timegrapher_core::steadiness::{IsoShort, IsochronismCurve, PositionIsochronism};
 use timegrapher_core::walk::IsochronismWalk;
 
 impl TimegrapherApp {
@@ -161,18 +161,34 @@ impl TimegrapherApp {
         Result<&IsochronismCurve, IsoShort>,
         Option<&IsochronismWalk>,
     )> {
-        let tests = self
-            .bench
-            .results
-            .steady
-            .as_ref()
-            .map(|s| (&s.1.report, s.1.upto_s));
-        let alone = self.bench.results.bg.isochronism.as_ref().map(|i| &i.1);
-        if let Some(a) = alone.filter(|a| tests.is_none_or(|(_, u)| a.upto_s > u)) {
-            return Some((a.isochronism.as_ref().map_err(|s| *s), a.walk.as_ref()));
+        Some(match self.iso_newest()? {
+            Ok(a) => (a.isochronism.as_ref().map_err(|s| *s), a.walk.as_ref()),
+            Err(t) => (
+                t.report.isochronism.as_ref().map_err(|s| *s),
+                t.report.walk.as_ref(),
+            ),
+        })
+    }
+
+    /// Each position's isochronism on show, from the same answer as
+    /// [`Self::isochronism_shown`]: only for a run-down turned through
+    /// positions on a stand (#3062).
+    pub(super) fn iso_positions_shown(&self) -> Option<&[PositionIsochronism]> {
+        match self.iso_newest()? {
+            Ok(a) => a.by_position.as_deref(),
+            Err(t) => t.by_position.as_deref(),
         }
-        let (r, _) = tests?;
-        Some((r.isochronism.as_ref().map_err(|s| *s), r.walk.as_ref()))
+    }
+
+    /// The newer answer holding the isochronism: the one read alone, else
+    /// the whole check's.
+    fn iso_newest(&self) -> Option<Result<&steady::IsochronismAlone, &steady::Steadiness>> {
+        let tests = self.bench.results.steady.as_ref().map(|s| &s.1);
+        let alone = self.bench.results.bg.isochronism.as_ref().map(|i| &i.1);
+        match alone.filter(|a| tests.is_none_or(|t| a.upto_s > t.upto_s)) {
+            Some(a) => Some(Ok(a)),
+            None => tests.map(Err),
+        }
     }
 
     /// Drop the steadiness answers and the run under way read before the
@@ -250,7 +266,7 @@ impl TimegrapherApp {
                     h.tests = h.job.take();
                 }
                 Ok(steady::Answer::Isochronism(i)) => {
-                    self.bench.results.bg.isochronism = Some((*rev, i));
+                    self.bench.results.bg.isochronism = Some((*rev, *i));
                     self.bench.results.steady_job = None;
                     let h = &mut self.bench.results.steady_heard;
                     h.isochronism = h.job.take();
@@ -268,8 +284,16 @@ impl TimegrapherApp {
         let clock = Self::rate_clock(&self.bench.take.take_clock).cloned();
         let joined = !self.bench.session.stretches().is_empty();
         let need = self.steady_need(ctx.cumulative_pass_nr());
+        // A run-down's visits, read once they are known: an answer read
+        // before a kept run's results were opened is read again (#3062).
+        let visits = self.reserve_visits().map(<[_]>::to_vec);
+        let cycled = self.iso_newest().map(|n| match n {
+            Ok(a) => a.by_position.is_some(),
+            Err(t) => t.by_position.is_some(),
+        });
         let due = match self.steady_upto(need) {
             None => true,
+            Some(_) if cycled.is_some_and(|c| c != visits.is_some()) => true,
             Some(u) if self.running() => heard - u >= steady::RERUN_S,
             Some(u) => heard - u > 1.0,
         };
@@ -286,8 +310,15 @@ impl TimegrapherApp {
                 let stage = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
                 self.bench.results.steady_work = (stage.clone(), std::time::Instant::now());
                 std::thread::spawn(move || {
-                    let mut a =
-                        steady::compute_for(need, &log, &breaks, wheels, clock.as_ref(), &stage);
+                    let mut a = steady::compute_for(
+                        need,
+                        &log,
+                        &breaks,
+                        wheels,
+                        clock.as_ref(),
+                        visits.as_deref(),
+                        &stage,
+                    );
                     match &mut a {
                         steady::Answer::Tests(s) => {
                             s.meshes = meshes;
@@ -473,6 +504,23 @@ impl TimegrapherApp {
     pub(super) fn isochronism_pane(&mut self, ui: &mut egui::Ui) {
         self.update_steady(ui.ctx());
         let pal = theme::pal(ui);
+        if let Some(read) = self.iso_positions_shown() {
+            let rows: Vec<_> = read
+                .iter()
+                .map(|r| isochronism::positions::PositionRow {
+                    name: Position::from_name(&r.position).map_or_else(
+                        || r.position.clone(),
+                        |p| p.name_in(self.position_names).to_string(),
+                    ),
+                    read: r,
+                    walk: r
+                        .walk
+                        .as_ref()
+                        .and_then(timegrapher_core::steady_views::walk_view),
+                })
+                .collect();
+            return isochronism::positions::ui(ui, &rows, self.bench.panes_view.iso_view);
+        }
         match self.isochronism_shown() {
             Some((curve, walk)) => {
                 let walk = walk.and_then(timegrapher_core::steady_views::walk_view);

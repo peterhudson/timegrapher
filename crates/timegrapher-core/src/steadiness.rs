@@ -2858,6 +2858,7 @@ pub use readings::{isochronism_alone, IsoRead, IsoShort};
 
 #[path = "steadiness_positions.rs"]
 mod by_position;
+pub use by_position::{isochronism_by_position, PositionIsochronism};
 
 #[cfg(test)]
 mod window_grid_tests {

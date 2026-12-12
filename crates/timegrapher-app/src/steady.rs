@@ -23,7 +23,10 @@ use timegrapher_core::longrun;
 use timegrapher_core::longterm::{Fold, Grid, LongConfig, Search};
 use timegrapher_core::period_ticks::{self, period_tick_label, period_ticks};
 use timegrapher_core::periodicity::{default_wheels, reference_lines, Wheel};
-use timegrapher_core::steadiness::{self, Config, Report, SeriesCheck, SeriesKind};
+use timegrapher_core::power_reserve::Visit;
+use timegrapher_core::steadiness::{
+    self, Config, PositionIsochronism, Report, SeriesCheck, SeriesKind,
+};
 use timegrapher_core::steady_views::{self, FoldFrom};
 use timegrapher_core::stream::BeatLog;
 
@@ -245,6 +248,11 @@ pub struct Steadiness {
     /// when they are read again count these, not the sound (Norm on
     /// #2451). The whole log unless the run says otherwise.
     pub heard_s: f64,
+    /// A run-down turned through positions on a stand: each position's
+    /// isochronism from its own readings (core
+    /// [`steadiness::isochronism_by_position`], #3062); `None` for any
+    /// other take.
+    pub by_position: Option<Vec<PositionIsochronism>>,
 }
 
 /// The breaks a reading of `log` is cut at: those the take lists
@@ -365,38 +373,49 @@ pub struct IsochronismAlone {
     pub upto_s: f64,
     /// Seconds of beats heard in what it read, as [`Steadiness::heard_s`].
     pub heard_s: f64,
+    /// Each position's, as [`Steadiness::by_position`].
+    pub by_position: Option<Vec<PositionIsochronism>>,
 }
 
 /// What a run read, for what was [`Need`]ed.
 pub enum Answer {
     Tests(Box<Steadiness>),
-    Isochronism(IsochronismAlone),
+    Isochronism(Box<IsochronismAlone>),
 }
 
 /// What `need` wants of `log`, as [`compute_with`] reads it; the
-/// isochronism alone without the long-run analysis or the tests.
+/// isochronism alone without the long-run analysis or the tests. Given the
+/// `visits` of a run-down turned through positions (audio seconds of the
+/// take), each position's isochronism is read beside it, on the same log,
+/// clock and breaks ([`steadiness::isochronism_by_position`]).
 pub fn compute_for(
     need: Need,
     log: &BeatLog,
     breaks: &[timegrapher_core::breaks::Break],
     wheels: Option<Vec<Wheel>>,
     clock: Option<&timegrapher_core::clock::ClockFit>,
+    visits: Option<&[Visit]>,
     stage: &std::sync::atomic::AtomicU8,
 ) -> Answer {
+    let by_position = || {
+        visits
+            .map(|v| steadiness::isochronism_by_position(log, clock, breaks, v, &Config::default()))
+    };
     if need > Need::Isochronism {
         let maps = need == Need::Maps;
-        return Answer::Tests(Box::new(compute_with(
-            log, breaks, wheels, clock, maps, stage,
-        )));
+        let mut tests = compute_with(log, breaks, wheels, clock, maps, stage);
+        tests.by_position = by_position();
+        return Answer::Tests(Box::new(tests));
     }
     stage.store(2, std::sync::atomic::Ordering::Relaxed);
     let (isochronism, walk) = steadiness::isochronism_alone(log, clock, breaks, &Config::default());
-    Answer::Isochronism(IsochronismAlone {
+    Answer::Isochronism(Box::new(IsochronismAlone {
         isochronism,
         walk,
         upto_s: log.duration_s,
         heard_s: log.duration_s,
-    })
+        by_position: by_position(),
+    }))
 }
 
 /// What a run of [`compute_with`] is doing, from the step it last stored.
@@ -473,6 +492,7 @@ pub fn compute_with(
         maps,
         upto_s: log.duration_s,
         heard_s: log.duration_s,
+        by_position: None,
     }
 }
 

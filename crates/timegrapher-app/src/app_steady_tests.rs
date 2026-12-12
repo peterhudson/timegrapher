@@ -769,6 +769,7 @@ fn a_new_average_over_waits_for_its_own_readings() {
             walk: None,
             upto_s: 1.0,
             heard_s: 1.0,
+            by_position: None,
         },
     ));
     app.bench.take.average_s *= 2.0;

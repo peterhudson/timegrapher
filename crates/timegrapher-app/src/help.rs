@@ -885,6 +885,13 @@ pub static ISOCHRONISM: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "- A ring marks the start, a large dot the end, and a ring each 12 hours. Hover a dot \
      for its time, amplitude and rate."
             .into(),
+        "## A Run-Down in Several Positions".into(),
+        "- A Power Reserve run cycled through positions on a stand draws one curve and one \
+     walk for each position, each from that position's own readings, on one amplitude axis."
+            .into(),
+        "- Each position has its own colour and marker, named in the key row under the plot. \
+     In the walk, each dot is one visit."
+            .into(),
     ])
 });
 

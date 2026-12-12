@@ -16,10 +16,6 @@
 //! No figure between positions is read: the curves side by side on one
 //! amplitude axis are the comparison.
 
-// The Isochronism panes read it per position in #3062's step A6; until
-// then it is called by its tests alone.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use super::readings::{curve_or_null, pane_config, series_readings};
 use super::*;
 use crate::power_reserve::Visit;
@@ -44,7 +40,7 @@ pub struct PositionIsochronism {
 /// from the run's `visits` (audio seconds of the take): positions in the
 /// order first measured. A visit with no time after its Settle measures
 /// nothing; the last visit, still open, runs to the take's end.
-pub(crate) fn isochronism_by_position(
+pub fn isochronism_by_position(
     log: &BeatLog,
     clock: Option<&ClockFit>,
     breaks: &[crate::breaks::Break],

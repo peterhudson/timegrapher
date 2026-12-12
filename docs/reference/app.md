@@ -1603,6 +1603,22 @@ needs the amplitude to fall
 through at least three 2° steps, which a run-down over some hours gives
 (a long run-down is one way; any take over a wide range of amplitude
 does).
+**By position** (#3062): a Power Reserve run cycled through positions on
+a stand, running or opened, is read one position at a time (core
+`steadiness::isochronism_by_position`): each position's curve from its
+own readings after each Settle, never joined to another's, and its walk
+with one dot for each visit. Both views draw every position on one plot
+over one amplitude axis, each in a colour and a marker of its own, its
+bins' bars or its visits joined in order in that colour; the title line
+says "Rate · one curve for each position" (or "one walk for each
+position, a dot for each visit"); there is no facts box and no figure
+that compares the positions. A key row under the plot names each
+position in your Position Names with its dots ("Dial Up (14)"), or says
+it has "no curve yet" or "no walk yet"; a dot's hover starts with its
+position; **i** gives each position's visits and its slope or why it has
+no curve. The run's visits come from its kept results, else its cycle so
+far; an answer read before the run's results were opened is read again
+once they are.
 A note on what it needs is behind the **?** in its toolbar. Until there are 5 minutes of beats in one position, the
 Steadiness and Isochronism tabs say so, with how much of the watch has
 been heard so far, never the silence or the stand's noise ("none heard so

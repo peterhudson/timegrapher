@@ -1,0 +1,470 @@
+//! The Isochronism pane for a run-down turned through positions on a stand
+//! (#3062 step A6): one Curve and one Walk for each position, from core's
+//! [`isochronism_by_position`](timegrapher_core::steadiness::isochronism_by_position),
+//! each position in a colour and a marker of its own, named in a key row
+//! under the plot and never on it (#1507), all on one amplitude axis
+//! shared by both views. Nothing compares the positions: the curves side
+//! by side are the comparison (Norm 175). Nothing is computed here.
+
+use super::{
+    axes, axis_names, chart_plot, curve_bounds, dot_at, info_open, info_panel, key_row_h, name_row,
+    note, room, shaped, walk_bounds, Frame, Span, View, GUTTER, GUTTER_PAD, HOVER_PX, THIN_ALPHA,
+};
+use crate::strength;
+use crate::theme;
+use eframe::egui::{self, Color32, Pos2, RichText, Stroke};
+use egui_plot::{Line, MarkerShape, PlotPoint, PlotTransform, Points};
+use timegrapher_core::figure_text::{fixed_text, true_minus};
+use timegrapher_core::steadiness::{AmplitudeBin, PositionIsochronism};
+use timegrapher_core::steady_views::{
+    iso_bin_hover, iso_position_hover, iso_position_info, iso_position_key, WalkView,
+    ISO_BY_POSITION, ISO_POSITIONS_ABOUT, ISO_POSITIONS_NONE, ISO_POSITIONS_WALK, ISO_TITLE,
+    ISO_WALK_BY_POSITION,
+};
+
+/// One position as the pane draws it: its name in the user's Position
+/// Names, core's reading, and its walk as core's card draws it.
+pub struct PositionRow<'a> {
+    pub name: String,
+    pub read: &'a PositionIsochronism,
+    pub walk: Option<WalkView>,
+}
+
+/// Each position's marker, in the order positions were first measured:
+/// with [`theme::position_series`], so no two positions look alike in
+/// colour or shape, colour never alone (the ten named positions at most).
+pub const MARKERS: [MarkerShape; 10] = [
+    MarkerShape::Circle,
+    MarkerShape::Square,
+    MarkerShape::Diamond,
+    MarkerShape::Up,
+    MarkerShape::Down,
+    MarkerShape::Cross,
+    MarkerShape::Plus,
+    MarkerShape::Asterisk,
+    MarkerShape::Left,
+    MarkerShape::Right,
+];
+
+/// The `i`th position's colour and marker.
+fn style(ui: &egui::Ui, i: usize) -> (Color32, MarkerShape) {
+    (theme::position_series(ui, i), MARKERS[i % MARKERS.len()])
+}
+
+/// Draw the pane for a cycled run-down's `rows`, in `view`.
+pub fn ui(ui: &mut egui::Ui, rows: &[PositionRow<'_>], view: View) {
+    let walking = view == View::Walk;
+    title_line(ui, walking);
+    let frame = Frame {
+        amp: shared_amp(rows),
+        gutter: gutter(ui, rows),
+    };
+    let paras = info_paras(rows, walking);
+    theme::with_info(
+        ui,
+        info_open(ui.ctx()),
+        egui::Id::new("isochronism info"),
+        |ui, h| info_panel(ui, &paras, false, h),
+        |ui| {
+            if rows.is_empty() {
+                return note(ui, ISO_POSITIONS_NONE);
+            }
+            let h = room(ui);
+            match view {
+                View::Curve => curves(ui, rows, h, frame),
+                View::Walk => walks(ui, rows, h, frame),
+            }
+        },
+    );
+}
+
+/// The title line: [`ISO_TITLE`] and what the view draws for each
+/// position.
+fn title_line(ui: &mut egui::Ui, walking: bool) {
+    let pal = theme::pal(ui);
+    let what = if walking {
+        ISO_WALK_BY_POSITION
+    } else {
+        ISO_BY_POSITION
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.label(theme::caption(ISO_TITLE).color(pal.text));
+        ui.label(
+            RichText::new(format!("  ·  {what}"))
+                .small()
+                .color(pal.text),
+        );
+    });
+}
+
+/// "i": what the pane shows, then each position's visits and finding.
+fn info_paras(rows: &[PositionRow<'_>], walking: bool) -> Vec<String> {
+    let mut paras = vec![ISO_POSITIONS_ABOUT.to_string()];
+    if walking {
+        paras.push(ISO_POSITIONS_WALK.to_string());
+    }
+    paras.extend(rows.iter().map(|r| iso_position_info(&r.name, r.read)));
+    paras
+}
+
+/// One amplitude range for every position's curve and walk.
+fn shared_amp(rows: &[PositionRow<'_>]) -> Option<Span> {
+    let spans = rows.iter().flat_map(|r| {
+        let curve = r.read.curve.as_ref().ok().and_then(curve_bounds);
+        let walk = r.walk.as_ref().map(|w| walk_bounds(w).0);
+        curve.map(|c| c.0).into_iter().chain(walk)
+    });
+    union(spans)
+}
+
+/// The span covering every one of `spans`, none without one.
+fn union(spans: impl Iterator<Item = Span>) -> Option<Span> {
+    spans.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+}
+
+/// The rate axis's width for either view: room for the widest label at
+/// the round ends of every position's rate range, never under [`GUTTER`].
+fn gutter(ui: &egui::Ui, rows: &[PositionRow<'_>]) -> f32 {
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let width = |text: String| {
+        ui.fonts_mut(|f| {
+            f.layout_no_wrap(text, body.clone(), Color32::WHITE)
+                .size()
+                .x
+        })
+    };
+    [curve_rates(rows), walk_rates(rows)]
+        .into_iter()
+        .flatten()
+        .flat_map(|s| {
+            let (lo, hi) = super::round_axis(s).0;
+            [lo, hi]
+        })
+        .map(|v| width(true_minus(&fixed_text(v, 1))))
+        .fold(GUTTER, |g, w| g.max(w + GUTTER_PAD))
+}
+
+/// The rate range every position's curve spans.
+fn curve_rates(rows: &[PositionRow<'_>]) -> Option<Span> {
+    union(rows.iter().filter_map(|r| {
+        let c = r.read.curve.as_ref().ok()?;
+        curve_bounds(c).map(|b| b.1)
+    }))
+}
+
+/// The rate range every position's walk spans.
+fn walk_rates(rows: &[PositionRow<'_>]) -> Option<Span> {
+    union(
+        rows.iter()
+            .filter_map(|r| r.walk.as_ref().map(|w| walk_bounds(w).1)),
+    )
+}
+
+/// Every position's curve on one plot: each bin's middle half and its
+/// median, in the position's colour and marker.
+fn curves(ui: &mut egui::Ui, rows: &[PositionRow<'_>], h: f32, frame: Frame) {
+    let (Some(x), Some(y)) = (frame.amp, curve_rates(rows)) else {
+        return key(ui, rows, false);
+    };
+    let pal = theme::pal(ui);
+    let (x, y, grid) = axes(x, y);
+    let (head, foot) = (name_row(ui), name_row(ui));
+    let keys = key_lines(ui, rows, false);
+    let (h, centre) = shaped(ui, h - head - foot - keys * key_row_h(ui), frame.gutter);
+    ui.add_space(centre + head);
+    let styles: Vec<_> = (0..rows.len()).map(|i| style(ui, i)).collect();
+    let resp =
+        chart_plot("isochronism by position", &grid, (h, frame.gutter), x, y).show(ui, |p| {
+            grid.draw(p, pal);
+            for (r, &(colour, shape)) in rows.iter().zip(&styles) {
+                if let Ok(c) = &r.read.curve {
+                    curve_items(p, &c.bins, &r.name, colour, shape);
+                }
+            }
+        });
+    axis_names(ui, resp.response.rect, *resp.transform.frame());
+    let at = ui
+        .ctx()
+        .pointer_hover_pos()
+        .filter(|_| resp.response.hovered());
+    if let Some((r, b)) = at.and_then(|at| nearest_bin(rows, &resp.transform, at)) {
+        let text = iso_position_hover(&r.name, &iso_bin_hover(b));
+        resp.response.on_hover_text_at_pointer(text);
+    }
+    ui.add_space(foot);
+    key(ui, rows, false);
+}
+
+/// One position's bars and medians.
+fn curve_items(
+    p: &mut egui_plot::PlotUi,
+    bins: &[AmplitudeBin],
+    name: &str,
+    colour: Color32,
+    shape: MarkerShape,
+) {
+    for b in bins {
+        p.line(
+            Line::new(
+                name,
+                vec![[b.amplitude_deg, b.rate_q25], [b.amplitude_deg, b.rate_q75]],
+            )
+            .color(colour)
+            .width(strength::DATA_W),
+        );
+    }
+    p.points(
+        Points::new(
+            name,
+            bins.iter()
+                .map(|b| [b.amplitude_deg, b.rate_s_per_day])
+                .collect::<Vec<_>>(),
+        )
+        .color(colour)
+        .shape(shape)
+        .filled(true)
+        .radius(MARKER_R),
+    );
+}
+
+/// A position marker's radius on the plot, points.
+const MARKER_R: f32 = 3.5;
+
+/// The bin nearest the pointer `at` among every position's, within
+/// [`HOVER_PX`], with its position.
+fn nearest_bin<'r, 'a>(
+    rows: &'r [PositionRow<'a>],
+    t: &PlotTransform,
+    at: Pos2,
+) -> Option<(&'r PositionRow<'a>, &'a AmplitudeBin)> {
+    rows.iter()
+        .filter_map(|r| Some((r, r.read.curve.as_ref().ok()?)))
+        .flat_map(|(r, c)| c.bins.iter().map(move |b| (r, b)))
+        .map(|(r, b)| {
+            let p = t.position_from_point(&PlotPoint::new(b.amplitude_deg, b.rate_s_per_day));
+            (r, b, p.distance(at))
+        })
+        .filter(|&(_, _, d)| d <= HOVER_PX)
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(r, b, _)| (r, b))
+}
+
+/// Every position's walk on one plot: a dot for each visit in the
+/// position's colour and marker, its visits joined in order where core
+/// joins them; a thin dot, and a step to or from it, faded.
+fn walks(ui: &mut egui::Ui, rows: &[PositionRow<'_>], h: f32, frame: Frame) {
+    let (Some(x), Some(y)) = (frame.amp, walk_rates(rows)) else {
+        return key(ui, rows, true);
+    };
+    let pal = theme::pal(ui);
+    let (x, y, grid) = axes(x, y);
+    let (head, foot) = (name_row(ui), name_row(ui));
+    let keys = key_lines(ui, rows, true);
+    let (h, centre) = shaped(ui, h - head - foot - keys * key_row_h(ui), frame.gutter);
+    ui.add_space(centre + head);
+    let resp = chart_plot(
+        "isochronism walk by position",
+        &grid,
+        (h, frame.gutter),
+        x,
+        y,
+    )
+    .show(ui, |p| grid.draw(p, pal));
+    for (i, r) in rows.iter().enumerate() {
+        if let Some(w) = &r.walk {
+            paint_walk(ui, &resp.transform, w, style(ui, i));
+        }
+    }
+    axis_names(ui, resp.response.rect, *resp.transform.frame());
+    let at = ui
+        .ctx()
+        .pointer_hover_pos()
+        .filter(|_| resp.response.hovered());
+    if let Some((r, d)) = at.and_then(|at| nearest_dot(rows, &resp.transform, at)) {
+        let text = iso_position_hover(&r.name, &true_minus(&d.hover));
+        resp.response.on_hover_text_at_pointer(text);
+    }
+    ui.add_space(foot);
+    key(ui, rows, true);
+}
+
+/// One position's walk: the steps between its joined visits, then its
+/// dots, the thin ones first and faded, each stopped at the frame.
+fn paint_walk(
+    ui: &egui::Ui,
+    t: &PlotTransform,
+    w: &WalkView,
+    (colour, shape): (Color32, MarkerShape),
+) {
+    let faint = |thin: bool| {
+        if thin {
+            colour.gamma_multiply(THIN_ALPHA)
+        } else {
+            colour
+        }
+    };
+    let pos = |p: [f64; 2]| t.position_from_point(&PlotPoint::new(p[0], p[1]));
+    let frame = *t.frame();
+    let lines = ui.painter().with_clip_rect(frame);
+    for pair in w.dots.windows(2).filter(|p| p[1].joined) {
+        let thin = pair[0].thin || pair[1].thin;
+        lines.line_segment(
+            [pos(dot_at(&pair[0])), pos(dot_at(&pair[1]))],
+            Stroke::new(strength::DATA_W, faint(thin)),
+        );
+    }
+    let p = ui.painter().with_clip_rect(frame.expand(8.0));
+    let mut order: Vec<_> = w.dots.iter().collect();
+    order.sort_by_key(|d| !d.thin);
+    for d in order {
+        marker(&p, pos(dot_at(d)), shape, faint(d.thin));
+    }
+}
+
+/// The dot nearest the pointer among every position's walk, within
+/// [`HOVER_PX`], with its position.
+fn nearest_dot<'r, 'a>(
+    rows: &'r [PositionRow<'a>],
+    t: &PlotTransform,
+    at: Pos2,
+) -> Option<(
+    &'r PositionRow<'a>,
+    &'r timegrapher_core::steady_views::WalkDot,
+)> {
+    rows.iter()
+        .filter_map(|r| Some((r, r.walk.as_ref()?)))
+        .flat_map(|(r, w)| w.dots.iter().map(move |d| (r, d)))
+        .filter(|(_, d)| {
+            t.frame()
+                .contains(t.position_from_point(&PlotPoint::new(d.amplitude_deg, d.rate_s_per_day)))
+        })
+        .map(|(r, d)| {
+            let p = t.position_from_point(&PlotPoint::new(d.amplitude_deg, d.rate_s_per_day));
+            (r, d, p.distance(at))
+        })
+        .filter(|&(_, _, d)| d <= HOVER_PX)
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(r, d, _)| (r, d))
+}
+
+/// A position's marker drawn at `at`, as the plot draws its points.
+fn marker(p: &egui::Painter, at: Pos2, shape: MarkerShape, colour: Color32) {
+    let r = MARKER_R;
+    let stroke = Stroke::new(1.5_f32, colour);
+    let v = |x: f32, y: f32| at + egui::vec2(x, y);
+    match shape {
+        MarkerShape::Circle => {
+            p.circle_filled(at, r, colour);
+        }
+        MarkerShape::Square => {
+            p.rect_filled(
+                egui::Rect::from_center_size(at, egui::vec2(1.8 * r, 1.8 * r)),
+                0.0,
+                colour,
+            );
+        }
+        MarkerShape::Diamond => {
+            p.add(egui::Shape::convex_polygon(
+                vec![v(0.0, -r), v(r, 0.0), v(0.0, r), v(-r, 0.0)],
+                colour,
+                Stroke::NONE,
+            ));
+        }
+        MarkerShape::Up | MarkerShape::Down | MarkerShape::Left | MarkerShape::Right => {
+            let pts = match shape {
+                MarkerShape::Up => vec![v(0.0, -r), v(r, 0.8 * r), v(-r, 0.8 * r)],
+                MarkerShape::Down => vec![v(0.0, r), v(-r, -0.8 * r), v(r, -0.8 * r)],
+                MarkerShape::Left => vec![v(-r, 0.0), v(0.8 * r, -r), v(0.8 * r, r)],
+                _ => vec![v(r, 0.0), v(-0.8 * r, r), v(-0.8 * r, -r)],
+            };
+            p.add(egui::Shape::convex_polygon(pts, colour, Stroke::NONE));
+        }
+        MarkerShape::Cross => {
+            p.line_segment([v(-r, -r), v(r, r)], stroke);
+            p.line_segment([v(-r, r), v(r, -r)], stroke);
+        }
+        MarkerShape::Plus => {
+            p.line_segment([v(-r, 0.0), v(r, 0.0)], stroke);
+            p.line_segment([v(0.0, -r), v(0.0, r)], stroke);
+        }
+        MarkerShape::Asterisk => {
+            for deg in [0.0_f32, 60.0, 120.0] {
+                let a = deg.to_radians();
+                let d = egui::vec2(a.sin(), -a.cos()) * r;
+                p.line_segment([at - d, at + d], stroke);
+            }
+        }
+    }
+}
+
+/// Each position's words in the key row ([`iso_position_key`]): its dots
+/// drawn, or that it has none yet.
+fn key_texts(rows: &[PositionRow<'_>], walking: bool) -> Vec<String> {
+    rows.iter()
+        .map(|r| {
+            let dots = if walking {
+                r.walk.as_ref().map(|w| w.dots.len())
+            } else {
+                r.read.curve.as_ref().ok().map(|c| c.bins.len())
+            };
+            iso_position_key(&r.name, dots, walking)
+        })
+        .collect()
+}
+
+/// The room before a key entry's words for its marker, points.
+const KEY_MARK_W: f32 = 12.0;
+/// The gap between key entries, points.
+const KEY_GAP: f32 = 14.0;
+
+/// How many lines the key row takes at the pane's width: never cut, it
+/// wraps between entries.
+fn key_lines(ui: &egui::Ui, rows: &[PositionRow<'_>], walking: bool) -> f32 {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let widths: Vec<f32> = key_texts(rows, walking)
+        .into_iter()
+        .map(|t| {
+            let w = ui.fonts_mut(|f| f.layout_no_wrap(t, font.clone(), Color32::WHITE).size().x);
+            KEY_MARK_W + ui.spacing().item_spacing.x + w
+        })
+        .collect();
+    lines_for(&widths, KEY_GAP, ui.available_width()) as f32
+}
+
+/// How many lines entries `widths` wide take in `room`, `gap` between
+/// them on a line, each whole on one line.
+fn lines_for(widths: &[f32], gap: f32, room: f32) -> usize {
+    let mut lines = 1;
+    let mut x = 0.0;
+    for &w in widths {
+        if x > 0.0 && x + gap + w > room {
+            lines += 1;
+            x = 0.0;
+        }
+        x += if x > 0.0 { gap + w } else { w };
+    }
+    lines
+}
+
+/// The key row: each position's marker in its colour, then its words in
+/// the text colour, wrapping between entries.
+fn key(ui: &mut egui::Ui, rows: &[PositionRow<'_>], walking: bool) {
+    let pal = theme::pal(ui);
+    let texts = key_texts(rows, walking);
+    ui.horizontal_wrapped(|ui| {
+        for (i, t) in texts.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(KEY_GAP - ui.spacing().item_spacing.x);
+            }
+            let (colour, shape) = style(ui, i);
+            let (r, _) = ui.allocate_exact_size(egui::vec2(KEY_MARK_W, 12.0), egui::Sense::hover());
+            marker(ui.painter(), r.center(), shape, colour);
+            ui.label(RichText::new(t).small().color(pal.text_secondary));
+        }
+    });
+}
+
+#[cfg(test)]
+#[path = "isochronism_positions_tests.rs"]
+mod tests;
