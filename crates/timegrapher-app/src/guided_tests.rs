@@ -3080,3 +3080,67 @@ fn a_my_list_tests_charts_draw_its_tables_average() {
         assert_eq!(rate.lanes.len(), list.len(), "{list:?}");
     }
 }
+
+/// An opened 24 hour half of a My List test draws its saved table's
+/// Average (Norm 203 on #3150), through the pane's saved arm (Vernon
+/// 292's mutant M10 on #3151): DU, 3D and 1:30D, no group whole, so the
+/// Average alone, over all three.
+#[test]
+fn an_opened_my_list_halfs_charts_draw_its_tables_average() {
+    use session::Position as P;
+    let list = [P::CH, P::H9, P::H7h30];
+    let stops: Vec<Stop> = list.iter().map(|&p| p.into()).collect();
+    let read = |shift: f64| -> Vec<Reading> {
+        six_readings()
+            .into_iter()
+            .zip(&list)
+            .enumerate()
+            .map(|(i, (mut r, &p))| {
+                r.position = p;
+                r.label = p.code().into();
+                let off = [-60.0, -85.0, -50.0][i] + shift;
+                r.measurement.rate_s_per_day = r.measurement.rate_s_per_day.map(|v| v + off);
+                r
+            })
+            .collect()
+    };
+    let about = About {
+        watch: "W".into(),
+        calibre: String::new(),
+        bph: Some(28800),
+        lift_angle_deg: 52.0,
+        names: Default::default(),
+    };
+    let mut full = Test::of_stops(&stops).expect("a list of positions runs");
+    full.readings = Some(read(0.0));
+    let mut half = Test::after(full.kept(&about).expect("kept"));
+    half.readings = Some(read(-4.0));
+    let saved = half.kept(&about).expect("the half kept");
+    assert!(saved.against.is_some(), "a 24 hour half");
+    let mean = kept_table(&saved).mean_rate.expect("the table's Average");
+    let body = Body {
+        test: None,
+        phase: None,
+        earlier: None,
+        saved: Some(&saved),
+        free: None,
+        marks: None,
+        live: None,
+        watch: true,
+        note: None,
+        card: "",
+        ready: false,
+        list: List::Mine,
+        first: "",
+    };
+    let lines = body.lines([true; 3]);
+    let avg: Vec<(&str, f64)> = lines[0]
+        .averages
+        .iter()
+        .map(|a| (a.name, a.value))
+        .collect();
+    assert_eq!(avg, [("Average", mean)]);
+    let figs = kept_figures(&saved);
+    let of_three = figs.iter().filter_map(|f| f.1).sum::<f64>() / 3.0;
+    assert!((mean - of_three).abs() < 1e-9, "over all three: {mean}");
+}

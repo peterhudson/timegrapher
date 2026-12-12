@@ -1160,7 +1160,8 @@ mod tests {
     /// over every stop of the list read, and no Vertical or Horizontal
     /// line unless all their positions are in the list (Norm 203 on
     /// #3150): the issue's My List of DU, 3D, 6:45D and 12:45D (Hour
-    /// Down; 9H, two dial stops), and one of DU, 3D and 1:30D (7H30).
+    /// Down; 9H, two dial stops), one of DU, 3D and 1:30D (7H30), and
+    /// one of DU, 3D and 6D (two of the four verticals).
     #[test]
     fn a_list_draws_its_tables_average() {
         let lists = [
@@ -1171,6 +1172,8 @@ mod tests {
                 Position::at_quarters(27),
             ],
             vec![Position::CH, Position::H9, Position::H7h30],
+            // Two of the verticals, not all four (Vernon 292's mutant M4).
+            vec![Position::CH, Position::H9, Position::H12],
         ];
         for list in lists {
             let read: Vec<(Position, f64, f64)> = list
@@ -1235,5 +1238,38 @@ mod tests {
             six_lines.beat_error.averages,
             session[0].beat_error.averages
         );
+    }
+
+    /// A 24 hour half of a list read at another lift than its full-wind
+    /// test draws its amplitude line uncompared, and still its table's
+    /// Average alone, over the list (Vernon 292's mutant M7 on #3151).
+    #[test]
+    fn a_list_half_at_another_lift_draws_its_tables_amplitude_average() {
+        let list = [Position::CH, Position::H9, Position::H7h30];
+        let read = |shift: f64| {
+            figures(&[
+                (Position::CH, 2.0 + shift, 300.0),
+                (Position::H9, 5.0 + shift, 270.0),
+                (Position::H7h30, 9.0 + shift, 250.0),
+            ])
+        };
+        let (full, half) = (read(0.0), read(-3.0));
+        let table = crate::stop::table::positions_figures(&half, &list, &list).ix;
+        let lines = test_lines(
+            Some(24.0),
+            (&half, &list),
+            &[],
+            Some((&full, &list)),
+            [Some(52.0), Some(55.0)],
+        );
+        assert_eq!(lines.amplitude.key, None, "not compared");
+        let avg: Vec<(&str, f64)> = lines
+            .amplitude
+            .averages
+            .iter()
+            .map(|a| (a.name, a.value))
+            .collect();
+        assert_eq!(avg, [(AVERAGE, table.amplitude_mean.unwrap())]);
+        assert!((avg[0].1 - 820.0 / 3.0).abs() < 1e-9, "over all three");
     }
 }
