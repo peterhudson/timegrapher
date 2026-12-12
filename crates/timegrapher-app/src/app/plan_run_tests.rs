@@ -427,6 +427,63 @@ fn start_plan_says_why_it_cant_start() {
     assert!(b.app.bench.test.plan_run.is_none());
 }
 
+/// Start Plan is greyed for a stand picked but not set up, and for one
+/// set up by Teach, each hover saying which in core's words; greyed, it
+/// starts nothing; set up, it starts (#3107). A fault in the plan's own
+/// content comes first: a Run Down cycling My List with no named
+/// position on a taught stand says My List's (Hugh 175 on #3129).
+#[test]
+fn start_plan_is_greyed_for_a_stand_that_cant_turn_the_watch() {
+    use crate::app::stand_turn::tests::UNREADY;
+    use timegrapher_core::plan::words;
+    use timegrapher_core::stand::turn::Unready;
+    let mut b = bench("unready", &[four_steps()]);
+    for (why, hover) in [
+        (Unready::NotSetUp, words::STAND_NOT_SET_UP),
+        (Unready::Taught, words::STAND_TAUGHT),
+    ] {
+        UNREADY.with(|u| u.set(Some(why)));
+        assert_eq!(b.app.start_plan_why_not().as_deref(), Some(hover));
+        b.app.start_plan_at(T0);
+        assert!(b.app.bench.test.plan_run.is_none(), "{why:?}");
+    }
+    UNREADY.with(|u| u.set(None));
+    assert_eq!(b.app.start_plan_why_not().as_deref(), None);
+    b.app.start_plan_at(T0);
+    assert!(b.app.bench.test.plan_run.is_some());
+    let plan = Plan {
+        name: "Dial Run".into(),
+        steps: vec![Step::RunDown {
+            positions: RunDownPositions::CycleList,
+        }],
+    };
+    let mut b = bench("unready-list", &[plan]);
+    b.app.bench.test.positions_list = guided::List::Mine;
+    b.app.my_list.stops = vec![timegrapher_core::stop::Stop::Position(
+        timegrapher_core::session::Position::at_quarters(1),
+    )];
+    UNREADY.with(|u| u.set(Some(Unready::Taught)));
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some("My List has no named position for the stand to turn the watch to")
+    );
+    UNREADY.with(|u| u.set(None));
+}
+
+/// Through core's own check of the stands' settings: a stand that isn't
+/// kept there, never set up, greys Start Plan (#3107).
+#[test]
+fn start_plan_reads_the_stands_settings() {
+    let mut b = bench("unready-kept", &[four_steps()]);
+    crate::app::stand_turn::tests::OPENER.with(|o| *o.borrow_mut() = None);
+    b.app.station_mut().stand =
+        Some(serde_json::from_str(r#"{"controller":{"sim":97},"bus_ids":[1,2]}"#).unwrap());
+    assert_eq!(
+        b.app.start_plan_why_not().as_deref(),
+        Some(timegrapher_core::plan::words::STAND_NOT_SET_UP)
+    );
+}
+
 /// While a plan runs the status bar names it and its step, and the pane's
 /// title line names the plan, the watch and the start, all in core's
 /// words, whole (#3062 spec, pick 1A).
@@ -1132,7 +1189,9 @@ fn start_plan_is_greyed_for_a_run_down_through_a_my_list_with_no_named_position(
     };
     let mut b = bench("dial-list", &[plan]);
     b.app.bench.test.positions_list = guided::List::Mine;
-    b.app.my_list.stops = vec![timegrapher_core::stop::Stop::Dial { quarters: 1 }];
+    b.app.my_list.stops = vec![timegrapher_core::stop::Stop::Position(
+        timegrapher_core::session::Position::at_quarters(1),
+    )];
     assert_eq!(
         b.app.start_plan_why_not().as_deref(),
         Some("My List has no named position for the stand to turn the watch to")

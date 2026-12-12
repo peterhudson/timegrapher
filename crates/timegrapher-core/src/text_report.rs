@@ -173,8 +173,9 @@ pub fn positions_listed(
     out
 }
 
-/// The Dynamic Poise report: the heading, the eight upright stops in the
-/// pane's order ([`Position::UPRIGHT`]) with the same columns as the
+/// The Dynamic Poise report: the heading, the upright stops read in the
+/// pane's order ([`Position::upright_round`]: the eight, or a 12 or 16
+/// stop test's) with the same columns as the
 /// Positions Test's table and an Average row, each stop named as the
 /// pane names it ([`Position::label`], "Crown Down (9H)", Hugh on #2128),
 /// then core's full sentence on
@@ -183,15 +184,24 @@ pub fn positions_listed(
 pub fn poise(header: &Header, readings: &[Reading]) -> String {
     let mut out = heading("Dynamic Poise Test", header);
     let figures = figures(readings);
-    let ix = session::sourced_indices_over(None, &figures, &Position::UPRIGHT);
+    let ix = session::sourced_indices_over(None, &figures, &Position::upright_round());
     let name = |p: Position| p.poise_label_in(header.names);
     let mut rows = table_rows(&ix, "From Average", &name);
     rows.push(mean_row(crate::poise_picture::AVERAGE, &ix));
     out += &table(&rows, 2, 1);
     out.push('\n');
     let fit = poise::shown_fit(readings.iter().map(|r| (r.position, &r.measurement)));
+    // With five angles or more and no fit, the gap the test leaves round
+    // the dial (Hugh 171 on #3062); with fewer, how a test fits, as before.
+    let unfitted = || {
+        if poise::reading_angles(readings) >= poise::MIN_SHOWN {
+            poise::reading_unfitted_text(readings, true)
+        } else {
+            poise::pending_text()
+        }
+    };
     let words = fit.map_or_else(
-        || format!("{}.", poise::pending_text()),
+        || format!("{}.", unfitted()),
         |f| header.names.poise_text(&f.sentence()),
     );
     out += &wrap(&words, "");

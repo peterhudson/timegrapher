@@ -16,8 +16,11 @@ session file: `report.html` (self-contained), `summary.json` (every number
 in the report) and `readings.csv` (one row per recording), and the
 plain-text reports the app's **Save as Text…** saves (core
 `text_report`): `positions-report.txt` when a horizontal position was
-read or no 45° stop was, and `poise-report.txt` when a 45° stop was
-(the eight upright stops' table, then the Dynamic Poise fit in words).
+read or no stop only a Dynamic Poise test reads was, and
+`poise-report.txt` when one was: a 45° stop or a dial stop of a 12 or
+16 stop test, such as 1H or 12H45 (core `Position::is_poise_only`; the
+upright stops' table round the dial, one row per stop read, then the
+Dynamic Poise fit in words).
 Each reports the least wound state of wind's readings; with two states
 the Positions Test report sets them against the fullest, with Im and
 Ie. The JSON gives both whole in `text_reports`. Beside each, the same
@@ -349,6 +352,14 @@ start_s = 600
 | 6H | CL | PL | crown left |
 | 3H | CU | PU | crown up |
 | 12H | CR | PR | crown right |
+
+The upright stops between them are named by the hour at the top: the
+four 45° stops 1H30, 4H30, 7H30 and 10H30, and the stops of a 12 or 16
+stop Dynamic Poise test by the clock time to the quarter hour, such as
+1H or 12H45 (in words "1 Up", "12:45 Up"; Hour Down "7D", "6:45D"). A
+reading's `position` in the JSON is that code. Such a stop counts in a
+test's poise wave at its own angle, never in the figures of the named
+positions.
 
 Names match in any case and also as words ("crown left"). In file names
 the letter forms match in any case; 3H, 6H, 9H and 12H only in capitals,

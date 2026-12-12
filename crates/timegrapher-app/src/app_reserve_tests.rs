@@ -2761,7 +2761,7 @@ fn cycling_the_positions_tests_list_follows_its_menu() {
     use timegrapher_core::stop::Stop;
     app.my_list.stops = vec![
         Stop::Position(Core::H6),
-        Stop::Dial { quarters: 1 },
+        Stop::Position(Core::at_quarters(1)),
         Stop::Position(Core::CH),
     ];
     app.bench.test.positions_list = crate::guided::List::Mine;
@@ -2814,7 +2814,10 @@ fn a_my_list_with_no_named_position_cant_be_cycled() {
         serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
     app.station_mut().stand = Some(stand);
     app.bench.test.positions_list = crate::guided::List::Mine;
-    app.my_list.stops = vec![Stop::Dial { quarters: 1 }, Stop::Dial { quarters: 3 }];
+    app.my_list.stops = vec![
+        Stop::Position(Core::at_quarters(1)),
+        Stop::Position(Core::at_quarters(3)),
+    ];
     assert!(app.cycle_list_unnamed());
     assert_eq!(
         app.cycle_list_hover().as_deref(),
@@ -2838,7 +2841,7 @@ fn a_my_list_with_no_named_position_cant_be_cycled() {
     // A mixed list: live, its hover naming what is left out.
     app.my_list.stops = vec![
         Stop::Position(Core::H6),
-        Stop::Dial { quarters: 1 },
+        Stop::Position(Core::at_quarters(1)),
         Stop::Position(Core::CH),
     ];
     assert!(!app.reserve_positions_blocked());

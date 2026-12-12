@@ -355,3 +355,74 @@ fn a_positions_figures_and_the_largest_carry_their_pms() {
         "{text}"
     );
 }
+
+/// An upright reading at `position` at `rate` s/d.
+fn at_rate(position: Position, rate: f64) -> Reading {
+    let s = crate::scenarios::steady_red(330.0, 0.0, 7);
+    let log = crate::scenarios::beat_log(&s, 7);
+    let mut m = session::measure(&log, None, 0.0, log.duration_s);
+    m.rate_s_per_day = Some(rate);
+    Reading {
+        label: format!("{}.wav", position.code()),
+        position,
+        wind_h: None,
+        date: None,
+        notes: None,
+        duration_s: log.duration_s,
+        bph: 28_800,
+        bph_set: None,
+        bph_set_from: None,
+        measurement: m,
+        cycles: Vec::new(),
+        shape: None,
+        reference: None,
+    }
+}
+
+/// A done poise take of fewer than five angles keeps the pending line
+/// whole, as on main (Hugh 171 on #3062; Vernon 280 on #3128): not the
+/// count words a take of five or more with a gap would get.
+#[test]
+fn a_poise_report_under_five_angles_says_how_a_test_fits() {
+    let readings: Vec<Reading> = [Position::H1h30, Position::H3, Position::H9]
+        .into_iter()
+        .map(|p| at_rate(p, 2.0))
+        .collect();
+    let text = poise(&Header::default(), &readings);
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("Fitted once 5 positions are measured."),
+        "{text}"
+    );
+    assert!(!flat.contains("Needs "), "{text}");
+}
+
+/// A 16 stop take's Average, in the picture (its line and ring) and in
+/// the report's Average row, is the mean over all 16 stops, not over the
+/// eight named ones (Vernon 280 on #3128).
+#[test]
+fn a_sixteen_stop_takes_average_is_over_every_stop() {
+    let readings: Vec<Reading> = crate::stop::Stop::poise(16)
+        .unwrap()
+        .iter()
+        .map(|s| s.position().unwrap())
+        .map(|p| {
+            at_rate(
+                p,
+                if Position::UPRIGHT.contains(&p) {
+                    1.0
+                } else {
+                    5.0
+                },
+            )
+        })
+        .collect();
+    let mean = crate::poise_picture::mean(&readings).unwrap();
+    assert!((mean - 3.0).abs() < 1e-9, "{mean}");
+    let text = poise(&Header::default(), &readings);
+    let average = text
+        .lines()
+        .find(|l| l.starts_with(crate::poise_picture::AVERAGE))
+        .unwrap();
+    assert!(average.contains("+3.0"), "{average}");
+}
