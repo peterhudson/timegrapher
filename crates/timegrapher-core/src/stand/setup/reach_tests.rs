@@ -512,9 +512,22 @@ fn not_known_motors_sways_the_rotation_guarded() {
     assert_eq!(kept(&p).rotation.wind, Some(WindState::NotKnown));
     let before = bus.bus().position(HIGH).unwrap();
     let longest = bus.bus().longest_way(HIGH).unwrap();
+    let sent = bus.bus().sent().len();
     s.show(HIGH).unwrap();
     let b = bus.bus();
     assert_eq!(b.position(HIGH), Some(before), "back where it started");
+    // It swayed to each side, as far as the sway goes (Vernon 290, mutant
+    // D): the goals it was sent reach about ±WIGGLE_DEG.
+    let goals: Vec<i32> = (b.sent()[sent..].iter())
+        .filter(|p| {
+            p[2] == HIGH && p[4] == 0x03 && p[5] == crate::stand::feetech::register::GOAL_POSITION
+        })
+        .map(|p| i32::from(u16::from_le_bytes([p[6], p[7]])) - i32::from(before))
+        .collect();
+    let wiggle = counts_of(crate::stand::bench::WIGGLE_DEG).round() as i32;
+    let near = |c: i32| (c - wiggle).abs() <= 2;
+    assert!(goals.iter().any(|&g| near(g)), "{goals:?}");
+    assert!(goals.iter().any(|&g| near(-g)), "{goals:?}");
     let step = counts_of(GUARDED_STEP_MAX_DEG).round() as u32;
     assert!(b.longest_way(HIGH).unwrap() <= longest.max(step + 1));
     drop(b);
@@ -525,4 +538,67 @@ fn not_known_motors_sways_the_rotation_guarded() {
     bus.bus().set_status(HIGH, 0);
     // The tilt sways as before.
     s.show(LOW).unwrap();
+}
+
+/// Vernon 290 (mutant A): a step back that comes back without moving
+/// (the servo answers but doesn't turn) keeps the stall: Reach Here and
+/// the step out stay refused until a step back moves.
+#[test]
+fn a_step_back_that_comes_back_unmoved_keeps_the_stall() {
+    let p = scratch("back-unmoved");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    bus.bus().set_cable_stop(HIGH, raw_at(2048, 60.0), 1);
+    s.reach_step(true);
+    assert_eq!(
+        jog_out(&mut s, GUARDED_STEP_MAX_DEG).unwrap_err(),
+        STALLED_WORDS
+    );
+    bus.bus().set_stuck(HIGH, true);
+    let at = bus.bus().position(HIGH);
+    let _ = s.jog(Role::Rotation, -1.0).unwrap();
+    assert_eq!(bus.bus().position(HIGH), at);
+    assert!(s.reach_here().is_err(), "still stalled");
+    assert_eq!(s.jog(Role::Rotation, 1.0).unwrap_err(), STALLED_WORDS);
+    bus.bus().set_stuck(HIGH, false);
+    assert!(s.jog(Role::Rotation, -1.0).unwrap());
+    assert!(s.reach_here().is_ok());
+}
+
+/// Vernon 290 (mutant B): a cable wind waiting for the person's confirm
+/// isn't lost: off the Reach step the rotation isn't guarded, and no
+/// not-known words are shown.
+#[test]
+fn a_wind_waiting_for_a_confirm_isnt_lost() {
+    let p = scratch("waits");
+    let (bus, s) = matched([2048, 2048], &p);
+    store::StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 370.0]);
+        Ok(())
+    })
+    .unwrap();
+    drop(s);
+    assert!(bus.bus().turn_by_hand_across(HIGH, raw_at(2048, 370.0), 1));
+    let s = set_up_over(&bus, &p);
+    assert!(s.bench.to_confirm(HIGH).is_some(), "waits for the confirm");
+    assert!(!s.guarded(Role::Rotation));
+    assert_eq!(s.wind_not_known(), None);
+}
+
+/// Vernon 290 (mutant C): on the Reach step, a jog back out toward a
+/// side already kept stops [`REACH_MARGIN_DEG`] inside it.
+#[test]
+fn on_the_step_a_kept_side_keeps_its_margin() {
+    let p = scratch("step-margin");
+    let (_bus, mut s) = matched([2048, 2048], &p);
+    s.reach_step(true);
+    while rotation(&s) > -60.0 {
+        s.jog(Role::Rotation, -1.0).unwrap();
+    }
+    let kept = s.reach_here().unwrap()[0].expect("anticlockwise kept");
+    while rotation(&s) < -40.0 {
+        s.jog(Role::Rotation, 1.0).unwrap();
+    }
+    jog_out(&mut s, -GUARDED_STEP_MAX_DEG).unwrap();
+    let edge = kept - REACH_MARGIN_DEG;
+    assert!((rotation(&s) + edge).abs() < 0.1, "{}", rotation(&s));
 }

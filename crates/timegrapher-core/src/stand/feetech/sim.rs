@@ -107,6 +107,9 @@ pub(crate) struct SimServo {
     /// how far it has turned from there now (+ up), through every turn.
     /// Driven past either end, it stops there as at a cable stop.
     cable: Option<Cable>,
+    /// It answers but its shaft doesn't turn: a goal leaves it where it
+    /// is, not moving (tests: a step that comes back without moving).
+    stuck: bool,
 }
 
 /// A tilt cable on a simulated servo, counts.
@@ -141,6 +144,7 @@ impl SimServo {
             last_speed: None,
             cable_stop: None,
             cable: None,
+            stuck: false,
         };
         servo.registers[usize::from(register::PHASE)] = ZERO_IS_TOP;
         servo.set_word(register::PRESENT_POSITION, position);
@@ -267,7 +271,9 @@ impl SimServo {
     fn follow_goal(&mut self) {
         let speed = self.word(register::GOAL_SPEED);
         let stops = speed == 0 && self.registers[usize::from(register::PHASE)] & ZERO_IS_TOP == 0;
-        if self.torque_on() && !stops {
+        if self.stuck {
+            self.registers[usize::from(register::MOVING)] = 0;
+        } else if self.torque_on() && !stops {
             let goal = self.word(register::GOAL_POSITION);
             let present = self.word(register::PRESENT_POSITION);
             if goal != present || self.turns != 0 {
@@ -365,6 +371,15 @@ impl SimBus {
                 reach: i32::try_from(reach).unwrap_or(i32::MAX),
                 turned: 0,
             });
+        }
+    }
+
+    /// Make the servo now on `id` answer but not turn (`stuck`), or turn
+    /// again.
+    #[cfg(test)]
+    pub(crate) fn set_stuck(&mut self, id: u8, stuck: bool) {
+        if let Some(s) = self.servo_mut(id) {
+            s.stuck = stuck;
         }
     }
 
