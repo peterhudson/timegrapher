@@ -334,6 +334,10 @@ pub(crate) struct SimBus {
     /// goal away from where the servo reads) go unanswered, the write
     /// itself landing: a lost reply to a move's goal.
     goal_drops: u32,
+    /// How many present-position reads go unanswered once a goal reply
+    /// has been left unanswered, and how many are left to go.
+    reads_after_goal: u32,
+    read_drops: u32,
     /// Every packet sent to the bus, in order.
     sent: Vec<Vec<u8>>,
 }
@@ -402,6 +406,13 @@ impl SimBus {
     /// away from where the servo reads) unanswered; each still lands.
     pub(crate) fn drop_goal_replies(&mut self, n: u32) {
         self.goal_drops = n;
+    }
+
+    /// As [`SimBus::drop_goal_replies`] for one goal write, and then leave
+    /// the next `reads` present-position reads unanswered too.
+    pub(crate) fn drop_goal_reply_then_reads(&mut self, reads: u32) {
+        self.goal_drops = 1;
+        self.reads_after_goal = reads;
     }
 
     /// Set the status byte the servo now on `id` sends.
@@ -572,6 +583,13 @@ impl SimBus {
         }
         if goal && self.goal_drops > 0 && !replies.is_empty() {
             self.goal_drops -= 1;
+            self.read_drops = std::mem::take(&mut self.reads_after_goal);
+            return;
+        }
+        let position =
+            op == instruction::READ && params.first() == Some(&register::PRESENT_POSITION);
+        if position && self.read_drops > 0 && !replies.is_empty() {
+            self.read_drops -= 1;
             return;
         }
         for r in replies {
