@@ -144,6 +144,16 @@ pub fn flip(p: V3) -> V3 {
 /// The shortest distance between the pieces `p0`–`p1` and `q0`–`q1`, and
 /// the closest point on each.
 pub fn segment_segment(p0: V3, p1: V3, q0: V3, q1: V3) -> (f64, V3, V3) {
+    let (s, t) = segment_params(p0, p1, q0, q1);
+    let cp = add(p0, mul(sub(p1, p0), s));
+    let cq = add(q0, mul(sub(q1, q0), t));
+    (len(sub(cp, cq)), cp, cq)
+}
+
+/// Where along each piece (0 to 1) the closest points of `p0`–`p1` and
+/// `q0`–`q1` lie (Ericson, Real-Time Collision Detection, 5.1.9). Parallel
+/// pieces take the first piece's start where it can.
+pub fn segment_params(p0: V3, p1: V3, q0: V3, q1: V3) -> (f64, f64) {
     let d1 = sub(p1, p0);
     let d2 = sub(q1, q0);
     let r = sub(p0, q0);
@@ -151,7 +161,7 @@ pub fn segment_segment(p0: V3, p1: V3, q0: V3, q1: V3) -> (f64, V3, V3) {
     let e = dot(d2, d2);
     let f = dot(d2, r);
     const TINY: f64 = 1e-12;
-    let (s, t) = if a <= TINY && e <= TINY {
+    if a <= TINY && e <= TINY {
         (0.0, 0.0)
     } else if a <= TINY {
         (0.0, (f / e).clamp(0.0, 1.0))
@@ -162,7 +172,7 @@ pub fn segment_segment(p0: V3, p1: V3, q0: V3, q1: V3) -> (f64, V3, V3) {
         } else {
             let b = dot(d1, d2);
             let denom = a * e - b * b;
-            let mut s = if denom > TINY {
+            let mut s = if denom > TINY * a * e {
                 ((b * f - c * e) / denom).clamp(0.0, 1.0)
             } else {
                 0.0
@@ -177,10 +187,7 @@ pub fn segment_segment(p0: V3, p1: V3, q0: V3, q1: V3) -> (f64, V3, V3) {
             }
             (s, t)
         }
-    };
-    let cp = add(p0, mul(d1, s));
-    let cq = add(q0, mul(d2, t));
-    (len(sub(cp, cq)), cp, cq)
+    }
 }
 
 /// The closest point to `v` on the piece `a`–`b`.

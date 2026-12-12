@@ -1,17 +1,17 @@
 //! Where a cable's surface lies inside something: the stand's parts, the
 //! desk, or another cable (Norm 200, #3135, Q3). One rule, used twice: the
 //! solver pushes on every contact it finds here, and the checks report the
-//! deepest one.
+//! deepest one. Each piece's deepest point in each thing near it is found
+//! exactly by [`crate::deepest`] (Norm 200 on #3144, 7645270790). The
+//! first piece (in its plug) and the last two (at the far plug) are left
+//! out.
 //!
-//! Each piece of the chain is searched along its length for its deepest
-//! point in each thing near it (the depth is convex along a piece against
-//! a capsule, a box or the desk, so a fixed three-way search finds it),
-//! with the cable's true section: round, or the flat cable's stadium,
-//! half its thickness plus the flat part of its width along the piece's
-//! width axis. The first piece (in its plug) and the last (at the far
-//! plug) are left out. Ported from the frozen page (Hugh 172, 11 Dec).
+//! The frozen page's own search, kept only for its laying at 6 down, is
+//! [`page_contacts`]: each piece's centre line searched by three-way
+//! splits, with the cable's smooth stadium section (Hugh 172, 11 Dec).
 
 use crate::cables::{Make, Obstacles, Shape};
+use crate::deepest::{deepest, Meet};
 use crate::geom::{add, dot, len, mul, sub, V3};
 
 /// Three-way splits that find a piece's deepest point.
@@ -83,6 +83,8 @@ pub(crate) struct Near {
     /// Which part it is: the desk 0, then each capsule, then each box, in
     /// the stand's fixed order (another cable's piece: `usize::MAX`).
     pub(crate) id: usize,
+    /// It as a core and a radius, for [`crate::deepest`].
+    pub(crate) meet: Meet,
 }
 
 /// Another cable as the one being solved meets it.
@@ -204,6 +206,7 @@ pub(crate) fn near_parts(o: &Obstacles, lo: V3, hi: V3, pad: f64, others: &[Othe
         section: None,
         name: "Desk",
         id: 0,
+        meet: Meet::Desk,
     }];
     for (i, &(a, b, r, name)) in o.capsules.iter().enumerate() {
         let mid = [0, 1, 2].map(|k| (a[k] + b[k]) / 2.0);
@@ -215,6 +218,7 @@ pub(crate) fn near_parts(o: &Obstacles, lo: V3, hi: V3, pad: f64, others: &[Othe
                 section: None,
                 name,
                 id: 1 + i,
+                meet: Meet::Axis { a, b, r },
             });
         }
     }
@@ -233,6 +237,12 @@ pub(crate) fn near_parts(o: &Obstacles, lo: V3, hi: V3, pad: f64, others: &[Othe
                 section: None,
                 name,
                 id: 1 + o.capsules.len() + i,
+                meet: Meet::Inner {
+                    c,
+                    axes,
+                    half: half.map(|h| (h - EDGE_RADIUS_MM).max(0.0)),
+                    r: EDGE_RADIUS_MM,
+                },
             });
         }
     }
@@ -254,15 +264,21 @@ pub(crate) fn near_parts(o: &Obstacles, lo: V3, hi: V3, pad: f64, others: &[Othe
                 }),
                 name: other.name,
                 id: usize::MAX,
+                meet: Meet::Piece {
+                    core: other.make.core(&other.shape, j),
+                    r: other.make.radius(),
+                },
             });
         }
     }
     out
 }
 
-/// Every piece's deepest point in each thing near the cable `make` laid
-/// as `s`, against the parts `o` and the cables `others`.
-pub fn contacts(make: &'static Make, s: &Shape, o: &Obstacles, others: &[Other]) -> Vec<Contact> {
+/// The frozen page's own contact search, used only by its laying at 6
+/// down ([`crate::frozen`]): each piece's centre line searched by
+/// three-way splits, with the cable's smooth stadium section. Everything
+/// else uses [`contacts`].
+pub(crate) fn page_contacts(make: &'static Make, s: &Shape, o: &Obstacles, others: &[Other]) -> Vec<Contact> {
     let p = &s.p;
     let n = p.len();
     let big = make.width / 2.0;
@@ -324,6 +340,50 @@ pub fn contacts(make: &'static Make, s: &Shape, o: &Obstacles, others: &[Other])
                     normal: best.1,
                     depth: best.0,
                     arm,
+                    into: q.name,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Every piece's deepest point in each thing near the cable `make` laid
+/// as `s`, against the parts `o` and the cables `others`, found exactly
+/// ([`crate::deepest`]): the one depth the rest solver pushes on and the
+/// sweep checks (Norm 200 on #3144, 7645270790).
+pub fn contacts(make: &'static Make, s: &Shape, o: &Obstacles, others: &[Other]) -> Vec<Contact> {
+    let p = &s.p;
+    let n = p.len();
+    let big = make.width / 2.0;
+    let (mut lo, mut hi) = ([1e9; 3], [-1e9; 3]);
+    for q in p {
+        for k in 0..3 {
+            lo[k] = f64::min(lo[k], q[k]);
+            hi[k] = f64::max(hi[k], q[k]);
+        }
+    }
+    let parts = near_parts(o, lo, hi, big, others);
+    let mut out = Vec::new();
+    for j in 1..=n - 3 {
+        let core = make.core(s, j);
+        let (a, b) = (p[j], p[j + 1]);
+        let l = len(sub(b, a));
+        for q in &parts {
+            let s0 = signed_distance(a, &q.body).0;
+            let s1 = signed_distance(b, &q.body).0;
+            if (s0 + s1 - l) / 2.0 > big + q.big {
+                continue;
+            }
+            let deep = deepest(&core, &q.meet);
+            let depth = deep.depth(make.radius(), &q.meet);
+            if depth > CONTACT_FLOOR {
+                out.push(Contact {
+                    piece: j,
+                    at: deep.t,
+                    normal: deep.n,
+                    depth,
+                    arm: make.flat.then(|| mul(core.w, deep.u * core.reach)),
                     into: q.name,
                 });
             }

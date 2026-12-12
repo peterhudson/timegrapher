@@ -6,9 +6,9 @@
 //! - each joint's bend and twist springs;
 //! - gravity, 1 per mm of cable;
 //! - each far plug (both of its points) and, for a flat cable, its twist;
-//! - contact with the parts and the desk: at [`SAMPLES`] fixed points along
-//!   each piece, the depth of the cable's surface in each thing near it,
-//!   squared, wherever it is inside (the same points every iteration);
+//! - contact with the parts and the desk: each piece's deepest point in
+//!   each thing near it, found exactly ([`crate::deepest`]), its depth
+//!   squared wherever it is inside;
 //! - contact between each pair of cables, one symmetric term counted once
 //!   (see [`crate::pair`]);
 //! - desk friction (see [`crate::cables::FRICTION_MU`]).
@@ -27,17 +27,12 @@
 
 use crate::cables::{ends, obstacles, End, Rope, Ropes, Shape, FRICTION_MU, FRICTION_ROUNDING_MM, POINTS};
 use crate::contact::{self, near_parts};
+use crate::deepest::deepest;
 use crate::geom::{add, cross, dot, len, mul, sub, V3};
 use crate::pair::{add_pair, Side, Sink};
 use crate::pose::State;
 use crate::Obstacles;
 
-/// Contact points along each piece, at (i + ½) / [`SAMPLES`] of its
-/// length.
-pub const SAMPLES: usize = 4;
-/// Across a flat cable's width, its core points at these fractions of the
-/// core's half-width (#3144, 7638556349).
-pub const ACROSS: [f64; 3] = [-1.0, 0.0, 1.0];
 /// Contact points this close to touching, mm, are in the Newton step's
 /// model (the energy has none until they touch).
 pub const CONTACT_MARGIN_MM: f64 = 1.0;
@@ -133,13 +128,14 @@ pub(crate) struct Row {
     pub(crate) key: Key,
 }
 
-/// A contact point, kept as the cable slides (Hugh 172 on #3144,
-/// 7643763567): its fixed point along the piece (piece `j`, core point
-/// `k`) and what it meets, a part by its id or another cable's piece `jj`.
+/// A contact's multiplier key (Norm 200 on #3144, 7645270790, item 4):
+/// the piece `j` and what it meets, a part by its id or another cable's
+/// piece `jj`. A key is never moved: as an edge slides past a joint, one
+/// piece's depth falls as the next one's rises.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Key {
-    Part { j: u8, k: u8, id: usize },
-    Cable { j: u8, k: u8, other: u8, jj: u8 },
+    Part { j: u8, id: usize },
+    Cable { j: u8, other: u8, jj: u8 },
 }
 
 /// Each contact point's multiplier λ ≥ 0, mm of depth times weight; a
@@ -340,18 +336,20 @@ impl Rope {
         }
     }
 
-    /// Contact with the parts and the desk at the core's fixed points on
-    /// pieces 1 to n − 3: the core's radius less the point's distance to
-    /// the thing, squared, weighted. The point moves with its piece, so
-    /// the depth's slope is the point's motion against the normal.
+    /// Contact with the parts and the desk on pieces 1 to n − 3: each
+    /// piece's deepest point in each thing near it, its depth squared and
+    /// weighted (Norm 200 on #3144, 7645270790). The depth's slope is the
+    /// deepest point's motion against the normal (Danskin), the point
+    /// carried by its piece.
     fn contact_terms(&self, s: &Shape, near: &[contact::Near], full: bool, ev: &mut Eval, motion: &mut [V3]) {
         let n = POINTS;
         let big = self.make.width / 2.0;
-        let r = self.radius();
+        let r = self.make.radius();
         let cw = self.kb * CONTACT_WEIGHT;
         for j in 1..=n - 3 {
             let (a, b) = (s.p[j], s.p[j + 1]);
             let l = len(sub(b, a));
+            let core = self.make.core(s, j);
             for q in near {
                 // No core point comes within reach (the distance is
                 // 1-Lipschitz): an exact cut.
@@ -360,64 +358,30 @@ impl Rope {
                 if (s0 + s1 - l) / 2.0 > big + CONTACT_MARGIN_MM {
                     continue;
                 }
-                for (k, y) in self.core(s, j).enumerate() {
-                    let (sd, nn, _) = contact::field(y, &q.body);
-                    let key = Key::Part { j: j as u8, k: k as u8, id: q.id };
-                    // The depth shifted by the point's multiplier: the
-                    // augmented Lagrangian's ½ w max(0, d + λ/w)².
-                    let d = r - sd + self.push.get(&key).copied().unwrap_or(0.0) / cw;
-                    if d > 0.0 {
-                        ev.e += 0.5 * cw * d * d;
-                    }
-                    if !full || d <= -CONTACT_MARGIN_MM {
-                        continue;
-                    }
-                    let top = motions(s, y, j, motion);
-                    let mut row = Vec::with_capacity(top);
-                    for (a, dy) in motion.iter().enumerate().take(top) {
-                        let x = -dot(nn, *dy);
-                        if d > 0.0 {
-                            ev.g[a] += cw * d * x;
-                        }
-                        row.push((a, x));
-                    }
-                    ev.rows.push(Row { w: cw, d, jac: row, cable: 0, key });
+                let deep = deepest(&core, &q.meet);
+                let key = Key::Part { j: j as u8, id: q.id };
+                // The depth shifted by the multiplier: the augmented
+                // Lagrangian's (max(0, λ + w d)² − λ²) / 2w, its constant
+                // part added by the joint energy.
+                let d = deep.depth(r, &q.meet) + self.push.get(&key).copied().unwrap_or(0.0) / cw;
+                if d > 0.0 {
+                    ev.e += 0.5 * cw * d * d;
                 }
+                if !full || d <= -CONTACT_MARGIN_MM {
+                    continue;
+                }
+                let top = motions(s, deep.y, j, motion);
+                let mut row = Vec::with_capacity(top);
+                for (a, dy) in motion.iter().enumerate().take(top) {
+                    let x = -dot(deep.n, *dy);
+                    if d > 0.0 {
+                        ev.g[a] += cw * d * x;
+                    }
+                    row.push((a, x));
+                }
+                ev.rows.push(Row { w: cw, d, jac: row, cable: 0, key });
             }
         }
-    }
-
-    /// The core's radius: a round cable's half-width, a flat one's
-    /// half-thickness.
-    pub(crate) fn radius(&self) -> f64 {
-        if self.make.flat {
-            self.make.thick / 2.0
-        } else {
-            self.make.width / 2.0
-        }
-    }
-
-    /// The core's half-width across, along the width axis: a flat cable's
-    /// (width − thickness) / 2; none for a round one.
-    pub(crate) fn reach(&self) -> f64 {
-        if self.make.flat {
-            (self.make.width - self.make.thick) / 2.0
-        } else {
-            0.0
-        }
-    }
-
-    /// The core points scored on piece `j`, in one fixed order: along the
-    /// piece at (i + ½) / [`SAMPLES`], and at each of those, across a flat
-    /// cable's width at [`ACROSS`] of its reach.
-    pub(crate) fn core(&self, s: &Shape, j: usize) -> impl Iterator<Item = V3> + '_ {
-        let (a, b, w) = (s.p[j], s.p[j + 1], s.frames[j][0]);
-        let reach = self.reach();
-        let across: &'static [f64] = if self.make.flat { &ACROSS } else { &[0.0] };
-        (0..SAMPLES).flat_map(move |i| {
-            let x = add(a, mul(sub(b, a), (i as f64 + 0.5) / SAMPLES as f64));
-            across.iter().map(move |k| add(x, mul(w, k * reach)))
-        })
     }
 
     /// Desk friction: μ N φ(slide), φ(d) = d²/2ε within ε of no slide,
@@ -586,6 +550,19 @@ impl<'a> Joint<'a> {
                     rows: &mut ev.rows,
                 };
                 add_pair(side(i), side(k), full, &mut sink);
+            }
+        }
+        // The multipliers' constant part, −λ²/2w each (Norm 200 on #3144,
+        // 7645270790, item 4), so an inactive one fades out through the
+        // update and the energy never jumps.
+        for r in &self.ropes {
+            for (key, lam) in &r.push {
+                let w = CONTACT_WEIGHT
+                    * match *key {
+                        Key::Part { .. } => r.kb,
+                        Key::Cable { other, .. } => r.kb + self.ropes[other as usize].kb,
+                    };
+                ev.e -= lam * lam / (2.0 * w);
             }
         }
         ev
@@ -836,6 +813,12 @@ impl<'a> Joint<'a> {
                         let pred: f64 = (ev.g.iter().zip(t2.iter().zip(&th))).map(|(g, (x, y))| g * (x - y)).sum();
                         let e2 = self.evaluate(&t2, &self.lay(&t2), false).e;
                         eprintln!("   alpha {a:.1e} pred {pred:.3e} actual {:.3e}", e2 - ev.e);
+                        if a < 2e-12 && a > 5e-13 {
+                            let (b0, b1) = (self.breakdown(&th), self.breakdown(&t2));
+                            for ((n, x), (_, y)) in b0.iter().zip(&b1) {
+                                if (y - x).abs() > 1e-9 { eprintln!("     term {n}: {:.4e}", y - x); }
+                            }
+                        }
                         a *= 0.1;
                     }
                 }

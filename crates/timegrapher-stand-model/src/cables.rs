@@ -75,6 +75,38 @@ pub struct Make {
     pub spare: f64,
 }
 
+impl Make {
+    /// The core's radius: a round cable's half-width, a flat one's
+    /// half-thickness.
+    pub(crate) fn radius(&self) -> f64 {
+        if self.flat {
+            self.thick / 2.0
+        } else {
+            self.width / 2.0
+        }
+    }
+
+    /// The core's half-width across, along the width axis: a flat cable's
+    /// (width − thickness) / 2; none for a round one.
+    pub(crate) fn reach(&self) -> f64 {
+        if self.flat {
+            (self.width - self.thick) / 2.0
+        } else {
+            0.0
+        }
+    }
+
+    /// Piece `j`'s core, laid as `s`.
+    pub(crate) fn core(&self, s: &Shape, j: usize) -> crate::deepest::Core {
+        crate::deepest::Core {
+            a: s.p[j],
+            b: s.p[j + 1],
+            w: s.frames[j.min(s.frames.len() - 1)][0],
+            reach: self.reach(),
+        }
+    }
+}
+
 pub const SERVO_CABLE: Make = Make {
     length: 203.0,
     width: 5.5,

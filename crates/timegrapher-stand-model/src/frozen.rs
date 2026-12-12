@@ -137,7 +137,7 @@ impl Rope {
             ));
         }
         let cw = self.kb * CONTACT_WEIGHT;
-        let found = contact::contacts(self.make, s, o, others);
+        let found = contact::page_contacts(self.make, s, o, others);
         for c in &found {
             out.push(Residual::spring(
                 Misfit::Contact {
