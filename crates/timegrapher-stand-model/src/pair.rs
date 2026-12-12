@@ -20,7 +20,7 @@ use crate::contact::{signed_distance, Body};
 use crate::deepest::{deepest, Meet};
 use crate::friction::{Seed, Thing};
 use crate::geom::{add, cross, dot, len, mul, sub, V3};
-use crate::integral::{integrate, model_points, Node};
+use crate::integral::{integrate, material_points, model_points, Node};
 use crate::rest::{
     node_curvature, pair_curvature, Deepest, Key, Mover, Row, CONTACT_MARGIN_MM, CONTACT_WEIGHT,
 };
@@ -119,24 +119,27 @@ pub(crate) fn add_pair(a: Side, b: Side, full: bool, out: &mut Sink) {
                 (a, b, j, jj, integrate(&core_a, &on_b, c)),
                 (b, a, jj, j, integrate(&core_b, &on_a, c)),
             ];
-            for (on, other, k, kk, nodes) in &halves {
+            for (h, (on, other, k, kk, nodes)) in halves.iter().enumerate() {
                 let half = 0.25 * cw * nodes.iter().map(|x| x.q * x.d * x.d).sum::<f64>();
                 *out.e += half;
                 *out.contact += half;
                 if let Some(seeds) = out.seeds.as_deref_mut() {
-                    seeds.extend(nodes.iter().map(|x| Seed {
+                    let (core, meet) = if h == 0 {
+                        (&core_a, &on_b)
+                    } else {
+                        (&core_b, &on_a)
+                    };
+                    seeds.push(Seed {
                         cable: on.cable,
                         piece: *k,
-                        t: x.t,
-                        u: x.u,
-                        y: x.y,
-                        n: x.n,
-                        load: 0.5 * cw * x.q * x.d,
+                        load: 0.5 * cw * nodes.iter().map(|x| x.q * x.d).sum::<f64>(),
+                        w: cw * on.rope.seg,
+                        points: material_points(core, meet, c, nodes),
                         thing: Thing::Cable {
                             cable: other.cable,
                             piece: *kk,
                         },
-                    }));
+                    });
                 }
             }
             if !full {

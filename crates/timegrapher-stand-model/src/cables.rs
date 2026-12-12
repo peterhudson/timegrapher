@@ -490,8 +490,20 @@ pub struct Rope {
     /// The grips friction holds this path step by ([`crate::friction`]),
     /// taken at its start from the contacts at the end of the step before.
     pub(crate) grips: Vec<crate::friction::Grip>,
+    /// Each loaded material point's anchor, carried between path steps
+    /// ([`crate::friction`]).
+    pub(crate) marks: crate::friction::Marks,
+    /// The grips over the path that would have needed a rounding width
+    /// past [`crate::friction::GRIP_CEILING_MM`]: faults (Norm 200 on
+    /// #3144, 7657847097).
+    pub wide: usize,
     /// What the guard did over the path's solves.
     pub guards: Guards,
+    /// The largest lagged normal load of any grip, and the largest
+    /// multiplier λ, over the path's steps and solves (Norm 200 on #3144,
+    /// 7657490589: λ growing over the rounds means a jam).
+    pub most_load: f64,
+    pub most_lambda: f64,
     /// The state the cable was last solved at.
     pub(crate) at: Option<State>,
 }
@@ -527,13 +539,29 @@ impl Rope {
             fallbacks: Fallbacks::default(),
             far_shift: [0.0; 3],
             grips: Vec::new(),
+            marks: crate::friction::Marks::new(),
+            wide: 0,
             guards: Guards::default(),
+            most_load: 0.0,
+            most_lambda: 0.0,
             at: None,
             lam: 1e-3,
             th,
         };
         rope.shape = rope.lay(a, &rope.th);
         rope
+    }
+
+    /// Over the grips it holds now: the largest rounding width, mm, and
+    /// the largest stick stiffness over its contact's weight (at most 1:
+    /// Norm 200 on #3144, 7657490589).
+    pub fn grip_widths(&self) -> (f64, f64) {
+        (self.grips.iter()).fold((0.0_f64, 0.0_f64), |(e, k), g| {
+            (
+                e.max(crate::friction::rounding(g.load, g.w)),
+                k.max(crate::friction::stick_stiffness(g.load, g.w) / g.w),
+            )
+        })
     }
 
     /// The twist the cable stores, in turns: the sum of its twist joints
@@ -857,6 +885,7 @@ impl Ropes {
         // the first path step takes them from the laid cables' contacts.
         for (_, rope) in &mut r.0 {
             rope.grips.clear();
+            rope.marks.clear();
             rope.at = Some(s);
         }
         r

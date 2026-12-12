@@ -104,6 +104,78 @@ pub(crate) fn integrate(own: &Core, m: &Meet, c: f64) -> Vec<Node> {
     rule(own, m, c, &GAUSS8, &GAUSS16)
 }
 
+/// One of a piece's fixed material points ([`material_points`]): its
+/// place `k` in the fixed grid, where it is on the core (along and
+/// across), the point `y`, the distance's slope `n` there, and its load
+/// share q·d (its grid share times its depth).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Mat {
+    pub(crate) k: usize,
+    pub(crate) t: f64,
+    pub(crate) u: f64,
+    pub(crate) y: V3,
+    pub(crate) n: V3,
+    pub(crate) p: f64,
+}
+
+/// A material point that is not on the fixed grid: the load-weighted mean
+/// of a contact too small for any grid point to touch.
+pub(crate) const OFF_GRID: usize = usize::MAX;
+
+/// The fixed material points of the piece `own` that the thing `m` loads
+/// at depth c − sd: a fixed grid on the core, sixteen Gauss points along
+/// and, on a flat core, eight across, the same for every piece and every
+/// step, so a grip's anchors belong to material points (Norm 200 on
+/// #3144, 7657847097 and its addendum). Where no grid point is loaded but
+/// the integral's own points are, their load-weighted mean stands in as
+/// one point, [`OFF_GRID`], anchored afresh each step.
+pub(crate) fn material_points(own: &Core, m: &Meet, c: f64, nodes: &[Node]) -> Vec<Mat> {
+    let flat = own.reach > 0.0;
+    let across: &[(f64, f64)] = if flat { &GAUSS8 } else { &[(0.5, 1.0)] };
+    let mut out = Vec::new();
+    for (i, &(ta, qa)) in GAUSS16.iter().enumerate() {
+        for (k, &(xb, qb)) in across.iter().enumerate() {
+            let u = if flat { 2.0 * xb - 1.0 } else { 0.0 };
+            let y = own.at(ta, u);
+            let (sd, _, n) = distance(y, m);
+            let d = c - sd;
+            if d > 0.0 {
+                out.push(Mat {
+                    k: i * across.len() + k,
+                    t: ta,
+                    u,
+                    y,
+                    n,
+                    p: qa * qb * d,
+                });
+            }
+        }
+    }
+    let p: f64 = nodes.iter().map(|x| x.q * x.d).sum();
+    if out.is_empty() && p > 0.0 {
+        let mean =
+            |f: &dyn Fn(&Node) -> f64| nodes.iter().map(|x| x.q * x.d * f(x)).sum::<f64>() / p;
+        let (t, u) = (mean(&|x| x.t), mean(&|x| x.u));
+        let n = (0..3).fold([0.0; 3], |acc, i| {
+            let mut a = acc;
+            a[i] = mean(&|x| x.n[i]);
+            a
+        });
+        let l = dot(n, n).sqrt();
+        if l > 0.0 {
+            out.push(Mat {
+                k: OFF_GRID,
+                t,
+                u,
+                y: own.at(t, u),
+                n: mul(n, 1.0 / l),
+                p,
+            });
+        }
+    }
+    out
+}
+
 /// Fewer points for the step's model, each a row: four along and four
 /// across. The model needs the curvature only roughly; the energy and its
 /// slope take [`integrate`]'s.

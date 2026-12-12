@@ -43,7 +43,7 @@ use crate::contact::{self, near_parts};
 use crate::deepest::deepest;
 use crate::friction::{self, grip_term, part_frame, piece_frame, Grip, Held, Seed, Thing};
 use crate::geom::{add, cross, dot, len, mul, sub, V3};
-use crate::integral::{integrate, model_points};
+use crate::integral::{integrate, material_points, model_points};
 use crate::pair::{add_pair, Side, Sink};
 use crate::pose::State;
 use crate::Obstacles;
@@ -92,6 +92,10 @@ const HALVINGS: usize = 40;
 /// The guard on every accepted iteration (Norm 200 on #3144,
 /// 7651424960, item 3): no cable point moves more than this, mm.
 pub const GUARD_MOVE_MM: f64 = 0.5;
+/// How many times a trial step is scaled back to meet the move cap, and
+/// how far under the cap each scaling aims.
+const GUARD_SCALINGS: usize = 8;
+const GUARD_SCALE_UNDER: f64 = 0.99;
 /// The guard's least distance between two cables' centre lines, mm.
 pub const GUARD_PAIR_MM: f64 = 1.0;
 /// Marquardt's damping of the Newton step: first this, raised this much
@@ -854,16 +858,15 @@ impl Rope {
                 ev.e += c;
                 ev.contact += c;
                 if let (Some(seeds), true) = (ev.seeds.as_mut(), q.id != 0) {
-                    seeds.extend(nodes.iter().map(|x| Seed {
+                    let c = r + q.meet.radius() + shift;
+                    seeds.push(Seed {
                         cable: 0,
                         piece: j,
-                        t: x.t,
-                        u: x.u,
-                        y: x.y,
-                        n: x.n,
-                        load: cw * x.q * x.d,
+                        load: cw * nodes.iter().map(|x| x.q * x.d).sum::<f64>(),
+                        w: cw * self.seg,
+                        points: material_points(&core, &q.meet, c, &nodes),
                         thing: Thing::Part(q.id),
-                    }));
+                    });
                 }
                 if !full {
                     continue;
@@ -924,8 +927,9 @@ impl Rope {
     }
 
     /// Desk friction: μ N φ(slide), φ(d) = d²/2ε within ε of no slide,
-    /// d − ε/2 beyond, with its exact slope and curvature (the slide's own
-    /// and the held point's path's).
+    /// d − ε/2 beyond, with its exact slope and curvature: the slide's own
+    /// (into the step matrix) and the held point's force over its second
+    /// change (into the exact part).
     fn friction_terms(&self, s: &Shape, full: bool, ev: &mut Eval, motion: &mut [V3]) {
         let m = motion.len();
         let normal = self.seg * FRICTION_MU;
@@ -950,20 +954,17 @@ impl Rope {
             } else {
                 [0.0, 0.0]
             };
-            let c = [0, 1].map(|i| [0, 1].map(|k| w * (f64::from(u8::from(i == k)) - u[i] * u[k])));
-            for a in 0..top {
-                ev.g[a] += w * (d2[0] * motion[a][0] + d2[1] * motion[a][1]);
-                let row = a * m;
-                for b in 0..top {
-                    let mut v = 0.0;
-                    for i in 0..2 {
-                        for k in 0..2 {
-                            v += motion[a][i] * c[i][k] * motion[b][k];
-                        }
-                    }
-                    ev.h[row + b] += v;
+            let mut c = [[0.0; 3]; 3];
+            for i in 0..2 {
+                for k in 0..2 {
+                    c[i][k] = w * (f64::from(u8::from(i == k)) - u[i] * u[k]);
                 }
             }
+            for (g, mv) in ev.g.iter_mut().zip(motion.iter()).take(top) {
+                *g += w * (d2[0] * mv[0] + d2[1] * mv[1]);
+            }
+            let mo = moments_of([(s.p[j], [w * d2[0], w * d2[1], 0.0], c)]);
+            apply_moments(s, top, m, 0, 1.0, &mo, &mut ev.hx, Some(&mut ev.h));
         }
     }
 }
@@ -1152,7 +1153,7 @@ impl<'a> Joint<'a> {
                         )
                     }
                 };
-                let (e, gy, hy) = grip_term(x, a, n, g.load);
+                let (e, gy, hy) = grip_term(x, a, n, g.load, g.w);
                 ev.e += e;
                 if full {
                     groups.entry(key).or_default().push((x, gy, hy));
@@ -1188,15 +1189,17 @@ impl<'a> Joint<'a> {
         }
     }
 
-    /// The grips the cables would take now ([`crate::friction`]): each
-    /// contact point's material point, anchored in the touched thing's own
-    /// frame, with its normal and load.
-    fn grips_now(&self, th: &[f64]) -> Vec<Vec<Grip>> {
+    /// The grips the cables would take now ([`crate::friction`]): one per
+    /// piece and thing it touches, on its loaded material points, each
+    /// anchored in the touched thing's own frame (carried from the cable's
+    /// marks, or where it is), with the contact's load; and each cable's
+    /// new marks.
+    fn grips_now(&self, th: &[f64]) -> Vec<(Vec<Grip>, friction::Marks)> {
         self.seed.set(true);
         let laid = self.lay(th);
         let ev = self.evaluate(th, &laid, false);
         self.seed.set(false);
-        let mut out = vec![Vec::new(); self.ropes.len()];
+        let mut out = vec![(Vec::new(), friction::Marks::new()); self.ropes.len()];
         for x in ev.seeds.unwrap_or_default() {
             let (held, f) = match x.thing {
                 Thing::Part(id) => match self.o.moves_of(id) {
@@ -1208,15 +1211,11 @@ impl<'a> Joint<'a> {
                     piece_frame(&laid.0[cable], piece),
                 ),
             };
-            out[x.cable].push(Grip {
-                piece: x.piece,
-                t: x.t,
-                u: x.u,
-                held,
-                anchor: friction::local(&f, x.y),
-                normal: friction::local_dir(&f, x.n),
-                load: x.load,
-            });
+            let old = &self.ropes[x.cable].marks;
+            let (grips, marks) = &mut out[x.cable];
+            if let Some(g) = friction::gather(&x, held, &f, old, marks) {
+                grips.push(g);
+            }
         }
         out
     }
@@ -1353,14 +1352,30 @@ impl<'a> Joint<'a> {
         alpha: f64,
         laid: &Laid,
     ) -> Option<(Vec<f64>, Laid)> {
-        let t2: Vec<f64> = th.iter().zip(d).map(|(t, d)| t + alpha * d).collect();
+        // Scaled back until no cable point moves more than the guard's
+        // [`GUARD_MOVE_MM`] (Norm 200 on #3144, 7651424960 (c), item 1):
+        // each try scales the step by the cap over the move it made, a
+        // little under, so the step meets the cap rather than halving past
+        // it.
+        let mut a = alpha;
+        let mut t2: Vec<f64> = th.iter().zip(d).map(|(t, d)| t + a * d).collect();
+        let mut l2 = self.lay(&t2);
+        for _ in 0..GUARD_SCALINGS {
+            let far = moved(&laid.0, &l2.0);
+            if far <= GUARD_MOVE_MM {
+                break;
+            }
+            self.guards.set(self.guards.get().count(true, false));
+            a *= GUARD_SCALE_UNDER * GUARD_MOVE_MM / far;
+            t2 = th.iter().zip(d).map(|(t, d)| t + a * d).collect();
+            l2 = self.lay(&t2);
+        }
         let pred: f64 = (ev.g.iter().zip(t2.iter().zip(th)))
             .map(|(g, (x, y))| g * (x - y))
             .sum();
         if pred >= 0.0 {
             return None;
         }
-        let l2 = self.lay(&t2);
         let e2 = self.evaluate(&t2, &l2, false);
         (e2.e <= ev.e + ARMIJO * pred && self.keeps_guard(laid, &ev.deep, &l2, &e2.deep))
             .then_some((t2, l2))
@@ -1628,8 +1643,14 @@ pub(crate) fn take_grips(ropes: &mut Ropes) {
             .collect();
         j.grips_now(&th)
     };
-    for ((_, r), g) in ropes.0.iter_mut().zip(grips) {
+    for ((_, r), (g, marks)) in ropes.0.iter_mut().zip(grips) {
+        r.most_load = g.iter().fold(r.most_load, |m, x| m.max(x.load));
+        r.wide += g
+            .iter()
+            .filter(|x| friction::over_ceiling(x.load, x.w))
+            .count();
         r.grips = g;
+        r.marks = marks;
     }
 }
 
@@ -1668,7 +1689,8 @@ pub(crate) fn rest(ropes: &mut Ropes, st: &State, cap: usize, until: Until) -> (
     for round in 0..if stop { PUSH_ROUNDS } else { 1 } {
         let (th, shapes, ended, used, deep) = {
             let j = Joint::new(ropes, st, &o);
-            let (th, shapes, ended, used) = j.solve(cap, until);
+            // Every round draws on the one budget of `cap` iterations.
+            let (th, shapes, ended, used) = j.solve(cap - used_all, until);
             let deep = if stop && ended == Stop::Rest {
                 j.evaluate(&th, &j.lay(&th), true).deep
             } else {
@@ -1714,7 +1736,9 @@ pub(crate) fn rest(ropes: &mut Ropes, st: &State, cap: usize, until: Until) -> (
         for d in &deep {
             let lam = old[d.cable].get(&d.key).copied().unwrap_or(0.0) + d.w * d.d;
             if lam > 0.0 {
-                ropes.0[d.cable].1.push.insert(d.key, lam);
+                let rope = &mut ropes.0[d.cable].1;
+                rope.push.insert(d.key, lam);
+                rope.most_lambda = rope.most_lambda.max(lam);
             }
         }
     }
@@ -2000,9 +2024,11 @@ mod tests {
     }
 
     /// A free cable's whole matrix (springs, bend limit, gravity, the plug
-    /// rows and their force over the points' second change, and the twist
-    /// row's) is its energy's curvature: each entry against Richardson's
-    /// central difference of the slope.
+    /// rows and their force over the points' second change, the twist
+    /// row's, and the desk's friction on held points, some sliding within
+    /// the rounding and some past it, with its force over the points'
+    /// second change) is its energy's curvature: each entry against
+    /// Richardson's central difference of the slope.
     #[test]
     fn the_free_cable_matrix_is_exact() {
         let s = State::SIX_DOWN;
@@ -2013,6 +2039,19 @@ mod tests {
                 *t = 0.03 * crate::geom::sin(k as f64 * 0.7);
             }
             let th = rope.th.clone();
+            let p = rope.lay(a, &th).p;
+            rope.held = (3..POINTS - 3)
+                .step_by(4)
+                .enumerate()
+                .map(|(i, j)| {
+                    let off = if i % 2 == 0 {
+                        [0.003, -0.002]
+                    } else {
+                        [0.4, -0.3]
+                    };
+                    (j, [p[j][0] + off[0], p[j][1] + off[1]])
+                })
+                .collect();
             let m = th.len();
             let at = |t: &[f64]| rope.evaluate(t, &rope.lay(a, t), b, &[], true);
             let ev = at(&th);
@@ -2214,14 +2253,19 @@ mod joint_tests {
         for (_, r) in &mut ropes.0 {
             for t in &mut r.th {
                 k += 1.0;
-                *t += 1e-3 * crate::geom::sin(k * 1.7);
+                *t += 1e-5 * crate::geom::sin(k * 1.7);
             }
             r.push.clear();
-            // Every other grip's anchor moved 0.03 mm along each axis, so
-            // some slides lie past the rounding width and some within.
-            for g in r.grips.iter_mut().step_by(2) {
-                g.anchor = [g.anchor[0] + 0.03, g.anchor[1] + 0.03, g.anchor[2] + 0.03];
-            }
+            // Each grip doubled, the copy's anchor moved 0.03 mm along each
+            // axis, so some slides lie past the rounding width and some
+            // within.
+            let copies: Vec<Grip> = (r.grips.iter())
+                .map(|g| Grip {
+                    anchor: [g.anchor[0] + 0.03, g.anchor[1] + 0.03, g.anchor[2] + 0.03],
+                    ..*g
+                })
+                .collect();
+            r.grips.extend(copies);
         }
         let s = State::SIX_DOWN;
         let o = obstacles(&s);
@@ -2246,22 +2290,21 @@ mod joint_tests {
                             };
                             let v = sub(x, a);
                             let vt = sub(v, mul(n, dot(v, n)));
-                            dot(vt, vt).sqrt()
+                            dot(vt, vt).sqrt() - friction::rounding(g.load, g.w)
                         })
                         .collect()
                 })
                 .collect()
         };
-        // A grip within 2e-3 mm of the rounding's kink (slide ε) is left
-        // out: the curvature jumps there, and no difference can match it.
-        let eps = crate::cables::FRICTION_ROUNDING_MM;
+        // A grip within 2e-3 mm of the rounding's kink (slide ε, its own
+        // width) is left out: the curvature jumps there, and no difference
+        // can match it.
         let (mut within, mut past) = (0, 0);
         for ((_, r), d) in ropes.0.iter_mut().zip(&slides) {
             let mut k = d.iter();
-            r.grips
-                .retain(|_| k.next().is_some_and(|d| (d - eps).abs() > 2e-3));
-            within += d.iter().filter(|d| **d < eps - 2e-3).count();
-            past += d.iter().filter(|d| **d > eps + 2e-3).count();
+            r.grips.retain(|_| k.next().is_some_and(|d| d.abs() > 2e-3));
+            within += d.iter().filter(|d| **d < -2e-3).count();
+            past += d.iter().filter(|d| **d > 2e-3).count();
         }
         let j = Joint::new(&ropes, &s, &o);
         let laid0 = j.lay(&th);

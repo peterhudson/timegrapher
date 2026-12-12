@@ -188,7 +188,19 @@ pub fn cable_bits(cables: &Solved) -> Vec<u8> {
             for v in held {
                 out.extend_from_slice(&v.to_le_bytes());
             }
-            for v in [g.t, g.u, g.load].iter().chain(&g.anchor).chain(&g.normal) {
+            for v in [g.t, g.u, g.load, g.w]
+                .iter()
+                .chain(&g.anchor)
+                .chain(&g.normal)
+            {
+                out.extend_from_slice(&v.to_bits().to_le_bytes());
+            }
+        }
+        for ((piece, thing, k), a) in &rope.marks {
+            for v in [*piece, thing[0], thing[1], thing[2], *k] {
+                out.extend_from_slice(&(v as u64).to_le_bytes());
+            }
+            for v in a {
                 out.extend_from_slice(&v.to_bits().to_le_bytes());
             }
         }

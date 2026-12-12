@@ -252,6 +252,17 @@ struct Own {
     twist: f64,
     guards: Guards,
     fallbacks: Fallbacks,
+    /// Over the three cables' paths: the largest lagged grip load and the
+    /// largest multiplier; over the grips held at the state: the widest
+    /// rounding (mm) and the largest stick stiffness over its contact's
+    /// weight (Norm 200 on #3144, 7657490589).
+    load: f64,
+    lambda: f64,
+    width: f64,
+    stiff: f64,
+    /// Grips over the path that would have needed a rounding past the
+    /// 0.3 mm ceiling: faults (Norm 200 on #3144, 7657847097).
+    wide: usize,
 }
 
 fn own(x: &Seen) -> Own {
@@ -260,6 +271,7 @@ fn own(x: &Seen) -> Own {
         .fold((0.0, ""), |m, (k, v)| if v > m.0 { (v, k) } else { m });
     let mic = x.solved.ropes.rope(Which::Microphone);
     let c = x.solved.ropes.rope(Which::Controller);
+    let ropes = || x.solved.ropes.0.iter().map(|(_, r)| r);
     Own {
         sens,
         nudge,
@@ -268,6 +280,11 @@ fn own(x: &Seen) -> Own {
         twist: mic.stored_twist_turns(),
         guards: c.guards,
         fallbacks: c.fallbacks,
+        load: ropes().fold(0.0, |m, r| m.max(r.most_load)),
+        lambda: ropes().fold(0.0, |m, r| m.max(r.most_lambda)),
+        width: ropes().fold(0.0, |m, r| m.max(r.grip_widths().0)),
+        stiff: ropes().fold(0.0, |m, r| m.max(r.grip_widths().1)),
+        wide: ropes().map(|r| r.wide).sum(),
     }
 }
 
@@ -609,6 +626,56 @@ fn write_cables(out: &mut String, w: &Sweep, law: &[String], signs: &[i32]) {
         "guard, over a state's path: most iterations move-capped {c} (to {cw}), most shortened by the part or pair guard {s} (to {sw}); paths with a solve that could not go on: {} {stuck:?}",
         stuck.len()
     );
+    write_grips(out, w);
+}
+
+/// Friction's and the multipliers' sizes over the paths, and the
+/// step-matrix fallbacks (Norm 200 on #3144, 7657490589 and 7657847097).
+fn write_grips(out: &mut String, w: &Sweep) {
+    let all = || (w.seen.iter().zip(&w.own)).flat_map(|(l, o)| l.iter().zip(o));
+    let top = |f: fn(&Own) -> f64| {
+        let mut v: Vec<(f64, String)> = all().map(|(x, o)| (f(o), name(&x.s))).collect();
+        v.sort_by(|a, b| b.0.total_cmp(&a.0));
+        v.truncate(10);
+        v.iter()
+            .map(|(v, n)| format!("{n} {v:.3e}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let _ = writeln!(
+        out,
+        "largest lagged grip load over a path (top 10): {}",
+        top(|o| o.load)
+    );
+    let _ = writeln!(
+        out,
+        "largest multiplier over a path (top 10): {}",
+        top(|o| o.lambda)
+    );
+    let _ = writeln!(
+        out,
+        "widest friction rounding held at a state, mm (top 10): {}",
+        top(|o| o.width)
+    );
+    let stiff = all().fold(0.0_f64, |m, (_, o)| m.max(o.stiff));
+    let _ = writeln!(
+        out,
+        "largest stick stiffness over its contact weight at any state: {stiff:.6} (at most 1)"
+    );
+    let wide: Vec<String> = all()
+        .filter(|(_, o)| o.wide > 0)
+        .map(|(x, o)| format!("{} {}", name(&x.s), o.wide))
+        .collect();
+    let _ = writeln!(
+        out,
+        "grips past the 0.3 mm rounding ceiling (faults): {} paths{}",
+        wide.len(),
+        if wide.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", wide.join(", "))
+        }
+    );
     let most = all().max_by_key(|(_, o)| o.fallbacks.most);
     let share = all().max_by(|(_, a), (_, b)| {
         (a.fallbacks.with * b.fallbacks.solves).cmp(&(b.fallbacks.with * a.fallbacks.solves))
@@ -650,6 +717,16 @@ fn the_sweep() {
     assert!(
         share <= CONTACT_SHARE_MOST,
         "the contact share is over {CONTACT_SHARE_MOST}:\n{out}"
+    );
+    let stiff = w.own.iter().flatten().fold(0.0_f64, |m, o| m.max(o.stiff));
+    assert!(
+        stiff <= 1.0 + 1e-12,
+        "a stick stiffness is over its contact's weight:\n{out}"
+    );
+    let wide: usize = w.own.iter().flatten().map(|o| o.wide).sum();
+    assert!(
+        wide == 0,
+        "{wide} grips need a rounding past the 0.3 mm ceiling:\n{out}"
     );
     // 6 down: the rotation line's middle state.
     let six = w.seen[0]
