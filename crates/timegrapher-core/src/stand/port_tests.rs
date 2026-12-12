@@ -105,6 +105,17 @@ fn a_simulated_controller_not_asked_for_does_not_open() {
     assert!(matches!(open(&info), Err(PortError::NoSim(99))));
 }
 
+/// The simulated stand's tilt cable goes taut where the reference
+/// stand's does, so a walk out on Reach stalls there.
+#[test]
+fn a_simulated_stand_has_a_tilt_cable_taut_at_340() {
+    // Number 7 is this test's alone.
+    let sim = sim_stream(7);
+    let reach = crate::stand::geometry::counts_of(340.0).round() as u32;
+    assert_eq!(sim.bus().tilt_cable(SIM_ROTATION_ID), Some(reach));
+    assert_eq!(sim.bus().tilt_cable(SIM_TILT_ID), None);
+}
+
 #[test]
 fn a_simulated_stand_keeps_where_it_was_moved_between_openings() {
     // Number 6 is this test's alone.

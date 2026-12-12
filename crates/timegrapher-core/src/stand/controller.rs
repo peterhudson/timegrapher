@@ -45,6 +45,29 @@ pub(crate) const MOVE_TIMEOUT: Duration = Duration::from_secs(30);
 /// takes about 6 s. Not a setting: #3030 has none.
 pub(crate) const TURN_DEG_PER_S: f64 = 30.0;
 
+/// The longest a guarded step ([`Pace::Guarded`]) may take to arrive,
+/// from its torque going on, before its torque goes off and it is called
+/// stalled (Norm 201 on #3099): a step into a taut tilt cable never
+/// arrives, and mustn't pull at stall torque for [`MOVE_TIMEOUT`].
+pub(crate) const GUARDED_ARRIVE_MAX: Duration = Duration::from_millis(300);
+
+/// The largest guarded step, degrees (Norm 201 on #3099): no more than a
+/// held Slow jog goes in a person's reaction time (about 0.5 s at 2°/s),
+/// as one step can't be stopped part way.
+pub(crate) const GUARDED_STEP_MAX_DEG: f64 = 1.0;
+
+// A guarded step at the turn speed, three polls to see it arrive and one
+// lost reply fit inside the time it has (Norm 201, as Norm 202 amended
+// it): a stall is called a poll and a reply early, so a healthy step is
+// seen to arrive before one can be.
+const _: () = assert!(
+    GUARDED_STEP_MAX_DEG / TURN_DEG_PER_S
+        + 3.0 * ARRIVAL_POLL.as_secs_f64()
+        + ARRIVAL_POLL.as_secs_f64()
+        + port::REPLY_TIMEOUT.as_secs_f64()
+        <= GUARDED_ARRIVE_MAX.as_secs_f64()
+);
+
 // Twice a whole turn at the turn speed fits in the move timeout.
 const _: () = assert!(2.0 * 360.0 / TURN_DEG_PER_S <= MOVE_TIMEOUT.as_secs() as f64);
 
@@ -98,6 +121,9 @@ pub(crate) enum ControlError {
     /// The move was stopped part way ([`Controller::stop_on`]): the
     /// servo's torque is off where it stood.
     Stopped { id: u8 },
+    /// A guarded step didn't arrive within [`GUARDED_ARRIVE_MAX`], or the
+    /// servo reported a fault: its torque is off where it stood (Norm 201).
+    Stalled { id: u8 },
 }
 
 impl std::fmt::Display for ControlError {
@@ -125,6 +151,9 @@ impl std::fmt::Display for ControlError {
             ControlError::Stopped { id } => {
                 write!(f, "servo on bus ID {id} was stopped before it arrived")
             }
+            ControlError::Stalled { id } => {
+                write!(f, "servo on bus ID {id} stalled before it arrived")
+            }
         }
     }
 }
@@ -151,11 +180,21 @@ pub(crate) enum Pace {
     /// step, sway, wiggle), whose own pace comes from how often they step
     /// ([`super::setup::Speed`]).
     Top,
+    /// [`TURN_DEG_PER_S`], with the stall stop (Norm 201 on #3099): a step
+    /// of at most [`GUARDED_STEP_MAX_DEG`] that must arrive within
+    /// [`GUARDED_ARRIVE_MAX`] with no fault bit, else its torque goes off
+    /// and it has stalled. Set Up's Reach step, and the rotation's jogs
+    /// while its cable wind isn't known.
+    Guarded,
 }
 
 /// One controller and the servos on its bus.
 pub(crate) struct Controller {
     bus: Bus<Stream>,
+    /// How many times [`Controller::again`] sends a command: one in a
+    /// guarded step's poll loop, where a lost reply is a stall (Norm 202),
+    /// else [`REPLY_TRIES`].
+    tries: u32,
     /// Servos this controller has sent a command to: the ones whose
     /// torque goes off on [`Controller::release`] and on drop.
     touched: Vec<u8>,
@@ -175,6 +214,12 @@ pub(crate) struct Controller {
     /// goal.
     driving: Option<(u8, u16, u16)>,
     clock: Clock,
+    #[cfg(test)]
+    stalled_after: Option<Duration>,
+    #[cfg(test)]
+    wake_late: Option<Duration>,
+    #[cfg(test)]
+    slow_reply: Option<(u8, bool, Duration)>,
 }
 
 /// The time reads are taken at. In this crate's tests it moves only at
@@ -231,6 +276,7 @@ impl Controller {
     pub(crate) fn new(stream: Stream) -> Self {
         Controller {
             bus: Bus::new(stream),
+            tries: REPLY_TRIES,
             touched: Vec::new(),
             stop: None,
             left: Vec::new(),
@@ -238,6 +284,12 @@ impl Controller {
             followed: Vec::new(),
             driving: None,
             clock: Clock::new(),
+            #[cfg(test)]
+            stalled_after: None,
+            #[cfg(test)]
+            wake_late: None,
+            #[cfg(test)]
+            slow_reply: None,
         }
     }
 
@@ -256,17 +308,27 @@ impl Controller {
     /// missed: following lapses only once [`super::wind::FOLLOW_GAP_MAX`]
     /// passes without a good one.
     pub(crate) fn follow_now(&mut self) {
-        self.follow_but(None);
+        let _ = self.follow_but(None, None);
     }
 
-    fn follow_but(&mut self, but: Option<u8>) {
+    /// Read every servo followed but `but`. In a guarded step's poll
+    /// (`guarded`: the servo and when its torque went on), each read waits
+    /// for [`Self::due`], and the reads stop at the first that fails: the
+    /// bound leaves room for one lost reply, however many servos the
+    /// controller follows (Vernon 290 on #3145); a read missed is a read
+    /// missed already.
+    fn follow_but(&mut self, but: Option<u8>, guarded: Option<(u8, Duration)>) -> Result<()> {
         let ids: Vec<u8> = (self.followed.iter())
             .map(|f| f.0)
             .filter(|id| Some(*id) != but)
             .collect();
         for id in ids {
-            let _ = self.read(id);
+            self.due(guarded)?;
+            if self.read(id).is_err() && guarded.is_some() {
+                break;
+            }
         }
+        Ok(())
     }
 
     /// Wait `d`, reading every servo followed each [`ARRIVAL_POLL`].
@@ -281,6 +343,42 @@ impl Controller {
     /// Sleep `d`, which the clock reads take their time from sees too.
     fn pause(&mut self, d: Duration) {
         std::thread::sleep(d);
+        self.clock.paused(d);
+        #[cfg(test)]
+        if let Some(late) = self.wake_late.take() {
+            self.clock.now += late;
+        }
+    }
+
+    /// The next reply from the servo on `id` to a moving-flag read
+    /// (`moving`) or a position read takes `took` on the controller's clock
+    /// (tests: a slow reply).
+    #[cfg(test)]
+    pub(crate) fn slow_reply(&mut self, id: u8, moving: bool, took: Duration) {
+        self.slow_reply = Some((id, moving, took));
+    }
+
+    /// A reply came from `id` (`moving`: to a moving-flag read): one made
+    /// slow ([`Self::slow_reply`]) takes its time (tests).
+    fn replied(&mut self, _id: u8, _moving: bool) {
+        #[cfg(test)]
+        if let Some((id, moving, took)) = self.slow_reply {
+            if (id, moving) == (_id, _moving) {
+                self.slow_reply = None;
+                self.clock.now += took;
+            }
+        }
+    }
+
+    /// The next pause wakes `late` after it should (tests: a loaded
+    /// computer).
+    #[cfg(test)]
+    pub(crate) fn wake_late(&mut self, late: Duration) {
+        self.wake_late = Some(late);
+    }
+
+    /// `d` passed while this thread waited on something else.
+    pub(crate) fn waited(&mut self, d: Duration) {
         self.clock.paused(d);
     }
 
@@ -365,7 +463,8 @@ impl Controller {
     }
 
     /// `command` on the bus, sent again while its reply goes missing or
-    /// comes garbled, up to [`REPLY_TRIES`] times in all. Only for a
+    /// comes garbled, up to [`REPLY_TRIES`] times in all (once in a guarded
+    /// step's poll loop). Only for a
     /// command that does the same whether it landed or not.
     fn again<T>(
         &mut self,
@@ -374,7 +473,7 @@ impl Controller {
         let mut tries = 1;
         loop {
             match command(&mut self.bus) {
-                Err(e) if e.reply_lost() && tries < REPLY_TRIES => tries += 1,
+                Err(e) if e.reply_lost() && tries < self.tries => tries += 1,
                 done => return done,
             }
         }
@@ -383,6 +482,7 @@ impl Controller {
     /// The raw count the servo on `id` reads, 0 to 4095. Moves nothing.
     pub(crate) fn read(&mut self, id: u8) -> Result<u16> {
         let value = self.again(|b| b.present_position(id))?.value;
+        self.replied(id, false);
         let raw = u16::try_from(value)
             .ok()
             .filter(|v| *v <= MAX_POSITION)
@@ -462,7 +562,7 @@ impl Controller {
         let mut last = self.read(id)?;
         loop {
             self.pause(ARRIVAL_POLL);
-            self.follow_but(Some(id));
+            let _ = self.follow_but(Some(id), None);
             let now = self.read(id)?;
             if now == last || started.elapsed() > SAG_WAIT {
                 return Ok(now);
@@ -478,30 +578,63 @@ impl Controller {
         let present = self.turns_known(id)?;
         let unit = self.again(|b| b.speed_unit(id))?.value;
         let speed = match pace {
-            Pace::Turn => unit.speed(geometry::counts_of(TURN_DEG_PER_S)),
+            Pace::Turn | Pace::Guarded => unit.speed(geometry::counts_of(TURN_DEG_PER_S)),
             Pace::Top => unit.top(),
         };
         self.again(|b| b.set_goal_speed(id, speed))?;
         self.again(|b| b.set_goal_position(id, present))?;
         self.driving = Some((id, present, goal));
-        let driven = self.drive_to(id, goal);
+        let driven = self.drive_to(id, goal, pace);
         self.driving = None;
         driven
     }
 
     /// [`Controller::drive`] from the torque on: its reads are on the
-    /// move's way ([`Follower::driven`]).
-    fn drive_to(&mut self, id: u8, goal: u16) -> Result<()> {
+    /// move's way ([`Follower::driven`]). A guarded one ([`Pace::Guarded`])
+    /// stalls on any fault bit, a lost reply, or once it may not arrive
+    /// within [`GUARDED_ARRIVE_MAX`] (Norm 201, timing as Norm 202 amended
+    /// it): each of its poll's commands is sent once, and the stall is
+    /// called while the next poll, even with one lost reply, still ends
+    /// inside the time, so the torque goes off within it.
+    fn drive_to(&mut self, id: u8, goal: u16, pace: Pace) -> Result<()> {
         self.again(|b| b.set_torque(id, Torque::On))?;
+        // On the controller's clock: real time, but in tests it moves only
+        // at each pause, so a test sees the exact poll a stall comes at
+        // (Vernon 290 on #3145).
+        let started = self.clock.peek().mono;
         self.again(|b| b.set_goal_position(id, goal))?;
+        if pace != Pace::Guarded {
+            return self.arrive(id, None);
+        }
+        self.tries = 1;
+        let arrived = self.arrive(id, Some(started));
+        self.tries = REPLY_TRIES;
+        match arrived {
+            Err(ControlError::Bus(e)) if e.reply_lost() => Err(ControlError::Stalled { id }),
+            done => done,
+        }
+    }
+
+    /// Poll the servo on `id` until it stops at its goal, the move is
+    /// stopped or [`MOVE_TIMEOUT`] passes; guarded, from its torque on at
+    /// `guarded`, until it stalls.
+    fn arrive(&mut self, id: u8, guarded: Option<Duration>) -> Result<()> {
         let started = Instant::now();
+        let guarded = guarded.map(|on| (id, on));
         let mut last = None;
         loop {
+            self.due(guarded)?;
             // Stopped means: not moving, and the same count twice running,
             // so a flag read before the servo starts isn't taken for arrival.
-            let moving = self.again(|b| b.is_moving(id))?.value;
+            let answer = self.again(|b| b.is_moving(id))?;
+            self.replied(id, true);
+            if guarded.is_some() && !answer.status.is_clear() {
+                return Err(ControlError::Stalled { id });
+            }
+            let moving = answer.value;
+            self.due(guarded)?;
             let now = self.read(id)?;
-            self.follow_but(Some(id));
+            self.follow_but(Some(id), guarded)?;
             if !moving && last == Some(now) {
                 return Ok(());
             }
@@ -514,6 +647,36 @@ impl Controller {
             }
             self.pause(ARRIVAL_POLL);
         }
+    }
+
+    /// Before each bus command in a guarded step's poll (`guarded`: the
+    /// servo and when its torque went on, on the controller's clock): a
+    /// stall now if that command's reply, lost, would end past
+    /// [`GUARDED_ARRIVE_MAX`], so the command isn't sent and the torque
+    /// goes off next, however late a pause woke (Norm 202 on #3145). Past
+    /// that bound are only the torque-off write's own bus time and how late
+    /// the computer ends a read already waiting on its timeout; neither
+    /// grows with the polls.
+    fn due(&mut self, guarded: Option<(u8, Duration)>) -> Result<()> {
+        let Some((id, on)) = guarded else {
+            return Ok(());
+        };
+        let elapsed = self.clock.peek().mono.saturating_sub(on);
+        if elapsed + port::REPLY_TIMEOUT <= GUARDED_ARRIVE_MAX {
+            return Ok(());
+        }
+        #[cfg(test)]
+        {
+            self.stalled_after = Some(elapsed);
+        }
+        Err(ControlError::Stalled { id })
+    }
+
+    /// How long after its torque went on the last guarded step stalled by
+    /// its time, on the controller's clock (tests).
+    #[cfg(test)]
+    pub(crate) fn stalled_after(&self) -> Option<Duration> {
+        self.stalled_after
     }
 
     /// The count the servo on `id` reads, once its own turn count is
