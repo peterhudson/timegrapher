@@ -615,12 +615,18 @@ impl Controller {
         // at each pause, so a test sees the exact poll a stall comes at
         // (Vernon 290 on #3145).
         let started = self.clock.peek().mono;
-        self.again(|b| b.set_goal_position(id, goal))?;
         if pace != Pace::Guarded {
+            self.again(|b| b.set_goal_position(id, goal))?;
             return self.arrive(id, None);
         }
+        // Guarded, every command goes once, the goal write too: a lost
+        // reply is a stall, not up to REPLY_TRIES timeouts with the torque
+        // on before the first lateness check (Norm 202, #3154).
         self.tries = 1;
-        let arrived = self.arrive(id, Some(started));
+        let arrived = match self.again(|b| b.set_goal_position(id, goal)) {
+            Ok(_) => self.arrive(id, Some(started)),
+            Err(e) => Err(e.into()),
+        };
         self.tries = REPLY_TRIES;
         match arrived {
             Err(ControlError::Bus(e)) if e.reply_lost() => Err(ControlError::Stalled { id }),

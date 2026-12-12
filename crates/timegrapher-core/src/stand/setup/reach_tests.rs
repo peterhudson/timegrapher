@@ -283,6 +283,37 @@ fn a_lost_reply_on_a_guarded_step_is_a_stall() {
     assert_eq!(bus.bus().torque_on(HIGH), Some(false), "torque off");
 }
 
+/// A lost reply to a guarded step's goal write is a stall too (Norm 202,
+/// #3154): the write goes once, not again, and the torque goes off with
+/// no poll sent.
+#[test]
+fn a_lost_goal_reply_on_a_guarded_step_is_a_stall() {
+    use crate::stand::feetech::register;
+    let p = scratch("lost-goal");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    s.reach_step(true);
+    assert!(s.jog(Role::Rotation, 1.0).unwrap());
+    let from = bus.bus().sent().len();
+    bus.bus().drop_goal_replies(1);
+    assert_eq!(s.jog(Role::Rotation, 1.0).unwrap_err(), STALLED_WORDS);
+    assert_eq!(bus.bus().torque_on(HIGH), Some(false), "torque off");
+    let b = bus.bus();
+    let sent = &b.sent()[from..];
+    let to_high = |op: u8, reg: u8| -> Vec<&Vec<u8>> {
+        (sent.iter())
+            .filter(|p| p[2] == HIGH && p[4] == op && p[5] == reg)
+            .collect()
+    };
+    // The goal written where the servo stands before the torque goes on,
+    // then the step's goal: that once, not again.
+    let goals: Vec<[u8; 2]> = (to_high(0x03, register::GOAL_POSITION).iter())
+        .map(|p| [p[6], p[7]])
+        .collect();
+    assert_eq!(goals.len(), 2, "the step's goal sent once: {goals:?}");
+    assert_ne!(goals[0], goals[1]);
+    assert!(to_high(0x02, register::MOVING).is_empty(), "no poll sent");
+}
+
 /// Only a step back that moved clears a stall (Norm 202): one stopped
 /// before it moved leaves Reach Here refused.
 #[test]

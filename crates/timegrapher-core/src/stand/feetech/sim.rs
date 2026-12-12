@@ -330,6 +330,10 @@ pub(crate) struct SimBus {
     /// How many of the next moving-flag reads go unanswered, as a lost
     /// reply in a move's poll.
     moving_drops: u32,
+    /// How many of the next goal-position writes that start a move (a
+    /// goal away from where the servo reads) go unanswered, the write
+    /// itself landing: a lost reply to a move's goal.
+    goal_drops: u32,
     /// Every packet sent to the bus, in order.
     sent: Vec<Vec<u8>>,
 }
@@ -392,6 +396,12 @@ impl SimBus {
     /// Leave the next `n` reads of a moving flag unanswered.
     pub(crate) fn drop_moving_replies(&mut self, n: u32) {
         self.moving_drops = n;
+    }
+
+    /// Leave the next `n` goal-position writes that start a move (a goal
+    /// away from where the servo reads) unanswered; each still lands.
+    pub(crate) fn drop_goal_replies(&mut self, n: u32) {
+        self.goal_drops = n;
     }
 
     /// Set the status byte the servo now on `id` sends.
@@ -524,6 +534,15 @@ impl SimBus {
             return;
         }
         let broadcast = id == BROADCAST_ID;
+        // A goal write that starts a move: to a goal away from where the
+        // servo reads, judged before it lands.
+        let goal = op == instruction::WRITE
+            && params.len() >= 3
+            && params[0] == register::GOAL_POSITION
+            && (self.servos.iter()).any(|s| {
+                let to = u16::from_le_bytes([params[1], params[2]]);
+                s.id == id && s.word(register::PRESENT_POSITION) != to
+            });
         let mut replies = Vec::new();
         for s in self.servos.iter_mut().filter(|s| broadcast || s.id == id) {
             let signer = s.id;
@@ -549,6 +568,10 @@ impl SimBus {
         let moving = op == instruction::READ && params.first() == Some(&register::MOVING);
         if moving && self.moving_drops > 0 && !replies.is_empty() {
             self.moving_drops -= 1;
+            return;
+        }
+        if goal && self.goal_drops > 0 && !replies.is_empty() {
+            self.goal_drops -= 1;
             return;
         }
         for r in replies {
