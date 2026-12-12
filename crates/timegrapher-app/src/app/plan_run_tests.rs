@@ -1442,3 +1442,25 @@ fn the_takes_list_counts_a_step_while_the_next_one_waits() {
         "1 of 2 steps done"
     );
 }
+
+/// A plan's Dynamic Poise step of 12 or 16 runs its own stops, whatever
+/// Stops was at, and Stops reads the step's count as it runs (#3062,
+/// step A2; Vernon 291's mutant on #3148: without it the step ran 8).
+#[test]
+fn a_plan_poise_step_runs_its_own_count_of_stops() {
+    for stops in [12_u8, 16] {
+        let plan = Plan {
+            name: "Poise".into(),
+            steps: vec![Step::DynamicPoise { stops }],
+        };
+        let mut b = bench(&format!("poise{stops}"), &[plan]);
+        b.app.bench.test.poise_stops = 8;
+        b.app.start_plan_at(T0);
+        b.until(T0, "the poise test began", |a| a.guided_running());
+        let test = b.app.bench.test.guided.as_ref().unwrap();
+        assert_eq!(test.kind, guided::Kind::Poise);
+        assert_eq!(test.order(), guided::Test::poise_of(stops.into()).order());
+        assert_eq!(test.order().len(), usize::from(stops));
+        assert_eq!(b.app.bench.test.poise_stops, stops);
+    }
+}
