@@ -26,6 +26,7 @@ pub mod takes;
 pub mod words;
 
 use crate::full_wind::unix_of_utc;
+use crate::library::Take;
 use crate::session::Position;
 use serde::{Deserialize, Serialize};
 
@@ -344,7 +345,7 @@ impl Run {
     }
 
     /// The wound moment, Unix seconds (checked readable on load).
-    pub(crate) fn wound_unix(&self) -> f64 {
+    pub fn wound_unix(&self) -> f64 {
         unix_of_utc(&self.wound).unwrap_or(f64::NAN)
     }
 
@@ -365,6 +366,40 @@ impl Run {
     /// When step `i` began, Unix seconds; none before it begins.
     pub fn began_unix(&self, i: usize) -> Option<f64> {
         self.steps.get(i)?.began.as_deref().and_then(unix_of_utc)
+    }
+
+    /// When step `i` last started, Unix seconds: when it began, or, where
+    /// the app stopped while it was under way, the last resume after
+    /// that, from which the app measures it again in a new take. A guided
+    /// test measured again at a resume counts its hours since full wind
+    /// from there (Norm 175 on #3062, Q5 and Q7); a hold's time still
+    /// counts from when it began. None before it begins.
+    pub fn restarted_unix(&self, i: usize) -> Option<f64> {
+        let began = self.began_unix(i)?;
+        let ended = self.steps[i].ended.as_deref().and_then(unix_of_utc);
+        let resumed = self
+            .cuts
+            .iter()
+            .filter_map(|c| Some((unix_of_utc(&c.at)?, unix_of_utc(&c.resumed)?)))
+            .filter(|&(at, resumed)| at >= began && ended.is_none_or(|e| e >= resumed))
+            .map(|(_, resumed)| resumed)
+            .fold(began, f64::max);
+        Some(resumed)
+    }
+
+    /// The latest time the run notes, Unix seconds: its start, a step
+    /// beginning or ending, a resume.
+    fn last_noted_unix(&self) -> f64 {
+        [&self.started, &self.wound]
+            .into_iter()
+            .chain(
+                self.steps
+                    .iter()
+                    .flat_map(|s| s.began.iter().chain(s.ended.iter())),
+            )
+            .chain(self.cuts.iter().flat_map(|c| [&c.at, &c.resumed]))
+            .filter_map(|t| unix_of_utc(t))
+            .fold(f64::NEG_INFINITY, f64::max)
     }
 
     /// Step `i` began at `at` (UTC).
@@ -412,9 +447,7 @@ impl Run {
     /// user took it up again at `resumed` (both UTC). Refused after Stop
     /// Plan, for a cut before the run started or the last resume, and for
     /// a resume before its cut.
-    // A7 (power cut) calls it; until then only its tests do.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn resume(&mut self, at: &str, resumed: &str) -> Result<(), String> {
+    pub fn resume(&mut self, at: &str, resumed: &str) -> Result<(), String> {
         if self.stopped.is_some() {
             return Err("the plan was stopped".into());
         }
@@ -504,13 +537,62 @@ impl Run {
 /// next launch finds it at `now_unix`: the step running, ending or due
 /// next, whichever [`next`] gives. None for a run that is done or was
 /// stopped, which has nothing to resume.
-// A7 (power cut) calls it; until then only its tests do.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn cut_step(run: &Run, now_unix: f64) -> Option<usize> {
     match next(run, now_unix) {
         Next::Start(i) | Next::Running(i) | Next::End(i) | Next::Wait { step: i, .. } => Some(i),
         Next::Done => None,
     }
+}
+
+/// A run the app stopped in while it ran, as the next launch finds it
+/// ([`interrupted`]): the launch prompt's step and time, and the take the
+/// step under way was making.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Interrupted {
+    /// The step to resume, from 0 ([`cut_step`]).
+    pub step: usize,
+    /// The cut, Unix seconds: when the app was last known to run the
+    /// plan, the latest time the run notes or the end of the sound a take
+    /// of the run holds, whichever is later. Never the launch's time: the
+    /// prompt's "<when>", and the time Resume and Stop Plan note for the
+    /// cut (Norm 182 on #3072). While no take was being made (a step
+    /// waiting for its time), the app may have run on after it, unheard.
+    pub at_unix: f64,
+    /// The folder name, under the watch's `takes/`, of the take step
+    /// `step` was making at the cut, where the watch keeps one naming the
+    /// run and the step, begun since the step last started: the newest.
+    /// Stop Plan notes it as the step's take, as it does in a running app.
+    pub take: Option<String>,
+}
+
+/// Whether `run`, one of a watch's whose takes are `takes`, was left
+/// running when the app stopped, as a launch at `now_unix` finds it: a
+/// step under way, ending or due ([`cut_step`]), and nothing running it
+/// now. None for a run that is done or was stopped.
+pub fn interrupted(run: &Run, takes: &[Take], now_unix: f64) -> Option<Interrupted> {
+    let step = cut_step(run, now_unix)?;
+    let linked = |t: &&Take| t.plan_run.as_ref().is_some_and(|l| l.run == run.id);
+    let start = |t: &Take| t.started_utc.as_deref().and_then(unix_of_utc);
+    let heard_to = takes
+        .iter()
+        .filter(linked)
+        .filter_map(|t| Some(start(t)? + t.duration_s.unwrap_or(0.0)))
+        .fold(f64::NEG_INFINITY, f64::max);
+    let under_way = run.steps[step].began.is_some() && run.steps[step].ended.is_none();
+    let since = run.restarted_unix(step).unwrap_or(f64::INFINITY);
+    let take = takes
+        .iter()
+        .filter(linked)
+        .filter(|t| t.plan_run.as_ref().is_some_and(|l| *l == run.link(step)))
+        .filter_map(|t| Some((start(t)?, t)))
+        .filter(|&(at, _)| under_way && at >= since)
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, t)| t.name.clone());
+    Some(Interrupted {
+        step,
+        at_unix: run.last_noted_unix().max(heard_to),
+        take,
+    })
 }
 
 /// What the plan does next, for its run `run` at `now_unix`: the one

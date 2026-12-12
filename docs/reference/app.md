@@ -864,7 +864,22 @@ the run file in the watch's folder notes when each step began and ended
 and which take it kept. **Stop Plan…** asks "Stop the Test Plan?", Keep
 Measuring the default (Keep Waiting while no take is being made); stopping
 keeps every step's take and starts no more. The plan runs only while the
-app is open.
+app is open. **After a cut** (A7a): at launch the app finds every run
+it stopped in (core `plan::interrupted`: the step under way, ending or
+due, the cut's time, the latest the run notes or the end of a take of the
+run's sound, never the launch, and the step's take) and asks about each
+in turn in core's words (`plan::words::interrupted_prompt`): **Resume**,
+the default, or **Stop Plan**. Resume picks the run's watch, sets a Test
+Plan up as New Take does, notes the cut (`plan::Run::resume`) and takes
+the run up: a guided test under way is measured again from the resume
+in a new take, its hours since full wind from there
+(`plan::Run::restarted_unix`); a hold under way turns the watch back and
+listens in a new take until its time (from when it began) is up; one
+whose time ran out ends at the cut with its take. Resume is greyed with `plan::words::CLOCK_BEHIND`
+(also said under the prompt) when this computer's clock reads earlier than
+the cut, `RESUME_RUN_DOWN_NOT_YET` for a Run Down under way (A7b), and as
+Start Plan for the station's stand. Stop Plan notes the stop at the cut,
+naming the take under way.
 
 **Positions Test.** The Positions Test pane, a hidden tab beside the Tick
 Tock Profile to begin with (its icon is a die showing six, one face for

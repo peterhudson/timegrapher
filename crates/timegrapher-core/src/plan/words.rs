@@ -76,9 +76,7 @@ pub const TEST_PLAN: &str = "Test Plan";
 
 /// The launch prompt's buttons after a power cut ([`interrupted_prompt`]):
 /// take the run up again, or end it as Stop Plan does.
-// A7 (power cut) calls it; until then only its tests do.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) const RESUME: &str = "Resume";
+pub const RESUME: &str = "Resume";
 pub const STOP_PLAN: &str = "Stop Plan";
 
 /// The prompt at the next launch for a run the app stopped in (#3062
@@ -87,14 +85,10 @@ pub const STOP_PLAN: &str = "Stop Plan";
 /// Step `i` (from 0) is [`super::cut_step`]'s, and `at_unix` when the app
 /// stopped listening, on this computer's clock. The reason is worded
 /// once, in [`crate::power_reserve::cut::Reason`].
-// A7 (power cut) calls it; until then only its tests do.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn interrupted_prompt(run: &Run, i: usize, at_unix: f64) -> String {
+pub fn interrupted_prompt(run: &Run, i: usize, at_unix: f64) -> String {
     interrupted_prompt_in(run, i, at_unix, &Local)
 }
 
-// A7 (power cut) calls it; until then only its tests do.
-#[cfg_attr(not(test), allow(dead_code))]
 fn interrupted_prompt_in<Tz: TimeZone>(run: &Run, i: usize, at_unix: f64, tz: &Tz) -> String
 where
     Tz::Offset: std::fmt::Display,
@@ -108,6 +102,19 @@ where
         crate::power_reserve::cut::Reason::AppStopped.text()
     )
 }
+
+/// The launch prompt's line under its question when this computer's
+/// clock reads earlier than the cut, so the run can't be resumed
+/// ([`super::Run::resume`] refuses it; Felix 42 on #3072): Resume is
+/// greyed, and Stop Plan keeps the run file as it was until pressed.
+pub const CLOCK_BEHIND: &str =
+    "This computer's clock reads earlier than when the plan stopped, so it can't be resumed. \
+     Stop Plan keeps every take made so far.";
+
+/// Resume's hover, greyed, for a run the app stopped in during a Run
+/// Down: carrying the run-down on in its own take is #3062 step A7b.
+pub const RESUME_RUN_DOWN_NOT_YET: &str =
+    "Not yet: a Run Down can't carry on after the app stopped. Stop Plan keeps its take.";
 
 /// A step kind's name, as the sheet's step menu and the pane's rows give
 /// it, and the status bar's short name for the step.

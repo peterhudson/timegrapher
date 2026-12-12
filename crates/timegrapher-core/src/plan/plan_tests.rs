@@ -1069,3 +1069,86 @@ fn start_plan_says_why_the_stand_cant_turn_the_watch() {
         "A plan turns the watch: a taught stand doesn't turn the watch in a test yet"
     );
 }
+
+/// A take of `run`'s step `i` (from 0), begun at `from_h` and `long_s`
+/// long, as a watch's scan lists it.
+fn take_of(run: &Run, i: usize, name: &str, from_h: f64, long_s: f64) -> Take {
+    serde_json::from_value(serde_json::json!({
+        "name": name,
+        "bytes": 0,
+        "audio": true,
+        "incomplete": false,
+        "started_utc": utc(from_h),
+        "duration_s": long_s,
+        "positions": [],
+        "at_end": null,
+        "plan_run": run.link(i),
+    }))
+    .unwrap()
+}
+
+/// At the next launch (#3062 spec, "Power cut"): the cut is when the app
+/// was last known to run the plan, the end of the sound a take of the run
+/// holds where that is later than every time the run notes, never the
+/// launch; the take named is the step under way's own, begun since it
+/// last started, not an earlier step's or the same step's before a resume.
+#[test]
+fn a_launch_finds_where_and_when_a_run_was_cut_and_the_take_under_way() {
+    let plan = morning();
+    let mut run = run_of(&plan, None);
+    ran(&mut run, &[1.0]);
+    run.begin(1, &utc(1.0)).unwrap();
+    let takes = [
+        take_of(&run, 0, "full wind", 0.0, 0.9 * H),
+        take_of(&run, 1, "poise", 1.0, 0.5 * H),
+    ];
+    let found = interrupted(&run, &takes, at(9.0)).unwrap();
+    assert_eq!(found.step, 1);
+    assert!((found.at_unix - at(1.5)).abs() < 1e-6, "{}", found.at_unix);
+    assert_eq!(found.take.as_deref(), Some("poise"));
+    // Another run's take, and no take at all: the run's own last time.
+    let mut other = run.clone();
+    other.id = "fedcba9876543210".into();
+    let stray = [take_of(&other, 1, "stray", 1.0, 5.0 * H)];
+    let found = interrupted(&run, &stray, at(9.0)).unwrap();
+    assert!((found.at_unix - at(1.0)).abs() < 1e-6);
+    assert_eq!(found.take, None);
+    // Waiting for a step: no take under way, whatever the step before kept.
+    let mut waiting = run_of(&plan, None);
+    ran(&mut waiting, &[1.0, 2.0, 22.0]);
+    let kept = [take_of(&waiting, 2, "hold", 2.0, 20.0 * H)];
+    let found = interrupted(&waiting, &kept, at(23.0)).unwrap();
+    assert_eq!((found.step, found.take), (3, None));
+    assert!((found.at_unix - at(22.0)).abs() < 1e-6);
+    // Done, or stopped: nothing to find.
+    let mut done = run_of(&plan, None);
+    ran(&mut done, &[1.0, 2.0, 22.0, 25.0, 40.0]);
+    assert_eq!(interrupted(&done, &[], at(41.0)), None);
+}
+
+/// A step under way at a cut is measured again from the resume: its hours
+/// since full wind count from there (Norm 175 Q5), and the take named at a
+/// later cut is the one begun since; a cut after a step ended moves
+/// nothing of it.
+#[test]
+fn a_step_under_way_at_a_cut_restarts_at_the_resume() {
+    let plan = morning();
+    let mut run = run_of(&plan, None);
+    ran(&mut run, &[1.0]);
+    run.begin(1, &utc(1.0)).unwrap();
+    assert_eq!(run.restarted_unix(1), Some(at(1.0)));
+    assert_eq!(run.restarted_unix(2), None);
+    run.resume(&utc(1.5), &utc(3.0)).unwrap();
+    assert_eq!(run.restarted_unix(1), Some(at(3.0)));
+    assert!((run.wind_h_at(run.restarted_unix(1).unwrap()) - 3.0).abs() < 1e-9);
+    assert_eq!(run.restarted_unix(0), Some(at(0.0)), "ended before the cut");
+    let takes = [
+        take_of(&run, 1, "before the cut", 1.0, 0.5 * H),
+        take_of(&run, 1, "after the resume", 3.0, 0.25 * H),
+    ];
+    let found = interrupted(&run, &takes, at(9.0)).unwrap();
+    assert_eq!(found.take.as_deref(), Some("after the resume"));
+    assert!((found.at_unix - at(3.25)).abs() < 1e-6);
+    run.end(1, &utc(4.0), Some("after the resume")).unwrap();
+    assert_eq!(run.restarted_unix(1), Some(at(3.0)));
+}
