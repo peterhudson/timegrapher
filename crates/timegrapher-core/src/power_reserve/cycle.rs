@@ -262,6 +262,38 @@ fn visit(p: Position, at_s: f64, settle_s: f64) -> Visit {
     }
 }
 
+/// What a cycled run reads of its take up to audio second `end_s`: each
+/// visit from the end of its Settle to the next turn's start (or
+/// `end_s`), in order. What [`left_out`] leaves is the rest.
+pub fn measured(visits: &[Visit], end_s: f64) -> Vec<(f64, f64)> {
+    visits
+        .iter()
+        .map(|v| (v.measure_from_s, v.to_s.unwrap_or(end_s).min(end_s)))
+        .filter(|(a, b)| b > a)
+        .collect()
+}
+
+/// What a cycled run's readings leave out of its take up to audio second
+/// `end_s` (Norm 207 on #3163): the beats before the first visit's
+/// Settle has run out (the watch not yet on the stand, then that Settle),
+/// each turn and the Settle after it, and anything after a turn was
+/// [`Cycle::lost`]. The take's time stays as it is: these are cut out as
+/// masks are, never joined. In order; what [`measured`] doesn't read.
+pub fn left_out(visits: &[Visit], end_s: f64) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    let mut at = 0.0;
+    for (from, to) in measured(visits, end_s) {
+        if from > at {
+            out.push((at, from));
+        }
+        at = at.max(to);
+    }
+    if end_s > at {
+        out.push((at, end_s));
+    }
+    out
+}
+
 /// The position of the visit holding audio second `t` in `visits`.
 pub(super) fn position_at(visits: &[Visit], t: f64) -> Option<&str> {
     visits

@@ -257,3 +257,21 @@ fn visits_are_read_on_true_time_across_a_break() {
     );
     points_in_own_visits(&read, &visits, &breaks, log.duration_s);
 }
+
+/// A visit whose measured stretch holds no reading (one that began after
+/// the watch stopped, or a stretch no reading hears) is not counted, so
+/// the count is the same live and opened (Walter 215 on #3163).
+#[test]
+fn a_visit_with_no_reading_is_not_counted() {
+    let mut grids = run_down();
+    // Visit 3 (Crown Down) heard nothing: every reading in it gone.
+    let (_, from, to) = stretch(3);
+    for i in cells_in(&grids[0], from, to) {
+        grids[0].y[i as usize] = f64::NAN;
+    }
+    let read = read(&grids);
+    let cd = read.iter().find(|p| p.position == "CD").unwrap();
+    assert_eq!(cd.visits, 199);
+    let du = read.iter().find(|p| p.position == "DU").unwrap();
+    assert_eq!(du.visits, 200);
+}

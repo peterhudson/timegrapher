@@ -51,7 +51,8 @@ motors are off between moves. The Current Position card shows where the
 stand last held the watch, and the Info panel says the positions it turns
 through, in your Position Names, and, once the watch stops, the position
 it stopped in. If the stand fails part way, the run goes on with the
-watch where the stand left it, in no named position.
+watch where the stand left it, in no named position. Isochronism
+(chapter 19) then draws one curve and one walk for each position.
 
 ## Running a Test
 

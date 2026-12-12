@@ -55,6 +55,13 @@ pub struct Palette {
     /// The watch's position, wherever it is shown: the paper strip's
     /// track, the brush and the Positions Test.
     pub positions: Rgb,
+    /// One colour for each position where several are drawn on one plot
+    /// (the Isochronism pane of a run-down turned through positions,
+    /// #3062), in the order they were first measured: eight hues whose
+    /// neighbours stay apart for colour-blind eyes, stepped for this
+    /// theme's card. Each is drawn with a marker of its own, so colour is
+    /// never alone.
+    pub position_series: [Rgb; 8],
     /// Red means Bad, on an icon only: a failure's icon, with its words in
     /// the text colour. Never on a reading, and never on text. A warning is
     /// a triangle in the text colour, so it has no colour of its own.
@@ -109,6 +116,16 @@ pub const DARK: Palette = Palette {
     tick: rgb(0x6eb9fe),
     tock: rgb(0xca6b35),
     positions: rgb(0x16f2c4),
+    position_series: [
+        rgb(0x338ced),
+        rgb(0xe76624),
+        rgb(0x00a888),
+        rgb(0xd28e05),
+        rgb(0xe24d8b),
+        rgb(0x0aac23),
+        rgb(0x9887ef),
+        rgb(0xeb6263),
+    ],
     bad: rgb(0xff453a),
     live: rgb(0x30d158),
     trace_amplitude: rgb(0x9e6bff),
@@ -138,6 +155,16 @@ pub const LIGHT: Palette = Palette {
     tick: rgb(0x1476bf),
     tock: rgb(0x8f3e03),
     positions: rgb(0x03a483),
+    position_series: [
+        rgb(0x257de0),
+        rgb(0xf47230),
+        rgb(0x00b894),
+        rgb(0xf2a600),
+        rgb(0xee7fac),
+        rgb(0x008a17),
+        rgb(0x6a4ce2),
+        rgb(0xec4647),
+    ],
     bad: rgb(0xd70015),
     live: rgb(0x248a3d),
     trace_amplitude: rgb(0x8b3df8),

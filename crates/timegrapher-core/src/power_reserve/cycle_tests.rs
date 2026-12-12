@@ -298,3 +298,29 @@ fn the_cycle_says_its_positions_visit_and_stop_whole() {
     );
     assert_eq!(c.last_held(), "DU");
 }
+
+/// A cycled run reads each visit after its Settle, and leaves out the
+/// rest of the take: what came before the run, each turn and its Settle,
+/// and anything after a lost turn (Norm 207 on #3163).
+#[test]
+fn a_cycled_run_reads_each_visit_after_its_settle_and_leaves_out_the_rest() {
+    let v = |from_s: f64, to_s: Option<f64>| Visit {
+        position: "DU".into(),
+        from_s,
+        measure_from_s: from_s + SETTLE,
+        to_s,
+    };
+    // On at 50 s, a turn from 150 s to 155 s, then on to the end.
+    let visits = [v(50.0, Some(150.0)), v(155.0, None)];
+    assert_eq!(measured(&visits, 400.0), [(70.0, 150.0), (175.0, 400.0)]);
+    assert_eq!(left_out(&visits, 400.0), [(0.0, 70.0), (150.0, 175.0)]);
+    // Lost on the second turn: the rest of the take is left out.
+    let lost = [v(50.0, Some(150.0)), v(155.0, Some(300.0))];
+    assert_eq!(
+        left_out(&lost, 400.0),
+        [(0.0, 70.0), (150.0, 175.0), (300.0, 400.0)]
+    );
+    // Before the first Settle has run out nothing is read.
+    assert!(measured(&visits, 60.0).is_empty());
+    assert_eq!(left_out(&visits, 60.0), [(0.0, 60.0)]);
+}
