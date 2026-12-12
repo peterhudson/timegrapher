@@ -341,3 +341,32 @@ fn a_rotation_wind_not_known_refuses_every_move_until_it_is_said() {
         Some(2)
     );
 }
+
+/// Norm 204 on #3143 (Walter 214's hold): a cable wind the person
+/// confirms with `stand wind --confirm` carries to the next command, so a
+/// stand away from 6 down can be moved by one command after another. Each
+/// command's simulated stand reads count 2048, set here to read 120°,
+/// where another turn is within the stand's reach (Norm 192's case 3).
+#[test]
+fn a_confirm_carries_to_the_next_command() {
+    let f = Fixture::new("carry").with_stand();
+    let path = f.0.join("stands.json");
+    let mut store: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    // 120° is 1365 counts: count 2048 reads 120° with the zero at 683.
+    store["stands"][0]["rotation"]["zero"] = json!(683);
+    store["stands"][0]["rotation"]["wind_counts"] = json!(1365);
+    std::fs::write(&path, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+    let doc = f.json("1", &["wind"]);
+    assert_eq!(doc["servos"][0]["state"], "to_confirm");
+    let doc = f.json("1", &["wind", "--confirm", "120"]);
+    assert_eq!(doc["servos"][0]["state"], "known");
+    let doc = f.json("1", &["wind"]);
+    assert_eq!(doc["servos"][0]["state"], "known", "carried, nothing asked");
+    f.json("1", &["move", "--rotation", "110"]);
+    let kept: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let r = &kept["stands"][0]["rotation"];
+    assert_eq!(r["wind"], "kept");
+    let deg = r["wind_counts"].as_f64().unwrap() * 360.0 / 4096.0;
+    assert!((deg - 110.0).abs() < 0.5, "{deg}");
+    assert!(r["released_raw"].is_u64(), "{r}");
+}

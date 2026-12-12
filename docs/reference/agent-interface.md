@@ -816,7 +816,11 @@ the rotation back to 6 down that way, with the tilt cable wrapped round
 nothing, and run `stand wind --at-6-down`. Nobody turns a servo by hand.
 When the reading agrees but another whole turn is within the stand's
 reach, moves are refused until `stand wind --confirm DEG` says which one
-the tilt cable shows. The tilt winds no cable round a part: its reading
+the tilt cable shows. Ask the person what the tilt cable shows: never
+answer it yourself. A cable wind known when a command lets the port go
+(followed, or confirmed) carries to the next command that opens it
+within 300 s, if the rotation then reads within 5° of where it was let
+go; otherwise the question comes back (Norm 204). The tilt winds no cable round a part: its reading
 inside its limits places it, it is never asked about, and it jogs and
 wiggles as ever.
 

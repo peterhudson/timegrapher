@@ -15,8 +15,8 @@ use crate::position_names::PositionNames;
 use crate::stand::setup;
 use crate::stand::store::ServoSettings;
 use crate::stand::wind::{
-    candidates, nearest_turn, recheck, whole_counts, wind_words, NotKnownWhy, Recheck,
-    WIND_AGREE_DEG, WIND_WRITE_DEG,
+    candidates, nearest_turn, recheck, whole_counts, wind_words, Kept, NotKnownWhy, Recheck,
+    CARRY_GAP_MAX, WIND_AGREE_DEG, WIND_WRITE_DEG,
 };
 
 /// One servo's cable wind, followed: its follower's epoch, the followed
@@ -93,6 +93,14 @@ impl Bench {
             let c = tilt_placed(from_zero(raw, zero), raw, axis.as_ref(), servo);
             return self.set_wind_at(id, c, raw);
         }
+        if let Some(c) = self.carried(servo, raw, zero) {
+            return self.set_wind_at(id, c, raw);
+        }
+        // A release not carried is used up: the next carry needs a release
+        // of its own (Norm 204 on #3143).
+        if servo.released_raw.is_some() || servo.released_at.is_some() {
+            self.keep_servo(id, ServoSettings::forget_release)?;
+        }
         match recheck(from_zero(raw, zero), kept, reach, sign) {
             Recheck::Known(c) => self.set_wind_at(id, c, raw),
             Recheck::Confirm(c) => {
@@ -113,6 +121,49 @@ impl Bench {
             }
             Recheck::NotKnown(_) => Ok(()),
         }
+    }
+
+    /// The carry (Norm 204 on #3143, narrowing Norm 192's case 3): the
+    /// counts from the zero of `servo`, reading `raw` now, when the last
+    /// process let the port go with its cable wind kept and no move under
+    /// way, the reading lies within [`WIND_AGREE_DEG`] of the raw count it
+    /// read then, and the wall clock is 0 to [`CARRY_GAP_MAX`] after. None
+    /// otherwise: the re-check asks as Norm 192 ruled.
+    fn carried(&self, servo: &ServoSettings, raw: u16, zero: u16) -> Option<i32> {
+        let Ok(Kept {
+            counts,
+            moving: None,
+        }) = servo.kept_wind()
+        else {
+            return None;
+        };
+        let (was, at) = (servo.released_raw?, servo.released_at?);
+        let turn = i32::from(geometry::COUNTS_PER_TURN);
+        let off = (i32::from(raw) - i32::from(was) + turn / 2).rem_euclid(turn) - turn / 2;
+        let gap = self.ctl.wall_now().as_secs_f64() - at;
+        let carries = off.abs() <= whole_counts(WIND_AGREE_DEG)
+            && (0.0..=CARRY_GAP_MAX.as_secs_f64()).contains(&gap);
+        carries.then(|| nearest_turn(from_zero(raw, zero), counts))
+    }
+
+    /// The port is let go: each rotation whose cable wind is followed, with
+    /// no move kept under way, keeps the raw count it reads and the wall
+    /// clock, for the next open to carry its wind on ([`Self::carried`]).
+    fn keep_released(&mut self) -> Result<(), String> {
+        let at = self.ctl.wall_now().as_secs_f64();
+        let turn = i64::from(geometry::COUNTS_PER_TURN);
+        for w in self.wound.clone() {
+            let rotation = matches!(self.servo(w.id), Some((Role::Rotation, s))
+                if s.rotation.moving.is_none());
+            let raw = (self.ctl.followed(w.id)).map(|(_, c)| c.rem_euclid(turn) as u16);
+            if let (true, Some(_), Some(raw)) = (rotation, self.wind(w.id), raw) {
+                self.keep_servo(w.id, move |s| {
+                    s.released_raw = Some(raw);
+                    s.released_at = Some(at);
+                })?;
+            }
+        }
+        Ok(())
     }
 
     /// After a gap in following the servo on `id`: [`Bench::recheck_one`],
@@ -333,9 +384,12 @@ impl Bench {
 }
 
 impl Drop for Bench {
-    /// The port is let go: each cable wind followed is kept as it is.
+    /// The port is let go: each cable wind followed is kept as it is, and
+    /// a rotation's known one marked to carry ([`Bench::keep_released`]).
     fn drop(&mut self) {
-        let _ = self.keep_winds(true);
+        if self.keep_winds(true).is_ok() {
+            let _ = self.keep_released();
+        }
     }
 }
 

@@ -433,6 +433,11 @@ impl Controller {
         }
     }
 
+    /// The wall clock now, since the Unix epoch.
+    pub(crate) fn wall_now(&self) -> Duration {
+        self.clock.peek().wall
+    }
+
     /// Time passes with no read: as if `d` went by (tests).
     #[cfg(test)]
     pub(crate) fn skip(&mut self, d: Duration) {

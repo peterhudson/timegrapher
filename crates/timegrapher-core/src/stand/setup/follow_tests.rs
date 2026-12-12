@@ -1036,3 +1036,179 @@ fn teaching_started_after_a_reading_too_fast_to_follow_keeps_where_it_reads() {
     assert_eq!(s.angles(), Some([0.0, 0.0]));
     assert_eq!(kept(&p).rotation.wind_counts, Some(0));
 }
+
+/// A bench over `bus` and the store in `p`, its wall clock set `gap_s`
+/// after the last release kept for the rotation (or at 0 with none), then
+/// following as a command or the app opens it (Norm 204 on #3143).
+fn opened_after(bus: &SharedSim, p: &std::path::Path, gap_s: f64) -> Bench {
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let mut bench = Bench::over(info, Controller::new(Box::new(bus.clone())), p);
+    let at = kept(p).rotation.released_at.unwrap_or(0.0);
+    let wall = bench.controller().wall_now().as_secs_f64();
+    bench
+        .controller()
+        .sleep_wall(Duration::from_secs_f64((at + gap_s - wall).max(0.0)));
+    bench.follow_stands();
+    bench
+}
+
+/// The rotation moved under power to 120°, where another turn is within
+/// its reach (Norm 192's case 3), and the port let go. Gives the bus.
+fn released_at_120(p: &std::path::Path) -> SharedSim {
+    let bus = finished(p);
+    let mut bench = opened_after(&bus, p, 0.0);
+    bench
+        .move_to(
+            crate::stand::bench::Target::Angles {
+                tilt_deg: None,
+                rotation_deg: Some(120.0),
+            },
+            None,
+        )
+        .unwrap();
+    drop(bench);
+    let r = kept(p).rotation;
+    assert_eq!(r.wind, Some(WindState::Kept));
+    assert!(r.released_raw.is_some() && r.released_at.is_some(), "{r:?}");
+    bus
+}
+
+/// The rotation's angle followed now on `bench`, degrees.
+fn rotation_deg(bench: &Bench, p: &std::path::Path) -> Option<f64> {
+    kept(p).rotation.angle_of(bench.wind(HIGH)?)
+}
+
+/// Norm 204's carry, tests 1 and 8: a wind followed to 120° and released
+/// is known at the next open 10 s later, with nothing asked, in a command
+/// and in a test's Turner alike; a move from there runs, and its release
+/// is kept afresh.
+#[test]
+fn a_wind_released_known_is_carried_to_the_next_open() {
+    let p = scratch("carry");
+    let bus = released_at_120(&p);
+    let mut bench = opened_after(&bus, &p, 10.0);
+    assert_eq!(bench.to_confirm(HIGH), None, "nothing asked");
+    let at = rotation_deg(&bench, &p).unwrap();
+    assert!((at - 120.0).abs() < 0.5, "{at}");
+    bench
+        .move_to(
+            crate::stand::bench::Target::Angles {
+                tilt_deg: None,
+                rotation_deg: Some(110.0),
+            },
+            None,
+        )
+        .unwrap();
+    drop(bench);
+    let r = kept(&p).rotation;
+    let deg = r.angle_of(r.wind_counts.unwrap()).unwrap();
+    assert!((deg - 110.0).abs() < 0.5, "{deg}");
+    assert!(r.released_raw.is_some(), "kept afresh");
+    // A test's Turner opens the same way, and turns with nothing asked.
+    let at = r.released_at.unwrap();
+    let mut t = turner(&bus, &p);
+    drop(t.turn(Position::H9).map(|_| ()));
+    assert!(at <= kept(&p).rotation.released_at.unwrap_or(at));
+}
+
+/// Test 2: a case-3 wind confirmed by the person carries to the next open.
+#[test]
+fn a_confirm_is_carried_to_the_next_open() {
+    let p = scratch("carry-confirm");
+    let bus = released_at_120(&p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.forget_release();
+        Ok(())
+    })
+    .unwrap();
+    let mut bench = opened_after(&bus, &p, 10.0);
+    assert!(bench.to_confirm(HIGH).is_some(), "case 3 asks");
+    bench
+        .winds(crate::stand::bench::WindConfirm::Seen(120.0), None)
+        .unwrap();
+    drop(bench);
+    let bench = opened_after(&bus, &p, 10.0);
+    assert_eq!(bench.to_confirm(HIGH), None, "carried");
+    assert!(bench.wind(HIGH).is_some());
+}
+
+/// Tests 3 to 5: a reading 6° off the one released, a gap past 300 s, or
+/// a wall clock earlier than the release: no carry, and case 3 asks; the
+/// release is used up. At exactly 300 s it carries.
+#[test]
+fn a_release_carries_only_close_by_and_soon() {
+    let off_6 = |p: &std::path::Path, bus: &SharedSim| {
+        let r = kept(p).rotation;
+        let raw = i32::from(r.released_raw.unwrap()) + counts_of(6.0).round() as i32;
+        assert!(bus.bus().turn_by_hand(HIGH, raw.rem_euclid(4096) as u16));
+    };
+    for (name, gap, moved, carries) in [
+        ("6deg", 10.0, true, false),
+        ("300s", 300.0, false, true),
+        ("301s", 301.0, false, false),
+        ("before", -5.0, false, false),
+    ] {
+        let p = scratch(&format!("carry-{name}"));
+        let bus = released_at_120(&p);
+        if moved {
+            off_6(&p, &bus);
+        }
+        let bench = opened_after(&bus, &p, gap);
+        assert_eq!(bench.to_confirm(HIGH).is_none(), carries, "{name}");
+        assert_eq!(bench.wind(HIGH).is_some(), carries, "{name}");
+        if !carries {
+            assert_eq!(kept(&p).rotation.released_raw, None, "{name}: used up");
+        }
+    }
+}
+
+/// Test 6: let go while the wind waits for its confirm, or isn't known:
+/// no release is kept, and the next open asks or refuses as before.
+#[test]
+fn no_release_is_kept_unless_the_wind_is_known() {
+    let p = scratch("carry-waits");
+    let bus = released_at_120(&p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.forget_release();
+        Ok(())
+    })
+    .unwrap();
+    let bench = opened_after(&bus, &p, 10.0);
+    assert!(bench.to_confirm(HIGH).is_some());
+    drop(bench);
+    assert_eq!(kept(&p).rotation.released_raw, None);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.lose_wind(NotKnownWhy::LostRead);
+        Ok(())
+    })
+    .unwrap();
+    drop(opened_after(&bus, &p, 10.0));
+    let r = kept(&p).rotation;
+    assert_eq!(r.released_raw, None);
+    assert_eq!(r.wind, Some(WindState::NotKnown));
+}
+
+/// Test 7: a move kept under way (cut off before its arrival was kept):
+/// its release carries nothing, and the move interval rule decides.
+#[test]
+fn a_move_kept_under_way_carries_nothing() {
+    let p = scratch("carry-moving");
+    let bus = released_at_120(&p);
+    StandStore::update_at(&p, |st| {
+        let r = &mut st.stands[0].rotation;
+        let (raw, at) = (r.released_raw, r.released_at);
+        let c = r.wind_counts.unwrap();
+        r.keep_wind(c, Some([c, c + 4096]));
+        assert_eq!(r.released_raw, None, "a moving write clears the release");
+        (r.released_raw, r.released_at) = (raw, at);
+        Ok(())
+    })
+    .unwrap();
+    let bench = opened_after(&bus, &p, 10.0);
+    assert_eq!(bench.wind(HIGH), None, "not carried");
+}
