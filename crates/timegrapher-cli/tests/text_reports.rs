@@ -667,3 +667,83 @@ fn a_poise_sessions_reports_name_no_h_in_hour_down() {
     assert!(!h_code(poise), "{poise}");
     assert!(poise.contains("12 Down (12D)"), "{poise}");
 }
+
+/// A session holding typed angles (a My List test's stops, #3062 step
+/// A1d2) reads each by its written form and reports the take as a list
+/// of its stops in the order read: each typed stop its own row by its
+/// name, never taken for dial up though it lies on dial up's angles, and
+/// the Average and largest difference over the four, its count named.
+#[test]
+fn a_session_with_typed_angles_reports_them_as_rows() {
+    let dir = scratch("typed");
+    let mut toml = String::from("bph = 28800\nlift = 52\n\n");
+    for (i, (pos, rate)) in [
+        ("DU", 2.0),
+        ("DD", 6.0),
+        ("Wrist Out (tilt 30°, rotation 90°)", 20.0),
+        ("Flat (tilt 90°, rotation 90°)", -10.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let f = format!("s{i}.wav");
+        watch_wav(&dir.join(&f), rate, 270.0, i as u64 + 61);
+        toml += &entry(&f, pos, 0.0);
+    }
+    let doc = session(&dir, &toml);
+    let positions: Vec<&str> = doc["readings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["position"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        positions,
+        [
+            "CH",
+            "CB",
+            "Wrist Out (tilt 30°, rotation 90°)",
+            "Flat (tilt 90°, rotation 90°)"
+        ]
+    );
+    let text = report(&doc, "positions-report.txt").expect("a positions report");
+    assert!(report(&doc, "poise-report.txt").is_none());
+    let row = |name: &str| {
+        text.lines()
+            .find(|l| l.starts_with(name))
+            .unwrap_or_else(|| panic!("{name}: {text}"))
+            .to_string()
+    };
+    assert!(row("Wrist Out ").contains("+20.0"), "{text}");
+    assert!(row("Flat ").contains("-10.0"), "{text}");
+    assert!(row("Dial Up (DU)").contains("+2.0"), "{text}");
+    assert!(row("Average ").contains("+4.5"), "{text}");
+    assert!(
+        row("Largest Difference over 4 stops").contains("30.0"),
+        "{text}"
+    );
+    let csv = csv_report(&dir, &doc, "positions-report.csv").expect("a positions CSV");
+    assert!(csv.contains("\nWrist Out,20.0,"), "{csv}");
+    assert!(
+        csv.contains("\nLargest Difference over 4 stops,30.0,"),
+        "{csv}"
+    );
+    // The JSON report stays over the named positions (Max 146): the
+    // typed readings are in neither its states nor its position lines.
+    let state = &doc["report"]["states"][0];
+    let held: Vec<&str> = state["positions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["position"].as_str().unwrap())
+        .collect();
+    assert_eq!(held, ["CH", "CB"], "{state}");
+    assert!((state["x"].as_f64().unwrap() - 4.0).abs() < 0.1, "{state}");
+    let lanes: Vec<&str> = doc["report"]["position_lines"][0]["rate"]["lanes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["position"].as_str().unwrap())
+        .collect();
+    assert_eq!(lanes, ["DU", "DD"]);
+}

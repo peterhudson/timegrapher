@@ -250,7 +250,7 @@ fn icons() -> Value {
 /// (`session::PositionGroup::name`), for the test panes' lane groups.
 fn group_names() -> Map<String, Value> {
     use timegrapher_core::session::PositionGroup;
-    [PositionGroup::Horizontal, PositionGroup::Vertical]
+    PositionGroup::ALL
         .into_iter()
         .map(|g| {
             let key = serde_json::to_value(g).expect("a group's JSON name");
@@ -1250,7 +1250,7 @@ mod tests {
     fn the_page_carries_cores_group_names() {
         assert!(!page().contains("/*GROUP_NAMES*/"));
         assert!(page()
-            .contains(r#"const GROUP_NAMES = {"horizontal":"Horizontal","vertical":"Vertical"};"#));
+            .contains(r#"const GROUP_NAMES = {"horizontal":"Horizontal","typed":"Typed","vertical":"Vertical"};"#));
     }
 
     /// The series toggles and the "i" are core's drawings, the app's own.

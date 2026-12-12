@@ -119,6 +119,11 @@ fn parse_position(text: &str) -> Result<String, String> {
         .map(|_| text.to_string())
         .ok_or_else(|| format!("not a position; use {}", Position::accepted_names()))
 }
+/// The position `record` takes: any [`parse_position`] takes but typed
+/// angles (#3062, step A1d2).
+fn parse_recorded_position(text: &str) -> Result<String, String> {
+    record_cmd::recorded_position(text).map(|_| text.to_string())
+}
 /// A stop file for `record`, refused when already there (#2574).
 fn parse_stop_file(text: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(text);
@@ -582,7 +587,7 @@ enum Command {
         #[arg(long)]
         library: Option<PathBuf>,
         /// Position (core `Position::accepted_names`).
-        #[arg(long, value_parser = parse_position, help = format!("Position: {}", timegrapher_core::session::Position::accepted_names()))]
+        #[arg(long, value_parser = parse_recorded_position, help = format!("Position: {}", timegrapher_core::session::Position::accepted_names()))]
         position: String,
         /// Seconds to record.
         #[arg(long, default_value_t = 120.0, value_parser = parse_take_seconds)]

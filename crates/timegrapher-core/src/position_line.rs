@@ -252,16 +252,18 @@ fn group_lines(
 ) -> Vec<AverageLine> {
     groups
         .iter()
-        .map(|&group| match group {
-            None => (AverageOf::All, AVERAGE, None),
+        // Typed angles have no group line of their own (#3062, A1d2).
+        .filter_map(|&group| match group {
+            None => Some((AverageOf::All, AVERAGE, None)),
             Some(PositionGroup::Vertical) => {
-                (AverageOf::Vertical, PositionGroup::Vertical.name(), group)
+                Some((AverageOf::Vertical, PositionGroup::Vertical.name(), group))
             }
-            Some(PositionGroup::Horizontal) => (
+            Some(PositionGroup::Horizontal) => Some((
                 AverageOf::Horizontal,
                 PositionGroup::Horizontal.name(),
                 group,
-            ),
+            )),
+            Some(PositionGroup::Typed) => None,
         })
         // A mean of one position is that position: no line until two are
         // read (#1959, Walter on #2013).
@@ -269,7 +271,7 @@ fn group_lines(
             has_mean(
                 positions
                     .iter()
-                    .filter(|v| group.is_none_or(|g| PositionGroup::of(v.position) == g))
+                    .filter(|v| group.is_none_or(|g| g.holds(v.position)))
                     .map(|v| figure(v, kind)),
             )
         })
@@ -370,12 +372,10 @@ fn position_line_listed(
     list: Option<&[Stop]>,
 ) -> PositionLine {
     let mut lanes = Vec::new();
-    for group in [PositionGroup::Horizontal, PositionGroup::Vertical] {
-        for v in every
-            .positions
-            .iter()
-            .filter(|v| PositionGroup::of(v.position) == group)
-        {
+    // Typed angles' lanes after the two groups, in the order read
+    // ([`lane_positions`]): the table's rows, drawn (#3062, step A1d2).
+    for group in PositionGroup::ALL {
+        for v in every.positions.iter().filter(|v| group.holds(v.position)) {
             let value = figure(v, kind);
             let earlier = full_wind.and_then(|f| {
                 f.positions
@@ -549,12 +549,18 @@ fn state_lines_listed(
 
 /// The positions a test's lanes are over: the ten, then each dial stop
 /// of `figures` round the dial from 9H (a My List holding one, #3062
-/// step A2).
+/// step A2), then each of its typed stops in the order read (step A1d2).
 fn lane_positions(figures: &[SourcedFigures]) -> Vec<Position> {
     let dial = Position::upright_round()
         .into_iter()
         .filter(|p| matches!(p, Position::Dial(_)) && figures.iter().any(|f| f.0 == *p));
-    Position::TEN.into_iter().chain(dial).collect()
+    let mut lanes: Vec<Position> = Position::TEN.into_iter().chain(dial).collect();
+    for f in figures.iter().filter(|f| f.0.is_typed()) {
+        if !lanes.contains(&f.0) {
+            lanes.push(f.0);
+        }
+    }
+    lanes
 }
 
 /// One Positions Test's position lines (#1729): `figures`, a test of
@@ -1154,6 +1160,63 @@ mod tests {
         assert_eq!(lane.value, Some(7.0));
         assert_eq!(lane.name, dial.display_label());
         assert_eq!(lines.rate.lanes.last().map(|l| l.position), Some("12H45"));
+    }
+
+    /// A test holding typed angles (a My List of DU, Wrist Out and Flat
+    /// Typed on dial up's angles, #3062 step A1d2) draws a lane for each
+    /// stop the table has: DU in Horizontal, then each typed stop in a
+    /// Typed group of its own, in the order read, by its name and its
+    /// own figure; Flat Typed is never drawn as dial up (Walter 214,
+    /// Vernon 293 on #3152).
+    #[test]
+    fn typed_angles_get_lanes_of_their_own() {
+        let typed = |name: &str, tilt: f64, rotation: f64| {
+            crate::stop::Stop::typed(name, tilt, rotation)
+                .ok()
+                .and_then(|s| s.key())
+                .expect("typed angles have a key")
+        };
+        let (wrist, flat) = (
+            typed("Wrist Out", 30.0, 90.0),
+            typed("Flat Typed", 90.0, 90.0),
+        );
+        let read = figures(&[
+            (Position::CH, 2.0, 300.0),
+            (wrist, 20.0, 280.0),
+            (flat, -10.0, 290.0),
+        ]);
+        let list = [Position::CH, wrist, flat];
+        let lines = test_lines(None, (&read, &list), &read, None, [None; 2]);
+        for line in [&lines.rate, &lines.amplitude] {
+            let lanes: Vec<(&str, PositionGroup)> =
+                line.lanes.iter().map(|l| (l.position, l.group)).collect();
+            assert_eq!(
+                lanes,
+                [
+                    ("DU", PositionGroup::Horizontal),
+                    ("Wrist Out", PositionGroup::Typed),
+                    ("Flat Typed", PositionGroup::Typed),
+                ]
+            );
+        }
+        let lane = &lines.rate.lanes[1];
+        assert_eq!(lane.value, Some(20.0));
+        assert_eq!(lane.name, "Wrist Out");
+        assert_eq!(lane.text.as_deref(), Some("+20.0 s/d"));
+        assert_eq!(lines.rate.lanes[2].value, Some(-10.0));
+        assert_eq!(PositionGroup::Typed.name(), "Typed");
+        // The list's Average, over all three stops read, the table's;
+        // no Horizontal line, with DD not in the list, and none of
+        // Typed (#3151's rule).
+        let avg: Vec<(&str, f64)> = lines
+            .rate
+            .averages
+            .iter()
+            .map(|a| (a.name, a.value))
+            .collect();
+        assert_eq!(avg.len(), 1, "{avg:?}");
+        assert_eq!(avg[0].0, AVERAGE);
+        assert!((avg[0].1 - 4.0).abs() < 1e-9, "{avg:?}");
     }
 
     /// A test of a list other than the six draws its table's Average,

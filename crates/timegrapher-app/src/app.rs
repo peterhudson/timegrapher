@@ -1797,11 +1797,6 @@ impl TimegrapherApp {
         self.bench.test.positions_list = positions_list;
         self.bench.test.poise_stops = poise_stops;
         self.my_list = my_list::MyList::of_kept(my_list);
-        // My List kept picked but unable to run (empty, or a later
-        // build's stops this one can't read) opens on Six.
-        if positions_list == guided::List::Mine && self.my_list.why_not().is_some() {
-            self.bench.test.positions_list = guided::List::Six;
-        }
         (self.library_dir, self.watches_view.watch_list_shows) = (library, watch_list_shows);
         (self.watches_view.folded, self.position_names) = (folded.into_iter().collect(), names);
         (self.check_at_start, self.keep_awake) = (check_updates, keep_awake);
@@ -1814,6 +1809,7 @@ impl TimegrapherApp {
         }
         self.restore_calibres(custom_calibres, recent_calibres, short_added, short_removed);
         self.restore_stations(stations, (device, mic_set_up, setup_declined), hearing);
+        self.my_list_runs_here();
         self.theme = theme;
         self.set_positions_times(positions_settle_s, positions_measure_s);
         self.bench.panes_view.restore(view);
