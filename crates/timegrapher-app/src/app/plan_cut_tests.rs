@@ -366,3 +366,26 @@ fn not_now_leaves_the_run_and_the_station_menu_picks_the_stand() {
         Some(plan::words::NEEDS_STAND)
     );
 }
+
+/// With Listen When the App Opens, the app listens behind the prompt:
+/// Resume stops that first, so the run's watch is picked and the resumed
+/// step's take is kept in it, naming the run (Walter 212 on #3160).
+#[test]
+fn resume_from_an_app_listening_at_launch_keeps_the_take_in_the_watch() {
+    let mut b = bench("cut-listening", &[four_steps()]);
+    let w = b.app.open_watch().unwrap().watch.id.clone();
+    left_running(&mut b, &four_steps(), &[]);
+    let now = T0 + 2.0 * H;
+    // As launch leaves it: no watch picked, Quick Listen listening.
+    b.app.watches_view.watch_open = None;
+    b.app.new_take(NewTake::Listen, true);
+    b.until(now, "listening at launch", |a| a.running());
+    assert!(b.app.open_watch().is_none());
+    b.app.find_plan_cuts_at(now);
+    b.app.resume_plan_cut_at(now);
+    assert_eq!(b.app.plan_cut_prompt(), None, "{:?}", b.app.message);
+    let id = b.app.open_watch().map(|e| e.watch.id.clone());
+    assert_eq!(id.as_deref(), Some(w.as_str()), "the run's watch picked");
+    b.end_test(0, now + 60.0);
+    assert_eq!(b.kept_take(0), b.run().link(0));
+}

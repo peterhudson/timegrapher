@@ -282,14 +282,24 @@ impl TimegrapherApp {
     /// Resume on the prompt: the station picked's bench shown, the watch
     /// picked and a Test Plan set up on it, as New Take › Test Plan does,
     /// then the cut noted and the run taken up. A bench that can't be set
-    /// up (a take still being saved) leaves the prompt up, to try again.
+    /// up, or the run's watch not picked (a take still being saved, its
+    /// sound asked about first), leaves the prompt up, to try again.
     fn resume_cut_run(&mut self, c: PlanCut, path: PathBuf, now: f64) {
         if self.shown_station() != Some(c.station) {
             self.show_station(c.station);
         }
+        // Listening at launch (Listen When the App Opens) stops first, as
+        // New Take, asked, stops it: the watch can't be picked while it
+        // listens, and the plan's takes would go nowhere (Walter 212 on
+        // #3160).
+        if self.running() {
+            self.pause();
+        }
+        self.new_take(NewTake::TestPlan, true);
         self.pick_watch(&c.watch_id);
         self.new_take(NewTake::TestPlan, true);
-        if self.ready_test() != Some(NewTake::TestPlan) {
+        let picked = self.open_watch().is_some_and(|e| e.watch.id == c.watch_id);
+        if !picked || self.ready_test() != Some(NewTake::TestPlan) {
             return;
         }
         let (at, resumed) = (plan_run::utc_of(c.found.at_unix), plan_run::utc_of(now));
