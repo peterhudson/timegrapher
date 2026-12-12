@@ -398,18 +398,15 @@ fn stop_plan_keeps_the_take_under_way_and_starts_nothing_more() {
     assert_eq!(b.run().steps[1].began, None);
 }
 
-/// Start Plan is greyed, saying why: with no stand, for a step this build
-/// doesn't run yet (12 or 16 poise stops), and with no watch picked to
-/// keep the takes with.
+/// Start Plan is greyed, saying why: with no stand, and with no watch
+/// picked to keep the takes with. A Dynamic Poise of 12 or 16 stops runs
+/// (#3062, step A2), so it greys nothing.
 #[test]
 fn start_plan_says_why_it_cant_start() {
     let mut down = four_steps();
     down.steps.push(Step::DynamicPoise { stops: 12 });
     let mut b = bench("why", &[down]);
-    assert_eq!(
-        b.app.start_plan_why_not().as_deref(),
-        Some(plan_run::NOT_YET)
-    );
+    assert_eq!(b.app.start_plan_why_not().as_deref(), None);
     b.app.plans.kept.as_mut().unwrap().plans[0] = four_steps();
     assert_eq!(b.app.start_plan_why_not().as_deref(), None);
     b.app.watches_view.watch_open = None;
@@ -1444,4 +1441,26 @@ fn the_takes_list_counts_a_step_while_the_next_one_waits() {
         plan::words::group_tags(listed, false, T0 + 700.0),
         "1 of 2 steps done"
     );
+}
+
+/// A plan's Dynamic Poise step of 12 or 16 runs its own stops, whatever
+/// Stops was at, and Stops reads the step's count as it runs (#3062,
+/// step A2; Vernon 291's mutant on #3148: without it the step ran 8).
+#[test]
+fn a_plan_poise_step_runs_its_own_count_of_stops() {
+    for stops in [12_u8, 16] {
+        let plan = Plan {
+            name: "Poise".into(),
+            steps: vec![Step::DynamicPoise { stops }],
+        };
+        let mut b = bench(&format!("poise{stops}"), &[plan]);
+        b.app.bench.test.poise_stops = 8;
+        b.app.start_plan_at(T0);
+        b.until(T0, "the poise test began", |a| a.guided_running());
+        let test = b.app.bench.test.guided.as_ref().unwrap();
+        assert_eq!(test.kind, guided::Kind::Poise);
+        assert_eq!(test.order(), guided::Test::poise_of(stops.into()).order());
+        assert_eq!(test.order().len(), usize::from(stops));
+        assert_eq!(b.app.bench.test.poise_stops, stops);
+    }
 }

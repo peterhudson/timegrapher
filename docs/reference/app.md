@@ -850,8 +850,7 @@ or until 24 h after winding; **Run Down**, in the current position only
 or cycling through positions, after which no step starts. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
 wound then; it is greyed, its hover saying why, with no stand picked for
-the station, a 24 Hours After step with nothing to pair with, a step this
-build doesn't run (a Dynamic Poise of 12 or 16 stops), a Run Down
+the station, a 24 Hours After step with nothing to pair with, a Run Down
 cycling My List with no named position, a
 stand that isn't set up or was set up by Teach (core's
 `stand::turn::Turner::unready`, the check `Turner::open` makes; hovers

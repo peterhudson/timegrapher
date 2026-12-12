@@ -85,7 +85,7 @@ impl TimegrapherApp {
             .as_ref()
             .map_or(self.bench.test.positions_list, guided::FullWind::list);
         let test = match (kind, half.clone()) {
-            (guided::Kind::Poise, _) => guided::Test::poise(),
+            (guided::Kind::Poise, _) => guided::Test::poise_of(self.bench.test.poise_stops.into()),
             (guided::Kind::Complication, _) => guided::Test::complication(self.bench.take.position),
             (_, Some(full)) => guided::Test::after(full),
             (_, None) if list == guided::List::Mine => {

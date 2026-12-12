@@ -54,10 +54,8 @@ sheet for the plan picked, titled **Edit Plan**.
 | **Hold a Position** | A position, and **1 h**, **2 h**, **4 h**, **8 h**, **12 h** or until 24 h after winding | The stand turns the watch to the position and the app listens there for that long. |
 | **Run Down** | **Current Position Only**, **Cycle DU DD CD CL CU CR** or **Cycle the Positions Test's List** | A Power Reserve Test ([chapter 21](21-power-reserve-test.md)). Cycling, the stand turns the watch through the positions in turn, one Settle and Each Position in each, only while the watch is heard. Listens until the watch stops. Steps after it never start. |
 
-**Not yet:** this build runs Positions Test, Hold a Position, Run Down and
-8-stop Dynamic Poise steps. A plan with a Dynamic Poise of 12 or 16 stops
-can be made and kept, but **Start Plan** stays greyed and its hover says
-so.
+A Dynamic Poise step runs its own 8, 12 or 16 stops, and sets the
+Dynamic Poise pane's **Stops** to them as it runs.
 
 ## Running a Plan
 
@@ -80,7 +78,7 @@ so.
 
 - **Start Plan** is greyed, its hover saying why, with no stand picked
   for the station, a 24 Hours After step with no Full Wind step before
-  it, a step this build doesn't run, a Run Down cycling My List with no
+  it, a Run Down cycling My List with no
   named position, a stand that isn't set up yet or
   was taught position by position (a taught stand doesn't turn the
   watch in a test yet, [chapter 3c](03c-motorised-stand.md)), or no

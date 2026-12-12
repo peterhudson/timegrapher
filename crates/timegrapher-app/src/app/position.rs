@@ -6,7 +6,7 @@
 
 use eframe::egui;
 pub use timegrapher_core::position_names::PositionNames as Names;
-use timegrapher_core::session::Position as Core;
+use timegrapher_core::session::{Position as Core, Quarters};
 
 /// The names positions are shown in, as Settings › General › Position
 /// Names sets them (#1994): kept in the window's context each frame, so
@@ -25,7 +25,9 @@ fn names_id() -> egui::Id {
 }
 
 /// A position on the Current Position card: the six standard test
-/// positions, and the four 45° stops between the upright ones.
+/// positions, and the four 45° stops between the upright ones; and a
+/// Dynamic Poise test's dial stops of 12 or 16 (#3062, step A2), which
+/// the card has no button for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Position {
     DialUp,
@@ -38,6 +40,9 @@ pub enum Position {
     Up4h30,
     Up7h30,
     Up10h30,
+    /// Upright with this quarter hour at the top, off the eight (core's
+    /// [`Core::Dial`]).
+    Dial(Quarters),
 }
 
 impl Position {
@@ -88,9 +93,35 @@ impl Position {
         Self::of_core(Core::parse(s)?)
     }
 
-    /// The window's position for core's.
+    /// The window's position for core's: one of the ten, or a dial stop.
     pub(crate) fn of_core(p: Core) -> Option<Position> {
-        Position::TEN.into_iter().find(|q| q.core() == p)
+        match p {
+            Core::Dial(q) => Some(Position::Dial(q)),
+            p => Position::TEN.into_iter().find(|q| q.core() == p),
+        }
+    }
+
+    /// Every position the window can show: the ten, then each dial stop
+    /// round the dial from 12H. The names are made once over these.
+    pub(crate) fn every() -> &'static [Position] {
+        static EVERY: std::sync::OnceLock<Vec<Position>> = std::sync::OnceLock::new();
+        EVERY.get_or_init(|| {
+            let dial = Core::upright_round().into_iter().filter_map(|c| match c {
+                Core::Dial(q) => Some(Position::Dial(q)),
+                _ => None,
+            });
+            let mut v: Vec<Position> = Position::TEN.to_vec();
+            v.extend(dial);
+            v
+        })
+    }
+
+    /// Its place in [`Position::every`].
+    fn slot(self) -> usize {
+        Position::every()
+            .iter()
+            .position(|p| *p == self)
+            .unwrap_or(0)
     }
 
     /// Core's position, which names it.
@@ -106,6 +137,7 @@ impl Position {
             Position::Up4h30 => Core::H4h30,
             Position::Up7h30 => Core::H7h30,
             Position::Up10h30 => Core::H10h30,
+            Position::Dial(q) => Core::Dial(q),
         }
     }
 
@@ -129,10 +161,13 @@ impl Position {
     /// display label, made once so the strip's bands can keep it.
     pub fn label(self) -> &'static str {
         static LABELS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-        let labels =
-            LABELS.get_or_init(|| Position::TEN.map(|p| p.core().display_label()).to_vec());
-        let i = Position::TEN.iter().position(|p| *p == self).unwrap_or(0);
-        &labels[i]
+        let labels = LABELS.get_or_init(|| {
+            Position::every()
+                .iter()
+                .map(|p| p.core().display_label())
+                .collect()
+        });
+        &labels[self.slot()]
     }
 
     /// Its button code in `names` (#1994): "CU", "3H", "9D", "PU",
@@ -155,8 +190,8 @@ impl Position {
     /// A label [`Position::label`] gave, as shown in `names`; any other
     /// label as it is.
     pub fn relabel(label: &'static str, names: Names) -> &'static str {
-        Position::TEN
-            .into_iter()
+        Position::every()
+            .iter()
             .find(|p| p.label() == label)
             .map_or(label, |p| p.label_in(names))
     }
@@ -174,7 +209,7 @@ impl Position {
             Names::ALL
                 .into_iter()
                 .flat_map(|n| {
-                    Position::TEN.map(|p| {
+                    Position::every().iter().map(move |p| {
                         let c = p.core();
                         [
                             c.short_in(n),
@@ -187,8 +222,7 @@ impl Position {
                 .collect()
         });
         let n = Names::ALL.iter().position(|n| *n == names).unwrap_or(0);
-        let i = Position::TEN.iter().position(|p| *p == self).unwrap_or(0);
-        &shown[n * Position::TEN.len() + i]
+        &shown[n * Position::every().len() + self.slot()]
     }
 
     /// Whether this is one of the four 45° stops, shown only at 10.
@@ -218,6 +252,8 @@ impl Position {
         match self {
             Position::DialUp => "U",
             Position::DialDown => "D",
+            // No key: a dial stop is turned to by its test alone.
+            Position::Dial(_) => "",
             p => {
                 let code = p.witschi();
                 let hour = code.split('H').next().unwrap_or(code);

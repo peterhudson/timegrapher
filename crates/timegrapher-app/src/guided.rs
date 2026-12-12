@@ -639,12 +639,30 @@ impl Test {
     }
 
     /// A Dynamic Poise test: the eight upright stops.
+    #[cfg(test)]
     pub fn poise() -> Self {
+        Test::poise_of(POISE_ORDER.len())
+    }
+
+    /// A Dynamic Poise test of `count` stops, 8, 12 or 16 (#3062, step
+    /// A2), evenly round the dial in the order the stand turns them, 9H
+    /// first (core's [`Stop::poise`]); the eight for another count.
+    pub fn poise_of(count: usize) -> Self {
+        let order: Vec<Position> = Stop::poise(count)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|s| s.position().and_then(Position::of_core))
+            .collect();
+        let order = if order.is_empty() {
+            POISE_ORDER.to_vec()
+        } else {
+            order
+        };
         Test {
             kind: Kind::Poise,
             ..Test::new()
         }
-        .over(POISE_ORDER.to_vec())
+        .over(order)
     }
 
     /// A Complication Test: the complication off, on, then off again,
@@ -1389,7 +1407,7 @@ fn turn_title(test: &Test, i: usize) -> String {
                 .name()
                 .to_lowercase()
         ),
-        (None, Kind::Poise) => "All eight positions measured".to_string(),
+        (None, Kind::Poise) => format!("All {} positions measured", test.order().len()),
         (None, Kind::Complication) => "All three stretches measured".to_string(),
     }
 }
@@ -1518,8 +1536,9 @@ fn step_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f32
             Some(p) if test.kind == Kind::Poise && !test.poise_by_top() => (
                 turn_title(test, step),
                 format!(
-                    "Turn the watch 45°, to {}, then press Start {} Measurement. Until \
+                    "Turn the watch {}°, to {}, then press Start {} Measurement. Until \
                      then the strip marks it Not Used.",
+                    poise_step(test.order().len()),
                     p.label_in(test.names),
                     p.code_in(test.names),
                 ),
@@ -1528,8 +1547,9 @@ fn step_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f32
             Some(p) if test.kind == Kind::Poise => (
                 turn_title(test, step),
                 format!(
-                    "Turn the watch 45°, to {} ({}) at the top, then press Start {} \
+                    "Turn the watch {}°, to {} ({}) at the top, then press Start {} \
                      Measurement. Until then the strip marks it Not Used.",
+                    poise_step(test.order().len()),
                     p.name(),
                     p.witschi(),
                     p.witschi(),
@@ -2865,7 +2885,49 @@ pub struct Table {
 /// prints for the same stretches and its position names, over the
 /// positions of `kind`.
 pub fn table(readings: &[Reading], kind: Kind) -> Table {
-    table_in(readings, kind, kind.order())
+    match kind {
+        Kind::Poise => table_in(readings, kind, &poise_order(readings)),
+        _ => table_in(readings, kind, kind.order()),
+    }
+}
+
+/// The turn between the stops of a Dynamic Poise test of `count` stops,
+/// evenly round the dial, in degrees as its words give it: "45", "30",
+/// "22.5".
+pub fn poise_step(count: usize) -> String {
+    format!("{}", Stop::poise_step_deg(count))
+}
+
+/// The stops a Dynamic Poise table of `readings` is over, in the order
+/// the stand turns them (#3062, step A2): the 8, 12 or 16 of core's
+/// [`Stop::poise`], the fewest that hold every upright stop read; for
+/// stops of more than one of those, the eight and each other stop read,
+/// round the dial from 9H.
+pub fn poise_order(readings: &[Reading]) -> Vec<Position> {
+    let read: Vec<session::Position> = readings
+        .iter()
+        .map(|r| r.position)
+        .filter(|p| p.top_deg().is_some())
+        .collect();
+    let of = |stops: Vec<Stop>| -> Vec<Position> {
+        stops
+            .iter()
+            .filter_map(|s| s.position().and_then(Position::of_core))
+            .collect()
+    };
+    let fits = timegrapher_core::plan::POISE_STOPS.iter().find_map(|&n| {
+        let order = of(Stop::poise(n.into())?);
+        read.iter()
+            .all(|p| order.iter().any(|o| o.core() == *p))
+            .then_some(order)
+    });
+    fits.unwrap_or_else(|| {
+        session::Position::upright_round()
+            .into_iter()
+            .filter(|p| session::Position::UPRIGHT.contains(p) || read.contains(p))
+            .filter_map(Position::of_core)
+            .collect()
+    })
 }
 
 /// [`table`] over `order`: a running test's own positions.

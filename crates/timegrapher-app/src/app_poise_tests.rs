@@ -552,6 +552,34 @@ fn the_pane_says_the_fit_waits_for_five_stops_in_both_views() {
     assert!(!positions.contains("Crown Down (CD, 9H)"), "{positions}");
 }
 
+/// A 12 stop test part way, before seven stops are in, says it waits for
+/// seven, as core counts them for its stops, never the gap words of a
+/// take that is done (Vernon 291's mutant on #3148).
+#[test]
+fn a_twelve_stop_test_part_way_waits_for_seven() {
+    let mut app = synthetic_varying(30.0, 0.0, |_| 0.0);
+    app.bench.test.guided = Some(guided::Test::poise_of(12).timed(1.0, 5.0));
+    let drawn = draw(&mut app, Pane::DynamicPoise);
+    assert!(
+        drawn.contains("Fitted once 7 positions are measured"),
+        "{drawn}"
+    );
+    assert!(!drawn.contains("gap"), "{drawn}");
+}
+
+/// Before any test, the line over the picture is the next test's: the
+/// Stops picked, 9 for 16 and 5 for 8 (Walter 212, Vernon 291 on #3148).
+#[test]
+fn before_a_test_the_pending_line_is_for_the_stops_picked() {
+    for (stops, n) in [(16_u8, 9), (8, 5)] {
+        let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+        app.bench.test.poise_stops = stops;
+        let drawn = draw(&mut app, Pane::DynamicPoise);
+        let line = format!("Fitted once {n} positions are measured");
+        assert!(drawn.contains(&line), "{stops}: {drawn}");
+    }
+}
+
 /// Info opens core's note on the band near 220°.
 #[test]
 fn info_shows_cores_note_on_the_band() {
@@ -1175,6 +1203,39 @@ fn click(app: &mut TimegrapherApp, pane: Pane, size: Vec2, at: egui::Pos2) -> Op
 fn a_saved_poise_take_reads_the_same_in_the_app_and_the_cli() {
     let (app, base) = saved_and_opened_each("edge", guided::Kind::Poise.order(), 61.0);
     assert_eq!(reads_as_the_cli(&app).len(), 8);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A saved take of a 16 stop Dynamic Poise test opens with each of its
+/// 16 stops, the dial stops among them, read as `timegrapher session`
+/// reads them: none is shown settling, and none folded into another
+/// stop's row (#3136, Walter 210 on #3128).
+#[test]
+fn a_saved_sixteen_stop_take_opens_with_every_stop() {
+    let order = guided::Test::poise_of(16).order().to_vec();
+    assert_eq!(order.len(), 16);
+    let (app, base) = saved_and_opened_each("sixteen", &order, 30.0);
+    let t = app.free_table(&egui::Context::default()).expect("a table");
+    let read: Vec<_> = t.upright.0.iter().map(|r| r.position).collect();
+    for p in &order {
+        assert_eq!(
+            read.iter().filter(|r| **r == p.core()).count(),
+            1,
+            "{} in {read:?}",
+            p.code()
+        );
+    }
+    // Each stop its own 30 s, so 10H30 is not given the one after it.
+    for r in &t.upright.0 {
+        assert!(
+            r.duration_s < 31.0,
+            "{} {}",
+            r.position.code(),
+            r.duration_s
+        );
+    }
+    assert!(t.short.is_empty(), "{:?}", t.short);
+    assert_eq!(reads_as_the_cli(&app).len(), 16);
     let _ = std::fs::remove_dir_all(base);
 }
 
