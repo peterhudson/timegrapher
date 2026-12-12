@@ -214,6 +214,10 @@ pub(crate) struct Controller {
     /// goal.
     driving: Option<(u8, u16, u16)>,
     clock: Clock,
+    #[cfg(test)]
+    stalled_after: Option<Duration>,
+    #[cfg(test)]
+    wake_late: Option<Duration>,
 }
 
 /// The time reads are taken at. In this crate's tests it moves only at
@@ -278,6 +282,10 @@ impl Controller {
             followed: Vec::new(),
             driving: None,
             clock: Clock::new(),
+            #[cfg(test)]
+            stalled_after: None,
+            #[cfg(test)]
+            wake_late: None,
         }
     }
 
@@ -296,23 +304,27 @@ impl Controller {
     /// missed: following lapses only once [`super::wind::FOLLOW_GAP_MAX`]
     /// passes without a good one.
     pub(crate) fn follow_now(&mut self) {
-        self.follow_but(None, false);
+        let _ = self.follow_but(None, None);
     }
 
-    /// Read every servo followed but `but`. With `once`, the reads stop
-    /// at the first that fails: a guarded poll's bound leaves room for one
-    /// lost reply, however many servos the controller follows (Vernon 290
-    /// on #3145); a read missed is a read missed already.
-    fn follow_but(&mut self, but: Option<u8>, once: bool) {
+    /// Read every servo followed but `but`. In a guarded step's poll
+    /// (`guarded`: the servo and when its torque went on), each read waits
+    /// for [`Self::due`], and the reads stop at the first that fails: the
+    /// bound leaves room for one lost reply, however many servos the
+    /// controller follows (Vernon 290 on #3145); a read missed is a read
+    /// missed already.
+    fn follow_but(&mut self, but: Option<u8>, guarded: Option<(u8, Duration)>) -> Result<()> {
         let ids: Vec<u8> = (self.followed.iter())
             .map(|f| f.0)
             .filter(|id| Some(*id) != but)
             .collect();
         for id in ids {
-            if self.read(id).is_err() && once {
+            self.due(guarded)?;
+            if self.read(id).is_err() && guarded.is_some() {
                 break;
             }
         }
+        Ok(())
     }
 
     /// Wait `d`, reading every servo followed each [`ARRIVAL_POLL`].
@@ -328,6 +340,17 @@ impl Controller {
     fn pause(&mut self, d: Duration) {
         std::thread::sleep(d);
         self.clock.paused(d);
+        #[cfg(test)]
+        if let Some(late) = self.wake_late.take() {
+            self.clock.now += late;
+        }
+    }
+
+    /// The next pause wakes `late` after it should (tests: a loaded
+    /// computer).
+    #[cfg(test)]
+    pub(crate) fn wake_late(&mut self, late: Duration) {
+        self.wake_late = Some(late);
     }
 
     /// `d` passed while this thread waited on something else.
@@ -514,7 +537,7 @@ impl Controller {
         let mut last = self.read(id)?;
         loop {
             self.pause(ARRIVAL_POLL);
-            self.follow_but(Some(id), false);
+            let _ = self.follow_but(Some(id), None);
             let now = self.read(id)?;
             if now == last || started.elapsed() > SAG_WAIT {
                 return Ok(now);
@@ -550,7 +573,10 @@ impl Controller {
     /// inside the time, so the torque goes off within it.
     fn drive_to(&mut self, id: u8, goal: u16, pace: Pace) -> Result<()> {
         self.again(|b| b.set_torque(id, Torque::On))?;
-        let started = Instant::now();
+        // On the controller's clock: real time, but in tests it moves only
+        // at each pause, so a test sees the exact poll a stall comes at
+        // (Vernon 290 on #3145).
+        let started = self.clock.peek().mono;
         self.again(|b| b.set_goal_position(id, goal))?;
         if pace != Pace::Guarded {
             return self.arrive(id, None);
@@ -567,10 +593,12 @@ impl Controller {
     /// Poll the servo on `id` until it stops at its goal, the move is
     /// stopped or [`MOVE_TIMEOUT`] passes; guarded, from its torque on at
     /// `guarded`, until it stalls.
-    fn arrive(&mut self, id: u8, guarded: Option<Instant>) -> Result<()> {
+    fn arrive(&mut self, id: u8, guarded: Option<Duration>) -> Result<()> {
         let started = Instant::now();
+        let guarded = guarded.map(|on| (id, on));
         let mut last = None;
         loop {
+            self.due(guarded)?;
             // Stopped means: not moving, and the same count twice running,
             // so a flag read before the servo starts isn't taken for arrival.
             let answer = self.again(|b| b.is_moving(id))?;
@@ -578,8 +606,9 @@ impl Controller {
                 return Err(ControlError::Stalled { id });
             }
             let moving = answer.value;
+            self.due(guarded)?;
             let now = self.read(id)?;
-            self.follow_but(Some(id), guarded.is_some());
+            self.follow_but(Some(id), guarded)?;
             if !moving && last == Some(now) {
                 return Ok(());
             }
@@ -587,17 +616,41 @@ impl Controller {
             if self.stopped() {
                 return Err(ControlError::Stopped { id });
             }
-            let late = |on: Instant| {
-                on.elapsed() + ARRIVAL_POLL + port::REPLY_TIMEOUT > GUARDED_ARRIVE_MAX
-            };
-            if guarded.is_some_and(late) {
-                return Err(ControlError::Stalled { id });
-            }
             if started.elapsed() > MOVE_TIMEOUT {
                 return Err(ControlError::NotArrived { id });
             }
             self.pause(ARRIVAL_POLL);
         }
+    }
+
+    /// Before each bus command in a guarded step's poll (`guarded`: the
+    /// servo and when its torque went on, on the controller's clock): a
+    /// stall now if that command's reply, lost, would end past
+    /// [`GUARDED_ARRIVE_MAX`], so the command isn't sent and the torque
+    /// goes off next, however late a pause woke (Norm 202 on #3145). Past
+    /// that bound are only the torque-off write's own bus time and how late
+    /// the computer ends a read already waiting on its timeout; neither
+    /// grows with the polls.
+    fn due(&mut self, guarded: Option<(u8, Duration)>) -> Result<()> {
+        let Some((id, on)) = guarded else {
+            return Ok(());
+        };
+        let elapsed = self.clock.peek().mono.saturating_sub(on);
+        if elapsed + port::REPLY_TIMEOUT <= GUARDED_ARRIVE_MAX {
+            return Ok(());
+        }
+        #[cfg(test)]
+        {
+            self.stalled_after = Some(elapsed);
+        }
+        Err(ControlError::Stalled { id })
+    }
+
+    /// How long after its torque went on the last guarded step stalled by
+    /// its time, on the controller's clock (tests).
+    #[cfg(test)]
+    pub(crate) fn stalled_after(&self) -> Option<Duration> {
+        self.stalled_after
     }
 
     /// The count the servo on `id` reads, once its own turn count is

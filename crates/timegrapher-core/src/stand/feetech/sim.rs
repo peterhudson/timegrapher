@@ -330,8 +330,6 @@ pub(crate) struct SimBus {
     /// How many of the next moving-flag reads go unanswered, as a lost
     /// reply in a move's poll.
     moving_drops: u32,
-    /// Each torque write, by bus ID, on or off, and when.
-    torque_log: Vec<(u8, bool, std::time::Instant)>,
     /// Every packet sent to the bus, in order.
     sent: Vec<Vec<u8>>,
 }
@@ -389,11 +387,6 @@ impl SimBus {
     pub(crate) fn tilt_cable(&self, id: u8) -> Option<u32> {
         let s = self.servos.iter().find(|s| s.id == id)?;
         s.cable.map(|c| c.reach.unsigned_abs())
-    }
-
-    /// Each torque write so far, by bus ID, on or off, and when.
-    pub(crate) fn torque_log(&self) -> &[(u8, bool, std::time::Instant)] {
-        &self.torque_log
     }
 
     /// Leave the next `n` reads of a moving flag unanswered.
@@ -552,10 +545,6 @@ impl SimBus {
                 // the status byte where the instruction goes.
                 replies.push(packet(signer, s.status, &data));
             }
-        }
-        if op == instruction::WRITE && params.first() == Some(&register::TORQUE_ENABLE) {
-            let on = params.get(1).is_some_and(|v| *v != 0);
-            (self.torque_log).push((id, on, std::time::Instant::now()));
         }
         let moving = op == instruction::READ && params.first() == Some(&register::MOVING);
         if moving && self.moving_drops > 0 && !replies.is_empty() {

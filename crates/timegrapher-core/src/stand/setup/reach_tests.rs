@@ -203,34 +203,71 @@ fn a_taut_cable_stalls_the_step_and_reach_waits_for_a_jog_back() {
     assert!(kept <= 200.0 && kept > 198.0, "{r:?}");
 }
 
-/// The stall is seen in its time (Norm 202): from the torque going on to
-/// its going off, no more than [`GUARDED_ARRIVE_MAX`] less a reply's
-/// timeout, as the sim's replies take no time, give or take one poll of
-/// sleep overshoot.
+/// The moving-flag reads sent to the rotation between its last torque
+/// on and the torque off after it: a guarded step's polls.
+fn polls_of_last_step(bus: &SharedSim) -> usize {
+    use crate::stand::feetech::register;
+    let b = bus.bus();
+    let torque = |on: u8| {
+        move |p: &&Vec<u8>| {
+            p[2] == HIGH && p[4] == 0x03 && p[5] == register::TORQUE_ENABLE && p[6] == on
+        }
+    };
+    let sent: Vec<&Vec<u8>> = b.sent().iter().collect();
+    let on = sent.iter().rposition(torque(1)).expect("torque on");
+    let off = on + sent[on..].iter().position(torque(0)).expect("then off");
+    (sent[on..off].iter())
+        .filter(|p| p[2] == HIGH && p[4] == 0x02 && p[5] == register::MOVING)
+        .count()
+}
+
+/// The stall is seen in its time (Norm 202 on #3145): held at a taut
+/// cable, the step stalls before the first bus command whose reply, lost,
+/// would end past [`GUARDED_ARRIVE_MAX`], on the controller's clock (in
+/// tests it moves only at each pause, so the poll is exact whatever the
+/// computer's load), sends nothing more to the servo, and its torque goes
+/// off.
 #[test]
 fn a_stall_is_stopped_in_its_time() {
-    use crate::stand::controller::GUARDED_ARRIVE_MAX;
+    use crate::stand::controller::{ARRIVAL_POLL, GUARDED_ARRIVE_MAX};
     use crate::stand::port::REPLY_TIMEOUT;
     let p = scratch("stall-time");
     let (bus, mut s) = matched([2048, 2048], &p);
     bus.bus().set_cable_stop(HIGH, raw_at(2048, 0.5), 1);
     s.reach_step(true);
     assert_eq!(s.jog(Role::Rotation, 1.0).unwrap_err(), STALLED_WORDS);
-    let b = bus.bus();
-    let log: Vec<_> = (b.torque_log().iter()).filter(|t| t.0 == HIGH).collect();
-    let on = log.iter().rposition(|t| t.1).expect("torque went on");
-    let off = log[on + 1..].iter().find(|t| !t.1).expect("then off");
-    let took = off.2 - log[on].2;
-    // The stall comes at the first poll later than GUARDED_ARRIVE_MAX less
-    // one reply's wait and one poll; each sleep may overshoot a little on
-    // a busy computer, so one poll more is allowed here: OS sleep
-    // overshoot, not product budget (Vernon 290 and Norm 202 on #3145).
-    // Still well inside GUARDED_ARRIVE_MAX.
-    use crate::stand::controller::ARRIVAL_POLL;
-    assert!(
-        took <= GUARDED_ARRIVE_MAX - REPLY_TIMEOUT + ARRIVAL_POLL,
-        "{took:?}"
+    // Polls go at each ARRIVAL_POLL from the torque on; the first whose
+    // command could end past the bound (here 220 ms) isn't sent.
+    let in_time = (GUARDED_ARRIVE_MAX - REPLY_TIMEOUT).as_millis() / ARRIVAL_POLL.as_millis() + 1;
+    let tick = ARRIVAL_POLL * u32::try_from(in_time).unwrap();
+    assert_eq!(s.bench.controller().stalled_after(), Some(tick));
+    assert_eq!(polls_of_last_step(&bus), usize::try_from(in_time).unwrap());
+    assert_eq!(bus.bus().torque_on(HIGH), Some(false), "torque off");
+}
+
+/// Norm 202 on #3145: a pause that wakes late (a loaded computer) past
+/// the time a command's reply could take: the next thing sent to the
+/// servo is the torque off, not another poll.
+#[test]
+fn a_late_wake_turns_the_torque_off_next() {
+    use std::time::Duration;
+    let p = scratch("late-wake");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    bus.bus().set_cable_stop(HIGH, raw_at(2048, 0.5), 1);
+    s.reach_step(true);
+    // The step's first pause wakes at 230 ms, not 20 ms.
+    s.bench.controller().wake_late(Duration::from_millis(210));
+    assert_eq!(s.jog(Role::Rotation, 1.0).unwrap_err(), STALLED_WORDS);
+    assert_eq!(
+        s.bench.controller().stalled_after(),
+        Some(Duration::from_millis(230))
     );
+    assert_eq!(
+        polls_of_last_step(&bus),
+        1,
+        "only the poll before the pause"
+    );
+    assert_eq!(bus.bus().torque_on(HIGH), Some(false), "torque off");
 }
 
 /// A lost reply in a guarded step's poll is a stall, not a retry
