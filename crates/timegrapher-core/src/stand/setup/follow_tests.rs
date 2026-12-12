@@ -1212,3 +1212,146 @@ fn a_move_kept_under_way_carries_nothing() {
     let bench = opened_after(&bus, &p, 10.0);
     assert_eq!(bench.wind(HIGH), None, "not carried");
 }
+
+/// The tilt's kept counts from its zero, in degrees as the user sees them.
+fn tilt_kept_deg(p: &std::path::Path) -> f64 {
+    let t = kept(p).tilt;
+    t.angle_of(t.wind_counts.unwrap()).unwrap()
+}
+
+/// Vernon 295 on #3143: the tilt set up and reading inside its limits is
+/// placed by that reading, even more than half a turn from its kept
+/// counts: +250° with limits −80° to +260°, kept at 0, is kept at +250°,
+/// never −110°, whichever way its servo turns (Norm 192's tilt ruling,
+/// option c).
+#[test]
+fn a_tilt_inside_its_limits_is_placed_by_its_reading() {
+    for reversed in [false, true] {
+        let p = scratch(&format!("tilt-placed-{reversed}"));
+        let bus = finished(&p);
+        StandStore::update_at(&p, |st| {
+            let t = &mut st.stands[0].tilt;
+            t.limits_deg = Some([-80.0, 260.0]);
+            t.wind_counts = Some(0);
+            if reversed {
+                t.direction = t.direction.map(|d| d.flipped());
+            }
+            Ok(())
+        })
+        .unwrap();
+        hand_to(&bus, &p, LOW, 250.0);
+        drop(opened_after(&bus, &p, 0.0));
+        let deg = tilt_kept_deg(&p);
+        assert!((deg - 250.0).abs() < 0.5, "reversed {reversed}: {deg}");
+    }
+}
+
+/// Vernon 295 on #3143: before Finish, a tilt followed to +370° and read
+/// again at the same count (+10° within one turn) is kept at the turn
+/// nearest its kept counts, +370°, never +10°.
+#[test]
+fn before_finish_a_tilt_is_placed_nearest_its_kept_counts() {
+    let p = scratch("tilt-before-finish");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    by_hand(&bus, &mut s, LOW, 370.0, 300.0);
+    drop(s);
+    assert!((tilt_kept_deg(&p) - 370.0).abs() < 0.5);
+    drop(opened_after(&bus, &p, 0.0));
+    let deg = tilt_kept_deg(&p);
+    assert!((deg - 370.0).abs() < 0.5, "{deg}");
+}
+
+/// Vernon 295 on #3143: a test turn waits while the rotation's cable wind
+/// waits for its confirm, and nothing moves.
+#[test]
+fn a_test_turn_waits_for_a_confirm() {
+    let p = scratch("turn-waits-confirm");
+    let bus = finished(&p);
+    hand_to(&bus, &p, HIGH, 120.0);
+    StandStore::update_at(&p, |st| {
+        let r = &mut st.stands[0].rotation;
+        r.keep_wind(
+            counts_of(120.0).round() as i32 * r.direction.unwrap().sign(),
+            None,
+        );
+        Ok(())
+    })
+    .unwrap();
+    let at = |id: u8| bus.bus().position(id);
+    let before = [at(LOW), at(HIGH)];
+    let mut t = turner(&bus, &p);
+    let e = t.turn(Position::H9).unwrap_err();
+    assert!(
+        e.contains("say how the tilt cable is wound in Set Up first"),
+        "{e}"
+    );
+    assert_eq!([at(LOW), at(HIGH)], before, "nothing moved");
+}
+
+/// Vernon 295 on #3143: a test turn keeps the cable wind it ends at, with
+/// no move left under way.
+#[test]
+fn a_test_turn_keeps_where_it_ends() {
+    let p = scratch("turn-keeps");
+    let bus = finished(&p);
+    let mut t = turner(&bus, &p);
+    t.turn(Position::H3).unwrap();
+    let r = kept(&p).rotation;
+    assert_eq!(r.moving, None);
+    let deg = r.angle_of(r.wind_counts.unwrap()).unwrap();
+    assert!((deg.abs() - 90.0).abs() < 0.5, "{deg}");
+}
+
+/// Vernon 295 on #3143: while a test waits, its Turner's tick follows the
+/// stand: a rotation turned a whole turn meanwhile is kept at +360°, not
+/// at the 0° its reading alone would give.
+#[test]
+fn a_waiting_turner_follows_a_whole_turn() {
+    let p = scratch("turner-tick");
+    let bus = finished(&p);
+    let mut t = turner(&bus, &p);
+    let start = i32::from(bus.bus().position(HIGH).unwrap());
+    let sign = kept(&p).rotation.direction.unwrap().sign();
+    let total = sign * counts_of(360.0).round() as i32;
+    let mut was = start;
+    for n in 1..=120 {
+        let at = start + total * n / 120;
+        let across = at.div_euclid(4096) - was.div_euclid(4096);
+        assert!(bus
+            .bus()
+            .turn_by_hand_across(HIGH, at.rem_euclid(4096) as u16, across));
+        was = at;
+        t.bench_mut().controller().skip(ARRIVAL_POLL);
+        t.tick().unwrap();
+    }
+    let r = kept(&p).rotation;
+    let deg = r.angle_of(r.wind_counts.unwrap()).unwrap();
+    assert!((deg - 360.0).abs() < 0.5, "{deg}");
+}
+
+/// Vernon 290 on #3143: `stand wind --confirm DEG` keeps the choice it
+/// names, the other turn too, and refuses an angle not listed, keeping
+/// nothing.
+#[test]
+fn a_confirm_keeps_the_choice_it_names() {
+    let p = scratch("confirm-choice");
+    let bus = released_at_120(&p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.forget_release();
+        Ok(())
+    })
+    .unwrap();
+    let mut bench = opened_after(&bus, &p, 10.0);
+    assert!(bench.to_confirm(HIGH).is_some());
+    let e = (bench.winds(crate::stand::bench::WindConfirm::Seen(50.0), None)).unwrap_err();
+    assert_eq!(e, "50° isn't one of the cable winds to confirm");
+    assert_eq!(bench.wind(HIGH), None, "nothing kept");
+    bench
+        .winds(crate::stand::bench::WindConfirm::Seen(-240.0), None)
+        .unwrap();
+    let deg = rotation_deg(&bench, &p).unwrap();
+    assert!((deg + 240.0).abs() < 0.5, "{deg}");
+    let r = kept(&p).rotation;
+    let kept_deg = r.angle_of(r.wind_counts.unwrap()).unwrap();
+    assert!((kept_deg + 240.0).abs() < 0.5, "{kept_deg}");
+}

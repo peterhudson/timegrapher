@@ -281,6 +281,12 @@ impl Turner {
         }
     }
 
+    /// The bench under this Turner, for a test to let time pass on.
+    #[cfg(test)]
+    pub(crate) fn bench_mut(&mut self) -> &mut Bench {
+        &mut self.bench
+    }
+
     /// This Turner, naming positions in `names`, for a test.
     #[cfg(test)]
     pub(crate) fn in_names_of(self, names: PositionNames) -> Self {
