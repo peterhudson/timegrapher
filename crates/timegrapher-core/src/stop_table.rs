@@ -10,7 +10,7 @@
 use super::Stop;
 use crate::session::{
     has_mean, judge_readings_lock, mean_se, read_row, sourced_indices, spread, BeatErrorSource,
-    FigureSes, Measurement, Position, TakeRead,
+    FigureSes, Measurement, Position, PositionGroup, TakeRead,
 };
 use crate::stream::BeatLog;
 
@@ -312,6 +312,16 @@ fn over(values: &[WithSe]) -> OverStops {
     }
 }
 
+/// Whether every one of the six named positions in `group` is in `list`
+/// (read or not): a group's figures and its chart line show only then
+/// (Norm 175 Q6a, Norm 203 on #3150).
+pub(crate) fn group_in(list: &[Stop], group: PositionGroup) -> bool {
+    Position::ALL
+        .iter()
+        .filter(|&&p| PositionGroup::of(p) == group)
+        .all(|p| list.iter().any(|s| s == p))
+}
+
 /// The standard figures from the read stops that are named positions, as
 /// [`sourced_indices`] gives them (repeats of a position averaged), each
 /// kept only when all its positions are in `list` (read or not).
@@ -322,8 +332,8 @@ fn groups(list: &[Stop], read: &[StopFigures]) -> GroupFigures {
         .collect();
     let ix = sourced_indices(None, &named);
     let all_in = |ps: &[Position]| ps.iter().all(|p| list.iter().any(|s| s == p));
-    let horizontal = all_in(&[Position::CH, Position::CB]);
-    let vertical = all_in(&[Position::H9, Position::H6, Position::H3, Position::H12]);
+    let horizontal = group_in(list, PositionGroup::Horizontal);
+    let vertical = group_in(list, PositionGroup::Vertical);
     let both = horizontal && vertical;
     GroupFigures {
         xh: ix.xh.filter(|_| horizontal),

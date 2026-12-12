@@ -591,10 +591,11 @@ fn six_positions_read_their_own_rates() {
     test.lift_deg = Some(full_lift + 3.0);
     assert_eq!(test.lifts(), [Some(full_lift), Some(full_lift + 3.0)]);
     let other = comparison(&full, 24.0, &later, test.lifts()).unwrap();
+    let six = timegrapher_core::session::Position::ALL;
     let lines = crate::position_lanes::lines(
-        &later_figs,
+        (&later_figs, &six),
         &[],
-        (Some(24.0), Some(&full_figs), test.lifts()),
+        (Some(24.0), Some((&full_figs, &six)), test.lifts()),
         [true; 3],
     );
     assert!(lines[0].key.is_some(), "rate compared");
@@ -3017,4 +3018,129 @@ fn the_last_step_names_the_tests_list() {
         let last = t.order().len() - 1;
         assert_eq!(turn_title(&t, last), want);
     }
+}
+
+/// A My List test's charts draw its table's Average (Norm 203 on #3150):
+/// the issue's list of DU, 3D, 6:45D and 12:45D (Hour Down; crown down
+/// and two dial stops), and one of DU, 3D and 1:30D (a 45° stop). The
+/// Rate chart's Average line is the table's Average, and no Vertical or
+/// Horizontal line is drawn, the list holding neither group whole.
+#[test]
+fn a_my_list_tests_charts_draw_its_tables_average() {
+    use session::Position as P;
+    let lists = [
+        vec![P::CH, P::H9, P::at_quarters(3), P::at_quarters(27)],
+        vec![P::CH, P::H9, P::H7h30],
+    ];
+    for list in lists {
+        let stops: Vec<Stop> = list.iter().map(|&p| p.into()).collect();
+        let mut test = Test::of_stops(&stops).expect("a list of positions runs");
+        let readings: Vec<Reading> = six_readings()
+            .into_iter()
+            .zip(&list)
+            .enumerate()
+            .map(|(i, (mut r, &p))| {
+                r.position = p;
+                r.label = p.code().into();
+                let shift = [-60.0, -85.0, -50.0, -72.0][i];
+                r.measurement.rate_s_per_day = r.measurement.rate_s_per_day.map(|v| v + shift);
+                r
+            })
+            .collect();
+        test.readings = Some(readings);
+        let table = table_in(test.readings_so_far(), Kind::Positions, test.order());
+        let body = Body {
+            test: Some(&test),
+            phase: Some(Phase::Finished),
+            earlier: None,
+            saved: None,
+            free: None,
+            marks: None,
+            live: None,
+            watch: true,
+            note: None,
+            card: "",
+            ready: false,
+            list: List::Mine,
+            first: "",
+        };
+        let lines = body.lines([true; 3]);
+        let rate = &lines[0];
+        let avg: Vec<(&str, f64)> = rate.averages.iter().map(|a| (a.name, a.value)).collect();
+        let mean = table.mean_rate.expect("the table's Average");
+        assert_eq!(avg, [("Average", mean)], "{list:?}");
+        let six_mean =
+            session::sourced_indices(None, &text_report::figures(test.readings_so_far()))
+                .x
+                .expect("two of the six read");
+        assert!(
+            (mean - six_mean).abs() > 1.0,
+            "the list's own Average: {list:?}"
+        );
+        assert_eq!(rate.lanes.len(), list.len(), "{list:?}");
+    }
+}
+
+/// An opened 24 hour half of a My List test draws its saved table's
+/// Average (Norm 203 on #3150), through the pane's saved arm (Vernon
+/// 292's mutant M10 on #3151): DU, 3D and 1:30D, no group whole, so the
+/// Average alone, over all three.
+#[test]
+fn an_opened_my_list_halfs_charts_draw_its_tables_average() {
+    use session::Position as P;
+    let list = [P::CH, P::H9, P::H7h30];
+    let stops: Vec<Stop> = list.iter().map(|&p| p.into()).collect();
+    let read = |shift: f64| -> Vec<Reading> {
+        six_readings()
+            .into_iter()
+            .zip(&list)
+            .enumerate()
+            .map(|(i, (mut r, &p))| {
+                r.position = p;
+                r.label = p.code().into();
+                let off = [-60.0, -85.0, -50.0][i] + shift;
+                r.measurement.rate_s_per_day = r.measurement.rate_s_per_day.map(|v| v + off);
+                r
+            })
+            .collect()
+    };
+    let about = About {
+        watch: "W".into(),
+        calibre: String::new(),
+        bph: Some(28800),
+        lift_angle_deg: 52.0,
+        names: Default::default(),
+    };
+    let mut full = Test::of_stops(&stops).expect("a list of positions runs");
+    full.readings = Some(read(0.0));
+    let mut half = Test::after(full.kept(&about).expect("kept"));
+    half.readings = Some(read(-4.0));
+    let saved = half.kept(&about).expect("the half kept");
+    assert!(saved.against.is_some(), "a 24 hour half");
+    let mean = kept_table(&saved).mean_rate.expect("the table's Average");
+    let body = Body {
+        test: None,
+        phase: None,
+        earlier: None,
+        saved: Some(&saved),
+        free: None,
+        marks: None,
+        live: None,
+        watch: true,
+        note: None,
+        card: "",
+        ready: false,
+        list: List::Mine,
+        first: "",
+    };
+    let lines = body.lines([true; 3]);
+    let avg: Vec<(&str, f64)> = lines[0]
+        .averages
+        .iter()
+        .map(|a| (a.name, a.value))
+        .collect();
+    assert_eq!(avg, [("Average", mean)]);
+    let figs = kept_figures(&saved);
+    let of_three = figs.iter().filter_map(|f| f.1).sum::<f64>() / 3.0;
+    assert!((mean - of_three).abs() < 1e-9, "over all three: {mean}");
 }

@@ -21,6 +21,7 @@ use crate::session::{
     SourcedFigures, StateIndices,
 };
 use crate::steadiness::SeriesKind;
+use crate::stop::Stop;
 
 /// The key's words for a comparison: this test's dots are solid, the
 /// full-wind test's hollow.
@@ -203,46 +204,93 @@ pub fn kept_axis(kind: SeriesKind, held: Option<[f64; 3]>, values: &[f64]) -> Op
 }
 
 /// The Average, Vertical and Horizontal lines of `state`'s `kind`, each
-/// where its group has a mean ([`has_mean`]).
-fn average_lines(state: &StateIndices, kind: SeriesKind) -> Vec<AverageLine> {
-    [
-        (AverageOf::All, AVERAGE, None),
-        (
-            AverageOf::Vertical,
-            PositionGroup::Vertical.name(),
-            Some(PositionGroup::Vertical),
-        ),
-        (
-            AverageOf::Horizontal,
-            PositionGroup::Horizontal.name(),
-            Some(PositionGroup::Horizontal),
-        ),
-    ]
-    .into_iter()
-    // A mean of one position is that position: no line until two are read
-    // (#1959, Walter on #2013).
-    .filter(|&(_, _, group)| {
-        has_mean(
-            state
-                .positions
-                .iter()
-                .filter(|v| group.is_none_or(|g| PositionGroup::of(v.position) == g))
-                .map(|v| figure(v, kind)),
-        )
-    })
-    .filter_map(|(of, name, group)| {
-        let value = group_mean(&state.positions, kind, group).filter(|x| x.is_finite())?;
-        let text = screen(kind, value);
-        Some(AverageLine {
-            of,
-            name,
-            value,
-            hover: format!("{name} {text}"),
-            figure: bare(kind, value),
-            text,
+/// where its group has a mean ([`has_mean`]). For a test of `list`, a
+/// list other than the six (#3062), the lines are its table's (Norm 203
+/// on #3150): the Average is the state's own over the list's stops read
+/// ([`crate::stop::table::positions_figures`]), and a group's line is
+/// drawn only when all its positions are in the list
+/// ([`crate::stop::table::group_in`]), over those positions alone.
+fn average_lines(
+    state: &StateIndices,
+    kind: SeriesKind,
+    list: Option<&[Stop]>,
+) -> Vec<AverageLine> {
+    let Some(list) = list else {
+        return group_lines(&state.positions, kind, &[None, VERTICAL, HORIZONTAL]);
+    };
+    let all = match kind {
+        SeriesKind::Rate => state.x,
+        SeriesKind::Amplitude => state.amplitude_mean,
+        SeriesKind::BeatError => state.beat_error_mean,
+    };
+    let named: Vec<PositionValue> = state
+        .positions
+        .iter()
+        .filter(|v| Position::ALL.contains(&v.position))
+        .cloned()
+        .collect();
+    let groups: Vec<_> = [VERTICAL, HORIZONTAL]
+        .into_iter()
+        .filter(|g| g.is_some_and(|g| crate::stop::table::group_in(list, g)))
+        .collect();
+    all.filter(|x| x.is_finite())
+        .map(|v| average_line(AverageOf::All, AVERAGE, kind, v))
+        .into_iter()
+        .chain(group_lines(&named, kind, &groups))
+        .collect()
+}
+
+const VERTICAL: Option<PositionGroup> = Some(PositionGroup::Vertical);
+const HORIZONTAL: Option<PositionGroup> = Some(PositionGroup::Horizontal);
+
+/// The lines of `groups` (None for every position) over `positions`,
+/// each where its group has a mean ([`has_mean`]).
+fn group_lines(
+    positions: &[PositionValue],
+    kind: SeriesKind,
+    groups: &[Option<PositionGroup>],
+) -> Vec<AverageLine> {
+    groups
+        .iter()
+        .map(|&group| match group {
+            None => (AverageOf::All, AVERAGE, None),
+            Some(PositionGroup::Vertical) => {
+                (AverageOf::Vertical, PositionGroup::Vertical.name(), group)
+            }
+            Some(PositionGroup::Horizontal) => (
+                AverageOf::Horizontal,
+                PositionGroup::Horizontal.name(),
+                group,
+            ),
         })
-    })
-    .collect()
+        // A mean of one position is that position: no line until two are
+        // read (#1959, Walter on #2013).
+        .filter(|&(_, _, group)| {
+            has_mean(
+                positions
+                    .iter()
+                    .filter(|v| group.is_none_or(|g| PositionGroup::of(v.position) == g))
+                    .map(|v| figure(v, kind)),
+            )
+        })
+        .filter_map(|(of, name, group)| {
+            let value = group_mean(positions, kind, group).filter(|x| x.is_finite())?;
+            Some(average_line(of, name, kind, value))
+        })
+        .collect()
+}
+
+/// The reference line `name` at `value`.
+fn average_line(of: AverageOf, name: &'static str, kind: SeriesKind, value: f64) -> AverageLine {
+    let text = screen(kind, value);
+    AverageLine {
+        of,
+        name,
+        value,
+        hover: format!("{name} {text}"),
+        figure: bare(kind, value),
+        text,
+    }
 }
 
 /// The least span of a measure's value axis: 10 s/d, 10° or 0.2 ms, so a
@@ -309,6 +357,18 @@ pub fn position_line_over(
     full_wind: Option<&StateIndices>,
     kind: SeriesKind,
 ) -> PositionLine {
+    position_line_listed(state, every, full_wind, kind, None)
+}
+
+/// [`position_line_over`] for a test of `list`, its averages its table's
+/// where that is a list other than the six ([`average_lines`]).
+fn position_line_listed(
+    state: &StateIndices,
+    every: &StateIndices,
+    full_wind: Option<&StateIndices>,
+    kind: SeriesKind,
+    list: Option<&[Stop]>,
+) -> PositionLine {
     let mut lanes = Vec::new();
     for group in [PositionGroup::Horizontal, PositionGroup::Vertical] {
         for v in every
@@ -358,7 +418,7 @@ pub fn position_line_over(
             lanes.push(lane);
         }
     }
-    let averages = average_lines(state, kind);
+    let averages = average_lines(state, kind, list);
     // The axis holds each ± bar whole.
     let drawn: Vec<f64> = lanes
         .iter()
@@ -456,14 +516,26 @@ pub fn state_lines(states: &[StateIndices]) -> Vec<StateLines> {
 ///
 /// [`Position::TEN`]: crate::session::Position::TEN
 pub fn state_lines_over(states: &[StateIndices], every: &[StateIndices]) -> Vec<StateLines> {
+    state_lines_listed(states, every, None)
+}
+
+/// [`state_lines_over`] with the last state a test of `list`, its
+/// averages its table's ([`average_lines`]).
+fn state_lines_listed(
+    states: &[StateIndices],
+    every: &[StateIndices],
+    list: Option<&[Stop]>,
+) -> Vec<StateLines> {
     let full = every.first().filter(|s| s.wind_h == Some(0.0));
+    let last = states.len().saturating_sub(1);
     states
         .iter()
         .zip(every)
         .enumerate()
         .map(|(i, (s, e))| {
             let earlier = full.filter(|_| i > 0 && s.wind_h.is_some_and(|h| h > 0.0));
-            let line = |kind| position_line_over(s, e, earlier, kind);
+            let list = list.filter(|_| i == last);
+            let line = |kind| position_line_listed(s, e, earlier, kind, list);
             StateLines {
                 wind_h: s.wind_h,
                 name: crate::reading_text::wind_state_title(s.wind_h),
@@ -485,18 +557,24 @@ fn lane_positions(figures: &[SourcedFigures]) -> Vec<Position> {
     Position::TEN.into_iter().chain(dial).collect()
 }
 
-/// One Positions Test's position lines (#1729): `figures` over the six
-/// for the averages, with `more` (the 45° stops) given lanes too, and
-/// the full-wind test `full` compared when this test's wind is known
-/// and later than full ([`state_lines_over`]'s rule, which the session
-/// report draws by too). The amplitudes are compared only where `lifts`,
-/// full wind's then this test's, are the same and recorded (#1923): the
-/// table under the lines says why not, the one place it is said.
+/// One Positions Test's position lines (#1729): `figures`, a test of
+/// `list`, with `more` (the 45° stops) given lanes too, and the full-wind
+/// test `full`, with its own list, compared when this test's wind is
+/// known and later than full ([`state_lines_over`]'s rule, which the
+/// session report draws by too). Each state is its table's, from the same
+/// core call ([`crate::stop::table::positions_figures`], Norm 203 on
+/// #3150): over the six, the averages are of the six, the 45° stops in
+/// `more` staying out of them; over any other list, the Average is the
+/// table's over the list's stops read, and a group's line is drawn only
+/// when all its positions are in the list. The amplitudes are compared
+/// only where `lifts`, full wind's then this test's, are the same and
+/// recorded (#1923): the table under the lines says why not, the one
+/// place it is said.
 pub fn test_lines(
     wind_h: Option<f64>,
-    figures: &[SourcedFigures],
+    (figures, list): (&[SourcedFigures], &[Position]),
     more: &[SourcedFigures],
-    full: Option<&[SourcedFigures]>,
+    full: Option<(&[SourcedFigures], &[Position])>,
     lifts: [Option<f64>; 2],
 ) -> StateLines {
     let every: Vec<SourcedFigures> = figures
@@ -505,22 +583,33 @@ pub fn test_lines(
         .copied()
         .collect();
     let over = |w, f: &[SourcedFigures], p: &[Position]| sourced_indices_over(w, f, p);
+    let state = |w, f: &[SourcedFigures], list: &[Position]| StateIndices {
+        wind_h: w,
+        ..crate::stop::table::positions_figures(f, list, list).ix
+    };
     let (mut states, mut lanes) = (Vec::new(), Vec::new());
-    if let Some(f) = full {
-        states.push(over(Some(0.0), f, &Position::ALL));
+    if let Some((f, l)) = full {
+        states.push(state(Some(0.0), f, l));
         lanes.push(over(Some(0.0), f, &lane_positions(f)));
     }
-    states.push(over(wind_h, figures, &Position::ALL));
+    states.push(state(wind_h, figures, list));
     lanes.push(over(wind_h, &every, &lane_positions(&every)));
-    let mut lines = state_lines_over(&states, &lanes)
+    let stops: Vec<Stop> = list.iter().map(|&p| p.into()).collect();
+    let listed = (!crate::stop::table::is_the_six(&stops)).then_some(stops.as_slice());
+    let mut lines = state_lines_listed(&states, &lanes, listed)
         .pop()
         .expect("this test's state is always there");
     let compared = lines.amplitude.key.is_some();
     if compared && crate::session::LiftGap::of(lifts).is_some() {
         let (s, e) = (states.last(), lanes.last());
         let this = "this test's state is always there";
-        lines.amplitude =
-            position_line_over(s.expect(this), e.expect(this), None, SeriesKind::Amplitude);
+        lines.amplitude = position_line_listed(
+            s.expect(this),
+            e.expect(this),
+            None,
+            SeriesKind::Amplitude,
+            listed,
+        );
     }
     lines
 }
@@ -854,9 +943,9 @@ mod tests {
         ));
         let late = test_lines(
             Some(24.0),
-            &six(-3.0),
+            (&six(-3.0), &Position::ALL),
             &more,
-            Some(&six(0.0)),
+            Some((&six(0.0), &Position::ALL)),
             [Some(52.0); 2],
         );
         assert_eq!(late.rate.lanes.len(), 7);
@@ -878,7 +967,13 @@ mod tests {
         assert_eq!(late.rate.averages, session[1].rate.averages);
         assert_eq!(late.amplitude.averages, session[1].amplitude.averages);
         for wind in [None, Some(0.0)] {
-            let alone = test_lines(wind, &six(-3.0), &[], Some(&six(0.0)), [Some(52.0); 2]);
+            let alone = test_lines(
+                wind,
+                (&six(-3.0), &Position::ALL),
+                &[],
+                Some((&six(0.0), &Position::ALL)),
+                [Some(52.0); 2],
+            );
             assert_eq!(alone.rate.key, None, "{wind:?}");
             assert_eq!(alone.rate.lanes[0].full_wind, None, "{wind:?}");
         }
@@ -892,18 +987,30 @@ mod tests {
     fn amplitudes_at_different_lifts_are_not_compared() {
         let same = test_lines(
             Some(24.0),
-            &six(-3.0),
+            (&six(-3.0), &Position::ALL),
             &[],
-            Some(&six(0.0)),
+            Some((&six(0.0), &Position::ALL)),
             [Some(52.0); 2],
         );
         assert!(same.amplitude.key.is_some());
         assert!(same.amplitude.lanes.iter().all(|l| l.full_wind.is_some()));
         for lifts in [[Some(52.0), Some(55.0)], [None, Some(52.0)]] {
-            let apart = test_lines(Some(24.0), &six(-3.0), &[], Some(&six(0.0)), lifts);
+            let apart = test_lines(
+                Some(24.0),
+                (&six(-3.0), &Position::ALL),
+                &[],
+                Some((&six(0.0), &Position::ALL)),
+                lifts,
+            );
             assert_eq!(apart.amplitude.key, None, "{lifts:?}");
             assert!(apart.amplitude.lanes.iter().all(|l| l.full_wind.is_none()));
-            let lone = test_lines(Some(24.0), &six(-3.0), &[], None, [None; 2]);
+            let lone = test_lines(
+                Some(24.0),
+                (&six(-3.0), &Position::ALL),
+                &[],
+                None,
+                [None; 2],
+            );
             assert_eq!(apart.amplitude.lanes, lone.amplitude.lanes, "{lifts:?}");
             assert_eq!(apart.rate, same.rate, "{lifts:?}");
             assert_eq!(apart.beat_error, same.beat_error, "{lifts:?}");
@@ -1037,7 +1144,7 @@ mod tests {
         let dial = Position::at_quarters(3);
         let mut more = six(0.0);
         more.push((dial, Some(7.0), Some(260.0), None, None, FigureSes::NONE));
-        let lines = test_lines(None, &six(0.0), &more, None, [None; 2]);
+        let lines = test_lines(None, (&six(0.0), &Position::ALL), &more, None, [None; 2]);
         let lane = lines
             .rate
             .lanes
@@ -1047,5 +1154,122 @@ mod tests {
         assert_eq!(lane.value, Some(7.0));
         assert_eq!(lane.name, dial.display_label());
         assert_eq!(lines.rate.lanes.last().map(|l| l.position), Some("12H45"));
+    }
+
+    /// A test of a list other than the six draws its table's Average,
+    /// over every stop of the list read, and no Vertical or Horizontal
+    /// line unless all their positions are in the list (Norm 203 on
+    /// #3150): the issue's My List of DU, 3D, 6:45D and 12:45D (Hour
+    /// Down; 9H, two dial stops), one of DU, 3D and 1:30D (7H30), and
+    /// one of DU, 3D and 6D (two of the four verticals).
+    #[test]
+    fn a_list_draws_its_tables_average() {
+        let lists = [
+            vec![
+                Position::CH,
+                Position::H9,
+                Position::at_quarters(3),
+                Position::at_quarters(27),
+            ],
+            vec![Position::CH, Position::H9, Position::H7h30],
+            // Two of the verticals, not all four (Vernon 292's mutant M4).
+            vec![Position::CH, Position::H9, Position::H12],
+        ];
+        for list in lists {
+            let read: Vec<(Position, f64, f64)> = list
+                .iter()
+                .zip([-60.0, -82.4, -55.0, -70.2])
+                .map(|(&p, r)| (p, r, 280.0 + r / 10.0))
+                .collect();
+            let f = figures(&read);
+            let table = crate::stop::table::positions_figures(&f, &list, &list).ix;
+            let lines = test_lines(None, (&f, &list), &[], None, [None; 2]);
+            for (line, want) in [
+                (&lines.rate, table.x),
+                (&lines.amplitude, table.amplitude_mean),
+                (&lines.beat_error, table.beat_error_mean),
+            ] {
+                let avg: Vec<(&str, f64)> =
+                    line.averages.iter().map(|a| (a.name, a.value)).collect();
+                assert_eq!(avg, [(AVERAGE, want.unwrap())], "{list:?}");
+            }
+            let mean = read.iter().map(|r| r.1).sum::<f64>() / read.len() as f64;
+            assert!(
+                (lines.rate.averages[0].value - mean).abs() < 1e-9,
+                "{list:?}"
+            );
+            assert_eq!(lines.rate.lanes.len(), list.len(), "a lane per stop read");
+        }
+    }
+
+    /// A list holding a whole group draws that group's line over its own
+    /// positions, as the table's group figures are (the Ten: the 45° stops
+    /// are in the Average, not in the Vertical line), while the six draw
+    /// as before (Norm 203 on #3150).
+    #[test]
+    fn a_list_draws_a_whole_group_over_its_positions() {
+        let mut ten = six(0.0);
+        ten.extend(figures(&[
+            (Position::H1h30, 20.0, 250.0),
+            (Position::H4h30, 22.0, 252.0),
+            (Position::H7h30, 24.0, 254.0),
+            (Position::H10h30, 26.0, 256.0),
+        ]));
+        let lines = test_lines(None, (&ten, &Position::TEN), &[], None, [None; 2]);
+        let of_six = sourced_indices(None, &six(0.0));
+        let avg: Vec<(&str, f64)> = lines
+            .rate
+            .averages
+            .iter()
+            .map(|a| (a.name, a.value))
+            .collect();
+        assert_eq!(
+            avg,
+            [
+                (AVERAGE, 12.6),
+                ("Vertical", of_six.xv.unwrap()),
+                ("Horizontal", of_six.xh.unwrap()),
+            ]
+        );
+        let six_lines = test_lines(None, (&six(0.0), &Position::ALL), &[], None, [None; 2]);
+        let session = state_lines(&[of_six]);
+        assert_eq!(six_lines.rate.averages, session[0].rate.averages);
+        assert_eq!(
+            six_lines.beat_error.averages,
+            session[0].beat_error.averages
+        );
+    }
+
+    /// A 24 hour half of a list read at another lift than its full-wind
+    /// test draws its amplitude line uncompared, and still its table's
+    /// Average alone, over the list (Vernon 292's mutant M7 on #3151).
+    #[test]
+    fn a_list_half_at_another_lift_draws_its_tables_amplitude_average() {
+        let list = [Position::CH, Position::H9, Position::H7h30];
+        let read = |shift: f64| {
+            figures(&[
+                (Position::CH, 2.0 + shift, 300.0),
+                (Position::H9, 5.0 + shift, 270.0),
+                (Position::H7h30, 9.0 + shift, 250.0),
+            ])
+        };
+        let (full, half) = (read(0.0), read(-3.0));
+        let table = crate::stop::table::positions_figures(&half, &list, &list).ix;
+        let lines = test_lines(
+            Some(24.0),
+            (&half, &list),
+            &[],
+            Some((&full, &list)),
+            [Some(52.0), Some(55.0)],
+        );
+        assert_eq!(lines.amplitude.key, None, "not compared");
+        let avg: Vec<(&str, f64)> = lines
+            .amplitude
+            .averages
+            .iter()
+            .map(|a| (a.name, a.value))
+            .collect();
+        assert_eq!(avg, [(AVERAGE, table.amplitude_mean.unwrap())]);
+        assert!((avg[0].1 - 820.0 / 3.0).abs() < 1e-9, "over all three");
     }
 }

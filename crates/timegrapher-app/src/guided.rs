@@ -2467,27 +2467,28 @@ struct Body<'a> {
 impl Body<'_> {
     /// The position lines of what the table shows, for the `shown`
     /// measures: this test's, an opened 24 hour half's as saved, or the
-    /// take's own, its 45° stops too.
+    /// take's own, its 45° stops too; each over the list it ran, as its
+    /// table is (Norm 203 on #3150).
     fn lines(&self, shown: [bool; 3]) -> Vec<timegrapher_core::position_line::PositionLine> {
         use crate::position_lanes::lines;
         let read = text_report::figures;
+        let kept = |f: &FullWind| (kept_figures(f), cores(&kept_order(f)));
         match (self.test, self.saved, self.free) {
             (Some(t), ..) => {
-                let full = t.full.as_ref().map(|(f, _)| kept_figures(f));
-                let wind = (t.wind_h(), full.as_deref(), t.lifts());
-                lines(&read(t.readings_so_far()), &[], wind, shown)
+                let full = t.full.as_ref().map(|(f, _)| kept(f));
+                let full = full.as_ref().map(|(f, l)| (f.as_slice(), l.as_slice()));
+                let wind = (t.wind_h(), full, t.lifts());
+                let list = cores(t.order());
+                lines((&read(t.readings_so_far()), &list), &[], wind, shown)
             }
             (None, Some(s), _) => {
-                let full = s.against.as_deref().map(kept_figures);
-                lines(
-                    &kept_figures(s),
-                    &[],
-                    (s.wind_h, full.as_deref(), s.lifts()),
-                    shown,
-                )
+                let full = s.against.as_deref().map(kept);
+                let full = full.as_ref().map(|(f, l)| (f.as_slice(), l.as_slice()));
+                let (figures, list) = kept(s);
+                lines((&figures, &list), &[], (s.wind_h, full, s.lifts()), shown)
             }
             (None, None, Some(f)) => lines(
-                &read(&f.six.0),
+                (&read(&f.six.0), &session::Position::ALL),
                 &read(&f.upright.0),
                 (None, None, [None; 2]),
                 shown,
