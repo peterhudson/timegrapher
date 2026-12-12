@@ -365,6 +365,37 @@ fn a_stall_whose_rest_cant_be_read_loses_the_wind() {
     assert_eq!(s.angles(), None);
 }
 
+/// Vernon 298 on #3154: the rest read after a stall goes with the usual
+/// tries, not the guarded step's one: a single lost reply to it is tried
+/// again, and the stand shows where the servo rests.
+#[test]
+fn a_stalls_rest_read_is_tried_again() {
+    let p = scratch("rest-retry");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    s.reach_step(true);
+    assert!(s.jog(Role::Rotation, 1.0).unwrap());
+    bus.bus().drop_goal_reply_then_reads(1);
+    assert_eq!(s.jog(Role::Rotation, 1.0).unwrap_err(), STALLED_WORDS);
+    let (shown, (deg, counts)) = shown_and_real(&s, &bus);
+    assert_eq!(shown, (deg, Some(counts)));
+}
+
+/// Vernon 298 on #3154: a stall whose torque-off write is never answered
+/// (it may still be on, or have moved on): the rest isn't taken as read,
+/// and the rotation's cable wind isn't known.
+#[test]
+fn a_stall_whose_torque_off_isnt_answered_loses_the_wind() {
+    let p = scratch("off-lost");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    s.reach_step(true);
+    assert!(s.jog(Role::Rotation, 1.0).unwrap());
+    bus.bus()
+        .drop_goal_reply_then_torque_offs(crate::stand::controller::REPLY_TRIES);
+    assert_eq!(s.jog(Role::Rotation, 1.0).unwrap_err(), STALLED_WORDS);
+    assert_eq!(s.bench.wind(HIGH), None, "not known");
+    assert_eq!(s.angles(), None);
+}
+
 /// Only a step back that moved clears a stall (Norm 202): one stopped
 /// before it moved leaves Reach Here refused.
 #[test]

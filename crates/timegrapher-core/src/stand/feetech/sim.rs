@@ -338,6 +338,9 @@ pub(crate) struct SimBus {
     /// has been left unanswered, and how many are left to go.
     reads_after_goal: u32,
     read_drops: u32,
+    /// The same for torque-off writes.
+    offs_after_goal: u32,
+    off_drops: u32,
     /// Every packet sent to the bus, in order.
     sent: Vec<Vec<u8>>,
 }
@@ -413,6 +416,13 @@ impl SimBus {
     pub(crate) fn drop_goal_reply_then_reads(&mut self, reads: u32) {
         self.goal_drops = 1;
         self.reads_after_goal = reads;
+    }
+
+    /// As [`SimBus::drop_goal_replies`] for one goal write, and then leave
+    /// the next `offs` torque-off writes unanswered too; each lands.
+    pub(crate) fn drop_goal_reply_then_torque_offs(&mut self, offs: u32) {
+        self.goal_drops = 1;
+        self.offs_after_goal = offs;
     }
 
     /// Set the status byte the servo now on `id` sends.
@@ -584,6 +594,15 @@ impl SimBus {
         if goal && self.goal_drops > 0 && !replies.is_empty() {
             self.goal_drops -= 1;
             self.read_drops = std::mem::take(&mut self.reads_after_goal);
+            self.off_drops = std::mem::take(&mut self.offs_after_goal);
+            return;
+        }
+        let off = op == instruction::WRITE
+            && params.len() >= 2
+            && params[0] == register::TORQUE_ENABLE
+            && params[1] == 0;
+        if off && self.off_drops > 0 && !replies.is_empty() {
+            self.off_drops -= 1;
             return;
         }
         let position =
