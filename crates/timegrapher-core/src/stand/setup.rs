@@ -654,8 +654,8 @@ impl SetUp {
             kept.taught.clear();
             kept.teaching = false;
         })?;
-        self.bench.set_wind(s.rotation.bus_id, 0)?;
-        self.bench.set_wind(s.tilt.bus_id, 0)?;
+        self.bench.set_wind_at(s.rotation.bus_id, 0, rotation)?;
+        self.bench.set_wind_at(s.tilt.bus_id, 0, tilt)?;
         self.matched = true;
         self.lapsed = false;
         self.teaching = false;
@@ -813,10 +813,12 @@ impl SetUp {
                     check::role_words(role).to_lowercase()
                 ));
             }
-            ids.push(servo.bus_id);
+            // No whole turn, but where it reads: up to 5° off its zero
+            // is a stand the model draws there, not at 0° (Norm 204).
+            ids.push((servo.bus_id, raw, nearest_turn(from_zero, 0)));
         }
-        for id in ids {
-            self.bench.set_wind(id, 0)?;
+        for (id, raw, off) in ids {
+            self.bench.set_wind_at(id, off, raw)?;
         }
         self.take_up_match(&s);
         Ok(())
