@@ -250,6 +250,36 @@ fn a_microphones_rise_is_the_median_of_its_moves() {
     );
 }
 
+/// A quiet stretch that falls below the floor counts toward the chance as
+/// much as one that rises above it (the chance is the largest rise in
+/// size): a microphone whose sound dips for a while before the moves (a
+/// fan stopping, or a capture dropout of digital zeros) can't be told
+/// from, so Find couldn't tell rather than pair on it (Vernon 296).
+#[test]
+fn a_quiet_stretch_below_the_floor_counts_toward_the_chance() {
+    let (moves, len) = schedule(4);
+    let own = mic(1, &moves, len, Some(6.0));
+    assert_eq!(paired(&find(&[&own], &moves)), Some(0));
+    let dip = (f64::from(FS) as usize)..(f64::from(FS) * 1.5) as usize;
+    for gain in [0.05f32, 0.0] {
+        let mut dipped = own.clone();
+        dipped.samples[dip.clone()]
+            .iter_mut()
+            .for_each(|v| *v *= gain);
+        let calm = hear(&[&own], &moves).unwrap();
+        let low = hear(&[&dipped], &moves).unwrap();
+        assert!(
+            low[0].chance_db > calm[0].chance_db + 20.0,
+            "{gain}: {low:?}"
+        );
+        let f = find(&[&dipped], &moves);
+        assert!(
+            matches!(f, Finding::CouldntTell(Doubt::NotHeard { input: 0, .. })),
+            "{gain}: {f:?}"
+        );
+    }
+}
+
 /// Too little to decide on: no microphone, too few moves inside the
 /// sound, too little quiet sound to set a chance.
 #[test]
