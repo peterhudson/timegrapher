@@ -493,6 +493,17 @@ fn a_cycled_runs_steadiness_leaves_out_what_came_before_it() {
         assert!(start.elapsed().as_secs() < 300, "the tests never came");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    // Read whole on the take's own time, though the first turn noted a
+    // move: no position named, no joined clock (Vernon 297 on #3163).
+    assert!(!app.bench.session.stretches().is_empty(), "no move noted");
+    let heard_s = app.bench.results.steady.as_ref().unwrap().1.heard_s;
+    assert_eq!(
+        app.steady_status(),
+        format!("Tested over {} of beats", length_text(heard_s))
+    );
+    let opts = app.steady_opts(steady::View::Readings);
+    assert_eq!(opts.joined_in, None);
+    assert!(opts.take_span.is_some(), "not on the take's span");
     let tests = &app.bench.results.steady.as_ref().unwrap().1;
     assert!(
         tests.heard_s <= seconds - left + 1.0,
