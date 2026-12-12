@@ -1119,14 +1119,14 @@ fn a_tilt_off_level_refuses_the_rotation_leg() {
             rotation: ROTATION,
         };
         let up = stand.angles(Position::CH).unwrap();
-        ordered_move(&mut c, &stand, ids, up)
+        ordered_move(&mut c, &stand, ids, up, None)
             .map_err(|e| format!("{e:?}"))
             .unwrap();
         w.turned();
         armed.store(true, Ordering::Relaxed);
         let to = stand.angles(Position::H6).unwrap();
         let rotation = w.bus.bus().position(ROTATION);
-        let moved = ordered_move(&mut c, &stand, ids, to);
+        let moved = ordered_move(&mut c, &stand, ids, to, None);
         if refused {
             let Err(Refused::Missed(miss)) = moved else {
                 panic!("{moved:?}");

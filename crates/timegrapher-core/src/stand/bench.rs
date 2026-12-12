@@ -1245,22 +1245,59 @@ impl Bench {
             (Role::Tilt, raws[0], to.tilt_deg),
             (Role::Rotation, raws[1], to.rotation_deg),
         ];
+        // Guarded, the rotation turns only while its cable wind is
+        // followed: checked here before any way is kept, and again by
+        // [`turn::ordered_move`] before each goal write (Norm 209 on
+        // #3176). A lapse since the guard refuses the lot, nothing moved.
+        let turns = (stand.axis(Role::Rotation).plan(raws[1], to.rotation_deg))
+            .is_ok_and(|mv| !turn::there(&mv));
+        let followed = match (self.guarded && turns, self.wind_epoch(ids.rotation)) {
+            (false, _) => None,
+            (true, Some(e)) => Some(e),
+            (true, None) => {
+                self.unfollowed_refused(ids.rotation)?;
+                return Ok(Err(Refused::Unfollowed { tilt_moved: false }));
+            }
+        };
         for (role, raw, deg) in ways {
             if let Ok(mv) = stand.axis(role).plan(raw, deg) {
                 self.before_move(ids.of(role), mv.travel_counts)?;
             }
         }
-        let legs = turn::ordered_move(&mut self.ctl, stand, ids, to);
+        let legs = turn::ordered_move(&mut self.ctl, stand, ids, to, followed);
         if let Err(Refused::Missed(_)) = legs {
             // Both servos limp where they stand (Norm 200 on #3182), one
             // this move never drove included: another command may have
             // left it holding.
             let _ = self.ctl.torque_off(&[ids.tilt, ids.rotation]);
         }
+        if let Err(Refused::Unfollowed { .. }) = legs {
+            self.unfollowed_refused(ids.rotation)?;
+        }
         for id in [ids.tilt, ids.rotation] {
             self.after_move(id)?;
         }
         Ok(legs)
+    }
+
+    /// The words of a move `stand move` refused, `raws` the tilt's then
+    /// the rotation's readings before it.
+    fn refused_words(&self, stand: &Stand, ids: Ids, raws: [u16; 2], e: Refused) -> String {
+        let raw_of = |role| match role {
+            Role::Tilt => raws[0],
+            Role::Rotation => raws[1],
+        };
+        match e {
+            Refused::Plan(role, e) => plan_refusal(ids.of(role), stand.axis(role), raw_of(role), e),
+            Refused::Seam(role) => {
+                seam_refusal(ids.of(role), Some(stand.axis(role)), raw_of(role), 0.0)
+            }
+            Refused::Control(e) => control(e),
+            Refused::Missed(miss) => miss.to_string(),
+            Refused::Unfollowed { tilt_moved } => {
+                unfollowed_words(tilt_moved, self.guard(ids.rotation))
+            }
+        }
     }
 
     pub fn move_to(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {
@@ -1352,14 +1389,8 @@ impl Bench {
                 )
             }
         };
-        let legs = (self.kept_ordered_move(&stand, ids, raws, to)?).map_err(|e| match e {
-            Refused::Plan(role, e) => refusal(role, e),
-            Refused::Seam(role) => {
-                seam_refusal(ids.of(role), Some(stand.axis(role)), raw_of(role), 0.0)
-            }
-            Refused::Control(e) => control(e),
-            Refused::Missed(miss) => miss.to_string(),
-        })?;
+        let legs = self.kept_ordered_move(&stand, ids, raws, to)?;
+        let legs = legs.map_err(|e| self.refused_words(&stand, ids, raws, e))?;
         let moves = legs.iter().map(|l| leg_row(&stand, ids, l)).collect();
         let mut moved = self.moved(position, 0, moves);
         // Named as the user typed it: `move 6D` says "To 6 Down (6D)"
@@ -1600,3 +1631,26 @@ pub use kept::{WindConfirm, WindRow, Winds};
 #[cfg(test)]
 #[path = "bench_tests.rs"]
 mod tests;
+
+/// The words of a move refused as [`Refused::Unfollowed`]: what moved,
+/// that following of the rotation lapsed, and then `refused`, the guard's
+/// words once the lapse was re-checked, or to move again when it came back
+/// known (Norm 209 on #3176).
+pub(super) fn unfollowed_words(tilt_moved: bool, refused: Result<(), String>) -> String {
+    let what = match tilt_moved {
+        true => "the tilt went level, but the rotation didn't turn",
+        false => "nothing moved",
+    };
+    let then = match refused {
+        Err(e) => e,
+        Ok(()) => "its cable wind is known again: run the move again".into(),
+    };
+    let mut c = then.chars();
+    let then: String = c
+        .next()
+        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect());
+    format!(
+        "following of the rotation lapsed before it turned (the computer was held up), so \
+         {what}. {then}"
+    )
+}

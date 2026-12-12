@@ -1456,3 +1456,134 @@ fn a_move_whose_following_lapses_stays_kept_under_way() {
     let asked = r.angle_of(bench.to_confirm(HIGH).expect("asked")).unwrap();
     assert!((asked - 110.0).abs() < 0.5, "{asked}");
 }
+
+/// A guarded move to `tilt` and `rotation` degrees on `bench`.
+fn guarded_move(bench: &mut Bench, tilt: Option<f64>, rotation: f64) -> Result<(), String> {
+    bench.guarded = true;
+    let to = crate::stand::bench::Target::Angles {
+        tilt_deg: tilt,
+        rotation_deg: Some(rotation),
+    };
+    bench.move_to(to, None).map(|_| ())
+}
+
+/// Both servos' raw counts on `bus`, the tilt's then the rotation's.
+fn raws(bus: &SharedSim) -> [u16; 2] {
+    let b = bus.bus();
+    [b.position(LOW).unwrap(), b.position(HIGH).unwrap()]
+}
+
+/// After a guarded move refused by a lapse (Norm 209 on #3176): the
+/// rotation's kept wind is as it was, 120° with no way under way and not
+/// lost as an unfollowed move, and the re-check asks for it at 120°
+/// (another turn is within reach).
+fn kept_at_120_and_asked(bench: &Bench, p: &std::path::Path) {
+    let r = kept(p).rotation;
+    assert_eq!(r.wind, Some(WindState::Kept), "{r:?}");
+    assert_eq!(r.moving, None, "no way kept: {r:?}");
+    assert!((r.angle_of(r.wind_counts.unwrap()).unwrap() - 120.0).abs() < 0.5);
+    let asked = bench.to_confirm(HIGH).expect("asked");
+    assert!((r.angle_of(asked).unwrap() - 120.0).abs() < 0.5);
+}
+
+/// Norm 209 on #3176, test (a): following of the rotation lapses after the
+/// guard (a read held up 300 ms): the move is refused, nothing moved, and
+/// the lapse is re-checked like any other.
+#[test]
+fn a_lapse_after_the_guard_refuses_the_move() {
+    let p = scratch("lapse-guard");
+    let bus = released_at_120(&p);
+    let mut bench = opened_after(&bus, &p, 10.0);
+    assert!(bench.wind(HIGH).is_some(), "carried");
+    let before = raws(&bus);
+    bench
+        .controller()
+        .slow_reply(HIGH, false, Duration::from_millis(300));
+    let e = guarded_move(&mut bench, None, 110.0).unwrap_err();
+    assert!(
+        e.starts_with(
+            "following of the rotation lapsed before it turned (the computer was held up), \
+             so nothing moved. The stand was last seen at"
+        ),
+        "{e}"
+    );
+    assert_eq!(raws(&bus), before, "nothing moved");
+    kept_at_120_and_asked(&bench, &p);
+}
+
+/// Test (b): the lapse already led the re-check to ask for a confirm when
+/// the move's ways are kept: refused, nothing moved, the confirm still
+/// asked.
+#[test]
+fn a_lapse_with_a_confirm_asked_refuses_the_move() {
+    let p = scratch("lapse-confirm");
+    let bus = released_at_120(&p);
+    let mut bench = opened_after(&bus, &p, 10.0);
+    bench.guarded = true;
+    bench.controller().skip(Duration::from_millis(300));
+    bench.keep_winds(false).unwrap();
+    assert!(bench.to_confirm(HIGH).is_some(), "asked");
+    let stand = kept(&p).stand().unwrap();
+    let ids = crate::stand::turn::Ids {
+        tilt: LOW,
+        rotation: HIGH,
+    };
+    let before = raws(&bus);
+    let to = crate::stand::geometry::Angles {
+        tilt_deg: 0.0,
+        rotation_deg: 110.0,
+    };
+    let moved = bench.kept_ordered_move(&stand, ids, before, to).unwrap();
+    assert!(
+        matches!(
+            moved,
+            Err(crate::stand::turn::Refused::Unfollowed { tilt_moved: false })
+        ),
+        "{moved:?}"
+    );
+    assert_eq!(raws(&bus), before, "nothing moved");
+    kept_at_120_and_asked(&bench, &p);
+}
+
+/// Test (c): following of the rotation lapses while the tilt goes level
+/// (a pause woken 210 ms late): the rotation isn't driven, the tilt is kept
+/// where it ended, level, and the refusal says so.
+#[test]
+fn a_lapse_on_the_tilts_level_leg_stops_before_the_rotation() {
+    let p = scratch("lapse-level");
+    let bus = released_at_120(&p);
+    let mut bench = opened_after(&bus, &p, 10.0);
+    guarded_move(&mut bench, Some(30.0), 120.0).unwrap();
+    let before = raws(&bus);
+    bench.controller().wake_late(Duration::from_millis(210));
+    let e = guarded_move(&mut bench, Some(30.0), 110.0).unwrap_err();
+    assert!(
+        e.starts_with(
+            "following of the rotation lapsed before it turned (the computer was held up), \
+             so the tilt went level, but the rotation didn't turn."
+        ),
+        "{e}"
+    );
+    let after = raws(&bus);
+    assert_eq!(after[1], before[1], "the rotation wasn't driven");
+    let t = kept(&p).tilt;
+    let level = t.angle_of(t.wind_counts.unwrap()).unwrap();
+    assert!(level.abs() < 0.5, "tilt kept level: {level}");
+    assert_ne!(after[0], before[0], "the tilt went level");
+    kept_at_120_and_asked(&bench, &p);
+}
+
+/// Test (d): a guarded move with no lapse runs as before.
+#[test]
+fn a_guarded_move_with_no_lapse_runs() {
+    let p = scratch("lapse-none");
+    let bus = released_at_120(&p);
+    let mut bench = opened_after(&bus, &p, 10.0);
+    guarded_move(&mut bench, None, 110.0).unwrap();
+    let at = rotation_deg(&bench, &p).unwrap();
+    assert!((at - 110.0).abs() < 0.5, "{at}");
+    drop(bench);
+    let r = kept(&p).rotation;
+    assert_eq!(r.moving, None);
+    assert!(r.released_raw.is_some(), "kept to carry");
+}

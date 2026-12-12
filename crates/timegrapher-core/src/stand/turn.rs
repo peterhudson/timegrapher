@@ -525,21 +525,23 @@ impl Turner {
         }
     }
 
-    /// The moves to `stop`, made in order by [`ordered_move`]: the angles
-    /// both servos read after, and the angles planned.
-    fn legs(&mut self, stop: &Stop) -> Result<(Angles, Angles), TurnError> {
-        // Nothing moves while the rotation's cable wind isn't known (#3099,
-        // Norm 192's follow-up ruling: the rotation alone).
-        // Refused in Set Up's own words, after where (Hugh 180 on #3143).
+    /// Refused while the rotation's cable wind isn't known (#3099, Norm
+    /// 192's follow-up ruling: the rotation alone), in Set Up's own words,
+    /// after where (Hugh 180 on #3143).
+    fn wind_refused(&self) -> Result<(), String> {
         let rest = super::setup::rest_name(self.names);
         let lost = |why: &str| match self.bench.servo(self.rotation_id) {
             Some((_, s)) => super::setup::wind_lost_words(why, s, &rest, true),
             None => super::bench::say_so(&rest, "in Set Up")(why),
         };
-        (self
-            .bench
-            .wind_refusal(self.rotation_id, &rest, "in Set Up", lost))
-        .map_err(TurnError::Wind)?;
+        (self.bench).wind_refusal(self.rotation_id, &rest, "in Set Up", lost)
+    }
+
+    /// The moves to `stop`, made in order by [`ordered_move`]: the angles
+    /// both servos read after, and the angles planned.
+    fn legs(&mut self, stop: &Stop) -> Result<(Angles, Angles), TurnError> {
+        // Nothing moves while the rotation's cable wind isn't known.
+        self.wind_refused().map_err(TurnError::Wind)?;
         let tilt = self.bench.controller().read(self.tilt_id)?;
         let rotation = self.bench.controller().read(self.rotation_id)?;
         // Both read inside, and the limits reach a named position, before
@@ -579,6 +581,10 @@ impl Turner {
             }
             Refused::Control(e) => TurnError::Control(e),
             Refused::Missed(miss) => TurnError::Missed(miss),
+            Refused::Unfollowed { tilt_moved } => TurnError::Wind(super::bench::unfollowed_words(
+                tilt_moved,
+                self.wind_refused(),
+            )),
         })?;
         let placed = |role: Role, deg: f64| self.stand.axis(role).limits().place(deg);
         // Every leg was planned to these, so the limits place them.
@@ -831,6 +837,10 @@ pub(crate) enum Refused {
     /// outside its limits), where it was sent and the check it failed. Its
     /// torque is off; the caller switches the other's off.
     Missed(Miss),
+    /// Following of the rotation lapsed before its goal was written, while
+    /// guarded: it wasn't driven (Norm 209 on #3176). `tilt_moved`: the
+    /// tilt's level leg ran first, and stays where it ended.
+    Unfollowed { tilt_moved: bool },
 }
 
 impl From<ControlError> for Refused {
@@ -851,11 +861,17 @@ impl From<ControlError> for Refused {
 /// ([`Controller::run_arriving`]); the rotation turns only once the tilt
 /// reads within [`REST_DEG`] of level (Norm 200 on #3182). Turner and
 /// `timegrapher stand move` both move this way.
+///
+/// With `followed`, the rotation's epoch of following while guarded: no
+/// leg is driven while the rotation is still to turn unless it is
+/// followed in that epoch then, the last check before each goal write
+/// (Norm 209 on #3176).
 pub(crate) fn ordered_move(
     ctl: &mut Controller,
     stand: &Stand,
     ids: Ids,
     to: Angles,
+    followed: Option<u32>,
 ) -> Result<Vec<Leg>, Refused> {
     let tilt_axis = stand.axis(Role::Tilt);
     let rot_axis = stand.axis(Role::Rotation);
@@ -897,7 +913,8 @@ pub(crate) fn ordered_move(
         steps.push((Role::Rotation, to.rotation_deg));
     }
     steps.push((Role::Tilt, to.tilt_deg));
-    let mut legs = Vec::new();
+    let mut legs: Vec<Leg> = Vec::new();
+    let mut to_turn = steps.iter().any(|(r, _)| *r == Role::Rotation);
     for (role, deg) in steps {
         let axis = stand.axis(role);
         let id = ids.of(role);
@@ -917,6 +934,15 @@ pub(crate) fn ordered_move(
         let from_raw = ctl.read(id)?;
         let mv = plan(axis, from_raw, deg)?;
         let driven = !there(&mv);
+        let still = |e: u32| ctl.followed(ids.rotation).is_some_and(|f| f.0 == e);
+        if driven && to_turn && followed.is_some_and(|e| !still(e)) {
+            return Err(Refused::Unfollowed {
+                tilt_moved: legs.iter().any(|l| l.driven),
+            });
+        }
+        if role == Role::Rotation {
+            to_turn = false;
+        }
         let to_raw = if driven {
             ctl.run_arriving(id, &mv, Pace::Turn).map_err(|e| match e {
                 ControlError::Missed { at, limp, .. } => Refused::Missed(Miss {
@@ -946,7 +972,7 @@ pub(crate) fn ordered_move(
 /// servo settles a count or two after its torque goes off (Vernon 232,
 /// Norm 164 on #3034), so an exact count would make a Redo at dial up
 /// tilt the watch to level and back (Vernon 236 on #3038).
-fn there(mv: &Move) -> bool {
+pub(super) fn there(mv: &Move) -> bool {
     mv.travel_deg() <= READBACK_DEG
 }
 

@@ -185,6 +185,28 @@ impl Bench {
         self.followed_from(&self.wound, id)
     }
 
+    /// The epoch the servo on `id` is followed in from a known cable
+    /// wind, while it is ([`Bench::wind`]).
+    pub(super) fn wind_epoch(&self, id: u8) -> Option<u32> {
+        self.wind(id)?;
+        self.wound.iter().find(|w| w.id == id).map(|w| w.epoch)
+    }
+
+    /// A guarded move of the stand with rotation `id` was refused before
+    /// its rotation turned, its following lapsed (Norm 209 on #3176):
+    /// nothing turned it, so its way kept before the move is cleared, and
+    /// the lapse is re-checked against the kept cable wind as any lapse
+    /// is. Not an unfollowed move.
+    pub(super) fn unfollowed_refused(&mut self, id: u8) -> Result<(), String> {
+        self.keep_servo(id, |s| {
+            if let (Some(c), Some(_)) = (s.wind_counts, s.moving) {
+                s.keep_wind(c, None);
+            }
+        })?;
+        self.wound.retain(|w| w.id != id);
+        self.recheck_after_gap(id)
+    }
+
     /// The counts from its zero of the servo on `id` among `of`, while it
     /// is followed in the same epoch.
     fn followed_from(&self, of: &[Wound], id: u8) -> Option<i32> {
