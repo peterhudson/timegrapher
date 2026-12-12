@@ -2479,8 +2479,10 @@ titled with the stand and the station ("Set Up Stand A · Station 1"),
 one at a time. Its thread opens the stand's controller at once and holds
 it until the sheet closes, when the servos' torque goes off where the
 stand is; every move is core's (`stand::setup`), and nothing moves
-until a button asks. Its steps are named across the top, **Motors ·
-Match · Check · Limits** (or **Motors · Teach**), the one under way in
+until a button asks; the servos move only under power, from the jogs,
+and no text asks anyone to turn a servo or the head by hand (Norm 201 on
+#3099). Its steps are named across the top, **Motors · Match · Check ·
+Reach · Limits** (or **Motors · Reach · Teach**), the one under way in
 the text colour, those done in the secondary, those to come faint.
 **Motors** moves each servo a few degrees each way in turn ("Servo on
 bus ID 1 is moving now, a few degrees each way.") and asks what it did:
@@ -2503,12 +2505,28 @@ tilt; Space stops). **Check** turns the rotation 45° clockwise, as seen
 from the front, then the tilt 45° clamp toward you, the drawing showing
 where each should be, and asks: **Yes** goes on; **It Went the Other
 Way** turns it back, flips that servo's direction and moves it again;
-**Something Else** goes back to Motors. **Limits** keeps each servo's two
+**Something Else** goes back to Motors. **Reach** (#3099) draws the
+stand as the software holds it (`held_view`, the one place the held
+state is drawn), from behind on the right (yaw 140°, pitch 25°, back to
+that on a double-click), and reads it back under the drawing in core's
+words (`read_back_words`: "Read: rotation +340° (0 full turns), tilt
+0°.", then "That is …" when the angles name a position); only the
+rotation's jog row shows, its jogs guarded (`SetUp::guarded`): Step 0.1°
+or 1° and Speed Slow only, out to 350° each way not yet kept; a step that
+doesn't arrive within 300 ms, or reports a fault, stops with its torque
+off, says "It stopped: the tilt cable may be taut that way. Jog back the
+way it came.", and refuses that way and **Reach Here** until one jog back.
+**Reach Here** keeps the rotation's followed angle as its reach that way,
+with its full turns; a line beside it gives what is kept each way, and
+core's `wound_warning` shows while the rotation is wound a full turn or
+more. **Next** (greyed until both ways are kept) goes on to Limits, or
+on a stand built differently to Teach. **Limits** keeps each servo's two
 ends, each a field typed in degrees from 6D or filled by its **Set
 Here** from where the servo is now (**Now**), with the jog rows; under
 them core's reach check names each position and Dynamic Poise stop the
 limits miss, or says "These limits reach every position and poise
-stop."; **Finish** (greyed until all four are numbers the reach check
+stop."; the reach kept and the wound warning show under the jog rows;
+the rotation's jogs stop 10° inside the reach; **Finish** (greyed until all four are numbers the reach check
 takes) keeps them, puts each servo's encoder seam in the middle of its
 gap and turns the stand back to 6D; the sheet then says it is set up and
 **Close** becomes **Done**. After Match, jogs go freely past any limits
@@ -2524,10 +2542,15 @@ taught this way doesn't turn the watch in a test yet: a test begun on it
 says the stand can't turn the watch and goes on by hand. A stand set up
 before that now reads outside its limits opens on that first: core's
 words naming the button that brings it back, the jog rows, then "It is
-back between its limits." and **Go On to Motors**. The app keeps no
-cable wind yet (#3099): a servo's angle is worked out from one reading
-placed inside its limits, so a stand turned a full turn while not
-followed reads as unwound. Close, or Settings closing, ends the
+back between its limits." and **Go On to Motors**. The sheet follows
+the cable wind (#3099) every `FOLLOW_EVERY` and core keeps it. When the
+sheet opens on a kept cable wind that another turn could also explain,
+core's question heads the sheet over the held state drawn and read back,
+with a button per turn within reach and **It's at …, Cable Unwound**
+(naming 6 down in the user's names; "It's Where Teaching Started, Cable Unwound" on
+a stand built differently); while the rotation's cable wind isn't known,
+core's words say so and the rotation's guarded jogs show there, to jog it
+back before that button. Close, or Settings closing, ends the
 sheet and keeps what was done; the stands' settings file is written as
 each step is answered.
 

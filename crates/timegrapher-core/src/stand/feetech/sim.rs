@@ -24,6 +24,13 @@
 //! counts each time its position is read ([`SimBus::set_sag`]), as a tilt
 //! servo under a watch head does (#3059).
 //!
+//! A tilt cable can be wound on a servo ([`SimBus::set_tilt_cable`]): it
+//! goes taut a set number of counts either way from where it is unwound,
+//! counted by what the shaft turns through every turn, and a goal past
+//! that stops there with the moving flag set while the torque is on (a
+//! stall, Norm 201). The simulated controllers' rotation has one taut at
+//! 340° either way from where it starts, as the reference stand's is.
+//!
 //! The running speed (address 46) means what the phase byte (address 18)
 //! says: a speed of 0 stops a servo whose phase doesn't make 0 its top
 //! speed, and it then doesn't move to its goal. A new servo's phase makes
@@ -91,6 +98,25 @@ pub(crate) struct SimServo {
     sagging: i16,
     /// The running speed register when it last moved to a goal.
     last_speed: Option<u16>,
+    /// A taut cable (#3099, Norm 201): a raw count, and the raw sign of
+    /// the way it can't be passed. Driven that way past it, the servo
+    /// stops there and its moving flag stays set while its torque is on.
+    cable_stop: Option<(u16, i32)>,
+    /// The tilt cable the rotation winds (#3099): how far the shaft turns
+    /// either way from where the cable is unwound before it is taut, and
+    /// how far it has turned from there now (+ up), through every turn.
+    /// Driven past either end, it stops there as at a cable stop.
+    cable: Option<Cable>,
+    /// It answers but its shaft doesn't turn: a goal leaves it where it
+    /// is, not moving (tests: a step that comes back without moving).
+    stuck: bool,
+}
+
+/// A tilt cable on a simulated servo, counts.
+#[derive(Clone, Copy, Debug)]
+struct Cable {
+    reach: i32,
+    turned: i32,
 }
 
 /// Phase bit 3 (the ST table, section 2.4): a speed of 0 is the top speed.
@@ -116,6 +142,9 @@ impl SimServo {
             sag_per_read: 0,
             sagging: 0,
             last_speed: None,
+            cable_stop: None,
+            cable: None,
+            stuck: false,
         };
         servo.registers[usize::from(register::PHASE)] = ZERO_IS_TOP;
         servo.set_word(register::PRESENT_POSITION, position);
@@ -193,6 +222,9 @@ impl SimServo {
 
     /// Move the reading `counts` (+ up), round one turn.
     fn shift_reading(&mut self, counts: i16) {
+        if let Some(c) = &mut self.cable {
+            c.turned += i32::from(counts);
+        }
         let present = i32::from(self.word(register::PRESENT_POSITION));
         let moved = (present + i32::from(counts)).rem_euclid(i32::from(COUNTS));
         self.set_word(
@@ -239,16 +271,46 @@ impl SimServo {
     fn follow_goal(&mut self) {
         let speed = self.word(register::GOAL_SPEED);
         let stops = speed == 0 && self.registers[usize::from(register::PHASE)] & ZERO_IS_TOP == 0;
-        if self.torque_on() && !stops {
+        if self.stuck {
+            self.registers[usize::from(register::MOVING)] = 0;
+        } else if self.torque_on() && !stops {
             let goal = self.word(register::GOAL_POSITION);
             let present = self.word(register::PRESENT_POSITION);
             if goal != present || self.turns != 0 {
                 self.last_speed = Some(speed);
             }
-            let way = i32::from(goal) - i32::from(present) - self.turns * i32::from(COUNTS);
+            let mut way = i32::from(goal) - i32::from(present) - self.turns * i32::from(COUNTS);
             self.longest = self.longest.max(way.unsigned_abs());
             self.turns = 0;
-            self.set_word(register::PRESENT_POSITION, goal);
+            // A taut tilt cable holds it where it gets taut.
+            let mut taut = false;
+            if let Some(c) = &mut self.cable {
+                let room = match way > 0 {
+                    true => (c.reach - c.turned).max(0),
+                    false => (-c.reach - c.turned).min(0),
+                };
+                if way.abs() > room.abs() {
+                    way = room;
+                    taut = true;
+                }
+                c.turned += way;
+            }
+            let goal = match taut {
+                true => (i32::from(present) + way).rem_euclid(i32::from(COUNTS)) as u16,
+                false => goal,
+            };
+            // The stop is on the shaft: where it reads moves with a
+            // recentre.
+            let held = self.cable_stop.and_then(|(shaft, sign)| {
+                let stop = (shaft + COUNTS - self.offset) % COUNTS;
+                let short =
+                    (sign * (i32::from(stop) - i32::from(present))).rem_euclid(i32::from(COUNTS));
+                (way.signum() == sign && short < way.abs()).then_some(stop)
+            });
+            self.set_word(register::PRESENT_POSITION, held.unwrap_or(goal));
+            self.registers[usize::from(register::MOVING)] = u8::from(held.is_some() || taut);
+        } else {
+            self.registers[usize::from(register::MOVING)] = 0;
         }
     }
 
@@ -265,6 +327,9 @@ pub(crate) struct SimBus {
     servos: Vec<SimServo>,
     pending: VecDeque<u8>,
     faults: VecDeque<Fault>,
+    /// How many of the next moving-flag reads go unanswered, as a lost
+    /// reply in a move's poll.
+    moving_drops: u32,
     /// Every packet sent to the bus, in order.
     sent: Vec<Vec<u8>>,
 }
@@ -287,6 +352,48 @@ impl SimBus {
         &self.sent
     }
 
+    /// Put a taut cable on the servo now on `id` where it reads `stop`
+    /// now (its shaft's count, so a recentre doesn't move it), that it
+    /// can't be driven past the `sign` way (+ rising).
+    pub(crate) fn set_cable_stop(&mut self, id: u8, stop: u16, sign: i32) {
+        if let Some(s) = self.servo_mut(id) {
+            s.cable_stop = Some(((stop + s.offset) % COUNTS, sign.signum()));
+        }
+    }
+
+    /// Wind a tilt cable on the servo now on `id`, unwound where its shaft
+    /// is now, that goes taut `reach` counts either way from there.
+    pub(crate) fn set_tilt_cable(&mut self, id: u8, reach: u32) {
+        if let Some(s) = self.servo_mut(id) {
+            s.cable = Some(Cable {
+                reach: i32::try_from(reach).unwrap_or(i32::MAX),
+                turned: 0,
+            });
+        }
+    }
+
+    /// Make the servo now on `id` answer but not turn (`stuck`), or turn
+    /// again.
+    #[cfg(test)]
+    pub(crate) fn set_stuck(&mut self, id: u8, stuck: bool) {
+        if let Some(s) = self.servo_mut(id) {
+            s.stuck = stuck;
+        }
+    }
+
+    /// How far the tilt cable on the servo now on `id` lets it turn
+    /// either way, counts.
+    #[cfg(test)]
+    pub(crate) fn tilt_cable(&self, id: u8) -> Option<u32> {
+        let s = self.servos.iter().find(|s| s.id == id)?;
+        s.cable.map(|c| c.reach.unsigned_abs())
+    }
+
+    /// Leave the next `n` reads of a moving flag unanswered.
+    pub(crate) fn drop_moving_replies(&mut self, n: u32) {
+        self.moving_drops = n;
+    }
+
     /// Set the status byte the servo now on `id` sends.
     pub(crate) fn set_status(&mut self, id: u8, status: u8) {
         if let Some(s) = self.servo_mut(id) {
@@ -299,6 +406,10 @@ impl SimBus {
     pub(crate) fn turn_by_hand(&mut self, id: u8, position: u16) -> bool {
         match self.servo_mut(id) {
             Some(s) if !s.torque_on() => {
+                let was = s.word(register::PRESENT_POSITION);
+                if let Some(c) = &mut s.cable {
+                    c.turned += i32::from(position) - i32::from(was);
+                }
                 s.set_word(register::PRESENT_POSITION, position);
                 true
             }
@@ -313,6 +424,9 @@ impl SimBus {
         let turned = self.turn_by_hand(id, position);
         if let (true, Some(s)) = (turned, self.servo_mut(id)) {
             s.turns += across;
+            if let Some(c) = &mut s.cable {
+                c.turned += across * i32::from(COUNTS);
+            }
         }
         turned
     }
@@ -431,6 +545,11 @@ impl SimBus {
                 // the status byte where the instruction goes.
                 replies.push(packet(signer, s.status, &data));
             }
+        }
+        let moving = op == instruction::READ && params.first() == Some(&register::MOVING);
+        if moving && self.moving_drops > 0 && !replies.is_empty() {
+            self.moving_drops -= 1;
+            return;
         }
         for r in replies {
             self.queue_reply(r);

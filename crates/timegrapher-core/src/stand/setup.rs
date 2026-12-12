@@ -25,8 +25,10 @@
 //! it, so no angle moves. A free jog of the rotation stops
 //! [`super::wind::REACH_MARGIN_DEG`] inside the reach recorded each way, or
 //! before any is recorded, at Check's move and one jog step
-//! ([`SetUp::free_reach`]). **Reach** is recorded by hand, the torque off:
-//! the person turns the stand each way until the tilt cable is just taut.
+//! ([`SetUp::free_reach`]). **Reach** is recorded on the Reach step by
+//! powered jogs (Norm 201): the person jogs the rotation slowly each way,
+//! its steps guarded ([`SetUp::guarded`]), until the tilt cable is just
+//! taut.
 //! **Finish** keeps the limits, which must lie inside the reach, puts each
 //! servo's seam in the middle of its gap, and brings the stand back to
 //! rest.
@@ -62,6 +64,17 @@ pub use super::geometry::Role;
 /// largest is the most a servo not set up may jog at once
 /// ([`super::bench::MAX_UNSET_JOG_DEG`]).
 pub const JOG_STEPS_DEG: [f64; 4] = [0.1, 1.0, 5.0, 15.0];
+
+// A guarded step is at least a Slow tick and no more than the 1° jog
+// step (Norm 201 on #3099).
+const _: () =
+    assert!(super::controller::GUARDED_STEP_MAX_DEG >= SLOW_DEG_PER_S * HOLD_TICK.as_secs_f64());
+const _: () = assert!(super::controller::GUARDED_STEP_MAX_DEG <= JOG_STEPS_DEG[1]);
+
+/// The jog steps offered where the rotation's jogs are guarded (Norm 201
+/// on #3099): those of [`JOG_STEPS_DEG`] no larger than a guarded step.
+pub const GUARDED_STEPS_DEG: [f64; 2] = [JOG_STEPS_DEG[0], JOG_STEPS_DEG[1]];
+const _: () = assert!(GUARDED_STEPS_DEG[1] <= super::controller::GUARDED_STEP_MAX_DEG);
 
 // A held jog's steps stay inside the largest step a servo not set up takes.
 const _: () = assert!(JOG_STEPS_DEG[3] <= super::bench::MAX_UNSET_JOG_DEG);
@@ -189,13 +202,12 @@ pub fn rest_pose() -> Pose {
     }
 }
 
-/// Why Set Up goes back to Match when a servo stopped being followed;
-/// `rest` is 6D as the user names positions.
+/// Why the jogs wait for the person's confirm when a servo stopped being
+/// followed; `rest` is 6 down as the user names positions.
 fn not_followed(rest: &str) -> String {
     format!(
-        "the stand wasn't followed for a moment, so its cable wind isn't known: rotate it by hand \
-         back to {rest} the way it came, with the tilt cable wrapped round nothing, then match it \
-         again (Match)"
+        "the stand wasn't followed for a moment, so its cable wind isn't known: jog the rotation \
+         back to {rest} the way it came, with the tilt cable wrapped round nothing, then say so"
     )
 }
 
@@ -240,11 +252,18 @@ pub struct SetUp {
     /// Matched (or teaching started) in this sheet: the jogs are free,
     /// and the angles are the cable winds followed from there.
     matched: bool,
+    /// Matched in this sheet until following lapsed: the person's
+    /// confirm of where the stand is takes it up again, so the jogs are
+    /// free as they were (Walter 211 on #3145).
+    lapsed: bool,
     /// My Stand Is Built Differently pressed: positions are taught.
     teaching: bool,
     /// The rotation's reach recorded in this sheet so far, anticlockwise
     /// then clockwise, until both ways are kept.
     reaching: [Option<f64>; 2],
+    /// On the Reach step: the rotation jogs slowly out to
+    /// [`REACH_JOG_MAX_DEG`] on a side not recorded yet ([`SetUp::reach_step`]).
+    reach_step: bool,
     /// How the user names positions, for 6D in Set Up's words (Hour Down
     /// until [`SetUp::open`] is told).
     names: PositionNames,
@@ -279,8 +298,10 @@ impl SetUp {
             id,
             store,
             matched: false,
+            lapsed: false,
             teaching: false,
             reaching: [None; 2],
+            reach_step: false,
             names: PositionNames::HourDown,
         };
         s.follow_both();
@@ -323,6 +344,7 @@ impl SetUp {
         match (self.bench.wind(ids[0]), self.bench.wind(ids[1])) {
             (Some(r), Some(t)) => Ok([r, t]),
             _ => {
+                self.lapsed = self.matched;
                 self.matched = false;
                 Err(not_followed(&self.rest()))
             }
@@ -355,7 +377,46 @@ impl SetUp {
         if !self.id.bus_ids.contains(&bus_id) {
             return Err(format!("bus ID {bus_id} isn't one of this stand's servos"));
         }
+        let rotation = self.roles_kept().ok().map(|k| k.rotation.bus_id);
+        if rotation == Some(bus_id) && self.rotation_not_known() {
+            return self.guarded_sway(bus_id);
+        }
         self.bench.sway(bus_id).map(|_| ())
+    }
+
+    /// Motors' sway of the rotation while its cable wind isn't known
+    /// (Walter 211 on #3145, Norm 201 case 5): no planned move, but
+    /// guarded steps of [`GUARDED_STEP_MAX_DEG`] out to
+    /// [`super::bench::WIGGLE_DEG`] each way and back, each stopped at a
+    /// stall. A way that can't start (the seam) is left out, as the sway
+    /// leaves it out; refused only if neither way moved.
+    fn guarded_sway(&mut self, id: u8) -> Result<(), String> {
+        use super::controller::GUARDED_STEP_MAX_DEG as STEP;
+        let steps = (super::bench::WIGGLE_DEG / STEP).round() as usize;
+        let mut refused = None;
+        let mut swayed = false;
+        for way in [STEP, -STEP] {
+            let mut out = 0;
+            for _ in 0..steps {
+                match self.bench.guarded_jog(id, way) {
+                    Ok(m) if m.any_moved() => out += 1,
+                    Ok(_) => break,
+                    Err(e) if out == 0 && self.bench.stalled(id).is_none() => {
+                        refused = Some(e);
+                        break;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            for _ in 0..out {
+                self.bench.guarded_jog(id, -way)?;
+            }
+            swayed |= out > 0;
+        }
+        match (swayed, refused) {
+            (false, Some(e)) => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// Keep `roles`. Each servo keeps what Set Up learnt of it before
@@ -368,7 +429,7 @@ impl SetUp {
         if ids != id.bus_ids {
             return Err("those aren't this stand's servos".into());
         }
-        StandStore::update_at(&self.store, |s| {
+        self.bench.write_store(&self.store, |s| {
             let old = s.get(&id).cloned();
             let servo = |bus_id: u8| {
                 (old.iter())
@@ -406,26 +467,25 @@ impl SetUp {
             s.set(new);
             Ok(())
         })?;
-        self.bench.reload(&self.store);
         // The stand matches again before Check and Limits, or is taught
         // again.
         self.matched = false;
+        self.lapsed = false;
         self.teaching = false;
         Ok(())
     }
 
     /// Change this stand's kept settings by `change`, under the store's
     /// lock, and drive the stand by them from here.
-    fn keep(&mut self, change: impl FnOnce(&mut StandSettings)) -> Result<(), String> {
+    fn keep(&mut self, change: impl FnOnce(&mut StandSettings) + Send) -> Result<(), String> {
         let id = self.id.clone();
-        StandStore::update_at(&self.store, |st| {
+        self.bench.write_store(&self.store, |st| {
             let kept = (st.stands.iter_mut())
                 .find(|k| k.id() == id)
                 .ok_or("the stand's settings went away")?;
             change(kept);
             Ok(())
         })?;
-        self.bench.reload(&self.store);
         Ok(())
     }
 
@@ -439,6 +499,10 @@ impl SetUp {
     /// it (see the module's header). Whether it moved: a servo at a limit
     /// doesn't.
     pub fn jog(&mut self, role: Role, step_deg: f64) -> Result<bool, String> {
+        let guarded = self.guarded(role);
+        if guarded {
+            super::bench::guarded_size(step_deg)?;
+        }
         if self.matched {
             if self.teaching {
                 self.widen(role, step_deg)?;
@@ -465,7 +529,34 @@ impl SetUp {
                 step_deg * f64::from(d.sign())
             }
         };
-        Ok(self.bench.jog(servo.bus_id, step)?.any_moved())
+        let moved = match guarded {
+            true => self.bench.guarded_jog(servo.bus_id, step)?,
+            false => self.bench.jog(servo.bus_id, step)?,
+        };
+        Ok(moved.any_moved())
+    }
+
+    /// Whether a jog of the servo playing `role` is guarded (Norm 201 on
+    /// #3099): the rotation on the Reach step, or while its kept cable
+    /// wind isn't known. It steps at most
+    /// [`super::controller::GUARDED_STEP_MAX_DEG`], held
+    /// at [`Speed::Slow`] only, and stops at a stall.
+    pub fn guarded(&self, role: Role) -> bool {
+        role == Role::Rotation && (self.reach_step || self.rotation_not_known())
+    }
+
+    /// The rotation has a zero kept, but its cable wind is neither known
+    /// nor waiting for the person's confirm.
+    fn rotation_not_known(&self) -> bool {
+        self.roles_kept().is_ok_and(|s| self.wind_lost(&s.rotation))
+    }
+
+    /// `servo` has a zero kept, but its cable wind is neither known nor
+    /// waiting for the person's confirm: the one rule the guarded jogs and
+    /// the not-known words both go by (Vernon 290 on #3145).
+    fn wind_lost(&self, servo: &ServoSettings) -> bool {
+        let id = servo.bus_id;
+        servo.zero.is_some() && self.bench.wind(id).is_none() && self.bench.to_confirm(id).is_none()
     }
 
     /// A jog button pressed: one step of `step_deg`, then while it is held
@@ -478,7 +569,26 @@ impl SetUp {
         speed: Speed,
         stop: &AtomicBool,
     ) -> Result<(), String> {
+        self.hold_seen(role, step_deg, speed, stop, |_| {})
+    }
+
+    /// [`SetUp::hold`], calling `seen` after each step and each wait, so
+    /// the sheet's picture of the held stand moves with it (Walter 211 on
+    /// #3145).
+    pub fn hold_seen(
+        &mut self,
+        role: Role,
+        step_deg: f64,
+        speed: Speed,
+        stop: &AtomicBool,
+        mut seen: impl FnMut(&SetUp),
+    ) -> Result<(), String> {
+        // Toward a taut cable only at Slow (Norm 201).
+        if self.guarded(role) && speed != Speed::Slow {
+            return Err("here a held jog goes at Slow only".into());
+        }
         let moved = self.jog(role, step_deg)?;
+        seen(self);
         let pressed = Instant::now();
         while pressed.elapsed() < HOLD_DELAY {
             if stop.load(Ordering::Relaxed) {
@@ -492,6 +602,7 @@ impl SetUp {
         while moving && !stop.load(Ordering::Relaxed) {
             let started = Instant::now();
             moving = self.jog(role, tick)?;
+            seen(self);
             if let Some(rest) = HOLD_TICK.checked_sub(started.elapsed()) {
                 self.bench.wait(rest);
             }
@@ -546,6 +657,7 @@ impl SetUp {
         self.bench.set_wind(s.rotation.bus_id, 0)?;
         self.bench.set_wind(s.tilt.bus_id, 0)?;
         self.matched = true;
+        self.lapsed = false;
         self.teaching = false;
         Ok(())
     }
@@ -602,17 +714,14 @@ impl SetUp {
         let rest = self.angles_from_stand(&s);
         let mut lines = Vec::new();
         for (role, servo) in [(Role::Rotation, &s.rotation), (Role::Tilt, &s.tilt)] {
-            let id = servo.bus_id;
-            let waits = self.bench.wind(id).is_some() || self.bench.to_confirm(id).is_some();
-            if servo.zero.is_none() || waits {
+            if !self.wind_lost(servo) {
                 continue;
             }
             let why = servo.kept_wind().err().unwrap_or(NotKnownWhy::LostRead);
             lines.push(match role {
                 Role::Rotation => format!(
-                    "The tilt cable's wind isn't known ({}). Rotate the head by hand back to \
-                     {rest} the way it came, with the tilt cable wrapped round nothing, then say \
-                     so.",
+                    "The tilt cable's wind isn't known ({}). Jog the rotation back to {rest} the \
+                     way it came, with the tilt cable wrapped round nothing, then say so.",
                     why.words()
                 ),
                 Role::Tilt => format!(
@@ -666,10 +775,23 @@ impl SetUp {
                 self.bench.confirm_wind(id)?;
             }
         }
+        self.take_up_match(&s);
         Ok(())
     }
 
-    /// The person turned the stand by hand to 6D (or, on a stand built
+    /// After a confirm: a stand matched in this sheet before following
+    /// lapsed is matched again once both cable winds are known.
+    fn take_up_match(&mut self, s: &StandSettings) {
+        let known = [s.rotation.bus_id, s.tilt.bus_id]
+            .iter()
+            .all(|&id| self.bench.wind(id).is_some());
+        if self.lapsed && known {
+            self.matched = true;
+            self.lapsed = false;
+        }
+    }
+
+    /// The person jogged the stand to 6 down (or, on a stand built
     /// differently, to where teaching started), with the tilt cable
     /// wrapped round nothing, and confirms it: each cable wind is 0. Each
     /// reading must lie within [`WIND_AGREE_DEG`] of its zero, give or take
@@ -696,6 +818,7 @@ impl SetUp {
         for id in ids {
             self.bench.set_wind(id, 0)?;
         }
+        self.take_up_match(&s);
         Ok(())
     }
 }
@@ -712,3 +835,7 @@ mod tests;
 #[cfg(test)]
 #[path = "setup/follow_tests.rs"]
 mod follow_tests;
+
+#[cfg(test)]
+#[path = "setup/reach_tests.rs"]
+mod reach_tests;
