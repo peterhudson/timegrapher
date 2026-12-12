@@ -21,9 +21,9 @@ pub(super) const OPENING_STOP_HINT: &str = "Stop opening the microphone. Nothing
 pub(super) const POSITION_NAME_TEN_PT: f32 = 15.0;
 /// The size of the 6 card's position name, points.
 const POSITION_NAME_PT: f32 = 17.0;
-/// The smallest a long name (typed angles') is set to fit the card,
-/// points: below it, it folds onto more lines (Hugh 180).
-const POSITION_NAME_MIN_PT: f32 = 11.0;
+/// The size of typed angles' name on every Current Position card,
+/// points: fixed, folding by width, never shrunk to fit (Hugh 180).
+const TYPED_NAME_PT: f32 = 13.0;
 
 impl TimegrapherApp {
     /// The controls on the readings' cards, each in the rows its card
@@ -233,13 +233,12 @@ impl TimegrapherApp {
             rows.title.bottom()..=rows.controls.top(),
         );
         // Each folds onto another line where it is wider than the room,
-        // never cut; a name too tall to fit as a position's name and
-        // codes do is set smaller (Hugh 180: typed angles' names run
-        // long).
-        let room = ui.fonts_mut(|f| {
-            f.row_height(&theme::semibold(POSITION_NAME_PT))
-                + f.row_height(&egui::FontId::proportional(12.0))
-        });
+        // never cut; typed angles' name at its own fixed size (Hugh 180).
+        let pt = if here.is_typed() {
+            TYPED_NAME_PT
+        } else {
+            POSITION_NAME_PT
+        };
         let painter = ui.painter();
         let codes = painter.layout(
             codes.to_string(),
@@ -247,21 +246,12 @@ impl TimegrapherApp {
             pal.text_secondary,
             fig.width(),
         );
-        let named = here.name_in(self.position_names);
-        let lay = |pt: f32| {
-            painter.layout(
-                named.to_string(),
-                theme::semibold(pt),
-                pal.text,
-                fig.width(),
-            )
-        };
-        let mut pt = POSITION_NAME_PT;
-        let mut name = lay(pt);
-        while pt > POSITION_NAME_MIN_PT && name.size().y + codes.size().y > room {
-            pt -= 1.0;
-            name = lay(pt);
-        }
+        let name = painter.layout(
+            here.name_in(self.position_names).to_string(),
+            theme::semibold(pt),
+            pal.text,
+            fig.width(),
+        );
         let high = name.size().y + codes.size().y;
         let top = egui::pos2(fig.left(), (fig.center().y - high / 2.0).max(fig.top()));
         let name_h = name.size().y;
@@ -323,16 +313,13 @@ impl TimegrapherApp {
         let code_font = egui::FontId::proportional(12.0);
         let one = painter.layout_no_wrap(codes.to_string(), code_font.clone(), pal.text_secondary);
         let under = painter.layout(codes.to_string(), code_font, pal.text_secondary, room);
-        let lay = |pt: f32| painter.layout(named.to_string(), theme::semibold(pt), pal.text, room);
-        let mut pt = POSITION_NAME_TEN_PT;
-        let mut name = lay(pt);
-        // Under the name, set smaller until both fit between the title and
-        // the buttons.
+        let pt = if here.is_typed() {
+            TYPED_NAME_PT
+        } else {
+            POSITION_NAME_TEN_PT
+        };
+        let name = painter.layout(named.to_string(), theme::semibold(pt), pal.text, room);
         let beside = name.rows.len() == 1 && name.size().x + 8.0 + one.size().x <= room;
-        while !beside && pt > POSITION_NAME_MIN_PT && name.size().y + under.size().y > clear - top {
-            pt -= 1.0;
-            name = lay(pt);
-        }
         let codes = if beside { one } else { under };
         let high = if beside {
             name.size().y
@@ -473,7 +460,7 @@ impl TimegrapherApp {
         let code = if here.is_typed() {
             let name = painter.layout(
                 here.name_in(self.position_names).to_string(),
-                theme::semibold(13.0),
+                theme::semibold(TYPED_NAME_PT),
                 pal.text,
                 rows.figure.right() - pic.left(),
             );
