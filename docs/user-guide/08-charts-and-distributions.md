@@ -154,9 +154,10 @@ states, not when. The Charts and the strip show when.
 
 - **One position at a time.** Values from another position are a
   different measurement, so the plot counts only the position the watch
-  is in now, and, when the take has positions marked, the summary line names it ("Dial Up only").
-  A Power Reserve Test turned through positions on a stand is the
-  exception: the plot counts every position's readings, so it names none.
+  is in now, and, when the take has positions marked, the title above
+  the plot names it ("Rate · Dial Up only"). A Power Reserve run cycled
+  through positions on a motorised stand (chapter 21) is the exception:
+  the plot counts every position's readings, so the title names none.
 - **The scale leaves out the outermost 0.5% at each end,** so a stray
   value can't squeeze the rest together. The summary line counts them.
 - **The beat error plot** says above it which measurement it uses (from
