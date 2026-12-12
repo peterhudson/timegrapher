@@ -80,7 +80,11 @@ so.
 
 - **Start Plan** is greyed, its hover saying why, with no stand picked
   for the station, a 24 Hours After step with no Full Wind step before
-  it, a step this build doesn't run, or no watch picked.
+  it, a step this build doesn't run, a Run Down cycling My List with no
+  named position, a stand that isn't set up yet or
+  was taught position by position (a taught stand doesn't turn the
+  watch in a test yet, [chapter 3c](03c-motorised-stand.md)), or no
+  watch picked.
 - **Stop Plan…** on the Listen card ends the plan after asking, with
   **Keep Measuring** the default (**Keep Waiting** while a step waits).
   The step under way ends and its take is kept, with every take before
