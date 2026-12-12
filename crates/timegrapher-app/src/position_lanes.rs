@@ -356,7 +356,7 @@ fn in_card_order(mut line: PositionLine) -> PositionLine {
     // A stable sort, so stops not in the card keep core's order.
     line.lanes.sort_by_key(|l| {
         (
-            l.group != PositionGroup::Horizontal,
+            PositionGroup::ALL.iter().position(|g| *g == l.group),
             at(l.position).is_none(),
             at(l.position),
         )
@@ -428,7 +428,7 @@ fn name_widths(ui: &egui::Ui, lines: &[&PositionLine]) -> (f32, f32) {
                 .x
         })
     };
-    let groups = [PositionGroup::Horizontal, PositionGroup::Vertical]
+    let groups = PositionGroup::ALL
         .iter()
         .map(|g| wide(g.name(), &body))
         .fold(0.0, f32::max);

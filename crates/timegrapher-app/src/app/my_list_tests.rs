@@ -505,3 +505,37 @@ fn the_next_test_begins_in_its_lists_first_stop() {
     app.my_list.stops = vec![Stop::typed("Wrist In", 3.0, 5.0).unwrap()];
     assert_eq!(app.next_first_stop(), "Wrist In");
 }
+
+/// A kept My List of typed angles, picked, opens on Six where this
+/// station has no stand, saying why in the status bar, so New Test never
+/// throws away sound for a test that can't start; with the station's
+/// stand kept, it opens picked (Walter 214, Vernon 293 on #3152).
+#[test]
+fn a_typed_my_list_opens_on_six_without_a_stand() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.my_list.stops = vec![
+        Position::DialUp.core().into(),
+        Stop::typed("Wrist Out", 30.0, 90.0).unwrap(),
+    ];
+    app.bench.test.positions_list = guided::List::Mine;
+    let reopened = |app: &TimegrapherApp| {
+        let json = serde_json::to_string(&app.settings()).unwrap();
+        let mut back = TimegrapherApp::with_devices(Vec::new(), None);
+        back.apply_settings(serde_json::from_str(&json).unwrap());
+        back
+    };
+    let back = reopened(&app);
+    assert_eq!(back.my_list.stops, app.my_list.stops);
+    assert_eq!(back.bench.test.positions_list, guided::List::Six);
+    assert_eq!(
+        back.message.as_ref().map(|m| m.0.as_str()),
+        Some("My List holds typed angles, which need a stand, so the Positions Test is set to Six")
+    );
+
+    let stand: timegrapher_core::stand::pairing::StandId =
+        serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
+    app.station_mut().stand = Some(stand);
+    let back = reopened(&app);
+    assert_eq!(back.bench.test.positions_list, guided::List::Mine);
+    assert_eq!(back.message, None);
+}

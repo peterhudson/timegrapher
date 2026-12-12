@@ -277,3 +277,75 @@ fn typed_angles_measured_again_leave_the_watch_there() {
          dial up and settle and measure it again"
     );
 }
+
+/// A My List of typed angles with the longest name Add Angles takes:
+/// the step panel's Start and Restart, one over the other where they
+/// don't fit side by side, fold their words inside the panel, never cut,
+/// at every phase and at the widths the panel has beside the charts
+/// (Walter 214 on #3152: "Restart Wrist Out Measuremen" at 1920).
+#[test]
+fn a_long_typed_names_buttons_are_never_cut() {
+    let long = Stop::typed("Crown Up Tilted Thirty M", -30.0, -45.0).unwrap();
+    let wrist = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
+    let mut test = Test::of_stops(&[Position::DialUp.core().into(), wrist, long])
+        .expect("runs")
+        .timed(10.0, 30.0);
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    for step in 0..3 {
+        test.step = step;
+        let phases = [
+            Phase::Settling(5.0),
+            Phase::Measuring(10.0),
+            Phase::Paused,
+            Phase::Turn,
+        ];
+        for (phase, w) in phases
+            .into_iter()
+            .flat_map(|p| [360.0, 480.0, 600.0, 1000.0].map(move |w| (p, w)))
+        {
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(w, 600.0),
+                    )),
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        banner(ui, &test, phase, None);
+                    });
+                });
+                texts = out
+                    .shapes
+                    .iter()
+                    .filter_map(|c| match &c.shape {
+                        egui::Shape::Text(s) => Some((
+                            s.galley.text().to_string(),
+                            s.galley.rect.translate(s.pos.to_vec2()),
+                            c.clip_rect,
+                            s.galley.elided,
+                        )),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+            }
+            let at = format!("step {step} {phase:?} at {w}");
+            let mut buttons = 0;
+            for (t, rect, clip, elided) in &texts {
+                assert!(!elided, "{at}: cut: {t}");
+                assert!(
+                    clip.contains_rect(rect.shrink(0.5)) && rect.right() <= w,
+                    "{at}: {t} {rect:?} cut by {clip:?}"
+                );
+                buttons += usize::from(t == "Start Crown Up Tilted Thirty M Measurement");
+            }
+            assert!(
+                step != 1 || phase != Phase::Turn || buttons == 1,
+                "{at}: {texts:?}"
+            );
+        }
+    }
+}

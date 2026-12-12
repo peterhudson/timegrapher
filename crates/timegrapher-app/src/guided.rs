@@ -1377,6 +1377,15 @@ fn step_panel(ui: &mut egui::Ui, test: &Test, phase: Phase, note: Option<&str>) 
         .map(|t| ui.fonts_mut(|f| f.layout_no_wrap(t, font.clone(), pal.text).size().x))
         .fold(0.0_f32, f32::max);
     let beside = ui.available_width() - slots_w >= widest;
+    // Where the two slots together are wider than the panel (a long
+    // typed name's Start and Restart), one over the other, each at most
+    // the panel's width, folding its words, never cut (Walter 214).
+    let stacked = slots_w > room;
+    let (first_w, restart_w) = if stacked {
+        (first_w.min(room), restart_w.min(room))
+    } else {
+        (first_w, restart_w)
+    };
     let title_label = |ui: &mut egui::Ui| {
         ui.add(egui::Label::new(RichText::new(&title).font(font.clone()).color(pal.text)).wrap());
     };
@@ -1393,6 +1402,9 @@ fn step_panel(ui: &mut egui::Ui, test: &Test, phase: Phase, note: Option<&str>) 
             );
             action = step_buttons(ui, test, phase, first_w, restart_w);
         });
+    } else if stacked {
+        title_label(ui);
+        ui.vertical(|ui| action = step_buttons(ui, test, phase, first_w, restart_w));
     } else {
         title_label(ui);
         ui.horizontal(|ui| action = step_buttons(ui, test, phase, first_w, restart_w));
@@ -1670,6 +1682,12 @@ fn slot_widths(ui: &egui::Ui, test: &Test) -> (f32, f32) {
     (first_w, restart_w)
 }
 
+/// An empty slot `w` wide, so the slots after it keep their places: in
+/// a row, its width; stacked, its line.
+fn blank(ui: &mut egui::Ui, w: f32) {
+    ui.allocate_space(Vec2::new(w, 26.0));
+}
+
 /// A button at its own width at the left of a slot `w` wide.
 fn slot(ui: &mut egui::Ui, w: f32, b: egui::Button<'_>) -> egui::Response {
     slot_if(ui, w, true, b)
@@ -1683,7 +1701,9 @@ fn slot_if(ui: &mut egui::Ui, w: f32, can: bool, b: egui::Button<'_>) -> egui::R
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_min_size(size);
-            ui.add_enabled(can, b)
+            // Folding onto another line where the slot is narrower than
+            // its words (a long typed name, stacked, Walter 214).
+            ui.add_enabled(can, b.wrap())
         },
     )
     .inner
@@ -1701,7 +1721,7 @@ fn step_buttons(
     let state = test.step_state(test.step);
     let mut action = None;
     // An empty first slot, so Restart keeps its place.
-    let no_first = |ui: &mut egui::Ui| ui.add_space(first_w + ui.spacing().item_spacing.x);
+    let no_first = |ui: &mut egui::Ui| blank(ui, first_w);
     match phase {
         Phase::Turn => {
             // The last measured: no Start, as the test ends by itself once
@@ -1728,7 +1748,7 @@ fn step_buttons(
         // (Stop Test stays on the Listen card).
         Phase::Moving => {
             no_first(ui);
-            ui.add_space(restart_w + ui.spacing().item_spacing.x);
+            blank(ui, restart_w);
         }
         Phase::Paused => {
             let can = test.began_s().is_some() || !test.stand_only(test.step);
@@ -1745,7 +1765,7 @@ fn step_buttons(
                 action = Some(Action::Resume);
             }
             // Restart's slot stays, empty.
-            ui.add_space(restart_w + ui.spacing().item_spacing.x);
+            blank(ui, restart_w);
         }
         Phase::Settling(_) | Phase::Measuring(_) => {
             if slot(ui, first_w, theme::secondary(ui, "Pause"))

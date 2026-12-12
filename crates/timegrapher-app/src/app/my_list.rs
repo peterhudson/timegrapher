@@ -302,6 +302,24 @@ impl TimegrapherApp {
         }
     }
 
+    /// My List kept picked but unable to run on this station opens on
+    /// Six: empty, or a later build's stops this one can't read, as
+    /// before; or typed angles with no stand here, saying so in the
+    /// status bar (Walter 214, Vernon 293 on #3152), so New Test never
+    /// offers to throw away sound for a test that can't start. Its
+    /// stations must be in place first.
+    pub(super) fn my_list_runs_here(&mut self) {
+        if self.bench.test.positions_list != guided::List::Mine {
+            return;
+        }
+        if let Some(lack) = self.my_list.lack(self.station().stand.is_some()) {
+            self.bench.test.positions_list = guided::List::Six;
+            if lack == Lack::Stand {
+                self.info_msg(lack.set_six().to_string());
+            }
+        }
+    }
+
     /// Save List: the sheet's stops kept as My List, the sheet closed.
     pub(super) fn save_my_list(&mut self) {
         if let Some(sheet) = self.my_list.sheet.take() {

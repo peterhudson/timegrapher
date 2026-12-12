@@ -310,7 +310,9 @@ pub fn position_line_over(
     kind: SeriesKind,
 ) -> PositionLine {
     let mut lanes = Vec::new();
-    for group in [PositionGroup::Horizontal, PositionGroup::Vertical] {
+    // Typed angles' lanes after the two groups, in the order read
+    // ([`lane_positions`]): the table's rows, drawn (#3062, step A1d2).
+    for group in PositionGroup::ALL {
         for v in every.positions.iter().filter(|v| group.holds(v.position)) {
             let value = figure(v, kind);
             let earlier = full_wind.and_then(|f| {
@@ -1049,5 +1051,48 @@ mod tests {
         assert_eq!(lane.value, Some(7.0));
         assert_eq!(lane.name, dial.display_label());
         assert_eq!(lines.rate.lanes.last().map(|l| l.position), Some("12H45"));
+    }
+    /// A test holding typed angles (a My List of DU, Wrist Out and Flat
+    /// Typed on dial up's angles, #3062 step A1d2) draws a lane for each
+    /// stop the table has: DU in Horizontal, then each typed stop in a
+    /// Typed group of its own, in the order read, by its name and its
+    /// own figure; Flat Typed is never drawn as dial up (Walter 214,
+    /// Vernon 293 on #3152).
+    #[test]
+    fn typed_angles_get_lanes_of_their_own() {
+        let typed = |name: &str, tilt: f64, rotation: f64| {
+            crate::stop::Stop::typed(name, tilt, rotation)
+                .ok()
+                .and_then(|s| s.key())
+                .expect("typed angles have a key")
+        };
+        let (wrist, flat) = (
+            typed("Wrist Out", 30.0, 90.0),
+            typed("Flat Typed", 90.0, 90.0),
+        );
+        let read = figures(&[
+            (Position::CH, 2.0, 300.0),
+            (wrist, 20.0, 280.0),
+            (flat, -10.0, 290.0),
+        ]);
+        let lines = test_lines(None, &read, &read, None, [None; 2]);
+        for line in [&lines.rate, &lines.amplitude] {
+            let lanes: Vec<(&str, PositionGroup)> =
+                line.lanes.iter().map(|l| (l.position, l.group)).collect();
+            assert_eq!(
+                lanes,
+                [
+                    ("DU", PositionGroup::Horizontal),
+                    ("Wrist Out", PositionGroup::Typed),
+                    ("Flat Typed", PositionGroup::Typed),
+                ]
+            );
+        }
+        let lane = &lines.rate.lanes[1];
+        assert_eq!(lane.value, Some(20.0));
+        assert_eq!(lane.name, "Wrist Out");
+        assert_eq!(lane.text.as_deref(), Some("+20.0 s/d"));
+        assert_eq!(lines.rate.lanes[2].value, Some(-10.0));
+        assert_eq!(PositionGroup::Typed.name(), "Typed");
     }
 }

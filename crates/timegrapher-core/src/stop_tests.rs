@@ -853,6 +853,22 @@ fn typed_angles_are_a_key_of_their_own() {
     assert_eq!(Position::parse(odd.code()), Some(odd));
 }
 
+/// −0 and 0 are one stop whichever comes first: a name first kept at 0
+/// then typed at −0 reads back to the same key and written form (Vernon
+/// 293).
+#[test]
+fn typed_angles_at_minus_zero_after_zero_are_one_key() {
+    let key = |tilt: f64, rotation: f64| {
+        Stop::typed("Zero Then Minus Zero", tilt, rotation)
+            .ok()
+            .and_then(|s| s.key())
+    };
+    let zero = key(0.0, 0.0).expect("a key");
+    assert_eq!(key(-0.0, -0.0), Some(zero));
+    assert_eq!(key(0.0, -0.0), Some(zero));
+    assert_eq!(zero.code(), "Zero Then Minus Zero (tilt 0°, rotation 0°)");
+}
+
 /// Typed angles' angles alone, as the Current Position card gives them
 /// under the name (Hugh 180).
 #[test]
