@@ -37,6 +37,7 @@ A carry that names no old head carries nothing, and a carry never overrides a ga
 - **Merge:** a ready pull request with the `slot` label is merged at its head (a merge commit) when all of these hold at that moment:
   - every needed gate is CLEAR at the head;
   - every check main's ruleset requires has concluded `success` at the head (skipped is not success);
+  - on a pull request that touches `crates/timegrapher-stand-model/` (or its slow workflow), the four `stand-model-slow` checks have too (`PATH_CHECKS` in `gates.py`). They are not in the ruleset because that workflow runs only on such pull requests;
   - GitHub says it is mergeable and `clean`;
   - **behind main:** main has changed none of the pull request's files, and no `.github/ci` baseline, since their merge base. Otherwise the status says which files, and main must be merged into the pull request first.
 - After a merge, it comments on the pull request and on the merge log issue.

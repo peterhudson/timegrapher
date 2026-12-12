@@ -1,5 +1,5 @@
 {
- "copies": 10,
+ "copies": 20,
  "crates": {
   "timegrapher-app": {
    "files": {

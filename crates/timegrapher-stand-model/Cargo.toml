@@ -1,0 +1,17 @@
+[package]
+name = "timegrapher-stand-model"
+description = "The servo stand's model, once: parts, pose, cables and the rasteriser, for the app, the model page and the blog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Pinned exactly (Norm 200, #3135, Q4): a libm update can change the bits
+# of a sine, and with them which way a cable goes round a part. Its version
+# is part of APPROVED.toml's hash.
+libm = "=0.2.16"
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/timegrapher-core", "crates/timegrapher-cli", "crates/timegrapher-app", "crates/timegrapher-mcp"]
+members = ["crates/timegrapher-core", "crates/timegrapher-cli", "crates/timegrapher-app", "crates/timegrapher-mcp", "crates/timegrapher-stand-model"]
 
 [workspace.package]
 version = "1.2.0"
@@ -15,6 +15,11 @@ timegrapher-core = { path = "crates/timegrapher-core" }
 
 [profile.release]
 debug = 1
+
+# The stand model's cable solver walks a fixed path of a few hundred solves
+# a state; its tests and the app's debug builds run it optimised (#3135).
+[profile.dev.package.timegrapher-stand-model]
+opt-level = 3
 
 # Function limits (architecture guide, section 12): 100 lines and a
 # cognitive complexity of 25, Clippy's defaults. A function over either

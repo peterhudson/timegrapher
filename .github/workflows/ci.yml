@@ -506,6 +506,40 @@ jobs:
       - name: Copied code
         run: python3 .github/ci/literal_ratchet.py copies
 
+  # The stand model built for wasm, as the model page and the blog run it
+  # (#3135, spec section 6): a quick sample of its golden hashes in Node
+  # must equal APPROVED.toml's bit for bit, as the native tests must on all
+  # three systems. All 25 run in stand-model-slow.yml. Also uploads the
+  # generated page. Not a required check. A one-entry matrix, as
+  # mcp-renderer is: made after `mode`.
+  stand-model-wasm:
+    name: ${{ matrix.job }}
+    strategy:
+      matrix:
+        job: [stand-model-wasm]
+    needs: mode
+    if: *full-suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.1'
+      - name: Build the model page
+        run: crates/timegrapher-stand-model/page/build.sh "$RUNNER_TEMP/stand-model.html"
+      - name: Golden hashes in wasm
+        run: node crates/timegrapher-stand-model/page/golden.mjs target/wasm32-unknown-unknown/release/timegrapher_stand_model.wasm crates/timegrapher-stand-model/APPROVED.toml quick
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stand-model-page
+          path: ${{ runner.temp }}/stand-model.html
+
   # The one job a draft pull request runs on each push (the comment at the
   # top): what most often fails first, on one Linux runner, while the
   # reviews go on. It tests core, or a narrow run's packages. Not a
