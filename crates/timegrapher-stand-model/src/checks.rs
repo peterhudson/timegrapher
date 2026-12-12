@@ -27,6 +27,10 @@ pub const SETTLE_ITERATIONS: usize = 30;
 /// ... move no checked point more than this, mm.
 pub const SETTLE_MM: f64 = 0.1;
 
+/// The most any joint may bend past its limit, as a share of the limit
+/// (Norm 200 on #3144, 7642675603: the limit is a stiff cubic, not a wall).
+pub const BEND_OVER_MOST: f64 = 0.05;
+
 /// How deep a cable's surface lies in one thing, and where.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Depth {
@@ -59,12 +63,16 @@ pub struct Report {
     pub word: Word,
     /// Whether any point is not a number.
     pub nan: bool,
+    /// Each cable's largest bend past its limit, as a share of the limit
+    /// (0 where none is past).
+    pub bend_over: [f64; 3],
 }
 
 impl Report {
     /// Whether the model can show cable `w` here: at rest, its plug within
     /// [`PLUG_GAP_MM`], its surface no deeper than [`SURFACE_DEPTH_MM`],
-    /// settled within [`SETTLE_MM`], and no NaN. A cable that fails is
+    /// settled within [`SETTLE_MM`], no joint more than [`BEND_OVER_MOST`]
+    /// past its limit, and no NaN. A cable that fails is
     /// drawn amber.
     pub fn cable_can_show(&self, w: Which) -> bool {
         let i = w as usize;
@@ -73,6 +81,7 @@ impl Report {
             && self.plug_gap_mm[i] <= PLUG_GAP_MM
             && self.depth_mm[i] <= SURFACE_DEPTH_MM
             && self.settle_mm[i] <= SETTLE_MM
+            && self.bend_over[i] <= BEND_OVER_MOST
     }
 
     /// Whether the model can show this state: every cable can.
@@ -121,7 +130,9 @@ pub fn check(model: &Model, cables: &Solved) -> Report {
     let mut plug_gap_mm = [0.0; 3];
     let mut rested = [false; 3];
     let mut nan = false;
+    let mut bend_over = [0.0; 3];
     for (which, rope) in &cables.ropes.0 {
+        bend_over[*which as usize] = rope.bend_over();
         let (_, far) = which.ends(&e);
         let i = *which as usize;
         plug_gap_mm[i] = len(sub(rope.shape.p[POINTS - 1], far.at));
@@ -149,6 +160,7 @@ pub fn check(model: &Model, cables: &Solved) -> Report {
         faded_from,
         word: topology::word(cables, &o, faded_from),
         nan,
+        bend_over,
     }
 }
 

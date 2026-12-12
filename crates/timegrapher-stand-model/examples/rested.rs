@@ -20,8 +20,8 @@ fn main() {
         let dt = t0.elapsed().as_secs_f64();
         let r = checks::check(&model, &solved);
         println!(
-            "{line}: show {} rested {:?} gaps {:.3?} depth {:.3?} settle {:.4?} faded {} {:.2}s deepest {:?}\n  word {:?}",
-            r.can_show(), r.rested, r.plug_gap_mm, r.depth_mm, r.settle_mm, r.faded_from, dt, r.deepest, r.word
+            "{line}: show {} rested {:?} gaps {:.3?} depth {:.3?} settle {:.4?} over {:.3?} faded {} {:.2}s deepest {:?}\n  word {:?}",
+            r.can_show(), r.rested, r.plug_gap_mm, r.depth_mm, r.settle_mm, r.bend_over, r.faded_from, dt, r.deepest, r.word
         );
     }
 }

@@ -17,9 +17,7 @@
 use crate::cables::{Rope, Shape, POINTS};
 use crate::contact::{signed_distance, Body};
 use crate::geom::{add, cross, dot, len, mul, sub};
-use crate::contact::M3;
-use crate::geom::V3;
-use crate::rest::{add_path_curvature, joint, Carried, Row, CONTACT_MARGIN_MM, CONTACT_WEIGHT};
+use crate::rest::{joint, Row, CONTACT_MARGIN_MM, CONTACT_WEIGHT};
 
 /// One cable of the pair: the cable, its shape and where its angles start
 /// among the joint solve's.
@@ -30,13 +28,12 @@ pub(crate) struct Side<'a> {
     pub(crate) at: usize,
 }
 
-/// Where the pair's energy, gradient, curvature (`m` × `m`) and contact
-/// rows go (all but the energy only when asked for).
+/// Where the pair's energy, gradient and contact rows go (all but the
+/// energy only when asked for). Its step matrix is the rows' w·J Jᵀ, which
+/// the Newton model adds (Norm 200 on #3144, 7642675603).
 pub(crate) struct Sink<'a> {
     pub(crate) e: &'a mut f64,
     pub(crate) g: &'a mut [f64],
-    pub(crate) h: &'a mut [f64],
-    pub(crate) m: usize,
     pub(crate) rows: &'a mut Vec<Row>,
 }
 
@@ -45,17 +42,6 @@ struct Touch<'a> {
     d: f64,
     /// The depth's slope (index, value).
     jac: &'a [(usize, f64)],
-    /// How the point moves against the piece's nearest point, per dof.
-    rel: &'a [(usize, V3)],
-    /// The point, on `a`'s piece `j`; the nearest core point, on `b`'s
-    /// piece `jj`; the normal from it; how the normal turns as the point
-    /// moves against the piece.
-    y: V3,
-    z: V3,
-    n: V3,
-    j: usize,
-    jj: usize,
-    turn: M3,
 }
 
 /// The pair term of cables `a` and `b`, added to `out`; with `full`, its
@@ -70,7 +56,7 @@ pub(crate) fn add_pair(a: Side, b: Side, full: bool, out: &mut Sink) {
 #[cfg(test)]
 pub(crate) fn pair_energy(a: Side, b: Side) -> f64 {
     let mut e = 0.0;
-    add_pair(a, b, false, &mut Sink { e: &mut e, g: &mut [], h: &mut [], m: 0, rows: &mut Vec::new() });
+    add_pair(a, b, false, &mut Sink { e: &mut e, g: &mut [], rows: &mut Vec::new() });
     e
 }
 
@@ -87,21 +73,6 @@ fn one_way(a: Side, b: Side, full: bool, out: &mut Sink) {
             return;
         }
         out.rows.push(Row { w: cw, d: t.d, jac: t.jac.to_vec() });
-        if t.d > 0.0 && crate::rest::gn_keep("contact") {
-            // The push times the depth's own curvature: each point's
-            // second change along the normal, and the normal turning as
-            // the point moves against the piece.
-            let f = cw * t.d;
-            add_path_curvature(out.h, out.m, a.at, a.s, mul(t.n, -f), Carried::Point(t.y), 2 * t.j);
-            add_path_curvature(out.h, out.m, b.at, b.s, mul(t.n, f), Carried::Point(t.z), 2 * t.jj);
-            let turned: Vec<V3> = t.rel.iter().map(|(_, v)| [0, 1, 2].map(|k| dot(t.turn[k], *v))).collect();
-            for &(i, vi) in t.rel {
-                let row = i * out.m;
-                for (&(k, _), tk) in t.rel.iter().zip(&turned) {
-                    out.h[row + k] -= f * dot(vi, *tk);
-                }
-            }
-        }
     });
 }
 
@@ -118,7 +89,6 @@ fn scan(a: Side, b: Side, full: bool, take: &mut impl FnMut(Touch)) {
     let rr = a.rope.radius() + b.rope.radius();
     let reach = b.rope.reach();
     let mut jac: Vec<(usize, f64)> = Vec::new();
-    let mut rel: Vec<(usize, V3)> = Vec::new();
     for j in 1..=n - 3 {
         let (x0, x1) = (pa[j], pa[j + 1]);
         let l = len(sub(x1, x0));
@@ -149,9 +119,7 @@ fn scan(a: Side, b: Side, full: bool, take: &mut impl FnMut(Touch)) {
                     continue;
                 }
                 jac.clear();
-                rel.clear();
                 let nn = if dist > NORMAL_FLOOR { mul(gap, 1.0 / dist) } else { [0.0, 0.0, 1.0] };
-                let mut turn = [[0.0; 3]; 3];
                 if full {
                     // The point moves with a's piece j, the nearest point
                     // with b's piece jj; the distance changes by their
@@ -159,36 +127,13 @@ fn scan(a: Side, b: Side, full: bool, take: &mut impl FnMut(Touch)) {
                     for c in 0..2 * j {
                         let dy = cross(a.s.axes[c], sub(y, pa[joint(c)]));
                         jac.push((a.at + c, -dot(nn, dy)));
-                        rel.push((a.at + c, dy));
                     }
                     for c in 0..2 * jj {
                         let dz = cross(b.s.axes[c], sub(z, pb[joint(c)]));
                         jac.push((b.at + c, dot(nn, dz)));
-                        rel.push((b.at + c, mul(dz, -1.0)));
-                    }
-                    // The normal turns across it, less along the core's
-                    // directions the nearest point slides on.
-                    if dist > NORMAL_FLOOR {
-                        let mut along: Vec<V3> = Vec::new();
-                        if u0 > 0.0 && u0 < 1.0 && l2 > 0.0 {
-                            along.push(mul(ab, 1.0 / l2.sqrt()));
-                        }
-                        if reach > 0.0 && v0 > -1.0 && v0 < 1.0 {
-                            along.push(w);
-                        }
-                        turn = [0, 1, 2].map(|r| {
-                            [0, 1, 2].map(|k| {
-                                let eye = if r == k { 1.0 } else { 0.0 };
-                                let mut v = eye - nn[r] * nn[k];
-                                for e in &along {
-                                    v -= e[r] * e[k];
-                                }
-                                v / dist
-                            })
-                        });
                     }
                 }
-                take(Touch { d, jac: &jac, rel: &rel, y, z, n: nn, j, jj, turn });
+                take(Touch { d, jac: &jac });
             }
         }
     }

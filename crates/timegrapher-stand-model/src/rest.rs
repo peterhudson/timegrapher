@@ -70,6 +70,9 @@ const REACH_GROW: f64 = 2.0;
 const REACH_MOST: f64 = 1.0;
 const REACH_LEAST: f64 = 1e-9;
 const REACH_CUT: f64 = 4.0;
+/// The bend limit's stiffness past θ_max, k_lim = this × kb / θ_max
+/// (Norm 200 on #3144, 7642675603).
+pub(crate) const LIMIT_STIFFNESS: f64 = 1000.0;
 const HALVINGS: usize = 40;
 /// Marquardt's damping of the Newton step: first this, raised this much
 /// while the full step fails Armijo's test, eased this much after each
@@ -86,8 +89,6 @@ const SHIFT_MOST: f64 = 1e6;
 /// below the arithmetic's resolution (f64 keeps about 16 digits; a sum of a
 /// few hundred terms loses two or three).
 pub const ENERGY_RESOLUTION: f64 = 1e-12;
-/// The widest band, radians, next to a bend limit that counts as on it.
-const ACTIVE_MOST: f64 = 1e-3;
 /// A Cholesky pivot this small or less: not positive definite.
 const PIVOT_FLOOR: f64 = 1e-300;
 /// The least pivot, of the diagonal's scale, the factorisation keeps: a
@@ -144,43 +145,6 @@ fn motions(s: &Shape, x: V3, j: usize, out: &mut [V3]) -> usize {
     top
 }
 
-/// What the chain carries: a point, or a direction (a frame axis).
-#[derive(Clone, Copy)]
-pub(crate) enum Carried {
-    Point(V3),
-    Direction(V3),
-}
-
-/// Add f · ∂²x/∂θa∂θb to the matrix over the dofs below `top`, x carried
-/// by the chain. With dofs a ≤ b both moving it, its second change is
-/// (ωa × ωb) × L + ωb × (ωa × L), L the lever from b's pivot to a point
-/// (as gravity's) or the direction itself.
-fn path_curvature(ev: &mut Eval, s: &Shape, f: V3, x: Carried, top: usize) {
-    let m = ev.g.len();
-    add_path_curvature(&mut ev.h, m, 0, s, f, x, top);
-}
-
-/// As [`path_curvature`], into the `m` × `m` matrix `h` with the chain's
-/// dofs starting at `at`.
-pub(crate) fn add_path_curvature(h: &mut [f64], m: usize, at: usize, s: &Shape, f: V3, x: Carried, top: usize) {
-    for b in 0..top {
-        let wb = s.axes[b];
-        let lever = match x {
-            Carried::Point(p) => sub(p, s.p[joint(b)]),
-            Carried::Direction(d) => d,
-        };
-        for a in 0..=b {
-            let wa = s.axes[a];
-            let t = add(cross(cross(wa, wb), lever), cross(wb, cross(wa, lever)));
-            let v = dot(f, t);
-            h[(at + a) * m + at + b] += v;
-            if a != b {
-                h[(at + b) * m + at + a] += v;
-            }
-        }
-    }
-}
-
 /// Add w·r·J to the gradient and w·J Jᵀ to the matrix, J zero past `top`.
 fn add_square(ev: &mut Eval, m: usize, w: f64, r: f64, jac: &[f64], top: usize) {
     for a in 0..top {
@@ -223,22 +187,14 @@ impl Rope {
     /// The energy at angles `th` (laid from `a` as `s`), with the gradient
     /// and step matrix when `full`.
     fn evaluate(&self, th: &[f64], s: &Shape, b: End, near: &[contact::Near], full: bool) -> Eval {
-        let (m, n) = (th.len(), POINTS);
+        let m = th.len();
         let mut ev = Eval {
             e: 0.0,
             g: vec![0.0; if full { m } else { 0 }],
             h: vec![0.0; if full { m * m } else { 0 }],
             rows: Vec::new(),
         };
-        // Springs.
-        for (k, t) in th.iter().enumerate() {
-            let kk = self.stiffness(k);
-            ev.e += 0.5 * kk * t * t;
-            if full {
-                ev.g[k] += kk * t;
-                ev.h[k * m + k] += kk;
-            }
-        }
+        self.bend_terms(th, full, &mut ev);
         // Gravity: 1 per mm, so each point past the plug's first piece
         // weighs one piece's length.
         for p in &s.p[2..] {
@@ -248,54 +204,70 @@ impl Rope {
             self.gravity(s, &mut ev);
         }
         let mut motion = vec![[0.0; 3]; m];
-        let mut jac = vec![0.0; m];
         // The far plug: both of its points, and a flat cable's twist.
-        let w = self.plug_weight();
-        let b2 = add(b.at, mul(b.out, self.seg));
-        for (j, target) in [(n - 1, b.at), (n - 2, b2)] {
-            let top = if full { motions(s, s.p[j], j - 1, &mut motion) } else { 0 };
-            let miss = sub(s.p[j], target);
-            if TERMS.load(std::sync::atomic::Ordering::Relaxed) { eprintln!("     plug j {j} w {w:.3e} miss {miss:.4?}"); }
-            for (dir, r) in miss.iter().enumerate() {
-                ev.e += 0.5 * w * r * r;
-                if full {
-                    for a in 0..top {
-                        jac[a] = motion[a][dir];
-                    }
-                    add_square(&mut ev, m, w, *r, &jac, top);
-                }
-            }
+        let (w, wt) = (self.plug_weight(), self.kt * TWIST_WEIGHT);
+        let (miss, slopes) = self.plug_rows(s, b);
+        for (q, (r, jac)) in miss.iter().zip(&slopes).enumerate() {
+            let wq = if q < 6 { w } else { wt };
+            ev.e += 0.5 * wq * r * r;
             if full {
-                // The plug's pull times the point's own second change:
-                // the tension's share of the curvature.
-                if gn_keep("plug") { path_curvature(&mut ev, s, mul(miss, w), Carried::Point(s.p[j]), top); }
+                add_square(&mut ev, m, wq, *r, jac, m);
             }
         }
-        if self.make.flat {
-            let d1 = s.frames[n - 2][0];
-            let u = cross(mul(b.out, -1.0), b.width);
-            let r = dot(d1, u);
-            let wt = self.kt * TWIST_WEIGHT;
-            ev.e += 0.5 * wt * r * r;
-            if TERMS.load(std::sync::atomic::Ordering::Relaxed) { eprintln!("     twist {:.6e} (r {r:.3e} wt {wt:.3e}) plug w {w:.3e} far miss {:.4?}", 0.5 * wt * r * r, sub(s.p[n - 1], b.at)); }
-            if full {
-                for (a, x) in jac.iter_mut().enumerate() {
-                    *x = dot(cross(s.axes[a], d1), u);
-                }
-                add_square(&mut ev, m, wt, r, &jac, m);
-                if gn_keep("plug") { path_curvature(&mut ev, s, mul(u, wt * r), Carried::Direction(d1), m); }
-            }
-        }
-        let e0 = ev.e;
         self.contact_terms(s, near, full, &mut ev, &mut motion);
-        let e1 = ev.e;
         self.friction_terms(s, full, &mut ev, &mut motion);
-        if TERMS.load(std::sync::atomic::Ordering::Relaxed) {
-            let spring: f64 = th.iter().enumerate().map(|(k, t)| 0.5 * self.stiffness(k) * t * t).sum();
-            let grav: f64 = s.p[2..].iter().map(|p| self.seg * p[2]).sum();
-            eprintln!("     terms spring {spring:.6e} grav {grav:.6e} plug+twist {:.6e} contact {:.6e} friction {:.6e}", e0 - spring - grav, e1 - e0, ev.e - e1);
-        }
         ev
+    }
+
+    /// The springs and the bend limit: their energy, and with `full` their
+    /// gradient and exact curvature.
+    fn bend_terms(&self, th: &[f64], full: bool, ev: &mut Eval) {
+        let m = th.len();
+        // Springs.
+        for (k, t) in th.iter().enumerate() {
+            let kk = self.stiffness(k);
+            ev.e += 0.5 * kk * t * t;
+            if full {
+                ev.g[k] += kk * t;
+                ev.h[k * m + k] += kk;
+            }
+        }
+        // The bend limit (Norm 200 on #3144, 7642675603): k_lim e³ past
+        // it, e the bend beyond θ_max (a round cable's bend magnitude, a
+        // flat cable's easy bend), k_lim = LIMIT_STIFFNESS · kb / θ_max.
+        let l = self.th_max;
+        let kl = LIMIT_STIFFNESS * self.kb / l;
+        for k in (0..m).step_by(2) {
+            if self.make.flat {
+                let t = th[k + 1];
+                let over = t.abs() - l;
+                if over > 0.0 {
+                    ev.e += kl * over * over * over;
+                    if full {
+                        ev.g[k + 1] += 3.0 * kl * over * over * t.signum();
+                        ev.h[(k + 1) * m + k + 1] += 6.0 * kl * over;
+                    }
+                }
+            } else {
+                let r = crate::geom::hypot2(th[k], th[k + 1]);
+                let over = r - l;
+                if over > 0.0 {
+                    ev.e += kl * over * over * over;
+                    if full {
+                        let u = [th[k] / r, th[k + 1] / r];
+                        let f = 3.0 * kl * over * over;
+                        let fp = 6.0 * kl * over;
+                        for (i, ui) in u.iter().enumerate() {
+                            ev.g[k + i] += f * ui;
+                            for (j, uj) in u.iter().enumerate() {
+                                let eye = if i == j { 1.0 } else { 0.0 };
+                                ev.h[(k + i) * m + k + j] += fp * ui * uj + f / r * (eye - ui * uj);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The far plug's misses (both points, x y z, and a flat cable's twist)
@@ -373,7 +345,7 @@ impl Rope {
                     continue;
                 }
                 for y in self.core(s, j) {
-                    let (sd, nn, curv) = contact::field(y, &q.body);
+                    let (sd, nn, _) = contact::field(y, &q.body);
                     let d = r - sd;
                     if d > 0.0 {
                         ev.e += 0.5 * cw * d * d;
@@ -389,19 +361,6 @@ impl Rope {
                             ev.g[a] += cw * d * x;
                         }
                         row.push((a, x));
-                    }
-                    if d > 0.0 && gn_keep("contact") {
-                        // The push times the depth's own curvature: the
-                        // point's second change along the normal, and the
-                        // normal turning as the point moves.
-                        let m = ev.g.len();
-                        add_path_curvature(&mut ev.h, m, 0, s, mul(nn, -cw * d), Carried::Point(y), top);
-                        let turned: Vec<V3> = motion[..top].iter().map(|dy| [0, 1, 2].map(|k| dot(curv[k], *dy))).collect();
-                        for a in 0..top {
-                            for (b, tb) in turned.iter().enumerate() {
-                                ev.h[a * m + b] -= cw * d * dot(motion[a], *tb);
-                            }
-                        }
                     }
                     ev.rows.push(Row { w: cw, d, jac: row });
                 }
@@ -479,78 +438,9 @@ impl Rope {
                     ev.h[row + b] += v;
                 }
             }
-            // The point's own second change, as gravity's: with dofs
-            // a ≤ b both moving it, (ωa × ωb) × (P − Ob) + ωb × (ωa × (P − Ob)),
-            // along the slope.
-            let slope = [w * d2[0], w * d2[1], 0.0];
-            for b in 0..top {
-                let wb = s.axes[b];
-                let lever = sub(s.p[j], s.p[joint(b)]);
-                for a in 0..=b {
-                    let wa = s.axes[a];
-                    let t = add(cross(cross(wa, wb), lever), cross(wb, cross(wa, lever)));
-                    let v = dot(slope, t);
-                    ev.h[a * m + b] += v;
-                    if a != b {
-                        ev.h[b * m + a] += v;
-                    }
-                }
-            }
         }
     }
 
-    /// `th` moved onto the bend limits: a flat cable's easy bend clamped,
-    /// a round cable's bend pulled into its circle.
-    fn project(&self, th: &mut [f64]) {
-        let l = self.th_max;
-        for k in (0..th.len()).step_by(2) {
-            if self.make.flat {
-                th[k + 1] = th[k + 1].clamp(-l, l);
-            } else {
-                let r = crate::geom::hypot2(th[k], th[k + 1]);
-                if r > l {
-                    th[k] *= l / r;
-                    th[k + 1] *= l / r;
-                }
-            }
-        }
-    }
-
-    /// The projected gradient's largest entry: how far one gradient step
-    /// moves `th` once it is put back within the limits.
-    fn projected_gradient(&self, th: &[f64], g: &[f64]) -> f64 {
-        let mut t: Vec<f64> = th.iter().zip(g).map(|(t, g)| t - g).collect();
-        self.project(&mut t);
-        (th.iter().zip(&t)).fold(0.0, |m, (a, b)| m.max((a - b).abs()))
-    }
-
-    /// The directions the step may take: every dof, except a flat cable's
-    /// bend held at its limit with the energy pushing it further, and a
-    /// round cable's bend at its circle with the energy pushing it out,
-    /// which may only move round the circle.
-    /// Within `eps` of a limit counts as on it, and `at` is where the
-    /// cable's angles start among the joint solve's.
-    fn free_directions(&self, th: &[f64], g: &[f64], eps: f64, at: usize, out: &mut Vec<Vec<(usize, f64)>>) {
-        let l = self.th_max;
-        for k in (0..th.len()).step_by(2) {
-            if self.make.flat {
-                out.push(vec![(at + k, 1.0)]);
-                let held = (th[k + 1] >= l - eps && g[k + 1] < 0.0)
-                    || (th[k + 1] <= -l + eps && g[k + 1] > 0.0);
-                if !held {
-                    out.push(vec![(at + k + 1, 1.0)]);
-                }
-            } else {
-                let r = crate::geom::hypot2(th[k], th[k + 1]);
-                if r >= l - eps && r > 0.0 && th[k] * g[k] + th[k + 1] * g[k + 1] < 0.0 {
-                    out.push(vec![(at + k, -th[k + 1] / r), (at + k + 1, th[k] / r)]);
-                } else {
-                    out.push(vec![(at + k, 1.0)]);
-                    out.push(vec![(at + k + 1, 1.0)]);
-                }
-            }
-        }
-    }
 }
 
 /// The three cables as one solve: each cable's ends, where its angles
@@ -640,41 +530,17 @@ impl<'a> Joint<'a> {
                 let mut sink = Sink {
                     e: &mut ev.e,
                     g: &mut ev.g,
-                    h: &mut ev.h,
-                    m: if full { m } else { 0 },
                     rows: &mut ev.rows,
                 };
-                add_pair(side(i), side(k), full, &mut sink);
+                if std::env::var("STAND_NOPAIR").is_err() { add_pair(side(i), side(k), full, &mut sink); }
             }
         }
         ev
     }
 
-    fn project(&self, th: &mut [f64]) {
-        for (i, r) in self.ropes.iter().enumerate() {
-            let at = self.at[i];
-            r.project(&mut th[at..at + r.th.len()]);
-        }
-    }
-
-    /// The projected gradient's largest entry over all the angles.
-    fn projected_gradient(&self, th: &[f64], g: &[f64]) -> f64 {
-        (0..self.ropes.len()).fold(0.0, |m, i| {
-            m.max(self.ropes[i].projected_gradient(self.part(th, i), self.part(g, i)))
-        })
-    }
-
-    /// The directions the step may take, over all the angles (Bertsekas'
-    /// ε-active set: within the projected gradient's size of a limit, at
-    /// most [`ACTIVE_MOST`], counts as on it, so the band shrinks to 0 at
-    /// rest).
-    fn free_directions(&self, th: &[f64], g: &[f64]) -> Vec<Vec<(usize, f64)>> {
-        let eps = self.projected_gradient(th, g).min(ACTIVE_MOST);
-        let mut out = Vec::new();
-        for (i, r) in self.ropes.iter().enumerate() {
-            r.free_directions(self.part(th, i), self.part(g, i), eps, self.at[i], &mut out);
-        }
-        out
+    /// The gradient's largest entry over all the angles.
+    fn largest_slope(g: &[f64]) -> f64 {
+        g.iter().fold(0.0, |m, v| m.max(v.abs()))
     }
 
     /// The Newton direction over the free directions, the matrix shifted
@@ -683,65 +549,25 @@ impl<'a> Joint<'a> {
     /// itself (Marquardt's damping).
     /// With `near`, the rows within [`CONTACT_MARGIN_MM`] of touching are
     /// in the model too; without, only those that touch.
-    fn newton(&self, ev: &Eval, th: &[f64], damp: f64, near: bool) -> Option<Vec<f64>> {
-        self.newton_on(ev, th, damp, near, &ev.g)
+    fn newton(&self, ev: &Eval, damp: f64, near: bool) -> Option<Vec<f64>> {
+        self.newton_on(ev, damp, near, &ev.g)
     }
 
-    /// [`Self::newton`] with the matrix and free directions at `ev` but the
-    /// gradient `g` (the second-order correction's chord step uses the
-    /// gradient where the full step lands).
-    fn newton_on(&self, ev: &Eval, th: &[f64], damp: f64, near: bool, g: &[f64]) -> Option<Vec<f64>> {
+    /// [`Self::newton`] with the matrix at `ev` but the gradient `g` (the
+    /// second-order correction's chord step uses the gradient where the
+    /// full step lands).
+    fn newton_on(&self, ev: &Eval, damp: f64, near: bool, g: &[f64]) -> Option<Vec<f64>> {
         let _t = timer(0);
-        let m = self.m;
-        let cols = self.free_directions(th, &ev.g);
-        let c = cols.len();
-        // Where each angle lands among the free directions.
-        let mut at: Vec<Vec<(usize, f64)>> = vec![Vec::new(); m];
-        for (i, ci) in cols.iter().enumerate() {
-            for &(a, v) in ci {
-                at[a].push((i, v));
-            }
-        }
-        let mut hr = vec![0.0; c * c];
-        let mut gr = vec![0.0; c];
-        for (i, ci) in cols.iter().enumerate() {
-            gr[i] = ci.iter().map(|&(a, v)| v * g[a]).sum();
-            for (k, ck) in cols.iter().enumerate() {
-                let mut v = 0.0;
-                for &(a, va) in ci {
-                    for &(b, vb) in ck {
-                        v += va * vb * ev.h[a * m + b];
-                    }
-                }
-                hr[i * c + k] = v;
-            }
-        }
-        // A round cable's bend held on its circle moves round it: the
-        // circle's own curvature, times the push outward (the bound's
-        // multiplier), is part of the curvature along it.
-        for (i, ci) in cols.iter().enumerate() {
-            if let [(k, _), (k1, _)] = ci[..] {
-                let r = crate::geom::hypot2(th[k], th[k1]);
-                let push = -(ev.g[k] * th[k] + ev.g[k1] * th[k1]) / r;
-                hr[i * c + i] += push / r;
-            }
-        }
+        let c = self.m;
+        let mut hr = ev.h.clone();
         let scale = (0..c).fold(0.0_f64, |s, i| s.max(hr[i * c + i].abs())).max(1.0);
         for i in 0..c {
             hr[i * c + i] += damp * hr[i * c + i].abs();
         }
-        // Each contact row over the free directions.
-        let rows: Vec<(f64, f64, Vec<(usize, f64)>)> = (ev.rows.iter())
+        // The contact rows in the model.
+        let rows: Vec<(f64, f64, &[(usize, f64)])> = (ev.rows.iter())
             .filter(|r| near || r.d > 0.0)
-            .map(|r| {
-                let mut dense: Vec<(usize, f64)> = Vec::new();
-                for &(a, x) in &r.jac {
-                    for &(i, v) in &at[a] {
-                        dense.push((i, x * v));
-                    }
-                }
-                (r.w, r.d, dense)
-            })
+            .map(|r| (r.w, r.d, &r.jac[..]))
             .collect();
         // The model: hr and the gradient's other terms, plus each row
         // while its linearised depth is positive, the rows that touch
@@ -750,7 +576,7 @@ impl<'a> Joint<'a> {
         // true one, so the right side starts as −gr.
         let mut on: Vec<bool> = rows.iter().map(|r| r.1 > 0.0).collect();
         let mut mat = hr;
-        let mut rhs: Vec<f64> = gr.iter().map(|v| -v).collect();
+        let mut rhs: Vec<f64> = g.iter().map(|v| -v).collect();
         for (r, _) in rows.iter().zip(&on).filter(|(_, o)| **o) {
             outer(&mut mat, c, r.0, &r.2);
         }
@@ -766,7 +592,7 @@ impl<'a> Joint<'a> {
                     on[k] = now;
                     let sign = if now { 1.0 } else { -1.0 };
                     outer(&mut mat, c, sign * r.0, &r.2);
-                    for &(i, v) in &r.2 {
+                    for &(i, v) in r.2 {
                         rhs[i] -= sign * r.0 * r.1 * v;
                     }
                 }
@@ -775,13 +601,7 @@ impl<'a> Joint<'a> {
                 break;
             }
         }
-        let mut d = vec![0.0; m];
-        for (ci, xi) in cols.iter().zip(&x) {
-            for &(a, v) in ci {
-                d[a] += v * xi;
-            }
-        }
-        Some(d)
+        Some(x)
     }
 
     /// Whether the full Newton step `d` is below what the arithmetic can
@@ -793,8 +613,7 @@ impl<'a> Joint<'a> {
         if save > ENERGY_RESOLUTION * ev.e.abs().max(1.0) {
             return false;
         }
-        let mut t2: Vec<f64> = th.iter().zip(d).map(|(t, d)| t + d).collect();
-        self.project(&mut t2);
+        let t2: Vec<f64> = th.iter().zip(d).map(|(t, d)| t + d).collect();
         let s2: Vec<Shape> = (0..self.ropes.len())
             .map(|i| self.ropes[i].lay(self.ends[i].0, self.part(&t2, i)))
             .collect();
@@ -819,8 +638,7 @@ impl<'a> Joint<'a> {
     /// test: the energy falls by at least [`ARMIJO`] of the gradient's
     /// prediction.
     fn try_step(&self, th: &[f64], d: &[f64], ev: &Eval, alpha: f64) -> Option<(Vec<f64>, Laid)> {
-        let mut t2: Vec<f64> = th.iter().zip(d).map(|(t, d)| t + alpha * d).collect();
-        self.project(&mut t2);
+        let t2: Vec<f64> = th.iter().zip(d).map(|(t, d)| t + alpha * d).collect();
         let pred: f64 = (ev.g.iter().zip(t2.iter().zip(th))).map(|(g, (x, y))| g * (x - y)).sum();
         if pred >= 0.0 {
             return None;
@@ -837,8 +655,7 @@ impl<'a> Joint<'a> {
     /// points back where the step's linear model put them, and the step
     /// θ + αd + α²s passes if Armijo's test on `d` does.
     fn corrected(&self, th: &[f64], d: &[f64], ev: &Eval, laid: &Laid) -> Option<(Vec<f64>, Laid)> {
-        let mut t1: Vec<f64> = th.iter().zip(d).map(|(t, d)| t + d).collect();
-        self.project(&mut t1);
+        let t1: Vec<f64> = th.iter().zip(d).map(|(t, d)| t + d).collect();
         let l1 = self.lay(&t1);
         let mut s = vec![0.0; self.m];
         for (i, r) in self.ropes.iter().enumerate() {
@@ -872,8 +689,7 @@ impl<'a> Joint<'a> {
         }
         let mut alpha = 1.0;
         for _ in 0..SOC_HALVINGS {
-            let mut t2: Vec<f64> = (th.iter().zip(d.iter().zip(&s))).map(|(t, (d, s))| t + alpha * d + alpha * alpha * s).collect();
-            self.project(&mut t2);
+            let t2: Vec<f64> = (th.iter().zip(d.iter().zip(&s))).map(|(t, (d, s))| t + alpha * d + alpha * alpha * s).collect();
             let l2 = self.lay(&t2);
             let e2 = self.evaluate(&t2, &l2, false).e;
             if std::env::var("STAND_DEBUG").as_deref() == Ok("8") {
@@ -901,7 +717,7 @@ impl<'a> Joint<'a> {
         loop {
             let quiet = moves.iter().rev().take(REST_RUN).all(|v| *v <= REST_MOVE_MM);
             // The undamped step: for the rest test, and the first try.
-            let step = if (stop && quiet) || damp == 0.0 { self.newton(&ev, &th, 0.0, false) } else { None };
+            let step = if (stop && quiet) || damp == 0.0 { self.newton(&ev, 0.0, false) } else { None };
             if stop && quiet {
                 if let Some(d) = &step {
                     if self.below_resolution(&th, d, &ev, &laid.0) {
@@ -921,7 +737,7 @@ impl<'a> Joint<'a> {
             let mut found = None;
             let mut how = "plain";
             if damp == 0.0 {
-                let plain = step.clone().or_else(|| self.newton(&ev, &th, 0.0, false));
+                let plain = step.clone().or_else(|| self.newton(&ev, 0.0, false));
                 if let Some(mut d) = plain {
                     // Within the reach; the full step, then with its
                     // correction. The reach grows after one passes and is
@@ -943,7 +759,7 @@ impl<'a> Joint<'a> {
             }
             if found.is_none() { how = "damped"; }
             while found.is_none() && damp <= DAMP_MOST {
-                let d = self.newton(&ev, &th, damp, true);
+                let d = self.newton(&ev, damp, true);
                 if let Some(x) = d.and_then(|d| self.try_step(&th, &d, &ev, 1.0)) {
                     found = Some(x);
                     damp = if damp <= DAMP_LEAST { 0.0 } else { damp / DAMP_EASE };
@@ -959,12 +775,11 @@ impl<'a> Joint<'a> {
             }
             let Some((t2, l2)) = found else {
                 if std::env::var("STAND_DEBUG").is_ok() {
-                    let none = (0..12).all(|k| self.newton(&ev, &th, if k == 0 { 0.0 } else { 1e-4 * 10f64.powi(k) }, true).is_none());
+                    let none = (0..12).all(|k| self.newton(&ev, if k == 0 { 0.0 } else { 1e-4 * 10f64.powi(k) }, true).is_none());
                     eprintln!("DBG break: newton none at all damps {none}");
                     let mut a = 1e-6;
                     for _ in 0..8 {
-                        let mut t2: Vec<f64> = th.iter().zip(&ev.g).map(|(t, g)| t - a * g).collect();
-                        self.project(&mut t2);
+                        let t2: Vec<f64> = th.iter().zip(&ev.g).map(|(t, g)| t - a * g).collect();
                         let pred: f64 = (ev.g.iter().zip(t2.iter().zip(&th))).map(|(g, (x, y))| g * (x - y)).sum();
                         let e2 = self.evaluate(&t2, &self.lay(&t2), false).e;
                         eprintln!("   alpha {a:.1e} pred {pred:.3e} actual {:.3e}", e2 - ev.e);
@@ -975,11 +790,11 @@ impl<'a> Joint<'a> {
             };
             if std::env::var("STAND_DEBUG").as_deref() == Ok("2") && (used < 30 || used % 50 == 0 || (used > 300 && used < 330)) {
                 let save = step.as_ref().map(|d| -(ev.g.iter().zip(d)).map(|(g, d)| g * d).sum::<f64>()).unwrap_or(f64::NAN);
-                let nfree = self.free_directions(&th, &ev.g).len();
-                eprintln!("  it {used} {how} reach {reach:.1e} pg {:.2e} e {:.12e} save {save:.2e} damp {damp:.1e} moved {:.2e} free {nfree}", self.projected_gradient(&th, &ev.g), ev.e, moved(&laid.0, &l2.0));
+                let nfree = self.m;
+                eprintln!("  it {used} {how} reach {reach:.1e} pg {:.2e} e {:.12e} save {save:.2e} damp {damp:.1e} moved {:.2e} free {nfree}", Self::largest_slope(&ev.g), ev.e, moved(&laid.0, &l2.0));
             }
             if std::env::var("STAND_DEBUG").as_deref() == Ok("7") && used == cap {
-                if let Some(d) = self.newton(&ev, &th, 0.0, false) {
+                if let Some(d) = self.newton(&ev, 0.0, false) {
                     let gd: f64 = ev.g.iter().zip(&d).map(|(g, d)| g * d).sum();
                     let mut hd = 0.0;
                     for a in 0..self.m { for b in 0..self.m { hd += d[a] * ev.h[a * self.m + b] * d[b]; } }
@@ -1028,11 +843,11 @@ impl<'a> Joint<'a> {
             ev = self.evaluate(&th, &laid, true);
         }
         if std::env::var("STAND_DEBUG").is_ok() {
-            let d = self.newton(&ev, &th, 0.0, false).unwrap_or_default();
+            let d = self.newton(&ev, 0.0, false).unwrap_or_default();
             let save = -(ev.g.iter().zip(&d)).map(|(g, d)| g * d).sum::<f64>();
             eprintln!("DBG time newton {:?} full {:?} energy {:?} passes {}", (TIMES[0].load(std::sync::atomic::Ordering::Relaxed), COUNTS[0].load(std::sync::atomic::Ordering::Relaxed)), (TIMES[1].load(std::sync::atomic::Ordering::Relaxed), COUNTS[1].load(std::sync::atomic::Ordering::Relaxed)), (TIMES[2].load(std::sync::atomic::Ordering::Relaxed), COUNTS[2].load(std::sync::atomic::Ordering::Relaxed)), PASSES.load(std::sync::atomic::Ordering::Relaxed));
             eprintln!("DBG shifts {} last {:e}", SHIFTS.load(std::sync::atomic::Ordering::Relaxed), f64::from_bits(LASTSHIFT.load(std::sync::atomic::Ordering::Relaxed)));
-            eprintln!("DBG solve cap {cap} stop {stop}: {end:?} after {used}, e {:.6e} save {save:.3e} pg {:.3e} last {:?}", ev.e, self.projected_gradient(&th, &ev.g), moves.iter().rev().take(4).map(|v| format!("{v:.1e}")).collect::<Vec<_>>());
+            eprintln!("DBG solve cap {cap} stop {stop}: {end:?} after {used}, e {:.6e} save {save:.3e} pg {:.3e} last {:?}", ev.e, Self::largest_slope(&ev.g), moves.iter().rev().take(4).map(|v| format!("{v:.1e}")).collect::<Vec<_>>());
         }
         (th, laid.0, end, used)
     }
@@ -1196,9 +1011,6 @@ fn modified_solve(h: &[f64], g: &[f64], m: usize, least: f64) -> Option<Vec<f64>
     Some(x)
 }
 
-pub(crate) fn gn_keep(what: &str) -> bool {
-    match std::env::var("STAND_GN") { Ok(v) => !(v == "all" || v == what), Err(_) => true }
-}
 
 thread_local! { static PIVLOG: std::cell::RefCell<Vec<(usize, f64, f64, f64)>> = const { std::cell::RefCell::new(Vec::new()) }; }
 
@@ -1264,8 +1076,7 @@ mod tests {
         for (k, t) in rope.th.iter_mut().enumerate() {
             *t = 0.05 * crate::geom::sin(k as f64 * 0.7);
         }
-        let mut th = rope.th.clone();
-        rope.project(&mut th);
+        let th = rope.th.clone();
         let sh = rope.lay(a, &th);
         let near = rope.bodies(&sh, &o);
         let ev = rope.evaluate(&th, &sh, b, &near, true);
@@ -1286,11 +1097,49 @@ mod tests {
         assert!(worst <= 1.0, "worst gradient error over its allowance {worst}");
     }
 
-    /// Every term's curvature but contact's is exact (springs, gravity,
-    /// the far plug and its twist, friction): each column against a
-    /// central difference of the gradient, for a flat and a round cable.
+
+    /// The springs' and the bend limit's curvature is exact (Norm 200 on
+    /// #3144, 7642675603): each column against a central difference of
+    /// the gradient, with bends past the limit on a flat and a round cable.
     #[test]
-    fn the_curvature_is_exact_but_contacts() {
+    fn the_bend_curvature_is_exact() {
+        let s = State::SIX_DOWN;
+        for w in [Which::Tilt, Which::Microphone] {
+            let (a, _) = w.ends(&ends(&s));
+            let rope = Rope::new(w.make(), a);
+            let m = rope.th.len();
+            let th: Vec<f64> = (0..m).map(|k| 1.4 * rope.th_max * crate::geom::cos(k as f64 * 1.3)).collect();
+            let terms = |th: &[f64]| {
+                let mut ev = Eval { e: 0.0, g: vec![0.0; m], h: vec![0.0; m * m], rows: Vec::new() };
+                rope.bend_terms(th, true, &mut ev);
+                ev
+            };
+            let ev = terms(&th);
+            let past = (0..m).step_by(2).filter(|&k| {
+                if w.make().flat { th[k + 1].abs() > rope.th_max } else { crate::geom::hypot2(th[k], th[k + 1]) > rope.th_max }
+            });
+            assert!(past.count() > 0, "{w:?}: the test needs bends past the limit");
+            let h = 1e-7;
+            for k in 0..m {
+                let mut tp = th.clone();
+                tp[k] += h;
+                let mut tm = th.clone();
+                tm[k] -= h;
+                let (gp, gm) = (terms(&tp).g, terms(&tm).g);
+                for i in 0..m {
+                    let num = (gp[i] - gm[i]) / (2.0 * h);
+                    let scale = ev.h[k * m + k].abs().max(ev.h[i * m + i].abs());
+                    assert!((num - ev.h[i * m + k]).abs() <= 1e-5 * scale, "{w:?} ({i},{k}): {num} against {}", ev.h[i * m + k]);
+                }
+            }
+        }
+    }
+
+    /// The far plug's residuals (both points and a flat cable's twist)
+    /// have the slopes the step matrix uses: each against a central
+    /// difference (Norm 200 on #3144, 7642675603).
+    #[test]
+    fn the_plug_slopes_are_exact() {
         let s = State::SIX_DOWN;
         for w in [Which::Tilt, Which::Microphone] {
             let (a, b) = w.ends(&ends(&s));
@@ -1298,29 +1147,21 @@ mod tests {
             for (k, t) in rope.th.iter_mut().enumerate() {
                 *t = 0.03 * crate::geom::cos(k as f64 * 1.3);
             }
-            let sh = rope.lay(a, &rope.th);
-            rope.held = vec![(10, [sh.p[10][0] + 0.004, sh.p[10][1]]), (20, [sh.p[20][0] + 0.3, sh.p[20][1] - 0.2])];
-            let m = rope.th.len();
-            let eval = |th: &[f64]| rope.evaluate(th, &rope.lay(a, th), b, &[], true);
-            let ev = eval(&rope.th);
+            let th = rope.th.clone();
+            let (r0, jac) = rope.plug_rows(&rope.lay(a, &th), b);
             let h = 1e-6;
-            let mut worst = (0.0_f64, 0, 0);
-            for k in 0..m {
-                let mut tp = rope.th.clone();
+            for k in 0..th.len() {
+                let mut tp = th.clone();
                 tp[k] += h;
-                let mut tm = rope.th.clone();
+                let mut tm = th.clone();
                 tm[k] -= h;
-                let (gp, gm) = (eval(&tp).g, eval(&tm).g);
-                let scale = gp.iter().chain(&gm).fold(0.0_f64, |x, v| x.max(v.abs()));
-                for i in 0..m {
-                    let num = (gp[i] - gm[i]) / (2.0 * h);
-                    let err = (num - ev.h[i * m + k]).abs() / (1e-5 * num.abs() + 100.0 * scale * f64::EPSILON / h);
-                    if err > worst.0 {
-                        worst = (err, i, k);
-                    }
+                let (rp, _) = rope.plug_rows(&rope.lay(a, &tp), b);
+                let (rm, _) = rope.plug_rows(&rope.lay(a, &tm), b);
+                for q in 0..r0.len() {
+                    let num = (rp[q] - rm[q]) / (2.0 * h);
+                    assert!((num - jac[q][k]).abs() <= 1e-6 * num.abs().max(1.0), "{w:?} residual {q} angle {k}: {num} against {}", jac[q][k]);
                 }
             }
-            assert!(worst.0 <= 1.0, "{w:?}: worst curvature error over its allowance {worst:?}");
         }
     }
 
@@ -1432,53 +1273,6 @@ mod joint_tests {
         assert!(worst.0 <= 1.0, "worst gradient error over its allowance {worst:?}");
     }
 
-    /// The joint curvature, cross-cable blocks included, is the energy's:
-    /// each column of the step matrix with the touching rows' w·J Jᵀ added
-    /// against a central difference of the gradient (Norm 200 on #3144,
-    /// 7638130550). The difference step is 1e-6 rad: the plug's stiff
-    /// terms make gradient entries sums of parts near 1e9, whose rounding
-    /// over a 1e-8 step swamps the smaller cross entries (the difference
-    /// matrix itself was then unsymmetric by 0.2%).
-    #[test]
-    fn the_joint_curvature_is_exact() {
-        let mut ropes = laid();
-        for (_, r) in &mut ropes.0 {
-            r.hold();
-        }
-        let s = State::SIX_DOWN;
-        let o = obstacles(&s);
-        let j = Joint::new(&ropes, &s, &o);
-        let th = joint_angles(&ropes);
-        let m = th.len();
-        let ev = j.evaluate(&th, &j.lay(&th), true);
-        let mut hh = ev.h.clone();
-        for r in ev.rows.iter().filter(|r| r.d > 0.0) {
-            for &(a, va) in &r.jac {
-                for &(b, vb) in &r.jac {
-                    hh[a * m + b] += r.w * va * vb;
-                }
-            }
-        }
-        let h = 1e-6;
-        let mut worst = (0.0_f64, 0, 0, 0.0, 0.0);
-        for k in 0..m {
-            let mut tp = th.clone();
-            tp[k] += h;
-            let mut tm = th.clone();
-            tm[k] -= h;
-            let gp = j.evaluate(&tp, &j.lay(&tp), true).g;
-            let gm = j.evaluate(&tm, &j.lay(&tm), true).g;
-            let scale = gp.iter().fold(0.0_f64, |x, v| x.max(v.abs()));
-            for i in 0..m {
-                let num = (gp[i] - gm[i]) / (2.0 * h);
-                let err = (num - hh[i * m + k]).abs() / (1e-4 * num.abs() + 100.0 * scale * f64::EPSILON / h);
-                if err > worst.0 {
-                    worst = (err, i, k, num, hh[i * m + k]);
-                }
-            }
-        }
-        assert!(worst.0 <= 1.0, "worst curvature error over its allowance {worst:?}");
-    }
 
     /// Each contact point's depth slope, over both cables' angles for a
     /// point between two cables, against a central difference of that
@@ -1556,47 +1350,4 @@ mod joint_tests {
         assert!(a.g.iter().zip(&b.g).all(|(x, y)| x.to_bits() == y.to_bits()));
     }
 
-    /// Friction's curvature is exact: each column against a central
-    /// difference of its gradient, with three of the microphone cable's
-    /// points held.
-    #[test]
-    fn frictions_curvature_is_exact() {
-        let mut ropes = laid();
-        let s = State::SIX_DOWN;
-        let e = ends(&s);
-        let w = Which::Microphone;
-        let rope = &mut ropes.0[w as usize].1;
-        // Points held where they are, within the rounding of where they
-        // are, and past it.
-        let p = rope.shape.p.clone();
-        rope.held = vec![
-            (10, [p[10][0], p[10][1]]),
-            (20, [p[20][0] + 0.004, p[20][1] - 0.003]),
-            (30, [p[30][0] + 0.2, p[30][1] - 0.1]),
-        ];
-        let (a, _) = w.ends(&e);
-        let m = rope.th.len();
-        let fric = |th: &[f64]| {
-            let sh = rope.lay(a, th);
-            let mut ev = Eval { e: 0.0, g: vec![0.0; m], h: vec![0.0; m * m], rows: Vec::new() };
-            let mut motion = vec![[0.0; 3]; m];
-            rope.friction_terms(&sh, true, &mut ev, &mut motion);
-            ev
-        };
-        let ev = fric(&rope.th);
-        let h = 1e-7;
-        let mut worst = 0.0_f64;
-        for k in 0..m {
-            let mut tp = rope.th.clone();
-            tp[k] += h;
-            let mut tm = rope.th.clone();
-            tm[k] -= h;
-            let (gp, gm) = (fric(&tp).g, fric(&tm).g);
-            for i in 0..m {
-                let num = (gp[i] - gm[i]) / (2.0 * h);
-                worst = worst.max((num - ev.h[i * m + k]).abs() / (1.0 + num.abs()));
-            }
-        }
-        assert!(worst < 1e-4, "worst relative curvature error {worst}");
-    }
 }

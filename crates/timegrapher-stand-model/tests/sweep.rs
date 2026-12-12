@@ -85,8 +85,8 @@ fn the_sweep() {
                 fails.insert(
                     name(&s),
                     format!(
-                        "rested {:?}, gaps {:.3?}, depth {:.3?}, settle {:.4?}, nan {}",
-                        report.rested, report.plug_gap_mm, report.depth_mm, report.settle_mm, report.nan
+                        "rested {:?}, gaps {:.3?}, depth {:.3?}, settle {:.4?}, bend over {:.3?}, nan {}",
+                        report.rested, report.plug_gap_mm, report.depth_mm, report.settle_mm, report.bend_over, report.nan
                     ),
                 );
             }

@@ -17,10 +17,11 @@
 //!
 //! **A pure function of the held state** (Norm 200, #3135, Q1). The state
 //! is rounded to 0.1° first. From 6 down with both joints set, the solve
-//! walks one fixed path: rotation at tilt 0 through the 2° grid points 0,
-//! ±2, … to the last one short of the held rotation, one sub-step to it;
-//! then tilt the same way; then the tube's joint, then the cradle's; then
-//! the end settle at the held state. Each step is solved to rest within a
+//! walks one fixed path in 1° steps: rotation at tilt 0 from 0 to the
+//! held rotation, then tilt the same way, then the tube's joint, then the
+//! cradle's, each leg's last step short to land on the held angle; then
+//! the end settle at the held state. The shapes are cached at the 2° grid
+//! points of the rotation and tilt legs. Each step is solved to rest within a
 //! fixed cap ([`rest::STEP_CAP`], [`rest::HELD_CAP`]); nothing depends on time or
 //! on how the app reached the state. The rotation leg is the same for
 //! every state, so [`Solver`] keeps it as a ring of cached shapes; a
@@ -40,8 +41,11 @@ use crate::pose::{self, State};
 
 /// Points per cable.
 pub const POINTS: usize = 40;
-/// The grid the fixed path walks, tenths of a degree (2°).
+/// The grid the fixed path caches, tenths of a degree (2°).
 pub const GRID_TENTHS: i32 = 20;
+/// The fixed path's step, tenths of a degree (1°; Norm 200 on #3144,
+/// 7642675603: half the grid, so each solve meets half the change).
+pub const PATH_TENTHS: i32 = 10;
 /// A contact deeper than this, mm, pulls more microphone cable over the
 /// desk's edge (the frozen page's; the checks' surface depth).
 pub const DEEP_MM: f64 = 0.3;
@@ -410,6 +414,21 @@ impl Rope {
         self.th_max = self.seg / self.make.bend_r;
     }
 
+    /// The largest bend past the limit, as a share of the limit: a round
+    /// cable's bend magnitude, a flat cable's easy bend (0 where none is
+    /// past).
+    pub(crate) fn bend_over(&self) -> f64 {
+        let l = self.th_max;
+        (0..self.th.len()).step_by(2).fold(0.0_f64, |m, k| {
+            let bend = if self.make.flat {
+                self.th[k + 1].abs()
+            } else {
+                crate::geom::hypot2(self.th[k], self.th[k + 1])
+            };
+            m.max(bend / l - 1.0)
+        })
+    }
+
     pub(crate) fn stiffness(&self, k: usize) -> f64 {
         if self.make.flat && k.is_multiple_of(2) {
             self.kt
@@ -596,6 +615,23 @@ pub fn leg(to: i32) -> Vec<i32> {
     }
     let mut g = step;
     while g.abs() < to.abs() {
+        out.push(g);
+        g += step;
+    }
+    out.push(to);
+    out
+}
+
+/// The points the path steps through from `from` to `to` (tenths): each
+/// [`PATH_TENTHS`] on from `from`, short of `to`, then `to` itself.
+pub fn steps(from: i32, to: i32) -> Vec<i32> {
+    let step = if to < from { -PATH_TENTHS } else { PATH_TENTHS };
+    let mut out = Vec::new();
+    if to == from {
+        return out;
+    }
+    let mut g = from + step;
+    while (to - g) * step.signum() > 0 {
         out.push(g);
         g += step;
     }
@@ -809,7 +845,7 @@ struct Grid {
 
 /// The cables after grid point `g` (tenths, a multiple of the grid; 0 for
 /// the leg's start) of a leg whose grid is `up` and `down` from `start`,
-/// each grid point `g` solved with `step(ropes, g)` as needed.
+/// each path point `p` on the way solved with `step(ropes, p)` as needed.
 fn walk(start: &Ropes, up: &mut Vec<Ropes>, down: &mut Vec<Ropes>, g: i32, step: impl Fn(&mut Ropes, i32)) -> Ropes {
     if g == 0 {
         return start.clone();
@@ -819,7 +855,10 @@ fn walk(start: &Ropes, up: &mut Vec<Ropes>, down: &mut Vec<Ropes>, g: i32, step:
     let side = if sign > 0 { up } else { down };
     while side.len() < k {
         let mut r = side.last().unwrap_or(start).clone();
-        step(&mut r, sign * (side.len() as i32 + 1) * GRID_TENTHS);
+        let from = sign * side.len() as i32 * GRID_TENTHS;
+        for p in steps(from, from + sign * GRID_TENTHS) {
+            step(&mut r, p);
+        }
         side.push(r);
     }
     side[k - 1].clone()
@@ -910,8 +949,8 @@ fn held(rotation: i32, tilt: i32, tube_joint: i32, cradle_joint: i32) -> State {
 /// From the cables at the rotation grid point just short of `rot`, the
 /// last rotation sub-step to it.
 fn rotated(mut r: Ropes, rot: i32) -> Ropes {
-    if rot != 0 {
-        r.step(&held(rot, 0, 0, 0), rest::STEP_CAP);
+    for p in steps(before(rot), rot) {
+        r.step(&held(p, 0, 0, 0), rest::STEP_CAP);
     }
     r
 }
@@ -920,13 +959,13 @@ fn rotated(mut r: Ropes, rot: i32) -> Ropes {
 /// the rotation leg), the rest of the fixed path: the last tilt sub-step,
 /// the manual joints' legs, and the end settle.
 fn finish(mut r: Ropes, t: Tenths) -> Ropes {
-    if t.tilt != 0 {
-        r.step(&held(t.rotation, t.tilt, 0, 0), rest::STEP_CAP);
+    for p in steps(before(t.tilt), t.tilt) {
+        r.step(&held(t.rotation, p, 0, 0), rest::STEP_CAP);
     }
-    for g in leg(t.tube_joint) {
+    for g in steps(0, t.tube_joint) {
         r.step(&held(t.rotation, t.tilt, g, 0), rest::STEP_CAP);
     }
-    for g in leg(t.cradle_joint) {
+    for g in steps(0, t.cradle_joint) {
         r.step(&held(t.rotation, t.tilt, t.tube_joint, g), rest::STEP_CAP);
     }
     r.step(&t.state(), rest::HELD_CAP);
@@ -938,10 +977,10 @@ fn finish(mut r: Ropes, t: Tenths) -> Ropes {
 pub fn cold(s: &State) -> Option<Solved> {
     let t = Tenths::of(s)?;
     let mut r = Ropes::laid();
-    for g in leg(t.rotation) {
+    for g in steps(0, t.rotation) {
         r.step(&held(g, 0, 0, 0), rest::STEP_CAP);
     }
-    for g in leg(t.tilt).into_iter().filter(|&g| g != t.tilt) {
+    for g in steps(0, before(t.tilt)) {
         r.step(&held(t.rotation, g, 0, 0), rest::STEP_CAP);
     }
     Some(Solved {
@@ -958,6 +997,10 @@ mod tests {
     fn legs_stop_short_then_reach() {
         assert_eq!(leg(0), Vec::<i32>::new());
         assert_eq!(leg(15), vec![15]);
+        assert_eq!(steps(0, 45), vec![10, 20, 30, 40, 45]);
+        assert_eq!(steps(40, 20), vec![30, 20]);
+        assert_eq!(steps(0, -5), vec![-5]);
+        assert_eq!(steps(3, 3), Vec::<i32>::new());
         assert_eq!(leg(20), vec![20]);
         assert_eq!(leg(45), vec![20, 40, 45]);
         assert_eq!(leg(-41), vec![-20, -40, -41]);
