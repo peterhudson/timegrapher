@@ -93,6 +93,9 @@ pub(crate) struct Node {
     pub(crate) y: V3,
     pub(crate) z: V3,
     pub(crate) n: V3,
+    /// Where `y` is on the core: along (0 to 1) and across (−1 to 1).
+    pub(crate) t: f64,
+    pub(crate) u: f64,
 }
 
 /// The points that integrate max(0, c − sd)² and its slopes over the
@@ -123,6 +126,8 @@ fn rule(own: &Core, m: &Meet, c: f64, along: &[(f64, f64)], across: &[(f64, f64)
                 y,
                 z,
                 n,
+                t,
+                u,
             });
         }
     };

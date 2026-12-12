@@ -194,6 +194,16 @@ pub fn checked(cables: &Solved, faded: usize) -> Vec<&[V3]> {
         .collect()
 }
 
+/// A cable's hub count over all of its points `p` (the microphone
+/// cable's whole length, faded run included, as the sweep records it:
+/// Hugh 172 on #3144, 7651422656).
+pub fn hub_count(p: &[V3]) -> i32 {
+    let hub = hub_cut();
+    (0..p.len() - 1)
+        .map(|j| crossing(p[j], p[j + 1], &hub))
+        .sum()
+}
+
 /// The word of `cables` at `s`, the microphone cable's run from piece
 /// `faded` on left out.
 pub fn word(cables: &Solved, o: &Obstacles, faded: usize) -> Word {

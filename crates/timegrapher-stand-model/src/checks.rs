@@ -3,7 +3,7 @@
 //! check is a state the model can't show: the app offers no `Matches`
 //! for it and treats it as not known.
 
-use crate::cables::{ends, obstacles, Obstacles, Solved, Which, POINTS};
+use crate::cables::{ends, obstacles, Obstacles, Ropes, Solved, Tenths, Which, POINTS};
 use crate::contact::{self, Other};
 use crate::geom::{len, mul, sub, unit, V3};
 use crate::parts::Model;
@@ -230,4 +230,54 @@ pub fn sensitivity(cables: &Solved, faded: usize) -> [(&'static str, f64); 5] {
 /// The largest distance between matching points of `a` and `b`, mm.
 pub fn largest_move(a: &[V3], b: &[V3]) -> f64 {
     (a.iter().zip(b)).fold(0.0, |m, (p, q)| m.max(len(sub(*p, *q))))
+}
+
+/// The cables from `from` moved the normal way through the held states
+/// `path`: one path step to each, then the last one's settle; with their
+/// word. `None` for a state with an angle that is not a number.
+pub fn continued(model: &Model, from: &Ropes, path: &[State]) -> Option<(Solved, Word)> {
+    let last = *path.last()?;
+    let mut ropes = from.clone();
+    for s in path {
+        ropes.step(s, crate::rest::STEP_CAP);
+    }
+    ropes.step(&last, crate::rest::HELD_CAP);
+    let solved = Solved {
+        at: Tenths::of(&last)?,
+        ropes,
+    };
+    let mic = &solved.ropes.rope(Which::Microphone).shape.p;
+    let faded = topology::faded_from(model, &last, mic);
+    let word = topology::word(&solved, &obstacles(&last), faded);
+    Some((solved, word))
+}
+
+/// The overshoot test's excursion, degrees (Hugh 172 on #3144,
+/// 7651446417, item 3; the method, Norm 200, 7651451279, item 3).
+pub const OVERSHOOT_DEG: f64 = 2.0;
+
+/// The overshoot test on the solved held state `at`, whose word is
+/// `word`: from its cables, [`OVERSHOOT_DEG`] past it and back, the
+/// normal path steps each way, in each of four directions. The
+/// directions whose return gives another word; a stop state has none.
+/// It runs in the sweep, and the cache build runs it on every cached
+/// state.
+pub fn overshoot(model: &Model, at: &Solved, word: &Word) -> Vec<&'static str> {
+    let s = at.at.state();
+    let past = |dr: f64, dt: f64| State {
+        rotation_deg: s.rotation_deg + dr,
+        tilt_deg: s.tilt_deg + dt,
+        ..s
+    };
+    let d = OVERSHOOT_DEG;
+    [
+        ("rotation +", past(d, 0.0)),
+        ("rotation -", past(-d, 0.0)),
+        ("tilt +", past(0.0, d)),
+        ("tilt -", past(0.0, -d)),
+    ]
+    .into_iter()
+    .filter(|(_, p)| continued(model, &at.ropes, &[*p, s]).is_none_or(|(_, w)| w != *word))
+    .map(|(name, _)| name)
+    .collect()
 }

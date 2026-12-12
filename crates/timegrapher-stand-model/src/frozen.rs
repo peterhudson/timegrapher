@@ -141,14 +141,15 @@ impl Rope {
     /// a round cable's bend either way).
     fn page_limit(&self, t: &mut [f64]) {
         let l = self.th_max;
-        for k in (0..t.len()).step_by(2) {
+        for k in (0..t.len()).step_by(self.make.per()) {
             if self.make.flat {
                 t[k + 1] = t[k + 1].clamp(-l, l);
             } else {
-                let r = geom::hypot2(t[k], t[k + 1]);
+                // A round cable's two bends follow its twist.
+                let r = geom::hypot2(t[k + 1], t[k + 2]);
                 if r > l {
-                    t[k] *= l / r;
                     t[k + 1] *= l / r;
+                    t[k + 2] *= l / r;
                 }
             }
         }
@@ -169,13 +170,13 @@ impl Rope {
             }
             Misfit::Point { j, dir } => {
                 for (k, x) in jac.iter_mut().enumerate() {
-                    let jj = k / 2 + 1;
+                    let jj = s.joint(k);
                     if jj >= j {
                         break;
                     }
                     *x = cross(s.axes[k], sub(s.p[j], s.p[jj]))[dir];
                 }
-                m.min(2 * (j - 1))
+                m.min(s.upto(j - 1))
             }
             Misfit::Contact {
                 j,
@@ -191,7 +192,7 @@ impl Rope {
                 };
                 let top = if mid { j + 1 } else { j };
                 for (k, x) in jac.iter_mut().enumerate() {
-                    let jj = k / 2 + 1;
+                    let jj = s.joint(k);
                     if jj >= top {
                         break;
                     }
@@ -201,12 +202,12 @@ impl Rope {
                     *x = dot(normal, dq);
                 }
                 if let Some(arm) = arm {
-                    for (x, axis) in jac.iter_mut().zip(&s.axes).take(m.min(2 * j)) {
+                    for (x, axis) in jac.iter_mut().zip(&s.axes).take(m.min(s.upto(j))) {
                         *x -= dot(normal, cross(*axis, arm));
                     }
-                    return m.min(2 * j);
+                    return m.min(s.upto(j));
                 }
-                m.min(2 * (top - 1))
+                m.min(s.upto(top - 1))
             }
         }
     }
@@ -231,8 +232,9 @@ impl Rope {
             }
             if j <= n - 2 {
                 let torque = sub(moment, cross(s.p[j], f));
-                for k in [2 * (j - 1), 2 * (j - 1) + 1] {
-                    g[k] += dot(s.axes[k], torque);
+                let dofs = s.upto(j - 1)..s.upto(j);
+                for (gk, axis) in g[dofs.clone()].iter_mut().zip(&s.axes[dofs]) {
+                    *gk += dot(*axis, torque);
                 }
             }
         }

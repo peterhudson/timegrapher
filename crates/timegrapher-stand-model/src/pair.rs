@@ -18,11 +18,11 @@
 use crate::cables::{Rope, Shape, POINTS};
 use crate::contact::{signed_distance, Body};
 use crate::deepest::{deepest, Meet};
+use crate::friction::{Seed, Thing};
 use crate::geom::{add, cross, dot, len, mul, sub, V3};
 use crate::integral::{integrate, model_points, Node};
 use crate::rest::{
-    joint, node_curvature, pair_curvature, Deepest, Key, Mover, Row, CONTACT_MARGIN_MM,
-    CONTACT_WEIGHT,
+    node_curvature, pair_curvature, Deepest, Key, Mover, Row, CONTACT_MARGIN_MM, CONTACT_WEIGHT,
 };
 
 /// One cable of the pair: the cable, its shape and where its angles start
@@ -48,6 +48,8 @@ pub(crate) struct Sink<'a> {
     pub(crate) m: usize,
     pub(crate) rows: &'a mut Vec<Row>,
     pub(crate) deep: &'a mut Vec<Deepest>,
+    /// Every contact point, when asked ([`crate::friction`]).
+    pub(crate) seeds: Option<&'a mut Vec<Seed>>,
 }
 
 /// The pair term of cables `a` and `b`, added to `out`; with `full`, its
@@ -117,10 +119,25 @@ pub(crate) fn add_pair(a: Side, b: Side, full: bool, out: &mut Sink) {
                 (a, b, j, jj, integrate(&core_a, &on_b, c)),
                 (b, a, jj, j, integrate(&core_b, &on_a, c)),
             ];
-            for (_, _, _, _, nodes) in &halves {
+            for (on, other, k, kk, nodes) in &halves {
                 let half = 0.25 * cw * nodes.iter().map(|x| x.q * x.d * x.d).sum::<f64>();
                 *out.e += half;
                 *out.contact += half;
+                if let Some(seeds) = out.seeds.as_deref_mut() {
+                    seeds.extend(nodes.iter().map(|x| Seed {
+                        cable: on.cable,
+                        piece: *k,
+                        t: x.t,
+                        u: x.u,
+                        y: x.y,
+                        n: x.n,
+                        load: 0.5 * cw * x.q * x.d,
+                        thing: Thing::Cable {
+                            cable: other.cable,
+                            piece: *kk,
+                        },
+                    }));
+                }
             }
             if !full {
                 continue;
@@ -167,26 +184,26 @@ fn add_half(
         ty = add(ty, mul(cross(x.y, x.n), w));
         tz = add(tz, mul(cross(x.z, x.n), w));
     }
-    for q in 0..2 * k {
-        let arm = sub(ty, cross(on.s.p[joint(q)], f));
+    for q in 0..on.s.upto(k) {
+        let arm = sub(ty, cross(on.s.p[on.s.joint(q)], f));
         out.g[on.at + q] -= 0.5 * cw * dot(on.s.axes[q], arm);
     }
-    for q in 0..2 * kk {
-        let arm = sub(tz, cross(other.s.p[joint(q)], f));
+    for q in 0..other.s.upto(kk) {
+        let arm = sub(tz, cross(other.s.p[other.s.joint(q)], f));
         out.g[other.at + q] += 0.5 * cw * dot(other.s.axes[q], arm);
     }
     let movers = [
         Mover {
             s: on.s,
             at: on.at,
-            top: 2 * k,
+            top: on.s.upto(k),
             sign: -1.0,
             z: false,
         },
         Mover {
             s: other.s,
             at: other.at,
-            top: 2 * kk,
+            top: other.s.upto(kk),
             sign: 1.0,
             z: true,
         },
@@ -200,8 +217,8 @@ fn add_half(
         out.hx,
         out.m,
         0.5 * cw,
-        (on.s, on.at, 2 * k),
-        (other.s, other.at, 2 * kk),
+        (on.s, on.at, on.s.upto(k)),
+        (other.s, other.at, other.s.upto(kk)),
         &them,
         nodes,
     );
@@ -221,13 +238,13 @@ fn add_half(
 /// `nn` toward `y`: `y` moves with its piece, `z` with its own, and the
 /// distance changes by their difference along the normal (Danskin).
 fn slopes(on: &Side, k: usize, y: V3, other: &Side, kk: usize, z: V3, nn: V3) -> Vec<(usize, f64)> {
-    let mut jac = Vec::with_capacity(2 * (k + kk));
-    for c in 0..2 * k {
-        let dy = cross(on.s.axes[c], sub(y, on.s.p[joint(c)]));
+    let mut jac = Vec::with_capacity(on.s.upto(k) + other.s.upto(kk));
+    for c in 0..on.s.upto(k) {
+        let dy = cross(on.s.axes[c], sub(y, on.s.p[on.s.joint(c)]));
         jac.push((on.at + c, -dot(nn, dy)));
     }
-    for c in 0..2 * kk {
-        let dz = cross(other.s.axes[c], sub(z, other.s.p[joint(c)]));
+    for c in 0..other.s.upto(kk) {
+        let dz = cross(other.s.axes[c], sub(z, other.s.p[other.s.joint(c)]));
         jac.push((other.at + c, dot(nn, dz)));
     }
     jac
@@ -249,6 +266,7 @@ pub(crate) fn pair_energy(a: Side, b: Side) -> f64 {
             m: 0,
             rows: &mut Vec::new(),
             deep: &mut Vec::new(),
+            seeds: None,
         },
     );
     e

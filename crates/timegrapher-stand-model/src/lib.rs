@@ -25,6 +25,7 @@ pub mod checks;
 pub mod contact;
 mod deepest;
 pub mod dims;
+mod friction;
 mod frozen;
 pub mod geom;
 pub mod golden;
@@ -169,6 +170,25 @@ pub fn cable_bits(cables: &Solved) -> Vec<u8> {
     for (_, rope) in &cables.ropes.0 {
         for p in &rope.shape.p {
             for v in p {
+                out.extend_from_slice(&v.to_bits().to_le_bytes());
+            }
+        }
+        // The friction grips the next path step starts from are solver
+        // state too (Norm 200 on #3144, 7651429598), so they are hashed.
+        for g in &rope.grips {
+            out.extend_from_slice(&(g.piece as u64).to_le_bytes());
+            let held = match g.held {
+                friction::Held::Part(m) => [
+                    0,
+                    u64::from(m.level),
+                    u64::from(m.lower) * 2 + u64::from(m.cradled),
+                ],
+                friction::Held::Cable { cable, piece } => [1, cable as u64, piece as u64],
+            };
+            for v in held {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            for v in [g.t, g.u, g.load].iter().chain(&g.anchor).chain(&g.normal) {
                 out.extend_from_slice(&v.to_bits().to_le_bytes());
             }
         }

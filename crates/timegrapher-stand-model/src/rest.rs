@@ -3,22 +3,33 @@
 //! 7637319718 and 7638130550; physics forms Hugh 172, 7637406252).
 //!
 //! It minimises one smooth energy in all three cables' joint angles:
-//! - each joint's bend and twist springs;
+//! - each joint's bend and twist springs (every cable twists; the round
+//!   microphone cable's twist stiffness is its bend stiffness / 1.35,
+//!   Hugh 172, 7651446417);
 //! - gravity, 1 per mm of cable;
-//! - each far plug (both of its points) and, for a flat cable, its twist;
+//! - each far plug (both of its points) and, for a flat cable, its twist.
+//!   Each near plug, the microphone cable's at the cap included, holds
+//!   the cable's first piece exactly, its roll too: the cable is laid
+//!   from that plug's frame, which moves with its part (the cradle's,
+//!   for the cap), so the twist row Hugh 172 asked for at the cap is met
+//!   exactly rather than weighted;
 //! - contact with the parts and the desk: each piece's deepest point in
 //!   each thing near it, found exactly ([`crate::deepest`]), its depth
 //!   squared wherever it is inside;
 //! - contact between each pair of cables, one symmetric term counted once
 //!   (see [`crate::pair`]);
-//! - desk friction (see [`crate::cables::FRICTION_MU`]).
+//! - desk friction (see [`crate::cables::FRICTION_MU`]), and friction on
+//!   the parts and between the cables (see [`crate::friction`]).
 //!
 //! The bend limits are bounds: a flat cable's easy bend within ±the limit,
 //! a round cable's bend within a circle. Each iteration takes a projected
 //! Newton step (Bertsekas): the energy's full curvature for the springs,
 //! gravity and friction, its Gauss-Newton curvature for the squared terms,
 //! over the angles not held at a bound; then an Armijo search along the
-//! projected path. The solve is at rest when the Newton step on the free
+//! projected path. Every trial step must also keep the guard
+//! ([`GUARD_MOVE_MM`], [`GUARD_PAIR_MM`]; Norm 200, 7651424960 (c)) or
+//! it is shortened; a solve that can't go on within it is not at rest.
+//! The solve is at rest when the Newton step on the free
 //! angles promises to save at most [`ENERGY_RESOLUTION`] × max(|E|, 1),
 //! would move no cable point more than [`REST_MOVE_MM`], and each of the
 //! last [`REST_RUN`] accepted steps (all of them, if fewer) moved no point
@@ -30,11 +41,13 @@ use crate::cables::{
 };
 use crate::contact::{self, near_parts};
 use crate::deepest::deepest;
+use crate::friction::{self, grip_term, part_frame, piece_frame, Grip, Held, Seed, Thing};
 use crate::geom::{add, cross, dot, len, mul, sub, V3};
 use crate::integral::{integrate, model_points};
 use crate::pair::{add_pair, Side, Sink};
 use crate::pose::State;
 use crate::Obstacles;
+use std::collections::BTreeMap;
 
 /// Contact points this close to touching, mm, are in the Newton step's
 /// model (the energy has none until they touch).
@@ -76,6 +89,11 @@ pub(crate) const LIMIT_STIFFNESS: f64 = 1000.0;
 const PUSH_ROUNDS: usize = 20;
 const PUSH_DEPTH_MM: f64 = 0.1;
 const HALVINGS: usize = 40;
+/// The guard on every accepted iteration (Norm 200 on #3144,
+/// 7651424960, item 3): no cable point moves more than this, mm.
+pub const GUARD_MOVE_MM: f64 = 0.5;
+/// The guard's least distance between two cables' centre lines, mm.
+pub const GUARD_PAIR_MM: f64 = 1.0;
 /// Marquardt's damping of the Newton step: first this, raised this much
 /// while the full step fails Armijo's test, eased this much after each
 /// that passes (to none below the first), and no more than this.
@@ -145,6 +163,9 @@ pub(crate) struct Eval {
     /// multiplier's shift): its exact deepest depth, unshifted, for the
     /// augmented Lagrangian's update and stop.
     pub(crate) deep: Vec<Deepest>,
+    /// Every contact point, when asked: the next step's grips
+    /// ([`crate::friction`]).
+    pub(crate) seeds: Option<Vec<Seed>>,
 }
 
 impl Eval {
@@ -159,6 +180,7 @@ impl Eval {
             hx: vec![0.0; if full { m * m } else { 0 }],
             rows: Vec::new(),
             deep: Vec::new(),
+            seeds: None,
         }
     }
 }
@@ -198,17 +220,12 @@ pub(crate) enum Key {
 /// point with none has 0. A sorted map, so every sum runs in one order.
 pub(crate) type Push = std::collections::BTreeMap<Key, f64>;
 
-/// Each dof's joint (its pivot is that point of the chain).
-pub(crate) fn joint(a: usize) -> usize {
-    a / 2 + 1
-}
-
 /// How point `x`, carried by the chain's frame `j` (on piece `j` or at
 /// point `j` + 1), moves with each dof: dofs past the frame don't move it.
 fn motions(s: &Shape, x: V3, j: usize, out: &mut [V3]) -> usize {
-    let top = (2 * j).min(out.len());
+    let top = s.upto(j).min(out.len());
     for (a, o) in out.iter_mut().enumerate().take(top) {
-        *o = cross(s.axes[a], sub(x, s.p[joint(a)]));
+        *o = cross(s.axes[a], sub(x, s.p[s.joint(a)]));
     }
     top
 }
@@ -217,7 +234,8 @@ fn motions(s: &Shape, x: V3, j: usize, out: &mut [V3]) -> usize {
 /// c = q d (nodes not in touch left out): G = Σ c n, Ty = Σ c y × n,
 /// M = Σ c n yᵀ; S0 = Σ c C, S1 = Σ c C [y]×, S2 = Σ c [y]×ᵀ C [y]×, with
 /// `C` the distance's curvature at the node.
-struct Moments {
+#[derive(Clone, Copy)]
+pub(crate) struct Moments {
     g: V3,
     ty: V3,
     mm: [[f64; 3]; 3],
@@ -227,26 +245,32 @@ struct Moments {
 }
 
 fn moments(nodes: &[crate::integral::Node], meet: &crate::deepest::Meet) -> Moments {
+    moments_of(nodes.iter().filter(|x| x.d > 0.0).map(|x| {
+        let c = x.q * x.d;
+        let cm = crate::deepest::curvature(x.y, meet);
+        (x.y, mul(x.n, c), cm.map(|r| r.map(|v| c * v)))
+    }))
+}
+
+/// The same sums for any points `y` each with an energy whose slope over
+/// `y` is `g` and whose curvature over `y` is `h`: G = Σ g, Ty = Σ y × g,
+/// M = Σ g yᵀ; S0 = Σ h, S1 = Σ h [y]×, S2 = Σ [y]×ᵀ h [y]×.
+fn moments_of(points: impl IntoIterator<Item = (V3, V3, [[f64; 3]; 3])>) -> Moments {
     let (mut g, mut ty) = ([0.0; 3], [0.0; 3]);
     let mut mm = [[0.0; 3]; 3];
     let (mut s0, mut s1, mut s2) = ([[0.0; 3]; 3], [[0.0; 3]; 3], [[0.0; 3]; 3]);
-    for x in nodes {
-        if x.d <= 0.0 {
-            continue;
-        }
-        let c = x.q * x.d;
-        g = add(g, mul(x.n, c));
-        ty = add(ty, mul(cross(x.y, x.n), c));
-        let cm = crate::deepest::curvature(x.y, meet);
-        let yx = skew(x.y);
-        let cy = mat_mul(&cm, &yx);
-        let ycy = mat_mul(&transpose(&yx), &cy);
+    for (y, gy, hy) in points {
+        g = add(g, gy);
+        ty = add(ty, cross(y, gy));
+        let yx = skew(y);
+        let hyx = mat_mul(&hy, &yx);
+        let yhy = mat_mul(&transpose(&yx), &hyx);
         for i in 0..3 {
             for k in 0..3 {
-                mm[i][k] += c * x.n[i] * x.y[k];
-                s0[i][k] += c * cm[i][k];
-                s1[i][k] += c * cy[i][k];
-                s2[i][k] += c * ycy[i][k];
+                mm[i][k] += gy[i] * y[k];
+                s0[i][k] += hy[i][k];
+                s1[i][k] += hyx[i][k];
+                s2[i][k] += yhy[i][k];
             }
         }
     }
@@ -274,7 +298,27 @@ fn curvature_terms(
     ev: &mut Eval,
 ) {
     let m = ev.g.len();
-    let top = (2 * j).min(m);
+    let top = s.upto(j).min(m);
+    apply_moments(s, top, m, 0, -w, &moments(nodes, meet), &mut ev.hx, None);
+}
+
+/// A point's place, its energy's slope and its curvature there.
+type Point = (V3, V3, [[f64; 3]; 3]);
+
+/// Σ (g·∂²y + ∂yᵀ h ∂y) over points carried by the first `top` dofs of
+/// the chain `s`, from their sums `mo`, times `k`: the force part into
+/// `force`, the shape part into `shape` (or `force` too), each `m` wide.
+#[allow(clippy::too_many_arguments)]
+fn apply_moments(
+    s: &Shape,
+    top: usize,
+    m: usize,
+    at: usize,
+    k: f64,
+    mo: &Moments,
+    force: &mut [f64],
+    mut shape: Option<&mut [f64]>,
+) {
     let Moments {
         g,
         ty,
@@ -282,15 +326,17 @@ fn curvature_terms(
         s0,
         s1,
         s2,
-    } = moments(nodes, meet);
+    } = *mo;
     let tr = mm[0][0] + mm[1][1] + mm[2][2];
-    let alpha: Vec<V3> = (0..top).map(|a| cross(s.p[joint(a)], s.axes[a])).collect();
+    let alpha: Vec<V3> = (0..top)
+        .map(|a| cross(s.p[s.joint(a)], s.axes[a]))
+        .collect();
     let s0a: Vec<V3> = alpha.iter().map(|v| mat_vec(&s0, *v)).collect();
     let s1w: Vec<V3> = (0..top).map(|b| mat_vec(&s1, s.axes[b])).collect();
     let s1ta: Vec<V3> = alpha.iter().map(|v| mat_vec(&transpose(&s1), *v)).collect();
     let s2w: Vec<V3> = (0..top).map(|b| mat_vec(&s2, s.axes[b])).collect();
     for b in 0..top {
-        let pb = s.p[joint(b)];
+        let pb = s.p[s.joint(b)];
         let wb = s.axes[b];
         let lever = sub(ty, cross(pb, g));
         // (M − G p_bᵀ) w_b and tr M − G·p_b.
@@ -298,12 +344,20 @@ fn curvature_terms(
         let trb = tr - dot(g, pb);
         for (a, &al) in alpha.iter().enumerate().take(b + 1) {
             let wa = s.axes[a];
-            let force = dot(cross(wa, wb), lever) + dot(wa, mwb) - dot(wa, wb) * trb;
-            let shape = dot(al, s0a[b]) - dot(al, s1w[b]) - dot(wa, s1ta[b]) + dot(wa, s2w[b]);
-            let v = -w * (force + shape);
-            ev.hx[a * m + b] += v;
-            if a != b {
-                ev.hx[b * m + a] += v;
+            let fv = k * (dot(cross(wa, wb), lever) + dot(wa, mwb) - dot(wa, wb) * trb);
+            let sv = k * (dot(al, s0a[b]) - dot(al, s1w[b]) - dot(wa, s1ta[b]) + dot(wa, s2w[b]));
+            let both = |h: &mut [f64], v: f64| {
+                h[(at + a) * m + at + b] += v;
+                if a != b {
+                    h[(at + b) * m + at + a] += v;
+                }
+            };
+            match shape.as_deref_mut() {
+                Some(sh) => {
+                    both(force, fv);
+                    both(sh, sv);
+                }
+                None => both(force, fv + sv),
             }
         }
     }
@@ -326,6 +380,21 @@ pub(crate) fn pair_curvature(
     meet: &crate::deepest::Meet,
     nodes: &[crate::integral::Node],
 ) {
+    pair_apply(h, None, m, -w, a, b, &moments(nodes, meet));
+}
+
+/// Σ (g·∂²r + ∂rᵀ h ∂r) over points `y` on `a` seen from `b`'s piece (as
+/// in [`pair_curvature`]), from their sums `mo`, times `k`: the force part
+/// into `force`, the shape part into `shape` (or `force` too).
+pub(crate) fn pair_apply(
+    force: &mut [f64],
+    mut shape: Option<&mut [f64]>,
+    m: usize,
+    k: f64,
+    a: (&Shape, usize, usize),
+    b: (&Shape, usize, usize),
+    mo: &Moments,
+) {
     let Moments {
         g,
         ty,
@@ -333,7 +402,7 @@ pub(crate) fn pair_curvature(
         s0,
         s1,
         s2,
-    } = moments(nodes, meet);
+    } = *mo;
     let tr = mm[0][0] + mm[1][1] + mm[2][2];
     let s1t = transpose(&s1);
     // Each dof of either cable: (sign, ω, α = P × ω, P, place).
@@ -342,8 +411,8 @@ pub(crate) fn pair_curvature(
             (
                 1.0,
                 a.0.axes[i],
-                cross(a.0.p[joint(i)], a.0.axes[i]),
-                a.0.p[joint(i)],
+                cross(a.0.p[a.0.joint(i)], a.0.axes[i]),
+                a.0.p[a.0.joint(i)],
                 a.1 + i,
                 true,
             )
@@ -352,8 +421,8 @@ pub(crate) fn pair_curvature(
             (
                 -1.0,
                 b.0.axes[i],
-                cross(b.0.p[joint(i)], b.0.axes[i]),
-                b.0.p[joint(i)],
+                cross(b.0.p[b.0.joint(i)], b.0.axes[i]),
+                b.0.p[b.0.joint(i)],
                 b.1 + i,
                 false,
             )
@@ -367,10 +436,10 @@ pub(crate) fn pair_curvature(
             mat_vec(&s2, wq),
         );
         for &(sp, wp, ap, pp, at_p, on_a_p) in &dofs[..=q] {
-            let shape = sp * sq * (dot(ap, s0a) - dot(ap, s1w) - dot(wp, s1ta) + dot(wp, s2w));
+            let sv = sp * sq * (dot(ap, s0a) - dot(ap, s1w) - dot(wp, s1ta) + dot(wp, s2w));
             // p comes first in the order (a's dofs, then b's), so p ≤ q
             // within a cable.
-            let force = match (on_a_p, on_a_q) {
+            let fv = match (on_a_p, on_a_q) {
                 (true, true) => {
                     let lever = sub(ty, cross(pq, g));
                     let mwq = sub(mat_vec(&mm, wq), mul(g, dot(pq, wq)));
@@ -386,10 +455,18 @@ pub(crate) fn pair_curvature(
                 }
                 (false, true) => unreachable!(),
             };
-            let v = -w * (shape + force);
-            h[at_p * m + at_q] += v;
-            if at_p != at_q {
-                h[at_q * m + at_p] += v;
+            let both = |h: &mut [f64], v: f64| {
+                h[at_p * m + at_q] += v;
+                if at_p != at_q {
+                    h[at_q * m + at_p] += v;
+                }
+            };
+            match shape.as_deref_mut() {
+                Some(sh) => {
+                    both(force, k * fv);
+                    both(sh, k * sv);
+                }
+                None => both(force, k * (sv + fv)),
             }
         }
     }
@@ -461,7 +538,7 @@ pub(crate) fn node_curvature(
     for p in 0..k {
         let mp = &movers[p];
         let alpha_p: Vec<V3> = (0..mp.top)
-            .map(|i| cross(mp.s.p[joint(i)], mp.s.axes[i]))
+            .map(|i| cross(mp.s.p[mp.s.joint(i)], mp.s.axes[i]))
             .collect();
         for q in 0..k {
             let mq = &movers[q];
@@ -469,7 +546,7 @@ pub(crate) fn node_curvature(
             let bt = transpose(&b[q]);
             let (v1, v2): (Vec<V3>, Vec<V3>) = (0..mq.top)
                 .map(|e| {
-                    let (we, ae) = (mq.s.axes[e], cross(mq.s.p[joint(e)], mq.s.axes[e]));
+                    let (we, ae) = (mq.s.axes[e], cross(mq.s.p[mq.s.joint(e)], mq.s.axes[e]));
                     (
                         add(mat_vec(&a[p * k + q], we), mat_vec(&b[p], ae)),
                         add(mat_vec(&bt, we), mat_vec(&c, ae)),
@@ -528,9 +605,26 @@ impl Rope {
 
     /// The energy at angles `th` (laid from `a` as `s`), with the gradient
     /// and step matrix when `full`.
+    #[cfg(test)]
     fn evaluate(&self, th: &[f64], s: &Shape, b: End, near: &[contact::Near], full: bool) -> Eval {
+        self.evaluate_seeding(th, s, b, near, full, false)
+    }
+
+    /// [`Self::evaluate`], with every contact point's seed when `seed`.
+    fn evaluate_seeding(
+        &self,
+        th: &[f64],
+        s: &Shape,
+        b: End,
+        near: &[contact::Near],
+        full: bool,
+        seed: bool,
+    ) -> Eval {
         let m = th.len();
         let mut ev = Eval::new(m, full);
+        if seed {
+            ev.seeds = Some(Vec::new());
+        }
         self.bend_terms(th, full, &mut ev);
         // Gravity: 1 per mm, so each point past the plug's first piece
         // weighs one piece's length.
@@ -558,9 +652,9 @@ impl Rope {
             let b2 = add(b.at, mul(b.out, self.seg));
             for (j, target) in [(n - 1, b.at), (n - 2, b2)] {
                 let q = mul(sub(s.p[j], target), w);
-                let top = (2 * (j - 1)).min(m);
+                let top = s.upto(j - 1).min(m);
                 for bb in 0..top {
-                    let sb = sub(s.p[j], s.p[joint(bb)]);
+                    let sb = sub(s.p[j], s.p[s.joint(bb)]);
                     for a in 0..=bb {
                         let (wa, wb) = (s.axes[a], s.axes[bb]);
                         let t = add(cross(cross(wa, wb), sb), cross(wb, cross(wa, sb)));
@@ -614,7 +708,7 @@ impl Rope {
         // flat cable's easy bend), k_lim = LIMIT_STIFFNESS · kb / θ_max.
         let l = self.th_max;
         let kl = LIMIT_STIFFNESS * self.kb / l;
-        for k in (0..m).step_by(2) {
+        for k in (0..m).step_by(self.make.per()) {
             if self.make.flat {
                 let t = th[k + 1];
                 let over = t.abs() - l;
@@ -626,6 +720,8 @@ impl Rope {
                     }
                 }
             } else {
+                // A round cable's two bends follow its twist.
+                let k = k + 1;
                 let r = crate::geom::hypot2(th[k], th[k + 1]);
                 let over = r - l;
                 if over > 0.0 {
@@ -687,7 +783,7 @@ impl Rope {
         }
         let q = self.seg;
         let lever = |b: usize| {
-            let jb = joint(b);
+            let jb = s.joint(b);
             sub(tail[jb + 1], mul(s.p[jb], (n - 1 - jb) as f64))
         };
         for b in 0..m {
@@ -757,6 +853,18 @@ impl Rope {
                 let c = 0.5 * cw * nodes.iter().map(|x| x.q * x.d * x.d).sum::<f64>();
                 ev.e += c;
                 ev.contact += c;
+                if let (Some(seeds), true) = (ev.seeds.as_mut(), q.id != 0) {
+                    seeds.extend(nodes.iter().map(|x| Seed {
+                        cable: 0,
+                        piece: j,
+                        t: x.t,
+                        u: x.u,
+                        y: x.y,
+                        n: x.n,
+                        load: cw * x.q * x.d,
+                        thing: Thing::Part(q.id),
+                    }));
+                }
                 if !full {
                     continue;
                 }
@@ -768,8 +876,8 @@ impl Rope {
                     f = add(f, mul(x.n, k));
                     t = add(t, mul(cross(x.y, x.n), k));
                 }
-                for a in 0..(2 * j).min(motion.len()) {
-                    let arm = sub(t, cross(s.p[joint(a)], f));
+                for a in 0..s.upto(j).min(motion.len()) {
+                    let arm = sub(t, cross(s.p[s.joint(a)], f));
                     ev.g[a] -= cw * dot(s.axes[a], arm);
                 }
                 curvature_terms(s, j, cw, &q.meet, &nodes, ev);
@@ -781,7 +889,7 @@ impl Rope {
                     &[Mover {
                         s,
                         at: 0,
-                        top: (2 * j).min(m),
+                        top: s.upto(j).min(m),
                         sign: -1.0,
                         z: false,
                     }],
@@ -870,6 +978,15 @@ struct Joint<'a> {
     o: &'a Obstacles,
     /// The undamped steps that fell back to the step matrix.
     fallbacks: std::cell::Cell<usize>,
+    /// What the guard did over this solve.
+    guards: std::cell::Cell<crate::cables::Guards>,
+    /// The state the parts stand at.
+    st: State,
+    /// Each cable's grips ([`crate::friction`]), a part's anchor and
+    /// normal already in the world at `st`.
+    grips: Vec<Vec<Grip>>,
+    /// Whether the evaluation gathers contact seeds.
+    seed: std::cell::Cell<bool>,
 }
 
 /// The cables' shapes and the things near each.
@@ -893,6 +1010,26 @@ impl<'a> Joint<'a> {
             m,
             o,
             fallbacks: std::cell::Cell::new(0),
+            guards: std::cell::Cell::new(crate::cables::Guards::default()),
+            st: *st,
+            grips: (ropes.0.iter())
+                .map(|(_, r)| {
+                    (r.grips.iter())
+                        .map(|g| match g.held {
+                            Held::Part(mv) => {
+                                let f = part_frame(mv, st);
+                                Grip {
+                                    anchor: friction::world(&f, g.anchor),
+                                    normal: friction::world_dir(&f, g.normal),
+                                    ..*g
+                                }
+                            }
+                            Held::Cable { .. } => *g,
+                        })
+                        .collect()
+                })
+                .collect(),
+            seed: std::cell::Cell::new(false),
         }
     }
 
@@ -915,10 +1052,24 @@ impl<'a> Joint<'a> {
     fn evaluate(&self, th: &[f64], (shapes, near): &Laid, full: bool) -> Eval {
         let m = self.m;
         let mut ev = Eval::new(m, full);
+        let seed = self.seed.get();
+        if seed {
+            ev.seeds = Some(Vec::new());
+        }
         for (i, r) in self.ropes.iter().enumerate() {
-            let one = r.evaluate(self.part(th, i), &shapes[i], self.ends[i].1, &near[i], full);
+            let (th_i, b) = (self.part(th, i), self.ends[i].1);
+            let one = r.evaluate_seeding(th_i, &shapes[i], b, &near[i], full, seed);
             ev.e += one.e;
             ev.contact += one.contact;
+            if let (Some(all), Some(mine)) = (ev.seeds.as_mut(), one.seeds) {
+                all.extend(mine.into_iter().map(|x| Seed { cable: i, ..x }));
+            }
+            // Every contact's exact deepest depth, for the guard on every
+            // trial step as well as the multipliers.
+            for mut d in one.deep {
+                d.cable = i;
+                ev.deep.push(d);
+            }
             if full {
                 let at = self.at[i];
                 for mut row in one.rows {
@@ -927,10 +1078,6 @@ impl<'a> Joint<'a> {
                     }
                     row.cable = i;
                     ev.rows.push(row);
-                }
-                for mut d in one.deep {
-                    d.cable = i;
-                    ev.deep.push(d);
                 }
                 let (k, at) = (one.g.len(), self.at[i]);
                 for a in 0..k {
@@ -959,6 +1106,7 @@ impl<'a> Joint<'a> {
                     m,
                     rows: &mut ev.rows,
                     deep: &mut ev.deep,
+                    seeds: ev.seeds.as_mut(),
                 };
                 add_pair(side(i), side(k), full, &mut sink);
             }
@@ -976,7 +1124,101 @@ impl<'a> Joint<'a> {
                 ev.e -= lam * lam / (2.0 * w);
             }
         }
+        self.friction(shapes, full, &mut ev);
         ev
+    }
+
+    /// Every grip's friction ([`crate::friction`]), with its slope and
+    /// exact curvature: over the cable's own angles for a part's grip, over
+    /// both cables' for another cable's. The curvature's shape part (the
+    /// slide's own) goes into the step matrix, its force part into the
+    /// exact part.
+    fn friction(&self, shapes: &[Shape], full: bool, ev: &mut Eval) {
+        let m = self.m;
+        for (i, grips) in self.grips.iter().enumerate() {
+            let (s, at) = (&shapes[i], self.at[i]);
+            let make = self.ropes[i].make;
+            let mut groups: BTreeMap<(usize, usize, usize), Vec<Point>> = BTreeMap::new();
+            for g in grips {
+                let x = make.core(s, g.piece).at(g.t, g.u);
+                let (a, n, key) = match g.held {
+                    Held::Part(_) => (g.anchor, g.normal, (g.piece, usize::MAX, 0)),
+                    Held::Cable { cable, piece } => {
+                        let f = piece_frame(&shapes[cable], piece);
+                        (
+                            friction::world(&f, g.anchor),
+                            friction::world_dir(&f, g.normal),
+                            (g.piece, cable, piece),
+                        )
+                    }
+                };
+                let (e, gy, hy) = grip_term(x, a, n, g.load);
+                ev.e += e;
+                if full {
+                    groups.entry(key).or_default().push((x, gy, hy));
+                }
+            }
+            for ((j, cable, piece), pts) in groups {
+                let mo = moments_of(pts);
+                let top = s.upto(j).min(self.ropes[i].th.len());
+                for a in 0..top {
+                    let arm = sub(mo.ty, cross(s.p[s.joint(a)], mo.g));
+                    ev.g[at + a] += dot(s.axes[a], arm);
+                }
+                if cable == usize::MAX {
+                    apply_moments(s, top, m, at, 1.0, &mo, &mut ev.hx, Some(&mut ev.h));
+                } else {
+                    let (sb, atb) = (&shapes[cable], self.at[cable]);
+                    let topb = sb.upto(piece).min(self.ropes[cable].th.len());
+                    for c in 0..topb {
+                        let arm = sub(mo.ty, cross(sb.p[sb.joint(c)], mo.g));
+                        ev.g[atb + c] -= dot(sb.axes[c], arm);
+                    }
+                    pair_apply(
+                        &mut ev.hx,
+                        Some(&mut ev.h),
+                        m,
+                        1.0,
+                        (s, at, top),
+                        (sb, atb, topb),
+                        &mo,
+                    );
+                }
+            }
+        }
+    }
+
+    /// The grips the cables would take now ([`crate::friction`]): each
+    /// contact point's material point, anchored in the touched thing's own
+    /// frame, with its normal and load.
+    fn grips_now(&self, th: &[f64]) -> Vec<Vec<Grip>> {
+        self.seed.set(true);
+        let laid = self.lay(th);
+        let ev = self.evaluate(th, &laid, false);
+        self.seed.set(false);
+        let mut out = vec![Vec::new(); self.ropes.len()];
+        for x in ev.seeds.unwrap_or_default() {
+            let (held, f) = match x.thing {
+                Thing::Part(id) => match self.o.moves_of(id) {
+                    Some(mv) => (Held::Part(mv), part_frame(mv, &self.st)),
+                    None => continue,
+                },
+                Thing::Cable { cable, piece } => (
+                    Held::Cable { cable, piece },
+                    piece_frame(&laid.0[cable], piece),
+                ),
+            };
+            out[x.cable].push(Grip {
+                piece: x.piece,
+                t: x.t,
+                u: x.u,
+                held,
+                anchor: friction::local(&f, x.y),
+                normal: friction::local_dir(&f, x.n),
+                load: x.load,
+            });
+        }
+        out
     }
 
     /// The Newton direction over the free directions, the matrix shifted
@@ -1089,10 +1331,10 @@ impl<'a> Joint<'a> {
     /// An Armijo search along the projected path θ + α d, α = 1, ½, ¼, …:
     /// the first α whose energy falls by at least [`ARMIJO`] of the
     /// gradient's prediction.
-    fn search(&self, th: &[f64], d: &[f64], ev: &Eval) -> Option<(Vec<f64>, Laid)> {
+    fn search(&self, th: &[f64], d: &[f64], ev: &Eval, laid: &Laid) -> Option<(Vec<f64>, Laid)> {
         let mut alpha = 1.0;
         for _ in 0..HALVINGS {
-            if let Some(x) = self.try_step(th, d, ev, alpha) {
+            if let Some(x) = self.try_step(th, d, ev, alpha, laid) {
                 return Some(x);
             }
             alpha *= 0.5;
@@ -1103,7 +1345,14 @@ impl<'a> Joint<'a> {
     /// The step θ + α d put back within the limits, if it passes Armijo's
     /// test: the energy falls by at least [`ARMIJO`] of the gradient's
     /// prediction.
-    fn try_step(&self, th: &[f64], d: &[f64], ev: &Eval, alpha: f64) -> Option<(Vec<f64>, Laid)> {
+    fn try_step(
+        &self,
+        th: &[f64],
+        d: &[f64],
+        ev: &Eval,
+        alpha: f64,
+        laid: &Laid,
+    ) -> Option<(Vec<f64>, Laid)> {
         let t2: Vec<f64> = th.iter().zip(d).map(|(t, d)| t + alpha * d).collect();
         let pred: f64 = (ev.g.iter().zip(t2.iter().zip(th)))
             .map(|(g, (x, y))| g * (x - y))
@@ -1111,9 +1360,10 @@ impl<'a> Joint<'a> {
         if pred >= 0.0 {
             return None;
         }
-        let laid = self.lay(&t2);
-        let e2 = self.evaluate(&t2, &laid, false).e;
-        (e2 <= ev.e + ARMIJO * pred).then_some((t2, laid))
+        let l2 = self.lay(&t2);
+        let e2 = self.evaluate(&t2, &l2, false);
+        (e2.e <= ev.e + ARMIJO * pred && self.keeps_guard(laid, &ev.deep, &l2, &e2.deep))
+            .then_some((t2, l2))
     }
 
     /// The full step `d` with its second-order correction (Maratos'
@@ -1169,8 +1419,9 @@ impl<'a> Joint<'a> {
                 .map(|(t, (d, s))| t + alpha * d + alpha * alpha * s)
                 .collect();
             let l2 = self.lay(&t2);
-            let e2 = self.evaluate(&t2, &l2, false).e;
-            if e2 <= ev.e + ARMIJO * alpha * gd {
+            let e2 = self.evaluate(&t2, &l2, false);
+            if e2.e <= ev.e + ARMIJO * alpha * gd && self.keeps_guard(laid, &ev.deep, &l2, &e2.deep)
+            {
                 return Some((t2, l2));
             }
             alpha *= 0.5;
@@ -1181,10 +1432,16 @@ impl<'a> Joint<'a> {
     /// The step damped more until its full step passes Armijo's test (the
     /// damping eased after one does), and failing all, a search down the
     /// gradient.
-    fn damped(&self, th: &[f64], ev: &Eval, damp: &mut f64) -> Option<(Vec<f64>, Laid)> {
+    fn damped(
+        &self,
+        th: &[f64],
+        ev: &Eval,
+        damp: &mut f64,
+        laid: &Laid,
+    ) -> Option<(Vec<f64>, Laid)> {
         while *damp <= DAMP_MOST {
             let d = self.newton(ev, *damp, true);
-            if let Some(x) = d.and_then(|d| self.try_step(th, &d, ev, 1.0)) {
+            if let Some(x) = d.and_then(|d| self.try_step(th, &d, ev, 1.0, laid)) {
                 *damp = if *damp <= DAMP_LEAST {
                     0.0
                 } else {
@@ -1200,7 +1457,46 @@ impl<'a> Joint<'a> {
         }
         *damp = DAMP_LEAST;
         let down: Vec<f64> = ev.g.iter().map(|v| -v).collect();
-        self.search(th, &down, ev)
+        self.search(th, &down, ev, laid)
+    }
+
+    /// Each guard's excess at the contacts `deep`: a piece's exact deepest
+    /// point into a part past the cable's radius (its centre line inside
+    /// the part), and two cables' centre lines closer than
+    /// [`GUARD_PAIR_MM`]; only those past, mm.
+    fn excess(&self, deep: &[Deepest]) -> BTreeMap<(usize, Key), f64> {
+        let r = |i: usize| self.ropes[i].make.radius();
+        (deep.iter())
+            .filter_map(|x| {
+                let limit = match x.key {
+                    Key::Part { .. } => r(x.cable),
+                    Key::Cable { other, .. } => r(x.cable) + r(usize::from(other)) - GUARD_PAIR_MM,
+                };
+                (x.d > limit).then_some(((x.cable, x.key), x.d - limit))
+            })
+            .collect()
+    }
+
+    /// Whether the trial `l2`, whose contacts' exact deepest depths are
+    /// `deep`, keeps the guard from the cables `laid`, whose are `before`
+    /// (Norm 200 on #3144, 7651424960 (c)): no cable point moves more than
+    /// [`GUARD_MOVE_MM`], and no centre line goes into a part or within
+    /// [`GUARD_PAIR_MM`] of another cable's, or deeper than it already was
+    /// (a part can carry a cable's centre line in as the state moves on;
+    /// the solve may not take it further). A trial that breaks it is
+    /// rejected and the step shortened, as for Armijo's test.
+    fn keeps_guard(&self, laid: &Laid, before: &[Deepest], l2: &Laid, deep: &[Deepest]) -> bool {
+        if moved(&laid.0, &l2.0) > GUARD_MOVE_MM {
+            self.guards.set(self.guards.get().count(true, false));
+            return false;
+        }
+        let was = self.excess(before);
+        let deeper =
+            (self.excess(deep).iter()).any(|(k, x)| *x > was.get(k).copied().unwrap_or(0.0));
+        if deeper {
+            self.guards.set(self.guards.get().count(false, true));
+        }
+        !deeper
     }
 
     /// From the cables' present angles, the rest solve within `cap`
@@ -1253,6 +1549,7 @@ impl<'a> Joint<'a> {
                 break;
             }
             used += 1;
+            let guards_then = self.guards.get();
             // The Newton step: undamped, first on the contacts that touch,
             // then with those near touching too; then damped more until its
             // full step passes Armijo's test, and less after each that
@@ -1267,7 +1564,7 @@ impl<'a> Joint<'a> {
                     let big = d.iter().fold(0.0_f64, |x, v| x.max(v.abs()));
                     let f = (reach / big).min(1.0);
                     d.iter_mut().for_each(|v| *v *= f);
-                    found = self.try_step(&th, &d, &ev, 1.0);
+                    found = self.try_step(&th, &d, &ev, 1.0, &laid);
                     if found.is_none() {
                         found = self.corrected(&th, &d, &ev, &laid);
                     }
@@ -1279,9 +1576,10 @@ impl<'a> Joint<'a> {
                 }
             }
             if found.is_none() {
-                found = self.damped(&th, &ev, &mut damp);
+                found = self.damped(&th, &ev, &mut damp, &laid);
             }
             let Some((t2, l2)) = found else {
+                let broke = self.guards.get() != guards_then;
                 // No step lowers the energy because none can: the full step
                 // is below what the arithmetic resolves. The iteration
                 // moves nothing, and the rest test decides.
@@ -1291,6 +1589,11 @@ impl<'a> Joint<'a> {
                         damp = 0.0;
                         continue;
                     }
+                }
+                // A solve that can't go on within the guard: the state
+                // can't be shown.
+                if broke {
+                    self.guards.set(self.guards.get().stuck());
                 }
                 break;
             };
@@ -1308,6 +1611,26 @@ fn moved(a: &[Shape], b: &[Shape]) -> f64 {
     (a.iter().zip(b))
         .flat_map(|(x, y)| x.p.iter().zip(&y.p))
         .fold(0.0_f64, |m, (p, q)| m.max(len(sub(*p, *q))))
+}
+
+/// Each cable takes its grips for the next path step from its contacts
+/// as they stand, at the state it was last solved at (none before its
+/// first solve).
+pub(crate) fn take_grips(ropes: &mut Ropes) {
+    let Some(st) = ropes.0.first().and_then(|(_, r)| r.at) else {
+        return;
+    };
+    let o = obstacles(&st);
+    let grips = {
+        let j = Joint::new(ropes, &st, &o);
+        let th: Vec<f64> = (ropes.0.iter())
+            .flat_map(|(_, r)| r.th.iter().copied())
+            .collect();
+        j.grips_now(&th)
+    };
+    for ((_, r), g) in ropes.0.iter_mut().zip(grips) {
+        r.grips = g;
+    }
 }
 
 /// The contact integrals' share of the energy of the cables as they
@@ -1351,9 +1674,10 @@ pub(crate) fn rest(ropes: &mut Ropes, st: &State, cap: usize, until: Until) -> (
             } else {
                 Vec::new()
             };
-            let n = j.fallbacks.get();
+            let (n, g) = (j.fallbacks.get(), j.guards.get());
             for (_, r) in &mut ropes.0 {
                 r.fallbacks.add(n);
+                r.guards.add(g);
             }
             (th, shapes, ended, used, deep)
         };
@@ -1364,6 +1688,7 @@ pub(crate) fn rest(ropes: &mut Ropes, st: &State, cap: usize, until: Until) -> (
             rope.th = th[at..at + k].to_vec();
             at += k;
             rope.att = sub(rope.far(*which, &e).at, shape.p[POINTS - 1]);
+            rope.at = Some(*st);
             rope.shape = shape;
             rope.shaped = true;
         }
@@ -1555,37 +1880,39 @@ mod tests {
     use crate::pose::State;
 
     /// The gradient is the energy's: each entry against a central
-    /// difference, at a bent cable touching the stand.
+    /// difference, at a bent cable touching the stand; a flat cable and
+    /// the round one with its twist joints (Hugh 172 on #3144, 7651446417).
     #[test]
     fn the_gradient_is_the_energys() {
         let s = State::SIX_DOWN;
         let e = ends(&s);
         let o = obstacles(&s);
-        let w = Which::Controller;
-        let (a, b) = w.ends(&e);
-        let mut rope = Rope::new(w.make(), a);
-        for (k, t) in rope.th.iter_mut().enumerate() {
-            *t = 0.05 * crate::geom::sin(k as f64 * 0.7);
+        for w in [Which::Controller, Which::Microphone] {
+            let (a, b) = w.ends(&e);
+            let mut rope = Rope::new(w.make(), a);
+            for (k, t) in rope.th.iter_mut().enumerate() {
+                *t = 0.05 * crate::geom::sin(k as f64 * 0.7);
+            }
+            let th = rope.th.clone();
+            let sh = rope.lay(a, &th);
+            let near = rope.bodies(&sh, &o);
+            let ev = rope.evaluate(&th, &sh, b, &near, true);
+            let h = RICHARDSON_STEP;
+            let mut worst = 0.0_f64;
+            for k in 0..th.len() {
+                let num = richardson(h, |x| {
+                    let mut t = th.clone();
+                    t[k] += x;
+                    rope.evaluate(&t, &rope.lay(a, &t), b, &near, false).e
+                });
+                let floor = 100.0 * ev.e.abs() * f64::EPSILON / h;
+                worst = worst.max((num - ev.g[k]).abs() / (1e-5 * num.abs() + floor));
+            }
+            assert!(
+                worst <= 1.0,
+                "{w:?}: worst gradient error over its allowance {worst}"
+            );
         }
-        let th = rope.th.clone();
-        let sh = rope.lay(a, &th);
-        let near = rope.bodies(&sh, &o);
-        let ev = rope.evaluate(&th, &sh, b, &near, true);
-        let h = RICHARDSON_STEP;
-        let mut worst = 0.0_f64;
-        for k in 0..th.len() {
-            let num = richardson(h, |x| {
-                let mut t = th.clone();
-                t[k] += x;
-                rope.evaluate(&t, &rope.lay(a, &t), b, &near, false).e
-            });
-            let floor = 100.0 * ev.e.abs() * f64::EPSILON / h;
-            worst = worst.max((num - ev.g[k]).abs() / (1e-5 * num.abs() + floor));
-        }
-        assert!(
-            worst <= 1.0,
-            "worst gradient error over its allowance {worst}"
-        );
     }
 
     /// The springs' and the bend limit's curvature is exact (Norm 200 on
@@ -1607,11 +1934,11 @@ mod tests {
                 ev
             };
             let ev = terms(&th);
-            let past = (0..m).step_by(2).filter(|&k| {
+            let past = (0..m).step_by(w.make().per()).filter(|&k| {
                 if w.make().flat {
                     th[k + 1].abs() > rope.th_max
                 } else {
-                    crate::geom::hypot2(th[k], th[k + 1]) > rope.th_max
+                    crate::geom::hypot2(th[k + 1], th[k + 2]) > rope.th_max
                 }
             });
             assert!(
@@ -1735,6 +2062,7 @@ mod tests {
                 hx: Vec::new(),
                 rows: Vec::new(),
                 deep: Vec::new(),
+                seeds: None,
             };
             rope.gravity(&sh, &mut ev);
             ev
@@ -1769,6 +2097,14 @@ mod joint_tests {
         let mut r = Ropes::page_laid();
         rest(&mut r, &s, 60, Until::Count);
         r
+    }
+
+    /// The cables at rest at 6 down, as the solver's path starts: all
+    /// three pairs touching. Since the microphone cable took its twist
+    /// (Hugh 172, 7651446417) the cables after [`laid`]'s 60 iterations no
+    /// longer touch, so the tests between cables start from here.
+    fn rested() -> Ropes {
+        Ropes::laid()
     }
 
     /// The parts' contact matrix is its energy's exact curvature: its
@@ -1860,13 +2196,98 @@ mod joint_tests {
         });
     }
 
+    /// Friction on the parts and between the cables ([`crate::friction`];
+    /// Norm 200 on #3144, 7651429598, item 3): with the grips taken at 6
+    /// down and the angles then moved a little (some slides within the
+    /// rounding, some past it), the slope is the energy's and the whole
+    /// matrix is the slope's change.
+    #[test]
+    fn the_friction_slope_and_matrix_are_exact() {
+        let mut ropes = laid();
+        take_grips(&mut ropes);
+        let parts = ropes.0.iter().flat_map(|(_, r)| &r.grips);
+        assert!(
+            parts.filter(|g| matches!(g.held, Held::Part(_))).count() > 0,
+            "the test needs a grip on a part"
+        );
+        let mut k = 0.0_f64;
+        for (_, r) in &mut ropes.0 {
+            for t in &mut r.th {
+                k += 1.0;
+                *t += 1e-3 * crate::geom::sin(k * 1.7);
+            }
+            r.push.clear();
+            // Every other grip's anchor moved 0.03 mm along each axis, so
+            // some slides lie past the rounding width and some within.
+            for g in r.grips.iter_mut().step_by(2) {
+                g.anchor = [g.anchor[0] + 0.03, g.anchor[1] + 0.03, g.anchor[2] + 0.03];
+            }
+        }
+        let s = State::SIX_DOWN;
+        let o = obstacles(&s);
+        let th = joint_angles(&ropes);
+        let slides: Vec<Vec<f64>> = {
+            let j = Joint::new(&ropes, &s, &o);
+            let (shapes, _) = j.lay(&th);
+            (j.grips.iter().enumerate())
+                .map(|(i, grips)| {
+                    (grips.iter())
+                        .map(|g| {
+                            let x = j.ropes[i].make.core(&shapes[i], g.piece).at(g.t, g.u);
+                            let (a, n) = match g.held {
+                                Held::Part(_) => (g.anchor, g.normal),
+                                Held::Cable { cable, piece } => {
+                                    let f = piece_frame(&shapes[cable], piece);
+                                    (
+                                        friction::world(&f, g.anchor),
+                                        friction::world_dir(&f, g.normal),
+                                    )
+                                }
+                            };
+                            let v = sub(x, a);
+                            let vt = sub(v, mul(n, dot(v, n)));
+                            dot(vt, vt).sqrt()
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        // A grip within 2e-3 mm of the rounding's kink (slide ε) is left
+        // out: the curvature jumps there, and no difference can match it.
+        let eps = crate::cables::FRICTION_ROUNDING_MM;
+        let (mut within, mut past) = (0, 0);
+        for ((_, r), d) in ropes.0.iter_mut().zip(&slides) {
+            let mut k = d.iter();
+            r.grips
+                .retain(|_| k.next().is_some_and(|d| (d - eps).abs() > 2e-3));
+            within += d.iter().filter(|d| **d < eps - 2e-3).count();
+            past += d.iter().filter(|d| **d > eps + 2e-3).count();
+        }
+        let j = Joint::new(&ropes, &s, &o);
+        let laid0 = j.lay(&th);
+        assert!(
+            within > 0 && past > 0,
+            "slides within {within}, past {past}"
+        );
+        gradient_matches(&ropes);
+        let ev = j.evaluate(&th, &laid0, true);
+        let m = th.len();
+        let mut mat: Vec<f64> = ev.h.iter().zip(&ev.hx).map(|(a, b)| a + b).collect();
+        for r in ev.rows.iter().filter(|r| r.d > 0.0 && !r.coarse) {
+            outer(&mut mat, m, r.w, &r.jac);
+        }
+        matrix_matches(&th, &mat, |t| {
+            j.evaluate(t, &(j.lay(t).0, laid0.1.clone()), true).g
+        });
+    }
+
     /// The pair term's exact part (its nodes' w q Jᵀ J and their force over
     /// the second change of the point seen from the other piece) is its
     /// energy's curvature, with every pair of pieces near touching carrying
     /// a multiplier so that the cables press on each other.
     #[test]
     fn the_pair_curvature_is_exact() {
-        let mut ropes = laid();
+        let mut ropes = rested();
         let s = State::SIX_DOWN;
         let o = obstacles(&s);
         let rows = {
@@ -1912,6 +2333,7 @@ mod joint_tests {
                             m,
                             rows: &mut rows,
                             deep: &mut deep,
+                            seeds: None,
                         },
                     );
                 }
@@ -1983,7 +2405,7 @@ mod joint_tests {
     /// slope alike, for the parts and between cables.
     #[test]
     fn the_gradient_holds_with_multipliers() {
-        let mut ropes = laid();
+        let mut ropes = rested();
         let s = State::SIX_DOWN;
         let o = obstacles(&s);
         let rows = {
@@ -2044,7 +2466,12 @@ mod joint_tests {
     /// joint energy is the same bits each time (one fixed order).
     #[test]
     fn the_pair_term_is_symmetric_and_fixed() {
-        let ropes = laid();
+        // The multipliers are each cable's own, keyed by its pieces, so
+        // the plain penalty is the term that must be the same swapped.
+        let mut ropes = rested();
+        for (_, r) in &mut ropes.0 {
+            r.push.clear();
+        }
         let s = State::SIX_DOWN;
         let o = obstacles(&s);
         let j = Joint::new(&ropes, &s, &o);

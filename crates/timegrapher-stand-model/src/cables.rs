@@ -82,6 +82,44 @@ impl Fallbacks {
     }
 }
 
+/// What the guard on every accepted iteration did (Norm 200 on #3144,
+/// 7651424960, item 3), over a solve or a path's solves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Guards {
+    /// Trial steps rejected (and the step shortened) for moving a cable
+    /// point more than [`crate::rest::GUARD_MOVE_MM`].
+    pub capped: usize,
+    /// Trial steps rejected for putting a centre line into a part or too
+    /// near another cable's.
+    pub shortened: usize,
+    /// Solves that could not go on within the guard (the state can't be
+    /// shown).
+    pub stuck: usize,
+}
+
+impl Guards {
+    pub(crate) fn count(self, capped: bool, shortened: bool) -> Guards {
+        Guards {
+            capped: self.capped + usize::from(capped),
+            shortened: self.shortened + usize::from(shortened),
+            ..self
+        }
+    }
+
+    pub(crate) fn stuck(self) -> Guards {
+        Guards {
+            stuck: self.stuck + 1,
+            ..self
+        }
+    }
+
+    pub(crate) fn add(&mut self, g: Guards) {
+        self.capped += g.capped;
+        self.shortened += g.shortened;
+        self.stuck += g.stuck;
+    }
+}
+
 /// One cable's make: length, cross-section, bend limit and stiffness.
 #[derive(Debug, PartialEq)]
 pub struct Make {
@@ -101,6 +139,16 @@ pub struct Make {
 }
 
 impl Make {
+    /// Angles at each joint: a flat cable's twist and easy bend; a round
+    /// cable's twist and two bends (Norm 200 on #3144, 7651451279).
+    pub(crate) fn per(&self) -> usize {
+        if self.flat {
+            2
+        } else {
+            3
+        }
+    }
+
     /// The core's radius: a round cable's half-width, a flat one's
     /// half-thickness.
     pub(crate) fn radius(&self) -> f64 {
@@ -150,7 +198,9 @@ pub const MIC_CABLE: Make = Make {
     bend_r: 20.0,
     flat: false,
     droop: 4.0,
-    twist: 0.5,
+    // An isotropic jacket, ν ≈ 0.35 (Hugh 172 on #3144, 7651446417; an
+    // estimate).
+    twist: 1.0 / 1.35,
     spare: 250.0,
 };
 
@@ -161,6 +211,17 @@ pub const MIC_CABLE: Make = Make {
 pub struct Obstacles {
     pub capsules: Vec<(V3, V3, f64, &'static str)>,
     pub boxes: Vec<(V3, [V3; 3], V3, &'static str)>,
+    /// What moves each capsule, then each box (in their orders): the
+    /// part's own frame, for friction on it.
+    pub moves: Vec<Moves>,
+}
+
+impl Obstacles {
+    /// What moves the part a contact's thing id names (the desk 0, then
+    /// each capsule, then each box); `None` for the desk or a cable.
+    pub(crate) fn moves_of(&self, id: usize) -> Option<Moves> {
+        id.checked_sub(1).and_then(|k| self.moves.get(k).copied())
+    }
 }
 
 /// The stand's parts as the cables meet them at `s`.
@@ -170,10 +231,13 @@ pub fn obstacles(s: &State) -> Obstacles {
     let mut o = Obstacles {
         capsules: Vec::new(),
         boxes: Vec::new(),
+        moves: Vec::new(),
     };
+    let (mut cap_moves, mut box_moves) = (Vec::new(), Vec::new());
     let w = |p: V3, lv: u8| pose::world(p, pose::level(lv), s);
     let mut capsule = |a: V3, b: V3, rad: f64, lv: u8, name| {
         o.capsules.push((w(a, lv), w(b, lv), rad, name));
+        cap_moves.push(pose::level(lv));
     };
     capsule([0.0, 0.0, FEET + 15.0], [0.0, 0.0, rt], RISER_R, 0, "Riser");
     // The base's legs stand on the desk, so nothing passes under them:
@@ -200,6 +264,7 @@ pub fn obstacles(s: &State) -> Obstacles {
         let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
             .map(|n| pose::world_dir(c, n, m, s));
         o.boxes.push((pose::world(c, m, s), axes, half, name));
+        box_moves.push(m);
     };
     cuboid(
         [0.0, 0.0, rt + 24.615],
@@ -229,6 +294,7 @@ pub fn obstacles(s: &State) -> Obstacles {
     let mut capsule = |a: V3, b: V3, rad: f64, m: Moves, name| {
         let (a, b) = (pose::world(a, m, s), pose::world(b, m, s));
         o.capsules.push((a, b, rad, name));
+        cap_moves.push(m);
     };
     let lv2 = pose::level(2);
     capsule([-40.0, ty, h], [4.0, ty, h], 12.0, lv2, "Silver tube");
@@ -240,6 +306,8 @@ pub fn obstacles(s: &State) -> Obstacles {
     };
     let (c0, c1) = ([cx, ty, h - CRADLE_BOTTOM], [cx, ty, h + CRADLE_TOP]);
     capsule(c0, c1, 21.0, cradled, "Cradle");
+    cap_moves.extend(box_moves);
+    o.moves = cap_moves;
     o
 }
 
@@ -349,6 +417,21 @@ pub struct Shape {
     pub p: Vec<V3>,
     pub frames: Vec<[V3; 3]>,
     pub axes: Vec<V3>,
+    /// Angles at each joint: a flat cable's twist and easy bend (2); a
+    /// round cable's twist and two bends (3).
+    pub per: usize,
+}
+
+impl Shape {
+    /// The point angle `a` turns the chain about.
+    pub(crate) fn joint(&self, a: usize) -> usize {
+        a / self.per + 1
+    }
+
+    /// How many angles move piece `j` (and every point on it).
+    pub(crate) fn upto(&self, j: usize) -> usize {
+        self.per * j
+    }
 }
 
 /// Coulomb friction on the desk (Norm 200, #3144, 7636666390): a point
@@ -404,6 +487,13 @@ pub struct Rope {
     /// sensitivity check moves the desk's edge (Norm 200 on #3144,
     /// 7637319718 item 5).
     pub far_shift: V3,
+    /// The grips friction holds this path step by ([`crate::friction`]),
+    /// taken at its start from the contacts at the end of the step before.
+    pub(crate) grips: Vec<crate::friction::Grip>,
+    /// What the guard did over the path's solves.
+    pub guards: Guards,
+    /// The state the cable was last solved at.
+    pub(crate) at: Option<State>,
 }
 
 impl Rope {
@@ -413,7 +503,7 @@ impl Rope {
         // mm of cable: EI = q L^4 / (8 sag).
         let ei = geom::pow(100.0, 4.0) / (8.0 * make.droop);
         let kb = ei / seg;
-        let th = vec![0.0; 2 * (POINTS - 2)];
+        let th = vec![0.0; make.per() * (POINTS - 2)];
         let mut rope = Rope {
             make,
             seg,
@@ -426,6 +516,7 @@ impl Rope {
                 p: Vec::new(),
                 frames: Vec::new(),
                 axes: Vec::new(),
+                per: make.per(),
             },
             shaped: false,
             att: [0.0; 3],
@@ -435,11 +526,22 @@ impl Rope {
             rested: true,
             fallbacks: Fallbacks::default(),
             far_shift: [0.0; 3],
+            grips: Vec::new(),
+            guards: Guards::default(),
+            at: None,
             lam: 1e-3,
             th,
         };
         rope.shape = rope.lay(a, &rope.th);
         rope
+    }
+
+    /// The twist the cable stores, in turns: the sum of its twist joints
+    /// over 2π (Norm 200 on #3144, 7651424960 (b)). Each joint's first
+    /// angle is its twist.
+    pub fn stored_twist_turns(&self) -> f64 {
+        let per = self.make.per();
+        self.th.iter().step_by(per).sum::<f64>() / std::f64::consts::TAU
     }
 
     /// Cable `which`'s far plug at the ends `e`, moved by [`Self::far_shift`].
@@ -496,18 +598,20 @@ impl Rope {
     /// past).
     pub(crate) fn bend_over(&self) -> f64 {
         let l = self.th_max;
-        (0..self.th.len()).step_by(2).fold(0.0_f64, |m, k| {
-            let bend = if self.make.flat {
-                self.th[k + 1].abs()
-            } else {
-                crate::geom::hypot2(self.th[k], self.th[k + 1])
-            };
-            m.max(bend / l - 1.0)
-        })
+        (0..self.th.len())
+            .step_by(self.make.per())
+            .fold(0.0_f64, |m, k| {
+                let bend = if self.make.flat {
+                    self.th[k + 1].abs()
+                } else {
+                    crate::geom::hypot2(self.th[k + 1], self.th[k + 2])
+                };
+                m.max(bend / l - 1.0)
+            })
     }
 
     pub(crate) fn stiffness(&self, k: usize) -> f64 {
-        if self.make.flat && k.is_multiple_of(2) {
+        if k.is_multiple_of(self.make.per()) {
             self.kt
         } else {
             self.kb
@@ -522,30 +626,38 @@ impl Rope {
         let mut p = vec![a.at, add(a.at, mul(d3, s))];
         let mut frames = vec![[d1, d2, d3]];
         let mut axes = Vec::with_capacity(th.len());
+        let per = self.make.per();
         for j in 1..POINTS - 1 {
-            let k = 2 * (j - 1);
-            let (u0, u1);
+            let k = per * (j - 1);
+            // Each joint first twists about the way the chain runs.
+            let u0 = d3;
+            d1 = turn(d1, u0, th[k]);
+            d2 = turn(d2, u0, th[k]);
+            axes.push(u0);
             if self.make.flat {
-                u0 = d3;
-                d1 = turn(d1, u0, th[k]);
-                d2 = turn(d2, u0, th[k]);
-                u1 = d1;
+                let u1 = d1;
                 d2 = turn(d2, u1, th[k + 1]);
                 d3 = turn(d3, u1, th[k + 1]);
+                axes.push(u1);
             } else {
-                u0 = d1;
-                d2 = turn(d2, u0, th[k]);
-                d3 = turn(d3, u0, th[k]);
-                u1 = d2;
-                d1 = turn(d1, u1, th[k + 1]);
+                let u1 = d1;
+                d2 = turn(d2, u1, th[k + 1]);
                 d3 = turn(d3, u1, th[k + 1]);
+                let u2 = d2;
+                d1 = turn(d1, u2, th[k + 2]);
+                d3 = turn(d3, u2, th[k + 2]);
+                axes.push(u1);
+                axes.push(u2);
             }
-            axes.push(u0);
-            axes.push(u1);
             frames.push([d1, d2, d3]);
             p.push(add(p[j], mul(d3, s)));
         }
-        Shape { p, frames, axes }
+        Shape {
+            p,
+            frames,
+            axes,
+            per,
+        }
     }
 
     /// The cable's skin: a flat cable's rounded oblong, or a round one's
@@ -741,6 +853,12 @@ impl Ropes {
                 .collect(),
         );
         frozen::lay(&mut r, &s);
+        // Friction's grips start empty here, the one place they are reset;
+        // the first path step takes them from the laid cables' contacts.
+        for (_, rope) in &mut r.0 {
+            rope.grips.clear();
+            rope.at = Some(s);
+        }
         r
     }
 
@@ -807,6 +925,7 @@ impl Ropes {
     }
 
     fn step_until(&mut self, s: &State, cap: usize, until: rest::Until) {
+        rest::take_grips(self);
         for (_, rope) in &mut self.0 {
             rope.hold();
         }
