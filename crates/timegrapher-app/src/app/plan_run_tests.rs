@@ -18,7 +18,7 @@ use timegrapher_core::session::Position as CorePosition;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::synth::{generate, SynthConfig};
 
-const H: f64 = 3600.0;
+pub(in crate::app) const H: f64 = 3600.0;
 
 thread_local! {
     /// The runner's clock in a test on this thread: Unix seconds, where
@@ -26,11 +26,11 @@ thread_local! {
     pub(super) static CLOCK: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 /// 2026-12-10 09:00:00 UTC.
-const T0: f64 = 1_796_893_200.0;
+pub(in crate::app) const T0: f64 = 1_796_893_200.0;
 
 /// The plan the headless test runs: Full Wind, Dynamic Poise, an hour
 /// in Crown Left, then 24 Hours After.
-fn four_steps() -> Plan {
+pub(in crate::app) fn four_steps() -> Plan {
     Plan {
         name: "Bench Check".into(),
         steps: vec![
@@ -53,14 +53,14 @@ fn four_steps() -> Plan {
 /// and the first set up, and every stand opened on this thread one of
 /// the test's own, noting to the log given back. Its folder goes at the
 /// end of the test.
-struct Bench {
-    app: TimegrapherApp,
+pub(in crate::app) struct Bench {
+    pub(in crate::app) app: TimegrapherApp,
     log: Log,
-    base: PathBuf,
-    watch_dir: PathBuf,
+    pub(in crate::app) base: PathBuf,
+    pub(in crate::app) watch_dir: PathBuf,
     /// The input of the take listening, held open while it listens, and
     /// how many have opened.
-    input: Option<std::sync::mpsc::Sender<Event>>,
+    pub(in crate::app) input: Option<std::sync::mpsc::Sender<Event>>,
     opened: usize,
 }
 
@@ -74,7 +74,7 @@ impl Drop for Bench {
     }
 }
 
-fn bench(tag: &str, plans: &[Plan]) -> Bench {
+pub(in crate::app) fn bench(tag: &str, plans: &[Plan]) -> Bench {
     let base = std::env::temp_dir().join(format!("otg-plan-run-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let root = base.join("Timegrapher Data");
@@ -112,7 +112,12 @@ fn bench(tag: &str, plans: &[Plan]) -> Bench {
 impl Bench {
     /// Frames at `now`, the sound taken in, until `done` holds: an input
     /// opening for a step's take opens on one of the test's own.
-    fn until(&mut self, now: f64, what: &str, done: impl Fn(&TimegrapherApp) -> bool) {
+    pub(in crate::app) fn until(
+        &mut self,
+        now: f64,
+        what: &str,
+        done: impl Fn(&TimegrapherApp) -> bool,
+    ) {
         self.until_within(now, what, 10, done);
     }
 
@@ -146,11 +151,11 @@ impl Bench {
         }
     }
 
-    fn run(&self) -> &timegrapher_core::plan::Run {
+    pub(in crate::app) fn run(&self) -> &timegrapher_core::plan::Run {
         &self.app.bench.test.plan_run.as_ref().unwrap().run
     }
 
-    fn turns(&self) -> Vec<String> {
+    pub(in crate::app) fn turns(&self) -> Vec<String> {
         let log = self.log.lock().unwrap();
         log.iter()
             .filter(|l| l.starts_with("turn"))
@@ -160,7 +165,7 @@ impl Bench {
 
     /// The take step `i` kept: its folder in the watch's takes, and the
     /// run and step its session file names.
-    fn kept_take(&self, i: usize) -> timegrapher_core::plan::PlanLink {
+    pub(in crate::app) fn kept_take(&self, i: usize) -> timegrapher_core::plan::PlanLink {
         let take = self.run().steps[i].take.clone().expect("a take kept");
         let dir = self.watch_dir.join(library::TAKES).join(&take);
         let listed: Vec<_> = std::fs::read_dir(self.watch_dir.join(library::TAKES))
@@ -177,7 +182,7 @@ impl Bench {
 
     /// The guided test of the step under way ends as Stop Test ends one,
     /// its take kept, and the step with it.
-    fn end_test(&mut self, i: usize, now: f64) {
+    pub(in crate::app) fn end_test(&mut self, i: usize, now: f64) {
         self.until(now, "the test began", |a| a.guided_running());
         self.app.stop_test();
         self.until(now, "the step ended", |a| {
@@ -335,7 +340,7 @@ fn day_after(b: &mut Bench, after: f64) {
 }
 
 /// A full-wind test of the six began at `began`, as its take keeps it.
-fn full_wind(began: f64) -> guided::FullWind {
+pub(in crate::app) fn full_wind(began: f64) -> guided::FullWind {
     let row = |position: &str| guided::KeptRow {
         position: position.into(),
         rate_s_per_day: Some(5.0),

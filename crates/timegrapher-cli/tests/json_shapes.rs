@@ -586,7 +586,9 @@ fn watches_keep_their_fields() {
 #[test]
 fn stand_keeps_its_fields() {
     let config = scratch("stand");
-    let servo = |id: u8, zero: u16, low: f64, high: f64| serde_json::json!({"bus_id": id, "direction": "forward", "zero": zero, "limits_deg": [low, high]});
+    // Each servo's cable wind kept at 0 and the reach recorded: a stand's
+    // moves wait on its rotation's kept cable wind (#3099, Norm 192).
+    let servo = |id: u8, zero: u16, low: f64, high: f64| serde_json::json!({"bus_id": id, "direction": "forward", "zero": zero, "limits_deg": [low, high], "wind_counts": 0, "wind": "kept"});
     // The tilt's zero at count 0 puts the simulated tilt (count 2048) in
     // its gap, so `read` shows `outside`; `move` needs it back inside.
     let store = |tilt_zero: u16| {
@@ -596,6 +598,7 @@ fn stand_keeps_its_fields() {
                 "controller": {"sim": 1},
                 "rotation": servo(2, 2048, -150.0, 150.0),
                 "tilt": servo(1, tilt_zero, -95.0, 95.0),
+                "reach_deg": [340.0, 340.0],
             }],
         });
         std::fs::write(config.join("stands.json"), store.to_string()).unwrap();
@@ -625,6 +628,9 @@ fn stand_keeps_its_fields() {
     store(2048);
     check("stand_move", &stand(&["move", "--rotation", "30"]));
     check("stand_release", &stand(&["release"]));
+    store(2048);
+    check("stand_wind", &stand(&["wind"]));
+    check("stand_wind_confirmed", &stand(&["wind", "--at-6-down"]));
     check("stand_set_bus_id", &stand(&["set-bus-id", "2", "3"]));
     let _ = std::fs::remove_dir_all(&config);
 }

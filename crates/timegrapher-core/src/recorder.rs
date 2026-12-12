@@ -671,6 +671,19 @@ impl Recorder {
         self.write_session(None, None)
     }
 
+    /// The watch moved to the position `code` names, noted at the current
+    /// audio time ([`MOVED_TO`]). Before any sound is written the take
+    /// begins there instead, as its first position, with no move noted
+    /// (#3122): a guided test that turns the card to its first stop as the
+    /// take starts begins the take in that stop.
+    pub fn moved_to(&mut self, code: &str) -> io::Result<()> {
+        if self.frames == 0 {
+            self.first_position = code.to_string();
+            return self.write_session(None, None);
+        }
+        self.note(&format!("{MOVED_TO}{code}"))
+    }
+
     /// Update the settings saved with the recording (a new position, lift
     /// angle or calibre).
     pub fn set_info(&mut self, info: SessionInfo) -> io::Result<()> {

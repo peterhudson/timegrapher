@@ -5,7 +5,7 @@
 use crate::output;
 use serde::Serialize;
 use serde_json::{json, Value};
-use timegrapher_core::stand::bench::{self, Bench, Target};
+use timegrapher_core::stand::bench::{self, Bench, Target, WindConfirm};
 
 pub enum Action {
     List,
@@ -35,6 +35,10 @@ pub enum Action {
         id: Option<u8>,
         times: u32,
     },
+    Wind {
+        how: WindConfirm,
+        id: Option<u8>,
+    },
 }
 
 /// The action's name in the JSON document.
@@ -47,6 +51,7 @@ fn name(a: &Action) -> &'static str {
         Action::Release { .. } => "release",
         Action::SetBusId { .. } => "set-bus-id",
         Action::Wiggle { .. } => "wiggle",
+        Action::Wind { .. } => "wind",
     }
 }
 
@@ -97,5 +102,6 @@ pub fn run(a: Action, controller: Option<&str>, json: bool) -> Result<(), String
         }
         Action::SetBusId { id, to } => show(action, controller, &b.set_bus_id(id, to)?, json),
         Action::Wiggle { id, times } => show(action, controller, &b.wiggle(id, times)?, json),
+        Action::Wind { how, id } => show(action, controller, &b.winds(how, id)?, json),
     }
 }

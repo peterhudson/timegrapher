@@ -162,7 +162,7 @@ pub(crate) fn is_run_id(id: &str) -> bool {
 
 /// The file of the run `id` in the watch folder `watch_dir`; refused for
 /// an id that isn't one ([`is_run_id`]), so no path leaves `plan-runs/`.
-pub(crate) fn run_path(watch_dir: &Path, id: &str) -> Result<PathBuf, String> {
+pub fn run_path(watch_dir: &Path, id: &str) -> Result<PathBuf, String> {
     if !is_run_id(id) {
         return Err(format!("\"{id}\" is not a plan run's id"));
     }

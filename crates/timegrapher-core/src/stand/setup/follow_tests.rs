@@ -390,7 +390,9 @@ fn without_a_reach_the_rotation_stays_near_6d_and_finish_asks_for_it() {
 }
 
 /// Opened again near 6D with the reach recorded, the cable wind kept is
-/// known with nothing to ask; opened far from 6D, the person confirms.
+/// known with nothing to ask; opened far from 6D, the person picks how the
+/// tilt cable is wound. The tilt is never asked about: it is placed where
+/// it reads, nearest what was kept (Norm 192's follow-up ruling, option c).
 #[test]
 fn opened_again_the_kept_cable_wind_is_rechecked() {
     let p = scratch("reopen");
@@ -401,27 +403,22 @@ fn opened_again_the_kept_cable_wind_is_rechecked() {
     })
     .unwrap();
     drop(s);
-    let s = set_up_over(&bus, &p);
-    assert_eq!(s.bench.wind(HIGH), Some(0), "the rotation: known");
-    // The tilt has no reach: the person confirms, the tilt alone.
-    assert_eq!(
-        s.wind_question().map(|q| q.words).as_deref(),
-        Some("Set Up last saw the tilt at 0°. Does the stand look like that?")
-    );
-    drop(s);
     let mut s = set_up_over(&bus, &p);
-    s.confirm_wind().unwrap();
+    assert_eq!(s.bench.wind(HIGH), Some(0), "the rotation: known");
+    assert_eq!(s.bench.wind(LOW), Some(0), "the tilt: placed, not asked");
+    assert_eq!(s.wind_question(), None, "nothing to ask");
     s.keep_roles(PROTOTYPE).unwrap();
     s.matched().unwrap();
     by_hand(&bus, &mut s, HIGH, 200.0, 300.0);
+    by_hand(&bus, &mut s, LOW, 20.0, 300.0);
     drop(s);
     let s = set_up_over(&bus, &p);
     assert_eq!(s.bench.wind(HIGH), None, "+200°: another turn within reach");
     assert_eq!(
         s.wind_question().map(|q| q.words).as_deref(),
         Some(
-            "Set Up last saw the rotation at 200° clockwise from 6D, as seen from the front, and \
-             the tilt at 0°. Only the tilt cable shows the full turns: how is it wound?"
+            "Set Up last saw the rotation at 200° clockwise from 6D, as seen from the front. Only \
+             the tilt cable shows the full turns: how is it wound?"
         )
     );
     // Each turn within the reach is a choice (Walter 205): +200° or −160°.
@@ -429,21 +426,8 @@ fn opened_again_the_kept_cable_wind_is_rechecked() {
         .map(|c| c.label)
         .collect();
     assert_eq!(labels, ["200° Clockwise", "160° Anticlockwise"]);
-    // A tilt off 0 says where the clamp went.
-    let mut s = s;
-    s.confirm_wind().unwrap();
-    s.keep_roles(PROTOTYPE).unwrap();
-    by_hand(&bus, &mut s, LOW, 20.0, 300.0);
-    drop(s);
-    let s = set_up_over(&bus, &p);
-    assert_eq!(
-        s.wind_question().map(|q| q.words).as_deref(),
-        Some(
-            "Set Up last saw the rotation at 200° clockwise from 6D, as seen from the front, and \
-             the tilt at +20°, the clamp toward you. Only the tilt cable shows the full turns: \
-             how is it wound?"
-        )
-    );
+    let tilt = f64::from(s.bench.wind(LOW).expect("the tilt: placed"));
+    assert!((tilt - counts_of(20.0)).abs() <= 1.0, "{tilt}");
 }
 
 /// Teaching a stand built differently records its reach as Set Up does
@@ -653,27 +637,309 @@ fn teaching_is_not_resumed_outside_the_limits_taught() {
 }
 
 /// A cable wind that isn't known is told as the sheet opens (Walter 205),
-/// and the Motors wiggle while a confirm waits keeps it waiting.
+/// naming the button; the tilt never is. The Motors wiggle while the
+/// rotation's confirm waits keeps it waiting.
 #[test]
 fn a_wind_not_known_is_told_and_a_wiggle_keeps_a_confirm_waiting() {
     let p = scratch("told");
     let (bus, s) = matched([2048, 2048], &p);
     drop(s);
     assert!(bus.bus().turn_by_hand(HIGH, 2048 + counts_of(90.0) as u16));
-    let mut s = set_up_over(&bus, &p);
-    let told = s.wind_not_known().expect("told");
-    assert!(
-        told.starts_with(
+    assert!(bus.bus().turn_by_hand(LOW, 2048 + counts_of(40.0) as u16));
+    let s = set_up_over(&bus, &p);
+    assert_eq!(
+        s.wind_not_known().as_deref(),
+        Some(
             "The tilt cable's wind isn't known (where the servos read doesn't agree with what \
-             was kept). Jog the rotation back to 6D the way it came"
-        ),
-        "{told}"
+             was kept). Jog the rotation back to 6D the way it came, with the tilt cable \
+             wrapped round nothing, then press It's at 6D, Cable Unwound."
+        )
     );
-    // The tilt waits for a confirm; the Motors wiggle of the tilt keeps it.
-    assert!(s.bench.to_confirm(LOW).is_some());
-    s.show(LOW).unwrap();
-    assert!(s.bench.to_confirm(LOW).is_some(), "still waiting");
-    assert_ne!(kept(&p).tilt.wind, Some(WindState::NotKnown));
+    // The tilt 40° off what was kept: placed where it reads, not asked.
+    let tilt = f64::from(s.bench.wind(LOW).expect("the tilt: placed"));
+    assert!((tilt - counts_of(40.0)).abs() <= 1.0, "{tilt}");
+    drop(s);
+    // Followed to +200° with the reach kept, then opened again: the
+    // rotation waits for a confirm, and its wiggle keeps it waiting.
+    assert!(bus.bus().turn_by_hand(HIGH, 2048));
+    assert!(bus.bus().turn_by_hand(LOW, 2048));
+    let mut s = set_up_over(&bus, &p);
+    s.confirm_zero().unwrap();
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 340.0]);
+        Ok(())
+    })
+    .unwrap();
+    s.bench.reload(&p);
+    by_hand(&bus, &mut s, HIGH, 200.0, 300.0);
+    drop(s);
+    let mut s = set_up_over(&bus, &p);
+    assert!(s.bench.to_confirm(HIGH).is_some());
+    s.show(HIGH).unwrap();
+    assert!(s.bench.to_confirm(HIGH).is_some(), "still waiting");
+    assert_ne!(kept(&p).rotation.wind, Some(WindState::NotKnown));
+}
+
+/// Norm 192's tilt ruling (#3099): a stand set up on the sim, rotation
+/// −150° to +150° and tilt ±95°, closed at 6D. Gives the bus.
+fn finished(p: &std::path::Path) -> SharedSim {
+    let (bus, mut s) = matched([2048, 2048], p);
+    StandStore::update_at(p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 340.0]);
+        Ok(())
+    })
+    .unwrap();
+    let limits = StandLimits {
+        rotation: [-150.0, 150.0],
+        tilt: [-95.0, 95.0],
+    };
+    s.finish(limits, CROWN).unwrap();
+    bus
+}
+
+/// Turn the servo on `id` by hand, the sheet closed, to `deg` from its
+/// kept zero.
+fn hand_to(bus: &SharedSim, p: &std::path::Path, id: u8, deg: f64) {
+    let k = kept(p);
+    let servo = if id == LOW { k.tilt } else { k.rotation };
+    let sign = servo.direction.map_or(1, |d| d.sign());
+    let raw = i32::from(servo.zero.unwrap()) + sign * counts_of(deg).round() as i32;
+    assert!(bus.bus().turn_by_hand(id, raw.rem_euclid(4096) as u16));
+}
+
+/// A test's Turner on the stand kept in `p`, its bench opened over the
+/// sim as the app opens it.
+fn turner(bus: &SharedSim, p: &std::path::Path) -> crate::stand::turn::Turner {
+    turner_of(bus, p, kept(p).stand().unwrap())
+}
+
+/// [`turner`] turning stand geometry `stand`, as read before a change to
+/// what is kept in `p`.
+fn turner_of(
+    bus: &SharedSim,
+    p: &std::path::Path,
+    stand: crate::stand::geometry::Stand,
+) -> crate::stand::turn::Turner {
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let mut bench = Bench::over(info, Controller::new(Box::new(bus.clone())), p);
+    bench.follow_stands();
+    crate::stand::turn::Turner::new(bench, stand, LOW, HIGH)
+}
+
+/// Test 1: the tilt kept at +20° and reading so, the rotation known: a
+/// test turn goes ahead with nothing asked.
+#[test]
+fn a_tilt_kept_and_agreeing_lets_a_test_turn_go_ahead() {
+    let p = scratch("turn-tilt-agrees");
+    let bus = finished(&p);
+    hand_to(&bus, &p, LOW, 20.0);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].tilt.wind_counts = Some(counts_of(20.0).round() as i32);
+        Ok(())
+    })
+    .unwrap();
+    let mut t = turner(&bus, &p);
+    t.turn(Position::H9).unwrap();
+}
+
+/// Test 2: the tilt reading 40° off its kept cable wind, inside its
+/// limits: placed by its reading, nothing asked, and the turn goes ahead.
+#[test]
+fn a_tilt_reading_off_its_kept_wind_is_placed_and_a_test_turn_goes_ahead() {
+    let p = scratch("turn-tilt-off");
+    let bus = finished(&p);
+    hand_to(&bus, &p, LOW, 40.0);
+    let mut t = turner(&bus, &p);
+    t.turn(Position::H9).unwrap();
+    assert_eq!(kept(&p).tilt.wind, Some(WindState::Kept));
+}
+
+/// Test 4: the rotation's cable wind not known, the tilt fine: a test
+/// turn is refused and nothing moves. The refusal says where and what to
+/// press, in Set Up's own words (Hugh 180 on #3143): 6D, or where
+/// teaching started on a stand being taught.
+#[test]
+fn a_rotation_wind_not_known_refuses_a_test_turn() {
+    for (teaching, place, button) in [
+        (false, "6D", "It's at 6D, Cable Unwound"),
+        (
+            true,
+            "where teaching started",
+            "It's Where Teaching Started, Cable Unwound",
+        ),
+    ] {
+        let p = scratch(&format!("turn-rot-unknown-{teaching}"));
+        let bus = finished(&p);
+        // A stand being taught has no geometry of its own: the one read
+        // before turns.
+        let stand = kept(&p).stand().unwrap();
+        StandStore::update_at(&p, |st| {
+            st.stands[0].rotation.wind = Some(WindState::NotKnown);
+            st.stands[0].rotation.not_known_why = Some(NotKnownWhy::LostRead);
+            st.stands[0].teaching = teaching;
+            Ok(())
+        })
+        .unwrap();
+        let before = bus.bus().position(HIGH);
+        let mut t = turner_of(&bus, &p, stand).in_names_of(PositionNames::HourDown);
+        let e = t.turn(Position::H9).unwrap_err();
+        assert_eq!(
+            e,
+            format!(
+                "The tilt cable's wind isn't known (the servos weren't read for a moment). In \
+                 Set Up, jog the rotation back to {place} the way it came, with the tilt cable \
+                 wrapped round nothing, then press {button}."
+            )
+        );
+        assert_eq!(bus.bus().position(HIGH), before, "nothing moved");
+    }
+}
+
+/// Test 5: in Set Up, a hand tilt to +370° is followed and reads +370°,
+/// never +10°, and Set Here there is refused.
+#[test]
+fn a_hand_tilt_past_a_turn_reads_as_what_it_is() {
+    let p = scratch("tilt-370");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 340.0]);
+        Ok(())
+    })
+    .unwrap();
+    by_hand(&bus, &mut s, LOW, 370.0, 300.0);
+    let here = s.angles().unwrap();
+    assert!((here[1] - 370.0).abs() < 0.1, "{here:?}");
+    let at_370 = StandLimits {
+        rotation: [-150.0, 150.0],
+        tilt: [-95.0, here[1]],
+    };
+    assert!(s.finish(at_370, CROWN).is_err());
+    let at_10 = StandLimits {
+        rotation: [-150.0, 150.0],
+        tilt: [-95.0, 95.0],
+    };
+    let e = s.finish(at_10, CROWN).unwrap_err();
+    assert!(e.contains("outside these limits"), "{e}");
+    assert_eq!(kept(&p).tilt.limits_deg, None, "nothing kept");
+}
+
+/// A servo that didn't answer as the bench opened isn't followed: a move
+/// of it leaves its kept cable wind not known, never kept as it was
+/// (Vernon 276, m21).
+#[test]
+fn a_move_of_a_servo_silent_at_open_leaves_its_wind_not_known() {
+    let p = scratch("silent-at-open");
+    let bus = finished(&p);
+    assert_eq!(kept(&p).tilt.wind, Some(WindState::Kept));
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let mut bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
+    // Silent while the bench opens: every reply lost.
+    for _ in 0..64 {
+        bus.bus()
+            .queue_fault(crate::stand::feetech::sim::Fault::Drop);
+    }
+    bench.follow_stands();
+    assert_eq!(bench.wind(LOW), None, "not followed");
+    bus.bus().clear_faults();
+    bench.jog(LOW, 5.0).unwrap();
+    let t = kept(&p).tilt;
+    assert_eq!(t.wind, Some(WindState::NotKnown));
+    assert_eq!(t.not_known_why, Some(NotKnownWhy::UnfollowedMove));
+}
+
+/// Norm 204 on #3143: a servo that doesn't answer at the confirm at 6
+/// down gives the read's own error, not a stale zero that sends the person
+/// to Match; nothing is kept.
+#[test]
+fn a_servo_silent_at_the_confirm_gives_the_read_error() {
+    let p = scratch("silent-at-confirm");
+    let bus = finished(&p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.wind = Some(WindState::NotKnown);
+        st.stands[0].rotation.not_known_why = Some(NotKnownWhy::LostRead);
+        Ok(())
+    })
+    .unwrap();
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let mut bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
+    bench.follow_stands();
+    for _ in 0..64 {
+        bus.bus()
+            .queue_fault(crate::stand::feetech::sim::Fault::Drop);
+    }
+    let e = (bench.winds(crate::stand::bench::WindConfirm::AtRest, None)).unwrap_err();
+    bus.bus().clear_faults();
+    assert!(!e.contains("match the stand again"), "{e}");
+    assert!(!e.contains("doesn't read as it did"), "{e}");
+    assert_eq!(kept(&p).rotation.wind, Some(WindState::NotKnown));
+}
+
+/// `timegrapher stand jog` while the rotation's cable wind isn't known
+/// (Norm 201, section 4): the rotation jogs only guarded steps of at most
+/// 1°, stops at a taut cable with its torque off, then jogs only back the
+/// way it came; the tilt jogs as ever, and moves are refused.
+#[test]
+fn a_cli_jog_while_the_rotation_is_not_known_is_guarded() {
+    let p = scratch("cli-guarded");
+    let bus = finished(&p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.wind = Some(WindState::NotKnown);
+        st.stands[0].rotation.not_known_why = Some(NotKnownWhy::LostRead);
+        Ok(())
+    })
+    .unwrap();
+    let k = kept(&p).rotation;
+    let zero = i32::from(k.zero.unwrap());
+    let sign = k.direction.map_or(1, |d| d.sign());
+    let stop = (zero + sign * counts_of(2.5).round() as i32).rem_euclid(4096) as u16;
+    bus.bus().set_cable_stop(HIGH, stop, sign);
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let mut bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
+    bench.guarded = true;
+    bench.follow_stands();
+    assert!(bench
+        .move_to(
+            crate::stand::bench::Target::Angles {
+                tilt_deg: None,
+                rotation_deg: Some(30.0)
+            },
+            None
+        )
+        .is_err());
+    assert!(bench.jog(HIGH, 5.0).unwrap_err().contains("at most 1°"));
+    let mut stalled = None;
+    for _ in 0..6 {
+        if let Err(e) = bench.jog(HIGH, 1.0) {
+            stalled = Some(e);
+            break;
+        }
+    }
+    let e = stalled.expect("stopped at the taut cable");
+    assert!(e.contains("taut"), "{e}");
+    assert_eq!(bus.bus().torque_on(HIGH), Some(false));
+    assert!(bench.jog(HIGH, 1.0).is_err(), "not further that way");
+    bench.jog(HIGH, -1.0).unwrap();
+    bench.jog(LOW, 5.0).unwrap();
 }
 
 /// #3157: a hand turn too fast to follow (30° between two reads) leaves
@@ -769,4 +1035,356 @@ fn teaching_started_after_a_reading_too_fast_to_follow_keeps_where_it_reads() {
     s.tick().unwrap();
     assert_eq!(s.angles(), Some([0.0, 0.0]));
     assert_eq!(kept(&p).rotation.wind_counts, Some(0));
+}
+
+/// A bench over `bus` and the store in `p`, its wall clock set `gap_s`
+/// after the last release kept for the rotation (or at 0 with none), then
+/// following as a command or the app opens it (Norm 204 on #3143).
+fn opened_after(bus: &SharedSim, p: &std::path::Path, gap_s: f64) -> Bench {
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let mut bench = Bench::over(info, Controller::new(Box::new(bus.clone())), p);
+    let at = kept(p).rotation.released_at.unwrap_or(0.0);
+    let wall = bench.controller().wall_now().as_secs_f64();
+    bench
+        .controller()
+        .sleep_wall(Duration::from_secs_f64((at + gap_s - wall).max(0.0)));
+    bench.follow_stands();
+    bench
+}
+
+/// The rotation moved under power to 120°, where another turn is within
+/// its reach (Norm 192's case 3), and the port let go. Gives the bus.
+fn released_at_120(p: &std::path::Path) -> SharedSim {
+    let bus = finished(p);
+    let mut bench = opened_after(&bus, p, 0.0);
+    bench
+        .move_to(
+            crate::stand::bench::Target::Angles {
+                tilt_deg: None,
+                rotation_deg: Some(120.0),
+            },
+            None,
+        )
+        .unwrap();
+    drop(bench);
+    let r = kept(p).rotation;
+    assert_eq!(r.wind, Some(WindState::Kept));
+    assert!(r.released_raw.is_some() && r.released_at.is_some(), "{r:?}");
+    bus
+}
+
+/// The rotation's angle followed now on `bench`, degrees.
+fn rotation_deg(bench: &Bench, p: &std::path::Path) -> Option<f64> {
+    kept(p).rotation.angle_of(bench.wind(HIGH)?)
+}
+
+/// Norm 204's carry, tests 1 and 8: a wind followed to 120° and released
+/// is known at the next open 10 s later, with nothing asked, in a command
+/// and in a test's Turner alike; a move from there runs, and its release
+/// is kept afresh.
+#[test]
+fn a_wind_released_known_is_carried_to_the_next_open() {
+    let p = scratch("carry");
+    let bus = released_at_120(&p);
+    let mut bench = opened_after(&bus, &p, 10.0);
+    assert_eq!(bench.to_confirm(HIGH), None, "nothing asked");
+    let at = rotation_deg(&bench, &p).unwrap();
+    assert!((at - 120.0).abs() < 0.5, "{at}");
+    bench
+        .move_to(
+            crate::stand::bench::Target::Angles {
+                tilt_deg: None,
+                rotation_deg: Some(110.0),
+            },
+            None,
+        )
+        .unwrap();
+    drop(bench);
+    let r = kept(&p).rotation;
+    let deg = r.angle_of(r.wind_counts.unwrap()).unwrap();
+    assert!((deg - 110.0).abs() < 0.5, "{deg}");
+    assert!(r.released_raw.is_some(), "kept afresh");
+    // A test's Turner opens the same way, and turns with nothing asked.
+    let at = r.released_at.unwrap();
+    let mut t = turner(&bus, &p);
+    drop(t.turn(Position::H9).map(|_| ()));
+    assert!(at <= kept(&p).rotation.released_at.unwrap_or(at));
+}
+
+/// Test 2: a case-3 wind confirmed by the person carries to the next open.
+#[test]
+fn a_confirm_is_carried_to_the_next_open() {
+    let p = scratch("carry-confirm");
+    let bus = released_at_120(&p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.forget_release();
+        Ok(())
+    })
+    .unwrap();
+    let mut bench = opened_after(&bus, &p, 10.0);
+    assert!(bench.to_confirm(HIGH).is_some(), "case 3 asks");
+    bench
+        .winds(crate::stand::bench::WindConfirm::Seen(120.0), None)
+        .unwrap();
+    drop(bench);
+    let bench = opened_after(&bus, &p, 10.0);
+    assert_eq!(bench.to_confirm(HIGH), None, "carried");
+    assert!(bench.wind(HIGH).is_some());
+}
+
+/// Tests 3 to 5: a reading 6° off the one released, a gap past 300 s, or
+/// a wall clock earlier than the release: no carry, and case 3 asks; the
+/// release is used up. At exactly 300 s it carries.
+#[test]
+fn a_release_carries_only_close_by_and_soon() {
+    let off_6 = |p: &std::path::Path, bus: &SharedSim| {
+        let r = kept(p).rotation;
+        let raw = i32::from(r.released_raw.unwrap()) + counts_of(6.0).round() as i32;
+        assert!(bus.bus().turn_by_hand(HIGH, raw.rem_euclid(4096) as u16));
+    };
+    for (name, gap, moved, carries) in [
+        ("6deg", 10.0, true, false),
+        ("300s", 300.0, false, true),
+        ("301s", 301.0, false, false),
+        ("before", -5.0, false, false),
+    ] {
+        let p = scratch(&format!("carry-{name}"));
+        let bus = released_at_120(&p);
+        if moved {
+            off_6(&p, &bus);
+        }
+        let bench = opened_after(&bus, &p, gap);
+        assert_eq!(bench.to_confirm(HIGH).is_none(), carries, "{name}");
+        assert_eq!(bench.wind(HIGH).is_some(), carries, "{name}");
+        if !carries {
+            assert_eq!(kept(&p).rotation.released_raw, None, "{name}: used up");
+        }
+    }
+}
+
+/// Test 6: let go while the wind waits for its confirm, or isn't known:
+/// no release is kept, and the next open asks or refuses as before.
+#[test]
+fn no_release_is_kept_unless_the_wind_is_known() {
+    let p = scratch("carry-waits");
+    let bus = released_at_120(&p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.forget_release();
+        Ok(())
+    })
+    .unwrap();
+    let bench = opened_after(&bus, &p, 10.0);
+    assert!(bench.to_confirm(HIGH).is_some());
+    drop(bench);
+    assert_eq!(kept(&p).rotation.released_raw, None);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.lose_wind(NotKnownWhy::LostRead);
+        Ok(())
+    })
+    .unwrap();
+    drop(opened_after(&bus, &p, 10.0));
+    let r = kept(&p).rotation;
+    assert_eq!(r.released_raw, None);
+    assert_eq!(r.wind, Some(WindState::NotKnown));
+}
+
+/// Test 7: a move kept under way (cut off before its arrival was kept):
+/// its release carries nothing, and the move interval rule decides.
+#[test]
+fn a_move_kept_under_way_carries_nothing() {
+    let p = scratch("carry-moving");
+    let bus = released_at_120(&p);
+    StandStore::update_at(&p, |st| {
+        let r = &mut st.stands[0].rotation;
+        let (raw, at) = (r.released_raw, r.released_at);
+        let c = r.wind_counts.unwrap();
+        r.keep_wind(c, Some([c, c + 4096]));
+        assert_eq!(r.released_raw, None, "a moving write clears the release");
+        (r.released_raw, r.released_at) = (raw, at);
+        Ok(())
+    })
+    .unwrap();
+    let bench = opened_after(&bus, &p, 10.0);
+    assert_eq!(bench.wind(HIGH), None, "not carried");
+}
+
+/// The tilt's kept counts from its zero, in degrees as the user sees them.
+fn tilt_kept_deg(p: &std::path::Path) -> f64 {
+    let t = kept(p).tilt;
+    t.angle_of(t.wind_counts.unwrap()).unwrap()
+}
+
+/// Vernon 295 on #3143: the tilt set up and reading inside its limits is
+/// placed by that reading, even more than half a turn from its kept
+/// counts: +250° with limits −80° to +260°, kept at 0, is kept at +250°,
+/// never −110°, whichever way its servo turns (Norm 192's tilt ruling,
+/// option c).
+#[test]
+fn a_tilt_inside_its_limits_is_placed_by_its_reading() {
+    for reversed in [false, true] {
+        let p = scratch(&format!("tilt-placed-{reversed}"));
+        let bus = finished(&p);
+        StandStore::update_at(&p, |st| {
+            let t = &mut st.stands[0].tilt;
+            t.limits_deg = Some([-80.0, 260.0]);
+            t.wind_counts = Some(0);
+            if reversed {
+                t.direction = t.direction.map(|d| d.flipped());
+            }
+            Ok(())
+        })
+        .unwrap();
+        hand_to(&bus, &p, LOW, 250.0);
+        drop(opened_after(&bus, &p, 0.0));
+        let deg = tilt_kept_deg(&p);
+        assert!((deg - 250.0).abs() < 0.5, "reversed {reversed}: {deg}");
+    }
+}
+
+/// Vernon 295 on #3143: before Finish, a tilt followed to +370° and read
+/// again at the same count (+10° within one turn) is kept at the turn
+/// nearest its kept counts, +370°, never +10°.
+#[test]
+fn before_finish_a_tilt_is_placed_nearest_its_kept_counts() {
+    let p = scratch("tilt-before-finish");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    by_hand(&bus, &mut s, LOW, 370.0, 300.0);
+    drop(s);
+    assert!((tilt_kept_deg(&p) - 370.0).abs() < 0.5);
+    drop(opened_after(&bus, &p, 0.0));
+    let deg = tilt_kept_deg(&p);
+    assert!((deg - 370.0).abs() < 0.5, "{deg}");
+}
+
+/// Vernon 295 on #3143: a test turn waits while the rotation's cable wind
+/// waits for its confirm, and nothing moves.
+#[test]
+fn a_test_turn_waits_for_a_confirm() {
+    let p = scratch("turn-waits-confirm");
+    let bus = finished(&p);
+    hand_to(&bus, &p, HIGH, 120.0);
+    StandStore::update_at(&p, |st| {
+        let r = &mut st.stands[0].rotation;
+        r.keep_wind(
+            counts_of(120.0).round() as i32 * r.direction.unwrap().sign(),
+            None,
+        );
+        Ok(())
+    })
+    .unwrap();
+    let at = |id: u8| bus.bus().position(id);
+    let before = [at(LOW), at(HIGH)];
+    let mut t = turner(&bus, &p);
+    let e = t.turn(Position::H9).unwrap_err();
+    assert!(
+        e.contains("say how the tilt cable is wound in Set Up first"),
+        "{e}"
+    );
+    assert_eq!([at(LOW), at(HIGH)], before, "nothing moved");
+}
+
+/// Vernon 295 on #3143: a test turn keeps the cable wind it ends at, with
+/// no move left under way.
+#[test]
+fn a_test_turn_keeps_where_it_ends() {
+    let p = scratch("turn-keeps");
+    let bus = finished(&p);
+    let mut t = turner(&bus, &p);
+    t.turn(Position::H3).unwrap();
+    let r = kept(&p).rotation;
+    assert_eq!(r.moving, None);
+    let deg = r.angle_of(r.wind_counts.unwrap()).unwrap();
+    assert!((deg.abs() - 90.0).abs() < 0.5, "{deg}");
+}
+
+/// Vernon 295 on #3143: while a test waits, its Turner's tick follows the
+/// stand: a rotation turned a whole turn meanwhile is kept at +360°, not
+/// at the 0° its reading alone would give.
+#[test]
+fn a_waiting_turner_follows_a_whole_turn() {
+    let p = scratch("turner-tick");
+    let bus = finished(&p);
+    let mut t = turner(&bus, &p);
+    let start = i32::from(bus.bus().position(HIGH).unwrap());
+    let sign = kept(&p).rotation.direction.unwrap().sign();
+    let total = sign * counts_of(360.0).round() as i32;
+    let mut was = start;
+    for n in 1..=120 {
+        let at = start + total * n / 120;
+        let across = at.div_euclid(4096) - was.div_euclid(4096);
+        assert!(bus
+            .bus()
+            .turn_by_hand_across(HIGH, at.rem_euclid(4096) as u16, across));
+        was = at;
+        t.bench_mut().controller().skip(ARRIVAL_POLL);
+        t.tick().unwrap();
+    }
+    let r = kept(&p).rotation;
+    let deg = r.angle_of(r.wind_counts.unwrap()).unwrap();
+    assert!((deg - 360.0).abs() < 0.5, "{deg}");
+}
+
+/// Vernon 290 on #3143: `stand wind --confirm DEG` keeps the choice it
+/// names, the other turn too, and refuses an angle not listed, keeping
+/// nothing.
+#[test]
+fn a_confirm_keeps_the_choice_it_names() {
+    let p = scratch("confirm-choice");
+    let bus = released_at_120(&p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].rotation.forget_release();
+        Ok(())
+    })
+    .unwrap();
+    let mut bench = opened_after(&bus, &p, 10.0);
+    assert!(bench.to_confirm(HIGH).is_some());
+    let e = (bench.winds(crate::stand::bench::WindConfirm::Seen(50.0), None)).unwrap_err();
+    assert_eq!(e, "50° isn't one of the cable winds to confirm");
+    assert_eq!(bench.wind(HIGH), None, "nothing kept");
+    bench
+        .winds(crate::stand::bench::WindConfirm::Seen(-240.0), None)
+        .unwrap();
+    let deg = rotation_deg(&bench, &p).unwrap();
+    assert!((deg + 240.0).abs() < 0.5, "{deg}");
+    let r = kept(&p).rotation;
+    let kept_deg = r.angle_of(r.wind_counts.unwrap()).unwrap();
+    assert!((kept_deg + 240.0).abs() < 0.5, "{kept_deg}");
+}
+
+/// Norm 204 on #3143 (with #3147, Norm 202): a stand's rotation with no
+/// zero kept yet is guarded in the CLI as in Set Up: a jog over 1° is
+/// refused, and a 1° step goes.
+#[test]
+fn a_cli_jog_of_a_rotation_with_no_zero_is_guarded() {
+    let p = scratch("cli-no-zero");
+    let bus = finished(&p);
+    StandStore::update_at(&p, |st| {
+        let r = &mut st.stands[0].rotation;
+        r.zero = None;
+        r.limits_deg = None;
+        r.wind = None;
+        r.wind_counts = None;
+        r.forget_release();
+        Ok(())
+    })
+    .unwrap();
+    let info = ControllerInfo {
+        port: "sim:1".into(),
+        key: key(),
+        product: None,
+        usb_ids: None,
+    };
+    let mut bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
+    bench.guarded = true;
+    bench.follow_stands();
+    let at = bus.bus().position(HIGH);
+    let e = bench.jog(HIGH, 5.0).unwrap_err();
+    assert!(e.contains("at most 1°"), "{e}");
+    assert_eq!(bus.bus().position(HIGH), at, "nothing moved");
+    assert!(bench.jog(HIGH, 1.0).unwrap().any_moved());
 }

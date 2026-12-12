@@ -399,6 +399,43 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    /// A move before any sound is the position the take begins in, with
+    /// no move noted; once sound is written a move is noted at its second
+    /// and the first position stays (#3122).
+    #[test]
+    fn a_move_before_any_sound_is_where_the_take_begins() {
+        let parent = dir("begins");
+        let info = SessionInfo {
+            watch: String::new(),
+            position: "CU".into(),
+            lift_deg: 52.0,
+            bph: None,
+            device: "test".into(),
+            sample_rate: 8000,
+            bits: 16,
+            software: "test".into(),
+            calibre: String::new(),
+            escapement: None,
+        };
+        let mut r = Recorder::start(&parent, info).unwrap();
+        r.moved_to("DU").unwrap();
+        assert_eq!(r.first_position(), "DU");
+        assert!(r.notes().is_empty());
+        let got = recorded_setup(r.dir()).unwrap();
+        assert_eq!(got.first_position.as_deref(), Some("DU"));
+        assert!(got.moves.is_empty());
+        for _ in 0..5 {
+            second(&mut r);
+        }
+        r.moved_to("DD").unwrap();
+        assert_eq!(r.first_position(), "DU");
+        let got = recorded_setup(r.dir()).unwrap();
+        assert_eq!(got.first_position.as_deref(), Some("DU"));
+        assert_eq!(got.moves, [(5.0, "DD".to_string())]);
+        drop(r);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
     fn moved(moves: &[(f64, &str)]) -> RecordedSetup {
         RecordedSetup {
             watch: String::new(),

@@ -66,6 +66,16 @@ pub(crate) struct ServoSettings {
     /// goes on and cleared at arrival.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) moving: Option<[i32; 2]>,
+    /// The raw count the servo read as the last process let the port go
+    /// with its cable wind known and no move under way (Norm 204 on #3143):
+    /// the next open within [`super::wind::CARRY_GAP_MAX`], reading within
+    /// [`super::wind::WIND_AGREE_DEG`] of it, carries the wind on. Cleared
+    /// by every other write of the cable wind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) released_raw: Option<u16>,
+    /// When it let the port go: wall-clock Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) released_at: Option<f64>,
 }
 
 impl ServoSettings {
@@ -80,6 +90,8 @@ impl ServoSettings {
             wind: None,
             not_known_why: None,
             moving: None,
+            released_raw: None,
+            released_at: None,
         }
     }
 
@@ -104,6 +116,13 @@ impl ServoSettings {
         self.wind = Some(WindState::Kept);
         self.not_known_why = None;
         self.moving = moving;
+        self.forget_release();
+    }
+
+    /// No carry from the last release any more ([`Self::released_raw`]).
+    pub(crate) fn forget_release(&mut self) {
+        self.released_raw = None;
+        self.released_at = None;
     }
 
     /// Keep the cable wind as not known, and why. The last counts kept
@@ -112,6 +131,7 @@ impl ServoSettings {
         self.wind = Some(WindState::NotKnown);
         self.not_known_why = Some(why);
         self.moving = None;
+        self.forget_release();
     }
 
     /// The servo's angle at `counts` from its zero, the way the user sees
