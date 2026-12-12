@@ -56,11 +56,11 @@ pub(in crate::app) fn four_steps() -> Plan {
 pub(in crate::app) struct Bench {
     pub(in crate::app) app: TimegrapherApp,
     log: Log,
-    base: PathBuf,
+    pub(in crate::app) base: PathBuf,
     pub(in crate::app) watch_dir: PathBuf,
     /// The input of the take listening, held open while it listens, and
     /// how many have opened.
-    input: Option<std::sync::mpsc::Sender<Event>>,
+    pub(in crate::app) input: Option<std::sync::mpsc::Sender<Event>>,
     opened: usize,
 }
 

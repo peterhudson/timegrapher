@@ -77,38 +77,54 @@ pub const TEST_PLAN: &str = "Test Plan";
 /// The launch prompt's buttons after a power cut ([`interrupted_prompt`]):
 /// take the run up again, or end it as Stop Plan does.
 pub const RESUME: &str = "Resume";
+
+/// The launch prompt's third button: the run file is left as it is, and
+/// the next launch asks again (Hugh 171 on #3160).
+pub const NOT_NOW: &str = "Not Now";
+/// Its hover.
+pub const NOT_NOW_HOVER: &str = "Leave the plan as it is and ask again at the next launch";
 pub const STOP_PLAN: &str = "Stop Plan";
 
 /// The prompt at the next launch for a run the app stopped in (#3062
-/// spec, "Power cut"; Hugh 153): "Test Plan "Morning Check" was
-/// interrupted at step 2 of 5, 10 Dec 03:00: the app wasn't running."
-/// Step `i` (from 0) is [`super::cut_step`]'s, and `at_unix` when the app
-/// stopped listening, on this computer's clock. The reason is worded
-/// once, in [`crate::power_reserve::cut::Reason`].
-pub fn interrupted_prompt(run: &Run, i: usize, at_unix: f64) -> String {
-    interrupted_prompt_in(run, i, at_unix, &Local)
+/// spec, "Power cut"; Hugh 153, Hugh 171 on #3160): "Test Plan "Morning
+/// Check" on Bench Watch was interrupted at step 2 of 5 because the app
+/// wasn't running. The plan was still running at 03:00 on 10 Dec." Step
+/// `i` (from 0) is [`super::cut_step`]'s, `watch` the watch's name, and
+/// `at_unix` a time the plan was still running ([`super::Interrupted`]),
+/// on this computer's clock: it may have run on a while after it. The
+/// reason is worded once, in [`crate::power_reserve::cut::Reason`].
+pub fn interrupted_prompt(run: &Run, watch: &str, i: usize, at_unix: f64) -> String {
+    interrupted_prompt_in(run, watch, i, at_unix, &Local)
 }
 
-fn interrupted_prompt_in<Tz: TimeZone>(run: &Run, i: usize, at_unix: f64, tz: &Tz) -> String
+fn interrupted_prompt_in<Tz: TimeZone>(
+    run: &Run,
+    watch: &str,
+    i: usize,
+    at_unix: f64,
+    tz: &Tz,
+) -> String
 where
     Tz::Offset: std::fmt::Display,
 {
     format!(
-        "{TEST_PLAN} \"{}\" was interrupted at step {} of {}, {}: {}.",
+        "{TEST_PLAN} \"{}\" on {} was interrupted at step {} of {} because {}. The plan was \
+         still running at {}.",
         run.plan.name.trim(),
+        watch.trim(),
         i + 1,
         run.plan.steps.len(),
-        clock(at_unix, "%-d %b %H:%M", tz),
-        crate::power_reserve::cut::Reason::AppStopped.text()
+        crate::power_reserve::cut::Reason::AppStopped.text(),
+        clock(at_unix, "%H:%M on %-d %b", tz),
     )
 }
 
-/// The launch prompt's line under its question when this computer's
-/// clock reads earlier than the cut, so the run can't be resumed
+/// The launch prompt's line under its question, and Resume's hover, when
+/// this computer's clock reads earlier than the prompt's time (Hugh 171), so the run can't be resumed
 /// ([`super::Run::resume`] refuses it; Felix 42 on #3072): Resume is
 /// greyed, and Stop Plan keeps the run file as it was until pressed.
 pub const CLOCK_BEHIND: &str =
-    "This computer's clock reads earlier than when the plan stopped, so it can't be resumed. \
+    "This computer's clock reads earlier than the time above, so the plan can't be resumed. \
      Stop Plan keeps every take made so far.";
 
 /// Resume's hover, greyed, for a run the app stopped in during a Run
@@ -405,6 +421,6 @@ pub(super) fn running_title_utc(run: &Run, watch: &str) -> String {
 }
 
 #[cfg(test)]
-pub(super) fn interrupted_prompt_utc(run: &Run, i: usize, at_unix: f64) -> String {
-    interrupted_prompt_in(run, i, at_unix, &chrono::Utc)
+pub(super) fn interrupted_prompt_utc(run: &Run, watch: &str, i: usize, at_unix: f64) -> String {
+    interrupted_prompt_in(run, watch, i, at_unix, &chrono::Utc)
 }

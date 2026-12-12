@@ -53,13 +53,13 @@ fn a_plan_cut_in_a_test_is_asked_about_at_launch_and_resumes_measuring_again() {
     b.app.find_plan_cuts_at(now);
     assert_eq!(
         b.app.plan_cut_prompt().as_deref(),
-        Some(plan::words::interrupted_prompt(&run, 0, T0).as_str())
+        Some(plan::words::interrupted_prompt(&run, "W", 0, T0).as_str())
     );
     assert!(b
         .app
         .plan_cut_prompt()
         .unwrap()
-        .starts_with("Test Plan \"Bench Check\" was interrupted at step 1 of 4, "));
+        .starts_with("Test Plan \"Bench Check\" on W was interrupted at step 1 of 4 because "));
     assert_eq!(b.app.plan_resume_why_not(now), None);
     b.app.resume_plan_cut_at(now);
     assert_eq!(b.app.plan_cut_prompt(), None, "asked once");
@@ -193,7 +193,7 @@ fn a_24_hours_after_test_cut_part_way_runs_again_at_its_true_wind() {
         .app
         .plan_cut_prompt()
         .unwrap()
-        .contains("interrupted at step 4 of 4, "));
+        .contains("interrupted at step 4 of 4 because "));
     b.app.resume_plan_cut_at(now);
     b.until(now, "the 24 h test began again", |a| a.guided_running());
     let test = b.app.bench.test.guided.as_ref().unwrap();
@@ -205,4 +205,164 @@ fn a_24_hours_after_test_cut_part_way_runs_again_at_its_true_wind() {
     );
     b.end_test(3, now + 60.0);
     assert_eq!(b.kept_take(3), b.run().link(3));
+}
+
+/// A copy of the app that only reads the library (another copy holds its
+/// lock, and may be running the plan) asks about no run; and a prompt
+/// already up when the lock goes writes nothing to the run file (Felix 52
+/// on #3160).
+#[test]
+fn a_copy_that_only_reads_the_library_never_touches_a_run() {
+    let mut b = bench("cut-read-only", &[four_steps()]);
+    let run = left_running(&mut b, &four_steps(), &[1.0]);
+    let now = T0 + 3.0 * H;
+    let why = "Another copy of the app has the Watches folder open".to_string();
+    let lock = |a: &mut TimegrapherApp, on: Option<String>| match &mut a.library {
+        Ok(Some(l)) => l.read_only = on,
+        _ => panic!("no library"),
+    };
+    lock(&mut b.app, Some(why.clone()));
+    b.app.find_plan_cuts_at(now);
+    assert_eq!(
+        b.app.plan_cut_prompt(),
+        None,
+        "no prompt in a read-only copy"
+    );
+    // Found while it held the lock, then lost it with the prompt up.
+    lock(&mut b.app, None);
+    b.app.find_plan_cuts_at(now);
+    assert!(b.app.plan_cut_prompt().is_some());
+    lock(&mut b.app, Some(why.clone()));
+    b.app.stop_plan_cut();
+    b.app.resume_plan_cut_at(now);
+    assert_eq!(kept(&b, &run), run, "the run file is left as it was");
+    assert!(b.app.bench.test.plan_run.is_none());
+    assert_eq!(b.app.message.clone().unwrap().0, why);
+}
+
+/// A one-step plan, an hour's hold, cut 12 s into its take: the take
+/// records into its folder in the watch as it goes (every
+/// `recorder::STREAM_EVERY_S` of sound, its session file naming the run),
+/// so the cut leaves it there, linked. Gives the run, the take's folder
+/// name and the end of its sound, Unix seconds.
+fn hold_cut_with_its_take(tag: &str) -> (Bench, Run, String, f64) {
+    let hold = Plan {
+        name: "Hold It".into(),
+        steps: vec![Step::HoldAPosition {
+            position: "CL".into(),
+            for_s: Some(H),
+        }],
+    };
+    let mut b = bench(tag, std::slice::from_ref(&hold));
+    b.app.start_plan_at(T0);
+    b.until(T0, "the hold listens", |a| a.running());
+    let tx = b.input.clone().expect("the hold's input");
+    let start = std::time::SystemTime::now();
+    for k in 0..12u64 {
+        tx.send(Event::Audio(timegrapher_core::capture::Block {
+            samples: vec![0.0; 48_000],
+            at: start + std::time::Duration::from_secs(k),
+        }))
+        .unwrap();
+        let to = b.app.heard_s() + 0.9;
+        for _ in 0..500 {
+            b.app.poll_for(std::time::Duration::from_millis(50));
+            if b.app.heard_s() >= to {
+                break;
+            }
+        }
+    }
+    b.app.wait_for_save();
+    let run = b.run().clone();
+    // The app stops here, and launches again on the same Watches folder,
+    // its station's stand as before. The stopped copy's unsaved sound goes;
+    // the take in the watch stays.
+    let stand = b.app.station().stand.clone();
+    let fresh = TimegrapherApp::with_devices(Vec::new(), None);
+    let mut stopped = std::mem::replace(&mut b.app, fresh);
+    stopped.bench.session.discard_recording();
+    drop(stopped);
+    b.input = None;
+    b.app.use_library(Some(b.base.join("Timegrapher Data")));
+    b.app.station_mut().stand = stand;
+    let Ok(Some(l)) = &b.app.library else {
+        panic!("no library")
+    };
+    let t = (l.watches[0].takes.iter())
+        .find(|t| t.plan_run == Some(run.link(0)))
+        .expect("the take under way, in the watch");
+    assert!(t.duration_s.unwrap() >= 5.0, "{:?}", t.duration_s);
+    let started = timegrapher_core::full_wind::unix_of_utc(t.started_utc.as_deref().unwrap());
+    let heard_to = started.unwrap() + t.duration_s.unwrap();
+    let name = t.name.clone();
+    (b, run, name, heard_to)
+}
+
+/// The take under way at a cut is in the watch, linked: the launch finds
+/// it, its sound's end is the prompt's time, and Stop Plan keeps it as the
+/// step's take (Norm 205 on #3160).
+#[test]
+fn the_take_under_way_at_a_cut_is_found_in_the_watch_and_kept() {
+    let (mut b, run, take, heard_to) = hold_cut_with_its_take("cut-streamed");
+    b.app.find_plan_cuts_at(heard_to + 3.0 * H);
+    let c = b.app.plan_cuts.first().expect("found").clone();
+    assert_eq!(c.found.take.as_deref(), Some(take.as_str()));
+    assert!(
+        (c.found.at_unix - heard_to).abs() < 1e-6,
+        "the prompt's time is the sound's end"
+    );
+    b.app.stop_plan_cut();
+    let kept = kept(&b, &run);
+    assert_eq!(kept.steps[0].take.as_deref(), Some(take.as_str()));
+    assert_eq!(kept.stopped, Some(utc(heard_to)));
+}
+
+/// A hold whose time ran out in the break ends where its take was last
+/// heard, with that take (Norm 205 on #3160).
+#[test]
+fn a_hold_ended_in_the_break_keeps_its_take_and_ends_at_its_sound() {
+    let (mut b, run, take, heard_to) = hold_cut_with_its_take("cut-streamed-hold");
+    let now = heard_to + 3.0 * H;
+    b.app.find_plan_cuts_at(now);
+    assert_eq!(b.app.plan_resume_why_not(now), None);
+    b.app.resume_plan_cut_at(now);
+    assert_eq!(
+        b.app.plan_cut_prompt(),
+        None,
+        "{:?} {:?}",
+        b.app.message,
+        b.app.ready_test()
+    );
+    let kept = kept(&b, &run);
+    assert_eq!(kept.steps[0].ended, Some(utc(heard_to)));
+    assert_eq!(kept.steps[0].take.as_deref(), Some(take.as_str()));
+}
+
+/// Not Now leaves the run file as it is, and the next launch asks again;
+/// with two stations Resume goes on the one whose stand can turn the
+/// watch, and its greying follows the station picked (Hugh 171 on #3160).
+#[test]
+fn not_now_leaves_the_run_and_the_station_menu_picks_the_stand() {
+    let mut b = bench("cut-not-now", &[four_steps()]);
+    let run = left_running(&mut b, &four_steps(), &[1.0]);
+    let now = T0 + 3.0 * H;
+    b.app.find_plan_cuts_at(now);
+    b.app.not_now_plan_cut();
+    assert_eq!(b.app.plan_cut_prompt(), None);
+    assert_eq!(kept(&b, &run), run);
+    b.app.find_plan_cuts_at(now);
+    assert!(b.app.plan_cut_prompt().is_some(), "asked again");
+    // The stand on a second station, none on the one on show.
+    let stand = b.app.station().stand.clone();
+    b.app.add_station();
+    b.app.stations[1].stand = stand;
+    b.app.station_mut().stand = None;
+    b.app.find_plan_cuts_at(now);
+    assert_eq!(b.app.plan_cuts[0].station, 1);
+    assert_eq!(b.app.plan_resume_why_not(now), None);
+    b.app.pick_plan_cut_station(0);
+    assert_eq!(
+        b.app.plan_resume_why_not(now),
+        Some(plan::words::NEEDS_STAND)
+    );
 }
