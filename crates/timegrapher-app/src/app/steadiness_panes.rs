@@ -1,6 +1,7 @@
 //! The Steadiness and Isochronism panes: their settings, jobs and drawing.
 
 use super::*;
+use timegrapher_core::power_reserve::cycle;
 use timegrapher_core::steadiness::{IsoShort, IsochronismCurve, PositionIsochronism};
 use timegrapher_core::walk::IsochronismWalk;
 
@@ -401,17 +402,21 @@ impl TimegrapherApp {
         self.read_cut(log, runs, None, clock)
     }
 
-    /// What each position of a run-down turned through positions is read
-    /// from (#3062): the whole take on its own time and `clock`, cut only
-    /// where no watch is heard, as `visits` (audio seconds) name its
-    /// seconds; never the position's runs joined, which shift the time
-    /// (Norm 207).
+    /// What a run-down turned through positions is read from (#3062), its
+    /// Steadiness tests and each of its positions alike: the whole take on
+    /// its own time and `clock`, with what the run leaves out
+    /// ([`cycle::left_out`]: before its first Settle ran out, each turn
+    /// and its Settle) cut as masks are, and where no watch is heard;
+    /// never the position's runs joined, which shift the time (Norm 207).
     fn positions_read(
         &self,
         visits: Vec<timegrapher_core::power_reserve::Visit>,
         clock: Option<timegrapher_core::clock::ClockFit>,
     ) -> Option<steady::PositionsRead> {
-        let log = steady::log_of(self.bench.recording.live.as_ref()?)?;
+        let live = self.bench.recording.live.as_ref()?;
+        let unread = cycle::left_out(&visits, live.duration_s());
+        let masked = timegrapher_core::session::with_holes(live.masked(), &unread);
+        let log = steady::log_masked(live, &masked)?;
         let opened = self.bench.take.take_breaks.clone().unwrap_or_default();
         let breaks = steady::reading_breaks(opened, &log);
         let r = timegrapher_core::heard_read::heard_read(
@@ -579,15 +584,16 @@ impl TimegrapherApp {
 
     /// The stretches a watch was heard in that the steadiness tests read:
     /// in the position the watch is in now ([`Self::heard_runs`]), or, for
-    /// a run-down turned through positions, the whole take, since the
-    /// position now names only its last visit and the take notes only the
-    /// run's first move (Vernon 297 on #3163).
+    /// a run-down turned through positions, what the run reads of the
+    /// whole take ([`cycle::measured`]), since the position now names only
+    /// its last visit and the take notes only the run's first move
+    /// (Vernon 297, Norm 207 on #3163).
     fn steady_heard(&self) -> Vec<(f64, f64)> {
-        if self.reserve_visits().is_none() {
+        let Some(visits) = self.reserve_visits() else {
             return self.heard_runs().read;
-        }
-        let end = self.heard().end_s;
-        self.heard().within(&[(0.0, end)])
+        };
+        let heard = self.heard();
+        heard.within(&cycle::measured(visits, heard.end_s))
     }
 
     /// What a steadiness run reads: the log, its cuts and the clock it is

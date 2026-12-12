@@ -233,3 +233,60 @@ fn the_shared_amplitude_takes_in_walks() {
     );
     assert!(both.0 <= 230.0 && both.1 >= 280.0, "{both:?}");
 }
+
+/// An 800 by 400 pt plot from 230° to 262° and -10 to +10 s/d.
+fn plot_800() -> PlotTransform {
+    PlotTransform::new(
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0)),
+        egui_plot::PlotBounds::from_min_max([230.0, -10.0], [262.0, 10.0]),
+        egui::Vec2b::new(false, false),
+    )
+}
+
+/// A walk's thin dot, and the steps to it, are drawn faded; its other
+/// dots in the position's full colour (Vernon 297 on #3163).
+#[test]
+fn a_thin_dot_is_drawn_faded_and_the_others_full() {
+    let read = read_with(&[
+        (0.0, 258.0, 2.0, false),
+        (1.0, 250.0, 1.0, true),
+        (2.0, 240.0, 0.0, false),
+    ]);
+    let view = timegrapher_core::steady_views::walk_view(read.walk.as_ref().unwrap()).unwrap();
+    let t = plot_800();
+    let colour = Color32::from_rgb(200, 40, 40);
+    let ctx = egui::Context::default();
+    let out = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            paint_walk(ui, &t, &view, (colour, MarkerShape::Circle));
+        });
+    });
+    let (mut full, mut faded) = (0, 0);
+    for s in &out.shapes {
+        match &s.shape {
+            egui::Shape::Circle(c) if c.fill == colour => full += 1,
+            egui::Shape::Circle(c) if c.fill == colour.gamma_multiply(THIN_ALPHA) => faded += 1,
+            _ => {}
+        }
+    }
+    assert_eq!((full, faded), (2, 1));
+}
+
+/// A dot off the plot gives no hover, even with the pointer at the
+/// frame's edge beside it; one on the plot does (Vernon 297 on #3163).
+#[test]
+fn a_dot_off_the_plot_gives_no_hover() {
+    let read = read_with(&[
+        (0.0, 229.9, 0.0, false),
+        (1.0, 240.0, 0.0, false),
+        (2.0, 250.0, 0.0, false),
+    ]);
+    let rows = [row(&read)];
+    let t = plot_800();
+    let at = |a: f64| t.position_from_point(&PlotPoint::new(a, 0.0));
+    let edge = egui::pos2(t.frame().left(), at(229.9).y);
+    assert!(at(229.9).distance(edge) <= HOVER_PX, "not beside the edge");
+    assert!(nearest_dot(&rows, &t, edge).is_none());
+    let on = nearest_dot(&rows, &t, at(240.0)).map(|(_, d)| d.amplitude_deg);
+    assert_eq!(on, Some(240.0));
+}
