@@ -390,6 +390,19 @@ impl Controller {
         (!f.lapsed(t)).then(|| (f.epoch(), f.counts()))
     }
 
+    /// Follow the servo on `id` from raw count `raw`, read just now
+    /// ([`Follower::stand_on`]): its epoch and counts there.
+    pub(crate) fn stand_on(&mut self, id: u8, raw: u16) -> (u32, i64) {
+        self.follow(&[id]);
+        let t = self.clock.peek();
+        let slot = (self.followed.iter_mut())
+            .find(|f| f.0 == id)
+            .expect("followed just now");
+        let f = slot.1.get_or_insert_with(|| Follower::start(raw, t));
+        f.stand_on(raw, t);
+        (f.epoch(), f.counts())
+    }
+
     /// The followed servo on `id`, if it has been read.
     fn follower(&mut self, id: u8) -> Option<&mut Follower> {
         self.followed.iter_mut().find(|f| f.0 == id)?.1.as_mut()

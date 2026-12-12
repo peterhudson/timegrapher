@@ -675,3 +675,29 @@ fn a_wind_not_known_is_told_and_a_wiggle_keeps_a_confirm_waiting() {
     assert!(s.bench.to_confirm(LOW).is_some(), "still waiting");
     assert_ne!(kept(&p).tilt.wind, Some(WindState::NotKnown));
 }
+
+/// #3157: a hand turn too fast to follow (30° between two reads) leaves
+/// the follower on the reading before it. Confirmed at 6 down and matched
+/// there, the cable wind is kept from the reading the confirm and Match
+/// checked, not from that stale one: later reads still say 0°, never
+/// −30°.
+#[test]
+fn a_confirm_after_a_reading_too_fast_to_follow_keeps_where_it_reads() {
+    let p = scratch("too-fast");
+    let (bus, mut s) = matched([2048, 2048], &p);
+    s.bench.controller().skip(Duration::from_millis(300));
+    assert!(bus.bus().turn_by_hand(HIGH, 2048 + counts_of(30.0) as u16));
+    s.tick().unwrap();
+    assert_eq!(kept(&p).rotation.wind, Some(WindState::NotKnown));
+    // Back to 6 down in no time at all: a read too fast to follow.
+    assert!(bus.bus().turn_by_hand(HIGH, 2048));
+    s.confirm_zero().unwrap();
+    s.matched().unwrap();
+    assert_eq!(s.angles(), Some([0.0, 0.0]));
+    // A poll later, inside the gap, the stand is read again where it
+    // stands: 30° in that time is a speed any servo can turn.
+    s.bench.controller().skip(Duration::from_millis(150));
+    s.tick().unwrap();
+    assert_eq!(s.angles(), Some([0.0, 0.0]));
+    assert_eq!(kept(&p).rotation.wind_counts, Some(0));
+}

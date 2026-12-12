@@ -654,8 +654,8 @@ impl SetUp {
             kept.taught.clear();
             kept.teaching = false;
         })?;
-        self.bench.set_wind(s.rotation.bus_id, 0)?;
-        self.bench.set_wind(s.tilt.bus_id, 0)?;
+        self.bench.set_wind_at(s.rotation.bus_id, 0, rotation)?;
+        self.bench.set_wind_at(s.tilt.bus_id, 0, tilt)?;
         self.matched = true;
         self.lapsed = false;
         self.teaching = false;
@@ -813,10 +813,10 @@ impl SetUp {
                     check::role_words(role).to_lowercase()
                 ));
             }
-            ids.push(servo.bus_id);
+            ids.push((servo.bus_id, raw));
         }
-        for id in ids {
-            self.bench.set_wind(id, 0)?;
+        for (id, raw) in ids {
+            self.bench.set_wind_at(id, 0, raw)?;
         }
         self.take_up_match(&s);
         Ok(())
