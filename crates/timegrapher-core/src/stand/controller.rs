@@ -560,11 +560,27 @@ impl Controller {
         }
         let moved = self.drive(id, mv.goal, pace);
         let off = self.again(|b| b.set_torque(id, Torque::Off));
+        if let Err(ControlError::Stalled { .. }) = moved {
+            self.rest_after_stall(id, off.is_ok());
+        }
         moved?;
         off?;
         let end = self.limp_reading(id)?;
         self.leave(id, end);
         Ok(end)
+    }
+
+    /// After a stall, its torque off (`off`): follow the servo on `id` to
+    /// where it came to rest, so the angle and cable wind shown are where
+    /// it stopped. A stall on a lost reply came with no read of how far the
+    /// servo went (its goal write may have landed): if that rest can't be
+    /// read either, or the torque may still be on, its following is lost,
+    /// never left where it was before the step (Norm 208, #3154).
+    fn rest_after_stall(&mut self, id: u8, off: bool) {
+        match off.then(|| self.limp_reading(id)) {
+            Some(Ok(end)) => self.leave(id, end),
+            _ => self.lose(id),
+        }
     }
 
     /// The count the servo on `id`, its torque just off, rests on: read
@@ -615,12 +631,18 @@ impl Controller {
         // at each pause, so a test sees the exact poll a stall comes at
         // (Vernon 290 on #3145).
         let started = self.clock.peek().mono;
-        self.again(|b| b.set_goal_position(id, goal))?;
         if pace != Pace::Guarded {
+            self.again(|b| b.set_goal_position(id, goal))?;
             return self.arrive(id, None);
         }
+        // Guarded, every command goes once, the goal write too: a lost
+        // reply is a stall, not up to REPLY_TRIES timeouts with the torque
+        // on before the first lateness check (Norm 202, #3154).
         self.tries = 1;
-        let arrived = self.arrive(id, Some(started));
+        let arrived = match self.again(|b| b.set_goal_position(id, goal)) {
+            Ok(_) => self.arrive(id, Some(started)),
+            Err(e) => Err(e.into()),
+        };
         self.tries = REPLY_TRIES;
         match arrived {
             Err(ControlError::Bus(e)) if e.reply_lost() => Err(ControlError::Stalled { id }),
