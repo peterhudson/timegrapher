@@ -172,8 +172,11 @@ impl TimegrapherApp {
 
     /// Each position's isochronism on show, from the same answer as
     /// [`Self::isochronism_shown`]: only for a run-down turned through
-    /// positions on a stand (#3062).
+    /// positions on a stand (#3062), while it is on the bench.
     pub(super) fn iso_positions_shown(&self) -> Option<&[PositionIsochronism]> {
+        // Only while the bench has such a run: an answer read for one
+        // that is gone is not shown.
+        self.reserve_visits()?;
         match self.iso_newest()? {
             Ok(a) => a.by_position.as_ref().map(|b| &b.read[..]),
             Err(t) => t.by_position.as_ref().map(|b| &b.read[..]),

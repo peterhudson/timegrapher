@@ -87,6 +87,26 @@ fn a_cycled_run_down_reads_and_draws_each_position() {
         before
     );
 
+    // A Steadiness pane shown: the whole tests read each position too.
+    let start = std::time::Instant::now();
+    while app.bench.results.steady.is_none() {
+        app.bench.results.bg.shown_pass[0] = Some(ctx.cumulative_pass_nr());
+        app.update_steady(&ctx);
+        assert!(start.elapsed().as_secs() < 300, "the tests never came");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let tests = &app.bench.results.steady.as_ref().unwrap().1;
+    let codes: Vec<&str> = (tests
+        .by_position
+        .as_ref()
+        .expect("the tests' by position")
+        .read)
+        .iter()
+        .map(|p| p.position.as_str())
+        .collect();
+    assert_eq!(codes, ["CL", "DU"]);
+    app.bench.results.bg.shown_pass[0] = None;
+
     for view in [isochronism::View::Curve, isochronism::View::Walk] {
         app.bench.panes_view.iso_view = view;
         let texts = drawn_texts(&mut app, &ctx);
@@ -327,10 +347,14 @@ fn each_position_reads_only_its_own_seconds_of_the_take() {
         let mut c = Cycle::start(&[Core::H6, Core::CH], 20.0, 60.0, turn_s).unwrap();
         c.turned(step_s, step_s + 3.0);
         if opened {
-            // The run kept: its results' visits, read afresh.
+            // The run kept: its results' visits, read afresh; they win
+            // over a cycle left with other turns.
             let mut r = t.results.take().unwrap();
             c.keep(&mut r);
             t.results = Some(r);
+            let mut stale = Cycle::start(&[Core::H6, Core::CH], 20.0, 60.0, turn_s).unwrap();
+            stale.turned(300.0, 303.0);
+            t.cycle = Some(stale);
             app.bench.results.bg.isochronism = None;
             app.bench.results.steady = None;
         } else {

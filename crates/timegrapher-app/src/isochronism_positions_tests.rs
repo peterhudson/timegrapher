@@ -208,3 +208,28 @@ fn two_positions_in_one_step_draw_apart_and_hover_their_own() {
     assert_eq!(named(xa).as_deref(), Some("Crown Left"));
     assert_eq!(named(xb).as_deref(), Some("Dial Up"));
 }
+
+/// The amplitude axis takes in every position's walk as well as its
+/// curve, so a visit wider than the curves stays on the plot.
+#[test]
+fn the_shared_amplitude_takes_in_walks() {
+    let mut a = read_curve("CL", &[(250.0, 1.0), (252.0, 1.0), (254.0, 1.0)]);
+    a.walk = read_with(&[
+        (0.0, 280.0, 1.0, false),
+        (1.0, 265.0, 1.0, false),
+        (2.0, 230.0, 1.0, false),
+    ])
+    .walk;
+    let curve_only = shared_amp(&[PositionRow {
+        name: "Crown Left".into(),
+        read: &a,
+        walk: None,
+    }])
+    .unwrap();
+    let both = shared_amp(&[row(&a)]).unwrap();
+    assert!(
+        both.0 < curve_only.0 && both.1 > curve_only.1,
+        "{both:?} vs {curve_only:?}"
+    );
+    assert!(both.0 <= 230.0 && both.1 >= 280.0, "{both:?}");
+}
