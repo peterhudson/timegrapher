@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::controller::{ControlError, Controller, Pace, ARRIVAL_POLL};
+use super::controller::{ControlError, Controller, Pace, ARRIVAL_POLL, GUARDED_STEP_MAX_DEG};
 use super::feetech::{Status, MAX_ID};
 use super::geometry::{
     self, Angles, Axis, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
@@ -257,6 +257,10 @@ pub struct ServoRow {
     faults: Vec<&'static str>,
     /// `rotation` or `tilt` when a stand in the store has this servo.
     role: Option<&'static str>,
+    /// The stand's rotation cable wind, on its rotation servo's row once
+    /// matched (#3099); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cable_wind: Option<kept::WindRow>,
     /// Whether that stand has set it up (direction, zero, limits).
     set_up: bool,
     /// The angle inside its limits, degrees; null when not set up or in
@@ -291,6 +295,9 @@ impl fmt::Display for ServoRow {
         }
         if !self.faults.is_empty() {
             write!(f, ", faults: {}", self.faults.join(", "))?;
+        }
+        if let Some(w) = &self.cable_wind {
+            write!(f, "\n  {w}")?;
         }
         Ok(())
     }
@@ -624,6 +631,9 @@ pub struct Bench {
     /// Cable winds that wait for the person's confirm: the servo and its
     /// counts from the zero.
     confirms: Vec<kept::Wound>,
+    /// Jogs and moves of a matched stand wait on its rotation's cable
+    /// wind (#3099): all but Set Up's own.
+    pub(super) guarded: bool,
     /// Servos whose last guarded step stalled ([`guard`]).
     stalls: Vec<guard::Stall>,
     /// How long each settings write takes (tests: a loaded disk).
@@ -652,6 +662,7 @@ impl Bench {
             store_error,
             wound: Vec::new(),
             confirms: Vec::new(),
+            guarded: true,
             stalls: Vec::new(),
             #[cfg(test)]
             slow_writes: Duration::ZERO,
@@ -673,11 +684,34 @@ impl Bench {
             store_error: None,
             wound: Vec::new(),
             confirms: Vec::new(),
+            guarded: false,
             stalls: Vec::new(),
             slow_writes: Duration::ZERO,
         };
         b.reload(store);
         b
+    }
+
+    /// A bench on `ctl` with no store and no stands: a test's Turner.
+    #[cfg(test)]
+    pub(super) fn bare(ctl: Controller) -> Bench {
+        Bench {
+            info: ControllerInfo {
+                port: "sim:1".into(),
+                key: ControllerKey::Serial("bare".into()),
+                product: None,
+                usb_ids: None,
+            },
+            ctl,
+            stands: Vec::new(),
+            store: None,
+            store_error: None,
+            wound: Vec::new(),
+            confirms: Vec::new(),
+            guarded: false,
+            stalls: Vec::new(),
+            slow_writes: Duration::ZERO,
+        }
     }
 
     /// Follow the servos on `ids` from now on.
@@ -697,8 +731,8 @@ impl Bench {
         self.slow_writes = d;
     }
 
-    /// The controller, for a test to let time pass on it.
-    #[cfg(test)]
+    /// The controller: for the Turner to drive, and a test to let time
+    /// pass on.
     pub(super) fn controller(&mut self) -> &mut Controller {
         &mut self.ctl
     }
@@ -726,7 +760,7 @@ impl Bench {
     }
 
     /// The stand that has the servo on `id`, and its role there.
-    fn servo(&self, id: u8) -> Option<(Role, &StandSettings)> {
+    pub(in crate::stand) fn servo(&self, id: u8) -> Option<(Role, &StandSettings)> {
         self.stands.iter().find_map(|s| {
             if s.rotation.bus_id == id {
                 Some((Role::Rotation, s))
@@ -808,6 +842,9 @@ impl Bench {
                 torque_on,
                 faults: faults(status),
                 role: role.map(role_name),
+                cable_wind: (role == Some(Role::Rotation))
+                    .then(|| self.wind_row(id))
+                    .flatten(),
                 set_up: axis.is_some(),
                 angle_deg,
                 outside,
@@ -906,8 +943,52 @@ impl Bench {
         Ok((present, mv))
     }
 
+    /// Refused while guarded and the rotation cable wind of the stand
+    /// with a servo on `id` isn't known, in `timegrapher stand`'s words,
+    /// which say how the rotation may still jog (Norm 201).
+    fn guard(&self, id: u8) -> Result<(), String> {
+        if !self.guarded {
+            return Ok(());
+        }
+        let rest = super::setup::rest_words(crate::position_names::PositionNames::HourDown);
+        let how = "with `timegrapher stand wind`";
+        self.wind_refusal(id, &rest, how, kept::say_so(&rest, how))
+            .map_err(|e| match self.servo(id) {
+                Some((_, s)) => format!(
+                    "{e}. Until then the rotation jogs at most {GUARDED_STEP_MAX_DEG}° a step \
+                     (`timegrapher stand jog --id {} -1`, or 1 the other way), and stops if the \
+                     tilt cable goes taut",
+                    s.rotation.bus_id
+                ),
+                None => e,
+            })
+    }
+
+    /// Whether the servo on `id` is the rotation of a stand whose
+    /// rotation cable wind isn't known, while guarded: it jogs only by
+    /// [`Bench::guarded_jog`] (Norm 201).
+    fn rotation_unknown(&self, id: u8) -> bool {
+        self.guarded
+            && matches!(self.servo(id), Some((Role::Rotation, s)) if self.rotation_guarded(&s.rotation))
+    }
+
+    /// Whether rotation `servo` jogs only guarded steps: its cable wind
+    /// isn't known, a confirm waiting included, since its angle is then
+    /// known only to a full turn and the stall stop is the only bound
+    /// (Norm 204 on #3143, Norm 201); or no zero is kept yet (before the
+    /// first Match), when nothing of the wind is known either (Norm 202,
+    /// #3147). The one rule for Set Up and the CLI.
+    pub(crate) fn rotation_guarded(&self, servo: &super::store::ServoSettings) -> bool {
+        servo.zero.is_none() || self.wind(servo.bus_id).is_none()
+    }
+
     /// Jog the servo on `id` by `step_deg` and switch its torque off.
+    /// Guarded, while its stand's rotation cable wind isn't known: the
+    /// rotation jogs only a guarded step (Norm 201), the tilt as ever.
     pub fn jog(&mut self, id: u8, step_deg: f64) -> Result<Moved, String> {
+        if self.rotation_unknown(id) {
+            return self.guarded_jog(id, step_deg);
+        }
         let (present, mv) = self.plan_jog(id, step_deg)?;
         let row = self.make(id, present, &mv, Pace::Top)?;
         Ok(self.moved(None, 0, vec![row]))
@@ -1141,7 +1222,7 @@ impl Bench {
     /// before anything moves (#3099): a refusal moves nothing, and the
     /// moves kept are cleared after. `raws` are the tilt's then the
     /// rotation's readings.
-    fn kept_ordered_move(
+    pub(super) fn kept_ordered_move(
         &mut self,
         stand: &Stand,
         ids: Ids,
@@ -1167,6 +1248,7 @@ impl Bench {
     pub fn move_to(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {
         self.need_store()?;
         let s = self.stand_for(id)?.clone();
+        self.guard(s.rotation.bus_id)?;
         let stand = s.stand().expect("stand_for gives a stand set up");
         let ids = Ids {
             tilt: s.tilt.bus_id,
@@ -1381,6 +1463,11 @@ impl Bench {
         if !(1..=MAX_WIGGLES).contains(&times) {
             return Err(format!("a wiggle is made 1 to {MAX_WIGGLES} times"));
         }
+        // A wiggle isn't a guarded step: the rotation, while its cable
+        // wind isn't known, jogs only by guarded steps (Norm 201).
+        if self.rotation_unknown(id) {
+            self.guard(id)?;
+        }
         self.found(&[id], false)?;
         let (_, axis) = self.axis(id);
         // Every way back aims at the count read before the first wiggle,
@@ -1483,6 +1570,8 @@ mod kept;
 pub(crate) use guard::guarded_size;
 #[cfg(test)]
 pub(crate) use guard::STALLED_WORDS;
+pub(crate) use kept::{say_so, ConfirmZero};
+pub use kept::{WindConfirm, WindRow, Winds};
 
 #[cfg(test)]
 #[path = "bench_tests.rs"]

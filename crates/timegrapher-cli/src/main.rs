@@ -1025,6 +1025,27 @@ enum StandAction {
         #[command(flatten)]
         which: StandController,
     },
+    /// The tilt cable's wind: how far each matched stand's rotation has
+    /// turned from 6 down through every full turn, clockwise as seen from
+    /// the front positive. Until it is known, a stand's moves wait and its
+    /// rotation jogs only guarded steps of at most 1°; the tilt jogs as
+    /// ever. Moves nothing.
+    Wind {
+        /// One of the stand's servos' bus IDs, when several stands on the
+        /// controller are matched.
+        #[arg(long)]
+        id: Option<u8>,
+        /// The cable wind you see, degrees: one of those listed to
+        /// confirm (the tilt cable shows the full turns).
+        #[arg(long, allow_hyphen_values = true, value_parser = parse_finite, conflicts_with = "at_6_down")]
+        confirm: Option<f64>,
+        /// You jogged the rotation back to 6 down (at most 1° a step),
+        /// the tilt cable wrapped round nothing: the cable wind is 0.
+        #[arg(long = "at-6-down")]
+        at_6_down: bool,
+        #[command(flatten)]
+        which: StandController,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1637,6 +1658,7 @@ fn table_command(c: Command) -> Result<(), String> {
 /// `stand`: its action and the controller it names.
 fn stand_command(action: StandAction, json: bool) -> Result<(), String> {
     use stand_cmd::Action;
+    use timegrapher_core::stand::bench::WindConfirm;
     let (a, which) = match action {
         StandAction::List => (Action::List, None),
         StandAction::Read {
@@ -1668,6 +1690,19 @@ fn stand_command(action: StandAction, json: bool) -> Result<(), String> {
         StandAction::SetBusId { id, to, which } => (Action::SetBusId { id, to }, which.controller),
         StandAction::Wiggle { id, times, which } => {
             (Action::Wiggle { id, times }, which.controller)
+        }
+        StandAction::Wind {
+            id,
+            confirm,
+            at_6_down,
+            which,
+        } => {
+            let how = match (confirm, at_6_down) {
+                (Some(deg), _) => WindConfirm::Seen(deg),
+                (None, true) => WindConfirm::AtRest,
+                (None, false) => WindConfirm::Show,
+            };
+            (Action::Wind { how, id }, which.controller)
         }
     };
     stand_cmd::run(a, which.as_deref(), json)

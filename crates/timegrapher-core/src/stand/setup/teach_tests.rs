@@ -205,8 +205,8 @@ fn teaching_goes_on_where_it_stopped() {
     // from where the stand stands.
     let mut s = set_up_over(&bus, &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    // Opened again: the cable winds kept agree, and the person confirms
-    // what they see (Norm 192 on #3099, section 3).
+    // Opened again: the rotation's cable wind agrees, with another turn
+    // within reach, so the person confirms it (Norm 192 on #3099, section 3).
     s.confirm_wind().unwrap();
     s.built_differently().unwrap();
     assert!(near(angles_of(&s, Position::CH), [90.0, 90.0]));
@@ -297,8 +297,8 @@ fn a_reversed_servo_goes_on_at_the_angle_it_was_left_at() {
     drop(s);
     let mut s = set_up_over(&bus, &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    // Opened again: the cable winds kept agree, and the person confirms
-    // what they see (Norm 192 on #3099, section 3).
+    // Opened again: the rotation's cable wind agrees, with another turn
+    // within reach, so the person confirms it (Norm 192 on #3099, section 3).
     s.confirm_wind().unwrap();
     s.built_differently().unwrap();
     let after = s.angles().unwrap();
@@ -355,7 +355,6 @@ fn a_sheet_closed_far_from_what_was_saved_goes_on_at_the_true_angle() {
         let mut s = set_up_over(&bus, &p);
         assert_eq!(s.outside("Stand B").unwrap(), None, "{start}: inside");
         s.keep_roles(PROTOTYPE).unwrap();
-        s.confirm_wind().unwrap();
         s.built_differently().unwrap();
         let back = angles_of_now(&s)[1];
         assert!((back - wound).abs() < 1.0, "{start}: {back} for {wound}");
@@ -428,7 +427,6 @@ fn a_stand_left_half_taught_is_not_set_up_until_finish() {
     let mut s = set_up_over(&bus, &p);
     assert!(s.is_taught(), "Set Up opens on Teach");
     s.keep_roles(PROTOTYPE).unwrap();
-    s.confirm_wind().unwrap();
     s.built_differently().unwrap();
     assert!(near(angles_of(&s, Position::H12), [0.0, 0.0]), "it goes on");
     s.finish_taught(HOUR_UP).unwrap();

@@ -104,7 +104,7 @@ fn station(rotation: Axis, tilt: Axis) -> (Turner, Watched, Stand) {
     let tilt = c.centre_seam(TILT, &tilt).unwrap();
     let stand = Stand::new(rotation, tilt).unwrap();
     w.turns();
-    (Turner::new(c, stand, TILT, ROTATION), w, stand)
+    (Turner::new(Bench::bare(c), stand, TILT, ROTATION), w, stand)
 }
 
 /// Full tilt both ways, rotation −50° to +300°: dial up and dial down
@@ -486,7 +486,7 @@ fn stop_part_way_leaves_the_stand_where_it_is_torque_off() {
     // Centring turned nothing the stop watches for: it starts clear.
     stop.store(false, Ordering::Relaxed);
     c.stop_on(Arc::clone(&stop));
-    let mut t = Turner::new(c, stand, TILT, ROTATION);
+    let mut t = Turner::new(Bench::bare(c), stand, TILT, ROTATION);
     let tilt_at = w.bus.bus().position(TILT);
     let e = t.turn_to(Position::CH).unwrap_err();
     assert!(

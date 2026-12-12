@@ -63,6 +63,12 @@ pub fn rest_name(names: PositionNames) -> String {
     REST.short_in(names)
 }
 
+/// The same pose in words, as the CLI and agents write it: "6 down" in
+/// Hour Down names, never its code (#3137, Hugh 180 on #3143).
+pub fn rest_words(names: PositionNames) -> String {
+    REST.words_in(names).to_lowercase()
+}
+
 /// The servos Check moves, in turn: the rotation first, 45° clockwise as
 /// seen from the front; then the tilt, 45° its + way, the clamp toward
 /// you, which at 6D turns the dial to face your left (Norm 166 on #3030).
@@ -333,72 +339,39 @@ pub(super) fn deg_of_counts(counts: i32) -> f64 {
     f64::from(counts) * 360.0 / counts_of(360.0)
 }
 
-/// Why Match is refused: the servo playing `role` is followed at `deg`,
-/// nearer a whole turn than 0 (Norm 192, section 3), in the words of
+/// Why Match is refused: the rotation is followed at `deg`, nearer a
+/// whole turn than 0 (Norm 192, section 3), in the words of
 /// docs/reference/stand-vocabulary.md (sections 3 and 5a).
-pub(super) fn wound_words(role: Role, deg: f64, rest: &str) -> String {
+pub(super) fn wound_words(deg: f64, rest: &str) -> String {
     let turns = super::turns_off(deg).unsigned_abs();
     let s = if turns == 1 { "" } else { "s" };
-    match role {
-        Role::Rotation => {
-            format!(
-                "the tilt cable is wound {turns} full turn{s} {}, as seen from the front: jog the \
-             rotation back to {rest} the way it came, then match the stand",
-                if deg < 0.0 {
-                    "anticlockwise"
-                } else {
-                    "clockwise"
-                }
-            )
+    format!(
+        "the tilt cable is wound {turns} full turn{s} {}, as seen from the front: jog the rotation \
+         back to {rest} the way it came, then match the stand",
+        if deg < 0.0 {
+            "anticlockwise"
+        } else {
+            "clockwise"
         }
-        Role::Tilt => format!(
-            "the tilt has gone {turns} full turn{s} the way that takes the clamp {}: jog the tilt \
-             back the way it came until the dial faces the front, then match the stand",
-            clamp_way(deg)
-        ),
-    }
+    )
 }
 
-/// Match's refusal while the sheet's cable question waits and the cable
-/// wind waiting for its answer lies `deg` from the zero, a whole turn or
-/// more: the turn may have been unwound by hand, so the person answers
+/// Match's refusal while the sheet's cable question waits and the
+/// rotation's cable wind waiting for its answer lies `deg` from the zero,
+/// a whole turn or more: the turn may have been unwound by hand, so the person answers
 /// the question rather than unwinds it (Hugh 169).
-pub(super) fn waiting_words(role: Role, deg: f64) -> String {
+pub(super) fn waiting_words(deg: f64) -> String {
     let turns = super::turns_off(deg).unsigned_abs();
     let s = if turns == 1 { "" } else { "s" };
-    match role {
-        Role::Rotation => {
-            format!(
-            "the tilt cable may be wound {turns} full turn{s} {}, as seen from the front: answer \
-             the question above how it is wound first, then match the stand",
-            if deg < 0.0 { "anticlockwise" } else { "clockwise" }
-        )
+    format!(
+        "the tilt cable may be wound {turns} full turn{s} {}, as seen from the front: answer the \
+         question above how it is wound first, then match the stand",
+        if deg < 0.0 {
+            "anticlockwise"
+        } else {
+            "clockwise"
         }
-        Role::Tilt => format!(
-            "the tilt may have gone {turns} full turn{s} the way that takes the clamp {}: answer \
-             the question above first, then match the stand",
-            clamp_way(deg)
-        ),
-    }
-}
-
-/// Where a tilt of `deg` takes the clamp (stand vocabulary, section 3).
-fn clamp_way(deg: f64) -> &'static str {
-    if deg < 0.0 {
-        "away from you"
-    } else {
-        "toward you"
-    }
-}
-
-/// A tilt angle in words: "0°", or "+20°, the clamp toward you" (Hugh 169
-/// on #3099).
-pub(super) fn tilt_words(deg: f64) -> String {
-    let words = angle_words(deg);
-    match words.as_str() {
-        "0°" => words,
-        _ => format!("{words}, the clamp {}", clamp_way(deg)),
-    }
+    )
 }
 
 impl SetUp {
@@ -641,7 +614,7 @@ impl SetUp {
         if deg.abs() < CHECK_DEG {
             return Err(format!(
                 "jog the rotation further, slowly, until the tilt cable is just taut: it is only \
-                 {} now",
+                 {}",
                 wind_words(deg, &self.angles_from())
             ));
         }

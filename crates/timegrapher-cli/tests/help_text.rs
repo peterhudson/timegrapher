@@ -92,3 +92,15 @@ fn analyze_takes_one_sound_file() {
     let line = section(&text, "Arguments:")[0];
     assert!(line.contains("one sound file"), "{line}");
 }
+
+/// No stand command's help asks for a servo to be turned by hand: the
+/// servos move only under power (Norm 201; Max 146 on #3143).
+#[test]
+fn no_stand_help_says_by_hand() {
+    let stand = help(&["stand"]);
+    assert!(!stand.contains("by hand"), "{stand}");
+    for c in commands(&stand) {
+        let text = help(&["stand", &c]);
+        assert!(!text.contains("by hand"), "stand {c}: {text}");
+    }
+}

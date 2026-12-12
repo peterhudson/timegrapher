@@ -19,15 +19,31 @@ impl Fixture {
     }
 
     /// A stand set up on simulated controller 1: rotation on bus ID 2 and
-    /// tilt on 1, both at 0° on count 2048.
+    /// tilt on 1, both at 0° on count 2048, each servo's cable wind kept
+    /// at 0 and the reach recorded (#3099: a stand's moves wait on its
+    /// rotation's kept cable wind, Norm 192).
     fn with_stand(self) -> Self {
-        let servo = |id: u8, low: f64, high: f64| json!({"bus_id": id, "direction": "forward", "zero": 2048, "limits_deg": [low, high]});
+        self.stand_with(2048, Some(0), Some(0))
+    }
+
+    /// The stand above with the tilt's zero count and each servo's kept
+    /// cable wind (counts from the zero; None: never set) given.
+    fn stand_with(self, tilt_zero: u16, rotation: Option<i32>, tilt: Option<i32>) -> Self {
+        let servo = |id: u8, zero: u16, low: f64, high: f64, wind: Option<i32>| {
+            let mut s = json!({"bus_id": id, "direction": "forward", "zero": zero, "limits_deg": [low, high]});
+            if let Some(w) = wind {
+                s["wind_counts"] = json!(w);
+                s["wind"] = json!("kept");
+            }
+            s
+        };
         let store = json!({
             "schema": "timegrapher.stands/1",
             "stands": [{
                 "controller": {"sim": 1},
-                "rotation": servo(2, -150.0, 150.0),
-                "tilt": servo(1, -95.0, 95.0),
+                "rotation": servo(2, 2048, -150.0, 150.0, rotation),
+                "tilt": servo(1, tilt_zero, -95.0, 95.0, tilt),
+                "reach_deg": [340.0, 340.0],
             }],
         });
         std::fs::write(
@@ -36,6 +52,10 @@ impl Fixture {
         )
         .unwrap();
         self
+    }
+
+    fn kept(&self) -> Value {
+        serde_json::from_slice(&std::fs::read(self.0.join("stands.json")).unwrap()).unwrap()
     }
 
     fn run(&self, sims: &str, args: &[&str]) -> Output {
@@ -111,6 +131,9 @@ fn move_by_position_turns_the_rotation_servo_and_ends_torque_off() {
     assert_eq!(rot["moved"], true);
     let a = rot["angle_deg"].as_f64().unwrap();
     assert!((a.abs() - 90.0).abs() < 0.1, "{a}");
+    // Each command's simulated stand starts again at count 2048, where
+    // the rotation's kept cable wind no longer agrees: keep it at 0 again.
+    let f = f.with_stand();
     let text = f.run("1", &["move", "--tilt", "30"]);
     assert!(text.status.success());
     let text = String::from_utf8_lossy(&text.stdout);
@@ -207,4 +230,178 @@ fn an_unreadable_stands_file_still_lets_release_list_and_read_work() {
         !err.contains("move"),
         "a bus ID change moves nothing: {err}"
     );
+}
+
+/// The tilt reads +20° (count 2048 with its zero 228 counts below) and
+/// its kept cable wind agrees; the rotation's is known: a move and a jog
+/// go ahead with nothing asked (Norm 192's tilt ruling, test 1).
+#[test]
+fn a_tilt_kept_and_agreeing_lets_moves_go_ahead() {
+    let f = Fixture::new("tilt-agrees").stand_with(1820, Some(0), Some(228));
+    let doc = f.json("1", &["move", "9H"]);
+    let rot = doc["moves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "rotation")
+        .cloned()
+        .unwrap();
+    assert_eq!(rot["moved"], true);
+    // Each command's simulated stand starts again at count 2048.
+    let f = f.stand_with(1820, Some(0), Some(228));
+    f.json("1", &["jog", "--id", "1", "5"]);
+}
+
+/// The tilt reads 40° from its kept cable wind, inside its limits: it is
+/// placed by its reading, nothing is asked and the move goes ahead (test 2).
+#[test]
+fn a_tilt_reading_off_its_kept_wind_inside_its_limits_is_placed() {
+    let f = Fixture::new("tilt-off").stand_with(2048, Some(0), Some(455));
+    let doc = f.json("1", &["move", "--tilt", "30"]);
+    let tilt = doc["moves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "tilt")
+        .cloned()
+        .unwrap();
+    assert_eq!(tilt["moved"], true);
+    let kept = f.kept();
+    let w = kept["stands"][0]["tilt"]["wind_counts"].as_i64().unwrap();
+    assert!(
+        (w - 341).abs() < 12,
+        "the tilt's cable wind is kept where it read: {w}"
+    );
+}
+
+/// The tilt reads +120° (its zero 1365 counts below 2048), in the gap
+/// past its +95° limit: today's Outside. A move is refused and points the
+/// jog back toward the nearer limit, and a jog back stops there, never
+/// running on through (Norm 192's tilt ruling, test 3).
+#[test]
+fn a_tilt_in_the_gap_is_outside_and_a_jog_goes_back_to_the_nearer_limit() {
+    let f = Fixture::new("tilt-gap").stand_with(683, Some(0), Some(0));
+    let out = f.run("1", &["move", "--tilt", "30"]);
+    assert_eq!(out.status.code(), Some(1));
+    let e = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        e.contains("outside its limits") && e.contains("limit at +95°"),
+        "{e}"
+    );
+    let doc = f.json("1", &["jog", "--id", "1", "-40"]);
+    let a = doc["moves"][0]["angle_deg"].as_f64().unwrap();
+    assert!((a - 95.0).abs() < 0.1, "stopped at the nearer limit: {a}");
+}
+
+/// The rotation's cable wind never set, the tilt's fine: every move and
+/// any unguarded rotation step is refused (Norm 192's tilt ruling, test 4).
+/// The rotation still jogs a guarded step of at most 1°, so it can be
+/// brought back to 6 down under power, and the tilt jogs as ever (Norm 201,
+/// section 4); then `stand wind --at-6-down` makes it known.
+#[test]
+fn a_rotation_wind_not_known_refuses_every_move_until_it_is_said() {
+    let f = Fixture::new("rot-unknown").stand_with(2048, None, Some(0));
+    for args in [
+        &["move", "9H"][..],
+        &["move", "--tilt", "30"],
+        &["wiggle", "--id", "2"],
+    ] {
+        let out = f.run("1", args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let e = String::from_utf8_lossy(&out.stderr);
+        assert!(e.contains("timegrapher stand wind"), "{args:?}: {e}");
+        assert!(e.contains("at most 1° a step"), "{args:?}: {e}");
+        assert!(!e.contains("by hand"), "{args:?}: {e}");
+    }
+    let out = f.run("1", &["jog", "--id", "2", "5"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("at most 1°"));
+    let doc = f.json("1", &["jog", "--id", "2", "-1"]);
+    assert_eq!(doc["moves"][0]["moved"], true);
+    f.json("1", &["jog", "--id", "1", "5"]);
+    // The tilt wiggles as ever (Vernon 295 on #3143).
+    f.json("1", &["wiggle", "--id", "1"]);
+    // Only the rotation's row carries the cable wind.
+    let doc = f.json("1", &["read"]);
+    for row in doc["servos"].as_array().unwrap() {
+        assert_eq!(row["cable_wind"].is_object(), row["bus_id"] == 2, "{row}");
+    }
+    let doc = f.json("1", &["wind"]);
+    assert_eq!(doc["action"], "wind");
+    let rot = &doc["servos"][0];
+    assert_eq!(rot["bus_id"], 2);
+    assert_eq!(rot["state"], "not_known");
+    let text = String::from_utf8_lossy(&f.run("1", &["wind"]).stdout).to_string();
+    assert!(
+        text.contains("stand jog --id 2 -1") && !text.contains("by hand"),
+        "{text}"
+    );
+    // Either servo's bus ID names the stand.
+    let doc = f.json("1", &["wind", "--id", "1"]);
+    assert_eq!(doc["servos"][0]["bus_id"], 2);
+    let doc = f.json("1", &["wind", "--at-6-down", "--id", "1"]);
+    assert_eq!(doc["confirmed"], "at_6_down");
+    assert_eq!(doc["servos"][0]["state"], "known");
+    assert_eq!(doc["servos"][0]["angle_deg"], 0.0);
+    f.json("1", &["move", "9H"]);
+    assert_eq!(
+        f.run("1", &["wind", "--at-6-down", "--confirm", "0"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+/// Norm 204 on #3143 (Walter 214's hold): a cable wind the person
+/// confirms with `stand wind --confirm` carries to the next command, so a
+/// stand away from 6 down can be moved by one command after another. Each
+/// command's simulated stand reads count 2048, set here to read 120°,
+/// where another turn is within the stand's reach (Norm 192's case 3).
+#[test]
+fn a_confirm_carries_to_the_next_command() {
+    let f = Fixture::new("carry").with_stand();
+    let path = f.0.join("stands.json");
+    let mut store: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    // 120° is 1365 counts: count 2048 reads 120° with the zero at 683.
+    store["stands"][0]["rotation"]["zero"] = json!(683);
+    store["stands"][0]["rotation"]["wind_counts"] = json!(1365);
+    std::fs::write(&path, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+    let doc = f.json("1", &["wind"]);
+    assert_eq!(doc["servos"][0]["state"], "to_confirm");
+    let doc = f.json("1", &["wind", "--confirm", "120"]);
+    assert_eq!(doc["servos"][0]["state"], "known");
+    let doc = f.json("1", &["wind"]);
+    assert_eq!(doc["servos"][0]["state"], "known", "carried, nothing asked");
+    f.json("1", &["move", "--rotation", "110"]);
+    let kept: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let r = &kept["stands"][0]["rotation"];
+    assert_eq!(r["wind"], "kept");
+    let deg = r["wind_counts"].as_f64().unwrap() * 360.0 / 4096.0;
+    assert!((deg - 110.0).abs() < 0.5, "{deg}");
+    assert!(r["released_raw"].is_u64(), "{r}");
+}
+
+/// Vernon 295 on #3143: with two stands matched on one controller, a
+/// confirm must say which with --id; without it, nothing is kept.
+#[test]
+fn with_two_stands_a_confirm_says_which() {
+    let f = Fixture::new("two-stands").stand_with(2048, None, Some(0));
+    let path = f.0.join("stands.json");
+    let mut store: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut other = store["stands"][0].clone();
+    other["rotation"]["bus_id"] = json!(4);
+    other["tilt"]["bus_id"] = json!(3);
+    store["stands"].as_array_mut().unwrap().push(other);
+    std::fs::write(&path, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+    let out = f.run("1", &["wind", "--at-6-down"]);
+    assert_eq!(out.status.code(), Some(1));
+    let e = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        e.contains("several stands are matched: say which with --id"),
+        "{e}"
+    );
+    let after: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for st in after["stands"].as_array().unwrap() {
+        assert!(st["rotation"]["wind"].is_null(), "nothing kept: {st}");
+    }
 }
