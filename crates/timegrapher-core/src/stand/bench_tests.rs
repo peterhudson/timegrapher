@@ -911,3 +911,98 @@ fn a_silent_servo_before_a_move_does_not_leave_the_other_holding() {
     assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
     assert_eq!(bus.bus().position(ROTATION), Some(2048));
 }
+
+fn failed_scan(fault: Fault, cause: &str) {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut other = Bus::new(bus.clone());
+    other.set_torque(TILT, Torque::On).unwrap();
+    other.set_torque(ROTATION, Torque::On).unwrap();
+    let mut b = bench(&bus, vec![stand()], None);
+    let silent = matches!(fault, Fault::Drop);
+    bus.bus().queue_fault(fault);
+    if silent {
+        // Scan continues to the other servo after a missing reply.
+        bus.bus().queue_fault(Fault::Noise(Vec::new()));
+    }
+    bus.bus().queue_fault(Fault::Unheard);
+    let error = b.move_to(Target::Position("3H"), None).unwrap_err();
+    assert_eq!(bus.bus().torque_on(TILT), Some(true));
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+    assert!(error.contains(cause), "{error}");
+    assert!(
+        error.contains(&format!("release of bus ID {TILT} was not confirmed")),
+        "{error}"
+    );
+}
+
+#[test]
+fn preflight_reports_the_unheard_release_after_a_silent_ping() {
+    failed_scan(Fault::Drop, "no servo answers to bus ID 1");
+}
+
+#[test]
+fn preflight_reports_the_unheard_release_after_a_bad_ping() {
+    failed_scan(Fault::BadChecksum, "checksum");
+}
+
+#[test]
+fn preflight_fault_while_centring_releases_the_holding_partner() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 1000)]);
+    let mut other = Bus::new(bus.clone());
+    other.set_torque(TILT, Torque::On).unwrap();
+    let mut settings = stand();
+    settings.rotation.zero = Some(1000);
+    let mut b = bench(&bus, vec![settings], None);
+    bus.bus().set_status(ROTATION, 0x20);
+    let error = b.centre(ROTATION).unwrap_err();
+    assert!(error.contains("0x20"), "{error}");
+    assert_eq!(bus.bus().torque_on(TILT), Some(false));
+    assert_eq!(bus.bus().position(ROTATION), Some(1000));
+}
+
+#[test]
+fn preflight_preserves_a_fault_on_release_after_a_silent_ping() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    // The silent ping hides the overload until the release reply.
+    bus.bus().set_status(TILT, 0x20);
+    bus.bus().queue_fault(Fault::Drop);
+    let error = b.move_to(Target::Position("3H"), None).unwrap_err();
+    assert!(error.contains("no servo answers"), "{error}");
+    assert!(error.contains("0x20"), "{error}");
+    assert!(error.contains("release of bus ID 1"), "{error}");
+}
+
+#[test]
+fn a_short_move_cannot_claim_power_is_off_on_an_unheard_partner_release() {
+    let run = |miss: Option<usize>| {
+        let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+        let mut other = Bus::new(bus.clone());
+        other.set_torque(ROTATION, Torque::On).unwrap();
+        bus.bus().set_short(TILT, 17);
+        let mut b = bench(&bus, vec![stand()], None);
+        if let Some(n) = miss {
+            for _ in 1..n {
+                bus.bus().queue_fault(Fault::Noise(Vec::new()));
+            }
+            bus.bus().queue_fault(Fault::Unheard);
+        }
+        let error = b
+            .move_to(
+                Target::Angles {
+                    tilt_deg: Some(90.0),
+                    rotation_deg: Some(0.0),
+                },
+                None,
+            )
+            .unwrap_err();
+        (bus, b, error)
+    };
+    let (bus, _b, _) = run(None);
+    let last = bus.bus().sent().len() - 1;
+    let (bus, _b, error) = run(Some(last));
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(true));
+    assert!(error.contains("88.5°"), "{error}");
+    assert!(error.contains("release of bus ID 2"), "{error}");
+    assert!(!error.contains("with its torque off"), "{error}");
+}

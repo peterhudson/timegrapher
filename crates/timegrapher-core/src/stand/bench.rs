@@ -824,11 +824,8 @@ impl Bench {
                 return Err(format!("a bus ID is 0 to {MAX_ID}, not {id}"));
             }
         }
-        let answer = self.ctl.scan(ids.iter().copied()).map_err(control)?;
-        match ids.iter().find(|id| !answer.contains(id)) {
-            Some(id) => Err(format!("no servo answers to bus ID {id}")),
-            None => Ok(ids.to_vec()),
-        }
+        self.ctl.require(ids).map_err(control)?;
+        Ok(ids.to_vec())
     }
 
     fn read_one(&mut self, id: u8) -> Result<u16, String> {
@@ -1197,6 +1194,10 @@ impl Bench {
         let mut reached = axis;
         let centred = self.ctl.planned(pair, |ctl| {
             ctl.centre_seam_kept(id, &axis, |a| reached = *a)
+                .map_err(|e| match e {
+                    ControlError::Outside { .. } | ControlError::CrossesSeam { .. } => e,
+                    _ => ctl.release_after(e, &pair),
+                })
         });
         let turn = i32::from(geometry::COUNTS_PER_TURN);
         let shift = (i32::from(reached.zero()) - i32::from(axis.zero())).rem_euclid(turn);
@@ -1300,7 +1301,13 @@ impl Bench {
             }
         }
         let legs = turn::ordered_move(&mut self.ctl, stand, ids, to, guard);
-        if let Err(Refused::Unfollowed { .. }) = legs {
+        if let Err(
+            Refused::Unfollowed { .. }
+            | Refused::Unconfirmed {
+                unfollowed: true, ..
+            },
+        ) = legs
+        {
             self.unfollowed_refused(ids.rotation)?;
         }
         for id in [ids.tilt, ids.rotation] {
@@ -1322,6 +1329,7 @@ impl Bench {
                 seam_refusal(ids.of(role), Some(stand.axis(role)), raw_of(role), 0.0)
             }
             Refused::Control(e) => control(e),
+            Refused::Unconfirmed { message, .. } => message,
             Refused::Missed(miss) => miss.to_string(),
             Refused::Unfollowed { tilt_moved } => unfollowed_words(
                 tilt_moved,
@@ -1344,18 +1352,7 @@ impl Bench {
             rotation: s.rotation.bus_id,
         };
         let pair = [ids.tilt, ids.rotation];
-        let found = self
-            .ctl
-            .planned(pair, |ctl| ctl.scan(pair))
-            .inspect_err(|_| {
-                let _ = self.ctl.torque_off(&pair);
-            })
-            .map_err(control)?;
-        if let Some(id) = pair.iter().find(|id| !found.contains(id)) {
-            let _ = self.ctl.torque_off(&pair);
-            return Err(format!("no servo answers to bus ID {id}"));
-        }
-        let raws = self.ctl.starting_readings(pair).map_err(control)?;
+        let raws = self.ctl.scan_and_read(pair).map_err(control)?;
         let raw_of = |role| match role {
             Role::Tilt => raws[0],
             Role::Rotation => raws[1],
@@ -1691,10 +1688,6 @@ pub(super) fn unfollowed_words(
     refused: Result<(), String>,
     known: &str,
 ) -> String {
-    let what = match tilt_moved {
-        true => "the tilt went level but the rotation didn't turn",
-        false => "nothing moved",
-    };
     let then = match refused {
         Err(e) => {
             let mut c = e.chars();
@@ -1703,8 +1696,18 @@ pub(super) fn unfollowed_words(
         }
         Ok(()) => known.to_string(),
     };
+    format!("{}. {then}", lost_before_turn(tilt_moved))
+}
+
+/// What happened before a guarded rotation lost tracking, independent
+/// of whether the subsequent release was confirmed.
+pub(super) fn lost_before_turn(tilt_moved: bool) -> String {
+    let what = match tilt_moved {
+        true => "the tilt went level but the rotation didn't turn",
+        false => "nothing moved",
+    };
     format!(
-        "{} before the rotation turned, so {what}. {then}",
+        "{} before the rotation turned, so {what}",
         super::wind::NOT_FOLLOWED
     )
 }

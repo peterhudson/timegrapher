@@ -600,3 +600,12 @@ fn a_tilt_cable_goes_taut_at_its_reach_either_way() {
     assert_eq!(bus.present_position(2).unwrap().value, 1048);
     assert!(bus.is_moving(2).unwrap().value, "held by the cable");
 }
+
+#[test]
+fn preflight_relocks_after_a_lost_unlock_reply_while_centring() {
+    let mut bus = stand();
+    bus.stream_mut().queue_fault(Fault::Drop);
+    assert!(matches!(bus.centre_here(2), Err(Error::NoReply)));
+    assert_eq!(bus.read_byte(2, register::LOCK).unwrap().value, 1);
+    assert_eq!(bus.present_position(2).unwrap().value, 1000);
+}

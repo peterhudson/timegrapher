@@ -237,13 +237,16 @@ pub(crate) enum Error {
     IdTaken(u8),
 }
 
+/// Include both the reason for stopping and which release could not be
+/// confirmed, whether the failure was on the bus or in the controller.
+pub(super) fn release_error(cause: impl fmt::Display, id: u8) -> String {
+    format!("{cause}. Torque release of bus ID {id} was not confirmed")
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Release { id, cause } => write!(
-                f,
-                "{cause}. Torque release of bus ID {id} was not confirmed"
-            ),
+            Error::Release { id, cause } => f.write_str(&release_error(cause, *id)),
             Error::Fault { id, status } => write!(
                 f,
                 "servo on bus ID {id} reported fault bits 0x{:02x}",
@@ -607,7 +610,7 @@ impl<S: ByteStream> Bus<S> {
     /// on, so it is never left to chance. Gives the count read after.
     pub(crate) fn centre_here(&mut self, id: u8) -> Result<Answer<i16>> {
         check_id(id)?;
-        self.write(id, register::LOCK, &[0])?;
+        self.unlock_correction(id)?;
         let centred = self.write(id, register::TORQUE_ENABLE, &[register::CENTRE_HERE]);
         let locked = self.write(id, register::LOCK, &[1]);
         checked_writes([centred, locked])?;
@@ -631,16 +634,21 @@ impl<S: ByteStream> Bus<S> {
     /// nothing (Norm 174 on #3052).
     pub(crate) fn forget_turns(&mut self, id: u8, correction: u16) -> Result<()> {
         check_id(id)?;
-        if let Err(error) = self.write(id, register::LOCK, &[0]) {
-            // A missing reply or a fault in the acknowledgement does
-            // not mean the unlock failed. Try to lock before returning.
-            let locked = self.write(id, register::LOCK, &[1]);
-            return checked_writes([Err(error), locked]);
-        }
+        self.unlock_correction(id)?;
         let centred = self.write(id, register::TORQUE_ENABLE, &[register::CENTRE_HERE]);
         let restored = self.write(id, register::POSITION_CORRECTION, &word_bytes(correction));
         let locked = self.write(id, register::LOCK, &[1]);
         checked_writes([centred, restored, locked])
+    }
+
+    /// Both ways of recentring need the correction writable. An unlock
+    /// can land even when its reply is missing or reports a fault.
+    fn unlock_correction(&mut self, id: u8) -> Result<()> {
+        if let Err(error) = self.write(id, register::LOCK, &[0]) {
+            let locked = self.write(id, register::LOCK, &[1]);
+            return checked_writes([Err(error), locked]);
+        }
+        Ok(())
     }
 
     /// The position correction register's word on `id`, as it stands.

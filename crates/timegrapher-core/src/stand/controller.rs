@@ -135,6 +135,14 @@ const FORGET_TRIES: u32 = 3;
 pub(crate) enum ControlError {
     /// The original failure and a release we could not confirm.
     Release { id: u8, cause: Box<ControlError> },
+    /// A release itself reported a fault while another failure was
+    /// already being handled.
+    CleanupFault {
+        cause: Box<ControlError>,
+        fault: feetech::Error,
+    },
+    /// A servo did not reply to the scan before a move.
+    Silent { id: u8 },
     /// The position reported in this move disagrees with its tracking.
     TrackingLost { id: u8 },
     /// Talking to the servo failed.
@@ -176,12 +184,11 @@ pub(crate) enum ControlError {
 impl std::fmt::Display for ControlError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ControlError::Release { id, cause } => {
-                write!(
-                    f,
-                    "{cause}. Torque release of bus ID {id} was not confirmed"
-                )
+            ControlError::Release { id, cause } => f.write_str(&feetech::release_error(cause, *id)),
+            ControlError::CleanupFault { cause, fault } => {
+                write!(f, "{cause}. During release, {fault}")
             }
+            ControlError::Silent { id } => write!(f, "no servo answers to bus ID {id}"),
             ControlError::TrackingLost { id } => {
                 write!(f, "lost track of the position of bus ID {id}")
             }
@@ -215,6 +222,38 @@ impl std::fmt::Display for ControlError {
                 "servo on bus ID {id} stopped at count {at}, not at count {goal} where it was \
                  sent: its torque is off where it stands"
             ),
+        }
+    }
+}
+
+impl ControlError {
+    /// A leg and the enclosing move can both try to release the same
+    /// servo. The caller needs one warning per affected ID.
+    fn reports_release(&self, id: u8) -> bool {
+        match self {
+            Self::Release { id: other, cause } => *other == id || cause.reports_release(id),
+            Self::CleanupFault { cause, .. } => cause.reports_release(id),
+            Self::Bus(feetech::Error::Release { id: other, .. }) => *other == id,
+            _ => false,
+        }
+    }
+
+    /// A failed release must not replace the original error, or hide a
+    /// new fault bit returned in the reply to the off command.
+    fn unconfirmed(self, id: u8, off: feetech::Error) -> Self {
+        let cause = match off {
+            fault @ feetech::Error::Fault { .. } => Self::CleanupFault {
+                cause: Box::new(self),
+                fault,
+            },
+            _ => self,
+        };
+        if cause.reports_release(id) {
+            return cause;
+        }
+        Self::Release {
+            id,
+            cause: Box::new(cause),
         }
     }
 }
@@ -411,17 +450,35 @@ impl Controller {
 
     /// Preserve the cause of a failed move. Release each servo even
     /// when the other one did not reply, and keep any uncertainty.
-    fn release_after(&mut self, mut cause: ControlError, ids: &[u8]) -> ControlError {
-        for &id in ids {
-            if self.torque_off(&[id]).is_err() {
-                self.lose(id);
-                cause = ControlError::Release {
-                    id,
-                    cause: Box::new(cause),
-                };
-            }
+    pub(super) fn release_after(&mut self, mut cause: ControlError, ids: &[u8]) -> ControlError {
+        for (id, error) in self.failed_releases(ids) {
+            cause = cause.unconfirmed(id, error);
         }
         cause
+    }
+
+    /// A move cannot rely on either the last position or an earlier
+    /// acknowledgement when a release fails. Always try both servos.
+    pub(super) fn failed_releases(&mut self, ids: &[u8]) -> Vec<(u8, feetech::Error)> {
+        let mut failed = Vec::new();
+        for &id in ids {
+            if let Err(error) = self.bus.set_torque(id, Torque::Off) {
+                if self.bus.check_faults {
+                    self.lose(id);
+                }
+                failed.push((id, error));
+            }
+        }
+        failed
+    }
+
+    /// A new move from the command line first checks that both servos
+    /// answer. A silent ping is a failure even when the bus is healthy.
+    pub(super) fn scan_and_read(&mut self, pair: [u8; 2]) -> Result<[u16; 2]> {
+        self.planned(pair, |ctl| {
+            ctl.require(&pair).map_err(|e| ctl.release_after(e, &pair))
+        })?;
+        self.starting_readings(pair)
     }
 
     /// The stand's readings before choosing a path. A fault before
@@ -631,6 +688,15 @@ impl Controller {
         Ok(found)
     }
 
+    /// Every requested ID must be present before planning a move.
+    pub(super) fn require(&mut self, ids: &[u8]) -> Result<()> {
+        let answer = self.scan(ids.iter().copied())?;
+        match ids.iter().find(|id| !answer.contains(id)) {
+            Some(&id) => Err(ControlError::Silent { id }),
+            None => Ok(()),
+        }
+    }
+
     /// `command` on the bus, sent again while its reply goes missing or
     /// comes garbled, up to [`REPLY_TRIES`] times in all (once in a guarded
     /// step's poll loop). Only for a
@@ -786,13 +852,10 @@ impl Controller {
     /// interrupted): each is tried even when one fails, and the first
     /// failure is given.
     pub(crate) fn torque_off(&mut self, ids: &[u8]) -> Result<()> {
-        let mut first = None;
-        for &id in ids {
-            if let Err(e) = self.bus.set_torque(id, Torque::Off) {
-                first.get_or_insert(e);
-            }
+        match self.failed_releases(ids).into_iter().next() {
+            Some((_, error)) => Err(error.into()),
+            None => Ok(()),
         }
-        first.map_or(Ok(()), |e| Err(e.into()))
     }
 
     /// Give the servo on `id` the bus ID `new_id`, kept through power off
@@ -862,6 +925,13 @@ impl Controller {
             // The first write can have landed even without a reply.
             // Release the partner before any further read. A fresh poll
             // alone cannot certify the old winding after an unknown move.
+            // Even before the first goal, a servo left holding by an
+            // earlier command may still be powered if release failed.
+            if off.is_err()
+                || (powered && !matches!(moved, Err(ControlError::Bus(feetech::Error::NotSent))))
+            {
+                self.lose(id);
+            }
             let mut cause = match (moved, off) {
                 (Err(cause), Ok(_)) => cause,
                 (Ok(_), Err(error)) => feetech::Error::Release {
@@ -869,15 +939,9 @@ impl Controller {
                     cause: Box::new(error),
                 }
                 .into(),
-                (Err(cause), Err(_)) => ControlError::Release {
-                    id,
-                    cause: Box::new(cause),
-                },
+                (Err(cause), Err(error)) => cause.unconfirmed(id, error),
                 (Ok(_), Ok(_)) => unreachable!(),
             };
-            if powered && !matches!(cause, ControlError::Bus(feetech::Error::NotSent)) {
-                self.lose(id);
-            }
             if let Some(other) = self
                 .pair
                 .and_then(|pair| pair.into_iter().find(|&n| n != id))

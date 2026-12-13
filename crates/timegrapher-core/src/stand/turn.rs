@@ -125,7 +125,9 @@ pub(crate) enum Check {
 /// back.
 #[derive(Debug)]
 pub(crate) enum TurnError {
-    /// Driving the servos failed. Their torque is off.
+    /// A refusal was followed by an unconfirmed release.
+    Unconfirmed(String),
+    /// Driving the servos failed.
     Control(ControlError),
     /// A servo reads outside its limits, or the limits don't reach the
     /// position. Nothing moved.
@@ -207,7 +209,7 @@ impl std::fmt::Display for Worded<'_> {
             }
             TurnError::Reading => write!(f, "the stand doesn't move while a reading is taken"),
             TurnError::NoReading => write!(f, "no reading is being taken on this stand"),
-            TurnError::Wind(why) => write!(f, "{why}"),
+            TurnError::Unconfirmed(why) | TurnError::Wind(why) => write!(f, "{why}"),
             TurnError::Missed(miss) => write!(f, "{miss}"),
         }
     }
@@ -241,11 +243,16 @@ pub(crate) struct Miss {
 /// In words: a turn's refusal, and `timegrapher stand move`'s.
 impl std::fmt::Display for Miss {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&missed_words(self))
+        f.write_str(&missed_words(self, true))
     }
 }
 
-fn missed_words(miss: &Miss) -> String {
+fn missed_words(miss: &Miss, released: bool) -> String {
+    let stopped = if released {
+        "the stand stopped with its torque off"
+    } else {
+        "the move ended"
+    };
     let servo = role_name(miss.role);
     let at = (miss.at_deg).map_or("outside its limits".to_string(), |d| {
         format!("at {}", angle_words(d))
@@ -257,15 +264,15 @@ fn missed_words(miss: &Miss) -> String {
         ),
         Check::Held => format!(
             "the stand's {servo} servo stopped {at}, not at {goal} where it was sent: it didn't \
-             get there, so the stand stopped with its torque off"
+             get there, so {stopped}"
         ),
         Check::Rest => format!(
             "the stand's {servo} servo came to rest {at}, more than {REST_DEG:.0}° from {goal} \
-             where it was sent, so the stand stopped with its torque off"
+             where it was sent, so {stopped}"
         ),
         Check::Level => format!(
             "the stand's {servo} servo is {at}, more than {REST_DEG:.0}° from level, so the \
-             rotation didn't turn and the stand stopped with its torque off"
+             rotation didn't turn and {stopped}"
         ),
         Check::Reading => format!(
             "the stand's {servo} servo is {at}, more than {REST_DEG:.0}° from {goal} where this \
@@ -578,6 +585,7 @@ impl Turner {
                 TurnError::Control(ControlError::CrossesSeam { id: ids.of(role) })
             }
             Refused::Control(e) => TurnError::Control(e),
+            Refused::Unconfirmed { message, .. } => TurnError::Unconfirmed(message),
             Refused::Missed(miss) => TurnError::Missed(miss),
             Refused::Unfollowed { tilt_moved } => TurnError::Wind(super::bench::unfollowed_words(
                 tilt_moved,
@@ -840,6 +848,8 @@ pub(crate) enum Refused {
     Seam(Role),
     /// Driving a servo failed.
     Control(ControlError),
+    /// Keep any tracking recheck due even when a release also failed.
+    Unconfirmed { message: String, unfollowed: bool },
     /// A servo wasn't where it was sent, or the tilt wasn't level for a
     /// rotation leg (Norm 200 on #3182): which, the angle it reads (`None`
     /// outside its limits), where it was sent and the check it failed. Its
@@ -934,16 +944,42 @@ pub(super) fn ordered_move(
     to: Angles,
     guard: Option<Rotation>,
 ) -> Result<Vec<Leg>, Refused> {
-    ctl.planned([ids.tilt, ids.rotation], |ctl| {
-        let legs = planned_legs(ctl, stand, ids, to, guard);
-        if let Err(Refused::Missed(_) | Refused::Unfollowed { .. } | Refused::Control(_)) = legs {
-            // Both servos limp where they stand (Norm 200 on #3182), one
-            // this move never drove included: another command may have
-            // left it holding.
-            let _ = ctl.torque_off(&[ids.tilt, ids.rotation]);
-        }
-        legs
+    let pair = [ids.tilt, ids.rotation];
+    ctl.planned(pair, |ctl| {
+        planned_legs(ctl, stand, ids, to, guard).map_err(|cause| match cause {
+            Refused::Control(e) => Refused::Control(ctl.release_after(e, &pair)),
+            Refused::Missed(miss) => failed_check(ctl, pair, cause, || missed_words(&miss, false)),
+            Refused::Unfollowed { tilt_moved } => failed_check(ctl, pair, cause, || {
+                super::bench::lost_before_turn(tilt_moved)
+            }),
+            _ => cause,
+        })
     })
+}
+
+/// A position or tracking check can fail while the partner is still
+/// holding. Only a confirmed release may be described as torque off.
+fn failed_check(
+    ctl: &mut Controller,
+    pair: [u8; 2],
+    cause: Refused,
+    why: impl FnOnce() -> String,
+) -> Refused {
+    let failures = ctl.failed_releases(&pair);
+    if failures.is_empty() {
+        return cause;
+    }
+    let mut message = why();
+    for (id, error) in failures {
+        if matches!(error, super::feetech::Error::Fault { .. }) {
+            message = format!("{message}. {error}");
+        }
+        message = super::feetech::release_error(message, id);
+    }
+    Refused::Unconfirmed {
+        message,
+        unfollowed: matches!(cause, Refused::Unfollowed { .. }),
+    }
 }
 
 fn planned_legs(

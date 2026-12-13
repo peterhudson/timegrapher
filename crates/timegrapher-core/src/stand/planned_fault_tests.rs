@@ -375,3 +375,66 @@ fn a_fault_on_the_turners_last_read_cannot_open_a_measurement() {
         assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
     }
 }
+
+#[test]
+fn preflight_keeps_the_original_fault_and_an_unheard_release() {
+    let (bus, mut c) = pair(1, Change::Status);
+    // The first read returns an overload. The tilt is already powered,
+    // and never receives its off command. Rotation still gets its own.
+    bus.bus().queue_fault(Fault::Noise(Vec::new()));
+    bus.bus().queue_fault(Fault::Unheard);
+    let Err(Refused::Control(error)) = ordered(&mut c) else {
+        panic!("the faulty preflight must prevent the move");
+    };
+    let sent = bus.bus().sent().to_vec();
+    assert!(release(&sent[2], TILT));
+    assert!(release(&sent[3], ROTATION));
+    assert!(sent[1..].iter().all(|p| !drives(p)));
+    assert_eq!(bus.bus().torque_on(TILT), Some(true));
+    let message = error.to_string();
+    assert!(message.contains("0x20"), "{message}");
+    assert!(
+        message.contains(&format!("release of bus ID {TILT} was not confirmed")),
+        "{message}"
+    );
+}
+
+#[test]
+fn failed_release_before_the_hold_drops_the_old_position() {
+    let (bus, mut c) = pair(3, Change::StatusAndNoRelease);
+    // Both were still holding. This controller knows the rotation's
+    // position, then fails to prepare the very first goal.
+    let mut other = Bus::new(bus.clone());
+    other.set_torque(ROTATION, Torque::On).unwrap();
+    c.read(ROTATION).unwrap();
+    assert!(c.followed(ROTATION).is_some());
+    let message = turn(&mut c).unwrap_err().to_string();
+    assert!(message.contains("0x20"), "{message}");
+    assert!(message.contains("release of bus ID 2"), "{message}");
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(true));
+    assert_eq!(bus.bus().torque_on(TILT), Some(false));
+    assert!(c.followed(ROTATION).is_none());
+}
+
+#[test]
+fn failed_release_retries_leave_one_warning_per_servo() {
+    let (bus, mut c) = pair(usize::MAX, Change::Status);
+    ordered(&mut c).unwrap();
+    let goal = bus
+        .bus()
+        .sent()
+        .iter()
+        .rposition(|p| p[2] == ROTATION && p[5] == register::GOAL_POSITION)
+        .unwrap();
+    let (_, mut c) = pair(goal, Change::StatusAndNoRelease);
+    let Err(Refused::Control(error)) = ordered(&mut c) else {
+        panic!("the rotation failed");
+    };
+    let message = error.to_string();
+    assert!(message.contains("0x20"), "{message}");
+    assert_eq!(
+        message.matches("release of bus ID 2").count(),
+        1,
+        "{message}"
+    );
+}
