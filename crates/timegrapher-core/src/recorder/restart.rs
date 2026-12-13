@@ -104,8 +104,7 @@ impl Recorder {
                 "the take changed since the library was read",
             ));
         }
-        let hours = saved.hours(&dir)?;
-        claim.remember_segments(&saved.segments)?;
+        let hours = saved.hours(&claim, |_| Ok(()))?;
         let (clock, logged) = saved.clock(&dir)?;
         let end = saved.plan_checkpoint.at;
         let mut r = Self::start(parent, saved.info)?;
@@ -295,7 +294,12 @@ impl Saved {
 
     /// Accept only the exact sequence written by this recorder, never a
     /// path from a manifest, a spare hour, or two encodings of an hour.
-    fn hours(&self, dir: &Path) -> io::Result<Vec<HeldWhole>> {
+    pub(super) fn hours(
+        &self,
+        claim: &Claim,
+        mut before_decode: impl FnMut(&Path) -> io::Result<()>,
+    ) -> io::Result<Vec<HeldWhole>> {
+        let dir = &claim.dir;
         let mut hours = Vec::new();
         let mut frames = 0u64;
         let rate = self.info.sample_rate;
@@ -305,7 +309,8 @@ impl Saved {
                 return Err(io::Error::other("invalid recording segment"));
             }
             let at = dir.join(name);
-            let len = regular_file(&at)?.len();
+            let len = claim.pin_segment(name)?;
+            before_decode(&at)?;
             // Both WAV and FLAC headers can still name every frame
             // after a file has lost its end. Decode in bounded blocks
             // once at restart, never on the recurring saves.
@@ -334,6 +339,7 @@ impl Saved {
             });
         }
         self.check_entries(dir)?;
+        claim.check_pinned()?;
         let length = crate::take_length::length_s(frames, rate);
         if frames != self.plan_checkpoint.frame
             || (self.duration_s * rate as f64).round() != frames as f64

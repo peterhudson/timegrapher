@@ -1114,3 +1114,190 @@ fn a_restarted_run_down_keeps_the_original_bytes_when_stop_returns_from_save_as(
     assert!(!in_use(&cut.take));
     assert!(!in_use(&saved.dir));
 }
+
+#[test]
+fn save_as_refuses_a_replaced_hour_held_only_in_the_watch() {
+    let mut cut = Cut::new("foreign-source");
+    let mut r = cut.resume(80);
+    r.write(&block(81, 0.2)).unwrap();
+    let wav = cut.take.join("audio-001.wav");
+    let other = cut.root.join("extra-copy");
+    let foreign = exchange_hour(&wav, &cut.root.join("aside.wav"));
+    let saved = r
+        .begin_save(
+            &other,
+            "",
+            None,
+            &[(take::MANIFEST, cut.manifest.as_bytes())],
+        )
+        .and_then(PendingSave::write);
+    assert!(saved.is_err());
+    assert!(fs::read(wav).unwrap() == foreign);
+    assert!(!other.join("Weekend").exists());
+}
+
+#[test]
+fn stop_cannot_copy_a_replaced_flac_home_or_retire_the_watch_wav() {
+    let (cut, mut r) = Cut::streamed("foreign-on-return");
+    r.keep_saved_hours_in_copy();
+    r.pause().unwrap();
+    r.write(&block(21, 0.5)).unwrap();
+    r.reap(true);
+    let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+    let other = cut.root.join("extra-copy");
+    let saved = r
+        .begin_save(&other, "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    r.note_saved(&saved);
+    let flac = saved.dir.join("audio-001.flac");
+    assert_eq!(r.segment_paths()[0], flac);
+    let mut bytes = fs::read(&flac).unwrap();
+    bytes[8] ^= 1;
+    fs::rename(&flac, cut.root.join("original.flac")).unwrap();
+    fs::write(&flac, &bytes).unwrap();
+    r.pause().unwrap();
+    let before = cut.bytes();
+    let stopped = r
+        .begin_save(cut.take.parent().unwrap(), "", None, &files)
+        .and_then(PendingSave::write);
+    assert!(stopped.is_err());
+    assert!(cut.bytes() == before);
+    assert_eq!(fs::read(flac).unwrap(), bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn save_as_refuses_a_replaced_source_folder_even_with_the_same_open_hour() {
+    let mut cut = Cut::new("source-folder");
+    let mut r = cut.resume(80);
+    r.write(&block(81, 0.2)).unwrap();
+    let other = cut.root.join("extra-copy");
+    let pending = r
+        .begin_save(
+            &other,
+            "",
+            None,
+            &[(take::MANIFEST, cut.manifest.as_bytes())],
+        )
+        .unwrap();
+    let old = cut.root.join("old");
+    fs::rename(&cut.take, &old).unwrap();
+    fs::create_dir(&cut.take).unwrap();
+    for f in fs::read_dir(&old).unwrap() {
+        let f = f.unwrap();
+        fs::hard_link(f.path(), cut.take.join(f.file_name())).unwrap();
+    }
+    assert!(pending.write().is_err());
+    assert!(!other.join("Weekend").exists());
+}
+
+#[test]
+fn a_live_input_gap_keeps_save_as_streaming_until_an_actual_stop() {
+    let (cut, mut r) = Cut::streamed("gap-save-as");
+    let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+    let watch = cut.take.parent().unwrap();
+    r.pause_here().unwrap();
+    r.resume("test");
+    let kept = r
+        .begin_save(watch, "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    r.note_saved(&kept);
+    assert!(in_use(&cut.take));
+    assert!(cut.read().get("plan_checkpoint").is_some());
+    r.write(&block(10, 0.2)).unwrap();
+    cut.save(&mut r);
+    r.pause_here().unwrap();
+    r.resume("test");
+    r.pause().unwrap();
+    let stopped = r
+        .begin_save(watch, "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    r.note_saved(&stopped);
+    assert!(!in_use(&cut.take));
+    assert!(cut.read().get("plan_checkpoint").is_none());
+}
+
+#[test]
+fn restart_refuses_an_hour_replaced_while_a_later_hour_decodes() {
+    let (cut, mut r) = Cut::streamed("decode-race");
+    r.pause().unwrap();
+    r.write(&block(21, -0.3)).unwrap();
+    cut.save(&mut r);
+    drop(r);
+    let link = cut.run.link(0);
+    let saved = restart::Saved::read(&cut.take, &link).unwrap();
+    let claim = plan_copy::Claim::take(&cut.take, link, true).unwrap();
+    let first = cut.take.join("audio-001.flac");
+    let bytes = fs::read(&first).unwrap();
+    let aside = cut.root.join("original.flac");
+    let hours = saved.hours(&claim, |at| {
+        if at.ends_with("audio-002.wav") {
+            fs::rename(&first, &aside)?;
+            fs::write(&first, &bytes)?;
+        }
+        Ok(())
+    });
+    assert!(aside.is_file());
+    assert!(hours.is_err());
+    assert_eq!(fs::read(first).unwrap(), bytes);
+}
+
+#[test]
+fn putting_back_the_original_does_not_make_an_opened_foreign_hour_ours() {
+    let mut cut = Cut::new("source-identity");
+    let mut r = cut.resume(80);
+    r.write(&block(81, 0.2)).unwrap();
+    let wav = cut.take.join("audio-001.wav");
+    let aside = cut.root.join("aside.wav");
+    let original = fs::read(&wav).unwrap();
+    let other = cut.root.join("extra-copy");
+    exchange_hour(&wav, &aside);
+    let pending = r
+        .begin_save(
+            &other,
+            "",
+            None,
+            &[(take::MANIFEST, cut.manifest.as_bytes())],
+        )
+        .unwrap();
+    fs::rename(&wav, cut.root.join("away.wav")).unwrap();
+    fs::rename(aside, &wav).unwrap();
+    assert!(pending.write().is_err());
+    assert!(fs::read(wav).unwrap() == original);
+    assert!(!other.join("Weekend").exists());
+}
+
+#[test]
+fn save_as_rechecks_the_source_after_staging() {
+    let mut cut = Cut::new("while-staging");
+    let mut r = cut.resume(80);
+    r.write(&block(81, 0.2)).unwrap();
+    let wav = cut.take.join("audio-001.wav");
+    let aside = cut.root.join("aside.wav");
+    let other = cut.root.join("extra-copy");
+    let mut foreign = Vec::new();
+    let result = r
+        .begin_save(
+            &other,
+            "",
+            None,
+            &[(take::MANIFEST, cut.manifest.as_bytes())],
+        )
+        .unwrap()
+        .write_using(|step, to| {
+            if step == SaveStep::Stage && to.ends_with(take::RECORD) {
+                foreign = exchange_hour(&wav, &aside);
+            }
+            Ok(())
+        });
+    assert!(aside.is_file());
+    assert!(result.is_err());
+    assert!(fs::read(wav).unwrap() == foreign);
+    assert!(!other.join("Weekend").exists());
+}

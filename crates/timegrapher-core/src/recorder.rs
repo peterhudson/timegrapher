@@ -274,6 +274,9 @@ pub struct Recorder {
     /// Paused: the host time of the last frame before the pause, until
     /// listening carries on.
     paused_at: Option<SystemTime>,
+    /// A real pause before a final save. A live input gap also has a
+    /// paused_at time, but listening continues through it.
+    listening_paused: bool,
     /// Save As may redirect streaming. The final save still returns
     /// to the watch, so every destination stays claimed until then.
     plan_claims: Vec<plan_copy::Claim>,
@@ -407,6 +410,7 @@ impl Recorder {
             logged: None,
             last_block: None,
             paused_at: None,
+            listening_paused: false,
             plan_claims: Vec::new(),
             plan_cuts: Vec::new(),
             restart_at: None,
@@ -613,6 +617,7 @@ impl Recorder {
             self.paused_at = Some(before);
             self.lost_s = None;
         }
+        self.listening_paused = false;
         if let Some(gap) = self.lost_s.take() {
             // As if paused where the gap began: the break lists the gap.
             let first_s = b.samples.len() as f64 / fs as f64 + gap;
@@ -795,6 +800,7 @@ impl Recorder {
     /// starts a new file and a [`Break`].
     pub fn pause(&mut self) -> io::Result<()> {
         self.pause_here()?;
+        self.listening_paused = true;
         // Listening again starts a new hour, so this one is done: it is
         // kept as FLAC while paused, and a save then holds it so. A pause
         // that could not be noted leaves the hour as it is, for recovery.
@@ -850,6 +856,7 @@ impl Recorder {
     /// take's own sample rate (the caller refuses any other). The next block
     /// written starts a break either way; this names its input.
     pub fn resume(&mut self, device: &str) {
+        self.listening_paused = false;
         if self.paused_at.is_some() {
             self.resumed_on = Some(device.to_string());
         }
@@ -978,7 +985,7 @@ impl Recorder {
     ) -> io::Result<PendingSave> {
         // The app pauses before saving a test's final results. A user
         // can also choose Save As while the plan is still listening.
-        let mode = if self.paused_at.is_none() && !self.plan_claims.is_empty() {
+        let mode = if !self.listening_paused && !self.plan_claims.is_empty() {
             SaveMode::SaveAs
         } else {
             SaveMode::Final
@@ -1097,6 +1104,7 @@ impl Recorder {
                 head,
                 opened: Some(opened),
                 held: None,
+                held_from: None,
                 as_flac: false,
                 open_sound: false,
                 grow_from: None,
@@ -1146,6 +1154,7 @@ impl Recorder {
                 head,
                 opened: Some(opened),
                 held: None,
+                held_from: None,
                 as_flac: false,
                 open_sound: true,
                 grow_from: None,
@@ -1159,6 +1168,16 @@ impl Recorder {
             Some(opened) => opened?,
             None => open_closed_hour(&self.dir.join(name))?,
         };
+        let held_from = if here || self.plan_claims.is_empty() {
+            None
+        } else {
+            let claim = self
+                .plan_claims
+                .iter()
+                .find(|c| source.parent() == Some(&c.dir))
+                .ok_or_else(|| io::Error::other("the plan no longer holds this hour"))?;
+            Some(claim.source(&source)?)
+        };
         Ok(PendingFile {
             // Existing hours of a resumed take stay byte for byte as
             // they were, including the WAV open at the cut.
@@ -1168,6 +1187,7 @@ impl Recorder {
             head: Vec::new(),
             opened: None,
             held: Some(held),
+            held_from,
             open_sound: false,
             grow_from: None,
             release: (self.copy_alone && here && self.to_check(name)).then(|| name.to_string()),
@@ -1309,6 +1329,8 @@ struct PendingFile {
     /// A closed audio file, held open from the start of the save; left
     /// alone when the copy already holds it whole.
     held: Option<File>,
+    /// The plan copy holding this closed hour, when released.
+    held_from: Option<plan_copy::Source>,
     /// A closed WAV, which the copy holds as FLAC.
     as_flac: bool,
     /// The hour still being written.
@@ -1420,10 +1442,24 @@ impl PendingSave {
         self.write_using(|_, _| Ok(()))
     }
 
+    fn check_sources(&self) -> io::Result<()> {
+        for f in &self.files {
+            if let Some(source) = &f.held_from {
+                let held = f
+                    .held
+                    .as_ref()
+                    .ok_or_else(|| io::Error::other("missing plan recording segment"))?;
+                source.check(&f.source, held)?;
+            }
+        }
+        Ok(())
+    }
+
     fn write_using(
         self,
         mut before: impl FnMut(SaveStep, &Path) -> io::Result<()>,
     ) -> io::Result<SavedCopy> {
+        self.check_sources()?;
         let mut update = SaveUpdate::new(&self.parent, &self.dest)?;
         let mut plan = self
             .plan_claim
@@ -1480,6 +1516,7 @@ impl PendingSave {
             }
             fs::write(update.staged.join(file), bytes)?;
         }
+        self.check_sources()?;
         update.install(&mut before)?;
         // An hour the copy held as a WAV before, and holds as FLAC now.
         for f in &self.files {

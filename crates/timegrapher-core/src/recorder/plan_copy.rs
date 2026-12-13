@@ -80,6 +80,30 @@ impl Sound {
     }
 }
 
+/// The copy that holds a released hour may be different from the one
+/// this save updates. Keep its lock and the identities we saved with it.
+#[derive(Debug)]
+pub(super) struct Source {
+    _lock: Arc<File>,
+    folder: Arc<File>,
+    sound: Sound,
+}
+
+impl Source {
+    pub(super) fn check(&self, path: &Path, held: &File) -> io::Result<()> {
+        let dir = path
+            .parent()
+            .ok_or_else(|| io::Error::other("missing source folder"))?;
+        check_folder(&self.folder, dir)?;
+        if !self.sound.matches(held)? {
+            return Err(io::Error::other(
+                "the saved hour no longer belongs to this plan",
+            ));
+        }
+        self.sound.check(path)
+    }
+}
+
 /// Keep the previous hour only until the next save or recorder drop.
 /// The private staging folder still belongs to that update.
 #[derive(Debug)]
@@ -134,13 +158,50 @@ impl Claim {
         })
     }
 
-    pub(super) fn remember_segments(&self, segments: &[String]) -> io::Result<()> {
-        let mut state = self.state.lock().unwrap();
-        for name in segments {
-            let file = File::open(self.dir.join(name))?;
-            state.sound.insert(name.into(), Sound::hold(file)?);
+    /// Pin each validated name before decoding it. A long take may
+    /// spend minutes decoding later hours before it can be reopened.
+    pub(super) fn pin_segment(&self, name: &str) -> io::Result<u64> {
+        let at = self.dir.join(name);
+        regular_file(&at)?;
+        let sound = Sound::hold(File::open(at)?)?;
+        let len = sound.len;
+        self.state.lock().unwrap().sound.insert(name.into(), sound);
+        Ok(len)
+    }
+
+    pub(super) fn check_pinned(&self) -> io::Result<()> {
+        let state = self.state.lock().unwrap();
+        check_folder(
+            state
+                .folder
+                .as_ref()
+                .ok_or_else(|| io::Error::other("missing plan folder"))?,
+            &self.dir,
+        )?;
+        for (name, sound) in &state.sound {
+            sound.check(&self.dir.join(name))?;
         }
         Ok(())
+    }
+
+    pub(super) fn source(&self, path: &Path) -> io::Result<Source> {
+        let state = self
+            .state
+            .try_lock()
+            .map_err(|_| io::Error::other("this plan is already being saved"))?;
+        let name = path.file_name().unwrap_or_default();
+        Ok(Source {
+            _lock: self._lock.clone(),
+            folder: state
+                .folder
+                .clone()
+                .ok_or_else(|| io::Error::other("missing plan folder"))?,
+            sound: state
+                .sound
+                .get(name)
+                .cloned()
+                .ok_or_else(|| io::Error::other("unknown plan recording segment"))?,
+        })
     }
 
     pub(super) fn queued(&self) -> Self {
@@ -287,9 +348,7 @@ impl Destination {
 
     pub(super) fn check_folder(&self, dir: &Path) -> io::Result<()> {
         if let Some(expected) = &self.folder {
-            if !same(expected, open_folder(dir)?.as_ref())? {
-                return Err(io::Error::other("the plan's take folder was replaced"));
-            }
+            check_folder(expected, dir)?;
         }
         Ok(())
     }
@@ -345,6 +404,13 @@ impl Destination {
             _ => Ok(false),
         }
     }
+}
+
+fn check_folder(expected: &File, dir: &Path) -> io::Result<()> {
+    if !same(expected, open_folder(dir)?.as_ref())? {
+        return Err(io::Error::other("the plan's take folder was replaced"));
+    }
+    Ok(())
 }
 
 fn open_folder(dir: &Path) -> io::Result<Arc<File>> {
