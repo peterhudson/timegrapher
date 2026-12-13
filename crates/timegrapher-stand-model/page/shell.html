@@ -56,8 +56,8 @@ function draw() {
     cv.width = w; cv.height = h;
     const px = new Uint8ClampedArray(x.memory.buffer, x.pixels(), x.pixels_len());
     cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px), w, h), 0, 0);
-    say.className = ok ? '' : 'bad';
-    say.textContent = ok ? '' : 'The model can’t show this state: a cable is off its plug or inside a part.';
+    say.className = ok === 1 ? '' : 'bad';
+    say.textContent = ok === 1 ? '' : ok === 2 ? 'Model not reliable here: the tilt cable is at full reach.' : 'The model can’t show this state: a cable is off its plug or inside a part.';
   });
 }
 const bind = (id, key, out, word) => {

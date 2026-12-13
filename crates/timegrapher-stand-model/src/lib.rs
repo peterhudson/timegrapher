@@ -96,11 +96,12 @@ pub fn posed_parts(model: &Model, s: &State) -> Vec<Painted> {
 
 /// The cables' skins, coloured: a cable the model can't show at this
 /// state (its plug or its depth over the limit in `report`) is amber, as
-/// on the frozen page.
+/// on the frozen page, and so is the tilt cable at full reach
+/// ([`Report::cable_amber`]).
 pub fn posed_cables(cables: &Solved, report: &Report) -> Vec<Painted> {
     let mut out = Vec::new();
     for (which, rope) in &cables.ropes.0 {
-        let ink = which.ink(!report.cable_can_show(*which));
+        let ink = which.ink(report.cable_amber(*which));
         out.extend(rope.mesh().into_iter().map(|p| (p, ink)));
     }
     out

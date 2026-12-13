@@ -21,7 +21,8 @@
 //! - sensitivity (7637319718 item 5) and the contact share (7648807459);
 //! - the overshoot test (7651451279 item 3) on every candidate stop state:
 //!   2° past it and back in each of four directions gives its own word;
-//! - **stop states**: the states that pass every check, lie in no band and
+//! - **stop states**: the states that pass every check, lie in no band, are
+//!   not on a jam-flagged path (the tilt cable at full reach), and
 //!   pass the overshoot test. Moves may cross a band but never end in one,
 //!   and the confirm check is offered only at a stop state;
 //! - the hub law for the tilt cable: at each rotation R with R and
@@ -352,6 +353,8 @@ struct Sweep {
     /// Edge k of a line joins its states k and k + 1.
     edges: Vec<Vec<Edge>>,
     band: Vec<Vec<bool>>,
+    /// A state whose path took the tilt cable to full reach.
+    reach: Vec<Vec<bool>>,
     /// A state that fails a check: can't be shown, sensitive, or reached by
     /// a snap.
     bad: Vec<Vec<bool>>,
@@ -396,9 +399,14 @@ impl Sweep {
         for &(li, k) in &ids {
             bad[li][k] |= !seen[li][k].report.can_show() || own[li][k].sens > SENSITIVITY_MM;
         }
+        // The tilt cable at full reach: shown, but never a stop state
+        // (Norm 200 on #3144, 7665589285).
+        let reach: Vec<Vec<bool>> = (seen.iter())
+            .map(|l| l.iter().map(|x| x.report.full_reach).collect())
+            .collect();
         let candidates: Vec<(usize, usize)> = (ids.iter())
             .copied()
-            .filter(|&(li, k)| !bad[li][k] && !band[li][k])
+            .filter(|&(li, k)| !bad[li][k] && !band[li][k] && !reach[li][k])
             .collect();
         let tried = par_map(&candidates, |&(li, k)| {
             let x = &seen[li][k];
@@ -414,6 +422,7 @@ impl Sweep {
             own,
             edges,
             band,
+            reach,
             bad,
             over,
         }
@@ -571,6 +580,22 @@ fn write_bands(out: &mut String, w: &Sweep) {
         let _ = writeln!(out, "  line {li}: {}", list.join(", "));
     }
     let _ = writeln!(out, "stop states in all: {total}");
+    let mut reach = 0;
+    let _ = writeln!(
+        out,
+        "tilt cable at full reach (a jam-flagged path; shown, never a stop state), by line:"
+    );
+    for (li, l) in w.seen.iter().enumerate() {
+        let r = runs(l.len(), |k| w.reach[li][k]);
+        reach += r.iter().map(|(a, b)| b - a + 1).sum::<usize>();
+        if !r.is_empty() {
+            let list: Vec<String> = (r.iter())
+                .map(|(a, b)| format!("{} to {}", name(&l[*a].s), name(&l[*b].s)))
+                .collect();
+            let _ = writeln!(out, "  line {li}: {}", list.join(", "));
+        }
+    }
+    let _ = writeln!(out, "tilt cable at full reach in all: {reach}");
 }
 
 /// The report's hub law, microphone cable, guard and fallback lines.
@@ -755,6 +780,17 @@ fn the_sweep() {
     assert!(
         wide == 0,
         "{wide} grips need a rounding past the 0.3 mm ceiling:\n{out}"
+    );
+    // No state whose path has a jam-flagged step is a stop state, by the
+    // sweep's own count of flagged steps (Norm 200 on #3144, 7665589285).
+    let jammed_stops: Vec<String> = (w.seen.iter().enumerate())
+        .flat_map(|(li, l)| (0..l.len()).map(move |k| (li, k)))
+        .filter(|&(li, k)| w.own[li][k].jams > 0 && w.stop(li, k))
+        .map(|(li, k)| name(&w.seen[li][k].s))
+        .collect();
+    assert!(
+        jammed_stops.is_empty(),
+        "stop states on a jam-flagged path: {jammed_stops:?}\n{out}"
     );
     // 6 down: the rotation line's middle state.
     let six = w.seen[0]

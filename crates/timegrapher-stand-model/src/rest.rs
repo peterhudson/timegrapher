@@ -1671,9 +1671,12 @@ pub fn contact_share(ropes: &Ropes, st: &State) -> f64 {
 }
 
 /// The growth of the largest multiplier over a step's last three rounds
-/// past which the step is flagged as a possible jam, for Hugh 172 (Norm
-/// 200 on #3144, 7663541859): 10%.
-const JAM_GROWTH: f64 = 1.1;
+/// (its last over its third last) past which the step is flagged as a
+/// possible jam (Norm 200 on #3144, 7663541859): 10%. Hugh 172 reads a
+/// flagged path as the tilt cable taut at full reach (7665582518), so a
+/// state whose path has one is not a stop state
+/// ([`crate::checks::FULL_REACH_NOTE`]).
+pub const JAM_GROWTH: f64 = 1.1;
 
 /// Bring the three cables to rest together at `st` within `cap`
 /// iterations; with `stop` false, run exactly `cap` iterations whatever

@@ -44,6 +44,15 @@ pub const SENSITIVITY_ITERATIONS: usize = 4;
 /// (Norm 200 on #3144, 7642675603: the limit is a stiff cubic, not a wall).
 pub const BEND_OVER_MOST: f64 = 0.05;
 
+/// What the model says where a state's path took the tilt cable to full
+/// reach (Hugh 172 on #3144, 7665582518; Norm 200, 7665589285): every
+/// check passes, but the model's rest there is a taut cable, not one the
+/// real stand should be asked to match. Such a state is drawn with the
+/// tilt cable amber and this note, and is never a stop state: the check
+/// is not offered there. It returns to the stop states only on evidence
+/// from the first in-app session's +340° check, never by tuning.
+pub const FULL_REACH_NOTE: &str = "Model not reliable here: the tilt cable is at full reach";
+
 /// How deep a cable's surface lies in one thing, and where.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Depth {
@@ -79,6 +88,10 @@ pub struct Report {
     /// Each cable's largest bend past its limit, as a share of the limit
     /// (0 where none is past).
     pub bend_over: [f64; 3],
+    /// Whether a step of the state's path was flagged as a possible jam
+    /// ([`crate::rest::JAM_GROWTH`]): the tilt cable at full reach
+    /// ([`FULL_REACH_NOTE`]).
+    pub full_reach: bool,
 }
 
 impl Report {
@@ -100,6 +113,20 @@ impl Report {
     /// Whether the model can show this state: every cable can.
     pub fn can_show(&self) -> bool {
         Which::ALL.iter().all(|w| self.cable_can_show(*w))
+    }
+
+    /// Whether cable `w` is drawn amber: the model can't show it, or it
+    /// is the tilt cable at full reach.
+    pub fn cable_amber(&self, w: Which) -> bool {
+        !self.cable_can_show(w) || (self.full_reach && w == Which::Tilt)
+    }
+
+    /// Whether the person may be asked to confirm the stand against this
+    /// state's model: it can be shown, and its path never took the tilt
+    /// cable to full reach. A stop state needs this too (and no band, and
+    /// the overshoot test).
+    pub fn can_confirm(&self) -> bool {
+        self.can_show() && !self.full_reach
     }
 }
 
@@ -177,6 +204,7 @@ pub fn check(model: &Model, cables: &Solved) -> Report {
         word: topology::word(cables, &o, faded_from),
         nan,
         bend_over,
+        full_reach: cables.ropes.0.iter().any(|(_, r)| r.jams > 0),
     }
 }
 
@@ -280,4 +308,45 @@ pub fn overshoot(model: &Model, at: &Solved, word: &Word) -> Vec<&'static str> {
     .filter(|(_, p)| continued(model, &at.ropes, &[*p, s]).is_none_or(|(_, w)| w != *word))
     .map(|(name, _)| name)
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A report on which every check passes.
+    fn passing() -> Report {
+        Report {
+            plug_gap_mm: [0.1; 3],
+            deepest: None,
+            depth_mm: [0.0; 3],
+            rested: [true; 3],
+            settle_mm: [0.0; 3],
+            faded_from: 0,
+            word: Word(Vec::new()),
+            nan: false,
+            bend_over: [0.0; 3],
+            full_reach: false,
+        }
+    }
+
+    /// A state whose path took the tilt cable to full reach is shown, with
+    /// the tilt cable amber and no other, and is never offered for the
+    /// check (Norm 200 on #3144, 7665589285; Hugh 172, 7665582518).
+    #[test]
+    fn full_reach_is_shown_amber_and_never_confirmed() {
+        let fine = passing();
+        assert!(fine.can_show() && fine.can_confirm());
+        assert!(Which::ALL.iter().all(|w| !fine.cable_amber(*w)));
+        let taut = Report {
+            full_reach: true,
+            ..passing()
+        };
+        assert!(taut.can_show());
+        assert!(!taut.can_confirm());
+        for w in Which::ALL {
+            assert_eq!(taut.cable_amber(w), w == Which::Tilt, "{w:?}");
+        }
+        assert!(FULL_REACH_NOTE.contains("tilt cable is at full reach"));
+    }
 }

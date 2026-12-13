@@ -27,8 +27,9 @@ fn with<T>(f: impl FnOnce(&mut Page) -> T) -> T {
 }
 
 /// Draw the held state from the view into the shared buffer. Returns 1
-/// when the model can show the state, 0 when it can't, −1 for a state
-/// with an angle that is not a number.
+/// when the model can show the state, 2 when it can but the tilt cable is
+/// at full reach ([`crate::checks::FULL_REACH_NOTE`]: no check offered),
+/// 0 when it can't, −1 for a state with an angle that is not a number.
 #[unsafe(no_mangle)]
 #[expect(
     clippy::too_many_arguments,
@@ -72,7 +73,12 @@ pub extern "C" fn draw(
             Some(pic) => {
                 p.can_show = pic.report.can_show();
                 p.rgba = pic.rgba;
-                i32::from(p.can_show)
+                // 2: shown, but the tilt cable is at full reach.
+                if p.can_show && pic.report.full_reach {
+                    2
+                } else {
+                    i32::from(p.can_show)
+                }
             }
             None => {
                 p.rgba.clear();
