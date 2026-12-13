@@ -174,8 +174,9 @@ impl TimegrapherApp {
     }
 
     /// Why Resume can't take up the cut run on its station's stand: a
-    /// step left, from the one cut, turns to a stop off the stand's
-    /// operating range, or between stops off it (Norm 200 on #3144,
+    /// remaining Run Down has no named position to cycle through, or
+    /// a remaining stop or turn between stops would leave the
+    /// stand's operating range (Norm 200 on #3144,
     /// 7676648348 item 3). Resume is greyed by it too, and nothing moves.
     pub(super) fn plan_resume_off_range(&self) -> Option<String> {
         let c = self.plan_cuts.first()?;
@@ -187,7 +188,10 @@ impl TimegrapherApp {
             .bench_of_station(c.station)
             .map(|b| b.test.positions_list)
             .unwrap_or_default();
-        stand_turn::order_refusal(stand, &self.plan_stops(left, list), self.position_names)
+        match self.plan_stops(left, list) {
+            Ok(order) => stand_turn::order_refusal(stand, &order, self.position_names),
+            Err(why) => Some(why.into()),
+        }
     }
 
     /// Why Resume is greyed: [`Self::plan_resume_why_not`], else

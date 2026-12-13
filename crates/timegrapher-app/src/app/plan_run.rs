@@ -152,26 +152,14 @@ impl TimegrapherApp {
         if let Some(i) = self.plan_picked().and_then(plan::first_unpaired) {
             return Some(plan::words::needs_full_wind_hover(i));
         }
-        // A Run Down cycling My List with no named position to turn to
-        // (Hugh 167 on #3114).
-        let cycles_list = |p: &plan::Plan| {
-            p.steps.iter().any(|s| {
-                matches!(
-                    s,
-                    Step::RunDown {
-                        positions: plan::RunDownPositions::CycleList
-                    }
-                )
-            })
+        let steps = self.plan_picked().map_or(&[][..], |p| &p.steps);
+        let order = match self.plan_stops(steps, self.bench.test.positions_list) {
+            Ok(order) => order,
+            Err(why) => return Some(why.into()),
         };
-        if self.plan_picked().is_some_and(cycles_list) && self.cycle_list_unnamed() {
-            return Some(reserve_cycle::NO_NAMED_STOP.into());
-        }
         if let Some(why) = stand_turn::unready(stand) {
             return Some(plan::words::unready_hover(why).into());
         }
-        let steps = self.plan_picked().map_or(&[][..], |p| &p.steps);
-        let order = self.plan_stops(steps, self.bench.test.positions_list);
         if let Some(why) = self.stand_order_why_not(&order) {
             return Some(why);
         }

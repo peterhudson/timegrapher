@@ -1602,6 +1602,20 @@ pub(in crate::app) fn hold_then_run_down(positions: RunDownPositions) -> Plan {
     }
 }
 
+/// The watch has already stopped before the second Run Down. Its
+/// unused list can't grey Start Plan.
+#[test]
+fn a_run_down_cycle_after_another_run_down_never_blocks_start_plan() {
+    let mut plan = hold_then_run_down(RunDownPositions::Current);
+    plan.steps.push(Step::RunDown {
+        positions: RunDownPositions::CycleList,
+    });
+    let mut b = bench("run-down-unused-list", &[plan]);
+    b.app.bench.test.positions_list = guided::List::Mine;
+    b.app.my_list.stops = vec![timegrapher_core::stop::Stop::typed("Side", 30.0, 60.0).unwrap()];
+    assert_eq!(b.app.start_plan_why_not(), None);
+}
+
 #[test]
 fn a_run_down_cycle_off_the_range_greys_start_plan_before_the_hold() {
     let plan = hold_then_run_down(RunDownPositions::CycleSix);

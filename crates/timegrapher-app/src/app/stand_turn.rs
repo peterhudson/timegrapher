@@ -308,8 +308,13 @@ impl TimegrapherApp {
     }
 
     /// The turns Start Plan and Resume check on the station picked.
-    /// Steps after Run Down never start: the watch has stopped.
-    pub(super) fn plan_stops(&self, steps: &[plan::Step], list: guided::List) -> TestOrder {
+    /// Cycling the list needs a named position (#3114). Steps after
+    /// Run Down never start, as the watch has stopped.
+    pub(super) fn plan_stops(
+        &self,
+        steps: &[plan::Step],
+        list: guided::List,
+    ) -> Result<TestOrder, &'static str> {
         let mut out = Vec::new();
         for step in steps {
             match step {
@@ -319,12 +324,15 @@ impl TimegrapherApp {
                 }
                 plan::Step::RunDown { positions } => {
                     let cycle = self.reserve_stand_positions(positions, list);
-                    return TestOrder::with_cycle(out, &cycle);
+                    if matches!(positions, plan::RunDownPositions::CycleList) && cycle.is_empty() {
+                        return Err(reserve_cycle::NO_NAMED_STOP);
+                    }
+                    return Ok(TestOrder::with_cycle(out, &cycle));
                 }
                 plan::Step::HoldAPosition { .. } => out.extend(step.held().map(Stop::from)),
             }
         }
-        TestOrder::once(out)
+        Ok(TestOrder::once(out))
     }
 
     /// Why a test in `order` can't start on this station's stand, its
