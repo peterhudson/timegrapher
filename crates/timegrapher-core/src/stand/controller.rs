@@ -601,32 +601,14 @@ impl Controller {
     /// doesn't make the next move forget the turns (Norm 174 on #3052).
     /// Its speed is `pace`'s.
     pub(crate) fn run(&mut self, id: u8, mv: &Move, pace: Pace) -> Result<u16> {
-        if mv.crosses_seam {
-            return Err(ControlError::CrossesSeam { id });
-        }
-        if !self.touched.contains(&id) {
-            self.touched.push(id);
-        }
-        let moved = self.drive(id, mv.goal, pace);
-        let off = self.again(|b| b.set_torque(id, Torque::Off));
-        if let Err(ControlError::Stalled { .. }) = moved {
-            self.rest_after_stall(id, off.is_ok());
-        }
-        moved?;
-        off?;
-        let end = self.limp_reading(id)?;
-        self.leave(id, end);
-        Ok(end)
+        self.run_held(id, mv, pace).map(|(_, end)| end)
     }
 
-    /// [`Controller::run`], checked for arrival (Norm 200 on #3182): once
-    /// the servo has stopped, and before its torque goes off, it must read
-    /// within [`ARRIVE_DEG`] of the goal; once limp and settled, within
-    /// [`REST_DEG`]. Otherwise the move failed: [`ControlError::Missed`],
-    /// with the servo's torque off and the count it rests on kept as where
-    /// it was left, so what is followed and shown is where it stopped. A
-    /// test's turns and `timegrapher stand move` move this way.
-    pub(crate) fn run_arriving(&mut self, id: u8, mv: &Move, pace: Pace) -> Result<u16> {
+    /// The one way a move is made, for [`Controller::run`] and
+    /// [`Controller::run_arriving`]: gives the count the servo stopped on
+    /// under torque and the count it rests on once limp, kept as where it
+    /// was left.
+    fn run_held(&mut self, id: u8, mv: &Move, pace: Pace) -> Result<(u16, u16)> {
         if mv.crosses_seam {
             return Err(ControlError::CrossesSeam { id });
         }
@@ -642,6 +624,18 @@ impl Controller {
         off?;
         let end = self.limp_reading(id)?;
         self.leave(id, end);
+        Ok((held, end))
+    }
+
+    /// [`Controller::run`], checked for arrival (Norm 200 on #3182): once
+    /// the servo has stopped, and before its torque goes off, it must read
+    /// within [`ARRIVE_DEG`] of the goal; once limp and settled, within
+    /// [`REST_DEG`]. Otherwise the move failed: [`ControlError::Missed`],
+    /// with the servo's torque off and the count it rests on kept as where
+    /// it was left, so what is followed and shown is where it stopped. A
+    /// test's turns and `timegrapher stand move` move this way.
+    pub(crate) fn run_arriving(&mut self, id: u8, mv: &Move, pace: Pace) -> Result<u16> {
+        let (held, end) = self.run_held(id, mv, pace)?;
         if off_deg(held, mv.goal) > ARRIVE_DEG {
             return Err(ControlError::Missed {
                 id,
