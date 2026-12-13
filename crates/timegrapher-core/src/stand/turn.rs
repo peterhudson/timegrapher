@@ -831,26 +831,41 @@ pub const CANT_TURN_TO: &str = "The stand can't turn to ";
 pub(crate) fn order_words(stand: &Stand, stops: &[Stop], names: PositionNames) -> Option<String> {
     use super::range::{deg_words, OrderRefused};
     match super::range::order_refusal(stand, stops).err()? {
-        OrderRefused::Off(off) => {
-            let (stop, placed, hold) = &off[0];
-            let more = match off.len() - 1 {
+        OrderRefused::Stops(refused) => {
+            let more = match refused.len() - 1 {
                 0 => String::new(),
                 1 => " (and 1 more stop)".to_string(),
                 n => format!(" (and {n} more stops)"),
             };
-            let then = match hold {
-                Some(h) => format!(
-                    "In Set Up, let the rotation reach {}.",
-                    deg_words(h.rotation_deg)
-                ),
-                None => "No limits can hold it on this stand.".to_string(),
-            };
-            Some(format!(
-                "Can't start: the stand won't turn to {}{more}, which your rotation limits put \
-                 at {}, outside its checked range. {then}",
-                stop.words_in(names),
-                deg_words(placed.rotation_deg)
-            ))
+            Some(match &refused[0] {
+                TurnError::StopOff { stop, placed, hold } => {
+                    let then = match hold {
+                        Some(h) => format!(
+                            "In Set Up, let the rotation reach {}.",
+                            deg_words(h.rotation_deg)
+                        ),
+                        None => "No limits can hold it on this stand.".to_string(),
+                    };
+                    format!(
+                        "Can't start: the stand won't turn to {}{more}, which your rotation \
+                         limits put at {}, outside its checked range. {then}",
+                        stop.words_in(names),
+                        deg_words(placed.rotation_deg)
+                    )
+                }
+                // A stop the limits miss, or typed angles off the range:
+                // the turn's own words.
+                e => {
+                    let words = e.in_names(names).to_string().replace('\n', ". ");
+                    let mut c = words.trim_end_matches('.').chars();
+                    let first = c.next().map(|f| f.to_lowercase().collect::<String>());
+                    format!(
+                        "Can't start: {}{}{more}.",
+                        first.unwrap_or_default(),
+                        c.as_str()
+                    )
+                }
+            })
         }
         OrderRefused::Way(stop) => Some(format!(
             "Can't start: the way to {} leaves the stand's checked range. In Set Up, change the \
@@ -964,16 +979,14 @@ pub(crate) fn ordered_move(
         }
     }
     let rot_mv = plan(rot_axis, rot_raw, to.rotation_deg)?;
-    let mut steps: Vec<(Role, f64)> = Vec::new();
-    if there(&rot_mv) {
-        plan(tilt_axis, tilt_raw, to.tilt_deg)?;
-    } else {
+    let turns = super::range::rotation_turns(rot_mv.travel_deg());
+    if turns {
         let level = plan(tilt_axis, tilt_raw, 0.0)?;
         plan(tilt_axis, level.goal, to.tilt_deg)?;
-        steps.push((Role::Tilt, 0.0));
-        steps.push((Role::Rotation, to.rotation_deg));
+    } else {
+        plan(tilt_axis, tilt_raw, to.tilt_deg)?;
     }
-    steps.push((Role::Tilt, to.tilt_deg));
+    let steps = super::range::steps(turns, to);
     // Every move keeps to the operating range, from where both read
     // (#3183): planned and checked before anything moves.
     let present = |axis: &Axis, raw: u16| match axis.reading(raw) {

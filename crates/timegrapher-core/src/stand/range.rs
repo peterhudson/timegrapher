@@ -12,6 +12,7 @@ use super::turn::TurnError;
 use crate::stop::Stop;
 
 use super::controller::RANGE_MARGIN_DEG;
+use super::turn::READBACK_DEG;
 
 fn state(a: Angles) -> State {
     State::servos(a.rotation_deg, a.tilt_deg)
@@ -300,12 +301,21 @@ pub(crate) fn hold(at: Angles) -> Option<Angles> {
         .find(|a| in_range(*a))
 }
 
-/// The steps a turn from `from` to `to` makes, as [`super::turn`]'s
-/// `ordered_move` makes them: the tilt to 0, the rotation, then the tilt,
-/// when the rotation turns; else the tilt alone.
-pub(crate) fn steps(from: Angles, to: Angles) -> Vec<(Role, f64)> {
+/// Whether a turn moves the rotation: it travels more than
+/// [`READBACK_DEG`] to get where it goes. The turn (`ordered_move`) and
+/// the check before Start both ask this.
+pub(crate) fn rotation_turns(travel_deg: f64) -> bool {
+    travel_deg > READBACK_DEG
+}
+
+/// The steps a turn to `to` makes, in the one order a stand moves (Norm
+/// 166 on #3030): with the rotation turning, the tilt to 0, the
+/// rotation, then the tilt; else the tilt alone. `ordered_move` and the
+/// check before Start both build their steps here (Norm 200 on #3144,
+/// 7677382311 item 1).
+pub(crate) fn steps(rotation_turns: bool, to: Angles) -> Vec<(Role, f64)> {
     let mut out = Vec::new();
-    if (to.rotation_deg - from.rotation_deg).abs() > RANGE_MARGIN_DEG {
+    if rotation_turns {
         out.push((Role::Tilt, 0.0));
         out.push((Role::Rotation, to.rotation_deg));
     }
@@ -314,44 +324,45 @@ pub(crate) fn steps(from: Angles, to: Angles) -> Vec<(Role, f64)> {
 }
 
 /// Why a test can't start on `stand` with `stops` in its order (Norm
-/// 200 on #3144, 7676648348 item 3): each stop through [`stop_ok`], and
-/// each turn from one to the next through the turn's own [`check`]. The
-/// stops whose place is off the range, in order; or, with none, the
-/// first stop whose way there leaves it.
+/// 200 on #3144, 7676648348 item 3, 7677382311 item 2): each stop
+/// through [`stop_ok`], every refusal counted, and each turn from one
+/// stop to the next through the turn's own [`check`]. The stops refused,
+/// in order; or, with none, the first stop whose way there leaves the
+/// range.
 pub(crate) fn order_refusal(stand: &Stand, stops: &[Stop]) -> Result<(), OrderRefused> {
-    let mut off = Vec::new();
+    let mut refused = Vec::new();
     let mut way = None;
     let mut from: Option<Angles> = None;
     for stop in stops {
         match stop_ok(stand, stop) {
             Ok(at) => {
                 if let Some(f) = from {
-                    if way.is_none() && check(f, &steps(f, at), Mode::Planned).is_err() {
+                    let turns = rotation_turns((at.rotation_deg - f.rotation_deg).abs());
+                    if way.is_none() && check(f, &steps(turns, at), Mode::Planned).is_err() {
                         way = Some(stop.clone());
                     }
                 }
                 from = Some(at);
             }
-            Err(TurnError::StopOff { stop, placed, hold }) => {
-                off.push((stop, placed, hold));
+            Err(e) => {
+                refused.push(e);
                 from = None;
             }
-            Err(_) => from = None,
         }
     }
-    match (off.is_empty(), way) {
-        (false, _) => Err(OrderRefused::Off(off)),
+    match (refused.is_empty(), way) {
+        (false, _) => Err(OrderRefused::Stops(refused)),
         (true, Some(stop)) => Err(OrderRefused::Way(stop)),
         (true, None) => Ok(()),
     }
 }
 
 /// Why a test's order is refused before it starts.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub(crate) enum OrderRefused {
-    /// Stops the limits place off the range: each stop, where it is
-    /// placed, and the place that would hold it.
-    Off(Vec<(Stop, Angles, Option<Angles>)>),
+    /// Stops the stand can't turn to, each refusal as a turn to it would
+    /// give it, in the test's order.
+    Stops(Vec<TurnError>),
     /// The first stop whose way there leaves the range.
     Way(Stop),
 }

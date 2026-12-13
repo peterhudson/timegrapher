@@ -1306,3 +1306,65 @@ fn a_turn_to_a_stop_off_the_range_ends_the_test_in_words() {
     );
     assert_eq!(at(), before, "nothing moved");
 }
+
+/// A stop the limits miss, or typed angles off the range, greys Start
+/// too, in the turn's own words: a test never starts to die partway
+/// (Norm 200 on #3144, 7677382311 item 2).
+#[test]
+fn a_test_with_a_stop_the_limits_miss_is_refused_before_it_starts() {
+    let (_t, _w, stand) = station(
+        axis(Role::Rotation, Direction::Forward, -10.0, 170.0),
+        axis(Role::Tilt, Direction::Forward, -95.0, 95.0),
+    );
+    let names = PositionNames::HourDown;
+    let six: Vec<Stop> = Position::ALL.iter().map(|&p| p.into()).collect();
+    let words = order_words(&stand, &six, names).unwrap();
+    assert!(
+        words.starts_with("Can't start: the stand's rotation servo can't reach "),
+        "{words}"
+    );
+    assert!(words.ends_with('.') && !words.contains('\n'), "{words}");
+    let (_t, _w, wide) = wide();
+    let typed = [
+        Stop::typed("Far", 0.0, 189.0).unwrap(),
+        Stop::typed("Off", 0.0, 189.0).unwrap(),
+    ];
+    let words = order_words(&wide, &typed, names).unwrap();
+    assert_eq!(
+        words,
+        "Can't start: rotation +189°, tilt 0° isn't checked. Nearest checked: rotation +190°, \
+         tilt 0° (and 1 more stop)."
+    );
+}
+
+/// The check before Start builds each turn's steps as the turn does
+/// (Norm 200 on #3144, 7677382311 item 1): the legs `ordered_move`
+/// makes are the steps the check checks, a rotation within a degree
+/// included.
+#[test]
+fn the_check_before_start_steps_as_the_turn_does() {
+    use crate::stand::range::{rotation_turns, steps, stop_ok, Mode};
+    let (_, w, stand) = wide();
+    let mut c = Controller::new(Box::new(w.clone()));
+    let ids = Ids {
+        tilt: TILT,
+        rotation: ROTATION,
+    };
+    let mut from = stand.angles(Position::H6).unwrap();
+    ordered_move(&mut c, &stand, ids, from, Mode::Planned).unwrap();
+    for p in [
+        Position::CH,
+        Position::H3,
+        Position::H12,
+        Position::H9,
+        Position::CB,
+    ] {
+        let to = stop_ok(&stand, &p.into()).unwrap();
+        let legs = ordered_move(&mut c, &stand, ids, to, Mode::Planned).unwrap();
+        let made: Vec<Role> = legs.iter().map(|l| l.role).collect();
+        let turns = rotation_turns((to.rotation_deg - from.rotation_deg).abs());
+        let want: Vec<Role> = steps(turns, to).iter().map(|s| s.0).collect();
+        assert_eq!(made, want, "{p:?}");
+        from = to;
+    }
+}
