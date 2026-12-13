@@ -1,0 +1,261 @@
+//! Find, run: every microphone's sound placed on one clock and cut to the
+//! same fixed quiet either side of the moves, so the pairing and the
+//! margin don't hang on when each microphone opened or how long it
+//! listened.
+//!
+//! The microphones are simulated ([`super::super::find::tests::mic`]: a
+//! ticking watch, and on the stand's own microphone the servo's moves),
+//! handed in as blocks that arrive a little after their sound, as a live
+//! input's do. The stand's wiggle is simulated too: it says when each move
+//! was, by the wall clock, as [`pairing::wiggle_moves`] does.
+
+use super::*;
+use crate::stand::find::tests::mic;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+const FS: u32 = 48_000;
+
+/// The wall time the simulated wiggle starts at, seconds since the epoch.
+const T0: f64 = 1_800_000_000.0;
+
+fn wall(t: f64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs_f64(t)
+}
+
+/// The moves of [`WIGGLES`] wiggles from `at` (wall seconds): each move
+/// 0.15 s, 0.5 s apart, as `stand wiggle` makes them.
+fn wiggle_at(at: f64) -> Vec<Range<f64>> {
+    let mut t = at;
+    (0..2 * WIGGLES)
+        .map(|_| {
+            let m = t..t + 0.15;
+            t += 0.65;
+            m
+        })
+        .collect()
+}
+
+/// A simulated microphone: its sound from `origin` (wall seconds), opened
+/// at `opened`, heard until `closed`, its blocks of `block` samples each arriving `late` seconds
+/// after their last sample. Its sound is made when it is asked for, from
+/// the moves the wiggle made by then: `servo_db` over its noise on its
+/// own stand's moves (None: it hears none of them).
+struct Mic {
+    seed: u64,
+    origin: f64,
+    opened: f64,
+    closed: f64,
+    block: usize,
+    late: f64,
+    servo_db: Option<f64>,
+    moves: Rc<RefCell<Vec<Range<f64>>>>,
+    lost: bool,
+}
+
+impl Listener for Mic {
+    fn heard(self: Box<Self>) -> Result<Sound, String> {
+        if self.lost {
+            return Err("it lost 480 frames of sound".into());
+        }
+        let own: Vec<Range<f64>> = (self.moves.borrow().iter())
+            .map(|m| m.start - self.origin..m.end - self.origin)
+            .collect();
+        let a = mic(self.seed, &own, self.closed - self.origin, self.servo_db);
+        let skip = ((self.opened - self.origin) * f64::from(FS)).round() as usize;
+        let blocks = (a.samples[skip..].chunks(self.block).enumerate())
+            .map(|(k, c)| Block {
+                samples: c.to_vec(),
+                at: wall(
+                    self.opened + ((k * self.block + c.len()) as f64 / f64::from(FS)) + self.late,
+                ),
+            })
+            .collect();
+        Ok(Sound {
+            blocks,
+            sample_rate: FS,
+        })
+    }
+}
+
+/// Three microphones as `find_stand` would hand them in, the second on
+/// the stand: opened at their own moments and with their own delays, the
+/// wiggle starting [`SLACK_S`] + [`QUIET_BEFORE_S`] after the first opened.
+fn three(moves: &Rc<RefCell<Vec<Range<f64>>>>, opened: [f64; 3]) -> Vec<Box<dyn Listener>> {
+    from(
+        moves,
+        opened,
+        opened.iter().copied().fold(f64::INFINITY, f64::min),
+    )
+}
+
+/// [`three`], each microphone's sound made from `origin` on.
+fn from(
+    moves: &Rc<RefCell<Vec<Range<f64>>>>,
+    opened: [f64; 3],
+    origin: f64,
+) -> Vec<Box<dyn Listener>> {
+    let end = T0 + 2.0 * f64::from(WIGGLES) * 0.65 + QUIET_AFTER_S + SLACK_S + 1.0;
+    (0..3)
+        .map(|i| {
+            Box::new(Mic {
+                seed: i as u64 + 1,
+                origin,
+                opened: opened[i],
+                closed: end,
+                block: [480, 4800, 1024][i],
+                late: [0.004, 0.03, 0.011][i],
+                servo_db: (i == 1).then_some(6.0),
+                moves: moves.clone(),
+                lost: false,
+            }) as Box<dyn Listener>
+        })
+        .collect()
+}
+
+/// The wiggle as `listen` asks for it: [`WIGGLES`] wiggles from [`T0`],
+/// noted for the microphones.
+fn wiggle(
+    moves: &Rc<RefCell<Vec<Range<f64>>>>,
+) -> impl FnOnce(u32) -> Result<Vec<Range<SystemTime>>, WiggleFault> + '_ {
+    move |n| {
+        assert_eq!(n, WIGGLES);
+        let m = wiggle_at(T0);
+        *moves.borrow_mut() = m.clone();
+        Ok(m.iter().map(|r| wall(r.start)..wall(r.end)).collect())
+    }
+}
+
+/// The microphone on the stand is paired, whichever opened first and
+/// whatever each block's delay: the moves are found in every sound at the
+/// time they were made.
+#[test]
+fn the_stands_own_microphone_is_paired_on_one_clock() {
+    let before = T0 - SLACK_S - QUIET_BEFORE_S;
+    for opened in [
+        [before, before, before],
+        [before, before + 0.3, before + 0.1],
+        [before + 0.4, before, before + 0.2],
+    ] {
+        let moves = Rc::new(RefCell::new(Vec::new()));
+        let mut waits = Vec::new();
+        let f = listen(three(&moves, opened), wiggle(&moves), |d| waits.push(d)).unwrap();
+        assert_eq!(f.input(), Some(1), "{opened:?}: {f:?}");
+        assert_eq!(
+            waits,
+            [
+                Duration::from_secs_f64(SLACK_S + QUIET_BEFORE_S),
+                Duration::from_secs_f64(QUIET_AFTER_S + SLACK_S)
+            ]
+        );
+    }
+}
+
+/// A microphone that listened a minute before the stand moved sets its
+/// chance from the same quiet as one that opened just in time: Find hears
+/// [`QUIET_BEFORE_S`] before the first move and [`QUIET_AFTER_S`] after
+/// the last, never more (Norm 206 on #3161: the chance grows with the
+/// quiet it comes from).
+#[test]
+fn the_margin_comes_from_the_same_quiet_however_long_the_microphones_listened() {
+    // The same sound, heard from 60 s before or just in time.
+    let origin = T0 - SLACK_S - QUIET_BEFORE_S - 60.0;
+    let chance = |early: f64| {
+        let moves = Rc::new(RefCell::new(Vec::new()));
+        let at = T0 - SLACK_S - QUIET_BEFORE_S - early;
+        match listen(from(&moves, [at; 3], origin), wiggle(&moves), |_| {}).unwrap() {
+            Finding::Paired(p) => (p.chance_db, p.next.map(|n| n.margin_db)),
+            f => panic!("{f:?}"),
+        }
+    };
+    assert_eq!(chance(0.0), chance(60.0));
+}
+
+/// Each sound is cut to the stretch asked for and every microphone heard,
+/// and the stretch starts where the latest microphone's sound does; a
+/// block that came in late doesn't move a microphone's sound later.
+#[test]
+fn every_sound_is_cut_to_the_stretch_all_heard() {
+    let sound = |opened: f64, len_s: f64, late: &[f64]| {
+        let n = (len_s * f64::from(FS)) as usize;
+        let block = n / late.len();
+        Sound {
+            blocks: (late.iter().enumerate())
+                .map(|(k, l)| Block {
+                    samples: (0..block).map(|j| (k * block + j) as f32).collect(),
+                    at: wall(opened + ((k + 1) * block) as f64 / f64::from(FS) + l),
+                })
+                .collect(),
+            sample_rate: FS,
+        }
+    };
+    // Opened at T0 and T0 + 1, 20 s each; the first's first block late.
+    let a = sound(T0, 20.0, &[0.2, 0.01, 0.01, 0.05]);
+    let b = sound(T0 + 1.0, 20.0, &[0.02, 0.02]);
+    let (audios, start) = aligned(&[a.clone(), b.clone()], T0 - 5.0..T0 + 12.0);
+    assert!((start - (T0 + 1.02)).abs() < 1e-6, "{}", start - T0);
+    for x in &audios {
+        assert_eq!(x.samples.len(), (10.98 * f64::from(FS)).round() as usize);
+    }
+    // The first sample of each is its sound at `start`.
+    assert_eq!(audios[0].samples[0], (1.01 * f64::from(FS)) as f32);
+    assert_eq!(audios[1].samples[0], 0.0);
+    // Inside both, the span asked for wins.
+    let (audios, start) = aligned(&[a, b], T0 + 4.0..T0 + 9.0);
+    assert!((start - (T0 + 4.0)).abs() < 1e-6);
+    assert_eq!(audios[1].samples.len(), 5 * FS as usize);
+    // No stretch all heard: nothing.
+    let late = sound(T0 + 30.0, 2.0, &[0.0]);
+    let (audios, _) = aligned(&[sound(T0, 2.0, &[0.0]), late], T0..T0 + 40.0);
+    assert!(audios.iter().all(|a| a.samples.is_empty()));
+}
+
+/// A microphone that lost sound, or a stand that didn't move, is a fault,
+/// never a finding: and a stand that didn't move isn't listened to after.
+#[test]
+fn a_lost_microphone_or_a_stand_that_didnt_move_is_a_fault() {
+    let moves = Rc::new(RefCell::new(Vec::new()));
+    let before = T0 - SLACK_S - QUIET_BEFORE_S;
+    let mut mics = three(&moves, [before; 3]);
+    mics[2] = Box::new(Mic {
+        seed: 3,
+        origin: before,
+        opened: before,
+        closed: T0 + 10.0,
+        block: 480,
+        late: 0.0,
+        servo_db: None,
+        moves: moves.clone(),
+        lost: true,
+    });
+    assert_eq!(
+        listen(mics, wiggle(&moves), |_| {}),
+        Err(FindFault::Listen {
+            input: 2,
+            detail: "it lost 480 frames of sound".into()
+        })
+    );
+    let fault = WiggleFault {
+        words: "the stand didn't move",
+        detail: "servo on bus ID 2 didn't answer".into(),
+    };
+    let mut waits = 0;
+    let got = listen(
+        three(&moves, [before; 3]),
+        |_| Err(fault.clone()),
+        |_| waits += 1,
+    );
+    assert_eq!(got, Err(FindFault::Wiggle(fault)));
+    assert_eq!(waits, 1, "listened on after the stand failed");
+}
+
+/// Two stands heard loudest on one microphone pair with neither; the rest
+/// keep theirs.
+#[test]
+fn two_stands_on_one_microphone_pair_with_neither() {
+    assert_eq!(
+        one_each(&[Some(1), Some(1), Some(0), None, Some(2)]),
+        [None, None, Some(0), None, Some(2)]
+    );
+    assert_eq!(one_each(&[]), Vec::<Option<usize>>::new());
+}

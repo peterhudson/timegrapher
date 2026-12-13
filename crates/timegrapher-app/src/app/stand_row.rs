@@ -11,6 +11,7 @@
 //! keep are connected. One stand moves at a time, and a station listening
 //! isn't wiggled.
 
+use super::stand_find::Finds;
 use super::stand_setup::StandSetup;
 use super::*;
 use std::sync::mpsc::{self, Receiver};
@@ -27,13 +28,15 @@ pub(crate) struct Stands {
     /// plugged in, by listing the ports; `None` until listed.
     pub(super) connected: Option<Vec<FoundStand>>,
     /// A look running.
-    finding: Option<Receiver<Found>>,
+    pub(super) finding: Option<Receiver<Found>>,
     /// The stand wiggling, and its answer to come.
     wiggling: Option<(StandId, Receiver<Result<(), WiggleFault>>)>,
     /// The stand whose last wiggle failed, and why.
     fault: Option<(StandId, WiggleFault)>,
     /// The Set Up sheet open, if one is: it holds its stand's controller.
     pub(super) setup: Option<StandSetup>,
+    /// Find Each Stand's Microphone: running, or what it last said.
+    pub(super) find: Finds,
 }
 
 impl Default for Stands {
@@ -46,6 +49,7 @@ impl Default for Stands {
             wiggling: None,
             fault: None,
             setup: None,
+            find: Finds::default(),
         }
     }
 }
@@ -205,6 +209,8 @@ impl TimegrapherApp {
             // A look opens every controller, and a port opens for one at a
             // time (Vernon 239).
             Some("Wait for Look for Stands to finish")
+        } else if self.stands.find.running() {
+            Some("Wait for Find Each Stand's Microphone to finish")
         } else {
             None
         }
@@ -267,6 +273,8 @@ impl TimegrapherApp {
             Some("Wait for the stand to stop")
         } else if self.stands.setup.is_some() {
             Some("Wait for Set Up to close")
+        } else if self.stands.find.running() {
+            Some("Wait for Find Each Stand's Microphone to finish")
         } else {
             None
         }
@@ -311,10 +319,11 @@ impl TimegrapherApp {
             .collect()
     }
 
-    /// The lines of [`Self::look_said`], as a caption.
+    /// The lines of [`Self::look_said`], then [`Self::find_said`], as a
+    /// caption.
     pub(super) fn look_caption(&self, ui: &mut egui::Ui) {
         let p = theme::pal(ui);
-        for line in self.look_said() {
+        for line in self.look_said().into_iter().chain(self.find_said()) {
             let text = egui::RichText::new(line).size(11.5).color(p.text_secondary);
             ui.add(egui::Label::new(text).wrap());
         }
@@ -402,4 +411,4 @@ impl TimegrapherApp {
 
 #[cfg(test)]
 #[path = "stand_row_tests.rs"]
-mod tests;
+pub(super) mod tests;

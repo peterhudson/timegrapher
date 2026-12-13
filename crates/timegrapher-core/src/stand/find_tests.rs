@@ -25,7 +25,12 @@ fn schedule(wiggles: usize) -> (Vec<Range<f64>>, f64) {
 /// A microphone's sound: a watch ticking (its own seed and rate) with a
 /// servo's moves added `servo_db` over the watch's noise floor (None: it
 /// hears nothing of them).
-fn mic(seed: u64, moves: &[Range<f64>], len_s: f64, servo_db: Option<f64>) -> Audio {
+pub(in crate::stand) fn mic(
+    seed: u64,
+    moves: &[Range<f64>],
+    len_s: f64,
+    servo_db: Option<f64>,
+) -> Audio {
     let mut a = synth::generate(
         &SynthConfig {
             sample_rate: FS,

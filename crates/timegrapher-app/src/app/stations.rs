@@ -316,6 +316,7 @@ impl TimegrapherApp {
                 self.add_station();
             }
             self.look_for_stands_button(ui);
+            self.find_button(ui);
         });
         self.look_caption(ui);
         ui.add_space(6.0);

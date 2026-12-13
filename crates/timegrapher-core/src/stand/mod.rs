@@ -34,7 +34,8 @@
 pub mod bench;
 pub(crate) mod controller;
 pub(crate) mod feetech;
-pub(crate) mod find;
+pub mod find;
+pub mod find_run;
 pub(crate) mod geometry;
 pub mod pairing;
 pub(crate) mod port;
