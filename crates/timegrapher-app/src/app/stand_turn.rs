@@ -13,7 +13,10 @@
 //! thread of the test's own, so a move never holds up the window. Stop
 //! Test, the test's end, quitting, or the stand failing stops any move
 //! where the stand is, its torque off ([`TestStand`]); after a failure the
-//! test goes on by hand. Every move, read-back and note is core's
+//! test goes on by hand. A reading core refuses to start (a servo more
+//! than 2° from the position, Norm 200 on #3182) is a failure too: the
+//! stand stops, and the step's measurement is given up, so nothing is
+//! kept against a position the stand isn't at. Every move, read-back and note is core's
 //! ([`timegrapher_core::stand::turn`]).
 
 use super::*;
@@ -84,6 +87,10 @@ enum Answer {
     Failed(String),
     /// Step `step`'s reading ended, with core's note when flagged.
     Ended(usize, Option<String>),
+    /// Core refused to start the reading, and why: the stand isn't at the
+    /// position (Norm 200 on #3182). Its torque is off, and it does
+    /// nothing more.
+    NotStarted(String),
 }
 
 /// The thread that holds the stand while its test runs. It ends when the
@@ -117,14 +124,13 @@ fn run(
                 Ok(()) => Answer::Arrived,
                 Err(e) => Answer::Failed(e),
             },
-            // One that fails to start is flagged as it ends: it couldn't
-            // be read back.
-            Ask::Start => {
-                if let Err(e) = stand.reading_starts() {
-                    applog::info(&format!("stand: a reading didn't start: {e}"));
-                }
-                continue;
-            }
+            // One that fails to start ends the stand's part in the test:
+            // no reading is kept against a position not reached (Norm 200
+            // on #3182, Norm 212 on #3185).
+            Ask::Start => match stand.reading_starts() {
+                Ok(()) => continue,
+                Err(e) => Answer::NotStarted(e),
+            },
             Ask::End(of) => {
                 let label = of.as_ref().map_or("", |(_, l)| l.as_str());
                 let note = stand.reading_ends(label);
@@ -134,7 +140,7 @@ fn run(
                 }
             }
         };
-        let failed = matches!(answer, Answer::Failed(_));
+        let failed = matches!(answer, Answer::Failed(_) | Answer::NotStarted(_));
         if answers.send(answer).is_err() || failed {
             break;
         }
@@ -220,7 +226,7 @@ impl TestStand {
         loop {
             match self.answers.try_recv() {
                 Ok(Answer::Arrived) => return Some(Ok(())),
-                Ok(Answer::Failed(why)) => return Some(Err(why)),
+                Ok(Answer::Failed(why) | Answer::NotStarted(why)) => return Some(Err(why)),
                 Ok(Answer::Ended(..)) => {}
                 Err(TryRecvError::Empty) => return None,
                 Err(TryRecvError::Disconnected) => return Some(Err(STOPPED_ANSWERING.into())),
@@ -361,6 +367,19 @@ impl TimegrapherApp {
             Answer::Ended(_, None) => {}
             Answer::Arrived => self.stand_arrived(now),
             Answer::Failed(why) => self.stand_failed(why, now),
+            Answer::NotStarted(why) => self.stand_not_at_position(why, now),
+        }
+    }
+
+    /// Core refused to start the reading at `now`: the stand isn't at the
+    /// position. It stops as after a failed turn, and the step's
+    /// measurement is given up (Pause), so no row or Average takes it;
+    /// the user puts the watch in the position by hand and presses Resume
+    /// (Norm 212 on #3185).
+    fn stand_not_at_position(&mut self, why: String, now: Option<f64>) {
+        self.stand_failed(why, now);
+        if let (Some(test), Some(now)) = (self.bench.test.guided.as_mut(), now) {
+            test.pause(now);
         }
     }
 

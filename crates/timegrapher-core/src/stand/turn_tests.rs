@@ -516,6 +516,7 @@ fn a_flagged_reading_gets_a_note_and_a_held_one_none() {
         position: Position::CH.into(),
         tilt_moved_deg: Some(0.4),
         rotation_moved_deg: Some(1.0),
+        off_plan_deg: Some(0.4),
     };
     assert_eq!(held.note("DU"), None);
     let moved = ReadBack {
@@ -938,4 +939,277 @@ fn typed_angles_are_checked_against_the_kept_stand() {
         check(&store, Some("bad JSON"), 30.0),
         Err("the stands' settings can't be read: bad JSON".to_string())
     );
+}
+
+#[test]
+fn a_stuck_tilt_blocks_rotation_and_the_next_reading() {
+    let (mut t, w, stand) = wide();
+    t.turn(Position::CH).unwrap();
+    w.turned();
+    w.bus.bus().set_stuck(TILT, true);
+
+    let target = stand.angles(Position::H6).unwrap();
+    let result = t.turn(Position::H6);
+    let tilt_during_rotation: Vec<_> = w
+        .turns()
+        .into_iter()
+        .map(|raw| stand.axis(Role::Tilt).reading(raw))
+        .collect();
+    let actual = (t.angle(Role::Rotation), t.angle(Role::Tilt));
+    let reading = t.begin_reading().and_then(|_| t.end_reading());
+    println!("target {target:?}, actual (rotation, tilt) {actual:?}, result {result:?}");
+    println!("tilt during rotation {tilt_during_rotation:?}, reading {reading:?}");
+    if let Ok(back) = &reading {
+        println!("flagged {}", back.flagged());
+    }
+
+    assert!(tilt_during_rotation.is_empty());
+    assert!(result.is_err());
+    assert!(reading.is_err());
+    for id in [TILT, ROTATION] {
+        assert_eq!(w.bus.bus().torque_on(id), Some(false));
+    }
+}
+
+/// Norm 200 on #3182: a tilt servo that sags 10 counts (0.88°) once limp,
+/// as one under a watch head does (#3059), has arrived: a whole Positions
+/// Test turns and reads unflagged.
+#[test]
+fn a_ten_count_limp_sag_arrives() {
+    let (mut t, w, _) = wide();
+    w.bus.bus().set_sag(TILT, 10, 0);
+    for &p in &Position::ALL {
+        t.turn_to(p).unwrap();
+        t.begin_reading().unwrap();
+        let back = t.end_reading().unwrap();
+        assert!(!back.flagged(), "{p:?}: {back:?}");
+    }
+}
+
+/// Norm 200 on #3182, check 2: a sag of 25 counts (2.2°) once limp is
+/// past `REST_DEG`: the turn fails on the tilt with both torques off,
+/// the rotation never turns, and no reading starts.
+#[test]
+fn a_twenty_five_count_sag_fails_the_rest_check() {
+    let (mut t, w, _) = wide();
+    t.turn_to(Position::CH).unwrap();
+    w.turned();
+    w.bus.bus().set_sag(TILT, 25, 0);
+    let e = t.turn_to(Position::H6).unwrap_err();
+    assert!(
+        matches!(
+            e,
+            TurnError::Missed(Miss {
+                role: Role::Tilt,
+                check: Check::Rest,
+                ..
+            })
+        ),
+        "{e:?}"
+    );
+    assert!(w.turns().is_empty(), "the rotation turned");
+    for id in [TILT, ROTATION] {
+        assert_eq!(w.bus.bus().torque_on(id), Some(false));
+    }
+    assert!(matches!(t.begin_reading(), Err(TurnError::NoReading)));
+    let words = e.to_string();
+    assert!(
+        words.starts_with("the stand's tilt servo came to rest at ")
+            && words.contains("more than 2° from 0° where it was sent"),
+        "{words}"
+    );
+}
+
+/// Norm 200 on #3182, check 1: a servo that stops 17 counts (1.5°) short
+/// of its goal with its moving flag clear hasn't arrived, though limp it
+/// rests inside `REST_DEG`: checked under torque, before the torque goes
+/// off. The turn fails, naming where it stopped and where it was sent.
+#[test]
+fn a_stall_a_degree_and_a_half_short_fails_the_arrival_check() {
+    let (mut t, w, stand) = wide();
+    t.turn_to(Position::CH).unwrap();
+    w.turned();
+    w.bus.bus().set_short(TILT, 17);
+    let e = t.turn_to(Position::H6).unwrap_err();
+    let TurnError::Missed(Miss {
+        role,
+        at_deg,
+        goal_deg,
+        check,
+    }) = e
+    else {
+        panic!("{e:?}");
+    };
+    assert_eq!((role, check), (Role::Tilt, Check::Held));
+    assert_eq!(goal_deg, 0.0);
+    let at = at_deg.unwrap();
+    assert!((at - 17.0 * COUNT_DEG).abs() < 1e-9, "{at}");
+    assert!(w.turns().is_empty(), "the rotation turned");
+    for id in [TILT, ROTATION] {
+        assert_eq!(w.bus.bus().torque_on(id), Some(false));
+    }
+    // It is followed where it stopped: the angle shown is the real one.
+    let raw = w.bus.bus().position(TILT).unwrap();
+    assert_eq!(
+        stand.axis(Role::Tilt).reading(raw),
+        Reading::Inside { deg: at }
+    );
+    assert!(matches!(t.begin_reading(), Err(TurnError::NoReading)));
+}
+
+/// A stream that, once `armed` and the tilt's torque has then gone off,
+/// moves the tilt `by` counts before its third position read after: the leg has
+/// passed its rest check (two reads that agree), and the tilt is then
+/// pushed off level before the rotation leg reads it.
+struct NudgeTilt {
+    inner: Watched,
+    by: u16,
+    armed: Arc<AtomicBool>,
+    reads: Option<u32>,
+}
+
+impl ByteStream for NudgeTilt {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let (id, instr, address) = (bytes[2], bytes[4], bytes.get(5).copied());
+        let off =
+            instr == 0x03 && address == Some(register::TORQUE_ENABLE) && bytes.get(6) == Some(&0);
+        if id == TILT && off && self.reads.is_none() && self.armed.load(Ordering::Relaxed) {
+            self.reads = Some(0);
+        }
+        if id == TILT && instr == 0x02 && address == Some(register::PRESENT_POSITION) {
+            if let Some(n) = self.reads.as_mut() {
+                *n += 1;
+                if *n == 3 {
+                    let mut b = self.inner.bus.bus();
+                    let at = b.position(TILT).unwrap();
+                    assert!(b.turn_by_hand(TILT, (at + self.by) % COUNTS_PER_TURN));
+                }
+            }
+        }
+        self.inner.write_all(bytes)
+    }
+    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_exact(buf)
+    }
+    fn clear_input(&mut self) -> io::Result<()> {
+        self.inner.clear_input()
+    }
+}
+
+/// Norm 200 on #3182, check 3: the tilt levelled and rested, then pushed
+/// 29 counts (2.5°) off level before the rotation leg: the rotation
+/// doesn't turn, both torques are off, and the refusal says why. Pushed
+/// half a turn, into its gap, it reads no angle and is refused the same
+/// way (Vernon 307 on #3185). Pushed 22 counts (1.9°), inside
+/// `REST_DEG`, the rotation turns.
+#[test]
+fn a_tilt_off_level_refuses_the_rotation_leg() {
+    for (by, refused) in [(29u16, true), (22, false), (COUNTS_PER_TURN / 2, true)] {
+        let (_, w, stand) = wide();
+        let armed = Arc::new(AtomicBool::new(false));
+        let nudge = NudgeTilt {
+            inner: w.clone(),
+            by,
+            armed: armed.clone(),
+            reads: None,
+        };
+        let mut c = Controller::new(Box::new(nudge));
+        let ids = Ids {
+            tilt: TILT,
+            rotation: ROTATION,
+        };
+        let up = stand.angles(Position::CH).unwrap();
+        ordered_move(&mut c, &stand, ids, up)
+            .map_err(|e| format!("{e:?}"))
+            .unwrap();
+        w.turned();
+        armed.store(true, Ordering::Relaxed);
+        let to = stand.angles(Position::H6).unwrap();
+        let rotation = w.bus.bus().position(ROTATION);
+        let moved = ordered_move(&mut c, &stand, ids, to);
+        if refused {
+            let Err(Refused::Missed(miss)) = moved else {
+                panic!("{moved:?}");
+            };
+            assert_eq!(
+                (miss.role, miss.check, miss.goal_deg),
+                (Role::Tilt, Check::Level, 0.0)
+            );
+            // Half a turn off puts the tilt in its gap: no angle, refused.
+            match miss.at_deg {
+                Some(at) => assert!(by < 100 && at.abs() > REST_DEG, "{by}: {at}"),
+                None => assert_eq!(by, COUNTS_PER_TURN / 2),
+            }
+            assert_eq!(w.bus.bus().position(ROTATION), rotation, "rotated");
+            assert_eq!(w.bus.bus().torque_on(TILT), Some(false));
+            let words = miss.to_string();
+            assert!(
+                words.contains("more than 2° from level, so the rotation didn't turn"),
+                "{words}"
+            );
+            if miss.at_deg.is_none() {
+                assert!(
+                    words.contains("tilt servo is outside its limits"),
+                    "{words}"
+                );
+            }
+        } else {
+            moved.map_err(|e| format!("{e:?}")).unwrap();
+            assert_ne!(w.bus.bus().position(ROTATION), rotation, "{by}");
+        }
+    }
+}
+
+/// Norm 200 on #3182, check 4: a reading starts only with both servos
+/// within `REST_DEG` of the stop's planned angles. Moved 29 counts (2.5°)
+/// after the turn, no reading starts and the refusal names the servo.
+#[test]
+fn no_reading_starts_off_the_planned_position() {
+    for (id, role) in [(TILT, Role::Tilt), (ROTATION, Role::Rotation)] {
+        let (mut t, w, _) = wide();
+        t.turn_to(Position::H3).unwrap();
+        let at = w.bus.bus().position(id).unwrap();
+        assert!(w.bus.bus().turn_by_hand(id, at + 29));
+        let e = t.begin_reading().unwrap_err();
+        assert!(
+            matches!(e, TurnError::Missed(Miss { role: r, check: Check::Reading, .. }) if r == role),
+            "{e:?}"
+        );
+        assert!(t
+            .reading_starts()
+            .unwrap_err()
+            .contains("so no reading starts"));
+        // 22 counts (1.9°) off is inside: the reading starts.
+        assert!(w.bus.bus().turn_by_hand(id, at + 22));
+        t.begin_reading().unwrap();
+    }
+}
+
+/// Norm 200 on #3182, check 4: a reading that starts 20 counts (1.76°)
+/// from the planned angle and drifts 9 more (0.79°, under `READBACK_DEG`)
+/// ends 2.55° from it: flagged by the check against the plan alone, with
+/// its own note.
+#[test]
+fn a_reading_that_ends_off_the_planned_position_is_flagged() {
+    for id in [TILT, ROTATION] {
+        let (mut t, w, _) = wide();
+        t.turn_to(Position::H3).unwrap();
+        let at = w.bus.bus().position(id).unwrap();
+        assert!(w.bus.bus().turn_by_hand(id, at + 20));
+        t.begin_reading().unwrap();
+        assert!(w.bus.bus().turn_by_hand(id, at + 29));
+        let back = t.end_reading().unwrap();
+        assert!(back.flagged(), "{back:?}");
+        let off = back.off_plan_deg.unwrap();
+        assert!((off - 29.0 * COUNT_DEG).abs() < 1e-9, "{off}");
+        let moved = back
+            .tilt_moved_deg
+            .unwrap()
+            .max(back.rotation_moved_deg.unwrap());
+        assert!(moved <= READBACK_DEG, "{moved}");
+        assert_eq!(
+            back.note("3U").as_deref(),
+            Some("3U: the stand was 2.5° from this position as it was measured, more than the 2° a reading allows.")
+        );
+    }
 }

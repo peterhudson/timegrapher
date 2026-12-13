@@ -77,7 +77,7 @@ pub(crate) struct Heard {
 
 /// Why Find couldn't tell. Inputs are by their place in the list given.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Doubt {
+pub enum Doubt {
     /// No free microphone was given.
     NoMicrophone,
     /// Fewer than [`MIN_MOVES`] moves fell inside every microphone's sound.
@@ -110,7 +110,7 @@ pub(crate) enum Doubt {
 /// The other microphone that came nearest to the margin, when there is
 /// one.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Next {
+pub struct Next {
     pub input: usize,
     pub rise_db: f64,
     /// Both chances together: what the paired one beat it by more than.
@@ -119,7 +119,7 @@ pub(crate) struct Next {
 
 /// The microphone Find paired.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Pairing {
+pub struct Pairing {
     pub input: usize,
     pub rise_db: f64,
     pub chance_db: f64,
@@ -127,14 +127,14 @@ pub(crate) struct Pairing {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Finding {
+pub enum Finding {
     Paired(Pairing),
     CouldntTell(Doubt),
 }
 
 impl Finding {
     /// The microphone paired, by its place in the list given.
-    pub(crate) fn input(&self) -> Option<usize> {
+    pub fn input(&self) -> Option<usize> {
         match self {
             Finding::Paired(p) => Some(p.input),
             Finding::CouldntTell(_) => None,
@@ -144,13 +144,13 @@ impl Finding {
 
 /// The words when Find couldn't tell, for the stand named `stand` (#3030,
 /// "Pairing").
-pub(crate) fn couldnt_tell_text(stand: &str) -> String {
+pub fn couldnt_tell_text(stand: &str) -> String {
     format!("Couldn't tell which microphone hears {stand}. Use Wiggle.")
 }
 
 /// Find's whole finding, in a line for the log: `names` are the
 /// microphones' names in the order given. Figures to 0.1 dB.
-pub(crate) struct Detail<'a> {
+pub struct Detail<'a> {
     pub finding: &'a Finding,
     pub names: &'a [&'a str],
 }
@@ -436,4 +436,4 @@ fn median_or_nan(v: impl Iterator<Item = f64>) -> f64 {
 
 #[cfg(test)]
 #[path = "find_tests.rs"]
-mod tests;
+pub(super) mod tests;

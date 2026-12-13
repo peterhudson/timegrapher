@@ -50,6 +50,7 @@ fn read_back(position: Position, deg: f64) -> ReadBack {
         position: Stop::Position(position),
         tilt_moved_deg: Some(deg),
         rotation_moved_deg: Some(deg),
+        off_plan_deg: Some(0.0),
     }
 }
 

@@ -94,6 +94,34 @@ pub(crate) const REPLY_TRIES: u32 = 3;
 /// time a real sag.
 pub(crate) const SAG_WAIT: Duration = Duration::from_millis(500);
 
+/// How far from its goal a servo may stop, under torque, and have
+/// arrived, degrees (Norm 200 on #3182, check 1): read after the moving
+/// flag clears and two reads agree, before the torque goes off. About 11
+/// counts: far above a servo's holding error, far below a real
+/// obstruction. A servo stopped further off (a stall against something,
+/// a lost step, a goal not reached) hasn't arrived.
+pub(crate) const ARRIVE_DEG: f64 = 1.0;
+
+/// How far from its goal a servo may rest once limp and settled after
+/// [`SAG_WAIT`], degrees (Norm 200 on #3182, check 2): a tilt servo under
+/// a watch head sags about 0.9° (#3059), with room. The same bound names
+/// where the stand is for a reading, and a rotation leg starts only with
+/// the tilt this close to level.
+pub(crate) const REST_DEG: f64 = 2.0;
+
+/// The margin, degrees, the stand's operating range keeps from every
+/// state the cable model hasn't shown to be stable: its stop states pass
+/// the overshoot test over this much each way (Norm 200 on #3183,
+/// issuecomment-7667879601). One definition: #3183's operating range
+/// takes it from here, or puts its own at this path.
+pub const RANGE_MARGIN_DEG: f64 = 2.0;
+
+// A servo that has arrived also rests: a limp sag only adds to it. A
+// stand at rest anywhere inside REST_DEG is inside the margin the cable
+// model validated (Norm 200 on #3182).
+const _: () = assert!(ARRIVE_DEG <= REST_DEG);
+const _: () = assert!(REST_DEG <= RANGE_MARGIN_DEG);
+
 /// How many times a servo is asked to forget its turns before a move
 /// gives up: a lost reply or packet mustn't end it, as the correction it
 /// writes back is kept only while the controller is open.
@@ -124,6 +152,17 @@ pub(crate) enum ControlError {
     /// A guarded step didn't arrive within [`GUARDED_ARRIVE_MAX`], or the
     /// servo reported a fault: its torque is off where it stood (Norm 201).
     Stalled { id: u8 },
+    /// The servo stopped away from its goal ([`Controller::run_arriving`],
+    /// Norm 200 on #3182): `at` is the count it reads, `goal` the count it
+    /// was sent to; `limp` when it was found once its torque was off and
+    /// it had settled ([`REST_DEG`]), else under torque ([`ARRIVE_DEG`]).
+    /// Its torque is off where it stands.
+    Missed {
+        id: u8,
+        at: u16,
+        goal: u16,
+        limp: bool,
+    },
 }
 
 impl std::fmt::Display for ControlError {
@@ -154,6 +193,11 @@ impl std::fmt::Display for ControlError {
             ControlError::Stalled { id } => {
                 write!(f, "servo on bus ID {id} stalled before it arrived")
             }
+            ControlError::Missed { id, at, goal, .. } => write!(
+                f,
+                "servo on bus ID {id} stopped at count {at}, not at count {goal} where it was \
+                 sent: its torque is off where it stands"
+            ),
         }
     }
 }
@@ -557,6 +601,14 @@ impl Controller {
     /// doesn't make the next move forget the turns (Norm 174 on #3052).
     /// Its speed is `pace`'s.
     pub(crate) fn run(&mut self, id: u8, mv: &Move, pace: Pace) -> Result<u16> {
+        self.run_held(id, mv, pace).map(|(_, end)| end)
+    }
+
+    /// The one way a move is made, for [`Controller::run`] and
+    /// [`Controller::run_arriving`]: gives the count the servo stopped on
+    /// under torque and the count it rests on once limp, kept as where it
+    /// was left.
+    fn run_held(&mut self, id: u8, mv: &Move, pace: Pace) -> Result<(u16, u16)> {
         if mv.crosses_seam {
             return Err(ControlError::CrossesSeam { id });
         }
@@ -568,10 +620,38 @@ impl Controller {
         if let Err(ControlError::Stalled { .. }) = moved {
             self.rest_after_stall(id, off.is_ok());
         }
-        moved?;
+        let held = moved?;
         off?;
         let end = self.limp_reading(id)?;
         self.leave(id, end);
+        Ok((held, end))
+    }
+
+    /// [`Controller::run`], checked for arrival (Norm 200 on #3182): once
+    /// the servo has stopped, and before its torque goes off, it must read
+    /// within [`ARRIVE_DEG`] of the goal; once limp and settled, within
+    /// [`REST_DEG`]. Otherwise the move failed: [`ControlError::Missed`],
+    /// with the servo's torque off and the count it rests on kept as where
+    /// it was left, so what is followed and shown is where it stopped. A
+    /// test's turns and `timegrapher stand move` move this way.
+    pub(crate) fn run_arriving(&mut self, id: u8, mv: &Move, pace: Pace) -> Result<u16> {
+        let (held, end) = self.run_held(id, mv, pace)?;
+        if off_deg(held, mv.goal) > ARRIVE_DEG {
+            return Err(ControlError::Missed {
+                id,
+                at: held,
+                goal: mv.goal,
+                limp: false,
+            });
+        }
+        if off_deg(end, mv.goal) > REST_DEG {
+            return Err(ControlError::Missed {
+                id,
+                at: end,
+                goal: mv.goal,
+                limp: true,
+            });
+        }
         Ok(end)
     }
 
@@ -605,7 +685,9 @@ impl Controller {
         }
     }
 
-    fn drive(&mut self, id: u8, goal: u16, pace: Pace) -> Result<()> {
+    /// Drive the servo on `id` to `goal` and wait for it to stop: gives
+    /// the count it read as it stopped, its torque still on.
+    fn drive(&mut self, id: u8, goal: u16, pace: Pace) -> Result<u16> {
         if self.stopped() {
             return Err(ControlError::Stopped { id });
         }
@@ -630,7 +712,7 @@ impl Controller {
     /// it): each of its poll's commands is sent once, and the stall is
     /// called while the next poll, even with one lost reply, still ends
     /// inside the time, so the torque goes off within it.
-    fn drive_to(&mut self, id: u8, goal: u16, pace: Pace) -> Result<()> {
+    fn drive_to(&mut self, id: u8, goal: u16, pace: Pace) -> Result<u16> {
         self.again(|b| b.set_torque(id, Torque::On))?;
         // On the controller's clock: real time, but in tests it moves only
         // at each pause, so a test sees the exact poll a stall comes at
@@ -655,10 +737,11 @@ impl Controller {
         }
     }
 
-    /// Poll the servo on `id` until it stops at its goal, the move is
-    /// stopped or [`MOVE_TIMEOUT`] passes; guarded, from its torque on at
-    /// `guarded`, until it stalls.
-    fn arrive(&mut self, id: u8, guarded: Option<Duration>) -> Result<()> {
+    /// Poll the servo on `id` until it stops, the move is stopped or
+    /// [`MOVE_TIMEOUT`] passes; guarded, from its torque on at `guarded`,
+    /// until it stalls. Gives the count it stopped on: stopped is not
+    /// arrived, which [`Controller::run_arriving`] checks.
+    fn arrive(&mut self, id: u8, guarded: Option<Duration>) -> Result<u16> {
         let started = Instant::now();
         let guarded = guarded.map(|on| (id, on));
         let mut last = None;
@@ -676,7 +759,7 @@ impl Controller {
             let now = self.read(id)?;
             self.follow_but(Some(id), guarded)?;
             if !moving && last == Some(now) {
-                return Ok(());
+                return Ok(now);
             }
             last = Some(now);
             if self.stopped() {
@@ -868,6 +951,14 @@ impl Controller {
         self.leave(id, mid);
         Ok((raw, mid))
     }
+}
+
+/// How far raw count `at` is from `goal`, degrees, the short way round
+/// the turn.
+pub(crate) fn off_deg(at: u16, goal: u16) -> f64 {
+    let turn = i32::from(geometry::COUNTS_PER_TURN);
+    let d = (i32::from(at) - i32::from(goal)).rem_euclid(turn);
+    f64::from(d.min(turn - d)) * 360.0 / f64::from(geometry::COUNTS_PER_TURN)
 }
 
 fn plan_error(id: u8, e: PlanError) -> ControlError {

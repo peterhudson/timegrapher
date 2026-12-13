@@ -376,9 +376,26 @@ fn a_confirm_carries_to_the_next_command() {
     let kept: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let r = &kept["stands"][0]["rotation"];
     assert_eq!(r["wind"], "kept");
-    let deg = r["wind_counts"].as_f64().unwrap() * 360.0 / 4096.0;
-    assert!((deg - 110.0).abs() < 0.5, "{deg}");
-    assert!(r["released_raw"].is_u64(), "{r}");
+    let deg = |v: &Value| v.as_f64().unwrap() * 360.0 / 4096.0;
+    let near = |d: f64, want: f64| assert!((d - want).abs() < 0.5, "{d} {r}");
+    match r["moving"].as_array() {
+        // Followed to the end: kept at 110°, and its release to carry.
+        None => {
+            near(deg(&r["wind_counts"]), 110.0);
+            assert!(r["released_raw"].is_u64(), "{r}");
+        }
+        // Following lapsed on the way (a process held up past the gap,
+        // #3174): the move stays kept under way, 120° to 110°, never a
+        // settled 120°, and the next command asks for it at 110°.
+        Some(way) => {
+            near(deg(&way[0]), 120.0);
+            near(deg(&way[1]), 110.0);
+            assert!(r["released_raw"].is_null(), "{r}");
+            let doc = f.json("1", &["wind"]);
+            assert_eq!(doc["servos"][0]["state"], "to_confirm");
+            near(doc["servos"][0]["angle_deg"].as_f64().unwrap(), 110.0);
+        }
+    }
 }
 
 /// Vernon 295 on #3143: with two stands matched on one controller, a
