@@ -920,7 +920,8 @@ stand kept with the servo.
   `bus_id`, `role`, `from_raw`, `goal_raw`, `to_raw` (read once it
   stopped and, its torque off, rests), `angle_deg` (null when not set up) and `moved` (false when it
   was already there and nothing was sent).
-- a refused `move`, with `--json`, prints `action`, `error` (its words),
+- a `move` the operating range refuses, with `--json`, prints `action`,
+  `error` (its words),
   `refused` (`off_range`: the stand isn't at a checked position;
   `wind_not_known`: Set Up's return without a known cable wind;
   `return_leaves_range`: Set Up's return would leave the range; `past_range`: the stand is past the range's
