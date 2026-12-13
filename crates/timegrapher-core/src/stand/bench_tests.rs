@@ -734,7 +734,7 @@ fn a_tilt_off_the_swept_lines_moves_nothing_and_names_the_nearest() {
     };
     assert_eq!(
         b.move_to(to, None).unwrap_err(),
-        "Rotation +60°, tilt +40° isn't in the range the app has checked
+        "Rotation +60°, tilt +40° isn't checked
 \
          Nearest checked: rotation +90°, tilt +40°."
     );

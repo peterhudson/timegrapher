@@ -76,41 +76,50 @@ impl RangeRefusal {
     }
 }
 
-/// Whole degrees, signed, with the minus sign the app's angle words use.
+/// An angle in the refusals' words: signed with the app's minus sign,
+/// 0° unsigned, whole degrees when whole and one decimal otherwise, so a
+/// refused +238.4° never reads as the +238° the range holds (Hugh 172 on
+/// #3144, 7675718858).
 fn deg(x: f64) -> String {
-    let whole = x.round();
-    match whole < 0.0 {
-        true => format!("\u{2212}{:.0}°", -whole),
-        false => format!("+{:.0}°", whole.abs()),
+    let tenths = (x * 10.0).round() / 10.0;
+    let body = match tenths.fract() == 0.0 {
+        true => format!("{:.0}", tenths.abs()),
+        false => format!("{:.1}", tenths.abs()),
+    };
+    match tenths {
+        t if t > 0.0 => format!("+{body}°"),
+        t if t < 0.0 => format!("\u{2212}{body}°"),
+        _ => "0°".to_string(),
     }
 }
 
 impl std::fmt::Display for RangeRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Line 1 stays within the status bar's 47 characters; line 2
+        // says why and what to do (Hugh 172 on #3144, 7675718858).
         match self {
             RangeRefusal::OffRange => write!(
                 f,
-                "The stand isn't at a position the app has checked, so it won't move\n\
-                 Jog it back to a position in Set Up, then try again."
+                "The stand isn't at a checked position\n\
+                 It won't move from here. Jog it back to a position in Set Up, then try again."
             ),
             RangeRefusal::WindNotKnown => write!(
                 f,
-                "The rotation cable wind isn't known, so the stand won't turn itself back\n\
-                 Jog it back to 6 down."
+                "The rotation cable wind isn't known\n\
+                 The stand won't turn itself back. Jog it back to 6 down."
             ),
             RangeRefusal::ReturnLeavesRange => write!(
                 f,
-                "The way back from here leaves the range the app has checked\n\
-                 Jog it back to a position."
+                "The way back leaves the checked range\nJog it back to a position."
             ),
             RangeRefusal::PastRange => write!(
                 f,
-                "The stand is past the range the app has checked\nJog it back to a position."
+                "The stand is past the checked range\nJog it back to a position."
             ),
             RangeRefusal::TypedOffRange { at, nearest } => {
                 write!(
                     f,
-                    "Rotation {}, tilt {} isn't in the range the app has checked",
+                    "Rotation {}, tilt {} isn't checked",
                     deg(at.rotation_deg),
                     deg(at.tilt_deg)
                 )?;

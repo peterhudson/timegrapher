@@ -37,16 +37,50 @@ fn a_stop_at_222_is_refused_naming_the_nearest() {
     let to_222 = [(Role::Tilt, 0.0), (Role::Rotation, 222.0)];
     let e = check(at(210.0, 0.0), &to_222, PLANNED).unwrap_err();
     assert_eq!(e.code(), "typed_off_range");
-    let n = e.nearest().unwrap();
-    assert!((n.rotation_deg - 222.0).abs() == 2.0 && n.tilt_deg == 0.0);
+    // +224° beside it is passable only, never a stop: the nearest is +220°.
+    assert_eq!(e.nearest(), Some(at(220.0, 0.0)));
     assert_eq!(
         e.to_string(),
-        format!(
-            "Rotation +222°, tilt +0° isn't in the range the app has checked\n\
-             Nearest checked: rotation {:+.0}°, tilt +0°.",
-            n.rotation_deg
-        )
+        "Rotation +222°, tilt 0° isn't checked\nNearest checked: rotation +220°, tilt 0°."
     );
+}
+
+/// Angles read as typed: 0° unsigned, the app's minus sign, and one
+/// decimal when not whole, so a refused +238.4° never reads as +238°.
+#[test]
+fn angles_in_the_words_are_as_typed() {
+    let e = off_range(at(238.4, -0.04));
+    assert_eq!(
+        e.to_string().lines().next(),
+        Some("Rotation +238.4°, tilt 0° isn't checked")
+    );
+    let e = off_range(at(-202.5, 41.0));
+    assert!(e
+        .to_string()
+        .starts_with("Rotation \u{2212}202.5°, tilt +41° isn't checked"));
+}
+
+/// Every refusal's first line fits the status bar, which shows line 1
+/// alone and cuts it past 47 characters, at the widest angles (Hugh 172
+/// on #3144, 7675718858).
+#[test]
+fn every_first_line_fits_the_status_bar() {
+    let wide = at(-136.5, -90.5);
+    let all = [
+        RangeRefusal::OffRange,
+        RangeRefusal::WindNotKnown,
+        RangeRefusal::ReturnLeavesRange,
+        RangeRefusal::PastRange,
+        RangeRefusal::TypedOffRange {
+            at: wide,
+            nearest: Some(wide),
+        },
+    ];
+    for r in all {
+        let text = r.to_string();
+        let first = text.lines().next().unwrap_or_default();
+        assert!(first.chars().count() <= 47, "{first:?}");
+    }
 }
 
 #[test]
@@ -60,7 +94,7 @@ fn a_tilt_off_the_swept_lines_is_refused_naming_the_nearest() {
     assert_eq!(e.code(), "typed_off_range");
     assert!(e
         .to_string()
-        .starts_with("Rotation +60°, tilt +40° isn't in the range the app has checked\n"));
+        .starts_with("Rotation +60°, tilt +40° isn't checked\n"));
 }
 
 #[test]
@@ -70,8 +104,8 @@ fn off_the_table_a_planned_move_is_refused() {
     assert_eq!(e.code(), "off_range");
     assert_eq!(
         e.to_string(),
-        "The stand isn't at a position the app has checked, so it won't move\n\
-         Jog it back to a position in Set Up, then try again."
+        "The stand isn't at a checked position\n\
+         It won't move from here. Jog it back to a position in Set Up, then try again."
     );
 }
 
@@ -81,7 +115,7 @@ fn past_the_range_nothing_moves() {
     assert_eq!(e.code(), "past_range");
     assert_eq!(
         e.to_string(),
-        "The stand is past the range the app has checked\nJog it back to a position."
+        "The stand is past the checked range\nJog it back to a position."
     );
 }
 
@@ -95,14 +129,14 @@ fn set_up_returns_level_then_straight_to_a_stop() {
     assert_eq!(e.code(), "wind_not_known");
     assert_eq!(
         e.to_string(),
-        "The rotation cable wind isn't known, so the stand won't turn itself back\n\
-         Jog it back to 6 down."
+        "The rotation cable wind isn't known\n\
+         The stand won't turn itself back. Jog it back to 6 down."
     );
     // A return that tilts somewhere other than level leaves the range.
     let e = check(at(15.0, -15.0), &[(Role::Tilt, 30.0)], SET_UP).unwrap_err();
     assert_eq!(e.code(), "return_leaves_range");
     assert_eq!(
         e.to_string(),
-        "The way back from here leaves the range the app has checked\nJog it back to a position."
+        "The way back leaves the checked range\nJog it back to a position."
     );
 }

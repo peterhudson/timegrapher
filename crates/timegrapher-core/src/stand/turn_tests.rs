@@ -1223,8 +1223,8 @@ fn a_typed_angle_past_the_range_end_names_the_end() {
     let at = || [TILT, ROTATION].map(|id| w.bus.bus().position(id));
     let before = at();
     let stop = Stop::typed("Wrist Out", 0.0, -138.0).unwrap();
-    let words = "Rotation \u{2212}138°, tilt +0° isn't in the range the app has checked\n\
-                 Nearest checked: rotation \u{2212}136°, tilt +0°.";
+    let words = "Rotation \u{2212}138°, tilt 0° isn't checked\n\
+                 Nearest checked: rotation \u{2212}136°, tilt 0°.";
     assert_eq!(reach(&stand, &stop).unwrap_err().to_string(), words);
     assert_eq!(t.turn_to_stop(&stop).unwrap_err().to_string(), words);
     assert_eq!(at(), before, "nothing moved");
