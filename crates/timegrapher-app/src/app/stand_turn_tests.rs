@@ -649,3 +649,70 @@ fn a_reading_the_stand_refuses_to_start_keeps_nothing() {
     assert_eq!(t.stand_fault, None);
     assert!(matches!(t.tick(110.0), guided::Phase::Settling(_)));
 }
+
+/// A reading the stand flagged stays flagged once kept (#3053): its
+/// entry in the take's session file carries core's note and the others
+/// none, and the take opened again has the note for under its table.
+#[test]
+fn a_flagged_reading_keeps_its_note_in_the_session_file() {
+    let log = Log::default();
+    let mut stand = fake(&log);
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let label = test.row_label(1);
+    stand.noted = Some(label.clone());
+    let (mut app, _gone) = bench_with(test, stand, "kept-note");
+    let t = run_through(&mut app, 3);
+    follow_until(&mut app, t, |a| test_of(a).stand_notes().count() == 1);
+    let note = format!("{label}: the stand moved.");
+    // The sound kept, so the test's stretches are in the take's seconds.
+    let kept = std::env::temp_dir().join(format!("otg-stand-kept-note-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&kept);
+    let mut r = Recorder::start(&kept, app.info("test", 8000, 16)).unwrap();
+    r.write(&timegrapher_core::capture::Block {
+        samples: vec![0.0; 8000 * 120],
+        at: std::time::SystemTime::now(),
+    })
+    .unwrap();
+    app.bench.session.recorder = Some(r);
+    let m = app.take_manifest();
+    app.bench.session.discard_recording();
+    let _ = std::fs::remove_dir_all(&kept);
+    let kept: Vec<Option<String>> = (m.recordings.iter())
+        .map(|e| e.stand_note.clone())
+        .collect();
+    assert_eq!(kept, [None, Some(note.clone()), None]);
+    let text = toml::to_string_pretty(&m).unwrap();
+    assert_eq!(text.matches("stand_note = ").count(), 1, "{text}");
+    // Opened again, the note is the take's, for under its table.
+    let back: Manifest = toml::from_str(&text).unwrap();
+    let mut opened = synthetic(20.0, 0.0);
+    opened.apply_manifest(&back, &back.recordings, None);
+    assert_eq!(opened.bench.take.stand_notes, [note]);
+}
+
+/// A take opened with a stand's note kept on an entry shows it under the
+/// take's tables (#3053); the next take opened, with none, shows none.
+#[test]
+fn an_opened_take_brings_its_stand_note_back() {
+    use crate::app::tests::opened_recording;
+    let base = std::env::temp_dir().join(format!("otg-stand-note-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("flagged")).unwrap();
+    let note = "Dial Down (DD): the stand moved 2.5° while this position was measured, \
+                more than the 1° a reading allows.";
+    let manifest = format!(
+        "watch = \"Test\"\n\n\
+         [[recording]]\nfile = \".\"\nposition = \"DU\"\nend_s = 20.0\nsettle_s = 0.0\n\n\
+         [[recording]]\nfile = \".\"\nposition = \"DD\"\nstart_s = 20.0\nsettle_s = 0.0\n\
+         stand_note = \"{note}\"\n"
+    );
+    std::fs::write(base.join("flagged").join(MANIFEST), manifest).unwrap();
+    let app = opened_recording(&base.join("flagged"), "audio-001.wav", 40.0);
+    assert_eq!(app.bench.take.stand_notes, [note]);
+    let ctx = egui::Context::default();
+    let marks = app.free_marks(&app.free_table(&ctx).unwrap());
+    assert_eq!(marks.stand_notes, [note]);
+    let plain = opened_recording(&base.join("plain"), "take.wav", 20.0);
+    assert!(plain.bench.take.stand_notes.is_empty());
+    let _ = std::fs::remove_dir_all(&base);
+}

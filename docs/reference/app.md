@@ -1422,8 +1422,12 @@ rotates first, then tilts, and leaving them tilts back first; a servo
 within 1° of where it is to go isn't driven. Both servos are read as each
 measurement starts and ends, and a reading either moved more than 1°
 during, left its limits during, or couldn't be read back after, gets
-core's note under the test's table (in Info for the Dynamic Poise), not
-yet kept with the take (#3053). Stop Test, the test's end, quitting or a
+core's note under the test's table (in Info for the Dynamic Poise). The
+note is kept with the take, as `stand_note` on that position's entry in
+its `session.toml` (#3053): opened again, the take shows it under This
+Take, under a saved 24 hour half's or My List's table, and in the Dynamic
+Poise's Info, and saving the take's positions again keeps it on that
+position's stretch alone. Stop Test, the test's end, quitting or a
 failure stops a move where the stand is, torque off. When the stand
 can't turn the watch (not set up, taught position by position, a stop
 outside its limits, its controller gone), the step panel says "The stand

@@ -1,0 +1,43 @@
+//! A take's session file keeps the stand's note on the stretch it was
+//! on when its positions are saved again (#3053).
+
+use super::*;
+
+/// Positions saved over a take whose first entry a motorised stand
+/// flagged: the note stays with the stretch it overlaps in that position
+/// alone, never copied to the others with the rest of the first entry.
+#[test]
+fn a_stand_note_stays_on_its_stretch_when_positions_are_saved() {
+    let dir = std::env::temp_dir().join(format!("otg-stand-note-paint-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let take = dir.join("take.wav");
+    std::fs::write(&take, b"").unwrap();
+    std::fs::write(
+        dir.join(MANIFEST),
+        "[[recording]]\nfile = \"take.wav\"\nposition = \"DU\"\nend_s = 30.0\n\
+         stand_note = \"DU moved\"\n\n\
+         [[recording]]\nfile = \"take.wav\"\nposition = \"DD\"\nstart_s = 30.0\n",
+    )
+    .unwrap();
+    let painted: Entries = vec![
+        (None, Some(20.0), "DU".into()),
+        (Some(20.0), Some(40.0), "CU".into()),
+        (Some(40.0), None, "DD".into()),
+    ];
+    save_marks_to_take(&take, &[], Some(&painted), &[]).unwrap();
+    let m: Manifest =
+        toml::from_str(&std::fs::read_to_string(dir.join(MANIFEST)).unwrap()).unwrap();
+    let kept: Vec<(String, Option<String>)> = (m.recordings.iter())
+        .map(|e| (e.position.clone().unwrap(), e.stand_note.clone()))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("DU".into(), Some("DU moved".into())),
+            ("CU".into(), None),
+            ("DD".into(), None),
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

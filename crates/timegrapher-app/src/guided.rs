@@ -1011,6 +1011,14 @@ impl Test {
         self.stand_notes.iter().map(|(_, n)| n.as_str())
     }
 
+    /// The stand's note on step `step`'s reading, where it flagged it:
+    /// kept with that step's entry in the take's session file (#3053).
+    pub fn stand_note(&self, step: usize) -> Option<&str> {
+        (self.stand_notes.iter())
+            .find(|(i, _)| *i == step)
+            .map(|(_, n)| n.as_str())
+    }
+
     /// Step `step`'s position as its row in the test's table names it,
     /// for core's note on its reading.
     pub fn row_label(&self, step: usize) -> String {
@@ -2647,7 +2655,7 @@ impl Body<'_> {
         // An opened 24 hour half, or test of My List, shows the run as
         // saved, not read again.
         match (self.test, self.saved) {
-            (None, Some(s)) => saved_test(ui, s),
+            (None, Some(s)) => saved_test(ui, s, self.marks.map_or(&[][..], |m| &m.stand_notes)),
             (None, None) => {
                 if let Some(f) = self.free {
                     let none = FreeMarks::default();
@@ -2708,20 +2716,17 @@ pub(crate) fn test_title(wind_h: Option<f64>) -> String {
     )
 }
 
-/// An opened 24 hour half's heading and table, from its saved results.
-fn saved_test(ui: &mut egui::Ui, s: &FullWind) {
+/// An opened 24 hour half's heading and table, from its saved results,
+/// with the notes a motorised stand kept with its take (#3053).
+fn saved_test(ui: &mut egui::Ui, s: &FullWind, stand_notes: &[String]) {
+    let mut table = kept_table(s);
+    table.notes.extend(stand_notes.iter().cloned());
     heading(
         ui,
         &test_title(s.wind_h),
         "Each position's figures as the test measured them, saved with the take",
     );
-    table_grid(
-        ui,
-        ("positions", Kind::Positions),
-        &kept_table(s),
-        None,
-        None,
-    );
+    table_grid(ui, ("positions", Kind::Positions), &table, None, None);
 }
 
 /// A test's table, filling in as each position is measured, with a word
@@ -2785,7 +2790,11 @@ fn this_take_marked(ui: &mut egui::Ui, (f, m): (&FreeTable, &FreeMarks), card: &
         ),
     );
     free_grid_marked(ui, f, m);
-    let notes: Vec<String> = f.beat_error_note.iter().cloned().collect();
+    // The stand's notes kept with the take, after core's (#3053).
+    let notes: Vec<String> = (f.beat_error_note.iter())
+        .chain(&m.stand_notes)
+        .cloned()
+        .collect();
     fact_lines(ui, (f.beat_error_max.as_deref(), f.dvh), &notes);
 }
 

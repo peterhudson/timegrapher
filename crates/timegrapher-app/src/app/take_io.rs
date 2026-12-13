@@ -469,6 +469,7 @@ impl TimegrapherApp {
         self.bench.take.masking = false;
         self.bench.take.brush = None;
         self.bench.take.plan_link = None;
+        self.bench.take.stand_notes.clear();
         self.clear_trends();
         self.let_sound_and_test_go();
         self.bench.test.positions_take = false;
@@ -1242,6 +1243,12 @@ impl TimegrapherApp {
                 .and_then(|_| timegrapher_core::complication::ORDER.get(i))
                 .map(|s| s.saved_name().to_string())
         };
+        // The stand's note on each step's reading it flagged (#3053).
+        let note = |i: usize| {
+            (self.bench.test.guided.as_ref())
+                .and_then(|t| t.stand_note(i))
+                .map(String::from)
+        };
         let test: Vec<RecordingEntry> = self
             .bench
             .test
@@ -1257,6 +1264,9 @@ impl TimegrapherApp {
                 );
                 Some(RecordingEntry {
                     complication: step(i),
+                    // A reading the stand flagged stays flagged once kept
+                    // (#3053).
+                    stand_note: note(i),
                     file: ".".into(),
                     position: Some(pos.code().to_string()),
                     wind_h,
@@ -1415,6 +1425,12 @@ impl TimegrapherApp {
         }
         // Saved again, a plan's take still names its run.
         self.bench.take.plan_link = m.plan_run.clone();
+        // The stand's notes on the readings it flagged, kept with their
+        // entries (#3053), under the take's table again.
+        self.bench.take.stand_notes = entries
+            .iter()
+            .filter_map(|e| e.stand_note.clone())
+            .collect();
         if let Some(c) = &m.calibre {
             let wheels: Vec<(String, f64)> =
                 m.wheels.iter().map(|(n, &p)| (n.clone(), p)).collect();

@@ -296,6 +296,20 @@ inside its own stretch. Overlapping pairs are joined; a pair whose end
 is not after its start is ignored. Builds from before `masked` refuse a
 session file that has it, as they refuse any field they don't know.
 
+Where a motorised stand turned the watch for a guided test and flagged a
+reading (a servo moved more than 1° while it was measured, left its
+limits, ended more than 2° from the position, or couldn't be read back),
+that reading's entry keeps the stand's note as `stand_note`, in the
+words the test showed under its table, such as `stand_note = "Dial Down
+(DD): the stand moved 2.5° while this position was measured, more than
+the 1° a reading allows."` (#3053). An entry with none was not flagged,
+or not turned by a stand. The app shows the note again when the take is
+opened. `timegrapher session` reads the entry as it reads any and does
+not yet report the note. Builds from before `stand_note` refuse a
+session file that has it, as they refuse any field they don't know, so
+a take with a flagged reading never opens there as if nothing was
+flagged.
+
 A Complication Test's take lists its three stretches as recordings in one
 position, each with `complication = "off"` or `complication = "on"`, in
 the order Off, On, Off (#1620). The app reads them again when the take is

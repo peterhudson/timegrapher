@@ -625,7 +625,10 @@ fn poise_body_marked(
     // Core's notes in the position names chosen (#1994).
     let names = super::position::names(ui.ctx());
     // The stand's notes on readings it moved during follow (#3030).
-    let stand = test.into_iter().flat_map(guided::Test::stand_notes);
+    // With no test on the Bench, those its take kept (#3053).
+    let kept_notes = marks.filter(|_| test.is_none()).map(|m| &m.stand_notes);
+    let stand = (test.into_iter().flat_map(guided::Test::stand_notes))
+        .chain(kept_notes.into_iter().flatten().map(String::as_str));
     let mut notes: Vec<String> = guided::poise_table_notes(readings)
         .into_iter()
         .chain(stand.map(String::from))

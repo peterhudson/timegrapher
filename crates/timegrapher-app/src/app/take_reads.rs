@@ -455,6 +455,7 @@ impl TimegrapherApp {
                 .map(|(a, b, p)| (a, b, p.core()))
                 .collect(),
             settle_s: self.bench.session.settle_len(),
+            stand_notes: self.bench.take.stand_notes.clone(),
         }
     }
 

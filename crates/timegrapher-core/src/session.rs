@@ -2481,6 +2481,15 @@ pub struct RecordingEntry {
     /// again when it is opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub complication: Option<String>,
+    /// What the stand said of this reading, where a motorised stand
+    /// turned the watch for a guided test and flagged it (#3053): core's
+    /// note (`stand::turn::Turner::reading_ends`), such as "Dial Down
+    /// (DD): the stand moved 2.5° while this position was measured, more
+    /// than the 1° a reading allows." Kept so a take opened again, and
+    /// anything reading the file, can tell the reading apart. Left out
+    /// for a reading nothing flagged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stand_note: Option<String>,
     /// A fault confirmed at the bench, on a corpus holdout take:
     /// `fault = { id = "unlock_too_strong", side = "Tick", source = "bench: ..." }`.
     /// Left out, the recording is of a healthy watch.
