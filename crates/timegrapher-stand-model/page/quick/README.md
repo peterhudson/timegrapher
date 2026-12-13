@@ -1,23 +1,23 @@
-# Interactive stand viewer
+# Visual start check and position viewer
 
-This page is a separate inspection aid built from the model at `6799dd8`. It does not change the app, the production page, the reference solver, any approved hashes, or the range and motion rules. It has no stand connection. The quick drawing is unsuitable for model sign-off.
+This standalone prototype uses the stand’s rigid geometry and the original CPU rasteriser. Only the parts, dimensions, colours, transforms, geometry, rasteriser and locked math library are built. The page contains no cable solver, range data, model approval, hardware connection or motion control.
 
-Build from the checkout root with Rust, the wasm32-unknown-unknown target and Python 3.
+Build from the checkout root with Rust, the wasm32-unknown-unknown target and Python 3. A fresh absolute CARGO_TARGET_DIR avoids ambiguity if several libm builds exist.
 
 ```sh
 crates/timegrapher-stand-model/page/quick/build.sh "$PWD/stand-interactive.html"
 ```
 
-The first build runs the model's `points` example at 6 down for the three reference cable paths. If you change the reference model, use a fresh absolute CARGO_TARGET_DIR to regenerate the seed. The resulting HTML includes the model and runs offline. The optional smoke test needs Node.js with Playwright and Chromium.
+The file is self-contained. For an optional automated browser check install Node.js, Playwright and Chromium. Set CHROMIUM to the executable when using a system browser.
 
 ```sh
 node crates/timegrapher-stand-model/page/quick/check.cjs "$PWD/stand-interactive.html"
 ```
 
-Set CHROMIUM to use a locally installed Chromium executable. The test loads the generated HTML as a document, checks all 52 standard entries, the two shorter alternatives, navigation, cancellation, a continuous input stream and phone layout.
+**Start check** fixes the joints at 6 down. The camera can rotate and zoom. The orange line identifies the lead between the rotation and tilt servo plugs. The three coloured curves are simple static illustrations. Compare how the lead runs between the servos, whether it has slack, and whether anything is wrapped around the stand. The exact shape and colours are illustrative. Other leads can be hidden for visibility.
 
-The quick view passes the exact part geometry, joint transforms and camera to the original rasteriser. For the coloured guides only, it takes the rest pose centre lines, moves the plug positions and relaxes distances against the stand's obstacle shapes. It makes no statement about tension, contact, friction, hysteresis or mechanical clearance. The stop indication comes from the model's unmodified range lookup for the chosen angles. It is independent of the guides. The angle controls explore poses beyond the current stop table. Their limits are not servo settings.
+The checklist in this prototype is local to the current view. Mismatch, reset, hiding the page or switching to the position viewer clears the result. The page never sets calibration, communicates with the app or grants permission to move.
 
-The camera and sliders never wait on the full cable solver. One worker renders the most recent request, and a second worker runs the normal model's draw call only when asked. Changing the pose or cancelling terminates the latter. A solved pose has the same limits and assumptions as the reference page. Every solution starts on the model's path from 6 down. Neither rendering establishes a physical failure probability or verifies the route between two arbitrary selections.
+**Test positions** shows the guided 6- and 10-position lists and Dynamic Poise with 8, 12 and 16 stops. All angles are absolute, measured from 6 down. Positive 180° is used at the half-turn. No wrapping, accumulation, route or clearance can be inferred from sequential clicks. The angular controls span ±200° rotation and ±100° tilt. Actual controller settings and the full path still need their own checks.
 
 — Astra Cody

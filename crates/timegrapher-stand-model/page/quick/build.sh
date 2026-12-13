@@ -7,20 +7,13 @@ out=${1:?supply output html path}
 target=${CARGO_TARGET_DIR:-$root/target}
 wasm="$target/wasm32-unknown-unknown/release"
 mkdir -p "$target/quick"
-cargo build --locked -p timegrapher-stand-model --release --example points
-if [ ! -s "$target/quick/seed.txt" ]; then
-   echo '0 0 0 0' | "$target/release/examples/points" > "$target/quick/seed.txt"
+cargo build --locked -p libm --release --target wasm32-unknown-unknown
+libs=("$wasm"/deps/liblibm-*.rlib)
+if [[ ${#libs[@]} -ne 1 || ! -e "${libs[0]}" ]]; then
+   echo "Use a clean CARGO_TARGET_DIR to pick a single locked libm" >&2
+   exit 1
 fi
-python3 - "$target/quick" <<'PY'
-from pathlib import Path
-import sys,struct,math
-root=Path(sys.argv[1])
-values=list(map(float,(root/'seed.txt').read_text().split()))
-assert len(values)==361 and all(map(math.isfinite,values))
-(root/'seed.bin').write_bytes(struct.pack('<360f',*values[:360]))
-PY
-cargo build --locked -p timegrapher-stand-model --release --target wasm32-unknown-unknown
-STAND_SEED="$target/quick/seed.bin" rustc --edition 2021 --crate-type cdylib -C opt-level=3 -C strip=symbols --target wasm32-unknown-unknown --extern timegrapher_stand_model="$wasm/libtimegrapher_stand_model.rlib" -L dependency="$wasm/deps" "$here/model.rs" -o "$target/quick/page.wasm"
+rustc --edition 2021 --crate-type cdylib -C opt-level=3 -C strip=symbols --target wasm32-unknown-unknown --extern libm="${libs[0]}" "$here/model.rs" -o "$target/quick/page.wasm"
 python3 - "$here/index.html" "$target/quick/page.wasm" "$out" <<'PY'
 import sys,base64
 from pathlib import Path

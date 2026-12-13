@@ -1,66 +1,39 @@
-//! Interactive viewer only. The detailed solver, the range lookup,
-//! rigid geometry and rasteriser come from the unmodified model crate.
-//! Never use the coloured guide lines to judge clearances or authorise a move.
-use model::{cables, geom::*, range, Ground, Model, Painted, State, View, Which};
+//! Rigid viewer with a single static reference at 6 down. Only the
+//! following geometry and drawing modules are built into this binary.
+#![allow(dead_code)]
+#[path = "../../src/dims.rs"]
+mod dims;
+#[path = "../../src/geom.rs"]
+mod geom;
+#[path = "../../src/ink.rs"]
+mod ink;
+#[path = "../../src/parts.rs"]
+mod parts;
+#[path = "../../src/pose.rs"]
+mod pose;
+#[path = "../../src/raster.rs"]
+mod raster;
+use geom::*;
+use parts::Model;
+use pose::State;
+use raster::{Ground, Painted, View};
 use std::sync::{Mutex, OnceLock};
-use timegrapher_stand_model as model;
 
-const N: usize = cables::POINTS;
-const LAID: &[u8] = include_bytes!(env!("STAND_SEED"));
+// A visual landmark at the reference pose only. The two connectors
+// are fixed by the part drawings. The arc between them is illustrative.
+const N: usize = 36;
 type Line = [V3; N];
 
-fn initial(k: usize) -> Line {
-    std::array::from_fn(|i| {
-        std::array::from_fn(|j| {
-            let a = ((k * N + i) * 3 + j) * 4;
-            f32::from_le_bytes(LAID[a..a + 4].try_into().unwrap()) as f64
-        })
-    })
-}
-
-// The three leads start on the paths sampled at 6 down. Reposition
-// their plugs on the same rotation-then-tilt path as the reference model.
-// Distance constraints and the original obstacle shapes guide the curves.
-// No contact forces, grip history, cable-cable contact or tautness verdict.
-fn guide(which: Which, points: &mut Line, s: &State) {
-    let ob = cables::obstacles(s);
-    let (a, b) = which.ends(&cables::ends(s));
-    let length = which.make().length / (N - 1) as f64;
-    let delta_a = sub(a.at, points[0]);
-    let delta_b = sub(b.at, points[N - 1]);
-    for (i, v) in points.iter_mut().enumerate() {
-        let u = i as f64 / (N - 1) as f64;
-        *v = add(
-            *v,
-            add(mul(delta_a, (1. - u).powi(3)), mul(delta_b, u.powi(3))),
-        );
-    }
-    points[0] = a.at;
-    points[1] = add(a.at, mul(unit(a.out), length));
-    points[N - 2] = add(b.at, mul(unit(b.out), length));
-    points[N - 1] = b.at;
-    for _ in 0..5 {
-        for i in 1..N - 2 {
-            let d = sub(points[i + 1], points[i]);
-            let v = mul(d, 0.5 * (1. - length / len(d).max(0.001)));
-            if i > 1 {
-                points[i] = add(points[i], v);
-            }
-            if i < N - 3 {
-                points[i + 1] = sub(points[i + 1], v);
-            }
-        }
-        for i in 2..N - 2 {
-            let avg = mul(add(points[i - 1], points[i + 1]), 0.5);
-            points[i] = add(mul(points[i], 0.75), mul(avg, 0.25));
-            cables::collide(&mut points[i], which.make().thick / 2., &ob);
-        }
-    }
-}
-
-fn tube(tris: &mut Vec<Painted>, p: &Line, which: Which) {
-    let colour = which.ink(false);
-    let radius = which.make().width * 0.41;
+fn stroke(tris: &mut Vec<Painted>, points: [V3; 4], colour: ink::Rgb, radius: f64) {
+    let [a, b, c, d] = points;
+    let p: Line = std::array::from_fn(|i| {
+        let t = i as f64 / (N - 1) as f64;
+        let u = 1.0 - t;
+        add(
+            add(mul(a, u * u * u), mul(b, 3. * u * u * t)),
+            add(mul(c, 3. * u * t * t), mul(d, t * t * t)),
+        )
+    });
     let mut up = [1., 0., 0.];
     let mut last = None::<[V3; 8]>;
     for i in 0..N {
@@ -95,39 +68,63 @@ fn tube(tris: &mut Vec<Painted>, p: &Line, which: Which) {
     }
 }
 
-fn scene(at: &State, leads: bool) -> Vec<Painted> {
+fn scene(at: &State, leads: i32) -> Vec<Painted> {
     static PARTS: OnceLock<Model> = OnceLock::new();
-    let mut tris = model::posed_parts(PARTS.get_or_init(Model::reference), at);
-    if leads {
-        for (k, which) in Which::ALL.iter().copied().enumerate() {
-            let mut line = initial(k);
-            if k != 0 {
-                for tilt in [false, true] {
-                    if tilt && which == Which::Tilt {
-                        continue;
-                    }
-                    let angle = if tilt { at.tilt_deg } else { at.rotation_deg };
-                    let steps = (angle.abs() / 12.).ceil() as usize;
-                    for i in 1..=steps {
-                        let v = angle * i as f64 / steps as f64;
-                        let s = if tilt {
-                            State::servos(at.rotation_deg, v)
-                        } else {
-                            State::servos(v, 0.)
-                        };
-                        guide(which, &mut line, &s);
-                    }
-                }
-            }
-            tube(&mut tris, &line, which);
+    let model = PARTS.get_or_init(Model::reference);
+    let mut tris = Vec::with_capacity(model.triangles());
+    for part in &model.parts {
+        for t in &part.tris {
+            tris.push((t.p.map(|p| pose::world(p, part.moves, at)), t.ink));
         }
+    }
+    if leads > 0 && *at == State::SIX_DOWN {
+        let (r, h) = (dims::r() + 21.23, dims::h());
+        let fixed = |v| pose::place(flip(v), 0, at);
+        if leads == 2 {
+            // Controller and mic are secondary cues, shown only in this view.
+            stroke(
+                &mut tris,
+                [
+                    fixed([8., -17.3, 22.]),
+                    [10., 40., 66.],
+                    [9., 37., r],
+                    fixed([5., -16., r]),
+                ],
+                [0.23, 0.47, 0.69],
+                1.65,
+            );
+            stroke(
+                &mut tris,
+                [
+                    pose::place(flip([33., dims::TUBE_Y, h]), 2, at),
+                    [0., -dims::TUBE_Y, h + 94.],
+                    [84., 71., h + 45.],
+                    [60., 120., 2.5],
+                ],
+                [0.43, 0.38, 0.54],
+                1.55,
+            );
+        }
+        // Rotation servo to tilt servo. High contrast, both ends visible
+        // from the reference view. No cable state exists at any other pose.
+        stroke(
+            &mut tris,
+            [
+                fixed([-5., -16., r]),
+                [-11., 42., h + 51.],
+                [-10., -45.5, h + 57.],
+                pose::place(flip([16., 45.5, h + 5.]), 1, at),
+            ],
+            [1., 0.46, 0.03],
+            2.75,
+        );
     }
     tris
 }
 
 struct Drawing {
     at: State,
-    leads: bool,
+    leads: i32,
     tris: Vec<Painted>,
     pixels: Vec<u8>,
 }
@@ -151,8 +148,8 @@ pub extern "C" fn quick(
         || ![r, t, tube, cradle, yaw, pitch, zoom]
             .iter()
             .all(|x| x.is_finite())
-        || r.abs() > 720.
-        || t.abs() > 180.
+        || r.abs() > 200.
+        || t.abs() > 100.
     {
         return std::ptr::null();
     }
@@ -162,7 +159,7 @@ pub extern "C" fn quick(
         tube_joint_deg: tube,
         cradle_joint_deg: cradle,
     };
-    let leads = leads != 0;
+
     let mut store = LAST.lock().unwrap();
     if store
         .as_ref()
@@ -180,33 +177,13 @@ pub extern "C" fn quick(
         yaw_deg: yaw,
         pitch_deg: pitch,
         zoom,
-        ..View::from_behind()
+        dist_mm: 560.,
+        target: [-12., -40., dims::h() - 27.],
     };
     let ground = Ground {
         bg: [236, 236, 233],
         desk: [214., 214., 209.].map(|v| v / 255.),
     };
-    d.pixels = model::raster::draw(&d.tris, &view, w, h, &ground);
+    d.pixels = raster::draw(&d.tris, &view, w, h, &ground);
     d.pixels.as_ptr()
-}
-
-// Use the crate's real table for this distinction, never the guide lines.
-#[unsafe(no_mangle)]
-pub extern "C" fn lookup(r: f64, t: f64, tube: f64, cradle: f64) -> i32 {
-    let s = State {
-        rotation_deg: r,
-        tilt_deg: t,
-        tube_joint_deg: tube,
-        cradle_joint_deg: cradle,
-    };
-    if !s.joints_set() {
-        return -1;
-    }
-    if range::in_operating_range(&s) {
-        return 2;
-    }
-    if range::passable(&s) {
-        return 1;
-    }
-    0
 }

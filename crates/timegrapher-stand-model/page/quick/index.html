@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Stand viewer · Open Timegrapher</title>
+<title>Stand reference · Open Timegrapher</title>
 <style>
 :root{color-scheme:light;--dark:#182f2e;--muted:#586c69;--line:#d1dcd8;--accent:#00685c;--mint:#e1f2ed;--paper:#f5f7f6}
 *{box-sizing:border-box}
@@ -40,22 +40,38 @@ canvas{display:block;width:100%;height:clamp(370px,57vh,710px);touch-action:none
 hr{border:0;border-top:1px solid var(--line);margin:17px 0}
 .axis{margin:10px 0}output{font-variant-numeric:tabular-nums;font-weight:650;color:var(--accent)}
 input{accent-color:var(--accent)}input[type=range]{display:block;width:100%;margin:4px 0;height:22px}
-#alt{font-size:13px;padding:4px 8px;min-height:30px;white-space:normal}
 summary{cursor:pointer;font-size:14px;font-weight:550}
 details{margin-top:14px}details label, .check{font-size:14px}
 .state{border:1px solid var(--line);border-radius:9px;padding:11px 13px;margin-top:14px;font-size:13px;background:#f4f8f7}
 .state strong{display:block;font-size:14px;margin-bottom:2px}
-.state[data-range="0"],.state[data-range="1"],.state[data-range="-1"]{background:#fff5e3;color:#734217;border-color:#e5cba2}
 .check{display:flex;align-items:center;gap:5px}.check input{width:16px;height:16px}
 .detail{border-top:1px solid var(--line);padding:14px 16px;display:flex;gap:14px;align-items:center}
 .detail p{margin:0;font-size:13px;color:var(--muted)}
-#solve{font-size:14px}#say{min-height:19px}#say.warn{color:#894a10}
+#say{min-height:19px}#say.warn{color:#894a10}
 footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 20px;margin:15px 0 0}footer a{color:var(--accent)}
 @media(max-width:1000px){.layout{grid-template-columns:minmax(0,1fr) 350px;gap:12px}.side{padding:14px}.view,.detail{padding:12px}.detail{flex-wrap:wrap}.frame canvas{height:52vh}}
 @media(max-width:795px){main{padding:12px}.layout{grid-template-columns:100%}header{margin-bottom:12px}h1{font-size:21px}.frame canvas{height:clamp(250px,39vh,445px)}.caption{top:9px;left:9px;padding:5px 8px;font-size:12px}.caption strong{font-size:14px}.detail{padding:9px 12px;gap:8px}.detail p{flex:1;min-width:140px;font-size:12px}.view{padding:8px 10px}.view .legend{display:none}.side{padding:14px}#stops{margin:10px 0}.groups{gap:6px;margin:9px 0}.group>span{min-width:103px}#stops button{min-height:40px}.sub{font-size:12px}.brand{font-size:10px}.group button,.nav button{min-height:36px}.view button{font-size:13px;padding:5px 9px}.caption span{display:block}#reset{padding:6px 10px;font-size:13px}}
+[hidden]{display:none!important}
+.modes{display:flex;background:#edf2f0;padding:4px;border-radius:11px;gap:2px;margin-bottom:20px}
+.modes button{flex:1;font-size:14px;padding:6px;min-height:35px}
+.modes button[aria-pressed=false]{border-color:transparent;background:transparent}
+#compare h2{font-size:21px;letter-spacing:-.4px}
+#compare p{font-size:14px;color:var(--muted);margin:6px 0 16px}
+#compare label{border-top:1px solid #dae4e1;display:grid;grid-template-columns:22px 1fr;gap:9px;padding:15px 0;cursor:pointer;line-height:1.4;font-size:14px}
+#compare input{width:19px;height:19px;margin:2px 0}
+#compare label strong{font-size:15px;display:block;margin:0 0 3px}
+#compare label span span{display:block;color:var(--muted)}
+#compare .state{font-size:14px;margin-top:1px}
+#compare .state[data-state=stop]{background:#fff4e3;color:#723911;border-color:#ecd1ac}
+#compare .state[data-state=done]{background:var(--mint);color:#084f42;border-color:#9dd7c5}
+#match,#different{width:100%;margin-top:10px}
+button:disabled{cursor:default}
+#referenceNote{flex-wrap:wrap;font-size:13px;color:var(--muted);padding:0 16px 13px}
+#orange{color:#a64105}
+@media(max-width:400px){.view button{padding:5px 7px}.view .row{gap:5px}}
 </style>
 <main>
-<header><div><div class="brand">Open Timegrapher</div><h1>Stand viewer</h1></div><button id="reset">Return to 6 down</button></header>
+<header><div><div class="brand">Open Timegrapher</div><h1>Stand reference</h1></div><button id="reset">Reset check</button></header>
 <div class="layout">
 <section class="panel" aria-label="Model">
 <div class="frame">
@@ -63,12 +79,25 @@ footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 20px;ma
 <div class="caption"><strong id="shown">Preparing model…</strong><span id="degrees"></span></div>
 </div>
 <div class="bar view">
-<div class="row"><button id="front" aria-pressed="true">Front</button><button id="back" aria-pressed="false">Behind</button><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button></div>
-<div class="legend"><span><i style="background:#3a7de8"></i>Controller</span><span><i style="background:#51a847"></i>Tilt</span><span><i style="background:#8c54b8"></i>Mic</span></div>
+<div class="row"><button id="cable" aria-pressed="true">Cable view</button><button id="front" aria-pressed="false">Front</button><button id="back" aria-pressed="false">Back</button><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button></div>
+<div class="legend" id="legend"><span><i style="background:#ed6304"></i>Servo lead</span><span class="extra"><i style="background:#477ca9"></i>Controller</span><span class="extra"><i style="background:#79688a"></i>Mic</span></div>
 </div>
-<div class="detail"><button id="solve">Solve cables</button><p id="say" role="status">Cable curves are approximate. The detailed solver runs only on request and can take several minutes.</p></div>
+<div id="referenceNote" class="bar"><span>Drag to orbit · Scroll or pinch to zoom</span><label class="check" id="auxLabel"><input type="checkbox" id="aux" checked>Show other leads</label></div>
+<div class="detail"><p id="say" role="status">Loading the reference…</p></div>
 </section>
-<section class="panel side" aria-label="Test and angle controls">
+<section class="panel side" aria-label="Stand reference controls">
+<div class="modes"><button id="start" aria-pressed="true">Start check</button><button id="explore" aria-pressed="false">Test positions</button></div>
+<div id="compare">
+<h2>Compare at 6 down</h2>
+<p>Look at the stand from both sides before a new sequence. Leave anything you can’t verify unchecked.</p>
+<label><input type="checkbox" id="zero"><span><strong>The stand is at 6 down</strong><span>The watch is upright. Rotation and tilt are both at zero.</span></span></label>
+<label><input type="checkbox" id="joints"><span><strong>The silver tube and cradle match</strong><span>Both manual joints are locked in the positions shown.</span></span></label>
+<label><input type="checkbox" id="lead"><span><strong id="orange">The lead between the servos is free</strong><span>Trace the orange lead from the rotation servo to the tilt servo. The real lead runs directly between them with slack, without wrapping or snagging.</span></span></label>
+<div class="state" id="status" role="status">Check all three items to finish the comparison.</div>
+<button id="match" class="primary" disabled>Confirm the visual match</button>
+<button id="different">Different or unsure</button>
+</div>
+<div id="positions" hidden>
 <div class="bar"><h2>Test positions</h2><span class="sub">In test order</span></div>
 <div class="groups">
 <div class="group"><span>Positions</span><button data-list="6" aria-label="6 positions">6</button><button data-list="10" aria-label="10 positions">10</button></div>
@@ -76,19 +105,18 @@ footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 20px;ma
 <div id="stops" aria-label="Select a position"></div>
 <div class="nav"><button id="prev">← Previous</button><span id="step" aria-live="polite"></span><button id="next" class="primary">Next →</button></div>
 <hr>
-<div class="bar"><h2>Angles from 6 down</h2><button hidden id="alt"></button></div>
-<div class="axis"><label class="bar" for="r">Rotation <output id="ro">0°</output></label><input id="r" type="range" min="-340" max="340" step="0.5" value="0"></div>
+<div class="bar"><h2>Angles from 6 down</h2></div>
+<div class="axis"><label class="bar" for="r">Rotation <output id="ro">0°</output></label><input id="r" type="range" min="-200" max="200" step="0.5" value="0"></div>
 <div class="axis"><label class="bar" for="t">Tilt <output id="to">0°</output></label><input id="t" type="range" min="-100" max="100" step="0.5" value="0"></div>
-<div class="state" id="rule"><strong id="range">Reading the model table…</strong><span id="note">The displayed angles are for inspection only.</span></div>
-<details><summary>Manual joints and display</summary>
+<div class="state" id="rule"><strong>Pose preview only</strong>Angles are measured from 6 down. The sliders span ±200° rotation and ±100° tilt. They show no motion route or hardware clearance.</div>
+<details><summary>Manual joints</summary>
 <div class="axis"><label class="bar" for="tube">Silver tube <output id="tubeo"></output></label><input type="range" id="tube" min="0" max="270" value="0"></div>
 <div class="axis"><label class="bar" for="crad">Cradle <output id="crado"></output></label><input type="range" id="crad" min="0" max="90" value="0"></div>
-<label class="check"><input type="checkbox" id="leads" checked> Show approximate cable paths</label>
-<label class="check"><input type="checkbox" id="wide"> Inspect up to two turns in either direction</label>
 </details>
+</div>
 </section>
 </div>
-<footer><span>Drag to orbit · Scroll or pinch to zoom · Left and right arrows step through the list</span><span>Model <a href="https://github.com/peterhudson/timegrapher/tree/6799dd823a7d6f9abe2fd4cc09cd59063a1e298f/crates/timegrapher-stand-model">6799dd8</a> · Simulation only · No stand connection</span></footer>
+<footer><span>Offline preview · No stand connection · No permission to move</span><span>Open Timegrapher · Rigid parts from <a href="https://github.com/peterhudson/timegrapher/tree/6799dd823a7d6f9abe2fd4cc09cd59063a1e298f/crates/timegrapher-stand-model">6799dd8</a></span></footer>
 </main>
 <script>
 'use strict';
@@ -96,7 +124,8 @@ const WASM='@WASM@';
 const $=id=>document.getElementById(id);
 const axes=['r','t','tube','crad'];
 const pose={r:0,t:0,tube:0,crad:0};
-const camera={yaw:30,pitch:16,zoom:1.36};
+const cameras={cable:{yaw:-70,pitch:18,zoom:1.76},front:{yaw:30,pitch:16,zoom:1.36},back:{yaw:140,pitch:25,zoom:1.36}};
+const camera={...cameras.cable};
 const cv=$('cv'), ctx=cv.getContext('2d',{alpha:false});
 const textAngle=x=>(x>0?'+':x<0?'−':'')+Math.abs(x)+'°';
 const workerCode=`
@@ -105,56 +134,55 @@ onmessage=async e=>{
  const m=e.data;
  try {
  if(m.module){x=(await WebAssembly.instantiate(m.module,{})).exports;postMessage({ready:true});return}
- const {args,w,h,detail,leads,id}=m;
- let result=null, ptr;
- if(detail){
-   result=x.draw(...args,w,h,0xecece9,0xd6d6d1);
-   if(result<0||x.pixels_len()!==w*h*4)throw Error('draw');
-   ptr=x.pixels();
- } else ptr=x.quick(...args,w,h,leads);
+ const {args,w,h,leads,id}=m;
+ const ptr=x.quick(...args,w,h,leads);
  if(!ptr)throw Error('buffer');
  const px=new Uint8ClampedArray(x.memory.buffer,ptr,w*h*4).slice();
- postMessage({id,w,h,result,px},[px.buffer]);
+ postMessage({id,w,h,px},[px.buffer]);
  } catch(err){postMessage({fail:String(err)})}
 }`;
 const workerURL=URL.createObjectURL(new Blob([workerCode],{type:'text/javascript'}));
-let mod,readTable,fast,slow,timer,redraw=0,revision=0,focusName='6 down',viewName='front';
-let list=6,index=-1,items=[],solved=false,other=null;
-function say(s,warning=false){$('say').textContent=s;$('say').className=warning?'warn':''}
-function hint(){
- say($('leads').checked?'Cable curves are approximate. Solve this pose for the detailed model. It can take several minutes.':'Cable curves are hidden. Solve this pose to see the detailed model.');
+let mod, fast, redraw=0,revision=0,focusName='6 down',viewName='cable';
+let list=6,index=-1,items=[],atStart=true,frame=-1;
+const checks=[$('zero'),$('joints'),$('lead')];
+const say=(s,warning=false)=>{$('say').textContent=s;$('say').className=warning?'warn':''};
+function valid(){return atStart&&frame===revision&&checks.every(c=>c.checked)}
+function update(state='waiting'){
+ const ok=valid();
+ $('match').disabled=!ok||state==='done';
+ $('status').dataset.state=state;
+ $('status').textContent=state==='stop'?'Stop here. The starting state is unknown. A new comparison is needed.':state==='done'?'Visual match recorded for this preview only. Leaving this check clears it.':ok?'All three checked. Confirm only if the stand matches.':'Check all three items to finish the comparison.';
 }
-function finishDetail(){
- if(slow)slow.w.terminate();
- slow=null;clearInterval(timer);solved=false;
- $('solve').textContent='Solve cables';hint();
-}
-function createWorker(detail){
+function clearChecks(state){checks.forEach(c=>c.checked=false);update(state)}
+checks.forEach(c=>c.onchange=()=>update());
+$('match').onclick=()=>{if(valid())update('done')};
+$('different').onclick=()=>clearChecks('stop');
+function createWorker(){
  const w=new Worker(workerURL), obj={w,ready:false,busy:false,next:null,latest:null};
- const failed=()=>{if(detail){finishDetail();}else $('shown').textContent='Preview unavailable';
- say('Could not draw the model. Reopen the downloaded file in a recent browser.',true)};
+ const failed=()=>{frame=-1;clearChecks('stop');$('shown').textContent='Preview unavailable';
+ say('Could not draw the stand. Reopen the downloaded file in a recent browser.',true)};
  w.onerror=failed;
  w.onmessage=e=>{
   const v=e.data;
   if(v.fail){failed();return}
   if(v.ready){obj.ready=true;send(obj);return}
   obj.busy=false;
-  if(detail&&slow!==obj)return;
-  if(detail&&!solved){
-   solved=true;clearInterval(timer);
-   $('solve').textContent='Back to preview';
-   say(v.result===1?'Detailed model for these angles. Simulated from 6 down.':v.result===2?'The tilt cable is at full reach in this model.':'Detailed cable check failed. The model cannot show this pose reliably.',v.result!==1);
-  }
   const m=obj.latest;
   // A running drag still needs frames. The caption belongs to the
   // completed frame, and each worker keeps only the latest pending request.
   const dragging=m?.name==='Custom pose'&&focusName==='Custom pose';
-  if((detail||!solved)&&m&&v.id===m.id&&(m.revision===revision||dragging)){
-   cv.width=v.w;cv.height=v.h;
+  if(m&&v.id===m.id&&(m.revision===revision||dragging)){
+   cv.style.visibility='visible';cv.width=v.w;cv.height=v.h;
    ctx.putImageData(new ImageData(v.px,v.w,v.h),0,0);
    $('shown').textContent=m.name;
    $('degrees').textContent=m.label;
-   cv.dataset.rendered=m.label;cv.dataset.mode=detail?'detailed':'preview';
+   cv.dataset.rendered=m.label;cv.dataset.mode=atStart?'start':'preview';
+   if(frame!==m.revision){
+    frame=m.revision;
+    if(atStart){checks.forEach(c=>c.disabled=false);if($('status').dataset.state==='waiting')update()}
+   }
+   $('legend').hidden=!atStart;
+   say(atStart?'The highlighted lead shows which cable to check. Its curve is illustrative. Compare the routing and slack.':'Use the arrow keys to step through this list. The cables appear only in the start check.');
   }
   send(obj);
  };
@@ -163,42 +191,30 @@ function createWorker(detail){
 }
 function send(o){if(!o||!o.ready||o.busy||!o.next)return;o.latest=o.next;o.next=null;o.busy=true;o.w.postMessage(o.latest)}
 let ticket=0;
-function enqueue(o,detail,fine){
+function enqueue(o,fine){
  const w0=cv.clientWidth,h0=cv.clientHeight;
  const k=Math.min(devicePixelRatio||1,Math.sqrt((fine?1180000:190000)/Math.max(1,w0*h0)),2048/Math.max(w0,h0));
- o.next={id:++ticket,revision,args:[...axes.map(key=>pose[key]),camera.yaw,camera.pitch,camera.zoom],w:Math.max(2,Math.round(w0*k)),h:Math.max(2,Math.round(h0*k)),leads:+$('leads').checked,detail,name:focusName,label:'Rotation '+textAngle(pose.r)+' · Tilt '+textAngle(pose.t)};
+ o.next={id:++ticket,revision,args:[...axes.map(key=>pose[key]),camera.yaw,camera.pitch,camera.zoom],w:Math.max(2,Math.round(w0*k)),h:Math.max(2,Math.round(h0*k)),leads:atStart?($("aux").checked?2:1):0,name:focusName,label:'Rotation '+textAngle(pose.r)+' · Tilt '+textAngle(pose.t)};
  send(o);
 }
 function render(fine=false){
- if(fast&&!solved)enqueue(fast,false,fine);
- if(slow)enqueue(slow,true,fine);
+ if(fast)enqueue(fast,fine);
 }
 function refresh(){
  render(false);clearTimeout(redraw);redraw=setTimeout(()=>render(true),155);
 }
-function showTable(){
- if(!readTable)return;
- const n=readTable(pose.r,pose.t,pose.tube,pose.crad);
- $('rule').dataset.range=n;
- $('range').textContent=({'-1':'Manual joints moved',0:'Outside the stop table',1:'Pass through only',2:'In the stop table'})[n];
- const base=n===2?'The current model accepts these angles.':n===1?'The table allows passage without stopping.':n===0?'The current table excludes this pose or has no sweep here.':'The stop table applies with both manual joints set.';
- $('note').textContent=base+' The route and physical stand are unchecked.';
-}
 function sync(){
- if(slow)finishDetail();
  revision++;
  for(const k of axes){$(k).value=pose[k];$(k+'o').textContent=textAngle(pose[k]);}
- $('alt').hidden=other===null;
- if(other!==null)$('alt').textContent='Compare '+textAngle(other);
  $('step').textContent=index<0?'Choose a stop':(index+1)+' of '+items.length;
  [...$('stops').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===index));
- showTable();refresh();
+ refresh();
 }
 function preset(i){
  index=(i+items.length)%items.length;
  const p=items[index];
  Object.assign(pose,{r:p.r,t:p.t,tube:0,crad:0});
- focusName=p.name;other=p.alt??null;sync();
+ focusName=p.name;sync();
 }
 function setList(count,select){
  list=count;items=[];
@@ -211,12 +227,10 @@ function setList(count,select){
   const common=names[q],pos=list===6||list===10;
   const name=common?common[1]+' · '+code:code+' up';
   const label=pos&&common?common[list===6?1:0]:code;
-  // 9H first, then the app's descending quarter-hour order. Keep
-  // the complete turn when the short orientation is outside the table.
-  const near=q<24?-q*7.5:(48-q)*7.5;
-  const r=readTable(near,0,0,0)===2?near:near+360;
-  const alt=r!==near?near:null;
-  items.push({name,label,r,t:0,alt});
+  // The signed, shortest orientation from 6 down. These are absolute
+  // reference angles. No interpolation or motion command is sent.
+  const r=q<24?-q*7.5:(48-q)*7.5;
+  items.push({name,label,r,t:0});
  }
  document.querySelectorAll('[data-list]').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.list)===list));
  const box=$('stops');box.dataset.count=list;box.replaceChildren();
@@ -226,25 +240,42 @@ function setList(count,select){
  });
  if(select)preset(0);else sync();
 }
-$('alt').onclick=()=>{const old=pose.r;pose.r=other;other=old;sync()};
 document.querySelectorAll('[data-list]').forEach(b=>b.onclick=()=>setList(+b.dataset.list,true));
 $('prev').onclick=()=>preset(index<0?-1:index-1);
 $('next').onclick=()=>preset(index<0?0:index+1);
 document.addEventListener('keydown',e=>{
- if(e.target.tagName==='INPUT'||e.altKey||e.ctrlKey||e.metaKey)return;
+ if(atStart||e.target.tagName==='INPUT'||e.altKey||e.ctrlKey||e.metaKey)return;
  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();$(e.key==='ArrowRight'?'next':'prev').click()}
 });
-function free(){focusName='Custom pose';index=-1;other=null;sync()}
+function free(){focusName='Custom pose';index=-1;sync()}
 for(const k of axes)$(k).oninput=()=>{pose[k]=+$(k).value;free()};
-$('wide').onchange=()=>{const limit=$('wide').checked?720:340;$('r').min=-limit;$('r').max=limit;if(Math.abs(pose.r)>limit){pose.r=Math.sign(pose.r)*limit;free()}};
-$('leads').onchange=()=>{finishDetail();sync()};
-$('reset').onclick=()=>{Object.assign(pose,{r:0,t:0,tube:0,crad:0});index=-1;other=null;focusName='6 down';sync()};
-function cameraChange(name){
- viewName=name;for(const v of ['front','back'])$(v).setAttribute('aria-pressed',name===v);refresh();
+$('aux').onchange=()=>{
+ document.querySelectorAll('.extra').forEach(k=>k.hidden=!$('aux').checked);
+ refresh();
+};
+function mode(start){
+ atStart=start;$('auxLabel').hidden=!start;
+ $('compare').hidden=!start;$('positions').hidden=start;
+ $('start').setAttribute('aria-pressed',start);$('explore').setAttribute('aria-pressed',!start);
+ $('reset').textContent=start?'Reset check':'Return to 6 down';
+ checks.forEach(c=>c.disabled=true);
+ frame=-1;clearChecks();
+ Object.assign(pose,{r:0,t:0,tube:0,crad:0});index=-1;focusName='6 down';
+ $('legend').hidden=true;
+ $('shown').textContent='Preparing view…';$('degrees').textContent='';
+ delete cv.dataset.rendered;delete cv.dataset.mode;cv.style.visibility='hidden';
+ sync();cameraView(start?'cable':'front');
 }
-function cameraView(name){Object.assign(camera,{yaw:name==='front'?30:140,pitch:name==='front'?16:25,zoom:1.36});cameraChange(name)}
-$('front').onclick=()=>cameraView('front');$('back').onclick=()=>cameraView('back');
-cv.ondblclick=()=>cameraView(viewName||'front');
+$('reset').onclick=$('start').onclick=()=>mode(true);
+$('explore').onclick=()=>mode(false);
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&atStart)clearChecks('stop')});
+window.addEventListener('pagehide',()=>clearChecks());
+function cameraChange(name){
+ viewName=name;for(const v of ['front','back','cable'])$(v).setAttribute('aria-pressed',name===v);refresh();
+}
+function cameraView(name){Object.assign(camera,cameras[name]);cameraChange(name)}
+for(const name of Object.keys(cameras))$(name).onclick=()=>cameraView(name);
+cv.ondblclick=()=>cameraView(viewName||(atStart?'cable':'front'));
 function zoom(f){camera.zoom=Math.max(.68,Math.min(4,camera.zoom*f));refresh()}
 $('plus').onclick=()=>zoom(1.2);$('minus').onclick=()=>zoom(1/1.2);
 cv.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*.0012))},{passive:false});
@@ -259,21 +290,13 @@ cv.onpointermove=e=>{
  camera.yaw-=(e.clientX-old.x)*.45;camera.pitch=Math.max(-75,Math.min(85,camera.pitch+(e.clientY-old.y)*.38));cameraChange(null)
 };
 cv.onpointerup=cv.onpointercancel=cv.onlostpointercapture=e=>fingers.delete(e.pointerId);
-$('solve').disabled=true;
-$('solve').onclick=()=>{
- if(slow){finishDetail();refresh();return}
- const start=Date.now();
- const update=()=>say('Detailed cable calculation · '+Math.floor((Date.now()-start)/1000)+' s elapsed. Selecting another pose cancels it.');
- slow=createWorker(true);$('solve').textContent='Cancel solve';update();timer=setInterval(update,1000);enqueue(slow,true,true);
-};
 new ResizeObserver(()=>refresh()).observe(cv);
-const selectors=document.querySelectorAll('[data-list],#prev,#next,#reset,input');
+const selectors=document.querySelectorAll('[data-list],#prev,#next,#start,#explore,#different,#reset,input');
 selectors.forEach(b=>b.disabled=true);
 (async()=>{
  mod=await WebAssembly.compile(Uint8Array.from(atob(WASM),c=>c.charCodeAt(0)));
- readTable=(await WebAssembly.instantiate(mod,{})).exports.lookup;
- fast=createWorker(false);$('solve').disabled=false;
- selectors.forEach(b=>b.disabled=false);setList(6,false);
+ fast=createWorker();
+ selectors.forEach(b=>b.disabled=false);setList(6,false);mode(true);
 })().catch(()=>{$('shown').textContent='WebAssembly unavailable';say('Open this downloaded file in a browser with WebAssembly enabled.',true)});
 </script>
 </html>
