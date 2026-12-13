@@ -583,3 +583,20 @@ fn a_sim_servo_at_speed_0_stops_only_where_its_phase_says() {
     assert_eq!(bus.present_position(2).unwrap().value, 1600);
     assert_eq!(bus.stream_mut().last_speed(2), Some(7));
 }
+
+/// A tilt cable (#3099): taut `reach` counts either way from where it is
+/// unwound, counted by what the shaft turned, not where it reads.
+#[test]
+fn a_tilt_cable_goes_taut_at_its_reach_either_way() {
+    let mut bus = bus(vec![SimServo::new(2, 2048)]);
+    bus.stream_mut().set_tilt_cable(2, 1000);
+    bus.set_torque(2, Torque::On).unwrap();
+    bus.set_goal_position(2, 2548).unwrap();
+    assert!(!bus.is_moving(2).unwrap().value);
+    bus.set_goal_position(2, 3500).unwrap();
+    assert_eq!(bus.present_position(2).unwrap().value, 3048);
+    assert!(bus.is_moving(2).unwrap().value, "held by the cable");
+    bus.set_goal_position(2, 500).unwrap();
+    assert_eq!(bus.present_position(2).unwrap().value, 1048);
+    assert!(bus.is_moving(2).unwrap().value, "held by the cable");
+}

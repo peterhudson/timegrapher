@@ -522,6 +522,8 @@ pub(super) fn compared(
 pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
     let pal = theme::pal(ui);
     let tables = [low, high].map(|r| guided::table(r, guided::Kind::Poise));
+    // Both tests' stops, the 8, 12 or 16 that hold them (#3062, step A2).
+    let order = guided::poise_order(&[low, high].concat());
     let heads = [low, high].map(poise_picture::amplitude_heading);
     // Tight where the pane gives the table less than its widths, as the
     // one-test table goes.
@@ -533,10 +535,8 @@ pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
     let mut tops = Vec::new();
     // The stop being worked on now washed in the position teal (Hugh 129
     // on #2967), after the two header rows.
-    let washed = crate::position_lanes::now(ui.ctx()).and_then(|n| {
-        let order = guided::Kind::Poise.order();
-        order.iter().position(|p| p.core() == n).map(|i| i + 2)
-    });
+    let washed = crate::position_lanes::now(ui.ctx())
+        .and_then(|n| order.iter().position(|p| p.core() == n).map(|i| i + 2));
     let grid = egui::Grid::new("poise compare table")
         .num_columns(5)
         .spacing(Vec2::new(gap, 5.0))
@@ -554,7 +554,7 @@ pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
                 guided::column_head(ui, w, "Amplitude", "°", "Amplitude in the position");
             }
             ui.end_row();
-            for p in guided::Kind::Poise.order() {
+            for p in &order {
                 tops.push(ui.cursor().top());
                 let label = guided::Kind::Poise.row_label(p.core());
                 let names = super::position::names(ui.ctx());
@@ -601,11 +601,7 @@ pub(super) fn compare_table(ui: &mut egui::Ui, [low, high]: [&[Reading]; 2]) {
         });
     // The hovered stop's row outlined, as both tests' points at it are
     // ringed (#2175).
-    let stops: Vec<_> = guided::Kind::Poise
-        .order()
-        .iter()
-        .map(|p| p.core())
-        .collect();
+    let stops: Vec<_> = order.iter().map(|p| p.core()).collect();
     let x = (grid.response.rect.x_range(), 5.0);
     crate::position_lanes::rows_hovered(ui, x, (&stops, &tops), guided::poise_hover_ids());
 }

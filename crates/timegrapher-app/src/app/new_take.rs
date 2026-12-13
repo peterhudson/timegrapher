@@ -65,9 +65,10 @@ pub(super) const NEW_TAKES: [(NewTake, &str, &str, &str); 6] = [
     (
         NewTake::Poise,
         "Dynamic Poise Test",
-        "The eight upright positions, 45° apart, settled and measured in turn: the rate's \
-         once-round wave and the balance's heavy spot, saved into the watch",
-        "Eight upright, 45° apart",
+        "8, 12 or 16 upright positions evenly round the dial, as Stops on its pane sets, \
+         settled and measured in turn: the rate's once-round wave and the balance's heavy spot, \
+         saved into the watch",
+        "Upright, round the dial",
     ),
     (
         NewTake::PowerReserve,

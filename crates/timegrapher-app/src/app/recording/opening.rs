@@ -458,6 +458,32 @@ mod tests {
         assert!(app.bench.test.guided.is_none());
     }
 
+    /// A test that begins the take at its first stop saves that stop as
+    /// the take's first position, not where the card was when Start Test
+    /// was pressed, and notes no move at the start (#3122).
+    #[test]
+    fn a_test_begun_with_its_take_saves_its_first_stop_as_first_position() {
+        let (mut app, tx) = opening_app();
+        app.bench.take.position = Position::CrownUp;
+        app.start_guided(None);
+        let dir = base("first-stop");
+        let (c, _audio) = quiet_input(&dir);
+        tx.send(Ok(c)).unwrap();
+        app.poll();
+        assert!(app.bench.test.guided.is_some(), "{:?}", app.message);
+        let first = guided::ORDER[0];
+        assert_ne!(first, Position::CrownUp);
+        assert_eq!(app.bench.take.position, first);
+        let r = app.bench.session.recorder.as_ref().unwrap();
+        assert_eq!(r.first_position(), first.code());
+        assert!(r.notes().is_empty(), "{:?}", r.notes());
+        let kept = timegrapher_core::recorder::recorded_setup(r.dir()).unwrap();
+        assert_eq!(kept.first_position.as_deref(), Some(first.code()));
+        assert!(kept.moves.is_empty(), "{:?}", kept.moves);
+        app.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Stop while the input opens lets it go: what waited on it never
     /// goes ahead, and an input opened after is not taken.
     #[test]

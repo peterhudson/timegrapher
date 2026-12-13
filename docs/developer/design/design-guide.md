@@ -173,6 +173,7 @@ For colour-blind viewers (protan and deutan), light mode is worst: Rate and Tock
 4. **Accent blue is for interface only:** the default button, a switch that is on, and the selected item. It never marks a quantity.
 5. **The time-frequency maps** keep viridis, the same in both modes.
 6. **The time colour map** (a mark coloured by its time: the Isochronism walk, the Cycle view) is viridis with its OKLab lightness rescaled from viridis's own range to 0.60–0.92 in dark mode and 0.30–0.64 in light, its a and b kept, so its start stands off a dark plot and its end off a light one (Hugh's M3, Peter 11-05). Core's `palette::time_colour` is the one source.
+7. **The position series** (several positions on one plot: the Isochronism pane of a cycled run-down) is eight hues, in the order positions were first measured, each drawn with a marker of its own (circle, square, diamond, up, down, cross, plus, asterisk, then left and right), so colour is never alone. Core's `palette::position_series` and the app's `isochronism_positions::MARKERS` are the one source. It is used only where positions share a plot, never for a single position (that stays Positions).
 
 ### The position track
 

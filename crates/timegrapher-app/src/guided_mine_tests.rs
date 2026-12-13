@@ -26,7 +26,7 @@ fn my_list_test() -> (Vec<Stop>, Test) {
 /// A test of My List runs its stops in its order, names itself by its
 /// count when done, and keeps the stops with its results, so its 24 hour
 /// half runs them again in that order and its kept table rows are its
-/// own; none for no stops, or for typed angles until step A1d.
+/// own; none for no stops.
 #[test]
 fn a_my_list_test_runs_and_keeps_its_stops() {
     let (stops, t) = my_list_test();
@@ -40,9 +40,11 @@ fn a_my_list_test_runs_and_keeps_its_stops() {
     let one = Test::of_stops(&stops[..1]).unwrap();
     assert_eq!(turn_title(&one, 0), "The test's one stop measured");
     assert!(Test::of_stops(&[]).is_none());
+    // Typed angles run too, since step A1d2 (more in
+    // `a_my_list_with_typed_angles_runs_and_keeps_them`).
     let mut typed = stops.clone();
     typed.push(Stop::typed("Wrist Out", 30.0, 90.0).unwrap());
-    assert!(Test::of_stops(&typed).is_none());
+    assert_eq!(Test::of_stops(&typed).unwrap().stops(), typed);
 
     let about = About {
         watch: "W".into(),
@@ -111,4 +113,239 @@ fn a_later_builds_stops_leave_the_results_readable() {
     let back: FullWind = serde_json::from_str(&later).unwrap();
     assert!(back.stops.is_empty());
     assert_eq!(back.positions.len(), 3);
+}
+
+/// A My List holding typed angles runs (#3062, step A1d2): each typed
+/// stop a row of its own, never a named position even on one's angles,
+/// named in its steps with its angles, kept in the results file by its
+/// name and angles and read back to the same stop, so the kept table,
+/// the 24 hour half and the reports have its row.
+#[test]
+fn a_my_list_with_typed_angles_runs_and_keeps_them() {
+    let wrist = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
+    // On dial up's angles (rotation +90°, tilt +90°), never dial up.
+    let flat = Stop::typed("Flat", 90.0, 90.0).unwrap();
+    let stops: Vec<Stop> = vec![
+        Position::CrownUp.core().into(),
+        wrist.clone(),
+        Position::DialUp.core().into(),
+        flat,
+    ];
+    let mut t = Test::of_stops(&stops).expect("typed angles run");
+    assert_eq!(t.stops(), stops);
+    let typed = t.order()[1];
+    assert!(typed.is_typed());
+    assert_eq!(typed.code(), "Wrist Out (tilt 30°, rotation 90°)");
+    for names in crate::app::position::Names::ALL {
+        assert_eq!(typed.label_in(names), "Wrist Out");
+        assert_eq!(typed.code_in(names), "Wrist Out");
+    }
+    assert!(t.order()[3].is_typed());
+    assert_ne!(t.order()[3], Position::DialUp);
+    assert_ne!(t.order()[3].core(), timegrapher_core::session::Position::CH);
+
+    // Its steps name it once, and give its angles where the watch goes.
+    assert_eq!(step_title_at(&t, 1), "Wrist Out (2 of 4)");
+    assert_eq!(turn_title(&t, 0), "Next: Wrist Out");
+    assert_eq!(turn_title(&t, 1), "Next: Dial Up (DU)");
+    assert_eq!(t.step_state(1), "at Wrist Out (tilt 30°, rotation 90°)");
+    assert_eq!(t.step_place(1), "at Wrist Out (tilt 30°, rotation 90°)");
+    assert_eq!(t.step_place(0), "in Crown Up");
+
+    let readings: Vec<Reading> = ten_readings()
+        .into_iter()
+        .take(4)
+        .zip(t.order().to_vec())
+        .map(|(mut r, p)| {
+            r.position = p.core();
+            r.label = p.code().into();
+            r
+        })
+        .collect();
+    t.readings = Some(readings);
+    let about = About {
+        watch: "W".into(),
+        calibre: String::new(),
+        bph: Some(28800),
+        lift_angle_deg: 52.0,
+        names: Default::default(),
+    };
+    let full = t.kept(&about).expect("a Positions Test keeps its results");
+    let codes: Vec<&str> = full.positions.iter().map(|k| k.position.as_str()).collect();
+    assert_eq!(
+        codes,
+        [
+            "CU",
+            "Wrist Out (tilt 30°, rotation 90°)",
+            "DU",
+            "Flat (tilt 90°, rotation 90°)"
+        ]
+    );
+    let back: FullWind = serde_json::from_str(&full.to_json()).unwrap();
+    assert_eq!(back, full);
+    assert_eq!(back.stops, stops);
+    let table = kept_table(&back);
+    assert_eq!(table.order, t.order());
+    let half = Test::after(back.clone());
+    assert_eq!(half.order(), t.order());
+
+    // The reports have its row, by its name, and the largest difference
+    // is over the four stops.
+    let csv = export_text(&t, &about, ',');
+    assert!(csv.contains("Wrist Out,"), "{csv}");
+    assert!(csv.contains("Largest Difference over 4 stops"), "{csv}");
+    let saved = saved_export_text(&back, &about, ',');
+    assert!(saved.contains("Wrist Out,"), "{saved}");
+    let text = saved_report_text(&back, &about, true, None);
+    assert!(text.contains("Wrist Out"), "{text}");
+}
+
+/// Once the stand can't turn the watch, a test of My List goes on by
+/// hand only as far as its typed angles: no one can put a watch at
+/// them, so the panel says only the stand can, and Start or Resume for
+/// them can't be pressed (Hugh 180, Norm 201 on #3099). A named stop
+/// still goes on by hand as before.
+#[test]
+fn a_stand_fault_stops_short_of_typed_angles() {
+    let wrist = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
+    let du: Stop = Position::DialUp.core().into();
+    let fault = "the stand's controller isn't answering";
+    let said = "The stand can't turn the watch for this test. The stand's controller \
+                isn't answering.";
+    let only = "Only the stand can turn the watch to Wrist Out (tilt 30°, rotation 90°), \
+                so this test can't go on by hand. Stop Test… ends it.";
+
+    // Typed angles first, the fault before the test began.
+    let mut first = Test::of_stops(&[wrist.clone(), du.clone()]).expect("runs");
+    assert!(!first.stand_only(0));
+    first.stand_fault = Some(fault.into());
+    assert!(first.stand_only(0));
+    assert!(!first.stand_only(1));
+    let (title, detail, _) = phase_words_at(&first, 0, Phase::Paused);
+    assert_eq!(title, "Wrist Out (1 of 2)");
+    assert_eq!(detail, format!("{said} {only}"));
+
+    // Typed angles next, the fault once the stop before was measured.
+    let mut next = Test::of_stops(&[du.clone(), wrist]).expect("runs");
+    next.stand_fault = Some(fault.into());
+    assert!(next.stand_only(1));
+    let (title, detail, _) = phase_words_at(&next, 0, Phase::Turn);
+    assert_eq!(title, "Next: Wrist Out");
+    assert_eq!(detail, format!("{said} {only}"));
+    assert_eq!(
+        STAND_ONLY_HINT,
+        "Only the stand can turn the watch to typed angles"
+    );
+
+    // A named stop first still goes on by hand.
+    let mut named = Test::of_stops(&[du, Position::CrownUp.core().into()]).expect("runs");
+    named.stand_fault = Some(fault.into());
+    assert!(!named.stand_only(0));
+    let (_, detail, _) = phase_words_at(&named, 0, Phase::Paused);
+    assert!(
+        detail.contains("Put the watch in Dial Up by hand"),
+        "{detail}"
+    );
+}
+
+/// Measuring typed angles again, the watch stays where the stand holds
+/// it: "leave the watch at", never "put the watch back at" (Hugh 180);
+/// a named stop's words are as before.
+#[test]
+fn typed_angles_measured_again_leave_the_watch_there() {
+    let wrist = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
+    let t = Test::of_stops(&[Position::DialUp.core().into(), wrist]).expect("runs");
+    assert_eq!(
+        again_words(&t, 1),
+        "To measure Wrist Out again, leave the watch at Wrist Out (tilt 30°, rotation 90°) \
+         and press Restart Wrist Out Measurement."
+    );
+    assert_eq!(
+        restart_hint(&t, 1),
+        "The Wrist Out measurement was disturbed (a knock, a noise): leave the watch at \
+         Wrist Out (tilt 30°, rotation 90°) and settle and measure it again"
+    );
+    assert_eq!(
+        restart_last_hint(&t, 1),
+        "The Wrist Out measurement was disturbed (a knock, a noise): leave the watch at \
+         Wrist Out (tilt 30°, rotation 90°), and listening carries on in this take to \
+         settle and measure it again"
+    );
+    assert_eq!(
+        restart_hint(&t, 0),
+        "The Dial Up measurement was disturbed (a knock, a noise): put the watch back \
+         dial up and settle and measure it again"
+    );
+}
+
+/// A My List of typed angles with the longest name Add Angles takes:
+/// the step panel's Start and Restart, one over the other where they
+/// don't fit side by side, fold their words inside the panel, never cut,
+/// at every phase and at the widths the panel has beside the charts
+/// (Walter 214 on #3152: "Restart Wrist Out Measuremen" at 1920).
+#[test]
+fn a_long_typed_names_buttons_are_never_cut() {
+    let long = Stop::typed("Crown Up Tilted Thirty M", -30.0, -45.0).unwrap();
+    let wrist = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
+    let mut test = Test::of_stops(&[Position::DialUp.core().into(), wrist, long])
+        .expect("runs")
+        .timed(10.0, 30.0);
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    for step in 0..3 {
+        test.step = step;
+        let phases = [
+            Phase::Settling(5.0),
+            Phase::Measuring(10.0),
+            Phase::Paused,
+            Phase::Turn,
+        ];
+        for (phase, w) in phases
+            .into_iter()
+            .flat_map(|p| [360.0, 480.0, 600.0, 1000.0].map(move |w| (p, w)))
+        {
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(w, 600.0),
+                    )),
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        banner(ui, &test, phase, None);
+                    });
+                });
+                texts = out
+                    .shapes
+                    .iter()
+                    .filter_map(|c| match &c.shape {
+                        egui::Shape::Text(s) => Some((
+                            s.galley.text().to_string(),
+                            s.galley.rect.translate(s.pos.to_vec2()),
+                            c.clip_rect,
+                            s.galley.elided,
+                        )),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+            }
+            let at = format!("step {step} {phase:?} at {w}");
+            let mut buttons = 0;
+            for (t, rect, clip, elided) in &texts {
+                assert!(!elided, "{at}: cut: {t}");
+                assert!(
+                    clip.contains_rect(rect.shrink(0.5)) && rect.right() <= w,
+                    "{at}: {t} {rect:?} cut by {clip:?}"
+                );
+                buttons += usize::from(t == "Start Crown Up Tilted Thirty M Measurement");
+            }
+            assert!(
+                step != 1 || phase != Phase::Turn || buttons == 1,
+                "{at}: {texts:?}"
+            );
+        }
+    }
 }

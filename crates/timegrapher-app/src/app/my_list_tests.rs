@@ -145,15 +145,15 @@ fn angles_are_read_as_typed() {
 }
 
 /// My List's name counts its stops; its hover lists them in the names
-/// chosen, or says why it can't be picked: no stops, or typed angles,
-/// which can't be measured until step A1d.
+/// chosen, or says why it can't be picked: no stops, or typed angles
+/// with no stand on the station (step A1d2).
 #[test]
 fn my_list_names_its_stops_or_why_it_cant_run() {
     let mut m = MyList::default();
     assert_eq!(name_of(m.stops.len()), "My List (0)");
-    assert_eq!(m.why_not(), Some(EMPTY));
+    assert_eq!(m.why_not(true), Some(EMPTY));
     assert_eq!(
-        m.hint(Names::Crown),
+        m.hint(Names::Crown, true),
         "My List has no stops yet: Edit My List… adds them"
     );
     m.stops = vec![
@@ -162,21 +162,27 @@ fn my_list_names_its_stops_or_why_it_cant_run() {
         Position::Up7h30.core().into(),
     ];
     assert_eq!(name_of(m.stops.len()), "My List (3)");
-    assert_eq!(m.why_not(), None);
+    assert_eq!(m.why_not(false), None);
     assert_eq!(
-        m.hint(Names::Crown),
+        m.hint(Names::Crown, false),
         "The stops of My List, in this order: CU, DU, 7H30"
     );
     assert_eq!(
-        m.hint(Names::HourDown),
+        m.hint(Names::HourDown, false),
         "The stops of My List, in this order: 9D, DU, 1:30D"
     );
     m.stops.push(Stop::typed("Wrist Out", 30.0, 90.0).unwrap());
     assert_eq!(name_of(m.stops.len()), "My List (4)");
-    assert_eq!(m.why_not(), Some(TYPED_NOT_YET));
+    assert_eq!(m.why_not(false), Some(NEEDS_STAND));
     assert_eq!(
-        m.hint(Names::Crown),
-        "My List holds typed angles, which a Positions Test can't measure yet"
+        m.hint(Names::Crown, false),
+        "Typed angles need a stand: set one up on this station first"
+    );
+    // With a stand, a list holding typed angles runs (step A1d2).
+    assert_eq!(m.why_not(true), None);
+    assert_eq!(
+        m.hint(Names::Crown, true),
+        "The stops of My List, in this order: CU, DU, 7H30, Wrist Out"
     );
 }
 
@@ -216,7 +222,7 @@ fn save_list_keeps_the_stops_and_cancel_doesnt() {
     assert_eq!(app.bench.test.positions_list, guided::List::Six);
     assert_eq!(
         app.message.as_ref().map(|m| m.0.as_str()),
-        Some("My List holds typed angles, so the Positions Test is set to Six")
+        Some("My List holds typed angles, which need a stand, so the Positions Test is set to Six")
     );
 }
 
@@ -263,7 +269,7 @@ fn my_list_is_kept_in_the_settings() {
     let mut back = TimegrapherApp::with_devices(Vec::new(), None);
     back.apply_settings(serde_json::from_str(&later).unwrap());
     assert!(back.my_list.stops.is_empty());
-    assert_eq!(back.my_list.why_not(), Some(UNREAD));
+    assert_eq!(back.my_list.why_not(true), Some(UNREAD));
     assert_eq!(back.bench.test.positions_list, guided::List::Six);
     assert!(back.bench.test.ten_positions);
     let again = serde_json::to_string(&back.settings()).unwrap();
@@ -281,7 +287,7 @@ fn my_list_is_kept_in_the_settings() {
         .unwrap()
         .add_position(Position::DialUp);
     back.save_my_list();
-    assert_eq!(back.my_list.why_not(), None);
+    assert_eq!(back.my_list.why_not(true), None);
     assert_eq!(
         serde_json::to_value(back.settings()).unwrap()["my_list"],
         serde_json::json!(["CH"])
@@ -376,21 +382,22 @@ fn my_list_says_why_it_cant_run_in_the_status_bar() {
         "My List is empty, so the Positions Test is set to Six"
     );
     assert_eq!(
-        Lack::Typed.set_six(),
-        "My List holds typed angles, so the Positions Test is set to Six"
+        Lack::Stand.set_six(),
+        "My List holds typed angles, which need a stand, so the Positions Test is set to Six"
     );
     assert_eq!(
         Lack::Empty.not_started(),
         "The test didn't start: My List is empty"
     );
     assert_eq!(
-        Lack::Typed.not_started(),
-        "The test didn't start: a Positions Test can't measure typed angles yet"
+        Lack::Stand.not_started(),
+        "The test didn't start: typed angles need a stand on this station"
     );
     let mut m = MyList::default();
-    assert_eq!(m.lack(), Some(Lack::Empty));
+    assert_eq!(m.lack(true), Some(Lack::Empty));
     m.stops = vec![Stop::typed("Wrist Out", 30.0, 90.0).unwrap()];
-    assert_eq!(m.lack(), Some(Lack::Typed));
+    assert_eq!(m.lack(false), Some(Lack::Stand));
+    assert_eq!(m.lack(true), None);
 }
 
 /// Each row of Edit My List shows its stop's name on one line and its
@@ -480,7 +487,8 @@ fn the_sheet_shows_each_stop_on_one_line() {
 }
 
 /// The ready line names the stop the next test begins in: My List's
-/// first, or Dial Up for the six and ten (Walter 204).
+/// first, typed angles by their name, or Dial Up for the six and ten
+/// (Walter 204).
 #[test]
 fn the_next_test_begins_in_its_lists_first_stop() {
     let mut app = TimegrapherApp::with_devices(Vec::new(), None);
@@ -493,6 +501,41 @@ fn the_next_test_begins_in_its_lists_first_stop() {
         .collect();
     app.bench.test.positions_list = guided::List::Mine;
     assert_eq!(app.next_first_stop(), "Crown Up");
+    // Typed angles' own name, since a test of them runs (step A1d2).
     app.my_list.stops = vec![Stop::typed("Wrist In", 3.0, 5.0).unwrap()];
-    assert_eq!(app.next_first_stop(), "");
+    assert_eq!(app.next_first_stop(), "Wrist In");
+}
+
+/// A kept My List of typed angles, picked, opens on Six where this
+/// station has no stand, saying why in the status bar, so New Test never
+/// throws away sound for a test that can't start; with the station's
+/// stand kept, it opens picked (Walter 214, Vernon 293 on #3152).
+#[test]
+fn a_typed_my_list_opens_on_six_without_a_stand() {
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.my_list.stops = vec![
+        Position::DialUp.core().into(),
+        Stop::typed("Wrist Out", 30.0, 90.0).unwrap(),
+    ];
+    app.bench.test.positions_list = guided::List::Mine;
+    let reopened = |app: &TimegrapherApp| {
+        let json = serde_json::to_string(&app.settings()).unwrap();
+        let mut back = TimegrapherApp::with_devices(Vec::new(), None);
+        back.apply_settings(serde_json::from_str(&json).unwrap());
+        back
+    };
+    let back = reopened(&app);
+    assert_eq!(back.my_list.stops, app.my_list.stops);
+    assert_eq!(back.bench.test.positions_list, guided::List::Six);
+    assert_eq!(
+        back.message.as_ref().map(|m| m.0.as_str()),
+        Some("My List holds typed angles, which need a stand, so the Positions Test is set to Six")
+    );
+
+    let stand: timegrapher_core::stand::pairing::StandId =
+        serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
+    app.station_mut().stand = Some(stand);
+    let back = reopened(&app);
+    assert_eq!(back.bench.test.positions_list, guided::List::Mine);
+    assert_eq!(back.message, None);
 }

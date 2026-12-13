@@ -35,9 +35,10 @@ pub(crate) mod dims {
     /// The U's corner radius, at the tube's centre line.
     pub const CORNER: f64 = 20.0;
     /// The riser's radius, and its length above the back tube with the
-    /// owner's 44 mm spacer (54 without).
+    /// owner's 44 mm spacer (54 without). The spacer stack sits 0.57 taller
+    /// than 98 in place: the owner measured the horn at 154.7 on 11 Dec.
+    pub const RISER_L: f64 = 98.57;
     pub const RISER_R: f64 = 7.0;
-    pub const RISER_L: f64 = 98.0;
     /// Bracket seating and tolerances, calibrated to the owner's 110.13.
     pub const FIT: f64 = 2.4;
     /// The rotation axis above bracket A's top: h = R + 2 + S1_OUT.
@@ -53,6 +54,13 @@ pub(crate) mod dims {
     pub const CRADLE_BOTTOM: f64 = 46.0;
     /// The cradle's flat, from its axis.
     pub const FLAT: f64 = 14.0;
+    /// The silver tube's manual joint (the seam), estimated from photos.
+    pub const SEAM: f64 = -16.0;
+    /// The flat at the tube's end, from its axis, where the pad sits.
+    pub const PAD_FLAT: f64 = 9.0;
+    pub const PAD_T: f64 = 1.6;
+    /// The cutout in the cradle where the tube goes in.
+    pub const SLOT_W: f64 = 26.0;
 
     /// Bracket A's seat: the riser's top.
     pub fn r() -> f64 {
@@ -78,6 +86,9 @@ pub(crate) mod ink {
     pub const PICKUP: Rgb = [0.55, 0.56, 0.59];
     pub const CLAMP: Rgb = [0.07, 0.07, 0.08];
     pub const STEEL: Rgb = [0.83, 0.84, 0.86];
+    pub const CROWN: Rgb = [0.93, 0.94, 0.96];
+    pub const MARK: Rgb = [0.05, 0.05, 0.06];
+    pub const PAD: Rgb = [0.06, 0.06, 0.07];
     pub const DIAL: Rgb = [0.2, 0.22, 0.25];
     pub const HAND: Rgb = [0.95, 0.95, 0.95];
     pub const LABEL: Rgb = [0.85, 0.62, 0.12];
@@ -384,7 +395,8 @@ fn level2() -> Mesh {
         ink::BRACKET,
     );
     m.cylinder(1, [h, 0.0], [y + 18.8, y + 23.9], 5.0, ink::HORN, 6);
-    m.cylinder(0, [ty, h], [-45.0, 14.0], 12.0, ink::ALUMINIUM, 40);
+    m.cylinder(0, [ty, h], [-40.0, 14.0], 12.0, ink::ALUMINIUM, 40);
+    tube_end(&mut m, h);
     let cap = [
         [14.0, 0.0],
         [14.0, 12.8],
@@ -398,19 +410,7 @@ fn level2() -> Mesh {
         [33.0, 0.0],
     ];
     m.lathe(0, ty, h, &cap, ink::BRASS, 24);
-    let flat: Vec<[f64; 2]> = (0..64)
-        .map(|i| {
-            let th = f64::from(i) / 64.0 * std::f64::consts::TAU;
-            [21.0 * th.cos(), FLAT.min(21.0 * th.sin())]
-        })
-        .collect();
-    m.extrude(
-        2,
-        [cx, ty],
-        &flat,
-        [h - CRADLE_BOTTOM, h + CRADLE_TOP],
-        ink::CRADLE,
-    );
+    cradle(&mut m, h);
     let pz = h + CRADLE_TOP - 3.0;
     m.cuboid(
         [cx - 7.5, cx + 7.5],
@@ -422,18 +422,82 @@ fn level2() -> Mesh {
         m.cuboid(x, [fy + 9.0, fy + 16.0], [pz - 2.0, pz], ink::PICKUP);
     }
     let wz = pz - 2.0 - 20.0;
+    // The clamp touches the end of the crown.
+    let top = wz - 20.0 - CROWN_OUT;
     m.cuboid(
         [cx - 8.0, cx + 8.0],
         [fy, fy + 15.0],
-        [wz - 55.0, wz - 20.0],
+        [top - 35.0, top],
         ink::CLAMP,
     );
     watch(&mut m, cx, fy, wz);
     m
 }
 
+/// The silver tube's end, with both manual joints set: the seam and its
+/// I mark (serifs at both ends, whole across the seam), the flat at the
+/// end inside the cradle, and the pad on that flat.
+fn tube_end(m: &mut Mesh, axis: f64) {
+    use dims::*;
+    let h = axis;
+    let ty = TUBE_Y;
+    // Lines at least 2 mm wide, so they stay a pixel or more across in
+    // Set Up's smallest drawing.
+    m.cylinder(0, [ty, h], [SEAM - 1.0, SEAM + 1.0], 12.3, ink::MARK, 40);
+    let y = [ty + 11.8, ty + 12.6];
+    m.cuboid([SEAM - 6.0, SEAM + 6.0], y, [h - 1.0, h + 1.0], ink::MARK);
+    for x in [[SEAM - 6.0, SEAM - 4.0], [SEAM + 4.0, SEAM + 6.0]] {
+        m.cuboid(x, y, [h - 3.5, h + 3.5], ink::MARK);
+    }
+    let d: Vec<[f64; 2]> = (0..40)
+        .map(|i| {
+            let th = f64::from(i) / 40.0 * std::f64::consts::TAU;
+            [PAD_FLAT.min(12.0 * th.cos()), 12.0 * th.sin()]
+        })
+        .collect();
+    m.extrude(0, [ty, h], &d, [CRADLE_X + 4.0, -40.0], ink::ALUMINIUM);
+    m.cuboid(
+        [-62.0, -46.0],
+        [ty + PAD_FLAT, ty + PAD_FLAT + PAD_T],
+        [h - 8.0, h + 8.0],
+        ink::PAD,
+    );
+}
+
+/// The cradle: round with a flat, and a cutout where the tube goes in,
+/// its edge resting on the pad.
+fn cradle(m: &mut Mesh, axis: f64) {
+    use dims::*;
+    let h = axis;
+    use std::f64::consts::PI;
+    let at = |th: f64| [21.0 * th.cos(), FLAT.min(21.0 * th.sin())];
+    let full: Vec<[f64; 2]> = (0..64)
+        .map(|i| at(f64::from(i) / 64.0 * std::f64::consts::TAU))
+        .collect();
+    let c = [CRADLE_X, TUBE_Y];
+    let sw = SLOT_W / 2.0;
+    m.extrude(2, c, &full, [h - CRADLE_BOTTOM, h - sw], ink::CRADLE);
+    m.extrude(2, c, &full, [h + sw, h + CRADLE_TOP], ink::CRADLE);
+    // Beside the cutout: above the pad, and the back away from the tube.
+    let ta = ((PAD_FLAT + PAD_T) / 21.0).asin();
+    let tb = (12.0_f64 / 21.0).acos();
+    let arc = |a0: f64, a1: f64| -> Vec<[f64; 2]> {
+        (0..=32)
+            .map(|i| at(a0 + (a1 - a0) * f64::from(i) / 32.0))
+            .collect()
+    };
+    m.extrude(2, c, &arc(ta, PI - ta), [h - sw, h + sw], ink::CRADLE);
+    m.extrude(2, c, &arc(PI - tb, PI + tb), [h - sw, h + sw], ink::CRADLE);
+}
+
+/// How far the crown stands out from the case: a 1.5 mm neck, then a
+/// fluted head 3.2 long and 7.2 across.
+pub(crate) const CROWN_OUT: f64 = 4.2;
+
 /// The illustrative watch on the cradle's flat, crown down into the clamp
-/// at 3D, 12 toward +X (so 12 is up at 6D). No brand.
+/// at 3D, 12 toward +X (so 12 is up at 6D). The dial shows 12, 3, 6 and 9
+/// and the crown stands out, so the way the watch faces reads at a glance
+/// (the owner, 11 Dec). No brand.
 fn watch(m: &mut Mesh, cx: f64, fy: f64, wz: f64) {
     let case = [
         [fy, 0.0],
@@ -448,24 +512,127 @@ fn watch(m: &mut Mesh, cx: f64, fy: f64, wz: f64) {
     ];
     m.lathe(1, wz, cx, &case, ink::STEEL, 48);
     m.cylinder(1, [wz, cx], [fy + 11.4, fy + 11.6], 16.6, ink::DIAL, 48);
-    let dy = [fy + 11.6, fy + 11.9];
-    // Hour marks at 12 (+X), 3 (down), 6 and 9; then the two hands.
-    m.cuboid([cx + 12.8, cx + 16.3], dy, [wz - 1.0, wz + 1.0], ink::HAND);
-    m.cuboid([cx - 0.9, cx + 0.9], dy, [wz - 15.3, wz - 12.8], ink::HAND);
-    m.cuboid([cx - 15.3, cx - 12.8], dy, [wz - 0.9, wz + 0.9], ink::HAND);
-    m.cuboid([cx - 0.9, cx + 0.9], dy, [wz + 12.8, wz + 15.3], ink::HAND);
-    let hy = [fy + 11.8, fy + 12.1];
-    m.cuboid([cx - 0.5, cx + 10.5], hy, [wz - 0.6, wz + 0.6], ink::HAND);
-    m.cuboid([cx - 0.6, cx + 0.6], hy, [wz - 9.0, wz + 0.5], ink::HAND);
-    // The crown.
-    m.cylinder(
-        2,
-        [cx, fy + 6.2],
-        [wz - 22.0, wz - 20.0],
-        2.5,
-        ink::STEEL,
-        16,
+    let dy = fy + 11.6;
+    // The numerals: up toward 12 (+X), right toward 3 (−Z here; the flip
+    // mirrors Y, so 3 ends up on the user's right).
+    for (text, x, z) in [
+        ("12", cx + 12.3, wz),
+        ("3", cx, wz - 12.9),
+        ("6", cx - 12.3, wz),
+        ("9", cx, wz + 12.9),
+    ] {
+        numeral(m, text, [x, z], [dy, dy + 0.2]);
+    }
+    // The hands at 3 o'clock: minute to 12, hour to 3, and the boss.
+    let hy = [dy + 0.3, dy + 0.6];
+    m.cuboid([cx - 0.5, cx + 9.0], hy, [wz - 0.55, wz + 0.55], ink::HAND);
+    m.cuboid(
+        [cx - 0.9, cx + 0.9],
+        [dy + 0.3, dy + 0.55],
+        [wz - 8.6, wz + 0.5],
+        ink::HAND,
     );
+    m.cylinder(1, [wz, cx], [dy + 0.3, dy + 0.7], 1.3, ink::HAND, 16);
+    // The crown on the 3 side: a neck, then a fluted head.
+    let at = [cx, fy + 6.2];
+    m.cylinder(2, at, [wz - 21.0, wz - 19.5], 1.6, ink::STEEL, 16);
+    let flutes: Vec<[f64; 2]> = (0..32)
+        .map(|i| {
+            let (t, r) = (
+                i as f64 / 32.0 * std::f64::consts::TAU,
+                if i % 2 == 1 { 3.1 } else { 3.6 },
+            );
+            [r * t.cos(), r * t.sin()]
+        })
+        .collect();
+    m.extrude(
+        2,
+        at,
+        &flutes,
+        [wz - 20.0 - CROWN_OUT, wz - 21.0],
+        ink::CROWN,
+    );
+}
+
+/// A numeral's strokes, in a 0.6 wide, 1 high box (u right, v up).
+fn glyph(ch: char) -> Vec<Vec<[f64; 2]>> {
+    let arc = |cu: f64, cv: f64, r: f64, a: [f64; 2], n: usize| -> Vec<[f64; 2]> {
+        (0..=n)
+            .map(|i| {
+                let t = (a[0] + (a[1] - a[0]) * i as f64 / n as f64).to_radians();
+                [cu + r * t.cos(), cv + r * t.sin()]
+            })
+            .collect()
+    };
+    let six = || {
+        let mut tail = arc(0.57, 0.3, 0.55, [180.0, 113.0], 8);
+        tail.push([0.5, 1.0]);
+        vec![arc(0.3, 0.27, 0.27, [0.0, 360.0], 20), tail]
+    };
+    match ch {
+        '1' => vec![vec![[0.1, 0.78], [0.34, 1.0], [0.34, 0.0]]],
+        '2' => {
+            let mut s = arc(0.3, 0.71, 0.27, [160.0, -38.0], 12);
+            s.extend([[0.0, 0.0], [0.62, 0.0]]);
+            vec![s]
+        }
+        '3' => vec![
+            arc(0.3, 0.76, 0.24, [155.0, -90.0], 12),
+            arc(0.3, 0.26, 0.26, [90.0, -155.0], 12),
+        ],
+        '6' => six(),
+        '9' => (six().into_iter())
+            .map(|s| s.into_iter().map(|[u, v]| [0.6 - u, 1.0 - v]).collect())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `text` 5 mm high on the dial, centred at (`c` x, z), raised over `y`.
+fn numeral(m: &mut Mesh, text: &str, c: [f64; 2], y: [f64; 2]) {
+    const SIZE: f64 = 5.0;
+    const STROKE: f64 = 0.75;
+    const GAP: f64 = 0.18;
+    let n = text.chars().count() as f64;
+    let width = n * 0.6 + (n - 1.0) * GAP;
+    for (i, ch) in text.chars().enumerate() {
+        let du = i as f64 * (0.6 + GAP) - width / 2.0;
+        for line in glyph(ch) {
+            let pts: Vec<[f64; 2]> = (line.iter())
+                .map(|[u, v]| [c[0] + (v - 0.5) * SIZE, c[1] - (du + u) * SIZE])
+                .collect();
+            for w in pts.windows(2) {
+                stroke(m, w[0], w[1], STROKE, y);
+            }
+            for p in &pts {
+                m.cylinder(1, [p[1], p[0]], y, STROKE / 2.0, ink::HAND, 8);
+            }
+        }
+    }
+}
+
+/// A flat bar `w` wide from `a` to `b` (x, z), raised over `y`.
+fn stroke(m: &mut Mesh, a: [f64; 2], b: [f64; 2], w: f64, y: [f64; 2]) {
+    let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+    if len < 1e-6 {
+        return;
+    }
+    let (nx, nz) = (
+        -(b[1] - a[1]) / len * w / 2.0,
+        (b[0] - a[0]) / len * w / 2.0,
+    );
+    let q = [
+        [a[0] + nx, a[1] + nz],
+        [b[0] + nx, b[1] + nz],
+        [b[0] - nx, b[1] - nz],
+        [a[0] - nx, a[1] - nz],
+    ];
+    let v = |k: usize, y: f64| [q[k][0], y, q[k][1]];
+    m.quad(v(0, y[1]), v(1, y[1]), v(2, y[1]), v(3, y[1]), ink::HAND);
+    for k in 0..4 {
+        let l = (k + 1) % 4;
+        m.quad(v(k, y[0]), v(l, y[0]), v(l, y[1]), v(k, y[1]), ink::HAND);
+    }
 }
 
 /// A point written with Y toward the user, in the model's frame (+Y away).
@@ -550,6 +717,14 @@ pub(crate) const FRONT_RIGHT: View = View {
 };
 const YAW: f64 = 30.0;
 const PITCH: f64 = 16.0;
+
+/// From behind, on the user's right, and above: the held state drawn for
+/// the person to compare, where the tilt cable shows (Hugh 177 on #3099;
+/// from the front the silver tube hides it).
+pub(crate) const FROM_BEHIND_RIGHT: View = View {
+    yaw_deg: 140.0,
+    pitch_deg: 25.0,
+};
 
 /// The eye's distance from what it looks at, mm, and the lens's zoom (as
 /// a fraction of the image's smaller side): the preview's.
@@ -792,12 +967,20 @@ pub(crate) struct StandDrawing {
     shown: Option<(Ask, egui::TextureHandle)>,
     /// The view, turned by dragging.
     pub(crate) view: View,
+    /// The view a double click turns it back to.
+    home: View,
 }
 
 impl StandDrawing {
     /// Start the drawing thread; it ends when this is dropped. `ctx` is
     /// asked to repaint when an image is ready.
     pub(crate) fn new(ctx: &egui::Context) -> StandDrawing {
+        StandDrawing::from_view(ctx, FRONT_RIGHT)
+    }
+
+    /// [`StandDrawing::new`], seen from `home` first and after a double
+    /// click.
+    pub(crate) fn from_view(ctx: &egui::Context, home: View) -> StandDrawing {
         let (asks, asked) = mpsc::channel::<Ask>();
         let (made, images) = mpsc::channel();
         let ctx = ctx.clone();
@@ -826,7 +1009,8 @@ impl StandDrawing {
             images,
             asked: None,
             shown: None,
-            view: FRONT_RIGHT,
+            view: home,
+            home,
         }
     }
 
@@ -840,7 +1024,7 @@ impl StandDrawing {
             self.view.pitch_deg = (self.view.pitch_deg + f64::from(d.y) * 0.3).clamp(-5.0, 80.0);
         }
         if resp.double_clicked() {
-            self.view = FRONT_RIGHT;
+            self.view = self.home;
         }
         let ppp = ui.ctx().pixels_per_point();
         let px = |v: f32| ((v * ppp).round() as usize).max(2);

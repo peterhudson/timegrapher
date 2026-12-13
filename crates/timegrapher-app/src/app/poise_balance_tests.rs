@@ -94,6 +94,16 @@ fn text_at(shapes: &[egui::epaint::ClippedShape], words: &str) -> egui::Pos2 {
         .1
 }
 
+/// Where the last of `words` is drawn: an open menu's item, over a
+/// toolbar that shows the same words (the Stops menu's 8, #3062 step A2).
+fn last_text_at(shapes: &[egui::epaint::ClippedShape], words: &str) -> egui::Pos2 {
+    texts(shapes)
+        .into_iter()
+        .rfind(|t| t.0 == words)
+        .unwrap_or_else(|| panic!("{words} in {:?}", texts(shapes)))
+        .1
+}
+
 /// The screws drawn: each circle of a screw's radius, where and filled.
 fn screws(shapes: &[egui::epaint::ClippedShape]) -> Vec<(egui::Pos2, egui::Color32)> {
     shapes
@@ -1839,7 +1849,8 @@ fn a_count_picked_in_the_toolbar_is_drawn_at_once() {
     pane_frame(&mut app, &ctx, &mut frame, vec![press(menu, true)]);
     pane_frame(&mut app, &ctx, &mut frame, vec![press(menu, false)]);
     let shapes = pane_frame(&mut app, &ctx, &mut frame, Vec::new());
-    let eight = text_at(&shapes, "8");
+    // The open menu's 8, not the Stops menu's on the toolbar.
+    let eight = last_text_at(&shapes, "8");
     pane_frame(
         &mut app,
         &ctx,

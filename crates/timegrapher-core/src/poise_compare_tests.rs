@@ -1357,3 +1357,59 @@ fn a_stop_read_twice_is_one_angle_and_gets_no_comparison() {
         c.text
     );
 }
+
+/// Hugh 171 on #3062 (c): a test with five angles or more that lacks
+/// positions lacks them for a gap round the dial, and the words say the
+/// gap, not the count; with fewer, the count as before.
+#[test]
+fn a_test_with_a_gap_over_180_says_the_gap() {
+    use crate::poise_test::Wind;
+    let (mut full, mut low) = states(&mut Rng::new(23), &BASE);
+    (full.wind_h, full.marked) = (None, Some(Wind::FullWind));
+    (low.wind_h, low.marked) = (None, Some(Wind::LetDown));
+    let mut gapped = low.clone();
+    gapped.points.truncate(5);
+    for (i, p) in gapped.points.iter_mut().enumerate() {
+        p.angle_deg = 30.0 * i as f64;
+    }
+    assert_eq!(poise::angles(&gapped.points), 5);
+    assert!(!poise::covers(&gapped.points));
+    let c = compare(&full, &gapped, None);
+    assert!(
+        c.text.ends_with(
+            "Can't compare the tests: the test let down has a gap over 180° round the dial, \
+             and a comparison needs every gap 180° or less."
+        ),
+        "{}",
+        c.text
+    );
+    assert_eq!(
+        c.heavy_rows()[1].1,
+        "can't compare: a test has a gap over 180° round the dial"
+    );
+    let mut few = low.clone();
+    few.points.truncate(4);
+    let c = compare(&full, &few, None);
+    assert!(
+        c.text
+            .ends_with("the test let down has 4 upright positions, and a comparison needs 5."),
+        "{}",
+        c.text
+    );
+    assert_eq!(
+        c.heavy_rows()[1].1,
+        "can't compare: a test has under 5 upright positions"
+    );
+}
+
+/// Hugh 171 on #3062 (e): the scatter words ask for eight positions in
+/// each test only while a test has fewer.
+#[test]
+fn the_scatter_words_ask_for_eight_only_while_a_test_has_fewer() {
+    let ask = " Eight positions in each test can show why.";
+    assert_eq!(SCATTER_HINT_UNDER, 8);
+    assert_eq!(scatter_hint(&[7, 8]), ask);
+    assert_eq!(scatter_hint(&[8, 7]), ask);
+    assert_eq!(scatter_hint(&[8, 8]), "");
+    assert_eq!(scatter_hint(&[16, 12]), "");
+}

@@ -850,8 +850,11 @@ or until 24 h after winding; **Run Down**, in the current position only
 or cycling through positions, after which no step starts. **Start Plan**
 on the Listen card starts the plan set up, the watch counting as fully
 wound then; it is greyed, its hover saying why, with no stand picked for
-the station, a 24 Hours After step with nothing to pair with, a step this
-build doesn't run (a Run Down, or a Dynamic Poise of 12 or 16 stops), or
+the station, a 24 Hours After step with nothing to pair with, a Run Down
+cycling My List with no named position, a
+stand that isn't set up or was set up by Teach (core's
+`stand::turn::Turner::unready`, the check `Turner::open` makes; hovers
+`plan::words::STAND_NOT_SET_UP` and `STAND_TAUGHT`), or
 no watch picked. Each step runs as core's `plan::next` says: a test
 through the bench's guided test, its stand turning the watch; a hold by
 the stand turning the watch there, torque off, and a take listening until
@@ -861,7 +864,33 @@ the run file in the watch's folder notes when each step began and ended
 and which take it kept. **Stop Plan…** asks "Stop the Test Plan?", Keep
 Measuring the default (Keep Waiting while no take is being made); stopping
 keeps every step's take and starts no more. The plan runs only while the
-app is open.
+app is open. **After a cut** (A7a): at launch the app finds every run
+it stopped in (core `plan::interrupted`: the step under way, ending or
+due; a time the plan was still running, the latest the run notes or the
+end of the sound of a take of the run, which records into its folder in
+the watch as it goes, never the launch; and the step's take) and asks
+about each in turn in core's words (`plan::words::interrupted_prompt`,
+naming the watch): **Resume**, the default, **Not Now** (asks again at
+the next launch) or **Stop Plan**. A copy that only reads the library
+(another copy holds its lock) finds none, and the prompt writes nothing
+once the lock has gone. With more than one station a **Station** menu
+picks where Resume sets the plan up, first the first station that is
+free (no plan running there, even one waiting, no take being read, and
+listening only to the launch's Quick Listen, which Resume stops) and
+whose stand can turn the watch; each prompt in turn starts afresh, so a
+second run goes to a station the first left free. Resume shows that station, picks the run's watch,
+sets a Test Plan up as New Take does, notes the cut (`plan::Run::resume`)
+and takes the run up: a guided test under way is measured again from the
+resume in a new take, its hours since full wind from there
+(`plan::Run::restarted_unix`); a hold under way turns the watch back and
+listens in a new take until its time (from when it began) is up; one
+whose time ran out ends at the cut with its take. Resume is greyed with
+`plan::words::CLOCK_BEHIND` (also said under the prompt) when this
+computer's clock reads earlier than the prompt's time,
+`RESUME_RUN_DOWN_NOT_YET` for a Run Down under way (A7b),
+`STATION_BUSY` while the station picked is taken as above, and as Start
+Plan for the station picked's stand. Stop Plan notes the stop at the
+cut, naming the take under way.
 
 **Positions Test.** The Positions Test pane, a hidden tab beside the Tick
 Tock Profile to begin with (its icon is a die showing six, one face for
@@ -873,7 +902,7 @@ listening stops once asked): the pane shows, the Position card reads Dial
 Up, where the test begins, and the status bar says "Positions Test ·
 … · Ready" (the Listen card says Ready beside Start Test; New Test in any test pane shows the readings if View has them hidden, so Start Test is in view). **Start Test** on the Listen card then starts it;
 **Cancel Test**, in New Test's place, leaves the Bench as it was, the
-Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A list holding typed angles is kept, but My List is greyed in the menu until typed angles can be measured. For a
+Position card back where it was; so does Throw Away on the test's take. Beside New Test, a **Positions** menu (showing 6, 10 or My List with its count) picks the six or ten positions, ten adding the four 45° stops in the Dynamic Poise turn order, or **My List**; kept in the settings, greyed while a test runs and for a 24-hour half, which runs its full-wind test's list. Its **Edit My List…** opens a sheet that lists My List's stops in order, each with its name and under it "Position" or "Typed: tilt <t>°, rotation <r>°", with ↑, ↓ and Remove; **Add a Position** adds a named position not yet in the list, and **Add Angles…** (with a stand on the station) adds tilt and rotation angles under a name, refused with the stand's limit when its servos can't reach them. Save List keeps the list in the settings. A test of a list holding typed angles needs a stand on the station, which turns the watch to them; without one, My List is greyed in the menu with the hover "Typed angles need a stand: set one up on this station first". Each typed stop is a row of its own, never one of the named positions even on one's angles, and in no horizontal or vertical figure; its row and steps give its name, and where the watch goes, its angles ("at Wrist Out (tilt 30°, rotation 90°)"). The charts draw each typed stop a lane of its own, under Typed after Horizontal and Vertical, in the order read. Add Angles takes a name of at most 24 characters. A kept My List holding typed angles opens on Six where the station has no stand, saying so in the status bar. If the stand stops turning the watch partway, the test goes on by hand only as far as its typed angles: their Start is greyed, and the panel says only the stand can turn the watch there. The take's session file and results keep it by its name and angles, `Wrist Out (tilt 30°, rotation 90°)`, so the table, the 24-hour half, the reports and a reopened take all have its row. A take of a My List test opens on its own table as the test kept it, as a 24-hour half does. For a
 watch, **Wind** picks **Full Wind** (just after winding) or **24 Hours
 After**, set against a full-wind test picked each time in **Compare
 With**: it lists the watch's own full-wind tests from 12 to 36 hours ago,
@@ -1600,6 +1629,24 @@ needs the amplitude to fall
 through at least three 2° steps, which a run-down over some hours gives
 (a long run-down is one way; any take over a wide range of amplitude
 does).
+**By position** (#3062): a Power Reserve run cycled through positions on
+a stand, running or opened, is read one position at a time (core
+`steadiness::isochronism_by_position`): each position's curve from its
+own readings after each Settle, never joined to another's, and its walk
+with one dot for each visit. Both views draw every position on one plot
+over one amplitude axis, each in a colour and a marker of its own, its
+bins' bars or its visits joined in order in that colour; the title line
+says "Rate · one curve for each position" (or "one walk for each
+position, a dot for each visit"); there is no facts box and no figure
+that compares the positions. A key row under the plot names each
+position in your Position Names, or says it has "no curve yet" or "no
+walk yet", and in the Walk, as the single walk's does, what a faded dot
+is ("Thin: under 60% read") and how many dots fall off the plot; a dot's
+hover starts with its
+position; **i** gives each position's visits and its slope or why it has
+no curve. The run's visits come from its kept results, else its cycle so
+far; an answer read before the run's results were opened is read again
+once they are.
 A note on what it needs is behind the **?** in its toolbar. Until there are 5 minutes of beats in one position, the
 Steadiness and Isochronism tabs say so, with how much of the watch has
 been heard so far, never the silence or the stand's noise ("none heard so
@@ -2476,8 +2523,10 @@ titled with the stand and the station ("Set Up Stand A · Station 1"),
 one at a time. Its thread opens the stand's controller at once and holds
 it until the sheet closes, when the servos' torque goes off where the
 stand is; every move is core's (`stand::setup`), and nothing moves
-until a button asks. Its steps are named across the top, **Motors ·
-Match · Check · Limits** (or **Motors · Teach**), the one under way in
+until a button asks; the servos move only under power, from the jogs,
+and no text asks anyone to turn a servo or the head by hand (Norm 201 on
+#3099). Its steps are named across the top, **Motors · Match · Check ·
+Reach · Limits** (or **Motors · Reach · Teach**), the one under way in
 the text colour, those done in the secondary, those to come faint.
 **Motors** moves each servo a few degrees each way in turn ("Servo on
 bus ID 1 is moving now, a few degrees each way.") and asks what it did:
@@ -2500,12 +2549,28 @@ tilt; Space stops). **Check** turns the rotation 45° clockwise, as seen
 from the front, then the tilt 45° clamp toward you, the drawing showing
 where each should be, and asks: **Yes** goes on; **It Went the Other
 Way** turns it back, flips that servo's direction and moves it again;
-**Something Else** goes back to Motors. **Limits** keeps each servo's two
+**Something Else** goes back to Motors. **Reach** (#3099) draws the
+stand as the software holds it (`held_view`, the one place the held
+state is drawn), from behind on the right (yaw 140°, pitch 25°, back to
+that on a double-click), and reads it back under the drawing in core's
+words (`read_back_words`: "Read: rotation +340° (0 full turns), tilt
+0°.", then "That is …" when the angles name a position); only the
+rotation's jog row shows, its jogs guarded (`SetUp::guarded`): Step 0.1°
+or 1° and Speed Slow only, out to 350° each way not yet kept; a step that
+doesn't arrive within 300 ms, or reports a fault, stops with its torque
+off, says "It stopped: the tilt cable may be taut that way. Jog back the
+way it came.", and refuses that way and **Reach Here** until one jog back.
+**Reach Here** keeps the rotation's followed angle as its reach that way,
+with its full turns; a line beside it gives what is kept each way, and
+core's `wound_warning` shows while the rotation is wound a full turn or
+more. **Next** (greyed until both ways are kept) goes on to Limits, or
+on a stand built differently to Teach. **Limits** keeps each servo's two
 ends, each a field typed in degrees from 6D or filled by its **Set
 Here** from where the servo is now (**Now**), with the jog rows; under
 them core's reach check names each position and Dynamic Poise stop the
 limits miss, or says "These limits reach every position and poise
-stop."; **Finish** (greyed until all four are numbers the reach check
+stop."; the reach kept and the wound warning show under the jog rows;
+the rotation's jogs stop 10° inside the reach; **Finish** (greyed until all four are numbers the reach check
 takes) keeps them, puts each servo's encoder seam in the middle of its
 gap and turns the stand back to 6D; the sheet then says it is set up and
 **Close** becomes **Done**. After Match, jogs go freely past any limits
@@ -2521,10 +2586,15 @@ taught this way doesn't turn the watch in a test yet: a test begun on it
 says the stand can't turn the watch and goes on by hand. A stand set up
 before that now reads outside its limits opens on that first: core's
 words naming the button that brings it back, the jog rows, then "It is
-back between its limits." and **Go On to Motors**. The app keeps no
-cable wind yet (#3099): a servo's angle is worked out from one reading
-placed inside its limits, so a stand turned a full turn while not
-followed reads as unwound. Close, or Settings closing, ends the
+back between its limits." and **Go On to Motors**. The sheet follows
+the cable wind (#3099) every `FOLLOW_EVERY` and core keeps it. When the
+sheet opens on a kept cable wind that another turn could also explain,
+core's question heads the sheet over the held state drawn and read back,
+with a button per turn within reach and **It's at …, Cable Unwound**
+(naming 6 down in the user's names; "It's Where Teaching Started, Cable Unwound" on
+a stand built differently); while the rotation's cable wind isn't known,
+core's words say so and the rotation's guarded jogs show there, to jog it
+back before that button. Close, or Settings closing, ends the
 sheet and keeps what was done; the stands' settings file is written as
 each step is answered.
 

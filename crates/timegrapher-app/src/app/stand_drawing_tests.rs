@@ -42,8 +42,8 @@ fn near(a: V3, b: V3) -> bool {
 
 #[test]
 fn the_rotation_axis_is_where_the_owner_measured_it() {
-    // 110.13 measured with the 54 riser, so 154.13 with the 98.
-    assert!((dims::h() - 154.13).abs() < 0.01, "{}", dims::h());
+    // 110.13 measured with the 54 riser; 154.7 measured with the spacer.
+    assert!((dims::h() - 154.7).abs() < 0.01, "{}", dims::h());
 }
 
 #[test]
@@ -163,4 +163,185 @@ fn a_drawing_is_the_size_asked_with_the_stand_in_it() {
         .count();
     // Parts and their shadow cover a good part of the picture, not all.
     assert!(stand > 160 * 120 / 20 && stand < 160 * 120, "{stand}");
+}
+
+/// Every point of the parts drawn in `ink`, placed at rest.
+fn inked(ink: ink::Rgb) -> Vec<V3> {
+    let m = Model::reference();
+    (m.levels[2].iter())
+        .filter(|t| t.ink == ink)
+        .flat_map(|t| t.p.map(|v| rest().place(v, 2)))
+        .collect()
+}
+
+#[test]
+fn at_rest_the_crown_is_on_your_right_with_the_clamp_on_its_end() {
+    // The owner, 11 Dec: the crown should show which way the watch faces.
+    let (c, _) = dial();
+    let centre = at(rest(), c);
+    let crown = inked(ink::CROWN);
+    assert!(!crown.is_empty(), "no crown drawn");
+    let reach = crown.iter().map(|p| p[0]).fold(f64::MIN, f64::max) - centre[0];
+    assert!(
+        (reach - (20.0 + CROWN_OUT)).abs() < 1e-6,
+        "crown reaches {reach}"
+    );
+    for p in &crown {
+        assert!(p[0] - centre[0] > 20.0, "crown not on the right: {p:?}");
+        assert!(
+            (p[2] - centre[2]).abs() < 3.7,
+            "crown not level with the dial: {p:?}"
+        );
+    }
+    let clamp = inked(ink::CLAMP);
+    let near_edge = clamp.iter().map(|p| p[0]).fold(f64::MAX, f64::min) - centre[0];
+    assert!(
+        (near_edge - reach).abs() < 1e-6,
+        "clamp at {near_edge}, crown to {reach}"
+    );
+}
+
+#[test]
+fn with_the_manual_joints_set_the_i_mark_is_whole_and_faces_you() {
+    // The owner, 11 Dec: the I is whole when the tube's joint is set, and
+    // the cradle sits on the pad.
+    use dims::*;
+    let h = h();
+    let a0 = at(rest(), [SEAM, TUBE_Y, h]);
+    let along = unit(sub(at(rest(), [SEAM + 1.0, TUBE_Y, h]), a0));
+    let toward = facing(rest());
+    let off = |p: V3| {
+        let d = sub(p, a0);
+        let s = dot(d, along);
+        let r = sub(d, along.map(|c| c * s));
+        (s, dot(r, r).sqrt(), dot(d, toward))
+    };
+    let i: Vec<_> = inked(ink::MARK)
+        .into_iter()
+        .map(off)
+        .filter(|&(_, r, _)| r > 12.4)
+        .collect();
+    assert!(!i.is_empty(), "no I mark drawn");
+    for &(_, _, f) in &i {
+        assert!(f > 11.0, "I mark not toward you: {f}");
+    }
+    let lo = i.iter().map(|q| q.0).fold(f64::MAX, f64::min);
+    let hi = i.iter().map(|q| q.0).fold(f64::MIN, f64::max);
+    assert!(
+        lo < -5.9 && hi > 5.9,
+        "I mark not across the seam: {lo}..{hi}"
+    );
+    // The stem alone (within 1 mm of the line round the tube that faces
+    // you, so not the serifs) crosses the seam both ways.
+    let across = unit(sub(at(rest(), [SEAM, TUBE_Y, h + 1.0]), a0));
+    let stem: Vec<f64> = inked(ink::MARK)
+        .into_iter()
+        .filter(|&p| off(p).1 > 12.4 && dot(sub(p, a0), across).abs() < 1.0 + 1e-9)
+        .map(|p| off(p).0)
+        .collect();
+    let s_lo = stem.iter().copied().fold(f64::MAX, f64::min);
+    let s_hi = stem.iter().copied().fold(f64::MIN, f64::max);
+    assert!(
+        s_lo < -4.0 && s_hi > 4.0,
+        "I's stem not whole across the seam: {s_lo}..{s_hi}"
+    );
+    let pad = inked(ink::PAD);
+    assert!(!pad.is_empty(), "no pad drawn");
+    for p in pad {
+        let (_, _, f) = off(p);
+        assert!(f > PAD_FLAT - 1e-9, "pad not on the flat toward you: {f}");
+    }
+    // The pad sits on the tube's flat: no tube under the pad's footprint
+    // stands toward you past the flat.
+    for p in inked(ink::ALUMINIUM) {
+        let (s, _, f) = off(p);
+        let x = SEAM + s;
+        let z = dot(sub(p, a0), across);
+        if (-62.0..=-46.0).contains(&x) && z.abs() <= 8.0 {
+            assert!(
+                f < PAD_FLAT + 1e-9,
+                "tube stands past its flat under the pad: {f}"
+            );
+        }
+    }
+    // The cradle rests on the pad: within the cutout, on the tube's side,
+    // no cradle lies toward you closer than the pad's face, and some lies
+    // right on it (the cutout's edge).
+    let c0 = at(rest(), [CRADLE_X, TUBE_Y, h]);
+    // Triangle centres, as the pieces beside the cutout have corners only
+    // at its two sides.
+    let m = Model::reference();
+    let rest_on: Vec<f64> = (m.levels[2].iter())
+        .filter(|t| t.ink == ink::CRADLE)
+        .map(|t| {
+            let q = t.p.map(|v| rest().place(v, 2));
+            [0, 1, 2].map(|k| (q[0][k] + q[1][k] + q[2][k]) / 3.0)
+        })
+        .filter(|&p| {
+            let d = sub(p, c0);
+            dot(d, across).abs() < SLOT_W / 2.0 - 1e-6 && dot(d, along) > -12.0 + 1e-6
+        })
+        .map(|p| dot(sub(p, c0), toward))
+        .collect();
+    assert!(!rest_on.is_empty(), "no cradle beside the cutout");
+    let low = rest_on.iter().copied().fold(f64::MAX, f64::min);
+    assert!(
+        low > PAD_FLAT + PAD_T - 1e-6,
+        "cradle sunk below the pad's face: {low}"
+    );
+    assert!(
+        low < PAD_FLAT + PAD_T + 1e-6,
+        "cradle's edge not on the pad: {low}"
+    );
+}
+
+#[test]
+fn at_rest_the_numerals_read_12_3_6_9_the_right_way_round() {
+    // The owner, 11 Dec: numbers on the dial show which way it faces.
+    // Numerals sit farther from the centre than the hands reach.
+    let (c, _) = dial();
+    let centre = at(rest(), c);
+    let ink: Vec<V3> = inked(ink::HAND)
+        .into_iter()
+        .map(|p| sub(p, centre))
+        .filter(|d| (d[0] * d[0] + d[2] * d[2]).sqrt() > 9.5)
+        .collect();
+    let group = |keep: &dyn Fn(&V3) -> bool| -> Vec<V3> {
+        ink.iter().copied().filter(|d| keep(d)).collect()
+    };
+    let span = |g: &[V3], k: usize| {
+        let lo = g.iter().map(|d| d[k]).fold(f64::MAX, f64::min);
+        let hi = g.iter().map(|d| d[k]).fold(f64::MIN, f64::max);
+        (lo, hi)
+    };
+    let lowest_x = |g: &[V3]| {
+        let (z0, _) = span(g, 2);
+        let row: Vec<f64> = g.iter().filter(|d| d[2] < z0 + 0.5).map(|d| d[0]).collect();
+        row.iter().sum::<f64>() / row.len() as f64
+    };
+    // 12 at the top: two glyphs, the 2's base on the right, lowest.
+    let top = group(&|d| d[2] > 8.0);
+    assert!(!top.is_empty(), "nothing at 12");
+    let (x0, x1) = span(&top, 0);
+    assert!(x1 - x0 > 5.0, "one glyph at 12, not two: {x0}..{x1}");
+    let mid = (x0 + x1) / 2.0;
+    assert!(lowest_x(&top) > mid, "12 reads backwards or upside down");
+    // 3 on the right: its bottom curve's low point is central.
+    let right = group(&|d| d[0] > 8.0);
+    let (r0, r1) = span(&right, 0);
+    assert!(
+        (lowest_x(&right) - (r0 + r1) / 2.0).abs() < 0.5,
+        "not a 3 on the right"
+    );
+    // 9 on the left: its tail ends low on the left.
+    let left = group(&|d| d[0] < -8.0);
+    let (l0, l1) = span(&left, 0);
+    assert!(
+        lowest_x(&left) < (l0 + l1) / 2.0 - 0.6,
+        "not a 9 on the left"
+    );
+    // 6 at the bottom: one glyph.
+    let bottom = group(&|d| d[2] < -8.0);
+    let (b0, b1) = span(&bottom, 0);
+    assert!(b1 - b0 < 4.0, "not one glyph at 6: {b0}..{b1}");
 }

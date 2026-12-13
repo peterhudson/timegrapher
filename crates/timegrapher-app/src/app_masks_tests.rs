@@ -670,7 +670,8 @@ fn a_positions_test_take_takes_no_brush() {
 }
 
 /// A 24 hour half's take opens on its saved results, which go when
-/// another take opens; a full-wind test's results bring none back.
+/// another take opens, as does a test of My List's; a full-wind test of
+/// the six's results bring none back.
 #[test]
 fn an_opened_24_hour_half_brings_back_its_results() {
     let mut app = synthetic(60.0, 0.0);
@@ -715,6 +716,28 @@ fn an_opened_24_hour_half_brings_back_its_results() {
     app.load_reserve(&take);
     assert!(app.bench.test.positions_take);
     assert_eq!(app.bench.test.guided_saved, None);
+    // A test of My List's results come back, with its typed angles' row,
+    // which This Take over the six has none for (#3062 step A1d2, Walter
+    // 213 on #2348).
+    let wrist = timegrapher_core::stop::Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
+    let mine = guided::FullWind {
+        positions: vec![
+            full.positions[0].clone(),
+            guided::KeptRow {
+                position: "Wrist Out (tilt 30°, rotation 90°)".into(),
+                ..full.positions[0].clone()
+            },
+        ],
+        stops: vec![Position::DialUp.core().into(), wrist.clone()],
+        ..full.clone()
+    };
+    std::fs::write(dir.join(guided::RESULTS_FILE), mine.to_json()).unwrap();
+    app.load_reserve(&take);
+    assert_eq!(app.bench.test.guided_saved.as_ref(), Some(&mine));
+    assert_eq!(app.positions_saved(), Some(&mine));
+    let order = guided::kept_table(&mine).order;
+    assert_eq!(order.len(), 2);
+    assert_eq!(order[1].core(), wrist.key().unwrap());
     // Load Full Wind… takes no 24 hour half.
     let file = dir.join("half.json");
     std::fs::write(&file, half.to_json()).unwrap();

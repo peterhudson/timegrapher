@@ -716,15 +716,15 @@ pub fn poise_first_stop(names: Names) -> String {
 fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
     use timegrapher_core::poise;
     worded(vec![
-        "Leads the watch through the eight upright positions, 45° apart, and measures each in \
-     turn."
+        "Leads the watch through 8, 12 or 16 upright positions, evenly round the dial as Stops \
+     sets, and measures each in turn."
             .into(),
         "## Steps".into(),
         "1. New Test sets the test up on a clear Bench. Start Test on the Listen card starts \
      it."
         .into(),
         format!(
-            "2. Turn the watch the same way round each time, {}.",
+            "2. With 8 Stops, turn the watch the same way round each time, {}.",
             poise_stops(names)
         ),
         "3. Each settles and is measured for the times under Settle and Each Position, which \
@@ -734,6 +734,9 @@ fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
             "- The banner says {}, and before the first is in it gives the amplitude so far.",
             poise_turn(names)
         ),
+        "- With 12 or 16 Stops, the stops are 30° or 22.5° apart, from the same first stop, \
+     and the banner names each."
+            .into(),
         "- The Current Position card turns to 10 for the test.".into(),
         "## What It Shows".into(),
         "- The table gives each position's rate, its difference from the average, amplitude \
@@ -747,9 +750,10 @@ fn dynamic_poise_in(names: Names) -> Vec<&'static str> {
             }
         ),
         format!(
-            "- Once {} positions are in, the wave the rate makes once round is fitted to them \
-     and drawn in grey with its fastest hour.",
-            poise::MIN_SHOWN
+            "- Once {} positions or more are in with no gap over {}° round the dial, the wave \
+     the rate makes once round is fitted to them and drawn in grey with its fastest hour.",
+            poise::MIN_SHOWN,
+            poise::MAX_STOP_GAP_DEG
         ),
         "- The line over the picture states its size and fastest hour.".into(),
         "## Reading It".into(),
@@ -881,6 +885,17 @@ pub static ISOCHRONISM: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "- A ring marks the start, a large dot the end, and a ring each 12 hours. Hover a dot \
      for its time, amplitude and rate."
             .into(),
+        "## A Run-Down in Several Positions".into(),
+        "- A Power Reserve run cycled through positions on a stand draws one curve and one \
+     walk for each position, each from that position's own readings, on one amplitude axis."
+            .into(),
+        "- Each position has its own colour and marker, named in the key row under the plot. \
+     In the walk, each dot is one visit."
+            .into(),
+        format!(
+            "- In the curve, each position's bar is set a little apart within its \
+     {ISO_BIN_DEG:.0}° step, so none hides another."
+        ),
     ])
 });
 
@@ -1162,7 +1177,7 @@ mod tests {
         for names in [Names::Crown, Names::HourUp, Names::Pendant] {
             let t = dynamic_poise(names);
             for line in [
-                "2. Turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
+                "2. With 8 Stops, turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
                  6H, 4H30, 3H, 1H30, 12H and 10H30.",
                 "- The banner says which hour to turn to the top, and before the first is in \
                  it gives the amplitude so far.",
@@ -1179,7 +1194,7 @@ mod tests {
     fn the_dynamic_poise_help_names_hour_down_stops_as_the_pane_does() {
         let down = dynamic_poise(Names::HourDown);
         for line in [
-            "2. Turn the watch the same way round each time, from 3 Down (3D): 3D, 1:30D, 12D, \
+            "2. With 8 Stops, turn the watch the same way round each time, from 3 Down (3D): 3D, 1:30D, 12D, \
              10:30D, 9D, 7:30D, 6D and 4:30D.",
             "- The banner says which position to turn the watch to, and before the first is \
              in it gives the amplitude so far.",

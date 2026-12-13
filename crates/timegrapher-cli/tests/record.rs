@@ -316,6 +316,30 @@ fn settings_must_agree_with_the_session() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// Typed angles' written form, which `session` reads back, is refused
+/// by `record` as a usage error before anything is made: only a stand
+/// turns the watch to typed angles, and `record` turns none (#3062,
+/// step A1d2, Max 146).
+#[test]
+fn record_refuses_typed_angles() {
+    let d = scratch("typed");
+    let wav = d.join("watch.wav");
+    let sess = d.join("sess");
+    let out = record(
+        &sess,
+        &wav,
+        &["--position", "Wrist Out (tilt 30°, rotation 90°)"],
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(
+        err.contains("'Wrist Out (tilt 30°, rotation 90°)' is typed angles, which need a stand; record takes a position: use "),
+        "{err}"
+    );
+    assert!(!sess.exists());
+    let _ = fs::remove_dir_all(&d);
+}
+
 /// A take added to a session whose file keeps a lift angle, without
 /// `--lift`, is measured with that lift and says it is the take's, not the
 /// default (#1648); the first take says its lift was given.

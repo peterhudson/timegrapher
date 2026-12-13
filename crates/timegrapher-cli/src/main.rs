@@ -119,6 +119,11 @@ fn parse_position(text: &str) -> Result<String, String> {
         .map(|_| text.to_string())
         .ok_or_else(|| format!("not a position; use {}", Position::accepted_names()))
 }
+/// The position `record` takes: any [`parse_position`] takes but typed
+/// angles (#3062, step A1d2).
+fn parse_recorded_position(text: &str) -> Result<String, String> {
+    record_cmd::recorded_position(text).map(|_| text.to_string())
+}
 /// A stop file for `record`, refused when already there (#2574).
 fn parse_stop_file(text: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(text);
@@ -582,7 +587,7 @@ enum Command {
         #[arg(long)]
         library: Option<PathBuf>,
         /// Position (core `Position::accepted_names`).
-        #[arg(long, value_parser = parse_position, help = format!("Position: {}", timegrapher_core::session::Position::accepted_names()))]
+        #[arg(long, value_parser = parse_recorded_position, help = format!("Position: {}", timegrapher_core::session::Position::accepted_names()))]
         position: String,
         /// Seconds to record.
         #[arg(long, default_value_t = 120.0, value_parser = parse_take_seconds)]
@@ -1017,6 +1022,27 @@ enum StandAction {
         /// How many times, half a second apart.
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=i64::from(timegrapher_core::stand::bench::MAX_WIGGLES)))]
         times: u32,
+        #[command(flatten)]
+        which: StandController,
+    },
+    /// The tilt cable's wind: how far each matched stand's rotation has
+    /// turned from 6 down through every full turn, clockwise as seen from
+    /// the front positive. Until it is known, a stand's moves wait and its
+    /// rotation jogs only guarded steps of at most 1°; the tilt jogs as
+    /// ever. Moves nothing.
+    Wind {
+        /// One of the stand's servos' bus IDs, when several stands on the
+        /// controller are matched.
+        #[arg(long)]
+        id: Option<u8>,
+        /// The cable wind you see, degrees: one of those listed to
+        /// confirm (the tilt cable shows the full turns).
+        #[arg(long, allow_hyphen_values = true, value_parser = parse_finite, conflicts_with = "at_6_down")]
+        confirm: Option<f64>,
+        /// You jogged the rotation back to 6 down (at most 1° a step),
+        /// the tilt cable wrapped round nothing: the cable wind is 0.
+        #[arg(long = "at-6-down")]
+        at_6_down: bool,
         #[command(flatten)]
         which: StandController,
     },
@@ -1632,6 +1658,7 @@ fn table_command(c: Command) -> Result<(), String> {
 /// `stand`: its action and the controller it names.
 fn stand_command(action: StandAction, json: bool) -> Result<(), String> {
     use stand_cmd::Action;
+    use timegrapher_core::stand::bench::WindConfirm;
     let (a, which) = match action {
         StandAction::List => (Action::List, None),
         StandAction::Read {
@@ -1663,6 +1690,19 @@ fn stand_command(action: StandAction, json: bool) -> Result<(), String> {
         StandAction::SetBusId { id, to, which } => (Action::SetBusId { id, to }, which.controller),
         StandAction::Wiggle { id, times, which } => {
             (Action::Wiggle { id, times }, which.controller)
+        }
+        StandAction::Wind {
+            id,
+            confirm,
+            at_6_down,
+            which,
+        } => {
+            let how = match (confirm, at_6_down) {
+                (Some(deg), _) => WindConfirm::Seen(deg),
+                (None, true) => WindConfirm::AtRest,
+                (None, false) => WindConfirm::Show,
+            };
+            (Action::Wind { how, id }, which.controller)
         }
     };
     stand_cmd::run(a, which.as_deref(), json)

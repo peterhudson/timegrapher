@@ -91,6 +91,18 @@ fn hours() -> (usize, f64) {
     (n, 360.0 / n as f64)
 }
 
+/// The stop at `deg` when it is a dial stop between the 45° hours the
+/// Plot and the Dial name (a 12 or 16 stop test's 8H, 8H15 …): its own
+/// name in the names chosen, so the stop being read is lit there too.
+fn dial_stop_name(deg: f64, names: super::position::Names) -> Option<&'static str> {
+    let step = hours().1;
+    if (deg / step).fract() == 0.0 {
+        return None;
+    }
+    let stop = stop_at(deg)?;
+    super::position::Position::of_core(stop).map(|p| p.code_in(names))
+}
+
 /// The bearing halfway from the stop at `deg` to the next, degrees from
 /// 12H: where the dial's ring numbers (by 12H) and the mean ring's name
 /// (by 6H) sit, so no point sits on them (Hugh, #1499).
@@ -121,10 +133,13 @@ struct Picture<'a> {
 type Stop = timegrapher_core::session::Position;
 
 /// The stop drawn at `deg` round from 12H: core's upright position whose
-/// top is there.
+/// top is there, one of the eight or a dial stop of 12 or 16 (#3062,
+/// step A2); none off the quarter hours.
 fn stop_at(deg: f64) -> Option<Stop> {
     let deg = deg.rem_euclid(360.0);
-    Stop::UPRIGHT.into_iter().find(|p| p.top_deg() == Some(deg))
+    Stop::upright_round()
+        .into_iter()
+        .find(|p| p.top_deg() == Some(deg))
 }
 
 /// Where the picture keeps the stop under the pointer this frame.
@@ -304,7 +319,7 @@ impl TimegrapherApp {
                 ui,
                 Icon::Listen,
                 "New Test",
-                &poise_new_test_hint(self.position_names),
+                &poise_new_test_hint(self.position_names, self.bench.test.poise_stops),
                 true,
                 None,
             ) {
@@ -312,6 +327,8 @@ impl TimegrapherApp {
             }
             theme::bar_gap(ui);
         }
+        self.poise_stops_menu(ui, running);
+        theme::bar_gap(ui);
         if self.open_watch().is_some() {
             self.poise_wind_and_compare(ui, running);
             theme::bar_gap(ui);
@@ -420,6 +437,7 @@ impl TimegrapherApp {
             self.bench.panes_view.results_rects[0] = Some(ui.max_rect());
         }
         self.dial_follows(ui.ctx());
+        super::poise_stops::set_next(ui.ctx(), self.bench.test.poise_stops);
         let now = self.bench.recording.live.as_ref().map(|l| l.duration_s());
         let phase = match (self.bench.test.guided.as_mut(), now) {
             (Some(t), Some(now)) if t.kind == guided::Kind::Poise => Some(t.tick(now)),
@@ -561,9 +579,25 @@ fn poise_body_marked(
         // With every view off, core's words go under the table (#1863).
         under: !view.contains(&true),
     };
-    // A take that is done (no test on the Bench and no sound coming in,
-    // Trevor on #1622): no more stops will come.
-    let unfitted = poise::unfitted_text(poise::reading_angles(readings), done);
+    // A test under way says how many of its own stops fit the wave (5 of
+    // 8, 7 of 12, 9 of 16); one ended, or a take that is done (no test on
+    // the Bench and no sound coming in, Trevor on #1622), the gap its stops
+    // leave round the dial, where one is over 180° (Hugh 171 on #3062).
+    // Before a test, the next one's: the count Stops sets.
+    let count = super::poise_stops::next(ui.ctx());
+    let unfitted = match test {
+        Some(t) if t.readings.is_none() => {
+            let stops: Vec<_> = t.order().iter().map(|p| p.core()).collect();
+            poise::pending_text_for(&stops)
+        }
+        Some(_) => poise::reading_unfitted_text(readings, true),
+        None if readings.is_empty() => {
+            let next = guided::Test::poise_of(count);
+            let stops: Vec<_> = next.order().iter().map(|p| p.core()).collect();
+            poise::pending_text_for(&stops)
+        }
+        None => poise::reading_unfitted_text(readings, done),
+    };
     let pressed = std::cell::Cell::new(None);
     // The other test's fit and mean, where one is set against this.
     let second = compared.map(|c| Second {
@@ -622,7 +656,7 @@ fn poise_body_marked(
         (test, phase, live, amp_now),
         info,
         &test_body::Parts {
-            about: about_text_in(settle_s, measure_s, ready, names),
+            about: about_text_in(settle_s, measure_s, ready, names, count),
             table: compared.map(|_| &two_table as &dyn Fn(&mut egui::Ui)),
             kept: shown.then_some(&kept_table as &dyn Fn(&mut egui::Ui)),
             result: &picture,
@@ -984,7 +1018,7 @@ fn picture_room(ui: &egui::Ui, bottom: f32) -> f32 {
 /// ([`about_text_in`]).
 #[cfg(test)]
 fn about_text(settle_s: f64, measure_s: f64, ready: bool) -> String {
-    about_text_in(settle_s, measure_s, ready, super::position::Names::Crown)
+    about_text_in(settle_s, measure_s, ready, super::position::Names::Crown, 8)
 }
 
 /// [`about_text`] with where the test begins and what each step names
@@ -996,6 +1030,7 @@ fn about_text_in(
     measure_s: f64,
     ready: bool,
     names: super::position::Names,
+    count: usize,
 ) -> String {
     let from = help::poise_first_stop(names);
     let turn = help::poise_turn(names);
@@ -1004,15 +1039,27 @@ fn about_text_in(
     } else {
         "New Test"
     };
+    // The test Stops sets (#3062, step A2): its count, its step and when
+    // its wave is fitted, core's.
+    let stops: Vec<_> = timegrapher_core::stop::Stop::poise(count)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|s| s.position())
+        .collect();
+    let fitted = poise::fitted_once(&stops).unwrap_or(poise::MIN_SHOWN);
+    let how_many = match count {
+        8 => "eight".to_string(),
+        n => n.to_string(),
+    };
+    let step = guided::poise_step(count);
     format!(
-        "{lead} leads you through the eight upright positions, 45° apart, from {from}, \
-         turning the watch the same way round each time:\n\
+        "{lead} leads you through the {how_many} upright positions, {step}° apart, from \
+         {from}, turning the watch the same way round each time:\n\
          1. It says {turn}.\n\
          2. It lets the watch settle {settle}.\n\
          3. It measures it for {measure} and fills in its row.\n\
-         The wave is fitted once {} positions are in. After the eighth the test ends by \
+         The wave is fitted once {fitted} positions are in. After the last the test ends by \
          itself and keeps the take.",
-        poise::MIN_SHOWN,
         settle = timegrapher_core::figure_text::duration_text(settle_s),
         measure = timegrapher_core::figure_text::duration_text(measure_s),
     )
@@ -1085,7 +1132,7 @@ fn two_words(ui: &mut egui::Ui, fit: Option<&PoiseFit>, second: &Second<'_>, unf
     };
     let other = match &second.fit {
         Some(f) => f.wave_line(),
-        None => poise::unfitted_text(poise::reading_angles(second.readings), true),
+        None => poise::reading_unfitted_text(second.readings, true),
     };
     let lines = if second.compared.this_full {
         [(other, false), (this, true)]
@@ -1270,6 +1317,13 @@ fn plot_hours(
                 ink,
             );
         }
+    }
+    // A dial stop being read, between the hours named: its own name, lit.
+    if let Some((deg, name)) = lit.and_then(|d| Some((d, dial_stop_name(d, names)?))) {
+        let at = egui::pos2(x(deg), area.bottom() + 4.0);
+        let galley = painter.layout_no_wrap(name.to_owned(), small, ON_TEAL);
+        let min = egui::Align2::CENTER_TOP.anchor_size(at, galley.size()).min;
+        crate::position_lanes::lit_galley(painter, min, galley, pal);
     }
 }
 
@@ -1527,13 +1581,14 @@ fn poise_help(ctx: &egui::Context) -> &'static [&'static str] {
 
 /// New Test's hover on the Dynamic Poise pane: where the test begins, in
 /// the position names chosen (#1994): "9H at the top", or "3 Down (3D)"
-/// in Hour Down, which has no H.
-fn poise_new_test_hint(names: super::position::Names) -> String {
+/// in Hour Down, which has no H. The step and count are the Stops picked.
+fn poise_new_test_hint(names: super::position::Names, count: u8) -> String {
     let first = help::poise_first_stop(names);
+    let step = guided::poise_step(count.into());
     format!(
         "Set a Dynamic Poise Test up on a clear Bench, then press Start Test on the Listen \
-         card. It begins at {first} and turns the watch 45° at a time through the eight \
-         upright positions."
+         card. It begins at {first} and turns the watch {step}° at a time through the \
+         {count} upright positions."
     )
 }
 
@@ -2177,7 +2232,7 @@ mod tests {
     #[test]
     fn the_about_text_names_no_h_in_hour_down() {
         use super::super::position::Names;
-        let down = about_text_in(20.0, 60.0, false, Names::HourDown);
+        let down = about_text_in(20.0, 60.0, false, Names::HourDown, 8);
         assert!(!has_h_code(&down), "{down}");
         assert!(down.contains("from 3 Down (3D), turning"), "{down}");
         assert!(
@@ -2185,11 +2240,63 @@ mod tests {
             "{down}"
         );
         assert_eq!(
-            about_text_in(20.0, 60.0, false, Names::Crown),
+            about_text_in(20.0, 60.0, false, Names::Crown, 8),
             about_text(20.0, 60.0, false)
         );
         let start = case_texts_in(&Case::new([true; 3], None), Names::HourDown);
         assert!(!start.iter().any(|t| has_h_code(t)), "{start:?}");
+    }
+
+    /// Before a test of 12 or 16 Stops, the about text gives that count,
+    /// its step and the count core fits the wave at; 8 reads as before
+    /// (Walter 212, Vernon 291 on #3148).
+    #[test]
+    fn the_about_text_follows_the_stops_picked() {
+        use super::super::position::Names;
+        for (count, words) in [
+            (
+                12,
+                [
+                    "the 12 upright positions, 30° apart",
+                    "fitted once 7 positions",
+                ],
+            ),
+            (
+                16,
+                [
+                    "the 16 upright positions, 22.5° apart",
+                    "fitted once 9 positions",
+                ],
+            ),
+            (
+                8,
+                [
+                    "the eight upright positions, 45° apart",
+                    "fitted once 5 positions",
+                ],
+            ),
+        ] {
+            let about = about_text_in(20.0, 60.0, false, Names::Crown, count);
+            for w in words {
+                assert!(about.contains(w), "{count}: {w}: {about}");
+            }
+            assert!(about.contains("After the last the test ends"), "{about}");
+        }
+    }
+
+    /// New Test's hover gives the Stops picked: their step and count
+    /// (Vernon 291's mutant on #3148).
+    #[test]
+    fn new_tests_hover_follows_the_stops_picked() {
+        use super::super::position::Names;
+        for (count, words) in [
+            (12, "30° at a time through the 12 upright positions"),
+            (16, "22.5° at a time through the 16 upright positions"),
+            (8, "45° at a time through the 8 upright positions"),
+        ] {
+            let hint = poise_new_test_hint(Names::Crown, count);
+            assert!(hint.contains(words), "{count}: {hint}");
+        }
     }
 
     /// The pane's "?" follows the Position Names the window holds
@@ -2208,17 +2315,17 @@ mod tests {
         set_names(&ctx, Names::HourDown);
         assert_eq!(
             step(poise_help(&ctx)),
-            "2. Turn the watch the same way round each time, from 3 Down (3D): 3D, 1:30D, \
+            "2. With 8 Stops, turn the watch the same way round each time, from 3 Down (3D): 3D, 1:30D, \
              12D, 10:30D, 9D, 7:30D, 6D and 4:30D."
         );
         assert!(step(poise_help(&ctx)).starts_with(&format!(
-            "2. Turn the watch the same way round each time, from {}:",
+            "2. With 8 Stops, turn the watch the same way round each time, from {}:",
             super::super::position::Position::CrownDown.label_in(Names::HourDown)
         )));
         set_names(&ctx, Names::Crown);
         assert_eq!(
             step(poise_help(&ctx)),
-            "2. Turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
+            "2. With 8 Stops, turn the watch the same way round each time, from 9H at the top: 9H, 7H30, \
              6H, 4H30, 3H, 1H30, 12H and 10H30."
         );
     }

@@ -66,6 +66,11 @@ pub(crate) const WIND_WRITE_DEG: f64 = 15.0;
 /// torque off. Provisional: set from the sag log of the next bench session
 /// (Norm 186, #3080) and never tuned after.
 pub(crate) const WIND_AGREE_DEG: f64 = 5.0;
+/// The longest wall-clock gap over which a cable wind known as the last
+/// process let the port go is carried to the next open with nothing asked
+/// (Norm 204 on #3143): a chain of CLI commands, or an app test after one,
+/// counts as one session. Set by ruling, never tuned.
+pub(crate) const CARRY_GAP_MAX: Duration = Duration::from_secs(300);
 
 /// How far inside the recorded reach each rotation limit, and each free
 /// jog, must stay, degrees (Norm 192).
@@ -177,6 +182,18 @@ impl Follower {
             || t.mono.saturating_sub(self.last_good) > FOLLOW_GAP_MAX
             || t.wall < self.last_wall
             || t.wall - self.last_wall > FOLLOW_GAP_MAX
+    }
+
+    /// Follow from raw count `raw` at `t`, a reading the caller took and
+    /// knows the stand by (a confirm, Match, the re-check): unless this
+    /// follower stands on that reading now, it starts again there. A read
+    /// too fast to follow (dropped) leaves it on the one before, which the
+    /// stand no longer reads (#3157).
+    pub(crate) fn stand_on(&mut self, raw: u16, t: impl Into<Stamp>) {
+        let t = t.into();
+        if self.lapsed(t) || self.last_raw != raw {
+            self.restart(raw, t);
+        }
     }
 
     fn restart(&mut self, raw: u16, t: Stamp) -> Read {

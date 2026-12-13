@@ -412,16 +412,13 @@ fn start_plan_is_greyed_saying_a_plan_needs_a_stand() {
     let stand: StandId =
         serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap();
     app.station_mut().stand = Some(stand);
-    // The spec's five steps hold 12 poise stops, which this build doesn't
-    // run yet (A2); it runs their Run Down (A5).
+    // The spec's five steps hold 12 poise stops, which run since #3062
+    // step A2, and their Run Down (A5): with a stand picked, the next
+    // reason is that it isn't set up yet (#3107).
     assert_eq!(
         app.start_plan_why_not().as_deref(),
-        Some(
-            "This build runs Positions Test, Hold a Position, Run Down and 8-stop Dynamic Poise \
-             steps. 12 or 16 stops come in a later build"
-        )
+        Some(words::STAND_NOT_SET_UP)
     );
-    assert_eq!(app.start_plan_why_not().as_deref(), Some(plan_run::NOT_YET));
 }
 
 #[test]

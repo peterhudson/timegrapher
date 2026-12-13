@@ -444,6 +444,15 @@ pub(crate) struct Angles {
 /// dial down, else from 9D with the tilt reversed, since turned half
 /// round the same tilt faces the other way (math ruling on #3030).
 pub(crate) fn ways(p: Position) -> Vec<Angles> {
+    // Typed angles are held as typed, the one way (#3062, A1d2): never
+    // taken for lying flat because they have no hour at the top.
+    if let Position::Typed(t) = p {
+        let (tilt_deg, rotation_deg) = t.angles();
+        return vec![Angles {
+            tilt_deg,
+            rotation_deg,
+        }];
+    }
     match p.top_deg() {
         Some(top) => vec![upright(top)],
         None => {

@@ -112,8 +112,13 @@ impl PositionNames {
 /// The hour at the top of an upright position, in quarter hours from 12
 /// (0 to 47); none lying flat.
 pub(crate) fn top_quarters(p: Position) -> Option<usize> {
-    p.top_deg()
-        .map(|deg| (deg / (360.0 / QUARTERS as f64)).round() as usize % QUARTERS)
+    p.top_deg().map(quarters_of)
+}
+
+/// The quarter hour nearest `deg`, degrees clockwise from 12H, counted
+/// from 12 (0 to 47).
+pub(crate) fn quarters_of(deg: f64) -> usize {
+    (deg.rem_euclid(360.0) / (360.0 / QUARTERS as f64)).round() as usize % QUARTERS
 }
 
 /// The quarter hour at the bottom when `quarters` is at the top.
@@ -174,6 +179,33 @@ pub(crate) fn quarter_code(quarters: usize) -> String {
     }
 }
 
+/// A [`Position::Dial`] stop's fixed texts, as a position's are fixed:
+/// its code ([`quarter_code`], "12H45"), its name ("12:45 Up") and its
+/// description ("12:45 up"). Made once, from the one naming rule.
+pub(crate) struct DialTexts {
+    pub(crate) code: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) description: &'static str,
+}
+
+/// [`DialTexts`] of the dial stop `q`.
+pub(crate) fn dial_texts(q: crate::session::Quarters) -> &'static DialTexts {
+    static TEXTS: std::sync::OnceLock<Vec<DialTexts>> = std::sync::OnceLock::new();
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    &TEXTS.get_or_init(|| {
+        (0..QUARTERS)
+            .map(|q| {
+                let name = format!("{} Up", clock_quarter(q));
+                DialTexts {
+                    code: leak(quarter_code(q)),
+                    description: leak(name.to_lowercase()),
+                    name: leak(name),
+                }
+            })
+            .collect()
+    })[q.get()]
+}
+
 /// The pendant names of the four crown positions: the pendant is where
 /// the crown is.
 fn pendant(p: Position) -> Option<(&'static str, &'static str)> {
@@ -208,7 +240,11 @@ impl Position {
 
     /// The short name in `names`: "CU", "3H", "9D", "PU"; "1H30" or
     /// "7:30D" for a 45° stop; "DU" or (Hour Up) "CH" lying flat.
+    /// Typed angles' own name in every choice.
     pub fn short_in(self, names: PositionNames) -> String {
+        if self.is_typed() {
+            return self.common().to_string();
+        }
         match names {
             PositionNames::Crown => self.common().to_string(),
             PositionNames::HourUp => self.code().to_string(),
@@ -239,8 +275,10 @@ impl Position {
     /// The label as the app and the text report show it in `names`: the
     /// words with the short name, "9 Down (9D)". Crown keeps
     /// [`Position::display_label`], "Crown Up (CU, 3H)", as before.
+    /// Typed angles' own name in every choice.
     pub fn label_in(self, names: PositionNames) -> String {
         match names {
+            _ if self.is_typed() => self.display_label(),
             PositionNames::Crown => self.display_label(),
             n => format!("{} ({})", self.words_in(n), self.short_in(n)),
         }
@@ -445,12 +483,10 @@ pub(crate) fn parse_quarters(k: &str) -> Option<usize> {
 }
 
 /// The position an hour name gives ([`parse_quarters`]), "9D", "7:30
-/// down" or "3 up": none for an hour no position has at its top.
+/// down", "3 up", or a dial stop's (#3062, Hugh 151), "12H45", "1 up",
+/// "6:45d" ([`Position::at_quarters`]).
 pub(crate) fn parse_hour(k: &str) -> Option<Position> {
-    let q = parse_quarters(k)?;
-    Position::TEN
-        .into_iter()
-        .find(|p| top_quarters(*p) == Some(q))
+    parse_quarters(k).map(Position::at_quarters)
 }
 
 #[cfg(test)]

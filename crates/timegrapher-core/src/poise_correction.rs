@@ -1100,6 +1100,15 @@ impl Correction {
         out
     }
 
+    /// The distinct upright angles of each test it sets side by side.
+    fn tests_positions(&self) -> Vec<usize> {
+        [Some(self.before), Some(self.after), self.later]
+            .into_iter()
+            .flatten()
+            .map(|s| s.positions)
+            .collect()
+    }
+
     fn no_share_text(&self, why: NoShare) -> String {
         let lead = CANT_SAY_HOW;
         match why {
@@ -1112,10 +1121,18 @@ impl Correction {
                             Test::After => self.after.positions,
                             Test::Later => self.later.map_or(0, |s| s.positions),
                         };
-                        format!(
-                            "{lead}: {name} has {n} upright positions, and it needs \
-                             {MIN_SHOWN}."
-                        )
+                        if poise_compare::gapped(n) {
+                            format!(
+                                "{lead}: {name} has a gap over {g}° round the dial, and it \
+                                 needs every gap {g}° or less.",
+                                g = poise_compare::gap_limit()
+                            )
+                        } else {
+                            format!(
+                                "{lead}: {name} has {n} upright positions, and it needs \
+                                 {MIN_SHOWN}."
+                            )
+                        }
                     }
                     Lacks::Amplitude => format!("{lead}: in {name} a position has no amplitude."),
                     Lacks::RateSe => format!("{lead}: in {name} a position's rate has no ±."),
@@ -1137,7 +1154,8 @@ impl Correction {
             NoShare::WindStates => "Re-test at the same wind as the first test.".into(),
             NoShare::Scatter { .. } => format!(
                 "{lead}: the positions scatter more than their ± allow, so what the trial did \
-                 can't be measured. Eight positions in each test can show why."
+                 can't be measured.{}",
+                poise_compare::scatter_hint(&self.tests_positions())
             ),
         }
     }

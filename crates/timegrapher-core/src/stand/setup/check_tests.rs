@@ -676,7 +676,7 @@ fn from_outside_its_limits_only_the_way_back_jogs() {
     let bench = Bench::over(info, Controller::new(Box::new(bus.clone())), &p);
     let mut s = SetUp::on(bench, id(), p.clone());
     assert_eq!(
-        s.jog(Role::Rotation, -15.0),
+        s.jog(Role::Rotation, -1.0),
         Err(
             "that way takes the rotation further from its limits: press Clockwise to bring it \
              back between them"
@@ -684,7 +684,8 @@ fn from_outside_its_limits_only_the_way_back_jogs() {
         )
     );
     assert_eq!(position(&bus, HIGH), hand, "nothing moved");
-    assert_eq!(s.jog(Role::Rotation, 15.0), Ok(true));
+    // Its cable wind isn't known: a guarded step back (Norm 201).
+    assert_eq!(s.jog(Role::Rotation, 1.0), Ok(true));
 }
 
 #[test]

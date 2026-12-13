@@ -126,6 +126,40 @@ fn answers_that_give_no_roles_say_why_and_keep_nothing() {
     assert!(s.fault.as_deref().unwrap().contains("bus ID 1 didn't move"));
 }
 
+/// Walter 211 on #3145: a jog's stall on Motors (a not-known recovery)
+/// says why, but leaves the answers open: only Motors' own move refused
+/// waits for Move Them Again.
+#[test]
+fn a_jogs_stall_on_motors_leaves_the_answers() {
+    let (mut s, asked, answer) = opened();
+    answer.send(Answer::Done(Ok(()))).unwrap();
+    s.poll();
+    asks(&asked);
+    s.ask(
+        Ask::Hold {
+            role: Role::Rotation,
+            step_deg: 1.0,
+            speed: Speed::Slow,
+        },
+        Busy::Jogging,
+    );
+    answer
+        .send(Answer::Done(Err(
+            "it stopped: the tilt cable may be taut".into()
+        )))
+        .unwrap();
+    s.poll();
+    assert!(s.fault.is_some());
+    assert!(!s.refused(), "the answers stay open");
+    // Motors' own move refused does wait.
+    s.show(0);
+    answer
+        .send(Answer::Done(Err("servo on bus ID 1 didn't answer".into())))
+        .unwrap();
+    s.poll();
+    assert!(s.refused());
+}
+
 #[test]
 fn the_sheet_fits_a_short_window() {
     let ctx = themed();

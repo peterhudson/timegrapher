@@ -45,11 +45,7 @@ impl PoiseMeans {
     /// the figure shown (Norm 134 on #2877).
     pub fn of(readings: &[Reading]) -> PoiseMeans {
         let t = guided::table(readings, guided::Kind::Poise);
-        let over: Vec<_> = guided::Kind::Poise
-            .order()
-            .iter()
-            .map(|p| p.core())
-            .collect();
+        let over: Vec<_> = t.order.iter().map(|p| p.core()).collect();
         let figures = timegrapher_core::text_report::figures(readings);
         let ix = timegrapher_core::session::sourced_indices_over(None, &figures, &over);
         let count = |kind| timegrapher_core::session::group_count(&ix.positions, kind, None);

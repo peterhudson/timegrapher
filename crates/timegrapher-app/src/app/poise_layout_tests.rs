@@ -433,3 +433,58 @@ fn the_pictures_stay_put_when_the_heavy_spot_row_comes() {
         top(&after)
     );
 }
+
+/// Two 12 stop tests set against each other: the compare table is over
+/// their 12 stops, each named once, 8H among them, not the eight
+/// (#3062 step A2; Vernon 291's mutant on #3148).
+#[test]
+fn two_twelve_stop_tests_compare_over_their_twelve_stops() {
+    let one = three_stops().remove(0);
+    let twelve: Vec<Reading> = timegrapher_core::stop::Stop::poise(12)
+        .expect("12 stops")
+        .iter()
+        .filter_map(|s| s.position())
+        .map(|position| {
+            let a = position.top_deg().unwrap_or_default();
+            let mut r = one.clone();
+            r.position = position;
+            r.measurement.rate_s_per_day = Some(5.0 + 20.0 * (a - 90.0).to_radians().cos());
+            r
+        })
+        .collect();
+    assert_eq!(twelve.len(), 12);
+    let names = super::super::position::Names::default();
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let mut shapes = Vec::new();
+    for _ in 0..2 {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(1400.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                poise_compare::compare_table(ui, [&twelve, &twelve]);
+            });
+        });
+        shapes = out.shapes.into_iter().map(|c| c.shape).collect();
+    }
+    let t = texts(&shapes);
+    let rows: Vec<String> = twelve
+        .iter()
+        .map(|r| guided::Kind::Poise.shown_row(&guided::Kind::Poise.row_label(r.position), names))
+        .collect();
+    assert!(rows.iter().any(|r| r.contains("(8H)")), "{rows:?}");
+    for row in &rows {
+        let n = t.iter().filter(|(s, _, _)| s == row).count();
+        assert_eq!(
+            n,
+            1,
+            "{row}: {:?}",
+            t.iter().map(|x| &x.0).collect::<Vec<_>>()
+        );
+    }
+}

@@ -107,10 +107,7 @@ impl TimegrapherApp {
         // are left out.
         let list: Vec<CorePosition> = match self.bench.test.positions_list {
             guided::List::Mine => (self.my_list.stops.iter())
-                .filter_map(|s| match s {
-                    timegrapher_core::stop::Stop::Position(p) => Some(*p),
-                    _ => None,
-                })
+                .filter_map(timegrapher_core::stop::Stop::named)
                 .collect(),
             l => l.order().iter().map(|q| q.core()).collect(),
         };
@@ -123,11 +120,7 @@ impl TimegrapherApp {
     /// `None` for a run in one position, whose track is the session's
     /// (Walter 203 on #3114).
     pub(super) fn reserve_cycle_track(&self) -> Option<Vec<(f64, f64, Position)>> {
-        let t = self.bench.test.reserve.as_ref()?;
-        let visits = match t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
-            Some(c) => &c.visits[..],
-            None => t.cycle.as_ref()?.visits(),
-        };
+        let visits = self.reserve_visits()?;
         let end = self.latest_s();
         let track = visits
             .iter()
@@ -137,6 +130,17 @@ impl TimegrapherApp {
             })
             .collect();
         Some(track)
+    }
+
+    /// The visits of the run-down on the bench turned through positions
+    /// on a stand, audio seconds of its take: its kept results' once it
+    /// has them, else its cycle's so far. `None` for any other take.
+    pub(super) fn reserve_visits(&self) -> Option<&[timegrapher_core::power_reserve::Visit]> {
+        let t = self.bench.test.reserve.as_ref()?;
+        match t.results.as_ref().and_then(|r| r.cycle.as_ref()) {
+            Some(c) => Some(&c.visits[..]),
+            None => Some(t.cycle.as_ref()?.visits()),
+        }
     }
 
     /// The position the stand turns the watch to before a run begins, in
@@ -161,12 +165,10 @@ impl TimegrapherApp {
             return None;
         }
         let stops = &self.my_list.stops;
-        let named = stops
-            .iter()
-            .any(|s| matches!(s, timegrapher_core::stop::Stop::Position(_)));
+        let named = stops.iter().any(|s| s.named().is_some());
         let left = stops
             .iter()
-            .filter(|s| !matches!(s, timegrapher_core::stop::Stop::Position(_)))
+            .filter(|s| s.named().is_none())
             .map(|s| s.short_in(self.position_names))
             .collect();
         Some((left, named))

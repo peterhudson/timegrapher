@@ -148,7 +148,7 @@ pub fn sourced_indices_over(
     };
     let all = |_: Position| true;
     let vert = |p: Position| p.is_vertical();
-    let hor = |p: Position| !p.is_vertical();
+    let hor = |p: Position| p.is_horizontal();
     use crate::steadiness::SeriesKind::{Amplitude, BeatError, Rate};
     let xh = group_mean(&positions, Rate, Some(PositionGroup::Horizontal));
     let xv = group_mean(&positions, Rate, Some(PositionGroup::Vertical));
@@ -265,20 +265,32 @@ pub fn largest_beat_error(positions: &[PositionValue]) -> Option<LargestBeatErro
 }
 
 /// Horizontal (dial up and down) or vertical (crown or any upright
-/// stop): the split a watchmaker reads a Positions Test by.
+/// stop): the split a watchmaker reads a Positions Test by. Typed angles
+/// of My List are in neither: they are a group of their own, drawn after
+/// the two with no mean of their own (#3062, step A1d2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PositionGroup {
     Horizontal,
     Vertical,
+    Typed,
 }
 
 impl PositionGroup {
-    pub fn of(p: Position) -> Self {
-        if p.is_vertical() {
-            PositionGroup::Vertical
-        } else {
-            PositionGroup::Horizontal
+    /// Every group, in the order the charts draw their lanes.
+    pub const ALL: [PositionGroup; 3] = [
+        PositionGroup::Horizontal,
+        PositionGroup::Vertical,
+        PositionGroup::Typed,
+    ];
+
+    /// Whether `p` is in the group: typed angles are in neither
+    /// Horizontal nor Vertical ([`Position::Typed`]).
+    pub fn holds(self, p: Position) -> bool {
+        match self {
+            PositionGroup::Horizontal => p.is_horizontal(),
+            PositionGroup::Vertical => p.is_vertical(),
+            PositionGroup::Typed => p.is_typed(),
         }
     }
 
@@ -287,6 +299,7 @@ impl PositionGroup {
         match self {
             PositionGroup::Horizontal => "Horizontal",
             PositionGroup::Vertical => "Vertical",
+            PositionGroup::Typed => "Typed",
         }
     }
 }
@@ -338,7 +351,7 @@ fn group_values(
     group: Option<PositionGroup>,
 ) -> Option<Vec<f64>> {
     use crate::steadiness::SeriesKind;
-    let inside = |v: &PositionValue| group.is_none_or(|g| PositionGroup::of(v.position) == g);
+    let inside = |v: &PositionValue| group.is_none_or(|g| g.holds(v.position));
     let kept = positions.iter().filter(|v| inside(v));
     match kind {
         SeriesKind::Rate => Some(kept.filter_map(|v| v.rate_s_per_day).collect()),

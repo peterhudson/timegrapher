@@ -39,10 +39,11 @@ impl FreeMarks {
             .map(|e| (e.0, e.1))
     }
 
-    /// Whether any upright stop, Dynamic Poise's, is settling or ended in
-    /// its Settle: its table shows from the first mark.
+    /// Whether any upright stop, Dynamic Poise's (a dial stop of 12 or 16
+    /// too, #3062 step A2), is settling or ended in its Settle: its table
+    /// shows from the first mark.
     pub(crate) fn upright_marked(&self) -> bool {
-        let upright = |p: &session::Position| session::Position::UPRIGHT.contains(p);
+        let upright = |p: &session::Position| p.top_deg().is_some();
         self.settling.is_some_and(|(p, _)| upright(&p)) || self.ended.iter().any(|e| upright(&e.2))
     }
 

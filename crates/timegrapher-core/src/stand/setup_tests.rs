@@ -6,6 +6,7 @@
 use std::fs;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::stand::controller::Controller;
@@ -77,6 +78,37 @@ const PROTOTYPE: Roles = Roles {
     tilt: LOW,
 };
 
+/// The let-go of a held jog, driven by what the bus shows, not by the
+/// wall clock (#3138): a thread watches servo `id` and sets `stop` once
+/// `ready` holds for its position, then after `after`. A hold's delay
+/// starts only once its first jog has returned, so a let-go timed from
+/// its own start raced a loaded runner. If `ready` never holds, it lets
+/// go after a long wait, so a broken hold fails its test, never hangs.
+fn let_go_when(
+    bus: &SharedSim,
+    id: u8,
+    ready: impl Fn(u16) -> bool + Send + 'static,
+    after: Duration,
+) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let later = Arc::clone(&stop);
+    let bus = bus.clone();
+    let let_go = std::thread::spawn(move || {
+        let since = Instant::now();
+        while !ready(position(&bus, id)) && since.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(after);
+        later.store(true, Ordering::Relaxed);
+    });
+    (stop, let_go)
+}
+
+/// Counts in one tick of a held jog at [`Speed::Fast`].
+fn fast_tick() -> u16 {
+    crate::stand::geometry::counts_of(Speed::Fast.tick_deg()).round() as u16
+}
+
 #[test]
 fn the_roles_come_from_what_each_servo_did() {
     use Did::*;
@@ -128,9 +160,12 @@ fn a_jog_waits_for_the_roles_then_goes_the_way_the_user_sees() {
     assert_eq!(position(&bus, HIGH), 2048, "nothing moved");
     s.keep_roles(PROTOTYPE).unwrap();
     assert_eq!(s.kept_roles(), Some(PROTOTYPE));
-    // Not checked yet: rising counts are clockwise.
-    assert!(s.jog(Role::Rotation, 5.0).unwrap());
-    assert_eq!(position(&bus, HIGH), 2048 + 57);
+    // Not checked yet: rising counts are clockwise. No zero kept, so
+    // the rotation's cable wind isn't known: a step of 1° at most
+    // (Norm 202, #3147).
+    assert!(s.jog(Role::Rotation, 5.0).is_err(), "guarded before Match");
+    assert!(s.jog(Role::Rotation, 1.0).unwrap());
+    assert_eq!(position(&bus, HIGH), 2048 + 11);
     assert_eq!(position(&bus, LOW), 2048, "the tilt servo never moved");
     // A servo Check found reversed jogs down its counts for the same
     // button.
@@ -185,7 +220,8 @@ fn match_keeps_where_each_servo_reads_as_its_zero() {
     let (bus, mut s) = set_up([300, 3900], &p);
     assert!(s.matched().is_err(), "Motors first");
     s.keep_roles(PROTOTYPE).unwrap();
-    s.jog(Role::Rotation, 15.0).unwrap();
+    // Guarded before Match (#3147): steps of 1° at most.
+    s.jog(Role::Rotation, 1.0).unwrap();
     s.matched().unwrap();
     let kept = &StandStore::load_from(&p).unwrap().stands[0];
     assert_eq!(kept.rotation.zero, Some(position(&bus, HIGH)));
@@ -209,8 +245,10 @@ fn a_short_press_makes_one_step() {
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
     let stop = AtomicBool::new(true);
-    s.hold(Role::Rotation, -1.0, Speed::Fast, &stop).unwrap();
-    assert_eq!(position(&bus, HIGH), 2048 - 11);
+    // On the tilt: the rotation's jogs before Match are guarded, at Slow
+    // only (#3147).
+    s.hold(Role::Tilt, -1.0, Speed::Fast, &stop).unwrap();
+    assert_eq!(position(&bus, LOW), 2048 - 11);
 }
 
 #[test]
@@ -218,17 +256,15 @@ fn a_held_jog_moves_on_until_let_go() {
     let p = scratch("hold");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    let stop = Arc::new(AtomicBool::new(false));
-    let later = Arc::clone(&stop);
-    let let_go = std::thread::spawn(move || {
-        std::thread::sleep(HOLD_DELAY + HOLD_TICK * 3);
-        later.store(true, Ordering::Relaxed);
-    });
-    s.hold(Role::Rotation, 0.1, Speed::Fast, &stop).unwrap();
+    let tick = fast_tick();
+    // Let go once the bus shows two ticks past the 0.1° step: counted
+    // ticks, not wall time (#3138).
+    // On the tilt: the rotation's jogs before Match are guarded (#3147).
+    let (stop, let_go) = let_go_when(&bus, LOW, move |at| at > 2048 + 2 * tick, Duration::ZERO);
+    s.hold(Role::Tilt, 0.1, Speed::Fast, &stop).unwrap();
     let_go.join().unwrap();
-    let moved = position(&bus, HIGH) - 2048;
+    let moved = position(&bus, LOW) - 2048;
     // One 0.1° step, then ticks of 4° until let go: a few ticks at most.
-    let tick = crate::stand::geometry::counts_of(Speed::Fast.tick_deg()).round() as u16;
     assert!(moved > tick, "kept moving after the first step: {moved}");
     assert!(moved < 10 * tick, "stopped when let go: {moved}");
     assert!(torque_off(&bus));
@@ -250,7 +286,9 @@ fn a_held_jog_stops_at_a_limit() {
     .unwrap();
     s.bench.reload(&p);
     let stop = AtomicBool::new(false);
-    s.hold(Role::Rotation, 1.0, Speed::Fast, &stop).unwrap();
+    // No cable wind is kept: the rotation's held jog is guarded, at Slow
+    // (Norm 201).
+    s.hold(Role::Rotation, 1.0, Speed::Slow, &stop).unwrap();
     let at = position(&bus, HIGH);
     assert_eq!(at, 2048 + 23, "stopped at the limit, never past it");
 }
@@ -261,7 +299,10 @@ fn a_held_jog_that_would_pass_the_seam_is_refused() {
     let (bus, mut s) = set_up([2048, 4090], &p);
     s.keep_roles(PROTOTYPE).unwrap();
     let stop = AtomicBool::new(false);
-    assert!(s.hold(Role::Rotation, 1.0, Speed::Fast, &stop).is_err());
+    // At Slow: before Match the rotation's held jog is guarded (#3147),
+    // so Fast would be refused for that, not for the seam.
+    let e = s.hold(Role::Rotation, 1.0, Speed::Slow, &stop).unwrap_err();
+    assert!(e.contains("encoder's seam"), "{e}");
     assert!(position(&bus, HIGH) <= 4095);
     assert!(torque_off(&bus));
 }
@@ -317,15 +358,13 @@ fn a_press_let_go_before_the_hold_delay_makes_one_step() {
     let p = scratch("delay");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    let stop = Arc::new(AtomicBool::new(false));
-    let later = Arc::clone(&stop);
-    let let_go = std::thread::spawn(move || {
-        std::thread::sleep(HOLD_DELAY / 2);
-        later.store(true, Ordering::Relaxed);
-    });
-    s.hold(Role::Rotation, 1.0, Speed::Fast, &stop).unwrap();
+    // Let go a quarter of the delay after the bus shows the first step,
+    // which is when the hold's delay starts (#3138).
+    // On the tilt: the rotation's jogs before Match are guarded (#3147).
+    let (stop, let_go) = let_go_when(&bus, LOW, |at| at != 2048, HOLD_DELAY / 4);
+    s.hold(Role::Tilt, 1.0, Speed::Fast, &stop).unwrap();
     let_go.join().unwrap();
-    assert_eq!(position(&bus, HIGH), 2048 + 11, "one step, no ticks");
+    assert_eq!(position(&bus, LOW), 2048 + 11, "one step, no ticks");
 }
 
 #[test]
@@ -333,13 +372,49 @@ fn a_held_jog_the_other_way_ticks_on_that_way() {
     let p = scratch("down");
     let (bus, mut s) = set_up([2048, 2048], &p);
     s.keep_roles(PROTOTYPE).unwrap();
-    let stop = Arc::new(AtomicBool::new(false));
-    let later = Arc::clone(&stop);
-    let let_go = std::thread::spawn(move || {
-        std::thread::sleep(HOLD_DELAY + HOLD_TICK * 3);
-        later.store(true, Ordering::Relaxed);
-    });
-    s.hold(Role::Rotation, -1.0, Speed::Fast, &stop).unwrap();
+    let tick = fast_tick();
+    // Let go once the bus shows two ticks below the first step (#3138).
+    // On the tilt: the rotation's jogs before Match are guarded (#3147).
+    let (stop, let_go) = let_go_when(&bus, LOW, move |at| at < 2048 - 11 - tick, Duration::ZERO);
+    s.hold(Role::Tilt, -1.0, Speed::Fast, &stop).unwrap();
     let_go.join().unwrap();
-    assert!(position(&bus, HIGH) < 2048 - 11, "on below the first step");
+    assert!(position(&bus, LOW) < 2048 - 11, "on below the first step");
+}
+
+/// Norm 202, #3147: before the first Match no zero is kept, so nothing of
+/// the rotation's cable wind is known. Its jogs are guarded as when a
+/// kept wind is lost: Slow only, steps of 1° at most, and a step into a
+/// taut cable stops with the torque off. The tilt winds no cable round a
+/// part and isn't guarded.
+#[test]
+fn before_the_first_match_the_rotation_jogs_guarded() {
+    use crate::stand::bench::STALLED_WORDS;
+    let p = scratch("first-guarded");
+    let (bus, mut s) = set_up([2048, 2048], &p);
+    s.keep_roles(PROTOTYPE).unwrap();
+    assert!(s.guarded(Role::Rotation));
+    assert!(!s.guarded(Role::Tilt));
+    let stop = AtomicBool::new(true);
+    for speed in [Speed::Medium, Speed::Fast] {
+        let e = s.hold(Role::Rotation, 1.0, speed, &stop).unwrap_err();
+        assert!(e.contains("Slow only"), "{e}");
+    }
+    assert!(s
+        .jog(Role::Rotation, 15.0)
+        .unwrap_err()
+        .contains("at most 1°"));
+    assert_eq!(position(&bus, HIGH), 2048, "nothing moved");
+    // A tilt cable taut half a degree on: the step stops, torque off.
+    bus.bus().set_cable_stop(HIGH, 2048 + 6, 1);
+    assert_eq!(s.jog(Role::Rotation, 1.0).unwrap_err(), STALLED_WORDS);
+    assert!(
+        position(&bus, HIGH) <= 2048 + 6,
+        "never past the taut cable"
+    );
+    assert_eq!(bus.bus().torque_on(HIGH), Some(false), "torque off");
+    // The tilt jogs as before.
+    assert!(s.jog(Role::Tilt, 5.0).unwrap());
+    // Once matched, the wind is known (0 here) and the rotation goes free.
+    s.matched().unwrap();
+    assert!(!s.guarded(Role::Rotation));
 }

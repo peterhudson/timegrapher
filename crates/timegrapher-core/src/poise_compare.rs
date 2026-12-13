@@ -672,7 +672,10 @@ impl Comparison {
         let answer = match self.outcome {
             Outcome::Agree { .. } => "one heavy spot fits both waves".to_string(),
             Outcome::Disagree { .. } => "one heavy spot does not fit both waves".to_string(),
-            Outcome::CantTell { why } => format!("can't compare: {}", cant_tell_short(why)),
+            Outcome::CantTell { why } => format!(
+                "can't compare: {}",
+                cant_tell_short(why, &self.full, &self.low)
+            ),
         };
         [
             ("Heavy spot".into(), place),
@@ -738,9 +741,16 @@ fn disagree_text(amplitude_wave: bool, slope: Option<Slope>, amplitude_se: bool)
 pub const TWO_AMPLITUDES: &str = "Two Amplitudes";
 
 /// Why the comparison can't tell, in a few words after "can't compare: ".
-fn cant_tell_short(why: CantTell) -> String {
+fn cant_tell_short(why: CantTell, full: &Side, low: &Side) -> String {
     match why {
-        CantTell::NoFit { lacks, .. } => match lacks {
+        CantTell::NoFit {
+            wind_h,
+            marked,
+            lacks,
+        } => match lacks {
+            Lacks::Positions if gapped(positions_of(wind_h, marked, full, low)) => {
+                format!("a test has a gap over {}° round the dial", gap_limit())
+            }
             Lacks::Positions => format!("a test has under {MIN_SHOWN} upright positions"),
             Lacks::Amplitude => "a position has no amplitude".into(),
             Lacks::RateSe => "a position's rate has no ±".into(),
@@ -755,6 +765,43 @@ fn cant_tell_short(why: CantTell) -> String {
     }
 }
 
+/// The distinct upright angles of the test of `wind_h` and `marked`,
+/// of `full` and `low`; 0 for neither.
+fn positions_of(wind_h: Option<f64>, marked: Option<Wind>, full: &Side, low: &Side) -> usize {
+    [full, low]
+        .iter()
+        .find(|s| (s.wind_h, s.marked) == (wind_h, marked))
+        .map_or(0, |s| s.positions)
+}
+
+/// Whether a test that lacks [`Lacks::Positions`] with `positions`
+/// distinct angles lacks them for a gap round the dial: it has the
+/// count, so the gap failed (Hugh 171 on #3062; [`poise::covers`]).
+pub(crate) fn gapped(positions: usize) -> bool {
+    positions >= MIN_SHOWN
+}
+
+/// [`poise::MAX_STOP_GAP_DEG`] as the words write it, "180".
+pub(crate) fn gap_limit() -> String {
+    fixed_text(poise::MAX_STOP_GAP_DEG, 0)
+}
+
+/// The positions in a test under which the scatter words ask for an
+/// eight-stop test: [`crate::session::Position::UPRIGHT`]'s count.
+pub const SCATTER_HINT_UNDER: usize = crate::session::Position::UPRIGHT.len();
+
+/// The scatter words' last sentence, " Eight positions in each test can
+/// show why.", only while a test of `positions` has fewer than
+/// [`SCATTER_HINT_UNDER`]: a 12 or 16 stop test already has more (Hugh
+/// 171 on #3062, (e)).
+pub(crate) fn scatter_hint(positions: &[usize]) -> &'static str {
+    if positions.iter().any(|&n| n < SCATTER_HINT_UNDER) {
+        " Eight positions in each test can show why."
+    } else {
+        ""
+    }
+}
+
 fn cant_tell_text(why: CantTell, full: &Side, low: &Side) -> String {
     let lead = "Can't compare the tests";
     match why {
@@ -766,14 +813,19 @@ fn cant_tell_text(why: CantTell, full: &Side, low: &Side) -> String {
             let test = test_name(wind_h, marked);
             match lacks {
                 Lacks::Positions => {
-                    let n = [full, low]
-                        .iter()
-                        .find(|s| (s.wind_h, s.marked) == (wind_h, marked))
-                        .map_or(0, |s| s.positions);
-                    format!(
-                        "{lead}: {test} has {n} upright positions, and a comparison needs \
-                         {MIN_SHOWN}."
-                    )
+                    let n = positions_of(wind_h, marked, full, low);
+                    if gapped(n) {
+                        format!(
+                            "{lead}: {test} has a gap over {g}° round the dial, and a \
+                             comparison needs every gap {g}° or less.",
+                            g = gap_limit()
+                        )
+                    } else {
+                        format!(
+                            "{lead}: {test} has {n} upright positions, and a comparison needs \
+                             {MIN_SHOWN}."
+                        )
+                    }
                 }
                 Lacks::Amplitude => format!("{lead}: in {test} a position has no amplitude."),
                 Lacks::RateSe => format!("{lead}: in {test} a position's rate has no ±."),
@@ -797,7 +849,8 @@ fn cant_tell_text(why: CantTell, full: &Side, low: &Side) -> String {
         ),
         CantTell::Scatter { .. } => format!(
             "{lead}: the positions scatter more than their ± allow, so one heavy spot can't be \
-             tested. Eight positions in each test can show why."
+             tested.{}",
+            scatter_hint(&[full.positions, low.positions])
         ),
     }
 }

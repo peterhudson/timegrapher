@@ -326,3 +326,48 @@ fn turning_over_standing_up_and_laying_flat_each_draw_an_arrow() {
         assert!(heads(&paint((drawn.0, None))).is_empty(), "{drawn:?}");
     }
 }
+
+/// Typed angles' name, as long as Add Angles takes (24 characters),
+/// fills the tile centred and folds onto more lines, every line of it
+/// inside the tile, never cut (Hugh 180).
+#[test]
+fn a_typed_name_of_24_characters_folds_inside_the_tile() {
+    let name = "Crown Up Tilted 30 Right";
+    assert_eq!(name.chars().count(), 24);
+    let core = timegrapher_core::stop::Stop::typed(name, 30.0, 90.0)
+        .ok()
+        .and_then(|s| s.key())
+        .expect("typed angles have a key");
+    let p = Position::of_core(core).expect("an app position");
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut tile = Rect::NOTHING;
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
+        ..Default::default()
+    };
+    let out = ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| tile = draw(ui, (p, None)));
+    });
+    let texts: Vec<(String, Rect, usize)> = out
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            Shape::Text(t) => Some((
+                t.galley.text().to_string(),
+                t.galley.rect.translate(t.pos.to_vec2()),
+                t.galley.rows.len(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    let (text, rect, rows) = &texts[0];
+    assert_eq!(text, name);
+    assert!(*rows > 1, "folds: {rows} line");
+    assert!(tile.contains_rect(*rect), "{rect:?} in {tile:?}");
+    assert!(
+        (rect.center().x - tile.center().x).abs() < 1.0,
+        "{rect:?} centred in {tile:?}"
+    );
+}

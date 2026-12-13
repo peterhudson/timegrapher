@@ -86,9 +86,11 @@ mod pane_room;
 mod pane_view;
 mod paper_strip;
 mod picks;
+mod plan_cut;
 mod plan_run;
 mod plan_sheet;
 mod poise_pane;
+mod poise_stops;
 pub(crate) mod position;
 mod positions_test;
 mod power_reserve_pane;
@@ -618,9 +620,9 @@ impl Pane {
                  against the one just after"
             }
             Pane::DynamicPoise => {
-                "The eight upright positions, 45° apart, settled and measured in turn: the \
-                 once-round wave in the rate as the watch turns, and where the balance's heavy \
-                 spot is"
+                "8, 12 or 16 upright positions evenly round the dial, settled and measured in \
+                 turn: the once-round wave in the rate as the watch turns, and where the \
+                 balance's heavy spot is"
             }
             Pane::Complication => {
                 "One position with a complication off, on, then off again, settled and \
@@ -1618,6 +1620,9 @@ pub struct TimegrapherApp {
     stands: stand_row::Stands,
     /// The test plans kept, app-wide, and the Edit Plan sheet (#3062).
     plans: test_plan_pane::Plans,
+    /// Test Plan runs the app stopped in, found at launch, each asked
+    /// about in turn: Resume or Stop Plan (#3062, A7a).
+    plan_cuts: Vec<plan_cut::PlanCut>,
     /// My List: the Positions Test's own stops, and its sheet (#3062).
     my_list: my_list::MyList,
     /// Set Up the Microphone is open (the first launch).
@@ -1688,6 +1693,7 @@ impl TimegrapherApp {
         app.bench.keeping.kept = kept_sounds(&scratch_dir());
         app.read_library();
         app.plans = test_plan_pane::Plans::at(timegrapher_core::plan::store::path());
+        app.find_plan_cuts();
         app.keep_saved_wavs();
         app.bench.recording.check_pending = app.check_at_start;
         app
@@ -1718,6 +1724,7 @@ impl TimegrapherApp {
             ten_positions: self.bench.test.ten_positions,
             reserve_positions: reserve_cycle::kept(&self.bench.test.reserve_positions),
             positions_list: self.bench.test.positions_list,
+            poise_stops: self.bench.test.poise_stops,
             my_list: self.my_list.kept(),
             positions_measure_s: self.bench.test.guided_measure_s,
             // Drop legacy entries only after their user-catalogue save succeeds.
@@ -1760,6 +1767,7 @@ impl TimegrapherApp {
             ten_positions,
             reserve_positions,
             positions_list,
+            poise_stops,
             my_list,
             custom_calibres,
             recent_calibres,
@@ -1787,12 +1795,8 @@ impl TimegrapherApp {
         (self.listen_at_open, self.bench.test.ten_positions) = (listen_at_open, ten_positions);
         self.bench.test.reserve_positions = reserve_positions.unwrap_or(RunDownPositions::Current);
         self.bench.test.positions_list = positions_list;
+        self.bench.test.poise_stops = poise_stops;
         self.my_list = my_list::MyList::of_kept(my_list);
-        // My List kept picked but unable to run (empty, or a later
-        // build's stops this one can't read) opens on Six.
-        if positions_list == guided::List::Mine && self.my_list.why_not().is_some() {
-            self.bench.test.positions_list = guided::List::Six;
-        }
         (self.library_dir, self.watches_view.watch_list_shows) = (library, watch_list_shows);
         (self.watches_view.folded, self.position_names) = (folded.into_iter().collect(), names);
         (self.check_at_start, self.keep_awake) = (check_updates, keep_awake);
@@ -1805,6 +1809,7 @@ impl TimegrapherApp {
         }
         self.restore_calibres(custom_calibres, recent_calibres, short_added, short_removed);
         self.restore_stations(stations, (device, mic_set_up, setup_declined), hearing);
+        self.my_list_runs_here();
         self.theme = theme;
         self.set_positions_times(positions_settle_s, positions_measure_s);
         self.bench.panes_view.restore(view);
@@ -1869,6 +1874,7 @@ impl TimegrapherApp {
             stations: vec![Station::default()],
             stands: Default::default(),
             plans: Default::default(),
+            plan_cuts: Vec::new(),
             my_list: Default::default(),
             setup_sheet: false,
             setup_tried: false,
@@ -3118,6 +3124,7 @@ impl eframe::App for TimegrapherApp {
         self.test_keep_dialog(ctx);
         self.stop_test_dialog(ctx);
         self.stop_plan_dialog(ctx);
+        self.plan_cut_dialog(ctx);
         self.plan_sheet_dialog(ctx);
         self.choose_positions_dialog(ctx);
         self.my_list_dialog(ctx);
@@ -3312,6 +3319,10 @@ mod corpus_tests;
 #[cfg(test)]
 #[path = "app_steady_tests.rs"]
 mod steady_tests;
+
+#[cfg(test)]
+#[path = "app_iso_positions_tests.rs"]
+mod iso_positions_tests;
 
 #[cfg(test)]
 #[path = "app_lift_tests.rs"]

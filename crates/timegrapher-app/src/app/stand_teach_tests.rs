@@ -1,5 +1,6 @@
 //! Set Up's Teach step (S8), with the test standing in for the stand's
-//! thread: My Stand Is Built Differently leads from Motors to Teach; Save
+//! thread: My Stand Is Built Differently leads from Motors through Reach
+//! to Teach; Save
 //! Here asks for its position and the row shows it saved; Finish waits for
 //! one; a stand taught before opens with it chosen; and the sheet shows the
 //! rows and fits a short window.
@@ -45,12 +46,27 @@ fn none_saved() -> Vec<TaughtRow> {
         .collect()
 }
 
+/// Teaching started: the Reach step, both ways kept there, then Next on
+/// to Teach (#3099).
+fn through_reach(s: &mut StandSetup, answer: &Sender<Answer>) {
+    answer.send(Answer::Done(Ok(()))).unwrap();
+    s.poll();
+    assert_eq!((s.step, s.busy), (Step::Reach, None));
+    let reach = [Some(340.0), Some(340.0)];
+    answer.send(Answer::Reached(Ok(reach))).unwrap();
+    s.poll();
+    s.enter(Step::Teach);
+    answer.send(Answer::Done(Ok(()))).unwrap();
+}
+
 /// The sheet at Teach, nothing running, no position saved.
 fn at_teach() -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
     let (mut s, asked, answer) = opened(false);
     s.differently = true;
     motors_answered(&mut s, &answer);
     answer.send(Answer::Done(Ok(()))).unwrap();
+    s.poll();
+    through_reach(&mut s, &answer);
     answer.send(Answer::Taught(none_saved())).unwrap();
     s.poll();
     assert_eq!((s.step, s.busy), (Step::Teach, None));
@@ -59,7 +75,7 @@ fn at_teach() -> (StandSetup, Receiver<Ask>, Sender<Answer>) {
 }
 
 #[test]
-fn built_differently_goes_from_motors_to_teach() {
+fn built_differently_goes_from_motors_through_reach_to_teach() {
     let (mut s, asked, answer) = opened(false);
     assert!(!s.differently, "the reference design unless chosen");
     s.differently = true;
@@ -79,6 +95,11 @@ fn built_differently_goes_from_motors_to_teach() {
     );
     assert_eq!(s.busy, Some(Busy::Starting));
     answer.send(Answer::Done(Ok(()))).unwrap();
+    s.poll();
+    // The reach is recorded first, its jogs guarded (Norm 201).
+    assert_eq!(asks(&asked), vec![Ask::ReachStep(true)]);
+    through_reach(&mut s, &answer);
+    assert_eq!(asks(&asked), vec![Ask::ReachStep(false)]);
     s.poll();
     assert_eq!(s.step, Step::Teach);
     // Not chosen: Match, as before.
