@@ -853,7 +853,8 @@ pub(crate) fn order_words(stand: &Stand, stops: &[Stop], names: PositionNames) -
             ))
         }
         OrderRefused::Way(stop) => Some(format!(
-            "Can't start: the way to {} leaves the stand's checked range.",
+            "Can't start: the way to {} leaves the stand's checked range. In Set Up, change the \
+             rotation limits.",
             stop.words_in(names)
         )),
     }

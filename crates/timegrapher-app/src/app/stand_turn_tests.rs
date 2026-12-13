@@ -684,4 +684,12 @@ fn a_turn_off_the_range_mid_test_only_stops_the_test() {
     // Start can't take the test on by hand.
     assert!(t.stand_only(t.step + 1));
     assert_eq!(t.stand_only_hint(t.step + 1), guided::STAND_STOPPED_HINT);
+    // Neither greyed hover says to turn the watch (Hugh 172 on #3144).
+    for hint in [guided::STAND_STOPPED_HINT, guided::STAND_ONLY_HINT] {
+        assert!(!hint.contains("Turn the watch"), "{hint}");
+    }
+    assert_eq!(
+        guided::STAND_STOPPED_HINT,
+        "The stand can't go on with this test: Stop Test… ends it"
+    );
 }

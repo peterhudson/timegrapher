@@ -1540,7 +1540,8 @@ pub(crate) const STAND_ONLY_HINT: &str = "Only the stand can turn the watch to t
 
 /// The hover on Resume or Start once a servo stand stopped turning the
 /// watch: it isn't turned by hand (Norm 200 on #3144, 7676648348 item 4).
-pub(crate) const STAND_STOPPED_HINT: &str = "The stand stopped: Stop Test… ends the test";
+pub(crate) const STAND_STOPPED_HINT: &str =
+    "The stand can't go on with this test: Stop Test… ends it";
 
 /// How core's words begin for a turn refused off the stand's operating
 /// range, words that end the test themselves.
