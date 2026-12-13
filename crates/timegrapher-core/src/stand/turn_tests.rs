@@ -1082,7 +1082,7 @@ impl ByteStream for NudgeTilt {
                 if *n == 3 {
                     let mut b = self.inner.bus.bus();
                     let at = b.position(TILT).unwrap();
-                    assert!(b.turn_by_hand(TILT, at + self.by));
+                    assert!(b.turn_by_hand(TILT, (at + self.by) % COUNTS_PER_TURN));
                 }
             }
         }
@@ -1099,10 +1099,12 @@ impl ByteStream for NudgeTilt {
 /// Norm 200 on #3182, check 3: the tilt levelled and rested, then pushed
 /// 29 counts (2.5°) off level before the rotation leg: the rotation
 /// doesn't turn, both torques are off, and the refusal says why. Pushed
-/// 22 counts (1.9°), inside `REST_DEG`, the rotation turns.
+/// half a turn, into its gap, it reads no angle and is refused the same
+/// way (Vernon 307 on #3185). Pushed 22 counts (1.9°), inside
+/// `REST_DEG`, the rotation turns.
 #[test]
 fn a_tilt_off_level_refuses_the_rotation_leg() {
-    for (by, refused) in [(29u16, true), (22, false)] {
+    for (by, refused) in [(29u16, true), (22, false), (COUNTS_PER_TURN / 2, true)] {
         let (_, w, stand) = wide();
         let armed = Arc::new(AtomicBool::new(false));
         let nudge = NudgeTilt {
@@ -1133,8 +1135,11 @@ fn a_tilt_off_level_refuses_the_rotation_leg() {
                 (miss.role, miss.check, miss.goal_deg),
                 (Role::Tilt, Check::Level, 0.0)
             );
-            let at = miss.at_deg.unwrap();
-            assert!(at.abs() > REST_DEG, "{at}");
+            // Half a turn off puts the tilt in its gap: no angle, refused.
+            match miss.at_deg {
+                Some(at) => assert!(by < 100 && at.abs() > REST_DEG, "{by}: {at}"),
+                None => assert_eq!(by, COUNTS_PER_TURN / 2),
+            }
             assert_eq!(w.bus.bus().position(ROTATION), rotation, "rotated");
             assert_eq!(w.bus.bus().torque_on(TILT), Some(false));
             let words = miss.to_string();
@@ -1142,6 +1147,12 @@ fn a_tilt_off_level_refuses_the_rotation_leg() {
                 words.contains("more than 2° from level, so the rotation didn't turn"),
                 "{words}"
             );
+            if miss.at_deg.is_none() {
+                assert!(
+                    words.contains("tilt servo is outside its limits"),
+                    "{words}"
+                );
+            }
         } else {
             moved.map_err(|e| format!("{e:?}")).unwrap();
             assert_ne!(w.bus.bus().position(ROTATION), rotation, "{by}");

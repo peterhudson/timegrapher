@@ -1240,8 +1240,10 @@ impl Bench {
         }
         let legs = turn::ordered_move(&mut self.ctl, stand, ids, to);
         if let Err(Refused::Missed(_)) = legs {
-            // Both servos limp where they stand (Norm 200 on #3182).
-            let _ = self.ctl.release();
+            // Both servos limp where they stand (Norm 200 on #3182), one
+            // this move never drove included: another command may have
+            // left it holding.
+            let _ = self.ctl.torque_off(&[ids.tilt, ids.rotation]);
         }
         for id in [ids.tilt, ids.rotation] {
             self.after_move(id)?;
