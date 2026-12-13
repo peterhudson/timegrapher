@@ -829,7 +829,7 @@ stand model has checked as stops, and the ways between them. A typed
 angle between two checked stops on a checked line counts as checked.
 Set Up's return to 6 down is the one exception: it may start outside the
 range when the cable wind is known and the way back stays inside it. A
-move that would stop outside the range, or pass through it, is refused:
+move that would stop outside the range, or leave it on the way, is refused:
 it moves nothing and exits 1.
 
 - `read`: the servos on the IDs given (`--id`, repeatable; every one
@@ -923,7 +923,7 @@ stand kept with the servo.
 - a refused `move`, with `--json`, prints `action`, `error` (its words),
   `refused` (`off_range`: the stand isn't at a checked position;
   `wind_not_known`: Set Up's return without a known cable wind;
-  `return_leaves_range`; `past_range`: the stand is past the range's
+  `return_leaves_range`: Set Up's return would leave the range; `past_range`: the stand is past the range's
   end; `typed_off_range`: a typed angle the range doesn't hold) and
   `nearest` (`rotation_deg`, `tilt_deg`: the nearest checked stop, only
   with `typed_off_range` and when one lies within 360°; absent otherwise), and

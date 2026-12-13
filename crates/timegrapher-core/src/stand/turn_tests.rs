@@ -221,7 +221,7 @@ fn the_stand_rotates_only_with_the_tilt_level() {
     assert!((up.tilt_deg - 90.0).abs() < COUNT_DEG, "{up:?}");
     assert!((up.rotation_deg - 90.0).abs() < COUNT_DEG, "{up:?}");
     assert!((down.tilt_deg - 90.0).abs() < COUNT_DEG, "{down:?}");
-    // 9D, which these limits place at −90° (a whole turn from +270°).
+    // 9 down, which these limits place at −90° (a whole turn from +270°).
     assert!((down.rotation_deg + 90.0).abs() < COUNT_DEG, "{down:?}");
     let tilt_zero = stand.axis(Role::Tilt).zero();
     let turns = w.turns();
