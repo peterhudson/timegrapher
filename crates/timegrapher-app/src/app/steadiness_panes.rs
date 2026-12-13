@@ -583,17 +583,11 @@ impl TimegrapherApp {
     }
 
     /// The stretches a watch was heard in that the steadiness tests read:
-    /// in the position the watch is in now ([`Self::heard_runs`]), or, for
-    /// a run-down turned through positions, what the run reads of the
-    /// whole take ([`cycle::measured`]), since the position now names only
-    /// its last visit and the take notes only the run's first move
-    /// (Vernon 297, Norm 207 on #3163).
+    /// [`Self::heard_runs`], the position now's runs or, for a run-down
+    /// turned through positions, its measured visits whichever position
+    /// the card names (Vernon 297, Norm 207 on #3163; Vernon 304 on #3179).
     fn steady_heard(&self) -> Vec<(f64, f64)> {
-        let Some(visits) = self.reserve_visits() else {
-            return self.heard_runs().read;
-        };
-        let heard = self.heard();
-        heard.within(&cycle::measured(visits, heard.end_s))
+        self.heard_runs().read
     }
 
     /// What a steadiness run reads: the log, its cuts and the clock it is
@@ -603,7 +597,7 @@ impl TimegrapherApp {
     /// tests and positions alike; any other take as the position now's
     /// runs ([`Self::steady_read`]), the `clock` dropped when they are
     /// `joined`, as a joined log is on it.
-    fn steady_input(
+    pub(super) fn steady_input(
         &self,
         visits: Option<Vec<timegrapher_core::power_reserve::Visit>>,
         clock: Option<timegrapher_core::clock::ClockFit>,

@@ -47,9 +47,9 @@ pub(super) struct PlotKey {
     /// The stretches no reading hears a watch in, which the 2 s values
     /// leave out (#2480).
     unheard: Vec<(f64, f64)>,
-    /// A run turned through positions: the visits' measured stretches the
-    /// 2 s values count ([`TimegrapherApp::current_runs`]).
-    measured: Vec<(f64, f64)>,
+    /// A run turned through positions: its visits, which say which 2 s
+    /// values count ([`TimegrapherApp::current_runs`]).
+    visits: Option<(usize, u64)>,
 }
 
 /// A distribution's plot as worked out for its [`PlotKey`]: core's
@@ -189,13 +189,6 @@ impl TimegrapherApp {
         }
     }
 
-    /// Whether the readings are of runs joined end to end (a take with
-    /// positions, or a run turned through positions), and so already on
-    /// the take's clock.
-    fn dist_joined(&self) -> bool {
-        !self.bench.session.stretches().is_empty() || self.reserve_visits().is_some()
-    }
-
     /// The 2-second stretches of amplitude and beat error in the position
     /// the watch is in now, settled: core's one rule for which windows a
     /// stretch takes ([`core_session::stretch_windows`], #636), so none
@@ -241,6 +234,16 @@ impl TimegrapherApp {
         self.histogram_with(ui, reading, None);
     }
 
+    /// The 2 s rate values read up to now, none reaching into a stretch
+    /// heard no watch in (#2480).
+    pub(super) fn refresh_rate_2s(&mut self) {
+        let left_out = core_session::with_holes(&self.bench.take.masked, &self.heard().unheard());
+        match self.bench.recording.live.as_ref() {
+            Some(live) => self.bench.panes_view.dist.rate_2s.refresh(live, &left_out),
+            None => self.bench.panes_view.dist.rate_2s = RateTwoS::default(),
+        }
+    }
+
     /// A reading's distribution, with what the pane leaves out for want
     /// of room and what to do (`no_room`) in a grey chip under its title.
     fn histogram_with(
@@ -252,13 +255,7 @@ impl TimegrapherApp {
         let pal = theme::pal(ui);
         let short = !self.bench.panes_view.hist_readings;
         if reading == SeriesKind::Rate && short {
-            // None reaching into a stretch heard no watch in (#2480).
-            let left_out =
-                core_session::with_holes(&self.bench.take.masked, &self.heard().unheard());
-            match self.bench.recording.live.as_ref() {
-                Some(live) => self.bench.panes_view.dist.rate_2s.refresh(live, &left_out),
-                None => self.bench.panes_view.dist.rate_2s = RateTwoS::default(),
-            }
+            self.refresh_rate_2s();
         }
         let worked = self.dist_plot(reading, short);
         let color = series_color(reading, pal);
@@ -361,9 +358,7 @@ impl TimegrapherApp {
             stretches: self.bench.session.stretches(),
             settles: self.bench.session.settles(),
             unheard: self.heard().unheard(),
-            measured: self
-                .reserve_visits()
-                .map_or_else(Vec::new, |_| self.current_runs().read),
+            visits: self.visits_key(),
         }
     }
 
@@ -393,11 +388,19 @@ impl TimegrapherApp {
             rev: self.bench.take.rev,
             position: self.bench.take.position,
             average: self.bench.take.average_s.to_bits(),
-            visits: self.reserve_visits().map(|v| {
-                let at: f64 = v.iter().map(|v| v.from_s + v.to_s.unwrap_or(0.0)).sum();
-                (v.len(), at.to_bits())
-            }),
+            visits: self.visits_key(),
         }
+    }
+
+    /// A run turned through positions, for the keys of what is read of
+    /// it: how many visits, and their times summed (bits), so it is read
+    /// again when its visits come to light or change, not as each block of
+    /// sound comes (Norm 210 on #3179).
+    fn visits_key(&self) -> Option<(usize, u64)> {
+        self.reserve_visits().map(|v| {
+            let at: f64 = v.iter().map(|v| v.from_s + v.to_s.unwrap_or(0.0)).sum();
+            (v.len(), at.to_bits())
+        })
     }
 
     /// Whether the pane's readings are read for the take as it now is: no
@@ -515,7 +518,9 @@ impl TimegrapherApp {
         }
         let runs = self.heard_runs();
         let clock = Self::rate_clock(&self.bench.take.take_clock).cloned();
-        let joined = self.dist_joined();
+        // A position's runs joined end to end are on the take's clock; a
+        // run turned through positions is read on the take's own time.
+        let joined = self.counted_position().is_some();
         let Some(live) = self.bench.recording.live.as_ref() else {
             return;
         };
@@ -533,10 +538,13 @@ impl TimegrapherApp {
         if self.bench.results.dist_job.is_some() || !due || !self.trend_current() {
             return;
         }
-        let Some((log, breaks)) = self.steady_read(&self.current_runs(), clock.as_ref()) else {
+        // A run turned through positions: what its Steadiness tests read,
+        // the whole take on its own time with what the run leaves out cut
+        // as masks are (#3163), so live, stopped and opened alike.
+        let visits = self.reserve_visits().map(<[_]>::to_vec);
+        let Some((log, breaks, clock, _)) = self.steady_input(visits, clock, joined) else {
             return;
         };
-        let clock = clock.filter(|_| !joined); // A joined log is on it.
         let r = self.bench.take.average_s;
         let read =
             move || timegrapher_core::steadiness::reading_grids(&log, clock.as_ref(), &breaks, r);

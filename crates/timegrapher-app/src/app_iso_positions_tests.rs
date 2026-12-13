@@ -661,20 +661,33 @@ fn a_stopped_cycled_runs_distributions_count_every_visit() {
         app.update_dist_readings(None);
         app.hist_values(rate, false, pal).0.len()
     };
+    // The 2 s values, as the pane reads them (Vernon 304).
+    let twos = |app: &mut TimegrapherApp| {
+        app.refresh_rate_2s();
+        app.hist_values(rate, true, pal).0.len()
+    };
     let live = count(&mut app);
+    let live_2s = twos(&mut app);
     assert_eq!(app.dist_title(rate), "Rate");
-    // The readings of the measured visits, every Average Over.
+    // The readings of the measured visits, every Average Over: two
+    // visits, at most one part-filled reading lost from each (Norm 210).
     let measured = (step_s - (turn_s + 20.0)) + (seconds - (step_s + 23.0));
     let most = (measured / app.bench.take.average_s).ceil() as usize;
     assert!(
-        live > most / 2 && live <= most,
+        live + 2 >= most && live <= most,
         "{live} readings of at most {most}"
+    );
+    let most_2s = (measured / 2.0).ceil() as usize;
+    assert!(
+        live_2s > most_2s / 2 && live_2s <= most_2s,
+        "{live_2s} 2 s values of at most {most_2s}"
     );
     // Stopped: the card names the last visit's position, as
     // `reserve_stand_ends` sets it.
     app.bench.take.position = Position::DialUp;
     assert_eq!(app.dist_title(rate), "Rate");
     assert_eq!(count(&mut app), live);
+    assert_eq!(twos(&mut app), live_2s, "2 s values, stopped");
     // Kept and opened: the pane first reads the take before the run's
     // results come to light, then the kept visits, and counts what it
     // counted live (Walter 217).
@@ -693,4 +706,66 @@ fn a_stopped_cycled_runs_distributions_count_every_visit() {
     app.bench.test.reserve = Some(t);
     assert_eq!(app.dist_title(rate), "Rate");
     assert_eq!(count(&mut app), live, "opened; {whole} before its visits");
+    assert_eq!(twos(&mut app), live_2s, "2 s values, opened");
+}
+
+/// A kept cycled run opened from its folder, as the app opens a take,
+/// with no position marked in its session: Distributions counts only its
+/// measured visits, as it did live (Walter 217 on #3179).
+#[test]
+fn an_opened_cycled_runs_distributions_count_its_measured_visits() {
+    use timegrapher_core::synth::{generate, SynthConfig};
+    let dir = std::env::temp_dir().join(format!("tg-opened-cycle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let seconds = 300.0;
+    let cfg = SynthConfig {
+        duration_s: seconds,
+        rate_s_per_day: 5.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |t| 290.0 - 10.0 * t / seconds, |_| 0.0);
+    let wav = dir.join("run.wav");
+    timegrapher_core::audio::write_wav(&wav, &audio).unwrap();
+    // Dial Up from the start, a turn at 100 s, Dial Down from 103 s.
+    let mut t = reserve::finished_run(1);
+    let mut c = Cycle::start(&[Core::CH, Core::H6], 20.0, 60.0, 0.0).unwrap();
+    c.turned(100.0, 103.0);
+    let mut r = t.results.take().unwrap();
+    c.keep(&mut r);
+    timegrapher_core::power_reserve::write(&dir, &r).unwrap();
+    let mut app = TimegrapherApp::with_devices(Vec::new(), None);
+    app.start_batch(&wav);
+    let start = std::time::Instant::now();
+    while app.bench.recording.batch.is_some() && start.elapsed().as_secs() < 300 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    app.refresh_trend();
+    assert!(app.reserve_visits().is_some(), "the run's visits");
+    assert!(
+        app.bench.session.stretches().is_empty(),
+        "no position marked"
+    );
+    let rate = SeriesKind::Rate;
+    assert_eq!(app.dist_title(rate), "Rate");
+    app.update_dist_readings(None);
+    let n = app
+        .hist_values(rate, false, crate::theme::palette(false))
+        .0
+        .len();
+    let measured = (100.0 - 20.0) + (seconds - 123.0);
+    let most = (measured / app.bench.take.average_s).ceil() as usize;
+    assert!(n > most / 2 && n <= most, "{n} readings of at most {most}");
+    app.refresh_rate_2s();
+    let n = app
+        .hist_values(rate, true, crate::theme::palette(false))
+        .0
+        .len();
+    let most = (measured / 2.0).ceil() as usize;
+    assert!(
+        n > most / 2 && n <= most,
+        "{n} 2 s values of at most {most}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
