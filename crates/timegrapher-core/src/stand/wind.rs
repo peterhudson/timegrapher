@@ -50,6 +50,10 @@ pub(crate) const TURN_MAX_DEG_PER_S: f64 = 750.0;
 /// it.
 pub(crate) const FOLLOW_GAP_MAX: Duration = Duration::from_millis(160);
 
+/// What a lapse in following is, in the user's words, for every message
+/// that says one happened (Hugh 185 on #3176: one fact, one place).
+pub(crate) const NOT_FOLLOWED: &str = "the stand wasn't followed for a moment";
+
 // The farthest a servo can turn unseen stays 60° under the half turn
 // where the nearest turn becomes ambiguous.
 const _: () = assert!(TURN_MAX_DEG_PER_S * FOLLOW_GAP_MAX.as_millis() as f64 / 1000.0 <= 120.0);

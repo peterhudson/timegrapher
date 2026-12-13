@@ -584,6 +584,7 @@ impl Turner {
             Refused::Unfollowed { tilt_moved } => TurnError::Wind(super::bench::unfollowed_words(
                 tilt_moved,
                 self.wind_refused(),
+                "The cable wind is known again.",
             )),
         })?;
         let placed = |role: Role, deg: f64| self.stand.axis(role).limits().place(deg);

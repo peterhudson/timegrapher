@@ -1502,7 +1502,7 @@ fn a_lapse_after_the_guard_refuses_the_move() {
     let e = guarded_move(&mut bench, None, 110.0).unwrap_err();
     assert!(
         e.starts_with(
-            "following of the rotation lapsed before it turned (the computer was held up), \
+            "the stand wasn't followed for a moment before the rotation turned, \
              so nothing moved. The stand was last seen at"
         ),
         "{e}"
@@ -1559,8 +1559,8 @@ fn a_lapse_on_the_tilts_level_leg_stops_before_the_rotation() {
     let e = guarded_move(&mut bench, Some(30.0), 110.0).unwrap_err();
     assert!(
         e.starts_with(
-            "following of the rotation lapsed before it turned (the computer was held up), \
-             so the tilt went level, but the rotation didn't turn."
+            "the stand wasn't followed for a moment before the rotation turned, \
+             so the tilt went level but the rotation didn't turn."
         ),
         "{e}"
     );
@@ -1586,4 +1586,55 @@ fn a_guarded_move_with_no_lapse_runs() {
     let r = kept(&p).rotation;
     assert_eq!(r.moving, None);
     assert!(r.released_raw.is_some(), "kept to carry");
+}
+
+/// Hugh 185 on #3176: a test's turn refused by a lapse whose re-check
+/// finds the cable wind known again says so in a test's words, with no
+/// move to run again: every other turn of 120° is beyond a reach of 130°.
+#[test]
+fn a_test_turn_refused_by_a_lapse_says_the_wind_is_known_again() {
+    let p = scratch("lapse-turner");
+    let bus = released_at_120(&p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([130.0, 130.0]);
+        Ok(())
+    })
+    .unwrap();
+    let mut t = turner(&bus, &p);
+    t.bench_mut().guarded = true;
+    assert!(t.bench_mut().wind(HIGH).is_some(), "carried");
+    let before = raws(&bus);
+    (t.bench_mut().controller()).slow_reply(HIGH, false, Duration::from_millis(300));
+    let e = t.turn(Position::H9).unwrap_err().to_string();
+    assert_eq!(
+        e,
+        "the stand wasn't followed for a moment before the rotation turned, so nothing \
+         moved. The cable wind is known again."
+    );
+    assert_eq!(raws(&bus), before, "nothing moved");
+    assert!(t.bench_mut().wind(HIGH).is_some(), "known again");
+}
+
+/// Norm 213 on #3176, test (e): following of the rotation lapses after the
+/// check at the start, while the tilt's way is kept and before the
+/// rotation's is (a 200 ms stall): still refused, nothing moved, and the
+/// wind never lost as an unfollowed move.
+#[test]
+fn a_lapse_between_the_ways_refuses_the_move() {
+    let p = scratch("lapse-ways");
+    let bus = released_at_120(&p);
+    let mut bench = opened_after(&bus, &p, 10.0);
+    let before = raws(&bus);
+    bench.stall_after_tilt_way(Duration::from_millis(200));
+    let e = guarded_move(&mut bench, Some(0.0), 110.0).unwrap_err();
+    assert!(
+        e.starts_with(
+            "the stand wasn't followed for a moment before the rotation turned, \
+             so nothing moved. The stand was last seen at"
+        ),
+        "{e}"
+    );
+    assert_eq!(raws(&bus), before, "nothing moved");
+    assert_eq!(kept(&p).tilt.moving, None, "no tilt way left kept");
+    kept_at_120_and_asked(&bench, &p);
 }

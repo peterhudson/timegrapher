@@ -796,9 +796,12 @@ A servo that a stand in the store has set up (direction, zero and limits)
 moves only inside its limits and never through the gap between them. One
 that isn't set up moves only by `jog` or `wiggle`, along its raw counts,
 by at most 15° a jog, and never across its encoder's seam (count 4095 to
-0). A refused move exits 1 and moves nothing; the message says what to
-do from where the servo reads (from the gap: jog back the other way,
-toward the limit it names). An interrupted command can leave a servo
+0). A move refused before any servo is driven exits 1 and moves nothing;
+the message says what to do from where the servo reads (from the gap:
+jog back the other way, toward the limit it names). One stopped part
+way (a servo missed where it was sent, the tilt wasn't level, or the
+stand wasn't followed for a moment before the rotation turned) also
+exits 1, and its message says what moved and where it stopped. An interrupted command can leave a servo
 holding with its torque on: `release` switches it off.
 
 A matched stand's rotation winds the tilt cable (the cable from the
@@ -820,7 +823,11 @@ the tilt cable shows. Ask the person what the tilt cable shows: never
 answer it yourself. A cable wind known when a command lets the port go
 (followed, or confirmed) carries to the next command that opens it
 within 300 s, if the rotation then reads within 5° of where it was let
-go; otherwise the question comes back (Norm 204). The tilt winds no cable round a part: its reading
+go; otherwise the question comes back (Norm 204). A move whose rotation
+stops being followed before it turns is refused before the rotation is
+driven (Norm 209): the words after "the stand wasn't followed for a
+moment" say what to do next, to run the move again or to answer the
+question that came back. It isn't a fault. The tilt winds no cable round a part: its reading
 inside its limits places it, it is never asked about, and it jogs and
 wiggles as ever.
 

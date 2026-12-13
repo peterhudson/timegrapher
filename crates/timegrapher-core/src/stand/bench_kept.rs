@@ -358,16 +358,30 @@ impl Bench {
         id: u8,
         travel_counts: i32,
     ) -> Result<(), String> {
+        self.before_move_as(id, travel_counts, false).map(|_| ())
+    }
+
+    /// [`Bench::before_move`]; with `need_wind`, a guarded rotation's
+    /// way (Norm 209, Norm 213 on #3176): false, with nothing kept, when
+    /// its cable wind isn't followed now, so the move is refused, never
+    /// lost as an unfollowed move. The check and the refusal are one step.
+    pub(in crate::stand) fn before_move_as(
+        &mut self,
+        id: u8,
+        travel_counts: i32,
+        need_wind: bool,
+    ) -> Result<bool, String> {
         if travel_counts == 0 || self.servo(id).is_none() {
-            return Ok(());
+            return Ok(true);
         }
         match self.wind(id) {
             Some(c) => self.keep_servo(id, |s| {
                 s.keep_wind(c, Some([c, c + travel_counts]));
-            }),
+            })?,
+            None if need_wind => return Ok(false),
             // Waiting for the person's confirm, it is followed: the kept
             // cable wind stands until they answer (Walter 205).
-            None if self.to_confirm(id).is_some() => Ok(()),
+            None if self.to_confirm(id).is_some() => {}
             None => {
                 let known = self.servo(id).is_some_and(|(role, st)| {
                     let sv = match role {
@@ -377,12 +391,12 @@ impl Bench {
                     sv.kept_wind().is_ok()
                 });
                 self.confirms.retain(|c| c.id != id);
-                match known {
-                    true => self.keep_servo(id, |s| s.lose_wind(NotKnownWhy::UnfollowedMove)),
-                    false => Ok(()),
+                if known {
+                    self.keep_servo(id, |s| s.lose_wind(NotKnownWhy::UnfollowedMove))?;
                 }
             }
         }
+        Ok(true)
     }
 
     /// After a planned move of the servo on `id`: keep where it ended,

@@ -206,8 +206,9 @@ pub fn rest_pose() -> Pose {
 /// followed; `rest` is 6 down as the user names positions.
 fn not_followed(rest: &str) -> String {
     format!(
-        "the stand wasn't followed for a moment, so its cable wind isn't known: jog the rotation \
-         back to {rest} the way it came, with the tilt cable wrapped round nothing, then say so"
+        "{}, so its cable wind isn't known: jog the rotation back to {rest} the way it came, \
+         with the tilt cable wrapped round nothing, then say so",
+        super::wind::NOT_FOLLOWED
     )
 }
 

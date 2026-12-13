@@ -650,6 +650,10 @@ pub struct Bench {
     /// How long each settings write takes (tests: a loaded disk).
     #[cfg(test)]
     slow_writes: Duration,
+    /// The steady clock stalls this long once the tilt's way is kept, before
+    /// the rotation's (tests: Norm 213's window on #3176).
+    #[cfg(test)]
+    stall_after_tilt_way: Option<Duration>,
 }
 
 impl Bench {
@@ -677,6 +681,8 @@ impl Bench {
             stalls: Vec::new(),
             #[cfg(test)]
             slow_writes: Duration::ZERO,
+            #[cfg(test)]
+            stall_after_tilt_way: None,
         };
         bench.follow_stands();
         Ok(bench)
@@ -698,6 +704,7 @@ impl Bench {
             guarded: false,
             stalls: Vec::new(),
             slow_writes: Duration::ZERO,
+            stall_after_tilt_way: None,
         };
         b.reload(store);
         b
@@ -722,6 +729,7 @@ impl Bench {
             guarded: false,
             stalls: Vec::new(),
             slow_writes: Duration::ZERO,
+            stall_after_tilt_way: None,
         }
     }
 
@@ -740,6 +748,13 @@ impl Bench {
     #[cfg(test)]
     pub(super) fn slow_writes(&mut self, d: Duration) {
         self.slow_writes = d;
+    }
+
+    /// The next guarded move's steady clock stalls `d` once its tilt's way
+    /// is kept, before the rotation's is (Norm 213 on #3176).
+    #[cfg(test)]
+    pub(super) fn stall_after_tilt_way(&mut self, d: Duration) {
+        self.stall_after_tilt_way = Some(d);
     }
 
     /// The controller: for the Turner to drive, and a test to let time
@@ -1260,8 +1275,24 @@ impl Bench {
             }
         };
         for (role, raw, deg) in ways {
-            if let Ok(mv) = stand.axis(role).plan(raw, deg) {
-                self.before_move(ids.of(role), mv.travel_counts)?;
+            let Ok(mv) = stand.axis(role).plan(raw, deg) else {
+                continue;
+            };
+            // The check and the refusal in one step: a guarded rotation's
+            // way is kept only while it is followed (Norm 213 on #3176).
+            let need_wind = role == Role::Rotation && followed.is_some();
+            if !self.before_move_as(ids.of(role), mv.travel_counts, need_wind)? {
+                self.unfollowed_refused(ids.rotation)?;
+                // The tilt's way kept just now: it never moved.
+                self.after_move(ids.tilt)?;
+                return Ok(Err(Refused::Unfollowed { tilt_moved: false }));
+            }
+            #[cfg(test)]
+            if let Some(d) = (role == Role::Tilt)
+                .then(|| self.stall_after_tilt_way.take())
+                .flatten()
+            {
+                self.ctl.skip(d);
             }
         }
         let legs = turn::ordered_move(&mut self.ctl, stand, ids, to, followed);
@@ -1294,9 +1325,11 @@ impl Bench {
             }
             Refused::Control(e) => control(e),
             Refused::Missed(miss) => miss.to_string(),
-            Refused::Unfollowed { tilt_moved } => {
-                unfollowed_words(tilt_moved, self.guard(ids.rotation))
-            }
+            Refused::Unfollowed { tilt_moved } => unfollowed_words(
+                tilt_moved,
+                self.guard(ids.rotation),
+                "The cable wind is known again: run the move again.",
+            ),
         }
     }
 
@@ -1632,25 +1665,29 @@ pub use kept::{WindConfirm, WindRow, Winds};
 #[path = "bench_tests.rs"]
 mod tests;
 
-/// The words of a move refused as [`Refused::Unfollowed`]: what moved,
-/// that following of the rotation lapsed, and then `refused`, the guard's
-/// words once the lapse was re-checked, or to move again when it came back
-/// known (Norm 209 on #3176).
-pub(super) fn unfollowed_words(tilt_moved: bool, refused: Result<(), String>) -> String {
+/// The words of a move refused as [`Refused::Unfollowed`] (Norm 209,
+/// Hugh 185 on #3176): what moved, that the stand wasn't followed, and
+/// then `refused`, the guard's words once the lapse was re-checked, or the
+/// caller's `known` words when it came back known.
+pub(super) fn unfollowed_words(
+    tilt_moved: bool,
+    refused: Result<(), String>,
+    known: &str,
+) -> String {
     let what = match tilt_moved {
-        true => "the tilt went level, but the rotation didn't turn",
+        true => "the tilt went level but the rotation didn't turn",
         false => "nothing moved",
     };
     let then = match refused {
-        Err(e) => e,
-        Ok(()) => "its cable wind is known again: run the move again".into(),
+        Err(e) => {
+            let mut c = e.chars();
+            c.next()
+                .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+        }
+        Ok(()) => known.to_string(),
     };
-    let mut c = then.chars();
-    let then: String = c
-        .next()
-        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect());
     format!(
-        "following of the rotation lapsed before it turned (the computer was held up), so \
-         {what}. {then}"
+        "{} before the rotation turned, so {what}. {then}",
+        super::wind::NOT_FOLLOWED
     )
 }
