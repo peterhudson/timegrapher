@@ -9,7 +9,7 @@ use crate::settings_window::Tab;
 
 /// A stand on simulated controller `n`, servos on bus IDs 1 and 2, as a
 /// station keeps it.
-fn sim_stand(n: usize) -> StandId {
+pub(in crate::app) fn sim_stand(n: usize) -> StandId {
     serde_json::from_str(&format!(
         r#"{{"controller":{{"sim":{n}}},"bus_ids":[1,2]}}"#
     ))
@@ -18,7 +18,7 @@ fn sim_stand(n: usize) -> StandId {
 
 /// What a look found: Stand A and Stand B, on simulated controllers 1
 /// and 2, the second set up.
-fn two_found() -> Found {
+pub(in crate::app) fn two_found() -> Found {
     let found = |n: usize, set_up| FoundStand {
         id: sim_stand(n),
         name: format!("Stand {}", if n == 1 { "A" } else { "B" }),
@@ -43,7 +43,11 @@ fn two_stations() -> TimegrapherApp {
 
 /// Draw Settings › Stations and click the last text `words` painted,
 /// then let the page settle.
-fn click_last(app: &mut TimegrapherApp, ctx: &egui::Context, words: &str) -> egui::FullOutput {
+pub(in crate::app) fn click_last(
+    app: &mut TimegrapherApp,
+    ctx: &egui::Context,
+    words: &str,
+) -> egui::FullOutput {
     let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
         let input = egui::RawInput { events, ..screen() };
         ctx.run(input, |ctx| app.settings_window(ctx))

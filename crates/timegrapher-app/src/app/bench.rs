@@ -303,13 +303,15 @@ impl TimegrapherApp {
     }
 
     /// Why the bench on show can't listen now, if it can't: a take's own
-    /// tab ([`Self::mic_refused`]), or a watch another station listens to
-    /// ([`Self::watch_taken_why`], #3109). Every way to listen asks this
+    /// tab ([`Self::mic_refused`]), a watch another station listens to
+    /// ([`Self::watch_taken_why`], #3109), or Find listening on the
+    /// stations' microphones ([`Self::find_listens_why`]). Every way to listen asks this
     /// first, through [`Self::refuse_mic`].
     pub(super) fn listen_refused(&self) -> Option<String> {
         self.mic_refused()
             .map(str::to_string)
             .or_else(|| self.watch_taken_why())
+            .or_else(|| self.find_listens_why())
     }
 
     /// Whether the bench on show refuses to listen

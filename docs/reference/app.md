@@ -2493,7 +2493,34 @@ pressed; before that the page only lists the ports, to say whether the
 stands the stations keep are connected. Under it the look says "No
 stand found." when it found none, then why for each controller that
 gave no stand, such as only one servo answering. Until a stand is found
-or a station keeps one, no Stand row shows. Each station listens in
+or a station keeps one, no Stand row shows. Once a look has found a
+stand, **Find Each Stand's Microphone** sits beside Look for Stands
+(#3030, S6b): each stand the look found turns its rotation servo (before
+Set Up, the servo Wiggle turns) a few degrees and back four times, one stand after another, while every
+station that has a microphone and isn't listening listens on it; the
+station whose microphone hears the moves loudest by a clear margin
+(core `stand::find`, its margin set from each microphone's own quiet)
+gets that stand, and no other station keeps it. Each microphone is
+heard for 4 s before the first move and 2 s after the last, never more
+(core `stand::find_run::QUIET_BEFORE_S`, `QUIET_AFTER_S`), so the margin
+comes from the same quiet each time; a microphone whose sound starts
+late or ends early is a fault, never a shorter quiet. A station
+listening is left out: its microphone isn't opened and its stand isn't
+moved ("Stand A wasn't moved: Station 1 is listening."). Under the buttons it says
+"Listening for Stand A…" while it runs, then a line for each stand:
+"Stand A: paired with Station 2.", "Couldn't tell which microphone
+hears Stand B. Use Wiggle." (also when two stands are heard loudest on
+one microphone: neither is paired), "Couldn't wiggle Stand B: …" or
+"Couldn't listen for Stand B on Station 2's microphone."; the figures go
+to the log. The lines go when a look starts or a Stand is picked by
+hand. With no station's microphone picked it is greyed, "Pick a
+station's Microphone first". "Couldn't tell" leaves a stand where
+it was. While it runs the stations' groups and Add Station are greyed, so no
+station is added or removed and no Microphone or Stand changes; a
+station that changed anyway is not paired ("Couldn't pair Stand A:
+Station 2 changed while Find listened."). While it runs no look, Wiggle, Set Up or Listen starts, and
+it waits for a look, a Wiggle or Set Up to end; it ends and pairs with
+Settings closed too. Each station listens in
 its own bench's tab (see The screen), and every station's Microphone
 caption is "The input the watch sits on.". Each station keeps its own name, microphone and whether
 its microphone is set up (Set Up the Microphone, below); Automatic Gain,

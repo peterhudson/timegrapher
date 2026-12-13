@@ -14,6 +14,7 @@
 //! [`Stand::plan`]: super::geometry::Stand::plan
 
 use std::fmt;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -386,9 +387,19 @@ pub struct Moved {
     /// there; the JSON has it as the last move's `goal_raw`.
     #[serde(skip)]
     wiggle_start: Option<u16>,
+    /// Each move a wiggle made, every there and back of every wiggle, from
+    /// just before its command to its arrival, by the wall clock since the
+    /// Unix epoch: when a microphone could hear it (Find, #3030).
+    #[serde(skip)]
+    legs: Vec<Range<Duration>>,
 }
 
 impl Moved {
+    /// Each move a wiggle made, by the wall clock ([`Moved::legs`]).
+    pub(crate) fn legs(&self) -> &[Range<Duration>] {
+        &self.legs
+    }
+
     /// Whether any servo moved: a jog at a limit moves nothing.
     pub(crate) fn any_moved(&self) -> bool {
         self.moves.iter().any(|m| m.moved)
@@ -904,6 +915,7 @@ impl Bench {
             moves,
             label: position.map(Position::display_label),
             wiggle_start: None,
+            legs: Vec::new(),
         }
     }
 
@@ -1474,6 +1486,7 @@ impl Bench {
         // so a few counts' sag each time doesn't add up (#3059).
         let first = self.read_one(id)?;
         let mut last = Vec::new();
+        let mut legs = Vec::new();
         for n in 0..times {
             if n > 0 {
                 self.ctl.wait(WIGGLE_PAUSE);
@@ -1515,17 +1528,22 @@ impl Bench {
                     }
                 }
             };
+            let t = self.ctl.wall_now();
             let out = self.make(id, start, &there, Pace::Top)?;
+            legs.push(t..self.ctl.wall_now());
             let end = out.to_raw;
             let back = geometry::raw_move(end, i32::from(first) - i32::from(end));
             if back.crosses_seam {
                 return Err(seam_refusal(id, axis.as_ref(), end, 0.0));
             }
+            let t = self.ctl.wall_now();
             let home = self.make(id, end, &back, Pace::Top)?;
+            legs.push(t..self.ctl.wall_now());
             last = vec![out, home];
         }
         Ok(Moved {
             wiggle_start: Some(first),
+            legs,
             ..self.moved(None, times, last)
         })
     }
