@@ -65,8 +65,8 @@ pub const CACHE_FILE: &str = ".cache.json";
 /// last part (2c of #1514). 6: a take whose clock a scan left for later
 /// ([`Clocks::Later`]) is listed as such (#2413). 7: a take gained its
 /// note, `notes` (#2222). 8: a take gained its Test Plan run, `plan_run`
-/// (#3062).
-const CACHE_FORMAT: u32 = 8;
+/// (#3062). 9: a take gained its stand's notes, `stand_notes` (#3053).
+const CACHE_FORMAT: u32 = 9;
 pub const LOCK_FILE: &str = ".library.lock";
 /// The folder of takes not yet filed under a watch.
 pub const UNSORTED: &str = "Unsorted";
