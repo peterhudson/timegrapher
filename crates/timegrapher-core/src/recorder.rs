@@ -43,6 +43,9 @@ mod recorded;
 mod released;
 #[cfg(test)]
 mod released_tests;
+mod restart;
+#[cfg(test)]
+mod restart_tests;
 #[cfg(test)]
 mod sample_tests;
 mod saved_flac;
@@ -90,7 +93,7 @@ pub fn stored_int(x: i32, bits: u16) -> i32 {
 }
 
 /// What is known about a recording when it starts.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct SessionInfo {
     pub watch: String,
     /// Position code: DU, DD, CU, CD, CL or CR.
@@ -106,7 +109,7 @@ pub struct SessionInfo {
     pub software: String,
     /// The calibre picked, empty when none (left out of the file then), so
     /// sound that is never saved opens with it (#2396).
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub calibre: String,
     /// The take's own escapement, as `session.toml`'s `escapement` key
     /// sets it, outranking its calibre's; None (left out) for none.
@@ -115,7 +118,7 @@ pub struct SessionInfo {
 }
 
 /// Something that happened during the recording, at a time in the audio.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct Note {
     pub audio_s: f64,
     pub utc: String,
@@ -143,6 +146,13 @@ struct SessionFile<'a> {
     /// paused reads as it always has.
     #[serde(skip_serializing_if = "<[Break]>::is_empty")]
     breaks: &'a [Break],
+    /// Only a streamed plan copy needs the exact last block on restart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan_checkpoint: Option<restart::Checkpoint>,
+    /// The breaks due to a stopped app, by frame, apart from ordinary
+    /// pauses and lost sound.
+    #[serde(skip_serializing_if = "<[u64]>::is_empty")]
+    plan_cuts: &'a [u64],
     /// Readings at the end, as the program saw them.
     result: Option<&'a serde_json::Value>,
 }
@@ -150,7 +160,7 @@ struct SessionFile<'a> {
 /// Where listening carried on after a pause. The audio runs straight on
 /// across it, but the time between is missing, so a reader starts afresh
 /// there: a fresh lock on the beats, and a clock fit that doesn't span it.
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq)]
 pub struct Break {
     /// Seconds of audio before it, for people.
     pub audio_s: f64,
@@ -262,6 +272,12 @@ pub struct Recorder {
     /// Paused: the host time of the last frame before the pause, until
     /// listening carries on.
     paused_at: Option<SystemTime>,
+    /// A plan's streamed copy is busy until the last write to it.
+    plan_claim: Option<restart::Claim>,
+    /// Its breaks due to a stopped app, by frame.
+    plan_cuts: Vec<u64>,
+    /// Last sound before a cold restart, until the first new block.
+    restart_at: Option<SystemTime>,
     /// Sound lost before the next block ([`Recorder::sound_lost`]).
     lost_s: Option<f64>,
     glitch: glitch_gap::GlitchGap,
@@ -388,6 +404,9 @@ impl Recorder {
             logged: None,
             last_block: None,
             paused_at: None,
+            plan_claim: None,
+            plan_cuts: Vec::new(),
+            restart_at: None,
             lost_s: None,
             glitch: Default::default(),
             resumed_on: None,
@@ -568,7 +587,8 @@ impl Recorder {
             bits_per_sample: STORED_BITS,
             sample_format: hound::SampleFormat::Int,
         };
-        self.writer = Some(hound::WavWriter::create(self.dir.join(&name), spec).map_err(io_err)?);
+        let file = File::create_new(self.dir.join(&name))?;
+        self.writer = Some(hound::WavWriter::new(BufWriter::new(file), spec).map_err(io_err)?);
         self.segments.push(name);
         self.seg_frames = 0;
         Ok(())
@@ -577,6 +597,19 @@ impl Recorder {
     /// Append a block of audio.
     pub fn write(&mut self, b: &Block) -> io::Result<()> {
         let fs = self.info.sample_rate as u64;
+        if let Some(before) = self.restart_at {
+            // An empty block is no evidence that sound is back. Any
+            // leading loss is already in the gap between real frames.
+            if b.samples.is_empty() {
+                return Ok(());
+            }
+            let elapsed = b.at.duration_since(before).map_err(io::Error::other)?;
+            if elapsed < std::time::Duration::from_secs_f64(b.samples.len() as f64 / fs as f64) {
+                return Err(io::Error::other("the first new frame precedes the cut"));
+            }
+            self.paused_at = Some(before);
+            self.lost_s = None;
+        }
         if let Some(gap) = self.lost_s.take() {
             // As if paused where the gap began: the break lists the gap.
             let first_s = b.samples.len() as f64 / fs as f64 + gap;
@@ -589,6 +622,9 @@ impl Recorder {
                 .take()
                 .unwrap_or_else(|| self.info.device.clone());
             self.start_break(b, before, device)?;
+            if self.restart_at.take().is_some() {
+                self.plan_cuts.push(self.frames);
+            }
         }
         let sound = self.sound;
         for &s in b.samples.iter().filter(|_| sound) {
@@ -703,7 +739,7 @@ impl Recorder {
         ended: Option<String>,
         result: Option<&serde_json::Value>,
     ) -> io::Result<()> {
-        let text = self.session_text(ended, result, false)?;
+        let text = self.session_text(ended, result, false, None)?;
         crate::library::write_atomic(&self.dir.join(take::RECORD), text.as_bytes())
             .map_err(io::Error::other)
     }
@@ -715,8 +751,12 @@ impl Recorder {
         ended: Option<String>,
         result: Option<&serde_json::Value>,
         copy: bool,
+        plan_checkpoint: Option<restart::Checkpoint>,
     ) -> io::Result<String> {
-        let name = |n: &String| match copy && !self.is_open(n) {
+        let name = |n: &String| match copy
+            && !self.is_open(n)
+            && !self.released_at(n).is_some_and(crate::flac::is_wav)
+        {
             true => as_flac(n),
             false => n.clone(),
         };
@@ -739,6 +779,8 @@ impl Recorder {
             segments: self.segments.iter().map(name).collect(),
             notes: &self.notes,
             breaks: &breaks,
+            plan_checkpoint,
+            plan_cuts: &self.plan_cuts,
             result,
         };
         serde_json::to_string_pretty(&f).map_err(io::Error::other)
@@ -842,7 +884,7 @@ impl Recorder {
         self.flush()?;
         let mut name = self.copy_name(calibre);
         name.push("_analysis");
-        let session = self.session_text(Some(utc(SystemTime::now())), result, false)?;
+        let session = self.session_text(Some(utc(SystemTime::now())), result, false, None)?;
         let mut files = vec![(take::RECORD.to_string(), session.into_bytes())];
         let mut names: Vec<_> = fs::read_dir(&self.dir)?
             .filter_map(|e| e.ok())
@@ -1000,7 +1042,8 @@ impl Recorder {
         if self.reap(false) {
             self.write_session(None, None)?;
         }
-        let session = self.session_text(Some(utc(SystemTime::now())), result, true)?;
+        let checkpoint = self.plan_save(&dest, required_files, !log_end)?;
+        let session = self.session_text(Some(utc(SystemTime::now())), result, true, checkpoint)?;
         let mut files = Vec::new();
         // Enumerate the hours explicitly: a missing one must not disappear
         // from read_dir and turn an incomplete take into a success.
@@ -1057,6 +1100,8 @@ impl Recorder {
                 .map(|&(n, b)| (n.to_string(), b.to_vec())),
         );
         Ok(PendingSave {
+            plan_claim: self.plan_claim.clone().filter(|c| c.is_at(&dest)),
+            final_save: log_end,
             parent: parent.to_path_buf(),
             dest,
             fresh,
@@ -1104,7 +1149,9 @@ impl Recorder {
             None => open_closed_hour(&self.dir.join(name))?,
         };
         Ok(PendingFile {
-            as_flac: crate::flac::is_wav(&source),
+            // Existing hours of a resumed take stay byte for byte as
+            // they were, including the WAV open at the cut.
+            as_flac: here && crate::flac::is_wav(&source),
             source,
             len,
             head: Vec::new(),
@@ -1141,6 +1188,9 @@ impl Recorder {
     /// Note a copy [`PendingSave::write`] wrote, so Save Again saves into
     /// it.
     pub fn note_saved(&mut self, copy: &SavedCopy) {
+        if copy.final_save && self.plan_claim.as_ref().is_some_and(|c| c.is_at(&copy.dir)) {
+            self.plan_claim = None;
+        }
         self.note_copy(&copy.dir);
         self.grown = copy.grown.clone();
         self.saved_into(copy);
@@ -1213,6 +1263,8 @@ const SNAPSHOT_HEAD: u64 = 4096;
 /// on.
 #[derive(Debug)]
 pub struct PendingSave {
+    plan_claim: Option<restart::Claim>,
+    final_save: bool,
     parent: PathBuf,
     dest: PathBuf,
     /// A new copy's folder or the copy saved before (#2401, #2437).
@@ -1321,6 +1373,7 @@ fn regular_file(p: &Path) -> io::Result<fs::Metadata> {
 /// A copy [`PendingSave::write`] wrote.
 #[derive(Debug, Clone)]
 pub struct SavedCopy {
+    final_save: bool,
     /// The copy's folder, as the caller spelled its parent.
     pub dir: PathBuf,
     /// The hour still being written as copied, and its length there.
@@ -1349,6 +1402,9 @@ impl PendingSave {
         self,
         mut before: impl FnMut(SaveStep, &Path) -> io::Result<()>,
     ) -> io::Result<SavedCopy> {
+        if let Some(claim) = &self.plan_claim {
+            claim.check()?;
+        }
         let mut update = SaveUpdate::new(&self.parent, &self.dest)?;
         update.fresh = self.fresh.checked(&self.dest)?;
         let mut grown = None;
@@ -1406,6 +1462,7 @@ impl PendingSave {
         let held_whole = released::checked(&self.files, &self.dest, &mut before);
         let written = released::written(&self.files, &self.dest);
         Ok(SavedCopy {
+            final_save: self.final_save,
             dir: self.dest,
             grown,
             held_whole,

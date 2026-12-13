@@ -561,6 +561,8 @@ pub struct Interrupted {
     /// The folder name, under the watch's `takes/`, of the take step
     /// `step` was making at the cut, where the watch keeps one naming the
     /// run and the step, begun since the step last started: the newest.
+    /// A Run Down continues its original take after a cut, so it can
+    /// predate the latest resume.
     /// Stop Plan notes it as the step's take, as it does in a running app.
     pub take: Option<String>,
 }
@@ -579,7 +581,13 @@ pub fn interrupted(run: &Run, takes: &[Take], now_unix: f64) -> Option<Interrupt
         .filter_map(|t| Some(start(t)? + t.duration_s.unwrap_or(0.0)))
         .fold(f64::NEG_INFINITY, f64::max);
     let under_way = run.steps[step].began.is_some() && run.steps[step].ended.is_none();
-    let since = run.restarted_unix(step).unwrap_or(f64::INFINITY);
+    // A Run Down alone carries on in the same take across each cut.
+    // Re-measured steps still need a take made since the last resume.
+    let since = match run.plan.steps[step] {
+        Step::RunDown { .. } => run.began_unix(step),
+        _ => run.restarted_unix(step),
+    }
+    .unwrap_or(f64::INFINITY);
     let take = takes
         .iter()
         .filter(linked)
