@@ -790,19 +790,21 @@ unwound at the start and goes taut 340° either way from there, as the
 reference stand's does: driven further, the rotation stops at the cable.
 
 Nothing moves unless the action says so: `list`, `read`, `release` and
-`set-bus-id` move nothing. Every move starts from where the servo reads
-and ends with its torque off, so it makes no sound while a take records.
+`set-bus-id` move nothing. Every move starts from where the servo reads.
+A completed move ends with the torque off so the servo makes no sound
+while a take records.
 A servo that a stand in the store has set up (direction, zero and limits)
 moves only inside its limits and never through the gap between them. One
 that isn't set up moves only by `jog` or `wiggle`, along its raw counts,
 by at most 15° a jog, and never across its encoder's seam (count 4095 to
-0). A move refused before any servo is driven exits 1 and moves nothing;
-the message says what to do from where the servo reads (from the gap:
-jog back the other way, toward the limit it names). One stopped part
-way (a servo missed where it was sent, the tilt wasn't level, or the
-stand wasn't followed for a moment before the rotation turned) also
-exits 1, and its message says what moved and where it stopped. An interrupted command can leave a servo
-holding with its torque on: `release` switches it off.
+0). A move refused before either servo is driven exits 1 and moves nothing.
+The message says why. If a servo reads in the gap between its limits,
+jog it back toward the limit the message names. A move stopped part way
+also exits 1. If a servo missed where it was sent, the tilt wasn't level
+or the stand wasn't followed for a moment before the rotation turned,
+the message says what moved and where it stopped. If a servo doesn't
+answer, the move may already have started. An interrupted command can
+leave a servo holding with its torque on. `release` switches it off.
 
 A matched stand's rotation winds the tilt cable (the cable from the
 rotation servo to the tilt servo) as it turns, past a whole turn each
