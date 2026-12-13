@@ -1213,3 +1213,20 @@ fn a_reading_that_ends_off_the_planned_position_is_flagged() {
         );
     }
 }
+
+/// Both callers show this refusal. A guided test has no retry button
+/// for the refused move, so its words must make sense without one.
+#[test]
+fn a_changed_rotation_names_both_angles_without_asking_for_a_retry() {
+    let miss = Miss {
+        role: Role::Rotation,
+        at_deg: Some(121.0),
+        goal_deg: 120.0,
+        check: Check::Changed,
+    };
+    assert_eq!(
+        miss.to_string(),
+        "the stand's rotation servo is at +121°. Reaching +120° now needs a rotation, so the \
+         stand didn't start the move"
+    );
+}

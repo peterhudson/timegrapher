@@ -253,7 +253,7 @@ fn missed_words(miss: &Miss) -> String {
     let goal = angle_words(miss.goal_deg);
     match miss.check {
         Check::Changed => format!(
-            "the stand's {servo} servo is {at}. Reaching {goal} now needs a rotation, so the stand didn't start the move. Try the move again."
+            "the stand's {servo} servo is {at}. Reaching {goal} now needs a rotation, so the stand didn't start the move"
         ),
         Check::Held => format!(
             "the stand's {servo} servo stopped {at}, not at {goal} where it was sent: it didn't \
