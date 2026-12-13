@@ -6,7 +6,9 @@
 
 use super::*;
 use crate::plan::PlanLink;
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The lock stays beside the take through the last pending save, even if
@@ -18,13 +20,49 @@ pub(super) struct Claim {
     _lock: Arc<File>,
     resumed: bool,
     state: Arc<Mutex<CopyState>>,
+    next: Arc<AtomicU64>,
+    order: u64,
 }
 
 #[derive(Default, Debug)]
-struct CopyState {
+pub(super) struct CopyState {
     folder: Option<Arc<File>>,
-    sound: Vec<OsString>,
+    sound: BTreeMap<OsString, Sound>,
+    written: u64,
     spare: Option<Spare>,
+}
+
+/// The file the recorder actually installed or recovered. A name and
+/// length alone would adopt a different WAV put at that name.
+#[derive(Debug, Clone)]
+struct Sound {
+    file: Arc<File>,
+    len: u64,
+    modified: SystemTime,
+}
+
+impl Sound {
+    fn hold(file: File) -> io::Result<Self> {
+        let m = file.metadata()?;
+        Ok(Self {
+            file: Arc::new(file),
+            len: m.len(),
+            modified: m.modified()?,
+        })
+    }
+
+    fn matches(&self, file: &File) -> io::Result<bool> {
+        let m = file.metadata()?;
+        Ok(self.len == m.len() && self.modified == m.modified()? && same(&self.file, file)?)
+    }
+
+    fn check(&self, path: &Path) -> io::Result<()> {
+        regular_file(path)?;
+        if self.matches(&File::open(path)?)? {
+            return Ok(());
+        }
+        Err(io::Error::other("a saved recording segment was replaced"))
+    }
 }
 
 /// Keep the previous hour only until the next save or recorder drop.
@@ -33,7 +71,17 @@ struct CopyState {
 struct Spare {
     update: SaveUpdate,
     name: OsString,
-    len: u64,
+    sound: Sound,
+}
+
+impl Drop for Spare {
+    fn drop(&mut self) {
+        // Never remove another file put in the private backup's place.
+        let old = self.update.backup.join(&self.name);
+        if old.try_exists().unwrap_or(true) && self.sound.check(&old).is_err() {
+            self.update.retain = true;
+        }
+    }
 }
 
 impl Claim {
@@ -62,6 +110,8 @@ impl Claim {
             link,
             resumed,
             _lock: Arc::new(file),
+            next: Arc::new(AtomicU64::new(1)),
+            order: 0,
             state: Arc::new(Mutex::new(CopyState {
                 folder,
                 ..Default::default()
@@ -69,72 +119,153 @@ impl Claim {
         })
     }
 
-    pub(super) fn remember_segments(&self, segments: &[String]) {
-        self.state.lock().unwrap().sound = segments.iter().map(OsString::from).collect();
+    pub(super) fn remember_segments(&self, segments: &[String]) -> io::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        for name in segments {
+            let file = File::open(self.dir.join(name))?;
+            state.sound.insert(name.into(), Sound::hold(file)?);
+        }
+        Ok(())
     }
 
-    /// A save queued on another thread can outlive the bench. Check the
-    /// destination again before staging, and reserve new names exclusively
-    /// at installation even if the folder changes during the save.
-    pub(super) fn prepare(&self, update: &mut SaveUpdate, files: &[PendingFile]) -> io::Result<()> {
-        let s = self.state.lock().unwrap();
+    pub(super) fn queued(&self) -> Self {
+        Self {
+            order: self.next.fetch_add(1, Ordering::Relaxed),
+            ..self.clone()
+        }
+    }
+
+    /// Serialize this claim's writers through installation. A snapshot
+    /// queued before one already written must never rewind the copy.
+    pub(super) fn prepare(
+        &self,
+        update: &mut SaveUpdate,
+        files: &[PendingFile],
+    ) -> io::Result<std::sync::MutexGuard<'_, CopyState>> {
+        let s = self
+            .state
+            .try_lock()
+            .map_err(|_| io::Error::other("this plan is already being saved"))?;
+        if self.order <= s.written {
+            return Err(io::Error::other("a newer plan copy was saved"));
+        }
+        update.plan.order = self.order;
         update.plan.folder.clone_from(&s.folder);
         update.plan.check_folder(&self.dir)?;
         if self.resumed {
             let saved = restart::Saved::read(&self.dir, &self.link)?;
             saved.check_entries(&self.dir)?;
         }
+        update.plan.old.clone_from(&s.sound);
+        update.plan.check_sound(&self.dir)?;
         update.plan.new = files
             .iter()
             .map(PendingFile::name)
-            .filter(|n| is_sound(&n.to_string_lossy()) && !s.sound.contains(n))
+            .filter(|n| is_sound(&n.to_string_lossy()) && !s.sound.contains_key(n))
             .collect();
-        Ok(())
+        Ok(s)
     }
+}
 
-    /// The old backup may have gone. In that case stage the whole hour
-    /// from live storage, as for a first save.
-    pub(super) fn stage_hour(&self, f: &PendingFile, staged: &Path) -> bool {
+impl CopyState {
+    /// Only ever extend a file held from this take, through the same
+    /// descriptor whose identity, modification time and length we checked.
+    pub(super) fn stage_hour(&mut self, f: &PendingFile, staged: &Path) -> io::Result<bool> {
         let Some(from) = f.grow_from else {
-            return false;
+            return Ok(false);
         };
-        let Some(previous) = self.state.lock().unwrap().spare.take() else {
-            return false;
+        let Some(previous) = self.spare.take() else {
+            return Ok(false);
         };
+        if previous.name != f.name() || previous.sound.len > from {
+            return Ok(false);
+        }
         let old = previous.update.backup.join(&previous.name);
-        previous.name == f.name()
-            && previous.len <= from
-            && grow_in_place(f, previous.len, &old).unwrap_or(false)
-            && fs::rename(old, staged).is_ok()
+        let file = open_in_place(&old)?;
+        if !previous.sound.matches(&file)? {
+            return Err(io::Error::other("the plan's private backup changed"));
+        }
+        if !grow_open(f, previous.sound.len, file)? {
+            return Err(io::Error::other("the plan's private backup changed length"));
+        }
+        if !same(&previous.sound.file, &File::open(&old)?)? {
+            return Err(io::Error::other("the plan's private backup was replaced"));
+        }
+        fs::rename(old, staged)?;
+        Ok(true)
     }
 
-    pub(super) fn saved(&self, update: SaveUpdate, files: &[PendingFile]) {
-        let mut s = self.state.lock().unwrap();
-        if s.folder.is_none() {
-            s.folder = open_folder(&self.dir).ok();
+    pub(super) fn saved(&mut self, update: SaveUpdate, files: &[PendingFile]) -> io::Result<()> {
+        self.written = update.plan.order;
+        if self.folder.is_none() {
+            self.folder = Some(open_folder(&update.dest)?);
         }
-        s.sound = files
-            .iter()
-            .map(PendingFile::name)
-            .filter(|n| is_sound(&n.to_string_lossy()))
-            .collect();
-        s.spare = files
-            .iter()
-            .find_map(|f| Some((f.name(), f.grow_from?)))
-            .map(|(name, len)| Spare { update, name, len });
+        let mut sound = BTreeMap::new();
+        for f in files {
+            let name = f.name();
+            if !is_sound(&name.to_string_lossy()) {
+                continue;
+            }
+            let held = match update.plan.installed.get(&name) {
+                Some(file) => Sound::hold(file.try_clone()?)?,
+                None => self
+                    .sound
+                    .get(&name)
+                    .cloned()
+                    .ok_or_else(|| io::Error::other("unknown plan recording segment"))?,
+            };
+            sound.insert(name, held);
+        }
+        let spare = files.iter().find_map(|f| {
+            let name = f.name();
+            let held = self.sound.get(&name)?.clone();
+            (f.grow_from == Some(held.len)).then_some((name, held))
+        });
+        self.sound = sound;
+        self.spare = spare.map(|(name, sound)| Spare {
+            update,
+            name,
+            sound,
+        });
+        Ok(())
     }
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Destination {
+    order: u64,
+    old: BTreeMap<OsString, Sound>,
     folder: Option<Arc<File>>,
     new: Vec<OsString>,
     /// Keep handles open through rollback, so a replacement at the
     /// same name cannot be mistaken for the file we installed.
-    installed: std::collections::BTreeMap<OsString, File>,
+    installed: BTreeMap<OsString, File>,
 }
 
 impl Destination {
+    pub(super) fn check_sound(&self, dir: &Path) -> io::Result<()> {
+        for (name, known) in &self.old {
+            known.check(&dir.join(name))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn replacing(&self, name: &OsStr) -> bool {
+        self.old.contains_key(name)
+    }
+
+    pub(super) fn check_old(&self, name: &OsStr, path: &Path) -> io::Result<()> {
+        if let Some(known) = self.old.get(name) {
+            known.check(path)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn can_retire(&self, wav: &Path) -> bool {
+        let name = wav.file_name().unwrap_or_default();
+        self.order == 0 || (self.replacing(name) && self.check_old(name, wav).is_ok())
+    }
+
     pub(super) fn new_sound(&self, name: &OsStr) -> bool {
         self.new.iter().any(|n| n == name)
     }
@@ -164,6 +295,7 @@ impl Destination {
         match linked {
             Ok(()) => {
                 self.installed.insert(name.to_owned(), source);
+                fs::remove_file(staged)?;
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
             Err(_) => {

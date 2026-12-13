@@ -29,9 +29,9 @@ impl Recorder {
         dir: &Path,
         files: &[(&str, &[u8])],
         streamed: bool,
-    ) -> io::Result<Option<Checkpoint>> {
-        if !streamed && self.plan_claim.as_ref().is_none_or(|c| c.dir != dir) {
-            return Ok(None);
+    ) -> io::Result<(Option<Checkpoint>, Option<Claim>)> {
+        if !streamed && self.plan_claim.is_none() {
+            return Ok((None, None));
         }
         let manifest = files.iter().find(|(n, _)| *n == take::MANIFEST);
         let link = manifest.and_then(|(_, bytes)| {
@@ -39,19 +39,29 @@ impl Recorder {
             toml::from_str::<Manifest>(text).ok()?.plan_run
         });
         if let Some(c) = &self.plan_claim {
+            if !streamed && c.dir != dir {
+                // Save As is a different copy. Keep streaming to the
+                // watch until the new save succeeds and is noted.
+                let switch = link
+                    .filter(|l| *l == c.link)
+                    .map(|l| Claim::take(dir, l, false))
+                    .transpose()?;
+                return Ok((None, switch.map(|c| c.queued())));
+            }
             if c.dir != dir || Some(&c.link) != link.as_ref() {
                 return Err(io::Error::other("the plan's take changed during recording"));
             }
         }
-        let Some(link) = link.filter(|_| streamed) else {
-            return Ok(None);
+        let checkpoint = if let Some(link) = link.filter(|_| streamed) {
+            if self.plan_claim.is_none() {
+                self.plan_claim = Some(Claim::take(dir, link.clone(), false)?);
+            }
+            self.last_block
+                .map(|(at, frame)| Checkpoint { link, frame, at })
+        } else {
+            None
         };
-        if self.plan_claim.is_none() {
-            self.plan_claim = Some(Claim::take(dir, link.clone(), false)?);
-        }
-        Ok(self
-            .last_block
-            .map(|(at, frame)| Checkpoint { link, frame, at }))
+        Ok((checkpoint, self.plan_claim.as_ref().map(Claim::queued)))
     }
 
     /// Carry on a Run Down from a stopped app's last streamed copy.
@@ -84,7 +94,7 @@ impl Recorder {
             ));
         }
         let hours = saved.hours(&dir)?;
-        claim.remember_segments(&saved.segments);
+        claim.remember_segments(&saved.segments)?;
         let (clock, logged) = saved.clock(&dir)?;
         let end = saved.plan_checkpoint.at;
         let mut r = Self::start(parent, saved.info)?;

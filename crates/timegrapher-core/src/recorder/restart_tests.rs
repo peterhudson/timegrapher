@@ -790,3 +790,188 @@ fn a_drive_without_links_refuses_an_occupied_name_and_rolls_back_a_partial_copy(
         assert!(cut.bytes() == expected);
     }
 }
+
+fn exchange_hour(path: &Path, elsewhere: &Path) -> Vec<u8> {
+    let mut bytes = fs::read(path).unwrap();
+    bytes[SNAPSHOT_HEAD as usize + 1] ^= 127;
+    fs::rename(path, elsewhere).unwrap();
+    fs::write(path, &bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn a_same_size_replacement_is_never_adopted_or_grown_on_a_plan_save() {
+    for resumed in [false, true] {
+        let (mut cut, mut r) = Cut::streamed("exchanged");
+        let (name, t) = if resumed {
+            drop(r);
+            r = cut.resume(80);
+            r.write(&block(81, -0.4)).unwrap();
+            cut.save(&mut r);
+            ("audio-002.wav", 82)
+        } else {
+            ("audio-001.wav", 6)
+        };
+        let live = cut.take.join(name);
+        let foreign = exchange_hour(&live, &cut.root.join("owned.wav"));
+        let before = cut.read();
+        for sec in [t, t + 1] {
+            r.write(&block(sec, -0.5)).unwrap();
+            assert!(cut.pending(&mut r).write().is_err());
+            assert!(fs::read(&live).unwrap() == foreign);
+            assert_eq!(cut.read(), before);
+        }
+    }
+}
+
+#[test]
+fn a_private_backup_exchanged_for_another_file_is_not_grown_or_deleted() {
+    let (cut, mut r) = Cut::streamed("private-exchange");
+    r.write(&block(6, 0.2)).unwrap();
+    cut.save(&mut r);
+    let backup = fs::read_dir(cut.take.parent().unwrap())
+        .unwrap()
+        .filter_map(|d| d.ok().map(|d| d.path().join("backup/audio-001.wav")))
+        .find(|p| p.is_file())
+        .unwrap();
+    let foreign = exchange_hour(&backup, &cut.root.join("other.wav"));
+    let before = cut.bytes();
+    r.write(&block(7, 0.5)).unwrap();
+    let saved = cut.pending(&mut r).write();
+    drop(r);
+    assert!(saved.is_err());
+    assert!(fs::read(backup).unwrap() == foreign);
+    assert!(cut.bytes() == before);
+}
+
+#[test]
+fn a_foreign_wav_beside_a_prior_flac_survives_a_resumed_save() {
+    let (mut cut, mut r) = Cut::streamed("beside-flac");
+    r.pause().unwrap();
+    r.write(&block(21, -0.3)).unwrap();
+    cut.save(&mut r);
+    drop(r);
+    let mut r = cut.resume(80);
+    r.write(&block(81, -0.2)).unwrap();
+    let wav = cut.take.join("audio-001.wav");
+    let old = fs::read(cut.take.join("audio-001.flac")).unwrap();
+    let _result = cut.pending(&mut r).write_using(|step, to| {
+        if step == SaveStep::Install && to == cut.take.join(take::RECORD) {
+            fs::write(&wav, b"someone else's WAV")?;
+        }
+        Ok(())
+    });
+    assert_eq!(fs::read(&wav).unwrap(), b"someone else's WAV");
+    assert_eq!(fs::read(cut.take.join("audio-001.flac")).unwrap(), old);
+}
+
+#[test]
+fn an_older_queued_plan_save_cannot_rewind_a_newer_success() {
+    let (cut, mut r) = Cut::streamed("out-of-order");
+    r.write(&block(6, 0.2)).unwrap();
+    let old = cut.pending(&mut r);
+    r.write(&block(7, -0.3)).unwrap();
+    cut.save(&mut r);
+    let latest = cut.bytes();
+    assert!(old.write().is_err());
+    assert!(cut.bytes() == latest);
+    drop(r);
+    let (r, _) = cut.reopen(&cut.library(), 90).unwrap();
+    assert_eq!(r.duration_s(), 7.0);
+}
+
+#[test]
+fn a_foreign_replacement_of_a_growing_hour_survives_install_and_rollback() {
+    for point in [SaveStep::Install, SaveStep::Restore] {
+        let (cut, mut r) = Cut::streamed("exchange-during-update");
+        r.write(&block(6, 0.2)).unwrap();
+        let wav = cut.take.join("audio-001.wav");
+        let before = cut.read();
+        let result = cut.pending(&mut r).write_using(|step, to| {
+            if step == point && to == wav {
+                if to.exists() {
+                    fs::rename(to, cut.root.join("aside.wav"))?;
+                }
+                fs::write(to, b"another recording")?;
+            }
+            if point == SaveStep::Restore
+                && step == SaveStep::Install
+                && to == cut.take.join(take::RECORD)
+            {
+                return Err(io::Error::other("simulated install failure"));
+            }
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(&wav).unwrap(), b"another recording");
+        assert_eq!(cut.read(), before);
+    }
+}
+
+#[test]
+fn save_as_keeps_the_watch_checkpoint_and_streams_into_the_new_copy() {
+    let (cut, mut r) = Cut::streamed("save-as");
+    let watch = cut.bytes();
+    let parent = cut.root.join("another");
+    let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+    let copy = r
+        .begin_save(&parent, "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    r.note_saved(&copy);
+    let new = copy.dir.clone();
+    drop(copy);
+    r.write(&block(6, -0.4)).unwrap();
+    let next = r
+        .begin_stream_save(&parent, "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    assert_eq!(next.dir, new);
+    r.note_saved(&next);
+    assert!(cut.bytes() == watch);
+    assert_eq!(sound_on_disk_s(&new), Some(6.0));
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(new.join(take::RECORD)).unwrap()).unwrap();
+    assert_eq!(record["plan_checkpoint"]["frame"], 48000);
+}
+
+#[test]
+fn editing_the_same_hour_in_place_is_not_a_plan_save() {
+    let (cut, mut r) = Cut::streamed("in-place-edit");
+    let wav = cut.take.join("audio-001.wav");
+    let mut bytes = fs::read(&wav).unwrap();
+    bytes[SNAPSHOT_HEAD as usize + 1] ^= 127;
+    fs::write(&wav, &bytes).unwrap();
+    // Make the timestamp different even on a coarse file system.
+    File::options()
+        .write(true)
+        .open(&wav)
+        .unwrap()
+        .set_modified(at(1))
+        .unwrap();
+    r.write(&block(6, 0.2)).unwrap();
+    assert!(cut.pending(&mut r).write().is_err());
+    assert!(fs::read(wav).unwrap() == bytes);
+}
+
+#[test]
+fn a_failed_save_as_leaves_the_watch_stream_in_charge() {
+    let (cut, mut r) = Cut::streamed("failed-switch");
+    let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+    let failed = r
+        .begin_save(&cut.root.join("other"), "", None, &files)
+        .unwrap()
+        .write_using(|step, _| {
+            if step == SaveStep::Install {
+                return Err(io::Error::other("failed save as"));
+            }
+            Ok(())
+        });
+    assert!(failed.is_err());
+    assert!(in_use(&cut.take));
+    r.write(&block(6, -0.4)).unwrap();
+    cut.save(&mut r);
+    assert_eq!(cut.read()["plan_checkpoint"]["frame"], 48000);
+}

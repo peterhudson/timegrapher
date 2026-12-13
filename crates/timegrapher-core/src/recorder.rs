@@ -1044,7 +1044,7 @@ impl Recorder {
         if self.reap(false) {
             self.write_session(None, None)?;
         }
-        let checkpoint = self.plan_save(&dest, required_files, !log_end)?;
+        let (checkpoint, plan_claim) = self.plan_save(&dest, required_files, !log_end)?;
         let session = self.session_text(Some(utc(SystemTime::now())), result, true, checkpoint)?;
         let mut files = Vec::new();
         // Enumerate the hours explicitly: a missing one must not disappear
@@ -1102,7 +1102,8 @@ impl Recorder {
                 .map(|&(n, b)| (n.to_string(), b.to_vec())),
         );
         Ok(PendingSave {
-            plan_claim: self.plan_claim.clone().filter(|c| c.is_at(&dest)),
+            switching: self.plan_claim.as_ref().is_some_and(|c| !c.is_at(&dest)),
+            plan_claim,
             final_save: log_end,
             parent: parent.to_path_buf(),
             dest,
@@ -1190,7 +1191,9 @@ impl Recorder {
     /// Note a copy [`PendingSave::write`] wrote, so Save Again saves into
     /// it.
     pub fn note_saved(&mut self, copy: &SavedCopy) {
-        if copy.final_save && self.plan_claim.as_ref().is_some_and(|c| c.is_at(&copy.dir)) {
+        if let Some(claim) = &copy.switch_to {
+            self.plan_claim = Some(claim.clone());
+        } else if copy.final_save && self.plan_claim.as_ref().is_some_and(|c| c.is_at(&copy.dir)) {
             self.plan_claim = None;
         }
         self.note_copy(&copy.dir);
@@ -1265,6 +1268,7 @@ const SNAPSHOT_HEAD: u64 = 4096;
 /// on.
 #[derive(Debug)]
 pub struct PendingSave {
+    switching: bool,
     plan_claim: Option<plan_copy::Claim>,
     final_save: bool,
     parent: PathBuf,
@@ -1375,6 +1379,7 @@ fn regular_file(p: &Path) -> io::Result<fs::Metadata> {
 /// A copy [`PendingSave::write`] wrote.
 #[derive(Debug, Clone)]
 pub struct SavedCopy {
+    switch_to: Option<plan_copy::Claim>,
     final_save: bool,
     /// The copy's folder, as the caller spelled its parent.
     pub dir: PathBuf,
@@ -1405,9 +1410,11 @@ impl PendingSave {
         mut before: impl FnMut(SaveStep, &Path) -> io::Result<()>,
     ) -> io::Result<SavedCopy> {
         let mut update = SaveUpdate::new(&self.parent, &self.dest)?;
-        if let Some(claim) = &self.plan_claim {
-            claim.prepare(&mut update, &self.files)?;
-        }
+        let mut plan = self
+            .plan_claim
+            .as_ref()
+            .map(|c| c.prepare(&mut update, &self.files))
+            .transpose()?;
         update.fresh = self.fresh.checked(&self.dest)?;
         let mut grown = None;
         for f in &self.files {
@@ -1438,11 +1445,11 @@ impl PendingSave {
             }
             before(SaveStep::Stage, &to)?;
             let staged = update.staged.join(&file);
-            if self
-                .plan_claim
-                .as_ref()
-                .is_none_or(|c| !c.stage_hour(f, &staged))
-            {
+            let reused = plan
+                .as_mut()
+                .map(|s| s.stage_hour(f, &staged))
+                .transpose()?;
+            if reused != Some(true) {
                 f.copy_to(&staged)?;
             }
         }
@@ -1464,17 +1471,20 @@ impl PendingSave {
             let file = Path::new(&f.name()).to_path_buf();
             if f.held.is_some() && !crate::flac::is_wav(&file) {
                 let wav = self.dest.join(file.with_extension("wav"));
-                if fs::symlink_metadata(&wav).is_ok_and(|m| m.is_file()) {
+                if update.plan.can_retire(&wav)
+                    && fs::symlink_metadata(&wav).is_ok_and(|m| m.is_file())
+                {
                     let _ = fs::remove_file(wav);
                 }
             }
         }
         let held_whole = released::checked(&self.files, &self.dest, &mut before);
         let written = released::written(&self.files, &self.dest);
-        if let Some(claim) = &self.plan_claim {
-            claim.saved(update, &self.files);
+        if let Some(mut state) = plan {
+            state.saved(update, &self.files)?;
         }
         Ok(SavedCopy {
+            switch_to: self.plan_claim.clone().filter(|_| self.switching),
             final_save: self.final_save,
             dir: self.dest,
             grown,
@@ -1498,7 +1508,10 @@ impl PendingSave {
 /// it reads on through the sound copied so far, in whole frames
 /// ([`crate::audio::wav_reader`], #2054).
 fn grow_in_place(f: &PendingFile, from: u64, to: &Path) -> io::Result<bool> {
-    let mut out = open_in_place(to)?;
+    grow_open(f, from, open_in_place(to)?)
+}
+
+fn grow_open(f: &PendingFile, from: u64, mut out: File) -> io::Result<bool> {
     if out.metadata()?.len() != from {
         return Ok(false);
     }
@@ -1599,7 +1612,14 @@ impl SaveUpdate {
     ) -> io::Result<()> {
         before(SaveStep::Restore, to)?;
         self.plan.check_folder(&self.dest)?;
-        if self.plan.new_sound(file) && !self.plan.owns(file, to)? {
+        if self.plan.replacing(file) {
+            self.plan.check_old(file, &self.backup.join(file))?;
+            if to.try_exists()? && !self.plan.owns(file, to)? {
+                return Err(io::Error::other(
+                    "another recording now occupies the saved name",
+                ));
+            }
+        } else if self.plan.new_sound(file) && !self.plan.owns(file, to)? {
             return Ok(());
         }
         match settled(|| fs::remove_file(to), held_open) {
@@ -1611,6 +1631,34 @@ impl SaveUpdate {
             settled(|| fs::rename(self.backup.join(file), to), held_open)?;
         }
         Ok(())
+    }
+
+    /// Only a sound file actually installed by this claim may move
+    /// into its private backup. Recheck it on both sides of the move.
+    fn install_plan_sound(
+        &mut self,
+        file: std::ffi::OsString,
+        before: &mut impl FnMut(SaveStep, &Path) -> io::Result<()>,
+        changed: &mut Vec<(std::ffi::OsString, bool)>,
+    ) -> io::Result<()> {
+        let to = self.dest.join(&file);
+        before(SaveStep::Install, &to)?;
+        self.plan.check_folder(&self.dest)?;
+        let replacing = self.plan.replacing(&file);
+        if replacing {
+            let backup = self.backup.join(&file);
+            self.plan.check_old(&file, &to)?;
+            settled(|| fs::rename(&to, &backup), held_open)?;
+            changed.push((file.clone(), true));
+            self.plan.check_old(&file, &backup)?;
+        }
+        let result = self
+            .plan
+            .install_sound(&file, &self.staged.join(&file), &to, before);
+        if !replacing && self.plan.created(&file) {
+            changed.push((file, false));
+        }
+        result
     }
 
     fn install(
@@ -1635,6 +1683,7 @@ impl SaveUpdate {
             }
         }
         self.plan.check_folder(&self.dest)?;
+        self.plan.check_sound(&self.dest)?;
         self.fresh.check(&self.dest)?;
         let created = match fs::create_dir(&self.dest) {
             Ok(()) => true,
@@ -1652,16 +1701,8 @@ impl SaveUpdate {
         let result = (|| {
             for file in files {
                 let to = self.dest.join(&file);
-                if self.plan.new_sound(&file) {
-                    before(SaveStep::Install, &to)?;
-                    self.plan.check_folder(&self.dest)?;
-                    let result =
-                        self.plan
-                            .install_sound(&file, &self.staged.join(&file), &to, before);
-                    if self.plan.created(&file) {
-                        changed.push((file, false));
-                    }
-                    result?;
+                if self.plan.new_sound(&file) || self.plan.replacing(&file) {
+                    self.install_plan_sound(file, before, &mut changed)?;
                     continue;
                 }
                 let backup = self.backup.join(&file);
