@@ -637,6 +637,29 @@ impl PositionEnd {
     }
 }
 
+/// Save Marks writes a position's measured start and end, with no
+/// settling left. Override the session's default `measure_s` only if
+/// it would cut this stretch short. An empty stretch stays empty.
+pub fn position_measure_override(
+    default: f64,
+    start_s: Option<f64>,
+    end_s: Option<f64>,
+) -> Option<f64> {
+    let (start, end) = (start_s?, end_s?);
+    let through = |duration| measured(start, end, Some(0.0), Some(duration)).1;
+    if end <= start || through(default) >= end {
+        return None;
+    }
+    // Adding a duration rounded down in the subtraction can miss the
+    // last instant. The explicit end still stops the reading exactly.
+    let duration = end - start;
+    Some(if through(duration) < end {
+        duration.next_up()
+    } else {
+        duration
+    })
+}
+
 /// [`positions_of`] with the last stop's reading end (#3149, #2975).
 /// A folder's layout places each file's window in take seconds. Before
 /// that layout is known, use the sound length only for a single file.

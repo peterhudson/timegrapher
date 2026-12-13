@@ -1589,3 +1589,39 @@ fn the_last_stop_of_a_take_limits_drags_on_the_track() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Save Marks copies the first entry for each painted stretch. Neither
+/// that entry's duration nor the session's default may shorten a later
+/// stop with its own measured end. Check both forms of session file.
+#[test]
+fn the_last_stop_of_an_edited_take_keeps_its_own_duration() {
+    let dir = one_position_take("paint-measure", 40.0);
+    let mut bounds = Vec::new();
+    for entries in [
+        "[[recording]]\nfile = '.'\nposition = 'DU'\nstart_s = 0.0\nmeasure_s = 5.0\n\n\
+         [[recording]]\nfile = '.'\nposition = 'DD'\nstart_s = 10.0\nend_s = 30.0\n",
+        "measure_s = 5.0\nrecording = [\n\
+         { file = '.', position = 'DU', start_s = 0.0 },\n\
+         { file = '.', position = 'DD', start_s = 10.0, end_s = 30.0, measure_s = 20.0 }]\n",
+    ] {
+        let text = format!("bph = 28800\nlift = 52.0\nsettle_s = 0.0\n{entries}");
+        std::fs::write(dir.join(MANIFEST), text).unwrap();
+        let mut app = reopened(&dir);
+        app.bench.take.brush = Some(Position::CrownDown);
+        app.paint_position(15.0, 20.0);
+        app.save_marks();
+        assert!(!app.marks_unsaved(), "{:?}", app.message);
+        let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        let m: Manifest = toml::from_str(&text).unwrap();
+        let first = &m.recordings[0];
+        let last = m.recordings.last().unwrap();
+        let (_, entries) = timegrapher_core::take_context::entry_layout(&dir, &m, None).unwrap();
+        let window = entries.last().unwrap().window.as_ref().unwrap();
+        let spans = reopened(&dir).heard_as_read().0;
+        let (pos, from, to) = *spans.last().unwrap();
+        assert_eq!((pos, from), (Position::DialDown.core(), 20.0));
+        bounds.push((first.end_s, last.end_s, window.to_s, to));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(bounds, [(Some(5.0), Some(30.0), 30.0, 30.0); 2]);
+}

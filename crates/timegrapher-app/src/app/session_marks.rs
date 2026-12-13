@@ -42,15 +42,16 @@ pub(super) fn save_marks_to_take(
             Ok(())
         }
     };
-    let files = read_manifest(path)
-        .ok()
-        .flatten()
-        .and_then(|(m, entries)| folder_layout(path, &m, &entries))
+    let manifest = read_manifest(path).ok().flatten();
+    let files = manifest
+        .as_ref()
+        .and_then(|(m, entries)| folder_layout(path, m, entries))
         .map(|l| l.0);
     let marks = Marks {
         listed: &listed,
         one_file: &one_file,
         masked,
+        position_measure_s: positions.and_then(|_| manifest.as_ref()?.0.measure_s),
         dir: &dir,
         files: files.as_deref(),
     };
@@ -83,6 +84,8 @@ struct Marks<'a> {
     /// Refuses positions where the entries list more than one file.
     one_file: &'a dyn Fn(Vec<String>) -> Result<(), String>,
     masked: &'a [[f64; 2]],
+    /// The session's default measuring time, only on a position edit.
+    position_measure_s: Option<f64>,
     /// The take's folder, and where each of its sound files sits on the
     /// strip when it has several: an entry for one of them keeps the masks
     /// over it, in seconds into it (#1154).
@@ -91,8 +94,20 @@ struct Marks<'a> {
 }
 
 impl Marks<'_> {
-    /// An entry's masked stretches, or none.
+    /// An entry's masked stretches and any measuring time it needs to
+    /// override the session's default after a position edit.
     fn set(&self, t: &mut dyn toml_edit::TableLike) {
+        if let Some(default) = self.position_measure_s {
+            // The times just set by `place_position` are both floats.
+            let seconds = |key: &str| t.get(key)?.as_float();
+            if let Some(duration) = timegrapher_core::take::position_measure_override(
+                default,
+                seconds("start_s"),
+                seconds("end_s"),
+            ) {
+                t.insert("measure_s", toml_edit::value(duration));
+            }
+        }
         let masked = self.masked_in(&file_of(t));
         if masked.is_empty() {
             t.remove("masked");
@@ -252,6 +267,9 @@ fn place_position(
     }
     // Each start is already after its settling: nothing to skip again.
     t.insert("settle_s", toml_edit::value(0.0));
+    // Its end already includes any limit. Never copy the first entry's
+    // measuring time onto this one.
+    t.remove("measure_s");
 }
 
 /// What was recorded under any painting of the positions, or none.
