@@ -207,6 +207,34 @@ fn couldnt_tell_or_a_fault_pairs_nothing() {
     assert!(app.stations.iter().all(|s| s.stand.is_none()));
 }
 
+/// A stand whose wiggle failed is heard on no microphone: the next stand,
+/// heard on the first station's, still gets it (Vernon 305 on #3181).
+#[test]
+fn a_stand_that_couldnt_wiggle_takes_no_microphone_from_the_next() {
+    fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+        match controller(id) {
+            1 => Err(FindFault::Wiggle(WiggleFault {
+                words: "the stand's controller isn't connected",
+                detail: "Simulated controller 1 isn't connected".into(),
+            })),
+            _ => Ok(heard_on(id, mics)),
+        }
+    }
+    let mut app = three([&on(2), "mic-b", "mic-c"], finder);
+    app.find_microphones();
+    finish(&mut app);
+    assert_eq!(app.stations[0].stand, Some(sim_stand(2)));
+    assert_eq!(app.stations[1].stand, None);
+    assert_eq!(app.stations[2].stand, None);
+    assert_eq!(
+        app.find_said(),
+        [
+            "Couldn't wiggle Stand A: the stand's controller isn't connected.",
+            "Stand B: paired with Station 1."
+        ]
+    );
+}
+
 /// Both stands heard loudest on Station 2's microphone: one of them is
 /// wrong, so neither is paired.
 #[test]

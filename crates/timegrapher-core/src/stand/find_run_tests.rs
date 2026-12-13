@@ -370,7 +370,7 @@ fn the_quiet_starts_once_every_microphone_is_sending() {
 /// A live input as Find takes it: a replayed empty file whose events are
 /// then sent by the test, as the app's tests stand in for a microphone.
 fn live(tag: &str) -> (Live, std::sync::mpsc::Sender<Event>) {
-    let dir = std::env::temp_dir().join(format!("tg-find-live-{tag}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("otg-find-live-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("empty-input.wav");
     let spec = hound::WavSpec {
