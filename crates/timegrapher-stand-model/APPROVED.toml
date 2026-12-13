@@ -29,7 +29,7 @@ basis = "https://github.com/peterhudson/timegrapher/issues/3135#issuecomment-763
 
 [sources]
 libm = "0.2.16"
-sha256 = "5132bc13ca605da35b6d4005362069881d1fb05d8ee833735a1365e060c4c35a"
+sha256 = "de90a1ffb96e0b1e0dae65b6a5e8357758882e14b031646c5a203f6763b14e4d"
 
 [golden]
 sweep = "b0d697ab0fd9f282b6ca2a9ac889f593d3c253d4d4db7537eb2a29cc99b22935"

@@ -269,6 +269,8 @@ fn moments_of(points: impl IntoIterator<Item = (V3, V3, [[f64; 3]; 3])>) -> Mome
         let yx = skew(y);
         let hyx = mat_mul(&hy, &yx);
         let yhy = mat_mul(&transpose(&yx), &hyx);
+        // Index loops: every term is a matrix entry by its two indices.
+        #[allow(clippy::needless_range_loop)]
         for i in 0..3 {
             for k in 0..3 {
                 mm[i][k] += gy[i] * y[k];
@@ -527,6 +529,7 @@ pub(crate) fn node_curvature(
             .iter()
             .map(|mv| cross(if mv.z { x.z } else { x.y }, x.n))
             .collect();
+        #[allow(clippy::needless_range_loop)]
         for i in 0..3 {
             for l in 0..3 {
                 c[i][l] += x.q * x.n[i] * x.n[l];
