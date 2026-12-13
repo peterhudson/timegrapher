@@ -1419,3 +1419,40 @@ fn a_tracked_stand_refuses_a_turn_when_tilt_does_not_level() {
     assert!(result.is_err());
     assert!(started.is_err());
 }
+
+/// #3174: a CLI move from a carried 120° to 110° whose process is held up
+/// past [`crate::stand::wind::FOLLOW_GAP_MAX`] while the stand drives (a
+/// loaded CI runner) loses following there. The move stays kept under way,
+/// 120° to 110°, never as a settled 120°; the release carries nothing, and
+/// the next open asks for the cable wind at 110°, where the stand is.
+#[test]
+fn a_move_whose_following_lapses_stays_kept_under_way() {
+    let p = scratch("carry-lapse");
+    let bus = released_at_120(&p);
+    let mut bench = opened_after(&bus, &p, 10.0);
+    assert!(rotation_deg(&bench, &p).is_some(), "carried");
+    // The first pause after the goal write wakes late.
+    bench.controller().wake_late(Duration::from_millis(210));
+    bench
+        .move_to(
+            crate::stand::bench::Target::Angles {
+                tilt_deg: None,
+                rotation_deg: Some(110.0),
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(bench.wind(HIGH), None, "following lapsed");
+    drop(bench);
+    let r = kept(&p).rotation;
+    assert_eq!(r.wind, Some(WindState::Kept));
+    let [from, to] = r.moving.expect("kept under way");
+    let deg = |c| r.angle_of(c).unwrap();
+    assert!((deg(from) - 120.0).abs() < 0.5, "{}", deg(from));
+    assert!((deg(to) - 110.0).abs() < 0.5, "{}", deg(to));
+    assert_eq!(r.released_raw, None, "nothing to carry");
+    let bench = opened_after(&bus, &p, 10.0);
+    assert_eq!(bench.wind(HIGH), None, "not carried");
+    let asked = r.angle_of(bench.to_confirm(HIGH).expect("asked")).unwrap();
+    assert!((asked - 110.0).abs() < 0.5, "{asked}");
+}
