@@ -1617,16 +1617,20 @@ fn a_test_turn_refused_by_a_lapse_says_the_wind_is_known_again() {
 
 /// Norm 213 on #3176, test (e): following of the rotation lapses after the
 /// check at the start, while the tilt's way is kept and before the
-/// rotation's is (a 200 ms stall): still refused, nothing moved, and the
-/// wind never lost as an unfollowed move.
+/// rotation's is (a 200 ms stall), from tilt 30° so a tilt way is kept:
+/// still refused, nothing moved, the tilt's way cleared, and the wind
+/// never lost as an unfollowed move.
 #[test]
 fn a_lapse_between_the_ways_refuses_the_move() {
     let p = scratch("lapse-ways");
     let bus = released_at_120(&p);
     let mut bench = opened_after(&bus, &p, 10.0);
+    // From tilt 30°, so a tilt way is kept first (Vernon 309).
+    guarded_move(&mut bench, Some(30.0), 120.0).unwrap();
     let before = raws(&bus);
     bench.stall_after_tilt_way(Duration::from_millis(200));
-    let e = guarded_move(&mut bench, Some(0.0), 110.0).unwrap_err();
+    // To tilt 20°: the tilt's way kept is 30° to 20°.
+    let e = guarded_move(&mut bench, Some(20.0), 110.0).unwrap_err();
     assert!(
         e.starts_with(
             "the stand wasn't followed for a moment before the rotation turned, \
@@ -1637,4 +1641,45 @@ fn a_lapse_between_the_ways_refuses_the_move() {
     assert_eq!(raws(&bus), before, "nothing moved");
     assert_eq!(kept(&p).tilt.moving, None, "no tilt way left kept");
     kept_at_120_and_asked(&bench, &p);
+}
+
+/// Vernon 309 on #3186: following of the rotation lapses on its own leg,
+/// its goal already written: the check is for goal writes before the
+/// rotation turns, so the tilt's last leg still runs to 30°, and the
+/// rotation's move stays kept under way as any lapse during a move.
+#[test]
+fn a_lapse_on_the_rotations_own_leg_still_ends_the_tilts() {
+    let p = scratch("lapse-own-leg");
+    let bus = released_at_120(&p);
+    let mut bench = opened_after(&bus, &p, 10.0);
+    bench.controller().wake_late(Duration::from_millis(210));
+    guarded_move(&mut bench, Some(30.0), 110.0).unwrap();
+    let t = kept(&p).tilt;
+    let tilt = t.angle_of(t.wind_counts.unwrap()).unwrap();
+    assert!((tilt - 30.0).abs() < 0.5, "the tilt's last leg ran: {tilt}");
+    assert_eq!(bench.wind(HIGH), None, "following lapsed");
+    assert!(kept(&p).rotation.moving.is_some(), "kept under way");
+}
+
+/// Vernon 309 on #3186: a guarded move of the tilt alone, the rotation
+/// staying where it is, isn't held by a lapse of the rotation's following
+/// after the guard (Norm 209's point 3: the tilt as ever).
+#[test]
+fn a_guarded_tilt_only_move_runs_after_a_lapse() {
+    let p = scratch("lapse-tilt-only");
+    let bus = released_at_120(&p);
+    let mut bench = opened_after(&bus, &p, 10.0);
+    bench
+        .controller()
+        .slow_reply(HIGH, false, Duration::from_millis(300));
+    guarded_move(&mut bench, Some(30.0), 120.0).unwrap();
+    let t = kept(&p).tilt;
+    let tilt = t.angle_of(t.wind_counts.unwrap()).unwrap();
+    assert!((tilt - 30.0).abs() < 0.5, "{tilt}");
+    let rot = bus.bus().position(HIGH).unwrap();
+    let r = kept(&p).rotation;
+    let deg = r
+        .angle_of(i32::from(rot) - i32::from(r.zero.unwrap()))
+        .unwrap();
+    assert!((deg - 120.0).abs() < 0.5, "the rotation stayed: {deg}");
 }
