@@ -147,6 +147,9 @@ pub(crate) enum TurnError {
     /// A servo wasn't where it was sent (Norm 200 on #3182). Both servos'
     /// torque is off.
     Missed(Miss),
+    /// The move would leave the stand's operating range (#3183). Nothing
+    /// moved.
+    Range(super::range::RangeRefusal),
 }
 
 /// A [`TurnError`] with its positions named in `names`, as the user
@@ -207,6 +210,7 @@ impl std::fmt::Display for Worded<'_> {
             TurnError::NoReading => write!(f, "no reading is being taken on this stand"),
             TurnError::Wind(why) => write!(f, "{why}"),
             TurnError::Missed(miss) => write!(f, "{miss}"),
+            TurnError::Range(why) => write!(f, "{why}"),
         }
     }
 }
@@ -579,6 +583,7 @@ impl Turner {
             }
             Refused::Control(e) => TurnError::Control(e),
             Refused::Missed(miss) => TurnError::Missed(miss),
+            Refused::Range(why) => TurnError::Range(why),
         })?;
         let placed = |role: Role, deg: f64| self.stand.axis(role).limits().place(deg);
         // Every leg was planned to these, so the limits place them.
@@ -831,6 +836,8 @@ pub(crate) enum Refused {
     /// outside its limits), where it was sent and the check it failed. Its
     /// torque is off; the caller switches the other's off.
     Missed(Miss),
+    /// The move leaves the stand's operating range (#3183). Nothing moved.
+    Range(super::range::RangeRefusal),
 }
 
 impl From<ControlError> for Refused {
@@ -897,6 +904,17 @@ pub(crate) fn ordered_move(
         steps.push((Role::Rotation, to.rotation_deg));
     }
     steps.push((Role::Tilt, to.tilt_deg));
+    // Every move keeps to the operating range, from where both read
+    // (#3183): planned and checked before anything moves.
+    let present = |axis: &Axis, raw: u16| match axis.reading(raw) {
+        Reading::Inside { deg } => deg,
+        Reading::Outside { .. } => f64::NAN,
+    };
+    let from = Angles {
+        tilt_deg: present(tilt_axis, tilt_raw),
+        rotation_deg: present(rot_axis, rot_raw),
+    };
+    super::range::check(from, &steps).map_err(Refused::Range)?;
     let mut legs = Vec::new();
     for (role, deg) in steps {
         let axis = stand.axis(role);

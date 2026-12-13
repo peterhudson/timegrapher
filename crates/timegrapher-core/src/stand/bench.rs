@@ -1324,8 +1324,7 @@ impl Bench {
                 tilt_deg,
                 rotation_deg,
             } => {
-                // An angle left out: where the servo reads, which must be
-                // inside its limits (if either is in its gap, nothing moves).
+                // An angle left out: where the servo reads (in its gap: nothing moves).
                 let angle = |role: Role, deg: Option<f64>| match deg {
                     Some(d) if d.is_finite() => Ok(d),
                     Some(_) => Err("an angle is a number of degrees".to_string()),
@@ -1352,13 +1351,14 @@ impl Bench {
                 )
             }
         };
-        let legs = (self.kept_ordered_move(&stand, ids, raws, to)?).map_err(|e| match e {
+        let legs = self.kept_ordered_move(&stand, ids, raws, to)?;
+        let seam = |role| seam_refusal(ids.of(role), Some(stand.axis(role)), raw_of(role), 0.0);
+        let legs = legs.map_err(|e| match e {
             Refused::Plan(role, e) => refusal(role, e),
-            Refused::Seam(role) => {
-                seam_refusal(ids.of(role), Some(stand.axis(role)), raw_of(role), 0.0)
-            }
+            Refused::Seam(role) => seam(role),
             Refused::Control(e) => control(e),
             Refused::Missed(miss) => miss.to_string(),
+            Refused::Range(why) => why.to_string(),
         })?;
         let moves = legs.iter().map(|l| leg_row(&stand, ids, l)).collect();
         let mut moved = self.moved(position, 0, moves);

@@ -39,6 +39,7 @@ pub mod find_run;
 pub(crate) mod geometry;
 pub mod pairing;
 pub(crate) mod port;
+pub(crate) mod range;
 pub mod setup;
 pub(crate) mod store;
 pub mod turn;

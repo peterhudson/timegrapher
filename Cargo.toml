@@ -12,6 +12,7 @@ rust-version = "1.90"
 
 [workspace.dependencies]
 timegrapher-core = { path = "crates/timegrapher-core" }
+timegrapher-stand-model = { path = "crates/timegrapher-stand-model" }
 
 [profile.release]
 debug = 1

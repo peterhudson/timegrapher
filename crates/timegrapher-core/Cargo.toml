@@ -8,6 +8,9 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# The stand's operating range (#3183): the one table every move is
+# checked against, built offline by the stand model's sweep.
+timegrapher-stand-model.workspace = true
 claxon = "0.4"
 hound = "3.5"
 realfft = "3.4"
