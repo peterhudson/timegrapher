@@ -284,7 +284,7 @@ impl TimegrapherApp {
     /// Find Each Stand's Microphone, beside Look for Stands, once a look
     /// has found a stand.
     pub(super) fn find_button(&mut self, ui: &mut egui::Ui) {
-        if !(self.stands.found.as_ref()).is_some_and(|f| !f.stands.is_empty()) {
+        if (self.stands.found.as_ref()).is_none_or(|f| f.stands.is_empty()) {
             return;
         }
         let words = match self.stands.find.running() {
