@@ -1131,7 +1131,11 @@ null when not known), `settle_s` and `measure_s` (the test's settling and
 measuring in each position, seconds), and `positions`: one entry per
 position in the order measured, with `position` (DU, DD, CD, CL, CU or
 CR, as in `session.toml`), `rate_s_per_day`, `amplitude_deg` and
-`beat_error_ms` (a size), each null when not measured. Files saved before
+`beat_error_ms` (a size), each null when not measured, and `stand_note`
+only on a reading a motorised stand flagged (#3053), core's note as the
+test showed it; that note shows under the saved table, under the Full
+Wind table of a test set against it, and in the take's hover in Watches.
+Files saved before
 `bph`, `lift_angle_deg`, `settle_s` and `measure_s` were kept still load.
 A 24 hours after test's file adds `wind_h` (the hours since the
 full-wind test began, to a tenth) and `against` (the full-wind test's
@@ -1424,10 +1428,12 @@ measurement starts and ends, and a reading either moved more than 1°
 during, left its limits during, or couldn't be read back after, gets
 core's note under the test's table (in Info for the Dynamic Poise). The
 note is kept with the take, as `stand_note` on that position's entry in
-its `session.toml` (#3053): opened again, the take shows it under This
-Take, under a saved 24 hour half's or My List's table, and in the Dynamic
-Poise's Info, and saving the take's positions again keeps it on that
-position's stretch alone. Stop Test, the test's end, quitting or a
+its `session.toml` and on its row in `positions-test.json` (#3053):
+opened again, the take shows it under This Take, under a saved 24 hour
+half's or My List's table, and in the Dynamic Poise's Info; a test set
+against it (24 Hours After, Compare With a file or a take) shows it under
+the Full Wind table; and saving the take's positions again keeps it on
+every stretch painted over that reading's sound, and on no other. Stop Test, the test's end, quitting or a
 failure stops a move where the stand is, torque off. When the stand
 can't turn the watch (not set up, taught position by position, a stop
 outside its limits, its controller gone), the step panel says "The stand

@@ -134,6 +134,13 @@ pub struct KeptRow {
     /// was shown with (Norm 157 on #2995). None in a save from before.
     #[serde(flatten, default)]
     pub ses: FigureSes,
+    /// What a motorised stand said of this reading, where it flagged it
+    /// (#3053): core's note, as the test showed it under its table and
+    /// its take's `session.toml` keeps it on the entry. Absent for a
+    /// reading nothing flagged, and from every file saved before; older
+    /// builds ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stand_note: Option<String>,
 }
 
 pub fn unix_now() -> f64 {
@@ -835,15 +842,19 @@ impl Test {
             lift_angle_deg: Some(about.lift_angle_deg),
             settle_s: Some(self.settle_s),
             measure_s: Some(self.measure_s),
+            // One reading per step measured, in step order (`finish`,
+            // `finish_saved`): reading i is step i, whose note it keeps.
             positions: readings
                 .iter()
-                .map(|r| KeptRow {
+                .enumerate()
+                .map(|(i, r)| KeptRow {
                     position: r.position.file_code().to_string(),
                     rate_s_per_day: r.measurement.rate_s_per_day,
                     amplitude_deg: r.measurement.amplitude_deg,
                     beat_error_ms: r.measurement.beat_error(),
                     beat_error_source: r.measurement.beat_error_source,
                     ses: FigureSes::of(&r.measurement),
+                    stand_note: self.stand_note(i).map(String::from),
                 })
                 .collect(),
             wind_h: self.wind_h(),
@@ -2655,7 +2666,7 @@ impl Body<'_> {
         // An opened 24 hour half, or test of My List, shows the run as
         // saved, not read again.
         match (self.test, self.saved) {
-            (None, Some(s)) => saved_test(ui, s, self.marks.map_or(&[][..], |m| &m.stand_notes)),
+            (None, Some(s)) => saved_test(ui, s),
             (None, None) => {
                 if let Some(f) = self.free {
                     let none = FreeMarks::default();
@@ -2716,17 +2727,20 @@ pub(crate) fn test_title(wind_h: Option<f64>) -> String {
     )
 }
 
-/// An opened 24 hour half's heading and table, from its saved results,
-/// with the notes a motorised stand kept with its take (#3053).
-fn saved_test(ui: &mut egui::Ui, s: &FullWind, stand_notes: &[String]) {
-    let mut table = kept_table(s);
-    table.notes.extend(stand_notes.iter().cloned());
+/// An opened 24 hour half's heading and table, from its saved results.
+fn saved_test(ui: &mut egui::Ui, s: &FullWind) {
     heading(
         ui,
         &test_title(s.wind_h),
         "Each position's figures as the test measured them, saved with the take",
     );
-    table_grid(ui, ("positions", Kind::Positions), &table, None, None);
+    table_grid(
+        ui,
+        ("positions", Kind::Positions),
+        &kept_table(s),
+        None,
+        None,
+    );
 }
 
 /// A test's table, filling in as each position is measured, with a word
@@ -3061,7 +3075,21 @@ fn table_in(readings: &[Reading], kind: Kind, order: &[Position]) -> Table {
 /// kept.
 pub fn kept_table(full: &FullWind) -> Table {
     let figures = kept_figures(full);
-    table_of_over(&figures, Vec::new(), Kind::Positions, &kept_order(full))
+    table_of_over(
+        &figures,
+        kept_notes(full),
+        Kind::Positions,
+        &kept_order(full),
+    )
+}
+
+/// The stand's notes a saved test kept on its readings (#3053), in the
+/// order measured: under its table wherever it shows, as they showed
+/// under the test's.
+pub fn kept_notes(full: &FullWind) -> Vec<String> {
+    (full.positions.iter())
+        .filter_map(|k| k.stand_note.clone())
+        .collect()
 }
 
 /// [`kept_table`] with its rows in `order`, the rows of the table it sits
@@ -3071,7 +3099,12 @@ pub fn kept_table(full: &FullWind) -> Table {
 pub fn kept_table_in(full: &FullWind, order: &[session::Position]) -> Table {
     let mut figures = kept_figures(full);
     figures.sort_by_key(|f| order.iter().position(|&p| p == f.0).unwrap_or(order.len()));
-    table_of_over(&figures, Vec::new(), Kind::Positions, &kept_order(full))
+    table_of_over(
+        &figures,
+        kept_notes(full),
+        Kind::Positions,
+        &kept_order(full),
+    )
 }
 
 /// The positions saved test `full` ran: My List's stops it kept, else

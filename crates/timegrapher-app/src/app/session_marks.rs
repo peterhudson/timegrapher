@@ -239,9 +239,9 @@ impl Marks<'_> {
 }
 
 /// The stretches a motorised stand flagged in a take's entries, before
-/// their positions are put in place: each start, end, position and the
-/// stand's note (#3053).
-struct Flagged(Vec<(Option<f64>, Option<f64>, String, String)>);
+/// their positions are put in place: each start, end and the stand's
+/// note (#3053).
+struct Flagged(Vec<(Option<f64>, Option<f64>, String)>);
 
 impl Flagged {
     fn of<'t>(entries: impl Iterator<Item = &'t dyn toml_edit::TableLike>) -> Flagged {
@@ -253,31 +253,34 @@ impl Flagged {
             entries
                 .filter_map(|t| {
                     let note = t.get("stand_note")?.as_str()?.to_string();
-                    let position = t.get("position")?.as_str()?.to_string();
-                    Some((num(t, "start_s"), num(t, "end_s"), position, note))
+                    Some((num(t, "start_s"), num(t, "end_s"), note))
                 })
                 .collect(),
         )
     }
 
-    /// A stretch's entry keeps the stand's note on a flagged stretch it
-    /// overlaps in the same position, and none else: the note was on that
-    /// reading, not on whatever the first entry said.
+    /// A stretch's entry keeps the stand's notes on every flagged stretch
+    /// it overlaps, whatever position it is painted now, and none else:
+    /// a note was on that sound, not on whatever the first entry said, and
+    /// painting never makes a flagged reading read as clean (Felix 60).
     fn set(
         &self,
         t: &mut dyn toml_edit::TableLike,
-        (start, end, code): &(Option<f64>, Option<f64>, String),
+        (start, end, _): &(Option<f64>, Option<f64>, String),
     ) {
         let (a, b) = (
             start.unwrap_or(f64::NEG_INFINITY),
             end.unwrap_or(f64::INFINITY),
         );
-        let note = self.0.iter().find(|(s, e, p, _)| {
-            p == code && a < e.unwrap_or(f64::INFINITY) && s.unwrap_or(f64::NEG_INFINITY) < b
-        });
-        match note {
-            Some((.., n)) => t.insert("stand_note", toml_edit::value(n.as_str())),
-            None => t.remove("stand_note"),
+        let notes: Vec<&str> = (self.0.iter())
+            .filter(|(s, e, _)| {
+                a < e.unwrap_or(f64::INFINITY) && s.unwrap_or(f64::NEG_INFINITY) < b
+            })
+            .map(|(.., n)| n.as_str())
+            .collect();
+        match notes.is_empty() {
+            false => t.insert("stand_note", toml_edit::value(notes.join(" "))),
+            true => t.remove("stand_note"),
         };
     }
 }

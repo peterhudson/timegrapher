@@ -74,7 +74,19 @@ pub(super) fn full_wind_of_take(
         settings.stream.analysis.amplitude.lift_deg,
     );
     let table = table_of_take(dir, m, settings)?;
-    let positions = kept_rows(&table);
+    let mut positions = kept_rows(&table);
+    // The stand's notes its entries keep, on the position each is of
+    // (#3053), so a comparison with a flagged reading says so.
+    for row in &mut positions {
+        let notes: Vec<&str> = (m.recordings.iter())
+            .filter(|e| {
+                e.position.as_deref().and_then(Position::from_name)
+                    == Position::from_name(&row.position)
+            })
+            .filter_map(|e| e.stand_note.as_deref())
+            .collect();
+        row.stand_note = (!notes.is_empty()).then(|| notes.join(" "));
+    }
     if positions.is_empty() {
         return Err("it holds none of the six positions".into());
     }
@@ -195,6 +207,7 @@ pub(super) fn kept_rows(table: &guided::FreeTable) -> Vec<guided::KeptRow> {
                 beat_error_ms: m.beat_error(),
                 beat_error_source: m.beat_error_source,
                 ses: timegrapher_core::session::FigureSes::of(m),
+                stand_note: None,
             })
         })
         .collect()

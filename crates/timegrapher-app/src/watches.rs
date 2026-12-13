@@ -1001,10 +1001,15 @@ fn positions_summary(dir: &std::path::Path) -> Option<(usize, [Option<f64>; 3], 
             .and_then(|t| crate::guided::FullWind::from_json(&t).ok())
             .map(|f| {
                 let t = crate::guided::kept_table(&f);
+                // The stand's notes on readings it flagged follow (#3053).
+                let lines = (t.beat_error_lines.iter())
+                    .cloned()
+                    .chain(crate::guided::kept_notes(&f))
+                    .collect::<Vec<_>>();
                 (
                     t.rows.len(),
                     [t.mean_rate, t.mean_amplitude, t.mean_beat_error],
-                    t.beat_error_lines.join(" "),
+                    lines.join(" "),
                 )
             })
             .unwrap_or_default();
@@ -2883,6 +2888,7 @@ mod tests {
             beat_error_ms: Some(0.2),
             beat_error_source: Some(timegrapher_core::session::BeatErrorSource::Unlock),
             ses: timegrapher_core::session::FigureSes::NONE,
+            stand_note: None,
         };
         let full = crate::guided::FullWind {
             wind_h: None,

@@ -4,8 +4,9 @@
 use super::*;
 
 /// Positions saved over a take whose first entry a motorised stand
-/// flagged: the note stays with the stretch it overlaps in that position
-/// alone, never copied to the others with the rest of the first entry.
+/// flagged: the note stays with every stretch that overlaps its sound,
+/// whatever position is painted there (Felix 60), and is never copied to
+/// the others with the rest of the first entry.
 #[test]
 fn a_stand_note_stays_on_its_stretch_when_positions_are_saved() {
     let dir = std::env::temp_dir().join(format!("otg-stand-note-paint-{}", std::process::id()));
@@ -35,7 +36,7 @@ fn a_stand_note_stays_on_its_stretch_when_positions_are_saved() {
         kept,
         [
             ("DU".into(), Some("DU moved".into())),
-            ("CU".into(), None),
+            ("CU".into(), Some("DU moved".into())),
             ("DD".into(), None),
         ]
     );
