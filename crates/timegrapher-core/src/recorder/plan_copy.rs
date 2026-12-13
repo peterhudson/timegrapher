@@ -82,24 +82,44 @@ impl Sound {
 
 /// The copy that holds a released hour may be different from the one
 /// this save updates. Keep its lock and the identities we saved with it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Source {
-    _lock: Arc<File>,
+    // A queued save holds the writer lock, a reader of a finished
+    // recording keeps only the identity of the folder and its sound.
+    lock: Option<Arc<File>>,
     folder: Arc<File>,
     sound: Sound,
 }
 
 impl Source {
+    /// A Save As made after Stop has no writer claim. A closed hour
+    /// checked byte for byte there must remain the file we compared.
+    pub(super) fn after_stop(dir: &Path, file: File) -> io::Result<Self> {
+        Ok(Self {
+            lock: None,
+            folder: open_folder(dir)?,
+            sound: Sound::hold(file)?,
+        })
+    }
+
+    pub(super) fn file(&self) -> io::Result<File> {
+        self.sound.file.try_clone()
+    }
+
     pub(super) fn check(&self, path: &Path, held: &File) -> io::Result<()> {
-        let dir = path
-            .parent()
-            .ok_or_else(|| io::Error::other("missing source folder"))?;
-        check_folder(&self.folder, dir)?;
         if !self.sound.matches(held)? {
             return Err(io::Error::other(
                 "the saved hour no longer belongs to this plan",
             ));
         }
+        self.check_path(path)
+    }
+
+    pub(super) fn check_path(&self, path: &Path) -> io::Result<()> {
+        let dir = path
+            .parent()
+            .ok_or_else(|| io::Error::other("missing source folder"))?;
+        check_folder(&self.folder, dir)?;
         self.sound.check(path)
     }
 }
@@ -160,13 +180,14 @@ impl Claim {
 
     /// Pin each validated name before decoding it. A long take may
     /// spend minutes decoding later hours before it can be reopened.
-    pub(super) fn pin_segment(&self, name: &str) -> io::Result<u64> {
+    pub(super) fn pin_segment(&self, name: &str) -> io::Result<(u64, Source)> {
         let at = self.dir.join(name);
         regular_file(&at)?;
-        let sound = Sound::hold(File::open(at)?)?;
+        let sound = Sound::hold(File::open(&at)?)?;
         let len = sound.len;
-        self.state.lock().unwrap().sound.insert(name.into(), sound);
-        Ok(len)
+        let mut state = self.state.lock().unwrap();
+        state.sound.insert(name.into(), sound);
+        Ok((len, state.pin(&at)?))
     }
 
     pub(super) fn check_pinned(&self) -> io::Result<()> {
@@ -189,19 +210,9 @@ impl Claim {
             .state
             .try_lock()
             .map_err(|_| io::Error::other("this plan is already being saved"))?;
-        let name = path.file_name().unwrap_or_default();
-        Ok(Source {
-            _lock: self._lock.clone(),
-            folder: state
-                .folder
-                .clone()
-                .ok_or_else(|| io::Error::other("missing plan folder"))?,
-            sound: state
-                .sound
-                .get(name)
-                .cloned()
-                .ok_or_else(|| io::Error::other("unknown plan recording segment"))?,
-        })
+        let mut source = state.pin(path)?;
+        source.lock = Some(self._lock.clone());
+        Ok(source)
     }
 
     pub(super) fn queued(&self) -> Self {
@@ -244,6 +255,31 @@ impl Claim {
 }
 
 impl CopyState {
+    fn pin(&self, path: &Path) -> io::Result<Source> {
+        let name = path.file_name().unwrap_or_default();
+        Ok(Source {
+            lock: None,
+            folder: self
+                .folder
+                .clone()
+                .ok_or_else(|| io::Error::other("missing plan folder"))?,
+            sound: self
+                .sound
+                .get(name)
+                .cloned()
+                .ok_or_else(|| io::Error::other("unknown plan recording segment"))?,
+        })
+    }
+
+    /// Carry the installed files through the save reply. A reader can
+    /// delay release until long after the writer has dropped its lock.
+    pub(super) fn pin_hours(&self, hours: &mut [HeldWhole]) -> io::Result<()> {
+        for hour in hours {
+            hour.pin = Some(self.pin(&hour.at)?);
+        }
+        Ok(())
+    }
+
     /// Only ever extend a file held from this take, through the same
     /// descriptor whose identity, modification time and length we checked.
     pub(super) fn stage_hour(&mut self, f: &PendingFile, staged: &Path) -> io::Result<bool> {

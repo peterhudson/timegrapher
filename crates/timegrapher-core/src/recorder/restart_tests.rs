@@ -1301,3 +1301,210 @@ fn save_as_rechecks_the_source_after_staging() {
     assert!(fs::read(wav).unwrap() == foreign);
     assert!(!other.join("Weekend").exists());
 }
+
+// A closed FLAC of constant samples can be shorter than SNAPSHOT_HEAD.
+fn exchange_closed_flac(path: &Path, aside: &Path) -> Vec<u8> {
+    let mut bytes = fs::read(path).unwrap();
+    bytes[8] ^= 1;
+    fs::rename(path, aside).unwrap();
+    fs::write(path, &bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn a_plan_save_as_cannot_release_an_hour_exchanged_before_the_reply() {
+    let (cut, mut r) = Cut::streamed("exchange-before-reply");
+    r.keep_saved_hours_in_copy();
+    r.pause().unwrap();
+    r.write(&block(21, 0.5)).unwrap();
+    r.reap(true);
+    let live = r.dir().join("audio-001.flac");
+    let original = fs::read(&live).unwrap();
+    let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+    let saved = r
+        .begin_save(&cut.root.join("extra-copy"), "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    assert_eq!(saved.held_whole.len(), 1);
+    let flac = saved.dir.join("audio-001.flac");
+    let foreign = exchange_closed_flac(&flac, &cut.root.join("aside.flac"));
+    r.note_saved(&saved);
+    r.tidy().unwrap();
+    assert!(live.is_file(), "lost the live hour before noting Save As");
+    assert_eq!(r.segment_paths()[0], live);
+    assert!(fs::read(live).unwrap() == original);
+    assert!(fs::read(flac).unwrap() == foreign);
+}
+
+#[test]
+fn stop_rechecks_the_saved_hour_when_the_last_reader_finishes() {
+    let (cut, mut r) = Cut::streamed("exchange-during-reader");
+    r.keep_saved_hours_in_copy();
+    r.pause().unwrap();
+    r.reap(true);
+    let reader = std::sync::Arc::new(());
+    r.hold_hours_for(&reader);
+    let live = r.dir().join("audio-001.flac");
+    let original = fs::read(&live).unwrap();
+    let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+    let stopped = r
+        .begin_save(cut.take.parent().unwrap(), "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    assert_eq!(stopped.held_whole.len(), 1);
+    r.note_saved(&stopped);
+    drop(stopped);
+    assert!(live.is_file());
+    let flac = cut.take.join("audio-001.flac");
+    let foreign = exchange_closed_flac(&flac, &cut.root.join("aside.flac"));
+    drop(reader);
+    r.tidy().unwrap();
+    assert!(live.is_file(), "lost the live hour after the last reader");
+    assert_eq!(r.segment_paths()[0], live);
+    assert!(fs::read(live).unwrap() == original);
+    assert!(fs::read(flac).unwrap() == foreign);
+}
+
+#[test]
+fn a_restarted_hour_stays_in_the_watch_if_save_as_changed_before_the_reply() {
+    let mut cut = Cut::new("retarget-before-reply");
+    let mut r = cut.resume(80);
+    r.write(&block(81, 0.2)).unwrap();
+    let watch = cut.take.join("audio-001.wav");
+    let original = fs::read(&watch).unwrap();
+    let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+    let saved = r
+        .begin_save(&cut.root.join("extra-copy"), "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    assert_eq!(saved.held_whole.len(), 1);
+    let wav = saved.dir.join("audio-001.wav");
+    let foreign = exchange_hour(&wav, &cut.root.join("aside.wav"));
+    r.note_saved(&saved);
+    assert_eq!(r.segment_paths()[0], watch);
+    assert!(fs::read(watch).unwrap() == original);
+    assert!(fs::read(wav).unwrap() == foreign);
+}
+
+#[test]
+fn restart_cannot_validate_a_truncated_hour_by_decoding_a_temporary_copy() {
+    let (cut, mut r) = Cut::streamed("temporary-decoder-input");
+    r.pause().unwrap();
+    r.write(&block(21, -0.3)).unwrap();
+    cut.save(&mut r);
+    drop(r);
+    let link = cut.run.link(0);
+    let saved = restart::Saved::read(&cut.take, &link).unwrap();
+    let claim = plan_copy::Claim::take(&cut.take, link, true).unwrap();
+    let first = cut.take.join("audio-001.flac");
+    let bytes = fs::read(&first).unwrap();
+    let short = &bytes[..bytes.len() / 2];
+    fs::write(&first, short).unwrap();
+    let aside = cut.root.join("truncated.flac");
+    let mut exchanged = false;
+    let hours = saved.hours(&claim, |at| {
+        if at == first {
+            fs::rename(&first, &aside)?;
+            fs::write(&first, &bytes)?;
+            exchanged = true;
+        } else if at.ends_with("audio-002.wav") {
+            fs::remove_file(&first)?;
+            fs::rename(&aside, &first)?;
+        }
+        Ok(())
+    });
+    assert!(exchanged);
+    assert!(hours.is_err(), "decoded a different file than the one kept");
+    // A decoder of the held file can refuse the first hour immediately.
+    let original = if aside.exists() { aside } else { first };
+    assert!(fs::read(original).unwrap() == short);
+}
+
+#[test]
+fn save_as_after_stop_refuses_a_replaced_hour_even_after_unlocking_the_watch() {
+    let (cut, mut r) = Cut::streamed("exchange-after-stop");
+    r.keep_saved_hours_in_copy();
+    r.pause().unwrap();
+    r.reap(true);
+    let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+    let stopped = r
+        .begin_save(cut.take.parent().unwrap(), "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    r.note_saved(&stopped);
+    drop(stopped);
+    assert!(!in_use(&cut.take));
+    let flac = cut.take.join("audio-001.flac");
+    assert_eq!(r.segment_paths()[0], flac);
+    let foreign = exchange_closed_flac(&flac, &cut.root.join("aside.flac"));
+    let other = cut.root.join("after-stop");
+    let result = r
+        .begin_save(&other, "", None, &files)
+        .and_then(PendingSave::write);
+    assert!(result.is_err(), "copied the exchanged hour after Stop");
+    assert!(!r.hours_reachable());
+    assert_ne!(r.segment_paths()[0], flac);
+    assert!(fs::read(flac).unwrap() == foreign);
+}
+
+#[test]
+fn save_as_after_stop_keeps_the_checked_recording_through_later_copies() {
+    for swapped in [true, false] {
+        let (cut, mut r) = Cut::streamed(if swapped {
+            "exchange-saved-reply"
+        } else {
+            "exchange-saved-later"
+        });
+        r.keep_saved_hours_in_copy();
+        r.pause().unwrap();
+        r.reap(true);
+        let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+        let stopped = r
+            .begin_save(cut.take.parent().unwrap(), "", None, &files)
+            .unwrap()
+            .write()
+            .unwrap();
+        r.note_saved(&stopped);
+        drop(stopped);
+        assert!(!in_use(&cut.take));
+        let watch = cut.take.join("audio-001.flac");
+        let original = fs::read(&watch).unwrap();
+        let saved = r
+            .begin_save(&cut.root.join("extra-copy"), "", None, &files)
+            .unwrap()
+            .write()
+            .unwrap();
+        let flac = saved.dir.join("audio-001.flac");
+        let aside = cut.root.join("aside.flac");
+        if !swapped {
+            r.note_saved(&saved);
+            assert_eq!(r.segment_paths()[0], flac);
+        }
+        let foreign = exchange_closed_flac(&flac, &aside);
+        let again = cut.root.join("save-once-more");
+        if swapped {
+            // The copy was exchanged before the app received its reply.
+            r.note_saved(&saved);
+            assert_eq!(r.segment_paths()[0], watch);
+            let saved = r
+                .begin_save(&again, "", None, &files)
+                .unwrap()
+                .write()
+                .unwrap();
+            assert!(fs::read(saved.dir.join("audio-001.flac")).unwrap() == original);
+        } else {
+            // The recorder had already adopted the verified copy.
+            assert!(!r.hours_reachable());
+            assert!(r
+                .begin_save(&again, "", None, &files)
+                .and_then(PendingSave::write)
+                .is_err());
+        }
+        assert!(fs::read(watch).unwrap() == original);
+        assert!(fs::read(flac).unwrap() == foreign);
+    }
+}

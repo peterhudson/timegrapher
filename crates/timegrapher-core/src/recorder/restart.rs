@@ -309,14 +309,15 @@ impl Saved {
                 return Err(io::Error::other("invalid recording segment"));
             }
             let at = dir.join(name);
-            let len = claim.pin_segment(name)?;
+            let (len, pin) = claim.pin_segment(name)?;
             before_decode(&at)?;
             // Both WAV and FLAC headers can still name every frame
             // after a file has lost its end. Decode in bounded blocks
             // once at restart, never on the recurring saves.
             let mut decoded = 0u64;
-            let info = crate::audio::stream(&at, 1 << 16, |b| decoded += b.len() as u64)
-                .map_err(io::Error::other)?;
+            let info =
+                crate::audio::stream_file(&at, pin.file()?, 1 << 16, |b| decoded += b.len() as u64)
+                    .map_err(io::Error::other)?;
             let n = info
                 .frames
                 .filter(|&n| n > 0 && n <= SEGMENT_S * u64::from(rate))
@@ -333,6 +334,7 @@ impl Saved {
                 .checked_add(n)
                 .ok_or_else(|| io::Error::other("too many frames"))?;
             hours.push(HeldWhole {
+                pin: Some(pin),
                 name: name.clone(),
                 at,
                 len,

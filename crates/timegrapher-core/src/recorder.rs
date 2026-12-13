@@ -1168,8 +1168,14 @@ impl Recorder {
             Some(opened) => opened?,
             None => open_closed_hour(&self.dir.join(name))?,
         };
-        let held_from = if here || self.plan_claims.is_empty() {
+        let held_from = if here {
             None
+        } else if self.plan_claims.is_empty() {
+            // Even after Stop the next Save As must read the same hour.
+            self.released
+                .iter()
+                .find(|h| h.name == name)
+                .and_then(|h| h.pin.clone())
         } else {
             let claim = self
                 .plan_claims
@@ -1530,10 +1536,12 @@ impl PendingSave {
                 }
             }
         }
-        let held_whole = released::checked(&self.files, &self.dest, &mut before);
-        let written = released::written(&self.files, &self.dest);
+        let mut held_whole = released::checked(&self.files, &self.dest, &mut before);
+        let mut written = released::written(&self.files, &self.dest);
         if let Some(mut state) = plan {
             state.saved(update, &self.files)?;
+            state.pin_hours(&mut held_whole)?;
+            state.pin_hours(&mut written)?;
         }
         Ok(SavedCopy {
             switch_to: self

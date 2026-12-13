@@ -24,8 +24,9 @@ use std::path::{Path, PathBuf};
 /// A closed hour a save wrote into its copy and checked there: its name
 /// in the recording when the save began, where the copy holds it, and
 /// that file's length then.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(super) struct HeldWhole {
+    pub(super) pin: Option<super::plan_copy::Source>,
     pub(super) name: String,
     pub(super) at: PathBuf,
     pub(super) len: u64,
@@ -36,6 +37,10 @@ impl HeldWhole {
     /// whether that folder still holds this take: [`Folders::holds`].
     fn at_len(&self) -> bool {
         regular_file(&self.at).is_ok_and(|m| m.len() == self.len)
+            && self
+                .pin
+                .as_ref()
+                .is_none_or(|pin| pin.check_path(&self.at).is_ok())
     }
 
     /// Whether it is the hour `name` of the recording (the WAV it was
@@ -72,7 +77,12 @@ pub(super) fn written(files: &[PendingFile], dest: &Path) -> Vec<HeldWhole> {
             let at = dest.join(f.name());
             let len = regular_file(&at).ok()?.len();
             let name = f.name().to_string_lossy().into_owned();
-            Some(HeldWhole { name, at, len })
+            Some(HeldWhole {
+                name,
+                at,
+                len,
+                pin: None,
+            })
         })
         .collect()
 }
@@ -103,15 +113,24 @@ pub(super) fn checked(
             let name = f.release.as_ref()?;
             let held = f.held.as_ref()?;
             let to = dest.join(f.name());
+            let mut pin = None;
             let whole = match f.as_flac {
                 true => {
                     sync_file(&to).is_ok()
                         && crate::flac::same_samples_file(held, &to).unwrap_or(false)
                 }
+                false if f.held_from.is_some() => {
+                    let file = synced_copy(&to).ok()?;
+                    pin = Some(
+                        super::plan_copy::Source::after_stop(dest, file.try_clone().ok()?).ok()?,
+                    );
+                    compare_bytes(held, f.len, file).ok()?
+                }
                 false => same_bytes(held, f.len, &to).unwrap_or(false),
             };
             let len = regular_file(&to).ok()?.len();
             whole.then(|| HeldWhole {
+                pin,
                 name: name.clone(),
                 at: to,
                 len,
@@ -124,9 +143,16 @@ pub(super) fn checked(
 /// for byte, once on the disk: synced before it is read, so a power cut
 /// after the check can't take it back.
 pub(super) fn same_bytes(held: &File, len: u64, to: &Path) -> io::Result<bool> {
+    compare_bytes(held, len, synced_copy(to)?)
+}
+
+fn synced_copy(to: &Path) -> io::Result<File> {
     regular_file(to)?;
     sync_file(to)?;
-    let mut there = File::open(to)?;
+    File::open(to)
+}
+
+fn compare_bytes(held: &File, len: u64, mut there: File) -> io::Result<bool> {
     if there.metadata()?.len() != len {
         return Ok(false);
     }
@@ -285,10 +311,12 @@ impl Recorder {
     /// (Trevor and Felix on #2060). One not checked whole stays read from
     /// the earlier copy.
     pub(super) fn saved_into(&mut self, copy: &super::SavedCopy) {
+        let mut folders = Folders::saving(&self.started_utc);
         for h in &mut self.released {
             if let Some(w) = copy.held_whole.iter().find(|w| w.name == h.name) {
-                h.at = w.at.clone();
-                h.len = w.len;
+                if w.pin.is_some() && folders.holds(w) || w.pin.is_none() && h.pin.is_none() {
+                    h.clone_from(w);
+                }
             }
         }
         self.saved_hours = SavedHours::new(copy.written.clone());

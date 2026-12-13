@@ -335,7 +335,13 @@ fn id3_len(h: &[u8; 10]) -> u64 {
 /// stream if it has one ([`skip_id3`]).
 pub fn reader(path: &Path) -> Result<claxon::FlacReader<BufReader<File>>, AudioError> {
     let io = |e| AudioError::Flac(claxon::Error::IoError(e));
-    let mut r = BufReader::new(File::open(path).map_err(io)?);
+    reader_of(File::open(path).map_err(io)?)
+}
+
+/// Use the already opened file, even if its name has since changed.
+pub(crate) fn reader_of(file: File) -> Result<claxon::FlacReader<BufReader<File>>, AudioError> {
+    let io = |e| AudioError::Flac(claxon::Error::IoError(e));
+    let mut r = BufReader::new(file);
     skip_id3(&mut r).map_err(io)?;
     claxon::FlacReader::new(r).map_err(AudioError::Flac)
 }

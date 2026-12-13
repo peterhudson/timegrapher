@@ -365,6 +365,7 @@ fn the_hour_being_written_never_goes() {
     let wav = take.join("audio-001.wav");
     let len = fs::metadata(&wav).unwrap().len();
     r.take_released(&[HeldWhole {
+        pin: None,
         name: "audio-001.wav".into(),
         at: wav,
         len,

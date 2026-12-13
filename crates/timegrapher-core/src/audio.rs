@@ -390,32 +390,50 @@ pub fn info(path: &Path) -> Result<AudioInfo, AudioError> {
 }
 
 fn info_of(path: &Path) -> Result<AudioInfo, AudioError> {
-    match extension(path).as_str() {
-        "wav" => {
-            let r = open_wav(path)?;
-            let spec = r.spec();
-            readable(
-                spec.sample_rate,
-                spec.channels.into(),
-                spec.bits_per_sample.into(),
-            )?;
-            Ok(AudioInfo {
-                sample_rate: spec.sample_rate,
-                frames: Some(r.duration() as u64),
-                bytes_per_frame: spec.channels as u32 * spec.bits_per_sample.div_ceil(8) as u32,
-            })
+    Input::open(path)?.info()
+}
+
+/// The header and sound must come from one open file. In particular,
+/// restart checks an interrupted recording by decoding the file it kept.
+enum Input {
+    Wav(WavFile),
+    Flac(claxon::FlacReader<std::io::BufReader<std::fs::File>>),
+}
+
+impl Input {
+    fn open(path: &Path) -> Result<Self, AudioError> {
+        match extension(path).as_str() {
+            "wav" => open_wav(path).map(Self::Wav),
+            "flac" => crate::flac::reader(path).map(Self::Flac),
+            other => Err(AudioError::Unsupported(format!("file extension '{other}'"))),
         }
-        "flac" => {
-            let r = crate::flac::reader(path)?;
-            let i = r.streaminfo();
-            readable(i.sample_rate, i.channels, i.bits_per_sample)?;
-            Ok(AudioInfo {
-                sample_rate: i.sample_rate,
-                frames: i.samples,
-                bytes_per_frame: i.channels * i.bits_per_sample.div_ceil(8),
-            })
+    }
+
+    fn info(&self) -> Result<AudioInfo, AudioError> {
+        match self {
+            Self::Wav(r) => {
+                let spec = r.spec();
+                readable(
+                    spec.sample_rate,
+                    spec.channels.into(),
+                    spec.bits_per_sample.into(),
+                )?;
+                Ok(AudioInfo {
+                    sample_rate: spec.sample_rate,
+                    frames: Some(r.duration() as u64),
+                    bytes_per_frame: spec.channels as u32 * spec.bits_per_sample.div_ceil(8) as u32,
+                })
+            }
+            Self::Flac(r) => {
+                let i = r.streaminfo();
+                readable(i.sample_rate, i.channels, i.bits_per_sample)?;
+                Ok(AudioInfo {
+                    sample_rate: i.sample_rate,
+                    frames: i.samples,
+                    bytes_per_frame: i.channels * i.bits_per_sample.div_ceil(8),
+                })
+            }
         }
-        other => Err(AudioError::Unsupported(format!("file extension '{other}'"))),
     }
 }
 
@@ -433,6 +451,25 @@ pub fn stream(
     })
 }
 
+/// [`stream`] from a recording segment already opened at its start.
+/// Only the format comes from the name, never the sound or its length.
+pub(crate) fn stream_file(
+    path: &Path,
+    file: std::fs::File,
+    block: usize,
+    mut f: impl FnMut(&[f32]),
+) -> Result<AudioInfo, AudioError> {
+    let input = match extension(path).as_str() {
+        "wav" => Input::Wav(wav_reader(file, recorded(path))?),
+        "flac" => Input::Flac(crate::flac::reader_of(file)?),
+        other => return Err(AudioError::Unsupported(format!("file extension '{other}'"))),
+    };
+    stream_head_of(input, usize::MAX, block, &mut |b| {
+        f(b);
+        true
+    })
+}
+
 /// [`stream`] until `f` returns false: decoding stops there, within the
 /// block just passed on, so the rest of the file is neither read nor
 /// passed on (a replay stopped, #2414).
@@ -441,7 +478,9 @@ pub fn stream_while(
     block: usize,
     mut f: impl FnMut(&[f32]) -> bool,
 ) -> Result<AudioInfo, AudioError> {
-    kept(path, |p| stream_head_of(p, usize::MAX, block, &mut f))
+    kept(path, |p| {
+        stream_head_of(Input::open(p)?, usize::MAX, block, &mut f)
+    })
 }
 
 /// [`stream`] for the first `frames` frames only: decoding stops there,
@@ -455,17 +494,17 @@ pub fn stream_head(
     // A file is only found missing on opening it, before any frame is
     // passed on, so reading the FLAC instead passes each frame once.
     kept(path, |p| {
-        stream_head_of(p, frames, block, &mut |b: &[f32]| {
+        stream_head_of(Input::open(p)?, frames, block, &mut |b: &[f32]| {
             f(b);
             true
         })
     })
 }
 
-/// Decode the first `frames` frames of `path` in blocks of `block`,
+/// Decode the first `frames` frames of `input` in blocks of `block`,
 /// passing each to `f` until it returns false.
 fn stream_head_of(
-    path: &Path,
+    input: Input,
     frames: usize,
     block: usize,
     f: &mut impl FnMut(&[f32]) -> bool,
@@ -490,11 +529,10 @@ fn stream_head_of(
         }
         left > 0
     };
-    let info = info_of(path)?;
+    let info = input.info()?;
     if frames > 0 {
-        match extension(path).as_str() {
-            "wav" => {
-                let mut reader = open_wav(path)?;
+        match input {
+            Input::Wav(mut reader) => {
                 let spec = reader.spec();
                 let ch = spec.channels as usize;
                 let mut frame = Vec::with_capacity(ch);
@@ -525,8 +563,7 @@ fn stream_head_of(
                     }
                 }
             }
-            _ => {
-                let mut reader = crate::flac::reader(path)?;
+            Input::Flac(mut reader) => {
                 let si = reader.streaminfo();
                 let scale = 1.0 / (1u64 << (si.bits_per_sample - 1)) as f32;
                 let mut blocks = reader.blocks();
