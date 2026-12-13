@@ -596,6 +596,34 @@ pub type Positions<P> = (Vec<(f64, P)>, Vec<(f64, f64)>);
 /// handled) is no change, so the take is one stretch across it and
 /// nothing is cut there (#1166).
 pub fn positions_of<P: Copy>(listed: impl Iterator<Item = ListedPosition<P>>) -> Positions<P> {
+    positions_with_end(listed).0
+}
+
+/// The final reading's end in take seconds. The recorded position may
+/// last longer (a stopped test keeps its unused sound). Without a listed
+/// end the table reads to the end of the sound, as it does live.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PositionEnd(Option<f64>);
+
+impl PositionEnd {
+    /// Each position's settled stretches within the sound heard so far
+    /// and within the listed readings. One with nothing left is left out.
+    pub fn clipped<P>(self, stretches: Vec<(P, f64, f64)>, end: f64) -> Vec<(P, f64, f64)> {
+        let end = self.0.map_or(end, |t| t.min(end));
+        stretches
+            .into_iter()
+            .map(|(p, a, b)| (p, a.max(0.0), b.min(end)))
+            .filter(|s| s.1 < s.2)
+            .collect()
+    }
+}
+
+/// [`positions_of`] with the last stop's reading end (#3149, #2975).
+/// Earlier stops end where the next position begins. The last has no
+/// next change to keep its row out of the unused tail.
+pub fn positions_with_end<P: Copy>(
+    listed: impl Iterator<Item = ListedPosition<P>>,
+) -> (Positions<P>, PositionEnd) {
     let mut listed: Vec<ListedPosition<P>> = listed.collect();
     listed.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out = Vec::new();
@@ -622,7 +650,7 @@ pub fn positions_of<P: Copy>(listed: impl Iterator<Item = ListedPosition<P>>) ->
         }
         out.push((began, p));
     }
-    (out, settles)
+    ((out, settles), PositionEnd(listed.last().and_then(|s| s.2)))
 }
 
 /// Where no reading over a take may reach across: its breaks, each change

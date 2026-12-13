@@ -4,6 +4,7 @@ use super::kept_analysis::{kept_header, kept_label};
 use super::recording::opening::OpenFor;
 use super::*;
 pub(super) use timegrapher_core::recording_order::order_warning;
+use timegrapher_core::take::PositionEnd;
 use timegrapher_core::take_context::{EntryWindow, FilePart};
 
 /// An ask that goes ahead once the save being written is done
@@ -1371,7 +1372,7 @@ impl TimegrapherApp {
         entries: &[RecordingEntry],
         duration_s: Option<f64>,
     ) -> (Stretches, Vec<(f64, f64)>) {
-        self.apply_manifest_placed(m, entries, duration_s, None)
+        self.apply_manifest_placed(m, entries, duration_s, None).0
     }
 
     /// [`Self::apply_manifest_placed`] for the take opened at `path`, the
@@ -1389,7 +1390,7 @@ impl TimegrapherApp {
         entries: &[RecordingEntry],
         duration_s: Option<f64>,
         layout: Option<&[EntryWindow]>,
-    ) -> (Stretches, Vec<(f64, f64)>) {
+    ) -> (Positions, PositionEnd) {
         let out = self.apply_manifest_placed(m, entries, duration_s, layout);
         let dir = timegrapher_core::take_path::folder(path);
         if dir.is_some_and(timegrapher_core::set_rate::recorded_on_auto) {
@@ -1409,7 +1410,7 @@ impl TimegrapherApp {
         entries: &[RecordingEntry],
         duration_s: Option<f64>,
         layout: Option<&[EntryWindow]>,
-    ) -> (Stretches, Vec<(f64, f64)>) {
+    ) -> (Positions, PositionEnd) {
         if let Some(w) = &m.watch {
             self.bench.take.watch = w.clone();
         }
@@ -1442,13 +1443,13 @@ impl TimegrapherApp {
         }
         self.put_masked(manifest_masks(entries, layout));
         self.bench.take.opened_masks = Some(self.bench.take.masked.clone());
-        let (out, settles) = manifest_positions(m, entries, duration_s, layout);
+        let ((out, settles), end) = placed_positions(m, entries, duration_s, layout);
         // What was recorded under any painting, loaded with the positions.
         self.bench.take.pending_recorded = recorded_of(m);
         if let Some(&(_, p)) = out.first() {
             self.bench.take.position = p;
         }
-        (out, settles)
+        ((out, settles), end)
     }
 
     /// A take in a watch whose session file names no calibre (one kept
@@ -1573,7 +1574,7 @@ impl TimegrapherApp {
         };
         match started {
             Ok(c) => {
-                let (stretches, settles) = match manifest {
+                let ((stretches, settles), end) = match manifest {
                     Some((m, entries)) => {
                         self.keep_mic_setup();
                         self.set_watch_setup(WatchSetup::default());
@@ -1599,6 +1600,7 @@ impl TimegrapherApp {
                 }
                 self.reset_session(c.sample_rate, c.label.clone());
                 self.bench.session.replay();
+                self.bench.session.position_end = end;
                 self.bench.session.load(&stretches, &settles);
                 if let Some((s, t)) = self.bench.take.pending_recorded.take() {
                     self.bench
@@ -1754,9 +1756,9 @@ impl TimegrapherApp {
             Ok(o) => o,
             Err(e) => return self.open_failed(e),
         };
-        let (stretches, settles) = match manifest {
+        let length = info.frames.map(|f| f as f64 / f64::from(info.sample_rate));
+        let ((stretches, settles), end) = match manifest {
             Some((m, entries)) => {
-                let length = info.frames.map(|f| f as f64 / f64::from(info.sample_rate));
                 let layout = folder_layout(path, &m, &entries);
                 let length = length.filter(|_| files.len() == 1);
                 let windows = layout.as_ref().map(|l| l.1.as_slice());
@@ -1764,10 +1766,10 @@ impl TimegrapherApp {
                 self.watch_fills_in(path, &m);
                 out
             }
-            None => {
-                let length = info.frames.map(|f| f as f64 / f64::from(info.sample_rate));
-                self.recorded_positions(path, length)
-            }
+            None => (
+                self.recorded_positions(path, length),
+                PositionEnd::default(),
+            ),
         };
         // Read again for a new beat rate: the settings as they were, not
         // as the take saved them.
@@ -1799,13 +1801,14 @@ impl TimegrapherApp {
         );
         self.bench.keeping.opened_path = path.display().to_string();
         self.reset_session(info.sample_rate, label.clone());
+        self.bench.session.position_end = end;
         self.load_reserve(path);
         self.read_afresh();
         self.bench.recording.batch = Some(Batch {
             rx,
             progress,
             cancel,
-            duration_s: info.frames.map(|f| f as f64 / info.sample_rate as f64),
+            duration_s: length,
             label,
             started: Instant::now(),
             files: count,
@@ -1915,7 +1918,7 @@ impl TimegrapherApp {
         self.keep_mic_setup();
         self.set_watch_setup(WatchSetup::default());
         self.bench.keeping.open_note = parts;
-        let (stretches, settles) =
+        let ((stretches, settles), end) =
             self.apply_take_manifest(path, &m, &entries, Some(header.duration_s), None);
         self.watch_fills_in(path, &m);
         let label = kept_label(path, &name);
@@ -1943,6 +1946,7 @@ impl TimegrapherApp {
         );
         self.bench.keeping.opened_path = path.display().to_string();
         self.reset_session(header.sample_rate, label.clone());
+        self.bench.session.position_end = end;
         self.load_reserve(path);
         self.bench.keeping.no_sound = Some(Vec::new());
         self.read_afresh();
@@ -2792,7 +2796,17 @@ pub(super) fn manifest_masks(
     timegrapher_core::session::masked_spans(&masked)
 }
 
-/// The changes of position and settling the session file `m` lists for
+/// The strip's changes and settling alone, for a Stop read or recovery.
+pub(super) fn manifest_positions(
+    m: &Manifest,
+    entries: &[RecordingEntry],
+    duration_s: Option<f64>,
+    layout: Option<&[EntryWindow]>,
+) -> Positions {
+    placed_positions(m, entries, duration_s, layout).0
+}
+
+/// The changes of position, settling and last reading end `m` lists for
 /// `entries`, as the strip shows them while a take opens. Each entry is
 /// read once the watch has settled, from core's window for it, as
 /// `session` reads it: the app's own takes say `settle_s = 0`, a recorded
@@ -2804,12 +2818,12 @@ pub(super) fn manifest_masks(
     clippy::disallowed_methods,
     reason = "the strip shows the session file's positions as the take starts to open, before its TakeContext arrives, laid by core's folder layout"
 )]
-pub(super) fn manifest_positions(
+pub(super) fn placed_positions(
     m: &Manifest,
     entries: &[RecordingEntry],
     duration_s: Option<f64>,
     layout: Option<&[EntryWindow]>,
-) -> (Stretches, Vec<(f64, f64)>) {
+) -> (Positions, PositionEnd) {
     use timegrapher_core::take::listed_position;
     let listed = match layout {
         Some(windows) => (entries.iter().zip(windows))
@@ -2821,7 +2835,7 @@ pub(super) fn manifest_positions(
             timegrapher_core::take::listed_positions(m, entries, length)
         }
     };
-    timegrapher_core::take::positions_of(listed.into_iter().filter_map(
+    timegrapher_core::take::positions_with_end(listed.into_iter().filter_map(
         |(start, from, to, p, carried)| Some((start, from, to, Position::of_core(p)?, carried)),
     ))
 }

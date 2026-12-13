@@ -1374,3 +1374,107 @@ fn a_recovered_calibre_opens_under_its_name_now_with_its_lift_known() {
         "the calibre's lift, not the default assumed"
     );
 }
+
+/// #3149: after Stop, sound the take still holds is not another minute
+/// at the last position. Compare With must read the same 30 s as This Take.
+#[test]
+fn the_last_stop_of_a_stopped_positions_test_ends_where_measured() {
+    let dir = one_position_take("last-stop", 187.0);
+    let text = "bph = 28800\nlift = 52.0\nsettle_s = 0.0\n\n\
+                [[recording]]\nfile = '.'\nposition = 'DU'\nstart_s = 10.0\nend_s = 40.0\n\n\
+                [[recording]]\nfile = '.'\nposition = 'DD'\nstart_s = 50.0\nend_s = 80.0\n\n\
+                [[recording]]\nfile = '.'\nposition = 'CD'\nstart_s = 90.8\nend_s = 120.8\n";
+    std::fs::write(dir.join(MANIFEST), text).unwrap();
+    let m: Manifest = toml::from_str(text).unwrap();
+    let app = reopened(&dir);
+    let table = app.free_table(&egui::Context::default()).unwrap();
+    let other = compare_take::table_of_take(&dir, &m, app.entry_settings(&m)).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    let last = core_session::Position::H9;
+    let read = |t: &guided::FreeTable| {
+        let r = t.six.0.iter().find(|r| r.position == last).unwrap();
+        (r.duration_s, r.measurement.end_s)
+    };
+    assert_eq!([read(&table), read(&other)], [(30.0, 120.8); 2]);
+    assert_eq!(table.six, other.six);
+    assert_eq!(table.six.0.len(), 3);
+    assert!(table.six.0.iter().all(|r| r.duration_s == 30.0));
+}
+
+/// The last dial stop of each Dynamic Poise order, with 0.6 s of sound
+/// after its end. It comes first in the file. The row and the stretches
+/// used by the dial agree.
+#[test]
+fn the_last_stop_of_each_poise_test_leaves_out_the_tail() {
+    let dir = one_position_take("last-poise", 50.6);
+    let mut durations = Vec::new();
+    for n in [8, 12, 16] {
+        let last = timegrapher_core::stop::Stop::poise(n)
+            .unwrap()
+            .last()
+            .unwrap()
+            .position()
+            .unwrap();
+        let text = format!(
+            "bph = 28800\nlift = 52.0\nsettle_s = 0.0\n\n\
+             [[recording]]\nfile = '.'\nposition = '{}'\nstart_s = 20.0\nend_s = 50.0\n\n\
+             [[recording]]\nfile = '.'\nposition = '9H'\nstart_s = 0.0\nend_s = 15.0\n",
+            last.code()
+        );
+        std::fs::write(dir.join(MANIFEST), text).unwrap();
+        let app = reopened(&dir);
+        let table = app.free_table(&egui::Context::default()).unwrap();
+        let row = table.upright.0.iter().find(|r| r.position == last).unwrap();
+        let (p, from, to) = *app.heard_as_read().0.last().unwrap();
+        assert_eq!((p, from), (last, 20.0));
+        durations.push((row.duration_s, to));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(durations, [(30.0, 50.0); 3]);
+}
+
+/// #2975: a single hand-written entry, with no test marks or position
+/// changes. Without an end the entry still reads through the sound.
+#[test]
+fn the_last_stop_of_a_plain_take_keeps_its_optional_end() {
+    let dir = one_position_take("last-plain", 40.0);
+    for (end, seconds) in [("", 40.0), ("end_s = 25.0\n", 25.0)] {
+        let text = format!(
+            "bph = 28800\nlift = 52.0\nsettle_s = 0.0\n\n\
+             [[recording]]\nfile = '.'\nposition = '10H30'\n{end}"
+        );
+        std::fs::write(dir.join(MANIFEST), text).unwrap();
+        let app = reopened(&dir);
+        let table = app.free_table(&egui::Context::default()).unwrap();
+        assert_eq!(table.upright.0[0].duration_s, seconds);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A take kept without its sound still has its own reading end.
+#[test]
+fn the_last_stop_of_a_take_kept_as_analysis_keeps_its_end() {
+    let dir = one_position_take("last-kept", 40.0);
+    let kept = dir.join("kept");
+    std::fs::create_dir_all(&kept).unwrap();
+    let wav = dir.join("audio-001.wav");
+    let stored = analysis_take::measure(
+        &[wav.as_path()],
+        &timegrapher_core::stream::StreamConfig::default(),
+        &[],
+        serde_json::json!({"name": "timegrapher", "version": "test"}),
+        |_| {},
+    )
+    .unwrap();
+    analysis_take::write(&kept, &stored).unwrap();
+    std::fs::write(
+        kept.join(MANIFEST),
+        "audio = false\nbph = 28800\nlift = 52.0\nsettle_s = 0.0\n\n\
+         [[recording]]\nfile = '.'\nposition = 'DU'\nend_s = 25.0\n",
+    )
+    .unwrap();
+    let app = reopened(&kept);
+    let table = app.free_table(&egui::Context::default()).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(table.six.0[0].duration_s, 25.0);
+}

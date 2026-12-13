@@ -190,6 +190,9 @@ pub struct Session {
     recording_fault: Option<RecordingFault>,
     /// Loaded history is immutable while replaying; position choices filter it.
     imported_context: bool,
+    /// The end of the opened take's final reading, for its position
+    /// tables. Its sound and position history can run on past this.
+    pub position_end: timegrapher_core::take::PositionEnd,
     /// Each guided test's stretch of the session, start and end seconds:
     /// a changed Settle never redraws the settling in one (#1956).
     tests: Vec<(f64, f64)>,
@@ -209,6 +212,7 @@ impl Session {
         }
         self.state = State::Idle;
         self.imported_context = false;
+        self.position_end = Default::default();
         self.settle_pending = false;
         self.settle_to = None;
         self.events.clear();

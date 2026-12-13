@@ -122,11 +122,8 @@ pub(super) fn table_of_take(
         |first| take::correction_for(m, first, None, None),
         |_, _| {},
     )?;
-    let (changes, settles) = o.positions(m);
-    let stretches: Vec<(f64, Position)> = changes
-        .iter()
-        .filter_map(|&(a, p)| Some((a, Position::of_core(p)?)))
-        .collect();
+    let ((stretches, settles), position_end) =
+        super::take_io::placed_positions(m, &m.recordings, None, Some(&o.entries));
     let inputs = super::take_io::OpenInputs {
         bph: analysis.bph,
         lift_deg: analysis.amplitude.lift_deg,
@@ -159,7 +156,7 @@ pub(super) fn table_of_take(
         .last()
         .map_or(live.duration_s(), |b| b.time)
         .max(live.duration_s());
-    let spans = take_reads::clipped(take_reads::stretches_in(&session, now), end);
+    let spans = position_end.clipped(take_reads::stretches_in(&session, now), end);
     let log = steady::log_of(&live).ok_or("its beat rate isn't known")?;
     let clock = reading_clock(o.clock.as_ref(), true, None, log.duration_s);
     let breaks = steady::reading_breaks(o.breaks, &log);

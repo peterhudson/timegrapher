@@ -532,9 +532,9 @@ impl TimegrapherApp {
         self.as_read(heard).unwrap_or_default()
     }
 
-    /// Where the take's table reads to: while listening, the last whole
-    /// step; a take on show, the end of its sound, as `timegrapher
-    /// session` reads its last position.
+    /// The sound available to the table: while listening, the last whole
+    /// step; a take on show, the end of its sound. [`Self::as_read`] also
+    /// cuts at the end of the last listed reading.
     fn read_end(&self, live: &LiveAnalyzer) -> f64 {
         let latest = self.latest_s();
         if self.running() {
@@ -557,7 +557,10 @@ impl TimegrapherApp {
                 .map(|&(a, b)| [a, b])
                 .collect::<Vec<_>>(),
         );
-        Some((clipped(stretches, end), masked))
+        Some((
+            self.bench.session.position_end.clipped(stretches, end),
+            masked,
+        ))
     }
 
     /// A Positions Test table of `stretches` (position, start, end), each
@@ -851,19 +854,6 @@ pub(super) fn stretches_in(
 /// A take's stretches (position, start, end, seconds) and its masked
 /// spans.
 pub(super) type TakeSpans = (Vec<(core_session::Position, f64, f64)>, Vec<(f64, f64)>);
-
-/// `stretches`, each cut at the take's start and at `end`; one with
-/// nothing left is left out.
-pub(super) fn clipped(
-    stretches: Vec<(core_session::Position, f64, f64)>,
-    end: f64,
-) -> Vec<(core_session::Position, f64, f64)> {
-    stretches
-        .into_iter()
-        .map(|(p, a, b)| (p, a.max(0.0), b.min(end)))
-        .filter(|s| s.1 < s.2)
-        .collect()
-}
 
 /// The Positions Test table of `log` over `stretches`, on `clock`, cut
 /// at `breaks`, with `masked` left out: core's table of the six and of
