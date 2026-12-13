@@ -79,9 +79,13 @@ impl RangeRefusal {
     }
 }
 
-/// Whole degrees, signed.
+/// Whole degrees, signed, with the minus sign the app's angle words use.
 fn deg(x: f64) -> String {
-    format!("{:+.0}°", x)
+    let whole = x.round();
+    match whole < 0.0 {
+        true => format!("\u{2212}{:.0}°", -whole),
+        false => format!("+{:.0}°", whole.abs()),
+    }
 }
 
 impl std::fmt::Display for RangeRefusal {

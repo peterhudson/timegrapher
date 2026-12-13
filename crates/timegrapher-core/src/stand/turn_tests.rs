@@ -111,7 +111,7 @@ fn station(rotation: Axis, tilt: Axis) -> (Turner, Watched, Stand) {
 /// both from 3D.
 fn wide() -> (Turner, Watched, Stand) {
     station(
-        axis(Role::Rotation, Direction::Forward, -50.0, 300.0),
+        axis(Role::Rotation, Direction::Forward, -140.0, 210.0),
         axis(Role::Tilt, Direction::Forward, -95.0, 95.0),
     )
 }
@@ -328,7 +328,7 @@ fn from_the_gap_nothing_moves() {
 #[test]
 fn a_position_out_of_reach_moves_nothing() {
     let (mut t, w, _) = station(
-        axis(Role::Rotation, Direction::Forward, -50.0, 300.0),
+        axis(Role::Rotation, Direction::Forward, -140.0, 210.0),
         axis(Role::Tilt, Direction::Forward, -40.0, 40.0),
     );
     t.turn_to(Position::H3).unwrap();
@@ -1212,4 +1212,19 @@ fn a_reading_that_ends_off_the_planned_position_is_flagged() {
             Some("3U: the stand was 2.5° from this position as it was measured, more than the 2° a reading allows.")
         );
     }
+
+/// A typed angle just past the range's end is refused in the range's
+/// words, naming the end as the nearest stop (Norm 200 on #3183,
+/// 7670637166).
+#[test]
+fn a_typed_angle_past_the_range_end_names_the_end() {
+    let (mut t, w, stand) = wide();
+    let at = || [TILT, ROTATION].map(|id| w.bus.bus().position(id));
+    let before = at();
+    let stop = Stop::typed("Wrist Out", 0.0, -138.0).unwrap();
+    let words = "Rotation \u{2212}138°, tilt +0° isn't in the range the app has checked\n\
+                 Nearest checked: rotation \u{2212}136°, tilt +0°.";
+    assert_eq!(reach(&stand, &stop).unwrap_err().to_string(), words);
+    assert_eq!(t.turn_to_stop(&stop).unwrap_err().to_string(), words);
+    assert_eq!(at(), before, "nothing moved");
 }
