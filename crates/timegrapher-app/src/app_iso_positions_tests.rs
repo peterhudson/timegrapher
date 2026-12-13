@@ -677,9 +677,10 @@ fn a_stopped_cycled_runs_distributions_count_every_visit() {
         live + 2 >= most && live <= most,
         "{live} readings of at most {most}"
     );
+    // Two visits, at most two 2 s windows lost at each end (Vernon 304).
     let most_2s = (measured / 2.0).ceil() as usize;
     assert!(
-        live_2s > most_2s / 2 && live_2s <= most_2s,
+        live_2s + 2 * 2 >= most_2s && live_2s <= most_2s,
         "{live_2s} 2 s values of at most {most_2s}"
     );
     // Stopped: the card names the last visit's position, as
@@ -756,7 +757,9 @@ fn an_opened_cycled_runs_distributions_count_its_measured_visits() {
         .len();
     let measured = (100.0 - 20.0) + (seconds - 123.0);
     let most = (measured / app.bench.take.average_s).ceil() as usize;
-    assert!(n > most / 2 && n <= most, "{n} readings of at most {most}");
+    // Two measured visits, at most one part-filled reading lost from
+    // each (Norm 210); one visit alone would fall far short.
+    assert!(n + 2 >= most && n <= most, "{n} readings of at most {most}");
     app.refresh_rate_2s();
     let n = app
         .hist_values(rate, true, crate::theme::palette(false))
@@ -764,7 +767,7 @@ fn an_opened_cycled_runs_distributions_count_its_measured_visits() {
         .len();
     let most = (measured / 2.0).ceil() as usize;
     assert!(
-        n > most / 2 && n <= most,
+        n + 2 * 2 >= most && n <= most,
         "{n} 2 s values of at most {most}"
     );
     let _ = std::fs::remove_dir_all(&dir);
