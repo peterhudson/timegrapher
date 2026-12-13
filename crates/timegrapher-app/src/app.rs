@@ -3241,9 +3241,12 @@ type Entries = Vec<(Option<f64>, Option<f64>, String)>;
 
 /// The session file's entries for `spans` (start, end, position) and the
 /// settling that begins them: one per stretch, from the end of its
-/// settling to the next change; one with no times while the watch stayed
-/// put.
-fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries {
+/// settling to the next change, up to the final measuring end.
+fn entries_of(
+    spans: &[(f64, f64, Position)],
+    settles: &[(f64, f64)],
+    limit: timegrapher_core::take::PositionEnd,
+) -> Entries {
     let one = spans.len() == 1;
     spans
         .iter()
@@ -3253,13 +3256,9 @@ fn entries_of(spans: &[(f64, f64, Position)], settles: &[(f64, f64)]) -> Entries
             let start = settles
                 .iter()
                 .find(|s| (s.0 - a).abs() < 1e-6)
-                .map_or(a, |s| s.1.min(b));
-            let end = b.is_finite().then_some(b);
-            (
-                (!one).then_some(start),
-                end.filter(|_| !one),
-                p.code().to_string(),
-            )
+                .map_or(a, |s| s.1);
+            let (start, end) = limit.entry(start, b, one);
+            (start, end, p.code().to_string())
         })
         .collect()
 }

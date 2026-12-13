@@ -1478,3 +1478,114 @@ fn the_last_stop_of_a_take_kept_as_analysis_keeps_its_end() {
     std::fs::remove_dir_all(dir).unwrap();
     assert_eq!(table.six.0[0].duration_s, 25.0);
 }
+
+/// Saving painted positions and clearing them again both rewrite the
+/// recording entries. Keep an explicit end even when they collapse to
+/// one position, and leave an open end open.
+#[test]
+fn the_last_stop_of_a_painted_take_keeps_its_end_on_save() {
+    let dir = one_position_take("paint-stop", 40.0);
+    for (end, seconds) in [(None, 40.0), (Some(25.0), 25.0)] {
+        let finish = end.map_or(String::new(), |t| format!("end_s = {t:.1}\n"));
+        let text = format!(
+            "bph = 28800\nlift = 52.0\nsettle_s = 0.0\n\n\
+             [[recording]]\nfile = '.'\nposition = 'DU'\n{finish}"
+        );
+        std::fs::write(dir.join(MANIFEST), text).unwrap();
+        let mut app = reopened(&dir);
+        app.bench.take.brush = Some(Position::CrownDown);
+        app.paint_position(10.0, 15.0);
+        for (count, duration) in [(3, seconds - 5.0), (1, seconds)] {
+            assert!(app.marks_unsaved());
+            app.save_marks();
+            assert!(!app.marks_unsaved(), "{:?}", app.message);
+            let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+            let m: Manifest = toml::from_str(&text).unwrap();
+            assert_eq!(m.recordings.len(), count);
+            assert_eq!(m.recordings.last().unwrap().end_s, end, "{text}");
+            app = reopened(&dir);
+            let table = app.free_table(&egui::Context::default()).unwrap();
+            let other = compare_take::table_of_take(&dir, &m, app.entry_settings(&m)).unwrap();
+            assert_eq!(table.six.0[0].duration_s, duration);
+            assert_eq!(table.six, other.six);
+            if count == 3 {
+                app.remove_painting(12.0);
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A stroke beyond the measured sound does nothing. One across its end
+/// splits the last position only there. The recording underneath and the
+/// position painted over it keep the same, unrounded, limits.
+#[test]
+fn the_last_stop_of_a_brushed_take_stays_within_the_measured_time() {
+    let dir = one_position_take("brush-stop", 40.0);
+    std::fs::write(
+        dir.join(MANIFEST),
+        "bph = 28800\nlift = 52.0\nsettle_s = 0.0\n\n\
+         [[recording]]\nfile = '.'\nposition = 'DU'\nstart_s = 2.0\nmeasure_s = 23.375\n",
+    )
+    .unwrap();
+    let mut app = reopened(&dir);
+    app.bench.take.brush = Some(Position::CrownDown);
+    app.paint_position(30.0, 35.0);
+    assert!(!app.marks_unsaved());
+    app.paint_position(15.0, 35.0);
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let m: Manifest = toml::from_str(&text).unwrap();
+    assert_eq!(m.recordings.len(), 2, "{text}");
+    assert_eq!(m.recordings[0].start_s, Some(2.0));
+    assert_eq!(m.recordings[1].end_s, Some(25.375));
+    assert_eq!(m.recorded.len(), 1);
+    assert_eq!(m.recorded[0].start_s, Some(2.0));
+    assert_eq!(m.recorded[0].end_s, Some(25.375));
+    app = reopened(&dir);
+    let du = Position::DialUp.core();
+    let cd = Position::CrownDown.core();
+    assert_eq!(app.heard_as_read().0, [(du, 2.0, 15.0), (cd, 15.0, 25.375)]);
+    app.remove_painting(20.0);
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    assert_eq!(reopened(&dir).heard_as_read().0, [(du, 2.0, 25.375)]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The track's edges also move with the brush off. A drag into the
+/// unused sound can put the final change at the end, never past it.
+#[test]
+fn the_last_stop_of_a_take_limits_drags_on_the_track() {
+    let dir = one_position_take("track-stop", 40.0);
+    std::fs::write(
+        dir.join(MANIFEST),
+        "bph = 28800\nlift = 52.0\nsettle_s = 0.0\n\n\
+         [[recording]]\nfile = '.'\nposition = 'DU'\nstart_s = 2.0\nend_s = 15.0\n\n\
+         [[recording]]\nfile = '.'\nposition = 'DD'\nstart_s = 17.0\nend_s = 25.375\n",
+    )
+    .unwrap();
+    let mut app = reopened(&dir);
+    app.apply_strip_input(
+        crate::strip::StripInput {
+            move_change: Some((15.0, 33.0)),
+            ..Default::default()
+        },
+        40.0,
+    );
+    assert_eq!(app.bench.session.stretches()[1].0, 25.375);
+    app.save_marks();
+    assert!(!app.marks_unsaved(), "{:?}", app.message);
+    let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let m: Manifest = toml::from_str(&text).unwrap();
+    assert_eq!(m.recordings[0].end_s, Some(25.375));
+    assert_eq!(m.recordings[1].start_s, Some(25.375));
+    assert_eq!(m.recordings[1].end_s, Some(25.375));
+    let app = reopened(&dir);
+    assert_eq!(
+        app.heard_as_read().0,
+        [(Position::DialUp.core(), 2.0, 25.375)]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

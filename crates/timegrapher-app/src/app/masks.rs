@@ -283,20 +283,23 @@ impl TimegrapherApp {
             return;
         };
         let latest = self.latest_s().max(0.0);
+        // A stopped take can keep sound beyond its last measurement.
+        // Painting through that end must not add a change in the tail.
+        let end = self.bench.session.position_end.through(latest);
         let (a, mut b) = (a.min(b).max(0.0), a.max(b).min(latest));
         // To a tenth of a second: finer than a pointer can place it.
         let (a, b0) = (tenth(a), tenth(b));
-        b = b0.min(latest);
+        b = b0.min(end);
         if b - a < 0.5 {
             return;
         }
         if b >= latest - 1.0 {
-            b = latest;
+            b = end;
         }
         let now = self
             .bench
             .session
-            .paint(a, b, pos, self.bench.take.position, latest);
+            .paint(a, b, pos, self.bench.take.position, end);
         self.positions_moved(now);
     }
 
@@ -315,11 +318,15 @@ impl TimegrapherApp {
 
     /// Move the change of position at `was` to `now`.
     pub(super) fn move_position_change(&mut self, was: f64, now: f64) {
-        let latest = self.latest_s().max(0.0);
+        let end = self
+            .bench
+            .session
+            .position_end
+            .through(self.latest_s().max(0.0));
         let at = self
             .bench
             .session
-            .move_change(was, tenth(now), self.bench.take.position, latest);
+            .move_change(was, tenth(now), self.bench.take.position, end);
         self.positions_moved(at);
     }
 

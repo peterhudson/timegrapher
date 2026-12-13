@@ -588,11 +588,12 @@ impl TimegrapherApp {
     /// The positions of the recording opened from disk as its session
     /// file lists them: one entry per stretch in one position, from the
     /// end of its settling to the next change, in seconds into the
-    /// recording; one with no times while the watch stayed put.
+    /// recording, keeping any limit on the final measurement.
     fn opened_entries(&self) -> Entries {
         entries_of(
             &self.bench.session.position_spans(self.bench.take.position),
             &self.bench.session.settles(),
+            self.bench.session.position_end,
         )
     }
 
@@ -619,7 +620,7 @@ impl TimegrapherApp {
                 (if i == 0 { f64::NEG_INFINITY } else { a }, b, p)
             })
             .collect();
-        entries_of(&spans, &settles)
+        entries_of(&spans, &settles, self.bench.session.position_end)
             .into_iter()
             .map(|(start_s, end_s, position)| RecordedPosition {
                 position,
@@ -1756,9 +1757,9 @@ impl TimegrapherApp {
             Ok(o) => o,
             Err(e) => return self.open_failed(e),
         };
-        let length = info.frames.map(|f| f as f64 / f64::from(info.sample_rate));
         let ((stretches, settles), end) = match manifest {
             Some((m, entries)) => {
+                let length = info.frames.map(|f| f as f64 / f64::from(info.sample_rate));
                 let layout = folder_layout(path, &m, &entries);
                 let length = length.filter(|_| files.len() == 1);
                 let windows = layout.as_ref().map(|l| l.1.as_slice());
@@ -1766,10 +1767,11 @@ impl TimegrapherApp {
                 self.watch_fills_in(path, &m);
                 out
             }
-            None => (
-                self.recorded_positions(path, length),
-                PositionEnd::default(),
-            ),
+            None => {
+                let length = info.frames.map(|f| f as f64 / f64::from(info.sample_rate));
+                let positions = self.recorded_positions(path, length);
+                (positions, PositionEnd::default())
+            }
         };
         // Read again for a new beat rate: the settings as they were, not
         // as the take saved them.
@@ -1808,7 +1810,7 @@ impl TimegrapherApp {
             rx,
             progress,
             cancel,
-            duration_s: length,
+            duration_s: info.frames.map(|f| f as f64 / info.sample_rate as f64),
             label,
             started: Instant::now(),
             files: count,
@@ -2814,30 +2816,19 @@ pub(super) fn manifest_positions(
 /// to halfway. Its length is known for a take of one sound file, and for
 /// each file of a folder take laid out by core (`layout`); otherwise each
 /// entry runs to its end.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the strip shows the session file's positions as the take starts to open, before its TakeContext arrives, laid by core's folder layout"
-)]
 pub(super) fn placed_positions(
     m: &Manifest,
     entries: &[RecordingEntry],
     duration_s: Option<f64>,
     layout: Option<&[EntryWindow]>,
 ) -> (Positions, PositionEnd) {
-    use timegrapher_core::take::listed_position;
-    let listed = match layout {
-        Some(windows) => (entries.iter().zip(windows))
-            .filter_map(|(e, w)| listed_position(e, m, w.window.as_ref().ok().copied(), w.offset_s))
-            .collect(),
-        None => {
-            let one_file = entries.windows(2).all(|w| w[0].file == w[1].file);
-            let length = duration_s.filter(|_| one_file).unwrap_or(f64::INFINITY);
-            timegrapher_core::take::listed_positions(m, entries, length)
-        }
-    };
-    timegrapher_core::take::positions_with_end(listed.into_iter().filter_map(
-        |(start, from, to, p, carried)| Some((start, from, to, Position::of_core(p)?, carried)),
-    ))
+    let ((changes, settles), end) =
+        timegrapher_core::take::positions_with_end(m, entries, duration_s, layout);
+    let stretches = changes
+        .into_iter()
+        .filter_map(|(a, p)| Some((a, Position::of_core(p)?)))
+        .collect();
+    ((stretches, settles), end)
 }
 
 /// What a take's session file `m` says was recorded under its painting,

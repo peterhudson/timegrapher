@@ -596,39 +596,81 @@ pub type Positions<P> = (Vec<(f64, P)>, Vec<(f64, f64)>);
 /// handled) is no change, so the take is one stretch across it and
 /// nothing is cut there (#1166).
 pub fn positions_of<P: Copy>(listed: impl Iterator<Item = ListedPosition<P>>) -> Positions<P> {
-    positions_with_end(listed).0
+    ordered_positions(listed.map(|p| (p, false))).0
 }
 
 /// The final reading's end in take seconds. The recorded position may
 /// last longer (a stopped test keeps its unused sound). Without a listed
 /// end the table reads to the end of the sound, as it does live.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct PositionEnd(Option<f64>);
+pub struct PositionEnd {
+    /// A limit in the session file, rather than the length of the sound.
+    to_s: Option<f64>,
+}
 
 impl PositionEnd {
+    /// How far a position may be read or edited given the sound available.
+    pub fn through(self, end: f64) -> f64 {
+        self.to_s.map_or(end, |t| t.min(end))
+    }
+
     /// Each position's settled stretches within the sound heard so far
     /// and within the listed readings. One with nothing left is left out.
     pub fn clipped<P>(self, stretches: Vec<(P, f64, f64)>, end: f64) -> Vec<(P, f64, f64)> {
-        let end = self.0.map_or(end, |t| t.min(end));
+        let end = self.through(end);
         stretches
             .into_iter()
             .map(|(p, a, b)| (p, a.max(0.0), b.min(end)))
             .filter(|s| s.1 < s.2)
             .collect()
     }
+
+    /// Save Marks lists each position once it has settled. Keep the
+    /// measurement limit when the brush splits the last span, or when
+    /// removing painting leaves just one. An open end stays open.
+    pub fn entry(self, start: f64, next: f64, only: bool) -> (Option<f64>, Option<f64>) {
+        if only && self.to_s.is_none() {
+            return (None, None);
+        }
+        let end = self.through(next);
+        (Some(start.min(end)), end.is_finite().then_some(end))
+    }
 }
 
 /// [`positions_of`] with the last stop's reading end (#3149, #2975).
-/// Earlier stops end where the next position begins. The last has no
-/// next change to keep its row out of the unused tail.
-pub fn positions_with_end<P: Copy>(
-    listed: impl Iterator<Item = ListedPosition<P>>,
+/// A folder's layout places each file's window in take seconds. Before
+/// that layout is known, use the sound length only for a single file.
+pub fn positions_with_end(
+    m: &Manifest,
+    entries: &[RecordingEntry],
+    duration_s: Option<f64>,
+    layout: Option<&[crate::take_context::EntryWindow]>,
+) -> (Positions<session::Position>, PositionEnd) {
+    let one_file = entries.windows(2).all(|w| w[0].file == w[1].file);
+    let length = duration_s.filter(|_| one_file).unwrap_or(f64::INFINITY);
+    ordered_positions(entries.iter().enumerate().filter_map(|(i, e)| {
+        let (window, offset) = match layout {
+            Some(windows) => {
+                let w = windows.get(i)?;
+                (w.window.as_ref().ok().copied(), w.offset_s)
+            }
+            None => (reading_window(e, m, None, length).ok(), 0.0),
+        };
+        let p = listed_position(e, m, window, offset)?;
+        Some((p, e.end_s.is_some() || entry_times(e, m).1.is_some()))
+    }))
+}
+
+/// Earlier stops end where the next position begins. Keep the final
+/// stop's own measurement end, including whether the file specified it.
+fn ordered_positions<P: Copy>(
+    listed: impl Iterator<Item = (ListedPosition<P>, bool)>,
 ) -> (Positions<P>, PositionEnd) {
-    let mut listed: Vec<ListedPosition<P>> = listed.collect();
-    listed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut listed: Vec<_> = listed.collect();
+    listed.sort_by(|(a, _), (b, _)| a.0.total_cmp(&b.0));
     let mut out = Vec::new();
     let mut settles = Vec::new();
-    for (i, &(start, from, _, p, carried)) in listed.iter().enumerate() {
+    for (i, &((start, from, _, p, carried), _)) in listed.iter().enumerate() {
         if carried && i > 0 {
             continue;
         }
@@ -639,7 +681,10 @@ pub fn positions_with_end<P: Copy>(
         // window, as ym42_CR_long's third file), what it reads stays its
         // own: this one begins where that reading ends, or where its own
         // starts if sooner, as `session` reads each window (#1156).
-        let began = match i.checked_sub(1).map(|j| listed[j].2) {
+        let began = match i.checked_sub(1).map(|j| {
+            let (previous, _) = listed[j];
+            previous.2
+        }) {
             None => 0.0,
             Some(Some(end)) if end < start => end,
             Some(Some(end)) if end > start => end.min(from),
@@ -650,7 +695,11 @@ pub fn positions_with_end<P: Copy>(
         }
         out.push((began, p));
     }
-    ((out, settles), PositionEnd(listed.last().and_then(|s| s.2)))
+    let to_s = listed
+        .last()
+        .filter(|(_, explicit)| *explicit)
+        .and_then(|(p, _)| p.2);
+    ((out, settles), PositionEnd { to_s })
 }
 
 /// Where no reading over a take may reach across: its breaks, each change
