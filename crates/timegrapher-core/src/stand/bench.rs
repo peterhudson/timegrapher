@@ -629,6 +629,29 @@ fn control(e: ControlError) -> String {
     e.to_string()
 }
 
+/// The step just about to start. A refusal on the way back must
+/// account for the outward step even when no return goal was sent.
+#[derive(Clone, Copy)]
+enum Jog {
+    Single,
+    Out,
+    Back,
+    Guarded,
+}
+
+impl Jog {
+    fn refused(self, guard: Result<(), String>) -> String {
+        let known = "The cable wind is known again.";
+        let gap = super::wind::NOT_FOLLOWED;
+        let what = match self {
+            Self::Single | Self::Guarded => return unfollowed_words(false, guard, known),
+            Self::Out => format!("{gap}, so this outward step didn't start."),
+            Self::Back => format!("{gap} after the outward step, so the return didn't start."),
+        };
+        format!("{what} {}", after_lapse(guard, known))
+    }
+}
+
 /// One controller, opened, with the stands the store keeps for it.
 pub struct Bench {
     info: ControllerInfo,
@@ -885,24 +908,17 @@ impl Bench {
 
     /// Make `mv` on the servo on `id` from `from_raw`, or nothing when it
     /// travels no count.
-    fn make(&mut self, id: u8, from_raw: u16, mv: &Move, pace: Pace) -> Result<MoveRow, String> {
-        self.make_paced(id, from_raw, mv, pace)
-    }
-
-    /// [`Bench::make`]: one move of the servo on `id` at `pace`.
-    fn make_paced(
-        &mut self,
-        id: u8,
-        from_raw: u16,
-        mv: &Move,
-        pace: Pace,
-    ) -> Result<MoveRow, String> {
+    fn make(&mut self, id: u8, from_raw: u16, mv: &Move, jog: Jog) -> Result<MoveRow, String> {
+        let pace = match jog {
+            Jog::Guarded => Pace::Guarded,
+            _ => Pace::Top,
+        };
         let (role, axis) = self.axis(id);
         let moved = mv.travel_counts != 0;
         let to_raw = if moved {
             match (self.guarded, role, axis, pace) {
                 (true, Some(Role::Rotation), Some(a), Pace::Top) => {
-                    self.tracked_jog(id, &a, from_raw, mv)?
+                    self.tracked_jog(id, &a, from_raw, mv, jog)?
                 }
                 _ => {
                     self.before_move(id, mv.travel_counts)?;
@@ -932,10 +948,15 @@ impl Bench {
     /// Ordinary jogs use the same whole turn at planning, each powered
     /// write and the final reading. A guarded recovery step with unknown
     /// wind uses the existing stall and step limits instead.
-    fn tracked_jog(&mut self, id: u8, axis: &Axis, raw: u16, mv: &Move) -> Result<u16, String> {
-        let refused = |bench: &Self| {
-            unfollowed_words(false, bench.guard(id), "The cable wind is known again.")
-        };
+    fn tracked_jog(
+        &mut self,
+        id: u8,
+        axis: &Axis,
+        raw: u16,
+        mv: &Move,
+        jog: Jog,
+    ) -> Result<u16, String> {
+        let refused = |bench: &Self| jog.refused(bench.guard(id));
         let Some(mut bound) = self.tracking(id, axis) else {
             self.unfollowed_refused(id)?;
             return Err(refused(self));
@@ -1059,7 +1080,7 @@ impl Bench {
             return self.guarded_jog(id, step_deg);
         }
         let (present, mv) = self.plan_jog(id, step_deg)?;
-        let row = self.make(id, present, &mv, Pace::Top)?;
+        let row = self.make(id, present, &mv, Jog::Single)?;
         Ok(self.moved(None, 0, vec![row]))
     }
 
@@ -1081,7 +1102,7 @@ impl Bench {
                 refused = Some(seam_refusal(id, axis.as_ref(), start, step));
                 continue;
             }
-            let row = self.make(id, start, &out, Pace::Top)?;
+            let row = self.make(id, start, &out, Jog::Out)?;
             let end = row.to_raw;
             rows.push(row);
             let back = geometry::raw_move(end, i32::from(start) - i32::from(end));
@@ -1089,7 +1110,7 @@ impl Bench {
                 let (_, axis) = self.axis(id);
                 return Err(seam_refusal(id, axis.as_ref(), end, 0.0));
             }
-            rows.push(self.make(id, end, &back, Pace::Top)?);
+            rows.push(self.make(id, end, &back, Jog::Back)?);
         }
         match (rows.is_empty(), refused) {
             (true, Some(why)) => Err(why),
@@ -1219,7 +1240,7 @@ impl Bench {
                 self.guarded_move(id, &mv)?;
                 self.guarded_make(id, present, &mv)?
             }
-            false => self.make(id, present, &mv, Pace::Top)?,
+            false => self.make(id, present, &mv, Jog::Single)?,
         };
         Ok(i32::from(row.to_raw) - i32::from(present))
     }
@@ -1656,7 +1677,7 @@ impl Bench {
                 }
             };
             let t = self.ctl.wall_now();
-            let out = self.make(id, start, &there, Pace::Top)?;
+            let out = self.make(id, start, &there, Jog::Out)?;
             legs.push(t..self.ctl.wall_now());
             let end = out.to_raw;
             let back = geometry::raw_move(end, i32::from(first) - i32::from(end));
@@ -1664,7 +1685,7 @@ impl Bench {
                 return Err(seam_refusal(id, axis.as_ref(), end, 0.0));
             }
             let t = self.ctl.wall_now();
-            let home = self.make(id, end, &back, Pace::Top)?;
+            let home = self.make(id, end, &back, Jog::Back)?;
             legs.push(t..self.ctl.wall_now());
             last = vec![out, home];
         }
@@ -1735,16 +1756,20 @@ pub(super) fn unfollowed_words(
         true => "the tilt went level but the rotation didn't turn",
         false => "nothing moved",
     };
-    let then = match refused {
+    let then = after_lapse(refused, known);
+    format!(
+        "{} before the rotation turned, so {what}. {then}",
+        super::wind::NOT_FOLLOWED
+    )
+}
+
+fn after_lapse(refused: Result<(), String>, known: &str) -> String {
+    match refused {
         Err(e) => {
             let mut c = e.chars();
             c.next()
                 .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
         }
         Ok(()) => known.to_string(),
-    };
-    format!(
-        "{} before the rotation turned, so {what}. {then}",
-        super::wind::NOT_FOLLOWED
-    )
+    }
 }

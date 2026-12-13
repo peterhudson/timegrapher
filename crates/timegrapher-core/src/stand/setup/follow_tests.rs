@@ -2203,3 +2203,37 @@ fn a_tracked_jog_cannot_land_on_the_wrong_turn() {
         assert_limp(&bus);
     }
 }
+
+#[test]
+fn a_lapse_on_a_later_wiggle_leg_reports_what_moved() {
+    for later in [false, true] {
+        let p = scratch(&format!("wiggle-lapse-{later}"));
+        let bus = released_at_120(&p);
+        let mut bench = opened_after(&bus, &p, 10.);
+        bench.guarded = true;
+        let before = raws(&bus);
+        let start = bus.bus().sent().len();
+        let write = if later { 7 } else { 4 };
+        bench.controller().delay_write = Some((write, Duration::from_millis(161)));
+        let message = bench.wiggle(Some(HIGH), 2).unwrap_err();
+        assert_eq!(drive_writes(&bus, start).len(), write - 1);
+        assert_limp(&bus);
+        assert_eq!(kept(&p).rotation.moving, None);
+        assert!(!message.contains("nothing moved"), "{message}");
+        if later {
+            assert_eq!(raws(&bus), before);
+            assert!(
+                message.starts_with(
+                    "the stand wasn't followed for a moment, so this outward step didn't start."
+                ),
+                "{message}"
+            );
+        } else {
+            assert_ne!(raws(&bus), before);
+            assert!(
+                message.starts_with("the stand wasn't followed for a moment after the outward step, so the return didn't start."),
+                "{message}"
+            );
+        }
+    }
+}

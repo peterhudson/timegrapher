@@ -53,7 +53,7 @@ impl Bench {
         mv: &Move,
     ) -> Result<MoveRow, String> {
         let sign = mv.travel_counts.signum();
-        let made = self.make_paced(id, present, mv, Pace::Guarded);
+        let made = self.make(id, present, mv, Jog::Guarded);
         match &made {
             Err(e) if e.contains(STALLED_MARK) => {
                 self.stalls.retain(|s| s.id != id);

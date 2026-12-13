@@ -840,6 +840,8 @@ can go back toward its own limit. A reading that changes too fast to
 follow cannot establish the starting position or verify arrival.
 A refusal or an unanswered command leaves the requested position
 unverified.
+If tracking lapses during a wiggle, the servo may already have moved
+out and the return can be refused.
 
 - `read`: the servos on the IDs given (`--id`, repeatable; every one
   given must answer, or the read is refused), else each answering on 0 to 20, or 0 to 253 with `--all-ids` (about 25 s on a real

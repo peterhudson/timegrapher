@@ -554,6 +554,8 @@ either servo is driven exits 1 and moves nothing. The message says why.
 The tracked rotation includes complete turns. A single raw count can
 mean either +270° or −90°. A refusal about the tracked rotation or a
 reading that changed too fast leaves the position unverified.
+If tracking lapses during a wiggle, the servo may already have moved
+out and the return can be refused.
 If a servo reads in the gap between its limits, jog it back toward the
 limit the message names. A move stopped part way also exits 1. If a
 servo missed where it was sent, the tilt wasn't level or the stand
