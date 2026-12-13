@@ -1385,9 +1385,8 @@ impl Bench {
                 )
             }
         };
-        let legs = self.kept_ordered_move(&stand, ids, raws, to)?;
         let seam = |role| seam_refusal(ids.of(role), Some(stand.axis(role)), raw_of(role), 0.0);
-        let legs = legs.map_err(|e| match e {
+        let legs = (self.kept_ordered_move(&stand, ids, raws, to)?).map_err(|e| match e {
             Refused::Plan(role, e) => refusal(role, e),
             Refused::Seam(role) => seam(role),
             Refused::Control(e) => control(e),

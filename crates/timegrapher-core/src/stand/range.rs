@@ -9,10 +9,7 @@ use timegrapher_stand_model::State;
 
 use super::geometry::{Angles, Role};
 
-/// The margin the range keeps inside a real cable fault, degrees: a
-/// stand resting within it of a stop is at that stop (Norm 200 on #3182,
-/// 7667824045, and on #3183).
-pub(crate) const RANGE_MARGIN_DEG: f64 = model::RANGE_MARGIN_DEG;
+use super::controller::RANGE_MARGIN_DEG;
 
 fn state(a: Angles) -> State {
     State::servos(a.rotation_deg, a.tilt_deg)

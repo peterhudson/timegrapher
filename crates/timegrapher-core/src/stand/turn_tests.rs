@@ -1119,14 +1119,14 @@ fn a_tilt_off_level_refuses_the_rotation_leg() {
             rotation: ROTATION,
         };
         let up = stand.angles(Position::CH).unwrap();
-        ordered_move(&mut c, &stand, ids, up)
+        ordered_move(&mut c, &stand, ids, up, crate::stand::range::Mode::Planned)
             .map_err(|e| format!("{e:?}"))
             .unwrap();
         w.turned();
         armed.store(true, Ordering::Relaxed);
         let to = stand.angles(Position::H6).unwrap();
         let rotation = w.bus.bus().position(ROTATION);
-        let moved = ordered_move(&mut c, &stand, ids, to);
+        let moved = ordered_move(&mut c, &stand, ids, to, crate::stand::range::Mode::Planned);
         if refused {
             let Err(Refused::Missed(miss)) = moved else {
                 panic!("{moved:?}");
@@ -1212,6 +1212,7 @@ fn a_reading_that_ends_off_the_planned_position_is_flagged() {
             Some("3U: the stand was 2.5° from this position as it was measured, more than the 2° a reading allows.")
         );
     }
+}
 
 /// A typed angle just past the range's end is refused in the range's
 /// words, naming the end as the nearest stop (Norm 200 on #3183,

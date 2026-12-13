@@ -112,9 +112,9 @@ pub(crate) const REST_DEG: f64 = 2.0;
 /// The margin, degrees, the stand's operating range keeps from every
 /// state the cable model hasn't shown to be stable: its stop states pass
 /// the overshoot test over this much each way (Norm 200 on #3183,
-/// issuecomment-7667879601). One definition: #3183's operating range
-/// takes it from here, or puts its own at this path.
-pub const RANGE_MARGIN_DEG: f64 = 2.0;
+/// issuecomment-7667879601). Defined once, by the stand model that builds
+/// the range's table.
+pub use timegrapher_stand_model::range::RANGE_MARGIN_DEG;
 
 // A servo that has arrived also rests: a limp sag only adds to it. A
 // stand at rest anywhere inside REST_DEG is inside the margin the cable
