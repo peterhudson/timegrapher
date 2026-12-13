@@ -1452,8 +1452,16 @@ fn take_tags(e: &WatchEntry, t: &Take, cx: &TakesContext) -> String {
     if t.incomplete {
         tags.push("Incomplete");
     }
+    if !t.stand_notes.is_empty() {
+        tags.push(STAND_FAULT);
+    }
     tags.join(" · ")
 }
+
+/// The tag on a take, or a closed plan run, holding a reading a
+/// motorised stand flagged (#3053, Hugh 186): one word pair for every
+/// case core flags.
+pub const STAND_FAULT: &str = "Stand Fault";
 
 /// `t` as it fits in `room` points of `font` (laid out in `color`), cut
 /// short with "…" if not.
@@ -1570,6 +1578,11 @@ fn take_hover(
     let mut figures = figures_hover(count, reserve);
     if test == Some(TakeTest::Poise) {
         figures.push_str(&poise_hover(cx.readings.poise().of(dir)));
+        // The stand's notes its take kept, after its Beat Error lines, as
+        // a Positions Test's follow its own (#3053, Hugh 186).
+        if !t.stand_notes.is_empty() {
+            figures.push_str(&format!("\n\n{}", t.stand_notes.join(" ")));
+        }
     }
     if let Some((_, _, summary)) = positions_summary(dir).filter(|s| !s.2.is_empty()) {
         figures.push_str(&format!("\n\n{summary}"));
@@ -2316,6 +2329,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         assert_eq!(keep_refused(&whole, &dir, (true, false), "read only"), None);
         assert_eq!(
@@ -2526,6 +2540,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -2631,6 +2646,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         assert_eq!(take_cells(&t, None, None)[2], "1:53");
         assert!(take_line(&t, None, None).starts_with("Power Reserve 1 min 53 s"));
@@ -2660,6 +2676,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         let reading = Reading {
             position: Some("DU".into()),
@@ -2809,6 +2826,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         assert_eq!(take_cells(&t, None, None)[1], "DU");
         assert_eq!(
@@ -2845,6 +2863,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         assert_eq!(row_test(&dir), None);
         assert!(TakeReadings::read_for(&t, &dir));
@@ -2952,6 +2971,7 @@ mod tests {
             wind_h: None,
             notes: None,
             plan_run: None,
+            stand_notes: Vec::new(),
         };
         let at = |name: &str| {
             lib.watches
@@ -3004,3 +3024,8 @@ use buttons::{open_why, NO_TAKES};
 #[cfg(test)]
 #[path = "watches_hover_tests.rs"]
 mod hover_tests;
+
+/// The Takes list's Stand Fault tag and hover (#3053, Hugh 186).
+#[cfg(test)]
+#[path = "watches_stand_tests.rs"]
+mod stand_tests;

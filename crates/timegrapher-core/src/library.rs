@@ -685,6 +685,11 @@ pub struct Take {
     /// ([`crate::plan::takes::rows`]). None where no plan made it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_run: Option<crate::plan::PlanLink>,
+    /// The notes a motorised stand kept on readings it flagged, as its
+    /// session file's entries give them, in order (#3053): the Takes list
+    /// tags such a take and its hover gives them. None for any other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stand_notes: Vec<String>,
 }
 
 impl Take {
@@ -2370,8 +2375,17 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         wind_h: manifest.as_ref().and_then(crate::full_wind::take_wind_h),
         notes: manifest.as_ref().and_then(crate::take_note::take_notes),
         plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),
+        stand_notes: manifest.as_ref().map(stand_notes).unwrap_or_default(),
     };
     Ok((take, unread.get()))
+}
+
+/// The notes a motorised stand kept on the readings it flagged, as the
+/// session file `m`'s entries give them, in order (#3053).
+fn stand_notes(m: &crate::session::Manifest) -> Vec<String> {
+    (m.recordings.iter())
+        .filter_map(|e| e.stand_note.clone())
+        .collect()
 }
 
 /// Write into the session.toml of the take at `take`, moved into the

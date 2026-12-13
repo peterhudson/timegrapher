@@ -81,10 +81,17 @@ pub fn started_parts(e: &WatchEntry, g: &PlanGroup, cx: &TakesContext) -> (Strin
     let run = g.run(e);
     let mark = if shown_open(e, g, cx) { "⏷" } else { "⏵" };
     let running = cx.plans_running.iter().any(|id| id == run.id());
-    (
-        format!("{mark} {}", started(e, g)),
-        words::group_tags(run, running, cx.now_unix),
-    )
+    let mut tags = words::group_tags(run, running, cx.now_unix);
+    // Closed, its takes are hidden: a flagged one shows on the run (#3053,
+    // Hugh 186).
+    let flagged = g.takes.iter().any(|&i| !e.takes[i].stand_notes.is_empty());
+    if flagged && !shown_open(e, g, cx) {
+        tags = match tags.is_empty() {
+            true => super::STAND_FAULT.to_string(),
+            false => format!("{tags} · {}", super::STAND_FAULT),
+        };
+    }
+    (format!("{mark} {}", started(e, g)), tags)
 }
 
 /// The width, by `text_w`, of the longest word in `e`'s plan names: so
