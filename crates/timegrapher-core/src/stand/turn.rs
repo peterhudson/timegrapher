@@ -29,6 +29,16 @@
 //! refusal names the servo, the angle it needs and the limit nearer it.
 //! Every stop moves in the order above, through [`ordered_move`].
 //!
+//! **Arrival** (Norm 200 on #3182). Stopped is not arrived: each leg's
+//! servo must read within [`ARRIVE_DEG`] of its goal before its torque
+//! goes off, and rest within [`REST_DEG`] of it once limp
+//! ([`Controller::run_arriving`]). A rotation leg starts only with the
+//! tilt read at rest within [`REST_DEG`] of level. A reading starts only
+//! with both servos within [`REST_DEG`] of the stop's planned angles, and
+//! is flagged if either is further off as it ends. Any miss stops the
+//! turn with both servos' torque off, names the servo, where it is and
+//! where it was sent, and leaves no stop reached for a reading.
+//!
 //! What this doesn't do yet: a stand taught position by position (#3030
 //! variant B, S8) has no [`Stand`]; S8 gives it a turn. Whether a move
 //! shows in a neighbouring station's sound is pre-build check 2 (#3030):
@@ -42,7 +52,9 @@ use crate::session::Position;
 use crate::stop::Stop;
 
 use super::bench::{load_store, Bench};
-use super::controller::{ControlError, Controller, Pace};
+#[cfg(doc)]
+use super::controller::ARRIVE_DEG;
+use super::controller::{ControlError, Controller, Pace, REST_DEG};
 use super::geometry::{
     upright, Angles, Axis, Limits, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
     EDGE_SLACK_DEG,
@@ -89,6 +101,24 @@ pub(crate) const READBACK_DEG: f64 = 1.0;
 // ruling on #3032).
 const _: () = assert!(EDGE_SLACK_DEG >= READBACK_DEG);
 
+// A servo [`there`] already and not driven rests within REST_DEG of its
+// goal, so it passes the rest check too (Norm 200 on #3182, item 5).
+const _: () = assert!(READBACK_DEG <= REST_DEG);
+
+/// Which arrival check a servo failed (Norm 200 on #3182).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Check {
+    /// Stopped, under torque, more than [`ARRIVE_DEG`] from its goal.
+    Held,
+    /// Limp and settled, more than [`REST_DEG`] from its goal.
+    Rest,
+    /// The tilt, before a rotation leg, more than [`REST_DEG`] from level.
+    Level,
+    /// As a reading starts, more than [`REST_DEG`] from the stop's
+    /// planned angle.
+    Reading,
+}
+
 /// Why the stand didn't turn the watch, or a reading couldn't be read
 /// back.
 #[derive(Debug)]
@@ -114,6 +144,9 @@ pub(crate) enum TurnError {
     /// The rotation's cable wind isn't known, so nothing moves (#3099), or
     /// it couldn't be kept: why, and what to do.
     Wind(String),
+    /// A servo wasn't where it was sent (Norm 200 on #3182). Both servos'
+    /// torque is off.
+    Missed(Miss),
 }
 
 /// A [`TurnError`] with its positions named in `names`, as the user
@@ -173,6 +206,7 @@ impl std::fmt::Display for Worded<'_> {
             TurnError::Reading => write!(f, "the stand doesn't move while a reading is taken"),
             TurnError::NoReading => write!(f, "no reading is being taken on this stand"),
             TurnError::Wind(why) => write!(f, "{why}"),
+            TurnError::Missed(miss) => write!(f, "{miss}"),
         }
     }
 }
@@ -188,6 +222,50 @@ impl From<ControlError> for TurnError {
 impl From<StandError> for TurnError {
     fn from(e: StandError) -> Self {
         TurnError::Stand(e)
+    }
+}
+
+/// A servo that wasn't where it was sent (Norm 200 on #3182): which, the
+/// angle it reads (`None` outside its limits), the angle it was sent to
+/// and the check it failed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Miss {
+    pub(crate) role: Role,
+    pub(crate) at_deg: Option<f64>,
+    pub(crate) goal_deg: f64,
+    pub(crate) check: Check,
+}
+
+/// In words: a turn's refusal, and `timegrapher stand move`'s.
+impl std::fmt::Display for Miss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&missed_words(self))
+    }
+}
+
+fn missed_words(miss: &Miss) -> String {
+    let servo = role_name(miss.role);
+    let at = (miss.at_deg).map_or("outside its limits".to_string(), |d| {
+        format!("at {}", angle_words(d))
+    });
+    let goal = angle_words(miss.goal_deg);
+    match miss.check {
+        Check::Held => format!(
+            "the stand's {servo} servo stopped {at}, not at {goal} where it was sent: it didn't \
+             get there, so the stand stopped with its torque off"
+        ),
+        Check::Rest => format!(
+            "the stand's {servo} servo came to rest {at}, more than {REST_DEG:.0}° from {goal} \
+             where it was sent, so the stand stopped with its torque off"
+        ),
+        Check::Level => format!(
+            "the stand's {servo} servo is {at}, more than {REST_DEG:.0}° from level, so the \
+             rotation didn't turn and the stand stopped with its torque off"
+        ),
+        Check::Reading => format!(
+            "the stand's {servo} servo is {at}, more than {REST_DEG:.0}° from {goal} where this \
+             position holds it, so no reading starts"
+        ),
     }
 }
 
@@ -207,21 +285,26 @@ pub(crate) struct Arrived {
 }
 
 /// How far each servo moved while a reading was taken, degrees; `None`
-/// for one that now reads outside its limits.
+/// for one that now reads outside its limits. And how far from the
+/// stop's planned angles the further servo was as it ended (Norm 200 on
+/// #3182), `None` when either reads outside its limits.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadBack {
     pub(crate) position: Stop,
     pub(crate) tilt_moved_deg: Option<f64>,
     pub(crate) rotation_moved_deg: Option<f64>,
+    pub(crate) off_plan_deg: Option<f64>,
 }
 
 impl ReadBack {
     /// Whether the reading is flagged: either servo moved more than
-    /// [`READBACK_DEG`], or left its limits.
+    /// [`READBACK_DEG`] while it was taken, or left its limits, or ended
+    /// more than [`REST_DEG`] from the stop's planned angles.
     pub(crate) fn flagged(&self) -> bool {
         [self.tilt_moved_deg, self.rotation_moved_deg]
             .iter()
             .any(|m| m.is_none_or(|d| d > READBACK_DEG))
+            || self.off_plan_deg.is_none_or(|d| d > REST_DEG)
     }
 
     /// What the test's notes say of the reading of the position labelled
@@ -232,7 +315,13 @@ impl ReadBack {
             return None;
         }
         let moved = [self.tilt_moved_deg, self.rotation_moved_deg];
+        let drifted = moved.iter().any(|m| m.is_some_and(|d| d > READBACK_DEG));
         Some(match moved {
+            [Some(_), Some(_)] if !drifted => format!(
+                "{label}: the stand was {:.1}° from this position as it was measured, more than \
+                 the {REST_DEG:.0}° a reading allows.",
+                self.off_plan_deg.unwrap_or(f64::INFINITY)
+            ),
             [Some(t), Some(r)] => format!(
                 "{label}: the stand moved {:.1}° while this position was measured, more than \
                  the {READBACK_DEG:.0}° a reading allows.",
@@ -258,8 +347,9 @@ pub struct Turner {
     stand: Stand,
     tilt_id: u8,
     rotation_id: u8,
-    /// The stop the stand last turned the watch to.
-    at: Option<Stop>,
+    /// The stop the stand last turned the watch to, and the angles that
+    /// hold it there inside the limits.
+    at: Option<(Stop, Angles)>,
     /// Set while a reading is taken.
     reading: Option<Start>,
     /// How the user names positions, for the words of a refusal.
@@ -404,8 +494,8 @@ impl Turner {
         if turned.is_err() {
             let _ = self.bench.controller().release();
         }
-        let angles = turned?;
-        self.at = Some(stop.clone());
+        let (angles, planned) = turned?;
+        self.at = Some((stop.clone(), planned));
         Ok(Arrived {
             position: stop.clone(),
             angles,
@@ -435,8 +525,9 @@ impl Turner {
         }
     }
 
-    /// The moves to `stop`, made in order by [`ordered_move`].
-    fn legs(&mut self, stop: &Stop) -> Result<Angles, TurnError> {
+    /// The moves to `stop`, made in order by [`ordered_move`]: the angles
+    /// both servos read after, and the angles planned.
+    fn legs(&mut self, stop: &Stop) -> Result<(Angles, Angles), TurnError> {
         // Nothing moves while the rotation's cable wind isn't known (#3099,
         // Norm 192's follow-up ruling: the rotation alone).
         // Refused in Set Up's own words, after where (Hugh 180 on #3143).
@@ -487,11 +578,19 @@ impl Turner {
                 TurnError::Control(ControlError::CrossesSeam { id: ids.of(role) })
             }
             Refused::Control(e) => TurnError::Control(e),
+            Refused::Missed(miss) => TurnError::Missed(miss),
         })?;
-        Ok(Angles {
+        let placed = |role: Role, deg: f64| self.stand.axis(role).limits().place(deg);
+        // Every leg was planned to these, so the limits place them.
+        let planned = Angles {
+            tilt_deg: placed(Role::Tilt, to.tilt_deg).unwrap_or(to.tilt_deg),
+            rotation_deg: placed(Role::Rotation, to.rotation_deg).unwrap_or(to.rotation_deg),
+        };
+        let read = Angles {
             tilt_deg: self.angle(Role::Tilt)?,
             rotation_deg: self.angle(Role::Rotation)?,
-        })
+        };
+        Ok((read, planned))
     }
 
     /// The angle the servo playing `role` reads now.
@@ -513,18 +612,35 @@ impl Turner {
 
     /// A reading starts: both servos are read, and the stand won't move
     /// until [`Turner::end_reading`]. Only once it has turned the watch
-    /// to a position.
+    /// to a position, and only with both servos within [`REST_DEG`] of
+    /// the angles that hold it there (Norm 200 on #3182): otherwise no
+    /// reading is kept against a position the stand isn't at.
     pub(crate) fn begin_reading(&mut self) -> Result<(), TurnError> {
-        if self.at.is_none() {
+        let Some((_, planned)) = self.at.clone() else {
             return Err(TurnError::NoReading);
-        }
+        };
         if self.reading.is_some() {
             return Err(TurnError::Reading);
         }
-        self.reading = Some(Start {
+        let start = Start {
             tilt: self.bench.controller().read(self.tilt_id)?,
             rotation: self.bench.controller().read(self.rotation_id)?,
-        });
+        };
+        for (role, raw, goal_deg) in [
+            (Role::Tilt, start.tilt, planned.tilt_deg),
+            (Role::Rotation, start.rotation, planned.rotation_deg),
+        ] {
+            let at_deg = inside(self.stand.axis(role), raw);
+            if at_deg.is_none_or(|d| (d - goal_deg).abs() > REST_DEG) {
+                return Err(TurnError::Missed(Miss {
+                    role,
+                    at_deg,
+                    goal_deg,
+                    check: Check::Reading,
+                }));
+            }
+        }
+        self.reading = Some(start);
         Ok(())
     }
 
@@ -532,15 +648,24 @@ impl Turner {
     /// moved since it started is given, with the flag. The stand may move
     /// again after, whether or not the read-back worked.
     pub(crate) fn end_reading(&mut self) -> Result<ReadBack, TurnError> {
-        let (Some(start), Some(position)) = (self.reading.take(), self.at.clone()) else {
+        let (Some(start), Some((position, planned))) = (self.reading.take(), self.at.clone())
+        else {
             return Err(TurnError::NoReading);
         };
         let tilt = self.bench.controller().read(self.tilt_id)?;
         let rotation = self.bench.controller().read(self.rotation_id)?;
+        let tilt_axis = self.stand.axis(Role::Tilt);
+        let rot_axis = self.stand.axis(Role::Rotation);
+        // Against the planned angles, not only the start (Norm 200 on #3182).
+        let off = |axis: &Axis, raw: u16, deg: f64| inside(axis, raw).map(|d| (d - deg).abs());
+        let off_plan_deg = off(tilt_axis, tilt, planned.tilt_deg)
+            .zip(off(rot_axis, rotation, planned.rotation_deg))
+            .map(|(t, r)| t.max(r));
         Ok(ReadBack {
             position,
-            tilt_moved_deg: moved(self.stand.axis(Role::Tilt), start.tilt, tilt),
-            rotation_moved_deg: moved(self.stand.axis(Role::Rotation), start.rotation, rotation),
+            tilt_moved_deg: moved(tilt_axis, start.tilt, tilt),
+            rotation_moved_deg: moved(rot_axis, start.rotation, rotation),
+            off_plan_deg,
         })
     }
 
@@ -701,6 +826,11 @@ pub(crate) enum Refused {
     Seam(Role),
     /// Driving a servo failed.
     Control(ControlError),
+    /// A servo wasn't where it was sent, or the tilt wasn't level for a
+    /// rotation leg (Norm 200 on #3182): which, the angle it reads (`None`
+    /// outside its limits), where it was sent and the check it failed. Its
+    /// torque is off; the caller switches the other's off.
+    Missed(Miss),
 }
 
 impl From<ControlError> for Refused {
@@ -717,7 +847,9 @@ impl From<ControlError> for Refused {
 /// planned before anything moves; a servo in its gap, an angle its
 /// limits miss, or a way across the seam refuses the lot. A servo within
 /// [`READBACK_DEG`] of where it is to go isn't driven. Each move waits
-/// for its servo to stop and switches its torque off. Turner and
+/// for its servo to stop, checks it arrived and switches its torque off
+/// ([`Controller::run_arriving`]); the rotation turns only once the tilt
+/// reads within [`REST_DEG`] of level (Norm 200 on #3182). Turner and
 /// `timegrapher stand move` both move this way.
 pub(crate) fn ordered_move(
     ctl: &mut Controller,
@@ -769,11 +901,32 @@ pub(crate) fn ordered_move(
     for (role, deg) in steps {
         let axis = stand.axis(role);
         let id = ids.of(role);
+        if role == Role::Rotation {
+            // Read afresh: the tilt must still rest level as the rotation
+            // starts, whether or not its leg was driven.
+            let at_deg = inside(tilt_axis, ctl.read(ids.tilt)?);
+            if at_deg.is_none_or(|d| d.abs() > REST_DEG) {
+                return Err(Refused::Missed(Miss {
+                    role: Role::Tilt,
+                    at_deg,
+                    goal_deg: 0.0,
+                    check: Check::Level,
+                }));
+            }
+        }
         let from_raw = ctl.read(id)?;
         let mv = plan(axis, from_raw, deg)?;
         let driven = !there(&mv);
         let to_raw = if driven {
-            ctl.run(id, &mv, Pace::Turn)?
+            ctl.run_arriving(id, &mv, Pace::Turn).map_err(|e| match e {
+                ControlError::Missed { at, limp, .. } => Refused::Missed(Miss {
+                    role,
+                    at_deg: inside(axis, at),
+                    goal_deg: mv.to_deg,
+                    check: if limp { Check::Rest } else { Check::Held },
+                }),
+                e => Refused::Control(e),
+            })?
         } else {
             from_raw
         };
@@ -795,6 +948,15 @@ pub(crate) fn ordered_move(
 /// tilt the watch to level and back (Vernon 236 on #3038).
 fn there(mv: &Move) -> bool {
     mv.travel_deg() <= READBACK_DEG
+}
+
+/// The angle raw count `raw` puts a servo set up as `axis` at, `None` in
+/// its gap.
+fn inside(axis: &Axis, raw: u16) -> Option<f64> {
+    match axis.reading(raw) {
+        Reading::Inside { deg } => Some(deg),
+        Reading::Outside { .. } => None,
+    }
 }
 
 /// How far a servo set up as `axis` moved from raw count `from` to `to`,

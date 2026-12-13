@@ -110,6 +110,9 @@ pub(crate) struct SimServo {
     /// It answers but its shaft doesn't turn: a goal leaves it where it
     /// is, not moving (tests: a step that comes back without moving).
     stuck: bool,
+    /// Counts short of its goal it stops at, its moving flag clear (a
+    /// servo held off its goal by something that reads zero speed).
+    short: u16,
 }
 
 /// A tilt cable on a simulated servo, counts.
@@ -145,6 +148,7 @@ impl SimServo {
             cable_stop: None,
             cable: None,
             stuck: false,
+            short: 0,
         };
         servo.registers[usize::from(register::PHASE)] = ZERO_IS_TOP;
         servo.set_word(register::PRESENT_POSITION, position);
@@ -295,7 +299,12 @@ impl SimServo {
                 }
                 c.turned += way;
             }
-            let goal = match taut {
+            let short = i32::from(self.short);
+            let stops_short = short != 0 && way != 0;
+            if stops_short {
+                way = way.signum() * (way.abs() - short).max(0);
+            }
+            let goal = match taut || stops_short {
                 true => (i32::from(present) + way).rem_euclid(i32::from(COUNTS)) as u16,
                 false => goal,
             };
@@ -395,6 +404,16 @@ impl SimBus {
     pub(crate) fn set_stuck(&mut self, id: u8, stuck: bool) {
         if let Some(s) = self.servo_mut(id) {
             s.stuck = stuck;
+        }
+    }
+
+    /// Make the servo now on `id` stop `counts` short of each goal, its
+    /// moving flag clear, as one held against something that reads zero
+    /// speed; 0 to go to its goals again.
+    #[cfg(test)]
+    pub(crate) fn set_short(&mut self, id: u8, counts: u16) {
+        if let Some(s) = self.servo_mut(id) {
+            s.short = counts;
         }
     }
 

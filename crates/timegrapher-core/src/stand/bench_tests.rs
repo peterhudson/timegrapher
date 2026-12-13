@@ -867,3 +867,33 @@ fn from_below_the_low_limit_the_way_back_is_named_before_the_limit() {
     let at = b.read(&[TILT], false).unwrap().servos[0].angle_deg;
     assert_eq!(at.map(f64::round), Some(20.0));
 }
+
+/// A `stand move` whose leg misses (Norm 200 on #3182) stops with both
+/// servos' torque off, the one it never drove included: here the
+/// rotation, left holding by another command, and already where the move
+/// wants it (Vernon 307 on #3185). The refusal names the servo that
+/// missed.
+#[test]
+fn a_move_whose_leg_misses_leaves_both_torques_off() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut other = Bus::new(bus.clone());
+    other.set_torque(ROTATION, Torque::On).unwrap();
+    bus.bus().set_short(TILT, 17);
+    let mut b = bench(&bus, vec![stand()], None);
+    let to = Target::Angles {
+        tilt_deg: Some(90.0),
+        rotation_deg: Some(0.0),
+    };
+    let e = b.move_to(to, None).unwrap_err();
+    assert!(
+        e.starts_with("the stand's tilt servo stopped at +88.5°, not at +90° where it was sent"),
+        "{e}"
+    );
+    assert_eq!(
+        bus.bus().position(ROTATION),
+        Some(2048),
+        "the rotation moved"
+    );
+    assert_eq!(bus.bus().torque_on(TILT), Some(false));
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+}
