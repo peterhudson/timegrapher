@@ -47,6 +47,9 @@ pub(super) struct PlotKey {
     /// The stretches no reading hears a watch in, which the 2 s values
     /// leave out (#2480).
     unheard: Vec<(f64, f64)>,
+    /// A run turned through positions: the visits' measured stretches the
+    /// 2 s values count ([`TimegrapherApp::current_runs`]).
+    measured: Vec<(f64, f64)>,
 }
 
 /// A distribution's plot as worked out for its [`PlotKey`]: core's
@@ -358,6 +361,9 @@ impl TimegrapherApp {
             stretches: self.bench.session.stretches(),
             settles: self.bench.session.settles(),
             unheard: self.heard().unheard(),
+            measured: self
+                .reserve_visits()
+                .map_or_else(Vec::new, |_| self.current_runs().read),
         }
     }
 
@@ -387,6 +393,10 @@ impl TimegrapherApp {
             rev: self.bench.take.rev,
             position: self.bench.take.position,
             average: self.bench.take.average_s.to_bits(),
+            visits: self.reserve_visits().map(|v| {
+                let at: f64 = v.iter().map(|v| v.from_s + v.to_s.unwrap_or(0.0)).sum();
+                (v.len(), at.to_bits())
+            }),
         }
     }
 

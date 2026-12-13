@@ -675,4 +675,22 @@ fn a_stopped_cycled_runs_distributions_count_every_visit() {
     app.bench.take.position = Position::DialUp;
     assert_eq!(app.dist_title(rate), "Rate");
     assert_eq!(count(&mut app), live);
+    // Kept and opened: the pane first reads the take before the run's
+    // results come to light, then the kept visits, and counts what it
+    // counted live (Walter 217).
+    // Opened in the position the session names, which spans every visit.
+    app.bench.test.reserve = None;
+    app.bench.take.position = Position::CrownLeft;
+    let whole = count(&mut app);
+    assert!(whole > live, "{whole} before its visits, {live} live");
+    let mut t = reserve::finished_run(3);
+    let mut c = Cycle::start(&[Core::H6, Core::CH], 20.0, 60.0, turn_s).unwrap();
+    c.turned(step_s, step_s + 3.0);
+    let mut r = t.results.take().unwrap();
+    c.keep(&mut r);
+    t.results = Some(r);
+    t.cycle = None;
+    app.bench.test.reserve = Some(t);
+    assert_eq!(app.dist_title(rate), "Rate");
+    assert_eq!(count(&mut app), live, "opened; {whole} before its visits");
 }
