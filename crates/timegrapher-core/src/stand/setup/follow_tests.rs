@@ -1683,3 +1683,234 @@ fn a_guarded_tilt_only_move_runs_after_a_lapse() {
         .unwrap();
     assert!((deg - 120.0).abs() < 0.5, "the rotation stayed: {deg}");
 }
+
+/// Position goal (Some) or torque-on (None), and its servo.
+fn drive_packet(p: &[u8]) -> Option<(u8, Option<u16>)> {
+    use crate::stand::feetech::register::{GOAL_POSITION, TORQUE_ENABLE};
+    if p[4] != 0x03 {
+        return None;
+    }
+    match p[5] {
+        GOAL_POSITION => Some((p[2], Some(u16::from_le_bytes([p[6], p[7]])))),
+        TORQUE_ENABLE if p[6] == 1 => Some((p[2], None)),
+        _ => None,
+    }
+}
+
+/// The position goals and torque-on writes from the new move alone.
+fn drive_writes(bus: &SharedSim, start: usize) -> Vec<(u8, Option<u16>)> {
+    bus.bus().sent()[start..]
+        .iter()
+        .filter_map(|p| drive_packet(p))
+        .collect()
+}
+
+fn assert_limp(bus: &SharedSim) {
+    for id in [LOW, HIGH] {
+        assert_eq!(bus.bus().torque_on(id), Some(false));
+    }
+}
+
+fn delayed_drive(write: usize, sent: usize) {
+    let p = scratch(&format!("delay-before-{write}"));
+    let bus = released_at_120(&p);
+    let mut bench = opened_after(&bus, &p, 10.0);
+    let before = raws(&bus);
+    let start = bus.bus().sent().len();
+    bench.controller().delay_write = Some((write, Duration::from_millis(161)));
+    let result = guarded_move(&mut bench, None, 110.0);
+    assert_eq!(raws(&bus), before, "nothing moved");
+    let expected = [(HIGH, Some(before[1])), (HIGH, None)];
+    assert_eq!(drive_writes(&bus, start), &expected[..sent]);
+    assert_limp(&bus);
+    let e = result.unwrap_err();
+    assert!(
+        e.starts_with(
+            "the stand wasn't followed for a moment before the rotation turned, so nothing moved."
+        ),
+        "{e}"
+    );
+    kept_at_120_and_asked(&bench, &p);
+}
+
+#[test]
+fn tracking_at_write_before_the_initial_goal() {
+    delayed_drive(1, 0);
+}
+
+#[test]
+fn tracking_at_write_before_torque_on() {
+    delayed_drive(2, 1);
+}
+
+#[test]
+fn tracking_at_write_before_the_target() {
+    delayed_drive(3, 2);
+}
+
+/// A position goal switches torque on even at the present count. If
+/// the reply to it or torque-on is lost, a lapse before the retry must
+/// still release both servos and leave the move under way.
+#[test]
+fn tracking_at_write_lost_reply_while_preparing_to_move() {
+    use crate::stand::feetech::sim::Fault;
+    // Find the two packets on a normal move, without assuming how many
+    // commands the guard and plan take.
+    let p = scratch("delay-prepare-reference");
+    let reference = released_at_120(&p);
+    let mut bench = opened_after(&reference, &p, 10.0);
+    let start = reference.bus().sent().len();
+    guarded_move(&mut bench, None, 110.0).unwrap();
+    let packets: Vec<_> = reference.bus().sent()[start..]
+        .iter()
+        .enumerate()
+        .filter_map(|(n, p)| drive_packet(p).map(|_| n))
+        .collect();
+    assert_eq!(packets.len(), 3);
+    for (index, &packet) in packets[..2].iter().enumerate() {
+        let p = scratch(&format!("delay-prepare-retry-{index}"));
+        let bus = released_at_120(&p);
+        let mut bench = opened_after(&bus, &p, 10.0);
+        let before = raws(&bus);
+        let start = bus.bus().sent().len();
+        for _ in 0..packet {
+            bus.bus().queue_fault(Fault::Noise(Vec::new()));
+        }
+        bus.bus().queue_fault(Fault::Drop);
+        bench.controller().delay_write = Some((index + 2, Duration::from_millis(161)));
+        let result = guarded_move(&mut bench, None, 110.0);
+        let expected = [(HIGH, Some(before[1])), (HIGH, None)];
+        assert_eq!(drive_writes(&bus, start), &expected[..=index]);
+        let e = result.unwrap_err();
+        assert!(
+            e.contains("servo didn't answer") && !e.contains("nothing moved"),
+            "{e}"
+        );
+        assert_eq!(raws(&bus), before);
+        assert_limp(&bus);
+        assert!(kept(&p).rotation.moving.is_some());
+        assert!(bench.wind(HIGH).is_none());
+    }
+}
+
+/// A lost reply is not proof that the goal wasn't sent. A gap then
+/// prohibits a retry, but the move must stay kept as under way.
+#[test]
+fn tracking_at_write_lost_reply_after_a_goal_is_not_a_refusal_before_motion() {
+    let p = scratch("delay-goal-retry");
+    let bus = released_at_120(&p);
+    let mut bench = opened_after(&bus, &p, 10.0);
+    let before = raws(&bus);
+    let start = bus.bus().sent().len();
+    bus.bus().drop_goal_replies(1);
+    bench.controller().delay_write = Some((4, Duration::from_millis(161)));
+    let result = guarded_move(&mut bench, None, 110.0);
+    let after = raws(&bus);
+    assert_ne!(before[1], after[1], "the first goal landed");
+    assert_eq!(
+        drive_writes(&bus, start),
+        [
+            (HIGH, Some(before[1])),
+            (HIGH, None),
+            (HIGH, Some(after[1]))
+        ]
+    );
+    let e = result.unwrap_err();
+    assert!(
+        e.contains("servo didn't answer") && !e.contains("nothing moved"),
+        "{e}"
+    );
+    assert_limp(&bus);
+    assert!(kept(&p).rotation.moving.is_some());
+    assert!(bench.wind(HIGH).is_none());
+}
+
+/// Pin the existing timing bound. One slow reply (100 ms) fits. The
+/// last permitted instant still permits a write, including a retry.
+#[test]
+fn tracking_at_write_through_the_last_followed_instant() {
+    for ms in [0, 100, 160] {
+        for write in [1, 4] {
+            let p = scratch(&format!("delay-ok-{ms}-{write}"));
+            let bus = released_at_120(&p);
+            let mut bench = opened_after(&bus, &p, 10.0);
+            if write == 4 {
+                bus.bus().drop_goal_replies(1);
+            }
+            let start = bus.bus().sent().len();
+            let before = raws(&bus);
+            bench.controller().delay_write = Some((write, Duration::from_millis(ms)));
+            guarded_move(&mut bench, None, 110.0).unwrap();
+            assert_ne!(raws(&bus)[1], before[1]);
+            let sent = drive_writes(&bus, start);
+            assert_eq!(sent.len(), if write == 4 { 4 } else { 3 });
+            assert_limp(&bus);
+        }
+    }
+}
+
+/// The second read changes a tilt-only plan. The new rotation has
+/// neither a kept way nor permission to move.
+fn drift_after_tilt_request(ms: u64, counts: u16, rotation: Option<f64>, refused: Option<&str>) {
+    let p = scratch(&format!("tilt-plan-drift-{ms}-{counts}-{rotation:?}"));
+    let bus = released_at_120(&p);
+    let mut bench = opened_after(&bus, &p, 10.0);
+    bench.guarded = true;
+    let before = raws(&bus);
+    let shifted = before[1] + counts;
+    let start = bus.bus().sent().len();
+    bench.controller().drift_before_plan = Some((bus.clone(), Duration::from_millis(ms), shifted));
+    let to = crate::stand::bench::Target::Angles {
+        tilt_deg: Some(30.0),
+        rotation_deg: rotation,
+    };
+    let result = bench.move_to(to, None);
+    assert!(bench.controller().drift_before_plan.is_none());
+    let after = raws(&bus);
+    assert_eq!(after[1], shifted, "the stand did not drive the rotation");
+    assert_limp(&bus);
+    if let Some(words) = refused {
+        assert_eq!(after[0], before[0]);
+        assert!(drive_writes(&bus, start).is_empty());
+        let e = result.unwrap_err();
+        assert!(e.starts_with(words), "{e}");
+        if ms > 160 {
+            assert!(bench.wind(HIGH).is_none());
+            assert!(bench.to_confirm(HIGH).is_some());
+        } else {
+            assert!(bench.wind(HIGH).is_some());
+        }
+        let stand = kept(&p);
+        assert_eq!(stand.tilt.moving, None);
+        assert_eq!(stand.rotation.moving, None);
+    } else {
+        result.unwrap();
+        assert_ne!(after[0], before[0], "the tilt moved");
+        assert!(drive_writes(&bus, start).iter().all(|(id, _)| *id == LOW));
+    }
+}
+
+#[test]
+fn tracking_at_write_a_tilt_cannot_add_a_rotation_after_a_lapse() {
+    for rotation in [None, Some(120.5)] {
+        drift_after_tilt_request(
+            210,
+            32,
+            rotation,
+            Some(
+                "the stand wasn't followed for a moment before the rotation turned, so nothing moved.",
+            ),
+        );
+    }
+}
+
+#[test]
+fn tracking_at_write_a_tilt_cannot_add_an_unplanned_rotation_while_followed() {
+    drift_after_tilt_request(20, 12, None, Some("the stand's rotation servo is at +121°"));
+}
+
+#[test]
+fn tracking_at_write_genuine_tilt_only_still_runs() {
+    drift_after_tilt_request(20, 11, None, None);
+    drift_after_tilt_request(210, 0, None, None);
+}

@@ -1238,17 +1238,10 @@ impl Bench {
         }
     }
 
-    /// Move the stand set up on this controller (the one with a servo on
-    /// `id`, when several are) to `target`, one servo after the other, and
-    /// switch the torque off. A move of one angle keeps the other servo at
-    /// the angle it reads. The moves are [`turn::ordered_move`]'s, as a
-    /// test's turns are: the rotation turns only with the tilt at 0, and
-    /// every move is planned before any is made, so a refusal moves
-    /// nothing.
-    /// [`turn::ordered_move`] with each servo's way to its angle kept
-    /// before anything moves (#3099): a refusal moves nothing, and the
-    /// moves kept are cleared after. `raws` are the tilt's then the
-    /// rotation's readings.
+    /// [`turn::ordered_move`] with each servo's way kept before anything
+    /// moves (#3099). A lapse before the rotation turns clears that way.
+    /// After a goal might have landed, a lapse keeps the way under way.
+    /// `raws` are the tilt's then the rotation's readings.
     pub(super) fn kept_ordered_move(
         &mut self,
         stand: &Stand,
@@ -1266,21 +1259,28 @@ impl Bench {
         // #3176). A lapse since the guard refuses the lot, nothing moved.
         let turns = (stand.axis(Role::Rotation).plan(raws[1], to.rotation_deg))
             .is_ok_and(|mv| !turn::there(&mv));
-        let followed = match (self.guarded && turns, self.wind_epoch(ids.rotation)) {
-            (false, _) => None,
-            (true, Some(e)) => Some(e),
-            (true, None) => {
+        let guard = match (self.guarded, turns, self.wind_epoch(ids.rotation)) {
+            (false, _, _) => None,
+            (true, false, epoch) => Some(turn::Rotation::Stay(epoch)),
+            (true, true, Some(epoch)) => Some(turn::Rotation::Turn(epoch)),
+            (true, true, None) => {
                 self.unfollowed_refused(ids.rotation)?;
                 return Ok(Err(Refused::Unfollowed { tilt_moved: false }));
             }
         };
         for (role, raw, deg) in ways {
+            // Even a nonzero distance within the arrival tolerance
+            // means no rotation. Never mark it as an unfollowed move.
+            if role == Role::Rotation && matches!(guard, Some(turn::Rotation::Stay(_))) {
+                continue;
+            }
             let Ok(mv) = stand.axis(role).plan(raw, deg) else {
                 continue;
             };
             // The check and the refusal in one step: a guarded rotation's
             // way is kept only while it is followed (Norm 213 on #3176).
-            let need_wind = role == Role::Rotation && followed.is_some();
+            let need_wind =
+                role == Role::Rotation && matches!(guard, Some(turn::Rotation::Turn(_)));
             if !self.before_move_as(ids.of(role), mv.travel_counts, need_wind)? {
                 self.unfollowed_refused(ids.rotation)?;
                 // The tilt's way kept just now: it never moved.
@@ -1295,8 +1295,8 @@ impl Bench {
                 self.ctl.skip(d);
             }
         }
-        let legs = turn::ordered_move(&mut self.ctl, stand, ids, to, followed);
-        if let Err(Refused::Missed(_)) = legs {
+        let legs = turn::ordered_move(&mut self.ctl, stand, ids, to, guard);
+        if let Err(Refused::Missed(_) | Refused::Unfollowed { .. } | Refused::Control(_)) = legs {
             // Both servos limp where they stand (Norm 200 on #3182), one
             // this move never drove included: another command may have
             // left it holding.
@@ -1333,6 +1333,9 @@ impl Bench {
         }
     }
 
+    /// Move the stand one servo after the other, as a test does. A
+    /// refusal before either leg moves nothing. Later failures can leave
+    /// the stand partway through the turn.
     pub fn move_to(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {
         self.need_store()?;
         let s = self.stand_for(id)?.clone();
@@ -1422,6 +1425,11 @@ impl Bench {
                 )
             }
         };
+        #[cfg(test)]
+        if let Some((bus, elapsed, shifted)) = self.ctl.drift_before_plan.take() {
+            self.ctl.skip(elapsed);
+            assert!(bus.bus().turn_by_hand(ids.rotation, shifted));
+        }
         let legs = self.kept_ordered_move(&stand, ids, raws, to)?;
         let legs = legs.map_err(|e| self.refused_words(&stand, ids, raws, e))?;
         let moves = legs.iter().map(|l| leg_row(&stand, ids, l)).collect();

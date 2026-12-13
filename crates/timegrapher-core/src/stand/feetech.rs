@@ -212,6 +212,8 @@ pub(crate) enum Torque {
 /// What went wrong talking to a servo.
 #[derive(Debug)]
 pub(crate) enum Error {
+    /// The caller withdrew permission before the packet went out.
+    NotSent,
     /// The byte stream failed.
     Io(io::Error),
     /// No reply came before the stream's timeout.
@@ -234,6 +236,7 @@ pub(crate) enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::NotSent => write!(f, "the command was not sent"),
             Error::Io(e) => write!(f, "servo bus: {e}"),
             Error::NoReply => write!(f, "servo didn't answer"),
             Error::NoHeader => write!(f, "servo bus: no packet in the bytes received"),
@@ -358,7 +361,7 @@ impl<S: ByteStream> Bus<S> {
     /// Whether a servo answers to `id`: `Ok(None)` when nothing answers.
     pub(crate) fn ping(&mut self, id: u8) -> Result<Option<Status>> {
         check_id(id)?;
-        match self.transact(id, instruction::PING, &[], 0) {
+        match self.transact(id, instruction::PING, &[], 0, || true) {
             Ok(reply) => Ok(Some(reply.status)),
             Err(Error::NoReply) => Ok(None),
             Err(e) => Err(e),
@@ -371,7 +374,7 @@ impl<S: ByteStream> Bus<S> {
         if len == 0 || len > MAX_READ_BYTES {
             return Err(Error::Argument("a read is 1 to 253 bytes"));
         }
-        let reply = self.transact(id, instruction::READ, &[address, len], len)?;
+        let reply = self.transact(id, instruction::READ, &[address, len], len, || true)?;
         Ok(Answer {
             value: reply.params,
             status: reply.status,
@@ -380,6 +383,16 @@ impl<S: ByteStream> Bus<S> {
 
     /// Write `data` from `address` up, and wait for the servo to confirm.
     pub(crate) fn write(&mut self, id: u8, address: u8, data: &[u8]) -> Result<Status> {
+        self.write_if(id, address, data, || true)
+    }
+
+    fn write_if(
+        &mut self,
+        id: u8,
+        address: u8,
+        data: &[u8],
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<Status> {
         check_id(id)?;
         if data.is_empty() || data.len() > MAX_WRITE_BYTES {
             return Err(Error::Argument("a write is 1 to 252 bytes"));
@@ -387,7 +400,9 @@ impl<S: ByteStream> Bus<S> {
         let mut params = Vec::with_capacity(data.len() + 1);
         params.push(address);
         params.extend_from_slice(data);
-        Ok(self.transact(id, instruction::WRITE, &params, 0)?.status)
+        Ok(self
+            .transact(id, instruction::WRITE, &params, 0, allowed)?
+            .status)
     }
 
     /// One byte at `address`.
@@ -419,11 +434,21 @@ impl<S: ByteStream> Bus<S> {
 
     /// Switch the servo's torque on or off.
     pub(crate) fn set_torque(&mut self, id: u8, torque: Torque) -> Result<Status> {
+        self.set_torque_if(id, torque, || true)
+    }
+
+    /// Check permission at the point of transmission.
+    pub(super) fn set_torque_if(
+        &mut self,
+        id: u8,
+        torque: Torque,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<Status> {
         let value = match torque {
             Torque::Off => 0,
             Torque::On => 1,
         };
-        self.write(id, register::TORQUE_ENABLE, &[value])
+        self.write_if(id, register::TORQUE_ENABLE, &[value], allowed)
     }
 
     /// Whether the servo's torque is on.
@@ -442,10 +467,20 @@ impl<S: ByteStream> Bus<S> {
 
     /// Send the servo toward raw count `position` (0 to [`MAX_POSITION`]).
     pub(crate) fn set_goal_position(&mut self, id: u8, position: u16) -> Result<Status> {
+        self.set_goal_position_if(id, position, || true)
+    }
+
+    /// Check permission at the point of transmission.
+    pub(super) fn set_goal_position_if(
+        &mut self,
+        id: u8,
+        position: u16,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<Status> {
         if position > MAX_POSITION {
             return Err(Error::Argument("a goal position is 0 to 4095"));
         }
-        self.write(id, register::GOAL_POSITION, &word_bytes(position))
+        self.write_if(id, register::GOAL_POSITION, &word_bytes(position), allowed)
     }
 
     /// The speed of the next moves, in the units of [`register::GOAL_SPEED`];
@@ -492,7 +527,7 @@ impl<S: ByteStream> Bus<S> {
         self.write(id, register::LOCK, &[0])?;
         // Which ID signs the reply to an ID write isn't documented; take it
         // from either.
-        self.send(id, instruction::WRITE, &[register::ID, new_id])?;
+        self.send(id, instruction::WRITE, &[register::ID, new_id], || true)?;
         let reply = self.receive(0)?;
         if reply.id != id && reply.id != new_id {
             return Err(Error::WrongId {
@@ -556,8 +591,15 @@ impl<S: ByteStream> Bus<S> {
 
     /// Send one packet and read its reply, which must come from `id` and
     /// carry `data_len` bytes of data.
-    fn transact(&mut self, id: u8, instruction: u8, params: &[u8], data_len: u8) -> Result<Reply> {
-        self.send(id, instruction, params)?;
+    fn transact(
+        &mut self,
+        id: u8,
+        instruction: u8,
+        params: &[u8],
+        data_len: u8,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<Reply> {
+        self.send(id, instruction, params, allowed)?;
         let reply = self.receive(data_len)?;
         if reply.id != id {
             return Err(Error::WrongId {
@@ -568,9 +610,21 @@ impl<S: ByteStream> Bus<S> {
         Ok(reply)
     }
 
-    fn send(&mut self, id: u8, instruction: u8, params: &[u8]) -> Result<()> {
+    fn send(
+        &mut self,
+        id: u8,
+        instruction: u8,
+        params: &[u8],
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<()> {
+        let bytes = packet(id, instruction, params);
         self.stream.clear_input()?;
-        self.stream.write_all(&packet(id, instruction, params))?;
+        // Even clearing the serial buffer can block. Leave no bus operation
+        // between the caller's check and handing these bytes to the port.
+        if !allowed() {
+            return Err(Error::NotSent);
+        }
+        self.stream.write_all(&bytes)?;
         Ok(())
     }
 

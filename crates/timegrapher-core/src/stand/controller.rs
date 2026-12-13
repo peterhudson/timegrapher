@@ -232,6 +232,33 @@ pub(crate) enum Pace {
     Guarded,
 }
 
+/// The rotation that must still be followed before a command can be
+/// sent, including while the tilt goes level (#3176).
+#[derive(Clone, Copy)]
+pub(super) struct Tracking {
+    pub(super) rotation: u8,
+    pub(super) epoch: u32,
+}
+
+impl Tracking {
+    fn current_at(self, servos: &[(u8, Option<Follower>)], now: Stamp) -> bool {
+        Controller::followed_at(servos, self.rotation, now)
+            .is_some_and(|(epoch, _)| epoch == self.epoch)
+    }
+
+    pub(super) fn current(self, ctl: &Controller) -> bool {
+        self.current_at(&ctl.followed, ctl.clock.peek())
+    }
+}
+
+/// Writes that prepare or start a move. Even a goal at the present
+/// position enables torque (#3056).
+#[derive(Clone, Copy)]
+enum DriveWrite {
+    Goal(u16),
+    Enable,
+}
+
 /// One controller and the servos on its bus.
 pub(crate) struct Controller {
     bus: Bus<Stream>,
@@ -264,6 +291,12 @@ pub(crate) struct Controller {
     wake_late: Option<Duration>,
     #[cfg(test)]
     slow_reply: Option<(u8, bool, Duration)>,
+    /// Before the nth drive write the simulated clock jumps by this much.
+    #[cfg(test)]
+    pub(super) delay_write: Option<(usize, Duration)>,
+    /// A hand turn between the first reading and the move's own plan.
+    #[cfg(test)]
+    pub(super) drift_before_plan: Option<(port::SharedSim, Duration, u16)>,
 }
 
 /// The time reads are taken at. In this crate's tests it moves only at
@@ -334,6 +367,10 @@ impl Controller {
             wake_late: None,
             #[cfg(test)]
             slow_reply: None,
+            #[cfg(test)]
+            delay_write: None,
+            #[cfg(test)]
+            drift_before_plan: None,
         }
     }
 
@@ -429,8 +466,11 @@ impl Controller {
     /// The servo on `id`'s followed counts and their epoch, if it is
     /// followed now: read, and with no gap since.
     pub(crate) fn followed(&self, id: u8) -> Option<(u32, i64)> {
-        let t = self.clock.peek();
-        let f = self.followed.iter().find(|f| f.0 == id)?.1.as_ref()?;
+        Self::followed_at(&self.followed, id, self.clock.peek())
+    }
+
+    fn followed_at(servos: &[(u8, Option<Follower>)], id: u8, t: Stamp) -> Option<(u32, i64)> {
+        let f = servos.iter().find(|f| f.0 == id)?.1.as_ref()?;
         (!f.lapsed(t)).then(|| (f.epoch(), f.counts()))
     }
 
@@ -532,13 +572,49 @@ impl Controller {
         &mut self,
         mut command: impl FnMut(&mut Bus<Stream>) -> feetech::Result<T>,
     ) -> feetech::Result<T> {
-        let mut tries = 1;
-        loop {
-            match command(&mut self.bus) {
-                Err(e) if e.reply_lost() && tries < self.tries => tries += 1,
+        Self::retry(self.tries, || command(&mut self.bus))
+    }
+
+    /// An unacknowledged write may have landed. If we can't try again,
+    /// keep the lost reply and the move under way, never "nothing moved".
+    fn retry<T>(tries: u32, mut command: impl FnMut() -> feetech::Result<T>) -> feetech::Result<T> {
+        let mut lost = None;
+        for attempt in 1..=tries {
+            match command() {
+                Err(e) if e.reply_lost() && attempt < tries => lost = Some(e),
+                Err(feetech::Error::NotSent) => return Err(lost.unwrap_or(feetech::Error::NotSent)),
                 done => return done,
             }
         }
+        unreachable!("there is at least one attempt")
+    }
+
+    /// Recheck on every attempt, after the port has cleared its input.
+    /// A read after a gap can be fresh but in a different epoch.
+    fn drive_write(
+        &mut self,
+        id: u8,
+        command: DriveWrite,
+        tracking: Option<Tracking>,
+    ) -> Result<()> {
+        Self::retry(self.tries, || {
+            let allowed = || {
+                #[cfg(test)]
+                if let Some((n, duration)) = &mut self.delay_write {
+                    *n -= 1;
+                    if *n == 0 {
+                        self.clock.paused(*duration);
+                        self.delay_write = None;
+                    }
+                }
+                tracking.is_none_or(|t| t.current_at(&self.followed, self.clock.peek()))
+            };
+            match command {
+                DriveWrite::Goal(at) => self.bus.set_goal_position_if(id, at, allowed),
+                DriveWrite::Enable => self.bus.set_torque_if(id, Torque::On, allowed),
+            }
+        })?;
+        Ok(())
     }
 
     /// The raw count the servo on `id` reads, 0 to 4095. Moves nothing.
@@ -601,21 +677,27 @@ impl Controller {
     /// doesn't make the next move forget the turns (Norm 174 on #3052).
     /// Its speed is `pace`'s.
     pub(crate) fn run(&mut self, id: u8, mv: &Move, pace: Pace) -> Result<u16> {
-        self.run_held(id, mv, pace).map(|(_, end)| end)
+        self.run_held(id, mv, pace, None).map(|(_, end)| end)
     }
 
     /// The one way a move is made, for [`Controller::run`] and
     /// [`Controller::run_arriving`]: gives the count the servo stopped on
     /// under torque and the count it rests on once limp, kept as where it
     /// was left.
-    fn run_held(&mut self, id: u8, mv: &Move, pace: Pace) -> Result<(u16, u16)> {
+    fn run_held(
+        &mut self,
+        id: u8,
+        mv: &Move,
+        pace: Pace,
+        tracking: Option<Tracking>,
+    ) -> Result<(u16, u16)> {
         if mv.crosses_seam {
             return Err(ControlError::CrossesSeam { id });
         }
         if !self.touched.contains(&id) {
             self.touched.push(id);
         }
-        let moved = self.drive(id, mv.goal, pace);
+        let moved = self.drive(id, mv.goal, pace, tracking);
         let off = self.again(|b| b.set_torque(id, Torque::Off));
         if let Err(ControlError::Stalled { .. }) = moved {
             self.rest_after_stall(id, off.is_ok());
@@ -634,8 +716,14 @@ impl Controller {
     /// with the servo's torque off and the count it rests on kept as where
     /// it was left, so what is followed and shown is where it stopped. A
     /// test's turns and `timegrapher stand move` move this way.
-    pub(crate) fn run_arriving(&mut self, id: u8, mv: &Move, pace: Pace) -> Result<u16> {
-        let (held, end) = self.run_held(id, mv, pace)?;
+    pub(super) fn run_arriving(
+        &mut self,
+        id: u8,
+        mv: &Move,
+        pace: Pace,
+        tracking: Option<Tracking>,
+    ) -> Result<u16> {
+        let (held, end) = self.run_held(id, mv, pace, tracking)?;
         if off_deg(held, mv.goal) > ARRIVE_DEG {
             return Err(ControlError::Missed {
                 id,
@@ -687,7 +775,7 @@ impl Controller {
 
     /// Drive the servo on `id` to `goal` and wait for it to stop: gives
     /// the count it read as it stopped, its torque still on.
-    fn drive(&mut self, id: u8, goal: u16, pace: Pace) -> Result<u16> {
+    fn drive(&mut self, id: u8, goal: u16, pace: Pace, tracking: Option<Tracking>) -> Result<u16> {
         if self.stopped() {
             return Err(ControlError::Stopped { id });
         }
@@ -698,9 +786,9 @@ impl Controller {
             Pace::Top => unit.top(),
         };
         self.again(|b| b.set_goal_speed(id, speed))?;
-        self.again(|b| b.set_goal_position(id, present))?;
+        self.drive_write(id, DriveWrite::Goal(present), tracking)?;
         self.driving = Some((id, present, goal));
-        let driven = self.drive_to(id, goal, pace);
+        let driven = self.drive_to(id, goal, pace, tracking);
         self.driving = None;
         driven
     }
@@ -712,14 +800,20 @@ impl Controller {
     /// it): each of its poll's commands is sent once, and the stall is
     /// called while the next poll, even with one lost reply, still ends
     /// inside the time, so the torque goes off within it.
-    fn drive_to(&mut self, id: u8, goal: u16, pace: Pace) -> Result<u16> {
-        self.again(|b| b.set_torque(id, Torque::On))?;
+    fn drive_to(
+        &mut self,
+        id: u8,
+        goal: u16,
+        pace: Pace,
+        tracking: Option<Tracking>,
+    ) -> Result<u16> {
+        self.drive_write(id, DriveWrite::Enable, tracking)?;
         // On the controller's clock: real time, but in tests it moves only
         // at each pause, so a test sees the exact poll a stall comes at
         // (Vernon 290 on #3145).
         let started = self.clock.peek().mono;
         if pace != Pace::Guarded {
-            self.again(|b| b.set_goal_position(id, goal))?;
+            self.drive_write(id, DriveWrite::Goal(goal), tracking)?;
             return self.arrive(id, None);
         }
         // Guarded, every command goes once, the goal write too: a lost

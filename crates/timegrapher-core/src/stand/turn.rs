@@ -54,7 +54,7 @@ use crate::stop::Stop;
 use super::bench::{load_store, Bench};
 #[cfg(doc)]
 use super::controller::ARRIVE_DEG;
-use super::controller::{ControlError, Controller, Pace, REST_DEG};
+use super::controller::{ControlError, Controller, Pace, Tracking, REST_DEG};
 use super::geometry::{
     upright, Angles, Axis, Limits, Move, PlanError, Reading, Role, Stand, StandError, Unreached,
     EDGE_SLACK_DEG,
@@ -105,9 +105,11 @@ const _: () = assert!(EDGE_SLACK_DEG >= READBACK_DEG);
 // goal, so it passes the rest check too (Norm 200 on #3182, item 5).
 const _: () = assert!(READBACK_DEG <= REST_DEG);
 
-/// Which arrival check a servo failed (Norm 200 on #3182).
+/// Which position check a servo failed (Norm 200 on #3182).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Check {
+    /// A fresh read would add a rotation to a tilt-only plan.
+    Changed,
     /// Stopped, under torque, more than [`ARRIVE_DEG`] from its goal.
     Held,
     /// Limp and settled, more than [`REST_DEG`] from its goal.
@@ -250,6 +252,9 @@ fn missed_words(miss: &Miss) -> String {
     });
     let goal = angle_words(miss.goal_deg);
     match miss.check {
+        Check::Changed => format!(
+            "the stand's {servo} servo is {at}. Reaching {goal} now needs a rotation, so the stand didn't start the move. Try the move again."
+        ),
         Check::Held => format!(
             "the stand's {servo} servo stopped {at}, not at {goal} where it was sent: it didn't \
              get there, so the stand stopped with its torque off"
@@ -850,6 +855,61 @@ impl From<ControlError> for Refused {
     }
 }
 
+/// A guarded move may turn only if the bench kept a rotation for it.
+/// A tilt-only move need not have a followed rotation, but a fresh read
+/// must never turn it into an unguarded rotation.
+#[derive(Clone, Copy)]
+pub(super) enum Rotation {
+    Stay(Option<u32>),
+    Turn(u32),
+}
+
+/// Bind the actual rotation leg to the way kept for it, before either
+/// servo moves. Drift can change the plan between the two readings.
+fn rotation_tracking(
+    guard: Option<Rotation>,
+    ctl: &Controller,
+    id: u8,
+    at_deg: Option<f64>,
+    goal_deg: f64,
+) -> Result<Option<Tracking>, Refused> {
+    match guard {
+        None => Ok(None),
+        Some(Rotation::Turn(epoch)) => Ok(Some(Tracking {
+            rotation: id,
+            epoch,
+        })),
+        Some(Rotation::Stay(epoch)) => {
+            if !epoch.is_some_and(|epoch| {
+                Tracking {
+                    rotation: id,
+                    epoch,
+                }
+                .current(ctl)
+            }) {
+                return Err(Refused::Unfollowed { tilt_moved: false });
+            }
+            Err(Refused::Missed(Miss {
+                role: Role::Rotation,
+                at_deg,
+                goal_deg,
+                check: Check::Changed,
+            }))
+        }
+    }
+}
+
+/// Plan one leg without crossing the encoder seam.
+fn plan(axis: &Axis, raw: u16, deg: f64) -> Result<Move, Refused> {
+    let mv = axis
+        .plan(raw, deg)
+        .map_err(|e| Refused::Plan(axis.role(), e))?;
+    if mv.crosses_seam {
+        return Err(Refused::Seam(axis.role()));
+    }
+    Ok(mv)
+}
+
 /// Move a stand set up as `stand` to the angles `to`, in the one order
 /// a stand moves (math ruling on #3030, Norm 166; Norm 169 on #3039): the
 /// rotation turns only with the tilt at 0. If the rotation must turn,
@@ -863,30 +923,19 @@ impl From<ControlError> for Refused {
 /// reads within [`REST_DEG`] of level (Norm 200 on #3182). Turner and
 /// `timegrapher stand move` both move this way.
 ///
-/// With `followed`, the rotation's epoch of following while guarded: no
-/// leg is driven while the rotation is still to turn unless it is
-/// followed in that epoch then, the last check before each goal write
-/// (Norm 209 on #3176).
-pub(crate) fn ordered_move(
+/// With `guard`, every driven leg through the rotation needs its original
+/// tracking epoch. The controller checks it again at each write (#3176).
+pub(super) fn ordered_move(
     ctl: &mut Controller,
     stand: &Stand,
     ids: Ids,
     to: Angles,
-    followed: Option<u32>,
+    guard: Option<Rotation>,
 ) -> Result<Vec<Leg>, Refused> {
     let tilt_axis = stand.axis(Role::Tilt);
     let rot_axis = stand.axis(Role::Rotation);
     let tilt_raw = ctl.read(ids.tilt)?;
     let rot_raw = ctl.read(ids.rotation)?;
-    let plan = |axis: &Axis, raw: u16, deg: f64| {
-        let mv = axis
-            .plan(raw, deg)
-            .map_err(|e| Refused::Plan(axis.role(), e))?;
-        if mv.crosses_seam {
-            return Err(Refused::Seam(axis.role()));
-        }
-        Ok(mv)
-    };
     // Both are checked for the gap first, whichever moves.
     for (axis, raw) in [(tilt_axis, tilt_raw), (rot_axis, rot_raw)] {
         if let Reading::Outside {
@@ -905,9 +954,17 @@ pub(crate) fn ordered_move(
     }
     let rot_mv = plan(rot_axis, rot_raw, to.rotation_deg)?;
     let mut steps: Vec<(Role, f64)> = Vec::new();
+    let mut tracking = None;
     if there(&rot_mv) {
         plan(tilt_axis, tilt_raw, to.tilt_deg)?;
     } else {
+        tracking = rotation_tracking(
+            guard,
+            ctl,
+            ids.rotation,
+            inside(rot_axis, rot_raw),
+            rot_mv.to_deg,
+        )?;
         let level = plan(tilt_axis, tilt_raw, 0.0)?;
         plan(tilt_axis, level.goal, to.tilt_deg)?;
         steps.push((Role::Tilt, 0.0));
@@ -915,7 +972,6 @@ pub(crate) fn ordered_move(
     }
     steps.push((Role::Tilt, to.tilt_deg));
     let mut legs: Vec<Leg> = Vec::new();
-    let mut to_turn = steps.iter().any(|(r, _)| *r == Role::Rotation);
     for (role, deg) in steps {
         let axis = stand.axis(role);
         let id = ids.of(role);
@@ -935,28 +991,30 @@ pub(crate) fn ordered_move(
         let from_raw = ctl.read(id)?;
         let mv = plan(axis, from_raw, deg)?;
         let driven = !there(&mv);
-        let still = |e: u32| ctl.followed(ids.rotation).is_some_and(|f| f.0 == e);
-        if driven && to_turn && followed.is_some_and(|e| !still(e)) {
-            return Err(Refused::Unfollowed {
-                tilt_moved: legs.iter().any(|l| l.driven),
-            });
-        }
-        if role == Role::Rotation {
-            to_turn = false;
-        }
+        let unfollowed = || Refused::Unfollowed {
+            tilt_moved: legs.iter().any(|l| l.driven),
+        };
         let to_raw = if driven {
-            ctl.run_arriving(id, &mv, Pace::Turn).map_err(|e| match e {
-                ControlError::Missed { at, limp, .. } => Refused::Missed(Miss {
-                    role,
-                    at_deg: inside(axis, at),
-                    goal_deg: mv.to_deg,
-                    check: if limp { Check::Rest } else { Check::Held },
-                }),
-                e => Refused::Control(e),
-            })?
+            if tracking.is_some_and(|t| !t.current(ctl)) {
+                return Err(unfollowed());
+            }
+            ctl.run_arriving(id, &mv, Pace::Turn, tracking)
+                .map_err(|e| match e {
+                    ControlError::Bus(super::feetech::Error::NotSent) => unfollowed(),
+                    ControlError::Missed { at, limp, .. } => Refused::Missed(Miss {
+                        role,
+                        at_deg: inside(axis, at),
+                        goal_deg: mv.to_deg,
+                        check: if limp { Check::Rest } else { Check::Held },
+                    }),
+                    e => Refused::Control(e),
+                })?
         } else {
             from_raw
         };
+        if role == Role::Rotation {
+            tracking = None;
+        }
         legs.push(Leg {
             role,
             from_raw,
