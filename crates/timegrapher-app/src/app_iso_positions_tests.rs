@@ -412,8 +412,10 @@ fn each_position_reads_only_its_own_seconds_of_the_take() {
         if opened {
             app.reserve_cycle_card();
             assert_eq!(app.bench.take.position, Position::DialUp);
+            // The session's own runs of Dial Up: none.
+            let session = &app.bench.session;
             assert!(
-                app.current_runs().read.is_empty(),
+                session.current_runs(Position::DialUp).read.is_empty(),
                 "the session holds Dial Up"
             );
         }
@@ -632,4 +634,45 @@ fn a_cycled_runs_distributions_name_no_one_position() {
     assert_eq!(app.dist_title(rate), "Rate \u{b7} Crown Left only");
     cycled(&mut app, 200.0);
     assert_eq!(app.dist_title(rate), "Rate");
+}
+
+/// Distributions on a run turned through positions counts every visit
+/// after its Settle under the title "Rate": live, and just after Stop
+/// moves the card to the last visit's position, the same readings
+/// (Walter 217, Hugh 183 on #3179); none from a turn or its Settle
+/// (#3180).
+#[test]
+fn a_stopped_cycled_runs_distributions_count_every_visit() {
+    let rate = SeriesKind::Rate;
+    let (seconds, turn_s, step_s) = (600.0, 50.0, 300.0);
+    let mut app = stepped(
+        seconds,
+        turn_s,
+        &[(turn_s, Some(12.0)), (seconds, Some(12.0))],
+    );
+    let mut t = reserve::finished_run(3);
+    t.results = None;
+    let mut c = Cycle::start(&[Core::H6, Core::CH], 20.0, 60.0, turn_s).unwrap();
+    c.turned(step_s, step_s + 3.0);
+    t.cycle = Some(c);
+    app.bench.test.reserve = Some(t);
+    let pal = crate::theme::palette(false);
+    let count = |app: &mut TimegrapherApp| {
+        app.update_dist_readings(None);
+        app.hist_values(rate, false, pal).0.len()
+    };
+    let live = count(&mut app);
+    assert_eq!(app.dist_title(rate), "Rate");
+    // The readings of the measured visits, every Average Over.
+    let measured = (step_s - (turn_s + 20.0)) + (seconds - (step_s + 23.0));
+    let most = (measured / app.bench.take.average_s).ceil() as usize;
+    assert!(
+        live > most / 2 && live <= most,
+        "{live} readings of at most {most}"
+    );
+    // Stopped: the card names the last visit's position, as
+    // `reserve_stand_ends` sets it.
+    app.bench.take.position = Position::DialUp;
+    assert_eq!(app.dist_title(rate), "Rate");
+    assert_eq!(count(&mut app), live);
 }

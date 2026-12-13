@@ -164,8 +164,33 @@ impl TimegrapherApp {
     /// The runs in the position the watch is in now, joined
     /// ([`Session::current_runs`]); the readings, the 2 s values and the
     /// steadiness tests leave out each stretch in them heard no watch in.
+    /// A run turned through positions on a stand counts every visit after
+    /// its Settle ([`timegrapher_core::power_reserve::cycle::measured`]),
+    /// whichever position the card now names: live, stopped and reopened
+    /// alike (Walter 217 on #3179), and never a turn or its Settle (#3180).
     pub(super) fn current_runs(&self) -> timegrapher_core::take_context::Stretches<Position> {
-        self.bench.session.current_runs(self.bench.take.position)
+        let Some(visits) = self.reserve_visits() else {
+            return self.bench.session.current_runs(self.bench.take.position);
+        };
+        let end = self
+            .bench
+            .recording
+            .live
+            .as_ref()
+            .map_or(0.0, |l| l.duration_s());
+        let read = timegrapher_core::power_reserve::cycle::measured(visits, end);
+        timegrapher_core::take_context::Stretches {
+            at: vec![self.bench.take.position; read.len()],
+            read,
+            holes: Vec::new(),
+        }
+    }
+
+    /// Whether the readings are of runs joined end to end (a take with
+    /// positions, or a run turned through positions), and so already on
+    /// the take's clock.
+    fn dist_joined(&self) -> bool {
+        !self.bench.session.stretches().is_empty() || self.reserve_visits().is_some()
     }
 
     /// The 2-second stretches of amplitude and beat error in the position
@@ -298,14 +323,14 @@ impl TimegrapherApp {
     }
 
     /// The title line: the series, and the one position counted when the
-    /// take has positions, as the toolbar doesn't name it (#1528). A run
-    /// turned through positions on a stand counts every position's
-    /// readings, the position now naming only its last visit: no "only"
-    /// (Hugh 181 on #3167).
+    /// take has positions, as the toolbar doesn't name it (#1528); none for
+    /// a run turned through positions on a stand, which counts every
+    /// position's readings ([`Self::counted_position`], Hugh 181 on #3167).
     pub(super) fn dist_title(&self, reading: SeriesKind) -> String {
-        let only = (!self.bench.session.stretches().is_empty() && self.reserve_visits().is_none())
-            .then(|| self.bench.take.position.name_in(self.position_names));
-        match only {
+        match self
+            .counted_position()
+            .map(|p| p.name_in(self.position_names))
+        {
             Some(p) => format!("{} \u{b7} {p} only", steady::title(reading)),
             None => steady::title(reading).to_string(),
         }
@@ -480,7 +505,7 @@ impl TimegrapherApp {
         }
         let runs = self.heard_runs();
         let clock = Self::rate_clock(&self.bench.take.take_clock).cloned();
-        let joined = !self.bench.session.stretches().is_empty();
+        let joined = self.dist_joined();
         let Some(live) = self.bench.recording.live.as_ref() else {
             return;
         };
@@ -546,11 +571,20 @@ impl TimegrapherApp {
         Option<core_session::BeatErrorSelection>,
     ) {
         // Only the position the watch is in now: values from another
-        // position are a different measurement.
-        let inside = self
+        // position are a different measurement. A run turned through
+        // positions counts its measured visits ([`Self::current_runs`]).
+        let in_position = self
             .bench
             .session
             .in_position_test(self.bench.take.position);
+        let measured = self
+            .reserve_visits()
+            .is_some()
+            .then(|| self.current_runs().read);
+        let inside = |t: f64| match &measured {
+            Some(runs) => runs.iter().any(|&(a, b)| a <= t && t <= b),
+            None => in_position(t),
+        };
         let color = series_color(reading, pal);
         // The readings, one per Average Over so that no two share beats:
         // core's, as `timegrapher series` counts them (#1144).
