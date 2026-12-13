@@ -366,3 +366,94 @@ fn the_quiet_starts_once_every_microphone_is_sending() {
     );
     assert_eq!(waits.len(), most as usize, "the stand moved");
 }
+
+/// A live input as Find takes it: a replayed empty file whose events are
+/// then sent by the test, as the app's tests stand in for a microphone.
+fn live(tag: &str) -> (Live, std::sync::mpsc::Sender<Event>) {
+    let dir = std::env::temp_dir().join(format!("tg-find-live-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("empty-input.wav");
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: FS,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    hound::WavWriter::create(&path, spec)
+        .unwrap()
+        .finalize()
+        .unwrap();
+    let mut capture = crate::capture::replay_file(&path).unwrap();
+    // End comes once the reader has closed the file: wait for it before
+    // the channel is swapped, so no reader thread races the cleanup.
+    let end = capture.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(end, Event::End), "{end:?}");
+    let (tx, rx) = std::sync::mpsc::channel();
+    capture.rx = rx;
+    capture.is_file = false;
+    let _ = std::fs::remove_dir_all(&dir);
+    let live = Live {
+        capture,
+        blocks: Vec::new(),
+        fault: None,
+    };
+    (live, tx)
+}
+
+fn block(n: usize, at: f64) -> Block {
+    Block {
+        samples: vec![0.0; n],
+        at: wall(at),
+    }
+}
+
+/// A live input's blocks taken while Find waits for its first sound are
+/// all still in what it heard, so it is never placed late; a lost,
+/// glitched or failed input counts as started and is told by what it
+/// heard (Vernon 305 on #3181).
+#[test]
+fn a_live_input_keeps_every_block_and_tells_its_fault() {
+    let (mut l, tx) = live("blocks");
+    assert!(!l.started(), "started with nothing heard");
+    tx.send(Event::Audio(block(480, T0))).unwrap();
+    assert!(l.started());
+    tx.send(Event::Audio(block(480, T0 + 0.01))).unwrap();
+    assert!(l.started());
+    tx.send(Event::Audio(block(240, T0 + 0.015))).unwrap();
+    let s = Box::new(l).heard().unwrap();
+    assert_eq!(s.sample_rate, FS);
+    let lens: Vec<usize> = s.blocks.iter().map(|b| b.samples.len()).collect();
+    assert_eq!(lens, [480, 480, 240]);
+    assert_eq!(s.blocks[0].at, wall(T0));
+
+    for (tag, e, why) in [
+        ("lost", Event::Lost(480), "it lost 480 frames of sound"),
+        ("glitch", Event::Glitch, "its sound glitched"),
+        (
+            "error",
+            Event::Error("the device went away".into()),
+            "the device went away",
+        ),
+    ] {
+        let (mut l, tx) = live(tag);
+        tx.send(e).unwrap();
+        assert!(l.started(), "{tag}: not started");
+        // Sound or another fault after it doesn't change what is told.
+        tx.send(Event::Audio(block(480, T0))).unwrap();
+        tx.send(Event::Lost(7)).unwrap();
+        assert_eq!(
+            Box::new(l).heard().map(|_| ()),
+            Err(why.to_string()),
+            "{tag}"
+        );
+    }
+    // A fault after the first sound is told too.
+    let (mut l, tx) = live("late-fault");
+    tx.send(Event::Audio(block(480, T0))).unwrap();
+    assert!(l.started());
+    tx.send(Event::Lost(96)).unwrap();
+    assert_eq!(
+        Box::new(l).heard().map(|_| ()),
+        Err("it lost 96 frames of sound".into())
+    );
+}
