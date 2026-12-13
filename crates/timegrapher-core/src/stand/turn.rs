@@ -354,6 +354,38 @@ struct Start {
     rotation: u16,
 }
 
+/// The turns to check before a test starts. A run-down can repeat:
+/// check the way from its last stop back to its first, without counting
+/// that first stop twice when the limits place it off the range.
+#[derive(Default)]
+pub struct TestOrder {
+    stops: Vec<Stop>,
+    back: Option<[Stop; 2]>,
+}
+
+impl TestOrder {
+    /// A test that visits its stops once, in order.
+    pub fn once(stops: Vec<Stop>) -> Self {
+        Self { stops, back: None }
+    }
+
+    /// A Power Reserve Test (no preceding stops), or a plan ending in
+    /// Run Down. Keep the turn from the preceding step into the cycle.
+    pub fn with_cycle(mut stops: Vec<Stop>, cycle: &[Position]) -> Self {
+        let back = match cycle {
+            [first, .., last] if first != last => Some([(*last).into(), (*first).into()]),
+            _ => None,
+        };
+        stops.extend(cycle.iter().copied().map(Stop::from));
+        Self { stops, back }
+    }
+
+    /// Check one lap, then its closing turn if all stops passed.
+    pub fn refusal(&self, mut check: impl FnMut(&[Stop]) -> Option<String>) -> Option<String> {
+        check(&self.stops).or_else(|| check(self.back.as_ref()?))
+    }
+}
+
 /// One station's stand, turning the watch through a guided test.
 pub struct Turner {
     /// The controller, following both servos and keeping the cable wind
@@ -433,17 +465,17 @@ impl Turner {
         reaches_in(&store, unreadable, id, stop, names)
     }
 
-    /// Why a test whose order is `stops` can't start on stand `id`, read
+    /// Why a test whose order is `order` can't start on stand `id`, read
     /// from the stands' settings without opening its controller: every
     /// stop the limits place off the operating range, and every turn
     /// between them, checked before the first turn (Norm 200 on #3144,
     /// 7676648348 item 3), in words for Start's hover (Hugh 172, (b)).
     /// None when it can start, or when the stand isn't set up or the
     /// settings can't be read: [`Turner::unready`] and the turn say so.
-    pub fn order_refusal(id: &StandId, stops: &[Stop], names: PositionNames) -> Option<String> {
+    pub fn order_refusal(id: &StandId, order: &TestOrder, names: PositionNames) -> Option<String> {
         let (_, store, unreadable) = load_store();
         let (stand, _, _) = kept_set_up(&store, unreadable, id).ok()?;
-        order_words(&stand, stops, names)
+        order.refusal(|stops| order_words(&stand, stops, names))
     }
 
     /// Why stand `id` can't turn the watch in a test, read from the
@@ -856,14 +888,20 @@ pub(crate) fn order_words(stand: &Stand, stops: &[Stop], names: PositionNames) -
                 // A stop the limits miss, or typed angles off the range:
                 // the turn's own words.
                 e => {
-                    let words = e.in_names(names).to_string().replace('\n', ". ");
-                    let mut c = words.trim_end_matches('.').chars();
+                    let words = e.in_names(names).to_string();
+                    let (reason, detail) = words.split_once('\n').unwrap_or((&words, ""));
+                    let mut c = reason.trim_end_matches('.').chars();
                     let first = c.next().map(|f| f.to_lowercase().collect::<String>());
-                    format!(
+                    let mut hover = format!(
                         "Can't start: {}{}{more}.",
                         first.unwrap_or_default(),
                         c.as_str()
-                    )
+                    );
+                    if !detail.is_empty() {
+                        hover.push(' ');
+                        hover.push_str(detail);
+                    }
+                    hover
                 }
             })
         }

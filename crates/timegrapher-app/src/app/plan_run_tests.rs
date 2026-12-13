@@ -1549,3 +1549,112 @@ fn a_test_with_a_stop_off_the_range_is_greyed_at_start() {
     b.app.new_take(NewTake::Positions, false);
     assert_eq!(b.app.start_test_why_not().as_deref(), None);
 }
+
+/// The rotation's limits place 9 down at +270°, beyond the checked range.
+pub(in crate::app) fn nine_down_off_range(app: &mut TimegrapherApp) -> &'static str {
+    use timegrapher_core::stand::setup::{order_refusal, StandLimits};
+    app.position_names = timegrapher_core::position_names::PositionNames::HourDown;
+    let limits = StandLimits {
+        rotation: [-10.0, 340.0],
+        tilt: [-95.0, 95.0],
+    };
+    crate::app::stand_turn::tests::ORDER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move |stops, names| {
+            order_refusal(&limits, stops, names)
+        }));
+    });
+    "Can't start: the stand won't turn to 9 Down, which your rotation limits put at +270°, \
+     outside its checked range. In Set Up, let the rotation reach −90°."
+}
+
+#[test]
+fn a_power_reserve_cycle_off_the_range_greys_start_test() {
+    let mut b = bench("reserve-range", &[four_steps()]);
+    let refused = nine_down_off_range(&mut b.app);
+    b.app.new_take(NewTake::PowerReserve, false);
+    b.app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+    assert_eq!(b.app.start_test_why_not().as_deref(), Some(refused));
+    b.app.start_ready_test();
+    assert_eq!(b.app.ready_test(), Some(NewTake::PowerReserve));
+    assert!(b.log.lock().unwrap().is_empty());
+    // Even when first, 9 down is counted just once as the cycle repeats.
+    b.app.bench.test.reserve_positions = RunDownPositions::Chosen(vec!["CU".into(), "DU".into()]);
+    assert_eq!(b.app.start_test_why_not().as_deref(), Some(refused));
+    // Current Position Only and a run without a stand ask for no turn.
+    b.app.bench.take.position = Position::CrownUp;
+    b.app.bench.test.reserve_positions = RunDownPositions::Current;
+    assert_eq!(b.app.start_test_why_not(), None);
+    b.app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+    b.app.station_mut().stand = None;
+    assert_eq!(b.app.start_test_why_not(), None);
+}
+
+pub(in crate::app) fn hold_then_run_down(positions: RunDownPositions) -> Plan {
+    Plan {
+        name: "Six Down".into(),
+        steps: vec![
+            Step::HoldAPosition {
+                position: "CR".into(),
+                for_s: Some(H),
+            },
+            Step::RunDown { positions },
+        ],
+    }
+}
+
+#[test]
+fn a_run_down_cycle_off_the_range_greys_start_plan_before_the_hold() {
+    let plan = hold_then_run_down(RunDownPositions::CycleSix);
+    let mut b = bench("run-down-range", &[plan]);
+    let refused = nine_down_off_range(&mut b.app);
+    assert_eq!(b.app.start_plan_why_not().as_deref(), Some(refused));
+    b.app.start_plan_at(T0);
+    assert!(b.app.bench.test.plan_run.is_none());
+    assert!(b.log.lock().unwrap().is_empty());
+    // The pane's choice and any steps after the run-down never turn
+    // this stand. A step before it still does.
+    b.app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+    let mut current = hold_then_run_down(RunDownPositions::Current);
+    current.steps.push(Step::DynamicPoise { stops: 8 });
+    b.app.plans.kept.as_mut().unwrap().plans[0] = current;
+    assert_eq!(b.app.start_plan_why_not(), None);
+    b.app.plans.kept.as_mut().unwrap().plans[0].steps[0] = Step::HoldAPosition {
+        position: "CU".into(),
+        for_s: Some(H),
+    };
+    assert_eq!(b.app.start_plan_why_not().as_deref(), Some(refused));
+}
+
+/// The closing turn goes back to the first position of the cycle,
+/// never to the hold that preceded it.
+#[test]
+fn a_run_down_cycle_checks_the_way_back_to_its_own_first_stop() {
+    use timegrapher_core::stop::Stop;
+    let plan = hold_then_run_down(RunDownPositions::CycleList);
+    let mut b = bench("run-down-wrap", &[plan]);
+    b.app.bench.test.positions_list = guided::List::Mine;
+    b.app.my_list.stops = vec![
+        CorePosition::CH.into(),
+        Stop::typed("Side", 30.0, 60.0).unwrap(),
+        CorePosition::H9.into(),
+    ];
+    let checked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    crate::app::stand_turn::tests::ORDER.with(|o| {
+        let checked = Arc::clone(&checked);
+        *o.borrow_mut() = Some(Arc::new(move |stops, _| {
+            checked.lock().unwrap().push(stops.to_vec());
+            (stops == [Stop::from(CorePosition::H9), CorePosition::CH.into()])
+                .then(|| "way back".into())
+        }));
+    });
+    assert_eq!(b.app.start_plan_why_not().as_deref(), Some("way back"));
+    let order = checked.lock().unwrap();
+    assert_eq!(
+        order[0],
+        [
+            Stop::from(CorePosition::H12),
+            CorePosition::CH.into(),
+            CorePosition::H9.into()
+        ]
+    );
+}

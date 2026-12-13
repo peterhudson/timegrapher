@@ -1332,8 +1332,8 @@ fn a_test_with_a_stop_the_limits_miss_is_refused_before_it_starts() {
     let words = order_words(&wide, &typed, names).unwrap();
     assert_eq!(
         words,
-        "Can't start: rotation +189°, tilt 0° isn't checked. Nearest checked: rotation +190°, \
-         tilt 0° (and 1 more stop)."
+        "Can't start: rotation +189°, tilt 0° isn't checked (and 1 more stop). Nearest checked: \
+         rotation +190°, tilt 0°."
     );
 }
 

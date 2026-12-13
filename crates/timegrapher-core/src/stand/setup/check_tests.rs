@@ -247,6 +247,60 @@ fn finish_keeps_the_limits_centres_the_seams_and_comes_back_to_rest() {
     assert!(torque_off(&bus));
 }
 
+/// Set Up opens again after the rotation's kept wind was lost. Both
+/// servos are inside their limits, off the checked lines. The return
+/// must pass the unknown wind through the bench and move neither servo.
+fn return_with_wind_lost(tilt_zero: u16) {
+    use crate::stand::feetech::register;
+    use crate::stand::wind::NotKnownWhy;
+    let p = scratch(&format!("return-wind-lost-{tilt_zero}"));
+    let (bus, mut s) = matched([tilt_zero, 2048], &p);
+    for _ in 0..4 {
+        s.jog(Role::Rotation, 15.0).unwrap();
+    }
+    for _ in 0..2 {
+        s.jog(Role::Tilt, 15.0).unwrap();
+    }
+    let before = [position(&bus, LOW), position(&bus, HIGH)];
+    drop(s);
+    StandStore::update_at(&p, |store| {
+        store.stands[0].rotation.lose_wind(NotKnownWhy::LostRead);
+        Ok(())
+    })
+    .unwrap();
+    let (bus, mut s) = set_up(before, &p);
+    assert!(!s.bench.wind_row(HIGH).unwrap().known());
+    let sent = bus.bus().sent().len();
+    let result = s.finish(ROOMY, PositionNames::HourDown);
+    assert!(
+        !bus.bus().sent()[sent..]
+            .iter()
+            .any(|p| p[4] == 0x03 && p[5] == register::GOAL_POSITION),
+        "Finish sent a goal with the wind unknown: {result:?}"
+    );
+    assert_eq!(
+        result.unwrap_err(),
+        "The rotation cable wind isn't known\n\
+         The stand won't turn itself back. Jog it back to 6 down."
+    );
+    assert_eq!(s.bench.range_refusal(), Some(("wind_not_known", None)));
+    assert_eq!([position(&bus, LOW), position(&bus, HIGH)], before);
+    assert!(torque_off(&bus));
+}
+
+#[test]
+fn a_return_off_the_table_with_the_rotation_wind_lost_moves_nothing() {
+    // The seams are already in their gaps. The first move is to level.
+    return_with_wind_lost(2048);
+}
+
+#[test]
+fn a_return_with_lost_wind_is_refused_before_centring() {
+    // The tilt seam needs centring. This would itself move the tilt to
+    // level and make the return appear to start on the table.
+    return_with_wind_lost(300);
+}
+
 #[test]
 fn finish_refuses_limits_it_cant_keep_and_keeps_nothing() {
     let p = scratch("bad-limits");

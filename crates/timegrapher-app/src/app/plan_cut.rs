@@ -181,7 +181,13 @@ impl TimegrapherApp {
         let c = self.plan_cuts.first()?;
         let stand = self.stations.get(c.station)?.stand.as_ref()?;
         let left = c.run.plan.steps.get(c.found.step..).unwrap_or_default();
-        stand_turn::order_refusal(stand, &self.plan_stops(left), self.position_names)
+        // Resume shows that station's bench, opening a new one with
+        // the default Positions list if the station has no bench yet.
+        let list = self
+            .bench_of_station(c.station)
+            .map(|b| b.test.positions_list)
+            .unwrap_or_default();
+        stand_turn::order_refusal(stand, &self.plan_stops(left, list), self.position_names)
     }
 
     /// Why Resume is greyed: [`Self::plan_resume_why_not`], else

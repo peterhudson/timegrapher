@@ -165,3 +165,15 @@ fn a_return_leg_through_a_state_off_the_table_is_refused() {
         Err(RangeRefusal::ReturnLeavesRange)
     );
 }
+
+/// Near level, Set Up checks the stop at level. Neither neighbour of
+/// +223° is a stop, so the refusal names that stop, not the way back.
+#[test]
+fn a_return_near_level_checks_the_stop_at_level() {
+    let e = check(at(223.0, 1.0), &[(Role::Tilt, 0.0)], SET_UP).unwrap_err();
+    assert_eq!(e.code(), "typed_off_range");
+    assert_eq!(
+        e.to_string().lines().next(),
+        Some("Rotation +223°, tilt 0° isn't checked")
+    );
+}

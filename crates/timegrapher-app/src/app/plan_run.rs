@@ -136,8 +136,8 @@ impl TimegrapherApp {
     /// 24 Hours After step with no Full Wind Positions Test before it to
     /// pair with; a Run Down cycling My List with no named position; the
     /// stand not set up, or set up by Teach, as a test begun on it would
-    /// refuse it (#3107); no watch picked. Every step runs (12 and 16 stop
-    /// Dynamic Poise since #3062 step A2).
+    /// refuse it (#3107); a stop or turn off the checked range; no watch
+    /// picked.
     pub(super) fn start_plan_why_not(&self) -> Option<String> {
         // A copy that only reads the library (another copy holds its lock)
         // writes no run into it (Felix 52, #3162).
@@ -170,11 +170,9 @@ impl TimegrapherApp {
         if let Some(why) = stand_turn::unready(stand) {
             return Some(plan::words::unready_hover(why).into());
         }
-        let steps = self
-            .plan_picked()
-            .map(|p| p.steps.clone())
-            .unwrap_or_default();
-        if let Some(why) = self.stand_order_why_not(&self.plan_stops(&steps)) {
+        let steps = self.plan_picked().map_or(&[][..], |p| &p.steps);
+        let order = self.plan_stops(steps, self.bench.test.positions_list);
+        if let Some(why) = self.stand_order_why_not(&order) {
             return Some(why);
         }
         if self.open_watch().is_none() {

@@ -101,11 +101,28 @@ impl TimegrapherApp {
     /// holds now, the six, the Positions Test's list or the ones chosen,
     /// core's one rule ([`RunDownPositions::positions`]).
     pub(super) fn reserve_cycle_positions(&self, p: &RunDownPositions) -> Vec<CorePosition> {
+        self.reserve_positions_for(p, self.bench.test.positions_list)
+    }
+
+    /// The turns a run-down requests, both at Start and as it begins.
+    /// Current Position Only never asks the stand to move.
+    pub(super) fn reserve_stand_positions(
+        &self,
+        p: &RunDownPositions,
+        list: guided::List,
+    ) -> Vec<CorePosition> {
+        match p {
+            RunDownPositions::Current => Vec::new(),
+            _ => self.reserve_positions_for(p, list),
+        }
+    }
+
+    fn reserve_positions_for(&self, p: &RunDownPositions, list: guided::List) -> Vec<CorePosition> {
         // The Positions Test's list, six or ten, as its Positions menu
         // sets it (A1b, #3091), or My List's named positions (#3116): a
         // stand turns a cycle only to named positions, so its other stops
         // are left out.
-        let list: Vec<CorePosition> = match self.bench.test.positions_list {
+        let list: Vec<CorePosition> = match list {
             guided::List::Mine => (self.my_list.stops.iter())
                 .filter_map(timegrapher_core::stop::Stop::named)
                 .collect(),
@@ -149,10 +166,9 @@ impl TimegrapherApp {
     pub(super) fn reserve_first_turn(&self) -> Option<&'static str> {
         self.station().stand.as_ref()?;
         let choice = &self.bench.test.reserve_positions;
-        if *choice == RunDownPositions::Current {
-            return None;
-        }
-        let first = *self.reserve_cycle_positions(choice).first()?;
+        let first = *self
+            .reserve_stand_positions(choice, self.bench.test.positions_list)
+            .first()?;
         Position::of_core(first).map(|p| p.label_in(self.position_names))
     }
 
@@ -335,10 +351,7 @@ impl TimegrapherApp {
         let Some(id) = self.station().stand.clone() else {
             return;
         };
-        if choice == RunDownPositions::Current {
-            return;
-        }
-        let positions = self.reserve_cycle_positions(&choice);
+        let positions = self.reserve_stand_positions(&choice, self.bench.test.positions_list);
         let Some(&first) = positions.first() else {
             return;
         };

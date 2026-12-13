@@ -12,11 +12,12 @@
 //! The stand's controller is opened as the test begins and held by a
 //! thread of the test's own, so a move never holds up the window. Stop
 //! Test, the test's end, quitting, or the stand failing stops any move
-//! where the stand is, its torque off ([`TestStand`]); after a failure the
-//! test goes on by hand. A reading core refuses to start (a servo more
-//! than 2° from the position, Norm 200 on #3182) is a failure too: the
-//! stand stops, and the step's measurement is given up, so nothing is
-//! kept against a position the stand isn't at. Every move, read-back and note is core's
+//! where the stand is, its torque off ([`TestStand`]). A failed powered
+//! turn leaves the test to be stopped. A reading core refuses to start
+//! (a servo more than 2° from the position, Norm 200 on #3182) is a
+//! failure too: the stand stops, and the step's measurement is given up,
+//! so nothing is kept against a position the stand isn't at. Every move,
+//! read-back and note is core's
 //! ([`timegrapher_core::stand::turn`]).
 
 use super::*;
@@ -28,7 +29,7 @@ use timegrapher_core::plan;
 use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup;
-use timegrapher_core::stand::turn::{Turner, Unready};
+use timegrapher_core::stand::turn::{TestOrder, Turner, Unready};
 use timegrapher_core::stop::Stop;
 
 /// Why the stand stops when listening stops under its test.
@@ -173,19 +174,23 @@ pub(super) fn unready(id: &StandId) -> Option<Unready> {
     Turner::unready(id)
 }
 
-/// Why a test whose order is `stops` can't start on stand `id`: a stop
+/// Why a test whose order is `order` can't start on stand `id`: a stop
 /// its limits place off the operating range, or a turn between them that
 /// leaves it ([`Turner::order_refusal`], Norm 200 on #3144). On a test
 /// thread whose stands are the test's own, [`tests::ORDER`] says (none
 /// unset).
-pub(super) fn order_refusal(id: &StandId, stops: &[Stop], names: PositionNames) -> Option<String> {
+pub(super) fn order_refusal(
+    id: &StandId,
+    order: &TestOrder,
+    names: PositionNames,
+) -> Option<String> {
     #[cfg(test)]
     if tests::OPENER.with(|o| o.borrow().is_some()) {
         return tests::ORDER
             .with(|o| o.borrow().clone())
-            .and_then(|check| check(stops, names));
+            .and_then(|check| order.refusal(|stops| check(stops, names)));
     }
-    Turner::order_refusal(id, stops, names)
+    Turner::order_refusal(id, order, names)
 }
 
 impl TestStand {
@@ -272,55 +277,63 @@ impl Drop for TestStand {
 }
 
 impl TimegrapherApp {
-    /// The stops a guided test of `kind` set up now turns to, in order:
-    /// the Positions Test's list (its full-wind test's for a 24 hour
-    /// half, or My List), or the Dynamic Poise's stops. None for the
-    /// others.
-    pub(super) fn guided_stops(&self, kind: NewTake) -> Vec<Stop> {
-        let core = |ps: &[Position]| ps.iter().map(|p| p.core().into()).collect();
-        match kind {
-            NewTake::Poise => Stop::poise(self.bench.test.poise_stops.into()).unwrap_or_default(),
-            NewTake::Positions => {
-                let list = (self.bench.test.guided_earlier.as_ref())
-                    .map_or(self.bench.test.positions_list, guided::FullWind::list);
-                match list {
-                    guided::List::Mine => self.my_list.stops.clone(),
-                    l => core(l.order()),
-                }
-            }
-            _ => Vec::new(),
+    /// A Positions Test's stops, for a test on its own or in a plan.
+    fn positions_stops(&self, list: guided::List) -> Vec<Stop> {
+        match list {
+            guided::List::Mine => self.my_list.stops.clone(),
+            l => l.order().iter().map(|p| p.core().into()).collect(),
         }
     }
 
-    /// The stops plan `steps` turn to, in order: each test's, and each
-    /// Hold a Position's position. A Run Down's turns are its own.
-    pub(super) fn plan_stops(&self, steps: &[plan::Step]) -> Vec<Stop> {
+    /// The turns Start Test checks, including the Power Reserve cycle.
+    pub(super) fn guided_stops(&self, kind: NewTake) -> TestOrder {
+        let test = &self.bench.test;
+        let stops = match kind {
+            NewTake::PowerReserve => {
+                let cycle =
+                    self.reserve_stand_positions(&test.reserve_positions, test.positions_list);
+                return TestOrder::with_cycle(Vec::new(), &cycle);
+            }
+            NewTake::Poise => Stop::poise(self.bench.test.poise_stops.into()).unwrap_or_default(),
+            NewTake::Positions => {
+                let list = test
+                    .guided_earlier
+                    .as_ref()
+                    .map_or(test.positions_list, guided::FullWind::list);
+                self.positions_stops(list)
+            }
+            _ => Vec::new(),
+        };
+        TestOrder::once(stops)
+    }
+
+    /// The turns Start Plan and Resume check on the station picked.
+    /// Steps after Run Down never start: the watch has stopped.
+    pub(super) fn plan_stops(&self, steps: &[plan::Step], list: guided::List) -> TestOrder {
         let mut out = Vec::new();
         for step in steps {
             match step {
-                plan::Step::PositionsTest { .. } => {
-                    let list = self.bench.test.positions_list;
-                    match list {
-                        guided::List::Mine => out.extend(self.my_list.stops.iter().cloned()),
-                        l => out.extend(l.order().iter().map(|p| Stop::from(p.core()))),
-                    }
-                }
+                plan::Step::PositionsTest { .. } => out.extend(self.positions_stops(list)),
                 plan::Step::DynamicPoise { stops } => {
                     out.extend(Stop::poise((*stops).into()).unwrap_or_default());
                 }
-                s => out.extend(s.held().map(Stop::from)),
+                plan::Step::RunDown { positions } => {
+                    let cycle = self.reserve_stand_positions(positions, list);
+                    return TestOrder::with_cycle(out, &cycle);
+                }
+                plan::Step::HoldAPosition { .. } => out.extend(step.held().map(Stop::from)),
             }
         }
-        out
+        TestOrder::once(out)
     }
 
-    /// Why a test of `stops` can't start on this station's stand, its
+    /// Why a test in `order` can't start on this station's stand, its
     /// stops or the turns between them off the operating range: Start,
     /// Start Plan and Resume are greyed by it, and nothing moves (Norm
     /// 200 on #3144, 7676648348 item 3). None with no stand.
-    pub(super) fn stand_order_why_not(&self, stops: &[Stop]) -> Option<String> {
+    pub(super) fn stand_order_why_not(&self, order: &TestOrder) -> Option<String> {
         let id = self.station().stand.as_ref()?;
-        order_refusal(id, stops, self.position_names)
+        order_refusal(id, order, self.position_names)
     }
 
     /// The guided test just begun on this bench: with a stand picked for
@@ -392,7 +405,7 @@ impl TimegrapherApp {
             return;
         }
         // Listening stopped under the test (an input that failed): the
-        // stand stops too, and the test goes on by hand.
+        // stand stops too.
         let held = self
             .bench
             .test
@@ -441,8 +454,7 @@ impl TimegrapherApp {
     /// Core refused to start the reading at `now`: the stand isn't at the
     /// position. It stops as after a failed turn, and the step's
     /// measurement is given up (Pause), so no row or Average takes it;
-    /// the user puts the watch in the position by hand and presses Resume
-    /// (Norm 212 on #3185).
+    /// Resume settles the step again (Norm 212 on #3185).
     fn stand_not_at_position(&mut self, why: String, now: Option<f64>) {
         self.stand_failed(why, now);
         if let (Some(test), Some(now)) = (self.bench.test.guided.as_mut(), now) {
@@ -467,8 +479,8 @@ impl TimegrapherApp {
     }
 
     /// The stand couldn't be opened or failed to turn the watch: its torque
-    /// is off, and the test goes on by hand, saying why. One not yet begun
-    /// waits paused, for the watch to be put in its first position.
+    /// is off. A failed turn leaves the test to be stopped, saying why.
+    /// One not yet begun waits paused.
     fn stand_failed(&mut self, why: String, now: Option<f64>) {
         applog::info(&format!("stand stopped turning the test's watch: {why}"));
         if let Some(s) = self.bench.test.stand.as_mut() {

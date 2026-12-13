@@ -41,6 +41,17 @@ pub(crate) enum Mode {
     SetUpReturn { wind_known: bool },
 }
 
+impl Mode {
+    /// A Set Up return needs the rotation cable wind before any move
+    /// off the table, including a move to centre a seam.
+    pub(super) fn return_wind(self) -> Result<(), RangeRefusal> {
+        match self {
+            Self::SetUpReturn { wind_known: false } => Err(RangeRefusal::WindNotKnown),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Why a move is refused. Nothing moved.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum RangeRefusal {
@@ -232,8 +243,10 @@ pub(crate) fn check(from: Angles, steps: &[(Role, f64)], mode: Mode) -> Result<(
         return match mode {
             _ if !inside => Err(RangeRefusal::PastRange),
             Mode::Planned => Err(RangeRefusal::OffRange),
-            Mode::SetUpReturn { wind_known: false } => Err(RangeRefusal::WindNotKnown),
-            Mode::SetUpReturn { wind_known: true } => set_up_return(from, steps),
+            Mode::SetUpReturn { .. } => {
+                mode.return_wind()?;
+                set_up_return(from, steps)
+            }
         };
     };
     let pts = points(start, steps);

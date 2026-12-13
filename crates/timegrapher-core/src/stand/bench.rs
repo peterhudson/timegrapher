@@ -1179,6 +1179,17 @@ impl Bench {
         Ok(i32::from(row.to_raw) - i32::from(present))
     }
 
+    /// The return and any move it needs to centre a seam check the same
+    /// wind. Either servo's ID names the stand's rotation in `wind_row`.
+    fn move_mode(&self, id: u8) -> super::range::Mode {
+        match self.set_up_return {
+            true => super::range::Mode::SetUpReturn {
+                wind_known: self.wind_row(id).is_some_and(|r| r.known()),
+            },
+            false => super::range::Mode::Planned,
+        }
+    }
+
     /// Put the seam of the servo on `id`, now set up, in the middle of
     /// its gap ([`Controller::centre_seam`]): it ends at the middle of its
     /// limits. Its zero and taught counts move with each recentring, kept
@@ -1189,6 +1200,14 @@ impl Bench {
             (_, Some(a)) => a,
             _ => return Err(format!("servo on bus ID {id} isn't set up")),
         };
+        // Centring can drive the tilt to level before the return gets
+        // to move_to. Checking only there would miss the off-table start.
+        if !axis.seam_in_gap() {
+            if let Err(why) = self.move_mode(id).return_wind() {
+                self.refused = Some(why);
+                return Err(why.to_string());
+            }
+        }
         let mut reached = axis;
         let centred = (self.ctl).centre_seam_kept(id, &axis, |a| reached = *a);
         let turn = i32::from(geometry::COUNTS_PER_TURN);
@@ -1265,12 +1284,7 @@ impl Bench {
         }
         // Set Up's return may start off the range's table (Norm 200 on
         // #3183, 7668454528 item 1); every other move starts at a stop.
-        let mode = match self.set_up_return {
-            true => super::range::Mode::SetUpReturn {
-                wind_known: self.wind_row(ids.rotation).is_some_and(|r| r.known()),
-            },
-            false => super::range::Mode::Planned,
-        };
+        let mode = self.move_mode(ids.rotation);
         let legs = turn::ordered_move(&mut self.ctl, stand, ids, to, mode);
         self.refused = match &legs {
             Err(Refused::Range(why)) => Some(*why),

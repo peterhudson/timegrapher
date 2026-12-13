@@ -177,6 +177,31 @@ fn resume_is_greyed_for_a_run_down_and_without_a_stand() {
     );
 }
 
+/// The hold was interrupted. The later run-down needs the list of the
+/// station picked for Resume, even while a different bench is on show.
+#[test]
+fn a_run_down_cycle_off_the_range_greys_resume_on_the_picked_station() {
+    use crate::app::plan_run::tests::{hold_then_run_down, nine_down_off_range};
+    let plan = hold_then_run_down(RunDownPositions::CycleList);
+    let mut b = bench("cut-run-down-range", std::slice::from_ref(&plan));
+    let run = left_running(&mut b, &plan, &[]);
+    let refused = nine_down_off_range(&mut b.app);
+    b.app.bench.test.positions_list = guided::List::Mine;
+    b.app.my_list.stops = vec![Position::DialUp.core().into()];
+    b.app.add_station();
+    b.app.stations[1].stand = b.app.station().stand.clone();
+    let now = T0 + 60.0;
+    b.app.find_plan_cuts_at(now);
+    b.app.pick_plan_cut_station(0);
+    assert_eq!(b.app.plan_resume_greyed(now), None);
+    b.app.pick_plan_cut_station(1);
+    assert_eq!(b.app.plan_resume_greyed(now).as_deref(), Some(refused));
+    b.app.resume_plan_cut_at(now);
+    assert_eq!(kept(&b, &run), run);
+    assert!(b.app.plan_cut_prompt().is_some());
+    assert!(b.app.bench.test.plan_run.is_none());
+}
+
 /// A 24 Hours After test under way at the cut is measured again at the
 /// resume with its true hours since full wind, never 24.0 (Norm 175 Q5
 /// and Q7), set against the run's own full-wind test.
