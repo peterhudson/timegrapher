@@ -1972,3 +1972,362 @@ fn a_late_wake_releases_the_pair_before_any_new_poll_or_leg() {
         assert_eq!(reopened.wind(HIGH), None, "{case}");
     }
 }
+
+/// A guarded stand with the rotation limits of the other-way tests
+/// (#3183) and room for either −90° or +270° in the cable reach.
+fn wide_turner(tag: &str) -> (SharedSim, crate::stand::turn::Turner, PathBuf) {
+    let p = scratch(tag);
+    let (bus, mut s) = matched([2048, 2048], &p);
+    StandStore::update_at(&p, |st| {
+        st.stands[0].reach_deg = Some([340.0, 340.0]);
+        Ok(())
+    })
+    .unwrap();
+    s.finish(
+        StandLimits {
+            rotation: [-140.0, 210.0],
+            tilt: [-95.0, 95.0],
+        },
+        CROWN,
+    )
+    .unwrap();
+    drop(s);
+    let mut t = turner(&bus, &p);
+    t.bench_mut().guarded = true;
+    (bus, t, p)
+}
+
+/// Follow each simulated sample, including the turn count which a
+/// single raw reading cannot distinguish.
+fn follow_to(bus: &SharedSim, t: &mut crate::stand::turn::Turner, p: &std::path::Path, deg: f64) {
+    let r = kept(p).rotation;
+    let sign = r.direction.unwrap().sign();
+    let zero = i32::from(r.zero.unwrap());
+    let start = i32::from(bus.bus().position(HIGH).unwrap());
+    let counts = counts_of(deg).round() as i32;
+    let goal = zero + sign * counts;
+    let mut was = start;
+    for n in 1..=120 {
+        let at = start + (goal - start) * n / 120;
+        let across = at.div_euclid(4096) - was.div_euclid(4096);
+        assert!(bus
+            .bus()
+            .turn_by_hand_across(HIGH, at.rem_euclid(4096) as u16, across));
+        was = at;
+        t.bench_mut().controller().skip(ARRIVAL_POLL);
+        t.tick().unwrap();
+    }
+    assert_eq!(
+        i32::from(bus.bus().position(HIGH).unwrap()),
+        goal.rem_euclid(4096)
+    );
+    assert_eq!(t.bench_mut().wind(HIGH), Some(sign * counts));
+    assert_eq!(rotation_deg(t.bench_mut(), p).map(f64::round), Some(deg));
+}
+
+fn wrote_goal(bus: &SharedSim, before: usize) -> bool {
+    use crate::stand::feetech::register;
+    bus.bus().sent()[before..]
+        .iter()
+        .any(|p| p[4] == 0x03 && p[5] == register::GOAL_POSITION)
+}
+
+fn level_at(rotation: f64) -> crate::stop::Stop {
+    crate::stop::Stop::typed("Side", 0.0, rotation).unwrap()
+}
+
+/// Both the apparent no-op and the turn back to zero start outside
+/// the range. No goal, no position reached, and no reading can start.
+#[test]
+fn a_turn_from_270_never_starts_at_minus_90() {
+    for target in [-90.0, 0.0] {
+        let (bus, mut t, p) = wide_turner(&format!("turn-270-{target}"));
+        follow_to(&bus, &mut t, &p, 270.0);
+        let sent = bus.bus().sent().len();
+        let result = t.turn(level_at(target));
+        assert!(!wrote_goal(&bus, sent), "{result:?}");
+        assert!(result.is_err());
+        assert!(t.begin_reading().is_err());
+        assert_eq!(rotation_deg(t.bench_mut(), &p), Some(270.0));
+    }
+}
+
+/// Identical raw readings, both cable winds chosen by the real
+/// confirmation path. Only the stand at −90° can turn back to zero.
+#[test]
+fn a_confirmed_whole_turn_is_respected_before_a_goal() {
+    for selected in [-90.0, 270.0] {
+        let p = scratch(&format!("confirm-before-goal-{selected}"));
+        let bus = finished(&p);
+        hand_to(&bus, &p, HIGH, -90.0);
+        StandStore::update_at(&p, |st| {
+            let r = &mut st.stands[0].rotation;
+            r.keep_wind(
+                counts_of(-90.0).round() as i32 * r.direction.unwrap().sign(),
+                None,
+            );
+            r.forget_release();
+            Ok(())
+        })
+        .unwrap();
+        let mut b = opened_after(&bus, &p, 10.0);
+        b.guarded = true;
+        let count =
+            counts_of(selected).round() as i32 * kept(&p).rotation.direction.unwrap().sign();
+        assert!(b.wind_choices(HIGH).contains(&count));
+        b.confirm_wind_as(HIGH, count).unwrap();
+        assert_eq!(rotation_deg(&b, &p), Some(selected));
+        let sent = bus.bus().sent().len();
+        let result = b.move_to(
+            crate::stand::bench::Target::Angles {
+                tilt_deg: Some(0.0),
+                rotation_deg: Some(0.0),
+            },
+            Some(HIGH),
+        );
+        if selected < 0.0 {
+            result.unwrap();
+            assert_eq!(rotation_deg(&b, &p), Some(0.0));
+        } else {
+            assert!(!wrote_goal(&bus, sent), "{result:?}");
+            assert!(result.is_err());
+            assert!(result.unwrap_err().contains("tracked rotation"));
+            assert_eq!(rotation_deg(&b, &p), Some(selected));
+        }
+    }
+}
+
+/// A complete turn to the same encoder count before a reading starts
+/// prevents it. During an open reading it flags it.
+#[test]
+fn a_whole_turn_is_seen_at_both_ends_of_a_reading() {
+    for during in [false, true] {
+        let (bus, mut t, p) = wide_turner(&format!("reading-270-{during}"));
+        t.turn(level_at(-90.0)).unwrap();
+        t.begin_reading().unwrap();
+        assert!(!t.end_reading().unwrap().flagged());
+        if during {
+            t.begin_reading().unwrap();
+        }
+        follow_to(&bus, &mut t, &p, 270.0);
+        if during {
+            assert!(t.end_reading().unwrap().flagged());
+        } else {
+            assert!(t.begin_reading().is_err());
+        }
+    }
+}
+
+/// A reading cannot silently use a fresh epoch after the turn.
+#[test]
+fn a_reading_keeps_the_turns_followed_zero() {
+    for during in [false, true] {
+        let (_bus, mut t, _p) = wide_turner(&format!("reading-gap-{during}"));
+        t.turn(level_at(-90.0)).unwrap();
+        if during {
+            t.begin_reading().unwrap();
+        }
+        t.bench_mut().controller().lose(HIGH);
+        if during {
+            assert!(t.reading_ends("Side").is_some());
+        } else {
+            assert!(t.begin_reading().is_err());
+        }
+    }
+}
+
+/// The last good reading is at +210°. A sudden +10° is too fast to
+/// follow. It must not be treated as the opposite limit at −140°.
+#[test]
+fn a_dropped_sample_cannot_change_the_turn() {
+    let (bus, mut t, p) = wide_turner("dropped-limit");
+    follow_to(&bus, &mut t, &p, 210.0);
+    hand_to(&bus, &p, HIGH, 220.0);
+    let sent = bus.bus().sent().len();
+    let result = t.turn(level_at(-140.0));
+    assert!(result.is_err(), "{result:?}");
+    assert!(!wrote_goal(&bus, sent));
+}
+
+#[test]
+fn refusing_the_wrong_turn_releases_a_previously_held_servo() {
+    use crate::stand::feetech::{Bus, Torque};
+    let (bus, mut t, p) = wide_turner("held-wrong-turn");
+    follow_to(&bus, &mut t, &p, 270.0);
+    let mut other = Bus::new(bus.clone());
+    other.set_torque(LOW, Torque::On).unwrap();
+    let sent = bus.bus().sent().len();
+    let result = t.bench_mut().move_to(
+        crate::stand::bench::Target::Angles {
+            tilt_deg: Some(0.0),
+            rotation_deg: Some(0.0),
+        },
+        Some(HIGH),
+    );
+    assert_eq!(bus.bus().torque_on(LOW), Some(false));
+    assert!(!wrote_goal(&bus, sent), "{result:?}");
+    assert!(result.is_err());
+}
+
+#[test]
+fn a_jog_cannot_turn_from_270_as_if_at_minus_90() {
+    let (bus, mut t, p) = wide_turner("jog-wrong-turn");
+    follow_to(&bus, &mut t, &p, 270.0);
+    let sent = bus.bus().sent().len();
+    let result = t.bench_mut().jog(HIGH, 90.0);
+    assert!(!wrote_goal(&bus, sent), "{result:?}");
+    assert!(result.is_err());
+    assert_eq!(rotation_deg(t.bench_mut(), &p), Some(270.0));
+}
+
+/// The last sample reaches the same raw count as the requested
+/// position, but the follower could not accept it.
+#[test]
+fn a_dropped_sample_cannot_validate_a_reading() {
+    for during in [false, true] {
+        let (bus, mut t, p) = wide_turner(&format!("drop-reading-{during}"));
+        t.turn(level_at(-90.0)).unwrap();
+        if during {
+            t.begin_reading().unwrap();
+        }
+        follow_to(&bus, &mut t, &p, 180.0);
+        hand_to(&bus, &p, HIGH, 270.0);
+        if during {
+            assert!(t.reading_ends("Side").is_some());
+        } else {
+            assert!(t.begin_reading().is_err());
+        }
+    }
+}
+
+/// The encoder gap still admits its original jog back to the nearer
+/// limit. The very same count a full turn away is not that gap.
+#[test]
+fn a_tracked_inward_jog_can_leave_the_adjacent_gap() {
+    for (from, limit, step) in [(212., 210., -5.), (-142., -140., 5.)] {
+        let (bus, mut t, p) = wide_turner(&format!("adjacent-{from}"));
+        follow_to(&bus, &mut t, &p, from);
+        let before = bus.bus().sent().len();
+        let outward = t.bench_mut().jog(HIGH, -step);
+        assert!(outward.is_err());
+        assert!(drive_writes(&bus, before).is_empty());
+        t.bench_mut().jog(HIGH, step).unwrap();
+        assert_eq!(rotation_deg(t.bench_mut(), &p).map(f64::round), Some(limit));
+        assert_limp(&bus);
+    }
+}
+
+/// A refused jog kept no way under way. A lost reply to an actual goal
+/// must keep its way and cannot be reported as a refusal before motion.
+#[test]
+fn tracking_at_write_a_guarded_jog_distinguishes_an_unanswered_goal() {
+    for write in 1..=4 {
+        let p = scratch(&format!("delay-jog-{write}"));
+        let bus = released_at_120(&p);
+        let mut bench = opened_after(&bus, &p, 10.);
+        bench.guarded = true;
+        let before = raws(&bus);
+        let start = bus.bus().sent().len();
+        if write == 4 {
+            bus.bus().drop_goal_replies(1);
+        }
+        bench.controller().delay_write = Some((write, Duration::from_millis(161)));
+        let message = bench.jog(HIGH, -10.).unwrap_err();
+        assert_limp(&bus);
+        assert_eq!(drive_writes(&bus, start).len(), write - 1);
+        if write == 4 {
+            assert_ne!(raws(&bus), before);
+            assert!(message.contains("servo didn't answer"), "{message}");
+            assert!(kept(&p).rotation.moving.is_some());
+        } else {
+            assert_eq!(raws(&bus), before);
+            kept_at_120_and_asked(&bench, &p);
+            assert!(message.contains("nothing moved"), "{message}");
+        }
+    }
+}
+
+/// A limp count can look like the far limit after the servo sags out
+/// of the range. It must not be reported as an arrival on that turn.
+#[test]
+fn a_tracked_jog_cannot_land_on_the_wrong_turn() {
+    for shift in [114, 230] {
+        let (bus, mut t, p) = wide_turner(&format!("sag-jog-{shift}"));
+        follow_to(&bus, &mut t, &p, 200.);
+        let sign = kept(&p).rotation.direction.unwrap().sign();
+        bus.bus().set_sag(HIGH, (sign * shift) as i16, 0);
+        let result = t.bench_mut().jog(HIGH, 10.);
+        assert!(result.is_err(), "{result:?}");
+        assert_limp(&bus);
+    }
+}
+
+#[test]
+fn a_lapse_on_a_later_wiggle_leg_reports_what_moved() {
+    for later in [false, true] {
+        let p = scratch(&format!("wiggle-lapse-{later}"));
+        let bus = released_at_120(&p);
+        let mut bench = opened_after(&bus, &p, 10.);
+        bench.guarded = true;
+        let before = raws(&bus);
+        let start = bus.bus().sent().len();
+        let write = if later { 7 } else { 4 };
+        bench.controller().delay_write = Some((write, Duration::from_millis(161)));
+        let message = bench.wiggle(Some(HIGH), 2).unwrap_err();
+        assert_eq!(drive_writes(&bus, start).len(), write - 1);
+        assert_limp(&bus);
+        assert_eq!(kept(&p).rotation.moving, None);
+        assert!(!message.contains("nothing moved"), "{message}");
+        if later {
+            assert_eq!(raws(&bus), before);
+            assert!(
+                message.starts_with(
+                    "the stand wasn't followed for a moment, so this outward step didn't start."
+                ),
+                "{message}"
+            );
+        } else {
+            assert_ne!(raws(&bus), before);
+            assert!(
+                message.starts_with("the stand wasn't followed for a moment after the outward step, so the return didn't start."),
+                "{message}"
+            );
+        }
+    }
+}
+
+/// A whole-turn refusal is still a failed preflight. Its release can
+/// go unheard even when no new move has been sent.
+#[test]
+fn a_wrong_turn_preserves_an_unheard_preflight_release() {
+    use crate::stand::feetech::{sim::Fault, Bus, Torque};
+    let (bus, mut t, p) = wide_turner("wrong-turn-unheard-release");
+    follow_to(&bus, &mut t, &p, 270.0);
+    let mut other = Bus::new(bus.clone());
+    other.set_torque(LOW, Torque::On).unwrap();
+    let sent = bus.bus().sent().len();
+    // Both pings and both position reads succeed. The holding tilt
+    // misses the subsequent release. Rotation must still receive it.
+    for _ in 0..4 {
+        bus.bus().queue_fault(Fault::Noise(Vec::new()));
+    }
+    bus.bus().queue_fault(Fault::Unheard);
+    let error = t
+        .bench_mut()
+        .move_to(
+            crate::stand::bench::Target::Angles {
+                tilt_deg: Some(0.0),
+                rotation_deg: Some(0.0),
+            },
+            Some(HIGH),
+        )
+        .unwrap_err();
+    assert!(!wrote_goal(&bus, sent), "{error}");
+    assert_eq!(bus.bus().torque_on(LOW), Some(true));
+    assert!(bus.bus().sent()[sent..].iter().any(|packet| {
+        packet[2] == HIGH
+            && packet[4..].starts_with(&[3, crate::stand::feetech::register::TORQUE_ENABLE, 0])
+    }));
+    assert!(error.contains("tracked rotation"), "{error}");
+    assert!(error.contains("release of bus ID 1"), "{error}");
+}

@@ -548,16 +548,25 @@ timegrapher stand set-bus-id 1 2             servo on bus ID 1 now answers to 2 
 timegrapher stand wiggle --id 2 --times 3    a few degrees and back, to see or hear which servo it is
 ```
 
-Every move ends with the torque off. Ask the person before any action
-that moves a stand: a watch is on it. A move refused before any servo
-is driven moves nothing and says what to do; from the gap between a
-servo's limits, jog it back the way the message names. One stopped part
-way (a servo missed where it was sent, the tilt wasn't level, or the
-stand wasn't followed for a moment before the rotation turned) says
-what moved and where it stopped. A servo not yet set up moves only by small jogs
-and wiggles. If the stands' settings file can't be read (`store_error`),
-only `list`, `read` and `release` work. `OTG_SIM_STAND=1` adds a simulated controller (`sim:1`) for
-trying commands without hardware.
+A completed move ends with the torque off. Ask the person before any
+action that moves a stand. A watch is on it. A move refused before
+either servo is driven exits 1 and moves nothing. The message says why.
+The tracked rotation includes complete turns. A single raw count can
+mean either +270° or −90°. A refusal about the tracked rotation or a
+reading that changed too fast leaves the position unverified.
+If tracking lapses during a wiggle, the servo may already have moved
+out and the return can be refused.
+If a servo reads in the gap between its limits, jog it back toward the
+limit the message names. A move stopped part way also exits 1. If a
+servo missed where it was sent, the tilt wasn't level or the stand
+wasn't followed for a moment before the rotation turned, the message
+says what moved and where it stopped. If a servo doesn't answer, the
+move may already have started. An interrupted command can leave the
+torque on. `release` switches it off. A servo not yet set up moves
+only by small jogs and wiggles. If the stands' settings file can't be
+read (`store_error`), only `list`, `read` and `release` work.
+`OTG_SIM_STAND=1` adds a simulated controller (`sim:1`) for trying
+commands without hardware.
 
 ## synth
 

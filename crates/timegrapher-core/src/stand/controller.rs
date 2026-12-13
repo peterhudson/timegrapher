@@ -145,6 +145,14 @@ pub(crate) enum ControlError {
     Silent { id: u8 },
     /// The position reported in this move disagrees with its tracking.
     TrackingLost { id: u8 },
+    /// The followed rotation and the one named by the raw count are
+    /// a turn apart. A known wind must not be silently renumbered.
+    WrongTurn,
+    /// The last good wind is still known but the latest raw sample
+    /// was too far from it to follow.
+    DroppedRotation,
+    /// The same followed turn cannot be established for a reading.
+    ReadingUntracked,
     /// Talking to the servo failed.
     Bus(feetech::Error),
     /// The servo read a count outside one turn.
@@ -192,6 +200,16 @@ impl std::fmt::Display for ControlError {
             ControlError::TrackingLost { id } => {
                 write!(f, "lost track of the position of bus ID {id}")
             }
+            ControlError::WrongTurn => {
+                write!(f, "the tracked rotation is outside the stand's limits")
+            }
+            ControlError::DroppedRotation => {
+                write!(f, "the last rotation reading changed too fast to follow")
+            }
+            ControlError::ReadingUntracked => write!(
+                f,
+                "the stand lost track of the rotation before the reading was checked"
+            ),
             ControlError::Bus(e) => write!(f, "{e}"),
             ControlError::BadReading { id, value } => {
                 write!(f, "servo on bus ID {id} read {value}, outside one turn")
@@ -294,12 +312,48 @@ pub(crate) enum Pace {
 pub(super) struct Tracking {
     pub(super) rotation: u8,
     pub(super) epoch: u32,
+    pub(super) base: i64,
+    pub(super) axis: Axis,
+    /// Only for a jog back from the adjacent gap. Never a test move.
+    pub(super) returning_from: Option<i64>,
 }
 
 impl Tracking {
     fn current_at(self, servos: &[(u8, Option<Follower>)], now: Stamp) -> bool {
-        Controller::followed_at(servos, self.rotation, now)
-            .is_some_and(|(epoch, _)| epoch == self.epoch)
+        matches!(self.inside_at(servos, now), Ok(Some(true)))
+    }
+
+    /// The encoder alone cannot distinguish full turns. A dropped
+    /// reading must not borrow the last good sample's winding either.
+    fn inside_at(self, servos: &[(u8, Option<Follower>)], now: Stamp) -> Result<Option<bool>> {
+        let Some(f) = Controller::follower_at(servos, self.rotation, now) else {
+            return Ok(None);
+        };
+        if f.epoch() != self.epoch {
+            return Ok(None);
+        }
+        if f.dropped() {
+            return Err(ControlError::DroppedRotation);
+        }
+        Ok(Some(
+            self.axis
+                .wind_inside(f.counts() - self.base, self.returning_from),
+        ))
+    }
+
+    /// A lapse alone need not prevent a tilt-only move. A known
+    /// wrong turn or a rejected sample invalidates the plan itself.
+    pub(super) fn check_turn(self, ctl: &Controller) -> Result<()> {
+        if self.inside_at(&ctl.followed, ctl.clock.peek())? == Some(false) {
+            return Err(ControlError::WrongTurn);
+        }
+        Ok(())
+    }
+
+    /// Both ends of a reading must still use the turn's original zero.
+    pub(super) fn reading_inside(self, ctl: &Controller) -> Result<bool> {
+        self.inside_at(&ctl.followed, ctl.clock.peek())?
+            .ok_or(ControlError::ReadingUntracked)
     }
 
     pub(super) fn current(self, ctl: &Controller) -> bool {
@@ -589,12 +643,12 @@ impl Controller {
     /// The servo on `id`'s followed counts and their epoch, if it is
     /// followed now: read, and with no gap since.
     pub(crate) fn followed(&self, id: u8) -> Option<(u32, i64)> {
-        Self::followed_at(&self.followed, id, self.clock.peek())
+        Self::follower_at(&self.followed, id, self.clock.peek()).map(|f| (f.epoch(), f.counts()))
     }
 
-    fn followed_at(servos: &[(u8, Option<Follower>)], id: u8, t: Stamp) -> Option<(u32, i64)> {
+    fn follower_at(servos: &[(u8, Option<Follower>)], id: u8, t: Stamp) -> Option<&Follower> {
         let f = servos.iter().find(|f| f.0 == id)?.1.as_ref()?;
-        (!f.lapsed(t)).then(|| (f.epoch(), f.counts()))
+        (!f.lapsed(t)).then_some(f)
     }
 
     /// Follow the servo on `id` from raw count `raw`, read just now
@@ -761,6 +815,9 @@ impl Controller {
                 return Err(ControlError::Stopped { id });
             }
             self.in_time(port::REPLY_TIMEOUT)?;
+            if let Some(t) = tracking {
+                t.check_turn(self)?;
+            }
         }
         result?;
         Ok(())
@@ -892,7 +949,7 @@ impl Controller {
     /// [`Controller::run_arriving`]: gives the count the servo stopped on
     /// under torque and the count it rests on once limp, kept as where it
     /// was left.
-    fn run_held(
+    pub(super) fn run_held(
         &mut self,
         id: u8,
         mv: &Move,

@@ -790,19 +790,21 @@ unwound at the start and goes taut 340° either way from there, as the
 reference stand's does: driven further, the rotation stops at the cable.
 
 Nothing moves unless the action says so: `list`, `read`, `release` and
-`set-bus-id` move nothing. Every move starts from where the servo reads
-and ends with its torque off, so it makes no sound while a take records.
+`set-bus-id` move nothing. Every move starts from where the servo reads.
+A completed move ends with the torque off so the servo makes no sound
+while a take records.
 A servo that a stand in the store has set up (direction, zero and limits)
 moves only inside its limits and never through the gap between them. One
 that isn't set up moves only by `jog` or `wiggle`, along its raw counts,
 by at most 15° a jog, and never across its encoder's seam (count 4095 to
-0). A move refused before any servo is driven exits 1 and moves nothing;
-the message says what to do from where the servo reads (from the gap:
-jog back the other way, toward the limit it names). One stopped part
-way (a servo missed where it was sent, the tilt wasn't level, or the
-stand wasn't followed for a moment before the rotation turned) also
-exits 1, and its message says what moved and where it stopped. An interrupted command can leave a servo
-holding with its torque on: `release` switches it off.
+0). A move refused before either servo is driven exits 1 and moves nothing.
+The message says why. If a servo reads in the gap between its limits,
+jog it back toward the limit the message names. A move stopped part way
+also exits 1. If a servo missed where it was sent, the tilt wasn't level
+or the stand wasn't followed for a moment before the rotation turned,
+the message says what moved and where it stopped. If a servo doesn't
+answer, the move may already have started. An interrupted command can
+leave a servo holding with its torque on. `release` switches it off.
 
 A matched stand's rotation winds the tilt cable (the cable from the
 rotation servo to the tilt servo) as it turns, past a whole turn each
@@ -830,6 +832,16 @@ moment" say what to do next, to run the move again or to answer the
 question that came back. It isn't a fault. The tilt winds no cable round a part: its reading
 inside its limits places it, it is never asked about, and it jogs and
 wiggles as ever.
+
+The rotation's tracked angle includes complete turns. For example,
++270° and −90° give the same raw count. A guarded move needs the
+tracked turn inside the stand's limits. A jog from the adjacent gap
+can go back toward its own limit. A reading that changes too fast to
+follow cannot establish the starting position or verify arrival.
+A refusal or an unanswered command leaves the requested position
+unverified.
+If tracking lapses during a wiggle, the servo may already have moved
+out and the return can be refused.
 
 - `read`: the servos on the IDs given (`--id`, repeatable; every one
   given must answer, or the read is refused), else each answering on 0 to 20, or 0 to 253 with `--all-ids` (about 25 s on a real
