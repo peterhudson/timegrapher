@@ -1,0 +1,17 @@
+action string
+error string
+input object
+input.controller null
+nearest object
+nearest.rotation_deg number
+nearest.tilt_deg number
+refused string
+schema string
+software object
+software.arch string
+software.build_date string
+software.git_dirty bool
+software.git_hash string
+software.name string
+software.os string
+software.version string

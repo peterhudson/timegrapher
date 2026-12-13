@@ -627,6 +627,29 @@ fn stand_keeps_its_fields() {
     check("stand_read", &stand(&["read"]));
     store(2048);
     check("stand_move", &stand(&["move", "--rotation", "30"]));
+    // A move the operating range refuses exits 1 and still prints one
+    // stand document, naming why and the nearest stop (#3183).
+    store(2048);
+    let refused = Command::new(env!("CARGO_BIN_EXE_timegrapher"))
+        .args([
+            "stand",
+            "move",
+            "--tilt",
+            "30",
+            "--rotation",
+            "120",
+            "--json",
+        ])
+        .env("TIMEGRAPHER_CONFIG_DIR", &config)
+        .env("OTG_SIM_STAND", "1")
+        .env("OTG_STAND_NO_USB", "1")
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(1));
+    check(
+        "stand_move_refused",
+        &serde_json::from_slice(&refused.stdout).unwrap(),
+    );
     check("stand_release", &stand(&["release"]));
     store(2048);
     check("stand_wind", &stand(&["wind"]));

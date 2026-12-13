@@ -107,7 +107,7 @@ fn station(rotation: Axis, tilt: Axis) -> (Turner, Watched, Stand) {
     (Turner::new(Bench::bare(c), stand, TILT, ROTATION), w, stand)
 }
 
-/// Full tilt both ways, rotation −50° to +300°: dial up and dial down
+/// Full tilt both ways, rotation −140° to +210°: dial up and dial down
 /// both from 3D.
 fn wide() -> (Turner, Watched, Stand) {
     station(
@@ -120,7 +120,7 @@ fn wide() -> (Turner, Watched, Stand) {
 /// reached from 9D (math ruling on #3030).
 fn one_sided() -> (Turner, Watched, Stand) {
     station(
-        axis(Role::Rotation, Direction::Reversed, -10.0, 340.0),
+        axis(Role::Rotation, Direction::Reversed, -140.0, 210.0),
         axis(Role::Tilt, Direction::Forward, -5.0, 95.0),
     )
 }
@@ -221,7 +221,8 @@ fn the_stand_rotates_only_with_the_tilt_level() {
     assert!((up.tilt_deg - 90.0).abs() < COUNT_DEG, "{up:?}");
     assert!((up.rotation_deg - 90.0).abs() < COUNT_DEG, "{up:?}");
     assert!((down.tilt_deg - 90.0).abs() < COUNT_DEG, "{down:?}");
-    assert!((down.rotation_deg - 270.0).abs() < COUNT_DEG, "{down:?}");
+    // 9D, which these limits place at −90° (a whole turn from +270°).
+    assert!((down.rotation_deg + 90.0).abs() < COUNT_DEG, "{down:?}");
     let tilt_zero = stand.axis(Role::Tilt).zero();
     let turns = w.turns();
     assert!(!turns.is_empty());
@@ -712,17 +713,17 @@ fn typed_angles_the_limits_miss_move_nothing_and_name_the_limit() {
     for (tilt, rotation, words) in [
         (
             0.0,
-            305.0,
-            "the stand's rotation servo can't reach Wrist Out: it needs +305°, and its limits \
-             stop at +300°",
+            215.0,
+            "the stand's rotation servo can't reach Wrist Out: it needs +215°, and its limits \
+             stop at +210°",
         ),
         // A whole turn more needs the same angle, given on the limit's
         // side.
         (
             0.0,
-            665.0,
-            "the stand's rotation servo can't reach Wrist Out: it needs +305°, and its limits \
-             stop at +300°",
+            575.0,
+            "the stand's rotation servo can't reach Wrist Out: it needs +215°, and its limits \
+             stop at +210°",
         ),
         (
             -100.0,
@@ -848,12 +849,12 @@ fn the_public_turn_takes_any_stop() {
     assert_eq!(t.reading_ends("Wrist Out"), None);
     let before = at();
     let refused = t
-        .turn(Stop::typed("Wrist Out", 0.0, 305.0).unwrap())
+        .turn(Stop::typed("Wrist Out", 0.0, 215.0).unwrap())
         .unwrap_err();
     assert_eq!(
         refused,
-        "the stand's rotation servo can't reach Wrist Out: it needs +305°, and its limits stop \
-         at +300°"
+        "the stand's rotation servo can't reach Wrist Out: it needs +215°, and its limits stop \
+         at +210°"
     );
     assert_eq!(at(), before, "nothing moved");
     // A named position still goes as it did.
@@ -867,8 +868,8 @@ fn the_public_turn_takes_any_stop() {
 fn typed_angles_are_refused_as_entered_as_a_turn_refuses_them() {
     let (mut t, _, stand) = wide();
     for (tilt, rotation) in [
-        (0.0, 305.0),
-        (0.0, 665.0),
+        (0.0, 215.0),
+        (0.0, 575.0),
         (-100.0, 90.0),
         (100.0, 400.0),
         (30.0, 90.0),
@@ -881,11 +882,11 @@ fn typed_angles_are_refused_as_entered_as_a_turn_refuses_them() {
         let turned = t.turn_to_stop(&stop).map(|_| ()).map_err(|e| e.to_string());
         assert_eq!(entered, turned, "tilt {tilt}, rotation {rotation}");
     }
-    let stop = Stop::typed("Wrist Out", -100.0, 305.0).unwrap();
+    let stop = Stop::typed("Wrist Out", -100.0, 215.0).unwrap();
     assert_eq!(
         reach(&stand, &stop).unwrap_err().to_string(),
-        "the stand's rotation servo can't reach Wrist Out: it needs +305°, and its limits stop \
-         at +300°"
+        "the stand's rotation servo can't reach Wrist Out: it needs +215°, and its limits stop \
+         at +210°"
     );
     // A named position or a dial stop is the turn's to check.
     assert!(reach(&stand, &Position::CB.into()).is_ok());

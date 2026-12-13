@@ -162,6 +162,35 @@ fn a_move_out_of_reach_is_an_error_and_a_missing_target_a_usage_error() {
     );
 }
 
+/// A move the operating range refuses (#3183): exit 1, nothing moved,
+/// and with `--json` one stand document naming why and the nearest stop
+/// in range. Tilt 30° at rotation +120° is on no swept tilt line.
+#[test]
+fn a_move_off_the_range_is_refused_naming_the_nearest() {
+    let f = Fixture::new("range").with_stand();
+    let out = f.run(
+        "1",
+        &["move", "--tilt", "30", "--rotation", "120", "--json"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["action"], "move");
+    assert_eq!(doc["refused"], "typed_off_range");
+    assert_eq!(
+        doc["nearest"],
+        json!({"rotation_deg": 90.0, "tilt_deg": 30.0})
+    );
+    assert!(doc.get("moves").is_none(), "{doc}");
+    let words = "Rotation +120°, tilt +30° isn't checked\n\
+                 Nearest checked: rotation +90°, tilt +30°.";
+    assert_eq!(doc["error"], words);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("isn't checked"));
+    // Without --json: the words on stderr, nothing on stdout.
+    let out = f.run("1", &["move", "--tilt", "30", "--rotation", "120"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+}
+
 #[test]
 fn a_jog_of_a_servo_not_set_up_is_one_small_step() {
     let f = Fixture::new("jog");

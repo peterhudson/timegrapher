@@ -824,6 +824,14 @@ go; otherwise the question comes back (Norm 204). The tilt winds no cable round 
 inside its limits places it, it is never asked about, and it jogs and
 wiggles as ever.
 
+Moves keep to the stand's checked operating range: the positions the
+stand model has checked as stops, and the ways between them. A typed
+angle between two checked stops on a checked line counts as checked.
+Set Up's return to 6 down is the one exception: it may start outside the
+range when the cable wind is known and the way back stays inside it. A
+move that would stop outside the range, or pass through it, is refused:
+it moves nothing and exits 1.
+
 - `read`: the servos on the IDs given (`--id`, repeatable; every one
   given must answer, or the read is refused), else each answering on 0 to 20, or 0 to 253 with `--all-ids` (about 25 s on a real
   bus). Its raw count, torque, fault bits, and for a servo in a stand its
@@ -912,6 +920,14 @@ stand kept with the servo.
   `bus_id`, `role`, `from_raw`, `goal_raw`, `to_raw` (read once it
   stopped and, its torque off, rests), `angle_deg` (null when not set up) and `moved` (false when it
   was already there and nothing was sent).
+- a refused `move`, with `--json`, prints `action`, `error` (its words),
+  `refused` (`off_range`: the stand isn't at a checked position;
+  `wind_not_known`: Set Up's return without a known cable wind;
+  `return_leaves_range`; `past_range`: the stand is past the range's
+  end; `typed_off_range`: a typed angle the range doesn't hold) and
+  `nearest` (`rotation_deg`, `tilt_deg`: the nearest checked stop, only
+  with `typed_off_range` and when one lies within 360°; absent otherwise), and
+  exits 1.
 - `release`: `controller` and `released`, the bus IDs switched off.
 - `set-bus-id`: `controller`, `from`, `to` and `store_updated`.
 - `wind`: `controller`, `confirmed` (`seen` after `--confirm`, `at_6_down`
