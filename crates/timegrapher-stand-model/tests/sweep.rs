@@ -3,7 +3,8 @@
 //! of 7651424960, 7651429598 and 7651451279).
 //!
 //! Over the 2° lines (rotation −360° to +360° at tilt 0, and tilt −90° to
-//! +90° at rotations −340°, −180°, 0°, 90°, 180° and 340°; 907 states):
+//! +90° at rotations −340°, −180°, −90°, 0°, 90°, 180° and 340°; 998
+//! states, and the test plans' stops off the grid at tilt 0):
 //! - whether the model can show each state: every solve on its path at
 //!   rest (the guard included), each plug within 0.5 mm, no surface deeper
 //!   than 0.3 mm, 30 more iterations moving no checked point more than
@@ -30,13 +31,16 @@
 //!   everywhere. For the microphone cable the sweep records its hub count
 //!   over its whole length and its stored twist, in turns, at every state,
 //!   and flags any over 2 turns for Hugh 172;
-//! - the guard's counts over each state's path.
+//! - the guard's counts over each state's path;
+//! - **the operating range** (#3183; Norm 200, 7667879601), built from all
+//!   of it by `range::build` and written to `src/operating_range.txt`: the
+//!   test fails if the committed table differs.
 //!
 //! The test writes all of it to `target/stand-model-sweep.txt` for the
 //! math gate and asserts the rules that hold everywhere: the tilt cable's
 //! hub law, the contact share, and that 6 down is a stop state.
 //!
-//! It solves every path step of 907 states and their continuations, so it
+//! It solves every path step of 998 states and their continuations, so it
 //! is long: run it with `cargo test --release -p timegrapher-stand-model
 //! --test sweep -- --ignored`. The checks after the fixed path run on every
 //! core; each is a function of its states alone, so the report is the same
@@ -50,7 +54,7 @@ use timegrapher_stand_model::checks::{
 };
 use timegrapher_stand_model::geom::V3;
 use timegrapher_stand_model::topology::{self, Word};
-use timegrapher_stand_model::{pose, rest, Model, Solver, State, Which};
+use timegrapher_stand_model::{pose, range, rest, Model, Solver, State, Which};
 
 /// The sweep's lines, each walked in order.
 fn lines() -> Vec<Vec<State>> {
@@ -58,7 +62,7 @@ fn lines() -> Vec<Vec<State>> {
         .step_by(2)
         .map(|r| State::servos(f64::from(r), 0.0))
         .collect()];
-    for r in [-340, -180, 0, 90, 180, 340] {
+    for r in [-340, -180, -90, 0, 90, 180, 340] {
         out.push(
             (-90..=90)
                 .step_by(2)
@@ -67,6 +71,21 @@ fn lines() -> Vec<Vec<State>> {
         );
     }
     out
+}
+
+/// The test plans' stops off the 2° grid at tilt 0, near the range: the
+/// odd multiples of 15° and the multiples of 22.5° that are not whole
+/// degrees, from −140° to +240° (Positions Test, and the 8-, 12- and
+/// 16-stop Dynamic Poise in their forms there).
+fn off_grid() -> Vec<State> {
+    let mut tenths: Vec<i32> = (-1400..=2400)
+        .filter(|t| (t % 150 == 0 || t % 225 == 0) && t % 20 != 0)
+        .collect();
+    tenths.sort_unstable();
+    tenths.dedup();
+    (tenths.into_iter())
+        .map(|t| State::servos(f64::from(t) / 10.0, 0.0))
+        .collect()
 }
 
 /// `f` of each item, on every core; the results in the items' order.
@@ -101,9 +120,12 @@ struct Seen {
     parts: Vec<V3>,
 }
 
-/// Every line's states along the fixed path, a line to a core.
-fn solve_lines(model: &Model) -> Vec<Vec<Seen>> {
-    par_map(&lines(), |line| {
+/// Every line's states along the fixed path, a line to a core; the
+/// states off the grid come last, after the tilt-0 line, with its solver.
+fn solve_lines(model: &Model) -> (Vec<Vec<Seen>>, Vec<Seen>) {
+    let mut tasks = lines();
+    tasks[0].extend(off_grid());
+    let mut all = par_map(&tasks, |line| {
         let mut solver = Solver::new();
         (line.iter())
             .map(|s| {
@@ -116,8 +138,10 @@ fn solve_lines(model: &Model) -> Vec<Vec<Seen>> {
                     solved,
                 }
             })
-            .collect()
-    })
+            .collect::<Vec<_>>()
+    });
+    let extra = all[0].split_off(tasks[0].len() - off_grid().len());
+    (all, extra)
 }
 
 /// The state a fraction `f` of the way from `a` to `b`.
@@ -220,19 +244,30 @@ struct Edge {
     forward: Option<String>,
     backward: Option<String>,
     snap: Option<String>,
+    /// Each way, whether the continuation's word differs with crossings
+    /// of touching cables left out (`checks::word_apart`; #3183 item 5).
+    apart: [bool; 2],
 }
 
 /// Edge `a`–`b` both ways (Norm 200 on #3144, 7651424960 (a)), and its
 /// snap.
 fn edge(model: &Model, a: &Seen, b: &Seen) -> Edge {
     let way = |from: &Seen, to: &Seen| {
-        let (_, w) = checks::continued(model, &from.solved.ropes, &[to.s]).expect("a number");
-        (w != to.report.word).then(|| differ(&to.report.word, &w))
+        let (c, w) = checks::continued(model, &from.solved.ropes, &[to.s]).expect("a number");
+        let apart = (w != to.report.word)
+            && checks::word_apart(model, &c) != checks::word_apart(model, &to.solved);
+        (
+            (w != to.report.word).then(|| differ(&to.report.word, &w)),
+            apart,
+        )
     };
+    let (forward, fa) = way(a, b);
+    let (backward, ba) = way(b, a);
     Edge {
-        forward: way(a, b),
-        backward: way(b, a),
+        forward,
+        backward,
         snap: snap(a, b),
+        apart: [fa, ba],
     }
 }
 
@@ -361,6 +396,12 @@ struct Sweep {
     /// The overshoot test's failing directions at each candidate stop
     /// state (`None` where it did not run).
     over: Vec<Vec<Option<Vec<&'static str>>>>,
+    /// The test plans' stops off the grid: each state, whether it fails a
+    /// check, and its overshoot test's failing directions.
+    extra: Vec<(Seen, bool, Option<Vec<&'static str>>)>,
+    /// Each overshoot failure inside the range's reach, tested again with
+    /// touching crossings left out: (state, failing directions).
+    over_apart: Vec<(State, Vec<&'static str>)>,
 }
 
 impl Sweep {
@@ -369,7 +410,7 @@ impl Sweep {
     }
 
     fn run(model: &Model) -> Sweep {
-        let seen = solve_lines(model);
+        let (seen, extra) = solve_lines(model);
         let ids: Vec<(usize, usize)> = (seen.iter().enumerate())
             .flat_map(|(li, l)| (0..l.len()).map(move |k| (li, k)))
             .collect();
@@ -406,7 +447,10 @@ impl Sweep {
             .collect();
         let candidates: Vec<(usize, usize)> = (ids.iter())
             .copied()
-            .filter(|&(li, k)| !bad[li][k] && !band[li][k] && !reach[li][k])
+            .filter(|&(li, k)| {
+                let decided = swept(&seen[li][k], false, band[li][k], false).decided();
+                !bad[li][k] && (!band[li][k] || decided) && !reach[li][k]
+            })
             .collect();
         let tried = par_map(&candidates, |&(li, k)| {
             let x = &seen[li][k];
@@ -417,6 +461,24 @@ impl Sweep {
         for (&(li, k), dirs) in candidates.iter().zip(tried) {
             over[li][k] = Some(dirs);
         }
+        let failed: Vec<&Seen> = (ids.iter())
+            .filter(|&&(li, k)| over[li][k].as_ref().is_some_and(|d| !d.is_empty()))
+            .map(|&(li, k)| &seen[li][k])
+            .filter(|x| x.s.tilt_deg == 0.0 && (-140.0..=240.0).contains(&x.s.rotation_deg))
+            .collect();
+        let over_apart = par_map(&failed, |x| {
+            (x.s, checks::overshoot_apart(model, &x.solved))
+        });
+        let extra = par_map(&extra, |x| {
+            let o = self::own(x);
+            let fails = !x.report.can_show() || o.sens > SENSITIVITY_MM || x.report.full_reach;
+            let dirs = (!fails).then(|| checks::overshoot(model, &x.solved, &x.report.word));
+            (fails, dirs)
+        })
+        .into_iter()
+        .zip(extra)
+        .map(|((fails, dirs), x)| (x, fails, dirs))
+        .collect();
         Sweep {
             seen,
             own,
@@ -425,6 +487,8 @@ impl Sweep {
             reach,
             bad,
             over,
+            extra,
+            over_apart,
         }
     }
 }
@@ -742,6 +806,127 @@ fn write_grips(out: &mut String, w: &Sweep) {
     }
 }
 
+/// One state as `range::build` takes it.
+fn swept(x: &Seen, fault: bool, band: bool, overshoot: bool) -> range::Swept {
+    let t = Tenths::of(&x.s).expect("a number");
+    range::Swept {
+        rotation: t.rotation,
+        tilt: t.tilt,
+        fault,
+        band,
+        overshoot,
+    }
+}
+
+/// The operating range from what the sweep found.
+fn range_table(w: &Sweep) -> range::Table {
+    let lines: Vec<Vec<range::Swept>> = (w.seen.iter().enumerate())
+        .map(|(li, l)| {
+            (l.iter().enumerate())
+                .map(|(k, x)| {
+                    let fault = w.bad[li][k] || w.reach[li][k];
+                    swept(x, fault, w.band[li][k], w.stop(li, k))
+                })
+                .collect()
+        })
+        .collect();
+    let extra: Vec<range::Swept> = (w.extra.iter())
+        .map(|(x, fails, dirs)| {
+            let pass = dirs.as_ref().is_some_and(Vec::is_empty);
+            swept(x, *fails, false, pass)
+        })
+        .collect();
+    range::build(&lines, &extra)
+}
+
+/// The report's operating range.
+fn write_range(out: &mut String, w: &Sweep, t: &range::Table) {
+    let flat: Vec<i32> = t.keys().filter(|k| k.1 == 0).map(|k| k.0).collect();
+    let (lo, hi) = (flat.first().copied(), flat.last().copied());
+    let deg = |x: Option<i32>| x.map_or(f64::NAN, |v| f64::from(v) / 10.0);
+    let _ = writeln!(
+        out,
+        "operating range (#3183): {} states; rotation at tilt 0 from {}° to {}°",
+        t.len(),
+        deg(lo),
+        deg(hi)
+    );
+    for ((r, tl), e) in t {
+        if e.r#use == range::Use::Pass || e.decided {
+            let _ = writeln!(
+                out,
+                "  ({}°, {}°): {:?}{}",
+                f64::from(*r) / 10.0,
+                f64::from(*tl) / 10.0,
+                e.r#use,
+                if e.decided { ", by decision" } else { "" }
+            );
+        }
+    }
+    let mut lines = BTreeMap::new();
+    for (r, tl) in t.keys().filter(|k| k.1 != 0) {
+        let e = lines.entry(*r).or_insert((*tl, *tl));
+        e.0 = e.0.min(*tl);
+        e.1 = e.1.max(*tl);
+    }
+    for (r, (a, b)) in lines {
+        let _ = writeln!(
+            out,
+            "  tilt line at {}°: {}° to {}°",
+            f64::from(r) / 10.0,
+            f64::from(a) / 10.0,
+            f64::from(b) / 10.0
+        );
+    }
+    for (li, l) in w.edges.iter().enumerate() {
+        for (k, e) in l.iter().enumerate() {
+            let (a, b) = (&w.seen[li][k], &w.seen[li][k + 1]);
+            let decided = |x: &Seen| swept(x, false, true, false).decided();
+            if (e.forward.is_some() || e.backward.is_some()) && (decided(a) || decided(b)) {
+                let still = e.apart.iter().any(|x| *x);
+                let _ = writeln!(
+                    out,
+                    "  decided band edge {} - {}: with touching crossings left out the words {}",
+                    name(&a.s),
+                    name(&b.s),
+                    if still { "STILL DIFFER" } else { "agree" }
+                );
+            }
+        }
+    }
+    for (x, dirs) in &w.over_apart {
+        let _ = writeln!(
+            out,
+            "  overshoot failure {} with touching crossings left out: {}",
+            name(x),
+            if dirs.is_empty() {
+                "passes".to_string()
+            } else {
+                format!("fails {dirs:?}")
+            }
+        );
+    }
+    for (x, fails, dirs) in &w.extra {
+        let k = Tenths::of(&x.s).map(|v| (v.rotation, v.tilt));
+        let kept = k.is_some_and(|k| t.contains_key(&k));
+        let why = if *fails {
+            fail_line(&x.report)
+        } else {
+            format!("overshoot fails: {:?}", dirs.clone().unwrap_or_default())
+        };
+        let _ = writeln!(
+            out,
+            "  off-grid stop {}: {}",
+            name(&x.s),
+            if kept {
+                "in range".to_string()
+            } else {
+                format!("out ({why})")
+            }
+        );
+    }
+}
+
 #[test]
 #[ignore = "long (every path step of 907 states and their continuations): run with --ignored in release"]
 fn the_sweep() {
@@ -757,6 +942,8 @@ fn the_sweep() {
     write_states(&mut out, &w);
     write_bands(&mut out, &w);
     write_cables(&mut out, &w, &law, &signs);
+    let table = range_table(&w);
+    write_range(&mut out, &w, &table);
     let target =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/stand-model-sweep.txt");
     std::fs::write(&target, &out).expect("write the sweep report");
@@ -791,6 +978,19 @@ fn the_sweep() {
     assert!(
         jammed_stops.is_empty(),
         "stop states on a jam-flagged path: {jammed_stops:?}\n{out}"
+    );
+    // The operating range (Norm 200 on #3183, 7667879601): the committed
+    // table must be what this sweep finds.
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let kept = std::fs::read_to_string(dir.join("src/operating_range.txt")).unwrap_or_default();
+    if range::parse(&kept) != table {
+        let new = dir.join("../../target/operating_range.txt");
+        std::fs::write(&new, range::write(&table)).expect("write the new range table");
+    }
+    assert!(
+        range::parse(&kept) == table,
+        "src/operating_range.txt differs from the sweep's range (the new table is in \
+         target/operating_range.txt):\n{out}"
     );
     // 6 down: the rotation line's middle state.
     let six = w.seen[0]

@@ -207,6 +207,19 @@ pub fn hub_count(p: &[V3]) -> i32 {
 /// The word of `cables` at `s`, the microphone cable's run from piece
 /// `faded` on left out.
 pub fn word(cables: &Solved, o: &Obstacles, faded: usize) -> Word {
+    word_by(cables, o, faded, false)
+}
+
+/// The word with a cable-over-cable crossing counted only where the two
+/// centrelines lie more than the sum of their least half-sizes apart along
+/// the view, the cables not touching (Hugh 172 and Norm 200 on #3183,
+/// 7667874861 and 7667879601 item 5). For the report: it checks the
+/// owner's decision that the touching crossings are artefacts.
+pub fn word_apart(cables: &Solved, o: &Obstacles, faded: usize) -> Word {
+    word_by(cables, o, faded, true)
+}
+
+fn word_by(cables: &Solved, o: &Obstacles, faded: usize, apart: bool) -> Word {
     let pts = checked(cables, faded);
     let hub = hub_cut();
     let cuts = side_cuts(o);
@@ -232,7 +245,7 @@ pub fn word(cables: &Solved, o: &Obstacles, faded: usize) -> Word {
         let mut words: Vec<String> = (sides.iter())
             .map(|(n, s)| format!("{n}{}", if *s > 0 { '+' } else { '-' }))
             .collect();
-        words.extend(over(p, &pts, ci, &cables.ropes.0));
+        words.extend(over(p, &pts, ci, &cables.ropes.0, apart));
         out.push(CableWord {
             hub: count,
             sides: words,
@@ -244,9 +257,20 @@ pub fn word(cables: &Solved, o: &Obstacles, faded: usize) -> Word {
 /// Where cable `ci` crosses each later cable, seen along the rotation axis
 /// (world y): the other cable's name, and whether `ci` is in front (nearer
 /// the user, smaller y) or behind.
-fn over(p: &[V3], pts: &[&[V3]], ci: usize, all: &[(Which, crate::cables::Rope)]) -> Vec<String> {
+fn over(
+    p: &[V3],
+    pts: &[&[V3]],
+    ci: usize,
+    all: &[(Which, crate::cables::Rope)],
+    apart: bool,
+) -> Vec<String> {
+    let least = |w: Which| {
+        let m = w.make();
+        if m.flat { m.thick } else { m.width }
+    } / 2.0;
     let mut out = Vec::new();
     for (oi, q) in pts.iter().enumerate().skip(ci + 1) {
+        let touch = least(all[ci].0) + least(all[oi].0);
         for j in 0..p.len() - 1 {
             for k in 0..q.len() - 1 {
                 let (a, b, c, d) = (p[j], p[j + 1], q[k], q[k + 1]);
@@ -261,6 +285,9 @@ fn over(p: &[V3], pts: &[&[V3]], ci: usize, all: &[(Which, crate::cables::Rope)]
                 }
                 let ya = a[1] + (b[1] - a[1]) * u;
                 let yc = c[1] + (d[1] - c[1]) * v;
+                if apart && (ya - yc).abs() <= touch {
+                    continue;
+                }
                 let side = if ya < yc { "front" } else { "behind" };
                 out.push(format!("{} {side}", all[oi].0.name()));
             }

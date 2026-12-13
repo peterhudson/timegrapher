@@ -122,11 +122,12 @@ impl Report {
     }
 
     /// Whether the person may be asked to confirm the stand against this
-    /// state's model: it can be shown, and its path never took the tilt
-    /// cable to full reach. A stop state needs this too (and no band, and
-    /// the overshoot test).
-    pub fn can_confirm(&self) -> bool {
-        self.can_show() && !self.full_reach
+    /// state's model: it can be shown, its path never took the tilt cable
+    /// to full reach, and `s` is in the operating range
+    /// ([`crate::range::in_operating_range`]), the same decision the
+    /// planner and park use.
+    pub fn can_confirm(&self, s: &State) -> bool {
+        self.can_show() && !self.full_reach && crate::range::in_operating_range(s)
     }
 }
 
@@ -280,6 +281,41 @@ pub fn continued(model: &Model, from: &Ropes, path: &[State]) -> Option<(Solved,
     Some((solved, word))
 }
 
+/// The word of `solved` by [`topology::word_apart`]: cable-over-cable
+/// crossings counted only where the cables don't touch. For the sweep's
+/// report on the owner's artefact decision (#3183).
+pub fn word_apart(model: &Model, solved: &Solved) -> Word {
+    let s = solved.at.state();
+    let mic = &solved.ropes.rope(Which::Microphone).shape.p;
+    let faded = topology::faded_from(model, &s, mic);
+    topology::word_apart(solved, &obstacles(&s), faded)
+}
+
+/// The overshoot test's failing directions as [`overshoot`] finds them,
+/// with every word taken by [`word_apart`].
+pub fn overshoot_apart(model: &Model, at: &Solved) -> Vec<&'static str> {
+    let s = at.at.state();
+    let word = word_apart(model, at);
+    let d = OVERSHOOT_DEG;
+    let past = |dr: f64, dt: f64| State {
+        rotation_deg: s.rotation_deg + dr,
+        tilt_deg: s.tilt_deg + dt,
+        ..s
+    };
+    [
+        ("rotation +", past(d, 0.0)),
+        ("rotation -", past(-d, 0.0)),
+        ("tilt +", past(0.0, d)),
+        ("tilt -", past(0.0, -d)),
+    ]
+    .into_iter()
+    .filter(|(_, p)| {
+        continued(model, &at.ropes, &[*p, s]).is_none_or(|(c, _)| word_apart(model, &c) != word)
+    })
+    .map(|(name, _)| name)
+    .collect()
+}
+
 /// The overshoot test's excursion, degrees (Hugh 172 on #3144,
 /// 7651446417, item 3; the method, Norm 200, 7651451279, item 3).
 pub const OVERSHOOT_DEG: f64 = 2.0;
@@ -336,14 +372,14 @@ mod tests {
     #[test]
     fn full_reach_is_shown_amber_and_never_confirmed() {
         let fine = passing();
-        assert!(fine.can_show() && fine.can_confirm());
+        assert!(fine.can_show() && fine.can_confirm(&State::SIX_DOWN));
         assert!(Which::ALL.iter().all(|w| !fine.cable_amber(*w)));
         let taut = Report {
             full_reach: true,
             ..passing()
         };
         assert!(taut.can_show());
-        assert!(!taut.can_confirm());
+        assert!(!taut.can_confirm(&State::SIX_DOWN));
         for w in Which::ALL {
             assert_eq!(taut.cable_amber(w), w == Which::Tilt, "{w:?}");
         }

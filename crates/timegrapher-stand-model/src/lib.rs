@@ -4,8 +4,10 @@
 //! and the blog are this crate built for wasm, so all three show the same
 //! pixels for the same state, view and size.
 //!
-//! The crate takes a held state and returns a picture. It decides nothing
-//! about the stand: core holds the state.
+//! The crate takes a held state and returns a picture. Core holds the
+//! state; the one thing the crate decides is where the stand may stop
+//! ([`range::in_operating_range`], from the sweep's stop states), so the
+//! confirm check, the planner and park share it.
 //!
 //! **Same bits everywhere** (Norm 200, Q4): no dependency but the pinned
 //! `libm`; no platform maths (the crate's `clippy.toml` refuses it); no
@@ -34,6 +36,7 @@ mod integral;
 mod pair;
 pub mod parts;
 pub mod pose;
+pub mod range;
 pub mod raster;
 pub mod rest;
 pub mod sha256;
@@ -43,7 +46,7 @@ pub mod topology;
 mod wasm;
 
 pub use cables::Obstacles;
-pub use cables::{Solved, Solver, Which};
+pub use cables::{Solved, Solver, Tenths, Which};
 pub use checks::Report;
 pub use parts::Model;
 pub use pose::State;
@@ -112,6 +115,10 @@ pub fn posed_cables(cables: &Solved, report: &Report) -> Vec<Painted> {
 pub struct Scene {
     pub model: Model,
     pub solver: Solver,
+    /// The last held state drawn, its checks and its posed triangles: a
+    /// view or size change at the same held state only rasterises again,
+    /// and never re-solves or re-checks (#3183 item 3).
+    posed: Option<(Tenths, Report, Vec<Painted>)>,
 }
 
 /// A drawn state: its pixels (RGBA, row by row) and the cables' checks.
@@ -134,6 +141,7 @@ impl Scene {
         Scene {
             model: Model::reference(),
             solver: Solver::new(),
+            posed: None,
         }
     }
 
@@ -149,12 +157,18 @@ impl Scene {
         height: usize,
         ground: &Ground,
     ) -> Option<Picture> {
-        let solved = self.solver.at(s)?.clone();
-        let held = solved.at.state();
-        let report = checks::check(&self.model, &solved);
-        let mut tris = posed_parts(&self.model, &held);
-        tris.extend(posed_cables(&solved, &report));
-        let rgba = raster::draw(&tris, view, width, height, ground);
+        let at = Tenths::of(s)?;
+        if self.posed.as_ref().is_none_or(|(was, _, _)| *was != at) {
+            let solved = self.solver.at(s)?.clone();
+            let held = solved.at.state();
+            let report = checks::check(&self.model, &solved);
+            let mut tris = posed_parts(&self.model, &held);
+            tris.extend(posed_cables(&solved, &report));
+            self.posed = Some((at, report, tris));
+        }
+        let (_, report, tris) = self.posed.as_ref()?;
+        let report = report.clone();
+        let rgba = raster::draw(tris, view, width, height, ground);
         Some(Picture {
             width: width.max(2),
             height: height.max(2),

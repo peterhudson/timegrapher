@@ -68,3 +68,25 @@ fn the_manual_joints_move_only_the_parts_on_them() {
         i += n;
     }
 }
+
+/// A camera change at the same held state only rasterises again: the
+/// picture equals a fresh scene's, and takes a small share of the time a
+/// solve and its checks take (#3183 item 3; about 4 s against 30 ms).
+#[test]
+fn a_camera_change_never_re_solves() {
+    let s = State::SIX_DOWN;
+    let mut scene = Scene::new();
+    let t0 = std::time::Instant::now();
+    let behind = scene.draw(&s, &View::from_behind(), 160, 120, &GOLDEN_GROUND);
+    let first = t0.elapsed();
+    let t1 = std::time::Instant::now();
+    let front = scene.draw(&s, &View::from_the_front(), 160, 120, &GOLDEN_GROUND);
+    let second = t1.elapsed();
+    let fresh = Scene::new().draw(&s, &View::from_the_front(), 160, 120, &GOLDEN_GROUND);
+    assert!(behind.is_some());
+    assert_eq!(front, fresh);
+    assert!(
+        second * 10 < first,
+        "the second view took {second:?}, the first {first:?}"
+    );
+}
