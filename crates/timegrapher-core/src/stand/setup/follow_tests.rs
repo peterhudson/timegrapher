@@ -1431,8 +1431,9 @@ fn a_move_whose_following_lapses_stays_kept_under_way() {
     let bus = released_at_120(&p);
     let mut bench = opened_after(&bus, &p, 10.0);
     assert!(rotation_deg(&bench, &p).is_some(), "carried");
-    // The first pause after the goal write wakes late.
-    bench.controller().wake_late(Duration::from_millis(210));
+    // The first wake comes at 180 ms, after the tracking limit but
+    // with room for another reply before a stall (#3142).
+    bench.controller().wake_late(Duration::from_millis(160));
     bench
         .move_to(
             crate::stand::bench::Target::Angles {
@@ -1546,7 +1547,7 @@ fn a_lapse_with_a_confirm_asked_refuses_the_move() {
 }
 
 /// Test (c): following of the rotation lapses while the tilt goes level
-/// (a pause woken 210 ms late): the rotation isn't driven, the tilt is kept
+/// (a pause woken 160 ms late): the rotation isn't driven, the tilt is kept
 /// where it ended, level, and the refusal says so.
 #[test]
 fn a_lapse_on_the_tilts_level_leg_stops_before_the_rotation() {
@@ -1555,7 +1556,7 @@ fn a_lapse_on_the_tilts_level_leg_stops_before_the_rotation() {
     let mut bench = opened_after(&bus, &p, 10.0);
     guarded_move(&mut bench, Some(30.0), 120.0).unwrap();
     let before = raws(&bus);
-    bench.controller().wake_late(Duration::from_millis(210));
+    bench.controller().wake_late(Duration::from_millis(160));
     let e = guarded_move(&mut bench, Some(30.0), 110.0).unwrap_err();
     assert!(
         e.starts_with(
@@ -1652,7 +1653,7 @@ fn a_lapse_on_the_rotations_own_leg_still_ends_the_tilts() {
     let p = scratch("lapse-own-leg");
     let bus = released_at_120(&p);
     let mut bench = opened_after(&bus, &p, 10.0);
-    bench.controller().wake_late(Duration::from_millis(210));
+    bench.controller().wake_late(Duration::from_millis(160));
     guarded_move(&mut bench, Some(30.0), 110.0).unwrap();
     let t = kept(&p).tilt;
     let tilt = t.angle_of(t.wind_counts.unwrap()).unwrap();
