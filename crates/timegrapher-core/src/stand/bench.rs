@@ -900,10 +900,17 @@ impl Bench {
         let (role, axis) = self.axis(id);
         let moved = mv.travel_counts != 0;
         let to_raw = if moved {
-            self.before_move(id, mv.travel_counts)?;
-            let ran = self.ctl.run(id, mv, pace).map_err(control);
-            self.after_move(id)?;
-            ran?
+            match (self.guarded, role, axis, pace) {
+                (true, Some(Role::Rotation), Some(a), Pace::Top) => {
+                    self.tracked_jog(id, &a, from_raw, mv)?
+                }
+                _ => {
+                    self.before_move(id, mv.travel_counts)?;
+                    let ran = self.ctl.run(id, mv, pace).map_err(control);
+                    self.after_move(id)?;
+                    ran?
+                }
+            }
         } else {
             from_raw
         };
@@ -920,6 +927,41 @@ impl Bench {
             angle_deg,
             moved,
         })
+    }
+
+    /// Ordinary jogs use the same whole turn at planning, each powered
+    /// write and the final reading. A guarded recovery step with unknown
+    /// wind uses the existing stall and step limits instead.
+    fn tracked_jog(&mut self, id: u8, axis: &Axis, raw: u16, mv: &Move) -> Result<u16, String> {
+        let refused = |bench: &Self| {
+            unfollowed_words(false, bench.guard(id), "The cable wind is known again.")
+        };
+        let Some(mut bound) = self.tracking(id, axis) else {
+            self.unfollowed_refused(id)?;
+            return Err(refused(self));
+        };
+        bound.returning_from = self
+            .wind(id)
+            .map(i64::from)
+            .filter(|&c| axis.returning(c, raw, mv));
+        bound.check_turn(&self.ctl).map_err(control)?;
+        if !self.before_move_as(id, mv.travel_counts, true)? {
+            self.unfollowed_refused(id)?;
+            return Err(refused(self));
+        }
+        let ran = self.ctl.run_held(id, mv, Pace::Top, Some(bound));
+        if matches!(ran, Err(ControlError::Bus(super::feetech::Error::NotSent))) {
+            self.unfollowed_refused(id)?;
+            return Err(refused(self));
+        }
+        let result = ran.and_then(|(_, end)| {
+            if !bound.reading_inside(&self.ctl)? {
+                return Err(ControlError::WrongTurn);
+            }
+            Ok(end)
+        });
+        self.after_move(id)?;
+        result.map_err(control)
     }
 
     fn moved(&self, position: Option<Position>, wiggles: u32, moves: Vec<MoveRow>) -> Moved {
@@ -1259,10 +1301,17 @@ impl Bench {
         // #3176). A lapse since the guard refuses the lot, nothing moved.
         let turns = (stand.axis(Role::Rotation).plan(raws[1], to.rotation_deg))
             .is_ok_and(|mv| !turn::there(&mv));
-        let guard = match (self.guarded, turns, self.wind_epoch(ids.rotation)) {
+        let tracking = self.tracking(ids.rotation, stand.axis(Role::Rotation));
+        if let Some(bound) = tracking {
+            if let Err(e) = bound.check_turn(&self.ctl) {
+                let _ = self.ctl.torque_off(&[ids.tilt, ids.rotation]);
+                return Ok(Err(e.into()));
+            }
+        }
+        let guard = match (self.guarded, turns, tracking) {
             (false, _, _) => None,
-            (true, false, epoch) => Some(turn::Rotation::Stay(epoch)),
-            (true, true, Some(epoch)) => Some(turn::Rotation::Turn(epoch)),
+            (true, false, bound) => Some(turn::Rotation::Stay(bound)),
+            (true, true, Some(bound)) => Some(turn::Rotation::Turn(bound)),
             (true, true, None) => {
                 self.unfollowed_refused(ids.rotation)?;
                 return Ok(Err(Refused::Unfollowed { tilt_moved: false }));

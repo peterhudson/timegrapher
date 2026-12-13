@@ -551,6 +551,9 @@ timegrapher stand wiggle --id 2 --times 3    a few degrees and back, to see or h
 A completed move ends with the torque off. Ask the person before any
 action that moves a stand. A watch is on it. A move refused before
 either servo is driven exits 1 and moves nothing. The message says why.
+The tracked rotation includes complete turns. A single raw count can
+mean either +270° or −90°. A refusal about the tracked rotation or a
+reading that changed too fast leaves the position unverified.
 If a servo reads in the gap between its limits, jog it back toward the
 limit the message names. A move stopped part way also exits 1. If a
 servo missed where it was sent, the tilt wasn't level or the stand

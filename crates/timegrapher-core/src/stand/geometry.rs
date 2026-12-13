@@ -322,7 +322,7 @@ impl Axis {
             (self.direction.sign() * (i32::from(raw) - i32::from(self.zero))).rem_euclid(turn);
         let low = self.limits.low_deg - EDGE_SLACK_DEG;
         let deg = low + (deg_of(f64::from(from_zero)) - low).rem_euclid(DEG_PER_TURN);
-        if deg <= self.limits.high_deg + EDGE_SLACK_DEG {
+        if self.inside(deg) {
             Reading::Inside { deg }
         } else {
             Reading::Outside {
@@ -330,6 +330,46 @@ impl Axis {
                 short_of_low_deg: self.limits.low_deg + DEG_PER_TURN - deg,
             }
         }
+    }
+
+    /// Geometry places an encoder count modulo one turn. A cable wind
+    /// already includes its turns, so compare it directly with the same
+    /// end stops and rounding allowance.
+    pub(super) fn wind_inside(&self, counts: i64, returning_from: Option<i64>) -> bool {
+        let deg = self.wind_degrees(counts);
+        self.inside(deg)
+            || returning_from.is_some_and(|start| {
+                let from = self.wind_degrees(start);
+                (self.limits.high_deg..=from).contains(&deg)
+                    || (from..=self.limits.low_deg).contains(&deg)
+            })
+    }
+
+    fn wind_degrees(&self, counts: i64) -> f64 {
+        deg_of(counts as f64) * f64::from(self.direction.sign())
+    }
+
+    /// A setup jog may already be in the encoder gap. Permit only
+    /// the return toward the actual adjacent limit. The same raw
+    /// count on another turn must never open up a longer path.
+    pub(super) fn returning(&self, counts: i64, raw: u16, mv: &Move) -> bool {
+        let Reading::Outside {
+            past_high_deg,
+            short_of_low_deg,
+        } = self.reading(raw)
+        else {
+            return false;
+        };
+        let deg = self.wind_degrees(counts);
+        let signed = self.direction.sign() * mv.travel_counts;
+        let l = self.limits;
+        (signed < 0 && (deg - l.high_deg - past_high_deg).abs() <= EDGE_SLACK_DEG)
+            || (signed > 0 && (l.low_deg - deg - short_of_low_deg).abs() <= EDGE_SLACK_DEG)
+    }
+
+    fn inside(&self, deg: f64) -> bool {
+        (self.limits.low_deg - EDGE_SLACK_DEG..=self.limits.high_deg + EDGE_SLACK_DEG)
+            .contains(&deg)
     }
 
     /// The raw count at angle `deg`.

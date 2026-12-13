@@ -142,6 +142,9 @@ impl From<Duration> for Stamp {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Follower {
     last_raw: u16,
+    /// Keep following from the last good sample after a bad one, but
+    /// do not use the rejected sample as the start of a move or reading.
+    dropped: bool,
     last_good: Duration,
     /// The wall-clock time of the last good read.
     last_wall: Duration,
@@ -157,12 +160,18 @@ impl Follower {
         let t = t.into();
         Follower {
             last_raw: raw,
+            dropped: false,
             last_good: t.mono,
             last_wall: t.wall,
             counts: i64::from(raw),
             epoch: 0,
             lost: false,
         }
+    }
+
+    /// Did the most recent sample fail the speed bound?
+    pub(super) fn dropped(&self) -> bool {
+        self.dropped
     }
 
     /// Which run of following this is: it moves on whenever following was
@@ -198,6 +207,7 @@ impl Follower {
         if self.lapsed(t) || self.last_raw != raw {
             self.restart(raw, t);
         }
+        self.dropped = false;
     }
 
     fn restart(&mut self, raw: u16, t: Stamp) -> Read {
@@ -211,6 +221,7 @@ impl Follower {
     fn keep(&mut self, step: i32, raw: u16, t: Stamp) -> Read {
         self.counts += i64::from(step);
         self.last_raw = raw;
+        self.dropped = false;
         self.last_good = t.mono;
         self.last_wall = t.wall;
         Read::Followed(step)
@@ -224,6 +235,7 @@ impl Follower {
         }
         let step = nearest_step(raw, self.last_raw);
         if f64::from(step.abs()) > most_counts(t.mono.saturating_sub(self.last_good)) {
+            self.dropped = true;
             return Read::Dropped;
         }
         self.keep(step, raw, t)

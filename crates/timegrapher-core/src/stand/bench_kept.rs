@@ -185,11 +185,24 @@ impl Bench {
         self.followed_from(&self.wound, id)
     }
 
-    /// The epoch the servo on `id` is followed in from a known cable
-    /// wind, while it is ([`Bench::wind`]).
-    pub(super) fn wind_epoch(&self, id: u8) -> Option<u32> {
+    /// Bind a guarded move to this zero, including complete turns.
+    pub(in crate::stand) fn tracking(
+        &self,
+        id: u8,
+        axis: &Axis,
+    ) -> Option<super::super::controller::Tracking> {
+        if !self.guarded {
+            return None;
+        }
         self.wind(id)?;
-        self.wound.iter().find(|w| w.id == id).map(|w| w.epoch)
+        let w = self.wound.iter().find(|w| w.id == id)?;
+        Some(super::super::controller::Tracking {
+            rotation: id,
+            epoch: w.epoch,
+            base: w.base,
+            axis: *axis,
+            returning_from: None,
+        })
     }
 
     /// A guarded move of the stand with rotation `id` was refused before

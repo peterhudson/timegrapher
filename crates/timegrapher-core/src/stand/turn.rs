@@ -354,7 +354,7 @@ pub struct Turner {
     rotation_id: u8,
     /// The stop the stand last turned the watch to, and the angles that
     /// hold it there inside the limits.
-    at: Option<(Stop, Angles)>,
+    at: Option<(Stop, Angles, Option<Tracking>)>,
     /// Set while a reading is taken.
     reading: Option<Start>,
     /// How the user names positions, for the words of a refusal.
@@ -495,12 +495,20 @@ impl Turner {
             return Err(TurnError::Reading);
         }
         self.at = None;
-        let turned = self.legs(stop);
+        let bound = self
+            .bench
+            .tracking(self.rotation_id, self.stand.axis(Role::Rotation));
+        let turned = self.legs(stop).and_then(|arrived| {
+            if let Some(t) = bound {
+                t.check_turn(self.bench.controller())?;
+            }
+            Ok(arrived)
+        });
         if turned.is_err() {
             let _ = self.bench.controller().release();
         }
         let (angles, planned) = turned?;
-        self.at = Some((stop.clone(), planned));
+        self.at = Some((stop.clone(), planned, bound));
         Ok(Arrived {
             position: stop.clone(),
             angles,
@@ -628,7 +636,7 @@ impl Turner {
     /// the angles that hold it there (Norm 200 on #3182): otherwise no
     /// reading is kept against a position the stand isn't at.
     pub(crate) fn begin_reading(&mut self) -> Result<(), TurnError> {
-        let Some((_, planned)) = self.at.clone() else {
+        let Some((_, planned, bound)) = self.at.clone() else {
             return Err(TurnError::NoReading);
         };
         if self.reading.is_some() {
@@ -638,6 +646,11 @@ impl Turner {
             tilt: self.bench.controller().read(self.tilt_id)?,
             rotation: self.bench.controller().read(self.rotation_id)?,
         };
+        if let Some(t) = bound {
+            if !t.reading_inside(self.bench.controller())? {
+                return Err(ControlError::WrongTurn.into());
+            }
+        }
         for (role, raw, goal_deg) in [
             (Role::Tilt, start.tilt, planned.tilt_deg),
             (Role::Rotation, start.rotation, planned.rotation_deg),
@@ -660,23 +673,29 @@ impl Turner {
     /// moved since it started is given, with the flag. The stand may move
     /// again after, whether or not the read-back worked.
     pub(crate) fn end_reading(&mut self) -> Result<ReadBack, TurnError> {
-        let (Some(start), Some((position, planned))) = (self.reading.take(), self.at.clone())
+        let (Some(start), Some((position, planned, bound))) =
+            (self.reading.take(), self.at.clone())
         else {
             return Err(TurnError::NoReading);
         };
         let tilt = self.bench.controller().read(self.tilt_id)?;
         let rotation = self.bench.controller().read(self.rotation_id)?;
+        let same_turn = match bound {
+            None => true,
+            Some(t) => t.reading_inside(self.bench.controller())?,
+        };
         let tilt_axis = self.stand.axis(Role::Tilt);
         let rot_axis = self.stand.axis(Role::Rotation);
         // Against the planned angles, not only the start (Norm 200 on #3182).
         let off = |axis: &Axis, raw: u16, deg: f64| inside(axis, raw).map(|d| (d - deg).abs());
         let off_plan_deg = off(tilt_axis, tilt, planned.tilt_deg)
+            .filter(|_| same_turn)
             .zip(off(rot_axis, rotation, planned.rotation_deg))
             .map(|(t, r)| t.max(r));
         Ok(ReadBack {
             position,
             tilt_moved_deg: moved(tilt_axis, start.tilt, tilt),
-            rotation_moved_deg: moved(rot_axis, start.rotation, rotation),
+            rotation_moved_deg: moved(rot_axis, start.rotation, rotation).filter(|_| same_turn),
             off_plan_deg,
         })
     }
@@ -860,8 +879,8 @@ impl From<ControlError> for Refused {
 /// must never turn it into an unguarded rotation.
 #[derive(Clone, Copy)]
 pub(super) enum Rotation {
-    Stay(Option<u32>),
-    Turn(u32),
+    Stay(Option<Tracking>),
+    Turn(Tracking),
 }
 
 /// Bind the actual rotation leg to the way kept for it, before either
@@ -869,24 +888,14 @@ pub(super) enum Rotation {
 fn rotation_tracking(
     guard: Option<Rotation>,
     ctl: &Controller,
-    id: u8,
     at_deg: Option<f64>,
     goal_deg: f64,
 ) -> Result<Option<Tracking>, Refused> {
     match guard {
         None => Ok(None),
-        Some(Rotation::Turn(epoch)) => Ok(Some(Tracking {
-            rotation: id,
-            epoch,
-        })),
-        Some(Rotation::Stay(epoch)) => {
-            if !epoch.is_some_and(|epoch| {
-                Tracking {
-                    rotation: id,
-                    epoch,
-                }
-                .current(ctl)
-            }) {
+        Some(Rotation::Turn(bound)) => Ok(Some(bound)),
+        Some(Rotation::Stay(bound)) => {
+            if !bound.is_some_and(|t| t.current(ctl)) {
                 return Err(Refused::Unfollowed { tilt_moved: false });
             }
             Err(Refused::Missed(Miss {
@@ -952,19 +961,21 @@ pub(super) fn ordered_move(
             ));
         }
     }
+    let bound = match guard {
+        Some(Rotation::Turn(t)) => Some(t),
+        Some(Rotation::Stay(t)) => t,
+        None => None,
+    };
+    if let Some(t) = bound {
+        t.check_turn(ctl)?;
+    }
     let rot_mv = plan(rot_axis, rot_raw, to.rotation_deg)?;
     let mut steps: Vec<(Role, f64)> = Vec::new();
     let mut tracking = None;
     if there(&rot_mv) {
         plan(tilt_axis, tilt_raw, to.tilt_deg)?;
     } else {
-        tracking = rotation_tracking(
-            guard,
-            ctl,
-            ids.rotation,
-            inside(rot_axis, rot_raw),
-            rot_mv.to_deg,
-        )?;
+        tracking = rotation_tracking(guard, ctl, inside(rot_axis, rot_raw), rot_mv.to_deg)?;
         let level = plan(tilt_axis, tilt_raw, 0.0)?;
         plan(tilt_axis, level.goal, to.tilt_deg)?;
         steps.push((Role::Tilt, 0.0));
@@ -994,6 +1005,9 @@ pub(super) fn ordered_move(
         let unfollowed = || Refused::Unfollowed {
             tilt_moved: legs.iter().any(|l| l.driven),
         };
+        if let Some(t) = bound {
+            t.check_turn(ctl)?;
+        }
         let to_raw = if driven {
             if tracking.is_some_and(|t| !t.current(ctl)) {
                 return Err(unfollowed());
@@ -1012,6 +1026,9 @@ pub(super) fn ordered_move(
         } else {
             from_raw
         };
+        if let Some(t) = bound {
+            t.check_turn(ctl)?;
+        }
         if role == Role::Rotation {
             tracking = None;
         }

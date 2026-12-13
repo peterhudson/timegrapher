@@ -833,6 +833,14 @@ question that came back. It isn't a fault. The tilt winds no cable round a part:
 inside its limits places it, it is never asked about, and it jogs and
 wiggles as ever.
 
+The rotation's tracked angle includes complete turns. For example,
++270° and −90° give the same raw count. A guarded move needs the
+tracked turn inside the stand's limits. A jog from the adjacent gap
+can go back toward its own limit. A reading that changes too fast to
+follow cannot establish the starting position or verify arrival.
+A refusal or an unanswered command leaves the requested position
+unverified.
+
 - `read`: the servos on the IDs given (`--id`, repeatable; every one
   given must answer, or the read is refused), else each answering on 0 to 20, or 0 to 253 with `--all-ids` (about 25 s on a real
   bus). Its raw count, torque, fault bits, and for a servo in a stand its
