@@ -1053,14 +1053,7 @@ impl TimegrapherApp {
         let Some(mut test) = self.bench.test.guided.take() else {
             return;
         };
-        // Typed angles the stand can no longer turn the watch to: not
-        // by hand either, so no going on to them (Hugh 180).
-        let stand_only = match action {
-            guided::Action::Next => test.stand_only(test.step + 1),
-            guided::Action::Resume => test.began_s().is_none() && test.stand_only(test.step),
-            _ => false,
-        };
-        if stand_only {
+        if !test.can_act(action) {
             self.bench.test.guided = Some(test);
             return;
         }
@@ -1081,6 +1074,10 @@ impl TimegrapherApp {
             }
             guided::Action::Redo => test.redo(now),
             guided::Action::Pause => test.pause(now),
+            guided::Action::Resume if test.retry_on_stand() => {
+                self.bench.test.guided = Some(test);
+                return self.stand_begins_test();
+            }
             guided::Action::Resume => test.resume(now),
             guided::Action::ClearEarlier => {}
         }

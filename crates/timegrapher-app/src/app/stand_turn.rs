@@ -336,26 +336,33 @@ impl TimegrapherApp {
         order_refusal(id, order, self.position_names)
     }
 
-    /// The guided test just begun on this bench: with a stand picked for
-    /// its station, the stand opens and turns the watch to the first
-    /// position, and the test waits for it. Not the Complication Test,
-    /// which stays in one position.
+    /// Open the station's stand and turn the watch to the first step or
+    /// back to a paused step after a reading was refused. A retry can
+    /// only use the stand this test started on.
     pub(super) fn stand_begins_test(&mut self) {
-        let Some(id) = (self.stations.get(self.bench.station)).and_then(|s| s.stand.clone()) else {
-            return;
-        };
+        let station = self.bench.station;
+        let stand = self
+            .stations
+            .get(station)
+            .and_then(|s| s.stand.clone())
+            .map(|id| (station, id));
         let Some(test) = self.bench.test.guided.as_mut() else {
             return;
         };
+        if test.retry_on_stand() && test.stand != stand {
+            test.stand = None;
+            return;
+        }
+        let Some((_, id)) = stand else { return };
         if test.kind == guided::Kind::Complication {
             return;
         }
+        test.stand = Some((station, id.clone()));
         applog::info(&format!("stand turns the test's watch: {}", id.detail()));
         self.test_stand_turns(TestStand::open(id, self.position_names));
     }
 
-    /// `stand` turns the watch to the first stop of the test just begun,
-    /// which waits for it.
+    /// `stand` turns the watch to this step's stop. The test waits for it.
     fn test_stand_turns(&mut self, stand: TestStand) {
         let Some(test) = self.bench.test.guided.as_mut() else {
             return;
@@ -454,10 +461,10 @@ impl TimegrapherApp {
     /// Core refused to start the reading at `now`: the stand isn't at the
     /// position. It stops as after a failed turn, and the step's
     /// measurement is given up (Pause), so no row or Average takes it;
-    /// Resume settles the step again (Norm 212 on #3185).
+    /// Resume repeats the turn and arrival check (#3144, 7677382311).
     fn stand_not_at_position(&mut self, why: String, now: Option<f64>) {
-        self.stand_failed(why, now);
-        if let (Some(test), Some(now)) = (self.bench.test.guided.as_mut(), now) {
+        if let (Some(test), Some(now)) = (self.stand_stopped(why), now) {
+            test.stand_moving = false;
             test.pause(now);
         }
     }
@@ -472,6 +479,13 @@ impl TimegrapherApp {
         if !std::mem::take(&mut test.stand_moving) {
             return;
         }
+        if test.retry_on_stand() {
+            if let Some(now) = now {
+                test.stand_fault = None;
+                self.apply_guided_action(guided::Action::Resume, now);
+            }
+            return;
+        }
         let measured = test.stretches().len() > test.step;
         if let (true, Some(now)) = (measured, now) {
             self.apply_guided_action(guided::Action::Next, now);
@@ -482,19 +496,26 @@ impl TimegrapherApp {
     /// is off. A failed turn leaves the test to be stopped, saying why.
     /// One not yet begun waits paused.
     fn stand_failed(&mut self, why: String, now: Option<f64>) {
-        applog::info(&format!("stand stopped turning the test's watch: {why}"));
-        if let Some(s) = self.bench.test.stand.as_mut() {
-            s.let_go();
-        }
-        let Some(test) = self.bench.test.guided.as_mut() else {
+        let Some(test) = self.stand_stopped(why) else {
             return;
         };
-        test.stand_fault = Some(why);
+        test.stand = None;
         let moving = std::mem::take(&mut test.stand_moving);
         let begun = test.began_s().is_some();
         if let (true, false, Some(now)) = (moving, begun, now) {
             test.pause(now);
         }
+    }
+
+    /// Let go of the controller and keep the reason on the step panel.
+    fn stand_stopped(&mut self, why: String) -> Option<&mut guided::Test> {
+        applog::info(&format!("stand stopped turning the test's watch: {why}"));
+        if let Some(s) = self.bench.test.stand.as_mut() {
+            s.let_go();
+        }
+        let test = self.bench.test.guided.as_mut()?;
+        test.stand_fault = Some(why);
+        Some(test)
     }
 }
 

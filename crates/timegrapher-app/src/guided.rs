@@ -44,6 +44,7 @@ use timegrapher_core::library::TakeTest;
 use timegrapher_core::poise_picture::AVERAGE;
 use timegrapher_core::reading_text::WindHours;
 use timegrapher_core::session::{self, FigureSes, Measurement, Reading, SourcedFigures};
+use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::steadiness::SeriesKind;
 use timegrapher_core::stop::{self, Stop};
 use timegrapher_core::stream::BeatLog;
@@ -526,8 +527,10 @@ pub struct Test {
     /// (#3030, S9b): the test waits, in [`Phase::Moving`]. The app's to
     /// set and clear.
     pub stand_moving: bool,
-    /// Why the station's stand stopped turning the watch for this test,
-    /// in words: the watch is turned by hand from then on.
+    /// The station and stand that began this test. A failed turn ends
+    /// the stand's part. A refused reading keeps it for a powered retry.
+    pub(crate) stand: Option<(usize, StandId)>,
+    /// Why the station's stand stopped turning the watch for this test.
     pub stand_fault: Option<String>,
     /// Core's note on each step's reading the stand moved during, by
     /// step (#3030: a reading is flagged when a servo moved more than 1°).
@@ -592,6 +595,7 @@ impl Test {
             names: Default::default(),
             take_carries_on: false,
             stand_moving: false,
+            stand: None,
             stand_fault: None,
             stand_notes: Vec::new(),
         }
@@ -777,6 +781,27 @@ impl Test {
         self.stand_fault.is_some() && self.order().get(i).is_some()
     }
 
+    /// A reading refused at its start leaves the same stand to try
+    /// that step again (#3144, 7677382311).
+    pub(crate) fn retry_on_stand(&self) -> bool {
+        self.stand_fault.is_some() && self.stand.is_some()
+    }
+
+    /// The buttons and their actions agree. No Restart or hand turn
+    /// after a powered turn failed (#3144, 7676648348 item 4).
+    pub(crate) fn can_act(&self, action: Action) -> bool {
+        if self.stand_moving {
+            return false;
+        }
+        match action {
+            Action::Resume => {
+                self.paused.is_some() && (self.stand_fault.is_none() || self.retry_on_stand())
+            }
+            Action::Next | Action::Redo | Action::Pause => self.stand_fault.is_none(),
+            Action::ClearEarlier => true,
+        }
+    }
+
     /// The hover on a Start or Resume greyed by [`Self::stand_only`] at
     /// step `i`.
     pub(crate) fn stand_only_hint(&self, i: usize) -> &'static str {
@@ -914,14 +939,13 @@ impl Test {
         if self.readings.is_some() {
             return Phase::Finished;
         }
-        if self.paused.is_some() {
-            return Phase::Paused;
-        }
         // The stand turns the watch: to the first position before the test
-        // begins (its settle starts once it is there), or on from one
-        // measured.
+        // begins, back to a paused step for Resume, or on from one measured.
         if self.stand_moving && (self.start.is_none() || self.spans.len() > self.step) {
             return Phase::Moving;
+        }
+        if self.paused.is_some() {
+            return Phase::Paused;
         }
         let start = *self.start.get_or_insert(now);
         self.began.get_or_insert(start);
@@ -976,7 +1000,7 @@ impl Test {
     /// On to the next position, from `now`. Returns it, or None after the
     /// last, when the readings are to be made.
     pub fn advance(&mut self, now: f64) -> Option<Position> {
-        // Turned by hand from here: no stand's reason stays (Hugh 148).
+        // A new step carries no reason from the last one.
         self.stand_fault = None;
         self.close_step(now, false);
         self.step += 1;
@@ -1495,19 +1519,20 @@ fn again_words(test: &Test, last: usize) -> String {
     )
 }
 
-/// [`phase_words`] at step `step`: after why the stand stopped, where
-/// it did, while the test runs on by hand.
+/// [`phase_words`] at step `step`, including why the stand stopped.
 fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f32) {
     let (title, detail, done) = step_words_at(test, step, phase);
-    // Typed angles the stand can no longer turn the watch to: nothing to
-    // do by hand (Hugh 180).
     let stand_only = match phase {
-        Phase::Paused if test.began.is_none() => test.stand_only(step).then_some(step),
+        Phase::Paused if !test.can_act(Action::Resume) => test.stand_only(step).then_some(step),
         Phase::Turn => test.stand_only(step + 1).then_some(step + 1),
         _ => None,
     };
     let detail = stand_only.map_or(detail, |i| stand_only_words(test, i));
     match (&test.stand_fault, phase) {
+        (Some(_), Phase::Moving) => (title, detail, done),
+        (Some(why), Phase::Paused) if test.retry_on_stand() => {
+            (title, format!("{} {detail}", fault_sentence(why)), done)
+        }
         // A stop off the range: core's words say it all, the test only
         // stopped (Hugh 172 on #3144, (c)).
         (Some(why), p) if p != Phase::Finished && why.starts_with(CANT_TURN_TO) => {
@@ -1521,9 +1546,15 @@ fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f3
 }
 
 /// What the step panel says once the stand can't turn the watch, `why`
-/// core's words for it, as a sentence of its own (Hugh 148): the words
-/// after it say what to do by hand.
+/// core's words for it, as a sentence of its own (Hugh 148).
 fn fault_words(why: &str) -> String {
+    format!(
+        "The stand can't turn the watch for this test. {}",
+        fault_sentence(why)
+    )
+}
+
+fn fault_sentence(why: &str) -> String {
     let mut c = why.chars();
     let mut why: String = c
         .next()
@@ -1531,7 +1562,7 @@ fn fault_words(why: &str) -> String {
     if !why.ends_with('.') {
         why.push('.');
     }
-    format!("The stand can't turn the watch for this test. {why}")
+    why
 }
 
 /// The hover on Resume or Start where only the stand can turn the
@@ -1596,6 +1627,14 @@ fn step_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f32
             step_title_at(test, step),
             format!("Measuring, {done:.0} s of {}", duration_text(measure)),
             ((settle + done) / (settle + measure)) as f32,
+        ),
+        Phase::Paused if test.retry_on_stand() => (
+            step_title_at(test, step),
+            format!(
+                "Press Resume for the stand to turn the watch to {} again and check its position before measuring.",
+                test.step_name(step)
+            ),
+            0.0,
         ),
         // Before the test began (a stand that couldn't turn the watch to
         // its first position): nothing measured yet, and the time is
@@ -1759,7 +1798,7 @@ fn step_buttons(
                 no_first(ui);
             } else {
                 let (next, next_hint) = test.start_button();
-                let can = !test.stand_only(test.step + 1);
+                let can = test.can_act(Action::Next);
                 if slot_if(ui, first_w, can, theme::primary(ui, &next))
                     .on_hover_text(next_hint)
                     .on_disabled_hover_text(test.stand_only_hint(test.step + 1))
@@ -1780,10 +1819,13 @@ fn step_buttons(
             blank(ui, restart_w);
         }
         Phase::Paused => {
-            let can = test.began_s().is_some() || !test.stand_only(test.step);
+            let can = test.can_act(Action::Resume);
             if slot_if(ui, first_w, can, theme::primary(ui, "Resume"))
                 .on_disabled_hover_text(test.stand_only_hint(test.step))
                 .on_hover_text(match test.began_s() {
+                    _ if test.retry_on_stand() => {
+                        format!("Have the stand turn to {name} again and check its position")
+                    }
                     Some(_) => {
                         format!("Settle and measure {name} again from now, with the watch {state}")
                     }
@@ -1854,6 +1896,10 @@ fn restart_last_hint(test: &Test, last: usize) -> String {
 /// Restart for step `i` in Restart's slot, `w` wide, with its hover
 /// `hint`: whether it was pressed.
 fn restart(ui: &mut egui::Ui, w: f32, test: &Test, i: usize, hint: String) -> bool {
+    if !test.can_act(Action::Redo) {
+        blank(ui, w);
+        return false;
+    }
     let words = format!("Restart {} Measurement", test.step_code(i));
     slot(ui, w, theme::secondary(ui, &words))
         .on_hover_text(hint)

@@ -1,8 +1,8 @@
 //! A stand turning the watch for a guided test (#3030, S9b), with a
 //! stand of the test's own in core's place: it turns the watch to each
 //! position before it settles and never while a reading is open, the
-//! read-back note lands under the table, a failure leaves the test to
-//! the hand, and Stop stops a move where it is.
+//! read-back note lands under the table, a failed turn leaves the test
+//! to be stopped, and Stop stops a move where it is.
 
 use super::*;
 use crate::app::tests::{queued_capture, synthetic};
@@ -650,6 +650,186 @@ fn a_reading_the_stand_refuses_to_start_keeps_nothing() {
     t.resume(110.0);
     assert_eq!(t.stand_fault, None);
     assert!(matches!(t.tick(110.0), guided::Phase::Settling(_)));
+}
+
+/// A begun test paused by a reading the stand refused to start. The
+/// station has a stand and opens it through the same path as Resume.
+fn refused_reading(log: &Log, base: &str) -> (TimegrapherApp, impl Drop) {
+    let dir = std::env::temp_dir().join(format!("otg-stand-turn-{base}-{}", std::process::id()));
+    let mut app = synthetic(20.0, 0.0);
+    app.bench.session.listen();
+    let tx = queued_capture(&mut app, &dir);
+    app.bench.test.guided = Some(guided::Test::new().timed(0.5, 2.0));
+    app.station_mut().stand =
+        Some(serde_json::from_str(r#"{"controller":{"sim":1},"bus_ids":[1,2]}"#).unwrap());
+    let asks = Arc::clone(log);
+    OPENER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(move || {
+            Ok(Box::new(Fake {
+                refuse_start: Some("the stand isn't at this position".into()),
+                ..fake(&asks)
+            }))
+        }));
+    });
+    app.stand_begins_test();
+    OPENER.with(|o| *o.borrow_mut() = None);
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    for now in [100.0, 100.25, 101.0] {
+        app.follow_stand_at(Some(now));
+    }
+    follow_until(&mut app, 101.0, |a| a.bench.test.stand.is_none());
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert_eq!(t.tick(102.6), guided::Phase::Paused);
+    assert!(t.began_s().is_some() && t.stretches().is_empty());
+    let first = format!("turn {}", guided::ORDER[0].core().code());
+    assert_eq!(*log.lock().unwrap(), [first.as_str(), "start"]);
+    (app, Gone { _input: tx, dir })
+}
+
+/// Resume after a refused reading turns to that step again. Settling
+/// waits for the turn, then the stand checks the reading anew (#3144).
+#[test]
+fn a_refused_reading_waits_for_another_turn_and_readback() {
+    let log = Log::default();
+    let (mut app, _gone) = refused_reading(&log, "resume-refused");
+    let t = test_of(&app);
+    assert!(t.can_act(guided::Action::Resume));
+    assert!(!t.can_act(guided::Action::Redo));
+    let (_, words, _) = guided::phase_words(t, guided::Phase::Paused);
+    assert!(
+        words.contains("Press Resume for the stand") && !words.contains("by hand"),
+        "{words}"
+    );
+    let release = Arc::new(AtomicBool::new(false));
+    open_fakes_holding(&log, guided::ORDER[0].core(), &release);
+    app.apply_guided_action(guided::Action::Resume, 110.0);
+    OPENER.with(|o| *o.borrow_mut() = None);
+    let t = app.bench.test.guided.as_mut().unwrap();
+    let waiting = t.tick(112.6);
+    release.store(true, Ordering::Relaxed);
+    assert_eq!(waiting, guided::Phase::Moving);
+    assert!(!t.can_act(guided::Action::Resume));
+    assert!(t.stretches().is_empty());
+    follow_until(&mut app, 115.0, |a| !moving(a));
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert!(matches!(t.tick(115.0), guided::Phase::Settling(_)));
+    assert_eq!(t.stand_fault, None);
+    follow_until(&mut app, 116.0, |_| log.lock().unwrap().len() >= 4);
+    let first = format!("turn {}", guided::ORDER[0].core().code());
+    assert_eq!(
+        *log.lock().unwrap(),
+        [first.as_str(), "start", &first, "start"]
+    );
+    app.follow_stand_at(Some(117.6));
+    assert_eq!(
+        test_of(&app).stretches(),
+        &[(guided::ORDER[0], 115.5, 117.5)]
+    );
+}
+
+/// A failed second turn is a failed powered turn. Neither another
+/// Resume nor Restart can measure without the stand (#3144 item 4).
+#[test]
+fn a_refused_reading_with_a_failed_retry_can_only_stop() {
+    let log = Log::default();
+    let (mut app, _gone) = refused_reading(&log, "retry-failed");
+    open_fakes_failing_at(&log, guided::ORDER[0].core());
+    app.apply_guided_action(guided::Action::Resume, 110.0);
+    OPENER.with(|o| *o.borrow_mut() = None);
+    follow_until(&mut app, 110.0, |a| a.bench.test.stand.is_none());
+    let t = test_of(&app);
+    assert!(!t.can_act(guided::Action::Resume));
+    let (_, words, _) = guided::phase_words(t, guided::Phase::Paused);
+    assert!(
+        words.contains("Stop Test…") && !words.contains("Resume"),
+        "{words}"
+    );
+    for action in [guided::Action::Resume, guided::Action::Redo] {
+        app.apply_guided_action(action, 111.0);
+    }
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert_eq!(t.tick(114.0), guided::Phase::Paused);
+    assert!(t.stretches().is_empty() && t.stand_fault.is_some());
+    let first = format!("turn {}", guided::ORDER[0].core().code());
+    assert_eq!(*log.lock().unwrap(), [first.as_str(), "start", &first]);
+}
+
+/// A changed station or a replacement stand gets no turn.
+#[test]
+fn a_refused_reading_cannot_resume_on_another_station_or_stand() {
+    for change_station in [false, true] {
+        let log = Log::default();
+        let (mut app, _gone) = refused_reading(&log, "retry-changed");
+        if change_station {
+            let old = app.station().stand.clone();
+            app.add_station();
+            app.bench.station = app.stations.len() - 1;
+            app.station_mut().stand = old;
+        } else {
+            app.station_mut().stand =
+                Some(serde_json::from_str(r#"{"controller":{"sim":2},"bus_ids":[1,2]}"#).unwrap());
+        }
+        open_fakes(&log);
+        app.apply_guided_action(guided::Action::Resume, 110.0);
+        OPENER.with(|o| *o.borrow_mut() = None);
+        assert!(app.bench.test.stand.is_none());
+        let t = app.bench.test.guided.as_mut().unwrap();
+        assert_eq!(t.tick(113.0), guided::Phase::Paused);
+        assert!(!t.can_act(guided::Action::Resume));
+        assert!(t.stretches().is_empty());
+        assert_eq!(log.lock().unwrap().len(), 2);
+    }
+}
+
+/// An ordinary Pause keeps the stand at this position. Resume and
+/// Restart both settle it again without opening or turning it anew.
+#[test]
+fn a_voluntary_pause_keeps_resume_and_restart_on_the_stand() {
+    let log = Log::default();
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, fake(&log), "pause-resume");
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    app.apply_guided_action(guided::Action::Pause, 100.25);
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert_eq!(t.tick(102.6), guided::Phase::Paused);
+    assert!(t.can_act(guided::Action::Resume));
+    app.apply_guided_action(guided::Action::Resume, 103.0);
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert!(matches!(t.tick(103.0), guided::Phase::Settling(_)));
+    assert!(t.can_act(guided::Action::Redo));
+    app.apply_guided_action(guided::Action::Redo, 103.25);
+    follow_until(&mut app, 104.0, |_| log.lock().unwrap().len() >= 2);
+    let first = format!("turn {}", guided::ORDER[0].core().code());
+    assert_eq!(*log.lock().unwrap(), [first.as_str(), "start"]);
+    app.follow_stand_at(Some(105.8));
+    assert_eq!(
+        test_of(&app).stretches(),
+        &[(guided::ORDER[0], 103.75, 105.75)]
+    );
+}
+
+/// A failed turn leaves the previous reading as it was. Restart can't
+/// discard it and start another measurement without the stand (#3144).
+#[test]
+fn a_failed_turn_cannot_restart_the_previous_measurement() {
+    let log = Log::default();
+    let mut stand = fake(&log);
+    stand.fail_at = Some(guided::ORDER[1].core());
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "restart-failed");
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    for t in [100.0, 100.25, 101.0, 102.6] {
+        app.follow_stand_at(Some(t));
+    }
+    follow_until(&mut app, 102.6, |a| a.bench.test.stand.is_none());
+    let first = test_of(&app).stretches().to_vec();
+    assert_eq!(first.len(), 1);
+    assert!(!test_of(&app).can_act(guided::Action::Redo));
+    app.apply_guided_action(guided::Action::Redo, 103.0);
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert_eq!(t.tick(104.0), guided::Phase::Turn);
+    assert_eq!(t.stretches(), first);
+    assert!(t.stand_fault.is_some());
 }
 
 /// A turn refused mid-test because its stop is off the operating range
