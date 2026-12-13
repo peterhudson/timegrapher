@@ -1625,3 +1625,104 @@ fn the_last_stop_of_an_edited_take_keeps_its_own_duration() {
     std::fs::remove_dir_all(dir).unwrap();
     assert_eq!(bounds, [(Some(5.0), Some(30.0), 30.0, 30.0); 2]);
 }
+
+/// The Position Brush and a change dragged along the track preview
+/// exactly the sound that can be edited. A release beyond the measured
+/// end keeps its full precision, and removal works only over the paint.
+#[test]
+fn position_edits_preview_only_the_measured_sound() {
+    use super::tests::{painted_text, themed};
+    use egui::PointerButton::{Primary, Secondary};
+    let dir = one_position_take("preview-limit", 40.0);
+    for (limit, stop) in [("end_s = 25.325\n", 25.325), ("", 35.0)] {
+        let text = format!(
+            "bph = 28800\nlift = 52.0\nsettle_s = 0.0\n\n\
+             [[recording]]\nfile = '.'\nposition = 'DU'\n{limit}"
+        );
+        std::fs::write(dir.join(MANIFEST), text).unwrap();
+        let mut app = reopened(&dir);
+        app.bench.take.brush = Some(Position::CrownDown);
+        app.bench.panes_view.strip.horizontal = true;
+        app.bench.panes_view.overlays = [false; 3];
+        app.bench.panes_view.strip.still = false;
+        app.fit_strip();
+        let ctx = themed();
+        let frame = |app: &mut TimegrapherApp, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(900.0, 400.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.strip_pane(ui));
+            })
+        };
+        frame(&mut app, vec![]);
+        let out = frame(&mut app, vec![]);
+        let lane = out
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                egui::Shape::Rect(r)
+                    if r.rect == c.clip_rect
+                        && r.rect.width() > 500.0
+                        && r.rect.height() < 30.0 =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .expect("position track");
+        let (end, span) = (app.strip_end_s(), app.bench.panes_view.strip.span_s);
+        let x = |t: f64| lane.right() - ((end - t) / span) as f32 * lane.width();
+        let strip = |t| egui::pos2(x(t), 200.0);
+        let track = |t| egui::pos2(x(t), lane.center().y);
+        let drag = |app: &mut TimegrapherApp, button, from: egui::Pos2, to| {
+            let press = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(app, vec![egui::Event::PointerMoved(from)]);
+            frame(app, vec![press(from, true)]);
+            frame(app, vec![egui::Event::PointerMoved(from.lerp(to, 0.5))]);
+            let out = frame(app, vec![egui::Event::PointerMoved(to)]);
+            frame(app, vec![press(to, false)]);
+            out
+        };
+        if !limit.is_empty() {
+            let out = drag(&mut app, Primary, strip(30.0), strip(35.0));
+            assert!(!painted_text(&out).contains("CD 0:"));
+            assert!(!app.marks_unsaved());
+        }
+        for (from, to) in [(15.0, 35.0), (35.0, 15.0)] {
+            let out = drag(&mut app, Primary, strip(from), strip(to));
+            let text = painted_text(&out);
+            assert!(
+                text.contains(&format!("CD 0:15 to {}", library::length_text(stop))),
+                "{text}"
+            );
+            let painted = app.bench.session.painted_spans(app.bench.take.position);
+            assert_eq!(painted[0].0, 15.0);
+            if !limit.is_empty() {
+                drag(&mut app, Secondary, track(33.0), track(33.0));
+                assert!(app.bench.session.recorded().is_some());
+            }
+            drag(&mut app, Secondary, track(20.0), track(20.0));
+            assert!(app.bench.session.recorded().is_none());
+            assert_eq!(app.bench.take.position, Position::DialUp);
+        }
+        drag(&mut app, Primary, strip(15.0), strip(35.0));
+        let out = drag(&mut app, Primary, track(15.0), track(33.0));
+        let moved = stop.min(33.0);
+        assert!(out.shapes.iter().any(|c| matches!(&c.shape,
+            egui::Shape::LineSegment { points, .. } if c.clip_rect == lane &&
+                points[0].x == points[1].x && (points[0].x - x(moved)).abs() < 0.1)));
+        assert_eq!(app.bench.session.stretches()[1].0, moved);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

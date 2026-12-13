@@ -334,6 +334,9 @@ pub struct Extras<'a> {
     /// the strip sets that stretch to the position in place of looking
     /// back.
     pub brush: Option<&'a str>,
+    /// The last measurement can end before the sound on the strip.
+    /// Position edits and their previews stop there.
+    pub position_end: timegrapher_core::take::PositionEnd,
     /// Where painting with the Position Brush shows over the positions
     /// recorded: start and end. A right click on one in the track's lane
     /// takes the painting off.
@@ -1251,8 +1254,13 @@ impl Frame<'_> {
     /// Over a painted stretch on the track: the time there.
     fn painted_at(&self, p: Pos2) -> Option<f64> {
         let t = self.g.time_at(p);
-        (self.lane.contains(p) && self.extras.painted.iter().any(|&(a, b)| t >= a && t < b))
-            .then_some(t)
+        (self.lane.contains(p)
+            && self
+                .extras
+                .painted
+                .iter()
+                .any(|&(a, b)| t >= a && t < self.extras.position_end.through(b)))
+        .then_some(t)
     }
 
     /// The two-way arrow along the time axis.
@@ -1276,7 +1284,7 @@ impl Frame<'_> {
         self.hover(resp, input);
         if let Some(was) = drags.moving_change {
             let now = self.at(resp.interact_pointer_pos());
-            drags.change_now = now;
+            drags.change_now = now.map(|t| extras.position_end.through(t));
             if resp.drag_stopped_by(egui::PointerButton::Primary) {
                 input.move_change = now.map(|t| (was, t));
                 ui.data_mut(|d| d.remove::<f64>(resp.id.with("change-edge")));
@@ -1399,7 +1407,6 @@ impl Frame<'_> {
         resp: &egui::Response,
         input: &mut StripInput,
     ) -> Option<(f64, f64)> {
-        let mut painting_now = None;
         let id = resp.id.with("paint-from");
         if resp.drag_started_by(egui::PointerButton::Primary) {
             let origin = ui.input(|i| i.pointer.press_origin());
@@ -1408,11 +1415,17 @@ impl Frame<'_> {
             }
         }
         let from: Option<f64> = ui.data(|d| d.get_temp(id));
-        if let (Some(a), Some(b)) = (from, self.at(resp.interact_pointer_pos())) {
-            painting_now = Some((a.min(b), a.max(b)));
-        }
+        let drag = from
+            .zip(self.at(resp.interact_pointer_pos()))
+            .map(|(a, b)| (a.min(b), a.max(b)));
+        let painting_now = drag.and_then(|(a, b)| {
+            let end = self.extras.position_end.through(b);
+            (a < end).then_some((a, end))
+        });
         if resp.drag_stopped_by(egui::PointerButton::Primary) {
-            input.paint = painting_now;
+            // As for a change, send the pointer times. The edit rounds
+            // those to tenths before applying the exact measured end.
+            input.paint = painting_now.and(drag);
             ui.data_mut(|d| d.remove::<f64>(id));
         }
         let on_change = resp

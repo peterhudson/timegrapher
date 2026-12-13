@@ -840,6 +840,7 @@ impl TimegrapherApp {
             track: &track,
             ended: &ended,
             brush: self.bench.take.brush.map(Position::code),
+            position_end: self.bench.session.position_end,
             painted: &painted,
             breaks: if guessing {
                 &[]

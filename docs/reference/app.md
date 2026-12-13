@@ -2011,9 +2011,14 @@ runs, which keeps one position.
 - Pick a position from its menu, then drag along the strip. While
   dragging, a teal preview says the position and the times, such as
   "CD 4:30 to 5:30".
-- A drag stops at the newest beat. A stretch painted up to the newest
-  beat (within a second) leaves the watch in that position from then on;
-  otherwise the position after the stretch carries on there.
+- A drag stops at the newest beat or, on a reopened take, at the end
+  of the last measurement if it comes first. This limit also applies
+  when moving a change of position. The rest of the sound stays on the
+  strip. Painting to that limit leaves the watch in the painted
+  position. The track shows that position over any remaining sound,
+  but the reading ends at the limit. A stroke ending within a second
+  of the newest beat also counts as reaching it. Otherwise the position
+  after the stretch resumes there.
 - Painting is a correction after the fact, so it never starts a
   settling: an edge it makes starts at the fade. A change of position
   recorded (on the Current Position card, or by a Positions Test) that
@@ -2033,16 +2038,17 @@ runs, which keeps one position.
   either side.
 - What the brush paints is the take's position record, the one the
   Current Position card writes: the track, the charts' marks, the
-  Positions Test table and saved takes all read it. Times are
-  kept to a tenth of a second. A take saved with painting showing also
+  Positions Test table and saved takes all read it. Pointer times are
+  rounded to a tenth of a second. A saved measurement keeps its exact
+  end. A take saved with painting showing also
   lists the positions recorded under it, as `[[recorded]]` entries in
   its `session.toml`, so Remove Painting works after it is opened again;
   readings, here and on the command line, take the positions shown.
 - On a recording opened from disk it is saved as masks are: a change
   marks it unsaved, and **Save** writes one entry per stretch in place of
-  the entries for what was opened, each keeping everything else the first
-  of them said (each later position starting after its settling, with
-  `settle_s = 0`, as a saved take's do), and the positions recorded
+  the entries for what was opened. Each stretch keeps its own measuring
+  time, starting after its settling with `settle_s = 0`. The first entry
+  supplies the other settings. Save also keeps the positions recorded
   under any painting. It is refused where those entries list more than
   one file.
 
