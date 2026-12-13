@@ -130,7 +130,8 @@ impl std::fmt::Display for RangeRefusal {
 /// How far to look for the nearest stop to name, degrees.
 const NEAREST_WITHIN_DEG: f64 = 360.0;
 
-fn off_range(at: Angles) -> RangeRefusal {
+/// The refusal of a stop `at` off the range, naming the nearest stop.
+pub(crate) fn off_range(at: Angles) -> RangeRefusal {
     RangeRefusal::TypedOffRange {
         at,
         nearest: model::nearest_stop(&state(at), NEAREST_WITHIN_DEG).map(|s| angles(&s)),

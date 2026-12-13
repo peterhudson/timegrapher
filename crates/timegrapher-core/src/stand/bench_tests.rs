@@ -708,18 +708,42 @@ fn from_one_lying_way_to_the_other_the_tilt_comes_level_first() {
 
 #[test]
 fn between_two_tilted_angles_the_rotation_turns_level() {
+    // Both on swept tilt lines, rotation 0° and +90° (Norm 200 on #3183,
+    // 7668454528: inputs moved onto the operating range).
+    let bus = sim(&[(TILT, count(30.0)), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    let to = Target::Angles {
+        tilt_deg: Some(40.0),
+        rotation_deg: Some(90.0),
+    };
+    let m = b.move_to(to, None).unwrap();
+    let made: Vec<(u8, u16)> = m.moves.iter().map(|r| (r.bus_id, r.goal_raw)).collect();
+    assert_eq!(
+        made,
+        vec![(TILT, 2048), (ROTATION, count(90.0)), (TILT, count(40.0))]
+    );
+}
+
+#[test]
+fn a_tilt_off_the_swept_lines_moves_nothing_and_names_the_nearest() {
     let bus = sim(&[(TILT, count(30.0)), (ROTATION, 2048)]);
     let mut b = bench(&bus, vec![stand()], None);
     let to = Target::Angles {
         tilt_deg: Some(40.0),
         rotation_deg: Some(60.0),
     };
-    let m = b.move_to(to, None).unwrap();
-    let made: Vec<(u8, u16)> = m.moves.iter().map(|r| (r.bus_id, r.goal_raw)).collect();
     assert_eq!(
-        made,
-        vec![(TILT, 2048), (ROTATION, count(60.0)), (TILT, count(40.0))]
+        b.move_to(to, None).unwrap_err(),
+        "Rotation +60°, tilt +40° isn't in the range the app has checked
+\
+         Nearest checked: rotation +90°, tilt +40°."
     );
+    assert_eq!(
+        b.range_refusal(),
+        Some(("typed_off_range", Some((90.0, 40.0))))
+    );
+    assert_eq!(bus.bus().position(TILT), Some(count(30.0)), "nothing moved");
+    assert_eq!(bus.bus().position(ROTATION), Some(2048), "nothing moved");
 }
 
 #[test]

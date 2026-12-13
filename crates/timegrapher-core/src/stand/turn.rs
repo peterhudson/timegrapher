@@ -782,11 +782,24 @@ fn reach(stand: &Stand, stop: &Stop) -> Result<(), TurnError> {
     else {
         return Ok(());
     };
-    for (role, deg) in [(Role::Rotation, *rotation_deg), (Role::Tilt, *tilt_deg)] {
+    let mut placed = [0.0; 2];
+    for (k, (role, deg)) in [(Role::Rotation, *rotation_deg), (Role::Tilt, *tilt_deg)]
+        .into_iter()
+        .enumerate()
+    {
         let limits = stand.axis(role).limits();
-        if limits.place(deg).is_none() {
-            return Err(beyond(stop, role, deg, limits));
-        }
+        placed[k] = limits
+            .place(deg)
+            .ok_or_else(|| beyond(stop, role, deg, limits))?;
+    }
+    // Refused as entered exactly as a turn refuses it: a stop off the
+    // operating range (Norm 200 on #3183, 7668454528 item 2).
+    let at = Angles {
+        rotation_deg: placed[0],
+        tilt_deg: placed[1],
+    };
+    if !super::range::in_range(at) {
+        return Err(TurnError::Range(super::range::off_range(at)));
     }
     Ok(())
 }
@@ -915,7 +928,11 @@ pub(crate) fn ordered_move(
         tilt_deg: present(tilt_axis, tilt_raw),
         rotation_deg: present(rot_axis, rot_raw),
     };
-    super::range::check(from, &steps, mode).map_err(Refused::Range)?;
+    // Each angle as the servo will reach it, inside its limits.
+    let placed: Vec<(Role, f64)> = (steps.iter())
+        .map(|&(role, deg)| (role, stand.axis(role).limits().place(deg).unwrap_or(deg)))
+        .collect();
+    super::range::check(from, &placed, mode).map_err(Refused::Range)?;
     let mut legs = Vec::new();
     for (role, deg) in steps {
         let axis = stand.axis(role);
