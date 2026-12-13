@@ -214,6 +214,8 @@ pub(crate) enum Torque {
 pub(crate) enum Error {
     /// The caller withdrew permission before the packet went out.
     NotSent,
+    /// A servo reported a fault during a planned move (#3142).
+    Fault { id: u8, status: Status },
     /// The byte stream failed.
     Io(io::Error),
     /// No reply came before the stream's timeout.
@@ -236,6 +238,11 @@ pub(crate) enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::Fault { id, status } => write!(
+                f,
+                "servo on bus ID {id} reported fault bits 0x{:02x}",
+                status.0
+            ),
             Error::NotSent => write!(f, "the command was not sent"),
             Error::Io(e) => write!(f, "servo bus: {e}"),
             Error::NoReply => write!(f, "servo didn't answer"),
@@ -346,11 +353,17 @@ struct Reply {
 /// Servos on one bus.
 pub(crate) struct Bus<S: ByteStream> {
     stream: S,
+    /// While making a planned turn, a fault on even one reply matters,
+    /// including setup commands whose callers normally use only the data.
+    pub(super) check_faults: bool,
 }
 
 impl<S: ByteStream> Bus<S> {
     pub(crate) fn new(stream: S) -> Self {
-        Bus { stream }
+        Bus {
+            stream,
+            check_faults: false,
+        }
     }
 
     /// The stream, for its owner to close or reconfigure.
@@ -370,11 +383,21 @@ impl<S: ByteStream> Bus<S> {
 
     /// `len` bytes from `address` up.
     pub(crate) fn read(&mut self, id: u8, address: u8, len: u8) -> Result<Answer<Vec<u8>>> {
+        self.read_if(id, address, len, || true)
+    }
+
+    fn read_if(
+        &mut self,
+        id: u8,
+        address: u8,
+        len: u8,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<Answer<Vec<u8>>> {
         check_id(id)?;
         if len == 0 || len > MAX_READ_BYTES {
             return Err(Error::Argument("a read is 1 to 253 bytes"));
         }
-        let reply = self.transact(id, instruction::READ, &[address, len], len, || true)?;
+        let reply = self.transact(id, instruction::READ, &[address, len], len, allowed)?;
         Ok(Answer {
             value: reply.params,
             status: reply.status,
@@ -495,7 +518,15 @@ impl<S: ByteStream> Bus<S> {
     /// The raw count the encoder reads now, as the servo reports it (bit 15
     /// a direction, so it can be negative in modes other than position).
     pub(crate) fn present_position(&mut self, id: u8) -> Result<Answer<i16>> {
-        let a = self.read(id, register::PRESENT_POSITION, 2)?;
+        self.present_position_if(id, || true)
+    }
+
+    pub(super) fn present_position_if(
+        &mut self,
+        id: u8,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<Answer<i16>> {
+        let a = self.read_if(id, register::PRESENT_POSITION, 2, allowed)?;
         Ok(Answer {
             value: signed_word(a.value[0], a.value[1]),
             status: a.status,
@@ -504,9 +535,17 @@ impl<S: ByteStream> Bus<S> {
 
     /// Whether the servo is still moving toward its goal.
     pub(crate) fn is_moving(&mut self, id: u8) -> Result<Answer<bool>> {
-        let a = self.read_byte(id, register::MOVING)?;
+        self.is_moving_if(id, || true)
+    }
+
+    pub(super) fn is_moving_if(
+        &mut self,
+        id: u8,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<Answer<bool>> {
+        let a = self.read_if(id, register::MOVING, 1, allowed)?;
         Ok(Answer {
-            value: a.value != 0,
+            value: a.value[0] != 0,
             status: a.status,
         })
     }
@@ -574,7 +613,12 @@ impl<S: ByteStream> Bus<S> {
     /// nothing (Norm 174 on #3052).
     pub(crate) fn forget_turns(&mut self, id: u8, correction: u16) -> Result<()> {
         check_id(id)?;
-        self.write(id, register::LOCK, &[0])?;
+        if let Err(error) = self.write(id, register::LOCK, &[0]) {
+            // A missing reply or a fault in the acknowledgement does
+            // not mean the unlock failed. Try to lock before returning.
+            let _ = self.write(id, register::LOCK, &[1]);
+            return Err(error);
+        }
         let centred = self.write(id, register::TORQUE_ENABLE, &[register::CENTRE_HERE]);
         let restored = self.write(id, register::POSITION_CORRECTION, &word_bytes(correction));
         let locked = self.write(id, register::LOCK, &[1]);
@@ -605,6 +649,12 @@ impl<S: ByteStream> Bus<S> {
             return Err(Error::WrongId {
                 asked: id,
                 got: reply.id,
+            });
+        }
+        if self.check_faults && !reply.status.is_clear() {
+            return Err(Error::Fault {
+                id,
+                status: reply.status,
             });
         }
         Ok(reply)

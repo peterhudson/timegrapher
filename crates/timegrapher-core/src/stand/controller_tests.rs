@@ -911,3 +911,9 @@ fn a_slow_follow_reply_turns_the_torque_off_before_the_next_read() {
     assert_eq!(reads_in_step(&bus, 3, register::PRESENT_POSITION), 0);
     assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
 }
+
+#[path = "progress_tests.rs"]
+mod progress;
+
+#[path = "planned_fault_tests.rs"]
+mod planned_fault;

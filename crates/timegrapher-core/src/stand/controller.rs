@@ -29,6 +29,9 @@ use super::feetech::{self, Bus, Torque, MAX_POSITION};
 use super::geometry::{self, Axis, Move, PlanError, Reading};
 use super::port::{self, ControllerInfo, PortError, Stream};
 use super::wind::{Follower, Stamp};
+#[path = "progress.rs"]
+mod progress;
+use progress::Progress;
 
 /// How often a moving servo is asked whether it has arrived.
 pub(crate) const ARRIVAL_POLL: Duration = Duration::from_millis(20);
@@ -149,7 +152,8 @@ pub(crate) enum ControlError {
     /// The move was stopped part way ([`Controller::stop_on`]): the
     /// servo's torque is off where it stood.
     Stopped { id: u8 },
-    /// A guarded step didn't arrive within [`GUARDED_ARRIVE_MAX`], or the
+    /// A planned leg stopped progressing (#3142), or
+    /// a guarded step didn't arrive within [`GUARDED_ARRIVE_MAX`], or the
     /// servo reported a fault: its torque is off where it stood (Norm 201).
     Stalled { id: u8 },
     /// The servo stopped away from its goal ([`Controller::run_arriving`],
@@ -284,6 +288,11 @@ pub(crate) struct Controller {
     /// The move under way: the servo, the count it started from and its
     /// goal.
     driving: Option<(u8, u16, u16)>,
+    /// Set before the first holding goal, cleared before release.
+    progress: Option<Progress>,
+    /// A planned move has a specific stand. Do not release other stands
+    /// sharing its controller, even when they are also being followed.
+    pair: Option<[u8; 2]>,
     clock: Clock,
     #[cfg(test)]
     stalled_after: Option<Duration>,
@@ -360,6 +369,8 @@ impl Controller {
             kept: Vec::new(),
             followed: Vec::new(),
             driving: None,
+            progress: None,
+            pair: None,
             clock: Clock::new(),
             #[cfg(test)]
             stalled_after: None,
@@ -372,6 +383,26 @@ impl Controller {
             #[cfg(test)]
             drift_before_plan: None,
         }
+    }
+
+    /// Treat every fault flag during a planned move as an error,
+    /// including a single fault on a read before the first leg.
+    pub(super) fn planned<T>(&mut self, ids: [u8; 2], f: impl FnOnce(&mut Self) -> T) -> T {
+        let old = self.pair.replace(ids);
+        let check = std::mem::replace(&mut self.bus.check_faults, true);
+        let result = f(self);
+        self.pair = old;
+        self.bus.check_faults = check;
+        result
+    }
+
+    /// The stand's readings before choosing a path. A fault before
+    /// movement still releases a servo left holding by a previous run.
+    pub(super) fn starting_readings(&mut self, pair: [u8; 2]) -> Result<[u16; 2]> {
+        self.planned(pair, |c| Ok([c.read(pair[0])?, c.read(pair[1])?]))
+            .inspect_err(|_| {
+                let _ = self.torque_off(&pair);
+            })
     }
 
     /// Follow the servos on `ids` from now on, as well as any followed
@@ -405,8 +436,14 @@ impl Controller {
             .collect();
         for id in ids {
             self.due(guarded)?;
-            if self.read(id).is_err() && guarded.is_some() {
-                break;
+            if let Err(error) = self.read(id) {
+                if self.bus.check_faults && self.pair.is_none_or(|pair| pair.contains(&id)) {
+                    self.lose(id);
+                    return Err(error);
+                }
+                if guarded.is_some() {
+                    break;
+                }
             }
         }
         Ok(())
@@ -500,20 +537,21 @@ impl Controller {
     }
 
     /// A good read of `raw` from the servo on `id`, for its follower.
-    fn note(&mut self, id: u8, raw: u16) {
+    fn note(&mut self, id: u8, raw: u16) -> super::wind::Read {
+        use super::wind::Read;
         let driving = self.driving.filter(|d| d.0 == id);
         let Some(slot) = self.followed.iter_mut().find(|f| f.0 == id) else {
-            return;
+            // A move with no cable follower still has a position reply.
+            return Read::Followed(0);
         };
         let t = self.clock.peek();
         match (&mut slot.1, driving) {
-            (None, _) => slot.1 = Some(Follower::start(raw, t)),
-            (Some(f), Some((_, from, goal))) => {
-                f.driven(raw, t, from, goal);
+            (None, _) => {
+                slot.1 = Some(Follower::start(raw, t));
+                Read::Restarted
             }
-            (Some(f), None) => {
-                f.read(raw, t);
-            }
+            (Some(f), Some((_, from, goal))) => f.driven(raw, t, from, goal),
+            (Some(f), None) => f.read(raw, t),
         }
     }
 
@@ -597,7 +635,7 @@ impl Controller {
         command: DriveWrite,
         tracking: Option<Tracking>,
     ) -> Result<()> {
-        Self::retry(self.tries, || {
+        let result = Self::retry(self.tries, || {
             let allowed = || {
                 #[cfg(test)]
                 if let Some((n, duration)) = &mut self.delay_write {
@@ -607,25 +645,84 @@ impl Controller {
                         self.delay_write = None;
                     }
                 }
-                tracking.is_none_or(|t| t.current_at(&self.followed, self.clock.peek()))
+                let now = self.clock.peek();
+                tracking.is_none_or(|t| t.current_at(&self.followed, now))
+                    && self
+                        .progress
+                        .is_none_or(|p| p.check(now.mono, port::REPLY_TIMEOUT).is_ok())
             };
             match command {
                 DriveWrite::Goal(at) => self.bus.set_goal_position_if(id, at, allowed),
                 DriveWrite::Enable => self.bus.set_torque_if(id, Torque::On, allowed),
             }
-        })?;
+        });
+        // Preserve an ambiguous lost reply. If this was the first
+        // attempt, report whether time or tracking prevented it.
+        if matches!(result, Err(feetech::Error::NotSent)) {
+            self.in_time(port::REPLY_TIMEOUT)?;
+        }
+        result?;
+        Ok(())
+    }
+
+    /// Reserve time after clearing the port on every attempt, including
+    /// retries. A late successful reply cannot renew an expired interval.
+    fn poll<T>(
+        &mut self,
+        mut read: impl FnMut(&mut Bus<Stream>, &mut dyn FnMut() -> bool) -> feetech::Result<T>,
+    ) -> Result<T> {
+        let p = self.progress;
+        let clock = &self.clock;
+        let result = Self::retry(self.tries, || {
+            read(&mut self.bus, &mut || {
+                p.is_none_or(|p| p.check(clock.peek().mono, port::REPLY_TIMEOUT).is_ok())
+            })
+        });
+        if matches!(result, Err(feetech::Error::NotSent)) {
+            self.in_time(port::REPLY_TIMEOUT)?;
+        }
+        Ok(result?)
+    }
+
+    fn in_time(&mut self, reserve: Duration) -> Result<()> {
+        if let Some(p) = self.progress {
+            let now = self.clock.peek().mono;
+            let result = p.check(now, reserve);
+            #[cfg(test)]
+            if matches!(result, Err(ControlError::Stalled { .. })) {
+                self.stalled_after = Some(p.elapsed(now));
+            }
+            return result;
+        }
         Ok(())
     }
 
     /// The raw count the servo on `id` reads, 0 to 4095. Moves nothing.
     pub(crate) fn read(&mut self, id: u8) -> Result<u16> {
-        let value = self.again(|b| b.present_position(id))?.value;
+        let value = if self.progress.is_some() {
+            self.poll(|b, due| b.present_position_if(id, due))?
+        } else {
+            self.again(|b| b.present_position(id))?
+        }
+        .value;
         self.replied(id, false);
         let raw = u16::try_from(value)
             .ok()
             .filter(|v| *v <= MAX_POSITION)
             .ok_or(ControlError::BadReading { id, value })?;
-        self.note(id, raw);
+        self.in_time(Duration::ZERO)?;
+        match self.note(id, raw) {
+            super::wind::Read::Followed(_) => {
+                if let Some(p) = self.progress.as_mut().filter(|p| p.id == id) {
+                    p.observe(raw, self.clock.peek().mono)?;
+                }
+            }
+            super::wind::Read::Dropped if self.bus.check_faults && self.progress.is_some() => {
+                self.lose(id);
+                return Err(ControlError::Stalled { id });
+            }
+            _ => {}
+        }
         Ok(raw)
     }
 
@@ -697,14 +794,50 @@ impl Controller {
         if !self.touched.contains(&id) {
             self.touched.push(id);
         }
+        let check = std::mem::replace(&mut self.bus.check_faults, pace == Pace::Turn);
+        let result = self.drive_and_release(id, mv, pace, tracking);
+        self.bus.check_faults = check;
+        result
+    }
+
+    fn drive_and_release(
+        &mut self,
+        id: u8,
+        mv: &Move,
+        pace: Pace,
+        tracking: Option<Tracking>,
+    ) -> Result<(u16, u16)> {
         let moved = self.drive(id, mv.goal, pace, tracking);
+        let powered = self.progress.take().is_some();
         let off = self.again(|b| b.set_torque(id, Torque::Off));
-        if let Err(ControlError::Stalled { .. }) = moved {
+        if pace == Pace::Turn && (moved.is_err() || off.is_err()) {
+            // The first write can have landed even without a reply.
+            // Release the partner before any further read. A fresh poll
+            // alone cannot certify the old winding after an unknown move.
+            if let Some(other) = self
+                .pair
+                .and_then(|pair| pair.into_iter().find(|&n| n != id))
+            {
+                if self.torque_off(&[other]).is_err() {
+                    self.lose(other);
+                }
+            }
+            if powered && !matches!(moved, Err(ControlError::Bus(feetech::Error::NotSent))) {
+                self.lose(id);
+            }
+        } else if let Err(ControlError::Stalled { .. }) = moved {
             self.rest_after_stall(id, off.is_ok());
         }
         let held = moved?;
         off?;
-        let end = self.limp_reading(id)?;
+        let end = self.limp_reading(id).inspect_err(|_| {
+            if pace == Pace::Turn {
+                self.lose(id);
+                if let Some(pair) = self.pair {
+                    let _ = self.torque_off(&pair);
+                }
+            }
+        })?;
         self.leave(id, end);
         Ok((held, end))
     }
@@ -764,7 +897,7 @@ impl Controller {
         let mut last = self.read(id)?;
         loop {
             self.pause(ARRIVAL_POLL);
-            let _ = self.follow_but(Some(id), None);
+            self.follow_but(Some(id), None)?;
             let now = self.read(id)?;
             if now == last || started.elapsed() > SAG_WAIT {
                 return Ok(now);
@@ -786,6 +919,10 @@ impl Controller {
             Pace::Top => unit.top(),
         };
         self.again(|b| b.set_goal_speed(id, speed))?;
+        // Even a goal at the current position enables torque (#3056).
+        if pace == Pace::Turn {
+            self.progress = Some(Progress::new(id, present, goal, self.clock.peek().mono));
+        }
         self.drive_write(id, DriveWrite::Goal(present), tracking)?;
         self.driving = Some((id, present, goal));
         let driven = self.drive_to(id, goal, pace, tracking);
@@ -843,7 +980,11 @@ impl Controller {
             self.due(guarded)?;
             // Stopped means: not moving, and the same count twice running,
             // so a flag read before the servo starts isn't taken for arrival.
-            let answer = self.again(|b| b.is_moving(id))?;
+            let answer = if self.progress.is_some() {
+                self.poll(|b, due| b.is_moving_if(id, due))?
+            } else {
+                self.again(|b| b.is_moving(id))?
+            };
             self.replied(id, true);
             if guarded.is_some() && !answer.status.is_clear() {
                 return Err(ControlError::Stalled { id });
@@ -852,6 +993,7 @@ impl Controller {
             self.due(guarded)?;
             let now = self.read(id)?;
             self.follow_but(Some(id), guarded)?;
+            self.in_time(Duration::ZERO)?;
             if !moving && last == Some(now) {
                 return Ok(now);
             }
@@ -875,6 +1017,7 @@ impl Controller {
     /// the computer ends a read already waiting on its timeout; neither
     /// grows with the polls.
     fn due(&mut self, guarded: Option<(u8, Duration)>) -> Result<()> {
+        self.in_time(port::REPLY_TIMEOUT)?;
         let Some((id, on)) = guarded else {
             return Ok(());
         };
@@ -925,7 +1068,7 @@ impl Controller {
         // controller (Vernon 244 on #3052).
         let mut tries = 1;
         while let Err(e) = self.bus.forget_turns(id, correction) {
-            if tries == FORGET_TRIES {
+            if tries == FORGET_TRIES || matches!(e, feetech::Error::Fault { .. }) {
                 // The reading may have moved with a correction not put
                 // back: its counts can't be followed through that.
                 self.lose(id);

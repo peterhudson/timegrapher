@@ -547,8 +547,8 @@ impl Turner {
     fn legs(&mut self, stop: &Stop) -> Result<(Angles, Angles), TurnError> {
         // Nothing moves while the rotation's cable wind isn't known.
         self.wind_refused().map_err(TurnError::Wind)?;
-        let tilt = self.bench.controller().read(self.tilt_id)?;
-        let rotation = self.bench.controller().read(self.rotation_id)?;
+        let pair = [self.tilt_id, self.rotation_id];
+        let [tilt, rotation] = self.bench.controller().starting_readings(pair)?;
         // Both read inside, and the limits reach a named position, before
         // anything moves; [`ordered_move`] checks every stop the same way.
         if let Some(p) = stop.named() {
@@ -926,6 +926,25 @@ fn plan(axis: &Axis, raw: u16, deg: f64) -> Result<Move, Refused> {
 /// With `guard`, every driven leg through the rotation needs its original
 /// tracking epoch. The controller checks it again at each write (#3176).
 pub(super) fn ordered_move(
+    ctl: &mut Controller,
+    stand: &Stand,
+    ids: Ids,
+    to: Angles,
+    guard: Option<Rotation>,
+) -> Result<Vec<Leg>, Refused> {
+    ctl.planned([ids.tilt, ids.rotation], |ctl| {
+        let legs = planned_legs(ctl, stand, ids, to, guard);
+        if let Err(Refused::Missed(_) | Refused::Unfollowed { .. } | Refused::Control(_)) = legs {
+            // Both servos limp where they stand (Norm 200 on #3182), one
+            // this move never drove included: another command may have
+            // left it holding.
+            let _ = ctl.torque_off(&[ids.tilt, ids.rotation]);
+        }
+        legs
+    })
+}
+
+fn planned_legs(
     ctl: &mut Controller,
     stand: &Stand,
     ids: Ids,

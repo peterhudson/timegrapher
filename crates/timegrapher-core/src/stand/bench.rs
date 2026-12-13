@@ -1296,12 +1296,6 @@ impl Bench {
             }
         }
         let legs = turn::ordered_move(&mut self.ctl, stand, ids, to, guard);
-        if let Err(Refused::Missed(_) | Refused::Unfollowed { .. } | Refused::Control(_)) = legs {
-            // Both servos limp where they stand (Norm 200 on #3182), one
-            // this move never drove included: another command may have
-            // left it holding.
-            let _ = self.ctl.torque_off(&[ids.tilt, ids.rotation]);
-        }
         if let Err(Refused::Unfollowed { .. }) = legs {
             self.unfollowed_refused(ids.rotation)?;
         }
@@ -1345,8 +1339,18 @@ impl Bench {
             tilt: s.tilt.bus_id,
             rotation: s.rotation.bus_id,
         };
-        self.found(&[ids.tilt, ids.rotation], false)?;
-        let raws = [self.read_one(ids.tilt)?, self.read_one(ids.rotation)?];
+        let pair = [ids.tilt, ids.rotation];
+        let found = self
+            .ctl
+            .planned(pair, |ctl| ctl.scan(pair))
+            .inspect_err(|_| {
+                let _ = self.ctl.torque_off(&pair);
+            })
+            .map_err(control)?;
+        if let Some(id) = pair.iter().find(|id| !found.contains(id)) {
+            return Err(format!("no servo answers to bus ID {id}"));
+        }
+        let raws = self.ctl.starting_readings(pair).map_err(control)?;
         let raw_of = |role| match role {
             Role::Tilt => raws[0],
             Role::Rotation => raws[1],

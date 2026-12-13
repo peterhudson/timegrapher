@@ -1914,3 +1914,60 @@ fn tracking_at_write_genuine_tilt_only_still_runs() {
     drift_after_tilt_request(20, 11, None, None);
     drift_after_tilt_request(210, 0, None, None);
 }
+
+/// At the first wake, 20 + 210 ms have elapsed. A further command with
+/// its reply allowance would exceed the planned leg's 300 ms budget.
+/// Release comes next, before any poll or next leg, even when a previous
+/// poll found the destination. Nothing uncertain survives reopening.
+#[test]
+fn a_late_wake_releases_the_pair_before_any_new_poll_or_leg() {
+    use crate::stand::feetech::register::{MOVING, TORQUE_ENABLE};
+    for (case, driven, guarded) in [
+        ("plain", HIGH, false),
+        ("on-level", LOW, true),
+        ("on-rotation", HIGH, true),
+    ] {
+        let p = scratch(&format!("progress-late-{case}"));
+        let bus = released_at_120(&p);
+        let mut bench = opened_after(&bus, &p, 10.0);
+        if driven == LOW {
+            guarded_move(&mut bench, Some(30.0), 120.0).unwrap();
+        }
+        let start = bus.bus().sent().len();
+        bench.controller().wake_late(Duration::from_millis(210));
+        let result = if guarded {
+            guarded_move(&mut bench, Some(30.0), 110.0)
+        } else {
+            bench
+                .move_to(
+                    crate::stand::bench::Target::Angles {
+                        tilt_deg: None,
+                        rotation_deg: Some(110.0),
+                    },
+                    None,
+                )
+                .map(|_| ())
+        };
+        let error = result.unwrap_err();
+        assert!(error.contains("stalled"), "{case} {error}");
+        assert_limp(&bus);
+        let sent = bus.bus().sent()[start..].to_vec();
+        let flags = sent.iter().filter(|p| p[4..6] == [2, MOVING]).count();
+        assert_eq!(flags, 1, "{case}");
+        let off = sent
+            .iter()
+            .position(|p| p[4..].starts_with(&[3, TORQUE_ENABLE, 0]))
+            .unwrap();
+        let partner = if driven == HIGH { LOW } else { HIGH };
+        assert_eq!(sent[off][2], driven);
+        assert_eq!(sent[off + 1][2], partner);
+        assert_eq!(sent[off + 1][4..7], [3, TORQUE_ENABLE, 0]);
+        assert!(sent[off..].iter().all(|p| drive_packet(p).is_none()));
+        assert_eq!(drive_writes(&bus, start).len(), 3, "only the first leg");
+        assert_eq!(bench.wind(HIGH), None);
+        drop(bench);
+        assert_eq!(kept(&p).rotation.released_raw, None);
+        let reopened = opened_after(&bus, &p, 10.0);
+        assert_eq!(reopened.wind(HIGH), None, "{case}");
+    }
+}
