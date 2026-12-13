@@ -75,6 +75,9 @@ struct Fake {
     hold: Option<(StandPosition, Arc<AtomicBool>)>,
     /// How many times the thread followed the stand while it waited.
     ticks: Arc<std::sync::atomic::AtomicUsize>,
+    /// Why a reading start is refused, as core's when a servo isn't at
+    /// the position (Norm 200 on #3182).
+    refuse_start: Option<String>,
 }
 
 impl Drive for Fake {
@@ -112,7 +115,7 @@ impl Drive for Fake {
     }
     fn reading_starts(&mut self) -> Result<(), String> {
         self.log.lock().unwrap().push("start".into());
-        Ok(())
+        self.refuse_start.clone().map_or(Ok(()), Err)
     }
     fn reading_ends(&mut self, label: &str) -> Option<String> {
         self.log.lock().unwrap().push(format!("end {label}"));
@@ -136,6 +139,7 @@ fn fake(log: &Log) -> Fake {
         slow: None,
         hold: None,
         ticks: Arc::default(),
+        refuse_start: None,
     }
 }
 
@@ -598,4 +602,50 @@ fn a_waiting_stand_is_followed() {
         assert!(began.elapsed() < Duration::from_secs(5), "never followed");
         std::thread::sleep(setup::FOLLOW_EVERY);
     }
+}
+
+/// A reading core refuses to start, as when a servo was knocked more
+/// than 2° off the position during the settle (Norm 200 on #3182): the
+/// stand stops, the step's measurement is given up, so no row and no
+/// Average takes it, and the step panel gives core's words. The test
+/// goes on by hand from Resume (Norm 212 and Walter 219 on #3185).
+#[test]
+fn a_reading_the_stand_refuses_to_start_keeps_nothing() {
+    let log = Log::default();
+    let why = "the stand's tilt servo is at +92.5°, more than 2° from +90° where this position \
+               holds it, so no reading starts";
+    let stand = Fake {
+        refuse_start: Some(why.into()),
+        ..fake(&log)
+    };
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "refused-start");
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    for t in [100.0, 100.25, 101.0] {
+        app.follow_stand_at(Some(t));
+    }
+    follow_until(&mut app, 101.0, |a| a.bench.test.stand.is_none());
+    // Measured on to the end of the step's window: nothing is kept.
+    let t = app.bench.test.guided.as_mut().unwrap();
+    assert_eq!(t.tick(102.6), guided::Phase::Paused);
+    assert_eq!(t.step, 0);
+    assert!(t.stretches().is_empty(), "{:?}", t.stretches());
+    assert!(!t.needs_reading());
+    assert_eq!(t.stand_notes().count(), 0);
+    assert_eq!(t.stand_fault.as_deref(), Some(why));
+    let (_, detail, _) = guided::phase_words(t, guided::Phase::Paused);
+    assert!(
+        detail.starts_with(
+            "The stand can't turn the watch for this test. The stand's tilt servo is at +92.5°, \
+             more than 2° from +90° where this position holds it, so no reading starts. "
+        ),
+        "{detail}"
+    );
+    // Nothing more was asked of the stand: no reading was ended on it.
+    let first = format!("turn {}", guided::ORDER[0].core().code());
+    assert_eq!(*log.lock().unwrap(), [first.as_str(), "start"]);
+    // By hand from here: Resume settles and measures it again.
+    t.resume(110.0);
+    assert_eq!(t.stand_fault, None);
+    assert!(matches!(t.tick(110.0), guided::Phase::Settling(_)));
 }
