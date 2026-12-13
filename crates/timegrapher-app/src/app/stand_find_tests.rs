@@ -359,3 +359,34 @@ fn finds_lines_clear_on_a_pick_or_a_look() {
     app.look_for_stands();
     assert!(app.find_said().is_empty(), "{:?}", app.find_said());
 }
+
+/// While Find listens the stations stay as it found them: Remove Station
+/// is refused (Walter 218). A station that still changed under it (its
+/// microphone picked elsewhere, or the list shortened) is never paired,
+/// and the app doesn't fall over.
+#[test]
+fn stations_that_change_while_find_listens_pair_nothing() {
+    fn slow(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+        std::thread::sleep(Duration::from_millis(300));
+        Ok(heard_on(id, mics))
+    }
+    let mut app = three(["mic-a", &on(1), &on(2)], slow);
+    app.find_microphones();
+    app.remove_station(2);
+    assert_eq!(app.stations.len(), 3, "removed while Find listened");
+    // Changed anyway, by a path the page doesn't guard.
+    app.stations[1].mic = Some("mic-other".into());
+    app.stations.remove(2);
+    app.station_removed(2);
+    finish(&mut app);
+    assert!(app.stations.iter().all(|s| s.stand.is_none()));
+    assert_eq!(
+        app.find_said(),
+        [
+            "Couldn't pair Stand A: the stations changed while Find listened.",
+            "Couldn't pair Stand B: the stations changed while Find listened."
+        ]
+    );
+    app.remove_station(1);
+    assert_eq!(app.stations.len(), 1, "removes again once Find ends");
+}

@@ -179,7 +179,8 @@ impl TimegrapherApp {
     /// Remove station `i`, unless a bench listens for it or it is the
     /// only one.
     pub(super) fn remove_station(&mut self, i: usize) {
-        if self.station_has_bench(i) || self.stations.len() < 2 {
+        // Find keeps the stations it listens on by their place (Walter 218).
+        if self.station_has_bench(i) || self.stations.len() < 2 || self.stands.find.running() {
             return;
         }
         applog::info(&format!("station removed: {}", self.station_title(i)));
@@ -295,22 +296,28 @@ impl TimegrapherApp {
         self.refresh_gain();
         self.poll_stands(ui.ctx());
         let mut remove = None;
-        for i in 0..self.stations.len() {
-            // On a take's own tab every station is another's.
-            if Some(i) == self.shown_station() {
-                self.bench_station_group(ui);
-            } else if self.other_station_group(ui, i) {
-                remove = Some(i);
+        // While Find listens, the stations stay as it found them: their
+        // microphones and stands, and none added or removed (Walter 218).
+        let finding = self.find_listens_why();
+        ui.add_enabled_ui(finding.is_none(), |ui| {
+            for i in 0..self.stations.len() {
+                // On a take's own tab every station is another's.
+                if Some(i) == self.shown_station() {
+                    self.bench_station_group(ui);
+                } else if self.other_station_group(ui, i) {
+                    remove = Some(i);
+                }
             }
-        }
+        });
         if let Some(i) = remove {
             self.remove_station(i);
         }
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             if ui
-                .add(theme::secondary(ui, "Add Station"))
+                .add_enabled(finding.is_none(), theme::secondary(ui, "Add Station"))
                 .on_hover_text(ADD_STATION_HINT)
+                .on_disabled_hover_text(finding.as_deref().unwrap_or(ADD_STATION_HINT))
                 .clicked()
             {
                 self.add_station();

@@ -50,6 +50,9 @@ struct Running {
     rx: Receiver<(usize, Result<Finding, FindFault>)>,
     stands: Vec<(StandId, String)>,
     stations: Vec<usize>,
+    /// Each of those stations' microphone and name when Find began.
+    mics: Vec<String>,
+    names: Vec<String>,
     got: Vec<Option<Result<Finding, FindFault>>>,
     /// Stands left alone, as lines for when it ends.
     left: Vec<String>,
@@ -149,9 +152,10 @@ impl TimegrapherApp {
         let (tx, rx) = mpsc::channel();
         let finder = self.stands.find.finder;
         let ids: Vec<StandId> = stands.iter().map(|s| s.0.clone()).collect();
+        let heard_on = mics.clone();
         std::thread::spawn(move || {
             for (k, id) in ids.iter().enumerate() {
-                if tx.send((k, finder(id, &mics))).is_err() {
+                if tx.send((k, finder(id, &heard_on))).is_err() {
                     return;
                 }
             }
@@ -162,6 +166,8 @@ impl TimegrapherApp {
             got: vec![None; stands.len()],
             stands,
             stations,
+            mics,
+            names,
             left,
         });
     }
@@ -194,9 +200,7 @@ impl TimegrapherApp {
     /// Every stand has answered: pair each with the station Find heard it
     /// on, where no other stand was heard loudest there too, and say so.
     fn found_microphones(&mut self, run: Running) {
-        let names: Vec<String> = (run.stations.iter())
-            .map(|&i| self.station_title(i))
-            .collect();
+        let names = &run.names;
         let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let heard: Vec<Option<usize>> = (run.got.iter())
             .map(|g| match g {
@@ -216,8 +220,20 @@ impl TimegrapherApp {
                             names: &name_refs
                         }
                     ));
-                    match pick.and_then(|m| run.stations.get(m)) {
-                        Some(&station) => {
+                    let station =
+                        pick.and_then(|m| Some((*run.stations.get(m)?, run.mics.get(m)?)));
+                    match station {
+                        // The station is still the one Find listened on,
+                        // with the same microphone (Walter 218).
+                        Some((station, mic)) if !self.still_on(station, mic) => {
+                            applog::info(&format!(
+                                "find {stand}: the stations changed while Find listened"
+                            ));
+                            format!(
+                                "Couldn't pair {stand}: the stations changed while Find listened."
+                            )
+                        }
+                        Some((station, _)) => {
                             self.pair_found(station, id);
                             format!("{stand}: paired with {}.", self.station_title(station))
                         }
@@ -252,6 +268,12 @@ impl TimegrapherApp {
         }
         said.extend(run.left);
         self.stands.find.said = said;
+    }
+
+    /// Whether station `station` is still there, on microphone `mic`, as
+    /// when Find began.
+    fn still_on(&self, station: usize, mic: &str) -> bool {
+        station < self.stations.len() && self.station_mic(station) == Some(mic)
     }
 
     /// Station `station` has stand `id` now; no other station has it.
