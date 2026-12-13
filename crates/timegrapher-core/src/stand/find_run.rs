@@ -7,9 +7,10 @@
 //! (Norm 206 on #3161). So Find always hears [`QUIET_BEFORE_S`] of quiet
 //! before the first move and [`QUIET_AFTER_S`] after the last, and no
 //! more, whatever else the microphones heard: the margin is set the same
-//! way every time. The microphones open [`SLACK_S`] before that quiet and
-//! close [`SLACK_S`] after it, so each has started and its last sound has
-//! come in.
+//! way every time. The quiet starts [`SLACK_S`] after every microphone
+//! has sent its first sound (waiting up to [`START_MAX_S`]), and they close
+//! [`SLACK_S`] after it, so each has started and its last sound has come
+//! in.
 //!
 //! **One clock for every microphone.** Each block of sound comes with the
 //! time it arrived, the moves with when each was commanded and arrived,
@@ -48,6 +49,20 @@ pub const WIGGLES: u32 = 4;
 
 const _: () = assert!(2 * WIGGLES as usize >= MIN_MOVES);
 
+/// The longest Find waits for a microphone's first sound before the
+/// quiet starts, seconds: a microphone opened through the system's sound
+/// server can take a second or more to send its first block (Walter 218
+/// on #3181). One that sends nothing in this time is a fault.
+pub const START_MAX_S: f64 = 5.0;
+
+/// How often Find looks for every microphone's first sound, seconds.
+pub const START_POLL_S: f64 = 0.05;
+
+/// How many times Find looks for a first sound before it gives up.
+fn start_polls() -> u32 {
+    (START_MAX_S / START_POLL_S).round() as u32
+}
+
 /// Why Find couldn't listen to a stand, which isn't "Couldn't tell": a
 /// microphone or the stand failed.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,27 +83,51 @@ pub(crate) struct Sound {
 
 /// A microphone listening.
 pub(crate) trait Listener {
+    /// Whether its first sound has come in (or it has failed: that is
+    /// told by [`Listener::heard`]).
+    fn started(&mut self) -> bool;
     /// Everything heard since it opened; or why it can't be used: one
     /// stretch of sound can't hold a gap.
     fn heard(self: Box<Self>) -> Result<Sound, String>;
 }
 
-impl Listener for Capture {
-    fn heard(self: Box<Self>) -> Result<Sound, String> {
-        let mut blocks = Vec::new();
-        while let Ok(e) = self.rx.try_recv() {
-            match e {
-                Event::Audio(b) => blocks.push(b),
-                Event::Lost(n) => return Err(format!("it lost {n} frames of sound")),
-                Event::Glitch => return Err("its sound glitched".into()),
-                Event::Error(e) => return Err(e),
-                Event::End => break,
+/// A live input, its blocks taken as they come.
+struct Live {
+    capture: Capture,
+    blocks: Vec<Block>,
+    fault: Option<String>,
+}
+
+impl Live {
+    /// Take the blocks that have come in; the first fault stops it.
+    fn drain(&mut self) {
+        while self.fault.is_none() {
+            match self.capture.rx.try_recv() {
+                Ok(Event::Audio(b)) => self.blocks.push(b),
+                Ok(Event::Lost(n)) => self.fault = Some(format!("it lost {n} frames of sound")),
+                Ok(Event::Glitch) => self.fault = Some("its sound glitched".into()),
+                Ok(Event::Error(e)) => self.fault = Some(e),
+                Ok(Event::End) | Err(_) => break,
             }
         }
-        Ok(Sound {
-            blocks,
-            sample_rate: self.sample_rate,
-        })
+    }
+}
+
+impl Listener for Live {
+    fn started(&mut self) -> bool {
+        self.drain();
+        !self.blocks.is_empty() || self.fault.is_some()
+    }
+
+    fn heard(mut self: Box<Self>) -> Result<Sound, String> {
+        self.drain();
+        match self.fault.take() {
+            Some(e) => Err(e),
+            None => Ok(Sound {
+                blocks: std::mem::take(&mut self.blocks),
+                sample_rate: self.capture.sample_rate,
+            }),
+        }
     }
 }
 
@@ -104,7 +143,11 @@ pub fn find_stand(
     let mut listeners: Vec<Box<dyn Listener>> = Vec::new();
     for (input, mic) in mics.iter().enumerate() {
         let c = open(mic).map_err(|detail| FindFault::Listen { input, detail })?;
-        listeners.push(Box::new(c));
+        listeners.push(Box::new(Live {
+            capture: c,
+            blocks: Vec::new(),
+            fault: None,
+        }));
     }
     listen(
         listeners,
@@ -117,10 +160,22 @@ pub fn find_stand(
 /// and the quiet with `wait`, `wiggle` [`WIGGLES`] times (each move, there
 /// and back, by the wall clock), wait again, and decide on the sound.
 pub(crate) fn listen(
-    listeners: Vec<Box<dyn Listener>>,
+    mut listeners: Vec<Box<dyn Listener>>,
     wiggle: impl FnOnce(u32) -> Result<Vec<Range<SystemTime>>, WiggleFault>,
     mut wait: impl FnMut(Duration),
 ) -> Result<Finding, FindFault> {
+    // The quiet starts once every microphone is sending (Walter 218).
+    let mut polls = 0;
+    while let Some(input) = listeners.iter_mut().position(|l| !l.started()) {
+        if polls >= start_polls() {
+            return Err(FindFault::Listen {
+                input,
+                detail: format!("it sent no sound in {START_MAX_S:.0} s"),
+            });
+        }
+        wait(Duration::from_secs_f64(START_POLL_S));
+        polls += 1;
+    }
     wait(Duration::from_secs_f64(SLACK_S + QUIET_BEFORE_S));
     let moves = wiggle(WIGGLES).map_err(FindFault::Wiggle)?;
     wait(Duration::from_secs_f64(QUIET_AFTER_S + SLACK_S));
@@ -136,10 +191,7 @@ pub(crate) fn listen(
         _ => 0.0..0.0,
     };
     if let Some((input, detail)) = short_of(&sounds, &span) {
-        return Err(FindFault::Listen {
-            input,
-            detail: detail.into(),
-        });
+        return Err(FindFault::Listen { input, detail });
     }
     let (audios, start) = aligned(&sounds, span);
     let moves: Vec<Range<f64>> = (moves.iter())
@@ -174,14 +226,14 @@ fn placed(s: &Sound) -> (f64, Vec<f32>) {
 /// The first microphone (by its place in the list) whose sound doesn't
 /// cover all of `span`, and why: Find decides only on the whole fixed
 /// quiet, never on less (Norm 211 on #3181).
-fn short_of(sounds: &[Sound], span: &Range<f64>) -> Option<(usize, &'static str)> {
+fn short_of(sounds: &[Sound], span: &Range<f64>) -> Option<(usize, String)> {
     sounds.iter().enumerate().find_map(|(i, s)| {
         let (first, x) = placed(s);
         let last = first + x.len() as f64 / f64::from(s.sample_rate.max(1));
         if first > span.start {
-            Some((i, "it started late"))
+            Some((i, format!("it started {:.1} s late", first - span.start)))
         } else if last < span.end {
-            Some((i, "its sound ended early"))
+            Some((i, format!("its sound ended {:.1} s early", span.end - last)))
         } else {
             None
         }

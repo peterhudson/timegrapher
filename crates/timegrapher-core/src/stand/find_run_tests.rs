@@ -51,9 +51,19 @@ struct Mic {
     servo_db: Option<f64>,
     moves: Rc<RefCell<Vec<Range<f64>>>>,
     lost: bool,
+    /// How many times it is asked before its first sound comes in.
+    silent: u32,
 }
 
 impl Listener for Mic {
+    fn started(&mut self) -> bool {
+        if self.silent == 0 {
+            return true;
+        }
+        self.silent -= 1;
+        false
+    }
+
     fn heard(self: Box<Self>) -> Result<Sound, String> {
         if self.lost {
             return Err("it lost 480 frames of sound".into());
@@ -108,6 +118,7 @@ fn from(
                 servo_db: (i == 1).then_some(6.0),
                 moves: moves.clone(),
                 lost: false,
+                silent: 0,
             }) as Box<dyn Listener>
         })
         .collect()
@@ -227,6 +238,7 @@ fn a_lost_microphone_or_a_stand_that_didnt_move_is_a_fault() {
         servo_db: None,
         moves: moves.clone(),
         lost: true,
+        silent: 0,
     });
     assert_eq!(
         listen(mics, wiggle(&moves), |_| {}),
@@ -279,7 +291,7 @@ fn a_microphone_short_of_the_quiet_is_a_fault_never_a_shorter_quiet() {
         run([before, before + 1.0, before]),
         Err(FindFault::Listen {
             input: 1,
-            detail: "it started late".into()
+            detail: "it started 0.5 s late".into()
         })
     );
     // Stopped 1 s into the quiet after the last move.
@@ -296,12 +308,61 @@ fn a_microphone_short_of_the_quiet_is_a_fault_never_a_shorter_quiet() {
         servo_db: None,
         moves: moves.clone(),
         lost: false,
+        silent: 0,
     });
     assert_eq!(
         listen(mics, wiggle(&moves), |_| {}),
         Err(FindFault::Listen {
             input: 2,
-            detail: "its sound ended early".into()
+            detail: format!("its sound ended {:.1} s early", QUIET_AFTER_S - 1.0)
         })
     );
+}
+
+/// The quiet starts only once every microphone is sending: one slow to
+/// send its first sound (as through the system's sound server, Walter 218
+/// on #3181) is waited for, up to [`START_MAX_S`], and one that sends
+/// nothing in that time is a fault that names it.
+#[test]
+fn the_quiet_starts_once_every_microphone_is_sending() {
+    let before = T0 - SLACK_S - QUIET_BEFORE_S;
+    let poll = Duration::from_secs_f64(START_POLL_S);
+    let slow = |silent: u32| {
+        let moves = Rc::new(RefCell::new(Vec::new()));
+        let mut mics = three(&moves, [before; 3]);
+        mics[1] = Box::new(Mic {
+            seed: 2,
+            origin: before,
+            opened: before,
+            closed: T0 + 2.0 * f64::from(WIGGLES) * 0.65 + QUIET_AFTER_S + SLACK_S + 1.0,
+            block: 4800,
+            late: 0.03,
+            servo_db: Some(6.0),
+            moves: moves.clone(),
+            lost: false,
+            silent,
+        });
+        let mut waits = Vec::new();
+        let got = listen(mics, wiggle(&moves), |d| waits.push(d));
+        (got, waits)
+    };
+    let (got, waits) = slow(30);
+    assert_eq!(got.unwrap().input(), Some(1));
+    assert_eq!(waits.len(), 32);
+    assert!(waits[..30].iter().all(|w| *w == poll), "{waits:?}");
+    assert_eq!(waits[30], Duration::from_secs_f64(SLACK_S + QUIET_BEFORE_S));
+    // Its first sound on the last look still starts the quiet.
+    let most = (START_MAX_S / START_POLL_S).round() as u32;
+    let (got, waits) = slow(most);
+    assert_eq!(got.unwrap().input(), Some(1));
+    assert_eq!(waits.len(), most as usize + 2);
+    let (got, waits) = slow(most + 1);
+    assert_eq!(
+        got,
+        Err(FindFault::Listen {
+            input: 1,
+            detail: "it sent no sound in 5 s".into()
+        })
+    );
+    assert_eq!(waits.len(), most as usize, "the stand moved");
 }

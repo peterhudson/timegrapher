@@ -220,20 +220,19 @@ impl TimegrapherApp {
                             names: &name_refs
                         }
                     ));
-                    let station =
-                        pick.and_then(|m| Some((*run.stations.get(m)?, run.mics.get(m)?)));
+                    let station = pick.and_then(|m| {
+                        Some((*run.stations.get(m)?, run.mics.get(m)?, names.get(m)?))
+                    });
                     match station {
                         // The station is still the one Find listened on,
                         // with the same microphone (Walter 218).
-                        Some((station, mic)) if !self.still_on(station, mic) => {
+                        Some((station, mic, name)) if !self.still_on(station, mic) => {
                             applog::info(&format!(
-                                "find {stand}: the stations changed while Find listened"
+                                "find {stand}: {name} changed while Find listened"
                             ));
-                            format!(
-                                "Couldn't pair {stand}: the stations changed while Find listened."
-                            )
+                            format!("Couldn't pair {stand}: {name} changed while Find listened.")
                         }
-                        Some((station, _)) => {
+                        Some((station, _, _)) => {
                             self.pair_found(station, id);
                             format!("{stand}: paired with {}.", self.station_title(station))
                         }

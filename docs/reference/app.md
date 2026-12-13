@@ -2517,8 +2517,8 @@ hand. With no station's microphone picked it is greyed, "Pick a
 station's Microphone first". "Couldn't tell" leaves a stand where
 it was. While it runs the stations' groups and Add Station are greyed, so no
 station is added or removed and no Microphone or Stand changes; a
-station that changed anyway is not paired ("Couldn't pair Stand A: the
-stations changed while Find listened."). While it runs no look, Wiggle, Set Up or Listen starts, and
+station that changed anyway is not paired ("Couldn't pair Stand A:
+Station 2 changed while Find listened."). While it runs no look, Wiggle, Set Up or Listen starts, and
 it waits for a look, a Wiggle or Set Up to end; it ends and pairs with
 Settings closed too. Each station listens in
 its own bench's tab (see The screen), and every station's Microphone

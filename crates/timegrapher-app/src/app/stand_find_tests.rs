@@ -383,8 +383,8 @@ fn stations_that_change_while_find_listens_pair_nothing() {
     assert_eq!(
         app.find_said(),
         [
-            "Couldn't pair Stand A: the stations changed while Find listened.",
-            "Couldn't pair Stand B: the stations changed while Find listened."
+            "Couldn't pair Stand A: Station 2 changed while Find listened.",
+            "Couldn't pair Stand B: Station 3 changed while Find listened."
         ]
     );
     app.remove_station(1);
