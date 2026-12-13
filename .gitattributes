@@ -1,0 +1,3 @@
+# The stand model hashes its sources byte for byte (APPROVED.toml), so
+# checkouts must not change their line endings.
+crates/timegrapher-stand-model/** -text
