@@ -56,7 +56,7 @@ struct Running {
 }
 
 const FIND_HINT: &str = "Turn each stand a few degrees and back, one at a time, and give it to \
-                         the station whose microphone hears it loudest. A station listening is \
+                         the station whose microphone clearly hears it loudest. A station listening is \
                          left out.";
 
 impl Finds {
@@ -94,7 +94,7 @@ impl TimegrapherApp {
             });
             match listening {
                 Some(i) => left.push(format!(
-                    "{}: not moved, {} is listening.",
+                    "{} wasn't moved: {} is listening.",
                     s.name,
                     self.station_title(i)
                 )),
@@ -120,6 +120,8 @@ impl TimegrapherApp {
             Some(why)
         } else if self.find_stands().0.is_empty() {
             Some("No stand to move: each stand found is on a station that is listening")
+        } else if (0..self.stations.len()).all(|i| self.station_mic(i).is_none()) {
+            Some("Pick a station's Microphone first")
         } else if self.find_stations().is_empty() {
             Some("No free microphone: every station with one is listening")
         } else {
@@ -232,18 +234,18 @@ impl TimegrapherApp {
                 Some(Err(FindFault::Wiggle(e))) => {
                     applog::info(&format!("find {stand}: wiggle failed: {}", e.detail));
                     format!(
-                        "{stand}: couldn't wiggle: {}.",
+                        "Couldn't wiggle {stand}: {}.",
                         e.words.trim_end_matches('.')
                     )
                 }
                 Some(Err(FindFault::Listen { input, detail })) => {
                     let station = names.get(*input).map_or("a station", String::as_str);
                     applog::info(&format!("find {stand}: {station}'s microphone: {detail}"));
-                    format!("{stand}: couldn't listen on {station}'s microphone.")
+                    format!("Couldn't listen for {stand} on {station}'s microphone.")
                 }
                 None => {
                     applog::info(&format!("find {stand}: no answer"));
-                    format!("{stand}: Find stopped before it moved.")
+                    format!("Find stopped before {stand} moved.")
                 }
             };
             said.push(line);

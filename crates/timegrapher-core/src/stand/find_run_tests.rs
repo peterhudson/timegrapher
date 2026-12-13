@@ -259,3 +259,49 @@ fn two_stands_on_one_microphone_pair_with_neither() {
     );
     assert_eq!(one_each(&[]), Vec::<Option<usize>>::new());
 }
+
+/// A microphone that started after the quiet began, or stopped before it
+/// ended, is a fault: Find never decides on less quiet than the schedule
+/// (Norm 211 on #3181). Late by less than [`SLACK_S`] is still the whole
+/// quiet, and pairs.
+#[test]
+fn a_microphone_short_of_the_quiet_is_a_fault_never_a_shorter_quiet() {
+    let before = T0 - SLACK_S - QUIET_BEFORE_S;
+    let run = |opened: [f64; 3]| {
+        let moves = Rc::new(RefCell::new(Vec::new()));
+        listen(three(&moves, opened), wiggle(&moves), |_| {})
+    };
+    assert_eq!(
+        run([before, before + 0.4, before]).unwrap().input(),
+        Some(1)
+    );
+    assert_eq!(
+        run([before, before + 1.0, before]),
+        Err(FindFault::Listen {
+            input: 1,
+            detail: "it started late".into()
+        })
+    );
+    // Stopped 1 s into the quiet after the last move.
+    let moves = Rc::new(RefCell::new(Vec::new()));
+    let mut mics = three(&moves, [before; 3]);
+    let last_end = T0 + 2.0 * f64::from(WIGGLES) * 0.65 - 0.5;
+    mics[2] = Box::new(Mic {
+        seed: 3,
+        origin: before,
+        opened: before,
+        closed: last_end + 1.0,
+        block: 480,
+        late: 0.0,
+        servo_db: None,
+        moves: moves.clone(),
+        lost: false,
+    });
+    assert_eq!(
+        listen(mics, wiggle(&moves), |_| {}),
+        Err(FindFault::Listen {
+            input: 2,
+            detail: "its sound ended early".into()
+        })
+    );
+}

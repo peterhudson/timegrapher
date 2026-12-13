@@ -77,6 +77,8 @@ impl TimegrapherApp {
         if self.look_refused().is_some() {
             return;
         }
+        // A look may name the stands afresh: Find's lines go with it.
+        self.stands.find.said.clear();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(pairing::find());
@@ -399,6 +401,8 @@ impl TimegrapherApp {
                 pick.as_ref().map_or("none".into(), |id| id.detail())
             ));
             self.stations[i].stand = pick;
+            // Find's lines may no longer be true.
+            self.stands.find.said.clear();
         }
         if wiggle {
             self.wiggle_stand(i);

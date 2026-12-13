@@ -2503,14 +2503,18 @@ station whose microphone hears the moves loudest by a clear margin
 gets that stand, and no other station keeps it. Each microphone is
 heard for 4 s before the first move and 2 s after the last, never more
 (core `stand::find_run::QUIET_BEFORE_S`, `QUIET_AFTER_S`), so the margin
-comes from the same quiet each time. A station listening is left out:
-its microphone isn't opened and its stand isn't moved ("Stand A: not
-moved, Station 1 is listening."). Under the buttons it says
+comes from the same quiet each time; a microphone whose sound starts
+late or ends early is a fault, never a shorter quiet. A station
+listening is left out: its microphone isn't opened and its stand isn't
+moved ("Stand A wasn't moved: Station 1 is listening."). Under the buttons it says
 "Listening for Stand A…" while it runs, then a line for each stand:
 "Stand A: paired with Station 2.", "Couldn't tell which microphone
 hears Stand B. Use Wiggle." (also when two stands are heard loudest on
-one microphone: neither is paired), or why it couldn't wiggle or
-listen; the figures go to the log. "Couldn't tell" leaves a stand where
+one microphone: neither is paired), "Couldn't wiggle Stand B: …" or
+"Couldn't listen for Stand B on Station 2's microphone."; the figures go
+to the log. The lines go when a look starts or a Stand is picked by
+hand. With no station's microphone picked it is greyed, "Pick a
+station's Microphone first". "Couldn't tell" leaves a stand where
 it was. While it runs no look, Wiggle, Set Up or Listen starts, and
 it waits for a look, a Wiggle or Set Up to end; it ends and pairs with
 Settings closed too. Each station listens in

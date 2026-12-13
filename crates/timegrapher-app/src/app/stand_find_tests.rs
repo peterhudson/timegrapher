@@ -156,7 +156,7 @@ fn a_station_listening_is_left_out_and_its_stand_never_moves() {
         app.find_said(),
         [
             "Stand B: paired with Station 2.",
-            "Stand A: not moved, Station 1 is listening."
+            "Stand A wasn't moved: Station 1 is listening."
         ]
     );
     assert_eq!(app.listen_refused(), None);
@@ -187,7 +187,7 @@ fn couldnt_tell_or_a_fault_pairs_nothing() {
         app.find_said(),
         [
             "Couldn't tell which microphone hears Stand A. Use Wiggle.",
-            "Stand B: couldn't wiggle: the stand's controller isn't connected."
+            "Couldn't wiggle Stand B: the stand's controller isn't connected."
         ]
     );
 
@@ -202,7 +202,7 @@ fn couldnt_tell_or_a_fault_pairs_nothing() {
     finish(&mut app);
     assert_eq!(
         app.find_said()[0],
-        "Stand A: couldn't listen on Station 2's microphone."
+        "Couldn't listen for Stand A on Station 2's microphone."
     );
     assert!(app.stations.iter().all(|s| s.stand.is_none()));
 }
@@ -239,12 +239,25 @@ fn find_needs_a_free_microphone_and_a_stand_to_move() {
     app.bench.recording.device = None;
     app.stations[1].mic = None;
     app.stations[2].mic = None;
+    // No station has a microphone picked (a fresh install on the system
+    // default): nothing is listening, so say what to do (Hugh 184).
+    assert_eq!(
+        app.find_refused(),
+        Some("Pick a station's Microphone first")
+    );
+    app.find_microphones();
+    assert!(!app.stands.find.running());
+    // The one station with a microphone is listening.
+    let base = std::env::temp_dir().join(format!("otg-app-find-free-{}", std::process::id()));
+    let _tx = queued_capture(&mut app, &base);
+    app.bench.recording.device = Some("mic-a".into());
     assert_eq!(
         app.find_refused(),
         Some("No free microphone: every station with one is listening")
     );
     app.find_microphones();
     assert!(!app.stands.find.running());
+    let _ = std::fs::remove_dir_all(base);
     app.stations[1].mic = Some("mic-b".into());
     assert_eq!(app.find_refused(), None);
     let (_tx, rx) = std::sync::mpsc::channel();
@@ -284,4 +297,65 @@ fn the_button_shows_once_a_look_found_a_stand() {
         "{}",
         painted_text(&out)
     );
+}
+
+/// The hover says Find gives a stand only to a microphone that clearly
+/// hears it loudest (Hugh 184).
+#[test]
+fn the_hover_says_what_find_does() {
+    assert_eq!(
+        FIND_HINT,
+        "Turn each stand a few degrees and back, one at a time, and give it to the station \
+         whose microphone clearly hears it loudest. A station listening is left out."
+    );
+}
+
+/// Find's thread ends before a stand has answered: the line says so and
+/// nothing is paired.
+#[test]
+fn find_stopped_before_a_stand_moved_says_so() {
+    fn broken(_: &StandId, _: &[String]) -> Result<Finding, FindFault> {
+        panic!("the thread ended")
+    }
+    let mut app = three(["mic-a", "mic-b", "mic-c"], broken);
+    app.find_microphones();
+    finish(&mut app);
+    assert_eq!(
+        app.find_said(),
+        [
+            "Find stopped before Stand A moved.",
+            "Find stopped before Stand B moved."
+        ]
+    );
+    assert!(app.stations.iter().all(|s| s.stand.is_none()));
+}
+
+/// Find's lines go when they may no longer be true: when a Stand is
+/// picked by hand, and when a look starts and may name the stands afresh
+/// (Hugh 184).
+#[test]
+fn finds_lines_clear_on_a_pick_or_a_look() {
+    fn finder(id: &StandId, mics: &[String]) -> Result<Finding, FindFault> {
+        Ok(heard_on(id, mics))
+    }
+    let ctx = themed();
+    let mut app = three([&on(1), "mic-b", "mic-c"], finder);
+    app.remove_station(2);
+    app.remove_station(1);
+    app.settings_tab = Some(crate::settings_window::Tab::Stations);
+    app.find_microphones();
+    finish(&mut app);
+    assert_eq!(app.find_said()[0], "Stand A: paired with Station 1.");
+    // A pick by hand: Stand A's menu, then No Stand.
+    click_last(&mut app, &ctx, "Stand A");
+    let out = click_last(&mut app, &ctx, "No Stand");
+    assert_eq!(app.stations[0].stand, None);
+    assert!(app.find_said().is_empty(), "{:?}", app.find_said());
+    assert!(!painted_text(&out).contains("paired with"));
+    // A look.
+    app.find_microphones();
+    finish(&mut app);
+    assert!(!app.find_said().is_empty());
+    app.look_for_stands();
+    assert!(app.find_said().is_empty(), "{:?}", app.find_said());
 }

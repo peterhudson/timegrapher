@@ -14,9 +14,11 @@
 //! **One clock for every microphone.** Each block of sound comes with the
 //! time it arrived, the moves with when each was commanded and arrived,
 //! all by the wall clock. A block arrives after its last sample was heard,
-//! so a microphone's first sample is placed at the earliest that its
+//! so a microphone's first sample is placed at the latest time all its
 //! blocks allow ([`placed`]); every microphone's sound is then cut to the
-//! same stretch, and the moves are given in seconds from its start.
+//! same stretch, and the moves are given in seconds from its start. A
+//! microphone whose sound doesn't cover the whole quiet either side is a
+//! fault, never a shorter quiet.
 
 use std::ops::Range;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -133,6 +135,12 @@ pub(crate) fn listen(
         (Some(a), Some(b)) => a.start - QUIET_BEFORE_S..b.end + QUIET_AFTER_S,
         _ => 0.0..0.0,
     };
+    if let Some((input, detail)) = short_of(&sounds, &span) {
+        return Err(FindFault::Listen {
+            input,
+            detail: detail.into(),
+        });
+    }
     let (audios, start) = aligned(&sounds, span);
     let moves: Vec<Range<f64>> = (moves.iter())
         .map(|m| m.start - start..m.end - start)
@@ -149,8 +157,9 @@ fn secs(t: SystemTime) -> f64 {
 }
 
 /// A microphone's sound in one piece, and the wall time of its first
-/// sample, seconds since the Unix epoch: the earliest its blocks allow,
-/// as each arrived after its last sample was heard.
+/// sample, seconds since the Unix epoch: the latest time every block
+/// allows (the least of the bounds), as each arrived after its last
+/// sample was heard.
 fn placed(s: &Sound) -> (f64, Vec<f32>) {
     let rate = f64::from(s.sample_rate.max(1));
     let mut samples = Vec::new();
@@ -160,6 +169,23 @@ fn placed(s: &Sound) -> (f64, Vec<f32>) {
         first = first.min(secs(b.at) - samples.len() as f64 / rate);
     }
     (first, samples)
+}
+
+/// The first microphone (by its place in the list) whose sound doesn't
+/// cover all of `span`, and why: Find decides only on the whole fixed
+/// quiet, never on less (Norm 211 on #3181).
+fn short_of(sounds: &[Sound], span: &Range<f64>) -> Option<(usize, &'static str)> {
+    sounds.iter().enumerate().find_map(|(i, s)| {
+        let (first, x) = placed(s);
+        let last = first + x.len() as f64 / f64::from(s.sample_rate.max(1));
+        if first > span.start {
+            Some((i, "it started late"))
+        } else if last < span.end {
+            Some((i, "its sound ended early"))
+        } else {
+            None
+        }
+    })
 }
 
 /// Every microphone's sound over `span` (wall seconds since the Unix
