@@ -117,15 +117,69 @@ fn entry(s: &State) -> Option<Entry> {
     table().get(&key(s)?).copied()
 }
 
+fn is_stop(k: (i32, i32)) -> bool {
+    table().get(&k).is_some_and(|e| e.r#use == Use::Stop)
+}
+
 /// Whether the stand may stop at `s`, and so be confirmed or parked
-/// there: both manual joints set, and `s` a stop in the table.
+/// there: both manual joints set, and `s` a stop in the table; or, off
+/// the 2° grid, on a swept line (tilt 0, or a tilt line in the table)
+/// between two grid neighbours on that line that are both stops (Norm 200
+/// on #3183, 7668454528 item 2).
 pub fn in_operating_range(s: &State) -> bool {
-    entry(s).is_some_and(|e| e.r#use == Use::Stop)
+    let Some((r, t)) = key(s) else {
+        return false;
+    };
+    if let Some(e) = table().get(&(r, t)) {
+        return e.r#use == Use::Stop;
+    }
+    let below = |x: i32| x.div_euclid(20) * 20;
+    let on_grid = |x: i32| x.rem_euclid(20) == 0;
+    match (on_grid(r), on_grid(t)) {
+        // Along the tilt-0 line.
+        (false, true) if t == 0 => is_stop((below(r), 0)) && is_stop((below(r) + 20, 0)),
+        // Along a tilt line: its rotation is in the table at tilt 0 and
+        // some tilt, so the line was swept.
+        (true, false) => is_stop((r, below(t))) && is_stop((r, below(t) + 20)),
+        _ => false,
+    }
+}
+
+/// The range's ends on the tilt-0 line, degrees: the lowest and highest
+/// rotation in the table at tilt 0.
+pub fn rotation_span() -> Option<(f64, f64)> {
+    let mut flat = table().keys().filter(|k| k.1 == 0).map(|k| k.0);
+    let first = flat.next()?;
+    let last = flat.next_back().unwrap_or(first);
+    Some((f64::from(first) / 10.0, f64::from(last) / 10.0))
 }
 
 /// Whether a move may pass through `s`.
 pub fn passable(s: &State) -> bool {
     entry(s).is_some()
+}
+
+/// The stop nearest `s` within `within_deg` on each servo, if any: where
+/// a stand that reads a little off a stop (a servo's sag once limp) is
+/// taken to be. Manual joints must be set.
+pub fn nearest_stop(s: &State, within_deg: f64) -> Option<State> {
+    if s.tube_joint_deg != 0.0
+        || s.cradle_joint_deg != 0.0
+        || within_deg.is_nan()
+        || within_deg < 0.0
+    {
+        return None;
+    }
+    let (r, t) = (s.rotation_deg * 10.0, s.tilt_deg * 10.0);
+    let w = within_deg * 10.0;
+    let lo = libm::floor(r - w) as i32;
+    let hi = libm::ceil(r + w) as i32;
+    (table().range((lo, i32::MIN)..=(hi, i32::MAX)))
+        .filter(|(_, e)| e.r#use == Use::Stop)
+        .map(|(&(kr, kt), _)| (kr, kt, f64::from(kr) - r, f64::from(kt) - t))
+        .filter(|&(_, _, dr, dt)| dr.abs() <= w + 1e-9 && dt.abs() <= w + 1e-9)
+        .min_by(|a, b| (a.2 * a.2 + a.3 * a.3).total_cmp(&(b.2 * b.2 + b.3 * b.3)))
+        .map(|(kr, kt, _, _)| State::servos(f64::from(kr) / 10.0, f64::from(kt) / 10.0))
 }
 
 /// Why a route is refused.
@@ -316,7 +370,10 @@ pub fn build(lines: &[Vec<Swept>], extra: &[Swept]) -> Table {
     for x in extra {
         let near: Vec<i32> = crossed(x.rotation, x.rotation);
         let inside = x.tilt == 0 && first <= x.rotation && x.rotation <= last;
-        let neighbours = near.iter().all(|r| out.contains_key(&(*r, 0)));
+        // Both grid neighbours are stops, not only passable (Norm 200 on
+        // #3183, 7667879601 item 4).
+        let neighbours =
+            (near.iter()).all(|r| out.get(&(*r, 0)).is_some_and(|e| e.r#use == Use::Stop));
         if inside && neighbours && x.stop() {
             line_out(&mut out, x, Use::Stop);
         }
@@ -371,7 +428,14 @@ mod tests {
                 assert!(in_operating_range(&s), "({r}°, {t}°) is out");
             }
         }
-        for (r, t) in [(-138.0, 0.0), (240.0, 0.0), (222.0, 0.0), (0.5, 0.0)] {
+        assert!(in_operating_range(&at(0.5, 0.0)) && in_operating_range(&at(90.0, 41.0)));
+        for (r, t) in [
+            (-138.0, 0.0),
+            (240.0, 0.0),
+            (222.0, 0.0),
+            (221.0, 0.0),
+            (60.0, 40.0),
+        ] {
             assert!(!in_operating_range(&at(r, t)), "({r}°, {t}°) is in");
         }
         assert!(passable(&at(222.0, 0.0)));
@@ -401,6 +465,18 @@ mod tests {
         for t in [90.0, -90.0] {
             assert!(in_operating_range(&at(90.0, t)), "(90°, {t}°) is out");
         }
+    }
+
+    /// A stand reading a little off a stop is taken to be at the nearest
+    /// stop within the margin; past it, at none.
+    #[test]
+    fn a_reading_near_a_stop_is_taken_to_be_there() {
+        let near = nearest_stop(&at(0.7, -0.4), RANGE_MARGIN_DEG);
+        assert_eq!(near, Some(at(0.0, 0.0)));
+        assert_eq!(nearest_stop(&at(221.5, 0.0), 1.0), None);
+        assert_eq!(nearest_stop(&at(221.5, 0.0), 2.0), Some(at(220.0, 0.0)));
+        assert_eq!(nearest_stop(&at(0.0, f64::NAN), 2.0), None);
+        assert_eq!(nearest_stop(&at(300.0, 0.0), 2.0), None);
     }
 
     /// A route that turns back at (+222°, 0°) is refused, one that passes
@@ -437,7 +513,7 @@ mod tests {
 
     /// The build on a made-up sweep: the margin inside a fault, a
     /// passable overshoot failure, a decided band, a tilt line cut short,
-    /// and an off-grid stop kept only with both neighbours in range.
+    /// and an off-grid stop kept only with both neighbours stops.
     #[test]
     fn the_build_keeps_its_margin_and_marks_what_it_keeps() {
         // Tenths of a degree, on the 2° grid: -20° to +20° at tilt 0.
@@ -460,7 +536,8 @@ mod tests {
             t.contains_key(&(0, -100)),
             "a line's own end takes no margin"
         );
-        assert!(t.contains_key(&(-95, 0)) && t.contains_key(&(35, 0)));
+        assert!(t.contains_key(&(-95, 0)));
+        assert!(!t.contains_key(&(35, 0)), "+4° beside it is passable only");
         assert!(!t.contains_key(&(75, 0)), "+8° is not in range");
         assert!(!t.contains_key(&(25, 20)), "off the tilt-0 line");
         let mut wide: Vec<Swept> = (-10..=130).map(|k| sw(20 * k, 0)).collect();
