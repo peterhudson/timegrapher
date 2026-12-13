@@ -212,6 +212,8 @@ pub(crate) enum Torque {
 /// What went wrong talking to a servo.
 #[derive(Debug)]
 pub(crate) enum Error {
+    /// A release command failed or its reply reported a fault.
+    Release { id: u8, cause: Box<Error> },
     /// The caller withdrew permission before the packet went out.
     NotSent,
     /// A servo reported a fault during a planned move (#3142).
@@ -238,6 +240,10 @@ pub(crate) enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::Release { id, cause } => write!(
+                f,
+                "{cause}. Torque release of bus ID {id} was not confirmed"
+            ),
             Error::Fault { id, status } => write!(
                 f,
                 "servo on bus ID {id} reported fault bits 0x{:02x}",
@@ -293,6 +299,19 @@ impl From<io::Error> for Error {
 }
 
 pub(crate) type Result<T> = std::result::Result<T, Error>;
+
+/// Finish every cleanup write. A fault reported while restoring the
+/// servo must veto retry even when the first command went unanswered.
+fn checked_writes<const N: usize>(writes: [Result<Status>; N]) -> Result<()> {
+    let mut first = None;
+    for error in writes.into_iter().filter_map(Result::err) {
+        if matches!(error, Error::Fault { .. }) {
+            return Err(error);
+        }
+        first.get_or_insert(error);
+    }
+    first.map_or(Ok(()), Err)
+}
 
 /// A half-duplex byte stream to the servos: a serial port at the bus rate,
 /// or [`sim::SimBus`].
@@ -591,8 +610,7 @@ impl<S: ByteStream> Bus<S> {
         self.write(id, register::LOCK, &[0])?;
         let centred = self.write(id, register::TORQUE_ENABLE, &[register::CENTRE_HERE]);
         let locked = self.write(id, register::LOCK, &[1]);
-        centred?;
-        locked?;
+        checked_writes([centred, locked])?;
         self.present_position(id)
     }
 
@@ -616,16 +634,13 @@ impl<S: ByteStream> Bus<S> {
         if let Err(error) = self.write(id, register::LOCK, &[0]) {
             // A missing reply or a fault in the acknowledgement does
             // not mean the unlock failed. Try to lock before returning.
-            let _ = self.write(id, register::LOCK, &[1]);
-            return Err(error);
+            let locked = self.write(id, register::LOCK, &[1]);
+            return checked_writes([Err(error), locked]);
         }
         let centred = self.write(id, register::TORQUE_ENABLE, &[register::CENTRE_HERE]);
         let restored = self.write(id, register::POSITION_CORRECTION, &word_bytes(correction));
         let locked = self.write(id, register::LOCK, &[1]);
-        centred?;
-        restored?;
-        locked?;
-        Ok(())
+        checked_writes([centred, restored, locked])
     }
 
     /// The position correction register's word on `id`, as it stands.

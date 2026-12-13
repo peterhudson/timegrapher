@@ -191,3 +191,14 @@ fn repeated_progress_cannot_extend_the_planned_legs_absolute_limit() {
         Err(ControlError::NotArrived { id: ROTATION })
     ));
 }
+
+#[test]
+fn a_repeat_after_tracking_restarts_cannot_renew_a_planned_leg() {
+    // The second position, 180 ms after the first, restarts following.
+    // Repeating it at 200 ms must not earn credit for the unseen 40.
+    let (bus, mut c) = scripted(1000, [1000].into_iter().chain([1040; 16]));
+    c.follow(&[ROTATION]);
+    c.wake_late(Duration::from_millis(160));
+    stalled_at(&bus, &mut c, 1500, 3);
+    assert_eq!(c.stalled_after(), Some(Duration::from_millis(220)));
+}

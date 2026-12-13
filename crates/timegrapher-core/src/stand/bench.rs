@@ -1192,8 +1192,12 @@ impl Bench {
             (_, Some(a)) => a,
             _ => return Err(format!("servo on bus ID {id} isn't set up")),
         };
+        let (_, settings) = self.servo(id).expect("the set up axis belongs to a stand");
+        let pair = [settings.tilt.bus_id, settings.rotation.bus_id];
         let mut reached = axis;
-        let centred = (self.ctl).centre_seam_kept(id, &axis, |a| reached = *a);
+        let centred = self.ctl.planned(pair, |ctl| {
+            ctl.centre_seam_kept(id, &axis, |a| reached = *a)
+        });
         let turn = i32::from(geometry::COUNTS_PER_TURN);
         let shift = (i32::from(reached.zero()) - i32::from(axis.zero())).rem_euclid(turn);
         if shift != 0 {
@@ -1348,6 +1352,7 @@ impl Bench {
             })
             .map_err(control)?;
         if let Some(id) = pair.iter().find(|id| !found.contains(id)) {
+            let _ = self.ctl.torque_off(&pair);
             return Err(format!("no servo answers to bus ID {id}"));
         }
         let raws = self.ctl.starting_readings(pair).map_err(control)?;

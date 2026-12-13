@@ -470,13 +470,6 @@ impl Turner {
         self.bench.tick()
     }
 
-    fn id(&self, role: Role) -> u8 {
-        match role {
-            Role::Tilt => self.tilt_id,
-            Role::Rotation => self.rotation_id,
-        }
-    }
-
     /// [`Turner::turn_to_stop`] to the named position `p`: the tests'
     /// shorthand.
     #[cfg(test)]
@@ -598,17 +591,26 @@ impl Turner {
             tilt_deg: placed(Role::Tilt, to.tilt_deg).unwrap_or(to.tilt_deg),
             rotation_deg: placed(Role::Rotation, to.rotation_deg).unwrap_or(to.rotation_deg),
         };
+        let [tilt, rotation] = self.bench.controller().starting_readings(pair)?;
         let read = Angles {
-            tilt_deg: self.angle(Role::Tilt)?,
-            rotation_deg: self.angle(Role::Rotation)?,
+            tilt_deg: self.angle_of(Role::Tilt, tilt)?,
+            rotation_deg: self.angle_of(Role::Rotation, rotation)?,
         };
         Ok((read, planned))
     }
 
     /// The angle the servo playing `role` reads now.
+    #[cfg(test)]
     fn angle(&mut self, role: Role) -> Result<f64, TurnError> {
-        let id = self.id(role);
+        let id = match role {
+            Role::Tilt => self.tilt_id,
+            Role::Rotation => self.rotation_id,
+        };
         let raw = self.bench.controller().read(id)?;
+        self.angle_of(role, raw)
+    }
+
+    fn angle_of(&self, role: Role, raw: u16) -> Result<f64, TurnError> {
         match self.stand.axis(role).reading(raw) {
             Reading::Inside { deg } => Ok(deg),
             Reading::Outside {

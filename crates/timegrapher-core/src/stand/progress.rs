@@ -63,6 +63,14 @@ impl Progress {
         now.saturating_sub(self.advanced)
     }
 
+    /// A new tracking epoch gives a new baseline. Neither the unseen
+    /// movement nor a repeat of the new position earns another interval.
+    pub(super) fn restart(&mut self, raw: u16) {
+        if (self.start.min(self.goal)..=self.start.max(self.goal)).contains(&raw) {
+            self.remaining = self.remaining.min(raw.abs_diff(self.goal));
+        }
+    }
+
     /// Called only after the good position reply of the moving servo.
     /// A reversal cannot count a second time. Small increments add up.
     pub(super) fn observe(&mut self, raw: u16, now: Duration) -> Result<()> {

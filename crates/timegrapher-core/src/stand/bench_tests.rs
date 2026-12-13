@@ -898,3 +898,16 @@ fn a_move_whose_leg_misses_leaves_both_torques_off() {
     assert_eq!(bus.bus().torque_on(TILT), Some(false));
     assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
 }
+
+#[test]
+fn a_silent_servo_before_a_move_does_not_leave_the_other_holding() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut other = Bus::new(bus.clone());
+    other.set_torque(ROTATION, Torque::On).unwrap();
+    let mut b = bench(&bus, vec![stand()], None);
+    bus.bus().queue_fault(Fault::Drop);
+    let error = b.move_to(Target::Position("3H"), None).unwrap_err();
+    assert!(error.contains("no servo answers"), "{error}");
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
+    assert_eq!(bus.bus().position(ROTATION), Some(2048));
+}

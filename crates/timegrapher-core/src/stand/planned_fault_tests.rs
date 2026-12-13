@@ -10,6 +10,7 @@ enum Change {
     Status,
     StatusAndNoRelease,
     Lost,
+    LostThenFault(usize),
     Stop(Arc<AtomicBool>),
 }
 
@@ -42,6 +43,7 @@ impl ByteStream for Inject {
                     bus.set_status(bytes[2], 0);
                     return result;
                 }
+                Change::LostThenFault(_) => bus.queue_fault(Fault::Drop),
                 Change::Lost => {
                     for _ in 0..REPLY_TRIES {
                         bus.queue_fault(Fault::Drop);
@@ -49,6 +51,11 @@ impl ByteStream for Inject {
                 }
                 Change::Stop(stop) => stop.store(true, Ordering::Relaxed),
             }
+        } else if matches!(self.change, Change::LostThenFault(k) if n == self.at + k) {
+            bus.set_status(bytes[2], OVERLOAD);
+            let result = bus.write_all(bytes);
+            bus.set_status(bytes[2], 0);
+            return result;
         } else if n > self.at
             && matches!(self.change, Change::StatusAndNoRelease)
             && release(bytes, ROTATION)
@@ -129,9 +136,17 @@ fn a_single_fault_in_a_planned_turn_survives_every_later_good_reply() {
     for (at, p) in trace.iter().enumerate().skip(1) {
         let (bus, mut c) = pair(at, Change::Status);
         let result = turn(&mut c);
+        let cause = match &result {
+            Err(ControlError::Bus(feetech::Error::Release {
+                id: ROTATION,
+                cause,
+            })) if at == off => Some(cause.as_ref()),
+            Err(ControlError::Bus(e)) if at != off => Some(e),
+            _ => None,
+        };
         assert!(
-            matches!(result, Err(ControlError::Bus(feetech::Error::Fault { id, status }))
-                if id == p[2] && status.0 == OVERLOAD),
+            matches!(cause, Some(feetech::Error::Fault { id, status })
+                if *id == p[2] && status.0 == OVERLOAD),
             "packet {at} {p:?} gave {result:?}"
         );
         let b = bus.bus();
@@ -163,8 +178,9 @@ fn a_planned_turn_releases_the_other_servo_even_if_the_first_cannot_be_released(
     let (bus, mut c) = pair(goal, Change::StatusAndNoRelease);
     let result = turn(&mut c);
     assert!(
-        matches!(result, Err(ControlError::Bus(feetech::Error::Fault { id: ROTATION, status }))
-            if status.0 == OVERLOAD),
+        matches!(&result, Err(ControlError::Release { id: ROTATION, cause })
+            if matches!(**cause, ControlError::Bus(feetech::Error::Fault { id: ROTATION, status })
+                if status.0 == OVERLOAD)),
         "{result:?}"
     );
     let b = bus.bus();
@@ -264,5 +280,98 @@ fn a_fault_before_a_planned_leg_prevents_the_first_goal() {
         );
         assert!(!bus.bus().sent()[1..].iter().any(|p| drives(p)));
         stopped_pair(&bus, &c);
+    }
+}
+
+#[test]
+fn a_fault_on_cleanup_after_a_missing_reply_prevents_any_retry() {
+    let trace = good_turn();
+    let unlock = trace
+        .iter()
+        .position(|p| p[4..7] == [3, register::LOCK, 0])
+        .unwrap();
+    let centre = unlock + 1;
+    // An unanswered unlock is followed by locking again. After an
+    // unanswered centre, restoration and locking must both be attempted.
+    for (at, k) in [(unlock, 1), (centre, 1), (centre, 2), (centre + 1, 1)] {
+        let (bus, mut c) = pair(at, Change::LostThenFault(k));
+        let result = turn(&mut c);
+        assert!(
+            matches!(result, Err(ControlError::Bus(feetech::Error::Fault { id: ROTATION, status }))
+                if status.0 == OVERLOAD),
+            "{at} + {k}: {result:?}"
+        );
+        let sent = bus.bus().sent().to_vec();
+        assert!(sent[at + 1..]
+            .iter()
+            .any(|p| p[4..7] == [3, register::LOCK, 1]));
+        assert!(!sent[at + 1..].iter().any(|p| drives(p)));
+        stopped_pair(&bus, &c);
+    }
+}
+
+#[test]
+fn a_stop_during_preparation_or_the_final_poll_prevents_arrival() {
+    let trace = good_turn();
+    let hold = trace
+        .iter()
+        .position(|p| p[5] == register::GOAL_POSITION)
+        .unwrap();
+    let off = trace.iter().position(|p| release(p, ROTATION)).unwrap();
+    for at in (hold - 1..=hold + 1).chain(off - 3..off) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (bus, mut c) = pair(at, Change::Stop(stop.clone()));
+        c.stop_on(stop);
+        let result = turn(&mut c);
+        assert!(
+            matches!(result, Err(ControlError::Stopped { id: ROTATION })),
+            "{at}: {result:?}"
+        );
+        assert!(!bus.bus().sent()[at + 1..].iter().any(|p| drives(p)));
+        stopped_pair(&bus, &c);
+    }
+}
+
+#[test]
+fn a_missing_release_reply_keeps_the_fault_and_identifies_the_servo() {
+    let goal = good_turn()
+        .iter()
+        .rposition(|p| p[5] == register::GOAL_POSITION)
+        .unwrap();
+    let (_, mut c) = pair(goal, Change::StatusAndNoRelease);
+    let message = turn(&mut c).unwrap_err().to_string();
+    assert!(
+        message.contains("0x20")
+            && message.contains(&format!("release of bus ID {ROTATION} was not confirmed")),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_fault_on_the_turners_last_read_cannot_open_a_measurement() {
+    use crate::session::Position;
+    use crate::stand::{bench::Bench, turn::Turner};
+    let test = |at| {
+        let (bus, c) = pair(at, Change::Status);
+        let tilt = Axis::new(
+            Role::Tilt,
+            Direction::Forward,
+            2048,
+            Limits::new(-95.0, 95.0).unwrap(),
+        )
+        .unwrap();
+        let stand = Stand::new(rotation(Direction::Forward, 1000), tilt).unwrap();
+        (bus, Turner::new(Bench::bare(c), stand, TILT, ROTATION))
+    };
+    let (bus, mut control) = test(usize::MAX);
+    control.turn_to(Position::H12).unwrap();
+    let n = bus.bus().sent().len();
+    control.begin_reading().unwrap();
+    for at in n - 2..n {
+        let (bus, mut t) = test(at);
+        assert!(t.turn_to(Position::H12).is_err(), "packet {at}");
+        assert!(t.begin_reading().is_err());
+        assert_eq!(bus.bus().torque_on(TILT), Some(false));
+        assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
     }
 }

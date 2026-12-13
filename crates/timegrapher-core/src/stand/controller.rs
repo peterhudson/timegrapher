@@ -133,6 +133,10 @@ const FORGET_TRIES: u32 = 3;
 /// What went wrong driving a stand.
 #[derive(Debug)]
 pub(crate) enum ControlError {
+    /// The original failure and a release we could not confirm.
+    Release { id: u8, cause: Box<ControlError> },
+    /// The position reported in this move disagrees with its tracking.
+    TrackingLost { id: u8 },
     /// Talking to the servo failed.
     Bus(feetech::Error),
     /// The servo read a count outside one turn.
@@ -172,6 +176,15 @@ pub(crate) enum ControlError {
 impl std::fmt::Display for ControlError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            ControlError::Release { id, cause } => {
+                write!(
+                    f,
+                    "{cause}. Torque release of bus ID {id} was not confirmed"
+                )
+            }
+            ControlError::TrackingLost { id } => {
+                write!(f, "lost track of the position of bus ID {id}")
+            }
             ControlError::Bus(e) => write!(f, "{e}"),
             ControlError::BadReading { id, value } => {
                 write!(f, "servo on bus ID {id} read {value}, outside one turn")
@@ -396,13 +409,29 @@ impl Controller {
         result
     }
 
+    /// Preserve the cause of a failed move. Release each servo even
+    /// when the other one did not reply, and keep any uncertainty.
+    fn release_after(&mut self, mut cause: ControlError, ids: &[u8]) -> ControlError {
+        for &id in ids {
+            if self.torque_off(&[id]).is_err() {
+                self.lose(id);
+                cause = ControlError::Release {
+                    id,
+                    cause: Box::new(cause),
+                };
+            }
+        }
+        cause
+    }
+
     /// The stand's readings before choosing a path. A fault before
     /// movement still releases a servo left holding by a previous run.
     pub(super) fn starting_readings(&mut self, pair: [u8; 2]) -> Result<[u16; 2]> {
-        self.planned(pair, |c| Ok([c.read(pair[0])?, c.read(pair[1])?]))
-            .inspect_err(|_| {
-                let _ = self.torque_off(&pair);
-            })
+        self.planned(pair, |c| {
+            c.read(pair[0])
+                .and_then(|a| c.read(pair[1]).map(|b| [a, b]))
+                .map_err(|cause| c.release_after(cause, &pair))
+        })
     }
 
     /// Follow the servos on `ids` from now on, as well as any followed
@@ -646,7 +675,10 @@ impl Controller {
                     }
                 }
                 let now = self.clock.peek();
-                tracking.is_none_or(|t| t.current_at(&self.followed, now))
+                self.stop
+                    .as_ref()
+                    .is_none_or(|stop| !stop.load(Ordering::Relaxed))
+                    && tracking.is_none_or(|t| t.current_at(&self.followed, now))
                     && self
                         .progress
                         .is_none_or(|p| p.check(now.mono, port::REPLY_TIMEOUT).is_ok())
@@ -659,6 +691,9 @@ impl Controller {
         // Preserve an ambiguous lost reply. If this was the first
         // attempt, report whether time or tracking prevented it.
         if matches!(result, Err(feetech::Error::NotSent)) {
+            if self.stopped() {
+                return Err(ControlError::Stopped { id });
+            }
             self.in_time(port::REPLY_TIMEOUT)?;
         }
         result?;
@@ -673,9 +708,12 @@ impl Controller {
     ) -> Result<T> {
         let p = self.progress;
         let clock = &self.clock;
+        let stop = &self.stop;
         let result = Self::retry(self.tries, || {
             read(&mut self.bus, &mut || {
-                p.is_none_or(|p| p.check(clock.peek().mono, port::REPLY_TIMEOUT).is_ok())
+                stop.as_ref()
+                    .is_none_or(|stop| !stop.load(Ordering::Relaxed))
+                    && p.is_none_or(|p| p.check(clock.peek().mono, port::REPLY_TIMEOUT).is_ok())
             })
         });
         if matches!(result, Err(feetech::Error::NotSent)) {
@@ -686,6 +724,9 @@ impl Controller {
 
     fn in_time(&mut self, reserve: Duration) -> Result<()> {
         if let Some(p) = self.progress {
+            if self.stopped() {
+                return Err(ControlError::Stopped { id: p.id });
+            }
             let now = self.clock.peek().mono;
             let result = p.check(now, reserve);
             #[cfg(test)]
@@ -717,9 +758,16 @@ impl Controller {
                     p.observe(raw, self.clock.peek().mono)?;
                 }
             }
-            super::wind::Read::Dropped if self.bus.check_faults && self.progress.is_some() => {
+            super::wind::Read::Restarted => {
+                if let Some(p) = self.progress.as_mut().filter(|p| p.id == id) {
+                    p.restart(raw);
+                }
+            }
+            super::wind::Read::Dropped
+                if self.bus.check_faults && self.pair.is_none_or(|pair| pair.contains(&id)) =>
+            {
                 self.lose(id);
-                return Err(ControlError::Stalled { id });
+                return Err(ControlError::TrackingLost { id });
             }
             _ => {}
         }
@@ -814,29 +862,42 @@ impl Controller {
             // The first write can have landed even without a reply.
             // Release the partner before any further read. A fresh poll
             // alone cannot certify the old winding after an unknown move.
+            let mut cause = match (moved, off) {
+                (Err(cause), Ok(_)) => cause,
+                (Ok(_), Err(error)) => feetech::Error::Release {
+                    id,
+                    cause: Box::new(error),
+                }
+                .into(),
+                (Err(cause), Err(_)) => ControlError::Release {
+                    id,
+                    cause: Box::new(cause),
+                },
+                (Ok(_), Ok(_)) => unreachable!(),
+            };
+            if powered && !matches!(cause, ControlError::Bus(feetech::Error::NotSent)) {
+                self.lose(id);
+            }
             if let Some(other) = self
                 .pair
                 .and_then(|pair| pair.into_iter().find(|&n| n != id))
             {
-                if self.torque_off(&[other]).is_err() {
-                    self.lose(other);
-                }
+                cause = self.release_after(cause, &[other]);
             }
-            if powered && !matches!(moved, Err(ControlError::Bus(feetech::Error::NotSent))) {
-                self.lose(id);
-            }
+            return Err(cause);
         } else if let Err(ControlError::Stalled { .. }) = moved {
             self.rest_after_stall(id, off.is_ok());
         }
         let held = moved?;
         off?;
-        let end = self.limp_reading(id).inspect_err(|_| {
+        let end = self.limp_reading(id).map_err(|error| {
             if pace == Pace::Turn {
                 self.lose(id);
                 if let Some(pair) = self.pair {
-                    let _ = self.torque_off(&pair);
+                    return self.release_after(error, &pair);
                 }
             }
+            error
         })?;
         self.leave(id, end);
         Ok((held, end))
