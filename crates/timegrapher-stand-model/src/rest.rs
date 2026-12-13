@@ -43,7 +43,7 @@ use crate::contact::{self, near_parts};
 use crate::deepest::deepest;
 use crate::friction::{self, grip_term, part_frame, piece_frame, Grip, Held, Seed, Thing};
 use crate::geom::{add, cross, dot, len, mul, sub, V3};
-use crate::integral::{integrate, material_points, model_points};
+use crate::integral::{integrate, material_points, model_points, square_sum};
 use crate::pair::{add_pair, Side, Sink};
 use crate::pose::State;
 use crate::Obstacles;
@@ -854,7 +854,7 @@ impl Rope {
                     d: d_max,
                 });
                 let nodes = integrate(&core, &q.meet, r + q.meet.radius() + shift);
-                let c = 0.5 * cw * nodes.iter().map(|x| x.q * x.d * x.d).sum::<f64>();
+                let c = 0.5 * cw * square_sum(&nodes);
                 ev.e += c;
                 ev.contact += c;
                 if let (Some(seeds), true) = (ev.seeds.as_mut(), q.id != 0) {
@@ -1656,10 +1656,10 @@ pub(crate) fn take_grips(ropes: &mut Ropes) {
 
 /// The contact integrals' share of the energy of the cables as they
 /// stand at `st`: s = Σ w·I / max(|E|, 1) over every part and pair
-/// integral. With each integral's breakpoint jump within 1e-12 of
-/// max(|I|, 1), s ≤ 0.1 keeps any jump in the whole energy within 1e-13 of
+/// integral. With each integral's breakpoint jump within 1e-14 of
+/// max(|I|, 1), s ≤ 10 keeps any jump in the whole energy within 1e-13 of
 /// max(|E|, 1), a tenth of the stop rule's resolution (Norm 200 on #3144,
-/// 7648807459).
+/// 7648807459 and 7663541859).
 pub fn contact_share(ropes: &Ropes, st: &State) -> f64 {
     let o = obstacles(st);
     let j = Joint::new(ropes, st, &o);
@@ -1669,6 +1669,11 @@ pub fn contact_share(ropes: &Ropes, st: &State) -> f64 {
     let ev = j.evaluate(&th, &j.lay(&th), false);
     ev.contact / ev.e.abs().max(1.0)
 }
+
+/// The growth of the largest multiplier over a step's last three rounds
+/// past which the step is flagged as a possible jam, for Hugh 172 (Norm
+/// 200 on #3144, 7663541859): 10%.
+const JAM_GROWTH: f64 = 1.1;
 
 /// Bring the three cables to rest together at `st` within `cap`
 /// iterations; with `stop` false, run exactly `cap` iterations whatever
@@ -1686,7 +1691,14 @@ pub(crate) fn rest(ropes: &mut Ropes, st: &State, cap: usize, until: Until) -> (
     // to max(0, λ + w·depth), until no point is deeper than
     // [`PUSH_DEPTH_MM`]; after [`PUSH_ROUNDS`] rounds the state can't be
     // shown. Without `stop`, one solve with the multipliers as they are.
+    // The largest multiplier each round solves with, for the jam flag.
+    let mut lam_rounds: Vec<f64> = Vec::new();
     for round in 0..if stop { PUSH_ROUNDS } else { 1 } {
+        lam_rounds.push(
+            (ropes.0.iter())
+                .flat_map(|(_, r)| r.push.values())
+                .fold(0.0_f64, |m, v| m.max(*v)),
+        );
         let (th, shapes, ended, used, deep) = {
             let j = Joint::new(ropes, st, &o);
             // Every round draws on the one budget of `cap` iterations.
@@ -1741,6 +1753,17 @@ pub(crate) fn rest(ropes: &mut Ropes, st: &State, cap: usize, until: Until) -> (
                 rope.most_lambda = rope.most_lambda.max(lam);
             }
         }
+    }
+    // A possible jam (Norm 200 on #3144, 7663541859): the largest
+    // multiplier still growing by more than [`JAM_GROWTH`] over the last
+    // three rounds of the step.
+    let growth = match lam_rounds[..] {
+        [.., a, _, c] if a > 0.0 => c / a,
+        _ => 1.0,
+    };
+    for (_, rope) in &mut ropes.0 {
+        rope.most_growth = rope.most_growth.max(growth);
+        rope.jams += usize::from(growth > JAM_GROWTH);
     }
     for i in 0..ropes.0.len() {
         let others = ropes.others(i);

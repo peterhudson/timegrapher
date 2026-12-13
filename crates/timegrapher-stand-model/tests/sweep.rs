@@ -235,9 +235,11 @@ fn edge(model: &Model, a: &Seen, b: &Seen) -> Edge {
     }
 }
 
-/// The most the contact integrals may be of the energy at a held state
-/// (Norm 200 on #3144, 7648807459).
-const CONTACT_SHARE_MOST: f64 = 0.1;
+/// The most the contact integrals may be of the energy at a held state:
+/// 1e-13 over the breakpoint-jump bound b = 1e-14 of each integral that
+/// `integral.rs`'s test asserts, set from that bound before any sweep
+/// (Norm 200 on #3144, 7663541859: b·s ≤ 1e-13).
+const CONTACT_SHARE_MOST: f64 = 10.0;
 /// The microphone cable's stored twist past which the sweep flags it to
 /// Hugh 172 (Norm 200 on #3144, 7651451279 item 2: a check, not a
 /// threshold), turns.
@@ -263,6 +265,10 @@ struct Own {
     /// Grips over the path that would have needed a rounding past the
     /// 0.3 mm ceiling: faults (Norm 200 on #3144, 7657847097).
     wide: usize,
+    /// Over the path: the largest multiplier growth over a step's last
+    /// three rounds, and the steps flagged as possible jams.
+    growth: f64,
+    jams: usize,
 }
 
 fn own(x: &Seen) -> Own {
@@ -285,6 +291,8 @@ fn own(x: &Seen) -> Own {
         width: ropes().fold(0.0, |m, r| m.max(r.grip_widths().0)),
         stiff: ropes().fold(0.0, |m, r| m.max(r.grip_widths().1)),
         wide: ropes().map(|r| r.wide).sum(),
+        growth: ropes().fold(1.0, |m, r| m.max(r.most_growth)),
+        jams: c.jams,
     }
 }
 
@@ -469,9 +477,10 @@ fn write_states(out: &mut String, w: &Sweep) {
         let _ = writeln!(out, "  {x}");
     }
     let (cm, cw) = most(&|o| o.share);
+    let over_one = w.own.iter().flatten().filter(|o| o.share > 1.0).count();
     let _ = writeln!(
         out,
-        "contact share: largest {cm:.2e} at {cw} (most allowed {CONTACT_SHARE_MOST})"
+        "contact share: largest {cm:.2e} at {cw} (most allowed {CONTACT_SHARE_MOST}); states over 1: {over_one}"
     );
     let edges = || w.edges.iter().flatten();
     let snaps: Vec<&String> = edges().filter_map(|e| e.snap.as_ref()).collect();
@@ -661,6 +670,25 @@ fn write_grips(out: &mut String, w: &Sweep) {
     let _ = writeln!(
         out,
         "largest stick stiffness over its contact weight at any state: {stiff:.6} (at most 1)"
+    );
+    let jams: Vec<String> = all()
+        .filter(|(_, o)| o.jams > 0)
+        .map(|(x, o)| format!("{} {}", name(&x.s), o.jams))
+        .collect();
+    let _ = writeln!(
+        out,
+        "possible jams (largest multiplier still growing over 10% in a step's last three rounds), paths: {}{}",
+        jams.len(),
+        if jams.is_empty() {
+            String::new()
+        } else {
+            format!(" (path, steps): {}", jams.join(", "))
+        }
+    );
+    let _ = writeln!(
+        out,
+        "largest multiplier growth over a step's last three rounds (top 10): {}",
+        top(|o| o.growth)
     );
     let wide: Vec<String> = all()
         .filter(|(_, o)| o.wide > 0)

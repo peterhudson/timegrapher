@@ -20,7 +20,7 @@ use crate::contact::{signed_distance, Body};
 use crate::deepest::{deepest, Meet};
 use crate::friction::{Seed, Thing};
 use crate::geom::{add, cross, dot, len, mul, sub, V3};
-use crate::integral::{integrate, material_points, model_points, Node};
+use crate::integral::{integrate, material_points, model_points, square_sum, Node};
 use crate::rest::{
     node_curvature, pair_curvature, Deepest, Key, Mover, Row, CONTACT_MARGIN_MM, CONTACT_WEIGHT,
 };
@@ -120,7 +120,7 @@ pub(crate) fn add_pair(a: Side, b: Side, full: bool, out: &mut Sink) {
                 (b, a, jj, j, integrate(&core_b, &on_a, c)),
             ];
             for (h, (on, other, k, kk, nodes)) in halves.iter().enumerate() {
-                let half = 0.25 * cw * nodes.iter().map(|x| x.q * x.d * x.d).sum::<f64>();
+                let half = 0.25 * cw * square_sum(nodes);
                 *out.e += half;
                 *out.contact += half;
                 if let Some(seeds) = out.seeds.as_deref_mut() {

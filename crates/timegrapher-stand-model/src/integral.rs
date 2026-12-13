@@ -32,10 +32,11 @@ type P2 = [f64; 2];
 /// A line in the square: α + β t + γ u = 0.
 type Line = [f64; 3];
 
-/// Cells smaller than this share of the square are dropped.
-const CELL_FLOOR: f64 = 1e-14;
-/// Intervals shorter than this are dropped.
-const SPAN_FLOOR: f64 = 1e-13;
+/// Cells smaller than this share of the square are dropped: small
+/// enough that dropping one moves an integral by under 1e-15 of it.
+const CELL_FLOOR: f64 = 1e-16;
+/// Intervals shorter than this are dropped (as [`CELL_FLOOR`]).
+const SPAN_FLOOR: f64 = 1e-16;
 /// The finest grading toward an approach, as a share of the interval.
 const GRADE_FLOOR: f64 = 1e-9;
 /// A quadratic's leading term below this is taken as flat.
@@ -174,6 +175,26 @@ pub(crate) fn material_points(own: &Core, m: &Meet, c: f64, nodes: &[Node]) -> V
         }
     }
     out
+}
+
+/// Σ q d² over the points: the integral of the depth squared, summed with
+/// Neumaier's compensation, so the sum's rounding does not change with
+/// the number of points and the order of the cells. Without it, the
+/// rounding of a few thousand terms jumped by a few parts in 1e14 as a
+/// breakpoint came or went (Norm 200 on #3144, 7663541859).
+pub(crate) fn square_sum(nodes: &[Node]) -> f64 {
+    let (mut s, mut comp) = (0.0_f64, 0.0_f64);
+    for n in nodes {
+        let x = n.q * n.d * n.d;
+        let t = s + x;
+        comp += if s.abs() >= x.abs() {
+            (s - t) + x
+        } else {
+            (x - t) + s
+        };
+        s = t;
+    }
+    s + comp
 }
 
 /// Fewer points for the step's model, each a row: four along and four
@@ -754,7 +775,7 @@ mod tests {
     }
 
     fn integral(own: &Core, m: &Meet, c: f64) -> f64 {
-        integrate(own, m, c).iter().map(|n| n.q * n.d * n.d).sum()
+        square_sum(&integrate(own, m, c))
     }
 
     /// Each integral matches the 2001-point oracle within 1e-6 relative,
@@ -873,10 +894,10 @@ mod tests {
     /// Where a breakpoint of the rule appears or goes (the cells or their
     /// breakpoints change), the integral does not jump: over each change
     /// found along a move of the piece, pinned down to a few ulps, the two
-    /// sides differ by at most 1e-12 × max(|I|, 1) of that integral I
-    /// (Norm 200, 7646034807; the bound from 7648807459: panel edges move
-    /// the rule's truncation error by that much, and the sweep's contact
-    /// share s ≤ 0.1 carries it to 1e-13 of the whole energy).
+    /// sides differ by at most 1e-14 × max(|I|, 1) of that integral I
+    /// (Norm 200 on #3144, 7663541859: with the contact share s ≤ 10, a
+    /// jump moves the whole energy by at most 1e-13 of it). Reached by
+    /// summing with compensation and dropping only cells under 1e-16.
     #[test]
     fn a_breakpoint_coming_or_going_does_not_jump() {
         let mut seed = 13;
@@ -917,7 +938,7 @@ mod tests {
             }
         }
         assert!(changes > 10, "only {changes} changes found");
-        assert!(worst <= 1e-12, "worst jump {worst:e} of max(|I|, 1)");
+        assert!(worst <= 1e-14, "worst jump {worst:e} of max(|I|, 1)");
     }
 
     /// The worst case of the oracle check (a round core against a flat

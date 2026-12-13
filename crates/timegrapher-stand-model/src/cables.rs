@@ -504,6 +504,12 @@ pub struct Rope {
     /// 7657490589: λ growing over the rounds means a jam).
     pub most_load: f64,
     pub most_lambda: f64,
+    /// Over the path's steps: the largest growth of the largest
+    /// multiplier over a step's last three rounds (its last over its
+    /// third last), and the steps where it grew by more than 10%: possible
+    /// jams (Norm 200 on #3144, 7663541859).
+    pub most_growth: f64,
+    pub jams: usize,
     /// The state the cable was last solved at.
     pub(crate) at: Option<State>,
 }
@@ -544,6 +550,8 @@ impl Rope {
             guards: Guards::default(),
             most_load: 0.0,
             most_lambda: 0.0,
+            most_growth: 1.0,
+            jams: 0,
             at: None,
             lam: 1e-3,
             th,
