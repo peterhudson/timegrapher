@@ -357,6 +357,27 @@ fn a_wiggle_turns_a_few_degrees_and_ends_where_it_started() {
     assert!(!writes(&bus).iter().any(|&(id, _)| id == TILT));
 }
 
+/// A wiggle says when each move was, there and back of every wiggle, in
+/// order, with a pause between wiggles: Find listens for them (#3030,
+/// S6b).
+#[test]
+fn a_wiggle_says_when_each_move_was() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    let m = b.wiggle(None, 3).unwrap();
+    let legs = m.legs();
+    assert_eq!(legs.len(), 6);
+    for l in legs {
+        assert!(l.start < l.end, "{l:?}");
+    }
+    for (k, w) in legs.windows(2).enumerate() {
+        assert!(w[0].end <= w[1].start, "{legs:?}");
+        if k % 2 == 1 {
+            assert!(w[1].start > w[0].end, "{legs:?}");
+        }
+    }
+}
+
 #[test]
 fn a_wiggle_at_a_limit_or_by_the_seam_goes_the_other_way() {
     let bus = sim(&[(TILT, 2048), (ROTATION, count(150.0))]);

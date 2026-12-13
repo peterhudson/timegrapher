@@ -8,6 +8,9 @@
 //! plugged in now, so a pairing survives moving the board to another
 //! port. Nothing here writes the stands' settings: Set Up (S7) does.
 
+use std::ops::Range;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use super::bench::{load_store, Bench, SCAN_UP_TO};
 use super::controller::Controller;
 use super::port::{self, ControllerInfo, ControllerKey};
@@ -245,6 +248,26 @@ fn wiggle_servo(id: &StandId, kept: &[StandSettings]) -> u8 {
 /// ([`Bench::wiggle`]), ending where it started with its torque off. Takes
 /// about a second: call it off the screen's thread.
 pub fn wiggle(id: &StandId) -> Result<(), WiggleFault> {
+    wiggle_times(id, 1).map(|_| ())
+}
+
+/// Wiggle stand `id` `times` times, as [`wiggle`]: each move it made, there
+/// and back, from its command to its arrival, by the wall clock. Find
+/// (#3030) listens while it moves.
+pub(crate) fn wiggle_moves(
+    id: &StandId,
+    times: u32,
+) -> Result<Vec<Range<SystemTime>>, WiggleFault> {
+    let legs = wiggle_times(id, times)?;
+    Ok(legs
+        .iter()
+        .map(|l| UNIX_EPOCH + l.start..UNIX_EPOCH + l.end)
+        .collect())
+}
+
+/// [`wiggle`] `times` times: each move by the wall clock since the Unix
+/// epoch ([`super::bench::Moved::legs`]).
+fn wiggle_times(id: &StandId, times: u32) -> Result<Vec<Range<Duration>>, WiggleFault> {
     let not_connected =
         |detail: String| WiggleFault::new("the stand's controller isn't connected", detail);
     let infos = port::list().map_err(|e| not_connected(e.to_string()))?;
@@ -260,8 +283,8 @@ pub fn wiggle(id: &StandId) -> Result<(), WiggleFault> {
     }
     let mut bench = Bench::open(Some(&info.port))
         .map_err(|e| WiggleFault::new("the stand's controller didn't open", e))?;
-    (bench.wiggle(Some(wiggle_servo(id, &kept)), 1))
-        .map(|_| ())
+    (bench.wiggle(Some(wiggle_servo(id, &kept)), times))
+        .map(|m| m.legs().to_vec())
         .map_err(|e| WiggleFault::new("the stand didn't move", e))
 }
 
