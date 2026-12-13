@@ -863,6 +863,7 @@ pub(crate) fn ordered_move(
     stand: &Stand,
     ids: Ids,
     to: Angles,
+    mode: super::range::Mode,
 ) -> Result<Vec<Leg>, Refused> {
     let tilt_axis = stand.axis(Role::Tilt);
     let rot_axis = stand.axis(Role::Rotation);
@@ -914,7 +915,7 @@ pub(crate) fn ordered_move(
         tilt_deg: present(tilt_axis, tilt_raw),
         rotation_deg: present(rot_axis, rot_raw),
     };
-    super::range::check(from, &steps).map_err(Refused::Range)?;
+    super::range::check(from, &steps, mode).map_err(Refused::Range)?;
     let mut legs = Vec::new();
     for (role, deg) in steps {
         let axis = stand.axis(role);

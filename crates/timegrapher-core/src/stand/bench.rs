@@ -645,6 +645,12 @@ pub struct Bench {
     /// Jogs and moves of a matched stand wait on its rotation's cable
     /// wind (#3099): all but Set Up's own.
     pub(super) guarded: bool,
+    /// Set while Set Up returns the stand after the person has jogged it:
+    /// the one move that may start off the operating range's table.
+    pub(super) set_up_return: bool,
+    /// The operating-range refusal of the last [`Bench::move_to`], if
+    /// that is why it moved nothing: the CLI's JSON names it.
+    pub(super) refused: Option<super::range::RangeRefusal>,
     /// Servos whose last guarded step stalled ([`guard`]).
     stalls: Vec<guard::Stall>,
     /// How long each settings write takes (tests: a loaded disk).
@@ -674,6 +680,8 @@ impl Bench {
             wound: Vec::new(),
             confirms: Vec::new(),
             guarded: true,
+            set_up_return: false,
+            refused: None,
             stalls: Vec::new(),
             #[cfg(test)]
             slow_writes: Duration::ZERO,
@@ -696,6 +704,8 @@ impl Bench {
             wound: Vec::new(),
             confirms: Vec::new(),
             guarded: false,
+            set_up_return: false,
+            refused: None,
             stalls: Vec::new(),
             slow_writes: Duration::ZERO,
         };
@@ -720,6 +730,8 @@ impl Bench {
             wound: Vec::new(),
             confirms: Vec::new(),
             guarded: false,
+            set_up_return: false,
+            refused: None,
             stalls: Vec::new(),
             slow_writes: Duration::ZERO,
         }
@@ -1241,6 +1253,7 @@ impl Bench {
         raws: [u16; 2],
         to: Angles,
     ) -> Result<Result<Vec<Leg>, Refused>, String> {
+        self.refused = None;
         let ways = [
             (Role::Tilt, raws[0], to.tilt_deg),
             (Role::Rotation, raws[1], to.rotation_deg),
@@ -1250,7 +1263,19 @@ impl Bench {
                 self.before_move(ids.of(role), mv.travel_counts)?;
             }
         }
-        let legs = turn::ordered_move(&mut self.ctl, stand, ids, to);
+        // Set Up's return may start off the range's table (Norm 200 on
+        // #3183, 7668454528 item 1); every other move starts at a stop.
+        let mode = match self.set_up_return {
+            true => super::range::Mode::SetUpReturn {
+                wind_known: self.wind_row(ids.rotation).is_some_and(|r| r.known()),
+            },
+            false => super::range::Mode::Planned,
+        };
+        let legs = turn::ordered_move(&mut self.ctl, stand, ids, to, mode);
+        self.refused = match &legs {
+            Err(Refused::Range(why)) => Some(*why),
+            _ => None,
+        };
         if let Err(Refused::Missed(_)) = legs {
             // Both servos limp where they stand (Norm 200 on #3182), one
             // this move never drove included: another command may have
@@ -1261,6 +1286,15 @@ impl Bench {
             self.after_move(id)?;
         }
         Ok(legs)
+    }
+
+    /// Why the last [`Bench::move_to`] was refused, when the stand's
+    /// operating range refused it (#3183): the CLI's `refused` key, and
+    /// the nearest stop in range (rotation, tilt, degrees) where it names
+    /// one.
+    pub fn range_refusal(&self) -> Option<(&'static str, Option<(f64, f64)>)> {
+        let r = self.refused?;
+        Some((r.code(), r.nearest().map(|a| (a.rotation_deg, a.tilt_deg))))
     }
 
     pub fn move_to(&mut self, target: Target<'_>, id: Option<u8>) -> Result<Moved, String> {

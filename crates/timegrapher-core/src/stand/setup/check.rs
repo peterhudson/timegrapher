@@ -751,12 +751,23 @@ impl SetUp {
             tilt_deg: Some(0.0),
             rotation_deg: None,
         };
+        // The one move that may start off the operating range's table
+        // (Norm 200 on #3183, 7668454528 item 1).
+        self.bench.set_up_return = true;
+        let back = self.come_back(&s, level);
+        self.bench.set_up_return = false;
+        back?;
+        Ok(missed)
+    }
+
+    /// Set Up's return to rest: level, then the rotation.
+    fn come_back(&mut self, s: &StandSettings, level: Target<'_>) -> Result<(), String> {
         self.bench.centre(s.tilt.bus_id)?;
         self.bench.move_to(level, Some(s.tilt.bus_id))?;
         self.bench.centre(s.rotation.bus_id)?;
         self.bench
             .move_to(Target::Position(REST.code()), Some(s.rotation.bus_id))?;
-        Ok(missed)
+        Ok(())
     }
 
     /// The other stands kept on this computer that are set up: Copy From

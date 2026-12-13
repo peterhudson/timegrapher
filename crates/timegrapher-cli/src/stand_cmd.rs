@@ -95,7 +95,20 @@ pub fn run(a: Action, controller: Option<&str>, json: bool) -> Result<(), String
                     rotation_deg: rotation,
                 },
             };
-            show(action, controller, &b.move_to(target, id)?, json)
+            let moved = b.move_to(target, id);
+            if let (Err(why), true, Some((code, nearest))) = (&moved, json, b.range_refusal()) {
+                // Refused by the operating range (#3183): its key, and the
+                // nearest stop in range when there is one.
+                let mut body = json!({ "action": action, "refused": code, "error": why });
+                if let (Value::Object(m), Some((r, t))) = (&mut body, nearest) {
+                    m.insert(
+                        "nearest".into(),
+                        json!({ "rotation_deg": r, "tilt_deg": t }),
+                    );
+                }
+                output::print("stand", json!({ "controller": controller }), &body)?;
+            }
+            show(action, controller, &moved?, json)
         }
         Action::Release { ids, all_ids } => {
             show(action, controller, &b.release(&ids, all_ids)?, json)
