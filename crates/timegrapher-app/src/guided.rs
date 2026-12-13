@@ -769,11 +769,21 @@ impl Test {
             .unwrap_or_else(|| format!("in {}", self.step_name(i)))
     }
 
-    /// Whether step `i` is typed angles once the stand can't turn the
-    /// watch: no one can put a watch at them by hand, so the test can't
-    /// go on to them (Hugh 180, Norm 201 on #3099).
+    /// Whether step `i` waits on a stand that can't turn the watch: no
+    /// one turns a servo stand by hand, so the test can't go on to it
+    /// (Norm 200 on #3144, 7676648348 item 4; for typed angles, Hugh 180,
+    /// Norm 201 on #3099).
     pub fn stand_only(&self, i: usize) -> bool {
-        self.stand_fault.is_some() && self.order().get(i).is_some_and(|p| p.is_typed())
+        self.stand_fault.is_some() && self.order().get(i).is_some()
+    }
+
+    /// The hover on a Start or Resume greyed by [`Self::stand_only`] at
+    /// step `i`.
+    pub(crate) fn stand_only_hint(&self, i: usize) -> &'static str {
+        match self.order().get(i).is_some_and(|p| p.is_typed()) {
+            true => STAND_ONLY_HINT,
+            false => STAND_STOPPED_HINT,
+        }
     }
 
     /// What to do with the watch to measure step `i` again: "put the
@@ -1498,6 +1508,11 @@ fn phase_words_at(test: &Test, step: usize, phase: Phase) -> (String, String, f3
     };
     let detail = stand_only.map_or(detail, |i| stand_only_words(test, i));
     match (&test.stand_fault, phase) {
+        // A stop off the range: core's words say it all, the test only
+        // stopped (Hugh 172 on #3144, (c)).
+        (Some(why), p) if p != Phase::Finished && why.starts_with(CANT_TURN_TO) => {
+            (title, why.clone(), done)
+        }
         (Some(why), p) if p != Phase::Finished => {
             (title, format!("{} {detail}", fault_words(why)), done)
         }
@@ -1523,13 +1538,26 @@ fn fault_words(why: &str) -> String {
 /// watch to the step's typed angles (Hugh 180).
 pub(crate) const STAND_ONLY_HINT: &str = "Only the stand can turn the watch to typed angles";
 
+/// The hover on Resume or Start once a servo stand stopped turning the
+/// watch: it isn't turned by hand (Norm 200 on #3144, 7676648348 item 4).
+pub(crate) const STAND_STOPPED_HINT: &str = "The stand stopped: Stop Test… ends the test";
+
+/// How core's words begin for a turn refused off the stand's operating
+/// range, words that end the test themselves.
+use timegrapher_core::stand::turn::CANT_TURN_TO;
+
 /// What the step panel says, after why the stand stopped, where step
-/// `i` is typed angles it can no longer turn the watch to (Hugh 180).
+/// `i` is one it can no longer turn the watch to: no one turns a servo
+/// stand by hand (Hugh 180; Norm 200 on #3144, 7676648348 item 4).
 fn stand_only_words(test: &Test, i: usize) -> String {
+    let to = match test.order().get(i) {
+        Some(p) if p.is_typed() => p.core().code().to_string(),
+        Some(_) => test.step_name(i),
+        None => String::new(),
+    };
     format!(
-        "Only the stand can turn the watch to {}, so this test can't go on by hand. \
-         Stop Test… ends it.",
-        test.order().get(i).map_or("", |p| p.core().code())
+        "Only the stand can turn the watch to {to}, so this test can't go on by hand. \
+         Stop Test… ends it."
     )
 }
 
@@ -1733,7 +1761,7 @@ fn step_buttons(
                 let can = !test.stand_only(test.step + 1);
                 if slot_if(ui, first_w, can, theme::primary(ui, &next))
                     .on_hover_text(next_hint)
-                    .on_disabled_hover_text(STAND_ONLY_HINT)
+                    .on_disabled_hover_text(test.stand_only_hint(test.step + 1))
                     .clicked()
                 {
                     action = Some(Action::Next);
@@ -1753,7 +1781,7 @@ fn step_buttons(
         Phase::Paused => {
             let can = test.began_s().is_some() || !test.stand_only(test.step);
             if slot_if(ui, first_w, can, theme::primary(ui, "Resume"))
-                .on_disabled_hover_text(STAND_ONLY_HINT)
+                .on_disabled_hover_text(test.stand_only_hint(test.step))
                 .on_hover_text(match test.began_s() {
                     Some(_) => {
                         format!("Settle and measure {name} again from now, with the watch {state}")

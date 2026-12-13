@@ -140,3 +140,28 @@ fn set_up_returns_level_then_straight_to_a_stop() {
         "The way back leaves the checked range\nJog it back to a position."
     );
 }
+
+/// A tilt-only return to a rotation between a stop and a pass-only
+/// state is refused: both grid neighbours must be stops (Vernon 308 on
+/// #3144, 7676729753 item 3).
+#[test]
+fn a_tilt_only_return_beside_a_pass_only_state_is_refused() {
+    let e = check(at(221.0, 30.0), &[(Role::Tilt, 0.0)], SET_UP).unwrap_err();
+    assert_eq!(e.code(), "typed_off_range");
+    assert_eq!(
+        e.to_string(),
+        "Rotation +221°, tilt 0° isn't checked\nNearest checked: rotation +220°, tilt 0°."
+    );
+}
+
+/// A return whose rotation leg passes a state outside the table is
+/// refused, though it ends at a stop (Vernon 308 on #3144, 7676729753
+/// item 4).
+#[test]
+fn a_return_leg_through_a_state_off_the_table_is_refused() {
+    let back = [(Role::Tilt, 0.0), (Role::Rotation, 0.0), (Role::Tilt, 0.0)];
+    assert_eq!(
+        check(at(239.5, 30.0), &back, SET_UP),
+        Err(RangeRefusal::ReturnLeavesRange)
+    );
+}

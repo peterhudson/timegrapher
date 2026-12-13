@@ -1230,3 +1230,79 @@ fn a_typed_angle_past_the_range_end_names_the_end() {
     assert_eq!(t.turn_to_stop(&stop).unwrap_err().to_string(), words);
     assert_eq!(at(), before, "nothing moved");
 }
+
+/// Limits that reach +225° but not −135° (Walter 220 on #3144,
+/// 7676620125): 10:30 down is placed at +225°, off the range.
+fn short_low() -> (Turner, Watched, Stand) {
+    station(
+        axis(Role::Rotation, Direction::Forward, -120.0, 230.0),
+        axis(Role::Tilt, Direction::Forward, -95.0, 95.0),
+    )
+}
+
+/// A test whose stops the limits place off the range is refused before
+/// its first turn, naming the first such stop, and nothing moves; tests
+/// whose stops are all in range start (Norm 200 on #3144, 7676648348;
+/// Hugh 172's words, (b)).
+#[test]
+fn a_test_with_a_stop_off_the_range_is_refused_before_it_starts() {
+    let (_t, w, stand) = short_low();
+    let at = || [TILT, ROTATION].map(|id| w.bus.bus().position(id));
+    let before = at();
+    let names = PositionNames::HourDown;
+    let refused = "Can't start: the stand won't turn to 10:30 Down, which your rotation limits \
+                   put at +225°, outside its checked range. In Set Up, let the rotation reach \
+                   −135°.";
+    for n in [8, 16] {
+        let stops = Stop::poise(n).unwrap();
+        assert_eq!(
+            order_words(&stand, &stops, names).as_deref(),
+            Some(refused),
+            "{n} stops"
+        );
+    }
+    let twelve = Stop::poise(12).unwrap();
+    assert_eq!(order_words(&stand, &twelve, names), None);
+    let six: Vec<Stop> = Position::ALL.iter().map(|&p| p.into()).collect();
+    assert_eq!(order_words(&stand, &six, names), None);
+    // Two stops off: the first named, the rest counted.
+    let sixteen = Stop::poise(16).unwrap();
+    let off: Vec<Stop> = (sixteen.iter())
+        .filter(|s| order_words(&stand, std::slice::from_ref(*s), names).is_some())
+        .cloned()
+        .collect();
+    assert_eq!(off.len(), 1, "{off:?}");
+    let two = [off[0].clone(), Position::H3.into(), off[0].clone()];
+    let words = order_words(&stand, &two, PositionNames::HourDown).unwrap();
+    assert!(
+        words.starts_with(
+            "Can't start: the stand won't turn to 10:30 Down (and 1 more stop), which"
+        ),
+        "{words}"
+    );
+    assert_eq!(at(), before, "nothing moved");
+}
+
+/// A turn to a stop the limits place off the range moves nothing and
+/// says so in words that end the test, with nothing to do by hand
+/// (Norm 200 on #3144, 7676648348 item 4; Hugh 172's words, (c)).
+#[test]
+fn a_turn_to_a_stop_off_the_range_ends_the_test_in_words() {
+    let (t, w, _) = short_low();
+    let mut t = t.in_names_of(PositionNames::HourDown);
+    let at = || [TILT, ROTATION].map(|id| w.bus.bus().position(id));
+    let before = at();
+    // 10:30 down in Hour Down's names: 4:30 up.
+    let e = t.turn(Position::H4h30).unwrap_err();
+    assert_eq!(
+        e,
+        "The stand can't turn to 10:30 Down: your rotation limits put it at +225°, outside its \
+         checked range. Stop Test… ends the test here. Then, in Set Up, let the rotation reach \
+         −135°."
+    );
+    assert!(
+        !e.contains("Turn the watch") && !e.contains("by hand"),
+        "{e}"
+    );
+    assert_eq!(at(), before, "nothing moved");
+}

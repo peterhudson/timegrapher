@@ -150,6 +150,14 @@ pub(crate) enum TurnError {
     /// The move would leave the stand's operating range (#3183). Nothing
     /// moved.
     Range(super::range::RangeRefusal),
+    /// A position or dial stop the limits place off the operating range:
+    /// where, and the place in range that would hold it (Norm 200 on
+    /// #3144, 7676648348). Nothing moved.
+    StopOff {
+        stop: Stop,
+        placed: Angles,
+        hold: Option<Angles>,
+    },
 }
 
 /// A [`TurnError`] with its positions named in `names`, as the user
@@ -211,6 +219,9 @@ impl std::fmt::Display for Worded<'_> {
             TurnError::Wind(why) => write!(f, "{why}"),
             TurnError::Missed(miss) => write!(f, "{miss}"),
             TurnError::Range(why) => write!(f, "{why}"),
+            TurnError::StopOff { stop, placed, hold } => {
+                write!(f, "{}", stop_off_words(stop, *placed, *hold, names))
+            }
         }
     }
 }
@@ -422,6 +433,19 @@ impl Turner {
         reaches_in(&store, unreadable, id, stop, names)
     }
 
+    /// Why a test whose order is `stops` can't start on stand `id`, read
+    /// from the stands' settings without opening its controller: every
+    /// stop the limits place off the operating range, and every turn
+    /// between them, checked before the first turn (Norm 200 on #3144,
+    /// 7676648348 item 3), in words for Start's hover (Hugh 172, (b)).
+    /// None when it can start, or when the stand isn't set up or the
+    /// settings can't be read: [`Turner::unready`] and the turn say so.
+    pub fn order_refusal(id: &StandId, stops: &[Stop], names: PositionNames) -> Option<String> {
+        let (_, store, unreadable) = load_store();
+        let (stand, _, _) = kept_set_up(&store, unreadable, id).ok()?;
+        order_words(&stand, stops, names)
+    }
+
     /// Why stand `id` can't turn the watch in a test, read from the
     /// stands' settings without opening its controller, by the check
     /// [`Turner::open`] makes: none once Set Up has matched it to the
@@ -506,29 +530,6 @@ impl Turner {
         })
     }
 
-    /// The angles that hold the watch at `stop`: a named position's
-    /// through [`Stand::angles`] (the first way the limits reach); a dial
-    /// stop's upright by the named positions' rule; typed angles as
-    /// typed. [`ordered_move`] takes each into the limits, give or take
-    /// whole turns, or refuses.
-    fn target(&self, stop: &Stop) -> Result<Angles, TurnError> {
-        if let Some(p) = stop.named() {
-            return (self.stand.angles(p)).map_err(|u| StandError::Unreached(u).into());
-        }
-        match stop {
-            Stop::Position(p @ Position::Typed(_)) => Ok(crate::stand::geometry::ways(*p)[0]),
-            Stop::Position(_) => Ok(upright(stop.top_deg().unwrap_or(0.0))),
-            Stop::Typed {
-                tilt_deg,
-                rotation_deg,
-                ..
-            } => Ok(Angles {
-                tilt_deg: *tilt_deg,
-                rotation_deg: *rotation_deg,
-            }),
-        }
-    }
-
     /// The moves to `stop`, made in order by [`ordered_move`]: the angles
     /// both servos read after, and the angles planned.
     fn legs(&mut self, stop: &Stop) -> Result<(Angles, Angles), TurnError> {
@@ -551,7 +552,7 @@ impl Turner {
         if let Some(p) = stop.named() {
             self.stand.plan(tilt, rotation, p)?;
         }
-        let to = self.target(stop)?;
+        let to = super::range::stop_ok(&self.stand, stop)?;
         let ids = Ids {
             tilt: self.tilt_id,
             rotation: self.rotation_id,
@@ -759,7 +760,7 @@ fn stand_error(e: PlanError, role: Role, p: Position, axis: &Axis) -> StandError
 }
 
 /// The limits of the servo playing `role` miss `deg`, which `stop` needs.
-fn beyond(stop: &Stop, role: Role, deg: f64, limits: Limits) -> TurnError {
+pub(super) fn beyond(stop: &Stop, role: Role, deg: f64, limits: Limits) -> TurnError {
     TurnError::Beyond {
         stop: stop.clone(),
         role,
@@ -768,40 +769,94 @@ fn beyond(stop: &Stop, role: Role, deg: f64, limits: Limits) -> TurnError {
     }
 }
 
-/// Whether `stand`'s limits reach typed angles `stop`, give or take
-/// whole turns, as [`ordered_move`] plans them: the rotation first, then
-/// the tilt, the first a limit misses refused as a turn to it is
-/// ([`TurnError::Beyond`]). A named position or a dial stop is the
-/// turn's to check, against where the stand is then.
+/// The angles that hold the watch at `stop`: a named position's
+/// through [`Stand::angles`] (the first way the limits reach); a dial
+/// stop's upright by the named positions' rule; typed angles as
+/// typed. [`ordered_move`] takes each into the limits, give or take
+/// whole turns, or refuses.
+pub(super) fn target(stand: &Stand, stop: &Stop) -> Result<Angles, TurnError> {
+    if let Some(p) = stop.named() {
+        return (stand.angles(p)).map_err(|u| StandError::Unreached(u).into());
+    }
+    match stop {
+        Stop::Position(p @ Position::Typed(_)) => Ok(crate::stand::geometry::ways(*p)[0]),
+        Stop::Position(_) => Ok(upright(stop.top_deg().unwrap_or(0.0))),
+        Stop::Typed {
+            tilt_deg,
+            rotation_deg,
+            ..
+        } => Ok(Angles {
+            tilt_deg: *tilt_deg,
+            rotation_deg: *rotation_deg,
+        }),
+    }
+}
+
+/// Whether `stand` can turn the watch to `stop`, any stop, as a turn to
+/// it would ([`super::range::stop_ok`]).
 fn reach(stand: &Stand, stop: &Stop) -> Result<(), TurnError> {
-    let Stop::Typed {
-        tilt_deg,
-        rotation_deg,
-        ..
-    } = stop
-    else {
-        return Ok(());
+    super::range::stop_ok(stand, stop).map(|_| ())
+}
+
+/// The step panel's words once a test's turn to `stop` is refused, its
+/// place off the range (Hugh 172 on #3144, the comment after
+/// 7676639133, (c)): no hand turning, the test only stopped.
+fn stop_off_words(
+    stop: &Stop,
+    placed: Angles,
+    hold: Option<Angles>,
+    names: PositionNames,
+) -> String {
+    let then = match hold {
+        Some(h) => format!(
+            "Then, in Set Up, let the rotation reach {}.",
+            super::range::deg_words(h.rotation_deg)
+        ),
+        None => "No limits can hold it on this stand.".to_string(),
     };
-    let mut placed = [0.0; 2];
-    for (k, (role, deg)) in [(Role::Rotation, *rotation_deg), (Role::Tilt, *tilt_deg)]
-        .into_iter()
-        .enumerate()
-    {
-        let limits = stand.axis(role).limits();
-        placed[k] = limits
-            .place(deg)
-            .ok_or_else(|| beyond(stop, role, deg, limits))?;
+    format!(
+        "{CANT_TURN_TO}{}: your rotation limits put it at {}, outside its checked range. \
+         Stop Test… ends the test here. {then}",
+        stop.words_in(names),
+        super::range::deg_words(placed.rotation_deg)
+    )
+}
+
+/// How a refused turn's words begin when they end the test themselves
+/// ([`TurnError::StopOff`]): the app shows them whole, with nothing to
+/// do by hand after them.
+pub const CANT_TURN_TO: &str = "The stand can't turn to ";
+
+/// [`Turner::order_refusal`] on `stand`.
+pub(crate) fn order_words(stand: &Stand, stops: &[Stop], names: PositionNames) -> Option<String> {
+    use super::range::{deg_words, OrderRefused};
+    match super::range::order_refusal(stand, stops).err()? {
+        OrderRefused::Off(off) => {
+            let (stop, placed, hold) = &off[0];
+            let more = match off.len() - 1 {
+                0 => String::new(),
+                1 => " (and 1 more stop)".to_string(),
+                n => format!(" (and {n} more stops)"),
+            };
+            let then = match hold {
+                Some(h) => format!(
+                    "In Set Up, let the rotation reach {}.",
+                    deg_words(h.rotation_deg)
+                ),
+                None => "No limits can hold it on this stand.".to_string(),
+            };
+            Some(format!(
+                "Can't start: the stand won't turn to {}{more}, which your rotation limits put \
+                 at {}, outside its checked range. {then}",
+                stop.words_in(names),
+                deg_words(placed.rotation_deg)
+            ))
+        }
+        OrderRefused::Way(stop) => Some(format!(
+            "Can't start: the way to {} leaves the stand's checked range.",
+            stop.words_in(names)
+        )),
     }
-    // Refused as entered exactly as a turn refuses it: a stop off the
-    // operating range (Norm 200 on #3183, 7668454528 item 2).
-    let at = Angles {
-        rotation_deg: placed[0],
-        tilt_deg: placed[1],
-    };
-    if !super::range::in_range(at) {
-        return Err(TurnError::Range(super::range::off_range(at)));
-    }
-    Ok(())
 }
 
 /// A stand's two bus IDs.

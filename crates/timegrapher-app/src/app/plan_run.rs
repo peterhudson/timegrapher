@@ -170,6 +170,13 @@ impl TimegrapherApp {
         if let Some(why) = stand_turn::unready(stand) {
             return Some(plan::words::unready_hover(why).into());
         }
+        let steps = self
+            .plan_picked()
+            .map(|p| p.steps.clone())
+            .unwrap_or_default();
+        if let Some(why) = self.stand_order_why_not(&self.plan_stops(&steps)) {
+            return Some(why);
+        }
         if self.open_watch().is_none() {
             return Some(NEEDS_WATCH.into());
         }

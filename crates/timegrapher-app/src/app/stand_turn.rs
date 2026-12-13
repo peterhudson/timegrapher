@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use timegrapher_core::plan;
 use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::stand::pairing::StandId;
 use timegrapher_core::stand::setup;
@@ -172,6 +173,21 @@ pub(super) fn unready(id: &StandId) -> Option<Unready> {
     Turner::unready(id)
 }
 
+/// Why a test whose order is `stops` can't start on stand `id`: a stop
+/// its limits place off the operating range, or a turn between them that
+/// leaves it ([`Turner::order_refusal`], Norm 200 on #3144). On a test
+/// thread whose stands are the test's own, [`tests::ORDER`] says (none
+/// unset).
+pub(super) fn order_refusal(id: &StandId, stops: &[Stop], names: PositionNames) -> Option<String> {
+    #[cfg(test)]
+    if tests::OPENER.with(|o| o.borrow().is_some()) {
+        return tests::ORDER
+            .with(|o| o.borrow().clone())
+            .and_then(|check| check(stops, names));
+    }
+    Turner::order_refusal(id, stops, names)
+}
+
 impl TestStand {
     /// Open stand `id` for a test: its thread opens the controller now.
     /// A refusal names positions in `names`, the user's Position Names.
@@ -256,6 +272,57 @@ impl Drop for TestStand {
 }
 
 impl TimegrapherApp {
+    /// The stops a guided test of `kind` set up now turns to, in order:
+    /// the Positions Test's list (its full-wind test's for a 24 hour
+    /// half, or My List), or the Dynamic Poise's stops. None for the
+    /// others.
+    pub(super) fn guided_stops(&self, kind: NewTake) -> Vec<Stop> {
+        let core = |ps: &[Position]| ps.iter().map(|p| p.core().into()).collect();
+        match kind {
+            NewTake::Poise => Stop::poise(self.bench.test.poise_stops.into()).unwrap_or_default(),
+            NewTake::Positions => {
+                let list = (self.bench.test.guided_earlier.as_ref())
+                    .map_or(self.bench.test.positions_list, guided::FullWind::list);
+                match list {
+                    guided::List::Mine => self.my_list.stops.clone(),
+                    l => core(l.order()),
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The stops plan `steps` turn to, in order: each test's, and each
+    /// Hold a Position's position. A Run Down's turns are its own.
+    pub(super) fn plan_stops(&self, steps: &[plan::Step]) -> Vec<Stop> {
+        let mut out = Vec::new();
+        for step in steps {
+            match step {
+                plan::Step::PositionsTest { .. } => {
+                    let list = self.bench.test.positions_list;
+                    match list {
+                        guided::List::Mine => out.extend(self.my_list.stops.iter().cloned()),
+                        l => out.extend(l.order().iter().map(|p| Stop::from(p.core()))),
+                    }
+                }
+                plan::Step::DynamicPoise { stops } => {
+                    out.extend(Stop::poise((*stops).into()).unwrap_or_default());
+                }
+                s => out.extend(s.held().map(Stop::from)),
+            }
+        }
+        out
+    }
+
+    /// Why a test of `stops` can't start on this station's stand, its
+    /// stops or the turns between them off the operating range: Start,
+    /// Start Plan and Resume are greyed by it, and nothing moves (Norm
+    /// 200 on #3144, 7676648348 item 3). None with no stand.
+    pub(super) fn stand_order_why_not(&self, stops: &[Stop]) -> Option<String> {
+        let id = self.station().stand.as_ref()?;
+        order_refusal(id, stops, self.position_names)
+    }
+
     /// The guided test just begun on this bench: with a stand picked for
     /// its station, the stand opens and turns the watch to the first
     /// position, and the test waits for it. Not the Complication Test,

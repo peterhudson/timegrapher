@@ -200,11 +200,11 @@ fn a_my_list_with_typed_angles_runs_and_keeps_them() {
     assert!(text.contains("Wrist Out"), "{text}");
 }
 
-/// Once the stand can't turn the watch, a test of My List goes on by
-/// hand only as far as its typed angles: no one can put a watch at
-/// them, so the panel says only the stand can, and Start or Resume for
-/// them can't be pressed (Hugh 180, Norm 201 on #3099). A named stop
-/// still goes on by hand as before.
+/// Once the stand can't turn the watch, a test of My List can't go on
+/// by hand: the panel says only the stand can, and Start or Resume can't
+/// be pressed, for typed angles (Hugh 180, Norm 201 on #3099) and for a
+/// named stop alike, as no one turns a servo stand by hand (Norm 200 on
+/// #3144, 7676648348 item 4).
 #[test]
 fn a_stand_fault_stops_short_of_typed_angles() {
     let wrist = Stop::typed("Wrist Out", 30.0, 90.0).unwrap();
@@ -220,10 +220,11 @@ fn a_stand_fault_stops_short_of_typed_angles() {
     assert!(!first.stand_only(0));
     first.stand_fault = Some(fault.into());
     assert!(first.stand_only(0));
-    assert!(!first.stand_only(1));
+    assert!(first.stand_only(1));
     let (title, detail, _) = phase_words_at(&first, 0, Phase::Paused);
     assert_eq!(title, "Wrist Out (1 of 2)");
     assert_eq!(detail, format!("{said} {only}"));
+    assert_eq!(first.stand_only_hint(0), STAND_ONLY_HINT);
 
     // Typed angles next, the fault once the stop before was measured.
     let mut next = Test::of_stops(&[du.clone(), wrist]).expect("runs");
@@ -237,15 +238,19 @@ fn a_stand_fault_stops_short_of_typed_angles() {
         "Only the stand can turn the watch to typed angles"
     );
 
-    // A named stop first still goes on by hand.
+    // A named stop first: not by hand either.
     let mut named = Test::of_stops(&[du, Position::CrownUp.core().into()]).expect("runs");
     named.stand_fault = Some(fault.into());
-    assert!(!named.stand_only(0));
+    assert!(named.stand_only(0));
     let (_, detail, _) = phase_words_at(&named, 0, Phase::Paused);
-    assert!(
-        detail.contains("Put the watch in Dial Up by hand"),
-        "{detail}"
+    assert_eq!(
+        detail,
+        format!(
+            "{said} Only the stand can turn the watch to Dial Up, so this test can't go on by \
+             hand. Stop Test… ends it."
+        )
     );
+    assert_eq!(named.stand_only_hint(0), STAND_STOPPED_HINT);
 }
 
 /// Measuring typed angles again, the watch stays where the stand holds

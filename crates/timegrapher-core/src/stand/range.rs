@@ -7,7 +7,9 @@
 use timegrapher_stand_model::range as model;
 use timegrapher_stand_model::State;
 
-use super::geometry::{Angles, Role};
+use super::geometry::{Angles, Role, Stand};
+use super::turn::TurnError;
+use crate::stop::Stop;
 
 use super::controller::RANGE_MARGIN_DEG;
 
@@ -243,6 +245,120 @@ pub(crate) fn check(from: Angles, steps: &[(Role, f64)], mode: Mode) -> Result<(
         | model::RouteError::Leaves(s) => off_range(angles(&s)),
         model::RouteError::TooShort => RangeRefusal::OffRange,
     })
+}
+
+/// Where `stand` holds the watch at `stop`, any stop, if it can turn
+/// there (Norm 200 on #3144, 7676648348 item 1): its angles placed in
+/// the limits give or take whole turns, as the turn places them, the
+/// rotation first, then the tilt, and that place a stop of the range.
+/// The one check of a stop: a turn, `Turner::reaches`, Set Up's reach
+/// lines and the check before Start all call it. A named position the
+/// limits miss is refused as a turn to it is; typed angles off the range
+/// as typed ([`RangeRefusal::TypedOffRange`]); a position or dial stop
+/// the limits place off the range names the place in range that would
+/// hold it ([`TurnError::StopOff`]).
+pub(crate) fn stop_ok(stand: &Stand, stop: &Stop) -> Result<Angles, TurnError> {
+    let to = super::turn::target(stand, stop)?;
+    let mut placed = [0.0; 2];
+    for (k, (role, deg)) in [(Role::Rotation, to.rotation_deg), (Role::Tilt, to.tilt_deg)]
+        .into_iter()
+        .enumerate()
+    {
+        let limits = stand.axis(role).limits();
+        placed[k] = limits
+            .place(deg)
+            .ok_or_else(|| super::turn::beyond(stop, role, deg, limits))?;
+    }
+    let at = Angles {
+        rotation_deg: placed[0],
+        tilt_deg: placed[1],
+    };
+    match (in_range(at), stop) {
+        (true, _) => Ok(at),
+        (false, Stop::Typed { .. }) => Err(TurnError::Range(off_range(at))),
+        (false, _) => Err(TurnError::StopOff {
+            stop: stop.clone(),
+            placed: at,
+            hold: hold(at),
+        }),
+    }
+}
+
+/// The place that would hold a stop placed off the range at `at`: its
+/// rotation a whole turn either way, at the same tilt, that is a stop of
+/// the range, the smaller angle first; none when neither is (Norm 200 on
+/// #3144, 7676648348 item 2).
+pub(crate) fn hold(at: Angles) -> Option<Angles> {
+    let mut forms = [at.rotation_deg - 360.0, at.rotation_deg + 360.0];
+    forms.sort_by(|a, b| a.abs().total_cmp(&b.abs()));
+    forms
+        .into_iter()
+        .map(|rotation_deg| Angles {
+            rotation_deg,
+            tilt_deg: at.tilt_deg,
+        })
+        .find(|a| in_range(*a))
+}
+
+/// The steps a turn from `from` to `to` makes, as [`super::turn`]'s
+/// `ordered_move` makes them: the tilt to 0, the rotation, then the tilt,
+/// when the rotation turns; else the tilt alone.
+pub(crate) fn steps(from: Angles, to: Angles) -> Vec<(Role, f64)> {
+    let mut out = Vec::new();
+    if (to.rotation_deg - from.rotation_deg).abs() > RANGE_MARGIN_DEG {
+        out.push((Role::Tilt, 0.0));
+        out.push((Role::Rotation, to.rotation_deg));
+    }
+    out.push((Role::Tilt, to.tilt_deg));
+    out
+}
+
+/// Why a test can't start on `stand` with `stops` in its order (Norm
+/// 200 on #3144, 7676648348 item 3): each stop through [`stop_ok`], and
+/// each turn from one to the next through the turn's own [`check`]. The
+/// stops whose place is off the range, in order; or, with none, the
+/// first stop whose way there leaves it.
+pub(crate) fn order_refusal(stand: &Stand, stops: &[Stop]) -> Result<(), OrderRefused> {
+    let mut off = Vec::new();
+    let mut way = None;
+    let mut from: Option<Angles> = None;
+    for stop in stops {
+        match stop_ok(stand, stop) {
+            Ok(at) => {
+                if let Some(f) = from {
+                    if way.is_none() && check(f, &steps(f, at), Mode::Planned).is_err() {
+                        way = Some(stop.clone());
+                    }
+                }
+                from = Some(at);
+            }
+            Err(TurnError::StopOff { stop, placed, hold }) => {
+                off.push((stop, placed, hold));
+                from = None;
+            }
+            Err(_) => from = None,
+        }
+    }
+    match (off.is_empty(), way) {
+        (false, _) => Err(OrderRefused::Off(off)),
+        (true, Some(stop)) => Err(OrderRefused::Way(stop)),
+        (true, None) => Ok(()),
+    }
+}
+
+/// Why a test's order is refused before it starts.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum OrderRefused {
+    /// Stops the limits place off the range: each stop, where it is
+    /// placed, and the place that would hold it.
+    Off(Vec<(Stop, Angles, Option<Angles>)>),
+    /// The first stop whose way there leaves the range.
+    Way(Stop),
+}
+
+/// An angle as the refusals give it ([`deg`]), for the words elsewhere.
+pub(crate) fn deg_words(x: f64) -> String {
+    deg(x)
 }
 
 #[cfg(test)]

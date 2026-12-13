@@ -284,9 +284,20 @@ fn the_reach_check_names_what_the_limits_miss() {
         rotation: [-170.0, 170.0],
         tilt: [-95.0, 95.0],
     };
+    // −150° and −157.5° are off the range: Set Up names them too (Norm
+    // 200 on #3144, 7676648348 item 2).
     assert_eq!(
         reach(&short, PositionNames::HourDown).unwrap(),
-        ["Rotation needs to reach 12D (+180°). Your limits stop at +170°."]
+        [
+            "Rotation needs to reach 12D (+180°). Your limits stop at +170°.",
+            "Rotation limits from −135° to +210° hold every built-in test.",
+            "11 Down (Dynamic Poise, 12 stops) needs rotation +210°, but your limits put it at \
+             −150°, outside the range the stand is checked to turn to. To run it, let the \
+             rotation reach +210°.",
+            "11:15 Down (Dynamic Poise, 16 stops) needs rotation +202.5°, but your limits put \
+             it at −157.5°, outside the range the stand is checked to turn to. To run it, let \
+             the rotation reach +202.5°."
+        ]
     );
     let low_tilt = StandLimits {
         rotation: [-135.0, 180.0],
@@ -761,4 +772,42 @@ fn roles_swapped_after_match_go_back_to_matching_jogs() {
     assert_eq!(position(&bus, LOW), 2048 + 57);
     s.matched().unwrap();
     assert!(s.angles().is_some());
+}
+
+/// Limits that place a built-in test's stop off the operating range are
+/// kept, and the reach check names the stop, the tests that use it and
+/// the rotation that would hold it, after the limits that hold them all
+/// (Norm 200 on #3144, 7676648348 item 2; Hugh 172's words, (a)).
+#[test]
+fn the_reach_check_names_the_stops_its_limits_put_off_the_range() {
+    let short_low = StandLimits {
+        rotation: [-120.0, 230.0],
+        tilt: [-95.0, 95.0],
+    };
+    assert_eq!(
+        reach(&short_low, PositionNames::HourDown).unwrap(),
+        [
+            "Rotation limits from −135° to +210° hold every built-in test.",
+            "10:30 Down (Dynamic Poise, 8 and 16 stops) needs rotation −135°, but your limits \
+             put it at +225°, outside the range the stand is checked to turn to. To run it, let \
+             the rotation reach −135°."
+        ]
+    );
+    let p = scratch("short-low");
+    let (_bus, mut s) = matched([2048, 2048], &p);
+    assert_eq!(
+        s.finish(short_low, PositionNames::HourDown).unwrap().len(),
+        2
+    );
+    assert_eq!(
+        kept(&p).rotation.limits_deg,
+        Some(short_low.rotation),
+        "kept"
+    );
+    // The limits named hold every built-in test.
+    let every = StandLimits {
+        rotation: crate::stand::setup::check::HOLDS_EVERY_TEST_DEG,
+        tilt: [-95.0, 95.0],
+    };
+    assert!(reach(&every, PositionNames::HourDown).unwrap().is_empty());
 }

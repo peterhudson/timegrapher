@@ -173,6 +173,23 @@ impl TimegrapherApp {
         stand_turn::unready(stand).map(words::unready_hover)
     }
 
+    /// Why Resume can't take up the cut run on its station's stand: a
+    /// step left, from the one cut, turns to a stop off the stand's
+    /// operating range, or between stops off it (Norm 200 on #3144,
+    /// 7676648348 item 3). Resume is greyed by it too, and nothing moves.
+    pub(super) fn plan_resume_off_range(&self) -> Option<String> {
+        let c = self.plan_cuts.first()?;
+        let stand = self.stations.get(c.station)?.stand.as_ref()?;
+        let left = c.run.plan.steps.get(c.found.step..).unwrap_or_default();
+        stand_turn::order_refusal(stand, &self.plan_stops(left), self.position_names)
+    }
+
+    /// Why Resume is greyed: [`Self::plan_resume_why_not`], else
+    /// [`Self::plan_resume_off_range`].
+    fn plan_resume_greyed(&self, now: f64) -> Option<String> {
+        (self.plan_resume_why_not(now).map(String::from)).or_else(|| self.plan_resume_off_range())
+    }
+
     /// The launch prompt, one run at a time: Resume, the default, Not
     /// Now, or Stop Plan, and with more than one station a Station menu
     /// (Hugh 171 on #3160). While Resume can't, it is greyed saying why,
@@ -182,7 +199,7 @@ impl TimegrapherApp {
             return;
         };
         let now = plan_run::plan_clock();
-        let why_not = self.plan_resume_why_not(now);
+        let why_not = self.plan_resume_greyed(now);
         // A Station menu only with more than one station, as Test Plan's
         // New Take asks only then.
         let mut stations: Vec<(usize, String)> = Vec::new();
@@ -197,7 +214,7 @@ impl TimegrapherApp {
         theme::sheet(egui::Id::new("plan cut")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.label(RichText::new(prompt).font(theme::semibold(15.0)));
-            if why_not == Some(words::CLOCK_BEHIND) {
+            if why_not.as_deref() == Some(words::CLOCK_BEHIND) {
                 ui.add_space(4.0);
                 ui.label(words::CLOCK_BEHIND);
             }
@@ -219,7 +236,7 @@ impl TimegrapherApp {
                 ui,
                 &[
                     DialogButton::new(Role::Default, words::RESUME, "")
-                        .enabled_unless(why_not.is_none(), why_not.unwrap_or_default()),
+                        .enabled_unless(why_not.is_none(), why_not.as_deref().unwrap_or_default()),
                     DialogButton::new(Role::Cancel, words::NOT_NOW, words::NOT_NOW_HOVER),
                     DialogButton::new(Role::Destructive, words::STOP_PLAN, ""),
                 ],
@@ -268,7 +285,7 @@ impl TimegrapherApp {
         if choice == Choice::NotNow {
             return self.next_plan_cut(now);
         }
-        if choice == Choice::Resume && self.plan_resume_why_not(now).is_some() {
+        if choice == Choice::Resume && self.plan_resume_greyed(now).is_some() {
             return;
         }
         // The lock went to another copy while the prompt was up: that

@@ -68,6 +68,7 @@ impl Drop for Bench {
     fn drop(&mut self) {
         self.app.bench.session.discard_recording();
         OPENER.with(|o| *o.borrow_mut() = None);
+        crate::app::stand_turn::tests::ORDER.with(|o| *o.borrow_mut() = None);
         CLOCK.with(|c| c.set(None));
         crate::app::recording::opening::HOLD_OPEN.with(|h| h.set(false));
         let _ = std::fs::remove_dir_all(&self.base);
@@ -1491,4 +1492,60 @@ fn a_copy_that_only_reads_the_library_starts_no_plan() {
     let runs = b.watch_dir.join(store::RUNS);
     let written = std::fs::read_dir(&runs).map_or(0, |d| d.count());
     assert_eq!(written, 0, "nothing in {}", runs.display());
+}
+
+/// The stand's kept limits reach +225° but not −135° (Walter 220 on
+/// #3144, 7676620125): core's check of a test's order on them.
+fn short_low_limits() {
+    use timegrapher_core::stand::setup::{order_refusal, StandLimits};
+    let limits = StandLimits {
+        rotation: [-120.0, 230.0],
+        tilt: [-95.0, 95.0],
+    };
+    crate::app::stand_turn::tests::ORDER.with(|o| {
+        *o.borrow_mut() = Some(Arc::new(
+            move |stops: &[timegrapher_core::stop::Stop], names| {
+                order_refusal(&limits, stops, names)
+            },
+        ));
+    });
+}
+
+/// A test whose stops the stand's limits put off its operating range
+/// greys Start Plan and Start Test, naming the first such stop in
+/// core's words, and starts nothing; the tests whose stops are all in
+/// range start (Norm 200 on #3144, 7676648348 item 3; Hugh 172, (b)).
+#[test]
+fn a_test_with_a_stop_off_the_range_is_greyed_at_start() {
+    let eight = Plan {
+        name: "Eight".into(),
+        steps: vec![Step::DynamicPoise { stops: 8 }],
+    };
+    let mut b = bench("off-range", &[eight]);
+    b.app.position_names = timegrapher_core::position_names::PositionNames::HourDown;
+    short_low_limits();
+    let refused = "Can't start: the stand won't turn to 10:30 Down, which your rotation limits \
+                   put at +225°, outside its checked range. In Set Up, let the rotation reach \
+                   −135°.";
+    assert_eq!(b.app.start_plan_why_not().as_deref(), Some(refused));
+    b.app.start_plan_at(T0);
+    assert!(b.app.bench.test.plan_run.is_none(), "nothing started");
+    assert_eq!(b.log.lock().unwrap().len(), 0, "nothing asked of the stand");
+    // A 12 stop Dynamic Poise and the Positions Test start.
+    b.app.plans.kept.as_mut().unwrap().plans[0].steps = vec![
+        Step::DynamicPoise { stops: 12 },
+        Step::PositionsTest {
+            wind: Wind::FullWind,
+        },
+    ];
+    assert_eq!(b.app.start_plan_why_not().as_deref(), None);
+    // Start Test on its own: the 8 stop Dynamic Poise is greyed, the
+    // Positions Test isn't.
+    b.app.new_take(NewTake::Poise, false);
+    b.app.bench.test.poise_stops = 8;
+    assert_eq!(b.app.start_test_why_not().as_deref(), Some(refused));
+    b.app.bench.test.poise_stops = 12;
+    assert_eq!(b.app.start_test_why_not().as_deref(), None);
+    b.app.new_take(NewTake::Positions, false);
+    assert_eq!(b.app.start_test_why_not().as_deref(), None);
 }

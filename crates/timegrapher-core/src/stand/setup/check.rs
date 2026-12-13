@@ -6,13 +6,15 @@ use super::*;
 use crate::position_names::PositionNames;
 use crate::session::Position;
 use crate::stand::bench::{back_toward_high, Target, MAX_UNSET_JOG_DEG};
+use crate::stand::geometry::Angles;
 use crate::stand::geometry::{
     counts_of, Axis, Direction, Limits, LimitsError, Reading, Stand, Unreached, EDGE_SLACK_DEG,
     MIN_GAP_DEG, REST,
 };
 use crate::stand::store::{StandId, StandSettings, StandStore};
-use crate::stand::turn::READBACK_DEG;
+use crate::stand::turn::{TurnError, READBACK_DEG};
 use crate::stand::wind::{wind_words, REACH_MARGIN_DEG};
+use crate::stop::Stop;
 
 /// How far each Check move turns its servo from 6D, degrees (#3030, Set
 /// Up step 3: "tilt 45° ..., rotation 45° clockwise").
@@ -288,9 +290,111 @@ pub fn reach(limits: &StandLimits, names: PositionNames) -> Result<Vec<String>, 
             ));
         }
     }
-    Ok((stand.unreached().iter())
+    let mut lines: Vec<String> = (stand.unreached().iter())
         .map(|u| unreached_words(u, names))
-        .collect())
+        .collect();
+    lines.extend(range_lines(&stand, names));
+    Ok(lines)
+}
+
+/// Why a test whose order is `stops` can't start on a stand set up with
+/// `limits` ([`crate::stand::turn::Turner::order_refusal`]'s check, on
+/// limits not yet kept). None when it can, or when the limits can't be
+/// kept.
+pub fn order_refusal(limits: &StandLimits, stops: &[Stop], names: PositionNames) -> Option<String> {
+    let stand = limits_stand(limits).ok()?;
+    crate::stand::turn::order_words(&stand, stops, names)
+}
+
+/// The rotation limits that hold every built-in test's stops in the
+/// operating range, degrees (Norm 200 on #3144, 7676648348).
+pub(crate) const HOLDS_EVERY_TEST_DEG: [f64; 2] = [-135.0, 210.0];
+
+/// The built-in tests a Set Up line names, each with its stops: the
+/// Positions Test's six, and the 8, 12 and 16 stop Dynamic Poise.
+fn built_in_tests() -> Vec<(Option<u8>, Vec<crate::stop::Stop>)> {
+    let mut out = vec![(None, Position::ALL.iter().map(|&p| p.into()).collect())];
+    for n in crate::plan::POISE_STOPS {
+        out.push((
+            Some(n),
+            crate::stop::Stop::poise(n.into()).unwrap_or_default(),
+        ));
+    }
+    out
+}
+
+/// The tests in a Set Up line: "Positions Test", "Dynamic Poise, 8 and
+/// 16 stops", or both, joined by "; ".
+fn tests_words(tests: &[Option<u8>]) -> String {
+    let mut parts = Vec::new();
+    if tests.contains(&None) {
+        parts.push("Positions Test".to_string());
+    }
+    let counts: Vec<String> = tests.iter().flatten().map(|n| n.to_string()).collect();
+    if let Some((last, rest)) = counts.split_last() {
+        let list = match rest.is_empty() {
+            true => last.clone(),
+            false => format!("{} and {last}", rest.join(", ")),
+        };
+        parts.push(format!("Dynamic Poise, {list} stops"));
+    }
+    parts.join("; ")
+}
+
+/// A stop off the range: where the limits place it, the place that
+/// would hold it, and the built-in tests that use it.
+type OffStop = (Stop, Angles, Option<Angles>, Vec<Option<u8>>);
+
+/// Set Up's lines for the stops of the built-in tests that `stand`'s
+/// limits place off the operating range, one per stop with every test
+/// that uses it, after a line naming the limits that hold them all
+/// (Norm 200 on #3144, 7676648348 item 2; Hugh 172's words, (a)). The
+/// limits are kept: a test that needs such a stop is greyed at Start.
+fn range_lines(stand: &Stand, names: PositionNames) -> Vec<String> {
+    use crate::stand::range::deg_words;
+    let mut off: Vec<OffStop> = Vec::new();
+    for (test, stops) in built_in_tests() {
+        for stop in stops {
+            let Err(TurnError::StopOff { placed, hold, .. }) =
+                crate::stand::range::stop_ok(stand, &stop)
+            else {
+                continue;
+            };
+            match off.iter_mut().find(|o| o.0 == stop) {
+                Some(o) => o.3.push(test),
+                None => off.push((stop, placed, hold, vec![test])),
+            }
+        }
+    }
+    if off.is_empty() {
+        return Vec::new();
+    }
+    let [low, high] = HOLDS_EVERY_TEST_DEG;
+    let mut lines = vec![format!(
+        "Rotation limits from {} to {} hold every built-in test.",
+        deg_words(low),
+        deg_words(high)
+    )];
+    for (stop, placed, hold, tests) in off {
+        let (who, at) = (
+            format!("{} ({})", stop.words_in(names), tests_words(&tests)),
+            deg_words(placed.rotation_deg),
+        );
+        lines.push(match hold {
+            Some(h) => {
+                let h = deg_words(h.rotation_deg);
+                format!(
+                    "{who} needs rotation {h}, but your limits put it at {at}, outside the range \
+                     the stand is checked to turn to. To run it, let the rotation reach {h}."
+                )
+            }
+            None => format!(
+                "{who}: your limits put it at {at}, outside the range the stand is checked to \
+                 turn to. No limits can hold it on this stand."
+            ),
+        });
+    }
+    lines
 }
 
 /// The button that brings a servo, set up as `axis` and reading `raw`,

@@ -24,7 +24,14 @@ thread_local! {
     /// core's settings would say ([`super::unready`]): none, set up.
     pub(crate) static UNREADY: std::cell::Cell<Option<Unready>> =
         const { std::cell::Cell::new(None) };
+    /// While set, why a test's order can't start, as core's check on the
+    /// stand's kept limits would say ([`super::order_refusal`]).
+    pub(crate) static ORDER: std::cell::RefCell<Option<OrderCheck>> =
+        const { std::cell::RefCell::new(None) };
 }
+
+/// How [`ORDER`] checks a test's order.
+pub(crate) type OrderCheck = Arc<dyn Fn(&[Stop], PositionNames) -> Option<String>>;
 
 /// Stands opened on this thread are `fake`s noting to `log`.
 pub(crate) fn open_fakes(log: &Log) {
@@ -78,6 +85,8 @@ struct Fake {
     /// Why a reading start is refused, as core's when a servo isn't at
     /// the position (Norm 200 on #3182).
     refuse_start: Option<String>,
+    /// Why a turn to `fail_at` is refused, in core's words.
+    fail_words: String,
 }
 
 impl Drive for Fake {
@@ -106,7 +115,7 @@ impl Drive for Fake {
             }
         }
         match self.fail_at {
-            Some(f) if stop == f => Err("the stand's tilt servo is outside its limits".into()),
+            Some(f) if stop == f => Err(self.fail_words.clone()),
             _ => Ok(()),
         }
     }
@@ -140,6 +149,7 @@ fn fake(log: &Log) -> Fake {
         hold: None,
         ticks: Arc::default(),
         refuse_start: None,
+        fail_words: "the stand's tilt servo is outside its limits".into(),
     }
 }
 
@@ -339,9 +349,10 @@ fn a_note_goes_with_its_reading() {
 }
 
 /// A turn that fails: its torque is off (core's), the test says why and
-/// goes on by hand, waiting for Start as with no stand.
+/// can only be stopped: no one turns a servo stand by hand (Norm 200 on
+/// #3144, 7676648348 item 4).
 #[test]
-fn a_stand_that_fails_leaves_the_test_to_the_hand() {
+fn a_stand_that_fails_leaves_the_test_to_be_stopped() {
     let log = Log::default();
     let mut stand = fake(&log);
     stand.fail_at = Some(guided::ORDER[1].core());
@@ -353,38 +364,31 @@ fn a_stand_that_fails_leaves_the_test_to_the_hand() {
     }
     follow_until(&mut app, 102.6, |a| a.bench.test.stand.is_none());
     let phase = app.bench.test.guided.as_mut().unwrap().tick(103.0);
-    assert_eq!(phase, guided::Phase::Turn, "waits for Start");
+    assert_eq!(phase, guided::Phase::Turn, "waits");
     let t = test_of(&app);
     assert_eq!(t.step, 0);
     assert!(!t.stand_moving);
     let (_, detail, _) = guided::phase_words(t, phase);
-    let by_hand = format!(
-        "Turn the watch to it, then press Start {} Measurement. Until then the strip marks it \
-         Not Used.",
-        t.step_code(1)
-    );
     assert_eq!(
         detail,
         format!(
             "The stand can't turn the watch for this test. The stand's tilt servo is outside its \
-             limits. {by_hand}"
+             limits. Only the stand can turn the watch to {}, so this test can't go on by hand. \
+             Stop Test… ends it.",
+            t.step_name(1)
         )
     );
-    // By hand from here: nothing more is asked of the stand, and once
-    // Start is pressed the panel reads as a test with no stand (Hugh 148).
+    assert!(!detail.contains("Turn the watch"), "{detail}");
+    // Start can't take it on by hand.
+    assert!(t.stand_only(1));
     app.apply_guided_action(guided::Action::Next, 103.0);
-    let t = app.bench.test.guided.as_mut().unwrap();
-    assert_eq!(t.step, 1);
-    assert_eq!(t.stand_fault, None);
-    let phase = t.tick(103.1);
-    let (_, detail, _) = guided::phase_words(t, phase);
-    assert_eq!(detail, "Letting the watch settle, 1 s");
+    assert_eq!(test_of(&app).step, 0);
 }
 
-/// A stand that can't be opened: the test, not begun, waits paused for
-/// the watch to be put in its first position by hand.
+/// A stand that can't be opened: the test, not begun, waits paused and
+/// can only be stopped.
 #[test]
-fn a_stand_that_cant_open_leaves_the_test_paused_before_it_begins() {
+fn a_stand_that_cant_open_leaves_the_test_paused_to_be_stopped() {
     let dir = std::env::temp_dir().join(format!("otg-stand-turn-open-{}", std::process::id()));
     let mut app = synthetic(20.0, 0.0);
     app.bench.session.listen();
@@ -402,21 +406,19 @@ fn a_stand_that_cant_open_leaves_the_test_paused_before_it_begins() {
     assert_eq!(t.tick(100.0), guided::Phase::Paused);
     assert_eq!(t.began_s(), None);
     let (_, detail, _) = guided::phase_words(t, guided::Phase::Paused);
+    // Not by hand: the test can only be stopped (Norm 200 on #3144,
+    // 7676648348 item 4).
     assert_eq!(
         detail,
         format!(
             "The stand can't turn the watch for this test. Its controller isn't connected \
-             (simulated controller 1, servos on bus IDs 1 and 2). Put the watch in {} by hand, \
-             then press Resume. Until then the strip marks the time Before Test.",
+             (simulated controller 1, servos on bus IDs 1 and 2). Only the stand can turn the \
+             watch to {}, so this test can't go on by hand. Stop Test… ends it.",
             t.step_name(0)
         )
     );
-    t.resume(110.0);
-    assert!(matches!(t.tick(110.0), guided::Phase::Settling(_)));
-    assert_eq!(t.began_s(), Some(110.0));
-    // Before Test runs up to the start; nothing is marked Not Used.
-    let unused = t.unused(110.0);
-    assert_eq!(unused, vec![(0.0, 110.0, guided::BEFORE_TEST)]);
+    assert!(t.stand_only(0));
+    assert_eq!(t.stand_only_hint(0), guided::STAND_STOPPED_HINT);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -648,4 +650,38 @@ fn a_reading_the_stand_refuses_to_start_keeps_nothing() {
     t.resume(110.0);
     assert_eq!(t.stand_fault, None);
     assert!(matches!(t.tick(110.0), guided::Phase::Settling(_)));
+}
+
+/// A turn refused mid-test because its stop is off the operating range
+/// (the limits changed under a plan, say): the step panel gives core's
+/// words whole, the test can only be stopped, and nothing says to turn
+/// the watch (Norm 200 on #3144, 7676648348 item 4; Hugh 172, (c)).
+#[test]
+fn a_turn_off_the_range_mid_test_only_stops_the_test() {
+    let log = Log::default();
+    let mut stand = fake(&log);
+    stand.fail_at = Some(guided::ORDER[1].core());
+    // Core's words for the refusal (stand::turn's tests assert them).
+    let words = "The stand can't turn to 10:30 Down: your rotation limits put it at +225°, \
+                 outside its checked range. Stop Test… ends the test here. Then, in Set Up, let \
+                 the rotation reach −135°.";
+    stand.fail_words = words.into();
+    let test = guided::Test::new().timed(0.5, 2.0);
+    let (mut app, _gone) = bench_with(test, stand, "off-range");
+    follow_until(&mut app, 100.0, |a| !moving(a));
+    for t in [100.0, 100.25, 101.0, 102.6] {
+        app.follow_stand_at(Some(t));
+    }
+    follow_until(&mut app, 102.6, |a| a.bench.test.stand.is_none());
+    let phase = app.bench.test.guided.as_mut().unwrap().tick(103.0);
+    let t = test_of(&app);
+    let (title, detail, _) = guided::phase_words(t, phase);
+    assert_eq!(detail, words);
+    assert!(
+        !title.contains("Turn the watch") && !detail.contains("Turn the watch"),
+        "{title} {detail}"
+    );
+    // Start can't take the test on by hand.
+    assert!(t.stand_only(t.step + 1));
+    assert_eq!(t.stand_only_hint(t.step + 1), guided::STAND_STOPPED_HINT);
 }

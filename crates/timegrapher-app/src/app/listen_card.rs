@@ -1879,6 +1879,13 @@ impl TimegrapherApp {
         if self.ready_test() == Some(NewTake::PowerReserve) && self.reserve_positions_blocked() {
             return Some(reserve_cycle::NO_NAMED_STOP.into());
         }
+        // A stop off the stand's operating range: nothing moves (Norm 200
+        // on #3144, 7676648348 item 3).
+        if let Some(kind) = self.ready_test() {
+            if let Some(why) = self.stand_order_why_not(&self.guided_stops(kind)) {
+                return Some(why);
+            }
+        }
         let w = self.open_watch()?;
         if self.ready_test() != Some(NewTake::Positions)
             || !self.bench.test.guided_after
