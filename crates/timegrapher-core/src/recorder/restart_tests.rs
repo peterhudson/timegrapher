@@ -37,6 +37,12 @@ struct Cut {
 
 impl Cut {
     fn streamed(name: &str) -> (Self, Recorder) {
+        let (cut, mut r) = Self::unsaved(name);
+        cut.save(&mut r);
+        (cut, r)
+    }
+
+    fn unsaved(name: &str) -> (Self, Recorder) {
         let root = std::env::temp_dir().join(format!("otg-restart-{name}-{}", store::new_run_id()));
         let mut lib = Library::create(&root.join("watches")).unwrap();
         let watch = Watch::new("Pocket");
@@ -92,7 +98,6 @@ impl Cut {
             path,
             manifest,
         };
-        cut.save(&mut r);
         (cut, r)
     }
 
@@ -674,7 +679,7 @@ fn rollback_leaves_a_file_put_in_place_of_the_new_segment() {
     let before = cut.read();
     let failed = cut.pending(&mut r).write_using(|step, to| {
         if step == SaveStep::Install && to == cut.take.join(take::RECORD) {
-            fs::remove_file(&file)?;
+            fs::rename(&file, cut.root.join("aside.wav"))?;
             fs::write(&file, b"some other take")?;
             return Err(io::Error::other("simulated install failure"));
         }
@@ -718,4 +723,70 @@ fn after_two_saves_a_plan_extends_its_private_spare_hour() {
     drop(r);
     let (r, _) = cut.reopen(&cut.library(), 90).unwrap();
     assert_eq!(r.duration_s(), 7.0);
+}
+
+fn no_links(step: SaveStep, _: &Path) -> io::Result<()> {
+    if step == SaveStep::Link {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "no hard links"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_plan_can_start_grow_and_resume_on_a_drive_without_hard_links() {
+    let (mut cut, mut r) = Cut::unsaved("no-links");
+    let save = |cut: &Cut, r: &mut Recorder| {
+        let kept = cut.pending(r).write_using(no_links).unwrap();
+        r.note_saved(&kept);
+    };
+    save(&cut, &mut r);
+    for t in [6, 7] {
+        r.write(&block(t, -0.2)).unwrap();
+        save(&cut, &mut r);
+    }
+    drop(r);
+    let old = cut.take.join("audio-001.wav");
+    let bytes = fs::read(&old).unwrap();
+    let mut r = cut.resume(80);
+    r.write(&block(81, 0.5)).unwrap();
+    save(&cut, &mut r);
+    drop(r);
+    assert_eq!(fs::read(old).unwrap(), bytes);
+    let (r, _) = cut.reopen(&cut.library(), 90).unwrap();
+    assert_eq!(r.duration_s(), 8.0);
+    assert_eq!(r.breaks()[0].gap_s, 73.0);
+}
+
+#[test]
+fn a_drive_without_links_refuses_an_occupied_name_and_rolls_back_a_partial_copy() {
+    for collision in [Some(SaveStep::Link), None, Some(SaveStep::Restore)] {
+        let mut cut = Cut::new("no-links-collision");
+        let mut r = cut.resume(80);
+        r.write(&block(81, 0.2)).unwrap();
+        let name = "audio-002.wav";
+        let file = cut.take.join(name);
+        let foreign = b"unrelated recording";
+        let mut expected = cut.bytes();
+        let mut partial = false;
+        let failed = cut.pending(&mut r).write_using(|step, to| {
+            if to == file && Some(step) == collision {
+                if step == SaveStep::Restore {
+                    fs::rename(&file, cut.root.join("aside.wav"))?;
+                }
+                fs::write(&file, foreign)?;
+            }
+            if step == SaveStep::Copy {
+                partial = true;
+                assert_eq!(fs::metadata(to)?.len(), SNAPSHOT_HEAD);
+                return Err(io::Error::other("simulated write failure"));
+            }
+            no_links(step, to)
+        });
+        assert!(failed.is_err());
+        assert_eq!(partial, collision != Some(SaveStep::Link));
+        if collision.is_some() {
+            expected.insert(name.into(), foreign.to_vec());
+        }
+        assert!(cut.bytes() == expected);
+    }
 }

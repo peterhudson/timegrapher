@@ -22,7 +22,7 @@ pub(super) struct Claim {
 
 #[derive(Default, Debug)]
 struct CopyState {
-    folder: Option<fs::Metadata>,
+    folder: Option<Arc<File>>,
     sound: Vec<OsString>,
     spare: Option<Spare>,
 }
@@ -53,7 +53,7 @@ impl Claim {
         };
         file.try_lock().map_err(io::Error::from)?;
         let folder = match fs::symlink_metadata(dir) {
-            Ok(m) if m.is_dir() => Some(m),
+            Ok(m) if m.is_dir() => Some(open_folder(dir)?),
             Err(e) if e.kind() == io::ErrorKind::NotFound && !resumed => None,
             _ => return Err(io::Error::other("the plan's take needs its own folder")),
         };
@@ -111,7 +111,7 @@ impl Claim {
     pub(super) fn saved(&self, update: SaveUpdate, files: &[PendingFile]) {
         let mut s = self.state.lock().unwrap();
         if s.folder.is_none() {
-            s.folder = fs::symlink_metadata(&self.dir).ok();
+            s.folder = open_folder(&self.dir).ok();
         }
         s.sound = files
             .iter()
@@ -127,8 +127,11 @@ impl Claim {
 
 #[derive(Debug, Default)]
 pub(super) struct Destination {
-    folder: Option<fs::Metadata>,
+    folder: Option<Arc<File>>,
     new: Vec<OsString>,
+    /// Keep handles open through rollback, so a replacement at the
+    /// same name cannot be mistaken for the file we installed.
+    installed: std::collections::BTreeMap<OsString, File>,
 }
 
 impl Destination {
@@ -138,26 +141,108 @@ impl Destination {
 
     pub(super) fn check_folder(&self, dir: &Path) -> io::Result<()> {
         if let Some(expected) = &self.folder {
-            let now = fs::symlink_metadata(dir)?;
-            if !now.is_dir() || !same(expected, &now) {
+            if !same(expected, open_folder(dir)?.as_ref())? {
                 return Err(io::Error::other("the plan's take folder was replaced"));
             }
         }
         Ok(())
     }
+
+    /// Install without replacement. FAT and exFAT have no hard links.
+    /// On those volumes reserve the name with create_new under the take
+    /// lock, write only through that handle and keep it for rollback
+    /// even when the copy itself fails.
+    pub(super) fn install_sound(
+        &mut self,
+        name: &OsStr,
+        staged: &Path,
+        to: &Path,
+        before: &mut impl FnMut(SaveStep, &Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut source = File::open(staged)?;
+        let linked = before(SaveStep::Link, to).and_then(|()| fs::hard_link(staged, to));
+        match linked {
+            Ok(()) => {
+                self.installed.insert(name.to_owned(), source);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+            Err(_) => {
+                let out = File::create_new(to)?;
+                let out = self.installed.entry(name.to_owned()).or_insert(out);
+                let len = source.metadata()?.len();
+                let head = io::copy(&mut (&mut source).take(SNAPSHOT_HEAD), out)?;
+                before(SaveStep::Copy, to)?;
+                if head + io::copy(&mut source, out)? != len {
+                    return Err(io::Error::other("the staged hour changed during the save"));
+                }
+                out.sync_data()?;
+            }
+        }
+        if !self.owns(name, to)? {
+            return Err(io::Error::other("the new recording segment was replaced"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn created(&self, name: &OsStr) -> bool {
+        self.installed.contains_key(name)
+    }
+
+    pub(super) fn owns(&self, name: &OsStr, to: &Path) -> io::Result<bool> {
+        let Some(held) = self.installed.get(name) else {
+            return Ok(false);
+        };
+        match fs::symlink_metadata(to) {
+            Ok(m) if m.is_file() => same(held, &File::open(to)?),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(false),
+        }
+    }
 }
 
-pub(super) fn same_file(a: &Path, b: &Path) -> io::Result<bool> {
-    Ok(same(&regular_file(a)?, &regular_file(b)?))
+fn open_folder(dir: &Path) -> io::Result<Arc<File>> {
+    if !fs::symlink_metadata(dir)?.is_dir() {
+        return Err(io::Error::other("the plan's take needs its own folder"));
+    }
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+        options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options.open(dir).map(Arc::new)
 }
 
 #[cfg(unix)]
-fn same(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+fn same(a: &File, b: &File) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
-    (a.dev(), a.ino()) == (b.dev(), b.ino())
+    let (a, b) = (a.metadata()?, b.metadata()?);
+    Ok((a.dev(), a.ino()) == (b.dev(), b.ino()))
 }
 
-#[cfg(not(unix))]
-fn same(a: &fs::Metadata, b: &fs::Metadata) -> bool {
-    a.created().is_ok_and(|t| Some(t) == b.created().ok())
+#[cfg(windows)]
+fn same(a: &File, b: &File) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    // A file replacing another can inherit its creation time on Windows.
+    let identity = |f: &File| {
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the file keeps its handle open for the call and info is
+        // a writable structure of the type required by this API.
+        if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ))
+    };
+    Ok(identity(a)? == identity(b)?)
 }

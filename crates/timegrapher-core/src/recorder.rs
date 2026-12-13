@@ -1544,6 +1544,8 @@ fn copy_as_it_was(f: &PendingFile, to: &Path) -> io::Result<()> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum SaveStep {
     Stage,
+    Link,
+    Copy,
     Install,
     Restore,
     /// The copy's folder synced before any hour counts as held whole there.
@@ -1597,7 +1599,7 @@ impl SaveUpdate {
     ) -> io::Result<()> {
         before(SaveStep::Restore, to)?;
         self.plan.check_folder(&self.dest)?;
-        if self.plan.new_sound(file) && !plan_copy::same_file(&self.staged.join(file), to)? {
+        if self.plan.new_sound(file) && !self.plan.owns(file, to)? {
             return Ok(());
         }
         match settled(|| fs::remove_file(to), held_open) {
@@ -1653,10 +1655,13 @@ impl SaveUpdate {
                 if self.plan.new_sound(&file) {
                     before(SaveStep::Install, &to)?;
                     self.plan.check_folder(&self.dest)?;
-                    // Atomic no-replace. Only an entry actually installed
-                    // by this save ever goes on the rollback list.
-                    fs::hard_link(self.staged.join(&file), &to)?;
-                    changed.push((file, false));
+                    let result =
+                        self.plan
+                            .install_sound(&file, &self.staged.join(&file), &to, before);
+                    if self.plan.created(&file) {
+                        changed.push((file, false));
+                    }
+                    result?;
                     continue;
                 }
                 let backup = self.backup.join(&file);
