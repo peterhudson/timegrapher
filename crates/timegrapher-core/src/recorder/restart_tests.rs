@@ -507,3 +507,215 @@ fn a_run_down_needs_a_known_last_block_and_the_original_plan_link() {
     assert!(cut.reopen(&l, 80).is_err());
     assert_eq!(cut.bytes(), before);
 }
+
+impl Cut {
+    fn pending(&self, r: &mut Recorder) -> PendingSave {
+        r.begin_stream_save(
+            self.take.parent().unwrap(),
+            "",
+            None,
+            &[(take::MANIFEST, self.manifest.as_bytes())],
+        )
+        .unwrap()
+    }
+}
+
+#[test]
+fn a_later_failed_save_leaves_the_whole_previous_checkpoint_recoverable() {
+    for resumed in [false, true] {
+        let (mut cut, mut r) = Cut::streamed("last-good");
+        let end = if resumed {
+            drop(r);
+            r = cut.resume(80);
+            81
+        } else {
+            6
+        };
+        r.write(&block(end, -0.3)).unwrap();
+        cut.save(&mut r);
+        let before = cut.bytes();
+        r.write(&block(end + 1, -0.4)).unwrap();
+        let failed = cut.pending(&mut r).write_using(|step, to| {
+            if step == SaveStep::Install && to == cut.take.join(take::RECORD) {
+                return Err(io::Error::other("simulated install failure"));
+            }
+            Ok(())
+        });
+        assert!(failed.is_err());
+        drop(r);
+        assert!(
+            cut.bytes() == before,
+            "an unsuccessful save changed the last good copy"
+        );
+        let (next, captured) = cut.reopen(&cut.library(), 99).unwrap();
+        assert_eq!(captured, utc(at(end)));
+        assert_eq!(next.duration_s(), 6.0);
+        assert_eq!(sound_on_disk_s(&cut.take), Some(6.0));
+    }
+}
+
+#[test]
+fn the_saved_hour_stays_readable_while_new_sound_is_staged() {
+    let (cut, mut r) = Cut::streamed("while-staging");
+    r.write(&block(6, -0.3)).unwrap();
+    cut.save(&mut r);
+    let before = cut.bytes();
+    r.write(&block(7, -0.4)).unwrap();
+    let mut inspected = false;
+    cut.pending(&mut r)
+        .write_using(|step, to| {
+            if step == SaveStep::Stage && to == cut.take.join(take::RECORD) {
+                inspected = true;
+                assert!(cut.bytes() == before, "staging advanced the original hour");
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert!(inspected);
+    assert_eq!(sound_on_disk_s(&cut.take), Some(7.0));
+}
+
+#[test]
+fn a_collision_during_staging_or_install_never_replaces_or_removes_the_other_file() {
+    for point in [SaveStep::Stage, SaveStep::Install] {
+        let mut cut = Cut::new("arrived-late");
+        let mut r = cut.resume(80);
+        r.write(&block(81, 0.2)).unwrap();
+        let mut expected = cut.bytes();
+        let name = "audio-002.wav";
+        let foreign = b"someone else's recording";
+        let file = cut.take.join(name);
+        let failed = cut.pending(&mut r).write_using(|step, to| {
+            if step == point && to == file {
+                fs::write(&file, foreign)?;
+            }
+            Ok(())
+        });
+        assert!(failed.is_err(), "{point:?}");
+        expected.insert(name.into(), foreign.to_vec());
+        assert!(cut.bytes() == expected);
+    }
+}
+
+#[test]
+fn replacing_the_directory_during_staging_does_not_redirect_a_plan_save() {
+    let mut cut = Cut::new("folder-exchange");
+    let mut r = cut.resume(80);
+    r.write(&block(81, 0.1)).unwrap();
+    let original = cut.take.with_file_name("earlier");
+    let before = cut.bytes();
+    let failed = cut.pending(&mut r).write_using(|step, to| {
+        if step == SaveStep::Stage && to == cut.take.join(take::RECORD) {
+            fs::rename(&cut.take, &original)?;
+            fs::create_dir(&cut.take)?;
+            for (name, bytes) in &before {
+                fs::write(cut.take.join(name), bytes)?;
+            }
+        }
+        Ok(())
+    });
+    assert!(failed.is_err());
+    assert!(cut.bytes() == before);
+    assert!(!original.join("audio-002.wav").exists());
+}
+
+#[test]
+fn a_later_cut_uses_the_last_capture_even_when_the_audio_duration_is_short() {
+    let mut cut = Cut::new("cut-time");
+    let mut r = cut.resume(80);
+    r.write(&block(81, 0.5)).unwrap();
+    r.write(&block(82, 0.5)).unwrap();
+    cut.save(&mut r);
+    drop(r);
+    let l = cut.library();
+    let watch = &l.watches[0];
+    let found = plan::interrupted_in(&cut.run, watch, 1_796_807_000.0).unwrap();
+    assert_eq!(
+        found.at_unix,
+        at(82).duration_since(UNIX_EPOCH).unwrap().as_secs_f64()
+    );
+    assert_eq!(watch.takes[0].duration_s, Some(7.0));
+    assert!(cut.reopen(&l, 81).is_err());
+}
+
+#[test]
+fn a_fitted_clock_counts_the_gap_once_when_a_run_down_resumes() {
+    let (mut cut, mut r) = Cut::streamed("fitted");
+    for t in 6..=150 {
+        r.write(&block(t, 0.2)).unwrap();
+    }
+    cut.save(&mut r);
+    drop(r);
+    let mut r = cut.resume(225);
+    for t in 226..=375 {
+        r.write(&block(t, 0.3)).unwrap();
+    }
+    cut.save(&mut r);
+    let clock = fs::read_to_string(cut.take.join(take::CLOCK_LOG)).unwrap();
+    let entries = crate::clock::parse_log(&clock, RATE, STORED_BITS as u32 / 8).unwrap();
+    let mut fit = crate::clock::ClockFit::for_rates(&entries).unwrap();
+    let sound = [
+        cut.take.join("audio-001.wav"),
+        cut.take.join("audio-002.wav"),
+    ];
+    let listed = crate::breaks::of_files(&[&sound[0], &sound[1]], None, RATE);
+    fit.place_breaks(&listed.breaks);
+    assert!(fit.corrects());
+    let elapsed = crate::clean::true_time(Some(&fit), &listed.breaks, r.duration_s());
+    assert!((elapsed - 375.0).abs() < 1e-5, "{elapsed}");
+}
+
+#[test]
+fn rollback_leaves_a_file_put_in_place_of_the_new_segment() {
+    let mut cut = Cut::new("rollback-collision");
+    let mut r = cut.resume(80);
+    r.write(&block(81, 0.2)).unwrap();
+    let file = cut.take.join("audio-002.wav");
+    let before = cut.read();
+    let failed = cut.pending(&mut r).write_using(|step, to| {
+        if step == SaveStep::Install && to == cut.take.join(take::RECORD) {
+            fs::remove_file(&file)?;
+            fs::write(&file, b"some other take")?;
+            return Err(io::Error::other("simulated install failure"));
+        }
+        Ok(())
+    });
+    assert!(failed.is_err());
+    assert_eq!(fs::read(file).unwrap(), b"some other take");
+    assert_eq!(cut.read(), before);
+}
+
+#[test]
+fn a_launch_before_any_new_sound_keeps_the_later_resume_as_the_prompt_time() {
+    let mut cut = Cut::new("no-new-sound");
+    drop(cut.resume(80));
+    let l = cut.library();
+    let found = plan::interrupted_in(&cut.run, &l.watches[0], 1_796_807_000.0).unwrap();
+    assert_eq!(
+        Some(found.at_unix),
+        crate::full_wind::unix_of_utc(&utc(at(80)))
+    );
+    assert_eq!(l.watches[0].takes[0].duration_s, Some(5.0));
+}
+
+#[cfg(unix)]
+#[test]
+fn after_two_saves_a_plan_extends_its_private_spare_hour() {
+    use std::os::unix::fs::MetadataExt;
+    let (cut, mut r) = Cut::streamed("alternating");
+    let file = cut.take.join("audio-001.wav");
+    let first = fs::metadata(&file).unwrap().ino();
+    r.write(&block(6, -0.3)).unwrap();
+    cut.save(&mut r);
+    assert_ne!(fs::metadata(&file).unwrap().ino(), first);
+    r.write(&block(7, -0.5)).unwrap();
+    cut.save(&mut r);
+    assert_eq!(fs::metadata(&file).unwrap().ino(), first);
+    assert_eq!(
+        fs::read(file).unwrap(),
+        fs::read(&r.segment_paths()[0]).unwrap()
+    );
+    drop(r);
+    let (r, _) = cut.reopen(&cut.library(), 90).unwrap();
+    assert_eq!(r.duration_s(), 7.0);
+}

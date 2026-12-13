@@ -567,6 +567,35 @@ pub struct Interrupted {
     pub take: Option<String>,
 }
 
+/// The cut to ask about at launch. Read just the selected Run Down's
+/// checkpoint, leaving the library cache and its audio lengths unchanged.
+/// If the app stopped again before saving new sound, the resume itself
+/// is still the latest known point. Older takes keep the estimate.
+pub fn interrupted_in(
+    run: &Run,
+    watch: &crate::library::WatchEntry,
+    now_unix: f64,
+) -> Option<Interrupted> {
+    let mut cut = interrupted(run, &watch.takes, now_unix)?;
+    if matches!(run.plan.steps[cut.step], Step::RunDown { .. }) {
+        let take = watch
+            .takes
+            .iter()
+            .find(|t| Some(&t.name) == cut.take.as_ref());
+        let captured = take.and_then(|t| {
+            crate::recorder::last_capture(
+                &watch.take_dir(t),
+                &run.link(cut.step),
+                t.started_utc.as_deref()?,
+            )
+        });
+        if let Some(at) = captured {
+            cut.at_unix = run.last_noted_unix().max(at);
+        }
+    }
+    Some(cut)
+}
+
 /// Whether `run`, one of a watch's whose takes are `takes`, was left
 /// running when the app stopped, as a launch at `now_unix` finds it: a
 /// step under way, ending or due ([`cut_step`]), and nothing running it

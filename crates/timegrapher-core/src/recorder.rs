@@ -39,11 +39,13 @@ mod no_sound_tests;
 mod on_disk;
 #[cfg(test)]
 mod on_disk_tests;
+mod plan_copy;
 mod recorded;
 mod released;
 #[cfg(test)]
 mod released_tests;
 mod restart;
+pub(crate) use restart::last_capture;
 #[cfg(test)]
 mod restart_tests;
 #[cfg(test)]
@@ -273,7 +275,7 @@ pub struct Recorder {
     /// listening carries on.
     paused_at: Option<SystemTime>,
     /// A plan's streamed copy is busy until the last write to it.
-    plan_claim: Option<restart::Claim>,
+    plan_claim: Option<plan_copy::Claim>,
     /// Its breaks due to a stopped app, by frame.
     plan_cuts: Vec<u64>,
     /// Last sound before a cold restart, until the first new block.
@@ -1263,7 +1265,7 @@ const SNAPSHOT_HEAD: u64 = 4096;
 /// on.
 #[derive(Debug)]
 pub struct PendingSave {
-    plan_claim: Option<restart::Claim>,
+    plan_claim: Option<plan_copy::Claim>,
     final_save: bool,
     parent: PathBuf,
     dest: PathBuf,
@@ -1402,10 +1404,10 @@ impl PendingSave {
         self,
         mut before: impl FnMut(SaveStep, &Path) -> io::Result<()>,
     ) -> io::Result<SavedCopy> {
-        if let Some(claim) = &self.plan_claim {
-            claim.check()?;
-        }
         let mut update = SaveUpdate::new(&self.parent, &self.dest)?;
+        if let Some(claim) = &self.plan_claim {
+            claim.prepare(&mut update, &self.files)?;
+        }
         update.fresh = self.fresh.checked(&self.dest)?;
         let mut grown = None;
         for f in &self.files {
@@ -1414,8 +1416,9 @@ impl PendingSave {
             if f.open_sound {
                 grown = Some((to.clone(), f.len));
             }
-            if f.grow_from
-                .is_some_and(|from| grow_in_place(f, from, &to).unwrap_or(false))
+            if self.plan_claim.is_none()
+                && f.grow_from
+                    .is_some_and(|from| grow_in_place(f, from, &to).unwrap_or(false))
             {
                 continue;
             }
@@ -1430,11 +1433,18 @@ impl PendingSave {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => false,
                 Err(e) => return Err(e),
             };
-            if there {
+            if there && !update.plan.new_sound(&file) {
                 continue;
             }
             before(SaveStep::Stage, &to)?;
-            f.copy_to(&update.staged.join(&file))?;
+            let staged = update.staged.join(&file);
+            if self
+                .plan_claim
+                .as_ref()
+                .is_none_or(|c| !c.stage_hour(f, &staged))
+            {
+                f.copy_to(&staged)?;
+            }
         }
         for (file, bytes) in &self.written {
             before(SaveStep::Stage, &self.dest.join(file))?;
@@ -1461,6 +1471,9 @@ impl PendingSave {
         }
         let held_whole = released::checked(&self.files, &self.dest, &mut before);
         let written = released::written(&self.files, &self.dest);
+        if let Some(claim) = &self.plan_claim {
+            claim.saved(update, &self.files);
+        }
         Ok(SavedCopy {
             final_save: self.final_save,
             dir: self.dest,
@@ -1537,7 +1550,9 @@ enum SaveStep {
     Sync,
 }
 
+#[derive(Debug)]
 struct SaveUpdate {
+    plan: plan_copy::Destination,
     root: PathBuf,
     staged: PathBuf,
     backup: PathBuf,
@@ -1560,6 +1575,7 @@ impl SaveUpdate {
             }
         };
         let update = Self {
+            plan: Default::default(),
             staged: root.join("staged"),
             backup: root.join("backup"),
             root,
@@ -1570,6 +1586,29 @@ impl SaveUpdate {
         fs::create_dir(&update.staged)?;
         fs::create_dir(&update.backup)?;
         Ok(update)
+    }
+
+    fn restore(
+        &self,
+        file: &std::ffi::OsStr,
+        to: &Path,
+        had_old: bool,
+        before: &mut impl FnMut(SaveStep, &Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        before(SaveStep::Restore, to)?;
+        self.plan.check_folder(&self.dest)?;
+        if self.plan.new_sound(file) && !plan_copy::same_file(&self.staged.join(file), to)? {
+            return Ok(());
+        }
+        match settled(|| fs::remove_file(to), held_open) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        if had_old {
+            settled(|| fs::rename(self.backup.join(file), to), held_open)?;
+        }
+        Ok(())
     }
 
     fn install(
@@ -1593,6 +1632,7 @@ impl SaveUpdate {
                 _ => {}
             }
         }
+        self.plan.check_folder(&self.dest)?;
         self.fresh.check(&self.dest)?;
         let created = match fs::create_dir(&self.dest) {
             Ok(()) => true,
@@ -1610,6 +1650,15 @@ impl SaveUpdate {
         let result = (|| {
             for file in files {
                 let to = self.dest.join(&file);
+                if self.plan.new_sound(&file) {
+                    before(SaveStep::Install, &to)?;
+                    self.plan.check_folder(&self.dest)?;
+                    // Atomic no-replace. Only an entry actually installed
+                    // by this save ever goes on the rollback list.
+                    fs::hard_link(self.staged.join(&file), &to)?;
+                    changed.push((file, false));
+                    continue;
+                }
                 let backup = self.backup.join(&file);
                 let had_old = match settled(|| fs::rename(&to, &backup), held_open) {
                     Ok(()) => true,
@@ -1618,6 +1667,7 @@ impl SaveUpdate {
                 };
                 changed.push((file.clone(), had_old));
                 before(SaveStep::Install, &to)?;
+                self.plan.check_folder(&self.dest)?;
                 settled(|| fs::rename(self.staged.join(&file), &to), held_open)?;
             }
             Ok(())
@@ -1626,18 +1676,7 @@ impl SaveUpdate {
             let mut rollback_error = None;
             for (file, had_old) in changed.into_iter().rev() {
                 let to = self.dest.join(&file);
-                let restored = (|| {
-                    before(SaveStep::Restore, &to)?;
-                    match settled(|| fs::remove_file(&to), held_open) {
-                        Ok(()) => {}
-                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                        Err(e) => return Err(e),
-                    }
-                    if had_old {
-                        settled(|| fs::rename(self.backup.join(&file), &to), held_open)?;
-                    }
-                    Ok(())
-                })();
+                let restored = self.restore(&file, &to, had_old, before);
                 if let Err(e) = restored {
                     rollback_error = Some(e);
                 }

@@ -4,13 +4,13 @@
 //! the watch holds those hours, a fresh recording folder holds the new
 //! ones, and Save Again updates that same take.
 
+use super::plan_copy::Claim;
 use super::*;
 use crate::clockstore::InputId;
 use crate::library::Library;
 use crate::plan::{self, store, PlanLink, Run, Step};
 use crate::session::Manifest;
 use serde::Deserialize;
-use std::sync::Arc;
 
 /// The exact point a streamed plan copy reached. The time the copy was
 /// saved can be later and the last line of clock.csv can be earlier.
@@ -19,53 +19,6 @@ pub(super) struct Checkpoint {
     link: PlanLink,
     frame: u64,
     at: SystemTime,
-}
-
-/// Held through the last pending save, even if its recorder goes first.
-/// Like a recording folder's lock, this is beside the take, never in it.
-#[derive(Debug, Clone)]
-pub(super) struct Claim {
-    dir: PathBuf,
-    link: PlanLink,
-    _lock: Arc<File>,
-    resumed: bool,
-}
-
-impl Claim {
-    pub(super) fn is_at(&self, dir: &Path) -> bool {
-        self.dir == dir
-    }
-
-    /// A save queued on another thread can outlive the bench. Check
-    /// the destination again there, before touching the old files. In
-    /// particular, never replace a sound file that appeared since the
-    /// restart but is not a segment of the take.
-    pub(super) fn check(&self) -> io::Result<()> {
-        if !self.resumed {
-            return Ok(());
-        }
-        let saved = Saved::read(&self.dir, &self.link)?;
-        saved.check_entries(&self.dir)
-    }
-
-    fn take(dir: &Path, link: PlanLink, resumed: bool) -> io::Result<Self> {
-        let path = lock_path(dir);
-        let file = match File::create_new(&path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                regular_file(&path)?;
-                File::options().write(true).open(&path)?
-            }
-            Err(e) => return Err(e),
-        };
-        file.try_lock().map_err(io::Error::from)?;
-        Ok(Self {
-            dir: dir.into(),
-            link,
-            resumed,
-            _lock: Arc::new(file),
-        })
-    }
 }
 
 impl Recorder {
@@ -131,6 +84,7 @@ impl Recorder {
             ));
         }
         let hours = saved.hours(&dir)?;
+        claim.remember_segments(&saved.segments);
         let (clock, logged) = saved.clock(&dir)?;
         let end = saved.plan_checkpoint.at;
         let mut r = Self::start(parent, saved.info)?;
@@ -192,7 +146,7 @@ fn run_take(
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_secs_f64();
-    let interrupted = plan::interrupted(run, &watch.takes, unix)
+    let interrupted = plan::interrupted_in(run, watch, unix)
         .filter(|cut| {
             matches!(run.plan.steps[cut.step], Step::RunDown { .. }) && cut.at_unix <= unix
         })
@@ -225,8 +179,24 @@ fn run_take(
     Ok((dir, link, started))
 }
 
+/// The last capture of the selected take, read at launch only. A cached
+/// take's audio duration does not include the time nobody was listening.
+pub(crate) fn last_capture(dir: &Path, link: &PlanLink, start: &str) -> Option<f64> {
+    let s = Saved::read(dir, link).ok()?;
+    let c = s.plan_checkpoint;
+    if s.started_utc != start
+        || c.frame == 0
+        || s.info.sample_rate == 0
+        || (s.duration_s * f64::from(s.info.sample_rate)).round() != c.frame as f64
+    {
+        return None;
+    }
+    let at = c.at.duration_since(UNIX_EPOCH).ok()?.as_secs_f64();
+    (at >= crate::full_wind::unix_of_utc(start)?).then_some(at)
+}
+
 #[derive(Deserialize)]
-struct Saved {
+pub(super) struct Saved {
     #[serde(flatten)]
     info: SessionInfo,
     device_id: Option<String>,
@@ -245,7 +215,7 @@ struct Saved {
 }
 
 impl Saved {
-    fn read(dir: &Path, link: &PlanLink) -> io::Result<Self> {
+    pub(super) fn read(dir: &Path, link: &PlanLink) -> io::Result<Self> {
         let read = |name: &str| {
             let p = dir.join(name);
             regular_file(&p)?;
@@ -363,7 +333,7 @@ impl Saved {
         Ok(hours)
     }
 
-    fn check_entries(&self, dir: &Path) -> io::Result<()> {
+    pub(super) fn check_entries(&self, dir: &Path) -> io::Result<()> {
         for entry in fs::read_dir(dir)? {
             let name = entry?.file_name();
             let name = name.to_string_lossy();
