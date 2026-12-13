@@ -975,3 +975,142 @@ fn a_failed_save_as_leaves_the_watch_stream_in_charge() {
     cut.save(&mut r);
     assert_eq!(cut.read()["plan_checkpoint"]["frame"], 48000);
 }
+
+#[test]
+fn a_run_down_stopped_after_save_as_finishes_in_its_original_watch() {
+    for already_closed in [false, true] {
+        let (cut, mut r) = Cut::streamed("stop-after-save-as");
+        if already_closed {
+            r.pause().unwrap();
+            r.write(&block(21, 0.5)).unwrap();
+            cut.save(&mut r);
+        }
+        let watch = cut.take.parent().unwrap();
+        let other = cut.root.join("extra-copy");
+        let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+        let saved = r
+            .begin_save(&other, "", None, &files)
+            .unwrap()
+            .write()
+            .unwrap();
+        r.note_saved(&saved);
+        r.write(&block(22, -0.3)).unwrap();
+        let streamed = r
+            .begin_stream_save(&other, "", None, &files)
+            .unwrap()
+            .write()
+            .unwrap();
+        r.note_saved(&streamed);
+        r.pause().unwrap();
+        assert_eq!(r.claim_first_copy(watch, "Weekend").unwrap(), cut.take);
+        let finished = r
+            .begin_save(watch, "", None, &files)
+            .unwrap()
+            .write()
+            .unwrap();
+        r.note_saved(&finished);
+        assert_eq!(finished.dir, cut.take);
+        assert!(!cut.take.join("audio-001.wav").exists());
+        assert!(cut.take.join("audio-001.flac").is_file());
+        assert!(!cut.take.join("audio-002.wav").exists());
+        assert_eq!(
+            sound_on_disk_s(&cut.take),
+            Some(if already_closed { 7.0 } else { 6.0 })
+        );
+        assert!(cut.read().get("plan_checkpoint").is_none());
+        assert!(!in_use(&cut.take));
+        assert!(!in_use(&saved.dir));
+    }
+}
+
+#[test]
+fn save_as_into_the_same_watch_keeps_the_open_hour_streaming() {
+    let (cut, mut r) = Cut::streamed("same-place");
+    let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+    let saved = r
+        .begin_save(cut.take.parent().unwrap(), "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    r.note_saved(&saved);
+    r.write(&block(6, -0.4)).unwrap();
+    cut.save(&mut r);
+    assert!(in_use(&cut.take));
+    assert_eq!(cut.read()["plan_checkpoint"]["frame"], 48000);
+}
+
+#[test]
+fn a_failed_stop_after_save_as_keeps_both_copies_claimed_for_retry() {
+    let (cut, mut r) = Cut::streamed("failed-stop");
+    let watch = cut.take.parent().unwrap();
+    let other = cut.root.join("extra-copy");
+    let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+    let saved = r
+        .begin_save(&other, "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    r.note_saved(&saved);
+    assert!(in_use(&cut.take));
+    assert!(in_use(&saved.dir));
+    r.write(&block(6, 0.1)).unwrap();
+    r.pause().unwrap();
+    let before = cut.bytes();
+    let failed = r
+        .begin_save(watch, "", None, &files)
+        .unwrap()
+        .write_using(|step, to| {
+            if step == SaveStep::Install && to == cut.take.join(take::RECORD) {
+                return Err(io::Error::other("failed stop"));
+            }
+            Ok(())
+        });
+    assert!(failed.is_err());
+    assert!(cut.bytes() == before);
+    assert!(in_use(&cut.take));
+    assert!(in_use(&saved.dir));
+    let finished = r
+        .begin_save(watch, "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    r.note_saved(&finished);
+    assert!(!in_use(&cut.take));
+    assert!(!in_use(&saved.dir));
+}
+
+#[test]
+fn a_restarted_run_down_keeps_the_original_bytes_when_stop_returns_from_save_as() {
+    let mut cut = Cut::new("restarted-stop");
+    let wav = cut.take.join("audio-001.wav");
+    let before = fs::read(&wav).unwrap();
+    let mut r = cut.resume(80);
+    r.write(&block(81, -0.5)).unwrap();
+    cut.save(&mut r);
+    let parent = cut.take.parent().unwrap();
+    let other = cut.root.join("extra-copy");
+    let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+    let saved = r
+        .begin_save(&other, "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    r.note_saved(&saved);
+    assert!(in_use(&cut.take));
+    r.write(&block(82, 0.2)).unwrap();
+    r.pause().unwrap();
+    let finished = r
+        .begin_save(parent, "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    r.note_saved(&finished);
+    assert_eq!(finished.dir, cut.take);
+    assert!(fs::read(wav).unwrap() == before);
+    assert!(cut.take.join("audio-002.flac").is_file());
+    assert!(!cut.take.join("audio-002.wav").exists());
+    assert_eq!(sound_on_disk_s(&cut.take), Some(7.0));
+    assert_eq!(cut.read()["plan_cuts"], serde_json::json!([40000]));
+    assert!(!in_use(&cut.take));
+    assert!(!in_use(&saved.dir));
+}

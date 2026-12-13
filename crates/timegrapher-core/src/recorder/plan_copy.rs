@@ -24,6 +24,21 @@ pub(super) struct Claim {
     order: u64,
 }
 
+/// A successful Save As hands its lock to the recorder exactly once.
+/// A SavedCopy the caller retains must not keep a finished take busy.
+#[derive(Clone, Debug)]
+pub(super) struct NewClaim(Arc<Mutex<Option<Claim>>>);
+
+impl NewClaim {
+    pub(super) fn new(claim: Claim) -> Self {
+        Self(Arc::new(Mutex::new(Some(claim))))
+    }
+
+    pub(super) fn take(&self) -> Option<Claim> {
+        self.0.lock().unwrap().take()
+    }
+}
+
 #[derive(Default, Debug)]
 pub(super) struct CopyState {
     folder: Option<Arc<File>>,

@@ -274,8 +274,9 @@ pub struct Recorder {
     /// Paused: the host time of the last frame before the pause, until
     /// listening carries on.
     paused_at: Option<SystemTime>,
-    /// A plan's streamed copy is busy until the last write to it.
-    plan_claim: Option<plan_copy::Claim>,
+    /// Save As may redirect streaming. The final save still returns
+    /// to the watch, so every destination stays claimed until then.
+    plan_claims: Vec<plan_copy::Claim>,
     /// Its breaks due to a stopped app, by frame.
     plan_cuts: Vec<u64>,
     /// Last sound before a cold restart, until the first new block.
@@ -406,7 +407,7 @@ impl Recorder {
             logged: None,
             last_block: None,
             paused_at: None,
-            plan_claim: None,
+            plan_claims: Vec::new(),
             plan_cuts: Vec::new(),
             restart_at: None,
             lost_s: None,
@@ -956,7 +957,7 @@ impl Recorder {
         before: impl FnMut(SaveStep, &Path) -> io::Result<()>,
     ) -> io::Result<PathBuf> {
         let copy = self
-            .begin_save(parent, calibre, result, required_files)?
+            .begin_save_ending(parent, calibre, result, required_files, SaveMode::Final)?
             .write_using(before)?;
         self.note_saved(&copy);
         Ok(copy.dir)
@@ -975,7 +976,14 @@ impl Recorder {
         result: Option<&serde_json::Value>,
         required_files: &[(&str, &[u8])],
     ) -> io::Result<PendingSave> {
-        self.begin_save_ending(parent, calibre, result, required_files, true)
+        // The app pauses before saving a test's final results. A user
+        // can also choose Save As while the plan is still listening.
+        let mode = if self.paused_at.is_none() && !self.plan_claims.is_empty() {
+            SaveMode::SaveAs
+        } else {
+            SaveMode::Final
+        };
+        self.begin_save_ending(parent, calibre, result, required_files, mode)
     }
 
     /// [`Recorder::begin_save`] for a take whose copy is kept up to date
@@ -991,7 +999,7 @@ impl Recorder {
         result: Option<&serde_json::Value>,
         required_files: &[(&str, &[u8])],
     ) -> io::Result<PendingSave> {
-        self.begin_save_ending(parent, calibre, result, required_files, false)
+        self.begin_save_ending(parent, calibre, result, required_files, SaveMode::Stream)
     }
 
     /// Refuse a save of this recording with `required_files` beside it:
@@ -1031,11 +1039,11 @@ impl Recorder {
         calibre: &str,
         result: Option<&serde_json::Value>,
         required_files: &[(&str, &[u8])],
-        log_end: bool,
+        mode: SaveMode,
     ) -> io::Result<PendingSave> {
         self.check_save(required_files)?;
         // The copy's clock log ends where its sound does.
-        if log_end {
+        if mode != SaveMode::Stream {
             self.log_last_block()?;
         }
         fs::create_dir_all(parent)?;
@@ -1044,7 +1052,7 @@ impl Recorder {
         if self.reap(false) {
             self.write_session(None, None)?;
         }
-        let (checkpoint, plan_claim) = self.plan_save(&dest, required_files, !log_end)?;
+        let (checkpoint, plan_claim) = self.plan_save(&dest, required_files, mode)?;
         let session = self.session_text(Some(utc(SystemTime::now())), result, true, checkpoint)?;
         let mut files = Vec::new();
         // Enumerate the hours explicitly: a missing one must not disappear
@@ -1054,7 +1062,7 @@ impl Recorder {
             self.check_released_elsewhere(&mut f, n, &dest);
             // Only a streamed save grows the copy in place: Save and Save
             // Again stage every file, as before.
-            if !log_end {
+            if mode == SaveMode::Stream {
                 f.grow_from = self.grown_from(&dest.join(f.name()), &f);
             }
             files.push(f);
@@ -1102,9 +1110,9 @@ impl Recorder {
                 .map(|&(n, b)| (n.to_string(), b.to_vec())),
         );
         Ok(PendingSave {
-            switching: self.plan_claim.as_ref().is_some_and(|c| !c.is_at(&dest)),
+            switching: mode == SaveMode::SaveAs && !self.plan_claims.iter().any(|c| c.is_at(&dest)),
+            final_save: mode == SaveMode::Final && plan_claim.is_some(),
             plan_claim,
-            final_save: log_end,
             parent: parent.to_path_buf(),
             dest,
             fresh,
@@ -1191,10 +1199,10 @@ impl Recorder {
     /// Note a copy [`PendingSave::write`] wrote, so Save Again saves into
     /// it.
     pub fn note_saved(&mut self, copy: &SavedCopy) {
-        if let Some(claim) = &copy.switch_to {
-            self.plan_claim = Some(claim.clone());
-        } else if copy.final_save && self.plan_claim.as_ref().is_some_and(|c| c.is_at(&copy.dir)) {
-            self.plan_claim = None;
+        if copy.final_save {
+            self.plan_claims.clear();
+        } else if let Some(claim) = copy.switch_to.as_ref().and_then(plan_copy::NewClaim::take) {
+            self.plan_claims.push(claim);
         }
         self.note_copy(&copy.dir);
         self.grown = copy.grown.clone();
@@ -1262,6 +1270,13 @@ pub type NamedFiles = Vec<(String, Vec<u8>)>;
 /// it was when the save began: the open audio file's header lies within
 /// it, and every flush writes that header again.
 const SNAPSHOT_HEAD: u64 = 4096;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SaveMode {
+    Stream,
+    SaveAs,
+    Final,
+}
 
 /// A copy of a recording as it stood at [`Recorder::begin_save`], to write
 /// on any thread with [`PendingSave::write`] while the recording carries
@@ -1379,7 +1394,7 @@ fn regular_file(p: &Path) -> io::Result<fs::Metadata> {
 /// A copy [`PendingSave::write`] wrote.
 #[derive(Debug, Clone)]
 pub struct SavedCopy {
-    switch_to: Option<plan_copy::Claim>,
+    switch_to: Option<plan_copy::NewClaim>,
     final_save: bool,
     /// The copy's folder, as the caller spelled its parent.
     pub dir: PathBuf,
@@ -1484,7 +1499,11 @@ impl PendingSave {
             state.saved(update, &self.files)?;
         }
         Ok(SavedCopy {
-            switch_to: self.plan_claim.clone().filter(|_| self.switching),
+            switch_to: self
+                .plan_claim
+                .clone()
+                .filter(|_| self.switching)
+                .map(plan_copy::NewClaim::new),
             final_save: self.final_save,
             dir: self.dest,
             grown,

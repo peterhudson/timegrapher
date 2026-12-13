@@ -28,9 +28,9 @@ impl Recorder {
         &mut self,
         dir: &Path,
         files: &[(&str, &[u8])],
-        streamed: bool,
+        mode: SaveMode,
     ) -> io::Result<(Option<Checkpoint>, Option<Claim>)> {
-        if !streamed && self.plan_claim.is_none() {
+        if mode != SaveMode::Stream && self.plan_claims.is_empty() {
             return Ok((None, None));
         }
         let manifest = files.iter().find(|(n, _)| *n == take::MANIFEST);
@@ -38,30 +38,41 @@ impl Recorder {
             let text = std::str::from_utf8(bytes).ok()?;
             toml::from_str::<Manifest>(text).ok()?.plan_run
         });
-        if let Some(c) = &self.plan_claim {
-            if !streamed && c.dir != dir {
-                // Save As is a different copy. Keep streaming to the
-                // watch until the new save succeeds and is noted.
-                let switch = link
-                    .filter(|l| *l == c.link)
-                    .map(|l| Claim::take(dir, l, false))
-                    .transpose()?;
-                return Ok((None, switch.map(|c| c.queued())));
+        let known = self.plan_claims.iter().find(|c| c.is_at(dir));
+        if let Some(first) = self.plan_claims.first() {
+            if Some(&first.link) != link.as_ref() {
+                if mode != SaveMode::Stream && known.is_none() {
+                    return Ok((None, None));
+                }
+                return Err(io::Error::other("the plan's take changed during recording"));
             }
-            if c.dir != dir || Some(&c.link) != link.as_ref() {
+            if mode == SaveMode::Stream && known.is_none() {
                 return Err(io::Error::other("the plan's take changed during recording"));
             }
         }
-        let checkpoint = if let Some(link) = link.filter(|_| streamed) {
-            if self.plan_claim.is_none() {
-                self.plan_claim = Some(Claim::take(dir, link.clone(), false)?);
-            }
-            self.last_block
-                .map(|(at, frame)| Checkpoint { link, frame, at })
-        } else {
-            None
+        let Some(link) = link else {
+            return Ok((None, None));
         };
-        Ok((checkpoint, self.plan_claim.as_ref().map(Claim::queued)))
+        // Stop writes back to the watch even after Save As has moved
+        // live saves elsewhere. Each copy has its own saved hours.
+        let claim = match known {
+            Some(c) => c.queued(),
+            None => {
+                let c = Claim::take(dir, link.clone(), false)?;
+                if self.plan_claims.is_empty() {
+                    self.plan_claims.push(c.clone());
+                }
+                c.queued()
+            }
+        };
+        let checkpoint = match mode {
+            SaveMode::Final => None,
+            SaveMode::SaveAs | SaveMode::Stream => {
+                self.last_block
+                    .map(|(at, frame)| Checkpoint { link, frame, at })
+            }
+        };
+        Ok((checkpoint, Some(claim)))
     }
 
     /// Carry on a Run Down from a stopped app's last streamed copy.
@@ -120,7 +131,7 @@ impl Recorder {
         r.released = hours;
         r.keep_saved_hours_in_copy();
         r.note_copy(&dir);
-        r.plan_claim = Some(claim);
+        r.plan_claims.push(claim);
         r.plan_cuts = saved.plan_cuts;
         r.restart_at = Some(end);
         r.resumed_on = Some(input.name.clone());
