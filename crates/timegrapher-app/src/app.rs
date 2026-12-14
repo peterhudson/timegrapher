@@ -116,6 +116,7 @@ mod steadiness_panes;
 mod tabs;
 mod take_add;
 mod take_io;
+mod take_manifest;
 mod take_reads;
 mod take_settings;
 mod test_plan_pane;
@@ -3233,30 +3234,6 @@ type Layers = (Positions, Option<Positions>);
 /// One entry per stretch in one position, as a session file lists it:
 /// start, end and the position's code.
 type Entries = Vec<(Option<f64>, Option<f64>, String)>;
-
-/// The session file's entries for `spans` (start, end, position) and the
-/// settling that begins them: one per stretch, from the end of its
-/// settling to the next change, up to the final measuring end.
-fn entries_of(
-    spans: &[(f64, f64, Position)],
-    settles: &[(f64, f64)],
-    limit: timegrapher_core::take::PositionEnd,
-) -> Entries {
-    let one = spans.len() == 1;
-    spans
-        .iter()
-        .enumerate()
-        .map(|(i, &(a, b, p))| {
-            let a = if i == 0 { 0.0 } else { a };
-            let start = settles
-                .iter()
-                .find(|s| (s.0 - a).abs() < 1e-6)
-                .map_or(a, |s| s.1);
-            let (start, end) = limit.entry(start, b, one);
-            (start, end, p.code().to_string())
-        })
-        .collect()
-}
 
 /// The breaks a whole take is read across, in the caveat's words: a
 /// card's own reading never reaches across one, so the whole take's hover
