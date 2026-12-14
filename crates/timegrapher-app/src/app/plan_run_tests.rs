@@ -987,6 +987,194 @@ fn a_five_step_plan_runs_down_turning_the_watch_to_a_stop() {
     assert!(r.first_beat_s >= cycle.visits[0].from_s);
 }
 
+/// Hold delivery of a real Save As result until Stop Plan has returned.
+/// The writer still uses the recorder's normal copy and install paths.
+fn hold_run_down_save_as(
+    b: &mut Bench,
+    watch: &std::path::Path,
+    fail: bool,
+) -> (PathBuf, std::sync::mpsc::Sender<()>) {
+    use std::fs;
+    use timegrapher_core::take::{MANIFEST, RECORD};
+
+    let parent = b.base.join("outside");
+    let recorder = b.app.bench.session.recorder.as_mut().unwrap();
+    let dest = recorder.claim_first_copy(&parent, "Export").unwrap();
+    if fail {
+        // The copy still names this take, but a directory at the
+        // manifest's name makes the background install refuse it.
+        fs::copy(watch.join(RECORD), dest.join(RECORD)).unwrap();
+        fs::create_dir(dest.join(MANIFEST)).unwrap();
+    }
+    b.app.save_into(&parent);
+    let mut saving = b.app.bench.keeping.saving.take().expect("Save As started");
+    assert_eq!(saving.dest, dest);
+    assert_eq!(saving.streamed, Streamed::No);
+    assert_eq!(saving.secs, 17.0);
+    // Complete disk I/O first so that closing the recorder cannot race
+    // the copy. The bench still has its pending Save As until released.
+    let result = saving.thread.join().unwrap();
+    if fail {
+        assert!(result.is_err(), "the obstructed export must fail");
+    } else if let Err(e) = &result {
+        panic!("the outside copy failed: {e}");
+    }
+    let (release, held) = std::sync::mpsc::channel();
+    saving.thread = std::thread::spawn(move || {
+        held.recv_timeout(std::time::Duration::from_secs(120))
+            .expect("Stop Plan should not block the frame waiting for Save As");
+        result
+    });
+    b.app.bench.keeping.saving = Some(saving);
+    (dest, release)
+}
+
+/// Leave a final second of input waiting on a live Save As.
+fn run_down_saving_as(
+    tag: &str,
+    fail: bool,
+) -> (Bench, PathBuf, PathBuf, std::sync::mpsc::Sender<()>) {
+    use timegrapher_core::recorder::sound_on_disk_s;
+
+    let mut b = bench(tag, &[run_down_only()]);
+    b.app.bench.test.reserve_keep_sound = true;
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    hear_run(&mut b, 17, 0, T0);
+    b.app.wait_for_save();
+    let watch = b.app.bench.session.saved_to().unwrap().to_path_buf();
+    assert_eq!(watch.parent().unwrap(), b.watch_dir.join(library::TAKES));
+    let partial = sound_on_disk_s(&watch).expect("the streamed watch copy");
+    assert!((5.0..=17.0).contains(&partial));
+    let (dest, release) = hold_run_down_save_as(&mut b, &watch, fail);
+    b.input
+        .as_ref()
+        .unwrap()
+        .send(Event::Audio(timegrapher_core::capture::Block {
+            samples: vec![0.0; 48_000],
+            at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_017),
+        }))
+        .unwrap();
+    (b, watch, dest, release)
+}
+
+/// The extra second waiting on the input belongs to Stop, not the earlier
+/// Save As. The watch must receive it even if the outside copy fails.
+fn stop_run_down_during_save_as(tag: &str, fail: bool) {
+    use std::fs;
+    use timegrapher_core::recorder::{in_use, sound_on_disk_s};
+    use timegrapher_core::take::{MANIFEST, RECORD};
+
+    let (mut b, watch, dest, release) = run_down_saving_as(tag, fail);
+    let log = store::run_path(&b.watch_dir, b.run().id()).unwrap();
+    let link = b.run().link(0);
+    let stop = T0 + 18.0;
+    b.app.stop_plan_at(stop);
+    assert!(!b.app.running());
+    assert!(b.app.plan_saving());
+    assert!(store::load_run(&log).unwrap().stopped.is_none());
+    release.send(()).unwrap();
+    b.app.wait_for_save();
+    if fail {
+        assert!(dest.join(MANIFEST).is_dir());
+        assert!(b.app.message.as_ref().is_some_and(|(_, bad)| *bad));
+    } else {
+        assert_eq!(sound_on_disk_s(&dest), Some(17.0));
+    }
+
+    // Poll the actual frame queue. Neither a test-only save nor another
+    // Stop should be needed to install the final watch copy.
+    b.until_within(stop + 1.0, "Stop Plan kept the watch's take", 120, |a| {
+        a.bench
+            .test
+            .plan_run
+            .as_ref()
+            .unwrap()
+            .run
+            .stopped
+            .is_some()
+    });
+    let kept = store::load_run(&log).unwrap();
+    assert_eq!(kept.stopped, Some(utc_of(stop)));
+    assert_eq!(
+        kept.steps[0].take.as_deref(),
+        watch.file_name().unwrap().to_str()
+    );
+    assert_eq!(b.kept_take(0), link);
+    assert_eq!(b.app.bench.session.saved_to(), Some(watch.as_path()));
+    let reserve = b.app.bench.test.reserve.as_ref().unwrap();
+    assert_eq!(reserve.saved.as_deref(), Some(watch.as_path()));
+    assert_eq!(sound_on_disk_s(&watch), Some(18.0));
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(watch.join(RECORD)).unwrap()).unwrap();
+    assert_eq!(record["duration_s"], 18.0);
+    assert!(record.get("plan_checkpoint").is_none());
+    let results = run_down_results(&b, 0);
+    assert_eq!(results.ending, Ending::ByHand);
+    assert!(results.cycle.is_some());
+    assert!(!dest.join(core_reserve::FILE).exists());
+    assert!(!in_use(&watch) && !in_use(&dest));
+    assert!(!b.app.plan_saving());
+}
+
+#[test]
+fn a_linked_run_down_stopped_during_save_as_finishes_in_its_watch() {
+    stop_run_down_during_save_as("stop-during-save-as", false);
+}
+
+#[test]
+fn a_linked_run_down_stopped_during_a_failed_save_as_still_finishes_in_its_watch() {
+    stop_run_down_during_save_as("stop-during-failed-save-as", true);
+}
+
+/// A tab close or quit can arrive while the final watch update is
+/// waiting on Save As. No frame follows to collect the writer or note Stop.
+fn close_during_run_down_save_as(tag: &str, fail: bool, answered: bool) {
+    use timegrapher_core::recorder::{in_use, sound_on_disk_s};
+    use timegrapher_core::take::RECORD;
+
+    let (mut b, watch, dest, release) = run_down_saving_as(tag, fail);
+    let log = store::run_path(&b.watch_dir, b.run().id()).unwrap();
+    let link = b.run().link(0);
+    // Close drops a user's other asks, even one waiting before Stop.
+    assert!(b
+        .app
+        .behind_save(|_| panic!("an unrelated ask ran at close")));
+    let stop = T0 + 18.0;
+    b.app.stop_plan_at(stop);
+    assert!(!b.app.running() && b.app.plan_saving());
+    release.send(()).unwrap();
+    b.app.bench_exit(answered);
+    if !fail {
+        assert_eq!(sound_on_disk_s(&dest), Some(17.0));
+    }
+    assert!(!dest.join(core_reserve::FILE).exists());
+    assert_eq!(sound_on_disk_s(&watch), Some(18.0));
+    let record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(watch.join(RECORD)).unwrap()).unwrap();
+    assert!(record.get("plan_checkpoint").is_none());
+    let kept = store::load_run(&log).unwrap();
+    assert_eq!(kept.stopped, Some(utc_of(stop)));
+    assert_eq!(
+        kept.steps[0].take.as_deref(),
+        watch.file_name().unwrap().to_str()
+    );
+    assert_eq!(b.kept_take(0), link);
+    assert_eq!(run_down_results(&b, 0).ending, Ending::ByHand);
+    assert!(!in_use(&watch) && !in_use(&dest));
+    assert!(!b.app.plan_saving());
+}
+
+#[test]
+fn closing_a_bench_keeps_the_stopped_run_down_after_save_as() {
+    close_during_run_down_save_as("close-during-save-as", false, true);
+}
+
+#[test]
+fn quitting_keeps_the_stopped_run_down_after_a_failed_save_as() {
+    close_during_run_down_save_as("quit-during-failed-save-as", true, false);
+}
+
 /// A plan whose one step is a run-down turned through the six.
 fn run_down_only() -> Plan {
     Plan {

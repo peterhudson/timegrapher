@@ -795,6 +795,25 @@ impl TimegrapherApp {
         if self.kept_running() {
             return self.save_kept(library::power_reserve_take_dir(&takes, &started));
         }
+        // A live Save As is a copy of the sound before the stop. Its
+        // reply can change Save Again's destination. Give the watch's
+        // own save first turn, even ahead of a queued change of take.
+        self.bench.keeping.reserve_save = Some((takes, started));
+        if self.saving_asked() || !self.bench.keeping.after_save.is_empty() {
+            self.bench
+                .keeping
+                .after_save
+                .insert(0, Box::new(Self::save_ended_reserve));
+            return;
+        }
+        self.save_ended_reserve();
+    }
+
+    /// Start the final watch save once, from a frame or at Close.
+    pub(super) fn save_ended_reserve(&mut self) {
+        let Some((takes, started)) = self.bench.keeping.reserve_save.take() else {
+            return;
+        };
         let name = library::power_reserve_take_name(&started);
         // Its folder is made as it is named, so no other take started
         // this minute is given it (#1862).

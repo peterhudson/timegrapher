@@ -708,7 +708,7 @@ impl TimegrapherApp {
     }
 
     /// Stop Plan noted in the run once the take under way is kept.
-    fn finish_stop(&mut self) {
+    pub(super) fn finish_stop(&mut self) {
         let moving =
             (self.bench.test.plan_run.as_ref()).is_some_and(|r| self.moving_holds(&r.path));
         if self.running() || self.plan_saving() || moving {

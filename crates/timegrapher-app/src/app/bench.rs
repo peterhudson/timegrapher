@@ -417,9 +417,16 @@ impl TimegrapherApp {
         self.wait_for_save();
         // Asks waiting on it are let go, but a Stop's save is made below.
         let asked = !std::mem::take(&mut self.bench.keeping.after_save).is_empty();
-        if (streamed || asked) && self.kept_take() {
+        if self.bench.keeping.reserve_save.is_some() {
+            // Save Again can now point to a live Save As outside the watch.
+            self.save_ended_reserve();
+        } else if (streamed || asked) && self.kept_take() {
             self.save_again();
-            self.wait_for_save();
+        }
+        self.wait_for_save();
+        // No more frames to note Stop Plan after the watch's save.
+        if self.reserve_is_test() {
+            self.finish_stop();
         }
         // Sound the user hasn't been asked about is kept for the next start to
         // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
