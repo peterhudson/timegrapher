@@ -45,7 +45,18 @@ impl Saved {
             return Err(invalid());
         }
         let mut cuts = self.plan_cuts.iter().peekable();
+        let start = crate::full_wind::unix_of_utc(&self.started_utc).ok_or_else(invalid)?;
+        let end = self
+            .plan_checkpoint
+            .at
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| invalid())?
+            .as_secs_f64();
         for b in &self.breaks {
+            let first = crate::full_wind::unix_of_utc(&b.utc).ok_or_else(invalid)?;
+            if first < start || first > end || b.gap_s.abs() > end - start {
+                return Err(invalid());
+            }
             if b.frame == 0 || b.frame >= frames || (b.audio_s * rate).round() != b.frame as f64 {
                 return Err(invalid());
             }

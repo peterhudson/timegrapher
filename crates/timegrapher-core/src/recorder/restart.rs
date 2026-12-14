@@ -94,7 +94,7 @@ impl Recorder {
         rate: u32,
         now: SystemTime,
     ) -> io::Result<(Self, String)> {
-        let (dir, link, started) = run_take(library, run, now)?;
+        let (dir, link, started, watch) = run_take(library, run, now)?;
         if crate::library::resolved(parent).starts_with(crate::library::resolved(&dir)) {
             return Err(io::Error::other(
                 "the live recording needs a separate folder",
@@ -113,7 +113,7 @@ impl Recorder {
         // The take is now locked by this recorder. Recheck the run
         // and its sibling takes without trying to acquire it again.
         history::unique(&dir, &link)?;
-        check_run(dir.parent().unwrap().parent().unwrap(), run)?;
+        check_run(&watch, run)?;
         let end = saved.plan_checkpoint.at;
         let mut r = Self::start(parent, saved.info)?;
         if r.lock.is_none() {
@@ -168,7 +168,7 @@ fn run_take(
     library: &Library,
     run: &Run,
     now: SystemTime,
-) -> io::Result<(PathBuf, PlanLink, String)> {
+) -> io::Result<(PathBuf, PlanLink, String, PathBuf)> {
     let watch = library
         .watches
         .iter()
@@ -210,7 +210,7 @@ fn run_take(
         .started_utc
         .clone()
         .ok_or_else(|| io::Error::other("unknown start of take"))?;
-    Ok((dir, link, started))
+    Ok((dir, link, started, watch.dir.clone()))
 }
 
 /// The last capture of the selected take, read at launch only. A cached
@@ -396,7 +396,10 @@ impl Saved {
             );
             let at = UNIX_EPOCH.checked_add(elapsed).ok_or_else(invalid)?;
             let f = frame.parse::<u64>().map_err(|_| invalid())?;
-            if f == 0 || last.is_some_and(|(prev, n)| at <= prev || f <= n) {
+            if f == 0
+                || f > self.plan_checkpoint.frame
+                || last.is_some_and(|(prev, n)| at <= prev || f <= n)
+            {
                 return Err(invalid());
             }
             if let Some((prev, n)) = last {

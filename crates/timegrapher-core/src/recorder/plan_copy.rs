@@ -133,16 +133,6 @@ struct Spare {
     sound: PinnedFile,
 }
 
-impl Drop for Spare {
-    fn drop(&mut self) {
-        // Never remove another file put in the private backup's place.
-        let old = self.update.backup.join(&self.name);
-        if old.try_exists().unwrap_or(true) && self.sound.check(&old).is_err() {
-            self.update.retain = true;
-        }
-    }
-}
-
 impl Claim {
     pub(super) fn is_at(&self, dir: &Path) -> bool {
         self.dir == dir
@@ -357,6 +347,7 @@ pub(super) struct Destination {
     /// Keep handles open through rollback, so a replacement at the
     /// same name cannot be mistaken for the file we installed.
     installed: BTreeMap<OsString, PinnedFile>,
+    staged: BTreeMap<OsString, PinnedFile>,
     partial: Option<(OsString, File)>,
     retired: Vec<OsString>,
 }
@@ -438,6 +429,50 @@ impl Destination {
         Ok(())
     }
 
+    /// Hold the completed output before staging the next file. A name
+    /// added by another writer must never enter the transaction.
+    pub(super) fn stage(
+        &mut self,
+        path: &Path,
+        write: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        if !self.active() {
+            return write();
+        }
+        if !matches!(fs::symlink_metadata(path),Err(e) if e.kind()==io::ErrorKind::NotFound) {
+            return Err(io::Error::other("the staging name is occupied"));
+        }
+        let result = write();
+        if result.is_ok() || regular_file(path).is_ok() {
+            let file = PinnedFile::hold(File::open(path)?)?;
+            self.staged
+                .insert(path.file_name().unwrap().to_owned(), file);
+        }
+        result
+    }
+
+    /// A spare keeps its whole backup directory across saves. Delete
+    /// only files we still own, including the former session record.
+    pub(super) fn cleanup(&self, update: &SaveUpdate) {
+        for (dir, files) in [(&update.backup, &self.old), (&update.staged, &self.staged)] {
+            for (name, held) in files {
+                let path = dir.join(name);
+                if held.check(&path).is_ok() {
+                    let _ = fs::remove_file(path);
+                }
+            }
+            let _ = fs::remove_dir(dir);
+        }
+        let _ = fs::remove_dir(&update.root);
+    }
+
+    pub(super) fn check_stage(&self, files: &[OsString]) -> io::Result<()> {
+        if self.active() && !self.staged.keys().eq(files) {
+            return Err(io::Error::other("the staged files changed"));
+        }
+        Ok(())
+    }
+
     /// Install without replacement. FAT and exFAT have no hard links.
     /// On those volumes reserve the name with create_new under the take
     /// lock, write only through that handle and keep it for rollback
@@ -452,11 +487,18 @@ impl Destination {
         let mut source = File::open(staged)?;
         let link = before(SaveStep::Link, to);
         self.check_folder(to.parent().unwrap())?;
+        if let Some(held) = self.staged.get(name) {
+            held.check(staged)?;
+            if !held.matches(&source)? {
+                return Err(io::Error::other("the staged recording was exchanged"));
+            }
+        }
         let linked = link.and_then(|()| fs::hard_link(staged, to));
         match linked {
             Ok(()) => {
                 self.installed
                     .insert(name.to_owned(), PinnedFile::hold(source)?);
+                self.installed[name].check(staged)?;
                 fs::remove_file(staged)?;
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),

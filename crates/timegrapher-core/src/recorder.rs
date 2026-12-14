@@ -1535,25 +1535,27 @@ impl PendingSave {
             }
             before(SaveStep::Stage, &to)?;
             let staged = update.staged.join(&file);
-            let reused = plan
-                .as_mut()
-                .map(|s| s.stage_hour(f, &staged))
-                .transpose()?;
-            if reused != Some(true) {
-                f.copy_to(&staged)?;
-            }
+            update.plan.stage(&staged, || {
+                let reused = plan
+                    .as_mut()
+                    .map(|s| s.stage_hour(f, &staged))
+                    .transpose()?;
+                if reused != Some(true) {
+                    f.copy_to(&staged)?;
+                }
+                Ok(())
+            })?;
         }
         for (file, bytes) in &self.written {
             before(SaveStep::Stage, &self.dest.join(file))?;
-            // A note written on the take since it was saved stays (#2222).
-            if file == take::MANIFEST {
-                fs::write(
-                    update.staged.join(file),
-                    crate::take_note::carried(&self.dest, bytes),
-                )?;
-                continue;
-            }
-            fs::write(update.staged.join(file), bytes)?;
+            let path = update.staged.join(file);
+            update.plan.stage(&path, || {
+                // A note written on the take since it was saved stays (#2222).
+                if file == take::MANIFEST {
+                    return fs::write(&path, crate::take_note::carried(&self.dest, bytes));
+                }
+                fs::write(&path, bytes)
+            })?;
         }
         self.check_sources()?;
         let mut held_whole = update.install(&self, &mut before)?;
@@ -1736,6 +1738,9 @@ impl SaveUpdate {
         let backup = self.backup.join(file);
         self.plan.check_folder(&self.dest)?;
         self.plan.check_old(file, &to)?;
+        if !matches!(fs::symlink_metadata(&backup),Err(e) if e.kind()==io::ErrorKind::NotFound) {
+            return Err(io::Error::other("the backup name is occupied"));
+        }
         settled(|| fs::rename(&to, &backup), held_open)?;
         changed.push((file.to_owned(), true));
         self.plan.check_old(file, &backup)
@@ -1802,6 +1807,7 @@ impl SaveUpdate {
             .map(|e| e.map(|e| e.file_name()))
             .collect::<io::Result<_>>()?;
         files.sort();
+        self.plan.check_stage(&files)?;
         if self.plan.active() {
             files.sort_by_key(|n| n == take::RECORD);
         }
@@ -1904,7 +1910,12 @@ impl SaveUpdate {
 
 impl Drop for SaveUpdate {
     fn drop(&mut self) {
-        if !self.retain {
+        if self.retain {
+            return;
+        }
+        if self.plan.active() {
+            self.plan.cleanup(self);
+        } else {
             let _ = fs::remove_dir_all(&self.root);
         }
     }

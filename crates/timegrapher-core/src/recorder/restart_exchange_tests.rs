@@ -356,3 +356,20 @@ fn conversion_cannot_remove_an_exchanged_live_writer() {
     drop(r);
     reopen_at(&cut, 5, 40000);
 }
+
+#[test]
+fn a_replaced_record_in_the_private_backup_survives_cleanup() {
+    let (cut, mut r) = Cut::streamed("private-record");
+    r.write(&block(6, 0.2)).unwrap();
+    cut.save(&mut r);
+    let record = fs::read_dir(cut.take.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|d| d.path().join("backup").join(take::RECORD))
+        .find(|p| p.is_file())
+        .unwrap();
+    let foreign = exchange(&record, &cut.root.join("old-record"));
+    drop(r);
+    assert!(fs::read(record).unwrap() == foreign);
+    reopen_at(&cut, 6, 48000);
+}
