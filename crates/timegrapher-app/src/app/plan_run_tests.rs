@@ -878,12 +878,14 @@ fn hear_run(b: &mut Bench, ticks_s: usize, silent_s: usize, now: f64) -> usize {
     let ticks = generate(&cfg, |_| 280.0, |_| 0.0).samples;
     let silence = vec![0.0f32; 48_000];
     let mut turns_at_silence = 0;
+    let already_heard = b.app.heard_s() as u64;
     for k in 0..ticks_s + silent_s {
         if k == ticks_s {
             turns_at_silence = b.turns().len();
         }
         let samples = ticks.chunks(48_000).nth(k).unwrap_or(&silence).to_vec();
-        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + k as u64);
+        let at = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs(1_000 + already_heard + k as u64);
         tx.send(Event::Audio(timegrapher_core::capture::Block {
             samples,
             at,
