@@ -42,7 +42,7 @@ impl NewClaim {
 #[derive(Default, Debug)]
 pub(super) struct CopyState {
     folder: Option<Arc<File>>,
-    sound: BTreeMap<OsString, Sound>,
+    files: BTreeMap<OsString, PinnedFile>,
     written: u64,
     spare: Option<Spare>,
 }
@@ -50,13 +50,13 @@ pub(super) struct CopyState {
 /// The file the recorder actually installed or recovered. A name and
 /// length alone would adopt a different WAV put at that name.
 #[derive(Debug, Clone)]
-struct Sound {
+struct PinnedFile {
     file: Arc<File>,
     len: u64,
     modified: SystemTime,
 }
 
-impl Sound {
+impl PinnedFile {
     fn hold(file: File) -> io::Result<Self> {
         let m = file.metadata()?;
         Ok(Self {
@@ -76,7 +76,7 @@ impl Sound {
         if self.matches(&File::open(path)?)? {
             return Ok(());
         }
-        Err(io::Error::other("a saved recording segment was replaced"))
+        Err(io::Error::other("a saved recording file was replaced"))
     }
 }
 
@@ -88,7 +88,7 @@ pub(super) struct Source {
     // recording keeps only the identity of the folder and its sound.
     lock: Option<Arc<File>>,
     folder: Arc<File>,
-    sound: Sound,
+    sound: PinnedFile,
 }
 
 impl Source {
@@ -98,7 +98,7 @@ impl Source {
         Ok(Self {
             lock: None,
             folder: open_folder(dir)?,
-            sound: Sound::hold(file)?,
+            sound: PinnedFile::hold(file)?,
         })
     }
 
@@ -130,7 +130,7 @@ impl Source {
 struct Spare {
     update: SaveUpdate,
     name: OsString,
-    sound: Sound,
+    sound: PinnedFile,
 }
 
 impl Drop for Spare {
@@ -164,6 +164,14 @@ impl Claim {
             Err(e) if e.kind() == io::ErrorKind::NotFound && !resumed => None,
             _ => return Err(io::Error::other("the plan's take needs its own folder")),
         };
+        let mut files = BTreeMap::new();
+        if resumed {
+            for name in [take::MANIFEST, take::RECORD, take::CLOCK_LOG] {
+                let path = dir.join(name);
+                regular_file(&path)?;
+                files.insert(name.into(), PinnedFile::hold(File::open(path)?)?);
+            }
+        }
         Ok(Self {
             dir: dir.into(),
             link,
@@ -173,6 +181,7 @@ impl Claim {
             order: 0,
             state: Arc::new(Mutex::new(CopyState {
                 folder,
+                files,
                 ..Default::default()
             })),
         })
@@ -183,10 +192,10 @@ impl Claim {
     pub(super) fn pin_segment(&self, name: &str) -> io::Result<(u64, Source)> {
         let at = self.dir.join(name);
         regular_file(&at)?;
-        let sound = Sound::hold(File::open(&at)?)?;
+        let sound = PinnedFile::hold(File::open(&at)?)?;
         let len = sound.len;
         let mut state = self.state.lock().unwrap();
-        state.sound.insert(name.into(), sound);
+        state.files.insert(name.into(), sound);
         Ok((len, state.pin(&at)?))
     }
 
@@ -199,7 +208,7 @@ impl Claim {
                 .ok_or_else(|| io::Error::other("missing plan folder"))?,
             &self.dir,
         )?;
-        for (name, sound) in &state.sound {
+        for (name, sound) in &state.files {
             sound.check(&self.dir.join(name))?;
         }
         Ok(())
@@ -243,12 +252,12 @@ impl Claim {
             let saved = restart::Saved::read(&self.dir, &self.link)?;
             saved.check_entries(&self.dir)?;
         }
-        update.plan.old.clone_from(&s.sound);
+        update.plan.old.clone_from(&s.files);
         update.plan.check_sound(&self.dir)?;
         update.plan.new = files
             .iter()
             .map(PendingFile::name)
-            .filter(|n| is_sound(&n.to_string_lossy()) && !s.sound.contains_key(n))
+            .filter(|n| is_sound(&n.to_string_lossy()) && !s.files.contains_key(n))
             .collect();
         Ok(s)
     }
@@ -264,7 +273,7 @@ impl CopyState {
                 .clone()
                 .ok_or_else(|| io::Error::other("missing plan folder"))?,
             sound: self
-                .sound
+                .files
                 .get(name)
                 .cloned()
                 .ok_or_else(|| io::Error::other("unknown plan recording segment"))?,
@@ -307,57 +316,102 @@ impl CopyState {
         Ok(true)
     }
 
-    pub(super) fn saved(&mut self, update: SaveUpdate, files: &[PendingFile]) -> io::Result<()> {
+    pub(super) fn saved(&mut self, update: SaveUpdate, files: &[PendingFile]) {
         self.written = update.plan.order;
-        if self.folder.is_none() {
-            self.folder = Some(open_folder(&update.dest)?);
-        }
-        let mut sound = BTreeMap::new();
-        for f in files {
-            let name = f.name();
-            if !is_sound(&name.to_string_lossy()) {
-                continue;
-            }
-            let held = match update.plan.installed.get(&name) {
-                Some(file) => Sound::hold(file.try_clone()?)?,
-                None => self
-                    .sound
-                    .get(&name)
-                    .cloned()
-                    .ok_or_else(|| io::Error::other("unknown plan recording segment"))?,
-            };
-            sound.insert(name, held);
-        }
+        self.folder.clone_from(&update.plan.folder);
         let spare = files.iter().find_map(|f| {
             let name = f.name();
-            let held = self.sound.get(&name)?.clone();
+            let held = self.files.get(&name)?.clone();
             (f.grow_from == Some(held.len)).then_some((name, held))
         });
-        self.sound = sound;
+        self.files = update.plan.current();
         self.spare = spare.map(|(name, sound)| Spare {
             update,
             name,
             sound,
         });
-        Ok(())
+    }
+}
+
+/// What the recorder can rely on when a save reply arrives or the
+/// last reader lets go. Holds no writer lock.
+#[derive(Debug, Clone)]
+pub(super) struct Receipt {
+    pub(super) dir: PathBuf,
+    folder: Arc<File>,
+    files: BTreeMap<OsString, PinnedFile>,
+}
+
+impl Receipt {
+    pub(super) fn intact(&self) -> bool {
+        check_folder(&self.folder, &self.dir).is_ok() && check_files(&self.dir, &self.files).is_ok()
     }
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Destination {
     order: u64,
-    old: BTreeMap<OsString, Sound>,
+    old: BTreeMap<OsString, PinnedFile>,
     folder: Option<Arc<File>>,
     new: Vec<OsString>,
     /// Keep handles open through rollback, so a replacement at the
     /// same name cannot be mistaken for the file we installed.
-    installed: BTreeMap<OsString, File>,
+    installed: BTreeMap<OsString, PinnedFile>,
+    partial: Option<(OsString, File)>,
+    retired: Vec<OsString>,
 }
 
 impl Destination {
+    pub(super) fn receipt(&self, dir: &Path) -> Receipt {
+        Receipt {
+            dir: dir.into(),
+            folder: self.folder.clone().expect("installed plan folder"),
+            files: self.current(),
+        }
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.order != 0
+    }
+
+    pub(super) fn created_folder(&mut self, dir: &Path) -> io::Result<()> {
+        if self.active() {
+            if self.folder.is_some() {
+                return Err(io::Error::other("the saved folder disappeared"));
+            }
+            self.folder = Some(open_folder(dir)?);
+        }
+        Ok(())
+    }
+
+    fn current(&self) -> BTreeMap<OsString, PinnedFile> {
+        let mut files = self.old.clone();
+        files.extend(self.installed.clone());
+        for name in &self.retired {
+            files.remove(name);
+        }
+        files
+    }
+
+    /// Include unchanged hours and the metadata, even when only the
+    /// growing WAV needed staging. A moved WAV remains recoverable.
+    pub(super) fn verify(&self, dir: &Path, backup: &Path) -> io::Result<()> {
+        self.check_folder(dir)?;
+        let files = self.current();
+        check_files(dir, &files)?;
+        for name in self.installed.keys().chain(&self.retired) {
+            self.check_old(name, &backup.join(name))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn retire(&mut self, name: OsString) {
+        self.retired.push(name);
+    }
+
     pub(super) fn check_sound(&self, dir: &Path) -> io::Result<()> {
-        for (name, known) in &self.old {
-            known.check(&dir.join(name))?;
+        if self.folder.is_some() {
+            check_files(dir, &self.old)?;
         }
         Ok(())
     }
@@ -371,11 +425,6 @@ impl Destination {
             known.check(path)?;
         }
         Ok(())
-    }
-
-    pub(super) fn can_retire(&self, wav: &Path) -> bool {
-        let name = wav.file_name().unwrap_or_default();
-        self.order == 0 || (self.replacing(name) && self.check_old(name, wav).is_ok())
     }
 
     pub(super) fn new_sound(&self, name: &OsStr) -> bool {
@@ -393,7 +442,7 @@ impl Destination {
     /// On those volumes reserve the name with create_new under the take
     /// lock, write only through that handle and keep it for rollback
     /// even when the copy itself fails.
-    pub(super) fn install_sound(
+    pub(super) fn install_file(
         &mut self,
         name: &OsStr,
         staged: &Path,
@@ -401,16 +450,19 @@ impl Destination {
         before: &mut impl FnMut(SaveStep, &Path) -> io::Result<()>,
     ) -> io::Result<()> {
         let mut source = File::open(staged)?;
-        let linked = before(SaveStep::Link, to).and_then(|()| fs::hard_link(staged, to));
+        let link = before(SaveStep::Link, to);
+        self.check_folder(to.parent().unwrap())?;
+        let linked = link.and_then(|()| fs::hard_link(staged, to));
         match linked {
             Ok(()) => {
-                self.installed.insert(name.to_owned(), source);
+                self.installed
+                    .insert(name.to_owned(), PinnedFile::hold(source)?);
                 fs::remove_file(staged)?;
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
             Err(_) => {
                 let out = File::create_new(to)?;
-                let out = self.installed.entry(name.to_owned()).or_insert(out);
+                let (_, out) = self.partial.insert((name.to_owned(), out));
                 let len = source.metadata()?.len();
                 let head = io::copy(&mut (&mut source).take(SNAPSHOT_HEAD), out)?;
                 before(SaveStep::Copy, to)?;
@@ -418,6 +470,9 @@ impl Destination {
                     return Err(io::Error::other("the staged hour changed during the save"));
                 }
                 out.sync_data()?;
+                let pin = PinnedFile::hold(out.try_clone()?)?;
+                self.installed.insert(name.to_owned(), pin);
+                self.partial = None;
             }
         }
         if !self.owns(name, to)? {
@@ -427,11 +482,21 @@ impl Destination {
     }
 
     pub(super) fn created(&self, name: &OsStr) -> bool {
-        self.installed.contains_key(name)
+        self.installed.contains_key(name) || self.partial.as_ref().is_some_and(|(n, _)| n == name)
     }
 
     pub(super) fn owns(&self, name: &OsStr, to: &Path) -> io::Result<bool> {
-        let Some(held) = self.installed.get(name) else {
+        let held = self
+            .installed
+            .get(name)
+            .map(|f| f.file.as_ref())
+            .or_else(|| {
+                self.partial
+                    .as_ref()
+                    .filter(|(n, _)| n == name)
+                    .map(|(_, f)| f)
+            });
+        let Some(held) = held else {
             return Ok(false);
         };
         match fs::symlink_metadata(to) {
@@ -442,14 +507,27 @@ impl Destination {
     }
 }
 
-fn check_folder(expected: &File, dir: &Path) -> io::Result<()> {
+fn check_files(dir: &Path, files: &BTreeMap<OsString, PinnedFile>) -> io::Result<()> {
+    for (name, held) in files {
+        held.check(&dir.join(name))?;
+    }
+    for e in fs::read_dir(dir)? {
+        let name = e?.file_name();
+        if is_sound(&name.to_string_lossy()) && !files.contains_key(&name) {
+            return Err(io::Error::other("unexpected sound in the saved recording"));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn check_folder(expected: &File, dir: &Path) -> io::Result<()> {
     if !same(expected, open_folder(dir)?.as_ref())? {
         return Err(io::Error::other("the plan's take folder was replaced"));
     }
     Ok(())
 }
 
-fn open_folder(dir: &Path) -> io::Result<Arc<File>> {
+pub(super) fn open_folder(dir: &Path) -> io::Result<Arc<File>> {
     if !fs::symlink_metadata(dir)?.is_dir() {
         return Err(io::Error::other("the plan's take needs its own folder"));
     }
@@ -467,14 +545,14 @@ fn open_folder(dir: &Path) -> io::Result<Arc<File>> {
 }
 
 #[cfg(unix)]
-fn same(a: &File, b: &File) -> io::Result<bool> {
+pub(super) fn same(a: &File, b: &File) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let (a, b) = (a.metadata()?, b.metadata()?);
     Ok((a.dev(), a.ino()) == (b.dev(), b.ino()))
 }
 
 #[cfg(windows)]
-fn same(a: &File, b: &File) -> io::Result<bool> {
+pub(super) fn same(a: &File, b: &File) -> io::Result<bool> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,

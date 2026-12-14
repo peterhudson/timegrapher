@@ -17,7 +17,7 @@
 //! looked at again, at its length, just before.
 
 use super::{as_flac, regular_file, sync_file, sync_folder, PendingFile, Recorder, SaveStep};
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -212,7 +212,11 @@ impl Recorder {
     /// None goes while a reader holds them ([`Recorder::hold_hours_for`]).
     pub(super) fn release_due(&mut self) {
         self.readers.retain(|r| r.strong_count() > 0);
-        if !self.readers.is_empty() {
+        if !self.readers.is_empty() || self.releasing.is_empty() {
+            return;
+        }
+        if self.saved_plan.as_ref().is_some_and(|p| !p.intact()) {
+            self.releasing.clear();
             return;
         }
         let mut folders = Folders::saving(&self.started_utc);
@@ -227,10 +231,16 @@ impl Recorder {
             let Some(name) = self.segments.iter().find(|s| h.is(s)).cloned() else {
                 continue;
             };
-            if self.is_open(&name) || !folders.holds(&h) {
+            if self.is_open(&name)
+                || !folders.holds(&h)
+                || self
+                    .saved_plan
+                    .as_ref()
+                    .is_some_and(|p| h.at.parent() != Some(p.dir.as_path()))
+            {
                 continue;
             }
-            if fs::remove_file(self.dir.join(&name)).is_ok() {
+            if self.live.remove(&self.dir.join(&name)).is_ok() {
                 self.released.push(HeldWhole { name, ..h });
             }
         }

@@ -34,6 +34,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod claim;
 mod closed_hour;
 mod glitch_gap;
+mod live_files;
 #[cfg(test)]
 mod no_sound_tests;
 mod on_disk;
@@ -187,8 +188,8 @@ pub struct Break {
 const SEGMENT_S: u64 = 3600;
 
 /// A take kept while it records has its sound added to its copy each time
-/// this much more has been heard ([`Recorder::begin_stream_save`]): a
-/// crash or a power cut costs no more.
+/// this much more has been heard ([`Recorder::begin_stream_save`]). This
+/// is the save cadence, not a bound on loss during a failed write.
 pub const STREAM_EVERY_S: f64 = 5.0;
 /// In a recording folder whose take records into its copy as it goes, the
 /// file naming that copy's folder: sound left here after a crash is
@@ -245,6 +246,7 @@ pub fn clock_line_due(audio_s: f64, last: Option<SystemTime>, at: SystemTime) ->
 }
 
 pub struct Recorder {
+    live: live_files::LiveFiles,
     dir: PathBuf,
     info: SessionInfo,
     /// The position at the start, which `set_info` never changes: later
@@ -282,8 +284,8 @@ pub struct Recorder {
     plan_claims: Vec<plan_copy::Claim>,
     /// Its breaks due to a stopped app, by frame.
     plan_cuts: Vec<u64>,
-    /// Last sound before a cold restart, until the first new block.
-    restart_at: Option<SystemTime>,
+    /// Last sound and earliest possible new sound, until the first block back.
+    restart_at: Option<(SystemTime, SystemTime)>,
     /// Sound lost before the next block ([`Recorder::sound_lost`]).
     lost_s: Option<f64>,
     glitch: glitch_gap::GlitchGap,
@@ -318,6 +320,7 @@ pub struct Recorder {
     /// Closed hours a save checked in its copy, kept here until no thread
     /// is keeping them as FLAC here.
     releasing: Vec<HeldWhole>,
+    saved_plan: Option<plan_copy::Receipt>,
     /// Readers of the hours here ([`Recorder::hold_hours_for`]): none is
     /// let go while one is still reading.
     readers: Vec<std::sync::Weak<()>>,
@@ -392,6 +395,7 @@ impl Recorder {
         )?;
         writeln!(clock, "unix_s,frames")?;
         let r = Recorder {
+            live: live_files::LiveFiles::new(&dir, clock.get_ref())?,
             dir,
             first_position: info.position.clone(),
             info,
@@ -429,6 +433,7 @@ impl Recorder {
             released: Vec::new(),
             saved_hours: Default::default(),
             releasing: Vec::new(),
+            saved_plan: None,
             readers: Vec::new(),
             lock,
         };
@@ -504,6 +509,9 @@ impl Recorder {
         if self.frames == 0 {
             return Ok(());
         }
+        if self.sound && self.seg_frames >= SEGMENT_S * u64::from(self.info.sample_rate) {
+            self.close_segment()?;
+        }
         if self.sound && self.writer.is_none() {
             self.open_segment()?;
         }
@@ -546,12 +554,13 @@ impl Recorder {
             let wav = self.dir.join(&name);
             #[cfg(test)]
             let hold = self.hold_flac.take();
+            let live = self.live.clone();
             let job = std::thread::spawn(move || {
                 #[cfg(test)]
                 if let Some(hold) = hold {
                     let _ = hold.recv();
                 }
-                crate::flac::keep_as_flac(&wav)
+                live.convert(&wav).map_err(crate::audio::AudioError::Io)
             });
             self.converting.push((name, job));
         }
@@ -595,6 +604,7 @@ impl Recorder {
             sample_format: hound::SampleFormat::Int,
         };
         let file = File::create_new(self.dir.join(&name))?;
+        self.live.remember(self.dir.join(&name), &file)?;
         self.writer = Some(hound::WavWriter::new(BufWriter::new(file), spec).map_err(io_err)?);
         self.segments.push(name);
         self.seg_frames = 0;
@@ -604,15 +614,20 @@ impl Recorder {
     /// Append a block of audio.
     pub fn write(&mut self, b: &Block) -> io::Result<()> {
         let fs = self.info.sample_rate as u64;
-        if let Some(before) = self.restart_at {
-            // An empty block is no evidence that sound is back. Any
-            // leading loss is already in the gap between real frames.
-            if b.samples.is_empty() {
-                return Ok(());
-            }
-            let elapsed = b.at.duration_since(before).map_err(io::Error::other)?;
+        // Only sound can advance the checkpoint or consume a pending loss.
+        if b.samples.is_empty() {
+            return Ok(());
+        }
+        if !self.plan_claims.is_empty() && self.last_block.is_some_and(|(last, _)| b.at <= last) {
+            return Err(io::Error::other("the plan's block time did not advance"));
+        }
+        if let Some((before, resume)) = self.restart_at {
+            // Arrival minus block length estimates the first frame's time.
+            // A late delivery can lengthen this estimate. Leading loss is
+            // already included in that interval and must not be added again.
+            let elapsed = b.at.duration_since(resume).map_err(io::Error::other)?;
             if elapsed < std::time::Duration::from_secs_f64(b.samples.len() as f64 / fs as f64) {
-                return Err(io::Error::other("the first new frame precedes the cut"));
+                return Err(io::Error::other("the first new frame precedes Resume"));
             }
             self.paused_at = Some(before);
             self.lost_s = None;
@@ -1117,7 +1132,14 @@ impl Recorder {
                 .iter()
                 .map(|&(n, b)| (n.to_string(), b.to_vec())),
         );
+        let live = plan_claim.as_ref().map(|_| self.live.clone());
+        if let Some(live) = &live {
+            for f in &files {
+                live.snapshot(f)?;
+            }
+        }
         Ok(PendingSave {
+            live,
             switching: mode == SaveMode::SaveAs && !self.plan_claims.iter().any(|c| c.is_at(&dest)),
             final_save: mode == SaveMode::Final && plan_claim.is_some(),
             plan_claim,
@@ -1227,7 +1249,14 @@ impl Recorder {
     pub fn note_saved(&mut self, copy: &SavedCopy) {
         if copy.final_save {
             self.plan_claims.clear();
-        } else if let Some(claim) = copy.switch_to.as_ref().and_then(plan_copy::NewClaim::take) {
+        }
+        // A queued reply can arrive after a later save or an exchange.
+        // Never switch writers or release live files against that reply.
+        if copy.receipt.as_ref().is_some_and(|p| !p.intact()) {
+            return;
+        }
+        self.saved_plan.clone_from(&copy.receipt);
+        if let Some(claim) = copy.switch_to.as_ref().and_then(plan_copy::NewClaim::take) {
             self.plan_claims.push(claim);
         }
         self.note_copy(&copy.dir);
@@ -1309,6 +1338,7 @@ enum SaveMode {
 /// on.
 #[derive(Debug)]
 pub struct PendingSave {
+    live: Option<live_files::LiveFiles>,
     switching: bool,
     plan_claim: Option<plan_copy::Claim>,
     final_save: bool,
@@ -1422,6 +1452,7 @@ fn regular_file(p: &Path) -> io::Result<fs::Metadata> {
 /// A copy [`PendingSave::write`] wrote.
 #[derive(Debug, Clone)]
 pub struct SavedCopy {
+    receipt: Option<plan_copy::Receipt>,
     switch_to: Option<plan_copy::NewClaim>,
     final_save: bool,
     /// The copy's folder, as the caller spelled its parent.
@@ -1456,6 +1487,8 @@ impl PendingSave {
                     .as_ref()
                     .ok_or_else(|| io::Error::other("missing plan recording segment"))?;
                 source.check(&f.source, held)?;
+            } else if let Some(live) = &self.live {
+                live.recheck(f)?;
             }
         }
         Ok(())
@@ -1523,27 +1556,16 @@ impl PendingSave {
             fs::write(update.staged.join(file), bytes)?;
         }
         self.check_sources()?;
-        update.install(&mut before)?;
-        // An hour the copy held as a WAV before, and holds as FLAC now.
-        for f in &self.files {
-            let file = Path::new(&f.name()).to_path_buf();
-            if f.held.is_some() && !crate::flac::is_wav(&file) {
-                let wav = self.dest.join(file.with_extension("wav"));
-                if update.plan.can_retire(&wav)
-                    && fs::symlink_metadata(&wav).is_ok_and(|m| m.is_file())
-                {
-                    let _ = fs::remove_file(wav);
-                }
-            }
-        }
-        let mut held_whole = released::checked(&self.files, &self.dest, &mut before);
+        let mut held_whole = update.install(&self, &mut before)?;
         let mut written = released::written(&self.files, &self.dest);
+        let receipt = plan.as_ref().map(|_| update.plan.receipt(&self.dest));
         if let Some(mut state) = plan {
-            state.saved(update, &self.files)?;
+            state.saved(update, &self.files);
             state.pin_hours(&mut held_whole)?;
             state.pin_hours(&mut written)?;
         }
         Ok(SavedCopy {
+            receipt,
             switch_to: self
                 .plan_claim
                 .clone()
@@ -1653,6 +1675,10 @@ impl SaveUpdate {
                 Err(e) => return Err(e),
             }
         };
+        Self::in_folder(root, dest)
+    }
+
+    fn in_folder(root: PathBuf, dest: &Path) -> io::Result<Self> {
         let update = Self {
             plan: Default::default(),
             staged: root.join("staged"),
@@ -1678,12 +1704,14 @@ impl SaveUpdate {
         self.plan.check_folder(&self.dest)?;
         if self.plan.replacing(file) {
             self.plan.check_old(file, &self.backup.join(file))?;
-            if to.try_exists()? && !self.plan.owns(file, to)? {
+            if !matches!(fs::symlink_metadata(to),Err(e) if e.kind()==io::ErrorKind::NotFound)
+                && !self.plan.owns(file, to)?
+            {
                 return Err(io::Error::other(
                     "another recording now occupies the saved name",
                 ));
             }
-        } else if self.plan.new_sound(file) && !self.plan.owns(file, to)? {
+        } else if self.plan.active() && !self.plan.owns(file, to)? {
             return Ok(());
         }
         match settled(|| fs::remove_file(to), held_open) {
@@ -1697,42 +1725,86 @@ impl SaveUpdate {
         Ok(())
     }
 
-    /// Only a sound file actually installed by this claim may move
-    /// into its private backup. Recheck it on both sides of the move.
-    fn install_plan_sound(
+    /// Only names previously installed or recovered by this claim may
+    /// move into backup, including the record and clock log.
+    fn back_up(
+        &self,
+        file: &std::ffi::OsStr,
+        changed: &mut Vec<(std::ffi::OsString, bool)>,
+    ) -> io::Result<()> {
+        let to = self.dest.join(file);
+        let backup = self.backup.join(file);
+        self.plan.check_folder(&self.dest)?;
+        self.plan.check_old(file, &to)?;
+        settled(|| fs::rename(&to, &backup), held_open)?;
+        changed.push((file.to_owned(), true));
+        self.plan.check_old(file, &backup)
+    }
+
+    fn install_plan_file(
         &mut self,
         file: std::ffi::OsString,
         before: &mut impl FnMut(SaveStep, &Path) -> io::Result<()>,
         changed: &mut Vec<(std::ffi::OsString, bool)>,
     ) -> io::Result<()> {
         let to = self.dest.join(&file);
-        before(SaveStep::Install, &to)?;
-        self.plan.check_folder(&self.dest)?;
+        let sound = is_sound(&file.to_string_lossy());
+        if sound {
+            before(SaveStep::Install, &to)?;
+        }
         let replacing = self.plan.replacing(&file);
         if replacing {
-            let backup = self.backup.join(&file);
-            self.plan.check_old(&file, &to)?;
-            settled(|| fs::rename(&to, &backup), held_open)?;
-            changed.push((file.clone(), true));
-            self.plan.check_old(&file, &backup)?;
+            self.back_up(&file, changed)?;
         }
+        if !sound {
+            before(SaveStep::Install, &to)?;
+        }
+        self.plan.check_folder(&self.dest)?;
         let result = self
             .plan
-            .install_sound(&file, &self.staged.join(&file), &to, before);
+            .install_file(&file, &self.staged.join(&file), &to, before);
         if !replacing && self.plan.created(&file) {
             changed.push((file, false));
         }
         result
     }
 
-    fn install(
+    /// Retire an owned WAV reversibly, only after checking its FLAC
+    /// and the rest of the copy. Keep the backup until commit.
+    fn retire(
         &mut self,
-        before: &mut impl FnMut(SaveStep, &Path) -> io::Result<()>,
+        files: &[PendingFile],
+        changed: &mut Vec<(std::ffi::OsString, bool)>,
     ) -> io::Result<()> {
+        for f in files {
+            let file = PathBuf::from(f.name());
+            if f.held.is_none() || crate::flac::is_wav(&file) {
+                continue;
+            }
+            let wav = file.with_extension("wav").into_os_string();
+            if self.plan.active() {
+                if self.plan.replacing(&wav) {
+                    self.back_up(&wav, changed)?;
+                    self.plan.retire(wav);
+                }
+            } else {
+                let path = self.dest.join(wav);
+                if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare_install(&mut self) -> io::Result<(Vec<std::ffi::OsString>, bool)> {
         let mut files: Vec<_> = fs::read_dir(&self.staged)?
             .map(|e| e.map(|e| e.file_name()))
             .collect::<io::Result<_>>()?;
         files.sort();
+        if self.plan.active() {
+            files.sort_by_key(|n| n == take::RECORD);
+        }
         // Reject directory/symlink collisions before touching the previous copy.
         for file in &files {
             match fs::symlink_metadata(self.dest.join(file)) {
@@ -1761,12 +1833,25 @@ impl SaveUpdate {
             }
             Err(e) => return Err(e),
         };
+        if created {
+            self.plan.created_folder(&self.dest)?;
+        }
+        Ok((files, created))
+    }
+
+    fn install(
+        &mut self,
+        pending: &PendingSave,
+        before: &mut impl FnMut(SaveStep, &Path) -> io::Result<()>,
+    ) -> io::Result<Vec<HeldWhole>> {
+        let (files, created) = self.prepare_install()?;
         let mut changed = Vec::new();
+        let mut whole = Vec::new();
         let result = (|| {
             for file in files {
                 let to = self.dest.join(&file);
-                if self.plan.new_sound(&file) || self.plan.replacing(&file) {
-                    self.install_plan_sound(file, before, &mut changed)?;
+                if self.plan.active() {
+                    self.install_plan_file(file, before, &mut changed)?;
                     continue;
                 }
                 let backup = self.backup.join(&file);
@@ -1780,6 +1865,16 @@ impl SaveUpdate {
                 self.plan.check_folder(&self.dest)?;
                 settled(|| fs::rename(self.staged.join(&file), &to), held_open)?;
             }
+            if self.plan.active() {
+                pending.check_sources()?;
+                self.plan.verify(&self.dest, &self.backup)?;
+            }
+            self.retire(&pending.files, &mut changed)?;
+            whole = released::checked(&pending.files, &self.dest, before);
+            if self.plan.active() {
+                pending.check_sources()?;
+                self.plan.verify(&self.dest, &self.backup)?;
+            }
             Ok(())
         })();
         if let Err(error) = result {
@@ -1791,7 +1886,7 @@ impl SaveUpdate {
                     rollback_error = Some(e);
                 }
             }
-            if created {
+            if created && self.plan.check_folder(&self.dest).is_ok() {
                 let _ = fs::remove_dir(&self.dest);
             }
             if let Some(rollback) = rollback_error {
@@ -1803,7 +1898,7 @@ impl SaveUpdate {
             }
             return Err(error);
         }
-        Ok(())
+        Ok(whole)
     }
 }
 

@@ -464,6 +464,20 @@ pub(crate) fn stream_file(
         "flac" => Input::Flac(crate::flac::reader_of(file)?),
         other => return Err(AudioError::Unsupported(format!("file extension '{other}'"))),
     };
+    // The recorder stores mono integer samples. Equal byte strides can
+    // also describe stereo 8-bit sound, which the decoder would downmix.
+    let (channels, bits) = match &input {
+        Input::Wav(r) => (
+            u32::from(r.spec().channels),
+            u32::from(r.spec().bits_per_sample),
+        ),
+        Input::Flac(r) => (r.streaminfo().channels, r.streaminfo().bits_per_sample),
+    };
+    if channels != 1 || bits != u32::from(crate::recorder::STORED_BITS) {
+        return Err(AudioError::Unsupported(
+            "unexpected recorder channel count or sample width".into(),
+        ));
+    }
     stream_head_of(input, usize::MAX, block, &mut |b| {
         f(b);
         true

@@ -280,3 +280,79 @@ fn no_links_partial_copy_rolls_back_then_two_interruptions_reopen() {
         assert!(fs::read(cut.take.join(n)).unwrap() == first[std::ffi::OsStr::new(n)]);
     }
 }
+
+#[test]
+fn delayed_release_needs_the_same_record_even_if_it_names_the_same_take() {
+    let (cut, mut r) = Cut::streamed("metadata-after-stop");
+    r.keep_saved_hours_in_copy();
+    r.pause().unwrap();
+    r.reap(true);
+    let reader = std::sync::Arc::new(());
+    r.hold_hours_for(&reader);
+    let live = r.dir().join("audio-001.flac");
+    let original = fs::read(&live).unwrap();
+    let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+    let stopped = r
+        .begin_save(cut.take.parent().unwrap(), "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    assert_eq!(stopped.held_whole.len(), 1);
+    r.note_saved(&stopped);
+    let path = cut.take.join(take::RECORD);
+    let bytes = fs::read(&path).unwrap();
+    fs::rename(&path, cut.root.join("original")).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    drop(reader);
+    r.tidy().unwrap();
+    assert!(fs::read(live).unwrap() == original);
+    assert!(fs::read(path).unwrap() == bytes);
+}
+
+#[test]
+fn a_sync_exchange_undoes_wav_retirement_before_retry() {
+    let (cut, mut r) = Cut::streamed("sync-swap");
+    let old = cut.bytes();
+    r.keep_saved_hours_in_copy();
+    r.pause().unwrap();
+    r.reap(true);
+    r.write(&block(18, 0.5)).unwrap();
+    let flac = cut.take.join("audio-001.flac");
+    let mut foreign = None;
+    let result = cut.pending(&mut r).write_using(|step, _| {
+        if step == SaveStep::Sync {
+            assert!(!cut.take.join("audio-001.wav").exists());
+            foreign = Some(exchange(&flac, &cut.root.join("held")));
+        }
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert!(fs::read(&flac).unwrap() == foreign.unwrap());
+    fs::rename(flac, cut.root.join("other")).unwrap();
+    assert!(cut.bytes() == old);
+    cut.save(&mut r);
+    drop(r);
+    reopen_at(&cut, 18, 48000);
+}
+
+#[test]
+fn conversion_cannot_remove_an_exchanged_live_writer() {
+    let (cut, mut r) = Cut::streamed("convert-exchange");
+    let old = cut.bytes();
+    let (send, recv) = std::sync::mpsc::channel();
+    r.hold_flac = Some(recv);
+    r.pause().unwrap();
+    let wav = r.dir().join("audio-001.wav");
+    let aside = cut.root.join("owned");
+    let foreign = exchange(&wav, &aside);
+    send.send(()).unwrap();
+    r.reap(true);
+    assert!(fs::read(&wav).unwrap() == foreign);
+    assert!(stream(&cut, &mut r).is_err());
+    assert!(cut.bytes() == old);
+    fs::rename(&wav, cut.root.join("other")).unwrap();
+    fs::rename(aside, &wav).unwrap();
+    cut.save(&mut r);
+    drop(r);
+    reopen_at(&cut, 5, 40000);
+}

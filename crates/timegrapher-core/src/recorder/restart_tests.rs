@@ -1509,7 +1509,7 @@ fn save_as_after_stop_keeps_the_checked_recording_through_later_copies() {
     }
 }
 
-#[path = "restart_history_tests.rs"]
-mod history;
 #[path = "restart_exchange_tests.rs"]
 mod exchanges;
+#[path = "restart_history_tests.rs"]
+mod history;

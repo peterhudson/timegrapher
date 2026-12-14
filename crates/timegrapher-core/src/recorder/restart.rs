@@ -12,6 +12,9 @@ use crate::plan::{self, store, PlanLink, Run, Step};
 use crate::session::Manifest;
 use serde::Deserialize;
 
+#[path = "restart_history.rs"]
+mod history;
+
 /// The exact point a streamed plan copy reached. The time the copy was
 /// saved can be later and the last line of clock.csv can be earlier.
 #[derive(Serialize, Deserialize)]
@@ -105,7 +108,12 @@ impl Recorder {
             ));
         }
         let hours = saved.hours(&claim, |_| Ok(()))?;
-        let (clock, logged) = saved.clock(&dir)?;
+        let (clock, logged) = saved.clock(&dir, run)?;
+        claim.check_pinned()?;
+        // The take is now locked by this recorder. Recheck the run
+        // and its sibling takes without trying to acquire it again.
+        history::unique(&dir, &link)?;
+        check_run(dir.parent().unwrap().parent().unwrap(), run)?;
         let end = saved.plan_checkpoint.at;
         let mut r = Self::start(parent, saved.info)?;
         if r.lock.is_none() {
@@ -132,7 +140,7 @@ impl Recorder {
         r.note_copy(&dir);
         r.plan_claims.push(claim);
         r.plan_cuts = saved.plan_cuts;
-        r.restart_at = Some(end);
+        r.restart_at = Some((end, now));
         r.resumed_on = Some(input.name.clone());
         r.write_session(None, None)?;
         // An app can stop again before the first new streamed save.
@@ -143,6 +151,15 @@ impl Recorder {
         });
         Ok((r, later.map_or(captured, |c| c.resumed.clone())))
     }
+}
+
+fn check_run(watch: &Path, run: &Run) -> io::Result<()> {
+    let path = store::run_path(watch, run.id()).map_err(io::Error::other)?;
+    regular_file(&path)?;
+    if store::load_run(&path).map_err(io::Error::other)? != *run {
+        return Err(io::Error::other("the plan run changed"));
+    }
+    Ok(())
 }
 
 /// Require exactly one matching take, in its own watch. A stale launch
@@ -157,11 +174,7 @@ fn run_take(
         .iter()
         .find(|w| w.watch.id == run.watch)
         .ok_or_else(|| io::Error::other("the plan's watch is missing"))?;
-    let path = store::run_path(&watch.dir, run.id()).map_err(io::Error::other)?;
-    regular_file(&path)?;
-    if store::load_run(&path).map_err(io::Error::other)? != *run {
-        return Err(io::Error::other("the plan run changed"));
-    }
+    check_run(&watch.dir, run)?;
     let unix = now
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
@@ -192,6 +205,7 @@ fn run_take(
             return Err(io::Error::other("the plan's take needs its own folder"));
         }
     }
+    history::unique(&dir, &link)?;
     let started = t
         .started_utc
         .clone()
@@ -302,8 +316,10 @@ impl Saved {
         let dir = &claim.dir;
         let mut hours = Vec::new();
         let mut frames = 0u64;
+        let mut starts = Vec::new();
         let rate = self.info.sample_rate;
         for (i, name) in self.segments.iter().enumerate() {
+            starts.push(frames);
             let wav = format!("audio-{:03}.wav", i + 1);
             if *name != wav && *name != as_flac(&wav) {
                 return Err(io::Error::other("invalid recording segment"));
@@ -342,23 +358,7 @@ impl Saved {
         }
         self.check_entries(dir)?;
         claim.check_pinned()?;
-        let length = crate::take_length::length_s(frames, rate);
-        if frames != self.plan_checkpoint.frame
-            || (self.duration_s * rate as f64).round() != frames as f64
-            || self
-                .breaks
-                .iter()
-                .any(|b| b.frame >= frames || b.audio_s > length)
-            || self.breaks.windows(2).any(|w| w[0].frame >= w[1].frame)
-            || self
-                .plan_cuts
-                .iter()
-                .any(|f| !self.breaks.iter().any(|b| b.frame == *f))
-        {
-            return Err(io::Error::other(
-                "the take does not match its recorded frames",
-            ));
-        }
+        self.check_boundaries(&starts, frames)?;
         Ok(hours)
     }
 
@@ -373,7 +373,7 @@ impl Saved {
         Ok(())
     }
 
-    fn clock(&self, dir: &Path) -> io::Result<(String, bool)> {
+    fn clock(&self, dir: &Path, run: &Run) -> io::Result<(String, bool)> {
         let path = dir.join(take::CLOCK_LOG);
         regular_file(&path)?;
         let text = read_settled(&path)?;
@@ -383,6 +383,7 @@ impl Saved {
             return Err(invalid());
         }
         let mut last = None;
+        let mut cuts = self.plan_cuts.iter().peekable();
         for row in rows {
             let (at, frame) = row.split_once(',').ok_or_else(invalid)?;
             let (s, ns) = at.split_once('.').ok_or_else(invalid)?;
@@ -398,11 +399,19 @@ impl Saved {
             if f == 0 || last.is_some_and(|(prev, n)| at <= prev || f <= n) {
                 return Err(invalid());
             }
+            if let Some((prev, n)) = last {
+                let marked = cuts.next_if_eq(&&n).is_some();
+                self.check_gap(run, marked, (prev, n), (at, f))?;
+            }
             last = Some((at, f));
         }
         let (time, frame) = last.ok_or_else(invalid)?;
         let c = &self.plan_checkpoint;
-        if frame > c.frame || time > c.at || (frame == c.frame) != (time == c.at) {
+        if cuts.next().is_some()
+            || frame > c.frame
+            || time > c.at
+            || (frame == c.frame) != (time == c.at)
+        {
             return Err(invalid());
         }
         Ok((text, frame == c.frame))
