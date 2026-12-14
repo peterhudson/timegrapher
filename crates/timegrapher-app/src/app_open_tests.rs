@@ -1726,3 +1726,6 @@ fn position_edits_preview_only_the_measured_sound() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[path = "app_position_edit_tests.rs"]
+mod position_edits;
