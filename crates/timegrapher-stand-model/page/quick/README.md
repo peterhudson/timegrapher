@@ -20,4 +20,6 @@ The checklist in this prototype is local to the current view. Mismatch, reset, h
 
 **Test positions** shows the guided 6- and 10-position lists and Dynamic Poise with 8, 12 and 16 stops. All angles are absolute, measured from 6 down. Positive 180° is used at the half-turn. No wrapping, accumulation, route or clearance can be inferred from sequential clicks. The angular controls span ±200° rotation and ±100° tilt. Actual controller settings and the full path still need their own checks.
 
+**Cradle and riser contact** shows two reported regions for the reference setup. The rotation band is a warning for the selected tilt. It appears above +90° and below −90°, with the sign reversed between the two. At either end of travel, the risk intervals are approximate. No interpolation or clearance calculation is made. The examples restore both manual joints to their reference positions. Any other manual joint setting clears the band and reports unknown clearance.
+
 — Astra Cody

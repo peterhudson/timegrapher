@@ -43,6 +43,7 @@ for(const n of [6,10,8,12,16]){
   await settle();
   frames.push(Date.now()-begin);
   const [r,t,code]=await page.evaluate(()=>[+$('r').value,+$('t').value,$('step').textContent]);
+  assert.equal(await page.locator('#rule').getAttribute('data-level'),'standard');
   assert.ok(Math.abs(r)<=180&&Math.abs(t)<=90);assert.equal(code,(i+1)+' of '+n);
   if(n<=10&&n!==8&&i<2){assert.equal(r,90);assert.equal(t,i===0?90:-90)}
   else{
@@ -55,6 +56,30 @@ for(const n of [6,10,8,12,16]){
  await page.locator('#prev').click();await settle();assert.equal(await page.locator('#step').innerText(),n+' of '+n);
 }
 console.log('Clicks including browser overhead',frames.length,frames.sort((a,b)=>a-b)[26],Math.max(...frames));
+const showContact=async(selector,r,t)=>{
+ await page.locator(selector).click();await settle();
+ assert.deepEqual(await page.evaluate(()=>[+$('r').value,+$('t').value,$('rule').dataset.level]),[r,t,'risk']);
+};
+await page.locator('#observations summary').click();
+await showContact('#topSample',-30,100);await showContact('#bottomSample',30,-100);
+const cases=await page.evaluate(()=>{
+ const levels=[];
+ function set(key,value){$(key).value=value;$(key).dispatchEvent(new Event('input'))}
+ for(const sign of [1,-1]){
+  for(const [t,r] of [[90,-30],[90.5,-50],[100,-10],[95,-30],[100,-50.5],[100,-9.5],[100,30],[100,200],[100,-200]]){
+   set('t',sign*t);set('r',sign*r);
+   levels.push($('rule').dataset.level);
+  }
+ }
+ set('tube',30);levels.push($('rule').dataset.level);
+ set('tube',0);set('crad',30);levels.push($('rule').dataset.level);
+ set('crad',0);set('t',0);set('r',0);
+ return levels;
+});
+const expected=['standard','risk','risk','risk','outside','outside','outside','outside','outside'];
+assert.deepEqual(cases,[...expected,...expected,'custom','custom']);
+console.log('Both contact examples and 20 boundary, sign and joint cases passed');
+await page.locator('#observations summary').click();await settle();
 await page.locator('#back').click();await page.locator('#plus').click();
 await page.evaluate(()=>{for(let i=-100;i<=100;i++){$('r').value=i;$('r').dispatchEvent(new Event('input'))}});
 await settle();assert.equal(await page.locator('#r').inputValue(),'100');

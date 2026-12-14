@@ -68,6 +68,13 @@ footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 20px;ma
 button:disabled{cursor:default}
 #referenceNote{flex-wrap:wrap;font-size:13px;color:var(--muted);padding:0 16px 13px}
 #orange{color:#a64105}
+#rule[data-level=outside],#rule[data-level=custom]{background:#fff6e3;color:#74430c;border-color:#e7c67b}
+#rule[data-level=risk]{background:#fff0eb;color:#8a2b17;border-color:#e3a48f}
+#zone{height:4px;margin:-3px 8px 0;background:#ecf0ef;border-radius:4px;overflow:hidden}
+#zone div{height:100%;background:#bb4326}
+#samples{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}
+#samples button{font-size:13px;padding:5px 3px;min-height:34px}
+#positions details p{font-size:13px;color:var(--muted);margin:7px 0}
 @media(max-width:400px){.view button{padding:5px 7px}.view .row{gap:5px}}
 </style>
 <main>
@@ -106,9 +113,14 @@ button:disabled{cursor:default}
 <div class="nav"><button id="prev">← Previous</button><span id="step" aria-live="polite"></span><button id="next" class="primary">Next →</button></div>
 <hr>
 <div class="bar"><h2>Angles from 6 down</h2></div>
-<div class="axis"><label class="bar" for="r">Rotation <output id="ro">0°</output></label><input id="r" type="range" min="-200" max="200" step="0.5" value="0"></div>
+<div class="axis"><label class="bar" for="r">Rotation <output id="ro">0°</output></label><input id="r" type="range" min="-200" max="200" step="0.5" value="0"><div id="zone" aria-hidden="true"><div hidden></div></div></div>
 <div class="axis"><label class="bar" for="t">Tilt <output id="to">0°</output></label><input id="t" type="range" min="-100" max="100" step="0.5" value="0"></div>
-<div class="state" id="rule"><strong>Pose preview only</strong>Angles are measured from 6 down. The sliders span ±200° rotation and ±100° tilt. They show no motion route or hardware clearance.</div>
+<div class="state" id="rule" role="status"><strong id="level"></strong><span id="explain"></span></div>
+<details id="observations"><summary>Cradle and riser contact</summary>
+<p>On the reference stand, contact was seen around −50° to −10° rotation at +100° tilt. At −100° tilt the risk is around +10° to +50° rotation. The exact edges are unknown.</p>
+<p>Preview the middle of each region with the reference joints.</p>
+<div id="samples"><button id="topSample">−30° / +100°</button><button id="bottomSample">+30° / −100°</button></div>
+</details>
 <details><summary>Manual joints</summary>
 <div class="axis"><label class="bar" for="tube">Silver tube <output id="tubeo"></output></label><input type="range" id="tube" min="0" max="270" value="0"></div>
 <div class="axis"><label class="bar" for="crad">Cradle <output id="crado"></output></label><input type="range" id="crad" min="0" max="90" value="0"></div>
@@ -203,8 +215,40 @@ function render(fine=false){
 function refresh(){
  render(false);clearTimeout(redraw);redraw=setTimeout(()=>render(true),155);
 }
+// Observations from the reference stand. No inference about the path,
+// the exact onset of contact or any other build of the stand.
+function describePose(){
+ const {r,t,tube,crad}=pose;
+ const outside=Math.abs(t)>90;
+ const [low,high]=t>0?[-50,-10]:[10,50];
+ const band=$('zone').firstElementChild;
+ band.hidden=!outside||!!(tube||crad);
+ if(!band.hidden){
+  const min=+$('r').min,span=+$('r').max-min;
+  band.style.marginLeft=(low-min)*100/span+'%';
+  band.style.width=(high-low)*100/span+'%';
+ }
+ const show=(level,heading,description)=>{
+  if($('level').textContent===heading && $('explain').textContent===description)return;
+  $('rule').dataset.level=level;
+  $('level').textContent=heading;
+  $('explain').textContent=description;
+ };
+ if(tube||crad)return show('custom','Manual joints changed','The contact observations apply only to the reference setup. Clearance here is unknown.');
+ if(!outside)return show('standard','Standard tilt range','All position tests fit within ±90° tilt. This preview shows individual poses only. A move needs a separate path check.');
+ const angles=textAngle(low)+' to '+textAngle(high);
+ if(r>=low&&r<=high)return show('risk','Cradle contact risk','At '+textAngle(Math.sign(t)*100)+' tilt the cradle can hit the riser around '+angles+' rotation. The exact onset is unknown.');
+ show('outside','Beyond standard tilt','Clearance beyond ±90° is uncertain. The marked rotation band around '+angles+' indicates a contact risk near '+textAngle(Math.sign(t)*100)+' tilt.');
+}
+function contactExample(r,t){
+ Object.assign(pose,{r,t,tube:0,crad:0});
+ index=-1;focusName='Contact risk';sync();
+}
+$('topSample').onclick=()=>contactExample(-30,100);
+$('bottomSample').onclick=()=>contactExample(30,-100);
 function sync(){
  revision++;
+ if(!atStart)describePose();
  for(const k of axes){$(k).value=pose[k];$(k+'o').textContent=textAngle(pose[k]);}
  $('step').textContent=index<0?'Choose a stop':(index+1)+' of '+items.length;
  [...$('stops').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===index));
