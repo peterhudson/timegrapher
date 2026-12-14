@@ -979,7 +979,14 @@ impl Recorder {
         before: impl FnMut(SaveStep, &Path) -> io::Result<()>,
     ) -> io::Result<PathBuf> {
         let copy = self
-            .begin_save_ending(parent, calibre, result, required_files, SaveMode::Final)?
+            .begin_save_ending(
+                parent,
+                calibre,
+                result,
+                required_files,
+                SaveMode::Final,
+                |_| {},
+            )?
             .write_using(before)?;
         self.note_saved(&copy);
         Ok(copy.dir)
@@ -1005,7 +1012,7 @@ impl Recorder {
         } else {
             SaveMode::Final
         };
-        self.begin_save_ending(parent, calibre, result, required_files, mode)
+        self.begin_save_ending(parent, calibre, result, required_files, mode, |_| {})
     }
 
     /// [`Recorder::begin_save`] for a take whose copy is kept up to date
@@ -1021,7 +1028,14 @@ impl Recorder {
         result: Option<&serde_json::Value>,
         required_files: &[(&str, &[u8])],
     ) -> io::Result<PendingSave> {
-        self.begin_save_ending(parent, calibre, result, required_files, SaveMode::Stream)
+        self.begin_save_ending(
+            parent,
+            calibre,
+            result,
+            required_files,
+            SaveMode::Stream,
+            |_| {},
+        )
     }
 
     /// Refuse a save of this recording with `required_files` beside it:
@@ -1062,6 +1076,7 @@ impl Recorder {
         result: Option<&serde_json::Value>,
         required_files: &[(&str, &[u8])],
         mode: SaveMode,
+        before_snapshot: impl FnOnce(&mut Self),
     ) -> io::Result<PendingSave> {
         self.check_save(required_files)?;
         // The copy's clock log ends where its sound does.
@@ -1132,6 +1147,7 @@ impl Recorder {
                 .iter()
                 .map(|&(n, b)| (n.to_string(), b.to_vec())),
         );
+        before_snapshot(self);
         let live = plan_claim.as_ref().map(|_| self.live.clone());
         if let Some(live) = &live {
             for f in &files {

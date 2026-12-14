@@ -373,3 +373,100 @@ fn a_replaced_record_in_the_private_backup_survives_cleanup() {
     assert!(fs::read(record).unwrap() == foreign);
     reopen_at(&cut, 6, 48000);
 }
+
+#[test]
+fn stop_retry_accepts_only_the_writers_own_conversion_during_snapshot() {
+    for change in [
+        "converted",
+        "missing",
+        "foreign WAV",
+        "foreign FLAC",
+        "foreign handle",
+    ] {
+        retry_during_conversion(change);
+    }
+}
+
+fn retry_during_conversion(change: &str) {
+    let (cut, mut r) = Cut::streamed("retry-conversion");
+    let watch = cut.take.parent().unwrap();
+    let files = [(take::MANIFEST, cut.manifest.as_bytes())];
+    let other = r
+        .begin_save(&cut.root.join("export"), "", None, &files)
+        .unwrap()
+        .write()
+        .unwrap();
+    r.note_saved(&other);
+    r.write(&block(6, 0.1)).unwrap();
+    let (send, recv) = std::sync::mpsc::channel();
+    r.hold_flac = Some(recv);
+    r.pause().unwrap();
+    let old = cut.bytes();
+    let mut injected = false;
+    let failed = r
+        .begin_save(watch, "", None, &files)
+        .unwrap()
+        .write_using(|step, to| {
+            if step == SaveStep::Install && to == cut.take.join(take::RECORD) {
+                injected = true;
+                return Err(io::Error::other("failed stop"));
+            }
+            Ok(())
+        });
+    assert!(injected && failed.is_err() && old == cut.bytes());
+    assert!(in_use(&cut.take) && in_use(&other.dir));
+    let wav = r.dir().join("audio-001.wav");
+    let flac = wav.with_extension("flac");
+    let original = File::open(&wav).unwrap();
+    let aside = cut.root.join("aside");
+    let moved = cut.root.join("unrelated");
+    let mut unrelated = None;
+    if change == "foreign handle" {
+        unrelated = Some(exchange(&wav, &aside));
+    }
+    let retry = r.begin_save_ending(watch, "", None, &files, SaveMode::Final, |rec| {
+        match change {
+            "missing" => fs::rename(&wav, &aside).unwrap(),
+            "foreign WAV" => unrelated = Some(exchange(&wav, &aside)),
+            "foreign handle" => {
+                fs::rename(&wav, &moved).unwrap();
+                fs::rename(&aside, &wav).unwrap();
+            }
+            _ => {}
+        }
+        send.send(()).unwrap();
+        rec.reap(true);
+        if change == "foreign FLAC" {
+            unrelated = Some(exchange(&flac, &aside));
+        }
+    });
+    let pending = if change == "converted" {
+        assert!(flac.is_file() && !wav.exists());
+        retry.unwrap()
+    } else {
+        assert!(retry.is_err(), "{change}");
+        assert!(old == cut.bytes() && in_use(&cut.take) && in_use(&other.dir));
+        let path = match change {
+            "foreign FLAC" => &flac,
+            "foreign handle" => &moved,
+            _ => &wav,
+        };
+        if let Some(bytes) = unrelated {
+            assert!(fs::read(path).unwrap() == bytes);
+        }
+        if change != "foreign handle" {
+            if change != "missing" {
+                fs::rename(path, &moved).unwrap();
+            }
+            fs::rename(&aside, path).unwrap();
+        }
+        r.begin_save(watch, "", None, &files).unwrap()
+    };
+    let done = pending.write().unwrap();
+    assert!(in_use(&cut.take) && in_use(&other.dir));
+    r.note_saved(&done);
+    assert!(!in_use(&cut.take) && !in_use(&other.dir));
+    let saved = cut.take.join("audio-001.flac");
+    assert_eq!(crate::audio::info(&saved).unwrap().frames, Some(48000));
+    assert!(crate::flac::same_samples_file(&original, &saved).unwrap());
+}
