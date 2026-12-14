@@ -453,18 +453,33 @@ impl TimegrapherApp {
         !self.bench.keeping.after_save.is_empty() || self.bench.keeping.saving.is_some()
     }
 
+    /// The plan owns the Run Down through its final watch save.
+    fn plan_run_down(&self) -> bool {
+        matches!(
+            self.bench
+                .test
+                .plan_run
+                .as_ref()
+                .and_then(|r| r.doing.as_ref()),
+            Some(Doing::RunDown { .. })
+        )
+    }
+
     /// An active Run Down belongs to its plan even if Save As has
     /// recently made another copy outside the watch.
     pub(super) fn active_run_down(&self) -> bool {
-        self.reserve_running()
-            && matches!(
-                self.bench
-                    .test
-                    .plan_run
-                    .as_ref()
-                    .and_then(|r| r.doing.as_ref()),
-                Some(Doing::RunDown { .. })
-            )
+        self.reserve_running() && self.plan_run_down()
+    }
+
+    /// The watch's writer has finished. Before a queued change can
+    /// clear the take, note either the watch's own stop or Stop Plan.
+    /// A test begun by hand must never start a waiting plan step.
+    pub(super) fn plan_run_down_saved(&mut self) {
+        if self.plan_run_down() {
+            self.plan_tick();
+        } else {
+            self.finish_stop();
+        }
     }
 
     /// The position step `i` holds, as the app names it.
@@ -722,7 +737,7 @@ impl TimegrapherApp {
     }
 
     /// Stop Plan noted in the run once the take under way is kept.
-    pub(super) fn finish_stop(&mut self) {
+    fn finish_stop(&mut self) {
         let moving =
             (self.bench.test.plan_run.as_ref()).is_some_and(|r| self.moving_holds(&r.path));
         if self.running() || self.plan_saving() || moving {

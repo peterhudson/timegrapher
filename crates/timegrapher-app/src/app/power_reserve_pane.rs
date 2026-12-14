@@ -913,7 +913,7 @@ impl TimegrapherApp {
         self.bench.keeping.reserve_save = None;
         let later = std::mem::take(&mut self.bench.keeping.after_save);
         self.reserve_saved();
-        self.finish_stop();
+        self.plan_run_down_saved();
         self.bench.keeping.after_save = later;
     }
 

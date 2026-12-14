@@ -1265,6 +1265,44 @@ fn a_run_down_watch_change_waits_for_the_plan_to_record_its_take() {
     assert!(watch.join(core_reserve::FILE).is_file());
 }
 
+/// A watch that stopped on its own ended the step, without Stop Plan.
+/// No Watch can wait on its final save even without a live Save As.
+#[test]
+fn a_run_down_watch_stopping_naturally_keeps_its_take_before_no_watch() {
+    let mut b = bench("natural-no-watch", &[run_down_only()]);
+    b.app.bench.test.reserve_keep_sound = true;
+    b.app.start_plan_at(T0);
+    b.until(T0, "the run-down began", |a| a.reserve_running());
+    let log = store::run_path(&b.watch_dir, b.run().id()).unwrap();
+    let now = T0 + 720.0;
+    CLOCK.with(|c| c.set(Some(now)));
+    hear_run(&mut b, 20, 700, now);
+    assert!(!b.app.running() && !b.app.reserve_running());
+    assert_eq!(
+        b.app.bench.test.reserve.as_ref().unwrap().ending,
+        Some(Ending::Stopped)
+    );
+    assert!(b.app.plan_saving() && b.run().steps[0].ended.is_none());
+    let watch = b.app.bench.keeping.saving.as_ref().unwrap().dest.clone();
+    b.app.line_pick(None, false);
+    assert!(b.app.open_watch().is_some());
+    b.until_within(now, "the queued No Watch ran", 120, |a| {
+        a.open_watch().is_none()
+    });
+    let kept = store::load_run(&log).unwrap();
+    assert!(kept.stopped.is_none(), "the run ended without Stop Plan");
+    assert_eq!(kept.steps[0].ended, Some(utc_of(now)));
+    assert_eq!(
+        kept.steps[0].take.as_deref(),
+        watch.file_name().unwrap().to_str()
+    );
+    let text = std::fs::read_to_string(watch.join(core_reserve::FILE)).unwrap();
+    assert_eq!(
+        core_reserve::Results::from_json(&text).unwrap().ending,
+        Ending::Stopped
+    );
+}
+
 #[derive(PartialEq)]
 enum LeaveRun {
     Tab,
