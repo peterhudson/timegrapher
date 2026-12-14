@@ -56,9 +56,8 @@ pub(super) struct Keeping {
     pub(super) close_after_save: bool,
     /// What was asked while a take's save into its folder was written.
     pub(super) after_save: Vec<take_io::AfterSave>,
-    /// The ended Power Reserve Test's destination and start minute.
-    /// Close keeps this save even when it drops the other queued asks.
-    pub(super) reserve_save: Option<(PathBuf, String)>,
+    /// The ended Power Reserve Test's save, until the watch write succeeds.
+    pub(super) reserve_save: Option<power_reserve_pane::ReserveSave>,
     /// Kept as its analysis alone: the 2 s profiles in its sound's place.
     pub(super) no_sound: Option<Vec<analysis_take::StretchProfiles>>,
     /// Where this session's analysis was last kept without its sound, and

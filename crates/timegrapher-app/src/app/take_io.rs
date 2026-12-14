@@ -733,7 +733,11 @@ impl TimegrapherApp {
     /// question. The first time, Save… saves into the watch picked in the
     /// Watches view, else asks where.
     pub(super) fn save_again(&mut self) {
-        self.save_again_as(Streamed::No);
+        // Retry the watch's own take, even if the most recent successful
+        // copy was a live Save As outside the watch.
+        if !self.retry_reserve_now() {
+            self.save_again_as(Streamed::No);
+        }
     }
 
     /// [`TimegrapherApp::save_again`], or a save of a take recording into
@@ -767,7 +771,7 @@ impl TimegrapherApp {
     /// folder is named at its first save, and a take kept live may go on
     /// into others; it is never renamed under a sync tool (Felix on
     /// #1980). Its positions are in its session file and its row.
-    fn save_into_watch(&mut self, takes: &Path, streamed: Streamed) {
+    pub(super) fn save_into_watch(&mut self, takes: &Path, streamed: Streamed) {
         let test = self.reserve_is_test();
         let Some(r) = self.bench.session.recorder.as_mut() else {
             return;
@@ -981,12 +985,14 @@ impl TimegrapherApp {
     }
 
     /// Wait for the save being written, if there is one, and say how it
-    /// went.
-    pub(super) fn wait_for_save(&mut self) {
+    /// went. True for a successful copy to the requested destination.
+    pub(super) fn wait_for_save(&mut self) -> bool {
         let Some(s) = self.bench.keeping.saving.take() else {
-            return;
+            return false;
         };
-        match s.thread.join() {
+        let result = s.thread.join();
+        let written = matches!(&result, Ok(Ok(copy)) if copy.dir == s.dest);
+        match result {
             Ok(Ok(copy)) => {
                 if let Some(r) = self.bench.session.recorder.as_mut() {
                     r.note_saved(&copy);
@@ -1020,6 +1026,8 @@ impl TimegrapherApp {
             Ok(Err(e)) => self.save_failed(s.streamed, &s.dest, e.to_string()),
             Err(_) => self.save_failed(s.streamed, &s.dest, "it stopped part way".into()),
         }
+        self.reserve_write_done(&s.dest, written);
+        written
     }
 
     /// Settings > General > Run After Saving a Take, on the take saved in
@@ -1041,6 +1049,12 @@ impl TimegrapherApp {
         while self.bench.keeping.saving.is_none() && !self.bench.keeping.after_save.is_empty() {
             let mut rest = std::mem::take(&mut self.bench.keeping.after_save);
             rest.remove(0)(self);
+            if self.reserve_write_failed().is_some() {
+                // The watch save could not even start. Its retry goes
+                // first, and waits for Save Again or the next minute.
+                self.bench.keeping.after_save.append(&mut rest);
+                break;
+            }
             rest.append(&mut self.bench.keeping.after_save);
             self.bench.keeping.after_save = rest;
         }

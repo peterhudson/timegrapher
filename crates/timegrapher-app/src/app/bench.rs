@@ -376,7 +376,12 @@ impl TimegrapherApp {
         self.poll_stop_read();
         // Asks waiting on a save go ahead on the window's frame, never on
         // the listening thread, which takes the sound in too.
-        self.run_after_save();
+        if self
+            .reserve_write_failed()
+            .is_none_or(|at| at.elapsed() >= STREAM_RETRY)
+        {
+            self.run_after_save();
+        }
         self.reserve_saved();
         self.poll_take_keep();
         self.poll_take_add();
@@ -411,27 +416,33 @@ impl TimegrapherApp {
         self.bench.test.stand = None;
         // A take recording into its folder takes its last seconds too.
         let streamed = self.streams();
+        let interrupted = streamed && self.active_run_down();
+        let ending_reserve = self.bench.keeping.reserve_save.is_some();
         self.stop();
         // A save being written finishes first: quitting part way would
         // leave half a take, and the sound it copies is let go below.
         self.wait_for_save();
         // Asks waiting on it are let go, but a Stop's save is made below.
         let asked = !std::mem::take(&mut self.bench.keeping.after_save).is_empty();
-        if self.bench.keeping.reserve_save.is_some() {
-            // Save Again can now point to a live Save As outside the watch.
+        if interrupted {
+            // Quit without Stop Plan: update the watch's checkpoint,
+            // leaving its step open, even after a live Save As.
+            if let Some(takes) = self.watch_takes_dir() {
+                self.save_into_watch(&takes, Streamed::Yes);
+            }
+        } else if self.bench.keeping.reserve_save.is_some() {
             self.save_ended_reserve();
-        } else if (streamed || asked) && self.kept_take() {
+        } else if !ending_reserve && (streamed || asked) && self.kept_take() {
             self.save_again();
         }
-        self.wait_for_save();
-        // No more frames to note Stop Plan after the watch's save.
-        if self.reserve_is_test() {
-            self.finish_stop();
-        }
+        let written = self.wait_for_save();
         // Sound the user hasn't been asked about is kept for the next start to
         // offer back: on macOS, Cmd+Q and Quit in the app menu or the Dock
         // quit without the window's close being asked first, uncancellable.
-        if self.exit_keeps(answered) {
+        if self.bench.keeping.reserve_save.is_some()
+            || interrupted && !written
+            || self.exit_keeps(answered)
+        {
             self.bench.session.keep_recording();
         } else {
             self.take_thrown_away();

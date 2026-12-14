@@ -453,6 +453,20 @@ impl TimegrapherApp {
         !self.bench.keeping.after_save.is_empty() || self.bench.keeping.saving.is_some()
     }
 
+    /// An active Run Down belongs to its plan even if Save As has
+    /// recently made another copy outside the watch.
+    pub(super) fn active_run_down(&self) -> bool {
+        self.reserve_running()
+            && matches!(
+                self.bench
+                    .test
+                    .plan_run
+                    .as_ref()
+                    .and_then(|r| r.doing.as_ref()),
+                Some(Doing::RunDown { .. })
+            )
+    }
+
     /// The position step `i` holds, as the app names it.
     fn plan_held(&self, i: usize) -> Option<Position> {
         let r = self.bench.test.plan_run.as_ref()?;

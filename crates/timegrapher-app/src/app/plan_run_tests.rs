@@ -1175,6 +1175,178 @@ fn quitting_keeps_the_stopped_run_down_after_a_failed_save_as() {
     close_during_run_down_save_as("quit-during-failed-save-as", true, false);
 }
 
+/// A successful live export is no proof that the final write into the
+/// watch succeeded. Keep trying that watch or keep the sound at Close.
+fn refused_run_down_watch_save(tag: &str, close: bool) {
+    use timegrapher_core::recorder::{in_use, sound_on_disk_s};
+    let (mut b, watch, dest, release) = run_down_saving_as(tag, false);
+    let log = store::run_path(&b.watch_dir, b.run().id()).unwrap();
+    let live = b
+        .app
+        .bench
+        .session
+        .recorder
+        .as_ref()
+        .unwrap()
+        .dir()
+        .to_path_buf();
+    let blocked = watch.join(core_reserve::FILE);
+    std::fs::create_dir(&blocked).unwrap();
+    let stop = T0 + 18.0;
+    b.app.stop_plan_at(stop);
+    release.send(()).unwrap();
+    if close {
+        b.app.bench_exit(true);
+        assert_eq!(
+            sound_on_disk_s(&live),
+            Some(18.0),
+            "last second recoverable"
+        );
+        assert!(!in_use(&watch) && !in_use(&live));
+        assert!(store::load_run(&log).unwrap().stopped.is_none());
+    } else {
+        b.app.wait_for_save();
+        b.app.run_after_save();
+        b.app.wait_for_save();
+        b.app.poll();
+        assert!(b.app.message.as_ref().is_some_and(|m| m.1));
+        assert!(b.app.bench.test.reserve.as_ref().unwrap().saved.is_none());
+        assert!(store::load_run(&log).unwrap().stopped.is_none());
+        assert!(b.app.plan_saving(), "still owes the watch its take");
+        std::fs::remove_dir(&blocked).unwrap();
+        b.app.save_again();
+        b.until(stop + 1.0, "the watch saved on retry", |a| !a.plan_saving());
+        let kept = store::load_run(&log).unwrap();
+        assert_eq!(kept.stopped, Some(utc_of(stop)));
+        assert_eq!(
+            kept.steps[0].take.as_deref(),
+            watch.file_name().unwrap().to_str()
+        );
+        assert_eq!(sound_on_disk_s(&watch), Some(18.0));
+        assert!(watch.join(core_reserve::FILE).is_file());
+        assert_eq!(
+            b.app.bench.test.reserve.as_ref().unwrap().saved.as_deref(),
+            Some(watch.as_path())
+        );
+        assert!(!in_use(&watch));
+    }
+    assert_eq!(sound_on_disk_s(&dest), Some(17.0));
+    assert!(!dest.join(core_reserve::FILE).exists());
+}
+
+#[test]
+fn a_run_down_watch_write_failure_leaves_save_again_pointing_to_the_watch() {
+    refused_run_down_watch_save("retry-watch", false);
+}
+
+#[test]
+fn a_run_down_watch_write_failure_at_close_keeps_the_last_second_for_recovery() {
+    refused_run_down_watch_save("refused-close", true);
+}
+
+#[test]
+fn a_run_down_watch_change_waits_for_the_plan_to_record_its_take() {
+    let (mut b, watch, _, release) = run_down_saving_as("queued-no-watch", false);
+    let log = store::run_path(&b.watch_dir, b.run().id()).unwrap();
+    let stop = T0 + 18.0;
+    b.app.stop_plan_at(stop);
+    b.app.line_pick(None, false);
+    assert!(b.app.open_watch().is_some());
+    release.send(()).unwrap();
+    b.until(stop + 1.0, "the queued No Watch ran", |a| {
+        a.open_watch().is_none()
+    });
+    let kept = store::load_run(&log).unwrap();
+    assert_eq!(kept.stopped, Some(utc_of(stop)));
+    assert_eq!(
+        kept.steps[0].take.as_deref(),
+        watch.file_name().unwrap().to_str()
+    );
+    assert!(watch.join(core_reserve::FILE).is_file());
+}
+
+#[derive(PartialEq)]
+enum LeaveRun {
+    Tab,
+    Quit,
+    Window,
+}
+
+fn close_listening_run_down(tag: &str, leave: LeaveRun) {
+    use timegrapher_core::recorder::{in_use, sound_on_disk_s};
+    use timegrapher_core::take::RECORD;
+
+    let (mut b, watch, dest, release) = run_down_saving_as(tag, false);
+    let log = store::run_path(&b.watch_dir, b.run().id()).unwrap();
+    release.send(()).unwrap();
+    b.app.wait_for_save();
+    assert_eq!(b.app.bench.session.saved_to(), Some(dest.as_path()));
+    assert!(b.app.reserve_running() && b.app.streams());
+    let stop = T0 + 18.0;
+    CLOCK.with(|c| c.set(Some(stop)));
+    if leave == LeaveRun::Tab {
+        b.app.add_station();
+        b.app.add_bench(1).unwrap();
+        b.app.close_tab(0);
+        assert_eq!(b.app.confirm, Some(Confirm::CloseBench));
+        b.app.confirm = None;
+        b.app.close_bench_now(false);
+        assert_eq!(b.app.bench_count(), 1);
+    } else {
+        if leave == LeaveRun::Window {
+            let mut input = egui::RawInput::default();
+            input
+                .viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default()
+                .events
+                .push(egui::ViewportEvent::Close);
+            let ctx = egui::Context::default();
+            let _ = ctx.run(input, |ctx| b.app.close_requests(ctx));
+            assert!(
+                b.app.reserve_running(),
+                "a window close did not press Stop Plan"
+            );
+        }
+        b.app.bench_exit(false);
+    }
+    assert_eq!(sound_on_disk_s(&dest), Some(17.0));
+    assert_eq!(sound_on_disk_s(&watch), Some(18.0));
+    assert!(!dest.join(core_reserve::FILE).exists());
+    assert!(!in_use(&watch) && !in_use(&dest));
+    let kept = store::load_run(&log).unwrap();
+    let record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(watch.join(RECORD)).unwrap()).unwrap();
+    if leave == LeaveRun::Tab {
+        assert_eq!(kept.stopped, Some(utc_of(stop)));
+        assert_eq!(
+            kept.steps[0].take.as_deref(),
+            watch.file_name().unwrap().to_str()
+        );
+        assert!(watch.join(core_reserve::FILE).is_file());
+        assert!(record.get("plan_checkpoint").is_none());
+    } else {
+        assert!(kept.stopped.is_none() && kept.steps[0].ended.is_none());
+        assert!(!watch.join(core_reserve::FILE).exists());
+        assert_eq!(record["plan_checkpoint"]["frame"], 18 * 48_000);
+    }
+}
+
+#[test]
+fn a_run_down_watch_take_survives_stop_and_close_on_its_active_tab() {
+    close_listening_run_down("active-close", LeaveRun::Tab);
+}
+
+#[test]
+fn a_run_down_watch_take_at_quit_is_an_interruption_without_stop_plan() {
+    close_listening_run_down("active-quit", LeaveRun::Quit);
+}
+
+#[test]
+fn a_run_down_watch_take_at_window_close_is_an_interruption_too() {
+    close_listening_run_down("active-window", LeaveRun::Window);
+}
+
 /// A plan whose one step is a run-down turned through the six.
 fn run_down_only() -> Plan {
     Plan {

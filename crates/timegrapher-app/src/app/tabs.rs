@@ -602,6 +602,10 @@ impl TimegrapherApp {
         }
         let i = self.shown_at;
         let name = self.tab_name(i);
+        // Stop and Close is an explicit stop. Quitting the app isn't.
+        if !answered && self.active_run_down() {
+            self.stop_plan();
+        }
         self.bench_exit(answered);
         // The station keeps what was picked on its bench: its layout and
         // its microphone, so neither falls back when the tab goes. A

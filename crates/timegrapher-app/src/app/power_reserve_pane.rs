@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// The destination for an ended test. A live Save As can finish while
+/// the watch's copy waits. Only the final writer confirms the save.
+pub(super) struct ReserveSave {
+    takes: PathBuf,
+    started: String,
+    writing: Option<PathBuf>,
+    failed: Option<Instant>,
+}
+
 /// The Power Reserve pane's Info button (#1528).
 const RESERVE_INFO_HINT: &str = "Info: the run in full, where its take is kept, the beats' \
      pauses and what the grey cells mean.";
@@ -781,13 +790,24 @@ impl TimegrapherApp {
     /// How long until the next try at results whose write failed, for
     /// the window to draw then on its own.
     pub(super) fn reserve_retry_in(&self) -> Option<std::time::Duration> {
-        let (_, at) = self.bench.test.reserve.as_ref()?.unwritten.as_ref()?;
+        let at = self.reserve_write_failed().or_else(|| {
+            self.bench
+                .test
+                .reserve
+                .as_ref()?
+                .unwritten
+                .as_ref()
+                .map(|(_, at)| *at)
+        })?;
         Some(STREAM_RETRY.saturating_sub(at.elapsed()))
     }
 
     /// Save the ended Power Reserve Test's take, with its results, into
     /// the picked watch's takes or Unsorted.
     pub(super) fn save_reserve(&mut self) {
+        if self.retry_reserve_now() {
+            return;
+        }
         let Some((takes, started)) = self.reserve_take_start() else {
             return;
         };
@@ -798,7 +818,12 @@ impl TimegrapherApp {
         // A live Save As is a copy of the sound before the stop. Its
         // reply can change Save Again's destination. Give the watch's
         // own save first turn, even ahead of a queued change of take.
-        self.bench.keeping.reserve_save = Some((takes, started));
+        self.bench.keeping.reserve_save = Some(ReserveSave {
+            takes,
+            started,
+            writing: None,
+            failed: None,
+        });
         if self.saving_asked() || !self.bench.keeping.after_save.is_empty() {
             self.bench
                 .keeping
@@ -809,24 +834,87 @@ impl TimegrapherApp {
         self.save_ended_reserve();
     }
 
-    /// Start the final watch save once, from a frame or at Close.
+    /// Start or retry the final watch save, from a frame or at Close.
     pub(super) fn save_ended_reserve(&mut self) {
-        let Some((takes, started)) = self.bench.keeping.reserve_save.take() else {
+        let Some(mut save) = self.bench.keeping.reserve_save.take() else {
             return;
         };
-        let name = library::power_reserve_take_name(&started);
+        let name = library::power_reserve_take_name(&save.started);
         // Its folder is made as it is named, so no other take started
         // this minute is given it (#1862).
         if let Some(r) = self.bench.session.recorder.as_mut() {
-            if let Err(e) = r.claim_first_copy(&takes, &name) {
-                return self.error(format!("The test's take couldn't be kept: {e}"));
+            match r.claim_first_copy(&save.takes, &name) {
+                Err(e) => self.error(format!("The test's take couldn't be kept: {e}")),
+                Ok(_) => self.save_into(&save.takes),
             }
         }
-        self.save_into(&takes);
+        save.writing = self
+            .bench
+            .keeping
+            .saving
+            .as_ref()
+            .filter(|s| s.streamed == Streamed::No && s.parent == save.takes)
+            .map(|s| s.dest.clone());
+        let started = save.writing.is_some();
+        save.failed = None;
         if let Some(t) = self.bench.test.reserve.as_mut() {
-            t.saving = self.bench.keeping.saving.is_some();
+            t.saving = started;
         }
+        self.bench.keeping.reserve_save = Some(save);
+        if !started {
+            self.queue_reserve_retry();
+        }
+    }
+
+    /// Leave the watch's save ahead of any deferred change of take.
+    /// The queue keeps the plan and the session in place until it succeeds.
+    fn queue_reserve_retry(&mut self) {
+        if let Some(save) = self.bench.keeping.reserve_save.as_mut() {
+            save.writing = None;
+            save.failed = Some(Instant::now());
+            if let Some(t) = self.bench.test.reserve.as_mut() {
+                t.saving = false;
+            }
+            self.bench
+                .keeping
+                .after_save
+                .insert(0, Box::new(Self::save_ended_reserve));
+        }
+    }
+
+    pub(super) fn reserve_write_failed(&self) -> Option<Instant> {
+        self.bench.keeping.reserve_save.as_ref()?.failed
+    }
+
+    /// Save Again can retry immediately, before the next timed try.
+    pub(super) fn retry_reserve_now(&mut self) -> bool {
+        if self.reserve_write_failed().is_none() {
+            return false;
+        }
+        self.run_after_save();
+        true
+    }
+
+    /// Only the reply from the watch's final writer counts. Note its
+    /// take on the run before a deferred pick can put this session away.
+    pub(super) fn reserve_write_done(&mut self, dest: &Path, written: bool) {
+        let writing = self
+            .bench
+            .keeping
+            .reserve_save
+            .as_ref()
+            .and_then(|save| save.writing.as_deref());
+        if writing != Some(dest) {
+            return;
+        }
+        if !written {
+            return self.queue_reserve_retry();
+        }
+        self.bench.keeping.reserve_save = None;
+        let later = std::mem::take(&mut self.bench.keeping.after_save);
         self.reserve_saved();
+        self.finish_stop();
+        self.bench.keeping.after_save = later;
     }
 
     /// Where the ended test's take goes: the picked watch's takes or
@@ -850,7 +938,7 @@ impl TimegrapherApp {
     /// Once the test's take is written: note where, and keep it as its
     /// analysis only if so picked.
     pub(super) fn reserve_saved(&mut self) {
-        if self.bench.keeping.saving.is_some() {
+        if self.bench.keeping.saving.is_some() || self.bench.keeping.reserve_save.is_some() {
             return;
         }
         let Some(t) = self.bench.test.reserve.as_mut().filter(|t| t.saving) else {

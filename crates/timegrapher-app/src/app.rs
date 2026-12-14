@@ -3038,6 +3038,8 @@ impl TimegrapherApp {
         if ctx.input(|i| i.viewport().close_requested())
             && self.library_moving.is_none()
             && self.streams()
+            // A Run Down interrupted by Quit keeps its checkpoint on exit.
+            && !self.active_run_down()
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.stop_listening();
