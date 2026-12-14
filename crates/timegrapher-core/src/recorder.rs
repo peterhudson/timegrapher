@@ -1129,6 +1129,7 @@ impl Recorder {
                 .take(SNAPSHOT_HEAD.min(metadata.len()))
                 .read_to_end(&mut head)?;
             files.push(PendingFile {
+                writer: None,
                 source,
                 len: metadata.len(),
                 head,
@@ -1187,6 +1188,7 @@ impl Recorder {
                 .take(SNAPSHOT_HEAD.min(len))
                 .read_to_end(&mut head)?;
             return Ok(PendingFile {
+                writer: self.live.writer(&source),
                 source,
                 len,
                 head,
@@ -1202,6 +1204,13 @@ impl Recorder {
         // An hour the copy holds alone is read from there (#2040), only
         // while it is still this take's, as checked (#2560).
         let here = self.released_at(name).is_none();
+        // Capture the writer before opening the path. The converter
+        // can finish between this open and validation of the full list.
+        let writer = if here {
+            self.live.writer(&self.dir.join(name))
+        } else {
+            None
+        };
         let (source, held, len) = match self.open_released(name) {
             Some(opened) => opened?,
             None => open_closed_hour(&self.dir.join(name))?,
@@ -1223,6 +1232,7 @@ impl Recorder {
             Some(claim.source(&source)?)
         };
         Ok(PendingFile {
+            writer,
             // Existing hours of a resumed take stay byte for byte as
             // they were, including the WAV open at the cut.
             as_flac: here && crate::flac::is_wav(&source),
@@ -1369,6 +1379,9 @@ pub struct PendingSave {
 
 #[derive(Debug)]
 struct PendingFile {
+    /// The recorder's writer at open, independent of whatever now
+    /// occupies the WAV name. Held only for the queued snapshot.
+    writer: Option<std::sync::Arc<File>>,
     source: PathBuf,
     /// Its length at the start of the save: no more is copied.
     len: u64,
@@ -1504,7 +1517,7 @@ impl PendingSave {
                     .ok_or_else(|| io::Error::other("missing plan recording segment"))?;
                 source.check(&f.source, held)?;
             } else if let Some(live) = &self.live {
-                live.recheck(f)?;
+                live.snapshot(f)?;
             }
         }
         Ok(())

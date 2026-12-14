@@ -5,10 +5,12 @@ use super::*;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+type Registry = BTreeMap<PathBuf, Arc<File>>;
+
 #[derive(Clone, Debug)]
 pub(super) struct LiveFiles {
     folder: Arc<File>,
-    files: Arc<Mutex<BTreeMap<PathBuf, File>>>,
+    files: Arc<Mutex<Registry>>,
 }
 
 impl LiveFiles {
@@ -22,12 +24,22 @@ impl LiveFiles {
     }
 
     pub(super) fn remember(&self, path: PathBuf, file: &File) -> io::Result<()> {
-        self.files.lock().unwrap().insert(path, file.try_clone()?);
+        self.files
+            .lock()
+            .unwrap()
+            .insert(path, Arc::new(file.try_clone()?));
         Ok(())
     }
 
+    pub(super) fn writer(&self, path: &Path) -> Option<Arc<File>> {
+        self.files.lock().unwrap().get(path).cloned()
+    }
+
     fn check(&self, path: &Path, file: &File) -> io::Result<()> {
-        let files = self.files.lock().unwrap();
+        self.check_locked(&self.files.lock().unwrap(), path, file)
+    }
+
+    fn check_locked(&self, files: &Registry, path: &Path, file: &File) -> io::Result<()> {
         let dir = path.parent().unwrap();
         check_folder(&self.folder, dir)?;
         let invalid = || io::Error::other("the live recording file changed");
@@ -48,7 +60,25 @@ impl LiveFiles {
         if is_sound(&f.source.file_name().unwrap_or_default().to_string_lossy())
             || f.source.ends_with(take::CLOCK_LOG)
         {
-            self.check(&f.source, file)?;
+            let files = self.files.lock().unwrap();
+            if crate::flac::is_wav(&f.source) && !files.contains_key(&f.source) {
+                // Only our converter can register this FLAC, and only
+                // after retiring the WAV. A missing name alone proves
+                // nothing about the handle opened by the save.
+                let writer = f
+                    .writer
+                    .as_ref()
+                    .ok_or_else(|| io::Error::other("unknown live WAV"))?;
+                if !same(writer, file)?
+                    || !matches!(fs::symlink_metadata(&f.source),Err(e) if e.kind()==io::ErrorKind::NotFound)
+                {
+                    return Err(io::Error::other("the retired WAV was replaced"));
+                }
+                let flac = crate::flac::flac_path(&f.source);
+                regular_file(&flac)?;
+                return self.check_locked(&files, &flac, &File::open(&flac)?);
+            }
+            self.check_locked(&files, &f.source, file)?;
         } else {
             regular_file(&f.source)?;
             if !same(file, &File::open(&f.source)?)? {
@@ -58,22 +88,11 @@ impl LiveFiles {
         Ok(())
     }
 
-    pub(super) fn recheck(&self, f: &PendingFile) -> io::Result<()> {
-        // A queued snapshot has already proved ownership of its open
-        // handle. The converter may have finished in the meantime.
-        match self.snapshot(f) {
-            Err(_) if crate::flac::is_wav(&f.source) && !f.source.try_exists()? => {
-                let flac = crate::flac::flac_path(&f.source);
-                self.check(&flac, &File::open(&flac)?)
-            }
-            result => result,
-        }
-    }
-
     pub(super) fn remove(&self, path: &Path) -> io::Result<()> {
-        self.check(path, &File::open(path)?)?;
+        let mut files = self.files.lock().unwrap();
+        self.check_locked(&files, path, &File::open(path)?)?;
         fs::remove_file(path)?;
-        self.files.lock().unwrap().remove(path);
+        files.remove(path);
         Ok(())
     }
 
@@ -94,13 +113,19 @@ impl LiveFiles {
         update
             .plan
             .install_file(name, &staged, &flac, &mut |_, _| Ok(()))?;
-        let out = File::open(&flac)?;
         sync_folder(dir)?;
+        // Publish the conversion and retire its source in the same
+        // critical section as snapshot validation. No encoding or
+        // syncing takes place under this lock.
+        let mut files = self.files.lock().unwrap();
+        self.check_locked(&files, wav, &source)?;
+        let out = File::open(&flac)?;
         if !update.plan.owns(name, &flac)? {
             return Err(io::Error::other("the converted FLAC was replaced"));
         }
-        self.remember(flac.clone(), &out)?;
-        self.remove(wav)?;
+        fs::remove_file(wav)?;
+        files.remove(wav);
+        files.insert(flac.clone(), Arc::new(out));
         Ok(flac)
     }
 }
