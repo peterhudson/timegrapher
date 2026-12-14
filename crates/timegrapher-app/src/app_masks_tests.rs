@@ -367,7 +367,7 @@ fn positions_painted_on_a_take_are_saved_to_it() {
     let want = format!(
         "# A hand-written note\nwatch = \"Test\"\nlift = 52.0\n\n{}\n{}\n{}\n\
          [[recording]]\nfile = \"other.wav\"\nposition = \"CD\"\n\n\
-         [[recorded]]\nposition = \"DU\"\n",
+         [[recorded]]\nposition = \"DU\"\nstart_s = 20.0\n",
         entry("DU", "start_s = 10.0\nend_s = 10.0\nsettle_s = 0.0", true),
         entry("CU", "start_s = 10.0\nend_s = 40.0\nsettle_s = 0.0", false),
         entry("DU", "start_s = 40.0\nsettle_s = 0.0", false),
@@ -403,7 +403,47 @@ fn positions_painted_on_a_take_are_saved_to_it() {
     let text = std::fs::read_to_string(base.join(MANIFEST)).unwrap();
     assert!(!text.contains("[[recorded]]"), "{text}");
     assert_eq!(text.matches("take.wav").count(), 1, "{text}");
+    let restored = reopened(&base.join("take.wav"));
+    assert_eq!(
+        restored.bench.session.stretches(),
+        [(0.0, Position::DialUp)]
+    );
+    assert_restored_dial_up(&restored, 20.0, 60.0);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+fn assert_restored_dial_up(app: &TimegrapherApp, start: f64, seconds: f64) {
+    let du = Position::DialUp;
+    assert_eq!(app.heard_as_read().0, [(du.core(), start, 80.0)]);
+    let table = app.free_table(&egui::Context::default()).unwrap();
+    assert_eq!(table.six.0.len(), 1);
+    assert_eq!(table.six.0[0].position, du.core());
+    assert_eq!(table.six.0[0].duration_s, seconds);
+}
+
+/// An older recorded layer without a start means zero seconds of Settle.
+#[test]
+fn a_recorded_layer_without_a_start_restores_the_whole_reading() {
+    let base = std::env::temp_dir().join(format!("tg-app-zero-settle-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(
+        base.join(MANIFEST),
+        "lift = 52.0\nsettle_s = 0.0\n\
+         [[recording]]\nfile = 'take.wav'\nposition = 'DU'\nend_s = 10.0\n\
+         [[recording]]\nfile = 'take.wav'\nposition = 'CU'\nstart_s = 10.0\nend_s = 40.0\n\
+         [[recording]]\nfile = 'take.wav'\nposition = 'DU'\nstart_s = 40.0\n\
+         [[recorded]]\nposition = 'DU'\n",
+    )
+    .unwrap();
+    let mut app = opened_recording(&base, "take.wav", 80.0);
+    app.remove_painting(20.0);
+    assert!(app.marks_unsaved());
+    app.save_marks();
+    assert!(!app.marks_unsaved());
+    let restored = reopened(&base.join("take.wav"));
+    assert!(restored.bench.session.settles().is_empty());
+    assert_restored_dial_up(&restored, 0.0, 80.0);
+    std::fs::remove_dir_all(base).unwrap();
 }
 
 /// A change of position dragged moves with its settling; painting to
