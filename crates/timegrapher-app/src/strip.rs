@@ -337,6 +337,8 @@ pub struct Extras<'a> {
     /// The last measurement can end before the sound on the strip.
     /// Position edits and their previews stop there.
     pub position_end: timegrapher_core::take::PositionEnd,
+    /// Newest beat of the whole take, even when looking back.
+    pub latest_beat: Option<f64>,
     /// Where painting with the Position Brush shows over the positions
     /// recorded: start and end. A right click on one in the track's lane
     /// takes the painting off.
@@ -1284,7 +1286,11 @@ impl Frame<'_> {
         self.hover(resp, input);
         if let Some(was) = drags.moving_change {
             let now = self.at(resp.interact_pointer_pos());
-            drags.change_now = now.map(|t| extras.position_end.through(t));
+            drags.change_now = now.map(|t| {
+                extras
+                    .position_end
+                    .edit_time(t, extras.latest_beat.unwrap_or(self.take_end))
+            });
             if resp.drag_stopped_by(egui::PointerButton::Primary) {
                 input.move_change = now.map(|t| (was, t));
                 ui.data_mut(|d| d.remove::<f64>(resp.id.with("change-edge")));
@@ -1418,13 +1424,10 @@ impl Frame<'_> {
         let drag = from
             .zip(self.at(resp.interact_pointer_pos()))
             .map(|(a, b)| (a.min(b), a.max(b)));
-        let painting_now = drag.and_then(|(a, b)| {
-            let end = self.extras.position_end.through(b);
-            (a < end).then_some((a, end))
-        });
+        let latest = self.extras.latest_beat.unwrap_or(self.take_end);
+        let painting_now = drag.and_then(|(a, b)| self.extras.position_end.brush(a, b, latest));
         if resp.drag_stopped_by(egui::PointerButton::Primary) {
-            // As for a change, send the pointer times. The edit rounds
-            // those to tenths before applying the exact measured end.
+            // Keep both raw times so release sees the same contact as preview.
             input.paint = painting_now.and(drag);
             ui.data_mut(|d| d.remove::<f64>(id));
         }
@@ -1698,8 +1701,8 @@ impl Frame<'_> {
         };
         if let Some(i) = t.iter().position(|s| (s.0 - was).abs() < 1e-6) {
             if i > 0 {
-                let lo = t[i - 1].0 + 0.5;
-                let hi = t[i].1 - 0.5;
+                let lo = t[i - 1].0 + timegrapher_core::take::MIN_STRETCH_S;
+                let hi = t[i].1 - timegrapher_core::take::MIN_STRETCH_S;
                 let now = now.clamp(lo, hi.max(lo));
                 t[i].0 = now;
                 t[i - 1].1 = now;

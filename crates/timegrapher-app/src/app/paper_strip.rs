@@ -841,6 +841,7 @@ impl TimegrapherApp {
             ended: &ended,
             brush: self.bench.take.brush.map(Position::code),
             position_end: self.bench.session.position_end,
+            latest_beat: Some(self.latest_s().max(0.0)),
             painted: &painted,
             breaks: if guessing {
                 &[]

@@ -2853,11 +2853,6 @@ fn started_guess(files: &[PathBuf]) -> Option<chrono::DateTime<chrono::Local>> {
     Some(written.checked_sub(length).unwrap_or(written).into())
 }
 
-/// `t` seconds to the nearest tenth.
-fn tenth(t: f64) -> f64 {
-    (t * 10.0).round() / 10.0
-}
-
 /// Write `text` to `target` by core's one rule for a file put in place
 /// whole: a file beside it, flushed to disk, then renamed over it, so
 /// neither a failed write nor a power cut leaves half a file (#1286).

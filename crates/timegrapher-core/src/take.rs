@@ -608,7 +608,40 @@ pub struct PositionEnd {
     to_s: Option<f64>,
 }
 
+/// Reject accidental brush strokes and leave room between dragged changes.
+pub const MIN_STRETCH_S: f64 = 0.5;
+
+/// A brush stroke this close to the newest beat sets the current position.
+const LIVE_EDGE_S: f64 = 1.0;
+
 impl PositionEnd {
+    /// Pointer edits snap to tenths. Contact before or after snapping
+    /// keeps the exact measurement end, even between tenths.
+    pub fn edit_time(self, raw: f64, latest: f64) -> f64 {
+        let end = self.through(latest);
+        if raw >= end {
+            end
+        } else {
+            ((raw.max(0.0) * 10.0).round() / 10.0).min(end)
+        }
+    }
+
+    /// The same interval for the brush preview and the released stroke.
+    /// The newest beat can be later than the end of a stopped measurement.
+    pub fn brush(self, a: f64, b: f64, latest: f64) -> Option<(f64, f64)> {
+        let from = self.edit_time(a.min(b), latest);
+        let to = self.edit_time(a.max(b), latest);
+        if to - from < MIN_STRETCH_S {
+            return None;
+        }
+        let to = if to >= latest - LIVE_EDGE_S {
+            self.through(latest)
+        } else {
+            to
+        };
+        Some((from, to))
+    }
+
     /// How far a position may be read or edited given the sound available.
     pub fn through(self, end: f64) -> f64 {
         self.to_s.map_or(end, |t| t.min(end))
@@ -630,7 +663,7 @@ impl PositionEnd {
     /// removing painting leaves just one. An open end stays open.
     pub fn entry(self, start: f64, next: f64, only: bool) -> (Option<f64>, Option<f64>) {
         if only && self.to_s.is_none() {
-            return (None, None);
+            return ((start > 0.0).then_some(start), None);
         }
         let end = self.through(next);
         (Some(start.min(end)), end.is_finite().then_some(end))

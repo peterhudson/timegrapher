@@ -2038,9 +2038,12 @@ runs, which keeps one position.
   either side.
 - What the brush paints is the take's position record, the one the
   Current Position card writes: the track, the charts' marks, the
-  Positions Test table and saved takes all read it. Pointer times are
-  rounded to a tenth of a second. A saved measurement keeps its exact
-  end. A take saved with painting showing also
+  Positions Test table and saved takes all read it. Pointer times round
+  to tenths of a second. If the pointer or its rounded time reaches the
+  last measurement's end, the preview, the moving line and the saved
+  edit stop at that exact end. The caption shows whole seconds.
+  A stroke wholly beyond the end does nothing.
+  A take saved with painting showing also
   lists the positions recorded under it, as `[[recorded]]` entries in
   its `session.toml`, so Remove Painting works after it is opened again;
   readings, here and on the command line, take the positions shown.
@@ -2048,9 +2051,11 @@ runs, which keeps one position.
   marks it unsaved, and **Save** writes one entry per stretch in place of
   the entries for what was opened. Each stretch keeps its own measuring
   time, starting after its settling with `settle_s = 0`. The first entry
-  supplies the other settings. Save also keeps the positions recorded
-  under any painting. It is refused where those entries list more than
-  one file.
+  supplies the other settings. Save keeps a settled start even when
+  the entry has no end. Gaps between separate visits to the same
+  position stay out of the readings. This applies both to the positions
+  shown and to those restored by Remove Painting. Save is refused
+  where the entries list more than one file.
 
 **The track** runs along the top of the strip (down its right side when
 the strip runs down):

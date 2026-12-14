@@ -32,6 +32,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use timegrapher_core::recorder::Recorder;
+use timegrapher_core::take::MIN_STRETCH_S;
 use timegrapher_core::take_context::{stretches_of, Stretches};
 
 /// A layer of positions: the changes, oldest first, and the settling.
@@ -161,9 +162,6 @@ struct AudioAnchor {
     audio_s: f64,
     advancing: bool,
 }
-
-/// The shortest stretch in one position a change can be dragged to leave.
-pub const MIN_STRETCH_S: f64 = 0.5;
 
 #[derive(Default)]
 pub struct Session {
@@ -734,7 +732,13 @@ impl Session {
     /// settling. Returns the position at the end.
     fn set_changes(&mut self, mut changes: Vec<(f64, Position)>, end: f64) -> Position {
         changes.sort_by(|a, b| a.0.total_cmp(&b.0));
-        changes.dedup_by(|b, a| a.1 == b.1);
+        // A repeated position can start a separate visit. Its settling
+        // represents sound excluded between the readings. Keep that
+        // boundary for compose, including when removing a painting.
+        let gaps = settles_in(self.recorded.as_deref().unwrap_or_default());
+        changes.dedup_by(|b, a| {
+            a.1 == b.1 && !gaps.iter().any(|&(from, to)| from == b.0 && to > from)
+        });
         let audio = |s: &Self, t: f64| s.recorder.as_ref().and_then(|_| s.audio_of(t));
         let positions: Vec<Event> = changes
             .iter()
