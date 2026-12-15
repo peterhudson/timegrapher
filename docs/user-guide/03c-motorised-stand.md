@@ -221,6 +221,7 @@ puts each seam in the gap between the servo's limits, and no move
 crosses it. One reading then always gives the angle, and the tilt cable
 is never wound round more than once. A jog that would cross a seam is
 refused and moves nothing.
+After Match the tilt also jogs no further than 90° either way.
 
 ---
 

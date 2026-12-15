@@ -374,14 +374,24 @@ impl SetUp {
     }
 
     /// A jog after Match (see the module's header): `step_deg` the way the
-    /// user sees it, refused where its way passes the seam. Whether it
-    /// moved.
+    /// user sees it, refused where its way passes the seam. On the
+    /// reference design the tilt also stops at ±90°, its reference limits,
+    /// as [`Axis::jog`] does: never further out, and from outside them only
+    /// back toward them (Norm 216 on #3198). Whether it moved.
     pub(super) fn free_jog(&mut self, role: Role, step_deg: f64) -> Result<bool, String> {
         if !step_deg.is_finite() || step_deg.abs() > MAX_UNSET_JOG_DEG {
             return Err(format!("a jog step is at most {MAX_UNSET_JOG_DEG}°"));
         }
         let sign = self.direction(role)?.sign();
-        let counts = sign * counts_of(step_deg).round() as i32;
+        let mut counts = sign * counts_of(step_deg).round() as i32;
+        if role == Role::Tilt && !self.teaching {
+            let [low, high] = StandLimits::REFERENCE
+                .tilt
+                .map(|d| counts_of(d).round() as i32);
+            let at = sign * self.read_from_zero(role)?;
+            let to = (at + sign * counts).clamp(low.min(at), high.max(at));
+            counts = sign * (to - at);
+        }
         if counts == 0 {
             return Ok(false);
         }

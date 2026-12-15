@@ -797,18 +797,19 @@ fn finish_with_the_reference_limits_leaves_the_seam_at_191_25() {
 }
 
 /// Walter 224 on #3205: a held Fast tilt jog on Limits ran to +308°.
-/// From Check's end the tilt's seam is at 180°, so a held jog either way
-/// stops short of ±180° with the seam's refusal, never past it.
+/// Norm 216 on #3198: after Match the tilt's jogs stop at ±90°, its
+/// reference limits, and a held jog either way rests there, torque off.
 #[test]
-fn a_held_fast_tilt_jog_stops_at_the_seam() {
+fn a_held_fast_tilt_jog_stops_at_90_degrees() {
     for way in [1.0, -1.0] {
         let p = scratch(&format!("tilt-held-{way}"));
         let (bus, mut s) = checked([2048, 2048], &p);
         let stop = AtomicBool::new(false);
-        let e = s.hold(Role::Tilt, way, Speed::Fast, &stop).unwrap_err();
-        assert!(e.contains("encoder's seam"), "{e}");
+        s.hold(Role::Tilt, way, Speed::Fast, &stop).unwrap();
         let deg = s.angles().unwrap()[1];
-        assert!(deg.abs() < 180.0 && deg.abs() > 170.0, "{way}: {deg}");
+        assert!((deg - 90.0 * way).abs() < 0.1, "{way}: {deg}");
+        assert!(!s.jog(Role::Tilt, 15.0 * way).unwrap(), "no further");
+        assert!(s.jog(Role::Tilt, -way).unwrap(), "back in goes");
         assert!(torque_off(&bus));
     }
 }
