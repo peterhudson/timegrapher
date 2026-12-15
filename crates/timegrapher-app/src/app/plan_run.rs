@@ -246,6 +246,64 @@ impl TimegrapherApp {
             .collect()
     }
 
+    /// At launch: every run kept in the library's watches that the app
+    /// stopped in (the computer lost power, or the app was closed or
+    /// crashed) ends where it got to, as Stop Plan would have ended it
+    /// ([`plan::interrupted`]). There is no Resume (#3198): the run opens
+    /// as saved, its takes kept, its rows saying the step it reached and
+    /// when it stopped.
+    pub(super) fn stop_cut_short_plans(&mut self) {
+        self.stop_cut_short_plans_at(plan_clock());
+    }
+
+    /// [`Self::stop_cut_short_plans`] at `now`, Unix seconds. A run some
+    /// bench runs now is not one. A copy of the app that only reads the
+    /// library (another copy holds its lock, and may be running the plan)
+    /// touches none: the next launch that holds the lock ends them (Felix
+    /// 52).
+    pub(super) fn stop_cut_short_plans_at(&mut self, now: f64) {
+        let running = self.plans_running(now);
+        let Ok(Some(l)) = &self.library else {
+            return;
+        };
+        if l.read_only.is_some() {
+            return;
+        }
+        let cut: Vec<(PathBuf, Run, plan::Interrupted)> = (l.watches.iter())
+            .flat_map(|e| {
+                (e.plan_runs.iter())
+                    .filter(|r| !running.iter().any(|id| id == r.id()))
+                    .filter_map(|r| {
+                        Some((
+                            e.dir.clone(),
+                            r.clone(),
+                            plan::interrupted(r, &e.takes, now)?,
+                        ))
+                    })
+            })
+            .collect();
+        if cut.is_empty() {
+            return;
+        }
+        for (dir, run, found) in cut {
+            if self.moving_refuses(&dir) {
+                continue;
+            }
+            let at = utc_of(found.at_unix);
+            let ended = store::run_path(&dir, run.id())
+                .and_then(|p| store::update_run(&p, |r| r.stop(&at, found.take.as_deref())));
+            match ended {
+                Ok(_) => applog::info(&format!(
+                    "test plan \"{}\" ended at step {} after the app stopped",
+                    run.plan.name.trim(),
+                    found.step + 1
+                )),
+                Err(e) => self.error(format!("Couldn't note that the plan stopped\n{e}")),
+            }
+        }
+        self.scan_library();
+    }
+
     /// The step the plan running is at (from 0): the one under way, else
     /// the one it waits for.
     pub(super) fn plan_step(&self) -> Option<usize> {
@@ -359,9 +417,7 @@ impl TimegrapherApp {
         let Some(r) = self.bench.test.plan_run.as_ref() else {
             return;
         };
-        // Measured again from a resume after a cut, its hours count from
-        // there (Norm 175 Q5 and Q7).
-        let Some(h) = r.run.restarted_unix(i).map(|b| r.run.wind_h_at(b)) else {
+        let Some(h) = r.run.began_unix(i).map(|b| r.run.wind_h_at(b)) else {
             return;
         };
         if let Some((_, wind_h)) = self
@@ -492,9 +548,7 @@ impl TimegrapherApp {
         self.run_plan_step(i, step, now);
     }
 
-    /// Run step `i`, `step`, noted in the run as begun: at its beginning,
-    /// or measured again from a resume after the app stopped while it
-    /// was under way ([`plan::Run::restarted_unix`]).
+    /// Run step `i`, `step`, noted in the run as begun.
     fn run_plan_step(&mut self, i: usize, step: Step, now: f64) {
         match step {
             Step::PositionsTest { wind } => {
@@ -538,76 +592,6 @@ impl TimegrapherApp {
                 self.start_reserve_asked(true);
             }
         }
-    }
-
-    /// Take up `run`, kept at `path` in the watch's folder `watch_dir`
-    /// (named `watch`), after the app stopped in it and the user chose
-    /// Resume at `now`, its cut noted ([`plan::Run::resume`]): the watch
-    /// counts its hours from the run's wind again, a hold whose time ran
-    /// out in the break ends with the take it made (`cut_take`, heard to
-    /// `cut_at`), a guided test under way is measured again from now in a
-    /// new take, a hold under way turns the watch back and listens in a
-    /// new take until its time (from when it began) is up, and the rest
-    /// go as core's [`plan::next`] says.
-    pub(super) fn resume_run_at(&mut self, cut: plan_cut::Resumed, now: f64) {
-        let plan_cut::Resumed {
-            run,
-            path,
-            watch_dir,
-            watch,
-            cut_take,
-            cut_at,
-        } = cut;
-        applog::info(&format!("test plan \"{}\" resumed", run.plan.name.trim()));
-        self.bench.test.test_ready = None;
-        self.set_wound(Some(run.wound_unix()));
-        let under_way = (run.steps.iter()).position(|s| s.began.is_some() && s.ended.is_none());
-        let ends = under_way.filter(|&i| plan::next(&run, now) == Next::End(i));
-        self.bench.test.plan_run = Some(Running {
-            run,
-            path,
-            watch_dir,
-            watch,
-            doing: None,
-            stopping: None,
-            stop_why: None,
-            stopped_why: None,
-            stop_ask: false,
-        });
-        if let Some(i) = ends {
-            return self.end_cut_hold(i, cut_take.as_deref(), cut_at, now);
-        }
-        if let Some(i) = under_way {
-            let Some(r) = self.bench.test.plan_run.as_ref() else {
-                return;
-            };
-            let step = r.run.plan.steps[i].clone();
-            applog::info(&format!(
-                "test plan: step {} measured again, {}",
-                i + 1,
-                plan::words::step_name(&step)
-            ));
-            self.run_plan_step(i, step, now);
-        }
-        self.plan_tick_at(now);
-    }
-
-    /// A hold step `i` whose time ran out while the app was stopped: it
-    /// ends where it was last heard, `cut_at`, with the take it made.
-    fn end_cut_hold(&mut self, i: usize, take: Option<&str>, cut_at: f64, now: f64) {
-        let Some(r) = self.bench.test.plan_run.as_mut() else {
-            return;
-        };
-        let at = utc_of(cut_at);
-        match store::update_run(&r.path, |run| run.end(i, &at, take)) {
-            Ok(run) => r.run = run,
-            Err(e) => {
-                self.error(format!("Couldn't note the plan's step {}: {e}", i + 1));
-                return self.stop_plan_at(now);
-            }
-        }
-        self.scan_library();
-        self.plan_tick_at(now);
     }
 
     fn plan_doing(&mut self, d: Doing) {
@@ -860,3 +844,7 @@ const STOP_PLAN_WAITING_BODY: &str =
 #[cfg(test)]
 #[path = "plan_run_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(test)]
+#[path = "plan_cut_short_tests.rs"]
+mod cut_short_tests;

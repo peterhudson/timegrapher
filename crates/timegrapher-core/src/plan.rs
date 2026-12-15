@@ -274,22 +274,6 @@ pub struct Run {
     /// ran to its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<String>,
-    /// Each time the app stopped while the run ran (the computer lost
-    /// power, or the app was closed) and the run was resumed after, in
-    /// order ([`Run::resume`]).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) cuts: Vec<Cut>,
-}
-
-/// The app stopped while a run ran, at `at`, and Resume took the run up
-/// again at `resumed` (both UTC). Steps due in between start at the
-/// resume, with their true hours since full wind (Norm 175 on #3062, Q5
-/// and Q7).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Cut {
-    pub(crate) at: String,
-    pub(crate) resumed: String,
 }
 
 /// What a plan does next ([`next`]). Steps are numbered from 0 here.
@@ -328,7 +312,6 @@ impl Run {
             wound_given: wound.is_some(),
             steps: vec![StepRun::default(); plan.steps.len()],
             stopped: None,
-            cuts: Vec::new(),
         };
         run.check()?;
         Ok(run)
@@ -368,27 +351,8 @@ impl Run {
         self.steps.get(i)?.began.as_deref().and_then(unix_of_utc)
     }
 
-    /// When step `i` last started, Unix seconds: when it began, or, where
-    /// the app stopped while it was under way, the last resume after
-    /// that, from which the app measures it again in a new take. A guided
-    /// test measured again at a resume counts its hours since full wind
-    /// from there (Norm 175 on #3062, Q5 and Q7); a hold's time still
-    /// counts from when it began. None before it begins.
-    pub fn restarted_unix(&self, i: usize) -> Option<f64> {
-        let began = self.began_unix(i)?;
-        let ended = self.steps[i].ended.as_deref().and_then(unix_of_utc);
-        let resumed = self
-            .cuts
-            .iter()
-            .filter_map(|c| Some((unix_of_utc(&c.at)?, unix_of_utc(&c.resumed)?)))
-            .filter(|&(at, resumed)| at >= began && ended.is_none_or(|e| e >= resumed))
-            .map(|(_, resumed)| resumed)
-            .fold(began, f64::max);
-        Some(resumed)
-    }
-
     /// The latest time the run notes, Unix seconds: its start, a step
-    /// beginning or ending, a resume.
+    /// beginning or ending.
     fn last_noted_unix(&self) -> f64 {
         [&self.started, &self.wound]
             .into_iter()
@@ -397,7 +361,6 @@ impl Run {
                     .iter()
                     .flat_map(|s| s.began.iter().chain(s.ended.iter())),
             )
-            .chain(self.cuts.iter().flat_map(|c| [&c.at, &c.resumed]))
             .filter_map(|t| unix_of_utc(t))
             .fold(f64::NEG_INFINITY, f64::max)
     }
@@ -443,25 +406,6 @@ impl Run {
         self.check()
     }
 
-    /// Resume: the app stopped at `at` with the run not done, and the
-    /// user took it up again at `resumed` (both UTC). Refused after Stop
-    /// Plan, for a cut before the run started or the last resume, and for
-    /// a resume before its cut.
-    pub fn resume(&mut self, at: &str, resumed: &str) -> Result<(), String> {
-        if self.stopped.is_some() {
-            return Err("the plan was stopped".into());
-        }
-        self.cuts.push(Cut {
-            at: at.to_string(),
-            resumed: resumed.to_string(),
-        });
-        let checked = self.check();
-        if checked.is_err() {
-            self.cuts.pop();
-        }
-        checked
-    }
-
     /// The link step `i`'s take keeps in its session file.
     pub fn link(&self, i: usize) -> PlanLink {
         PlanLink {
@@ -502,8 +446,7 @@ impl Run {
                 self.steps
                     .iter()
                     .flat_map(|s| s.began.iter().chain(s.ended.iter())),
-            )
-            .chain(self.cuts.iter().flat_map(|c| [&c.at, &c.resumed]));
+            );
         for t in times {
             unix_of_utc(t).ok_or_else(|| format!("\"{t}\" is not a UTC time"))?;
         }
@@ -512,23 +455,6 @@ impl Run {
         if unix_of_utc(&self.wound) > unix_of_utc(&self.started) {
             return Err("wound after the plan started".into());
         }
-        self.check_cuts()
-    }
-
-    /// Each cut after the start and the resume before it, and each resume
-    /// at or after its cut.
-    fn check_cuts(&self) -> Result<(), String> {
-        let mut after = unix_of_utc(&self.started);
-        for c in &self.cuts {
-            let (at, resumed) = (unix_of_utc(&c.at), unix_of_utc(&c.resumed));
-            if at < after {
-                return Err(format!("stopped at {} before the run went on", c.at));
-            }
-            if resumed < at {
-                return Err(format!("resumed at {} before it stopped", c.resumed));
-            }
-            after = resumed;
-        }
         Ok(())
     }
 }
@@ -536,7 +462,7 @@ impl Run {
 /// The step a run was at when the app stopped (numbered from 0), as the
 /// next launch finds it at `now_unix`: the step running, ending or due
 /// next, whichever [`next`] gives. None for a run that is done or was
-/// stopped, which has nothing to resume.
+/// stopped.
 pub(crate) fn cut_step(run: &Run, now_unix: f64) -> Option<usize> {
     match next(run, now_unix) {
         Next::Start(i) | Next::Running(i) | Next::End(i) | Next::Wait { step: i, .. } => Some(i),
@@ -544,24 +470,25 @@ pub(crate) fn cut_step(run: &Run, now_unix: f64) -> Option<usize> {
     }
 }
 
-/// A run the app stopped in while it ran, as the next launch finds it
-/// ([`interrupted`]): the launch prompt's step and time, and the take the
-/// step under way was making.
+/// A run the app stopped in while it ran (the computer lost power, or
+/// the app was closed or crashed), as the next launch finds it
+/// ([`interrupted`]): how far it got. There is no Resume (#3198): the
+/// launch ends the run here, as Stop Plan would have, so it opens as
+/// saved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Interrupted {
-    /// The step to resume, from 0 ([`cut_step`]).
+    /// The step it reached, from 0 ([`cut_step`]).
     pub step: usize,
-    /// The cut, Unix seconds: when the app was last known to run the
-    /// plan, the latest time the run notes or the end of the sound a take
-    /// of the run holds, whichever is later. Never the launch's time: the
-    /// prompt's "<when>", and the time Resume and Stop Plan note for the
-    /// cut (Norm 182 on #3072). While no take was being made (a step
-    /// waiting for its time), the app may have run on after it, unheard.
+    /// When it stopped, Unix seconds: when the app was last known to run
+    /// the plan, the latest time the run notes or the end of the sound a
+    /// take of the run holds, whichever is later. Never the launch's time
+    /// (Norm 182 on #3072). While no take was being made (a step waiting
+    /// for its time), the app may have run on after it, unheard.
     pub at_unix: f64,
     /// The folder name, under the watch's `takes/`, of the take step
-    /// `step` was making at the cut, where the watch keeps one naming the
-    /// run and the step, begun since the step last started: the newest.
-    /// Stop Plan notes it as the step's take, as it does in a running app.
+    /// `step` was making when it stopped, where the watch keeps one
+    /// naming the run and the step, begun since the step began: the
+    /// newest. Kept as the step's take, as Stop Plan keeps it.
     pub take: Option<String>,
 }
 
@@ -578,8 +505,9 @@ pub fn interrupted(run: &Run, takes: &[Take], now_unix: f64) -> Option<Interrupt
         .filter(linked)
         .filter_map(|t| Some(start(t)? + t.duration_s.unwrap_or(0.0)))
         .fold(f64::NEG_INFINITY, f64::max);
-    let under_way = run.steps[step].began.is_some() && run.steps[step].ended.is_none();
-    let since = run.restarted_unix(step).unwrap_or(f64::INFINITY);
+    let began = run.began_unix(step);
+    let under_way = began.is_some() && run.steps[step].ended.is_none();
+    let since = began.unwrap_or(f64::INFINITY);
     let take = takes
         .iter()
         .filter(linked)
