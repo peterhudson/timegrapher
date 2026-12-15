@@ -267,9 +267,10 @@ jobs:
         # edge-take comparisons the regress checks run.
         env:
           TIMEGRAPHER_MCP_TEST_CLI: ${{ github.workspace }}/target/release/timegrapher${{ runner.os == 'Windows' && '.exe' || '' }}
-        # On a pull request, macOS and Windows leave out the heaviest
-        # pure-maths tests, which Linux runs (.config/nextest.toml, #1755).
-        # Pushes to main run every test on all three.
+        # On a pull request, every OS leaves out the tests named `_on_main`
+        # (#3207), and macOS and Windows the heaviest pure-maths tests too,
+        # which Linux runs (.config/nextest.toml, #1755). Pushes to main run
+        # every test on all three.
         # The halves are nextest's slice partition: the whole list of tests,
         # in order, taken alternately. count shares out each test program on
         # its own, so every program with one test or an odd number put its
@@ -279,7 +280,7 @@ jobs:
         # that run's tests share out 4,084 to 3,318 on Linux and 2,909 to
         # 2,800 on Windows (#2441).
         # A narrow run (the comment at the top) names its packages here.
-        run: cargo nextest run --locked --release --no-fail-fast ${{ steps.changes.outputs.packages }} ${{ matrix.part && format('--partition slice:{0}', matrix.part) || '' }} ${{ github.event_name == 'pull_request' && runner.os != 'Linux' && '--profile pr-off-linux' || '' }}
+        run: cargo nextest run --locked --release --no-fail-fast ${{ steps.changes.outputs.packages }} ${{ matrix.part && format('--partition slice:{0}', matrix.part) || '' }} ${{ github.event_name == 'pull_request' && (runner.os == 'Linux' && '--profile pr' || '--profile pr-off-linux') || '' }}
       # Test times: nextest's JUnit report (.config/nextest.toml), kept for
       # 7 days, failed tests included, so each test's time on each platform
       # can be read later (#2490, for #2442). One artifact per job, named
@@ -580,10 +581,9 @@ jobs:
         # (.config/nextest.toml), which the full Linux test job, a required
         # check, runs on every pull request once it is ready (#2594: with
         # them, quick's core tests took 26.7 of the job's 28.2 minutes on
-        # #2696). It leaves out the quiet-watch sweeps on noise seeds 2 to
-        # 12 too, each about three minutes of a core: seed 1, every named
-        # case, and the full test job's run of every seed group still run.
-        run: cargo nextest run --locked --release --no-fail-fast --profile pr-off-linux -E 'not (binary_id(timegrapher-core) & test(/^live::quiet_watch_tests::.*_seeds_/))' ${{ steps.changes.outputs.packages || '-p timegrapher-core' }}
+        # #2696), and the tests named `_on_main`, which run on main only
+        # (#3207).
+        run: cargo nextest run --locked --release --no-fail-fast --profile pr-off-linux ${{ steps.changes.outputs.packages || '-p timegrapher-core' }}
 
   # The public corpus's takes (docs/developer/regress.md), read three ways side by
   # side, each in its own job so none waits for another:

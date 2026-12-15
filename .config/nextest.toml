@@ -9,7 +9,16 @@
 path = "junit.xml"
 
 
-# Pull requests on macOS and Windows (ci.yml) leave out the 19 heaviest
+# Pull requests on every OS, and a draft's quick check, leave out every
+# test whose name ends `_on_main`: the rest of a seeded sweep once its fix
+# has landed. A pull request keeps the seeds the work was built on and
+# every seed that ever caught a defect; pushes to main run all of them
+# (Norm 218 on #3207). One rule by name, no list: a new sweep lands the
+# same way.
+[profile.pr]
+default-filter = "not test(/_on_main$/)"
+
+# Pull requests on macOS and Windows (ci.yml) also leave out the 19 heaviest
 # pure-maths tests: each builds a synthetic watch's sound in memory and
 # checks core's numbers, with no files, devices, threads of the app or
 # drawing, so on a pull request Linux runs them for every platform. Every
@@ -27,7 +36,8 @@ path = "junit.xml"
 [profile.pr-off-linux]
 default-filter = """
 not (
-    (binary_id(timegrapher-core::noise_lead) & (
+    test(/_on_main$/)
+    | (binary_id(timegrapher-core::noise_lead) & (
         test(=a_long_noise_lead_does_not_set_the_rate)
         | test(=a_read_at_a_harmonic_loses_to_the_watchs_own_rate)
         | test(=a_noise_lead_before_a_slower_watch_ends_where_the_watch_starts)

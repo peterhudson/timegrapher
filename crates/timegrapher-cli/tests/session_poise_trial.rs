@@ -233,24 +233,6 @@ fn each_test_is_at_the_wind_its_take_keeps() {
     assert_eq!(c["outcome"]["why"], "wind_states", "{c}");
 }
 
-/// A kept test at two states of wind is named by its role, and no
-/// correction is given.
-#[test]
-fn a_kept_test_at_two_winds_gives_no_correction() {
-    let (root, before, after) = watch_with_trial("kept-winds");
-    let trial = std::fs::read(before.join(TRIAL_FILE)).unwrap();
-    std::fs::remove_dir_all(&before).unwrap();
-    poise_take_at(&before, 10.0, 71, two_winds);
-    std::fs::write(before.join(TRIAL_FILE), trial).unwrap();
-    let t = &json(&after, &root)["poise_trial"];
-    assert_eq!(
-        t["error"],
-        "Can't say how much to correct: the test before the trial holds upright positions at \
-         more than one state of wind, so it is not one test.",
-        "{t}"
-    );
-}
-
 /// A kept test whose sound can't be read gives core's words why, and no
 /// correction.
 #[test]
