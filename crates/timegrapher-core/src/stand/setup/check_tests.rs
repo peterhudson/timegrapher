@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::*;
@@ -793,5 +793,22 @@ fn finish_with_the_reference_limits_leaves_the_seam_at_191_25() {
         assert!((tilt - 180.0).abs() <= one_count, "{start:?}: {tilt}");
         let stand = k.stand().unwrap();
         assert!(stand.axis(Role::Rotation).seam_in_gap());
+    }
+}
+
+/// Walter 224 on #3205: a held Fast tilt jog on Limits ran to +308°.
+/// From Check's end the tilt's seam is at 180°, so a held jog either way
+/// stops short of ±180° with the seam's refusal, never past it.
+#[test]
+fn a_held_fast_tilt_jog_stops_at_the_seam() {
+    for way in [1.0, -1.0] {
+        let p = scratch(&format!("tilt-held-{way}"));
+        let (bus, mut s) = checked([2048, 2048], &p);
+        let stop = AtomicBool::new(false);
+        let e = s.hold(Role::Tilt, way, Speed::Fast, &stop).unwrap_err();
+        assert!(e.contains("encoder's seam"), "{e}");
+        let deg = s.angles().unwrap()[1];
+        assert!(deg.abs() < 180.0 && deg.abs() > 170.0, "{way}: {deg}");
+        assert!(torque_off(&bus));
     }
 }
