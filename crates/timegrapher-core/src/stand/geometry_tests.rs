@@ -664,3 +664,95 @@ fn limits_are_named_by_the_way_each_servo_turns() {
         ["clamp-away-from-you", "clamp-toward-you"]
     );
 }
+
+/// How far `deg` lies from the rotation's seam, round the turn, degrees.
+fn from_seam(deg: f64) -> f64 {
+    let d = (deg - ROTATION_SEAM_DEG).rem_euclid(360.0);
+    d.min(360.0 - d)
+}
+
+/// Every stop of a 4, 8, 12 and 16 stop Dynamic Poise test, as angles.
+fn poise_stops() -> Vec<(u8, Angles)> {
+    [4u8, 8, 12, 16]
+        .into_iter()
+        .flat_map(|n| (0..n).map(move |k| (n, upright(f64::from(k) * 360.0 / f64::from(n)))))
+        .collect()
+}
+
+/// Every named position's angles, each way it can be reached.
+fn named() -> Vec<(Position, Angles)> {
+    let mut all: Vec<Position> = Position::UPRIGHT.to_vec();
+    all.extend([Position::CH, Position::CB]);
+    all.into_iter()
+        .flat_map(|p| ways(p).into_iter().map(move |a| (p, a)))
+        .collect()
+}
+
+/// Plan #3198, step 1: the reference limits, named once from the
+/// 16-stop spacing.
+#[test]
+fn the_reference_limits_put_the_seam_between_two_stops() {
+    assert_eq!(FINEST_STOP_DEG, 22.5);
+    assert_eq!(ROTATION_SEAM_DEG, 191.25);
+    assert_eq!(ROTATION_LIMITS_DEG, [-163.75, 186.25]);
+    assert_eq!(TILT_LIMITS_DEG, [-90.0, 90.0]);
+    let [low, high] = ROTATION_LIMITS_DEG;
+    assert_eq!(360.0 - (high - low), MIN_GAP_DEG);
+    assert!(Limits::new(low, high).is_ok());
+    assert!(Limits::new(TILT_LIMITS_DEG[0], TILT_LIMITS_DEG[1]).is_ok());
+    assert!(high <= 200.0 && low >= -200.0, "inside ±200° (14 Dec)");
+}
+
+/// Every 4, 8, 12 and 16 stop and every named position lies inside the
+/// reference limits and at least half a stop, 11.25°, from the seam.
+#[test]
+fn every_stop_lies_inside_the_limits_away_from_the_seam() {
+    let rotation = Limits::new(ROTATION_LIMITS_DEG[0], ROTATION_LIMITS_DEG[1]).unwrap();
+    let tilt = Limits::new(TILT_LIMITS_DEG[0], TILT_LIMITS_DEG[1]).unwrap();
+    let half = FINEST_STOP_DEG / 2.0;
+    let mut checked = 0;
+    let stops = poise_stops()
+        .into_iter()
+        .map(|(n, a)| (format!("{n} stops"), a));
+    let positions = named().into_iter().map(|(p, a)| (format!("{p:?}"), a));
+    for (what, a) in stops.chain(positions) {
+        let r = rotation.place(a.rotation_deg);
+        assert!(r.is_some(), "{what}: rotation {} outside", a.rotation_deg);
+        assert!(
+            tilt.place(a.tilt_deg).is_some(),
+            "{what}: tilt {}",
+            a.tilt_deg
+        );
+        let away = from_seam(a.rotation_deg);
+        assert!(away >= half - 1e-9, "{what}: {away}° from the seam");
+        checked += 1;
+    }
+    assert_eq!(checked, 4 + 8 + 12 + 16 + 8 + 4);
+}
+
+/// With the seam at +191.25°, either way the servo turns, a move from any
+/// stop to any other never crosses it.
+#[test]
+fn a_move_between_any_two_stops_never_crosses_the_seam() {
+    let limits = Limits::new(ROTATION_LIMITS_DEG[0], ROTATION_LIMITS_DEG[1]).unwrap();
+    let seam_counts = (ROTATION_SEAM_DEG * 4096.0 / 360.0).round() as i32;
+    let mut tops: Vec<f64> = poise_stops().iter().map(|(_, a)| a.rotation_deg).collect();
+    tops.extend(named().iter().map(|(_, a)| a.rotation_deg));
+    for direction in [Direction::Forward, Direction::Reversed] {
+        let sign = direction.sign();
+        // Raw count 0 (the seam) lies at +191.25°.
+        let zero = (-sign * seam_counts).rem_euclid(4096) as u16;
+        let axis = Axis::new(Role::Rotation, direction, zero, limits).unwrap();
+        assert!(axis.seam_in_gap(), "{direction:?}");
+        let raw_at = |deg: f64| {
+            let deg = limits.place(deg).unwrap();
+            (i32::from(zero) + sign * (deg * 4096.0 / 360.0).round() as i32).rem_euclid(4096) as u16
+        };
+        for &from in &tops {
+            for &to in &tops {
+                let mv = axis.plan(raw_at(from), to).unwrap();
+                assert!(!mv.crosses_seam, "{direction:?} {from} to {to}");
+            }
+        }
+    }
+}
