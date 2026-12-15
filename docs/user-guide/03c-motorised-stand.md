@@ -32,7 +32,6 @@ clock. The full set of words is the
 | **Clamp toward you, clamp away from you** | The tilt's two ways. Toward you is +. |
 | **Controller** | The USB board that drives both servos. |
 | **Tilt cable** | The short cable from the rotation servo to the tilt servo. The rotation winds it round. |
-| **Cable wind** | How far the rotation has wound the tilt cable: the rotation angle, with its full turns. |
 
 The poses below are named by the hour at the bottom (**Hour Down**
 names), as the stand vocabulary names them. The app shows each in your
@@ -48,8 +47,9 @@ in the default names, 6D is Crown Right (CR).
 | **Dial Up** | +90° | +90° | The dial faces the ceiling. |
 | **Dial Down** | +90° | −90° | The dial faces the desk. |
 
-12D can be reached either way: the two wind the tilt cable in opposite
-directions.
+12D is reached clockwise, at +180°. The rotation turns from −163.75°
+to +186.25°, never a full turn, so the tilt cable is never wound round
+more than once (see [Why the Stand Never Turns a Full Turn](#why-the-stand-never-turns-a-full-turn)).
 
 The stand reaches Dial Up and Dial Down by rotating first, then tilting.
 
@@ -92,17 +92,13 @@ one when there is none to hand.
 
 **Set Up…** opens a sheet over Settings, titled with the stand and the
 station ("Set Up Stand A · Station 1"). Its steps are across the top:
-**Motors · Match · Check · Reach · Limits**. **Close** leaves at any step
+**Motors · Match · Check · Limits**. **Close** leaves at any step
 and keeps what is done. Whenever the sheet closes, the servos' torque
 goes off where the stand is.
 
 **The servos move only from the jog buttons.** Never turn the head or a
-servo by hand, even with the power off: a turn made while the app isn't
-reading the stand can't be followed. Only the two manual joints are
+servo by hand, even with the power off. Only the two manual joints are
 turned by hand.
-
-**Before you start:** if the app can't be sure how far the tilt cable is
-wound, the sheet asks first (see [The Cable Wind](#the-cable-wind)).
 
 ### 1. Motors
 
@@ -174,64 +170,33 @@ the drawing shows where it should be. Answer:
 - **Something Else**: back to Motors.
 
 After **Yes**, the tilt servo does the same, 45° clamp toward you: at
-6 down the dial turns to face your left. After its **Yes**, Reach comes
-next.
+6 down the dial turns to face your left. Each **Yes** also turns that
+servo a little and back to 6 down, to put its encoder's seam where no
+move crosses it. After the tilt's **Yes**, Limits comes next.
 
-### 4. Reach
-
-The reach is how far the stand can rotate each way from 6 down before the
-tilt cable is just taut. The app keeps it with its full turns, and keeps
-the limits and every jog inside it.
-
-- **The drawing** shows the stand as the app holds it now, seen from
-  behind on your right, where the tilt cable shows. Drag to turn the
-  view; double-click turns it back. Under it the app reads it back, such
-  as "Read: rotation +340° (0 full turns), tilt 0°.", and names the
-  position when the angles are one.
-- **Jog the rotation** slowly clockwise, as seen from the front, until
-  the tilt cable is just taut, and press **Reach Here**. Then do the
-  same anticlockwise. Here only the rotation jogs, at **Slow**, **0.1°**
-  or **1°** a step.
-- **The jog goes no further than 350° each way here.** If the tilt
-  cable isn't taut by then, press **Reach Here** there.
-- **If the cable pulls,** the step stops and the servo lets go: the
-  sheet says "It stopped: the tilt cable may be taut that way." Jog back
-  one step; then **Reach Here** keeps where it is.
-- **If the tilt cable is wound a full turn or more,** the sheet says how
-  far and asks you to jog the rotation back to 6 down the way it came before
-  you keep a reach or limits.
-- The line beside **Reach Here** says what is kept so far, each way.
-  **Next** goes on to Limits once both ways are kept.
-
-### 5. Limits
+### 4. Limits
 
 The limits are the farthest each servo may turn, each way, from 6D.
-They sit inside the stand's reach: how far it can rotate each way from
-6D before the tilt cable is taut (below).
 
 - **Jog** each servo to where you want a limit and press that limit's
   **Set Here**, or type the angle. **Now** shows where the servo is.
-  The rotation's jogs stop 10° inside its reach.
-- The reach kept on the Reach step shows under the jog rows.
 - Under the table the app says which positions or Dynamic Poise stops
   the limits miss, or "These limits reach every position and poise
   stop."
 - **Finish** keeps the limits and turns the stand back to 6D. The sheet
   says it is set up, and **Done** closes it.
 
-**Reach is not limits.** The reference stand can rotate about 340°
-clockwise and about 340° anticlockwise from 6D before the tilt cable is
-taut. Today each servo's two limits must still span less than a full turn
-in all, with a gap of at least 10° between them that the stand never
-enters, because the app reads one turn of each servo. That is enough for
-every position and the eight Dynamic Poise stops.
+Each servo's two limits span less than a full turn, with a gap of at
+least 10° between them that the stand never enters. The reference
+stand's are −163.75° to +186.25° for the rotation and ±90° for the tilt:
+enough for every position and the 16 Dynamic Poise stops.
 
 ### A Stand Built Differently
 
-With **My Stand Is Built Differently** chosen, Motors leads to **Reach**
-and then **Teach**, instead of Match, Check and Limits. On Reach the
-angles are from where teaching started. On Reach the jogs are − and +,
-as on Teach.
+With **My Stand Is Built Differently** chosen, Motors leads to
+**Teach**, instead of Match, Check and Limits. The angles are from where
+teaching started, and each servo jogs up to about half a turn each way
+from there.
 
 - Jog the stand to each position in the list and press its **Save
   Here**. The jog buttons are **−** and **+**, by the angle the rows
@@ -248,26 +213,14 @@ hand while off, Set Up… opens on that first. It names the button that
 brings the stand back between its limits. Once it is back, **Go On to
 Motors** sets the stand up again from the start.
 
-## The Cable Wind
+## Why the Stand Never Turns a Full Turn
 
-The rotation winds the tilt cable round its axis, a turn for every full
-turn of rotation. The cable stays wound through a restart, a crash and
-power off, so the app keeps the cable wind too.
-
-- **While Set Up is open** the app reads the stand every 20 ms and
-  follows every turn, past each full turn. It keeps the cable wind as it
-  goes, so it is still known after the sheet closes.
-- **When Set Up opens again,** the app reads the stand and checks it
-  against the cable wind it kept. If they agree and nothing else is
-  possible, it goes on. If another turn is within reach, the sheet draws
-  the stand as the app holds it, reads it back, and asks you to compare
-  it with the real stand and say which it is.
-- **If the cable wind isn't known,** the sheet says so, and the rotation
-  jogs only at **Slow**, **0.1°** or **1°** a step, stopping if the cable
-  pulls. Jog it back to 6 down the way it came, with the tilt cable wrapped
-  round nothing, and press **It's at …, Cable Unwound**, which names 6
-  down in your Position Names setting. Until then
-  Check, Reach Here and Finish are refused.
+Each servo reads its angle within one turn: past its seam, count 4095
+back to 0, a reading can't say how many turns it has made. So Set Up
+puts each seam in the gap between the servo's limits, and no move
+crosses it. One reading then always gives the angle, and the tilt cable
+is never wound round more than once. A jog that would cross a seam is
+refused and moves nothing.
 
 ---
 

@@ -26,7 +26,6 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use timegrapher_core::position_names::PositionNames;
 use timegrapher_core::stand::pairing::StandId;
-use timegrapher_core::stand::setup;
 use timegrapher_core::stand::turn::{Turner, Unready};
 use timegrapher_core::stop::Stop;
 
@@ -45,9 +44,6 @@ pub(crate) trait Drive: Send {
     /// The reading of the position labelled `label` ends: core's note
     /// when the stand moved during it.
     fn reading_ends(&mut self, label: &str) -> Option<String>;
-    /// While the test waits: read both servos, so every turn is followed
-    /// (#3099).
-    fn tick(&mut self) {}
 }
 
 impl Drive for Turner {
@@ -59,11 +55,6 @@ impl Drive for Turner {
     }
     fn reading_ends(&mut self, label: &str) -> Option<String> {
         Turner::reading_ends(self, label)
-    }
-    fn tick(&mut self) {
-        if let Err(e) = Turner::tick(self) {
-            applog::info(&format!("stand: the cable wind wasn't kept: {e}"));
-        }
     }
 }
 
@@ -108,17 +99,7 @@ fn run(
             return;
         }
     };
-    loop {
-        // Waiting, the stand is read every tick, so a turn by hand (or a
-        // knock) is followed through every full turn (#3099).
-        let ask = match asks.recv_timeout(setup::FOLLOW_EVERY) {
-            Ok(ask) => ask,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                stand.tick();
-                continue;
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-        };
+    while let Ok(ask) = asks.recv() {
         let answer = match ask {
             Ask::Turn(stop) => match stand.turn(stop) {
                 Ok(()) => Answer::Arrived,

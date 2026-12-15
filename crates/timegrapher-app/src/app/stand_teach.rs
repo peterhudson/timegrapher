@@ -1,6 +1,6 @@
 //! Set Up, variant B (#3030, S8): a stand built differently is taught each
 //! position. **My Stand Is Built Differently**, on Motors, leads from the
-//! roles through Reach (`stand_reach.rs`) to Teach: the user jogs to each position and presses its **Save
+//! roles to Teach: the user jogs to each position and presses its **Save
 //! Here**; each row shows the position saved, with both servos' angles
 //! from where teaching started, or Not yet. **Finish** keeps them. What is
 //! saved, the limits and the seams are core's
@@ -11,7 +11,7 @@ use timegrapher_core::stand::setup::{angle_words, MINUS, PLUS};
 
 /// The steps of a stand built differently, as the sheet's header names
 /// them.
-pub(super) const TEACH_STEPS: [&str; 3] = ["Motors", "Reach", "Teach"];
+pub(super) const TEACH_STEPS: [&str; 2] = ["Motors", "Teach"];
 
 const DIFFERENTLY: &str = "My Stand Is Built Differently";
 

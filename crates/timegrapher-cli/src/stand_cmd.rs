@@ -1,12 +1,12 @@
 //! `timegrapher stand`: a motorised stand's controller and servos (#3030).
 //! Core's `stand::bench` does the work and words each report; this prints
-//! it as text or as a `timegrapher.stand/1` document.
+//! it as text or as a `timegrapher.stand/2` document.
 
 use crate::output;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
-use timegrapher_core::stand::bench::{self, Bench, Target, WindConfirm};
+use timegrapher_core::stand::bench::{self, Bench, Target};
 
 pub enum Action {
     List,
@@ -39,10 +39,6 @@ pub enum Action {
         id: Option<u8>,
         times: u32,
     },
-    Wind {
-        how: WindConfirm,
-        id: Option<u8>,
-    },
 }
 
 /// The action's name in the JSON document.
@@ -55,7 +51,6 @@ fn name(a: &Action) -> &'static str {
         Action::Release { .. } => "release",
         Action::SetBusId { .. } => "set-bus-id",
         Action::Wiggle { .. } => "wiggle",
-        Action::Wind { .. } => "wind",
     }
 }
 
@@ -115,13 +110,12 @@ pub fn run(a: Action, controller: Option<&str>, json: bool) -> Result<(), String
         }
         Action::SetBusId { id, to } => show(action, controller, &b.set_bus_id(id, to)?, json),
         Action::Wiggle { id, times } => show(action, controller, &b.wiggle(id, times)?, json),
-        Action::Wind { how, id } => show(action, controller, &b.winds(how, id)?, json),
     }
 }
 
 /// `stand read --every MS --for S`: read the same servos again and again,
 /// on a fixed schedule from the first read, and print each read as it
-/// comes: with `--json` one `timegrapher.stand/1` document per line, each
+/// comes: with `--json` one `timegrapher.stand/2` document per line, each
 /// with `elapsed_ms`, the time since the first read began; as text each
 /// read under its time. A read that falls behind its slot is made at once
 /// and the next slot still keeps the schedule, so `elapsed_ms` shows any

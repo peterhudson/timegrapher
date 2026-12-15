@@ -15,7 +15,6 @@ The words this guide uses, each with where to read more.
 | **BE Angle** | The beat error as an angle of the balance's swing, in degrees: amplitude × π × beat rate / 7200 × beat error. It stays the same as the amplitude falls, where the ms grow. | Chapters 5, 21, M5 |
 | **Beat rate (bph)** | Beats per hour the movement is made to make, such as 28,800 bph. | Chapter 1 |
 | **Bench** | The app's working view: the cards, the Paper Strip and the panes. Each station has one, in a tab of its own. | Chapter 4 |
-| **Cable wind** | How far a motorised stand's rotation has wound its tilt cable: the rotation angle from 6D, with its full turns. The app doesn't keep it yet. | Chapter 3c |
 | **Calibre** | The movement's maker and number. It sets the beat rate, the lift angle and the wheels. | Chapters 5, 24 |
 | **Change point** | A moment where a reading's level moves and stays moved. | Chapter 15, M9 |
 | **Clipping** | Sound too loud for the input, cut flat at its top. It spoils the timing of the sounds. | Chapter 3 |
@@ -55,7 +54,6 @@ The words this guide uses, each with where to read more.
 | **ppm** (parts per million) | A clock's error as a fraction: 1 ppm is about 0.086 s a day. | Chapter 3, M3 |
 | **Quick Listen** | Listening with no watch picked. A take kept goes to Unsorted. | Chapter 2 |
 | **Rate (s/d)** | How many seconds a day the watch would gain (+) or lose (−) running as it is now. | Chapter 1, M2 |
-| **Reach** | How far a motorised stand can rotate each way from 6D before its tilt cable is taut. Its limits sit inside it. | Chapters 3c, 3d |
 | **Session** | What is on the Bench, from one **New Session** to the next. A take's `session.toml` lists its stretches for the command line's `session`. | Chapters 23, 25 |
 | **Set Up (stand)** | The sheet that tells the app which servo does what, where 6D is, which way each turns and its limits. | Chapter 3c |
 | **Settle** | The seconds after each change of position left out while the balance steadies. | Chapter 20, M6 |
