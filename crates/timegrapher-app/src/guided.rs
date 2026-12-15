@@ -3087,9 +3087,11 @@ pub fn kept_table(full: &FullWind) -> Table {
 /// order measured: under its table wherever it shows, as they showed
 /// under the test's.
 pub fn kept_notes(full: &FullWind) -> Vec<String> {
-    (full.positions.iter())
-        .filter_map(|k| k.stand_note.clone())
-        .collect()
+    timegrapher_core::session::distinct_notes(
+        full.positions
+            .iter()
+            .filter_map(|k| k.stand_note.as_deref()),
+    )
 }
 
 /// [`kept_table`] with its rows in `order`, the rows of the table it sits

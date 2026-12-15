@@ -2375,17 +2375,9 @@ fn read_take_with(dir: &Path, bytes: u64, clocks: Clocks) -> Result<(Take, bool)
         wind_h: manifest.as_ref().and_then(crate::full_wind::take_wind_h),
         notes: manifest.as_ref().and_then(crate::take_note::take_notes),
         plan_run: manifest.as_ref().and_then(|m| m.plan_run.clone()),
-        stand_notes: manifest.as_ref().map(stand_notes).unwrap_or_default(),
+        stand_notes: manifest.iter().flat_map(Manifest::stand_notes).collect(),
     };
     Ok((take, unread.get()))
-}
-
-/// The notes a motorised stand kept on the readings it flagged, as the
-/// session file `m`'s entries give them, in order (#3053).
-fn stand_notes(m: &crate::session::Manifest) -> Vec<String> {
-    (m.recordings.iter())
-        .filter_map(|e| e.stand_note.clone())
-        .collect()
 }
 
 /// Write into the session.toml of the take at `take`, moved into the

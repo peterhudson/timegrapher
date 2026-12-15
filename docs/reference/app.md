@@ -442,11 +442,14 @@ under it its calibre, beat rate, lift angle and added fields, with
   corrections or the user's calibres change, not at every scan; it is
   read with the take's own settings, never the Bench's. Its take is
   known by
-  `poise-test.json` beside its sound. Rows show **Analysis Only**, **Incomplete**,
-  **Stand Fault** (a reading a motorised stand flagged, #3053) or **On
-  Show** after the date when it is one. A Stand Fault take's hover gives
-  the stand's notes after its Beat Error lines, a Dynamic Poise Test's
-  too. A take still being
+  `poise-test.json` beside its sound. Rows show **Stand Fault** (a
+  reading a motorised stand flagged, #3053), **Analysis Only**,
+  **Incomplete** or **On Show** after the date when it is one, Stand
+  Fault always first. Tags that don't fit after the date are left out
+  whole, from the last, never cut with "…"; Stand Fault is never left
+  out, as the date is cut first to show it (Hugh 186). A Stand Fault
+  take's hover gives the stand's notes after its Beat Error lines, a
+  Dynamic Poise Test's too. A take still being
   recorded on the Bench shows **Recording** instead, and a dim "—" after
   Started, as its library entry holds only its first write; its hover
   says they come once it stops, and it is read then (#2027). Nothing is inserted
@@ -458,8 +461,8 @@ under it its calibre, beat rate, lift angle and added fields, with
 - **A test plan's takes** sit under one row of their own (#3062): ⏵
   and when the plan started, with "Running · 2 of 5 steps done",
   "Stopped · 2 of 5 steps done" or "2 of 5 steps done" after it (nothing
-  once it finished), and, closed, **Stand Fault** after those when one of
-  its takes has it (#3053); the plan's name in Position, whole (wrapped when
+  once it finished), and, closed, **Stand Fault** before those when one
+  of its takes has it (#3053); its tags give way whole as a take's do; the plan's name in Position, whole (wrapped when
   long); dim dashes for Length and the figures, which are each step's
   own; and the size of its takes ("—" while a step records). Its hover gives each step as the Test
   Plan pane words it. A click shows its takes under it (⏷), in step

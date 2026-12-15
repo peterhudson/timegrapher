@@ -2425,6 +2425,19 @@ pub struct RecordedPosition {
 }
 
 impl Manifest {
+    /// The notes a motorised stand kept on the readings it flagged
+    /// ([`RecordingEntry::stand_note`], #3053), each once, in the order
+    /// its entries give them: an entry's note may hold several, one to a
+    /// line, and one flagged reading's note may sit on several entries
+    /// once its positions were painted.
+    pub fn stand_notes(&self) -> Vec<String> {
+        distinct_notes(
+            self.recordings
+                .iter()
+                .filter_map(|e| e.stand_note.as_deref()),
+        )
+    }
+
     /// Check the four persisted analysis scalars at a manifest consumption
     /// boundary. Parsing, construction and serialization do not call this.
     /// Valid fields keep their values and precedence; no watch ranges are added.
@@ -2487,13 +2500,26 @@ pub struct RecordingEntry {
     /// (DD): the stand moved 2.5° while this position was measured, more
     /// than the 1° a reading allows." Kept so a take opened again, and
     /// anything reading the file, can tell the reading apart. Left out
-    /// for a reading nothing flagged.
+    /// for a reading nothing flagged. A stretch painted over more than
+    /// one flagged reading holds each of their notes, one to a line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stand_note: Option<String>,
     /// A fault confirmed at the bench, on a corpus holdout take:
     /// `fault = { id = "unlock_too_strong", side = "Tick", source = "bench: ..." }`.
     /// Left out, the recording is of a healthy watch.
     pub fault: Option<KnownFault>,
+}
+
+/// The stand's notes in `kept`, each once, in order: each of `kept` may
+/// hold several, one to a line (#3053).
+pub fn distinct_notes<'a>(kept: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for n in kept.into_iter().flat_map(str::lines).map(str::trim) {
+        if !n.is_empty() && !out.iter().any(|o| o == n) {
+            out.push(n.to_string());
+        }
+    }
+    out
 }
 
 /// A fault a recording is known to show, and how it was confirmed.

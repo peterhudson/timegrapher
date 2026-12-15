@@ -1439,7 +1439,12 @@ fn draw_cells(
 
 /// A take's state, shown after its date in small grey words.
 fn take_tags(e: &WatchEntry, t: &Take, cx: &TakesContext) -> String {
+    // Stand Fault first: it says how far the row's figures can be
+    // trusted, and is never left out (Hugh 186).
     let mut tags = Vec::new();
+    if !t.stand_notes.is_empty() {
+        tags.push(STAND_FAULT);
+    }
     let dir = e.take_dir(t);
     if cx.being_written(&dir) {
         tags.push("Recording");
@@ -1452,9 +1457,6 @@ fn take_tags(e: &WatchEntry, t: &Take, cx: &TakesContext) -> String {
     if t.incomplete {
         tags.push("Incomplete");
     }
-    if !t.stand_notes.is_empty() {
-        tags.push(STAND_FAULT);
-    }
     tags.join(" · ")
 }
 
@@ -1462,6 +1464,33 @@ fn take_tags(e: &WatchEntry, t: &Take, cx: &TakesContext) -> String {
 /// motorised stand flagged (#3053, Hugh 186): one word pair for every
 /// case core flags.
 pub const STAND_FAULT: &str = "Stand Fault";
+
+/// The tags, joined by " · ", that fit whole in `room` by `w`, from the
+/// first: the rest are left out whole, never cut with "…" (Hugh 186). A
+/// left-out tag stays in the row's hover.
+pub(crate) fn whole_tags(tags: &str, room: f32, w: impl Fn(&str) -> f32) -> String {
+    let mut shown = String::new();
+    for tag in tags.split(" · ") {
+        let next = match shown.is_empty() {
+            true => tag.to_string(),
+            false => format!("{shown} · {tag}"),
+        };
+        if w(&next) > room {
+            break;
+        }
+        shown = next;
+    }
+    shown
+}
+
+/// The room, by `w`, Started keeps after a row's date for its tags'
+/// Stand Fault: the date gives way first so it shows whole (Hugh 186).
+pub(crate) fn stand_fault_room(tags: &str, w: impl Fn(&str) -> f32) -> f32 {
+    match tags.starts_with(STAND_FAULT) {
+        true => w(STAND_FAULT) + 10.0,
+        false => 0.0,
+    }
+}
 
 /// `t` as it fits in `room` points of `font` (laid out in `color`), cut
 /// short with "…" if not.

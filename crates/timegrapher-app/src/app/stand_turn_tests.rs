@@ -691,7 +691,8 @@ fn a_flagged_reading_keeps_its_note_in_the_session_file() {
 }
 
 /// A take opened with a stand's note kept on an entry shows it under the
-/// take's tables (#3053); the next take opened, with none, shows none.
+/// take's tables (#3053); a new take after it, and the next take opened
+/// with none, show none (Vernon 310).
 #[test]
 fn an_opened_take_brings_its_stand_note_back() {
     use crate::app::tests::opened_recording;
@@ -707,11 +708,13 @@ fn an_opened_take_brings_its_stand_note_back() {
          stand_note = \"{note}\"\n"
     );
     std::fs::write(base.join("flagged").join(MANIFEST), manifest).unwrap();
-    let app = opened_recording(&base.join("flagged"), "audio-001.wav", 40.0);
+    let mut app = opened_recording(&base.join("flagged"), "audio-001.wav", 40.0);
     assert_eq!(app.bench.take.stand_notes, [note]);
     let ctx = egui::Context::default();
     let marks = app.free_marks(&app.free_table(&ctx).unwrap());
     assert_eq!(marks.stand_notes, [note]);
+    app.new_session();
+    assert!(app.bench.take.stand_notes.is_empty());
     let plain = opened_recording(&base.join("plain"), "take.wav", 20.0);
     assert!(plain.bench.take.stand_notes.is_empty());
     let _ = std::fs::remove_dir_all(&base);

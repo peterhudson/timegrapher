@@ -303,7 +303,9 @@ that reading's entry keeps the stand's note as `stand_note`, in the
 words the test showed under its table, such as `stand_note = "Dial Down
 (DD): the stand moved 2.5° while this position was measured, more than
 the 1° a reading allows."` (#3053). An entry with none was not flagged,
-or not turned by a stand. The app shows the note again when the take is
+or not turned by a stand. Where painted positions put one stretch over
+more than one flagged reading, its `stand_note` holds each note once,
+one to a line; every reader shows each note once. The app shows the note again when the take is
 opened. `timegrapher session` reads the entry as it reads any and does
 not yet report the note. Builds from before `stand_note` refuse a
 session file that has it, as they refuse any field they don't know, so

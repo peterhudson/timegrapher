@@ -272,14 +272,16 @@ impl Flagged {
             start.unwrap_or(f64::NEG_INFINITY),
             end.unwrap_or(f64::INFINITY),
         );
-        let notes: Vec<&str> = (self.0.iter())
-            .filter(|(s, e, _)| {
-                a < e.unwrap_or(f64::INFINITY) && s.unwrap_or(f64::NEG_INFINITY) < b
-            })
-            .map(|(.., n)| n.as_str())
-            .collect();
+        let notes = timegrapher_core::session::distinct_notes(
+            (self.0.iter())
+                .filter(|(s, e, _)| {
+                    a < e.unwrap_or(f64::INFINITY) && s.unwrap_or(f64::NEG_INFINITY) < b
+                })
+                .map(|(.., n)| n.as_str()),
+        );
+        // Each once, one to a line, as core reads them back.
         match notes.is_empty() {
-            false => t.insert("stand_note", toml_edit::value(notes.join(" "))),
+            false => t.insert("stand_note", toml_edit::value(notes.join("\n"))),
             true => t.remove("stand_note"),
         };
     }

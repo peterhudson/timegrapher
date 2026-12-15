@@ -54,6 +54,24 @@ pub(super) fn folder_of(path: &Path) -> Option<PathBuf> {
     }
 }
 
+/// The stand's notes `m`'s entries keep, each on the row of the position
+/// its entry is of (#3053), so a comparison with a flagged reading says
+/// so: one to a line, each once
+/// ([`timegrapher_core::session::distinct_notes`]).
+fn note_rows(rows: &mut [guided::KeptRow], m: &Manifest) {
+    for row in rows {
+        let notes = timegrapher_core::session::distinct_notes(
+            (m.recordings.iter())
+                .filter(|e| {
+                    e.position.as_deref().and_then(Position::from_name)
+                        == Position::from_name(&row.position)
+                })
+                .filter_map(|e| e.stand_note.as_deref()),
+        );
+        row.stand_note = (!notes.is_empty()).then(|| notes.join("\n"));
+    }
+}
+
 /// The take in `dir` read as the results of a Positions Test begun when
 /// the take began: each of the six positions its session file lists, in
 /// the test's order, read with `settings` by the one reading of a take's
@@ -75,18 +93,7 @@ pub(super) fn full_wind_of_take(
     );
     let table = table_of_take(dir, m, settings)?;
     let mut positions = kept_rows(&table);
-    // The stand's notes its entries keep, on the position each is of
-    // (#3053), so a comparison with a flagged reading says so.
-    for row in &mut positions {
-        let notes: Vec<&str> = (m.recordings.iter())
-            .filter(|e| {
-                e.position.as_deref().and_then(Position::from_name)
-                    == Position::from_name(&row.position)
-            })
-            .filter_map(|e| e.stand_note.as_deref())
-            .collect();
-        row.stand_note = (!notes.is_empty()).then(|| notes.join(" "));
-    }
+    note_rows(&mut positions, m);
     if positions.is_empty() {
         return Err("it holds none of the six positions".into());
     }
@@ -317,5 +324,36 @@ impl TimegrapherApp {
             }
             None => "Pick a full-wind test".to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod stand_tests {
+    use super::*;
+
+    /// Compared with a take whose DD entry a stand flagged, the
+    /// comparison's DD row has the note and the others none (#3053,
+    /// Vernon 310).
+    #[test]
+    fn a_compared_takes_flagged_position_keeps_its_note() {
+        let m: Manifest = toml::from_str(
+            "[[recording]]\nfile = \".\"\nposition = \"DU\"\nend_s = 20.0\n\n\
+             [[recording]]\nfile = \".\"\nposition = \"DD\"\nstart_s = 20.0\n\
+             stand_note = \"DD moved\"\n",
+        )
+        .unwrap();
+        let row = |p: &str| guided::KeptRow {
+            position: p.into(),
+            rate_s_per_day: None,
+            amplitude_deg: None,
+            beat_error_ms: None,
+            beat_error_source: None,
+            ses: timegrapher_core::session::FigureSes::NONE,
+            stand_note: None,
+        };
+        let mut rows = vec![row("DU"), row("DD"), row("CU")];
+        note_rows(&mut rows, &m);
+        let notes: Vec<Option<&str>> = rows.iter().map(|r| r.stand_note.as_deref()).collect();
+        assert_eq!(notes, [None, Some("DD moved"), None]);
     }
 }

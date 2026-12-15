@@ -1427,10 +1427,9 @@ impl TimegrapherApp {
         self.bench.take.plan_link = m.plan_run.clone();
         // The stand's notes on the readings it flagged, kept with their
         // entries (#3053), under the take's table again.
-        self.bench.take.stand_notes = entries
-            .iter()
-            .filter_map(|e| e.stand_note.clone())
-            .collect();
+        self.bench.take.stand_notes = timegrapher_core::session::distinct_notes(
+            entries.iter().filter_map(|e| e.stand_note.as_deref()),
+        );
         if let Some(c) = &m.calibre {
             let wheels: Vec<(String, f64)> =
                 m.wheels.iter().map(|(n, &p)| (n.clone(), p)).collect();

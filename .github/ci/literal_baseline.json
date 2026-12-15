@@ -296,17 +296,11 @@
      "comparisons": 3,
      "constants": 1,
      "defaults": 0
-    },
-    "crates/timegrapher-app/src/watches_rows.rs": {
-     "bounds": 0,
-     "comparisons": 1,
-     "constants": 0,
-     "defaults": 0
     }
    },
    "total": {
     "bounds": 113,
-    "comparisons": 93,
+    "comparisons": 92,
     "constants": 127,
     "defaults": 2
    }
