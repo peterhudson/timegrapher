@@ -97,8 +97,9 @@ Dynamic Poise pane's **Stops** to them as it runs.
   the app is closed or crashes), the plan can't be taken up again. The
   next launch ends it where it got to, as Stop Plan would have: every
   take made so far is kept, the take under way too, and the plan's row
-  says how far it got and when it stopped, for example "Stopped · 2 of 5
-  steps done", with the step it reached reading "Stopped 03:00 · 41:00".
+  says how far it got, for example "Stopped · 2 of 5 steps done". Hold
+  the pointer over the row to see when the step it reached stopped, for
+  example "Stopped 03:00 · 41:00".
   The time is when the plan was last heard running. A second copy of the
   app, opened while the first has the Watches folder, leaves the plan
   alone.

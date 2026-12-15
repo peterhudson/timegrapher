@@ -870,8 +870,8 @@ every run it stopped in, as Stop Plan would have (core
 the latest time the run notes or the end of the sound of a take of the
 run, which records into its folder in the watch as it goes, never the
 launch; and the step's take, which is kept). The run then opens as saved:
-its Takes list row says "Stopped · 2 of 5 steps done", and the step it
-reached reads "Stopped 03:00 · 41:00". A copy that only reads the library
+its Takes list row says "Stopped · 2 of 5 steps done", and the row's
+hover gives the step it reached as "Stopped 03:00 · 41:00". A copy that only reads the library
 (another copy holds its lock) ends none; the next launch that holds the
 lock does.
 

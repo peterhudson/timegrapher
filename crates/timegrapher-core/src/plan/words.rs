@@ -280,8 +280,8 @@ where
 /// The Takes list's words after a plan run's date, small and grey (A8,
 /// Hugh 166 on #3062): "Running · 2 of 5 steps done" while a bench runs
 /// it (`running`), "Stopped · 2 of 5 steps done" after Stop Plan,
-/// nothing once it finished, else "2 of 5 steps done" (the app stopped
-/// part way). Only steps whose state is Done count.
+/// nothing once it finished, else "2 of 5 steps done" (a run the app
+/// stopped in, seen from a copy that only reads the library). Only steps whose state is Done count.
 pub fn group_tags(run: &Run, running: bool, now_unix: f64) -> String {
     let n = run.steps.len();
     let done = (0..n)
