@@ -923,3 +923,34 @@ fn a_move_whose_leg_misses_leaves_both_torques_off() {
     assert_eq!(bus.bus().torque_on(TILT), Some(false));
     assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
 }
+
+/// Set Up's return from off the range's table, with the rotation's cable
+/// wind not known, is refused and moves nothing: the bench passes the
+/// wind's state to the range check (Norm 200 on #3183, 7668454528 item
+/// 1; Vernon 308 on #3144, 7677511420 item 6).
+#[test]
+fn set_up_s_return_with_the_wind_not_known_moves_nothing() {
+    let bus = sim(&[(TILT, count(30.0)), (ROTATION, count(60.0))]);
+    let mut b = bench(&bus, vec![stand()], None);
+    assert!(
+        !b.wind_row(ROTATION).is_some_and(|r| r.known()),
+        "not known"
+    );
+    b.set_up_return = true;
+    let level = Target::Angles {
+        tilt_deg: Some(0.0),
+        rotation_deg: None,
+    };
+    assert_eq!(
+        b.move_to(level, None).unwrap_err(),
+        "The rotation cable wind isn't known\nThe stand won't turn itself back. Jog it back to 6 \
+         down."
+    );
+    assert_eq!(b.range_refusal(), Some(("wind_not_known", None)));
+    assert_eq!(bus.bus().position(TILT), Some(count(30.0)), "nothing moved");
+    assert_eq!(
+        bus.bus().position(ROTATION),
+        Some(count(60.0)),
+        "nothing moved"
+    );
+}

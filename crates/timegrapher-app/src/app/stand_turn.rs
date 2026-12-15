@@ -272,10 +272,10 @@ impl Drop for TestStand {
 }
 
 impl TimegrapherApp {
-    /// The stops a guided test of `kind` set up now turns to, in order:
-    /// the Positions Test's list (its full-wind test's for a 24 hour
-    /// half, or My List), or the Dynamic Poise's stops. None for the
-    /// others.
+    /// The stops a test of `kind` set up now turns to, in order: the
+    /// Positions Test's list (its full-wind test's for a 24 hour half, or
+    /// My List), the Dynamic Poise's stops, or the Power Reserve run's
+    /// cycle. None for the others.
     pub(super) fn guided_stops(&self, kind: NewTake) -> Vec<Stop> {
         let core = |ps: &[Position]| ps.iter().map(|p| p.core().into()).collect();
         match kind {
@@ -288,12 +288,26 @@ impl TimegrapherApp {
                     l => core(l.order()),
                 }
             }
+            NewTake::PowerReserve => self.run_down_stops(&self.bench.test.reserve_positions),
             _ => Vec::new(),
         }
     }
 
-    /// The stops plan `steps` turn to, in order: each test's, and each
-    /// Hold a Position's position. A Run Down's turns are its own.
+    /// The stops a run-down set up with `choice` cycles a stand through,
+    /// core's one rule ([`plan::RunDownPositions::positions`]): none with
+    /// the current position only, which turns nothing (Vernon 308 on
+    /// #3144, 7677511420 item 5).
+    fn run_down_stops(&self, choice: &plan::RunDownPositions) -> Vec<Stop> {
+        match choice {
+            plan::RunDownPositions::Current => Vec::new(),
+            c => (self.reserve_cycle_positions(c).into_iter())
+                .map(Stop::from)
+                .collect(),
+        }
+    }
+
+    /// The stops plan `steps` turn to, in order: each test's, each Hold a
+    /// Position's position, and each Run Down's cycle.
     pub(super) fn plan_stops(&self, steps: &[plan::Step]) -> Vec<Stop> {
         let mut out = Vec::new();
         for step in steps {
@@ -308,6 +322,7 @@ impl TimegrapherApp {
                 plan::Step::DynamicPoise { stops } => {
                     out.extend(Stop::poise((*stops).into()).unwrap_or_default());
                 }
+                plan::Step::RunDown { positions } => out.extend(self.run_down_stops(positions)),
                 s => out.extend(s.held().map(Stop::from)),
             }
         }

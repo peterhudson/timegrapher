@@ -1497,9 +1497,15 @@ fn a_copy_that_only_reads_the_library_starts_no_plan() {
 /// The stand's kept limits reach +225° but not −135° (Walter 220 on
 /// #3144, 7676620125): core's check of a test's order on them.
 fn short_low_limits() {
+    kept_rotation_limits([-120.0, 230.0]);
+}
+
+/// The stand's kept rotation limits are `rotation`, tilt ±95°: core's
+/// check of a test's order on them.
+fn kept_rotation_limits(rotation: [f64; 2]) {
     use timegrapher_core::stand::setup::{order_refusal, StandLimits};
     let limits = StandLimits {
-        rotation: [-120.0, 230.0],
+        rotation,
         tilt: [-95.0, 95.0],
     };
     crate::app::stand_turn::tests::ORDER.with(|o| {
@@ -1547,5 +1553,39 @@ fn a_test_with_a_stop_off_the_range_is_greyed_at_start() {
     b.app.bench.test.poise_stops = 12;
     assert_eq!(b.app.start_test_why_not().as_deref(), None);
     b.app.new_take(NewTake::Positions, false);
+    assert_eq!(b.app.start_test_why_not().as_deref(), None);
+}
+
+/// A run-down that cycles the stand greys Start Plan and the Power
+/// Reserve Test's Start as a test does, when a stop of its cycle is off
+/// the range: limits −10°..+340° put 9 down at +270° (Vernon 308 on
+/// #3144, 7677511420 item 5). With the current position only, nothing
+/// turns and nothing is greyed.
+#[test]
+fn a_run_down_cycling_a_stop_off_the_range_is_greyed_at_start() {
+    let plan = Plan {
+        name: "Hold then run down".into(),
+        steps: vec![
+            Step::HoldAPosition {
+                position: "6D".into(),
+                for_s: Some(60.0),
+            },
+            Step::RunDown {
+                positions: RunDownPositions::CycleSix,
+            },
+        ],
+    };
+    let mut b = bench("run-down-off-range", &[plan]);
+    b.app.position_names = timegrapher_core::position_names::PositionNames::HourDown;
+    kept_rotation_limits([-10.0, 340.0]);
+    let refused = "Can't start: the stand won't turn to 9 Down, which your rotation limits put \
+                   at +270°, outside its checked range. In Set Up, let the rotation reach −90°.";
+    assert_eq!(b.app.start_plan_why_not().as_deref(), Some(refused));
+    b.app.start_plan_at(T0);
+    assert!(b.app.bench.test.plan_run.is_none(), "nothing started");
+    b.app.new_take(NewTake::PowerReserve, false);
+    b.app.bench.test.reserve_positions = RunDownPositions::CycleSix;
+    assert_eq!(b.app.start_test_why_not().as_deref(), Some(refused));
+    b.app.bench.test.reserve_positions = RunDownPositions::Current;
     assert_eq!(b.app.start_test_why_not().as_deref(), None);
 }

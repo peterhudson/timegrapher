@@ -855,15 +855,18 @@ pub(crate) fn order_words(stand: &Stand, stops: &[Stop], names: PositionNames) -
                 }
                 // A stop the limits miss, or typed angles off the range:
                 // the turn's own words.
+                // The count right after the stop's own line (Hugh 172).
                 e => {
-                    let words = e.in_names(names).to_string().replace('\n', ". ");
-                    let mut c = words.trim_end_matches('.').chars();
+                    let words = e.in_names(names).to_string();
+                    let (line, rest) = words.split_once('\n').unwrap_or((&words, ""));
+                    let mut c = line.trim_end_matches('.').chars();
                     let first = c.next().map(|f| f.to_lowercase().collect::<String>());
-                    format!(
-                        "Can't start: {}{}{more}.",
-                        first.unwrap_or_default(),
-                        c.as_str()
-                    )
+                    let rest = match rest.is_empty() {
+                        true => ".".to_string(),
+                        false => format!(". {rest}"),
+                    };
+                    let first = first.unwrap_or_default();
+                    format!("Can't start: {first}{}{more}{rest}", c.as_str())
                 }
             })
         }

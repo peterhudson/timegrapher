@@ -165,3 +165,16 @@ fn a_return_leg_through_a_state_off_the_table_is_refused() {
         Err(RangeRefusal::ReturnLeavesRange)
     );
 }
+
+/// A return whose tilt reads within the margin of level counts as level
+/// already: off the table near +223°, it is refused for its place, not
+/// its way (Vernon 308 on #3144, 7677511420 item 7).
+#[test]
+fn a_return_already_level_is_refused_for_its_place() {
+    let e = check(at(223.0, 1.0), &[(Role::Tilt, 0.0)], SET_UP).unwrap_err();
+    assert_eq!(e.code(), "typed_off_range");
+    assert_eq!(
+        e.to_string().lines().next(),
+        Some("Rotation +223°, tilt 0° isn't checked")
+    );
+}
