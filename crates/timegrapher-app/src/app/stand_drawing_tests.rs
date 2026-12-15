@@ -1,12 +1,13 @@
 //! The drawn stand matches the owner's model and core's angles: at rest
 //! (core's 6D) the silver tube stands upright with the cradle level below
 //! and the dial toward you, 12 at the top; dial up and down face up and
-//! down; the heights are the model's; the cables keep out of every part
-//! through a run of poses; and drawing makes an image of the size asked.
+//! down; the heights are the model's; the rotation-to-tilt lead stays on
+//! its ports at every stop and draws the same however the stand got
+//! there; and drawing makes an image of the size asked.
 
 use super::*;
-use crate::app::stand_cables::Cables;
 use timegrapher_core::stand::setup::rest_pose;
+use timegrapher_core::stand::setup::StandLimits;
 
 fn rest() -> Pose {
     let p = rest_pose();
@@ -114,39 +115,80 @@ fn the_lowest_moving_part_at_rest_is_the_cradle_67_mm_up() {
     assert!((low - 67.0).abs() < 1.0, "{low}");
 }
 
+/// Every 16-stop poise stop (22.5° apart from rest, inside the reference
+/// stand's rotation limits) and both limits, at tilt 0 and at dial up and
+/// down.
+fn stop_poses() -> Vec<Pose> {
+    let [lo, hi] = StandLimits::REFERENCE.rotation;
+    let mut rotations: Vec<f64> = (0..16)
+        .map(|k| {
+            let r = rest().rotation_deg + 22.5 * f64::from(k);
+            if r > hi {
+                r - 360.0
+            } else {
+                r
+            }
+        })
+        .collect();
+    rotations.extend([lo, hi]);
+    for &r in &rotations {
+        assert!((lo..=hi).contains(&r), "{r} outside the limits");
+    }
+    (rotations.iter())
+        .flat_map(|&r| {
+            [0.0, 90.0, -90.0].map(|t| Pose {
+                rotation_deg: r,
+                tilt_deg: t,
+            })
+        })
+        .collect()
+}
+
 #[test]
-fn the_cables_keep_out_of_every_part_through_a_run_of_poses() {
-    let mut c = Cables::new();
-    let poses = [
-        (0.0, 0.0),
-        (90.0, 0.0),
-        (180.0, 0.0),
-        (-90.0, 0.0),
-        (90.0, 90.0),
-        (0.0, 0.0),
-    ];
-    for (r, t) in poses {
-        let p = Pose {
-            rotation_deg: r,
-            tilt_deg: t,
-        };
-        c.at(p);
-        let deep = c.deepest(p);
-        assert!(deep < 0.5, "{deep} mm inside at ({r}, {t})");
-        for s in c.stretches() {
-            assert!(s < 1.01, "stretched {s} at ({r}, {t})");
-        }
+fn the_lead_ends_at_its_ports_at_every_stop_and_at_the_limits() {
+    for p in stop_poses() {
+        let path = lead_path(p);
+        let [(a, na), (b, nb)] = lead_ports(p);
+        assert!(near(path[0], a), "{p:?}: {:?} not at {a:?}", path[0]);
+        assert!(near(path[path.len() - 1], b), "{p:?}: not at the tilt port");
+        // It leaves each port along the port's way out.
+        let first = unit(sub(path[1], path[0]));
+        let last = unit(sub(path[path.len() - 2], path[path.len() - 1]));
+        assert!(dot(first, na) > 0.99, "{p:?}: {first:?}");
+        assert!(dot(last, nb) > 0.99, "{p:?}: {last:?}");
+        // The tilt servo's port turns with the rotation, so it is where
+        // the rotation puts its point (level 1).
+        let port = p.place(flip([-16.0, 45.5, dims::h() + 5.0]), 1);
+        assert!(near(b, port), "{p:?}");
     }
 }
 
 #[test]
-fn the_same_pose_reuses_the_cables() {
-    let mut c = Cables::new();
-    c.at(rest());
-    let before: Vec<V3> = c.points().collect();
-    c.at(rest());
-    let after: Vec<V3> = c.points().collect();
-    assert_eq!(before, after, "no step for the same pose");
+fn the_same_pose_draws_the_same_image_whatever_came_before() {
+    let m = Model::reference();
+    let ground = Ground {
+        bg: Color32::from_rgb(1, 2, 3),
+        desk: Color32::from_rgb(4, 5, 6),
+    };
+    let image = |p: Pose| {
+        let mut tris = m.posed(p);
+        tris.extend(lead(p));
+        draw(&tris, FRONT_RIGHT, [96, 72], ground)
+    };
+    let target = Pose {
+        rotation_deg: 112.5,
+        tilt_deg: 0.0,
+    };
+    let first = image(target);
+    // Reached the long way round, through both limits and dial down.
+    for p in stop_poses().into_iter().rev() {
+        image(p);
+    }
+    assert_eq!(image(target), first);
+    assert_eq!(lead_path(target), lead_path(target));
+    // And the lead is in the picture, in its own colour.
+    let tris = lead(target);
+    assert!(!tris.is_empty() && tris.iter().all(|t| t.ink == ink::LEAD));
 }
 
 #[test]

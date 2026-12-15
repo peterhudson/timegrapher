@@ -2548,7 +2548,9 @@ stand's roles and directions now and its limits for Limits; Match and
 Check still run. **My Stand Is Built Differently** (a toggle) makes
 Motors lead to Teach. **Match** draws the reference stand at 6D (in the
 user's Position Names setting), to scale from the dimensioned model on
-#3030, its three cables simulated (`stand_cables.rs`), the view turned by
+#3030, with the rotation-to-tilt lead in one fixed green shape between
+its two ports so you know which lead to look at (nothing simulated, plan
+#3198), the view turned by
 a drag and back by a double-click; the stand is jogged until it matches
 and **It Matches** keeps where both servos are as their 0°. **Jog**: a
 row per servo, Rotation (**Anticlockwise**, **Clockwise**) and Tilt
