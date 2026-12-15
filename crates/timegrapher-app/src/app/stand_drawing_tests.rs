@@ -1,12 +1,13 @@
 //! The drawn stand matches the owner's model and core's angles: at rest
 //! (core's 6D) the silver tube stands upright with the cradle level below
 //! and the dial toward you, 12 at the top; dial up and down face up and
-//! down; the heights are the model's; the cables keep out of every part
-//! through a run of poses; and drawing makes an image of the size asked.
+//! down; the heights are the model's; the rotation-to-tilt lead stays on
+//! its ports at every stop and draws the same however the stand got
+//! there; and drawing makes an image of the size asked.
 
 use super::*;
-use crate::app::stand_cables::Cables;
 use timegrapher_core::stand::setup::rest_pose;
+use timegrapher_core::stand::setup::StandLimits;
 
 fn rest() -> Pose {
     let p = rest_pose();
@@ -114,39 +115,151 @@ fn the_lowest_moving_part_at_rest_is_the_cradle_67_mm_up() {
     assert!((low - 67.0).abs() < 1.0, "{low}");
 }
 
+/// Every 16-stop poise stop (22.5° apart from rest, inside the reference
+/// stand's rotation limits) and both limits, at tilt 0 and at dial up and
+/// down.
+fn stop_poses() -> Vec<Pose> {
+    let [lo, hi] = StandLimits::REFERENCE.rotation;
+    let mut rotations: Vec<f64> = (0..16)
+        .map(|k| {
+            let r = rest().rotation_deg + 22.5 * f64::from(k);
+            if r > hi {
+                r - 360.0
+            } else {
+                r
+            }
+        })
+        .collect();
+    rotations.extend([lo, hi]);
+    for &r in &rotations {
+        assert!((lo..=hi).contains(&r), "{r} outside the limits");
+    }
+    (rotations.iter())
+        .flat_map(|&r| {
+            [0.0, 90.0, -90.0].map(|t| Pose {
+                rotation_deg: r,
+                tilt_deg: t,
+            })
+        })
+        .collect()
+}
+
 #[test]
-fn the_cables_keep_out_of_every_part_through_a_run_of_poses() {
-    let mut c = Cables::new();
-    let poses = [
-        (0.0, 0.0),
-        (90.0, 0.0),
-        (180.0, 0.0),
-        (-90.0, 0.0),
-        (90.0, 90.0),
-        (0.0, 0.0),
-    ];
-    for (r, t) in poses {
-        let p = Pose {
-            rotation_deg: r,
-            tilt_deg: t,
-        };
-        c.at(p);
-        let deep = c.deepest(p);
-        assert!(deep < 0.5, "{deep} mm inside at ({r}, {t})");
-        for s in c.stretches() {
-            assert!(s < 1.01, "stretched {s} at ({r}, {t})");
+fn the_lead_ends_at_its_ports_at_every_stop_and_at_the_limits() {
+    for p in stop_poses() {
+        let path = lead_path(p);
+        let [(a, na), (b, nb)] = lead_ports(p);
+        assert!(near(path[0], a), "{p:?}: {:?} not at {a:?}", path[0]);
+        assert!(near(path[path.len() - 1], b), "{p:?}: not at the tilt port");
+        // It leaves each port along the port's way out.
+        let first = unit(sub(path[1], path[0]));
+        let last = unit(sub(path[path.len() - 2], path[path.len() - 1]));
+        assert!(dot(first, na) > 0.99, "{p:?}: {first:?}");
+        assert!(dot(last, nb) > 0.99, "{p:?}: {last:?}");
+        // The tilt servo's port turns with the rotation, so it is where
+        // the rotation puts its point (level 1).
+        let port = p.place(flip([-16.0, 45.5, dims::h() + 5.0]), 1);
+        assert!(near(b, port), "{p:?}");
+    }
+}
+
+/// Whether the segment `a`–`b` crosses the triangle `t` (Möller–Trumbore),
+/// its ends excluded.
+fn crosses(a: V3, b: V3, t: [V3; 3]) -> bool {
+    let d = sub(b, a);
+    let (e1, e2) = (sub(t[1], t[0]), sub(t[2], t[0]));
+    let p = cross(d, e2);
+    let det = dot(e1, p);
+    if det.abs() < 1e-12 {
+        return false;
+    }
+    let s = sub(a, t[0]);
+    let u = dot(s, p) / det;
+    let q = cross(s, e1);
+    let v = dot(d, q) / det;
+    let f = dot(e2, q) / det;
+    (0.0..=1.0).contains(&u) && v >= 0.0 && u + v <= 1.0 && f > 1e-9 && f < 1.0 - 1e-9
+}
+
+/// The lead's centre line, past the piece that leaves each port (its
+/// ends lie on the parts' faces), crosses no face of any part: at 6 down,
+/// the pose the person checks, at every 16-stop pose and at both limits,
+/// dial up and down included (Hugh 188).
+#[test]
+fn the_lead_keeps_out_of_every_part_at_6_down_and_every_stop() {
+    let m = Model::reference();
+    let mut poses = vec![rest()];
+    poses.extend(stop_poses());
+    let mut hit = Vec::new();
+    for p in poses {
+        let tris = m.posed(p);
+        let path = lead_path(p);
+        let inner = &path[1..path.len() - 1];
+        let n = inner
+            .windows(2)
+            .map(|w| tris.iter().filter(|t| crosses(w[0], w[1], t.p)).count())
+            .sum::<usize>();
+        if n > 0 {
+            hit.push((p.rotation_deg, p.tilt_deg, n));
+        }
+    }
+    assert!(
+        hit.is_empty(),
+        "faces crossed (rotation, tilt, faces): {hit:?}"
+    );
+}
+
+/// The lead runs in steps of 2 mm or less, and from where it leaves the
+/// fixed side of the rotation servo to where it heads in to the tilt
+/// servo it keeps at least the arc's distance from the rotation axis: it
+/// goes round the axis, the short way at rest, never across it (code
+/// review on #3205).
+#[test]
+fn the_lead_goes_round_the_axis_in_short_steps() {
+    let h = dims::h();
+    let mut poses = vec![rest()];
+    poses.extend(stop_poses());
+    for p in poses {
+        let path = lead_path(p);
+        for w in path.windows(2) {
+            let d = sub(w[1], w[0]);
+            assert!(dot(d, d).sqrt() <= 2.0 + 1e-9, "{p:?}: a step of {d:?}");
+        }
+        // The arc's plane: 22 mm toward the user (world −Y).
+        let on_arc: Vec<f64> = (path.iter())
+            .filter(|q| (q[1] + 22.0).abs() < 1e-9)
+            .map(|q| q[0].hypot(q[2] - h))
+            .collect();
+        assert!(on_arc.len() > 2, "{p:?}: no arc");
+        for r in on_arc {
+            assert!(r > 28.0 - 1e-6, "{p:?}: {r} mm from the axis");
         }
     }
 }
 
 #[test]
-fn the_same_pose_reuses_the_cables() {
-    let mut c = Cables::new();
-    c.at(rest());
-    let before: Vec<V3> = c.points().collect();
-    c.at(rest());
-    let after: Vec<V3> = c.points().collect();
-    assert_eq!(before, after, "no step for the same pose");
+fn the_same_pose_draws_the_same_image_whatever_came_before() {
+    let m = Model::reference();
+    let ground = Ground {
+        bg: Color32::from_rgb(1, 2, 3),
+        desk: Color32::from_rgb(4, 5, 6),
+    };
+    let image = |p: Pose| draw(&scene(&m, p), FRONT_RIGHT, [96, 72], ground);
+    let target = Pose {
+        rotation_deg: 112.5,
+        tilt_deg: 0.0,
+    };
+    let first = image(target);
+    // Reached the long way round, through both limits and dial down.
+    for p in stop_poses().into_iter().rev() {
+        image(p);
+    }
+    assert_eq!(image(target), first);
+    assert_eq!(lead_path(target), lead_path(target));
+    // And the lead is in the scene drawn, in its own colour.
+    let lead_tris = scene(&m, target).len() - m.posed(target).len();
+    assert_eq!(lead_tris, lead(target).len());
+    assert!(lead_tris > 0 && lead(target).iter().all(|t| t.ink == ink::LEAD));
 }
 
 #[test]

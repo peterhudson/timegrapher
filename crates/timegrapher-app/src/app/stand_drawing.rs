@@ -1,11 +1,16 @@
 //! The reference stand drawn to scale for Set Up's Match step (#3030,
 //! S7a): the owner's measured model (Hugh 145, rev 4, on #3030), posed by
 //! the stand's two angles, shaded and drawn with a depth buffer into an
-//! image. egui draws no 3D, so the image is made on a thread of its own,
-//! with the cables' simulation ([`super::stand_cables`]); the sheet shows
-//! the last image while the next is made, so drawing never holds up the
-//! window (the owner, 9 Dec: "we'll want to make sure it doesn't cause the
-//! app to lag").
+//! image. egui draws no 3D, so the image is made on a thread of its own;
+//! the sheet shows the last image while the next is made, so drawing
+//! never holds up the window (the owner, 9 Dec: "we'll want to make sure
+//! it doesn't cause the app to lag").
+//!
+//! **The lead.** Only the rotation-to-tilt lead is drawn ([`lead`]), in
+//! one fixed shape between its two ports, so the person knows which lead
+//! to look at. Nothing is simulated (#3198, the owner on 14 Dec: "a
+//! perfect cable simulator. That is NOT necessary"): the same pose
+//! always draws the same lead, however the stand got there.
 //!
 //! **Frame.** Millimetres, right-handed. +X to the user's right, +Y away
 //! from the user, +Z up; origin on the desk under the riser. The parts
@@ -18,8 +23,6 @@
 
 use eframe::egui::{self, Color32, Vec2};
 use std::sync::mpsc::{self, Receiver, Sender};
-
-use super::stand_cables::{CableMesh, Cables};
 
 pub(crate) type V3 = [f64; 3];
 
@@ -78,7 +81,8 @@ pub(crate) mod ink {
     pub type Rgb = [f32; 3];
     pub const BLACK: Rgb = [0.12, 0.12, 0.13];
     pub const BRACKET: Rgb = [0.2, 0.205, 0.22];
-    pub const SERVO: Rgb = [0.085, 0.085, 0.095];
+    /// Servos: the owner's palette's navy (11 Dec).
+    pub const SERVO: Rgb = [0.09, 0.13, 0.30];
     pub const ALUMINIUM: Rgb = [0.74, 0.75, 0.77];
     pub const HORN: Rgb = [0.70, 0.71, 0.74];
     pub const BRASS: Rgb = [0.79, 0.62, 0.27];
@@ -93,8 +97,9 @@ pub(crate) mod ink {
     pub const HAND: Rgb = [0.95, 0.95, 0.95];
     pub const LABEL: Rgb = [0.85, 0.62, 0.12];
     pub const CASE: Rgb = [0.24, 0.25, 0.27];
-    pub const CABLE: Rgb = [0.16, 0.16, 0.18];
-    pub const TAUT: Rgb = [0.95, 0.55, 0.1];
+    /// The rotation-to-tilt lead: the model's tilt-cable green (the
+    /// owner's palette, 11 Dec).
+    pub const LEAD: Rgb = [0.18, 0.62, 0.32];
 }
 
 /// One triangle of a part.
@@ -223,7 +228,7 @@ fn unit(a: V3) -> V3 {
     }
 }
 
-/// A tube of radius `r` round `path`, its ends capped: the cables' and
+/// A tube of radius `r` round `path`, its ends capped: the lead's and
 /// the U's shape.
 pub(crate) fn tube(path: &[V3], r: f64, n: usize) -> Vec<[V3; 3]> {
     let mut rings: Vec<Vec<V3>> = Vec::with_capacity(path.len());
@@ -667,6 +672,119 @@ impl Model {
     }
 }
 
+/// The lead's radius, mm.
+const LEAD_R: f64 = 2.5;
+/// How far the lead runs straight out of the rotation servo's port, mm.
+const LEAD_OUT: f64 = 8.0;
+/// The lead's way round the rotation axis: an arc this far from the axis
+/// (clear of every part that turns with the rotation, which reach 21 mm)
+/// in the plane this far toward the user (between the rotation servo's
+/// front face, 16, and the next part that turns, 26), mm.
+const LEAD_ARC_R: f64 = 28.0;
+const LEAD_ARC_Y: f64 = 22.0;
+/// Where the lead comes in to the tilt servo's port: this far out along
+/// the port's way out (−X), mm.
+const LEAD_IN: f64 = 15.0;
+
+/// The lead's two ports, written with Y toward the user, as the model
+/// has them: the rotation servo's second port, at its back (level 0; the
+/// lead leaves it along −Y), and the tilt servo's port, on its side
+/// (level 1; the lead leaves it along −X).
+fn lead_port_points() -> [V3; 2] {
+    use dims::*;
+    [[-5.0, -16.0, r() + 21.23], [-16.0, 45.5, h() + 5.0]]
+}
+
+/// The lead's two ends at `pose`, each a point and the way the lead
+/// leaves it, for tests.
+#[cfg(test)]
+pub(crate) fn lead_ports(pose: Pose) -> [(V3, V3); 2] {
+    let [p0, p1] = lead_port_points();
+    let end = |p: V3, n: V3, lv: usize| {
+        let at = pose.place(flip(p), lv);
+        let out = pose.place(flip([p[0] + n[0], p[1] + n[1], p[2] + n[2]]), lv);
+        (at, unit(sub(out, at)))
+    };
+    [end(p0, [0.0, -1.0, 0.0], 0), end(p1, [-1.0, 0.0, 0.0], 1)]
+}
+
+/// The lead's centre line at `pose`, in one fixed shape with no state and
+/// nothing solved: out of the rotation servo's port at its back, round
+/// its side and forward (fixed, level 0), round the rotation axis on an
+/// arc as the rotation winds it, then forward and in to the tilt servo's
+/// port (turning with the rotation, level 1). Points every 2 mm or less.
+pub(crate) fn lead_path(pose: Pose) -> Vec<V3> {
+    use dims::*;
+    let h = h();
+    let [port0, port1] = lead_port_points();
+    let in_at = [port1[0] - LEAD_IN, port1[2] - h];
+    // The arc's ends, from the axis (x, z): toward the rotation port, and
+    // toward where the lead comes in to the tilt port.
+    let on_arc = |x: f64, z: f64| {
+        let k = LEAD_ARC_R / x.hypot(z);
+        [x * k, z * k]
+    };
+    let a0 = on_arc(-LEAD_ARC_R, port0[2] - h);
+    let a1 = on_arc(in_at[0], in_at[1]);
+    let w0 = |p: V3| pose.place(flip(p), 0);
+    let w1 = |p: V3| pose.place(flip(p), 1);
+    let mut corners = vec![
+        w0(port0),
+        w0([port0[0], port0[1] - LEAD_OUT, port0[2]]),
+        w0([a0[0], port0[1] - LEAD_OUT, h + a0[1]]),
+        w0([a0[0], LEAD_ARC_Y, h + a0[1]]),
+    ];
+    // The arc, in the world: its angle about the axis from the fixed end
+    // to the end that turns. At rest it takes the short way; the rotation
+    // winds it on from there, as the lead winds.
+    let angle = |p: V3| (p[2] - h).atan2(p[0]);
+    let (start, end) = (
+        w0([a0[0], LEAD_ARC_Y, h + a0[1]]),
+        w1([a1[0], LEAD_ARC_Y, h + a1[1]]),
+    );
+    let rest = timegrapher_core::stand::setup::rest_pose().rotation_deg;
+    let at_rest = Pose {
+        rotation_deg: rest,
+        tilt_deg: pose.tilt_deg,
+    };
+    let end_at_rest = at_rest.place(flip([a1[0], LEAD_ARC_Y, h + a1[1]]), 1);
+    let pi = std::f64::consts::PI;
+    let short = (angle(end_at_rest) - angle(start) + pi).rem_euclid(2.0 * pi) - pi;
+    let sweep = short - (pose.rotation_deg - rest).to_radians();
+    let from = angle(start);
+    let n = (sweep.abs() * LEAD_ARC_R / 2.0).ceil().max(1.0) as usize;
+    for i in 1..n {
+        let t = from + sweep * i as f64 / n as f64;
+        corners.push([LEAD_ARC_R * t.cos(), start[1], h + LEAD_ARC_R * t.sin()]);
+    }
+    corners.extend([end, w1([in_at[0], port1[1], h + in_at[1]]), w1(port1)]);
+    // Every straight piece cut to 2 mm or less.
+    let mut path = vec![corners[0]];
+    for w in corners.windows(2) {
+        let d = sub(w[1], w[0]);
+        let k = (dot(d, d).sqrt() / 2.0).ceil().max(1.0) as usize;
+        for i in 1..=k {
+            let f = i as f64 / k as f64;
+            path.push([0, 1, 2].map(|j| w[0][j] + d[j] * f));
+        }
+    }
+    path
+}
+
+/// Everything drawn at `pose`: the stand's parts and the lead.
+pub(crate) fn scene(model: &Model, pose: Pose) -> Vec<Tri> {
+    let mut tris = model.posed(pose);
+    tris.extend(lead(pose));
+    tris
+}
+
+/// The lead's triangles at `pose`.
+pub(crate) fn lead(pose: Pose) -> Vec<Tri> {
+    (tube(&lead_path(pose), LEAD_R, 10).into_iter())
+        .map(|p| Tri { p, ink: ink::LEAD })
+        .collect()
+}
+
 /// The stand's two angles, degrees, as core gives them: rotation
 /// clockwise from 6D as you look at the dial, tilt + toward dial up at 3D.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -988,14 +1106,12 @@ impl StandDrawing {
             .name("stand drawing".into())
             .spawn(move || {
                 let model = Model::reference();
-                let mut cables = Cables::new();
                 while let Ok(mut ask) = asked.recv() {
                     // Only the latest ask matters: a drag sends many.
                     while let Ok(later) = asked.try_recv() {
                         ask = later;
                     }
-                    let mut tris = model.posed(ask.pose);
-                    tris.extend(cables.at(ask.pose).iter().flat_map(CableMesh::tris));
+                    let tris = scene(&model, ask.pose);
                     let image = draw(&tris, ask.view, ask.size, ask.ground);
                     if made.send((ask, image)).is_err() {
                         break;

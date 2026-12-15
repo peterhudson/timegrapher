@@ -104,7 +104,6 @@ mod redraw;
 mod scope_panes;
 mod session_marks;
 mod settings_pane;
-mod stand_cables;
 mod stand_drawing;
 mod stand_find;
 mod stand_row;
