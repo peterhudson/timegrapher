@@ -401,6 +401,65 @@ fn live_matches_analyze_on_real_takes() {
     }
 }
 
+/// The reporter's NH35 of #3197, whose beats each have a sound louder
+/// than the drop after them, at its lift of 53°: pushed live with its
+/// figures read as a file, as the app's screen shows them until the
+/// template is built again, opened (its log replayed) and saved
+/// (`session`), the whole take reads the same figures within the regress
+/// margins, and its amplitude, both sides joined, reads 250° to 290° in
+/// each; each side reads steady in its 2 s windows, all but a few. Where the drop is is
+/// decided once per side by the first pass and
+/// carried to every later read, so live and a saved read decide it alike
+/// (Norm on #3197). At 34 s the take ends before the template is built
+/// again. Runs where `TIMEGRAPHER_CORPUS` is set.
+#[test]
+fn live_opened_and_saved_read_the_nh35_alike() {
+    for path in corpus_takes(&["nh35_DU_34s"]) {
+        let a = load(&path).unwrap();
+        let mut cfg = LiveConfig::default();
+        cfg.analysis.amplitude.lift_deg = 53.0;
+        let mut live = LiveAnalyzer::new(a.sample_rate, cfg).with_figures_as_file();
+        for c in a.samples.chunks(4800) {
+            live.push(c);
+        }
+        assert!(live.reads_as_file(), "the figures read as a file");
+        let mut scfg = StreamConfig::default();
+        scfg.analysis.amplitude.lift_deg = 53.0;
+        let log = analyze_file(&path, &scfg, |_| {}).unwrap();
+        let opened = LiveAnalyzer::from_log(log.clone(), LiveConfig::default());
+        let end = live.reading(a.duration()).time_s;
+        let from = live.breaks().iter().chain(&log.jumps).copied();
+        let from = from.filter(|&b| b < end).fold(0.0, f64::max);
+        let m = session::measure(&log, None, from, end);
+        let what = format!("{} over {from:.2} to {end:.2} s", path.display());
+        for (how, r) in [
+            ("live", live.reading_at(end, end - from)),
+            ("opened", opened.reading_at(end, end - from)),
+        ] {
+            eprintln!(
+                "{what}: {how} amplitude {:?} against saved {:?}",
+                r.amplitude_deg, m.amplitude_deg
+            );
+            assert_none(&format!("{what}, {how}"), missing(&r, &m));
+            assert_none(&format!("{what}, {how}"), live_vs_session(&r, &m));
+            let amp = r.amplitude_deg.unwrap();
+            assert!((250.0..290.0).contains(&amp), "{what}, {how}: {amp}");
+        }
+        // Each side reads steady wherever it reads, and in all but a few
+        // 2 s windows whole in the take: in 3 of 17 one side's drop is not
+        // apart from the sound before it, so that side is withheld there,
+        // not misread.
+        let wins = log.amplitude_windows.iter();
+        let whole: Vec<_> = wins.filter(|w| w.end_s <= log.duration_s).collect();
+        let read = |w: &&timegrapher_core::amplitude::AmplitudeWindow| [w.even_deg, w.odd_deg];
+        for d in whole.iter().flat_map(read).flatten() {
+            assert!((265.0..305.0).contains(&d), "{whole:?}");
+        }
+        let both = whole.iter().filter(|w| read(w).iter().all(Option::is_some));
+        assert!(both.count() + 3 >= whole.len(), "{whole:?}");
+    }
+}
+
 /// The rate and amplitude that a running watch's live reading or file
 /// reading lacks, named by side.
 fn missing(r: &LiveReading, m: &Measurement) -> Vec<String> {

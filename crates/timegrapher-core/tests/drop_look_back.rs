@@ -1,0 +1,142 @@
+//! Where a beat's drop is when a louder sound follows it (#3197).
+//!
+//! On a cased Seiko NH35 a sound louder than the drop came about 17 ms
+//! after each whole beat, and the drop was picked on it: the unlock-to-drop
+//! time then spanned the whole beat and more, and the watch read 103° where
+//! its Weishi read 278°. Beat timing now looks back from the drop it picks,
+//! as far as the unlock search reaches, for an earlier group of sounds
+//! standing apart that reads as a whole beat in the amplitude gate, and
+//! takes its drop (`beats::earlier_drop`, Norm's ruling on #3197).
+
+use timegrapher_core::synth::{generate, ExtraSound, Sound, SynthConfig};
+use timegrapher_core::{analyze, AnalysisConfig};
+
+fn run(cfg: &SynthConfig, amp: f64) -> timegrapher_core::Analysis {
+    with_sounds(cfg, amp, &[])
+}
+/// `cfg`'s watch at `amp` with each of `extra`, a sound (seconds from the
+/// drop, the sound), on every beat: each one alone, with no noise, added
+/// to the watch's own sound on each side.
+fn with_sounds(cfg: &SynthConfig, amp: f64, extra: &[(f64, Sound)]) -> timegrapher_core::Analysis {
+    let mut audio = generate(cfg, |_| amp, |_| 0.0);
+    for &(offset_s, sound) in extra {
+        for even in [true, false] {
+            let mut alone = SynthConfig {
+                extra: Some(ExtraSound {
+                    offset_s,
+                    even,
+                    sound,
+                }),
+                snr_db: 300.0,
+                ..*cfg
+            };
+            alone.sounds.iter_mut().for_each(|s| s.gain = 0.0);
+            let more = generate(&alone, |_| amp, |_| 0.0);
+            (audio.samples.iter_mut())
+                .zip(&more.samples)
+                .for_each(|(a, b)| *a += b);
+        }
+    }
+    analyze(&audio, &AnalysisConfig::default())
+}
+
+/// Each side's amplitude of `a`, degrees.
+fn sides_deg(a: &timegrapher_core::Analysis) -> [f64; 2] {
+    let s = &a.summary;
+    [s.amplitude_even_deg, s.amplitude_odd_deg].map(|d| d.expect("side read"))
+}
+
+/// A sound louder than the drop 17 ms after a whole beat, as a case can
+/// add, is not the beat's drop: the beat reads its own amplitude, not the
+/// 100° or so of timing the unlock to the late sound (#3197).
+#[test]
+fn a_late_loud_sound_after_a_whole_beat_is_not_its_drop() {
+    let mut cfg = SynthConfig {
+        bph: 21600,
+        ..Default::default()
+    };
+    let late = Sound {
+        gain: 2.0,
+        ..cfg.sounds[2]
+    };
+    // The beat's sounds ring on into each other, one group of sounds from
+    // the unlock to the drop, as on the NH35.
+    for (s, gain) in cfg.sounds.iter_mut().zip([0.6, 1.0, 1.0]) {
+        (s.gain, s.decay_s) = (gain, 0.0015);
+    }
+    for side in sides_deg(&with_sounds(&cfg, 270.0, &[(0.017, late)])) {
+        assert!((side - 270.0).abs() < 5.0, "{side}");
+    }
+}
+
+/// A watch whose impulse stands apart from its drop at about 0.6 of its
+/// height, with a faint sound in the quiet before its unlock, as on the
+/// Explorer II replica's newstand take, keeps its drop: the faint sound is
+/// never sound 1 of a sound before the drop, which would read up to it as
+/// a whole beat in the gate (#3197).
+#[test]
+fn a_faint_sound_before_an_impulse_group_keeps_the_drop() {
+    let mut cfg = SynthConfig {
+        bph: 28800,
+        lift_deg: 52.0,
+        snr_db: 60.0,
+        // 215° at 28,800 bph puts the unlock 9.6 ms before the drop.
+        impulse_at: 1.0 - 0.0068 / 0.0096,
+        ..Default::default()
+    };
+    cfg.sounds[1].gain = 0.6;
+    let faint = Sound {
+        gain: 0.03,
+        ..cfg.sounds[0]
+    };
+    for side in sides_deg(&with_sounds(&cfg, 215.0, &[(-0.016, faint)])) {
+        assert!((side - 215.0).abs() < 5.0, "{side}");
+    }
+}
+
+/// A healthy beat whose impulse stands apart from its drop at 0.9 of its
+/// height, 6.7 ms before it, keeps its drop: read as a whole beat, the
+/// sound up to the impulse would be over the gate's 380° (#3197).
+#[test]
+fn an_impulse_standing_apart_keeps_the_drop() {
+    let mut cfg = SynthConfig {
+        bph: 21600,
+        // 270° at 21,600 bph puts the unlock 10.2 ms before the drop.
+        impulse_at: 1.0 - 0.0067 / 0.0102,
+        ..Default::default()
+    };
+    // The unlock rings on into the impulse: one group of sounds, 3.5 ms
+    // from its unlock to its impulse, which would read about 790°.
+    cfg.sounds[0].decay_s = 0.002;
+    cfg.sounds[1].gain = 0.9;
+    for side in sides_deg(&run(&cfg, 270.0)) {
+        assert!((side - 270.0).abs() < 5.0, "{side}");
+    }
+}
+
+/// A dying beat whose sounds up to the impulse stand apart from its drop
+/// at about 0.2 of its height keeps its drop: under the 0.3 an earlier
+/// group must reach, so its 150° is not read as a whole beat up to the
+/// impulse, inside the gate at about 330° (#3197).
+#[test]
+fn a_faint_impulse_of_a_dying_beat_keeps_the_drop() {
+    let mut cfg = SynthConfig {
+        bph: 21600,
+        impulse_at: 0.45,
+        ..Default::default()
+    };
+    // The unlock rings on, 4 ms after it a sound as faint, and then the
+    // impulse: one group of sounds, 8.3 ms from its unlock to its impulse,
+    // which would read about 330°.
+    (cfg.sounds[0].gain, cfg.sounds[0].decay_s) = (0.15, 0.003);
+    cfg.sounds[1].gain = 0.3;
+    let ring = Sound {
+        gain: 0.12,
+        decay_s: 0.006,
+        ..cfg.sounds[0]
+    };
+    let ring = (-0.014, ring);
+    for side in sides_deg(&with_sounds(&cfg, 150.0, &[ring])) {
+        assert!((side - 150.0).abs() < 5.0, "{side}");
+    }
+}

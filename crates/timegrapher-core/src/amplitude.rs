@@ -65,8 +65,9 @@ pub struct Edges {
     /// Drop peak and its level.
     pub peak: usize,
     pub peak_level: f32,
-    /// Top of sound 1, the unlock.
+    /// Top of sound 1, the unlock, and where it lies.
     pub unlock_level: f32,
+    pub unlock_top: usize,
     /// Median of the template's first 3 ms.
     pub floor: f32,
     /// The walk back from the drop's peak met a valley still above half
@@ -143,6 +144,7 @@ fn edges_after(
         peak,
         peak_level: peak_v,
         unlock_level: top,
+        unlock_top: top_i,
         floor,
         not_apart,
     })
@@ -317,6 +319,57 @@ pub const MAX_AMPLITUDE_DEG: f64 = 380.0;
 /// is the same at every lift (#2853).
 pub fn min_amplitude_deg(lift_deg: f64) -> f64 {
     SEARCH_REACH_DEG * lift_deg / SEARCH_LIFT_DEG
+}
+
+/// Whether `window`, the sound of one beat whose drop is near `origin` and
+/// whose first sound rises from sample `first`, reads as a whole beat at
+/// this oscillation period: its sound 1 tops at or after `first`, so a sound
+/// in the quiet before the beat is never its unlock, and its edges, read as a
+/// side's are with no guide ([`side_edges`]: sound 1 on the [`PRE_S`]
+/// window, or an [`earlier_sound`] on the whole of `window`), are apart
+/// and give an amplitude in the gate ([`in_gate`]) at the default lift.
+/// Sound 1 must rise the default onset share of the beats' loudest sound
+/// above the floor (or 4 noise SDs, if more), not of this drop: a sound
+/// later than the drop can be louder, `loudest_share` times this drop's
+/// height (#3197). Beat timing knows no lift, and a beat's drop is
+/// found the same at every lift.
+pub(crate) fn reads_as_beat(
+    window: &[f32],
+    fs: f64,
+    (origin, first): (usize, usize),
+    osc_period_s: f64,
+    loudest_share: f32,
+) -> bool {
+    let onset = AmplitudeConfig::default().onset_fraction * loudest_share;
+    let cut = origin.saturating_sub(UnlockWindow::SHORT.origin(fs));
+    let Some(short) = edges(&window[cut..], fs, origin - cut, onset) else {
+        return false;
+    };
+    let (unlock, top, drop, not_apart) = match edges(window, fs, origin, onset)
+        .filter(|l| earlier_sound(l, origin, &short, origin - cut, fs))
+    {
+        Some(l) => (l.unlock, l.unlock_top, l.drop, l.not_apart),
+        None => (
+            short.unlock + cut as f64,
+            short.unlock_top + cut,
+            short.drop + cut as f64,
+            short.not_apart,
+        ),
+    };
+    let lift = crate::take::DEFAULT_LIFT_DEG;
+    !not_apart && top >= first && side_deg((drop - unlock) / fs, osc_period_s, lift).is_some()
+}
+
+/// Whether sound 1 `long` found on a template [`template_pre_s`] long,
+/// whose beat sits at `long_origin`, is taken over `guided`'s, found on
+/// another template of the same beats whose beat sits at `origin`: it lies
+/// earlier and stands at least [`EARLIER_SOUND_MIN`] of its height
+/// ([`side_edges`]).
+fn earlier_sound(long: &Edges, long_origin: usize, guided: &Edges, origin: usize, fs: f64) -> bool {
+    let height = |e: &Edges| e.unlock_level - e.floor;
+    let at = |i: f64, origin: usize| (i - origin as f64) / fs;
+    at(long.unlock, long_origin) < at(guided.unlock, origin) - 0.0003
+        && height(long) >= EARLIER_SOUND_MIN * height(guided)
 }
 
 /// One side's amplitude from the time from its unlock to its drop at
@@ -1364,10 +1417,7 @@ fn side_edges(
     let at = |i: f64, origin: usize| (i - origin as f64) / fs;
     let earlier = long
         .and_then(|t| edges_after(&t, fs, long_origin, cfg.onset_fraction, 0))
-        .filter(|e| {
-            at(e.unlock, long_origin) < at(guided.unlock, origin) - 0.0003
-                && height(e) >= EARLIER_SOUND_MIN * height(&guided)
-        });
+        .filter(|e| earlier_sound(e, long_origin, &guided, origin, fs));
     let (unlock, drop, not_apart) = match earlier {
         Some(e) => (
             at(e.unlock, long_origin),
