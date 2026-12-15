@@ -762,3 +762,38 @@ fn roles_swapped_after_match_go_back_to_matching_jogs() {
     s.matched().unwrap();
     assert!(s.angles().is_some());
 }
+
+/// Plan #3198, step 1: Finish with the reference limits leaves the
+/// rotation's seam at +191.25°, between the 16-stop poise stops at +180°
+/// and +202.5°, and the tilt's at 180°, wherever the encoders started.
+#[test]
+fn finish_with_the_reference_limits_leaves_the_seam_at_191_25() {
+    for start in [[2048, 2048], [300, 3900], [4000, 100]] {
+        let p = scratch(&format!("reference-{}", start[0]));
+        let (_bus, mut s) = matched(start, &p);
+        let missed = s
+            .finish(StandLimits::REFERENCE, PositionNames::Crown)
+            .unwrap();
+        assert!(missed.is_empty(), "{missed:?}");
+        let k = kept(&p);
+        assert_eq!(k.rotation.limits_deg, Some([-163.75, 186.25]));
+        assert_eq!(k.tilt.limits_deg, Some([-90.0, 90.0]));
+        // The angle raw count 0 stands at: the seam.
+        let seam = |servo: &StandSettings, role: Role| {
+            let sv = match role {
+                Role::Rotation => &servo.rotation,
+                Role::Tilt => &servo.tilt,
+            };
+            let sign = sv.direction.map_or(1, |d| d.sign());
+            let counts = (-sign * i32::from(sv.zero.unwrap())).rem_euclid(4096);
+            f64::from(counts) * 360.0 / 4096.0
+        };
+        let one_count = 360.0 / 4096.0;
+        let rot = seam(&k, Role::Rotation);
+        assert!((rot - 191.25).abs() <= one_count, "{start:?}: {rot}");
+        let tilt = seam(&k, Role::Tilt);
+        assert!((tilt - 180.0).abs() <= one_count, "{start:?}: {tilt}");
+        let stand = k.stand().unwrap();
+        assert!(stand.axis(Role::Rotation).seam_in_gap());
+    }
+}

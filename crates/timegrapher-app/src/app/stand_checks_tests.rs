@@ -155,6 +155,22 @@ fn typed_limits_take_signs_and_degrees() {
     assert_eq!(Ends::default().limits(), None);
 }
 
+/// Vernon 312 on #3201: a new sheet's limits are the reference stand's,
+/// exact through the fields (−163.75, not −163.8), so their gap is the
+/// whole 10° and the reach check takes them: Finish can be pressed.
+#[test]
+fn a_new_sheet_starts_from_the_reference_limits() {
+    let (s, _asked, _answer) = StandSetup::new("t".into());
+    assert_eq!(
+        s.ends.text[0],
+        ["−163.75".to_string(), "186.25".to_string()]
+    );
+    assert_eq!(s.ends.text[1], ["−90".to_string(), "90".to_string()]);
+    let limits = s.ends.limits();
+    assert_eq!(limits, Some(StandLimits::REFERENCE));
+    assert!(reach(&limits.unwrap(), PositionNames::Crown).is_ok());
+}
+
 #[test]
 fn a_stand_outside_its_limits_is_jogged_back_before_motors() {
     let (mut s, asked, answer) = StandSetup::new("t".into());
