@@ -163,6 +163,52 @@ fn the_lead_ends_at_its_ports_at_every_stop_and_at_the_limits() {
     }
 }
 
+/// Whether the segment `a`–`b` crosses the triangle `t` (Möller–Trumbore),
+/// its ends excluded.
+fn crosses(a: V3, b: V3, t: [V3; 3]) -> bool {
+    let d = sub(b, a);
+    let (e1, e2) = (sub(t[1], t[0]), sub(t[2], t[0]));
+    let p = cross(d, e2);
+    let det = dot(e1, p);
+    if det.abs() < 1e-12 {
+        return false;
+    }
+    let s = sub(a, t[0]);
+    let u = dot(s, p) / det;
+    let q = cross(s, e1);
+    let v = dot(d, q) / det;
+    let f = dot(e2, q) / det;
+    (0.0..=1.0).contains(&u) && v >= 0.0 && u + v <= 1.0 && f > 1e-9 && f < 1.0 - 1e-9
+}
+
+/// The lead's centre line, past the piece that leaves each port (its
+/// ends lie on the parts' faces), crosses no face of any part: at 6 down,
+/// the pose the person checks, at every 16-stop pose and at both limits,
+/// dial up and down included (Hugh 188).
+#[test]
+fn the_lead_keeps_out_of_every_part_at_6_down_and_every_stop() {
+    let m = Model::reference();
+    let mut poses = vec![rest()];
+    poses.extend(stop_poses());
+    let mut hit = Vec::new();
+    for p in poses {
+        let tris = m.posed(p);
+        let path = lead_path(p);
+        let inner = &path[1..path.len() - 1];
+        let n = inner
+            .windows(2)
+            .map(|w| tris.iter().filter(|t| crosses(w[0], w[1], t.p)).count())
+            .sum::<usize>();
+        if n > 0 {
+            hit.push((p.rotation_deg, p.tilt_deg, n));
+        }
+    }
+    assert!(
+        hit.is_empty(),
+        "faces crossed (rotation, tilt, faces): {hit:?}"
+    );
+}
+
 #[test]
 fn the_same_pose_draws_the_same_image_whatever_came_before() {
     let m = Model::reference();
