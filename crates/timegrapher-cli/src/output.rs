@@ -80,19 +80,31 @@ pub fn software() -> Value {
     })
 }
 
-/// The JSON text of a document of `kind`.
-pub fn to_json<T: Serialize>(kind: &str, input: Value, body: &T) -> Result<String, String> {
-    serde_json::to_string_pretty(&Envelope {
+/// A document of `kind` around `body`.
+fn envelope<'a, T: Serialize>(kind: &str, input: Value, body: &'a T) -> Envelope<'a, T> {
+    Envelope {
         schema: format!("timegrapher.{kind}/{}", schema_version(kind)),
         software: software(),
         input,
         body,
-    })
-    .map_err(|e| e.to_string())
+    }
+}
+
+/// The JSON text of a document of `kind`.
+pub fn to_json<T: Serialize>(kind: &str, input: Value, body: &T) -> Result<String, String> {
+    serde_json::to_string_pretty(&envelope(kind, input, body)).map_err(|e| e.to_string())
 }
 
 pub fn print<T: Serialize>(kind: &str, input: Value, body: &T) -> Result<(), String> {
     println!("{}", to_json(kind, input, body)?);
+    Ok(())
+}
+
+/// One document on one line, for a command that prints a log of them
+/// (`stand read --every`): the same envelope as [`print`], not indented.
+pub fn print_line<T: Serialize>(kind: &str, input: Value, body: &T) -> Result<(), String> {
+    let line = serde_json::to_string(&envelope(kind, input, body)).map_err(|e| e.to_string())?;
+    println!("{line}");
     Ok(())
 }
 

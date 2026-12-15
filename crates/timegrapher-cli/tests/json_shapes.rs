@@ -625,6 +625,11 @@ fn stand_keeps_its_fields() {
     };
     check("stand_list", &stand(&["list"]));
     check("stand_read", &stand(&["read"]));
+    // One read in the span: a log of one line, one document.
+    check(
+        "stand_read_log",
+        &stand(&["read", "--every", "1000", "--for", "0.5"]),
+    );
     store(2048);
     check("stand_move", &stand(&["move", "--rotation", "30"]));
     check("stand_release", &stand(&["release"]));

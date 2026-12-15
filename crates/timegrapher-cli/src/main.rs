@@ -85,6 +85,21 @@ fn parse_positive(text: &str) -> Result<f64, String> {
 fn parse_non_negative(text: &str) -> Result<f64, String> {
     timegrapher_core::input_domain::at_least(number(text)?, 0.0)
 }
+/// `stand read --every`: milliseconds between reads, 1 to 60000.
+fn parse_read_every(text: &str) -> Result<u32, String> {
+    match text.trim().parse::<u32>() {
+        Ok(ms @ 1..=60_000) => Ok(ms),
+        _ => Err("must be a whole number of milliseconds, 1 to 60000".into()),
+    }
+}
+/// `stand read --for`: seconds to keep reading, above 0 and at most 3600.
+fn parse_read_for(text: &str) -> Result<f64, String> {
+    let s = parse_positive(text)?;
+    if s > 3600.0 {
+        return Err("must be at most 3600 seconds".into());
+    }
+    Ok(s)
+}
 /// A signed figure: finite.
 fn parse_finite(text: &str) -> Result<f64, String> {
     timegrapher_core::input_domain::finite(number(text)?)
@@ -947,6 +962,14 @@ enum StandAction {
         /// Look for servos on every bus ID, 0 to 253 (about 25 s).
         #[arg(long, conflicts_with = "ids")]
         all_ids: bool,
+        /// With --for: read again every MS milliseconds (1 to 60000), as
+        /// a log: one line per read, each with its time since the first.
+        #[arg(long, value_name = "MS", value_parser = parse_read_every, requires = "for_s")]
+        every: Option<u32>,
+        /// With --every: how long to keep reading, seconds (above 0, at
+        /// most 3600).
+        #[arg(long = "for", value_name = "S", value_parser = parse_read_for, requires = "every")]
+        for_s: Option<f64>,
         #[command(flatten)]
         which: StandController,
     },
@@ -1664,8 +1687,17 @@ fn stand_command(action: StandAction, json: bool) -> Result<(), String> {
         StandAction::Read {
             ids,
             all_ids,
+            every,
+            for_s,
             which,
-        } => (Action::Read { ids, all_ids }, which.controller),
+        } => (
+            Action::Read {
+                ids,
+                all_ids,
+                log: every.zip(for_s),
+            },
+            which.controller,
+        ),
         StandAction::Jog { id, deg, which } => (Action::Jog { id, deg }, which.controller),
         StandAction::Move {
             position,
