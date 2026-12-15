@@ -332,8 +332,8 @@
      "defaults": 0
     },
     "crates/timegrapher-cli/src/main.rs": {
-     "bounds": 1,
-     "comparisons": 1,
+     "bounds": 0,
+     "comparisons": 0,
      "constants": 3,
      "defaults": 17
     },
@@ -387,8 +387,8 @@
     }
    },
    "total": {
-    "bounds": 10,
-    "comparisons": 15,
+    "bounds": 9,
+    "comparisons": 14,
     "constants": 20,
     "defaults": 18
    }

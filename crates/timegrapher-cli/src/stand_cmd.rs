@@ -69,11 +69,21 @@ fn show<T: Serialize + std::fmt::Display>(
         println!("{report}");
         return Ok(());
     }
+    output::print(
+        "stand",
+        json!({ "controller": controller }),
+        &body(action, report)?,
+    )
+}
+
+/// `report` as the body of a `timegrapher.stand/1` document: its fields
+/// and the action's name.
+fn body<T: Serialize>(action: &str, report: &T) -> Result<Value, String> {
     let mut body = serde_json::to_value(report).map_err(|e| e.to_string())?;
     if let Value::Object(m) = &mut body {
         m.insert("action".into(), json!(action));
     }
-    output::print("stand", json!({ "controller": controller }), &body)
+    Ok(body)
 }
 
 pub fn run(a: Action, controller: Option<&str>, json: bool) -> Result<(), String> {
@@ -148,9 +158,9 @@ fn read_log(
         }
         let elapsed = start.elapsed();
         let report = b.read(&ids, all_ids)?;
-        let mut body = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+        let mut doc = body("read", &report)?;
         if ids.is_empty() {
-            ids = body["servos"]
+            ids = doc["servos"]
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -160,11 +170,8 @@ fn read_log(
         }
         let ms = (elapsed.as_secs_f64() * 1000.0).round() as u64;
         if json {
-            if let Value::Object(m) = &mut body {
-                m.insert("action".into(), json!("read"));
-                m.insert("elapsed_ms".into(), json!(ms));
-            }
-            output::print_line("stand", json!({ "controller": controller }), &body)?;
+            doc["elapsed_ms"] = json!(ms);
+            output::print_line("stand", json!({ "controller": controller }), &doc)?;
         } else {
             println!("+{:.3} s\n{report}", elapsed.as_secs_f64());
         }
