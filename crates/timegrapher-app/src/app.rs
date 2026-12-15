@@ -86,7 +86,6 @@ mod pane_room;
 mod pane_view;
 mod paper_strip;
 mod picks;
-mod plan_cut;
 mod plan_run;
 mod plan_sheet;
 mod poise_pane;
@@ -107,6 +106,7 @@ mod session_marks;
 mod settings_pane;
 mod stand_cables;
 mod stand_drawing;
+mod stand_find;
 mod stand_row;
 mod stand_setup;
 mod stand_turn;
@@ -1620,9 +1620,6 @@ pub struct TimegrapherApp {
     stands: stand_row::Stands,
     /// The test plans kept, app-wide, and the Edit Plan sheet (#3062).
     plans: test_plan_pane::Plans,
-    /// Test Plan runs the app stopped in, found at launch, each asked
-    /// about in turn: Resume or Stop Plan (#3062, A7a).
-    plan_cuts: Vec<plan_cut::PlanCut>,
     /// My List: the Positions Test's own stops, and its sheet (#3062).
     my_list: my_list::MyList,
     /// Set Up the Microphone is open (the first launch).
@@ -1693,7 +1690,7 @@ impl TimegrapherApp {
         app.bench.keeping.kept = kept_sounds(&scratch_dir());
         app.read_library();
         app.plans = test_plan_pane::Plans::at(timegrapher_core::plan::store::path());
-        app.find_plan_cuts();
+        app.stop_cut_short_plans();
         app.keep_saved_wavs();
         app.bench.recording.check_pending = app.check_at_start;
         app
@@ -1874,7 +1871,6 @@ impl TimegrapherApp {
             stations: vec![Station::default()],
             stands: Default::default(),
             plans: Default::default(),
-            plan_cuts: Vec::new(),
             my_list: Default::default(),
             setup_sheet: false,
             setup_tried: false,
@@ -3124,7 +3120,6 @@ impl eframe::App for TimegrapherApp {
         self.test_keep_dialog(ctx);
         self.stop_test_dialog(ctx);
         self.stop_plan_dialog(ctx);
-        self.plan_cut_dialog(ctx);
         self.plan_sheet_dialog(ctx);
         self.choose_positions_dialog(ctx);
         self.my_list_dialog(ctx);

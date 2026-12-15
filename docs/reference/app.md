@@ -864,33 +864,16 @@ the run file in the watch's folder notes when each step began and ended
 and which take it kept. **Stop Plan…** asks "Stop the Test Plan?", Keep
 Measuring the default (Keep Waiting while no take is being made); stopping
 keeps every step's take and starts no more. The plan runs only while the
-app is open. **After a cut** (A7a): at launch the app finds every run
-it stopped in (core `plan::interrupted`: the step under way, ending or
-due; a time the plan was still running, the latest the run notes or the
-end of the sound of a take of the run, which records into its folder in
-the watch as it goes, never the launch; and the step's take) and asks
-about each in turn in core's words (`plan::words::interrupted_prompt`,
-naming the watch): **Resume**, the default, **Not Now** (asks again at
-the next launch) or **Stop Plan**. A copy that only reads the library
-(another copy holds its lock) finds none, and the prompt writes nothing
-once the lock has gone. With more than one station a **Station** menu
-picks where Resume sets the plan up, first the first station that is
-free (no plan running there, even one waiting, no take being read, and
-listening only to the launch's Quick Listen, which Resume stops) and
-whose stand can turn the watch; each prompt in turn starts afresh, so a
-second run goes to a station the first left free. Resume shows that station, picks the run's watch,
-sets a Test Plan up as New Take does, notes the cut (`plan::Run::resume`)
-and takes the run up: a guided test under way is measured again from the
-resume in a new take, its hours since full wind from there
-(`plan::Run::restarted_unix`); a hold under way turns the watch back and
-listens in a new take until its time (from when it began) is up; one
-whose time ran out ends at the cut with its take. Resume is greyed with
-`plan::words::CLOCK_BEHIND` (also said under the prompt) when this
-computer's clock reads earlier than the prompt's time,
-`RESUME_RUN_DOWN_NOT_YET` for a Run Down under way (A7b),
-`STATION_BUSY` while the station picked is taken as above, and as Start
-Plan for the station picked's stand. Stop Plan notes the stop at the
-cut, naming the take under way.
+app is open. **After a cut** (#3198: no Resume): at launch the app ends
+every run it stopped in, as Stop Plan would have (core
+`plan::interrupted`: the step under way, ending or due; when it stopped,
+the latest time the run notes or the end of the sound of a take of the
+run, which records into its folder in the watch as it goes, never the
+launch; and the step's take, which is kept). The run then opens as saved:
+its Takes list row says "Stopped · 2 of 5 steps done", and the row's
+hover gives the step it reached as "Stopped 03:00 · 41:00". A copy that only reads the library
+(another copy holds its lock) ends none; the next launch that holds the
+lock does.
 
 **Positions Test.** The Positions Test pane, a hidden tab beside the Tick
 Tock Profile to begin with (its icon is a die showing six, one face for
@@ -2493,7 +2476,34 @@ pressed; before that the page only lists the ports, to say whether the
 stands the stations keep are connected. Under it the look says "No
 stand found." when it found none, then why for each controller that
 gave no stand, such as only one servo answering. Until a stand is found
-or a station keeps one, no Stand row shows. Each station listens in
+or a station keeps one, no Stand row shows. Once a look has found a
+stand, **Find Each Stand's Microphone** sits beside Look for Stands
+(#3030, S6b): each stand the look found turns its rotation servo (before
+Set Up, the servo Wiggle turns) a few degrees and back four times, one stand after another, while every
+station that has a microphone and isn't listening listens on it; the
+station whose microphone hears the moves loudest by a clear margin
+(core `stand::find`, its margin set from each microphone's own quiet)
+gets that stand, and no other station keeps it. Each microphone is
+heard for 4 s before the first move and 2 s after the last, never more
+(core `stand::find_run::QUIET_BEFORE_S`, `QUIET_AFTER_S`), so the margin
+comes from the same quiet each time; a microphone whose sound starts
+late or ends early is a fault, never a shorter quiet. A station
+listening is left out: its microphone isn't opened and its stand isn't
+moved ("Stand A wasn't moved: Station 1 is listening."). Under the buttons it says
+"Listening for Stand A…" while it runs, then a line for each stand:
+"Stand A: paired with Station 2.", "Couldn't tell which microphone
+hears Stand B. Use Wiggle." (also when two stands are heard loudest on
+one microphone: neither is paired), "Couldn't wiggle Stand B: …" or
+"Couldn't listen for Stand B on Station 2's microphone."; the figures go
+to the log. The lines go when a look starts or a Stand is picked by
+hand. With no station's microphone picked it is greyed, "Pick a
+station's Microphone first". "Couldn't tell" leaves a stand where
+it was. While it runs the stations' groups and Add Station are greyed, so no
+station is added or removed and no Microphone or Stand changes; a
+station that changed anyway is not paired ("Couldn't pair Stand A:
+Station 2 changed while Find listened."). While it runs no look, Wiggle, Set Up or Listen starts, and
+it waits for a look, a Wiggle or Set Up to end; it ends and pairs with
+Settings closed too. Each station listens in
 its own bench's tab (see The screen), and every station's Microphone
 caption is "The input the watch sits on.". Each station keeps its own name, microphone and whether
 its microphone is set up (Set Up the Microphone, below); Automatic Gain,

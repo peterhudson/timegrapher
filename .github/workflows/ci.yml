@@ -521,10 +521,13 @@ jobs:
     runs-on: ${{ fromJSON(needs.mode.outputs.linux_quick) }}
     permissions:
       contents: read
-    # 50 minutes on the workstation (shared, as the test halves above: on
-    # 2 Dec its core tests ran 28 minutes there and were cancelled at 30),
-    # 30 on GitHub's machines.
-    timeout-minutes: ${{ contains(needs.mode.outputs.linux_quick, 'self-hosted') && 50 || 30 }}
+    # 50 minutes on the workstation and on GitHub's machines alike. On the
+    # workstation (shared, as the test halves above) its core tests ran 28
+    # minutes on 2 Dec and were cancelled at 30. On GitHub's machines,
+    # successful runs from 10 to 12 Dec took up to 29 minutes, and one was
+    # cancelled at 30 (#3173). The longest successful run on either kind,
+    # 35.6 minutes, is 70% of 50.
+    timeout-minutes: 50
     env:
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"

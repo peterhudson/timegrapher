@@ -454,7 +454,9 @@ impl StandSetup {
             drawing: None,
             drawing_h: DRAWING_H[0],
             angles: None,
-            ends: Ends::default(),
+            // The reference stand's limits until a stand's own are kept
+            // (plan #3198, step 1).
+            ends: Ends::from(StandLimits::REFERENCE),
             copies: Vec::new(),
             outside: None,
             missed: Vec::new(),

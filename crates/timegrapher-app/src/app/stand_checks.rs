@@ -16,7 +16,7 @@ pub(super) struct Ends {
 impl From<StandLimits> for Ends {
     fn from(l: StandLimits) -> Self {
         Ends {
-            text: [l.rotation, l.tilt].map(|ends| ends.map(typed)),
+            text: [l.rotation, l.tilt].map(|ends| ends.map(kept)),
         }
     }
 }
@@ -28,6 +28,14 @@ fn typed(deg: f64) -> String {
     let tenths = (deg * 10.0).round() / 10.0 + 0.0;
     // Written with the minus sign, as Now writes it (Walter 187).
     format!("{tenths}").replace('-', "−")
+}
+
+/// A kept limit as the sheet types it into a field: to hundredths, so
+/// the reference stand's −163.75° and +186.25° come back exact and keep
+/// their gap (Vernon 312 on #3201), without trailing zeros.
+fn kept(deg: f64) -> String {
+    let hundredths = (deg * 100.0).round() / 100.0 + 0.0;
+    format!("{hundredths}").replace('-', "−")
 }
 
 /// A typed angle: "-135", "−135.0", "+180°".
@@ -92,8 +100,8 @@ fn limits_words(zero: &str) -> String {
     )
 }
 
-/// A limit's field: wide enough for "−135.3".
-const LIMIT_W: f32 = 58.0;
+/// A limit's field: wide enough for "−163.75".
+const LIMIT_W: f32 = 66.0;
 
 const SET_HERE_HINT: &str = "Take where this servo is now as this limit";
 

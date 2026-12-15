@@ -357,6 +357,27 @@ fn a_wiggle_turns_a_few_degrees_and_ends_where_it_started() {
     assert!(!writes(&bus).iter().any(|&(id, _)| id == TILT));
 }
 
+/// A wiggle says when each move was, there and back of every wiggle, in
+/// order, with a pause between wiggles: Find listens for them (#3030,
+/// S6b).
+#[test]
+fn a_wiggle_says_when_each_move_was() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut b = bench(&bus, vec![stand()], None);
+    let m = b.wiggle(None, 3).unwrap();
+    let legs = m.legs();
+    assert_eq!(legs.len(), 6);
+    for l in legs {
+        assert!(l.start < l.end, "{l:?}");
+    }
+    for (k, w) in legs.windows(2).enumerate() {
+        assert!(w[0].end <= w[1].start, "{legs:?}");
+        if k % 2 == 1 {
+            assert!(w[1].start > w[0].end, "{legs:?}");
+        }
+    }
+}
+
 #[test]
 fn a_wiggle_at_a_limit_or_by_the_seam_goes_the_other_way() {
     let bus = sim(&[(TILT, 2048), (ROTATION, count(150.0))]);
@@ -845,4 +866,34 @@ fn from_below_the_low_limit_the_way_back_is_named_before_the_limit() {
     b.jog(TILT, 15.0).unwrap();
     let at = b.read(&[TILT], false).unwrap().servos[0].angle_deg;
     assert_eq!(at.map(f64::round), Some(20.0));
+}
+
+/// A `stand move` whose leg misses (Norm 200 on #3182) stops with both
+/// servos' torque off, the one it never drove included: here the
+/// rotation, left holding by another command, and already where the move
+/// wants it (Vernon 307 on #3185). The refusal names the servo that
+/// missed.
+#[test]
+fn a_move_whose_leg_misses_leaves_both_torques_off() {
+    let bus = sim(&[(TILT, 2048), (ROTATION, 2048)]);
+    let mut other = Bus::new(bus.clone());
+    other.set_torque(ROTATION, Torque::On).unwrap();
+    bus.bus().set_short(TILT, 17);
+    let mut b = bench(&bus, vec![stand()], None);
+    let to = Target::Angles {
+        tilt_deg: Some(90.0),
+        rotation_deg: Some(0.0),
+    };
+    let e = b.move_to(to, None).unwrap_err();
+    assert!(
+        e.starts_with("the stand's tilt servo stopped at +88.5°, not at +90° where it was sent"),
+        "{e}"
+    );
+    assert_eq!(
+        bus.bus().position(ROTATION),
+        Some(2048),
+        "the rotation moved"
+    );
+    assert_eq!(bus.bus().torque_on(TILT), Some(false));
+    assert_eq!(bus.bus().torque_on(ROTATION), Some(false));
 }

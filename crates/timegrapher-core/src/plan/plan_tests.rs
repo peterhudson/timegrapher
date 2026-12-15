@@ -136,7 +136,7 @@ fn a_24_h_step_after_a_short_step_waits_then_starts() {
         }
     );
     assert_eq!(next(&run, at(24.0)), Next::Start(1));
-    // Due inside a break: it starts at resume, whenever that is.
+    // Past its due time: it starts at once.
     assert_eq!(next(&run, at(30.0)), Next::Start(1));
 }
 
@@ -721,88 +721,35 @@ fn a_rows_time_of_day_rounds_to_the_second_as_the_strip_does() {
     assert_eq!(words::row_state_utc(state), "Done 10:41 · 1:00");
 }
 
-/// Power cut (Norm 175 on #3062, Q5 and Q7): at the next launch the run
-/// is at the step it was running, or waiting for; a 24 Hours After step
-/// that fell due inside the break starts at the resume, with its true
-/// hours since full wind, never 24.0; the prompt says where it stopped.
+/// Power cut: at the next launch the run is at the step it was running,
+/// or waiting for; a run done or stopped by Stop Plan has none.
 #[test]
-fn a_cut_run_resumes_and_a_24_h_step_due_in_the_break_runs_at_its_true_wind() {
+fn a_cut_run_is_found_at_the_step_it_reached() {
     let plan = morning();
     let mut run = run_of(&plan, None);
     ran(&mut run, &[1.0, 2.0, 22.0]);
     // The app stopped at 23.0 h, waiting for step 4 (due at 24.0 h):
     // relaunched before it is due, or after.
-    assert_eq!(
-        next(&run, at(23.5)),
-        Next::Wait {
-            step: 3,
-            at_unix: at(24.0)
-        }
-    );
     assert_eq!(cut_step(&run, at(23.5)), Some(3));
     assert_eq!(cut_step(&run, at(26.0)), Some(3));
-    assert_eq!(
-        words::interrupted_prompt_utc(&run, "Bench Watch", 3, at(23.0)),
-        "Test Plan \"Morning Check\" on Bench Watch was interrupted at step 4 of 5 because the \
-         app wasn't running. The plan was still running at 08:00 on 10 Dec."
-    );
-    assert!(
-        words::interrupted_prompt(&run, "Bench Watch", 3, at(23.0)).starts_with(
-            "Test Plan \"Morning Check\" on Bench Watch was interrupted at step 4 of 5 because "
-        )
-    );
-    assert_eq!([words::RESUME, words::STOP_PLAN], ["Resume", "Stop Plan"]);
-    run.resume(&utc(23.0), &utc(26.0)).unwrap();
-    assert_eq!(next(&run, at(26.0)), Next::Start(3));
-    run.begin(3, &utc(26.0)).unwrap();
-    assert_eq!(
-        crate::full_wind::wind_h_at_start(run.wound_unix(), at(26.0)),
-        Some(26.0)
-    );
     // A Hold a Position step running at the cut whose time is up by the
-    // relaunch is the step to resume (and end).
+    // relaunch.
     let mut held = run_of(&plan, None);
     ran(&mut held, &[1.0, 2.0]);
     held.begin(2, &utc(2.0)).unwrap();
     assert_eq!(next(&held, at(25.0)), Next::End(2));
     assert_eq!(cut_step(&held, at(25.0)), Some(2));
-    // A step running at the cut is the step to resume.
+    // A step running at the cut.
     let mut cut = run_of(&plan, None);
     ran(&mut cut, &[1.0]);
     cut.begin(1, &utc(1.0)).unwrap();
     assert_eq!(cut_step(&cut, at(5.0)), Some(1));
-    // Done, or stopped by Stop Plan: nothing to resume.
+    // Done, or stopped by Stop Plan: none.
     let mut done = run_of(&plan, None);
     ran(&mut done, &[1.0, 2.0, 22.0, 25.0, 40.0]);
     assert_eq!(cut_step(&done, at(41.0)), None);
     cut.stopped = Some(utc(6.0));
     assert_eq!(cut_step(&cut, at(7.0)), None);
-    assert!(cut.resume(&utc(5.0), &utc(7.0)).is_err());
-}
-
-/// Each cut is kept in the run file in order and read back; a cut before
-/// the start or the last resume, or a resume before its cut, is refused
-/// and leaves the run as it was.
-#[test]
-fn cuts_are_kept_in_order_and_checked() {
-    let dir = scratch("cuts");
-    let mut run = run_of(&morning(), None);
-    assert!(run.resume(&utc(-1.0), &utc(1.0)).is_err());
-    assert!(run.resume(&utc(3.0), &utc(2.0)).is_err());
-    assert!(run.cuts.is_empty());
-    run.resume(&utc(2.0), &utc(3.0)).unwrap();
-    assert!(run.resume(&utc(2.5), &utc(4.0)).is_err());
-    run.resume(&utc(5.0), &utc(5.0)).unwrap();
-    assert_eq!(run.cuts.len(), 2);
-    let p = store::create_run(&dir, &run).unwrap();
-    assert_eq!(store::load_run(&p).unwrap(), run);
-    let json = fs::read_to_string(&p).unwrap();
-    assert!(json.contains("\"cuts\""), "{json}");
-    // A run never cut writes no `cuts`.
-    let plain = run_of(&morning(), None);
-    let plain = serde_json::to_string(&plain).unwrap();
-    assert!(!plain.contains("cuts"), "{plain}");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// A plan with three 12 h holds before a 24 Hours After step (Norm 184's
@@ -1091,11 +1038,11 @@ fn take_of(run: &Run, i: usize, name: &str, from_h: f64, long_s: f64) -> Take {
     .unwrap()
 }
 
-/// At the next launch (#3062 spec, "Power cut"): the cut is when the app
+/// At the next launch: the cut is when the app
 /// was last known to run the plan, the end of the sound a take of the run
 /// holds where that is later than every time the run notes, never the
 /// launch; the take named is the step under way's own, begun since it
-/// last started, not an earlier step's or the same step's before a resume.
+/// began, not an earlier step's.
 #[test]
 fn a_launch_finds_where_and_when_a_run_was_cut_and_the_take_under_way() {
     let plan = morning();
@@ -1128,50 +1075,4 @@ fn a_launch_finds_where_and_when_a_run_was_cut_and_the_take_under_way() {
     let mut done = run_of(&plan, None);
     ran(&mut done, &[1.0, 2.0, 22.0, 25.0, 40.0]);
     assert_eq!(interrupted(&done, &[], at(41.0)), None);
-}
-
-/// A step under way at a cut is measured again from the resume: its hours
-/// since full wind count from there (Norm 175 Q5), and the take named at a
-/// later cut is the one begun since; a cut after a step ended moves
-/// nothing of it.
-#[test]
-fn a_step_under_way_at_a_cut_restarts_at_the_resume() {
-    let plan = morning();
-    let mut run = run_of(&plan, None);
-    ran(&mut run, &[1.0]);
-    run.begin(1, &utc(1.0)).unwrap();
-    assert_eq!(run.restarted_unix(1), Some(at(1.0)));
-    assert_eq!(run.restarted_unix(2), None);
-    run.resume(&utc(1.5), &utc(3.0)).unwrap();
-    assert_eq!(run.restarted_unix(1), Some(at(3.0)));
-    assert!((run.wind_h_at(run.restarted_unix(1).unwrap()) - 3.0).abs() < 1e-9);
-    assert_eq!(run.restarted_unix(0), Some(at(0.0)), "ended before the cut");
-    let takes = [
-        take_of(&run, 1, "before the cut", 1.0, 0.5 * H),
-        take_of(&run, 1, "after the resume", 3.0, 0.25 * H),
-    ];
-    let found = interrupted(&run, &takes, at(9.0)).unwrap();
-    assert_eq!(found.take.as_deref(), Some("after the resume"));
-    assert!((found.at_unix - at(3.25)).abs() < 1e-6);
-    run.end(1, &utc(4.0), Some("after the resume")).unwrap();
-    assert_eq!(run.restarted_unix(1), Some(at(3.0)));
-}
-
-/// A step measured again after a cut, then cut again before the
-/// re-measure's take was first saved (a flickering supply): the watch
-/// holds only the take from before the first cut, which the re-measure
-/// replaces, so none is named, and the cut is the resume (code review on
-/// #3160).
-#[test]
-fn a_second_cut_before_the_re_measure_saved_names_no_take() {
-    let plan = morning();
-    let mut run = run_of(&plan, None);
-    ran(&mut run, &[1.0]);
-    run.begin(1, &utc(1.0)).unwrap();
-    run.resume(&utc(1.5), &utc(3.0)).unwrap();
-    let takes = [take_of(&run, 1, "before the cut", 1.0, 0.5 * H)];
-    let found = interrupted(&run, &takes, at(9.0)).unwrap();
-    assert_eq!(found.step, 1);
-    assert_eq!(found.take, None);
-    assert!((found.at_unix - at(3.0)).abs() < 1e-6);
 }

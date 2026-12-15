@@ -463,6 +463,8 @@ impl TimegrapherApp {
             self.cal.apply_rate_preset();
         }
         self.poll_library_move(ctx);
+        // Find ends and pairs with Settings closed too.
+        self.poll_find(ctx);
         let Some(mut tab) = self.settings_tab else {
             // Set Up shows over Settings: closed with it, it lets its
             // stand go.
