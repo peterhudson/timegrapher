@@ -54,6 +54,29 @@ pub(crate) const EDGE_SLACK_DEG: f64 = 1.0;
 // Past both limits by the slack, a reading still leaves a gap.
 const _: () = assert!(MIN_GAP_DEG > 2.0 * EDGE_SLACK_DEG);
 
+/// Degrees between neighbouring stops of the finest Dynamic Poise test,
+/// the last of [`crate::plan::POISE_STOPS`] (16 stops, 22.5°).
+pub(crate) const FINEST_STOP_DEG: f64 =
+    360.0 / crate::plan::POISE_STOPS[crate::plan::POISE_STOPS.len() - 1] as f64;
+
+/// Where the rotation's seam lies, degrees from 6D: halfway between the
+/// 16-stop poise stops at +180° and +202.5°, so every 4, 8, 12 and 16
+/// stop and every named position is at least half a stop from it (Peter,
+/// 15 Dec 2026, plan #3198). The same point as −168.75°.
+pub(crate) const ROTATION_SEAM_DEG: f64 = 180.0 + FINEST_STOP_DEG / 2.0;
+
+/// The rotation's limits on the reference stand, degrees from 6D: the
+/// turn but the [`MIN_GAP_DEG`] gap centred on [`ROTATION_SEAM_DEG`],
+/// −163.75° to +186.25° (plan #3198, step 1).
+pub(crate) const ROTATION_LIMITS_DEG: [f64; 2] = [
+    ROTATION_SEAM_DEG + MIN_GAP_DEG / 2.0 - 360.0,
+    ROTATION_SEAM_DEG - MIN_GAP_DEG / 2.0,
+];
+
+/// The tilt's limits on the reference stand, degrees from level: dial up
+/// to dial down (plan #3198, step 1).
+pub(crate) const TILT_LIMITS_DEG: [f64; 2] = [-90.0, 90.0];
+
 const DEG_PER_TURN: f64 = 360.0;
 
 /// The pose where both servos' angles are 0: 6D in Hour Down names, dial
