@@ -1920,6 +1920,7 @@ impl LiveAnalyzer {
     /// after it (#2112, #2114).
     pub fn settle(&mut self) {
         self.read_as_file_now();
+        self.profiles_from_read();
         let w = self.cfg.analysis.amplitude_window_s;
         let chunk_of = |s: f64| crate::stream::amplitude_chunk_of(s, w);
         let Some(last) = self.amp.last().map(|x| chunk_of(x.start_s)) else {

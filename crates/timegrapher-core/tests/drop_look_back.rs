@@ -18,7 +18,17 @@ fn run(cfg: &SynthConfig, amp: f64) -> timegrapher_core::Analysis {
 /// drop, the sound), on every beat: each one alone, with no noise, added
 /// to the watch's own sound on each side.
 fn with_sounds(cfg: &SynthConfig, amp: f64, extra: &[(f64, Sound)]) -> timegrapher_core::Analysis {
+    with_sounds_until(cfg, amp, extra, 1.0)
+}
+/// As [`with_sounds`], with `extra` stopping `until` of the way through.
+fn with_sounds_until(
+    cfg: &SynthConfig,
+    amp: f64,
+    extra: &[(f64, Sound)],
+    until: f64,
+) -> timegrapher_core::Analysis {
     let mut audio = generate(cfg, |_| amp, |_| 0.0);
+    let cut = (audio.samples.len() as f64 * until) as usize;
     for &(offset_s, sound) in extra {
         for even in [true, false] {
             let mut alone = SynthConfig {
@@ -32,7 +42,7 @@ fn with_sounds(cfg: &SynthConfig, amp: f64, extra: &[(f64, Sound)]) -> timegraph
             };
             alone.sounds.iter_mut().for_each(|s| s.gain = 0.0);
             let more = generate(&alone, |_| amp, |_| 0.0);
-            (audio.samples.iter_mut())
+            (audio.samples[..cut].iter_mut())
                 .zip(&more.samples)
                 .for_each(|(a, b)| *a += b);
         }
@@ -67,6 +77,65 @@ fn a_late_loud_sound_after_a_whole_beat_is_not_its_drop() {
     for side in sides_deg(&with_sounds(&cfg, 270.0, &[(0.017, late)])) {
         assert!((side - 270.0).abs() < 5.0, "{side}");
     }
+}
+
+/// The late sound stopping partway through moves no beat: each beat after
+/// it stays on its side's line, where it was, and the watch keeps reading.
+/// The late sound is only ever left out of where a side's drop is picked,
+/// never a reason to move a beat onto an earlier sound, which noise before
+/// the drop can be once it stops (Vernon's finding, Norm's ruling on #3206).
+#[test]
+fn beats_stay_on_the_drop_after_the_late_sound_stops() {
+    let mut cfg = SynthConfig {
+        bph: 21600,
+        ..Default::default()
+    };
+    let late = Sound {
+        gain: 2.0,
+        ..cfg.sounds[2]
+    };
+    for (s, gain) in cfg.sounds.iter_mut().zip([0.6, 1.0, 1.0]) {
+        (s.gain, s.decay_s) = (gain, 0.0015);
+    }
+    let a = with_sounds_until(&cfg, 270.0, &[(0.017, late)], 0.9);
+    let stop = 0.9 * cfg.duration_s;
+    let beat = a.summary.overall.as_ref().expect("read").period_s;
+    for side in [0, 1] {
+        let off: Vec<f64> = (a.beats.iter())
+            .filter(|b| b.index.rem_euclid(2) == side)
+            .map(|b| b.time - b.index as f64 * beat)
+            .collect();
+        eprintln!(
+            "side {side}: {:?}",
+            (a.beats.iter())
+                .filter(|b| b.index.rem_euclid(2) == side)
+                .map(|b| (
+                    b.index,
+                    ((b.time - b.index as f64 * beat) * 1e4).round() / 10.0
+                ))
+                .collect::<Vec<_>>()
+        );
+        let mut sorted = off.clone();
+        sorted.sort_by(f64::total_cmp);
+        let line = sorted[sorted.len() / 2];
+        let after = (a.beats.iter()).filter(|b| b.index.rem_euclid(2) == side && b.time > stop);
+        for b in after {
+            let d = b.time - b.index as f64 * beat - line;
+            assert!(
+                d.abs() < 0.001,
+                "beat {} at {:.3} s is {:.1} ms off its line",
+                b.index,
+                b.time,
+                d * 1e3
+            );
+        }
+    }
+    assert!(
+        a.rate_windows
+            .iter()
+            .any(|w| w.start_s >= 19.9 && w.end_s >= 29.9),
+        "no 20 to 30 s rate window"
+    );
 }
 
 /// A watch whose impulse stands apart from its drop at about 0.6 of its

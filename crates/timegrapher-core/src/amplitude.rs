@@ -2755,4 +2755,37 @@ mod tests {
             .fold(f64::MIN, f64::max);
         assert_eq!(largest, SEARCH_LIFT_DEG);
     }
+
+    /// A faint sound in the quiet before a group of sounds, standing above
+    /// sound 1's threshold, is never the group's unlock: a whole beat's
+    /// unlock lies inside the group (`reads_as_beat`, Norm on #3206). Here
+    /// it would read the group, faint sound to impulse, as about 225°,
+    /// inside the gate, though the group alone spans far too little to be
+    /// a beat.
+    #[test]
+    fn a_faint_sound_before_a_group_is_not_its_unlock() {
+        let fs = 48_000.0;
+        let at = |ms: f64| (ms / 1000.0 * fs).round() as usize;
+        // A smooth bump of `h` peaking at `ms`, 0.3 ms wide.
+        let bump = |w: &mut Vec<f32>, ms: f64, h: f32| {
+            for (i, v) in w.iter_mut().enumerate() {
+                let d = (i as f64 / fs * 1000.0 - ms) / 0.3;
+                *v += h * (-d * d).exp() as f32;
+            }
+        };
+        // The group's drop (an impulse) at 30 ms, its unlock 2.8 ms
+        // before, ringing on into it; a faint sound 9.2 ms before the
+        // impulse.
+        let mut w = vec![0.0f32; at(40.0)];
+        bump(&mut w, 20.8, 0.05);
+        bump(&mut w, 27.2, 0.4);
+        bump(&mut w, 28.6, 0.3);
+        bump(&mut w, 30.0, 0.5);
+        let first = at(26.5);
+        // The beat's drop stands twice the group's height.
+        let read = |first| super::reads_as_beat(&w, fs, (at(30.0), first), 0.25, 2.0);
+        assert!(!read(first), "the faint sound read as the group's unlock");
+        // Taken from before the faint sound, the same sound is a beat.
+        assert!(read(at(19.0)));
+    }
 }

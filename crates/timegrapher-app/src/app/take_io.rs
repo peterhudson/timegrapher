@@ -272,6 +272,7 @@ impl TimegrapherApp {
             .live
             .iter_mut()
             .for_each(|l| l.settle());
+        self.keep_stopped_sound();
         self.read_run_again();
         if self.bench.session.mic() {
             applog::info("microphone stopped and released");
@@ -2182,6 +2183,28 @@ impl TimegrapherApp {
             }
         }
         Ok(())
+    }
+
+    /// The Tick Tock Profile at a stop while the figures are read as a
+    /// file: cut from that read's beats ([`LiveAnalyzer::settle`]), kept
+    /// in place of live's own there, so the stopped Profile and cards read
+    /// one sound (#3197).
+    fn keep_stopped_sound(&mut self) {
+        let Some(l) = self.bench.recording.live.as_ref() else {
+            return;
+        };
+        let p = l.tick_profiles().clone();
+        if !l.reads_as_file() || p.iter().all(Option::is_none) {
+            return;
+        }
+        let t = l.reading(self.bench.take.average_s).time_s;
+        let sound = &mut self.bench.results.sound_history;
+        sound.retain(|h| h.0 < t);
+        let kept = scope_panes::Kept {
+            span_s: profile_span_s(self.bench.take.average_s),
+            sides: p,
+        };
+        sound.push((t, kept));
     }
 
     /// Save and read the sound that has come in, for up to `budget`, so a

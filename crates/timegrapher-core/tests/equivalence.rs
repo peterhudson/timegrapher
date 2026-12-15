@@ -423,6 +423,18 @@ fn live_opened_and_saved_read_the_nh35_alike() {
             live.push(c);
         }
         assert!(live.reads_as_file(), "the figures read as a file");
+        // Stopped, the Tick Tock Profile is cut from the read the stopped
+        // figures come from, so it reads each side as they do, not on
+        // live's own template from the first seconds (Norm on #3206).
+        let mut stopped = live.clone();
+        stopped.settle();
+        for p in stopped.tick_profiles() {
+            let d = p
+                .as_ref()
+                .and_then(|p| p.amplitude_deg)
+                .expect("profile reads");
+            assert!((265.0..305.0).contains(&d), "stopped profile {d}");
+        }
         let mut scfg = StreamConfig::default();
         scfg.analysis.amplitude.lift_deg = 53.0;
         let log = analyze_file(&path, &scfg, |_| {}).unwrap();

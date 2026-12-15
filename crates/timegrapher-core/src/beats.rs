@@ -1325,7 +1325,10 @@ fn side_line(run: &[(i64, f64)]) -> Option<impl Fn(i64) -> f64> {
 /// ([`crate::templates::Template::late`]): the sound of `sum` that far
 /// before the sound `d` its drop rule picks there, within `w` samples,
 /// where the sum shows one apart from `d` as two sounds are
-/// ([`DROP_DIP`]); else `d` ([`onto_the_drop`]).
+/// ([`DROP_DIP`]) and that reaches [`EARLIER_GROUP_MIN`] of `d`, as pass 1
+/// asks of an earlier group; else `d` ([`onto_the_drop`]). Where the late
+/// sound has stopped, `d` is the drop itself, and noise `late` before it
+/// is not taken for an earlier group (#3206, Norm's ruling).
 fn carried_drop(sum: &[f32], d: usize, late: &[f64], w: usize, fs: f64) -> usize {
     late.iter()
         .filter_map(|&l| {
@@ -1334,7 +1337,7 @@ fn carried_drop(sum: &[f32], d: usize, late: &[f64], w: usize, fs: f64) -> usize
         })
         .find(|&e| {
             let dip = sum[e..=d].iter().copied().fold(f32::INFINITY, f32::min);
-            dip <= DROP_DIP * sum[e].min(sum[d])
+            dip <= DROP_DIP * sum[e].min(sum[d]) && sum[e] >= EARLIER_GROUP_MIN * sum[d]
         })
         .unwrap_or(d)
 }

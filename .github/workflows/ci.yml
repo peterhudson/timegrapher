@@ -615,7 +615,7 @@ jobs:
       # As in the test job: no debug info in CI's release builds.
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       # Reviewed with the engine baseline; update through docs/developer/regress.md.
-      CORPUS_REVISION: 39dea3234ffe3031af3d9c8bf0481fa83cdd0ba6
+      CORPUS_REVISION: 646bb479d91561b3624a27224b472cd6c36b93fe
       TIMEGRAPHER_CORPUS: ${{ github.workspace }}/corpus
       TIMEGRAPHER_REQUIRE_CORPUS: "1"
       TIMEGRAPHER_CLI: ${{ github.workspace }}/target/release/timegrapher
