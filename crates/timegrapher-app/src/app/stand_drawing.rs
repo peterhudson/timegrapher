@@ -771,6 +771,13 @@ pub(crate) fn lead_path(pose: Pose) -> Vec<V3> {
     path
 }
 
+/// Everything drawn at `pose`: the stand's parts and the lead.
+pub(crate) fn scene(model: &Model, pose: Pose) -> Vec<Tri> {
+    let mut tris = model.posed(pose);
+    tris.extend(lead(pose));
+    tris
+}
+
 /// The lead's triangles at `pose`.
 pub(crate) fn lead(pose: Pose) -> Vec<Tri> {
     (tube(&lead_path(pose), LEAD_R, 10).into_iter())
@@ -1104,8 +1111,7 @@ impl StandDrawing {
                     while let Ok(later) = asked.try_recv() {
                         ask = later;
                     }
-                    let mut tris = model.posed(ask.pose);
-                    tris.extend(lead(ask.pose));
+                    let tris = scene(&model, ask.pose);
                     let image = draw(&tris, ask.view, ask.size, ask.ground);
                     if made.send((ask, image)).is_err() {
                         break;

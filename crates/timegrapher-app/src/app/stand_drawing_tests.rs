@@ -209,6 +209,34 @@ fn the_lead_keeps_out_of_every_part_at_6_down_and_every_stop() {
     );
 }
 
+/// The lead runs in steps of 2 mm or less, and from where it leaves the
+/// fixed side of the rotation servo to where it heads in to the tilt
+/// servo it keeps at least the arc's distance from the rotation axis: it
+/// goes round the axis, the short way at rest, never across it (code
+/// review on #3205).
+#[test]
+fn the_lead_goes_round_the_axis_in_short_steps() {
+    let h = dims::h();
+    let mut poses = vec![rest()];
+    poses.extend(stop_poses());
+    for p in poses {
+        let path = lead_path(p);
+        for w in path.windows(2) {
+            let d = sub(w[1], w[0]);
+            assert!(dot(d, d).sqrt() <= 2.0 + 1e-9, "{p:?}: a step of {d:?}");
+        }
+        // The arc's plane: 22 mm toward the user (world −Y).
+        let on_arc: Vec<f64> = (path.iter())
+            .filter(|q| (q[1] + 22.0).abs() < 1e-9)
+            .map(|q| q[0].hypot(q[2] - h))
+            .collect();
+        assert!(on_arc.len() > 2, "{p:?}: no arc");
+        for r in on_arc {
+            assert!(r > 28.0 - 1e-6, "{p:?}: {r} mm from the axis");
+        }
+    }
+}
+
 #[test]
 fn the_same_pose_draws_the_same_image_whatever_came_before() {
     let m = Model::reference();
@@ -216,11 +244,7 @@ fn the_same_pose_draws_the_same_image_whatever_came_before() {
         bg: Color32::from_rgb(1, 2, 3),
         desk: Color32::from_rgb(4, 5, 6),
     };
-    let image = |p: Pose| {
-        let mut tris = m.posed(p);
-        tris.extend(lead(p));
-        draw(&tris, FRONT_RIGHT, [96, 72], ground)
-    };
+    let image = |p: Pose| draw(&scene(&m, p), FRONT_RIGHT, [96, 72], ground);
     let target = Pose {
         rotation_deg: 112.5,
         tilt_deg: 0.0,
@@ -232,9 +256,10 @@ fn the_same_pose_draws_the_same_image_whatever_came_before() {
     }
     assert_eq!(image(target), first);
     assert_eq!(lead_path(target), lead_path(target));
-    // And the lead is in the picture, in its own colour.
-    let tris = lead(target);
-    assert!(!tris.is_empty() && tris.iter().all(|t| t.ink == ink::LEAD));
+    // And the lead is in the scene drawn, in its own colour.
+    let lead_tris = scene(&m, target).len() - m.posed(target).len();
+    assert_eq!(lead_tris, lead(target).len());
+    assert!(lead_tris > 0 && lead(target).iter().all(|t| t.ink == ink::LEAD));
 }
 
 #[test]
