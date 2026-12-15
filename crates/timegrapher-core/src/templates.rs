@@ -54,10 +54,11 @@ pub struct Template {
     /// the one its drop rule picked ([`crate::beats::drop_looking_back`]):
     /// how long after the template's drop the picked sound lies, seconds,
     /// one value for each side that did, in no side's order. Every read on
-    /// the template leaves the sound each value puts after the beats out of
-    /// each side's sum when it picks the drop there
-    /// ([`crate::beats::onto_the_drop`]), and never moves a beat onto an
-    /// earlier sound, so a read live and a saved one decide alike (#3197).
+    /// the template tries each value on each side's sum
+    /// ([`crate::beats::onto_the_drop`]): the drop moves from the sound
+    /// picked there to the sound that long before it, where that reaches
+    /// 0.3 of it (`EARLIER_GROUP_MIN`), so a read live and a
+    /// saved one decide alike (#3197).
     pub late: Vec<f64>,
 }
 
