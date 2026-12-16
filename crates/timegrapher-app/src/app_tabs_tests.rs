@@ -430,8 +430,9 @@ fn the_top_row_fits_800_wide_however_many_tabs() {
 }
 
 /// The pane icons fold before any name is cut, whatever width the window
-/// had before: at 1000 wide, three stations' names are whole after a
-/// frame at 1280 and after one at 800, and the row is the same.
+/// had before: at 1040 wide (1000 before the stations' icons, #3225),
+/// three stations' names are whole after a frame at 1280 and after one
+/// at 800, and the row is the same.
 #[test]
 fn icons_fold_before_names_are_cut() {
     let mut app = three();
@@ -441,8 +442,8 @@ fn icons_fold_before_names_are_cut() {
     for before in [1280.0, 800.0] {
         let ctx = themed();
         let _ = top_row_in(&ctx, &mut app, before);
-        let row = top_row_in(&ctx, &mut app, 1000.0);
-        fits(&row, 1000.0);
+        let row = top_row_in(&ctx, &mut app, 1040.0);
+        fits(&row, 1040.0);
         assert_eq!(
             tab_texts(&app, &row.0),
             ["Station 1", "Station 2", "Station 3"],
