@@ -262,43 +262,73 @@ fn the_tab_row_names_each_bench() {
     }
 }
 
-/// The tab on show is tinted its station's colour, and only it; the
-/// others keep the row's fill. Every name stays in the text colour
-/// (#3225).
+/// The tab on show is tinted its station's colour, and only it: the
+/// others keep the row's fill, a hovered one the plain hover fill. The
+/// name on show is in the text colour, and no name is in its station's
+/// colour (#3225).
 #[test]
 fn only_the_tab_on_show_is_tinted_its_stations_colour() {
     let mut app = three();
     app.plus_picked(app.plus_pick("coreaudio:b"));
     app.stations[1].name = "Datejust".into();
     let ctx = themed();
-    let mut out = None;
-    for _ in 0..2 {
-        out = Some(ctx.run(super::tests::screen(), |ctx| app.panels(ctx)));
-    }
+    let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..super::tests::screen()
+        };
+        ctx.run(input, |ctx| app.panels(ctx))
+    };
+    let _ = frame(&mut app, vec![]);
+    let mut out = frame(&mut app, vec![]);
     let mut want = None;
     let _ = ctx.run(super::tests::screen(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
             let tint = |t| stations::tab_tint(ui, stations::tape(ui, t));
-            want = Some((tint(Tape::Blue), tint(Tape::Orange), theme::pal(ui).text));
+            let p = theme::pal(ui);
+            want = Some((
+                tint(Tape::Blue),
+                tint(Tape::Orange),
+                p.text,
+                p.control_hover,
+            ));
         });
     });
-    let (blue, orange, text) = want.unwrap();
-    let mut fills = Vec::new();
-    let mut names = Vec::new();
-    for c in &out.unwrap().shapes {
-        match &c.shape {
-            egui::Shape::Rect(r) => fills.push(r.fill),
-            egui::Shape::Text(t) if ["Station 1", "Datejust"].contains(&t.galley.text()) => {
-                names.push(t.galley.job.sections[0].format.color);
-            }
-            _ => {}
-        }
-    }
+    let (blue, orange, text, hover) = want.unwrap();
+    let fills = |out: &egui::FullOutput| -> Vec<Color32> {
+        (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Rect(r) => Some(r.fill),
+                _ => None,
+            })
+            .collect()
+    };
+    // Station 1's, then Datejust's: each name's colour and place.
+    let names: Vec<(Color32, egui::Pos2)> = ["Station 1", "Datejust"]
+        .iter()
+        .filter_map(|n| {
+            out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == *n => {
+                    Some((t.galley.job.sections[0].format.color, t.pos))
+                }
+                _ => None,
+            })
+        })
+        .collect();
     assert_eq!(app.stations[1].colour, Some(Tape::Orange));
-    assert!(fills.contains(&orange), "the tab on show isn't tinted");
-    assert!(!fills.contains(&blue), "a tab not on show is tinted");
-    assert!(names.len() == 2 && names[0] != names[1], "{names:?}");
-    assert!(names.contains(&text), "{names:?}");
+    let f = fills(&out);
+    assert!(f.contains(&orange), "the tab on show isn't tinted");
+    assert!(!f.contains(&blue), "a tab not on show is tinted");
+    assert!(names.len() == 2 && names[0].0 != names[1].0, "{names:?}");
+    assert!(names.iter().any(|n| n.0 == text), "{names:?}");
+    // Hovered, Station 1's tab takes the hover fill, never its tint.
+    let at = names[0].1 + Vec2::new(4.0, 4.0);
+    for _ in 0..2 {
+        out = frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+    }
+    let f = fills(&out);
+    assert!(f.contains(&hover), "Station 1's tab isn't hovered");
+    assert!(!f.contains(&blue), "a hovered tab not on show is tinted");
 }
 
 /// The top row painted `wide` wide: its text with where each sits, and
@@ -635,4 +665,20 @@ fn closing_a_tab_keeps_the_microphone_picked_on_it() {
         Some("coreaudio:c"),
         "the settings keep it"
     );
+}
+
+/// The tab row's fit counts each station's icon (#3225): three
+/// stations' names, whole from 1040 wide
+/// ([`icons_fold_before_names_are_cut`]), are cut at 1020, where they
+/// would fit without their icons, and the row stays in the window.
+#[test]
+fn the_tab_row_budgets_each_stations_icon() {
+    let mut app = three();
+    app.plus_picked(app.plus_pick("coreaudio:b"));
+    app.plus_picked(app.plus_pick("coreaudio:c"));
+    let row = top_row(&mut app, 1020.0);
+    fits(&row, 1020.0);
+    let texts = tab_texts(&app, &row.0);
+    assert_eq!(texts.len(), 3, "{:?}", row.0);
+    assert!(texts.iter().all(|t| t.contains('…')), "{texts:?}");
 }

@@ -127,21 +127,11 @@ impl TimegrapherApp {
         tape(ui, self.stations[i].colour.unwrap_or(Tape::ALL[0]))
     }
 
-    /// Station `i`'s title line in Settings: its mark, its icon in its
-    /// colour then its name (#3225).
+    /// Station `i`'s title line in Settings: its icon in its colour,
+    /// then its name (#3225).
     fn station_title_line(&self, ui: &mut egui::Ui, i: usize) {
-        let p = theme::pal(ui);
-        let (icon, c) = (self.station_icon(i), self.station_colour(ui, i));
-        let name = RichText::new(self.station_title(i))
-            .size(12.0)
-            .color(p.text_secondary);
-        ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            ui.spacing_mut().item_spacing.x = 5.0;
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(TITLE_ICON), egui::Sense::hover());
-            crate::icons::draw(ui.painter(), rect, icon, c);
-            ui.label(name);
-        });
+        let mark = (self.station_icon(i), self.station_colour(ui, i));
+        theme::group_title(ui, &self.station_title(i), Some(mark), None);
     }
 
     /// Station `i`'s eight colour swatches (#3225), in tape order.
@@ -573,8 +563,6 @@ const LEVEL_W: f32 = 240.0;
 
 /// The width of a station's Name box.
 const STATION_NAME_W: f32 = 240.0;
-/// A station's icon on its title line in Settings.
-const TITLE_ICON: f32 = 14.0;
 /// A colour swatch's side, and its ring's width round the one picked.
 const SWATCH: f32 = 16.0;
 const SWATCH_RING: f32 = 2.0;
@@ -795,15 +783,112 @@ mod tests {
         let colours: Vec<Option<Tape>> = back.stations.iter().map(|s| s.colour).collect();
         let want = [Tape::Blue, Tape::Orange, Tape::Green, Tape::Violet];
         assert_eq!(colours, want.map(Some));
-        // The only station, its colour and Kind picked, is kept so.
+        // The only station, its colour or its Kind picked, each alone,
+        // is kept so; left as it was, it is kept in the older keys.
+        let kept = |colour: Tape, cradle: bool| {
+            let mut app = three();
+            app.stations[0].colour = Some(colour);
+            app.stations[0].cradle = cradle;
+            let kept = app.settings();
+            let mut back = three();
+            back.apply_settings(kept.clone());
+            (
+                kept.stations.len(),
+                back.stations[0].colour,
+                back.stations[0].cradle,
+            )
+        };
+        assert_eq!(kept(Tape::Blue, false), (0, Some(Tape::Blue), false));
+        assert_eq!(kept(Tape::Orange, false), (1, Some(Tape::Orange), false));
+        assert_eq!(kept(Tape::Blue, true), (1, Some(Tape::Blue), true));
+    }
+
+    /// A station set to Black is drawn in the text colour in the dark
+    /// theme, where black wouldn't show, and black in the light (#3225).
+    #[test]
+    fn black_is_the_text_colour_in_the_dark_theme() {
+        for dark in [true, false] {
+            let ctx = themed();
+            ctx.set_visuals(match dark {
+                true => egui::Visuals::dark(),
+                false => egui::Visuals::light(),
+            });
+            let mut got = None;
+            let _ = ctx.run(screen(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    got = Some((tape(ui, Tape::Black), theme::pal(ui).text));
+                });
+            });
+            let (black, text) = got.unwrap();
+            match dark {
+                true => assert_eq!(black, text),
+                false => assert_eq!(black, Color32::from_rgb(0x21, 0x21, 0x24)),
+            }
+        }
+    }
+
+    /// Settings › Stations: a swatch pressed is the station's colour,
+    /// ringed; Kind is offered while no servo stand is paired, and goes
+    /// once one is (#3225).
+    #[test]
+    fn a_swatch_picks_the_colour_and_kind_goes_once_a_stand_is_paired() {
+        let ctx = themed();
         let mut app = three();
-        assert!(app.settings().stations.is_empty());
-        app.stations[0].colour = Some(Tape::Yellow);
-        app.stations[0].cradle = true;
-        let mut back = three();
-        back.apply_settings(app.settings());
-        assert_eq!(back.stations[0].colour, Some(Tape::Yellow));
-        assert!(back.stations[0].cradle);
+        app.bench.recording.device = Some("coreaudio:a".into());
+        app.add_station();
+        app.settings_tab = Some(Tab::Stations);
+        let frame = |app: &mut TimegrapherApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput { events, ..screen() };
+            ctx.run(input, |ctx| app.settings_window(ctx))
+        };
+        let kinds =
+            |out: &egui::FullOutput| painted_text(out).lines().filter(|l| *l == "Kind").count();
+        let mut out = frame(&mut app, vec![]);
+        for _ in 0..2 {
+            out = frame(&mut app, vec![]);
+        }
+        assert_eq!(kinds(&out), 2);
+        // Station 2's swatches sit on its Name row, the second: Green is
+        // the third.
+        let name = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Name" => {
+                    Some(t.pos.y + t.galley.size().y / 2.0)
+                }
+                _ => None,
+            })
+            .nth(1)
+            .expect("Station 2's Name row");
+        let mut swatches: Vec<egui::Pos2> = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Circle(s) if (s.center.y - name).abs() < 3.0 => Some(s.center),
+                _ => None,
+            })
+            .collect();
+        swatches.sort_by(|a, b| a.x.total_cmp(&b.x));
+        swatches.dedup_by(|a, b| (a.x - b.x).abs() < 1.0);
+        assert_eq!(swatches.len(), 8, "{swatches:?}");
+        let at = swatches[2];
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for e in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![press(true)],
+            vec![press(false)],
+        ] {
+            frame(&mut app, e);
+        }
+        assert_eq!(app.stations[1].colour, Some(Tape::Green));
+        // Paired, Station 2 has no Kind.
+        app.stations[1].stand = Some(crate::app::stand_row::tests::sim_stand(1));
+        for _ in 0..2 {
+            out = frame(&mut app, vec![]);
+        }
+        assert_eq!(kinds(&out), 1);
     }
 
     /// Add Station names the next free number and takes the first

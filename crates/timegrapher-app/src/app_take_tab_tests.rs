@@ -613,3 +613,68 @@ fn a_take_tab_copies_the_panes_on_show() {
     read_whole(&mut app);
     assert_eq!(app.bench.panes_view.show_readings, shown);
 }
+
+/// A take's own tab is no station's (#3225): on show it has no icon
+/// and no tint. Every mark in a station's colour on the tab row is the
+/// first station's icon, before its name, and the tab's fill is the
+/// plain raised fill.
+#[test]
+fn a_take_tab_has_no_station_icon_or_tint() {
+    let mut app = two();
+    app.open_take_tab(a_take("mark", "Mark"));
+    read_whole(&mut app);
+    let ctx = themed();
+    let mut out = None;
+    for _ in 0..2 {
+        out = Some(ctx.run(super::tests::screen(), |ctx| app.panels(ctx)));
+    }
+    let out = out.unwrap();
+    let mut want = None;
+    let _ = ctx.run(super::tests::screen(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let tapes: Vec<Color32> = (crate::settings::Tape::ALL.iter())
+                .map(|&t| stations::tape(ui, t))
+                .collect();
+            let tints: Vec<Color32> = tapes.iter().map(|&c| stations::tab_tint(ui, c)).collect();
+            want = Some((tapes, tints, theme::pal(ui).raised));
+        });
+    });
+    let (tapes, tints, raised) = want.unwrap();
+    let name = |n: &str| {
+        (out.shapes.iter())
+            .find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == n => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {n}: {}", painted_text(&out)))
+    };
+    let (first, take) = (name("Station 1"), name("Mark"));
+    let row = |r: egui::Rect| (r.center().y - take.center().y).abs() < 8.0;
+    let mut fills = Vec::new();
+    for c in &out.shapes {
+        let r = c.shape.visual_bounding_rect();
+        let colour = match &c.shape {
+            egui::Shape::Rect(s) => {
+                fills.push(s.fill);
+                None
+            }
+            egui::Shape::Path(p) => match p.stroke.color {
+                egui::epaint::ColorMode::Solid(c) => Some(c),
+                _ => None,
+            },
+            egui::Shape::Circle(c) => Some(c.fill),
+            egui::Shape::Mesh(m) => m.vertices.first().map(|v| v.color),
+            _ => None,
+        };
+        if colour.is_some_and(|c| tapes.contains(&c)) && row(r) {
+            assert!(
+                r.right() <= first.left(),
+                "a station mark at {r:?}, the take's at {take:?}"
+            );
+        }
+    }
+    assert!(fills.contains(&raised), "the take's tab isn't raised");
+    assert!(!fills.iter().any(|f| tints.contains(f)), "a tab is tinted");
+}

@@ -787,16 +787,34 @@ pub fn group<R>(
     help_text: Option<&[&str]>,
     add: impl FnOnce(&mut Group<'_>) -> R,
 ) -> R {
+    group_title(ui, title, None, help_text);
+    group_panel(ui, add)
+}
+
+/// A [`group`]'s title line: its words in small grey, after `mark` (an
+/// icon in its colour, a station's, #3225) where given, then its help.
+pub fn group_title(
+    ui: &mut Ui,
+    title: &str,
+    mark: Option<(Icon, Color32)>,
+    help_text: Option<&[&str]>,
+) {
     let p = pal(ui);
     ui.horizontal(|ui| {
         ui.add_space(6.0);
+        if let Some((icon, c)) = mark {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(GROUP_ICON), Sense::hover());
+            crate::icons::draw(ui.painter(), rect, icon, c);
+        }
         ui.label(RichText::new(title).size(12.0).color(p.text_secondary));
         if let Some(h) = help_text {
             help(ui, title, h);
         }
     });
-    group_panel(ui, add)
 }
+
+/// A group title's icon ([`group_title`]).
+const GROUP_ICON: f32 = 14.0;
 
 /// A [`group`]'s rounded panel and rows, for a group whose title line is
 /// drawn by its caller (one that opens and closes, say).
